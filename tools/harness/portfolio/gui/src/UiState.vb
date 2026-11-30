@@ -21,6 +21,7 @@ Public Class UiStateData
 End Class
 
 Public Class UiState
+    Public Const MinConsoleExpandedHeight As Integer = 140
     Private Const FileName As String = "ui-state.json"
 
     Private Shared Function GetStatePath() As String

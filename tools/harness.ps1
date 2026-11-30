@@ -44,17 +44,19 @@ function Get-HarnessRoots {
     $home_ = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
     if (-not $home_) { return }
     $cache = Join-Path $home_ '.claude/plugins/cache/sza-unified-rules/sza'
-    if (-not (Test-Path -LiteralPath $cache)) { return }
-
-    Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue |
-        ForEach-Object {
-            $v = $null
-            $isVersion = [version]::TryParse($_.Name, [ref]$v)
-            [pscustomobject]@{ Dir = $_.FullName; IsVersion = $isVersion; Version = $v }
-        } |
-        Sort-Object -Property @{ Expression = 'IsVersion'; Descending = $true },
-                              @{ Expression = 'Version'; Descending = $true } |
-        ForEach-Object { Join-Path $_.Dir 'tools/harness' }
+    if (Test-Path -LiteralPath $cache) {
+        Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                $v = $null
+                $isVersion = [version]::TryParse($_.Name, [ref]$v)
+                [pscustomobject]@{ Dir = $_.FullName; IsVersion = $isVersion; Version = $v }
+            } |
+            Sort-Object -Property @{ Expression = 'IsVersion'; Descending = $true },
+                                  @{ Expression = 'Version'; Descending = $true } |
+            ForEach-Object { Join-Path $_.Dir 'tools/harness' }
+    }
+    $agyHarness = Join-Path $home_ '.gemini/config/plugins/sza/tools/harness'
+    if (Test-Path -LiteralPath $agyHarness) { $agyHarness }
 }
 
 $target = $null

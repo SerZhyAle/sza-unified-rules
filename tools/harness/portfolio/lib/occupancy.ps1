@@ -31,6 +31,16 @@ function Get-PqTranscriptDir([string]$RepoPath) {
     return $null
 }
 
+function Get-PqAgyOccupancyDir([string]$RepoPath) {
+    $profileDir = $env:USERPROFILE
+    if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
+    $base = Join-Path (Join-Path $profileDir '.gemini') 'sza-occupancy'
+    if (-not [IO.Directory]::Exists($base)) { return $null }
+    $dir = Join-Path $base ([regex]::Replace([string]$RepoPath, '[^A-Za-z0-9]', '-').ToLowerInvariant())
+    if ([IO.Directory]::Exists($dir)) { return $dir }
+    return $null
+}
+
 function Get-PqPassSessionsPath { return (Join-Path (Join-Path (Get-PqRoot) 'run') 'pass-sessions.json') }
 
 function Get-PqPassSessions {
@@ -299,6 +309,37 @@ function Get-PqRepoOccupancy {
             if ($age -lt $minutes) {
                 # freeInSeconds: a transcript only gets younger, so the repository cannot be free before the window runs out.
                 return @{ occupied = $true; by = 'transcript'; holderKind = 'manual'; ageSeconds = [int][Math]::Max(0, $age * 60); freeInSeconds = [int][Math]::Ceiling([Math]::Max(0, ($minutes - $age) * 60)); detail = $newestId }
+            }
+        }
+    }
+
+    $agyDir = if ($SkipTranscript) { $null } else { Get-PqAgyOccupancyDir $path }
+    if ($null -ne $agyDir) {
+        $agyNewest = $null
+        $agyNewestId = ''
+        try {
+            $cutoff = [DateTime]::UtcNow.AddMinutes(-$minutes)
+            foreach ($pf in [IO.Directory]::GetFiles($agyDir, '*.json')) {
+                $sid = [IO.Path]::GetFileNameWithoutExtension($pf)
+                if ($own.Contains($sid)) { continue }
+                $txFile = $null
+                try {
+                    $meta = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($pf)) -DateKind String
+                    $txFile = [string]$meta.transcript
+                }
+                catch { continue }
+                $targetFile = if ($txFile -and [IO.File]::Exists($txFile)) { $txFile } else { $pf }
+                $t = [IO.File]::GetLastWriteTimeUtc($targetFile)
+                if ($t -lt $cutoff) { continue }
+                if ($txFile -and [IO.File]::Exists($txFile) -and (Test-PqTranscriptIsRobot $txFile)) { continue }
+                if ($null -eq $agyNewest -or $t -gt $agyNewest) { $agyNewest = $t; $agyNewestId = "agy:$sid" }
+            }
+        }
+        catch { }
+        if ($null -ne $agyNewest) {
+            $age = ([DateTime]::UtcNow - $agyNewest).TotalMinutes
+            if ($age -lt $minutes) {
+                return @{ occupied = $true; by = 'transcript'; holderKind = 'manual'; ageSeconds = [int][Math]::Max(0, $age * 60); freeInSeconds = [int][Math]::Ceiling([Math]::Max(0, ($minutes - $age) * 60)); detail = $agyNewestId }
             }
         }
     }

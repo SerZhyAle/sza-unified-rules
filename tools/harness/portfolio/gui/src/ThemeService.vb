@@ -1,6 +1,7 @@
 Option Explicit On
 Option Strict On
 
+Imports System.Reflection
 Imports Microsoft.Win32
 
 Public Enum AppThemeMode
@@ -108,9 +109,9 @@ Public Class ThemeService
             .StatusDanger = Color.FromArgb(207, 34, 46),
             .StatusDangerHover = Color.FromArgb(164, 15, 25),
             .StatusDangerText = Color.FromArgb(255, 255, 255),
-            .StatusWarning = Color.FromArgb(255, 243, 205),
-            .StatusWarningHover = Color.FromArgb(254, 230, 160),
-            .StatusWarningText = Color.FromArgb(102, 60, 0),
+            .StatusWarning = Color.FromArgb(154, 103, 0),
+            .StatusWarningHover = Color.FromArgb(124, 82, 0),
+            .StatusWarningText = Color.FromArgb(255, 255, 255),
             .StatusSuccess = Color.FromArgb(31, 136, 61),
             .StatusInfo = Color.FromArgb(84, 174, 255),
             .ConsoleBackground = Color.FromArgb(30, 30, 30),
@@ -297,7 +298,17 @@ Public Class ThemeService
         End If
     End Sub
 
+    Public Shared Sub EnableDoubleBuffering(dgv As DataGridView)
+        If dgv Is Nothing Then Return
+        Try
+            Dim prop = GetType(DataGridView).GetProperty("DoubleBuffered", BindingFlags.Instance Or BindingFlags.NonPublic)
+            prop?.SetValue(dgv, True, Nothing)
+        Catch
+        End Try
+    End Sub
+
     Public Shared Sub ApplyGridTheme(dgv As DataGridView, p As ThemePalette)
+        EnableDoubleBuffering(dgv)
         dgv.EnableHeadersVisualStyles = False
         dgv.BackgroundColor = p.WindowBackground
         dgv.GridColor = p.Border

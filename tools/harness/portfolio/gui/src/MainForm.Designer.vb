@@ -533,7 +533,7 @@ Partial Class MainForm
         ' --- pnlBottom (Console) ---
         Me.pnlBottom.Name = "pnlBottom"
         Me.pnlBottom.Dock = DockStyle.Bottom
-        Me.pnlBottom.Height = 240
+        Me.pnlBottom.Height = 180
         Me.pnlBottom.MinimumSize = New Size(0, 36)
         Me.pnlBottom.Padding = New Padding(8, 4, 8, 6)
 
@@ -573,7 +573,7 @@ Partial Class MainForm
         Me.btnClearConsole.Text = "Clear"
         Me.btnClearConsole.Location = New Point(356, 3)
         Me.btnClearConsole.Size = New Size(65, 30)
-        Me.btnCopyConsole.AccessibleName = "Clear console log"
+        Me.btnClearConsole.AccessibleName = "Clear console log"
         Me.tipMain.SetToolTip(Me.btnClearConsole, "Clears current console output buffer")
 
         Me.btnCopyConsole.Name = "btnCopyConsole"

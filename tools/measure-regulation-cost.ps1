@@ -47,7 +47,14 @@ function Write-Group([string]$Name, $Values, [long]$All) {
 '== 1 FIXED: item | who loads it | chars | est tokens =='
 $prompt = if ((Read-Text (Join-Path $PluginRoot 'tools/harness/_profile.ps1')) -match "(?m)^\s*promptTemplate\s*=\s*'((?:[^']|'')*)'") { $Matches[1].Replace("''", "'") } else { '' }
 $header = if ((Read-Text (Join-Path $PluginRoot 'hooks/session-start.ps1')) -match '(?s)\$header = @"\r?\n(.*?)\r?\n"@') { $Matches[1] } else { '' }
-$inject = if (Test-Path -LiteralPath (Join-Path $RepoRoot '.sza-canon.json')) { $header.Length + (Read-Text (Join-Path $PluginRoot 'rules/INVARIANTS.md')).Length } else { 0 }
+$invariantsPath = Join-Path $PluginRoot 'rules/INVARIANTS.md'
+if (-not (Test-Path -LiteralPath $invariantsPath -PathType Leaf)) {
+    $toolsDirItem = Get-Item -LiteralPath $PSScriptRoot -Force -ErrorAction SilentlyContinue
+    if ($toolsDirItem -and $toolsDirItem.Target) {
+        $invariantsPath = Join-Path (Split-Path (@($toolsDirItem.Target)[0]) -Parent) 'rules/INVARIANTS.md'
+    }
+}
+$inject = if (Test-Path -LiteralPath (Join-Path $RepoRoot '.sza-canon.json')) { $header.Length + (Read-Text $invariantsPath).Length } else { 0 }
 $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
 $listing = 0
 foreach ($s in (Get-ChildItem -LiteralPath (Join-Path $PluginRoot 'skills') -Directory)) {

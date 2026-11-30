@@ -100,7 +100,15 @@ try {
     . (Join-Path $PSScriptRoot 'lib/schema-carrier.ps1')
     # ---------------------------------------------------------------- setup
 
-    if (-not $CanonRoot) { $CanonRoot = Split-Path $PSScriptRoot -Parent }
+    if (-not $CanonRoot) {
+        $CanonRoot = Split-Path $PSScriptRoot -Parent
+        if (-not (Test-Path -LiteralPath (Join-Path $CanonRoot 'rules'))) {
+            $toolsDirItem = Get-Item -LiteralPath $PSScriptRoot -Force -ErrorAction SilentlyContinue
+            if ($toolsDirItem -and $toolsDirItem.Target) {
+                $CanonRoot = Split-Path (@($toolsDirItem.Target)[0]) -Parent
+            }
+        }
+    }
     $rulesDir = Join-Path $CanonRoot 'rules'
     if (-not (Test-Path -LiteralPath $rulesDir)) { throw "canon rules/ not found under '$CanonRoot'" }
 

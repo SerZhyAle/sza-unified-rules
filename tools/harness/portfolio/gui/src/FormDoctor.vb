@@ -1,6 +1,8 @@
 Option Explicit On
 Option Strict On
 
+Imports System.Linq
+Imports System.Runtime.InteropServices
 Imports System.Text.RegularExpressions
 
 ''' <summary>
@@ -8,6 +10,12 @@ Imports System.Text.RegularExpressions
 ''' </summary>
 Public Class FormDoctor
     Inherits Form
+
+    Private Const WM_SETREDRAW As Integer = &HB
+
+    <DllImport("user32.dll", CharSet:=CharSet.Auto)>
+    Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+    End Function
 
     Private txtOutput As RichTextBox
     Private btnRerun As Button
@@ -121,8 +129,21 @@ Public Class FormDoctor
     Protected Overrides Async Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         ThemeService.ApplyTheme(Me)
-        AddHandler ThemeService.ThemeChanged, Sub() ThemeService.ApplyTheme(Me)
+        AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         Await RunDoctorAsync()
+    End Sub
+
+    Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        MyBase.OnFormClosed(e)
+    End Sub
+
+    Private Sub OnThemeChanged(sender As Object, e As EventArgs)
+        If IsDisposed Then Return
+        ThemeService.ApplyTheme(Me)
+        If Not String.IsNullOrEmpty(_rawReportText) Then
+            FormatAndAppendReport(_rawReportText)
+        End If
     End Sub
 
     Private Async Sub BtnRerun_Click(sender As Object, e As EventArgs)
@@ -136,6 +157,16 @@ Public Class FormDoctor
         End If
     End Sub
 
+    Public Shared Function ClassifyDoctorLine(line As String) As String
+        If String.IsNullOrWhiteSpace(line) Then Return "normal"
+        Dim trimmed = line.TrimStart()
+        If Regex.IsMatch(trimmed, "^(FAIL\b|pq:\s+\S+\s+-|Error:|\[stderr\])", RegexOptions.CultureInvariant) Then Return "fail"
+        If Regex.IsMatch(trimmed, "^WARN\b", RegexOptions.CultureInvariant) Then Return "warn"
+        If Regex.IsMatch(trimmed, "^PASS\b", RegexOptions.CultureInvariant) Then Return "pass"
+        If Regex.IsMatch(trimmed, "^(NOTE\b|#|===|pq doctor:)", RegexOptions.CultureInvariant) Then Return "info"
+        Return "normal"
+    End Function
+
     Private Async Function RunDoctorAsync() As Task
         btnRerun.Enabled = False
         btnCopy.Enabled = False
@@ -147,17 +178,17 @@ Public Class FormDoctor
         txtOutput.AppendText("Running 'pq doctor -All' in background... Please wait." & vbCrLf & vbCrLf)
 
         Dim res = Await PqCli.RunSilentAsync("doctor", "-All")
+        If IsDisposed Then Return
         _rawReportText = res.Output
         If Not String.IsNullOrWhiteSpace(res.ErrorOutput) Then
             _rawReportText &= vbCrLf & "[stderr]" & vbCrLf & res.ErrorOutput
         End If
 
-        txtOutput.Clear()
         FormatAndAppendReport(_rawReportText)
 
-        ' Evaluate outcome
-        Dim hasFail = _rawReportText.IndexOf("FAIL", StringComparison.OrdinalIgnoreCase) >= 0 OrElse res.ExitCode <> 0
-        Dim hasWarn = _rawReportText.IndexOf("WARN", StringComparison.OrdinalIgnoreCase) >= 0
+        Dim reportLines = _rawReportText.Split({vbCrLf, vbLf, vbCr}, StringSplitOptions.None)
+        Dim hasFail = res.ExitCode <> 0 OrElse reportLines.Any(Function(l) ClassifyDoctorLine(l) = "fail")
+        Dim hasWarn = reportLines.Any(Function(l) ClassifyDoctorLine(l) = "warn")
 
         If hasFail Then
             lblStatusBadge.Text = "● FAIL: Issues detected"
@@ -175,23 +206,34 @@ Public Class FormDoctor
     End Function
 
     Private Sub FormatAndAppendReport(report As String)
+        If IsDisposed Then Return
         Dim lines = report.Split({vbCrLf, vbLf, vbCr}, StringSplitOptions.None)
         Dim p = ThemeService.Palette
 
-        For Each line In lines
-            If line.Contains("FAIL") OrElse line.Contains("Error:") Then
-                txtOutput.SelectionColor = p.StatusDanger
-            ElseIf line.Contains("WARN") OrElse line.Contains("warning") Then
-                txtOutput.SelectionColor = p.StatusWarning
-            ElseIf line.Contains("OK") OrElse line.Contains("PASS") Then
-                txtOutput.SelectionColor = p.StatusSuccess
-            ElseIf line.StartsWith("#") OrElse line.StartsWith("===") Then
-                txtOutput.SelectionColor = p.StatusInfo
-            Else
-                txtOutput.SelectionColor = p.ConsoleText
+        If txtOutput.IsHandleCreated Then
+            SendMessage(txtOutput.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero)
+        End If
+        txtOutput.SuspendLayout()
+        Try
+            txtOutput.Clear()
+            For Each line In lines
+                Select Case ClassifyDoctorLine(line)
+                    Case "fail" : txtOutput.SelectionColor = p.StatusDanger
+                    Case "warn" : txtOutput.SelectionColor = p.StatusWarning
+                    Case "pass" : txtOutput.SelectionColor = p.StatusSuccess
+                    Case "info" : txtOutput.SelectionColor = p.StatusInfo
+                    Case Else : txtOutput.SelectionColor = p.ConsoleText
+                End Select
+                txtOutput.AppendText(line & vbCrLf)
+            Next
+            txtOutput.SelectionStart = 0
+            txtOutput.ScrollToCaret()
+        Finally
+            txtOutput.ResumeLayout()
+            If txtOutput.IsHandleCreated Then
+                SendMessage(txtOutput.Handle, WM_SETREDRAW, New IntPtr(1), IntPtr.Zero)
+                txtOutput.Invalidate()
             End If
-
-            txtOutput.AppendText(line & vbCrLf)
-        Next
+        End Try
     End Sub
 End Class

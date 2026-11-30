@@ -1,19 +1,29 @@
 Option Explicit On
 Option Strict On
 
+Imports System.Globalization
 Imports System.Linq
 
 Partial Class MainForm
+    Private Structure GridViewState
+        Public FirstRow As Integer
+        Public HorizOffset As Integer
+        Public SelectedKey As String
+    End Structure
+
     Private _isRefreshing As Boolean = False
     Private _isCliBusy As Boolean = False
+    Private _pauseToggleBusy As Boolean = False
     Private _boldRepos As Font
     Private _boldWorkers As Font
-    Private _consoleExpandedHeight As Integer = 140
+    Private _consoleExpandedHeight As Integer = UiState.MinConsoleExpandedHeight
     Private _consoleCollapsed As Boolean = False
     Private _baseTitle As String = ""
+    Private _savedState As UiStateData = Nothing
     ' The registry as the last refresh read it: a double-click resolves a row's project key against it.
     Private _repos As New List(Of RepoInfo)()
     Private _repoActionMenu As ContextMenuStrip = Nothing
+    Private _workerActionMenu As ContextMenuStrip = Nothing
 
     ' The console keeps the tail of the session; a panel left open for days must not grow without bound.
     Private Const ConsoleMaxChars As Integer = 200000
@@ -29,9 +39,15 @@ Partial Class MainForm
     }
 
     ' The inbox takes seconds to read (every ledger, the chain walk): it is read on load, by Refresh and every
-    ' 15th tick (60 s), never twice at once, and the grid shows the last reading in between.
+    ' 15th tick (60 s) when any source ledger/queue file changed, never twice at once.
     Private _inbox As InboxSnapshot = Nothing
     Private _isInboxBusy As Boolean = False
+    Private _lastInboxStamp As String = ""
+    Private _lastQueueStamp As String = ""
+    Private _lastPassesStamp As String = ""
+    Private _lastGridThemeDark As Boolean? = Nothing
+    Private _lastUnacceptedCount As Integer = 0
+    Private _lastStalledCount As Integer = 0
     Private _ticks As Integer = 0
     Private Const InboxEveryTicks As Integer = 15
 
@@ -49,25 +65,12 @@ Partial Class MainForm
 
         ' 1. Restore persistent UI layout and state per APP-BEHAVIOUR Rule 9
         Dim state = UiState.Load()
+        _savedState = state
         UiState.ApplyBoundsSafely(Me, state)
-
-        If state.MainSplitterDistance.HasValue AndAlso state.MainSplitterDistance.Value > 100 AndAlso state.MainSplitterDistance.Value < Me.Width - 100 Then
-            Try
-                splitMain.SplitterDistance = state.MainSplitterDistance.Value
-            Catch
-            End Try
-        End If
-
-        If state.MonitorSplitterDistance.HasValue AndAlso state.MonitorSplitterDistance.Value > 50 AndAlso state.MonitorSplitterDistance.Value < splitRightMonitor.Height - 50 Then
-            Try
-                splitRightMonitor.SplitterDistance = state.MonitorSplitterDistance.Value
-            Catch
-            End Try
-        End If
 
         chkAutoRefresh.Checked = state.AutoRefresh
         _consoleCollapsed = state.ConsoleCollapsed
-        _consoleExpandedHeight = Math.Max(240, state.ConsoleHeight)
+        _consoleExpandedHeight = Math.Max(UiState.MinConsoleExpandedHeight, state.ConsoleHeight)
 
         If _consoleCollapsed Then
             pnlBottom.Height = pnlBottomBar.Height
@@ -76,6 +79,8 @@ Partial Class MainForm
             pnlBottom.Height = _consoleExpandedHeight
             btnToggleConsole.Text = "▼ Console"
         End If
+
+        ApplySplitterConstraintsAndState(state)
 
         ' 2. Restore Theme
         Dim mode As AppThemeMode
@@ -95,19 +100,58 @@ Partial Class MainForm
 
         WireEvents()
         RefreshAll()
-        RefreshInboxAsync()
-        RefreshReleasesAsync()
+        RefreshInboxAsync(force:=True)
+        RefreshReleasesAsync(force:=True)
 
         tmrRefresh.Interval = 4000
         tmrRefresh.Enabled = chkAutoRefresh.Checked
     End Sub
 
+    Protected Overrides Sub OnShown(e As EventArgs)
+        MyBase.OnShown(e)
+        ' Re-apply splitter minimums and saved ratios after DPI scaling and maximized bounds have settled.
+        ApplySplitterConstraintsAndState(_savedState)
+    End Sub
+
+    Private Sub ApplySplitterConstraintsAndState(state As UiStateData)
+        Try
+            If splitMain.Width > 200 Then
+                Dim minLeft = Math.Min(LogicalToDeviceUnits(420), Math.Max(150, splitMain.Width \ 3))
+                Dim minRight = Math.Min(LogicalToDeviceUnits(340), Math.Max(150, splitMain.Width \ 3))
+                splitMain.Panel1MinSize = minLeft
+                splitMain.Panel2MinSize = minRight
+                Dim maxMain = Math.Max(minLeft, splitMain.Width - splitMain.SplitterWidth - minRight)
+                Dim desiredMain = If(state IsNot Nothing AndAlso state.MainSplitterDistance.HasValue, state.MainSplitterDistance.Value, splitMain.SplitterDistance)
+                splitMain.SplitterDistance = Math.Max(minLeft, Math.Min(maxMain, desiredMain))
+            End If
+        Catch
+        End Try
+
+        Try
+            If splitRightMonitor.Height > 160 Then
+                Dim minTop = Math.Min(LogicalToDeviceUnits(110), Math.Max(60, splitRightMonitor.Height \ 3))
+                Dim minBot = Math.Min(LogicalToDeviceUnits(130), Math.Max(70, splitRightMonitor.Height \ 3))
+                splitRightMonitor.Panel1MinSize = minTop
+                splitRightMonitor.Panel2MinSize = minBot
+                Dim maxMon = Math.Max(minTop, splitRightMonitor.Height - splitRightMonitor.SplitterWidth - minBot)
+                Dim desiredMon = If(state IsNot Nothing AndAlso state.MonitorSplitterDistance.HasValue, state.MonitorSplitterDistance.Value, splitRightMonitor.SplitterDistance)
+                splitRightMonitor.SplitterDistance = Math.Max(minTop, Math.Min(maxMon, desiredMon))
+            End If
+        Catch
+        End Try
+    End Sub
+
     Private Sub ConfigureGrids()
+        ThemeService.EnableDoubleBuffering(dgvRepos)
+        ThemeService.EnableDoubleBuffering(dgvWorkers)
+        ThemeService.EnableDoubleBuffering(dgvPasses)
+        ThemeService.EnableDoubleBuffering(dgvQueue)
+
         dgvRepos.Columns.Clear()
         AddTextColumn(dgvRepos, "colOrder", "#", 32)
         AddTextColumn(dgvRepos, "colKey", "Project", 115)
         AddTextColumn(dgvRepos, "colStatus", "Status", 80)
-        AddTextColumn(dgvRepos, "colQueued", "Queued", 55)
+        AddTextColumn(dgvRepos, "colQueued", "Queued", 72)
         For Each c In InboxColumns
             AddTextColumn(dgvRepos, c.Column, c.Header, 50)
         Next
@@ -116,24 +160,26 @@ Partial Class MainForm
         AddButtonColumn(dgvRepos, "colActions", "Actions", "Actions ▾", 90)
 
         dgvWorkers.Columns.Clear()
-        AddTextColumn(dgvWorkers, "colSlot", "Slot", 45)
-        AddTextColumn(dgvWorkers, "colPid", "PID", 60)
+        AddTextColumn(dgvWorkers, "colSlot", "Slot", 42)
+        AddTextColumn(dgvWorkers, "colPid", "PID", 58)
+        AddTextColumn(dgvWorkers, "colWorkerAgent", "Provider", 95)
         AddTextColumn(dgvWorkers, "colWorkerRepo", "Project", 95)
-        AddTextColumn(dgvWorkers, "colWorkerTicket", "Ticket", 90)
-        AddTextColumn(dgvWorkers, "colWorkerTitle", "Title", 180)
-        AddTextColumn(dgvWorkers, "colElapsed", "Running", 80)
-        AddTextColumn(dgvWorkers, "colSeen", "Last seen", 120)
-        AddTextColumn(dgvWorkers, "colWorkerAlive", "State", 60)
+        AddTextColumn(dgvWorkers, "colWorkerTicket", "Ticket", 85)
+        AddTextColumn(dgvWorkers, "colWorkerTitle", "Title", 165)
+        AddTextColumn(dgvWorkers, "colElapsed", "Running", 75)
+        AddTextColumn(dgvWorkers, "colSeen", "Last seen", 110)
+        AddTextColumn(dgvWorkers, "colWorkerAlive", "State", 58)
 
         dgvPasses.Columns.Clear()
-        AddTextColumn(dgvPasses, "colTime", "Finished", 95)
-        AddTextColumn(dgvPasses, "colPassRepo", "Project", 90)
-        AddTextColumn(dgvPasses, "colPassTicket", "Ticket", 70)
-        AddTextColumn(dgvPasses, "colStatusMove", "Status", 140)
+        AddTextColumn(dgvPasses, "colTime", "Finished", 92)
+        AddTextColumn(dgvPasses, "colPassRepo", "Project", 88)
+        AddTextColumn(dgvPasses, "colPassTicket", "Ticket", 72)
+        AddTextColumn(dgvPasses, "colStatusMove", "Status", 135)
         AddTextColumn(dgvPasses, "colOutcome", "Outcome", 85)
-        AddTextColumn(dgvPasses, "colModel", "Model", 60)
-        AddTextColumn(dgvPasses, "colDur", "Sec", 50)
-        AddTextColumn(dgvPasses, "colExit", "Exit", 40)
+        AddTextColumn(dgvPasses, "colModel", "Model", 95)
+        AddTextColumn(dgvPasses, "colCost", "Cost", 58)
+        AddTextColumn(dgvPasses, "colDur", "Sec", 48)
+        AddTextColumn(dgvPasses, "colExit", "Exit", 38)
 
         dgvQueue.Columns.Clear()
         AddTextColumn(dgvQueue, "colQPackage", "Pkg", 45)
@@ -166,12 +212,24 @@ Partial Class MainForm
         AddHandler btnStop.Click, AddressOf BtnStop_Click
         AddHandler btnKill.Click, AddressOf BtnKill_Click
         AddHandler btnPause.Click, Async Sub()
-                                       LogConsole("Pausing: no worker launches a new pass, passes in flight finish ('pq pause')..")
-                                       Await RunOwnerVerbAsync(btnPause, "pause")
+                                       _pauseToggleBusy = True
+                                       Try
+                                           LogConsole("Pausing: no worker launches a new pass, passes in flight finish ('pq pause')..")
+                                           Await RunOwnerVerbAsync(btnPause, "pause")
+                                       Finally
+                                           _pauseToggleBusy = False
+                                           If Not IsDisposed Then RefreshAll()
+                                       End Try
                                    End Sub
         AddHandler btnResume.Click, Async Sub()
-                                        LogConsole("Resuming ('pq resume')..")
-                                        Await RunOwnerVerbAsync(btnResume, "resume")
+                                        _pauseToggleBusy = True
+                                        Try
+                                            LogConsole("Resuming ('pq resume')..")
+                                            Await RunOwnerVerbAsync(btnResume, "resume")
+                                        Finally
+                                            _pauseToggleBusy = False
+                                            If Not IsDisposed Then RefreshAll()
+                                        End Try
                                     End Sub
         AddHandler btnReport.Click, Async Sub()
                                         LogConsole("The last day in numbers ('pq report -Days 1')..")
@@ -195,14 +253,15 @@ Partial Class MainForm
         AddHandler btnArrange.Click, AddressOf BtnArrange_Click
         AddHandler btnUp.Click, Sub() MoveProjectAsync(-1)
         AddHandler btnDown.Click, Sub() MoveProjectAsync(1)
-        AddHandler btnPin.Click, Sub() SteerAsync("pin", requireTicket:=True)
+        AddHandler btnPin.Click, Sub() SteerAsync("pin", "Pin Top", requireTicket:=True)
         AddHandler btnRunNow.Click, Sub() RunNowAsync()
-        AddHandler btnHold.Click, Sub() SteerAsync("hold", requireTicket:=False)
-        AddHandler btnRelease.Click, Sub() SteerAsync("release", requireTicket:=False)
+        AddHandler btnHold.Click, Sub() SteerAsync("hold", "Hold", requireTicket:=False)
+        AddHandler btnRelease.Click, Sub() SteerAsync("release", "Release", requireTicket:=False)
 
         AddHandler dgvRepos.CellClick, AddressOf DgvRepos_CellClick
         AddHandler dgvRepos.CellMouseUp, AddressOf DgvRepos_CellMouseUp
         AddHandler dgvRepos.SelectionChanged, AddressOf DgvRepos_SelectionChanged
+        AddHandler dgvWorkers.CellMouseUp, AddressOf DgvWorkers_CellMouseUp
         AddHandler dgvWorkers.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvWorkers, e.RowIndex, "colWorkerRepo", "colWorkerTicket")
         AddHandler dgvPasses.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvPasses, e.RowIndex, "colPassRepo", "colPassTicket")
         AddHandler dgvQueue.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
@@ -217,16 +276,19 @@ Partial Class MainForm
         ' ticket written or moved in a repository since then shows up now.
         AddHandler btnRefreshNow.Click, Async Sub()
                                             Await RunLoggedAsync(btnRefreshNow, "sync")
-                                            RefreshInboxAsync()
-                                            RefreshReleasesAsync()
+                                            If IsDisposed Then Return
+                                            RefreshInboxAsync(force:=True)
+                                            RefreshReleasesAsync(force:=True)
                                         End Sub
         AddHandler chkAutoRefresh.CheckedChanged, Sub() tmrRefresh.Enabled = chkAutoRefresh.Checked
         AddHandler tmrRefresh.Tick, Sub()
                                         RefreshAll()
                                         _ticks += 1
                                         If _ticks Mod InboxEveryTicks = 0 Then
-                                            RefreshInboxAsync()
-                                            RefreshReleasesAsync()
+                                            RefreshInboxAsync(force:=False)
+                                            If tabLeft.SelectedTab Is _tabReleases OrElse PortfolioState.GetReleasesSourceStamp() <> _lastReleasesStamp Then
+                                                RefreshReleasesAsync(force:=False)
+                                            End If
                                         End If
                                     End Sub
 
@@ -239,7 +301,7 @@ Partial Class MainForm
             btnGuide.PerformClick()
             e.Handled = True
         ElseIf e.KeyCode = Keys.F5 Then
-            RefreshAll()
+            If btnRefreshNow.Enabled Then btnRefreshNow.PerformClick()
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.N Then
             btnNewSpec.PerformClick()
@@ -277,17 +339,20 @@ Partial Class MainForm
         UpdateThemeButtonText()
         ThemeService.ApplyTheme(Me)
         If _repoActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_repoActionMenu, ThemeService.Palette)
+        If _workerActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_workerActionMenu, ThemeService.Palette)
+        _lastPassesStamp = ""
+        _lastQueueStamp = ""
         RefreshAll()
         FillReleasesGrid()
     End Sub
 
     Private Sub BtnToggleConsole_Click(sender As Object, e As EventArgs)
         If _consoleCollapsed Then
-            pnlBottom.Height = Math.Max(_consoleExpandedHeight, 180)
+            pnlBottom.Height = Math.Max(_consoleExpandedHeight, UiState.MinConsoleExpandedHeight)
             btnToggleConsole.Text = "▼ Console"
             _consoleCollapsed = False
         Else
-            _consoleExpandedHeight = Math.Max(pnlBottom.Height, 180)
+            _consoleExpandedHeight = Math.Max(pnlBottom.Height, UiState.MinConsoleExpandedHeight)
             pnlBottom.Height = pnlBottomBar.Height
             btnToggleConsole.Text = "▲ Console"
             _consoleCollapsed = True
@@ -296,7 +361,7 @@ Partial Class MainForm
 
     Private Sub SplBottom_SplitterMoved(sender As Object, e As SplitterEventArgs)
         If Not _consoleCollapsed AndAlso pnlBottom.Height > pnlBottomBar.Height + 20 Then
-            _consoleExpandedHeight = pnlBottom.Height
+            _consoleExpandedHeight = Math.Max(UiState.MinConsoleExpandedHeight, pnlBottom.Height)
         End If
     End Sub
 
@@ -317,6 +382,20 @@ Partial Class MainForm
         txtConsole.ScrollToCaret()
     End Sub
 
+    Private Shared Function FormatAgentModel(agent As String, model As String) As String
+        If agent <> "" AndAlso model <> "" Then Return $"{agent}/{model}"
+        Return If(model <> "", model, agent)
+    End Function
+
+    Private Shared Function PassOutcomeColor(outcome As String, moved As Boolean, p As ThemePalette) As Color
+        Select Case PortfolioState.ClassifyPassOutcome(outcome, moved)
+            Case "success" : Return p.StatusSuccess
+            Case "warning" : Return p.StatusWarning
+            Case "neutral" : Return p.TextMuted
+            Case Else : Return p.StatusDanger
+        End Select
+    End Function
+
     Public Sub RefreshAll()
         If _isRefreshing Then Return
         _isRefreshing = True
@@ -328,26 +407,48 @@ Partial Class MainForm
             Dim queue = PortfolioState.ReadQueue()
             Dim repos = PortfolioState.GetRepos(queue)
             _repos = repos
+            Dim isDarkNow = ThemeService.IsDark
+            Dim themeSame = _lastGridThemeDark.HasValue AndAlso _lastGridThemeDark.Value = isDarkNow
+            _lastGridThemeDark = isDarkNow
             Dim p = ThemeService.Palette
 
-            ' 1. Banner
-            If stopInfo.Present AndAlso liveCount > 0 Then
-                pnlBanner.BackColor = Color.FromArgb(140, 30, 30)
-                lblStatus.Text = $"🛑 STOP ({stopInfo.Level}) - draining {liveCount} worker(s).."
-            ElseIf stopInfo.Present Then
-                pnlBanner.BackColor = Color.FromArgb(90, 40, 40)
-                lblStatus.Text = $"⏹ STOPPED ({stopInfo.Level}) - the next start clears it"
-            ElseIf liveCount > 0 Then
-                pnlBanner.BackColor = Color.FromArgb(20, 90, 45)
-                lblStatus.Text = $"🟢 ACTIVE - {liveCount} worker(s) running"
-            Else
-                pnlBanner.BackColor = If(ThemeService.IsDark, Color.FromArgb(22, 27, 34), Color.FromArgb(33, 43, 54))
-                lblStatus.Text = "⚪ IDLE - no worker running"
+            ' 1. Banner and Pause/Resume controls
+            If Not _pauseToggleBusy Then
+                btnPause.Enabled = Not stopInfo.Paused
+                btnResume.Enabled = stopInfo.Paused
             End If
 
-            ' 1b. Who spends tokens now: the provider order, with a provider marked while its usage limit is spent
-            Dim providerLine = PortfolioState.GetProviderLine()
-            Me.Text = If(providerLine = "", _baseTitle, $"{_baseTitle}  |  Providers: {providerLine}")
+            Dim pauseSuffix = If(stopInfo.Paused, "  [PAUSED]", "")
+            Dim targetCountSuffix = If(stopInfo.TargetStops.Count > 0, $"  [+{stopInfo.TargetStops.Count} target stop]", "")
+            If stopInfo.Present AndAlso liveCount > 0 Then
+                pnlBanner.BackColor = Color.FromArgb(140, 30, 30)
+                lblStatus.Text = $"🛑 STOP ({stopInfo.Level}) - draining {liveCount} worker(s)..{pauseSuffix}{targetCountSuffix}"
+            ElseIf stopInfo.Present Then
+                pnlBanner.BackColor = Color.FromArgb(90, 40, 40)
+                lblStatus.Text = $"⏹ STOPPED ({stopInfo.Level}) - the next start clears it{pauseSuffix}{targetCountSuffix}"
+            ElseIf stopInfo.Paused Then
+                pnlBanner.BackColor = Color.FromArgb(145, 92, 10)
+                lblStatus.Text = $"⏸ PAUSED - {If(liveCount > 0, $"{liveCount} worker(s) finishing pass", "no new passes ('pq resume' continues)")}{targetCountSuffix}"
+            ElseIf liveCount > 0 Then
+                pnlBanner.BackColor = Color.FromArgb(20, 90, 45)
+                lblStatus.Text = $"🟢 ACTIVE - {liveCount} worker(s) running{targetCountSuffix}"
+            Else
+                pnlBanner.BackColor = If(isDarkNow, Color.FromArgb(22, 27, 34), Color.FromArgb(33, 43, 54))
+                lblStatus.Text = $"⚪ IDLE - no worker running{targetCountSuffix}"
+            End If
+
+            ' 1b. Who spends tokens now: compact in caption to prevent clipping, full chain in tooltips
+            Dim providerCompact = PortfolioState.GetProviderLine(compact:=True)
+            Dim providerFull = PortfolioState.GetProviderLine(compact:=False)
+            Me.Text = If(providerCompact = "", _baseTitle, $"{_baseTitle}  |  Providers: {providerCompact}")
+            Dim statusTip As New StringBuilder()
+            statusTip.Append(lblStatus.Text)
+            If stopInfo.TargetStops.Count > 0 Then statusTip.AppendLine().Append("Targeted stops: ").Append(stopInfo.TargetSummary())
+            If providerFull <> "" Then statusTip.AppendLine().Append("Providers: ").Append(providerFull)
+            tipMain.SetToolTip(lblStatus, statusTip.ToString())
+            If providerFull <> "" Then
+                tipMain.SetToolTip(btnProviders, $"Chooses which model providers spend tokens and in what order ('pq agents').{Environment.NewLine}Current: {providerFull}")
+            End If
 
             ' 1c. The questions of every project, from the last inbox reading ("?" until it is read)
             btnAnswer.Text = If(_inbox IsNot Nothing AndAlso _inbox.Ok, $"❓ Answer questions ({_inbox.Total("questions")})", "❓ Answer questions (?)")
@@ -362,68 +463,102 @@ Partial Class MainForm
                     $"Queue top: {top.Target}{If(top.Status <> "", $"  ({top.Status})", "")}   - Dry-Run for pq's exact plan")
             End If
 
-            ' 3. Workers
-            Dim workersScroll = FirstVisibleRow(dgvWorkers)
+            ' 3. Workers (live elapsed/last-seen counters update each tick)
+            Dim workersState = SaveGridState(dgvWorkers, "colSlot")
             dgvWorkers.Rows.Clear()
             For Each w In workers
-                Dim idx = dgvWorkers.Rows.Add(w.Slot, w.Pid, w.Repository, w.Ticket, w.Title, w.Elapsed, w.LastSeenText, If(w.Alive, "Alive", "Dead"))
+                Dim repoText = w.Repository
+                Dim ticketText = w.Ticket
+                If repoText = "" AndAlso w.DrainCarry <> "" Then
+                    Dim colon = w.DrainCarry.IndexOf(":"c)
+                    If colon > 0 Then
+                        repoText = w.DrainCarry.Substring(0, colon)
+                        ticketText = w.DrainCarry.Substring(colon + 1)
+                    End If
+                End If
+                Dim idx = dgvWorkers.Rows.Add(w.Slot, w.Pid, FormatAgentModel(w.Agent, w.Model), repoText, ticketText, w.Title, w.Elapsed, w.LastSeenText, If(w.Alive, "Alive", "Dead"))
+                Dim wRow = dgvWorkers.Rows(idx)
+                wRow.Tag = w
                 If w.Alive Then
-                    dgvWorkers.Rows(idx).DefaultCellStyle.ForeColor = p.StatusSuccess
-                    dgvWorkers.Rows(idx).DefaultCellStyle.Font = _boldWorkers
+                    wRow.DefaultCellStyle.ForeColor = p.StatusSuccess
+                    wRow.DefaultCellStyle.Font = _boldWorkers
                 Else
-                    dgvWorkers.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
+                    wRow.DefaultCellStyle.ForeColor = p.TextMuted
                 End If
             Next
-            RestoreScroll(dgvWorkers, workersScroll)
+            RestoreGridState(dgvWorkers, workersState, "colSlot")
 
-            ' 4. Passes, newest first
-            Dim passesScroll = FirstVisibleRow(dgvPasses)
-            dgvPasses.Rows.Clear()
-            For Each pass In PortfolioState.GetRecentPasses(25)
-                Dim finTime = pass.FinishedAt
-                If finTime.Length >= 16 Then finTime = finTime.Substring(5, 11).Replace("T", " ")
-                Dim move = If(pass.StatusBefore = "" AndAlso pass.StatusAfter = "", "", $"{pass.StatusBefore} → {pass.StatusAfter}")
-                Dim idx = dgvPasses.Rows.Add(finTime, pass.Repo, pass.Id, move, pass.Outcome, pass.Model, Math.Round(pass.Seconds, 1), pass.ExitCode)
-                Dim outcomeColor = If(pass.Outcome = "ok" OrElse pass.Moved, p.StatusSuccess, If(pass.Outcome = "unmoved", p.StatusWarning, p.StatusDanger))
-                dgvPasses.Rows(idx).Cells("colOutcome").Style.ForeColor = outcomeColor
-            Next
-            RestoreScroll(dgvPasses, passesScroll)
+            ' 4. Passes, newest first - rebuilt only when runs.jsonl or theme changed
+            Dim passesStamp = PortfolioState.GetRecentPassesStamp()
+            If passesStamp <> _lastPassesStamp OrElse Not themeSame Then
+                _lastPassesStamp = passesStamp
+                Dim passesState = SaveGridState(dgvPasses, "colTime", "colPassTicket")
+                dgvPasses.Rows.Clear()
+                For Each pass In PortfolioState.GetRecentPasses(25)
+                    Dim finTime = pass.FinishedAt
+                    If finTime.Length >= 16 Then finTime = finTime.Substring(5, 11).Replace("T", " ")
+                    Dim move = If(pass.StatusBefore = "" AndAlso pass.StatusAfter = "", "", $"{pass.StatusBefore} → {pass.StatusAfter}")
+                    Dim costText = If(pass.CostUsd.HasValue, $"${pass.CostUsd.Value.ToString("0.00", CultureInfo.InvariantCulture)}", "")
+                    Dim idx = dgvPasses.Rows.Add(finTime, pass.Repo, pass.Id, move, pass.Outcome, FormatAgentModel(pass.Agent, pass.Model), costText, Math.Round(pass.Seconds, 1), pass.ExitCode)
+                    Dim pRow = dgvPasses.Rows(idx)
+                    pRow.Cells("colOutcome").Style.ForeColor = PassOutcomeColor(pass.Outcome, pass.Moved, p)
+                    If pass.Complexity <> "" OrElse pass.CostUsd.HasValue Then
+                        pRow.Cells("colModel").ToolTipText = $"agent={pass.Agent} model={pass.Model}" &
+                            If(pass.Complexity <> "", $" complexity={pass.Complexity}", "") &
+                            If(pass.CostUsd.HasValue, $" est=${pass.CostUsd.Value.ToString("0.0000", CultureInfo.InvariantCulture)}", "")
+                    End If
+                Next
+                RestoreGridState(dgvPasses, passesState, "colTime", "colPassTicket")
+            End If
 
-            ' 4b. The queue file's ticket rows, in the order the runner reads them, then the held ones
-            Dim queueScroll = FirstVisibleRow(dgvQueue)
-            dgvQueue.Rows.Clear()
-            For Each q In queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(queue.Held.Select(Function(r) (Row:=r, Held:=True)))
-                Dim pkg = If(q.Row.Package = PortfolioState.Unscheduled, "--", If(q.Row.Package < 0, "", CStr(q.Row.Package)))
-                Dim idx = dgvQueue.Rows.Add(pkg, q.Row.Repo, If(q.Row.Id, ""), q.Row.Status, If(q.Held, "held", ""))
-                If q.Row.Id Is Nothing Then
-                    dgvQueue.Rows(idx).Cells("colQTicket").ToolTipText = "a project row: every ticket of the project, in its own order - no single spec to open"
-                End If
-                If q.Held Then dgvQueue.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
-            Next
-            RestoreScroll(dgvQueue, queueScroll)
+            ' 4b. The queue file's ticket rows - rebuilt only when PORTFOLIO_QUEUE.md or theme changed
+            If queue.Stamp <> _lastQueueStamp OrElse Not themeSame Then
+                _lastQueueStamp = queue.Stamp
+                Dim queueState = SaveGridState(dgvQueue, "colQRepo", "colQTicket")
+                dgvQueue.Rows.Clear()
+                For Each q In queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(queue.Held.Select(Function(r) (Row:=r, Held:=True)))
+                    Dim pkg = If(q.Row.Package = PortfolioState.Unscheduled, "--", If(q.Row.Package < 0, "", CStr(q.Row.Package)))
+                    Dim idx = dgvQueue.Rows.Add(pkg, q.Row.Repo, If(q.Row.Id, ""), q.Row.Status, If(q.Held, "held", ""))
+                    If q.Row.Id Is Nothing Then
+                        dgvQueue.Rows(idx).Cells("colQTicket").ToolTipText = "a project row: every ticket of the project, in its own order - no single spec to open"
+                    End If
+                    If q.Held Then dgvQueue.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
+                Next
+                RestoreGridState(dgvQueue, queueState, "colQRepo", "colQTicket")
+            End If
 
             ' 5. Repositories
-            Dim selKey = SelectedRepoKey()
-            Dim reposScroll = FirstVisibleRow(dgvRepos)
+            Dim reposState = SaveGridState(dgvRepos, "colKey")
             Dim releaseMap = BuildReleaseLookup()
             dgvRepos.Rows.Clear()
-            Dim selIdx = -1
             For Each r In repos
                 Dim statusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
+                Dim queuedText = ""
+                If r.RunnableRows > 0 AndAlso r.IdleRows > 0 Then
+                    queuedText = $"{r.RunnableRows} (+{r.IdleRows} idle)"
+                ElseIf r.IdleRows > 0 Then
+                    queuedText = $"0 ({r.IdleRows} idle)"
+                ElseIf r.RunnableRows > 0 Then
+                    queuedText = CStr(r.RunnableRows)
+                End If
+
                 Dim idx = dgvRepos.Rows.Add()
                 Dim row = dgvRepos.Rows(idx)
                 row.Cells("colOrder").Value = idx + 1
                 row.Cells("colKey").Value = r.Key
                 row.Cells("colStatus").Value = statusText
-                row.Cells("colQueued").Value = If(r.RunnableRows > 0, CStr(r.RunnableRows), "")
+                row.Cells("colQueued").Value = queuedText
+                If r.RunnableRows = 0 AndAlso r.IdleRows > 0 Then
+                    row.Cells("colQueued").Style.ForeColor = p.StatusWarning
+                End If
                 row.Tag = r
                 row.Cells("colKey").ToolTipText = r.Path
                 row.Cells("colQueued").ToolTipText = $"{r.RunnableRows} the runner would take, of {r.QueuedRows} rows in the queue file (blocked, idle-held, held and unknown rows are not taken)" &
-                    If(r.IdleRows > 0, $"; {r.IdleRows} idle-held: the last runs of each ended without moving its status, so the runner passes it over until a run of it moves the status (naming the ticket runs it anyway)", "")
+                    If(r.IdleRows > 0, $"; {r.IdleRows} idle-held: passed over until edited or moved (click cell to list in console)", "")
                 FillInboxCells(row, r.Key, p)
                 FillRepoReleaseCells(row, releaseMap, r.Key, p)
                 row.Cells("colOrder").ToolTipText = $"rank {r.Rank}"
-                row.Cells("colActions").ToolTipText = $"Actions for '{r.Key}': Quiz, New spec, Ticket queue, VS Code, Claude, Start worker"
+                row.Cells("colActions").ToolTipText = $"Actions for '{r.Key}': Quiz, New spec, Ticket queue, Explorer, VS Code, Claude, Hold/Release, Start worker"
 
                 Dim statusCell = row.Cells("colStatus")
                 If r.IsHeld Then
@@ -438,15 +573,8 @@ Partial Class MainForm
                     statusCell.Style.ForeColor = p.StatusDanger
                     statusCell.ToolTipText = "No permission mode is configured; worker start refuses. Set permissionMode in the registry."
                 End If
-
-                If r.Key.Equals(selKey, StringComparison.Ordinal) Then selIdx = idx
             Next
-            dgvRepos.ClearSelection()
-            If selIdx >= 0 Then
-                dgvRepos.Rows(selIdx).Selected = True
-                dgvRepos.CurrentCell = dgvRepos.Rows(selIdx).Cells(0)
-            End If
-            RestoreScroll(dgvRepos, reposScroll)
+            RestoreGridState(dgvRepos, reposState, "colKey")
         Catch ex As Exception
             LogConsole($"Refresh error: {ex.Message}")
         Finally
@@ -455,7 +583,7 @@ Partial Class MainForm
     End Sub
 
     ' The five counts of one project; '?' wherever the inbox could not say: not read yet, the read failed, or pq
-    ' skipped the project. A zero stays empty, as in the Queued column.
+    ' skipped the project. A zero stays empty, unless Chain carries unaccepted Implemented blockers (CANONR-0243).
     Private Sub FillInboxCells(row As DataGridViewRow, repoKey As String, p As ThemePalette)
         Dim reason As String = Nothing
         If _inbox Is Nothing Then
@@ -474,14 +602,32 @@ Partial Class MainForm
                 Continue For
             End If
             Dim n = _inbox.Tickets(repoKey, c.Kind).Count
-            cell.Value = If(n > 0, CStr(n), "")
-            cell.ToolTipText = $"{n} {c.Meaning}; read {_inbox.ReadAt:HH:mm:ss}" & If(n > 0, " - click to list them in the console", "")
-            If n > 0 Then cell.Style.ForeColor = p.StatusWarning
+            Dim unaccCount = If(c.Kind = "chain", _inbox.UnacceptedFor(repoKey).Count, 0)
+            If n > 0 AndAlso unaccCount > 0 Then
+                cell.Value = $"{n}+{unaccCount}"
+            ElseIf n > 0 Then
+                cell.Value = CStr(n)
+            ElseIf unaccCount > 0 Then
+                cell.Value = $"+{unaccCount}"
+            Else
+                cell.Value = ""
+            End If
+            Dim tip = $"{n} {c.Meaning}"
+            If unaccCount > 0 Then tip &= $"; +{unaccCount} held only by unaccepted Implemented blocker(s)"
+            tip &= $"; read {_inbox.ReadAt:HH:mm:ss}"
+            If n > 0 OrElse unaccCount > 0 Then
+                tip &= " - click to list them in the console"
+                cell.Style.ForeColor = p.StatusWarning
+            End If
+            cell.ToolTipText = tip
         Next
     End Sub
 
-    Private Async Sub RefreshInboxAsync()
+    Private Async Sub RefreshInboxAsync(Optional force As Boolean = False)
         If _isInboxBusy Then Return
+        Dim currentStamp = PortfolioState.GetInboxSourceStamp()
+        If Not force AndAlso _inbox IsNot Nothing AndAlso _inbox.Ok AndAlso currentStamp = _lastInboxStamp Then Return
+
         _isInboxBusy = True
         Try
             Dim res = Await PqCli.RunSilentAsync("inbox", "-Json")
@@ -498,8 +644,19 @@ Partial Class MainForm
             End If
             ' A failure is logged once when it starts, not every minute it lasts.
             If Not snap.Ok AndAlso (_inbox Is Nothing OrElse _inbox.Ok) Then LogConsole(snap.ErrorText)
-            If snap.Ok AndAlso snap.Skipped.Count > 0 AndAlso (_inbox Is Nothing OrElse Not _inbox.Ok OrElse _inbox.Skipped.Count <> snap.Skipped.Count) Then
-                LogConsole("pq inbox skipped: " & String.Join("; ", snap.Skipped.Select(Function(kv) $"{kv.Key} - {kv.Value}")))
+            If snap.Ok Then
+                _lastInboxStamp = currentStamp
+                If snap.Skipped.Count > 0 AndAlso (_inbox Is Nothing OrElse Not _inbox.Ok OrElse _inbox.Skipped.Count <> snap.Skipped.Count) Then
+                    LogConsole("pq inbox skipped: " & String.Join("; ", snap.Skipped.Select(Function(kv) $"{kv.Key} - {kv.Value}")))
+                End If
+                If snap.Unaccepted.Count > 0 AndAlso snap.Unaccepted.Count <> _lastUnacceptedCount Then
+                    LogConsole($"pq inbox: {snap.Unaccepted.Count} ticket(s) held only by unaccepted Implemented blocker(s) - click Chain on the project row to inspect.")
+                End If
+                If snap.Stalled.Count > 0 AndAlso snap.Stalled.Count <> _lastStalledCount Then
+                    LogConsole($"pq inbox: {snap.Stalled.Count} stalled [idle] ticket(s) passed over by automatic ranking - click Queued on the project row to inspect.")
+                End If
+                _lastUnacceptedCount = snap.Unaccepted.Count
+                _lastStalledCount = snap.Stalled.Count
             End If
             _inbox = snap
         Finally
@@ -520,33 +677,99 @@ Partial Class MainForm
             Return
         End If
         Dim list = _inbox.Tickets(r.Key, c.Kind)
-        If list.Count = 0 Then
+        Dim unacc = If(c.Kind = "chain", _inbox.UnacceptedFor(r.Key), New List(Of InboxTicket)())
+        If list.Count = 0 AndAlso unacc.Count = 0 Then
             LogConsole($"{c.Header} of '{r.Key}': nothing {c.Meaning}.")
             Return
         End If
-        Dim clearCmd As String = Nothing
-        _inbox.Clear.TryGetValue(c.Kind, clearCmd)
         Dim sb As New StringBuilder()
-        sb.Append($"{c.Header} of '{r.Key}': {list.Count} {c.Meaning}")
-        If Not String.IsNullOrEmpty(clearCmd) Then sb.Append($" - clear: {clearCmd}")
-        For Each t In list
+        If list.Count > 0 Then
+            Dim clearCmd As String = Nothing
+            _inbox.Clear.TryGetValue(c.Kind, clearCmd)
+            sb.Append($"{c.Header} of '{r.Key}': {list.Count} {c.Meaning}")
+            If Not String.IsNullOrEmpty(clearCmd) Then sb.Append($" - clear: {clearCmd}")
+            For Each t In list
+                sb.AppendLine()
+                sb.Append($"  {t.Repo}:{t.Id}")
+                If t.WaitsOn <> "" Then sb.Append($"  waits on {t.WaitsOn}")
+                If t.Age <> "" Then sb.Append($"  age {t.Age}")
+                If t.Note <> "" Then sb.Append("  " & If(t.Note.Length > 100, t.Note.Substring(0, 100) & "..", t.Note))
+            Next
+        End If
+        If unacc.Count > 0 Then
+            If sb.Length > 0 Then sb.AppendLine()
+            sb.Append($"Unaccepted Implemented blockers in '{r.Key}': {unacc.Count}")
+            If _inbox.UnacceptedClear <> "" Then sb.Append($" - clear: {_inbox.UnacceptedClear}")
+            For Each u In unacc
+                sb.AppendLine()
+                sb.Append($"  {u.Repo}:{u.Id}")
+                If u.Age <> "" Then sb.Append($"  age {u.Age}")
+                If u.Note <> "" Then sb.Append($"  {u.Note}")
+            Next
+        End If
+        LogConsole(sb.ToString())
+    End Sub
+
+    Private Sub ListRepoQueued(r As RepoInfo)
+        Dim queue = PortfolioState.ReadQueue()
+        Dim heldTickets As New HashSet(Of String)(queue.Held.Where(Function(x) x.Id IsNot Nothing).Select(Function(x) x.Target), StringComparer.Ordinal)
+        Dim rows = queue.Rows.Where(Function(x) String.Equals(x.Repo, r.Key, StringComparison.Ordinal) AndAlso PortfolioState.IsRunnable(x) AndAlso Not heldTickets.Contains(x.Target)).ToList()
+        If rows.Count = 0 Then
+            LogConsole($"Queued of '{r.Key}': 0 runnable or idle-held ticket rows ({r.QueuedRows} total row(s) in PORTFOLIO_QUEUE.md).")
+            Return
+        End If
+        Dim sb As New StringBuilder()
+        sb.Append($"Queued of '{r.Key}': {r.RunnableRows} runnable, {r.IdleRows} idle-held (clear idle hold with '/sa {r.Key}:<id>' or edit the spec)")
+        For Each q In rows
+            Dim isIdle = r.IdleIds.Contains(q.Id)
             sb.AppendLine()
-            sb.Append($"  {t.Repo}:{t.Id}")
-            If t.WaitsOn <> "" Then sb.Append($"  waits on {t.WaitsOn}")
-            If t.Age <> "" Then sb.Append($"  age {t.Age}")
-            If t.Note <> "" Then sb.Append("  " & If(t.Note.Length > 100, t.Note.Substring(0, 100) & "..", t.Note))
+            sb.Append($"  {q.Target}  {q.Status}{If(isIdle, "  [idle-held]", "")}")
         Next
         LogConsole(sb.ToString())
     End Sub
 
-    Private Shared Function FirstVisibleRow(grid As DataGridView) As Integer
-        Return If(grid.Rows.Count > 0, grid.FirstDisplayedScrollingRowIndex, -1)
+    Private Shared Function RowIdentity(row As DataGridViewRow, keyColumn As String, secondaryKeyColumn As String) As String
+        Dim primary = If(row.Cells(keyColumn).Value?.ToString(), "")
+        If String.IsNullOrEmpty(secondaryKeyColumn) Then Return primary
+        Dim secondary = If(row.Cells(secondaryKeyColumn).Value?.ToString(), "")
+        Return $"{primary}|{secondary}"
     End Function
 
-    Private Shared Sub RestoreScroll(grid As DataGridView, index As Integer)
-        If index >= 0 AndAlso index < grid.Rows.Count Then
+    Private Shared Function SaveGridState(grid As DataGridView, keyColumn As String, Optional secondaryKeyColumn As String = Nothing) As GridViewState
+        Dim st As New GridViewState With {
+            .FirstRow = If(grid.Rows.Count > 0, grid.FirstDisplayedScrollingRowIndex, -1),
+            .HorizOffset = grid.HorizontalScrollingOffset,
+            .SelectedKey = ""
+        }
+        If grid.SelectedRows.Count > 0 Then
+            st.SelectedKey = RowIdentity(grid.SelectedRows(0), keyColumn, secondaryKeyColumn)
+        End If
+        Return st
+    End Function
+
+    Private Shared Sub RestoreGridState(grid As DataGridView, state As GridViewState, keyColumn As String, Optional secondaryKeyColumn As String = Nothing)
+        grid.ClearSelection()
+        If Not String.IsNullOrEmpty(state.SelectedKey) Then
+            For i = 0 To grid.Rows.Count - 1
+                If String.Equals(RowIdentity(grid.Rows(i), keyColumn, secondaryKeyColumn), state.SelectedKey, StringComparison.Ordinal) Then
+                    grid.Rows(i).Selected = True
+                    Try
+                        grid.CurrentCell = grid.Rows(i).Cells(0)
+                    Catch
+                    End Try
+                    Exit For
+                End If
+            Next
+        End If
+        If state.FirstRow >= 0 AndAlso state.FirstRow < grid.Rows.Count Then
             Try
-                grid.FirstDisplayedScrollingRowIndex = index
+                grid.FirstDisplayedScrollingRowIndex = state.FirstRow
+            Catch
+            End Try
+        End If
+        If state.HorizOffset > 0 Then
+            Try
+                grid.HorizontalScrollingOffset = state.HorizOffset
             Catch
             End Try
         End If
@@ -579,6 +802,7 @@ Partial Class MainForm
 
         Try
             Dim res = Await PqCli.RunSilentAsync(arguments)
+            If IsDisposed Then Return res
             Dim verb = String.Join(" ", arguments)
             If res.Success Then
                 LogConsole(If(res.Output.Trim() = "", $"pq {verb}: done", res.Output))
@@ -588,16 +812,18 @@ Partial Class MainForm
             Return res
         Finally
             _isCliBusy = False
-            Me.Cursor = oldCursor
-            If button IsNot Nothing Then button.Enabled = True
-            RefreshAll()
+            If Not IsDisposed Then
+                Me.Cursor = oldCursor
+                If button IsNot Nothing Then button.Enabled = True
+                RefreshAll()
+            End If
         End Try
     End Function
 
     ' The owner's controls run outside _isCliBusy: a dry-run or a status takes minutes, and Stop must not wait for it.
     ' Only the clicked button is held, so one control cannot be fired twice while its own command runs.
     Private Async Function RunOwnerVerbAsync(button As Button, ParamArray arguments As String()) As Task
-        button.Enabled = False
+        If button IsNot Nothing Then button.Enabled = False
         Try
             Dim res = Await PqCli.RunSilentAsync(arguments)
             If IsDisposed Then Return
@@ -609,7 +835,7 @@ Partial Class MainForm
             End If
         Finally
             If Not IsDisposed Then
-                button.Enabled = True
+                If button IsNot Nothing Then button.Enabled = True
                 RefreshAll()
             End If
         End Try
@@ -651,6 +877,7 @@ Partial Class MainForm
             If dlg.ShowDialog(Me) = DialogResult.OK Then
                 LogConsole(dlg.ResultText)
                 RefreshAll()
+                RefreshInboxAsync(force:=False)
             End If
         End Using
     End Sub
@@ -721,14 +948,17 @@ Partial Class MainForm
         pnlSteer.Enabled = False
         Try
             Dim res = Await PqCli.RunSilentAsync("rank", "-Order", String.Join(",", keys))
+            If IsDisposed Then Return
             If res.Success Then
                 LogConsole($"Project order: {moved} is now #{[to] + 1}. Arrange lines PORTFOLIO_QUEUE.md up by it.")
             Else
                 LogConsole($"pq rank failed (exit {res.ExitCode}): {res.Message}")
             End If
         Finally
-            pnlSteer.Enabled = True
-            RefreshAll()
+            If Not IsDisposed Then
+                pnlSteer.Enabled = True
+                RefreshAll()
+            End If
         End Try
     End Sub
 
@@ -737,60 +967,62 @@ Partial Class MainForm
         Await RunLoggedAsync(btnArrange, "arrange")
     End Sub
 
-    Private Async Sub SteerAsync(verb As String, requireTicket As Boolean)
+    ' Shared target resolver for Pin Top, Run now, Hold, and Release: accepts 'repo:ticket', a registered 'repo'
+    ' (when requireTicket is False), or a bare ticket id resolved against the selected project.
+    Private Function ResolveSteerTarget(verbTitle As String, requireTicket As Boolean) As String
         Dim target = txtSteer.Text.Trim()
         If target = "" Then
-            MessageBox.Show(Me, "Enter a target: 'repo' or 'repo:ticket' (select a project, or double-click a worker or a pass).",
-                            verb, MessageBoxButtons.OK, MessageBoxIcon.Information)
-            Return
-        End If
-        If requireTicket AndAlso Not target.Contains(":"c) Then
-            MessageBox.Show(Me, $"pq pin takes one ticket, 'repo:ticket' - '{target}' names a whole project.",
-                            verb, MessageBoxButtons.OK, MessageBoxIcon.Information)
-            Return
-        End If
-        pnlSteer.Enabled = False
-        Try
-            Await RunLoggedAsync(Nothing, verb, target)
-        Finally
-            pnlSteer.Enabled = True
-        End Try
-    End Sub
-
-    ' Run now takes 'repo:ticket' like Pin Top, plus a bare ticket id resolved against the selected project.
-    ' Returns "" after telling the user why the steer box is not a runnable target.
-    Private Function ResolveRunNowTarget() As String
-        Dim target = txtSteer.Text.Trim()
-        If target = "" Then
-            MessageBox.Show(Me, "Enter a ticket: 'repo:ticket', or a ticket id with a project selected (select a project, or double-click a worker or a pass).",
-                            "Run now", MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Dim hint = If(requireTicket,
+                "Enter a ticket: 'repo:ticket', or a ticket id with a project selected (select a project, or double-click a worker or a pass).",
+                "Enter a target: 'repo', 'repo:ticket', or a ticket id with a project selected.")
+            MessageBox.Show(Me, hint, verbTitle, MessageBoxButtons.OK, MessageBoxIcon.Information)
             Return ""
         End If
         If Not target.Contains(":"c) Then
             Dim bare = target
-            Dim isProject = dgvRepos.Rows.Cast(Of DataGridViewRow)().Any(Function(r) String.Equals(CStr(r.Cells("colKey").Value), bare, StringComparison.Ordinal))
-            Dim selected = SelectedRepoKey()
+            Dim isProject = _repos.Any(Function(r) String.Equals(r.Key, bare, StringComparison.Ordinal)) OrElse
+                            dgvRepos.Rows.Cast(Of DataGridViewRow)().Any(Function(r) String.Equals(CStr(r.Cells("colKey").Value), bare, StringComparison.Ordinal))
             If isProject Then
-                MessageBox.Show(Me, $"Run now takes one ticket, 'repo:ticket' - '{target}' names a whole project. Use 'Actions -> Start worker here' on its row to work a project.",
-                                "Run now", MessageBoxButtons.OK, MessageBoxIcon.Information)
-                Return ""
+                If requireTicket Then
+                    MessageBox.Show(Me, $"{verbTitle} takes one ticket, 'repo:ticket' - '{target}' names a whole project.",
+                                    verbTitle, MessageBoxButtons.OK, MessageBoxIcon.Information)
+                    Return ""
+                End If
+                Return bare
             End If
+            Dim selected = SelectedRepoKey()
             If selected = "" Then
-                MessageBox.Show(Me, $"'{target}' has no project - use 'repo:ticket', or select a project first.",
-                                "Run now", MessageBoxButtons.OK, MessageBoxIcon.Information)
+                MessageBox.Show(Me, $"'{target}' is not a registered project key - use 'repo:ticket', or select a project first.",
+                                verbTitle, MessageBoxButtons.OK, MessageBoxIcon.Information)
                 Return ""
             End If
             target = $"{selected}:{target}"
         End If
         Dim colon = target.IndexOf(":"c)
         If colon <= 0 OrElse colon = target.Length - 1 OrElse target.IndexOf(":"c, colon + 1) >= 0 OrElse target.Contains(" "c) Then
-            MessageBox.Show(Me, $"'{target}' is not a ticket target - use 'repo:ticket', for example 'fms-web:S0028'.",
-                            "Run now", MessageBoxButtons.OK, MessageBoxIcon.Information)
+            MessageBox.Show(Me, $"'{target}' is not a valid target - use 'repo:ticket', for example 'fms-web:S0028'.",
+                            verbTitle, MessageBoxButtons.OK, MessageBoxIcon.Information)
             Return ""
         End If
         txtSteer.Text = target
         Return target
     End Function
+
+    Private Async Sub SteerAsync(verb As String, verbTitle As String, requireTicket As Boolean)
+        Dim target = ResolveSteerTarget(verbTitle, requireTicket)
+        If target = "" Then Return
+        pnlSteer.Enabled = False
+        Try
+            Await RunLoggedAsync(Nothing, verb, target)
+        Finally
+            If Not IsDisposed Then pnlSteer.Enabled = True
+        End Try
+    End Sub
+
+    Private Async Sub SteerRepoDirectAsync(verb As String, repoKey As String)
+        If String.IsNullOrWhiteSpace(repoKey) Then Return
+        Await RunLoggedAsync(Nothing, verb, repoKey)
+    End Sub
 
     ' 'pq start -Ticket repo:id' is one pass on exactly that ticket, then pq exits, so the panel waits for it. A pass
     ' takes minutes: it runs hidden and outside _isCliBusy (Stop and the steering verbs stay usable), and only this
@@ -802,7 +1034,7 @@ Partial Class MainForm
             LogConsole("A Run now pass is already executing, please wait..")
             Return
         End If
-        Dim target = ResolveRunNowTarget()
+        Dim target = ResolveSteerTarget("Run now", requireTicket:=True)
         If target = "" Then Return
 
         _isRunNowBusy = True
@@ -896,6 +1128,8 @@ Partial Class MainForm
 
         Dim column = dgvRepos.Columns(e.ColumnIndex).Name
         Select Case column
+            Case "colQueued"
+                ListRepoQueued(r)
             Case "colAsk", "colTest", "colOutside", "colChain", "colUnbuilt"
                 ListInbox(r, column)
             Case "colActions"
@@ -915,6 +1149,47 @@ Partial Class MainForm
         Dim r = TryCast(dgvRepos.Rows(e.RowIndex).Tag, RepoInfo)
         If r Is Nothing Then Return
         ShowRepoActionsMenu(r, Cursor.Position)
+    End Sub
+
+    Private Sub DgvWorkers_CellMouseUp(sender As Object, e As DataGridViewCellMouseEventArgs)
+        If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
+        dgvWorkers.ClearSelection()
+        dgvWorkers.Rows(e.RowIndex).Selected = True
+        dgvWorkers.CurrentCell = dgvWorkers.Rows(e.RowIndex).Cells(Math.Max(0, e.ColumnIndex))
+        Dim w = TryCast(dgvWorkers.Rows(e.RowIndex).Tag, WorkerInfo)
+        If w Is Nothing Then Return
+        ShowWorkerActionsMenu(w, Cursor.Position)
+    End Sub
+
+    Private Sub ShowWorkerActionsMenu(w As WorkerInfo, screenPoint As Point)
+        _workerActionMenu?.Dispose()
+        Dim menu As New ContextMenuStrip() With {.ShowImageMargin = False}
+
+        Dim mSpec As New ToolStripMenuItem("Open ticket spec") With {
+            .Enabled = (w.Repository <> "" AndAlso w.Ticket <> ""),
+            .ToolTipText = If(w.Ticket <> "", $"Open the specification file of {w.Repository}:{w.Ticket}", "No active ticket on this worker")
+        }
+        AddHandler mSpec.Click, Sub() OpenTicketSpec(w.Repository, w.Ticket)
+
+        Dim mTail As New ToolStripMenuItem("Follow live transcript (pq tail)") With {
+            .Enabled = w.Alive,
+            .ToolTipText = $"Open a terminal following worker {w.Slot} ('pq tail -Worker {w.Slot}')"
+        }
+        AddHandler mTail.Click, Sub() Launch($"Following live transcript of worker {w.Slot} ('pq tail -Worker {w.Slot}')..", "tail", "-Worker", CStr(w.Slot))
+
+        Dim mStop As New ToolStripMenuItem("Stop this worker after pass") With {
+            .Enabled = w.Alive,
+            .ToolTipText = $"Stop worker {w.Slot} after its current pass finishes ('pq stop -Worker {w.Slot}')"
+        }
+        AddHandler mStop.Click, Async Sub()
+                                    LogConsole($"Requesting stop after current pass for worker {w.Slot} ('pq stop -Worker {w.Slot}')..")
+                                    Await RunOwnerVerbAsync(Nothing, "stop", "-Worker", CStr(w.Slot))
+                                End Sub
+
+        menu.Items.AddRange({mSpec, New ToolStripSeparator(), mTail, mStop})
+        ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
+        _workerActionMenu = menu
+        menu.Show(screenPoint)
     End Sub
 
     Private Sub ShowRepoActionsMenu(r As RepoInfo, screenPoint As Point)
@@ -937,6 +1212,11 @@ Partial Class MainForm
         }
         AddHandler mQueue.Click, Sub() OpenProjectTicketQueue(r)
 
+        Dim mExplorer As New ToolStripMenuItem("Open folder in Explorer") With {
+            .ToolTipText = $"Open {r.Path} in File Explorer"
+        }
+        AddHandler mExplorer.Click, Sub() OpenProjectFolder(r)
+
         Dim mCode As New ToolStripMenuItem("Open in VS Code") With {
             .ToolTipText = $"Open {r.Path} in VS Code"
         }
@@ -947,15 +1227,34 @@ Partial Class MainForm
         }
         AddHandler mClaude.Click, Sub() OpenProjectClaudeSession(r)
 
+        Dim mHoldToggle As ToolStripMenuItem
+        If r.QueueHold Then
+            mHoldToggle = New ToolStripMenuItem("Release queue hold") With {
+                .ToolTipText = $"Remove '{r.Key}' from under hold in PORTFOLIO_QUEUE.md ('pq release {r.Key}')"
+            }
+            AddHandler mHoldToggle.Click, Sub() SteerRepoDirectAsync("release", r.Key)
+        Else
+            mHoldToggle = New ToolStripMenuItem("Hold project in queue") With {
+                .ToolTipText = $"Move '{r.Key}' under hold in PORTFOLIO_QUEUE.md ('pq hold {r.Key}')"
+            }
+            AddHandler mHoldToggle.Click, Sub() SteerRepoDirectAsync("hold", r.Key)
+        End If
+
         Dim mStart As New ToolStripMenuItem("Start worker here") With {
             .ToolTipText = $"Start a worker that takes tickets of '{r.Key}' only ('pq start -Repo {r.Key}')"
         }
         AddHandler mStart.Click, Sub() StartProjectWorker(r)
 
-        menu.Items.AddRange({mQuiz, mSpec, mQueue, New ToolStripSeparator(), mCode, mClaude, New ToolStripSeparator(), mStart})
+        menu.Items.AddRange({mQuiz, mSpec, mQueue, New ToolStripSeparator(), mExplorer, mCode, mClaude, New ToolStripSeparator(), mHoldToggle, mStart})
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
         _repoActionMenu = menu
         menu.Show(screenPoint)
+    End Sub
+
+    Private Sub OpenProjectFolder(r As RepoInfo)
+        LogConsole($"Opening folder in Explorer: {r.Path}")
+        Dim err = PqCli.OpenFolder(r.Path)
+        If err IsNot Nothing Then LogConsole($"Cannot open folder {r.Path}: {err}")
     End Sub
 
     Private Sub OpenProjectTicketQueue(r As RepoInfo)
@@ -1021,8 +1320,10 @@ Partial Class MainForm
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         tmrRefresh.Enabled = False
+        RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         MyBase.OnFormClosed(e)
         _repoActionMenu?.Dispose()
+        _workerActionMenu?.Dispose()
         _boldRepos.Dispose()
         _boldWorkers.Dispose()
     End Sub

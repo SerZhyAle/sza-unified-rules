@@ -2174,7 +2174,7 @@ function Start-PqLoop {
                 $noAgentSaid = ''
                 $agentName = [string]$pick.agent
                 $ticketParallelFlag = [bool](Get-PqValue $levelInfo 'parallel' $false)
-                $agentArgs = if ($agentName -ceq 'claude') { @(Get-PqClaudePassArgs $pick ([string]$cand.status) $ticketParallelFlag) } else { Get-PqAgentPassArgs $pick }
+                $agentArgs = if ($agentName -ceq 'claude') { @(Get-PqClaudePassArgs $pick ([string]$cand.status) $ticketParallelFlag) } else { Get-PqAgentPassArgs $pick ([string]$cand.status) }
                 # S0140: the parallel axis this pass launches with ('' for none), for pass.launch.
                 $pickParallel = if ($agentName -ceq 'claude') { Get-PqClaudeParallel $pick ([string]$cand.status) $ticketParallelFlag } else { '' }
                 $passCx = Get-PqPassCx $ticketLevel $agentName -Rated:$ticketRated
@@ -2325,11 +2325,13 @@ function Start-PqLoop {
                 }
 
                 Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart - started"
-                # The live view follows a Claude-CLI pass (claude, and z.ai which runs the same CLI) and a Codex pass; the others
-                # keep no file while they work. SZA_PQ_FOLLOW=0 turns it off.
+                # The live view follows a Claude-CLI pass (claude, z.ai), a Codex pass, and an agy pass (gemini, gemini-claude);
+                # SZA_PQ_FOLLOW=0 turns it off.
+                $followCmdName = [IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $pick.record 'command' ''))
                 $followKind = if ($env:SZA_PQ_FOLLOW -ceq '0') { '' }
                     elseif ($agentName -cmatch '^codex') { 'codex' }
-                    elseif ([IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $pick.record 'command' '')) -ieq 'claude') { 'claude' }
+                    elseif ($followCmdName -ieq 'agy') { 'agy' }
+                    elseif ($followCmdName -ieq 'claude') { 'claude' }
                     else { '' }
                 $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -Agent $agentName
                 $passSw.Stop()
@@ -2401,11 +2403,15 @@ function Start-PqLoop {
                 }
                 # Rule 71 (TASK-FLOW 0.32, S0139): a failed pass raises a numeric, unpinned grade by escalateBy, so the
                 # next launch takes an agent whose route admits it. A pass that changed the grade itself, inside the
-                # same band included, is obeyed instead.
+                # same band included, is obeyed instead. A moved child-failed pass whose log tail ended on a provider
+                # limit is kept out of escalation so quota exhaustion does not inflate complexity.
                 if (-not (Test-PqGradeRewritten $levelInfo $afterInfo)) {
-                    try {
-                        $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName
-                    } catch { }
+                    $skipEscForMovedLimit = ([bool]$outcomeRes.moved -and ([string]$outcomeRes.outcome -ceq 'child-failed') -and $agentName -cne 'claude' -and (Test-PqPassLogHasLimit -RepoPath $repoPath -TicketId $ticketId -Record $pick.record))
+                    if (-not $skipEscForMovedLimit) {
+                        try {
+                            $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName
+                        } catch { }
+                    }
                 }
                 # Rule 59 (S0082): the pass's own moves are written now, with its id as viaPass, not at the next idle poll.
                 $endedPass = @{ repo = $repoKey; id = $ticketId; pass = $passId; startedAt = [DateTimeOffset]$passBegan; endedAt = [DateTimeOffset]::UtcNow }

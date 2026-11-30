@@ -36,7 +36,8 @@ if (-not $desktop -or -not [IO.Directory]::Exists($desktop)) {
     exit 2
 }
 
-$deployExe = 'C:\GD\tc\SZA\_APP\PQShell.exe'
+$deployRoot = if (-not [string]::IsNullOrWhiteSpace($env:SZA_DELIVERY_ROOT)) { [IO.Path]::GetFullPath($env:SZA_DELIVERY_ROOT) } else { 'C:\GD\tc\SZA\_APP' }
+$deployExe = Join-Path $deployRoot 'PQShell.exe'
 $localExe = Join-Path $PSScriptRoot 'tmp\publish\PQShell.exe'
 
 $targetExe = if ([IO.File]::Exists($deployExe)) { $deployExe } else { $localExe }

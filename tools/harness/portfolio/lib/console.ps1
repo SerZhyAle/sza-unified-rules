@@ -176,10 +176,94 @@ function Find-PqCodexRollout {
     return @($found | Sort-Object CreationTimeUtc -Descending)[0].FullName
 }
 
+# Antigravity CLI (agy) writes its session transcript to ~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl.
+# Its first record is USER_INPUT with created_at and content naming the repository path and ticket id.
+#
+#   Format-PqAgyRecord -Line <json>          display lines from one transcript record: planner words (`> text`),
+#                                            tool calls (`. tool arg`), and non-zero command exits (`! exit code n`).
+#   Find-PqAgyTranscript -RepoPath -TicketId -Since [-BrainRoot]
+#                                            newest matching transcript_full.jsonl made/updated at or after Since.
+function Format-PqAgyRecord([string]$Line) {
+    $out = [Collections.Generic.List[string]]::new()
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 1) + '..' } else { $s } }
+    try { $rec = ConvertFrom-Json -InputObject $Line -DateKind String } catch { return @() }
+    $type = [string](Get-PqValue $rec 'type' '')
+    if ($type -ceq 'PLANNER_RESPONSE') {
+        $text = [string](Get-PqValue $rec 'content' '')
+        if ($text.Trim()) { $out.Add('> ' + (& $cut $text 240)) }
+        foreach ($tc in @(Get-PqValue $rec 'tool_calls' @())) {
+            $name = [string](Get-PqValue $tc 'name' 'tool')
+            $argsObj = Get-PqValue $tc 'args'
+            $arg = ''
+            if ($null -ne $argsObj) {
+                foreach ($k in @('Path', 'path', 'file_path', 'CommandLine', 'command', 'toolSummary', 'query', 'Target', 'pattern', 'url')) {
+                    $v = Get-PqValue $argsObj $k
+                    if ($v) { $arg = [string]$v; break }
+                }
+            }
+            $out.Add('. ' + $name + $(if ($arg) { ' ' + (& $cut $arg 120) } else { '' }))
+        }
+    }
+    elseif ($type -ceq 'GENERIC') {
+        $content = [string](Get-PqValue $rec 'content' '')
+        if ($content -match 'Command exited with code ([1-9]\d*)') {
+            $out.Add('! exit code ' + $Matches[1])
+        }
+    }
+    return @($out)
+}
+
+function Find-PqAgyTranscript {
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$TicketId,
+        [Parameter(Mandatory)][datetime]$Since,
+        [string]$BrainRoot = ''
+    )
+    if (-not $BrainRoot) {
+        $profileDir = $env:USERPROFILE
+        if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
+        $BrainRoot = Join-Path $profileDir '.gemini\antigravity-cli\brain'
+    }
+    if (-not [IO.Directory]::Exists($BrainRoot)) { return $null }
+    $from = $Since.ToUniversalTime().AddSeconds(-15)
+    $idPattern = '(?<![\w-])' + [regex]::Escape($TicketId) + '(?![\w-])'
+    $normRoot = ([IO.Path]::GetFullPath($RepoPath)).Replace('\', '/').TrimEnd('/')
+    $rootPattern = [regex]::Escape($normRoot) + '(?![\w-])'
+    $found = [Collections.Generic.List[object]]::new()
+    foreach ($dir in [IO.Directory]::EnumerateDirectories($BrainRoot)) {
+        $file = Join-Path $dir '.system_generated\logs\transcript_full.jsonl'
+        if (-not [IO.File]::Exists($file)) { continue }
+        $fi = [IO.FileInfo]::new($file)
+        if ($fi.LastWriteTimeUtc -lt $from) { continue }
+        try {
+            $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+            try {
+                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+                $firstLine = $reader.ReadLine()
+            }
+            finally { $stream.Dispose() }
+            if (-not $firstLine) { continue }
+            $first = ConvertFrom-Json -InputObject $firstLine -DateKind String
+            if ([string](Get-PqValue $first 'type' '') -cne 'USER_INPUT') { continue }
+            $createdRaw = [string](Get-PqValue $first 'created_at' '')
+            if (-not $createdRaw) { continue }
+            $createdUtc = [DateTimeOffset]::Parse($createdRaw, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+            if ($createdUtc -lt $from) { continue }
+            $asked = ([string](Get-PqValue $first 'content' '')).Replace('\', '/')
+            if ($asked -notmatch $idPattern -or $asked -notmatch $rootPattern) { continue }
+            $found.Add($fi)
+        }
+        catch { continue }
+    }
+    if ($found.Count -eq 0) { return $null }
+    return @($found | Sort-Object LastWriteTimeUtc -Descending)[0].FullName
+}
+
 # The follower is the built-in form of `pq tail`: the worker window of a pass prints what the agent does while the pass
 # runs, so no second window is needed. State is a hashtable the caller keeps between steps.
 #
-#   New-PqPassFollower -RepoPath <path> -TicketId <id> -Since <datetime> [-Kind claude|codex]
+#   New-PqPassFollower -RepoPath <path> -TicketId <id> -Since <datetime> [-Kind claude|codex|agy] [-BrainRoot <path>]
 #   Step-PqPassFollower -State <hashtable> [-MaxLines <n>]
 #                                            the display lines written since the last step, at most MaxLines (the rest is
 #                                            counted in one `(+n more)` line). Kind claude (also z.ai, which is the same CLI)
@@ -187,10 +271,17 @@ function Find-PqCodexRollout {
 #                                            existed before the pass began is followed from its end, never replayed, and a new
 #                                            session of the same ticket (a context handoff) from its start. Kind codex reads
 #                                            the headless rollout file Find-PqCodexRollout finds, from its start, and moves to
-#                                            a newer one of the same ticket if the agent starts another. Never throws.
+#                                            a newer one of the same ticket if the agent starts another. Kind agy reads the
+#                                            Antigravity CLI transcript_full.jsonl Find-PqAgyTranscript finds. Never throws.
 function New-PqPassFollower {
-    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId, [datetime]$Since = [datetime]::Now, [ValidateSet('claude', 'codex')][string]$Kind = 'claude')
-    return @{ kind = $Kind; repo = $RepoPath; ticket = $TicketId; since = $Since.ToUniversalTime(); session = ''; path = ''; offset = [long]0; carry = ''; steps = 0 }
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$TicketId,
+        [datetime]$Since = [datetime]::Now,
+        [ValidateSet('claude', 'codex', 'agy')][string]$Kind = 'claude',
+        [string]$BrainRoot = ''
+    )
+    return @{ kind = $Kind; repo = $RepoPath; ticket = $TicketId; since = $Since.ToUniversalTime(); brainRoot = $BrainRoot; session = ''; path = ''; offset = [long]0; carry = ''; steps = 0 }
 }
 
 function Step-PqPassFollower {
@@ -209,6 +300,18 @@ function Step-PqPassFollower {
             $State.offset = $r.offset
             $State.carry = $r.carry
             foreach ($l in @($r.lines)) { foreach ($d in @(Format-PqCodexRecord $l)) { $out.Add($d) } }
+        }
+        elseif ($State.kind -ceq 'agy') {
+            if (-not $State.path -or $State.steps % 5 -eq 0) {
+                $f = Find-PqAgyTranscript -RepoPath $State.repo -TicketId $State.ticket -Since $State.since -BrainRoot ([string]$State.brainRoot)
+                if ($f -and $f -cne $State.path) { $State.path = $f; $State.offset = [long]0; $State.carry = '' }
+            }
+            $State.steps++
+            if (-not $State.path) { return @() }
+            $r = Read-PqTail -Path $State.path -Offset $State.offset -Carry $State.carry
+            $State.offset = $r.offset
+            $State.carry = $r.carry
+            foreach ($l in @($r.lines)) { foreach ($d in @(Format-PqAgyRecord $l)) { $out.Add($d) } }
         }
         else {
             $tx = Get-PqLiveTranscript -Repo @{ path = $State.repo } -TicketId $State.ticket

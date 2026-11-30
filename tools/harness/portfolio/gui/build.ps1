@@ -31,7 +31,7 @@ $ScriptRoot = $PSScriptRoot
 $Solution   = Join-Path $ScriptRoot 'PQShell.slnx'
 $Project    = Join-Path $ScriptRoot 'src\PQShell.vbproj'
 $PublishDir = Join-Path $ScriptRoot 'tmp\publish'
-$DeployDir  = 'C:\GD\tc\SZA\_APP'
+$DeployDir  = if (-not [string]::IsNullOrWhiteSpace($env:SZA_DELIVERY_ROOT)) { [IO.Path]::GetFullPath($env:SZA_DELIVERY_ROOT) } else { 'C:\GD\tc\SZA\_APP' }
 
 function Invoke-Dotnet {
     param([string[]]$DotnetArgs)

@@ -132,6 +132,8 @@ Public Class FormProviderRoutes
 
         Me.Controls.AddRange({lblRoutes, dgvRoutes, lblRaters, dgvRaters, lblEscalate, numEscalate, lblMsg, btnApply, btnClose})
         Me.CancelButton = btnClose
+        ThemeService.EnableDoubleBuffering(dgvRoutes)
+        ThemeService.EnableDoubleBuffering(dgvRaters)
 
         dgvRoutes.TabIndex = 0
         dgvRaters.TabIndex = 1
@@ -143,8 +145,17 @@ Public Class FormProviderRoutes
     Protected Overrides Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         ThemeService.ApplyTheme(Me)
-        AddHandler ThemeService.ThemeChanged, Sub() ThemeService.ApplyTheme(Me)
+        AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         LoadSettings()
+    End Sub
+
+    Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        MyBase.OnFormClosed(e)
+    End Sub
+
+    Private Sub OnThemeChanged(sender As Object, e As EventArgs)
+        If Not IsDisposed Then ThemeService.ApplyTheme(Me)
     End Sub
 
     Private Shared Function GetStr(e As JsonElement, name As String) As String

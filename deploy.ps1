@@ -598,4 +598,37 @@ if ($bumpedVersion -and $cacheState -in @('updated', 'current')) {
 }
 $zcode = Get-ZCodeUpdateArgs
 $null = Update-PluginCache -Root $root -Branch $branch -Skip:$NoPluginUpdate @zcode
+
+# Antigravity loads sza through junctions under ~/.gemini/config/plugins/sza; keep its manifest and CANON_VERSION in step.
+function Sync-AgyPluginManifest {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [string]$AgyPluginDir = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.gemini\config\plugins\sza'),
+        [switch]$Skip
+    )
+    if ($Skip) { return 'skipped' }
+    $agyManifest = Join-Path $AgyPluginDir 'plugin.json'
+    if (-not (Test-Path -LiteralPath $agyManifest -PathType Leaf)) { return 'absent' }
+    try {
+        $srcText = Get-Content -LiteralPath (Join-Path $Root '.claude-plugin/plugin.json') -Raw
+        if ($srcText -notmatch '"version"\s*:\s*"([^"]+)"') { return 'no-version' }
+        $pushed = $Matches[1]
+        $agyText = Get-Content -LiteralPath $agyManifest -Raw
+        if ($agyText -match '"version"\s*:\s*"([^"]+)"' -and $Matches[1] -ne $pushed) {
+            $updated = [regex]::Replace($agyText, '("version"\s*:\s*")[^"]+(")', "`${1}$pushed`${2}", 1)
+            [IO.File]::WriteAllText($agyManifest, $updated, (New-Object System.Text.UTF8Encoding $false))
+            Write-Host "deploy: synced Antigravity sza plugin manifest to $pushed" -ForegroundColor Green
+        }
+        $canonSrc = Join-Path $Root 'CANON_VERSION'
+        if (Test-Path -LiteralPath $canonSrc -PathType Leaf) {
+            Copy-Item -LiteralPath $canonSrc -Destination (Join-Path $AgyPluginDir 'CANON_VERSION') -Force
+        }
+        return 'synced'
+    }
+    catch {
+        Write-Host "deploy: Antigravity sza manifest sync skipped - $($_.Exception.Message)" -ForegroundColor Yellow
+        return 'failed'
+    }
+}
+$null = Sync-AgyPluginManifest -Root $root -Skip:$NoPluginUpdate
 exit 0

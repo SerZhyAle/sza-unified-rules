@@ -184,8 +184,17 @@ Public Class FormProviders
     Protected Overrides Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         ThemeService.ApplyTheme(Me)
-        AddHandler ThemeService.ThemeChanged, Sub() ThemeService.ApplyTheme(Me)
+        AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         LoadProviders()
+    End Sub
+
+    Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        MyBase.OnFormClosed(e)
+    End Sub
+
+    Private Sub OnThemeChanged(sender As Object, e As EventArgs)
+        If Not IsDisposed Then ThemeService.ApplyTheme(Me)
     End Sub
 
     Private Shared Function GetStr(e As JsonElement, name As String) As String
@@ -211,6 +220,7 @@ Public Class FormProviders
         lblMsg.Text = "Reading the providers.."
         btnApply.Enabled = False
         Dim res = Await PqCli.RunSilentAsync("agents", "-Json")
+        If IsDisposed Then Return
         If Not res.Success Then
             lblMsg.ForeColor = ThemeService.Palette.StatusDanger
             lblMsg.Text = res.Message
@@ -292,6 +302,7 @@ Public Class FormProviders
         lblMsg.Text = "Writing the order.."
         btnApply.Enabled = False
         Dim res = Await PqCli.RunSilentAsync("agents", "-Order", String.Join(",", ids))
+        If IsDisposed Then Return
         If res.Success Then
             ResultText = $"Provider order: {String.Join(" > ", ids)}. A running worker uses it from its next ticket."
             Me.DialogResult = DialogResult.OK
@@ -307,6 +318,7 @@ Public Class FormProviders
         If row Is Nothing Then Return
         btnClearLimit.Enabled = False
         Dim res = Await PqCli.RunSilentAsync("agents", "-Release", row.Id)
+        If IsDisposed Then Return
         btnClearLimit.Enabled = True
         If res.Success Then
             LoadProviders()

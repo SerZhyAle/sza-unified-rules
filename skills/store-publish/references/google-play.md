@@ -18,7 +18,7 @@ Third re-run, `tourist_mob`, 2026-11-13 (S0063): the history of a repository tha
 
 Fourth re-run, `filler_mob`, 2026-11-13 (S0065): an earlier removed app of the same product on the account, an unborn branch, a product whose code is not ported yet, a console id bound before its build, the read-back of typed console values, a transient git lock, and the price words that the listing check flags are folded in below.
 
-This file is read from the plugin cache, whose version folder changes with every deploy. Resolve the plugin root from `~/.claude/plugins/installed_plugins.json` (the `sza@sza-unified-rules` entry), never from a hard-coded version; the `spec-draft` skill's Step 0 does the same.
+This file is read from the plugin cache, whose version folder changes with every deploy. Resolve the plugin root from `~/.claude/plugins/installed_plugins.json` (the `sza@sza-unified-rules` entry) or `~/.gemini/config/plugins/sza`, never from a hard-coded version; the `spec-draft` skill's Step 0 does the same.
 
 ## The one-way steps
 

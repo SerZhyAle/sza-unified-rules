@@ -211,7 +211,7 @@ Public Class PqCli
         Return RunScriptSilentAsync(PqScriptPath, arguments)
     End Function
 
-    Public Shared Async Function DraftSpecAsync(projectKey As String, slug As String, textContent As String, complexity As String, pin As Boolean, Optional attachments As IEnumerable(Of String) = Nothing) As Task(Of CliResult)
+    Public Shared Async Function DraftSpecAsync(projectKey As String, slug As String, textContent As String, complexity As String, pin As Boolean, Optional attachments As IEnumerable(Of String) = Nothing, Optional allowClosedDuplicate As Boolean = False) As Task(Of CliResult)
         ' The owner's words go through a file: spec-draft keeps them byte for byte, so no BOM is added.
         Dim tempFile = Path.Combine(Path.GetTempPath(), $"pq_spec_{Guid.NewGuid():N}.txt")
         File.WriteAllText(tempFile, textContent, New UTF8Encoding(False))
@@ -226,6 +226,9 @@ Public Class PqCli
             args.Add("-Pin")
         ElseIf slug.StartsWith("hotfix-", StringComparison.Ordinal) Then
             args.Add("-NoPin")
+        End If
+        If allowClosedDuplicate Then
+            args.Add("-AllowClosedDuplicate")
         End If
         ' spec-draft copies each file into the ticket folder before it returns, so a temporary file may go after.
         If attachments IsNot Nothing Then

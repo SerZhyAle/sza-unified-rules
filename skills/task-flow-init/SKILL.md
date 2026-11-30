@@ -22,8 +22,24 @@ backlog gets burned.
 
 ```powershell
 $sza = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else {
-    ((Get-Content "$HOME/.claude/plugins/installed_plugins.json" -Raw | ConvertFrom-Json).plugins.'sza@sza-unified-rules' |
-        Sort-Object lastUpdated -Descending | Select-Object -First 1).installPath
+    $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+    $rec = "$cfg/plugins/installed_plugins.json"
+    $cands = @()
+    if (Test-Path -LiteralPath $rec) {
+        $c = ((Get-Content -LiteralPath $rec -Raw | ConvertFrom-Json).plugins.'sza@sza-unified-rules' |
+            Sort-Object lastUpdated -Descending | Select-Object -First 1).installPath
+        if ($c -and (Test-Path -LiteralPath $c)) { $cands += $c }
+    }
+    $agy = Join-Path $HOME '.gemini/config/plugins/sza'
+    if (Test-Path -LiteralPath $agy) {
+        $t = (Get-Item -LiteralPath (Join-Path $agy 'tools') -ErrorAction SilentlyContinue).Target | Select-Object -First 1
+        $a = if ($t) { Split-Path -Parent $t } else { $agy }
+        if (Test-Path -LiteralPath $a) { $cands += $a }
+    }
+    $cands | Sort-Object {
+        $v = Join-Path $_ 'CANON_VERSION'
+        if (Test-Path -LiteralPath $v) { try { [version]((Get-Content -LiteralPath $v -Raw).Trim()) } catch { [version]'0.0.0.0' } } else { [version]'0.0.0.0' }
+    } -Descending | Select-Object -First 1
 }
 "$sza"
 ```

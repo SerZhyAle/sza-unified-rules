@@ -164,6 +164,7 @@ Partial Class MainForm
     Private _dgvReleases As DataGridView
     Private _releases As ReleasesSnapshot = Nothing
     Private _isReleasesBusy As Boolean = False
+    Private _lastReleasesStamp As String = ""
 
     ' Called from the constructor, after ConfigureGrids and before the theme is applied, so the grid is themed with the rest.
     Private Sub InitReleasesTab()
@@ -176,6 +177,7 @@ Partial Class MainForm
             .SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             .RowHeadersVisible = False
         }
+        ThemeService.EnableDoubleBuffering(_dgvReleases)
         AddTextColumn(_dgvReleases, "colRelRepo", "Project", 115)
         AddTextColumn(_dgvReleases, "colRelBuild", "Last build", 150)
         AddTextColumn(_dgvReleases, "colRelBuilt", "Built", 80)
@@ -191,13 +193,17 @@ Partial Class MainForm
         tabLeft.TabPages.Add(_tabReleases)
         AddHandler _dgvReleases.CellDoubleClick, AddressOf DgvReleases_CellDoubleClick
         AddHandler tabLeft.SelectedIndexChanged, Sub()
-                                                     If tabLeft.SelectedTab Is _tabReleases Then RefreshReleasesAsync()
+                                                     If tabLeft.SelectedTab Is _tabReleases Then RefreshReleasesAsync(force:=False)
                                                  End Sub
     End Sub
 
-    ' Read when the tab is opened and with the inbox cadence while it is open; never twice at once.
-    Private Async Sub RefreshReleasesAsync()
+    ' Read on startup, when Refresh (F5) forces it, when the tab opens after a change, or on periodic ticks when a
+    ' release ledger changed on disk; never twice at once.
+    Private Async Sub RefreshReleasesAsync(Optional force As Boolean = False)
         If _isReleasesBusy OrElse _dgvReleases Is Nothing Then Return
+        Dim currentStamp = PortfolioState.GetReleasesSourceStamp()
+        If Not force AndAlso _releases IsNot Nothing AndAlso _releases.Ok AndAlso currentStamp = _lastReleasesStamp Then Return
+
         _isReleasesBusy = True
         Try
             Dim res = Await PqCli.RunSilentAsync("releases", "-Json")
@@ -213,6 +219,7 @@ Partial Class MainForm
                 snap = ReleasesSnapshot.Failed($"pq releases -Json failed (exit {res.ExitCode}): {LastLines(res.Message, 2)}")
             End If
             If Not snap.Ok AndAlso (_releases Is Nothing OrElse _releases.Ok) Then LogConsole(snap.ErrorText)
+            If snap.Ok Then _lastReleasesStamp = currentStamp
             _releases = snap
             FillReleasesGrid()
             RefreshAll()
@@ -309,7 +316,7 @@ Partial Class MainForm
     Private Sub FillReleasesGrid()
         If _dgvReleases Is Nothing OrElse _releases Is Nothing OrElse Not _releases.Ok Then Return
         Dim p = ThemeService.Palette
-        Dim scroll = FirstVisibleRow(_dgvReleases)
+        Dim state = SaveGridState(_dgvReleases, "colRelRepo")
         _dgvReleases.Rows.Clear()
         For Each r In _releases.Repos
             Dim idx = _dgvReleases.Rows.Add(r.Key)
@@ -339,7 +346,7 @@ Partial Class MainForm
                 gridCell.Style.ForeColor = ReleaseSeverityColor(cell.Severity, p)
             Next
         Next
-        RestoreScroll(_dgvReleases, scroll)
+        RestoreGridState(_dgvReleases, state, "colRelRepo")
     End Sub
 
     Private Sub DgvReleases_CellDoubleClick(sender As Object, e As DataGridViewCellEventArgs)

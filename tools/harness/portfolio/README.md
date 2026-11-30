@@ -184,28 +184,29 @@ code it loaded. A worker started before this arrived still ends on a code change
 ## PQ Control Panel
 
 `gui/` holds PQ Control Panel (`PQShell.exe`, .NET 8 WinForms), one window over the same commands. It reads the
-portfolio root every 4 seconds (workers, the last passes, `STOP`, the projects and the top of the queue file) and
-runs every change through `pq.ps1`, so it never writes a file of its own.
+portfolio root every 4 seconds (workers, the last passes, `STOP`, `PAUSE`, targeted `STOP-*`, the projects and the top
+of the queue file), caches unchanged files by size and write time, and runs every change through `pq.ps1`, so it writes
+only its own `ui-state.json` layout state.
 
 | Part | Does |
 | --- | --- |
 | Start / Stop / Force Kill | `pq start` in a terminal of its own, `pq stop`, `pq stop -Kill`; Stop and Force Kill run at once, also while another command of the panel is still running, and Force Kill always asks first |
-| Pause / Resume / Report / Problems | `pq pause`, `pq resume`, `pq report -Days 1`, `pq problems`, the output in the console; they run at once as Stop does |
-| the project list (**Projects** tab) | in project order; **▲ / ▼** move the selected project (`pq rank -Order ..`), **Arrange** runs `pq arrange` |
-| Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by Refresh and every minute): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`, counted in the project the waiting ticket belongs to, whatever project its blocker is in), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
-| Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by Refresh and every minute): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
-| Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of all six per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), and **Start worker here** (`pq start -Repo <project>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
+| Pause / Resume / Report / Problems | `pq pause`, `pq resume`, `pq report -Days 1`, `pq problems`, the output in the console; Pause and Resume toggle with the live `PAUSE` state in the banner, and all four run at once as Stop does |
+| the project list (**Projects** tab) | in project order; **▲ / ▼** move the selected project (`pq rank -Order ..`), **Arrange** runs `pq arrange`; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
+| Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`, plus any `+N` tickets held only by unaccepted `Implemented` blockers), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
+| Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by **Refresh (F5)** and every minute when a release ledger changed): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
+| Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>`); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
 | **Queue** tab | the ticket rows of `PORTFOLIO_QUEUE.md` in the order the runner reads them, held rows last |
-| **Releases** tab | every project's release ledger from `pq releases -Json` (read when the tab opens and every minute while it is open): the last build, then one column per channel kind - GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, Other - with the live version and what is in flight, green live, amber in review, red blocked or rejected; the build cell turns amber when a release build is not published anywhere; a double-click opens the project's `RELEASES.md`. Read-only: the ledger is written in each project by `releases/release-ledger.ps1` |
-| Ticket / Project box | `pq pin`, `pq hold`, `pq release` on what it holds; a click on a project or a double-click on a worker, a pass or a Queue row fills it |
-| double-click on a worker, a pass or a Queue row | also opens that ticket's spec, the file its project's ledger names for exactly that id; a row without a ticket opens nothing |
+| **Releases** tab | every project's release ledger from `pq releases -Json` (read on start, when the tab opens after a change, by **Refresh (F5)**, and every minute when a release ledger changed): the last build, then one column per channel kind - GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, Other - with the live version and what is in flight, green live, amber in review, red blocked or rejected; the build cell turns amber when a release build is not published anywhere; a double-click opens the project's `RELEASES.md`. Read-only: the ledger is written in each project by `releases/release-ledger.ps1` |
+| Ticket / Project box | `pq pin`, `pq start -Ticket` (**Run now**), `pq hold`, `pq release` on `repo:ticket`, `repo` (for hold/release), or a bare ticket id resolved against the selected project; a click on a project or a double-click on a worker, a pass or a Queue row fills it |
+| double-click on a worker, a pass or a Queue row | also opens that ticket's spec, matching `id` or `formerIds` in the project's ledger and checking `PLAN/DONE` alongside `specArchiveDir`; a row without a ticket opens nothing |
 | Queue top | the first scheduled row of an enabled project nothing holds - the file's own answer; **Dry-Run** prints pq's exact plan |
-| New Spec, Register, Doctor | `spec-draft.ps1`, `pq register`, `pq doctor -All` |
+| New Spec, Register, Doctor | `spec-draft.ps1` (default `Auto` leaves capture unassessed for `pq`'s rater; also supports word levels, pinned grades `0-9`, `Ctrl+V` screenshot/file paste, and `-AllowClosedDuplicate`), `pq register`, `pq doctor -All` |
 | About | what the panel is, the version of the installed build (from `CANON_VERSION` at publish time), the author, the program page, this guide and the online documentation (`ABOUT-PAGE`); `pq -Help` prints the same version and the author line |
-| Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows the order, with a provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) |
+| Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) |
 
 ```powershell
-pwsh -NoProfile -File tools/harness/portfolio/gui/build.ps1 publish -Configuration Release   # build and copy the exe
+pwsh -NoProfile -File tools/harness/portfolio/gui/build.ps1 publish -Configuration Release   # build and copy the exe (SZA_DELIVERY_ROOT overrides C:\GD\tc\SZA\_APP)
 pwsh -NoProfile -File tools/harness/portfolio/gui/install-gui-shortcut.ps1                   # the desktop shortcut
 ```
 
@@ -383,8 +384,7 @@ empty: wait, see Waiting
   another one. The pool (`pq start`) and `-Ticket` yield as above. The passes' own sessions are told apart by the session id the pass runs under,
   kept in `run\pass-sessions.json`. A live code or build lock of the repository whose holder is not a pass occupies it as
   well, in a `-Repo` worker's repository too (a pass's own lock is told apart by its process tree and the pass's time
-  span; in a `concurrent` repository only a lock of the ticket itself counts). Not seen: an agent that writes no Claude
-  transcript (Codex, Gemini) and holds no lease or lock.
+  span; in a `concurrent` repository only a lock of the ticket itself counts). Not seen: an agent that writes neither a Claude nor an `agy` transcript (such as Codex) and holds no lease or lock.
 - **Shared resources.** A ticket's `**Verify:** <level> - <why>` line names what proves it: `edit` takes nothing, `build`
   one `build` token, `emulator` a `build` and the `emulator` token, `device` takes no token and is worked like any other
   level: the robot does the work and parks the ticket in `BlockNeedUserTest` (the hardware check is yours). No line, or a word outside the four, is `build`. The caps are `resources.build` (3) and `resources.emulator`
@@ -488,7 +488,7 @@ You choose who spends tokens, and in what order. Five providers are known:
 | --- | --- | --- |
 | `openai` | `codex` | the Codex CLI (`npm install -g @openai/codex`) |
 | `anthropic` | `claude` | Claude Code on PATH |
-| `gemini` (also `antigravity`, `agy`) | `gemini`, `gemini-argon`, `gemini-neon`, `gemini-carbon`, `gemini-claude` | Antigravity CLI `agy` (`irm https://antigravity.google/cli/install.ps1 \| iex`), signed in with Google; it reuses the Antigravity sign-in. The Gemini CLI no longer serves personal Google sign-ins (closed 2026-06-18) |
+| `gemini` (also `antigravity`, `agy`) | `gemini`, `gemini-claude` | Antigravity CLI `agy` (`irm https://antigravity.google/cli/install.ps1 \| iex`), signed in with Google; it reuses the Antigravity sign-in. The Gemini CLI no longer serves personal Google sign-ins (closed 2026-06-18) |
 | `zai` | `zai` | Claude Code and the user environment variable `ZAI_API_KEY` (a key from z.ai/manage-apikey); the pass is Claude Code pointed at z.ai's Anthropic-compatible endpoint |
 | `mistral` | `mistral` | the **Mistral Vibe** extension in VS Code, signed in (the subscription at admin.mistral.ai/subscription); the pass is `vibe-acp-pass.ps1` driving the extension's `vibe-acp.exe` |
 
@@ -572,31 +572,14 @@ the GLM model itself (`glm-5.3`) and pins Claude Code's `opus`, `sonnet` and `ha
 `ANTHROPIC_DEFAULT_*_MODEL`, because z.ai echoes whatever name it was asked for: left to its own mapping of `opus`,
 the console, the events log and the transcript all say `opus` and nothing shows which GLM model ran. `GET
 https://api.z.ai/api/anthropic/v1/models` lists the names the account accepts; `model` in the record switches it.
-Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and a non-Claude
-agent has one fixed model (rule 42), so the provider is five records that follow each other in the order, each a model with
-its own quota (Antigravity's *Models & Usage* page lists the pools): `gemini` runs `gemini-4-hydrogen-high` - Google's
-model for everyday coding and agent work, fast and cheap, the "Gemini Models" pool - with routes for grades 0-3;
-`gemini-argon` runs `gemini-4-argon-high`, which has a pool of its own, with routes for grades 0-6 (taking grades 4-6 at
-once and picking up 0-3 while Hydrogen's quota is spent); `gemini-neon` runs `gemini-4-neon-high`, Google's mid-tier model
-of 2026-11-18, with routes for grades 0-8 (taking grades 7-8 at once and picking up lower grades while Argon's quota is
-spent); `gemini-carbon` runs `gemini-4-carbon-high`, the Ultra tier above Neon, with routes for grades 0-9 (taking grade 9
-at once and picking up lower grades while Neon's quota is spent); `gemini-claude` runs `claude-sonnet-5-5-high` (with
-routes mapping grades 0-5 to `claude-sonnet-5-5-*` and grades 6-9 to `claude-opus-5-5-*`) from the "Claude and GPT models"
-pool and takes a ticket while the matching Google records are spent (`gpt-oss-120b-medium`, the pool's open-weights model,
-is not shipped as a record). Each record has its own limit hold. The slug carries the effort, `agy models` lists the others,
-and `model` in a record switches it. For `pq agents` and the Providers dialog the five are one provider: `-Order` keeps
-them together, `-Release gemini` clears all holds, and the row shows the provider held only when all of them are. A
-registry written before a later record existed keeps working as it is; `pq agents -Order <the current providers>` adds
-the missing records (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is
-not used: it needs the desktop app's runtime files.
+Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order: `gemini` (default `gemini-4-neon-high`) routes grades `0-2` to `gemini-4-hydrogen-low/medium/high`, `3-5` to `gemini-4-neon-low/medium/high`, `6-8` to `gemini-pro-orchestrator-neon`, and `9` to `gemini-pro-orchestrator`; `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-5` to `claude-sonnet-5-5-*` and `6-9` to `claude-opus-5-5-*` and takes tickets once the Google pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 4 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. If a moved `child-failed` pass ended on a quota error in its log tail, `pq` skips `escalateBy` so quota exhaustion never inflates a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
 
-**Models the runners use (the owner's rules of 2026-11-19 and 2026-11-27).** Each provider contributes its models across
-the light, medium and hard bands so every pool of the subscription is spent at its grade tier and cascades on quota holds.
+**Models the runners use (the owner's rules of 2026-11-19, 2026-11-27 and 2026-11-30).** Each provider contributes its models across the light, medium and hard bands so every pool of the subscription is spent at its grade tier and cascades on quota holds.
 
 | Provider (plan) | Light (grades 0-3) | Medium (grades 4-6) | Hard (grades 7-9) | Not used |
 |---|---|---|---|---|
 | Codex (ChatGPT Plus) | `gpt-6-luna` - fast and affordable, for easier tasks | `gpt-6.1-terra` - efficient, the record's model | `gpt-6.2-sol`; `gpt-6.1-sol` until the CLI is newer than 0.165 | `gpt-6.2-astra`, `gpt-6-astra` |
-| Gemini (Google AI Ultra) | `gemini-4-hydrogen-*` (`gemini`, 0-3) | `gemini-4-argon-*` (`gemini-argon`, 0-6) and `claude-sonnet-5-5-*` (`gemini-claude`, 0-5) | `gemini-4-neon-*` (`gemini-neon`, 0-8), `gemini-4-carbon-*` (`gemini-carbon`, 0-9) and `claude-opus-5-5-*` (`gemini-claude`, 6-9) | `gpt-oss-120b-medium` |
+| Gemini (Google AI Ultra) | `gemini-4-hydrogen-*` (`gemini`, 0-2), `gemini-4-neon-low` (`gemini`, 3), `claude-sonnet-5-5-*` (`gemini-claude`, 0-3) | `gemini-4-neon-medium/high` (`gemini`, 4-5), `gemini-pro-orchestrator-neon` (`gemini`, 6), `claude-sonnet-5-5-*` (`gemini-claude`, 4-5), `claude-opus-5-5-low` (`gemini-claude`, 6) | `gemini-pro-orchestrator-neon` (`gemini`, 7-8), `gemini-pro-orchestrator` (`gemini`, 9), `claude-opus-5-5-*` (`gemini-claude`, 7-9) | `gemini-4-argon-*`, `gpt-oss-120b-medium` |
 | z.ai (GLM Coding plan) | `glm-5.3-flash` - weaker, nearly free to the owner | `glm-5.3` - the record's model | - | `glm-5.4` - withdrawn by the owner on 2026-11-27: one or two requests spent the plan's 5-hour window |
 
 z.ai takes the light grades only (ceiling 4): `glm-5.3-flash` at 0-1 (`low`, `high`), `glm-5.3` at 2-4 (`medium`, `high`,
@@ -612,8 +595,9 @@ Codex answers `codex debug models` with the catalog of its own client version: 0
 `gpt-6.2-sol` and `gpt-6.2-astra`. A pass with `--model gpt-6.2-sol` on 0.165 ends with `The 'gpt-6.2-sol' model is not
 supported when using Codex with a ChatGPT account` (checked 2026-11-19), so the Hard row stays on `gpt-6.1-sol` until
 `npm install -g @openai/codex` brings the CLI to 0.169 or later. `agy models` lists `gemini-4-neon-*`, `gemini-4-argon-*`,
-`gemini-4-hydrogen-*`, `gemini-3.8-flash-*`, `claude-opus-5-5-*`, `claude-sonnet-5-5-*` and `gpt-oss-120b-medium` for this
-account; a one-word probe answered on `gemini-4-neon-low` and `gemini-4-hydrogen-low`. The owner's registry gives each grade
+`gemini-4-hydrogen-*`, `gemini-4-carbon-*`, `gemini-pro-orchestrator*`, `gemini-3.8-flash-*`, `claude-opus-5-5-*`,
+`claude-sonnet-5-5-*` and `gpt-oss-120b-medium` for this account; one-word probes answered on `gemini-4-neon-low`,
+`gemini-4-hydrogen-low` and `gemini-pro-orchestrator-neon`. The owner's registry gives each grade
 its own step - the model and its effort rise inside a band, so 7 is Opus at `medium` and 9 is Opus at `max` with the
 `ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 6: the Hard
 row stays out of them.
@@ -625,10 +609,8 @@ The Gemini pattern matches agy's observed `Individual quota reached. .. Resets i
 (`RESOURCE_EXHAUSTED`, exit 3), whose reset time is read; so is the span on Antigravity's usage page, `it will fully refresh
 in 4 days, 6 hours` (days, hours, minutes and seconds, set apart by spaces, commas or `and`; the last such text of those
 40 lines counts). That page names its time to the hour, so a hold may lift up to an hour early and the next real pass that meets
-the limit parks the provider again. Gemini has advanced a ticket, but its shipped detector remains
-`unproven`. `gemini-neon` and `gemini-claude` share that pattern and have not yet run a real pass: the slugs are the ones
-`agy models` lists (checked 2026-11-19), and the first ticket each takes proves the pool and the limit text. When no reset time
-can be read, the provider is retried after `limitPollMinutes`.
+the limit parks the provider again. Both `gemini` and `gemini-claude` proved this detector on real passes on 2026-11-28,
+so the detector is marked `proven`. When no reset time can be read, the provider is retried after `limitPollMinutes`.
 
 Mistral Vibe has no `vibe -p`: the extension's only binary is `vibe-acp.exe`, an Agent Client Protocol server on stdio.
 [vibe-acp-pass.ps1](vibe-acp-pass.ps1) is the smallest client that runs one prompt to its end - initialize, a session in
@@ -815,14 +797,13 @@ nothing to follow for a Codex or Gemini pass.
 The worker window follows its own pass the same way, with no second window: every two seconds it prints the new records of
 the pass's live file, each with the time (`> the agent's words` in white, `. Read path` or `. Shell command` for a tool it
 called, `. Edit path` for a patched file, `!` in red for a tool error or a failed exit, `(+n more)` when a burst was cut at
-30 lines). Two sources are read: the session transcript of a Claude-CLI pass (the `claude` and `zai` agents), and the
+30 lines). Three sources are read: the session transcript of a Claude-CLI pass (the `claude` and `zai` agents), the
 `rollout-*.jsonl` file a Codex pass writes under `~\.codex\sessions\<yyyy>\<MM>\<dd>\` (`CODEX_HOME` moves it) - the one
 whose first record names the repository as its working folder and `codex_exec` as its originator, whose prompt names the
 ticket, and which was made after the pass began; a newer one of the same ticket (a second launch) is followed from its
-start. A Claude session that existed before the pass began is shown from its end, never replayed; a new session of the same
+start - and the `transcript_full.jsonl` file an `agy` pass writes under `~\.gemini\antigravity-cli\brain\<id>\.system_generated\logs\`, matched by start time, repository path and ticket id. A Claude session that existed before the pass began is shown from its end, never replayed; a new session of the same
 ticket (a context handoff) is shown from its start. The `pass <instance> <id> - still running` line then appears only after
-a minute with nothing printed, and it is the only sign for a Gemini or Mistral pass (Gemini keeps its conversation in a
-database, Mistral's file was not looked at). `SZA_PQ_FOLLOW=0` in the worker's environment turns the view off and restores
+a minute with nothing printed, and it is the only sign for a Mistral pass (Mistral's file was not looked at). `SZA_PQ_FOLLOW=0` in the worker's environment turns the view off and restores
 the minute line alone. The view only reads: it holds no lock, writes nothing, and a failure in it ends the view, never the pass.
 
 | Command | Shows |
@@ -854,7 +835,7 @@ high, never low. A repository prints `not available` with the reason (`no releas
 and counts a repeated session once. The list-price estimate uses the dated local snapshot
 `tools/harness/batch/claude-prices.json` (`priceAsOf`), copied from the official Claude API pricing page; nothing is
 fetched at run or report time. It is an estimate, never an invoice: subscription use is not billed at these prices.
-A pass without a transcript (Codex, Gemini, or a CLI without `--session-id`) shows as no usage; a record without a
+A pass without a transcript (Codex, or a CLI without `--session-id`) shows as no usage (`agy` passes read `input`, `output`, `cacheRead` and `requests` from `transcript_full.jsonl` with `complete=false` and no price); a record without a
 `requestId` or a line that does not parse marks the usage incomplete; a model missing from the snapshot, fast mode, a
 cache write without its 5-minute / 1-hour split or an unknown inference region leaves the pass unpriced. Each of these is
 counted and printed as unknown, never as zero. Rows written before 2026-11-12 carry none of these fields.

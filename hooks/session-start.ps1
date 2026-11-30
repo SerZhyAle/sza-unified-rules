@@ -47,6 +47,20 @@ try {
         $dir = $parent
     }
 
+    if ($isAgy -and $dir -and $null -ne $inObj) {
+        try {
+            $convId = if ($null -ne $inObj.PSObject.Properties['conversationId']) { [string]$inObj.conversationId } else { '' }
+            $txPath = if ($null -ne $inObj.PSObject.Properties['transcriptPath']) { [string]$inObj.transcriptPath } else { '' }
+            if ($convId -and $txPath -and $txPath -notmatch '[\\/]antigravity-cli[\\/]') {
+                $slug = [regex]::Replace([string]$dir, '[^A-Za-z0-9]', '-').ToLowerInvariant()
+                $occDir = Join-Path ([Environment]::GetFolderPath('UserProfile')) ".gemini\sza-occupancy\$slug"
+                if (-not [IO.Directory]::Exists($occDir)) { $null = [IO.Directory]::CreateDirectory($occDir) }
+                $occJson = ([ordered]@{ transcript = $txPath; workspace = $dir } | ConvertTo-Json -Compress)
+                [IO.File]::WriteAllText((Join-Path $occDir "$convId.json"), $occJson, (New-Object System.Text.UTF8Encoding $false))
+            }
+        } catch { }
+    }
+
     if (-not $stamp) { exit 0 }
 
     $pluginRoot = Split-Path $PSScriptRoot -Parent

@@ -35,10 +35,10 @@ sensitive URLs and account data. A `get` returns the last published submission w
 read the status and the CLI's message, not the existence of JSON. The CLI wraps JSON at console width, even
 inside an escape sequence. Remove raw CR and LF before parsing; escaped `\r\n` in values must remain intact.
 
-For a configured channel, before the release tag read the product's Store ID from its identity file and run:
+For a configured channel, before the release tag read the product's Store ID from its identity file, resolve the plugin root `<root>` as in `spec-all` Step 0 (never assume `$env:CLAUDE_PLUGIN_ROOT` in a tool shell), and run:
 
 ```powershell
-pwsh -NoProfile -File "$env:CLAUDE_PLUGIN_ROOT/tools/Store-Preflight.ps1" `
+pwsh -NoProfile -File "<root>/tools/Store-Preflight.ps1" `
     -StoreId $storeId -ProductName $productName -PackageVersion $msixVersion
 ```
 

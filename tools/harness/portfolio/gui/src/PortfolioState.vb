@@ -44,6 +44,9 @@ Public Class WorkerInfo
     Public Property Repository As String = ""
     Public Property Ticket As String = ""
     Public Property Title As String = ""
+    Public Property Agent As String = ""
+    Public Property Model As String = ""
+    Public Property DrainCarry As String = ""
     Public Property Since As String = ""
     Public Property Seen As String = ""
     Public Property SeenMinutes As Integer? = Nothing
@@ -66,12 +69,26 @@ Public Class PassInfo
     Public Property Outcome As String = ""
     Public Property ExitCode As Integer
     Public Property Seconds As Double
+    Public Property CostUsd As Double? = Nothing
     Public Property FinishedAt As String = ""
+End Class
+
+Public Class TargetStopInfo
+    Public Property Kind As String = ""
+    Public Property Target As String = ""
+    Public Property Level As String = "pass"
 End Class
 
 Public Class StopInfo
     Public Property Present As Boolean = False
     Public Property Level As String = ""
+    Public Property Paused As Boolean = False
+    Public Property TargetStops As New List(Of TargetStopInfo)()
+
+    Public Function TargetSummary() As String
+        If TargetStops.Count = 0 Then Return ""
+        Return String.Join(", ", TargetStops.Select(Function(t) $"{t.Kind} {t.Target} ({t.Level})"))
+    End Function
 End Class
 
 Public Class QueueRow
@@ -92,6 +109,7 @@ End Class
 
 Public Class QueueSnapshot
     Public Property Present As Boolean
+    Public Property Stamp As String = ""
     ' Active rows in effective order: packages ascending, then line order (Read-PqQueueFile).
     Public Property Rows As New List(Of QueueRow)()
     Public Property Held As New List(Of QueueRow)()
@@ -130,6 +148,10 @@ Public Class InboxSnapshot
     Public Property Skipped As New Dictionary(Of String, String)(StringComparer.Ordinal)
     ' kind -> the command that clears it, as pq prints it.
     Public Property Clear As New Dictionary(Of String, String)(StringComparer.Ordinal)
+    Public Property UnacceptedClear As String = ""
+    Public Property StalledClear As String = ""
+    Public Property Unaccepted As New List(Of InboxTicket)()
+    Public Property Stalled As New List(Of InboxTicket)()
     ' "key|kind" -> the tickets of that project in that kind.
     Private ReadOnly _lists As New Dictionary(Of String, List(Of InboxTicket))(StringComparer.Ordinal)
 
@@ -137,6 +159,14 @@ Public Class InboxSnapshot
         Dim list As List(Of InboxTicket) = Nothing
         If _lists.TryGetValue($"{repoKey}|{kind}", list) Then Return list
         Return New List(Of InboxTicket)()
+    End Function
+
+    Public Function UnacceptedFor(repoKey As String) As List(Of InboxTicket)
+        Return Unaccepted.Where(Function(t) String.Equals(t.Repo, repoKey, StringComparison.Ordinal)).ToList()
+    End Function
+
+    Public Function StalledFor(repoKey As String) As List(Of InboxTicket)
+        Return Stalled.Where(Function(t) String.Equals(t.Repo, repoKey, StringComparison.Ordinal)).ToList()
     End Function
 
     ' Every project's tickets of one kind together - the "Answer questions (N)" count.
@@ -208,6 +238,41 @@ Public Class InboxSnapshot
                     Next
                 End If
             Next
+
+            ' Out-of-band inbox sections (S0105 stalled, CANONR-0243 unaccepted Implemented blockers).
+            Dim unaccEl As JsonElement
+            If root.TryGetProperty("unaccepted", unaccEl) AndAlso unaccEl.ValueKind = JsonValueKind.Object Then
+                snap.UnacceptedClear = Text(unaccEl, "clear")
+                Dim uTickets As JsonElement
+                If unaccEl.TryGetProperty("tickets", uTickets) AndAlso uTickets.ValueKind = JsonValueKind.Array Then
+                    For Each t In uTickets.EnumerateArray()
+                        Dim st = Text(t, "status")
+                        Dim acc = Text(t, "acceptLine")
+                        snap.Unaccepted.Add(New InboxTicket With {
+                            .Repo = Text(t, "repo"),
+                            .Id = Text(t, "id"),
+                            .Age = Text(t, "age"),
+                            .Note = If(st <> "" AndAlso acc <> "", $"({st}) {acc}", If(acc <> "", acc, st))
+                        })
+                    Next
+                End If
+            End If
+
+            Dim stalledEl As JsonElement
+            If root.TryGetProperty("stalled", stalledEl) AndAlso stalledEl.ValueKind = JsonValueKind.Object Then
+                snap.StalledClear = Text(stalledEl, "clear")
+                Dim sTickets As JsonElement
+                If stalledEl.TryGetProperty("tickets", sTickets) AndAlso sTickets.ValueKind = JsonValueKind.Array Then
+                    For Each t In sTickets.EnumerateArray()
+                        snap.Stalled.Add(New InboxTicket With {
+                            .Repo = Text(t, "repo"),
+                            .Id = Text(t, "id"),
+                            .Age = Text(t, "age"),
+                            .Note = $"idle {Text(t, "idle")}, {Text(t, "outcome")}"
+                        })
+                    Next
+                End If
+            End If
         End Using
         Return snap
     End Function
@@ -229,6 +294,48 @@ End Class
 Public Class PortfolioState
     Public Const Unscheduled As Long = Long.MaxValue
 
+    Private Class RawRepoEntry
+        Public Property Key As String = ""
+        Public Property Path As String = ""
+        Public Property Enabled As Boolean = False
+        Public Property Role As String = "product"
+        Public Property PermissionMode As String = ""
+        Public Property MaxWorkers As Integer = 1
+        Public Property Concurrent As Boolean = False
+        Public Property RegistryHold As Boolean = False
+        Public Property Rank As Long = 100
+        Public Property Index As Integer
+    End Class
+
+    Private Class CachedRegistry
+        Public Property Stamp As String = ""
+        Public Property PortfolioQueueOverride As String = ""
+        Public Property DefaultPermissionMode As String = ""
+        Public Property Repos As New List(Of RawRepoEntry)()
+        Public Property AgentOrder As New List(Of String)()
+        Public Property AgentPollMinutes As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+    End Class
+
+    Private Class CachedProfile
+        Public Property Stamp As String = ""
+        Public Property ReleaseQueue As String = "PLAN/RELEASE_QUEUE.md"
+        Public Property Journal As String = "PLAN/spec-catalog.jsonl"
+        Public Property JournalArchive As String = "PLAN/spec-catalog-archive.jsonl"
+        Public Property SpecArchiveDir As String = "PLAN/archive"
+        Public Property ReleasesDir As String = "docs/releases"
+        Public Property QueueRunsDir As String = "temp/spec-queue"
+        Public Property IdleThreshold As Integer = 2
+        Public Property IdleOutcomes As String() = Nothing
+    End Class
+
+    Private Shared ReadOnly StateCacheLock As New Object()
+    Private Shared _cachedRegistry As CachedRegistry = Nothing
+    Private Shared _cachedQueue As QueueSnapshot = Nothing
+    Private Shared _cachedPasses As List(Of PassInfo) = Nothing
+    Private Shared _cachedPassesStamp As String = ""
+    Private Shared _cachedPassesCount As Integer = 0
+    Private Shared ReadOnly ProfileCache As New Dictionary(Of String, CachedProfile)(StringComparer.OrdinalIgnoreCase)
+
     Public Shared ReadOnly Property PortfolioRoot As String
         Get
             Dim env = Environment.GetEnvironmentVariable("SZA_PORTFOLIO_ROOT")
@@ -241,41 +348,128 @@ Public Class PortfolioState
         Return Path.Combine(PortfolioRoot, "repos.json")
     End Function
 
-    ' paths.portfolioQueue in the registry overrides the default, as in pq.ps1 Get-PqQueuePath.
-    Public Shared Function GetPortfolioQueuePath() As String
+    Public Shared Function GetFileStamp(filePath As String) As String
+        If String.IsNullOrWhiteSpace(filePath) Then Return "none"
         Try
-            Using doc = ReadJson(GetReposJsonPath())
-                If doc IsNot Nothing Then
+            Dim info As New FileInfo(filePath)
+            If Not info.Exists Then Return "missing|" & filePath
+            Return String.Concat(filePath, "|", info.Length.ToString(CultureInfo.InvariantCulture), ":", info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture))
+        Catch
+            Return "err|" & filePath
+        End Try
+    End Function
+
+    Private Shared Function ResolveRepoFile(repoPath As String, relativeOrFull As String) As String
+        If String.IsNullOrWhiteSpace(repoPath) OrElse String.IsNullOrWhiteSpace(relativeOrFull) Then Return ""
+        If Path.IsPathFullyQualified(relativeOrFull) Then Return relativeOrFull
+        Return Path.Combine(repoPath, relativeOrFull.Replace("/"c, Path.DirectorySeparatorChar))
+    End Function
+
+    Private Shared Function GetCachedRegistry() As CachedRegistry
+        Dim regPath = GetReposJsonPath()
+        Dim stamp = GetFileStamp(regPath)
+        SyncLock StateCacheLock
+            If _cachedRegistry IsNot Nothing AndAlso _cachedRegistry.Stamp = stamp Then Return _cachedRegistry
+        End SyncLock
+
+        Dim snap As New CachedRegistry With {.Stamp = stamp}
+        Try
+            Using doc = ReadJson(regPath)
+                If doc IsNot Nothing AndAlso doc.RootElement.ValueKind = JsonValueKind.Object Then
+                    Dim root = doc.RootElement
+                    snap.DefaultPermissionMode = Str(root, "permissionMode")
                     Dim paths As JsonElement
-                    If doc.RootElement.ValueKind = JsonValueKind.Object AndAlso doc.RootElement.TryGetProperty("paths", paths) Then
-                        Dim over = Str(paths, "portfolioQueue")
-                        If Not String.IsNullOrWhiteSpace(over) Then
-                            Return If(Path.IsPathFullyQualified(over), over, Path.GetFullPath(Path.Combine(PortfolioRoot, over)))
-                        End If
+                    If root.TryGetProperty("paths", paths) AndAlso paths.ValueKind = JsonValueKind.Object Then
+                        snap.PortfolioQueueOverride = Str(paths, "portfolioQueue")
+                    End If
+
+                    Dim reposEl As JsonElement
+                    If root.TryGetProperty("repos", reposEl) AndAlso reposEl.ValueKind = JsonValueKind.Array Then
+                        For Each item In reposEl.EnumerateArray()
+                            snap.Repos.Add(New RawRepoEntry With {
+                                .Key = Str(item, "key"),
+                                .Path = Str(item, "path"),
+                                .Enabled = Bool(item, "enabled", False),
+                                .Role = Str(item, "role"),
+                                .PermissionMode = Str(item, "permissionMode"),
+                                .MaxWorkers = CInt(Num(item, "maxWorkers", 1)),
+                                .Concurrent = Bool(item, "concurrent", False),
+                                .RegistryHold = Bool(item, "hold", False),
+                                .Rank = CLng(Num(item, "rank", 100)),
+                                .Index = snap.Repos.Count
+                            })
+                        Next
+                    End If
+
+                    Dim orderEl As JsonElement
+                    If root.TryGetProperty("agentOrder", orderEl) AndAlso orderEl.ValueKind = JsonValueKind.Array Then
+                        For Each x In orderEl.EnumerateArray()
+                            If x.ValueKind = JsonValueKind.String Then
+                                Dim name = If(x.GetString(), "")
+                                If name <> "" Then snap.AgentOrder.Add(name)
+                            End If
+                        Next
+                    End If
+
+                    Dim agentsEl As JsonElement
+                    If root.TryGetProperty("agents", agentsEl) AndAlso agentsEl.ValueKind = JsonValueKind.Array Then
+                        For Each a In agentsEl.EnumerateArray()
+                            Dim name = Str(a, "name")
+                            If name = "" Then Continue For
+                            Dim poll = CInt(Num(a, "limitPollMinutes", 30))
+                            snap.AgentPollMinutes(name) = If(poll > 0, poll, 30)
+                        Next
                     End If
                 End If
             End Using
         Catch
         End Try
-        Return Path.Combine(PortfolioRoot, "PORTFOLIO_QUEUE.md")
+        If snap.AgentOrder.Count = 0 Then snap.AgentOrder.Add("claude")
+
+        SyncLock StateCacheLock
+            _cachedRegistry = snap
+        End SyncLock
+        Return snap
     End Function
 
-    ''' <summary>
-    ''' The ticket queue file of a repository: the path its .sza-profile.json names as paths.releaseQueue, else PLAN/RELEASE_QUEUE.md. The file may not exist - the caller says so; no other name is tried.
-    ''' </summary>
-    Public Shared Function GetTicketQueuePath(repo As RepoInfo) As String
-        If repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) Then Return ""
-        Dim repoPath = repo.Path
+    Private Shared Function GetCachedProfile(repoPath As String) As CachedProfile
+        If String.IsNullOrWhiteSpace(repoPath) Then Return New CachedProfile()
         Dim profileFile = Path.Combine(repoPath, ".sza-profile.json")
+        Dim stamp = GetFileStamp(profileFile)
+        SyncLock ProfileCache
+            Dim hit As CachedProfile = Nothing
+            If ProfileCache.TryGetValue(repoPath, hit) AndAlso hit.Stamp = stamp Then Return hit
+        End SyncLock
+
+        Dim prof As New CachedProfile With {.Stamp = stamp}
         If File.Exists(profileFile) Then
             Try
                 Using doc = ReadJson(profileFile)
-                    If doc IsNot Nothing Then
+                    If doc IsNot Nothing AndAlso doc.RootElement.ValueKind = JsonValueKind.Object Then
+                        Dim root = doc.RootElement
                         Dim paths As JsonElement
-                        If doc.RootElement.ValueKind = JsonValueKind.Object AndAlso doc.RootElement.TryGetProperty("paths", paths) Then
-                            Dim customRel = Str(paths, "releaseQueue")
-                            If Not String.IsNullOrWhiteSpace(customRel) Then
-                                Return If(Path.IsPathFullyQualified(customRel), customRel, Path.Combine(repoPath, customRel))
+                        If root.TryGetProperty("paths", paths) AndAlso paths.ValueKind = JsonValueKind.Object Then
+                            Dim rq = Str(paths, "releaseQueue")
+                            Dim j = Str(paths, "journal")
+                            Dim ja = Str(paths, "journalArchive")
+                            Dim sa = Str(paths, "specArchiveDir")
+                            Dim rd = Str(paths, "releasesDir")
+                            Dim qr = Str(paths, "queueRunsDir")
+                            If Not String.IsNullOrWhiteSpace(rq) Then prof.ReleaseQueue = rq
+                            If Not String.IsNullOrWhiteSpace(j) Then prof.Journal = j
+                            If Not String.IsNullOrWhiteSpace(ja) Then prof.JournalArchive = ja
+                            If Not String.IsNullOrWhiteSpace(sa) Then prof.SpecArchiveDir = sa
+                            If Not String.IsNullOrWhiteSpace(rd) Then prof.ReleasesDir = rd
+                            If Not String.IsNullOrWhiteSpace(qr) Then prof.QueueRunsDir = qr
+                        End If
+                        Dim runner As JsonElement
+                        If root.TryGetProperty("runner", runner) AndAlso runner.ValueKind = JsonValueKind.Object Then
+                            Dim t = CInt(Num(runner, "idleRunThreshold", 2))
+                            If t >= 1 Then prof.IdleThreshold = t
+                            Dim listed As JsonElement
+                            If runner.TryGetProperty("idleOutcomes", listed) AndAlso listed.ValueKind = JsonValueKind.Array Then
+                                Dim names = listed.EnumerateArray().Select(Function(x) If(x.ValueKind = JsonValueKind.String, x.GetString(), x.GetRawText())).ToArray()
+                                If names.Length > 0 Then prof.IdleOutcomes = names
                             End If
                         End If
                     End If
@@ -284,36 +478,77 @@ Public Class PortfolioState
             End Try
         End If
 
-        Return Path.Combine(repoPath, "PLAN\RELEASE_QUEUE.md")
+        SyncLock ProfileCache
+            ProfileCache(repoPath) = prof
+        End SyncLock
+        Return prof
+    End Function
+
+    ' Lightweight file-stamp signature across repos.json, PORTFOLIO_QUEUE.md and each registered project's active ledger.
+    ' Allows periodic background inbox refreshes to skip spawning pwsh when nothing changed on disk.
+    Public Shared Function GetInboxSourceStamp() As String
+        Dim reg = GetCachedRegistry()
+        Dim sb As New StringBuilder()
+        sb.Append(reg.Stamp).Append(";"c).Append(GetFileStamp(GetPortfolioQueuePath()))
+        For Each r In reg.Repos
+            If String.IsNullOrWhiteSpace(r.Path) Then Continue For
+            Dim prof = GetCachedProfile(r.Path)
+            sb.Append(";"c).Append(r.Key).Append("="c).Append(prof.Stamp).Append(","c).Append(GetFileStamp(ResolveRepoFile(r.Path, prof.Journal)))
+        Next
+        Return sb.ToString()
+    End Function
+
+    ' Lightweight file-stamp signature across repos.json and each registered project's release ledger files.
+    Public Shared Function GetReleasesSourceStamp() As String
+        Dim reg = GetCachedRegistry()
+        Dim sb As New StringBuilder()
+        sb.Append(reg.Stamp)
+        For Each r In reg.Repos
+            If String.IsNullOrWhiteSpace(r.Path) Then Continue For
+            Dim prof = GetCachedProfile(r.Path)
+            Dim relDir = ResolveRepoFile(r.Path, prof.ReleasesDir)
+            sb.Append(";"c).Append(r.Key).Append("="c).Append(prof.Stamp)
+            If relDir <> "" Then
+                sb.Append(","c).Append(GetFileStamp(Path.Combine(relDir, "channels.json")))
+                sb.Append(","c).Append(GetFileStamp(Path.Combine(relDir, "builds.json")))
+                sb.Append(","c).Append(GetFileStamp(Path.Combine(relDir, "history.jsonl")))
+            End If
+        Next
+        Return sb.ToString()
+    End Function
+
+    ' paths.portfolioQueue in the registry overrides the default, as in pq.ps1 Get-PqQueuePath.
+    Public Shared Function GetPortfolioQueuePath() As String
+        Dim over = GetCachedRegistry().PortfolioQueueOverride
+        If Not String.IsNullOrWhiteSpace(over) Then
+            Return If(Path.IsPathFullyQualified(over), over, Path.GetFullPath(Path.Combine(PortfolioRoot, over)))
+        End If
+        Return Path.Combine(PortfolioRoot, "PORTFOLIO_QUEUE.md")
+    End Function
+
+    ''' <summary>
+    ''' The ticket queue file of a repository: the path its .sza-profile.json names as paths.releaseQueue, else PLAN/RELEASE_QUEUE.md. The file may not exist - the caller says so; no other name is tried.
+    ''' </summary>
+    Public Shared Function GetTicketQueuePath(repo As RepoInfo) As String
+        If repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) Then Return ""
+        Dim prof = GetCachedProfile(repo.Path)
+        Return ResolveRepoFile(repo.Path, prof.ReleaseQueue)
     End Function
 
     ' The spec file of one ticket, from the project's own ledger and its archive (.sza-profile.json paths.journal and
-    ' paths.journalArchive, the defaults as in tools/harness/_profile.ps1): the last row whose id is exactly this id.
-    ' A closed ticket's file may have moved to paths.specArchiveDir while its row still names the old place, so the
-    ' same file name is looked for there too. "" when no row names it or the file is gone from both places - the
-    ' caller must never open a near match instead.
+    ' paths.journalArchive, the defaults as in tools/harness/_profile.ps1): the last row whose id (or formerIds entry,
+    ' TASK-FLOW 0.37) is exactly this id. A closed ticket's file may have moved to paths.specArchiveDir or PLAN/DONE
+    ' while its row still names the old place, so the same file name is looked for there too. "" when no row names it
+    ' or the file is gone - the caller must never open a near match instead.
     Public Shared Function FindTicketSpecFile(repo As RepoInfo, id As String) As String
         If repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) OrElse String.IsNullOrWhiteSpace(id) Then Return ""
-        Dim ledgers As New List(Of String) From {"PLAN/spec-catalog.jsonl", "PLAN/spec-catalog-archive.jsonl"}
-        Dim specArchive = "PLAN/archive"
-        Try
-            Using doc = ReadJson(Path.Combine(repo.Path, ".sza-profile.json"))
-                Dim paths As JsonElement
-                If doc IsNot Nothing AndAlso doc.RootElement.ValueKind = JsonValueKind.Object AndAlso doc.RootElement.TryGetProperty("paths", paths) Then
-                    Dim journal = Str(paths, "journal")
-                    Dim archive = Str(paths, "journalArchive")
-                    Dim archiveDir = Str(paths, "specArchiveDir")
-                    If journal <> "" Then ledgers(0) = journal
-                    If archive <> "" Then ledgers(1) = archive
-                    If archiveDir <> "" Then specArchive = archiveDir
-                End If
-            End Using
-        Catch
-        End Try
+        Dim prof = GetCachedProfile(repo.Path)
+        Dim ledgers As New List(Of String) From {prof.Journal, prof.JournalArchive}
+        Dim specArchive = prof.SpecArchiveDir
 
         For Each ledger In ledgers
-            Dim ledgerPath = If(Path.IsPathFullyQualified(ledger), ledger, Path.Combine(repo.Path, ledger))
-            If Not File.Exists(ledgerPath) Then Continue For
+            Dim ledgerPath = ResolveRepoFile(repo.Path, ledger)
+            If ledgerPath = "" OrElse Not File.Exists(ledgerPath) Then Continue For
             Dim found = ""
             Try
                 For Each raw In ReadAllTextShared(ledgerPath).Split({vbCrLf, vbLf}, StringSplitOptions.RemoveEmptyEntries)
@@ -321,7 +556,7 @@ Public Class PortfolioState
                     If line.Length = 0 OrElse Not line.Contains(id, StringComparison.Ordinal) Then Continue For
                     Try
                         Using row = JsonDocument.Parse(line)
-                            If row.RootElement.ValueKind = JsonValueKind.Object AndAlso Str(row.RootElement, "id") = id Then
+                            If row.RootElement.ValueKind = JsonValueKind.Object AndAlso RowMatchesTicketId(row.RootElement, id) Then
                                 found = Str(row.RootElement, "file")
                             End If
                         End Using
@@ -332,13 +567,29 @@ Public Class PortfolioState
                 Continue For
             End Try
             If found <> "" Then
-                Dim full = If(Path.IsPathFullyQualified(found), found, Path.GetFullPath(Path.Combine(repo.Path, found)))
+                Dim full = Path.GetFullPath(ResolveRepoFile(repo.Path, found))
                 If File.Exists(full) Then Return full
-                Dim moved = Path.GetFullPath(Path.Combine(repo.Path, specArchive, Path.GetFileName(full)))
+                Dim fileName = Path.GetFileName(full)
+                Dim moved = Path.GetFullPath(Path.Combine(ResolveRepoFile(repo.Path, specArchive), fileName))
                 If File.Exists(moved) Then Return moved
+                Dim doneFallback = Path.GetFullPath(Path.Combine(repo.Path, "PLAN", "DONE", fileName))
+                If File.Exists(doneFallback) Then Return doneFallback
             End If
         Next
         Return ""
+    End Function
+
+    Private Shared Function RowMatchesTicketId(root As JsonElement, id As String) As Boolean
+        If String.Equals(Str(root, "id"), id, StringComparison.Ordinal) Then Return True
+        Dim former As JsonElement
+        If root.TryGetProperty("formerIds", former) AndAlso former.ValueKind = JsonValueKind.Array Then
+            For Each item In former.EnumerateArray()
+                If item.ValueKind = JsonValueKind.String AndAlso String.Equals(item.GetString(), id, StringComparison.Ordinal) Then
+                    Return True
+                End If
+            Next
+        End If
+        Return False
     End Function
 
     ' ---- shared readers ----
@@ -398,22 +649,58 @@ Public Class PortfolioState
         Return def
     End Function
 
-    ' ---- STOP ----
+    ' ---- STOP and PAUSE (lib/stop.ps1 Get-PqStopFiles, Test-PqPaused) ----
 
-    ' STOP is JSON written by 'pq stop': { level: pass|kill, by, at, reason }.
-    Public Shared Function GetStopInfo() As StopInfo
-        Dim info As New StopInfo()
-        Dim stopFile = Path.Combine(PortfolioRoot, "STOP")
-        If Not File.Exists(stopFile) Then Return info
-        info.Present = True
-        info.Level = "pass"
+    Private Shared ReadOnly TargetStopPattern As New Regex("^STOP-(worker|repo|agent)__(.+)$", RegexOptions.CultureInvariant)
+    Private Shared ReadOnly TicketStopPattern As New Regex("^STOP-ticket__(.+?)__(.+)$", RegexOptions.CultureInvariant)
+    Private Shared ReadOnly ValidStopLevels As New HashSet(Of String)({"drain", "pass", "halt", "kill"}, StringComparer.Ordinal)
+
+    Private Shared Function ReadStopLevel(filePath As String) As String
         Try
-            Using doc = ReadJson(stopFile)
+            Using doc = ReadJson(filePath)
                 If doc IsNot Nothing Then
                     Dim level = Str(doc.RootElement, "level")
-                    If Not String.IsNullOrWhiteSpace(level) Then info.Level = level
+                    If ValidStopLevels.Contains(level) Then Return level
                 End If
             End Using
+        Catch
+        End Try
+        Return "pass"
+    End Function
+
+    ' STOP and targeted STOP-* JSON files written by 'pq stop', plus PAUSE written by 'pq pause'.
+    Public Shared Function GetStopInfo() As StopInfo
+        Dim info As New StopInfo()
+        Dim root = PortfolioRoot
+        If Not Directory.Exists(root) Then Return info
+
+        info.Paused = File.Exists(Path.Combine(root, "PAUSE"))
+        Try
+            For Each file In Directory.GetFiles(root, "STOP*")
+                Dim name = Path.GetFileName(file)
+                If String.Equals(name, "STOP", StringComparison.Ordinal) Then
+                    info.Present = True
+                    info.Level = ReadStopLevel(file)
+                    Continue For
+                End If
+                Dim mTarget = TargetStopPattern.Match(name)
+                If mTarget.Success Then
+                    info.TargetStops.Add(New TargetStopInfo With {
+                        .Kind = mTarget.Groups(1).Value,
+                        .Target = mTarget.Groups(2).Value,
+                        .Level = ReadStopLevel(file)
+                    })
+                    Continue For
+                End If
+                Dim mTicket = TicketStopPattern.Match(name)
+                If mTicket.Success Then
+                    info.TargetStops.Add(New TargetStopInfo With {
+                        .Kind = "ticket",
+                        .Target = $"{mTicket.Groups(1).Value}:{mTicket.Groups(2).Value}",
+                        .Level = ReadStopLevel(file)
+                    })
+                End If
+            Next
         Catch
         End Try
         Return info
@@ -423,48 +710,73 @@ Public Class PortfolioState
 
     ' The order in which providers spend tokens, 'codex > claude', each marked while its usage limit is spent:
     ' agentOrder in repos.json (claude alone when absent) and holds\<agent>.json, as lib/agents.ps1 writes them.
-    ' A hold without a reset time is polled after limitPollMinutes, which the record may set; 30 is the contract's default.
-    Public Shared Function GetProviderLine() As String
+    ' A hold without a reset time is polled after limitPollMinutes from the agent record (30 default).
+    Public Shared Function GetProviderLine(Optional compact As Boolean = False) As String
         Try
-            Dim order As New List(Of String)
-            Using doc = ReadJson(GetReposJsonPath())
-                If doc IsNot Nothing AndAlso doc.RootElement.ValueKind = JsonValueKind.Object Then
-                    Dim arr As JsonElement
-                    If doc.RootElement.TryGetProperty("agentOrder", arr) AndAlso arr.ValueKind = JsonValueKind.Array Then
-                        For Each x In arr.EnumerateArray()
-                            If x.ValueKind = JsonValueKind.String Then order.Add(If(x.GetString(), ""))
-                        Next
-                    End If
-                End If
-            End Using
-            If order.Count = 0 Then order.Add("claude")
-
-            Dim parts As New List(Of String)
-            For Each name In order
+            Dim reg = GetCachedRegistry()
+            Dim entries As New List(Of (Name As String, Mark As String))()
+            For Each name In reg.AgentOrder
                 Dim mark As String = ""
                 Dim holdFile = Path.Combine(PortfolioRoot, "holds", name & ".json")
                 If File.Exists(holdFile) Then
+                    Dim pollMinutes = 30
+                    If Not reg.AgentPollMinutes.TryGetValue(name, pollMinutes) OrElse pollMinutes <= 0 Then pollMinutes = 30
                     Using h = ReadJson(holdFile)
                         If h IsNot Nothing Then
                             Dim untilText = Str(h.RootElement, "until")
                             Dim moment As DateTimeOffset
                             If untilText <> "" Then
                                 If DateTimeOffset.TryParse(untilText, CultureInfo.InvariantCulture, DateTimeStyles.None, moment) AndAlso moment > DateTimeOffset.UtcNow Then
-                                    mark = " (limit spent until " & moment.LocalDateTime.ToString("HH:mm") & ")"
+                                    Dim hhmm = moment.LocalDateTime.ToString("HH:mm")
+                                    mark = If(compact, $" (until {hhmm})", $" (limit spent until {hhmm})")
                                 End If
                             ElseIf DateTimeOffset.TryParse(Str(h.RootElement, "writtenAt"), CultureInfo.InvariantCulture, DateTimeStyles.None, moment) Then
-                                Dim probe = moment.AddMinutes(30)
-                                If probe > DateTimeOffset.UtcNow Then mark = " (limit spent, probe " & probe.LocalDateTime.ToString("HH:mm") & ")"
+                                Dim probe = moment.AddMinutes(pollMinutes)
+                                If probe > DateTimeOffset.UtcNow Then
+                                    Dim hhmm = probe.LocalDateTime.ToString("HH:mm")
+                                    mark = If(compact, $" (probe {hhmm})", $" (limit spent, probe {hhmm})")
+                                End If
                             End If
                         End If
                     End Using
                 End If
-                parts.Add(name & mark)
+                entries.Add((name, mark))
             Next
-            Return String.Join(" > ", parts)
+
+            If Not compact Then
+                Return String.Join(" > ", entries.Select(Function(x) x.Name & x.Mark))
+            End If
+
+            ' Compact consecutive unheld sibling records sharing a family prefix (e.g. gemini, gemini-argon, ..) so the
+            ' window caption never overflows; any limit-held sibling stays explicit.
+            Dim parts As New List(Of String)()
+            Dim i = 0
+            While i < entries.Count
+                Dim cur = entries(i)
+                If cur.Mark <> "" Then
+                    parts.Add(cur.Name & cur.Mark)
+                    i += 1
+                    Continue While
+                End If
+                Dim family = ProviderFamily(cur.Name)
+                Dim count = 1
+                While i + count < entries.Count AndAlso entries(i + count).Mark = "" AndAlso String.Equals(ProviderFamily(entries(i + count).Name), family, StringComparison.Ordinal)
+                    count += 1
+                End While
+                parts.Add(If(count > 1, $"{cur.Name} (+{count - 1})", cur.Name))
+                i += count
+            End While
+
+            Dim joined = String.Join(" > ", parts)
+            Return If(joined.Length > 95, joined.Substring(0, 93) & "..", joined)
         Catch
             Return ""
         End Try
+    End Function
+
+    Private Shared Function ProviderFamily(name As String) As String
+        Dim dash = name.IndexOf("-"c)
+        Return If(dash > 0, name.Substring(0, dash), name)
     End Function
 
     ' ---- PORTFOLIO_QUEUE.md (the grammar of lib/queue-file.ps1 Get-PqQueueLine) ----
@@ -490,9 +802,19 @@ Public Class PortfolioState
     End Function
 
     Public Shared Function ReadQueue() As QueueSnapshot
-        Dim snap As New QueueSnapshot()
         Dim qPath = GetPortfolioQueuePath()
-        If Not File.Exists(qPath) Then Return snap
+        Dim stamp = GetFileStamp(qPath)
+        SyncLock StateCacheLock
+            If _cachedQueue IsNot Nothing AndAlso _cachedQueue.Stamp = stamp Then Return _cachedQueue
+        End SyncLock
+
+        Dim snap As New QueueSnapshot With {.Stamp = stamp}
+        If Not File.Exists(qPath) Then
+            SyncLock StateCacheLock
+                _cachedQueue = snap
+            End SyncLock
+            Return snap
+        End If
         snap.Present = True
 
         Dim text As String
@@ -548,6 +870,9 @@ Public Class PortfolioState
         Next
 
         snap.Rows = snap.Rows.OrderBy(Function(r) r.Package).ThenBy(Function(r) r.Line).ToList()
+        SyncLock StateCacheLock
+            _cachedQueue = snap
+        End SyncLock
         Return snap
     End Function
 
@@ -594,41 +919,16 @@ Public Class PortfolioState
         Dim result As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         If String.IsNullOrWhiteSpace(repoPath) Then Return result
         Try
-            Dim runsRel = "temp/spec-queue"
-            Dim ledgerRel = "PLAN/spec-catalog.jsonl"
-            Dim threshold = 2
-            Dim outcomes As String() = IdleDefaultOutcomes
-            Dim profileFile = Path.Combine(repoPath, ".sza-profile.json")
-            Try
-                Using doc = ReadJson(profileFile)
-                    If doc IsNot Nothing AndAlso doc.RootElement.ValueKind = JsonValueKind.Object Then
-                        Dim paths As JsonElement
-                        If doc.RootElement.TryGetProperty("paths", paths) Then
-                            Dim rel = Str(paths, "queueRunsDir")
-                            If Not String.IsNullOrWhiteSpace(rel) Then runsRel = rel
-                            Dim journal = Str(paths, "journal")
-                            If Not String.IsNullOrWhiteSpace(journal) Then ledgerRel = journal
-                        End If
-                        Dim runner As JsonElement
-                        If doc.RootElement.TryGetProperty("runner", runner) AndAlso runner.ValueKind = JsonValueKind.Object Then
-                            Dim t = CInt(Num(runner, "idleRunThreshold", 2))
-                            If t >= 1 Then threshold = t
-                            Dim listed As JsonElement
-                            If runner.TryGetProperty("idleOutcomes", listed) AndAlso listed.ValueKind = JsonValueKind.Array Then
-                                Dim names = listed.EnumerateArray().Select(Function(x) If(x.ValueKind = JsonValueKind.String, x.GetString(), x.GetRawText())).ToArray()
-                                If names.Length > 0 Then outcomes = names
-                            End If
-                        End If
-                    End If
-                End Using
-            Catch
-                ' A profile that does not read leaves the canon's defaults, as _idle-runs.ps1 does for a key it cannot find.
-            End Try
+            Dim prof = GetCachedProfile(repoPath)
+            Dim runsRel = prof.QueueRunsDir
+            Dim ledgerRel = prof.Journal
+            Dim threshold = prof.IdleThreshold
+            Dim outcomes As String() = If(prof.IdleOutcomes, IdleDefaultOutcomes)
 
             If outcomes.Intersect(IdleUnmovedSpellings).Any() Then outcomes = outcomes.Union(IdleUnmovedSpellings).ToArray()
 
-            Dim runsDir = If(Path.IsPathFullyQualified(runsRel), runsRel, Path.Combine(repoPath, runsRel.Replace("/"c, Path.DirectorySeparatorChar)))
-            If Not Directory.Exists(runsDir) Then Return result
+            Dim runsDir = ResolveRepoFile(repoPath, runsRel)
+            If runsDir = "" OrElse Not Directory.Exists(runsDir) Then Return result
             Dim files = Directory.GetFiles(runsDir, "runs-*.jsonl")
             Array.Sort(files, StringComparer.OrdinalIgnoreCase)
 
@@ -711,7 +1011,7 @@ Public Class PortfolioState
             End If
 
             If series.Held.Count = 0 Then Return result
-            Dim ledgerFile = If(Path.IsPathFullyQualified(ledgerRel), ledgerRel, Path.Combine(repoPath, ledgerRel))
+            Dim ledgerFile = ResolveRepoFile(repoPath, ledgerRel)
             Dim specFiles = GetLedgerSpecFiles(ledgerFile)
             For Each kv In series.Held
                 Dim specFile As String = Nothing
@@ -774,44 +1074,35 @@ Public Class PortfolioState
         Dim heldTickets As New HashSet(Of String)(queue.Held.Where(Function(r) r.Id IsNot Nothing).Select(Function(r) r.Target), StringComparer.Ordinal)
         Dim runnable = queue.Rows.Where(Function(r) IsRunnable(r) AndAlso Not heldTickets.Contains(r.Target)).ToLookup(Function(r) r.Repo, StringComparer.Ordinal)
 
-        Try
-            Using doc = ReadJson(GetReposJsonPath())
-                If doc Is Nothing Then Return list
-                Dim repos As JsonElement
-                If doc.RootElement.ValueKind <> JsonValueKind.Object OrElse Not doc.RootElement.TryGetProperty("repos", repos) _
-                    OrElse repos.ValueKind <> JsonValueKind.Array Then Return list
-                ' permissionMode may be inherited from the registry (pq.ps1 help).
-                Dim defaultMode = Str(doc.RootElement, "permissionMode")
-                For Each item In repos.EnumerateArray()
-                    Dim r As New RepoInfo With {
-                        .Key = Str(item, "key"),
-                        .Path = Str(item, "path"),
-                        .Enabled = Bool(item, "enabled", False),
-                        .Role = Str(item, "role"),
-                        .PermissionMode = Str(item, "permissionMode"),
-                        .MaxWorkers = CInt(Num(item, "maxWorkers", 1)),
-                        .Concurrent = Bool(item, "concurrent", False),
-                        .RegistryHold = Bool(item, "hold", False),
-                        .Rank = CLng(Num(item, "rank", 100)),
-                        .Index = list.Count
-                    }
-                    If String.IsNullOrWhiteSpace(r.PermissionMode) AndAlso Not String.IsNullOrWhiteSpace(defaultMode) Then
-                        r.PermissionMode = $"{defaultMode} (registry)"
-                    End If
-                    r.QueueHold = heldKeys.Contains(r.Key)
-                    Dim n As Integer
-                    If counts.TryGetValue(r.Key, n) Then r.QueuedRows = n
-                    If r.Enabled AndAlso Not r.IsHeld Then
-                        r.IdleIds = GetIdleHeldIds(r.Path)
-                        For Each row In runnable(r.Key)
-                            If r.IdleIds.Contains(row.Id) Then r.IdleRows += 1 Else r.RunnableRows += 1
-                        Next
-                    End If
-                    list.Add(r)
+        Dim reg = GetCachedRegistry()
+        Dim defaultMode = reg.DefaultPermissionMode
+        For Each item In reg.Repos
+            Dim r As New RepoInfo With {
+                .Key = item.Key,
+                .Path = item.Path,
+                .Enabled = item.Enabled,
+                .Role = item.Role,
+                .PermissionMode = item.PermissionMode,
+                .MaxWorkers = item.MaxWorkers,
+                .Concurrent = item.Concurrent,
+                .RegistryHold = item.RegistryHold,
+                .Rank = item.Rank,
+                .Index = item.Index
+            }
+            If String.IsNullOrWhiteSpace(r.PermissionMode) AndAlso Not String.IsNullOrWhiteSpace(defaultMode) Then
+                r.PermissionMode = $"{defaultMode} (registry)"
+            End If
+            r.QueueHold = heldKeys.Contains(r.Key)
+            Dim n As Integer
+            If counts.TryGetValue(r.Key, n) Then r.QueuedRows = n
+            If r.Enabled AndAlso Not r.IsHeld Then
+                r.IdleIds = GetIdleHeldIds(r.Path)
+                For Each row In runnable(r.Key)
+                    If r.IdleIds.Contains(row.Id) Then r.IdleRows += 1 Else r.RunnableRows += 1
                 Next
-            End Using
-        Catch
-        End Try
+            End If
+            list.Add(r)
+        Next
 
         ' In project order, as pq rank prints it.
         Return list.OrderBy(Function(r) r.Rank).ThenBy(Function(r) r.Index).ToList()
@@ -849,6 +1140,8 @@ Public Class PortfolioState
                 Using doc = ReadJson(file)
                     If doc Is Nothing Then Continue For
                     Dim root = doc.RootElement
+                    Dim agent = Str(root, "agent")
+                    If agent = "" Then agent = Str(root, "carryAgent")
                     Dim w As New WorkerInfo With {
                         .Slot = Integer.Parse(match.Groups(1).Value, CultureInfo.InvariantCulture),
                         .Pid = CInt(Num(root, "pid", 0)),
@@ -856,6 +1149,9 @@ Public Class PortfolioState
                         .Repository = Str(root, "repository"),
                         .Ticket = Str(root, "ticket"),
                         .Title = Str(root, "title"),
+                        .Agent = agent,
+                        .Model = Str(root, "model"),
+                        .DrainCarry = Str(root, "drainCarry"),
                         .Since = Str(root, "since"),
                         .Seen = Str(root, "seen")
                     }
@@ -901,15 +1197,46 @@ Public Class PortfolioState
 
     ' ---- runs.jsonl ----
 
+    Public Shared Function GetRecentPassesStamp() As String
+        Return GetFileStamp(Path.Combine(PortfolioRoot, "runs.jsonl"))
+    End Function
+
+    Public Shared Function ClassifyPassOutcome(outcome As String, moved As Boolean) As String
+        If moved OrElse String.Equals(outcome, "ok", StringComparison.OrdinalIgnoreCase) Then Return "success"
+        Select Case If(outcome, "").ToLowerInvariant()
+            Case "limit-hit", "claim-lost-before-launch", "launch-failed"
+                Return "neutral"
+            Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "claim-lost", "halted"
+                Return "warning"
+            Case Else
+                Return "danger"
+        End Select
+    End Function
+
     Public Shared Function GetRecentPasses(Optional count As Integer = 30) As List(Of PassInfo)
-        Dim list As New List(Of PassInfo)()
         Dim runsFile = Path.Combine(PortfolioRoot, "runs.jsonl")
-        If Not File.Exists(runsFile) Then Return list
+        Dim stamp = GetFileStamp(runsFile)
+        SyncLock StateCacheLock
+            If _cachedPasses IsNot Nothing AndAlso _cachedPassesStamp = stamp AndAlso _cachedPassesCount = count Then
+                Return _cachedPasses
+            End If
+        End SyncLock
+
+        Dim list As New List(Of PassInfo)()
+        If Not File.Exists(runsFile) Then
+            SyncLock StateCacheLock
+                _cachedPasses = list
+                _cachedPassesStamp = stamp
+                _cachedPassesCount = count
+            End SyncLock
+            Return list
+        End If
 
         Dim lines As String()
         Try
-            ' A row is well under 1 KB; 256 KB holds far more than any count the panel asks for.
-            lines = ReadTailLines(runsFile, 256 * 1024)
+            ' A row is ~0.5 KB; 64 KB holds >100 rows for ordinary panel views (25-30 rows) without 256 KB disk reads.
+            Dim tailBytes = If(count <= 50, 64 * 1024, 256 * 1024)
+            lines = ReadTailLines(runsFile, tailBytes)
         Catch
             Return list
         End Try
@@ -921,6 +1248,12 @@ Public Class PortfolioState
             Try
                 Using doc = JsonDocument.Parse(line)
                     Dim r = doc.RootElement
+                    Dim cost As Double? = Nothing
+                    Dim costEl As JsonElement
+                    Dim costVal As Double
+                    If r.TryGetProperty("costUsd", costEl) AndAlso costEl.ValueKind = JsonValueKind.Number AndAlso costEl.TryGetDouble(costVal) AndAlso costVal >= 0 Then
+                        cost = costVal
+                    End If
                     list.Add(New PassInfo With {
                         .Run = Str(r, "run"),
                         .Pass = Str(r, "pass"),
@@ -935,6 +1268,7 @@ Public Class PortfolioState
                         .Outcome = Str(r, "outcome"),
                         .ExitCode = CInt(Num(r, "exitCode", -1)),
                         .Seconds = Num(r, "seconds", 0),
+                        .CostUsd = cost,
                         .FinishedAt = Str(r, "finishedAt")
                     })
                 End Using
@@ -942,6 +1276,11 @@ Public Class PortfolioState
             End Try
         Next
 
+        SyncLock StateCacheLock
+            _cachedPasses = list
+            _cachedPassesStamp = stamp
+            _cachedPassesCount = count
+        End SyncLock
         Return list
     End Function
 End Class

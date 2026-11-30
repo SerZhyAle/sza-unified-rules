@@ -139,7 +139,16 @@ Public Class FormRegister
     Protected Overrides Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         ThemeService.ApplyTheme(Me)
-        AddHandler ThemeService.ThemeChanged, Sub() ThemeService.ApplyTheme(Me)
+        AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+    End Sub
+
+    Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        MyBase.OnFormClosed(e)
+    End Sub
+
+    Private Sub OnThemeChanged(sender As Object, e As EventArgs)
+        If Not IsDisposed Then ThemeService.ApplyTheme(Me)
     End Sub
 
     Private Sub BtnBrowse_Click(sender As Object, e As EventArgs)
@@ -173,6 +182,7 @@ Public Class FormRegister
         If enable Then args.Add("-Enable")
 
         Dim res = Await PqCli.RunSilentAsync(args.ToArray())
+        If IsDisposed Then Return
         If res.Success Then
             ResultText = res.Output.Trim()
             Me.DialogResult = DialogResult.OK

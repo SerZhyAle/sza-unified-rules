@@ -1,6 +1,8 @@
 Option Explicit On
 Option Strict On
 
+Imports System.Text.RegularExpressions
+
 ''' <summary>
 ''' Specification draft capture dialog per APP-BEHAVIOUR, BUTTONS, and APP-STYLE.
 ''' </summary>
@@ -14,6 +16,7 @@ Public Class FormNewSpec
     Private txtSlug As TextBox
     Private cmbComplexity As ComboBox
     Private chkPin As CheckBox
+    Private chkAllowClosedDup As CheckBox
     Private txtDescription As TextBox
     Private btnDraft As Button
     Private btnCancel As Button
@@ -22,6 +25,7 @@ Public Class FormNewSpec
     Private btnAddFile As Button
     Private btnPasteImage As Button
     Private btnRemoveAttachment As Button
+    Private tipDialog As ToolTip
 
     Private _defaultProjectKey As String = ""
     Private _pinTickedByType As Boolean = False
@@ -47,21 +51,24 @@ Public Class FormNewSpec
         Me.MinimumSize = New Size(760, 660)
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
+        Me.KeyPreview = True
+        Me.tipDialog = New ToolTip()
         Me.SuspendLayout()
 
         ' --- Bottom Panel (Status & Buttons, docked bottom) ---
         Dim pnlBottom As New Panel With {
             .Name = "pnlBottom",
             .Dock = DockStyle.Bottom,
-            .Height = 84,
+            .Height = 108,
             .Padding = New Padding(20, 4, 20, 10)
         }
 
         lblStatus = New Label With {
             .Name = "lblStatus",
             .Dock = DockStyle.Top,
-            .Height = 26,
-            .TextAlign = ContentAlignment.MiddleLeft,
+            .Height = 46,
+            .AutoEllipsis = True,
+            .TextAlign = ContentAlignment.TopLeft,
             .Font = New Font("Segoe UI", 9.0F)
         }
 
@@ -103,9 +110,18 @@ Public Class FormNewSpec
         }
         AddHandler btnDraft.Click, AddressOf BtnDraft_Click
 
+        chkAllowClosedDup = New CheckBox With {
+            .Name = "chkAllowClosedDup",
+            .Text = "Create anyway (-AllowClosedDuplicate)",
+            .AutoSize = True,
+            .Visible = False,
+            .Margin = New Padding(0, 8, 16, 0),
+            .AccessibleName = "Allow closed duplicate checkbox"
+        }
+
         ' The strip fills from the right, so the first control sits rightmost: Create first, then Cancel to its
         ' left - reading order Cancel, then the affirmative action (BUTTONS section 4 rule 4).
-        pnlButtons.Controls.AddRange({btnDraft, btnCancel})
+        pnlButtons.Controls.AddRange({btnDraft, btnCancel, chkAllowClosedDup})
         pnlBottom.Controls.AddRange({pnlButtons, lblStatus})
 
         ' --- Top Controls: a caption column and one shared editor column (WINDOWS-UI section 4). No editor is sized as a
@@ -168,9 +184,20 @@ Public Class FormNewSpec
             .AccessibleName = "Complexity Dropdown"
         }
         cmbComplexity.Items.AddRange({
-            "medium - not assessed at capture",
+            "Auto (not assessed at capture - rated by pq)",
             "light - simple fix or small chore",
-            "hard - complex task or deep defect"
+            "medium - level picked by the owner at capture",
+            "hard - complex task or deep defect",
+            "0 - trivial typo or config tweak",
+            "1 - single-spot minor fix",
+            "2 - small self-contained change",
+            "3 - multi-spot light task",
+            "4 - standard feature or bugfix",
+            "5 - multi-file moderate task",
+            "6 - multi-component coordinated change",
+            "7 - cross-cutting or tricky subsystem work",
+            "8 - deep architectural or multi-phase work",
+            "9 - highest complexity / critical redesign"
         })
         cmbComplexity.SelectedIndex = 0
 
@@ -416,7 +443,7 @@ Public Class FormNewSpec
         MyBase.OnLoad(e)
         LoadProjects()
         ApplyDialogTheme()
-        AddHandler ThemeService.ThemeChanged, Sub() ApplyDialogTheme()
+        AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
 
         ' When the project is already chosen (the dialog opens on the selected repository) the cursor starts where
         ' the typing starts, in the description; otherwise it starts at the project dropdown.
@@ -424,6 +451,45 @@ Public Class FormNewSpec
             Me.ActiveControl = txtDescription
         End If
     End Sub
+
+    Private Sub OnThemeChanged(sender As Object, e As EventArgs)
+        If Not IsDisposed Then ApplyDialogTheme()
+    End Sub
+
+    Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
+        MyBase.OnKeyDown(e)
+        If e.Control AndAlso Not e.Alt AndAlso Not e.Shift AndAlso e.KeyCode = Keys.V Then
+            Dim canPasteAttach = False
+            Try
+                canPasteAttach = (Me.ActiveControl Is lstAttachments) OrElse
+                    (Not Clipboard.ContainsText() AndAlso (Clipboard.ContainsImage() OrElse Clipboard.ContainsFileDropList()))
+            Catch
+            End Try
+            If canPasteAttach Then
+                BtnPasteImage_Click(Me, EventArgs.Empty)
+                e.Handled = True
+                e.SuppressKeyPress = True
+            End If
+        End If
+    End Sub
+
+    ' Maps the dropdown selection to spec-draft.ps1's -Complexity parameter: Auto returns "" so capture-draft writes
+    ' 'medium - not assessed at capture' (eligible for pq's rater); numeric 0..9 returns '<d> pinned' (TASK-FLOW 0.32).
+    Public Shared Function MapComplexitySelection(selected As String) As String
+        If String.IsNullOrWhiteSpace(selected) Then Return ""
+        Dim trimmed = selected.Trim()
+        If trimmed.StartsWith("Auto", StringComparison.OrdinalIgnoreCase) OrElse
+           trimmed.IndexOf("not assessed at capture", StringComparison.OrdinalIgnoreCase) >= 0 Then
+            Return ""
+        End If
+        If Regex.IsMatch(trimmed, "^[0-9]\b", RegexOptions.CultureInvariant) Then
+            Return trimmed.Substring(0, 1) & " pinned"
+        End If
+        If trimmed.StartsWith("light", StringComparison.OrdinalIgnoreCase) Then Return "light"
+        If trimmed.StartsWith("hard", StringComparison.OrdinalIgnoreCase) Then Return "hard"
+        If trimmed.StartsWith("medium", StringComparison.OrdinalIgnoreCase) Then Return "medium - level picked by the owner at capture"
+        Return ""
+    End Function
 
     ' ThemeService has no list-box branch (a CheckedListBox on another form would change with it), so the attachments
     ' list takes the same field colours the text boxes get; left alone it stays white on the dark theme.
@@ -486,8 +552,9 @@ Public Class FormNewSpec
         Dim projKey = cmbProject.SelectedItem?.ToString()
         Dim slug = txtSlug.Text.Trim()
         Dim desc = txtDescription.Text.Trim()
-        Dim comp = cmbComplexity.SelectedItem?.ToString()
+        Dim comp = If(cmbComplexity.SelectedItem?.ToString(), "")
         Dim pin = chkPin.Checked
+        Dim allowClosedDup = chkAllowClosedDup.Visible AndAlso chkAllowClosedDup.Checked
 
         If String.IsNullOrWhiteSpace(projKey) Then
             SetStatus("Please select a target repository project.", isError:=True)
@@ -501,12 +568,7 @@ Public Class FormNewSpec
             Return
         End If
 
-        Dim compToken = "medium"
-        If comp.StartsWith("light") Then
-            compToken = "light"
-        ElseIf comp.StartsWith("hard") Then
-            compToken = "hard"
-        End If
+        Dim compToken = MapComplexitySelection(comp)
 
         btnDraft.Enabled = False
         btnCancel.Enabled = False
@@ -520,15 +582,22 @@ Public Class FormNewSpec
         _capturing = True
         Dim res As CliResult = Nothing
         Try
-            res = Await PqCli.DraftSpecAsync(projKey, slug, desc, compToken, pin, attachments)
+            res = Await PqCli.DraftSpecAsync(projKey, slug, desc, compToken, pin, attachments, allowClosedDup)
         Finally
             _capturing = False
         End Try
+        If IsDisposed Then Return
         If res.Success Then
             ResultText = res.Output.Trim()
             Me.DialogResult = DialogResult.OK
         Else
-            SetStatus(res.Message, isError:=True)
+            If res.ExitCode = 3 Then
+                chkAllowClosedDup.Visible = True
+                chkAllowClosedDup.Checked = True
+                SetStatus(res.Message & " Tick 'Create anyway' and click Create Specification to capture a regression.", isError:=True)
+            Else
+                SetStatus(res.Message, isError:=True)
+            End If
             btnDraft.Enabled = True
             btnCancel.Enabled = True
         End If
@@ -566,13 +635,14 @@ Public Class FormNewSpec
                     End While
                     img.Save(target, Imaging.ImageFormat.Png)
                     AddAttachment(target)
+                    SetStatus($"Attached pasted screenshot: {Path.GetFileName(target)}", isError:=False)
                 End Using
             ElseIf Clipboard.ContainsFileDropList() Then
                 For Each f In Clipboard.GetFileDropList()
                     If f IsNot Nothing Then AddAttachment(f)
                 Next
             Else
-                SetStatus("The clipboard has no image or file. Take a screenshot (Win+Shift+S) and press Paste Image again.", isError:=True)
+                SetStatus("The clipboard has no image or file. Take a screenshot (Win+Shift+S) and press Paste Image or Ctrl+V.", isError:=True)
             End If
         Catch ex As Exception
             SetStatus($"The clipboard could not be read: {ex.Message}", isError:=True)
@@ -613,8 +683,10 @@ Public Class FormNewSpec
         MyBase.OnFormClosing(e)
     End Sub
 
-    ' Completion and cancellation both close the dialog; the pasted images go with it.
+    ' Completion and cancellation both close the dialog; the pasted images and theme subscription go with it.
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        tipDialog?.Dispose()
         MyBase.OnFormClosed(e)
         Try
             If Directory.Exists(_pasteDir) Then Directory.Delete(_pasteDir, recursive:=True)
@@ -626,7 +698,9 @@ Public Class FormNewSpec
     End Sub
 
     Private Sub SetStatus(msg As String, isError As Boolean)
-        lblStatus.Text = msg
+        Dim clean = If(msg, "").Replace(vbCrLf, " ").Replace(vbLf, " ").Trim()
+        lblStatus.Text = clean
         lblStatus.ForeColor = If(isError, ThemeService.Palette.StatusDanger, ThemeService.Palette.Accent)
+        tipDialog?.SetToolTip(lblStatus, If(msg, ""))
     End Sub
 End Class

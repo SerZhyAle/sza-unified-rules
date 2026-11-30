@@ -452,6 +452,10 @@ function Select-PqAgent {
 # The model and effort a pick launches with (TASK-FLOW 0.32 item B): the route's, else the record's fixed ones (for
 # claude the record names none, so '' - the runner then chooses by the level, as before). @{ model; effort }.
 # -Status: a claude pass on an audit status takes neither (Get-PqClaudePassArgs), so both are '' whatever the route.
+# For agy records (gemini, gemini-claude), an audit status caps the route grade at PqAgyAuditMaxScore so audits do
+# not spend Orchestrator, Carbon or Opus.
+$script:PqAgyAuditMaxScore = 4
+$script:PqAgyAgents = @('gemini', 'gemini-claude')
 function Get-PqPickLaunch($Pick, [string]$Status = '') {
     $model = ''; $effort = ''
     if ($null -ne $Pick -and [string]$Pick.agent -ceq 'claude' -and $Status -and $script:PqClaudeShapeStatuses -ccontains $Status) {
@@ -462,6 +466,12 @@ function Get-PqPickLaunch($Pick, [string]$Status = '') {
         $effort = [string](Get-PqValue $Pick.record 'effort' '')
         if ([string]$Pick.agent -ceq 'claude') { $model = ''; $effort = '' }
         $route = $Pick.route
+        if ($Status -and ($script:PqClaudeShapeStatuses -ccontains $Status) -and ($script:PqAgyAgents -ccontains [string]$Pick.agent) -and (Test-PqHasKey $Pick.record 'routes')) {
+            $rawScore = [int](Get-PqValue $Pick 'score' -1)
+            $auditScore = if ($rawScore -ge 0) { [Math]::Min($rawScore, $script:PqAgyAuditMaxScore) } else { $script:PqAgyAuditMaxScore }
+            $auditRoute = Get-PqAgentRoute $Pick.record $auditScore
+            if ($auditRoute.ok) { $route = $auditRoute }
+        }
         if ($null -ne $route) {
             if ($route.model) { $model = [string]$route.model }
             if ($route.effort) { $effort = [string]$route.effort }
@@ -521,10 +531,10 @@ function Get-PqClaudePassArgs($Pick, [string]$Status = '', [bool]$Flagged = $fal
 # The name scopes the runner's own limit hold to this provider, the detector's pattern is how the runner recognises
 # this provider's limit in the pass's output (so the output is captured: -Quiet), and env is how a provider reached
 # through another CLI's environment (z.ai) is told where to go; a value may name a variable as %NAME%.
-function Get-PqAgentPassArgs($Pick) {
+function Get-PqAgentPassArgs($Pick, [string]$Status = '') {
     $a = $Pick.record
     # The route of the pick may name another model and a lower effort for this grade (TASK-FLOW 0.32 item B).
-    $launch = Get-PqPickLaunch $Pick
+    $launch = Get-PqPickLaunch $Pick $Status
     $rec = [ordered]@{ name = [string]$a.name; command = [string]$a.command; argsTemplate = @($a.argsTemplate); effort = $launch.effort }
     if (Test-PqHasKey $a 'headlessMatch') { $rec.headlessMatch = [string]$a.headlessMatch }
     $pattern = [string](Get-PqValue (Get-PqValue $a 'limitDetector') 'pattern' '')
@@ -829,6 +839,26 @@ function Get-PqLogLimitReset {
     catch { return $null }
 }
 
+# True when the pass's own log tail matches the record's limitDetector pattern (used so a moved child-failed pass
+# that hit a quota mid-turn does not falsely escalate the ticket's complexity grade).
+function Test-PqPassLogHasLimit {
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId, $Record)
+    try {
+        $pattern = [string](Get-PqValue (Get-PqValue $Record 'limitDetector') 'pattern' '')
+        if (-not $pattern) { return $false }
+        $paths = Get-PqRepoPaths -RepoPath $RepoPath
+        $agentName = [string](Get-PqValue $Record 'name' '')
+        $file = if ($agentName) { Join-Path $paths.RunsDir "$TicketId.$agentName.log" } else { $null }
+        if (-not $file -or -not [IO.File]::Exists($file)) {
+            $file = Join-Path $paths.RunsDir "$TicketId.log"
+        }
+        if (-not [IO.File]::Exists($file)) { return $false }
+        $tail = Get-LimitLogTail ([IO.File]::ReadAllText($file))
+        return [bool]($tail -and ($tail -match $pattern))
+    }
+    catch { return $false }
+}
+
 # --- The providers the owner chooses between (pq agents; the PQShell "Providers" dialog) ------------------------------
 # A provider is an agent record plus how to find its CLI. The owner picks which providers spend tokens and in what
 # order; agentOrder in repos.json is that choice, and the worker takes the first one that is not at its limit.
@@ -840,10 +870,9 @@ $script:PqProviders = @(
     # falls back to them (support.claude.com, "Monthly API credits for Max, Ultra, and Team plans"). So the credits are
     # a provider of their own: the same Claude Code, the key set for that pass only, and a balance that ends in a stop.
     @{ id = 'anthropic-api'; agent = 'claude-api'; label = 'Anthropic API credits (Claude)'; aliases = @('anthropicapi', 'claudeapi', 'apicredits', 'credits') }
-    # `also` names the provider's further records, each a model with its own quota (rule 42 gives a non-Claude agent one
-    # fixed model, so a second model is a second record): they follow the first in the order, and the next one takes the
-    # ticket only while the earlier is at its limit or below the ticket's grade ceiling.
-    @{ id = 'gemini'; agent = 'gemini'; also = @('gemini-argon', 'gemini-neon', 'gemini-carbon', 'gemini-claude'); label = 'Google (Gemini)'; aliases = @('gemini', 'google', 'antigravity', 'agy') }
+    # `also` names the provider's second quota pool (all Google Gemini 4 models share one quota pool in Antigravity,
+    # observed on 2026-11-28, while `gemini-claude` uses the separate Claude and GPT pool).
+    @{ id = 'gemini'; agent = 'gemini'; also = @('gemini-claude'); label = 'Google (Gemini)'; aliases = @('gemini', 'google', 'antigravity', 'agy') }
     @{ id = 'zai'; agent = 'zai'; label = 'z.ai (GLM)'; aliases = @('zai', 'glm', 'zcode', 'zhipu') }
     # Mistral's own subscription (admin.mistral.ai/subscription), used through the Mistral Vibe VS Code extension: the same
     # GLM-5.3 as z.ai, hosted by Mistral, with its own "Vibe budget".
@@ -1019,24 +1048,43 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             }
         }
         'gemini' {
-            # One agy sign-in, five quota records (Antigravity "Models & Usage"): Hydrogen (everyday coding and light work),
-            # Argon, Neon, Carbon (Ultra, the deepest Google tier), and the Claude and GPT pool (Claude Sonnet 5.5 and
-            # Opus 5.5). Each record carries its own limit hold and grade routes so every pool takes its natural grade
-            # tier immediately and picks up lower grades when an earlier pool's quota is spent.
-            $model = 'gemini-4-hydrogen-high'
-            $recName = 'gemini'
-            if ($Agent -ceq 'gemini-argon') { $recName = 'gemini-argon'; $model = 'gemini-4-argon-high' }
-            elseif ($Agent -ceq 'gemini-neon') { $recName = 'gemini-neon'; $model = 'gemini-4-neon-high' }
-            elseif ($Agent -ceq 'gemini-carbon') { $recName = 'gemini-carbon'; $model = 'gemini-4-carbon-high' }
-            elseif ($Agent -ceq 'gemini-claude') { $recName = 'gemini-claude'; $model = 'claude-sonnet-5-5-high' }
+            # One agy sign-in, two quota pools (Antigravity "Models & Usage", confirmed on 2026-11-28):
+            #   1. `gemini` - Google Gemini models (shared quota across Hydrogen, Neon, Argon, Carbon, Orchestrator).
+            #      Routes map 0-2 to Hydrogen, 3-5 to Neon, 6-8 to Orchestrator (Neon), and 9 to Orchestrator (Carbon).
+            #   2. `gemini-claude` - the separate Claude and GPT pool (Claude Sonnet 5.5 on 0-5, Opus 5.5 on 6-9).
+            $isClaudePool = ($Agent -ceq 'gemini-claude')
+            $recName = if ($isClaudePool) { 'gemini-claude' } else { 'gemini' }
+            $model = if ($isClaudePool) { 'claude-sonnet-5-5-high' } else { 'gemini-4-neon-high' }
+            $routes = if ($isClaudePool) {
+                @(
+                    [ordered]@{ max = 2; model = 'claude-sonnet-5-5-low' }
+                    [ordered]@{ max = 4; model = 'claude-sonnet-5-5-medium' }
+                    [ordered]@{ max = 5; model = 'claude-sonnet-5-5-high' }
+                    [ordered]@{ max = 6; model = 'claude-opus-5-5-low' }
+                    [ordered]@{ max = 7; model = 'claude-opus-5-5-medium' }
+                    [ordered]@{ max = 9; model = 'claude-opus-5-5-high' }
+                )
+            } else {
+                @(
+                    [ordered]@{ max = 0; model = 'gemini-4-hydrogen-low' }
+                    [ordered]@{ max = 1; model = 'gemini-4-hydrogen-medium' }
+                    [ordered]@{ max = 2; model = 'gemini-4-hydrogen-high' }
+                    [ordered]@{ max = 3; model = 'gemini-4-neon-low' }
+                    [ordered]@{ max = 4; model = 'gemini-4-neon-medium' }
+                    [ordered]@{ max = 5; model = 'gemini-4-neon-high' }
+                    [ordered]@{ max = 8; model = 'gemini-pro-orchestrator-neon' }
+                    [ordered]@{ max = 9; model = 'gemini-pro-orchestrator' }
+                )
+            }
             $rec = [ordered]@{
                 name = $recName; command = $cli.command
-                # The model slug carries the effort (agy models). Each pool has its own quota.
+                # The model slug carries the effort (agy models).
                 argsTemplate = @($cli.prefix) + @('--model', '{model}', '--dangerously-skip-permissions', '--print', '{prompt}')
                 headlessMatch = '(?i)agy(\.exe)?"?\s.*(-p|--print|--prompt)\b'; promptForm = 'file'
                 model = $model; effort = 'default'; maxParallel = 2; contractFile = 'AGENTS.md'
-                # Seen on 2026-10-29: "Individual quota reached. .. Resets in 57h10m24s." (RESOURCE_EXHAUSTED, exit 3).
-                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)quota reached|resource_exhausted|usage limit|rate limit|credits? (are )?(exhausted|exceeded)'; status = 'unproven' }
+                # Seen on 2026-10-29 and 2026-11-28: "Individual quota reached. .. Resets in 57h10m24s." (RESOURCE_EXHAUSTED, exit 3).
+                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)quota reached|resource_exhausted|usage limit|rate limit|credits? (are )?(exhausted|exceeded)'; status = 'proven' }
+                routes = $routes
             }
         }
         'zai' {
