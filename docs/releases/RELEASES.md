@@ -8,7 +8,7 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1128.1 | 2026-11-28 | - | [b98b7cc](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1130.2 | 2026-11-30 | - | [5905ded](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
@@ -16,16 +16,12 @@ What each package was built as last, what each channel carries, and every public
 | --- | --- | --- | --- | --- | --- |
 | sza | default | release | 2026.1130.2 | 2026-11-30 17:25:04+01:00 | - |
 
-## Built, not published
-
-| Package | Flavor | Version | Built | Days |
-| --- | --- | --- | --- | --- |
-| sza | default | 2026.1130.2 | 2026-11-30 | 0 |
-
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-30 17:28:35+01:00 | sza | marketplace | 2026.1130.2 | live | release | [5905ded](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0164, CANONR-0260 |
+| 2026-11-30 17:27:25+01:00 | sza | marketplace | 2026.1130.1 | live | release | [5905ded](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0164, CANONR-0260 |
 | 2026-11-28 02:25:45+01:00 | sza | marketplace | 2026.1128.1 | live | release | [b98b7cc](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0254, CANONR-0255, CANONR-0257 |
 | 2026-11-27 21:12:03+01:00 | sza | marketplace | 2026.1127.6 | live | release | [ef511a0](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0249, CANONR-0251, CANONR-0253 |
 | 2026-11-27 18:17:33+01:00 | sza | marketplace | 2026.1127.5 | live | release | [9454c7f](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0248 |
