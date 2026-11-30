@@ -1,7 +1,7 @@
 ---
 # Contribution: streamsplayer_mob (overlay B, flavor shape, three packages, LIVE-BROADCAST producer) -> Unified_Rules
-Source repo: P:\ANDROID\StreamsPlayer_mob | Date: 2026-10-02, refreshed 2026-11-13 (S0059), re-synced 2026-11-27 (STRMOB-0230)
-Read: AI_USAGE, CONTRACTS, GITHUB_INTERACTION, REPOSITORY_LAYOUT, SUPPORT_AND_FEEDBACK, UI_UX (delta re-sync against canon 2026.11.27.6; prior delta 2026-11-26 against 2026.11.26.9 and full 20-doc re-sync 2026-11-20 against 2026.11.20.4); harness README and spec_catalog SCHEMA; the store-publish skill's Google Play reference; the repository's own stamp, profile, `.git/config`, `.github/workflows/pages.yml`, `docs/play/`, `docs/releases/` and `docs/contracts/`; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/streams_player.md
+Source repo: P:\ANDROID\StreamsPlayer_mob | Date: 2026-10-02, refreshed 2026-11-13 (S0059), re-synced 2026-11-30 (STRMOB-0230)
+Read: CONTRACTS, PROMOTION (delta re-sync against canon 2026.11.30.2; prior delta 2026-11-27 against 2026.11.27.6, 2026-11-26 against 2026.11.26.9, and full 20-doc re-sync 2026-11-20 against 2026.11.20.4); harness README and spec_catalog SCHEMA; the store-publish skill's Google Play reference; the repository's own stamp, profile, `.git/config`, `.github/workflows/pages.yml`, `docs/play/`, `docs/releases/` and `docs/contracts/`; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/streams_player.md
 ---
 
 > **Owner decision, 2026-11-16:** `PLAN/` and its archive are local and ignored (`CLAUDE.md` section 4 item 6, `.gitignore` `/PLAN/`, `git ls-files PLAN` is 0). Earlier statements below that the workspace was tracked or public describe the former 2026-11-13 snapshot.
@@ -15,7 +15,7 @@ product whose no-drift guarantee against its extraction source is a port ledger 
 than shared code, and the first adopter of the shipped harness that never had a local copy of it.
 
 Public presence since 2026-11-13 (section "Public presence 2026-11-13"): a public GitHub repository, a GitHub Pages
-privacy site and two Google Play Console apps, all created on the owner's order; `com.sza.streamsplayer.watchface` (`2.61.1210.302`) published 2026-11-27, while `com.sza.streamsplayer` awaits pre-flight blockers (`STRMOB-0230`) and publication (`STRMOB-0047`, `STRMOB-0222`).
+privacy site and two Google Play Console apps, all created on the owner's order; `com.sza.streamsplayer.watchface` (`2.61.1210.302`) published 2026-11-27, while `com.sza.streamsplayer` (`2.61.1272.342`, `261127234`/`261127238`, Submission 4) was submitted 2026-11-28 and awaits Google Play review (`STRMOB-0222`).
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
 > and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
@@ -138,8 +138,8 @@ Recorded as the owner's session reported it; what the canon session measured its
   `DEVICE-EXCHANGE`, `INSTALL-TRUST`, `DIAGNOSTIC-REPORT`, `PRODUCT-WEB-PAGES`, `TEST-LAB`, `PORTAL-DOCS`, `UNIFIED-UI`,
   `CONTEXT-HELP`, `AUTOMATED-CHECKS`, `EXCHANGE-MARK`, `WAVE-PARTICLES`, `GOOGLE-PLAY`, `RELEASE-LEDGER`,
   `PRODUCT-IDENTITY`, `SOURCEFORGE-CHANNEL`, `ABOUT-PAGE`) and 35 `streams-mob` adoption rows in `_meta/REGISTRY.md` (`check-sync.ps1`
-  PASS on 41 pointer versions; `contract-lag.ps1 -Product streams-mob -FailOnLag` exit 0 with 0 behind, 9 current,
-  25 partial with dated reasons, 1 n/a). `docs/BOOTSTRAP_HANDOFF.md` names the catalog path too: an origin
+  PASS on 41 pointer versions; `contract-lag.ps1 -Product streams-mob -FailOnLag` exit 0 with 0 behind, 11 current,
+  23 partial with dated reasons, 1 n/a). `docs/BOOTSTRAP_HANDOFF.md` names the catalog path too: an origin
   record written and amended on 2026-10-02 by the FastMediaSorter session of its ticket S4053, not edited from this
   repository; it carries a dated SZA-CTR02 exemption in `.sza-canon.json`.
 

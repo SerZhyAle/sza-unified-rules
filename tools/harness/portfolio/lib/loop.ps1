@@ -748,9 +748,10 @@ function Invoke-PqPassChild {
         # Called about once a minute on the beat loop; refreshes the worker's seen timestamp and writes pass.beat when due.
         [scriptblock]$OnBeat,
         # Print what the agent does while the pass runs (console.ps1, the built-in `pq tail`): 'claude' reads the session
-        # transcript (the z.ai agent is the same CLI), 'codex' the rollout file Codex writes. Empty = no view; an agent with
-        # no live file (Gemini, Mistral) keeps the minute line as its only sign.
-        [ValidateSet('', 'claude', 'codex')][string]$Follow = '',
+        # transcript (the z.ai agent is the same CLI), 'codex' the rollout file Codex writes, and 'agy' the Antigravity CLI
+        # transcript_full.jsonl (gemini, gemini-claude). Empty = no view; an agent with no live file keeps the minute line
+        # as its only sign.
+        [ValidateSet('', 'claude', 'codex', 'agy')][string]$Follow = '',
         # The agent record that took the pass (claude, claude-api, zai, codex, ..). The runner prints it in its banner:
         # a plain claude pass carries no -AgentJson, so without this the runner cannot tell which provider it works for.
         [string]$Agent = ''

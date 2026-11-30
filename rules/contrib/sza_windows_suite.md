@@ -1,7 +1,7 @@
 ---
 # Contribution: SZA Windows Suite (Overlay A) -> Unified_Rules
-Source repo: P:\WINDOWS\sza-windows-suite | Date: 2026-11-15 23:20
-Read: rules/PLATFORM_OVERLAYS.md, rules/WINDOWS_PACKAGING.md, rules/CHANNEL_MATRIX.md; deduped against: contrib/fastmediasorter_lite.md, contrib/cyrflip.md, contrib/filedo.md
+Source repo: P:\WINDOWS\sza-windows-suite | Date: 2026-11-30
+Read: rules/PLATFORM_OVERLAYS.md, rules/WINDOWS_PACKAGING.md, rules/CHANNEL_MATRIX.md, rules/REPOSITORY_LAYOUT.md; deduped against: contrib/fastmediasorter_lite.md, contrib/cyrflip.md, contrib/filedo.md
 ---
 
 SZA Windows Suite (`win-suite`) is a unified application discovery hub, workflow synergy explorer, and selective component installer for Windows tools in the SZA portfolio. Distributed via GitHub Releases, winget, and Microsoft Store as both an online bootstrapper and an offline standalone installer bundle.
@@ -21,6 +21,7 @@ The four overlay facts + editions, each with evidence:
 - **Frozen anchors.** winget `PackageIdentifier: SZA.WindowsSuite`, Inno Setup `AppId: {{B8799C0A-90D1-4E15-992F-437EE8D36622}}`, MSIX Identity Name `SZA.WindowsSuite`, Publisher `CN=Serhii Zhyhunenko`. (evidence: `CLAUDE.md`, `publishing/installer/setup.iss`, `publishing/msix/AppxManifest.xml`)
 - **Editions + parity mechanism.** None - single edition. Produces dual delivery artifacts: online bootstrapper and offline bundle. (evidence: `tools/assemble-suite.ps1`)
 - **Command surface & single-instance activation.** `APP-COMMANDS` 0.3 (`docs/cli-commands.json` compiled verbatim in `CliCommandManifest.cs`, rendered into `docs/CLI.md`) exposes five `safe` base verbs (`commands`, `version`, `status`, `show`, `quit`) at `cliVersion` 1.0 alongside the `install` family; `APP-ACTIVATION` 0.16 uses per-session mutex `Local\SzaWindowsSuiteSingleInstance` (`SingleInstanceLock.cs`), named pipe `\\.\pipe\sza-windows-suite-single-instance` created `CurrentUserOnly` (`ActivationPipe.cs`) with 1000 ms bounded connect and no-vanish fallback, `ForegroundActivation` (`SMTO_ABORTIFHUNG` 50 ms probe), no URI scheme, and no network listener. (evidence: `src/SzaWindowsSuite/Activation/`, `src/SzaWindowsSuite/Cli/CliCommandManifest.cs`, `docs/cli-commands.json`)
+- **Public-vs-local boundary & release ledger.** Root agent rules (`CLAUDE.md`, `AGENTS.md`), `.claude/`, workflow stores (`PLAN/`, `temp/`), and portfolio/harness glue (`.sza-canon.json`, `.sza-profile.json`, `docs/contracts/`, `docs/DOCUMENT_REGISTRY.jsonl`, `docs/releases/`, `r0..rw.ps1`, `tools/harness.ps1`) stay local and gitignored (`REPO-LAYOUT` 0.12 rule 8, `RELEASE-LEDGER` 0.3). Release ledger (`docs/releases/channels.json`) declares `app` across `github`, `winget`, `msstore`, and `installer`, hooked fail-soft via `tools/Invoke-ReleaseLedgerBuild.ps1`. (evidence: `.gitignore`, `docs/releases/channels.json`, `tools/Invoke-ReleaseLedgerBuild.ps1`)
 
 ## Channel-matrix rows (this project)
 

@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1130.2",
-      "builtAt": "2026-11-30T17:25:04+01:00",
-      "note": "CANONR-0164, CANONR-0260: Standardize Android Play API Publishing"
+      "version": "2026.1201.1",
+      "builtAt": "2026-12-01T00:27:38+01:00",
+      "note": "CANONR-0260, CANONR-0264, CANONR-0265: PQShell efficiency, caching, and operability fixes"
     }
   ]
 }

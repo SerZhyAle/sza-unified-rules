@@ -1,16 +1,18 @@
 ---
 # Contribution: internal_IP_manager (overlay A - Windows desktop portable ZIP via GitHub Releases + WinGet, plus private local drop; single edition) -> Unified_Rules
-Source repo: p:\WINDOWS\internal_IP_manager | Date: 2026-11-25
-Read: README, NEW_PROJECT_CHECKLIST, TEMPLATE, PLATFORM_OVERLAYS, AI_USAGE, WINDOWS_PACKAGING, CHANNEL_MATRIX; deduped against: contrib/{cyrflip,streams_player,filedo,fastmediasorter_lite}.md
+Source repo: p:\WINDOWS\internal_IP_manager | Date: 2026-11-30
+Read: README, NEW_PROJECT_CHECKLIST, TEMPLATE, PLATFORM_OVERLAYS, AI_USAGE, WINDOWS_PACKAGING, CHANNEL_MATRIX, REPOSITORY_LAYOUT, CONTRACTS; deduped against: contrib/{cyrflip,streams_player,filedo,fastmediasorter_lite}.md
 ---
 
 internal_IP_manager (IP Manager) is a single-window VB.NET WinForms desktop app (.NET 8, `net8.0-windows`)
 that manages a CSV list of LAN devices - ping/online status, IP-range scan, hostname/MAC resolve, and a
 TP-Link Archer BE550 DHCP-reservation sync. Following the 2026-11-20 owner scope decision (`win-suite:WINSUT-0040`,
-`INTIPM-0023`), it transitioned from an internal-only drop tool to an **Overlay A portable-ZIP Windows desktop
-product** (`role: "product"`, channels `github` + `winget`, `PACKAGE-VERSIONING` 0.10 dotted rendering,
-dedicated GitHub Pages documentation and privacy site under `site/`) while retaining the legacy local drop
-copy (`build.ps1 publish` -> `C:\GD\tc\SZA\_APP`). Microsoft Store / MSIX is out of scope. Also present:
+`INTIPM-0023`), Phases 1-3 prepared **Overlay A portable-ZIP Windows desktop** public surfaces (`github` +
+`winget`, `PACKAGE-VERSIONING` 0.10 dotted rendering, dedicated GitHub Pages documentation and privacy site
+under `site/`) while retaining the legacy local drop copy (`build.ps1 publish` -> `C:\GD\tc\SZA\_APP`). Per
+the owner's 2026-11-28 quiz decision in `INTIPM-0023` ("Пока не выпускать"), Phase 4 public release is held,
+so `.sza-canon.json` stays aligned with `repos.json` (`role: "internal"`, `channels: []`) until public release
+is authorized (`INTIPM-0028`, canon `2026.11.30.2`). Microsoft Store / MSIX is out of scope. Also present:
 `Debug.WriteLine`-only logging, run-and-observe at the release tier, and the shipped harness task-flow
 (`tasks/INTIPM-####_<slug>.md`, legacy closed tickets keep `TASK-####`, `.sza-profile.json`,
 `tasks/spec-catalog.jsonl`, `tools/harness.ps1`, `r0`-`r3`, `rs`, `rm`, `rw`).

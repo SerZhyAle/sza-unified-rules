@@ -1,6 +1,6 @@
 ---
 # Contribution: KnC (overlays B + A + E, shared Kotlin Multiplatform core) -> Unified_Rules
-Source repo: P:\MIX\KnC | Date: 26-11-24 19:05
+Source repo: P:\MIX\KnC | Date: 26-11-30
 Read: NEW_PROJECT_CHECKLIST, PLATFORM_OVERLAYS, REPOSITORY_LAYOUT, CONTRACTS; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/fastmediasorter_web.md
 ---
 
@@ -20,6 +20,8 @@ and JavaScript while releasing independently. The canon describes the
 A new repository, created on 2026-11-24; nothing ships yet.
 
 ## Overlay facts (verified against this repo)
+
+- **Public-vs-local boundary (`REPO-LAYOUT` 0.12 rule 8, `RELEASE-LEDGER` 0.3).** Adopted on day 0: `.gitignore` covers local agent rules (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`), `.claude/`, `memory/`, `.sza-canon.json`, `.sza-profile.json`, `docs/contracts/`, `docs/DOCUMENT_REGISTRY.jsonl`, `docs/releases/`, `PLAN/`, `dev/`, `temp/`, `logs/`, `DOWNLOADS/`, `.secrets/`, and `r0..rw.*` / `tools/harness.ps1` (`check-public-repo-contents.ps1` exits 0).
 
 - **Source root & release-mechanics.** None yet. The decided layout is `core/` (Kotlin Multiplatform: common, jvm,
   android, js), `content/`, `android/`, `wear/`, `desktop/`, `web/` and, when the leaderboard starts, `server/`; the
@@ -51,17 +53,11 @@ Not assessed: nothing is built, so no rule document has been exercised.
 
 ## Shared contracts
 
-This repository holds none today: it writes and reads no format that another product also reads. When the leaderboard
-server starts, its wire and the replay check (the server recomputes a score from the move log with `core/`) are a
-shared shape and move into the catalog first; the reference cases captured from FMS_A are the starting vectors.
+The catalog holds an initial `ABOUT-PAGE` (1.1, `pending`, tickets `KNCGAM-0018`, `KNCGAM-0019`) adoption row; all remaining applicable contracts and their registry rows are covered by `KNCGAM-0002` and `KNCGAM-0022`. When the leaderboard server starts, its wire and the replay check (the server recomputes a score from the move log with `core/`) are a shared shape and move into the catalog first; the reference cases captured from FMS_A are the starting vectors.
 
 ## Open questions for the owner
 
 - The licence of KnC. The owner's repositories carry MIT and Apache 2.0 and the predecessor `KnC_26` carries none;
   the stamp holds an exemption of check SZA-LAY01 until `LICENSE` exists.
 - The GitHub remote and the public name. Nothing is created or pushed until the owner asks.
-- What "history" means for the transfer from `KnC_26`: its git history, the story in its README and `OLD/`, or both, and
-  the form of the transfer (imported git history or a copy).
-- The order of the sixteen tickets KNCGAM-0001 to KNCGAM-0016 (filed in dependency order; the owner moves rows in
-  PORTFOLIO_QUEUE.md), the public name of each app and the frozen anchors of each channel. The release ledger is hooked
-  by KNCGAM-0010 and the registry rows by KNCGAM-0002; nothing builds yet, so neither is set up.
+- The order of the twenty-two tickets `KNCGAM-0001`..`KNCGAM-0022` (filed in dependency order, with `KNCGAM-0017`, `KNCGAM-0021` and `KNCGAM-0022` covering launcher, repo structure/CI and contract/canon alignment; the owner moves rows in `PORTFOLIO_QUEUE.md`), the public name of each app and the frozen anchors of each channel. The release ledger is hooked by `KNCGAM-0010` and the registry rows by `KNCGAM-0002` and `KNCGAM-0022`; nothing builds yet, so neither is set up.

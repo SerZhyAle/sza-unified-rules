@@ -18,8 +18,9 @@
       5. Audit cap: `Get-PqPickLaunch` and `Get-PqAgentPassArgs` cap `Implemented` and `BlockNeedUserTest` passes for
          `gemini` and `gemini-claude` at grade 4 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`), while build
          statuses (`Approved`) and lower grades keep their routes.
-      6. Live `agy` follower: `Find-PqAgyTranscript`, `Format-PqAgyRecord`, `New-PqPassFollower -Kind agy` and
-         `Step-PqPassFollower` read planner text, tool calls and non-zero command exits from `transcript_full.jsonl`.
+      6. Live `agy` follower: `Find-PqAgyTranscript`, `Format-PqAgyRecord`, `New-PqPassFollower -Kind agy`,
+         `Step-PqPassFollower`, and `Invoke-PqPassChild -Follow agy` (ValidateSet parity with `New-PqPassFollower -Kind`)
+         read planner text, tool calls and non-zero command exits from `transcript_full.jsonl`.
       7. `Test-PqPassLogHasLimit`: matches a limit message in the last 40 lines of `<ticket>.<agent>.log` and ignores
          matches outside the tail.
 #>
@@ -31,6 +32,7 @@ $pqLib = Join-Path $harness 'portfolio/lib'
 . (Join-Path $pqLib 'paths.ps1')
 . (Join-Path $pqLib 'events.ps1')
 . (Join-Path $pqLib 'registry.ps1')
+. (Join-Path $pqLib 'picker.ps1')
 . (Join-Path $pqLib 'loop.ps1')
 . (Join-Path $pqLib 'ledger-watch.ps1')
 . (Join-Path $pqLib 'occupancy.ps1')
@@ -156,6 +158,15 @@ try {
     Check ($lines[0] -ceq '> Checking files') "line 0 was '$($lines[0])'"
     Check ($lines[1] -ceq '. read_file tools/a.ps1') "line 1 was '$($lines[1])'"
     Check ($lines[2] -ceq '! exit code 2') "line 2 was '$($lines[2])'"
+    $followSet = @((Get-Command Invoke-PqPassChild).Parameters['Follow'].Attributes | Where-Object { $_ -is [Management.Automation.ValidateSetAttribute] } | Select-Object -First 1).ValidValues
+    $kindSet = @((Get-Command New-PqPassFollower).Parameters['Kind'].Attributes | Where-Object { $_ -is [Management.Automation.ValidateSetAttribute] } | Select-Object -First 1).ValidValues
+    foreach ($k in $kindSet) {
+        Check ($followSet -contains $k) "Invoke-PqPassChild -Follow ValidateSet is missing '$k'"
+    }
+    $stubRunner = Join-Path $scratch 'stub-runner.ps1'
+    [IO.File]::WriteAllText($stubRunner, "param([Parameter(ValueFromRemainingArguments)]`$Rest)`nexit 0`n")
+    $passRes = Invoke-PqPassChild -Script $stubRunner -RepoPath $fakeRepo -TicketId 'CANONR-0999' -PermissionMode 'acceptEdits' -Follow 'agy'
+    Check (-not $passRes.failed -and $passRes.code -eq 0) "Invoke-PqPassChild -Follow agy failed (failed=$($passRes.failed), code=$($passRes.code))"
     Write-Host ' PASS' -ForegroundColor Green
 
     Case 'Test-PqPassLogHasLimit checks the last 40 lines of the pass log'

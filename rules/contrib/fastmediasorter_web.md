@@ -31,16 +31,20 @@ portfolio product whose artifact is a web application, neither an installed prog
   former label `FMS_W` (`DEVICE-EXCHANGE` item CX). The repository quotes those verbatim and never writes `FMS_W` in
   new text.
 
-## Overlay facts (verified against this repo, 2026-10-16)
+## Overlay facts (verified against this repo, 2026-11-30)
 
-- **Source root & release-mechanics.** None yet: the stack (static ES modules, Go to WebAssembly, or TypeScript with a
-  bundler) is open owner decision S0003; where the exchange page is served from is research ticket S0004 (evidence:
-  `docs/BOOTSTRAP_HANDOFF.md` sections 4 and 5; the `modules` comment in `.sza-profile.json`).
-- **Version shape.** None yet; `versionShape.tagRegex` null. Settled with S0004 and S0020.
-- **Channels + listing files.** None - `channels: []`. `REPO-STAMP` rule 4's channel vocabulary has no value for a
-  static host, a copy served by another product's server, or an installed web app.
-- **Frozen anchors.** None reserved yet. The candidate is the origin of the public address (overlay E draft below),
-  which FMS_A's portal page and Play account-deletion address will point at (S0019, S0020).
+- **Source root & release-mechanics.** Static HTML, CSS and ES modules under `web/`, no build step, dependencies
+  vendored under `web/vendor/` (owner, 2026-10-16, S0003). Bundle script: `tools/build-release-bundle.ps1`.
+- **Version shape.** `versionShape.tagRegex`: `^v\d{2}\.\d{4}\.\d{4}$`, `editionTagPrefixes: []` (recorded in S0020;
+  no public tag cut yet).
+- **Channels + listing files.** `channels: ["github"]` (bundle via `tools/build-release-bundle.ps1`; release ledger
+  under `releases/`, `paths.releasesDir`, gitignored under `REPO-LAYOUT` 0.12).
+- **Frozen anchors.** Reserved 2026-11-17 (S0044): `SerZhyAle/FastMediaSorter_WEB` (public, MIT), GitHub Pages origin
+  `https://serzhyale.github.io`, path `/FastMediaSorter_WEB/` served from `main /docs`. Web app manifest `id` and
+  `start_url` follow S0020.
+- **Public vs local boundary.** Adopted `REPO-LAYOUT` 0.12 rule 8 (FMSWEB-0083, 2026-11-28): root agent files,
+  `.claude/`, stamps, `docs/contracts/`, `docs/DOCUMENT_REGISTRY.jsonl`, `releases/`, `PLAN/`, `r*.ps1` and
+  `tools/harness.ps1` are local and gitignored.
 - **Editions + parity mechanism.** **Not declared as an edition**, on purpose. Reading: FMS_Web has the *shape* of a
   cross-repo edition (PLATFORM_OVERLAYS "Editions") - independent code and release, behaviour held in step through
   catalog contracts, never shared code. But the stamp's `editions` field lists the editions a repository itself
@@ -48,12 +52,13 @@ portfolio product whose artifact is a web application, neither an installed prog
   or FMS_Web. A one-sided `editions` entry here would claim a relation no sibling stamp records, and FMS_Web offers a
   subset of *two* products, not a second form of one. The parity mechanism is therefore the catalog alone: the
   contracts it implements, and a `PROPOSAL-<date>-<slug>.md` beside the closest contract for any first-release
-  function that must behave like FMS_A or FMS_Win and has none (ticket S0010). If the canon wants the relation
-  recorded, a family-level `editions` vocabulary is a canon change, not this stamp's.
+  function that must behave like FMS_A or FMS_Win and has none. If the canon wants the relation recorded, a
+  family-level `editions` vocabulary is a canon change, not this stamp's.
 
 ## Channel-matrix rows (this project)
 
-- None yet. Recorded when S0020 settles how the product is served.
+- `github`: static bundle release (`tools/build-release-bundle.ps1`); no public tag cut yet. GitHub Pages serves the
+  product site from `main /docs` (`https://serzhyale.github.io/FastMediaSorter_WEB/`).
 
 ## Deltas by document
 
