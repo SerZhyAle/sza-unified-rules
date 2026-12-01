@@ -281,6 +281,9 @@ $Script:SzaProfileDefaults = [ordered]@{
         baseUrl       = ''
         locales       = @('en')
         defaultLocale = 'en'
+        # HARNESS-PROFILE rule 19: document_registry/generate.ps1 writes a commit-date <lastmod> per
+        # sitemap <url>; false keeps the output without it.
+        sitemapLastmod = $true
     }
     harness     = [ordered]@{
         # How a harness script is spoken of in this project's hints: a map from a harness-relative

@@ -32,27 +32,87 @@ function Get-PagePermalink {
     return $null
 }
 
-function Get-RecordPageAddresses {
+function Get-RecordFiles {
     <#
-        Resolve one record's path patterns to the addresses its pages declare, minus the ones the
-        record deliberately withholds. Returns addresses only; the caller decides what to do with them.
+        Resolve one record's path patterns to its files, minus the ones the record deliberately
+        withholds. Each file carries its repository-relative path and the address its page declares
+        ($null for a file that declares none); the caller decides what to do with them.
     #>
     param([object] $Record, [string] $RepoRoot)
     $excluded = @()
     if ($Record.PSObject.Properties.Name -contains 'sitemap_exclude') {
         $excluded = @($Record.sitemap_exclude | ForEach-Object { $_.path })
     }
-    $addresses = [System.Collections.Generic.List[string]]::new()
+    $files = [System.Collections.Generic.List[object]]::new()
     foreach ($pattern in @($Record.paths)) {
         $full = Join-Path $RepoRoot $pattern
         foreach ($file in @(Get-ChildItem -Path $full -File -ErrorAction SilentlyContinue)) {
             $relative = $file.FullName.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
             if ($excluded -contains $relative) { continue }
-            $permalink = Get-PagePermalink -Path $file.FullName
-            if ($permalink) { [void]$addresses.Add($permalink) }
+            [void]$files.Add([pscustomobject]@{ Path = $relative; Address = (Get-PagePermalink -Path $file.FullName) })
         }
     }
-    return $addresses
+    return $files
+}
+
+function Get-SourceDates {
+    <#
+        CANONR-0271, HARNESS-PROFILE rule 19: the date each source file last changed, as the
+        sitemap's lastmod (PROMOTION section 3). A committed file is dated by the last commit that
+        touched it (`git log -1 --format=%cs -- <path>`); a file with uncommitted changes, or not
+        committed yet, by today, the date its commit will carry - so a generation committed the same
+        day leaves -Check green. Two git processes in all, never one per page: one history walk over
+        the files' folders, the first date per path winning, and one status call. Returns a map from
+        the repository-relative path to yyyy-MM-dd, or $null outside a git work tree.
+    #>
+    param([string] $RepoRoot, [string[]] $Files)
+    $dates = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($Files.Count -eq 0) { return $dates }
+    if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { return $null }
+    $priorEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $prefix = @(& git -C $RepoRoot rev-parse --show-prefix 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $null }
+        # git prints paths from the top of the work tree; the registry's are from the project root.
+        $prefix = if ($prefix.Count -gt 0) { [string]$prefix[0] } else { '' }
+        $wanted = [System.Collections.Generic.HashSet[string]]::new([string[]]$Files, [System.StringComparer]::OrdinalIgnoreCase)
+        $folders = @($Files | ForEach-Object { $d = [IO.Path]::GetDirectoryName($_); if ($d) { $d.Replace('\', '/') } else { '.' } } |
+            Sort-Object -Unique)
+        $date = $null
+        foreach ($line in @(& git -C $RepoRoot -c core.quotepath=off log --no-renames --format='%x01%cs' --name-only -- @folders 2>$null)) {
+            if ($line.StartsWith([char]1)) { $date = $line.Substring(1); continue }
+            if (-not $line -or -not $date -or -not $line.StartsWith($prefix)) { continue }
+            $path = $line.Substring($prefix.Length)
+            if ($wanted.Contains($path) -and -not $dates.ContainsKey($path)) { $dates[$path] = $date }
+        }
+        $today = (Get-Date).ToString('yyyy-MM-dd')
+        # -z: no quoting, and a rename's entry is followed by its old path as an entry of its own.
+        $status = (@(& git -C $RepoRoot status --porcelain -z --untracked-files=all -- @folders 2>$null) -join "`n").Split([char]0)
+        for ($i = 0; $i -lt $status.Count; $i++) {
+            $entry = $status[$i]
+            if ($entry.Length -lt 4) { continue }
+            if ($entry[0] -in 'R', 'C') { $i++ }
+            $path = $entry.Substring(3)
+            if (-not $path.StartsWith($prefix)) { continue }
+            $path = $path.Substring($prefix.Length)
+            if ($wanted.Contains($path)) { $dates[$path] = $today }
+        }
+        return $dates
+    } finally {
+        [Console]::OutputEncoding = $priorEncoding
+    }
+}
+
+function Get-NewestDate {
+    param([object] $Dates, [string[]] $Paths)
+    if ($null -eq $Dates) { return $null }
+    $newest = $null
+    foreach ($path in $Paths) {
+        if (-not $path -or -not $Dates.ContainsKey($path)) { continue }
+        if ($null -eq $newest -or [string]::CompareOrdinal($Dates[$path], $newest) -gt 0) { $newest = $Dates[$path] }
+    }
+    return $newest
 }
 
 function Set-GeneratedFile {
@@ -95,6 +155,28 @@ try {
     [void]$sitemap.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">')
     $siteBase = ([string](Get-SzaProfileValue 'site.baseUrl')).TrimEnd('/')
     $indexable = @($records | Where-Object { $_.published -and $_.indexable })
+    # CANONR-0271: every indexable record's files, read once; their dates feed lastmod.
+    $recordFiles = @{}
+    foreach ($record in $indexable) { $recordFiles[[string]$record.id] = @(Get-RecordFiles -Record $record -RepoRoot $RepoRoot) }
+    $dates = $null
+    if ([bool](Get-SzaProfileValue 'site.sitemapLastmod')) {
+        $allFiles = @($recordFiles.Values | ForEach-Object { $_ } | ForEach-Object { $_.Path } | Sort-Object -Unique)
+        $dates = Get-SourceDates -RepoRoot $RepoRoot -Files $allFiles
+    }
+    # The date of an address is the newest date among the files that declare it.
+    $addressFiles = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in @($recordFiles.Values | ForEach-Object { $_ })) {
+        if (-not $file.Address) { continue }
+        if (-not $addressFiles.ContainsKey($file.Address)) { $addressFiles[$file.Address] = [System.Collections.Generic.List[string]]::new() }
+        $addressFiles[$file.Address].Add($file.Path)
+    }
+    function Add-Lastmod([string] $Address, [object] $Record) {
+        if ($null -eq $dates) { return }
+        $date = if ($addressFiles.ContainsKey($Address)) { Get-NewestDate -Dates $dates -Paths $addressFiles[$Address] } else { $null }
+        # An entry point no file declares takes the newest date of its record's files.
+        if (-not $date -and $Record) { $date = Get-NewestDate -Dates $dates -Paths @($recordFiles[[string]$Record.id] | ForEach-Object { $_.Path }) }
+        if ($date) { [void]$sitemap.AppendLine("    <lastmod>$date</lastmod>") }
+    }
     # S1803: addresses this pass already announced, so the page-expansion pass below does not repeat
     # a group's entry point or any of its translated siblings.
     $announced = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -104,6 +186,7 @@ try {
             # Single-language record: one entry, no hreflang cluster to describe.
             [void]$sitemap.AppendLine('  <url>')
             [void]$sitemap.AppendLine("    <loc>$siteBase$($record.url)</loc>")
+            Add-Lastmod -Address ([string]$record.url) -Record $record
             [void]$sitemap.AppendLine('  </url>')
             [void]$announced.Add([string]$record.url)
             continue
@@ -116,6 +199,7 @@ try {
         foreach ($lang in $langs) {
             [void]$sitemap.AppendLine('  <url>')
             [void]$sitemap.AppendLine("    <loc>$siteBase$($localized.$lang)</loc>")
+            Add-Lastmod -Address ([string]$localized.$lang) -Record $record
             foreach ($alt in $langs) {
                 [void]$sitemap.AppendLine(('    <xhtml:link rel="alternate" hreflang="{0}" href="{1}{2}"/>' -f $alt, $siteBase, $localized.$alt))
             }
@@ -132,7 +216,7 @@ try {
     # carries three locale-naming conventions and choosing between them belongs to S1211.
     $expanded = [System.Collections.Generic.List[string]]::new()
     foreach ($record in $indexable) {
-        foreach ($address in (Get-RecordPageAddresses -Record $record -RepoRoot $RepoRoot)) {
+        foreach ($address in @($recordFiles[[string]$record.id] | Where-Object { $_.Address } | ForEach-Object { $_.Address })) {
             if ($announced.Contains($address)) { continue }
             if ($expanded.Contains($address)) { continue }
             [void]$expanded.Add($address)
@@ -141,6 +225,7 @@ try {
     foreach ($address in ($expanded | Sort-Object)) {
         [void]$sitemap.AppendLine('  <url>')
         [void]$sitemap.AppendLine("    <loc>$siteBase$address</loc>")
+        Add-Lastmod -Address $address -Record $null
         [void]$sitemap.AppendLine('  </url>')
     }
     [void]$sitemap.AppendLine('</urlset>')

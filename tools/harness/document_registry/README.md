@@ -31,6 +31,18 @@ Four sentences, and they are the whole contract:
   error is worse than a page nobody announced.
 - Every `sitemap_exclude` entry names a file that exists and carries a reason of at least four words.
 
+## The sitemap's lastmod (CANONR-0271)
+
+Every `<url>` carries a `<lastmod>` (`YYYY-MM-DD`): the date of the last commit that touched the page's source
+file, as `git log -1 --format=%cs -- <path>` prints it (`PROMOTION` section 3). A source with uncommitted changes,
+or not committed yet, is dated today - the date its commit will carry - so regenerating before the commit keeps
+`-Check` green after it. An address no file of its record declares (an entry point or a translated address the
+record names by hand) takes the newest date among the record's files. The dates cost two git calls, a history
+walk over the sources' folders and one status call, never one call per page. Outside a git work tree no
+`lastmod` is written; a shallow clone dates every page by its single commit. `site.sitemapLastmod: false` in
+`.sza-profile.json` (HARNESS-PROFILE rule 19, default `true`) switches the dates off and restores the output
+without them.
+
 ## The local registry and generated records
 
 - **A local, ignored corpus has its own registry** (`DOC-INTERNAL-QUALITY` item K). Declare its path in

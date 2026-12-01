@@ -148,6 +148,12 @@ that child as the reservation's holder for that one ticket, whatever agent id th
 renews the reservation every 15 minutes while the child runs. Without it a child that followed a "set your own agent
 id first" rule was refused its own pass's lease and the run counted as one that advanced nothing.
 
+The runner starts every child below normal priority, so a robot's builds and tests never take the desk from the
+owner's own work; the class is inherited by everything the child starts. `SZA_PASS_PRIORITY` names another
+`ProcessPriorityClass` (`Normal` turns it off). `SZA_PASS_TEMP` gives the child its own `TEMP` and `TMP`, for a machine
+that keeps build scratch on a volume the antivirus scans asynchronously (a Windows Dev Drive). Both are read from the
+runner's environment first, then from the owner's user variables, so a worker started earlier still honours them.
+
 The operator steers two plain text files: `PORTFOLIO_QUEUE.md` in the portfolio root orders the projects
 (`pq queue` opens it), and each repository's own `PLAN/RELEASE_QUEUE.md` orders its tickets
 (`pq tickets <key>` opens it). The operator's instruction is [portfolio/README.md](portfolio/README.md).

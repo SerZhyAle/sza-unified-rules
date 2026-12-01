@@ -128,7 +128,8 @@
   "site": {
     "baseUrl": "",
     "locales": ["en"],
-    "defaultLocale": "en"
+    "defaultLocale": "en",
+    "sitemapLastmod": true
   },
 
   "$comment_harness": "How a harness script is named in a printed hint. Map a harness-relative path, or a '<cluster>/*' wildcard, to what the operator actually types in this project; an unmapped script prints its absolute path.",

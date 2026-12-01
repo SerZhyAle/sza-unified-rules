@@ -1772,6 +1772,20 @@ while ($true) {
             # because it is a Claude Code variable and no other CLI reads it.
             $psi.Environment['FORCE_PROMPT_CACHING_5M'] = '1'
         }
+        <# SZA_PASS_TEMP: the child's TEMP and TMP, for a machine that keeps build scratch on a volume the antivirus scans
+           asynchronously (a Windows Dev Drive). Read from this process first, then the owner's user value, so a worker
+           started before the owner set it still honours it. Unset: the child inherits this runner's TEMP. #>
+        $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP')
+        if (-not $passTemp) { $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP', 'User') }
+        if ($passTemp) {
+            try {
+                [void][System.IO.Directory]::CreateDirectory($passTemp)
+                $psi.Environment['TEMP'] = $passTemp
+                $psi.Environment['TMP'] = $passTemp
+            } catch {
+                Write-Host ("  temp           : SZA_PASS_TEMP '{0}' is not usable ({1}); the child keeps the runner's TEMP" -f $passTemp, $_.Exception.Message) -ForegroundColor Yellow
+            }
+        }
 
         $logFile = $null
         if ($Quiet) {
@@ -1782,6 +1796,15 @@ while ($true) {
         }
 
         $proc = [System.Diagnostics.Process]::Start($psi)
+        <# The pass runs below normal priority, so its builds and tests never take the desk from the owner's own work.
+           A process created by a BelowNormal one inherits that class, so the CLI's tools, Gradle and test runners follow.
+           Most of a pass waits on the model, so the pass loses next to nothing. SZA_PASS_PRIORITY (process, then user)
+           names another ProcessPriorityClass; 'Normal' turns this off. #>
+        $passPriority = [Environment]::GetEnvironmentVariable('SZA_PASS_PRIORITY')
+        if (-not $passPriority) { $passPriority = [Environment]::GetEnvironmentVariable('SZA_PASS_PRIORITY', 'User') }
+        if (-not $passPriority) { $passPriority = 'BelowNormal' }
+        try { $proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]$passPriority }
+        catch { Write-Host ("  priority       : could not set '{0}' ({1}); the child runs at the runner's priority" -f $passPriority, $_.Exception.Message) -ForegroundColor Yellow }
         $childStartTicks = 0
         try { $childStartTicks = $proc.StartTime.Ticks } catch { $childStartTicks = 0 }
         $childRecord = [ordered]@{

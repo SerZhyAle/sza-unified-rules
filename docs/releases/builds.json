@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1201.3",
-      "builtAt": "2026-12-01T11:12:38+01:00",
-      "note": "CANONR-0270"
+      "version": "2026.1201.4",
+      "builtAt": "2026-12-01T12:13:53+01:00",
+      "note": "CANONR-0271: Sitemap lastmod from source commit date"
     }
   ]
 }
