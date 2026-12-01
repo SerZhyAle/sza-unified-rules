@@ -1,11 +1,18 @@
 <#
 .SYNOPSIS
-    Appends a structured entry to the development changelog (dev/CHANGELOG.md).
+    Appends a structured entry to the configured development changelog, or redacts one existing row.
 
 .DESCRIPTION
     Every code modification by an AI agent or developer must be logged.
-    This script appends a timestamped line to dev/CHANGELOG.md in a
+    By default this script appends a timestamped line to the configured dev-log in a
     machine-readable, grep-friendly format.
+
+    With -Redact it performs a narrow, lock-serialised rewrite of a single existing data row:
+    selects one row using at least one selector (-Timestamp, -MatchTarget, -LineNumber),
+    replaces all literal occurrences of -Find in its File, Target and Description columns with
+    -Replace (default "[redacted]"), and appends "[redacted yyyy-MM-dd: <reason>]" to the
+    Description cell. Refuses zero matches, ambiguous multi-row matches, non-data rows, or
+    replacements that leave -Find present.
 
 .PARAMETER FilePath
     Relative path to the modified file (e.g. app_v2/src/.../MyClass.kt).
@@ -16,18 +23,49 @@
 .PARAMETER Description
     Short English description of the change and its purpose.
 
+.PARAMETER Branch
+    Optional git branch label for the appended row (auto-detected when omitted).
+
+.PARAMETER AllowDuplicate
+    Bypass the recent-duplicate guard (e.g. a genuine second identical-desc change).
+
+.PARAMETER Redact
+    Switch into single-row redaction mode instead of appending a new row.
+
+.PARAMETER Timestamp
+    Exact row timestamp selector (yyyy-MM-dd HH:mm:ss or yyyy-MM-dd HH:mm).
+
+.PARAMETER MatchTarget
+    Exact Target cell value selector (with surrounding backticks ignored).
+
+.PARAMETER LineNumber
+    1-based file line number selector (must point to a dev-log data row).
+
+.PARAMETER Find
+    Non-empty literal string to replace across the matched row's File, Target and Description cells.
+
+.PARAMETER Replace
+    Replacement literal for -Find (defaults to [redacted]; empty string deletes -Find).
+
+.PARAMETER Reason
+    Short single-line reason recorded inline as [redacted yyyy-MM-dd: <reason>].
+
+.PARAMETER DryRun
+    Print the matched row before and after redaction without modifying the changelog file.
+
 .EXAMPLE
     .\scripts\add_to_dev_log.ps1 "app_v2/src/.../GlideAppModule.kt" "GlideAppModule" "Fixed memory cache formula: heap*10% cap 64MB instead of availMem*40%"
 
 .EXAMPLE
-    .\scripts\add_to_dev_log.ps1 "AGENTS.md" "AGENTS.md" "Added mandatory dev changelog logging rule"
+    .\scripts\add_to_dev_log.ps1 -Redact -Timestamp "2026-11-15 18:54:55" -Find "local-path/" -Replace "<catalog>/" -Reason "remove local path"
 
 .NOTES
     Exit codes:
-    0 - the entry was appended, skipped as a recent duplicate, or explicitly not applicable
-        because paths.changelog is empty (no file is created).
-    1 - the changelog lock could not be taken within the timeout, so nothing was written. A row
-        that was silently dropped reads exactly like a closure that never ran, so this fails loud.
+    0 - the entry was appended, skipped as a recent duplicate, redacted (or previewed with -DryRun),
+        or explicitly not applicable because paths.changelog is empty (no file is created).
+    1 - the changelog lock could not be taken within the timeout, or the atomic write failed.
+    2 - invalid redaction arguments, missing changelog file, non-data line, or zero rows matched.
+    3 - ambiguous redaction match (multiple data rows matched; candidate lines are printed).
 #>
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
@@ -40,13 +78,41 @@ param(
     [Parameter(Mandatory = $true, Position = 2, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')]
     [string]$Description,
 
-    [Parameter(Mandatory = $false)]
+    [Parameter(Mandatory = $false, ParameterSetName = 'Run')]
     [string]$Branch = "",
 
     # Bypass the recent-duplicate guard (e.g. a genuine second identical-desc change).
-    [Parameter(Mandatory = $false)]
+    [Parameter(Mandatory = $false, ParameterSetName = 'Run')]
     [switch]$AllowDuplicate,
-    [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Redact')]
+    [switch]$Redact,
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'Redact')]
+    [string]$Timestamp = "",
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'Redact')]
+    [string]$MatchTarget = "",
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'Redact')]
+    [int]$LineNumber = 0,
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Redact')]
+    [AllowEmptyString()]
+    [string]$Find,
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'Redact')]
+    [AllowEmptyString()]
+    [string]$Replace = '[redacted]',
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Redact')]
+    [AllowEmptyString()]
+    [string]$Reason,
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'Redact')]
+    [switch]$DryRun,
+
+    [Parameter(ParameterSetName = 'Help')][switch]$Help
 )
 
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
@@ -58,17 +124,6 @@ $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace([string](Get-SzaProfileValue 'paths.changelog'))) {
     Write-Host 'dev-log: NOT APPLICABLE (paths.changelog is empty; no dev-log is configured)'
     exit 0
-}
-
-# Detect current git branch for changelog context
-if ([string]::IsNullOrEmpty($Branch)) {
-    $detectedBranch = (git branch --show-current 2>$null).Trim()
-    if ([string]::IsNullOrEmpty($detectedBranch)) {
-        # Detached HEAD - use short SHA
-        $shortSha = (git rev-parse --short HEAD 2>$null).Trim()
-        $detectedBranch = if ($shortSha) { "detached/$shortSha" } else { "unknown" }
-    }
-    $Branch = $detectedBranch
 }
 
 # S2402: the root and the journal path come from the profile.
@@ -128,6 +183,219 @@ function Exit-DevLogLock {
     try { $script:DevLogMutex.ReleaseMutex() } catch { }
     $script:DevLogMutex.Dispose()
     $script:DevLogMutex = $null
+}
+
+function Invoke-LiteralCellReplace {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Cell,
+        [Parameter(Mandatory = $true)][string]$Search,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Replacement
+    )
+    $count = 0
+    $pos = 0
+    while ($true) {
+        $idx = $Cell.IndexOf($Search, $pos, [System.StringComparison]::Ordinal)
+        if ($idx -lt 0) { break }
+        $count++
+        $pos = $idx + $Search.Length
+    }
+    $updated = if ($count -gt 0) { $Cell.Replace($Search, $Replacement) } else { $Cell }
+    return [pscustomobject]@{ Value = $updated; Count = $count }
+}
+
+if ($Redact) {
+    if ($LineNumber -lt 0) {
+        Write-Error 'dev-log redact: -LineNumber must be 1 or greater.' -ErrorAction Continue
+        exit 2
+    }
+    $tsFilter = $Timestamp.Trim()
+    $targetFilter = $MatchTarget.Trim().Trim('`').Trim()
+    $hasTimestamp = -not [string]::IsNullOrWhiteSpace($tsFilter)
+    $hasTarget = -not [string]::IsNullOrWhiteSpace($targetFilter)
+    $hasLine = $LineNumber -gt 0
+    if (-not ($hasTimestamp -or $hasTarget -or $hasLine)) {
+        Write-Error 'dev-log redact: specify at least one selector (-Timestamp, -MatchTarget, or -LineNumber).' -ErrorAction Continue
+        exit 2
+    }
+    if ([string]::IsNullOrEmpty($Find)) {
+        Write-Error 'dev-log redact: -Find must not be empty.' -ErrorAction Continue
+        exit 2
+    }
+    if ([string]::IsNullOrWhiteSpace($Reason)) {
+        Write-Error 'dev-log redact: -Reason must not be empty.' -ErrorAction Continue
+        exit 2
+    }
+    foreach ($val in @($Find, $Replace, $Reason, $Timestamp, $MatchTarget)) {
+        if ($val -match '[\r\n]') {
+            Write-Error 'dev-log redact: parameters must be single-line (no CR or LF).' -ErrorAction Continue
+            exit 2
+        }
+    }
+
+    $safeReplace = $Replace -replace '(?<!\\)\|', '\|'
+    $safeReason = ($Reason.Trim()) -replace '(?<!\\)\|', '\|'
+
+    if ($safeReplace -ceq $Find -or $safeReplace.Contains($Find)) {
+        Write-Error 'dev-log redact: -Replace must remove the literal -Find text.' -ErrorAction Continue
+        exit 2
+    }
+    if ($safeReason.Contains($Find)) {
+        Write-Error 'dev-log redact: -Reason must not contain the literal -Find text.' -ErrorAction Continue
+        exit 2
+    }
+
+    $rowRegex = [regex]'^\|\s*(?<ts>\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\s*\|\s*(?<file>(?:\\\||[^|])*?)\s*\|\s*(?<target>(?:\\\||[^|])*?)\s*\|\s*(?<desc>(?:\\\||[^|])*?)\s*\|(?:\s*)$'
+
+    Enter-DevLogLock
+    try {
+        if (-not (Test-Path -LiteralPath $logFile -PathType Leaf)) {
+            Write-Error "dev-log redact: changelog file not found ($(Get-SzaPath 'changelog' -Relative))." -ErrorAction Continue
+            exit 2
+        }
+
+        $bytes = [System.IO.File]::ReadAllBytes($logFile)
+        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+        $encoding = [System.Text.UTF8Encoding]::new($hasBom)
+        $raw = if ($hasBom) {
+            [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+        } else {
+            [System.Text.Encoding]::UTF8.GetString($bytes)
+        }
+        $eol = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $hasTrailingEol = $raw.EndsWith($eol)
+        $body = if ($hasTrailingEol) { $raw.Substring(0, $raw.Length - $eol.Length) } else { $raw }
+        [string[]]$lines = if ($body.Length -eq 0) { @() } else { [regex]::Split($body, '\r?\n') }
+
+        if ($hasLine) {
+            if ($LineNumber -gt $lines.Length) {
+                Write-Error "dev-log redact: -LineNumber $LineNumber is out of range (file has $($lines.Length) line(s))." -ErrorAction Continue
+                exit 2
+            }
+            if (-not $rowRegex.IsMatch($lines[$LineNumber - 1])) {
+                Write-Error "dev-log redact: line $LineNumber is not a dev-log data row." -ErrorAction Continue
+                exit 2
+            }
+        }
+
+        $selectorHits = [System.Collections.Generic.List[object]]::new()
+        $matchesList = [System.Collections.Generic.List[object]]::new()
+
+        for ($i = 0; $i -lt $lines.Length; $i++) {
+            if ($hasLine -and ($i + 1) -ne $LineNumber) { continue }
+            $m = $rowRegex.Match($lines[$i])
+            if (-not $m.Success) { continue }
+
+            $rowTs = $m.Groups['ts'].Value.Trim()
+            $rowFile = $m.Groups['file'].Value
+            $rowTargetRaw = $m.Groups['target'].Value
+            $rowTargetUnwrapped = $rowTargetRaw.Trim().Trim('`').Trim()
+            $rowDesc = $m.Groups['desc'].Value
+
+            if ($hasTimestamp -and $rowTs -cne $tsFilter) { continue }
+            if ($hasTarget -and $rowTargetUnwrapped -cne $targetFilter) { continue }
+
+            $entryObj = [pscustomobject]@{
+                Index      = $i
+                LineNumber = ($i + 1)
+                Timestamp  = $rowTs
+                File       = $rowFile
+                TargetRaw  = $rowTargetRaw
+                Target     = $rowTargetUnwrapped
+                Desc       = $rowDesc
+            }
+            $selectorHits.Add($entryObj)
+
+            if ($rowFile.Contains($Find) -or $rowTargetRaw.Contains($Find) -or $rowDesc.Contains($Find)) {
+                $matchesList.Add($entryObj)
+            }
+        }
+
+        if ($matchesList.Count -eq 0) {
+            if ($selectorHits.Count -gt 0) {
+                Write-Error "dev-log redact: selector matched $($selectorHits.Count) data row(s), but none contained the literal -Find text." -ErrorAction Continue
+            } else {
+                Write-Error 'dev-log redact: no data row matched the selector and literal -Find text.' -ErrorAction Continue
+            }
+            exit 2
+        }
+
+        if ($matchesList.Count -gt 1) {
+            $previewCount = [Math]::Min(10, $matchesList.Count)
+            for ($c = 0; $c -lt $previewCount; $c++) {
+                $cand = $matchesList[$c]
+                Write-Host "  line $($cand.LineNumber) | $($cand.Timestamp) | $($cand.Target)"
+            }
+            Write-Error "dev-log redact: ambiguous match ($($matchesList.Count) data rows matched); narrow with -Timestamp or -LineNumber." -ErrorAction Continue
+            exit 3
+        }
+
+        $hit = $matchesList[0]
+        $fileRes = Invoke-LiteralCellReplace -Cell $hit.File -Search $Find -Replacement $safeReplace
+        $targetRes = Invoke-LiteralCellReplace -Cell $hit.TargetRaw -Search $Find -Replacement $safeReplace
+        $descRes = Invoke-LiteralCellReplace -Cell $hit.Desc -Search $Find -Replacement $safeReplace
+        $occurrences = $fileRes.Count + $targetRes.Count + $descRes.Count
+
+        $redactDate = Get-Date -Format 'yyyy-MM-dd'
+        $redactTag = "[redacted ${redactDate}: $safeReason]"
+        $newDesc = if ([string]::IsNullOrWhiteSpace($descRes.Value)) { $redactTag } else { "$($descRes.Value) $redactTag" }
+        $newLine = "| $($hit.Timestamp) | $($fileRes.Value) | $($targetRes.Value) | $newDesc |"
+
+        if (-not $rowRegex.IsMatch($newLine)) {
+            Write-Error 'dev-log redact: refused write because the redacted line broke the 4-column table shape.' -ErrorAction Continue
+            exit 1
+        }
+
+        if ($DryRun) {
+            Write-Host "[DEV_LOG] DRY-RUN redact line $($hit.LineNumber) | $($hit.Timestamp) | $occurrences occurrence(s) | $redactTag" -ForegroundColor Cyan
+            Write-Host "  BEFORE: $($lines[$hit.Index])"
+            Write-Host "  AFTER:  $newLine"
+            exit 0
+        }
+
+        $lines[$hit.Index] = $newLine
+        $newContent = ($lines -join $eol) + $(if ($hasTrailingEol) { $eol } else { '' })
+        $tmpFile = "$logFile.redact.$([guid]::NewGuid().ToString('N')).tmp"
+        try {
+            [System.IO.File]::WriteAllText($tmpFile, $newContent, $encoding)
+            $moved = $false
+            for ($attempt = 1; $attempt -le 5; $attempt++) {
+                try {
+                    [System.IO.File]::Move($tmpFile, $logFile, $true)
+                    $moved = $true
+                    break
+                }
+                catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+                    if ($attempt -eq 5) { throw }
+                    Start-Sleep -Milliseconds 50
+                }
+            }
+            if (-not $moved) {
+                throw "Failed to replace $(Get-SzaPath 'changelog' -Relative)."
+            }
+        }
+        catch {
+            if (Test-Path -LiteralPath $tmpFile) { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
+            Write-Error "dev-log redact: write failed - $($_.Exception.Message)" -ErrorAction Continue
+            exit 1
+        }
+
+        Write-Host "[DEV_LOG] REDACT line $($hit.LineNumber) | $($hit.Timestamp) | $occurrences occurrence(s) | $redactTag" -ForegroundColor Green
+        exit 0
+    }
+    finally {
+        Exit-DevLogLock
+    }
+}
+
+# Detect current git branch for changelog context
+if ([string]::IsNullOrEmpty($Branch)) {
+    $detectedBranch = (git branch --show-current 2>$null).Trim()
+    if ([string]::IsNullOrEmpty($detectedBranch)) {
+        # Detached HEAD - use short SHA
+        $shortSha = (git rev-parse --short HEAD 2>$null).Trim()
+        $detectedBranch = if ($shortSha) { "detached/$shortSha" } else { "unknown" }
+    }
+    $Branch = $detectedBranch
 }
 
 Enter-DevLogLock
@@ -225,3 +493,4 @@ if ($isDuplicate) {
 }
 
 Write-Host "[DEV_LOG] $timestamp | $safeFile | $safeTarget | $safeDesc $branchTag" -ForegroundColor Green
+exit 0

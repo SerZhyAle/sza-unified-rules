@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1130.2 | 2026-11-30 | - | [5905ded](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1201.1 | 2026-12-01 | - | [4055f0e](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1201.1 | 2026-12-01 00:27:38+01:00 | - |
+| sza | default | release | 2026.1201.2 | 2026-12-01 10:39:00+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1201.1 | 2026-12-01 | 0 |
+| sza | default | 2026.1201.2 | 2026-12-01 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-01 00:27:49+01:00 | sza | marketplace | 2026.1201.1 | live | release | [4055f0e](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0260, CANONR-0264, CANONR-0265 |
 | 2026-11-30 17:28:35+01:00 | sza | marketplace | 2026.1130.2 | live | release | [5905ded](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0164, CANONR-0260 |
 | 2026-11-30 17:27:25+01:00 | sza | marketplace | 2026.1130.1 | live | release | [5905ded](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0164, CANONR-0260 |
 | 2026-11-28 02:25:45+01:00 | sza | marketplace | 2026.1128.1 | live | release | [b98b7cc](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0254, CANONR-0255, CANONR-0257 |

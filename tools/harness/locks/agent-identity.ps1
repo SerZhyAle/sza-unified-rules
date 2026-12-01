@@ -15,7 +15,8 @@
                                      its own line sets it (measured 2026-09-02: a subagent inherits
                                      the parent's CLAUDE_CODE_SESSION_ID, so without this it IS the
                                      parent, which is the intended default). A runtime with no
-                                     hooks sets THIS one first - see AGENTS.md section 9.1.
+                                     hooks sets THIS one first, and only when it is not set yet: a
+                                     queue runner hands its child one - see AGENTS.md section 9.1.
       2. CLAUDE_CODE_SESSION_ID    - the runtime's own session id.
       3. host-<name>-<pid>-<ticks> - the first long-lived ancestor process, found by walking past
                                      shells and interpreters (S2408), or - when the walk runs into

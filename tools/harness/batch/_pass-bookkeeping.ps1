@@ -79,6 +79,33 @@ function Complete-PassBookkeeping([string]$Id, [string]$StatusBefore, $Record, [
     return 0
 }
 
+# Names the pass's reservation to the lease tool through the child's environment (CANONR-0267): a child that gives
+# itself another agent id still holds the ticket of its pass. An inherited value is always dropped.
+function Set-PassLeaseVariable($Environment, [string]$Id, $Reservation) {
+    [void]$Environment.Remove('SZA_PASS_LEASE')
+    if ($Reservation -and $Reservation.session_id) { $Environment['SZA_PASS_LEASE'] = "${Id}:$($Reservation.session_id)" }
+}
+
+# Renews the reservation of a running pass. A child with an id of its own posts nothing under the holder's id, so the
+# lease of a working pass would read as quiet and a sibling would sweep it. Only an existing own lease is renewed: one
+# the child released, or another session holds, is left alone.
+function Update-PassLeaseHeartbeat([string]$Id, [string]$LeaseScript, [string]$LeaseDir, $Reservation) {
+    if (-not $Reservation -or -not $Reservation.session_id) { return }
+    $prior = $env:SZA_PASS_LEASE
+    try {
+        $leasePath = Join-Path $LeaseDir "$Id.json"
+        if (-not (Test-Path -LiteralPath $leasePath)) { return }
+        if ([string](Get-Content -LiteralPath $leasePath -Raw | ConvertFrom-Json).sessionId -ne [string]$Reservation.session_id) { return }
+        $env:SZA_PASS_LEASE = "${Id}:$($Reservation.session_id)"
+        & $LeaseScript -Verb Claim -Id $Id *> $null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "run-spec-queue: could not renew the lease for $Id (exit $LASTEXITCODE)." }
+    } catch {
+        Write-Warning "run-spec-queue: lease renewal for ${Id} failed - $($_.Exception.Message)"
+    } finally {
+        $env:SZA_PASS_LEASE = $prior
+    }
+}
+
 function Release-PassLease([string]$Id, [string]$LeaseScript, $Reservation) {
     if (-not (Test-Path -LiteralPath $LeaseScript)) { return }
     try {

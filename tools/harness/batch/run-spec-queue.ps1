@@ -1760,6 +1760,7 @@ while ($true) {
         $psi.Environment['SZA_TICKET_SOURCE'] = 'robot'
         [void]$psi.Environment.Remove('SZA_PASS_PREAMBLE')
         [void]$psi.Environment.Remove('SZA_PASS_RESULT')
+        Set-PassLeaseVariable -Environment $psi.Environment -Id $id -Reservation $reservation
         if ($pass) {
             $psi.Environment['SZA_PASS_PREAMBLE'] = $pass.preamble
             $psi.Environment['SZA_PASS_RESULT'] = $pass.result
@@ -1878,6 +1879,8 @@ while ($true) {
             $stoppedAfterStatus = $false
             $launchStart = if ($childStartTicks) { [datetime]::new($childStartTicks) } else { $started }
             $costProbeAt = $launchStart
+            # A third of the lease's liveness window (SpecTicket.SessionStaleMinutes), so one missed renewal costs nothing.
+            $leaseBeatAt = $launchStart.AddMinutes(15)
             $runningUsd = $null
             $ceilingEnabled = $null -ne $passCeiling -and $passCeiling -ne 0
             $priceLaunch = $ceilingEnabled -and $providerLabel -in @('claude', 'claude-api') -and $sessionId -and $passCeiling.usd -gt 0
@@ -1926,6 +1929,10 @@ while ($true) {
                 $launchMinutes = ($observedAt - $launchStart).TotalMinutes
                 $reached = Test-PassCeiling -Minutes $launchMinutes -Usd $runningUsd -Ceiling $passCeiling
                 if ($proc.HasExited) { break }
+                if ($reservation -and $observedAt -ge $leaseBeatAt) {
+                    $leaseBeatAt = $observedAt.AddMinutes(15)
+                    Update-PassLeaseHeartbeat -Id $id -LeaseScript $leaseScript -LeaseDir (Get-LeaseStoreDir) -Reservation $reservation
+                }
                 if ($reached) {
                     $costText = if ($null -eq $runningUsd) { 'unknown' } else { '{0:0.0000}' -f $runningUsd }
                     $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD {2}' -f $reached, $launchMinutes, $costText

@@ -21,6 +21,13 @@ stamp's root changelog or structured inventory. An explicit path wins; an empty 
 writer and completion's dev-log check, which report `NOT APPLICABLE` and create no log. Invalid stamp
 JSON is refused. A repository not using the harness is not bound merely because it has no profile.
 
+`devlog/add_to_dev_log.ps1 -Redact` is the sanctioned single-row redaction verb when a historical
+dev-log row needs a literal value scrubbed without hand-editing the file: it requires at least one
+selector (`-Timestamp`, `-MatchTarget` or `-LineNumber`), a literal `-Find`, `-Replace` (defaulting to
+`[redacted]`), and `-Reason`; refuses zero or ambiguous matches; appends
+`[redacted yyyy-MM-dd: <reason>]` inline in the row's Description cell; supports `-DryRun`; shares the
+writer's checkout mutex; and is covered by `tools/tests/devlog-redact.tests.ps1`.
+
 Copy `templates/.sza-profile.json` to the project root and edit it. Nothing else is edited: a script
 body carrying a project's path, prefix or vocabulary is a value the profile can no longer override,
 which is what `assert-portable.ps1` refuses.
@@ -135,6 +142,11 @@ For canon lifecycle passes, the repository runner prepares the ticket context af
 lease. The agent reads that context and records its change summary and file list for the runner.
 The agent updates the ticket through the catalog tool, then the runner logs any status move and
 releases the lease after the agent exits. Repository-specific pipelines keep their own workflow.
+
+Every child the runner reserved a ticket for also gets `SZA_PASS_LEASE` (`<id>:<sessionId>`). The lease tool answers
+that child as the reservation's holder for that one ticket, whatever agent id the child gave itself, and the runner
+renews the reservation every 15 minutes while the child runs. Without it a child that followed a "set your own agent
+id first" rule was refused its own pass's lease and the run counted as one that advanced nothing.
 
 The operator steers two plain text files: `PORTFOLIO_QUEUE.md` in the portfolio root orders the projects
 (`pq queue` opens it), and each repository's own `PLAN/RELEASE_QUEUE.md` orders its tickets

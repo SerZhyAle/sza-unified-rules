@@ -40,6 +40,10 @@ foreign-live verdict on such an owner is re-judged against the quiet-minutes agg
 answer is factually right, and a lock or a queue ticket bounds the same signal with a 20-60
 minute ceiling rather than this file's 480.
 
+CANONR-0267 - a queue runner's child speaks as its reservation. SZA_PASS_LEASE
+('<id>:<sessionId>') makes Claim and Release of that one ticket answer as the named session while
+the lease still names it, whatever agent id the caller resolves to. -Handoff wins over it.
+
 .PARAMETER Verb
     Claim   - take the ticket. Atomic; idempotent for a lease this session already owns.
     Release - give it back. Owner-checked: a live foreign lease is refused.
@@ -260,6 +264,25 @@ function Read-TicketLeaseHandoff {
     $ageMinutes = ((Get-Date) - [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$raw.createdAt).LocalDateTime).TotalMinutes
     if ($ageMinutes -gt $StaleMinutes) { return $null }
     return [string]$raw.sessionId
+}
+
+function Read-PassReservation {
+    <#
+        CANONR-0267. The sessionId of the reservation SZA_PASS_LEASE names for this ticket, or $null.
+        A queue runner sets it ('<id>:<sessionId>') in the environment of the child it reserved the
+        ticket for. The child may then give itself another agent id - a project rule for a runtime
+        without hooks tells it to - and was refused its own pass's lease: it stopped with exit 0 and
+        the run was journalled as one that advanced nothing. Valid only while the lease still names
+        that session, so a released or re-taken ticket is judged by the caller's own identity. No age
+        bound, unlike a handoff: the variable dies with the child's process tree.
+    #>
+    param([string]$TicketId)
+    if ([string]::IsNullOrWhiteSpace($TicketId)) { return $null }
+    $parts = @(([string]$env:SZA_PASS_LEASE) -split ':', 2)
+    if ($parts.Count -ne 2 -or $parts[0] -ne $TicketId -or [string]::IsNullOrWhiteSpace($parts[1])) { return $null }
+    $lease = Read-Lease -Path (Get-LeasePath -TicketId $TicketId)
+    if ($null -eq $lease -or [string]$lease.sessionId -ne $parts[1]) { return $null }
+    return $parts[1]
 }
 
 function Get-LeaseAgeMinutes {
@@ -688,6 +711,7 @@ $sessionId = Get-SessionId
 # the refresh path a no-session-id runtime was missing. An unusable handoff adopts nothing and
 # every verb falls back to the caller's own identity, i.e. today's semantics.
 $adoptedSessionId = Read-TicketLeaseHandoff -Path $Handoff -TicketId $Id
+if (-not $adoptedSessionId) { $adoptedSessionId = Read-PassReservation -TicketId $Id }
 $effectiveSessionId = if ($adoptedSessionId) { $adoptedSessionId } else { $sessionId }
 # S2578: for a host- owner, scope the refresh to the ticket this invocation names - exactly one
 # lease for Claim and Release, and none for List, Status, Sweep and Clean, so reading the store
