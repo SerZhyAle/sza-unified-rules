@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1201.2",
-      "builtAt": "2026-12-01T10:39:00+01:00",
-      "note": "CANONR-0266, CANONR-0267, CANONR-0268: Add narrow redact verb to dev-log writer"
+      "version": "2026.1201.3",
+      "builtAt": "2026-12-01T11:12:38+01:00",
+      "note": "CANONR-0270"
     }
   ]
 }

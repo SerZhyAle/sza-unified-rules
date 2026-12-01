@@ -11,11 +11,11 @@
     The back-link is one line per waiting ticket under a `## Blocked tickets` heading of the BLOCKER's spec:
 
         - Blocks: <ref> | was: <status> | since: <yyyy-MM-dd>
-        - Blocks: <local-id> | was: <status> | since: <yyyy-MM-dd> | at: <blocker status>
         - Blocks: <ref> | was: <status> | since: <yyyy-MM-dd> | released: <yyyy-MM-dd> -> <status>
 
     <ref> is the waiting ticket's id when both tickets live in one repository, else <repoKey>:<id>. `was` is the
-    status the waiting ticket had before it entered the block and is the status it is released to.
+    status the waiting ticket had before it entered the block and is the status it is released to. A blocker at
+    Implemented releases like a finished one (TASK-FLOW 0.54); an `at:` field an older line carries is ignored.
 
     Modes (one per call):
 
@@ -52,9 +52,6 @@ param(
     [switch] $Sweep,
     [string] $Id,
     [string] $Was,
-    [switch] $RecordStatusAt,
-    [switch] $StatusMoved,
-    [switch] $RespectLocalPark,
     [switch] $AllRepos,
     [switch] $DryRun,
     [switch] $Help
@@ -188,51 +185,36 @@ function Read-BlText([string] $File) {
     try { return [IO.File]::ReadAllText($File) } catch { return '' }
 }
 
-function Test-BlUnacceptedImplemented($Record, [string] $Id, [string] $SpecText, [string] $BlockerRef) {
-    if (-not $Record -or $Record.status -cne 'Implemented') { return $false }
-    if (Test-AcceptsImplemented -SpecText $SpecText -Ref $BlockerRef) { return $false }
-    return (Test-BlockerPlanComplete -Id $Id -File $Record.file)
-}
-
-# The blockers a waiting ticket names, resolved: @{ ref; key; id; root; record; released; unacceptedImplemented; why }.
-function Get-BlBlockersOf($Record, [switch] $IgnoreLocalPark) {
+# The blockers a waiting ticket names, resolved: @{ ref; key; id; root; record; released; why }.
+function Get-BlBlockersOf($Record) {
     $spec = Read-BlText $Record.file
-    $localDependent = if (-not $IgnoreLocalPark) { $Record.id }
     $out = @()
     foreach ($b in @(Get-BlockerLinks -SpecText $spec -StatusNote $Record.statusNote -SelfId $Record.id)) {
         $rec = Read-BlLocalRecord $b
-        $rel = if ($rec) {
-            Test-BlockerReleased -Status $rec.status -Id $b -File $rec.file -DependentSpec $spec -LocalDependentId $localDependent
-        } else { $false }
-        $unacc = (-not $rel) -and (Test-BlUnacceptedImplemented $rec $b $spec $b)
-        $why = if ($rec) { "$b is $($rec.status)$(if ($unacc) { ' (not accepted)' })" } else { "$b is in neither the ledger nor the archive" }
-        $out += [pscustomobject]@{ ref = $b; key = $script:SelfKey; id = $b; root = $script:SelfRoot; record = $rec; released = [bool]$rel
-            unacceptedImplemented = [bool]$unacc; why = $why }
+        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $b -File $rec.file } else { $false }
+        $why = if ($rec) { "$b is $($rec.status)" } else { "$b is in neither the ledger nor the archive" }
+        $out += [pscustomobject]@{ ref = $b; key = $script:SelfKey; id = $b; root = $script:SelfRoot; record = $rec; released = [bool]$rel; why = $why }
     }
     foreach ($pair in @(Get-QualifiedBlockerLinks -SpecText $spec -StatusNote $Record.statusNote)) {
         $k, $i = $pair -split ':', 2
         if ($script:SelfKey -and $k -ceq $script:SelfKey) {
             if ($i -ceq $Record.id) { continue }
             $rec = Read-BlLocalRecord $i
-            $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file -DependentSpec $spec -BlockerRef $pair } else { $false }
-            $unacc = (-not $rel) -and (Test-BlUnacceptedImplemented $rec $i $spec $pair)
-            $why = if ($rec) { "$i is $($rec.status)$(if ($unacc) { ' (not accepted)' })" } else { "$i is in neither the ledger nor the archive" }
-            $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $script:SelfRoot; record = $rec; released = [bool]$rel
-                unacceptedImplemented = [bool]$unacc; why = $why }
+            $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file } else { $false }
+            $why = if ($rec) { "$i is $($rec.status)" } else { "$i is in neither the ledger nor the archive" }
+            $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $script:SelfRoot; record = $rec; released = [bool]$rel; why = $why }
             continue
         }
         $root = Get-BlRepoPath $k
         if (-not $root) {
-            $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $null; record = $null; released = $false; unacceptedImplemented = $false; why = "no registered repository '$k'" }
+            $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $null; record = $null; released = $false; why = "no registered repository '$k'" }
             continue
         }
         $rec = Read-BlForeignRecord $root $i
         # Test-BlockerReleased resolves a relative plan path against THIS project; the foreign file is absolute.
-        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file -DependentSpec $spec -BlockerRef $pair } else { $false }
-        $unacc = (-not $rel) -and (Test-BlUnacceptedImplemented $rec $i $spec $pair)
-        $why = if ($rec) { "$pair is $($rec.status)$(if ($unacc) { ' (not accepted)' })" } else { "$pair is in neither its ledger nor its archive" }
-        $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $root; record = $rec; released = [bool]$rel
-            unacceptedImplemented = [bool]$unacc; why = $why }
+        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file } else { $false }
+        $why = if ($rec) { "$pair is $($rec.status)" } else { "$pair is in neither its ledger nor its archive" }
+        $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $root; record = $rec; released = [bool]$rel; why = $why }
     }
     return $out
 }
@@ -304,7 +286,7 @@ function ConvertFrom-BlLine([string] $Line) {
         $kv = [regex]::Match($part, '^[ \t]*(?<k>[a-z]+)[ \t]*:[ \t]*(?<v>.*?)[ \t]*$')
         if ($kv.Success) { $fields[$kv.Groups['k'].Value] = $kv.Groups['v'].Value }
     }
-    return [pscustomobject]@{ ref = $m.Groups['ref'].Value; was = $fields['was']; since = $fields['since']; at = $fields['at']; released = $fields['released'] }
+    return [pscustomobject]@{ ref = $m.Groups['ref'].Value; was = $fields['was']; since = $fields['since']; released = $fields['released'] }
 }
 
 # The open (not released) lines of a blocker's spec.
@@ -323,7 +305,7 @@ function Get-BlOpenLines([string] $File) {
 }
 
 # Add or refresh the open line of $Ref in $File. A known `was` on the old line survives a refresh without one.
-function Set-BlBackLink([string] $File, [string] $Ref, [string] $WasStatus, [string] $BlockerStatus) {
+function Set-BlBackLink([string] $File, [string] $Ref, [string] $WasStatus) {
     $doc = Read-BlFile $File
     $lines = [Collections.Generic.List[string]]::new([string[]]($doc.text -split '\r?\n'))
     $range = Get-BlSectionRange $lines.ToArray()
@@ -337,7 +319,6 @@ function Set-BlBackLink([string] $File, [string] $Ref, [string] $WasStatus, [str
                 $at = $i
                 if (-not $keepWas -and $l.was) { $keepWas = $l.was }
                 if ($l.since) { $since = $l.since }
-                if (-not $BlockerStatus) { $BlockerStatus = $l.at }
                 break
             }
         }
@@ -345,7 +326,6 @@ function Set-BlBackLink([string] $File, [string] $Ref, [string] $WasStatus, [str
     $new = "- Blocks: $Ref"
     if ($keepWas) { $new += " | was: $keepWas" }
     $new += " | since: $since"
-    if ($BlockerStatus) { $new += " | at: $BlockerStatus" }
     if ($at -ge 0) {
         if ($lines[$at] -ceq $new) { return 'unchanged' }
         $lines[$at] = $new
@@ -400,22 +380,6 @@ function Close-BlBackLink([string] $File, [string] $Ref, [string] $Result) {
     return $changed
 }
 
-function Clear-BlParkStatuses([string] $File) {
-    $doc = Read-BlFile $File
-    $lines = $doc.text -split '\r?\n'
-    $range = Get-BlSectionRange $lines
-    if (-not $range) { return }
-    $changed = $false
-    for ($i = $range.start + 1; $i -lt $range.end; $i++) {
-        $line = ConvertFrom-BlLine $lines[$i]
-        if ($line -and $line.at -and -not $line.released) {
-            $lines[$i] = $lines[$i] -replace '[ \t]*\|[ \t]*at:[^|]*', ''
-            $changed = $true
-        }
-    }
-    if ($changed -and -not $DryRun) { Write-BlFile $File $doc ($lines -join $doc.nl) }
-}
-
 # ---------------------------------------------------------------- the modes
 
 function Invoke-BlLink([string] $TicketId, [string] $WasStatus) {
@@ -433,8 +397,7 @@ function Invoke-BlLink([string] $TicketId, [string] $WasStatus) {
         elseif ($script:SelfKey) { $ref = "$($script:SelfKey):$TicketId" }
         else { Write-BlLine "$TicketId -> $($b.ref): this repository is not in the portfolio registry, so the other repository cannot name it; no back-link." 'Yellow'; continue }
         try {
-            $blockerStatus = if ($RecordStatusAt -and $local -and -not $b.ref.Contains(':')) { $b.record.status }
-            $r = Invoke-BlFileEdit $b.record.file { Set-BlBackLink $b.record.file $ref $WasStatus $blockerStatus }
+            $r = Invoke-BlFileEdit $b.record.file { Set-BlBackLink $b.record.file $ref $WasStatus }
             Write-BlLine "$($b.ref) <- Blocks: $ref ($r)"
         } catch {
             Write-BlLine "$($b.ref): cannot write the back-link into $($b.record.file): $($_.Exception.Message)" 'Yellow'
@@ -461,17 +424,14 @@ function Get-BlFallbackStatus($Record) {
 
 # Release one waiting ticket of THIS repository if nothing holds it. -> @{ state; status; heldBy; message }
 #   state: released | held | not-blocked | refused | missing
-function Invoke-BlCheck([string] $TicketId, [string] $WasStatus, [switch] $IgnoreLocalPark) {
+function Invoke-BlCheck([string] $TicketId, [string] $WasStatus) {
     $rec = Read-BlLocalRecord $TicketId
     if (-not $rec) { return [pscustomobject]@{ state = 'missing'; status = ''; heldBy = @(); message = "$TicketId is not in this repository's ledger or archive" } }
     if ($rec.status -cne 'BlockByOtherTask') { return [pscustomobject]@{ state = 'not-blocked'; status = $rec.status; heldBy = @(); message = "$TicketId is $($rec.status)" } }
-    $blockers = @(Get-BlBlockersOf $rec -IgnoreLocalPark:$IgnoreLocalPark)
+    $blockers = @(Get-BlBlockersOf $rec)
     $holding = @($blockers | Where-Object { -not $_.released })
     if ($holding.Count -gt 0) {
-        $onlyUnaccepted = @($holding | Where-Object { -not $_.unacceptedImplemented }).Count -eq 0
-        $acceptLine = if ($onlyUnaccepted) { '**Accepts Implemented:** ' + ((@($holding | ForEach-Object { $_.ref }) | Select-Object -Unique) -join ', ') } else { '' }
         return [pscustomobject]@{ state = 'held'; status = $rec.status; heldBy = @($holding | ForEach-Object { $_.ref })
-            onlyUnacceptedImplemented = $onlyUnaccepted; acceptLine = $acceptLine
             message = (($holding | ForEach-Object { $_.why }) -join '; ') }
     }
     $target = if ($WasStatus -and $script:ActiveStatuses -contains $WasStatus) { $WasStatus } else { Get-BlFallbackStatus $rec }
@@ -504,7 +464,6 @@ function Invoke-BlRelease([string] $TicketId) {
     if (-not $rec) { Write-BlLine "$TicketId is not in this repository's ledger." 'Red'; return 2 }
     $open = @(Get-BlOpenLines $rec.file)
     if ($open.Count -eq 0) { return 0 }
-    if ($StatusMoved) { Invoke-BlFileEdit $rec.file { Clear-BlParkStatuses $rec.file } }
     $rc = 0
     foreach ($l in $open) {
         $k = $null; $i = $l.ref
@@ -516,7 +475,7 @@ function Invoke-BlRelease([string] $TicketId) {
         else {
             $root = Get-BlRepoPath $k
             if (-not $root) { Write-BlLine "$($l.ref): no registered repository '$k'; line left open." 'Yellow'; $rc = 1; continue }
-            $argv = @('-NoProfile', '-File', $PSCommandPath, '-Check', '-Id', $i, '-RespectLocalPark')
+            $argv = @('-NoProfile', '-File', $PSCommandPath, '-Check', '-Id', $i)
             if ($l.was) { $argv += @('-Was', $l.was) }
             if ($DryRun) { $argv += '-DryRun' }
             $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH
@@ -550,7 +509,6 @@ function Invoke-BlSweep {
     # foreach, not a pipeline: Read-Catalog hands back its array as one object.
     $blocked = @(foreach ($r in (Read-Catalog)) { if ([string]$r.status -ceq 'BlockByOtherTask') { $r } })
     if ($blocked.Count -eq 0) { Write-BlLine "no BlockByOtherTask ticket in $($script:SelfRoot)."; return 0 }
-    $unaccepted = [Collections.Generic.List[object]]::new()
     foreach ($r in $blocked) {
         $id = [string]$r.id
         $lr = Invoke-BlLink $id ''
@@ -567,20 +525,9 @@ function Invoke-BlSweep {
                     try { [void](Invoke-BlFileEdit $b.record.file { Close-BlBackLink $b.record.file $ref $res.status }) } catch { }
                 }
             }
-            'held' {
-                Write-BlLine "$id stays blocked: $($res.message)"
-                if ($res.onlyUnacceptedImplemented -and $res.acceptLine) {
-                    $unaccepted.Add([pscustomobject]@{ id = $id; acceptLine = $res.acceptLine })
-                }
-            }
+            'held' { Write-BlLine "$id stays blocked: $($res.message)" }
             'refused' { Write-BlLine "$id NOT released: $($res.message)" 'Yellow'; $rc = 1 }
             default { Write-BlLine "${id}: $($res.message)" 'Yellow' }
-        }
-    }
-    if ($unaccepted.Count -gt 0) {
-        Write-BlLine "held only by unaccepted Implemented blocker(s) ($($unaccepted.Count); judge per ticket, then run block-links.ps1 -Check -Id <id>):" 'Yellow'
-        foreach ($u in $unaccepted) {
-            Write-BlLine "  $($u.id): $($u.acceptLine)" 'Yellow'
         }
     }
     return $rc
@@ -609,12 +556,9 @@ if ($Link) { exit (Invoke-BlLink $Id $Was) }
 if ($Release) { exit (Invoke-BlRelease $Id) }
 if ($Sweep) { exit (Invoke-BlSweep) }
 if ($Check) {
-    $res = Invoke-BlCheck $Id $Was -IgnoreLocalPark:(-not $RespectLocalPark)
+    $res = Invoke-BlCheck $Id $Was
     $color = switch ($res.state) { 'released' { 'Green' } 'held' { 'Gray' } 'not-blocked' { 'Gray' } default { 'Yellow' } }
     Write-BlLine "$($res.state): $($res.message)" $color
-    if ($res.state -ceq 'held' -and $res.onlyUnacceptedImplemented -and $res.acceptLine) {
-        Write-BlLine "  accept with: $($res.acceptLine)" 'Yellow'
-    }
     Write-Output ('BLOCKLINKS-RESULT ' + ($res | ConvertTo-Json -Compress -Depth 4))
     if ($res.state -in @('refused')) { exit 1 }
     if ($res.state -eq 'missing') { exit 2 }

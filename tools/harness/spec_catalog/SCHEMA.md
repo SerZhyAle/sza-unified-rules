@@ -108,10 +108,9 @@ All fields below are optional. Absence in any record - old or new - is valid and
 - `formerIds` (array of strings) - the ids the ticket carried before the one prefix migration of its repository (TASK-FLOW 0.37 rule 2, `rename-prefix.ps1`). Written by that tool and preserved by every writer; `Find-Record` and `Resolve-CatalogId` answer an id listed here with this row, so `update.ps1`, `close.ps1`, `complete.ps1`, `bulk-update.ps1` and `block-links.ps1` accept an old id. A row of a repository that never migrated has none.
 - `statusNote` (string) - why the ticket is in its current status; written by `update.ps1 -StatusNote`, **required** on every `Block*` status (a parked ticket must say what it waits for) and removed again when the ticket leaves one. On `BlockQuestions` the note must carry either a literal `Q:` token whose text ends in `?` (S0039) or a literal `DO:` token for a pre-implementation owner action (S0042), and the entry gate refuses the transition without one. On `BlockByOtherTask` the note (a local or a qualified token), the spec file (a qualified token on any line; a local token only under a heading that begins `## 10.`, which the canon ticket form does not have) or the line `**Depends on:**` must carry a machine-readable local (`Sxxxx`) or qualified (`<repoKey>:<id>`) blocker (S2581, S0042). Mirrored into the spec file as a `**Status note:**` header line. **An archived row carries its reason here** (TASK-FLOW 0.52): every entry into `Archived` - `archive.ps1`, `update.ps1`, `close.ps1`, `complete.ps1`, `close-and-log.ps1`, `bulk-update.ps1`, `delete.ps1` - needs one line, `duplicate of <id>`, `not needed: <why>` or `done in <id>` (`_archive-reason.ps1`); `shipped in v<version> (release <N>)` is accepted only while the row records that shipment, and is what the release sweep writes (`archive.ps1 -FromShipment`). A row archived before the rule has no reason and stays valid.
 
-The dependent's `**Accepts Implemented:**` spec line lists the blocker references that may release it at
-`Implemented` when their plans are complete. Separate multiple local or qualified references with commas.
-The blocker's local back-link records `| at: <status>` on entry. Leaving that status clears the field.
-An explicit `block-links.ps1 -Check -Id <id>` rechecks acceptance and the plan without using `at:`.
+A blocker releases its dependents from `Implemented` on (`Implemented`, `Verified`, `BlockNeedUserTest` with a finished
+tactical plan, or `Archived`). The dependent's spec needs no line for it, and a back-link records no blocker status
+(TASK-FLOW 0.54). An `**Accepts Implemented:**` line or an `at:` field an older file carries is ignored.
 
 ---
 

@@ -9,8 +9,9 @@
         count is 0 and a reason is given, so a runner finds nothing to do instead of an idle audit pass.
      4. An explicit id is not ranking: spec-preamble.ps1 -Id of an Implemented ticket resolves it and claims its lease.
      5. The script no longer adds a status to the eligible set from the environment.
-     6. Local blocker opt-in and unchanged-park hold, including legacy lines and Archived.
-     7. The qualified resolver requires an opt-in for the exact reference.
+     6. A local Implemented or Archived blocker releases its dependents, old accept lines and at: fields being inert;
+        an Implemented blocker with an unfinished tactical plan still holds (TASK-FLOW 0.54).
+     7. The qualified resolver releases on Implemented with no line in the waiting spec and holds on an unfinished one.
     Throwaway projects built by hand and four child processes started together; no real repository, registry, queue file
     or lease is touched, and no environment variable of this process is changed. -KeepScratch leaves the folder. #>
 [CmdletBinding()]
@@ -91,7 +92,11 @@ try {
         [pscustomobject]@{ id = 'S0004'; status = 'BlockByOtherTask' },
         [pscustomobject]@{ id = 'S0005'; status = 'BlockByOtherTask' },
         [pscustomobject]@{ id = 'S0006'; status = 'Archived' },
-        [pscustomobject]@{ id = 'S0007'; status = 'BlockByOtherTask' })
+        [pscustomobject]@{ id = 'S0007'; status = 'BlockByOtherTask' },
+        [pscustomobject]@{ id = 'S0008'; status = 'Implemented' },
+        [pscustomobject]@{ id = 'S0009'; status = 'BlockByOtherTask' })
+    Write-Utf8 (Join-Path $dependencies 'PLAN/S0008_implemented/INDEX.md') "**Phases:** 1 / 2 done`n"
+    Add-Content (Join-Path $dependencies 'PLAN/S0009_blockbyothertask.md') '**Depends on:** S0008'
     $links = @'
 
 ## Blocked tickets
@@ -148,25 +153,25 @@ try {
         Assert-That ($src -notmatch '\$eligibleStatuses\s*\+=') 'the script appends to the eligible set'
         Assert-That ($src -notmatch '(?s)if \(\$env:SZA_PQ_PICKER[^{]*\{[^}]*\$eligibleStatuses') 'the picker variable still feeds the eligible set'
     }
-    Test-Case 'local picker withholds unchanged and unaccepted blockers; old links still resolve' {
+    Test-Case 'a local Implemented blocker releases every dependent; only an unfinished plan holds' {
         $p = Read-Payload $got.dependencies
         Assert-That $p.scan_complete 'every candidate must have a verdict'
         $held = @($p.auto_skipped | Where-Object reason -eq 'blocker-not-verified' | ForEach-Object { $_.id } | Sort-Object)
-        Assert-That (($held -join ',') -ceq 'S0002,S0003') "expected the unchanged and unaccepted blockers to hold; held $($held -join ',')"
-        Assert-That ($p.selected.id -ceq 'S0004') "expected to select the legacy-link candidate; selected $($p.selected.id)"
+        Assert-That (($held -join ',') -ceq 'S0009') "expected only the unfinished plan to hold; held $($held -join ',')"
+        Assert-That ($p.selected.id -ceq 'S0002') "expected to select the first released dependent; selected $($p.selected.id)"
     }
-    Test-Case 'qualified resolver requires the exact Implemented opt-in' {
+    Test-Case 'the qualified resolver releases on Implemented with no line in the waiting spec' {
         $lib = Join-Path $harness 'portfolio/lib'
         . (Join-Path $lib 'registry.ps1')
         . (Join-Path $lib 'ledger-watch.ps1')
         . (Join-Path $lib 'xrepo.ps1')
         $reg = @{ repos = @(@{ key = 'mixed'; path = $mixed }, @{ key = 'finished'; path = $finished }) }
         $path = Join-Path $mixed 'PLAN/S0007_blockbyothertask.md'
-        Add-Content $path "Blocker: finished:S0001`n**Accepts Implemented:** S0001, other:S0001"
+        Add-Content $path 'Blocker: finished:S0001'
+        Assert-That ($null -eq (Get-PqXrepoBlock -Registry $reg -RepoKey mixed -TicketId S0007)) 'a qualified Implemented blocker still holds'
+        Add-Content $path 'Blocker: mixed:S0001'
         $held = Get-PqXrepoBlock -Registry $reg -RepoKey mixed -TicketId S0007
-        Assert-That ($held.blocker -eq 'finished:S0001' -and $held.why -match 'has not accepted Implemented') 'the qualified blocker was released or the refusal had the wrong reason'
-        Add-Content $path '**Accepts Implemented:** finished:S0001'
-        Assert-That ($null -eq (Get-PqXrepoBlock -Registry $reg -RepoKey mixed -TicketId S0007)) 'the exact qualified opt-in should release'
+        Assert-That ($held.blocker -eq 'mixed:S0001' -and $held.why -match 'is Draft') "an unfinished blocker was released: $($held.why)"
     }
 } finally {
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

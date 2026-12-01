@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.53, draft |
+| Version | 0.54, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -40,12 +40,14 @@
   the text, with the reference R0, were accepted the same day as 0.44 (CANONR-0198). The release-tier suites that cover
   the amendments have not run. No rule asks the plan tool to re-lay a repository's own queue file in the portfolio
   order (rule 15 forbids a script to reorder its rows), so that is no gap.
-- 0.46 (2026-11-26, CANONR-0203, section 22): repeat parks count toward the idle hold. A finished
-  `Implemented` blocker releases a dependent that names it in `**Accepts Implemented:**`, and a local blocker
-  unchanged since the park holds the dependent until a status move or an explicit dependency check. The
-  status writer checks current question and action marks when leaving `BlockQuestions`. Covered by
-  `idle-hold`, `picker-eligibility` and `taskflow-ledger-conformance`. The PQShell build and the full
-  back-link suite are release checks.
+- 0.46 (2026-11-26, CANONR-0203, section 22): repeat parks count toward the idle hold, and the status writer checks
+  current question and action marks when leaving `BlockQuestions`. Its two blocker holds (items B and C) are
+  withdrawn by 0.54. Covered by `idle-hold` and `taskflow-ledger-conformance`.
+- 0.54 (2026-12-01, CANONR-0270, section 30, rules 18, 52 and 69): an `Implemented` blocker with a finished tactical
+  plan releases its dependents. `_status-sets.ps1` judges by the status and the plan alone; no
+  `**Accepts Implemented:**` line or `at:` back-link field is written or read, and `pq inbox` has no `unaccepted`
+  list. Covered by `picker-eligibility` and `pq-chain-roots` (fast, run). The back-link suite, the campaign suite and
+  the PQShell build are release checks; PQShell still holds its unused reader of the withdrawn list.
 - 0.47 (2026-11-26, CANONR-0204, section 23: a per-launch ceiling of the repository runner and its context handoff,
   rules 25 and 46) is implemented by the repository runner. The `pass-ceiling` suite exercises the threshold decision.
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line

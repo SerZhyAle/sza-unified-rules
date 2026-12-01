@@ -1,17 +1,17 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast regression suite for CANONR-0243:
       1. Chain-root walk reads the same local blocker channels as the picker (Get-BlockerLinks: **Depends on:**,
          ## 10. and statusNote, ignoring backtick/angle-bracket quoted examples and prose in other sections).
-      2. pq inbox (text and -Json) and block-links.ps1 (-Sweep and -Check) list tickets held ONLY by unaccepted
-         Implemented blockers whose tactical plans are complete, each with the exact `**Accepts Implemented:**` line,
-         without altering inbox status counts or auto-accepting anything.
+      2. An Implemented blocker with a complete tactical plan holds nothing, local or qualified (TASK-FLOW 0.54): the
+         chain walk, pq inbox (text and -Json) and block-links.ps1 (-Sweep and -Check, dry) release the dependent, an
+         old accept line or `at:` field being inert; an unfinished plan or another open blocker still holds. pq inbox
+         has no `unaccepted` list.
 
 .DESCRIPTION
     Builds throwaway repositories and a throwaway portfolio root under the system temp directory. Exercises the
-    in-process functions (Get-BlockerLinks, Get-PqInboxLocalHold, Get-PqInboxChainRoot, Get-PqUnacceptedImplementedHold,
-    Get-PqInbox) plus direct CLI calls of pq.ps1 inbox (-Json and text) and block-links.ps1 (-Sweep -DryRun and -Check).
+    in-process functions (Get-BlockerLinks, Get-PqInboxLocalHold, Get-PqInboxChainRoot, Get-PqInbox) plus direct CLI calls of pq.ps1 inbox (-Json and text) and block-links.ps1 (-Sweep -DryRun and -Check).
     -KeepScratch leaves the scratch directory for inspection.
 #>
 [CmdletBinding()]
@@ -88,26 +88,26 @@ try {
         'DEVI-0030_t.md' = "# DEVI-0030`n`n**Depends on:** DEVI-0014`n"
     }
 
-    # app: default S#### grammar + legacy OLD-####. Exercises real local channels AND all unaccepted-Implemented cases.
+    # app: default S#### grammar + legacy OLD-####. Exercises real local channels and the Implemented-blocker cases.
     $app = New-Repo 'app' '{"grammar":{"ticketIdPattern":"^S\\d{4}$","legacyTicketIdPatterns":["^OLD-\\d{4}$"]}}' @(
         # Refuses mob:MOBS-0047 and dev:DEVI-0014 to test chain roots
         (New-Row 'S0001' 'BlockByOtherTask' 'Blocker: mob:MOBS-0047'),
         (New-Row 'S0002' 'BlockByOtherTask' 'Blocker: dev:DEVI-0014'),
-        # Implemented blockers: S0100 (plan complete / no INDEX), S0101 (plan 1/2 incomplete), S0102 (already accepted + at: Implemented), S0103 (In Progress), S0104 (Verified)
+        # Blockers: S0100 (Implemented, no INDEX), S0101 (Implemented, plan 1/2), S0102 (Implemented, old at: field), S0103 (In Progress), S0104 (Verified)
         (New-Row 'S0100' 'Implemented'),
         (New-Row 'S0101' 'Implemented'),
         (New-Row 'S0102' 'Implemented'),
         (New-Row 'S0103' 'In Progress'),
         (New-Row 'S0104' 'Verified'),
-        # S0201: BlockByOtherTask held ONLY by local unaccepted Implemented S0100 (+ released S0104) -> LISTED
+        # S0201: BlockByOtherTask on Implemented S0100 and Verified S0104 -> released
         (New-Row 'S0201' 'BlockByOtherTask' 'Blocker: S0100 Blocker: S0104'),
-        # S0202: Draft held ONLY by two unaccepted Implemented blockers (local S0100 + qualified mob:MOBS-0170) -> LISTED
+        # S0202: Draft on two Implemented blockers (local S0100 + qualified mob:MOBS-0170) -> released
         (New-Row 'S0202' 'Draft' 'Blocker: S0100'),
-        # S0203: BlockByOtherTask held by S0100 (Implemented) AND S0103 (In Progress) -> NOT listed (another blocker holds)
+        # S0203: BlockByOtherTask on S0100 (Implemented) and S0103 (In Progress) -> held by S0103
         (New-Row 'S0203' 'BlockByOtherTask' 'Blocker: S0100 Blocker: S0103'),
-        # S0204: BlockByOtherTask held by S0101 (Implemented, plan 1/2 incomplete) -> NOT listed
+        # S0204: BlockByOtherTask on S0101 (Implemented, plan 1/2 incomplete) -> held
         (New-Row 'S0204' 'BlockByOtherTask' 'Blocker: S0101'),
-        # S0205: BlockByOtherTask with **Accepts Implemented:** S0102, held only by local `| at: Implemented` -> NOT listed
+        # S0205: BlockByOtherTask on S0102, whose back-link still carries `| at: Implemented` -> released
         (New-Row 'S0205' 'BlockByOtherTask' 'Blocker: S0102'),
         # S0206: BlockByOtherTask held by legacy local token in ## 10. with bold formatting -> real local hold
         (New-Row 'S0206' 'BlockByOtherTask' 'local hold in section 10'),
@@ -153,32 +153,23 @@ try {
         Assert-Equal $ids.Count 0 "expected no matches, got: $($ids -join ',')"
     }
 
-    # --- Case 3: Item 2 - Get-PqInbox unaccepted section matches ONLY unaccepted Implemented holds ---
-    Run-Case '3 item 2: Get-PqInbox unaccepted lists only tickets held solely by unaccepted Implemented blockers with valid acceptLine' {
-        $inbox = Get-PqInbox -Registry $registry -Held $null
-        Assert-Equal $inbox.unaccepted.count 2 "unaccepted count ($($inbox.unaccepted.tickets | ConvertTo-Json -Compress))"
-        $byId = @{}; foreach ($t in @($inbox.unaccepted.tickets)) { $byId["$($t.repo):$($t.id)"] = $t }
-        Assert-That ($byId.ContainsKey('app:S0201')) 'BlockByOtherTask S0201 missing'
-        Assert-That ($byId.ContainsKey('app:S0202')) 'Draft S0202 missing'
-        Assert-Equal $byId['app:S0201'].acceptLine '**Accepts Implemented:** S0100' 'S0201 acceptLine (released S0104 excluded)'
-        Assert-Equal $byId['app:S0202'].acceptLine '**Accepts Implemented:** S0100, mob:MOBS-0170' 'S0202 acceptLine (local + qualified)'
-        foreach ($excluded in @('app:S0203', 'app:S0204', 'app:S0205', 'app:S0206', 'app:S0001', 'app:S0002')) {
-            Assert-That (-not $byId.ContainsKey($excluded)) "$excluded must not be in unaccepted"
+    # --- Case 3: Item 2 - an Implemented blocker with a complete plan holds nothing ---
+    Run-Case '3 item 2: Implemented releases local and qualified dependents; an unfinished plan or another blocker holds' {
+        foreach ($free in @('S0201', 'S0202', 'S0205')) {
+            Assert-Equal (Get-PqInboxLocalHold $byKey @{} 'app' $free) $null "$free local release"
         }
-        # Five status counts and total remain strictly unchanged (unaccepted is additive, like stalled)
+        Assert-Equal (Get-PqXrepoBlock -Registry $registry -RepoKey 'app' -TicketId 'S0202') $null 'S0202 qualified release'
+        Assert-Equal (Get-PqInboxLocalHold $byKey @{} 'app' 'S0203') 'app:S0103' 'another open blocker holds'
+        Assert-Equal (Get-PqInboxLocalHold $byKey @{} 'app' 'S0204') 'app:S0101' 'unfinished plan holds'
+        $inbox = Get-PqInbox -Registry $registry -Held $null
+        Assert-That (-not $inbox.Contains('unaccepted')) 'the withdrawn unaccepted list is back'
         Assert-Equal $inbox.counts.outside 1 'outside count'
         Assert-Equal $inbox.counts.chain 8 'chain count'
         Assert-Equal $inbox.counts.unbuilt 5 'unbuilt count'
         Assert-Equal $inbox.total 14 'total equals sum of five status kinds only'
-        # Applying acceptLine to S0202 releases both blockers under Test-BlockerReleased
-        $acceptedSpec = "# S0202`n`n$($byId['app:S0202'].acceptLine)`nBlocker: mob:MOBS-0170`n"
-        $rLocal = & $script:PqStatusSets { param($t) Test-BlockerReleased -Status 'Implemented' -Id 'S0100' -File '' -DependentSpec $t } $acceptedSpec
-        $rCross = & $script:PqStatusSets { param($t) Test-BlockerReleased -Status 'Implemented' -Id 'MOBS-0170' -File '' -DependentSpec $t -BlockerRef 'mob:MOBS-0170' } $acceptedSpec
-        Assert-That ($rLocal -and $rCross) 'generated acceptLine did not release both blockers'
     }
-
     # --- Case 4: Direct CLI calls (pq.ps1 inbox / -Json and block-links.ps1 -Sweep -DryRun / -Check) in parallel ---
-    Run-Case '4 direct CLI: pq inbox (-Json and text) and block-links -Sweep -DryRun / -Check print accept lines without mutating' {
+    Run-Case '4 direct CLI: pq inbox (-Json and text) and block-links -Sweep -DryRun / -Check release without mutating on a dry run' {
         $ledgerBefore = (Get-FileHash -LiteralPath (Join-Path $app.path 'PLAN\spec-catalog.jsonl')).Hash
         $runner = Join-Path $scratch 'cli-probe.ps1'
         Write-Utf8 $runner @'
@@ -220,23 +211,22 @@ if ($mode -eq 'pq') {
         $pqRes = $byMode['pq']
         Assert-Equal $pqRes.textCode 0 "pq inbox exit $($pqRes.textCode): $($pqRes.text)"
         Assert-Equal $pqRes.jsonCode 0 "pq inbox -Json exit $($pqRes.jsonCode)"
-        Assert-That ($pqRes.text -match '(?m)^unaccepted\s+2\s+oldest ') "pq inbox missing unaccepted header: $($pqRes.text)"
-        Assert-That ($pqRes.text -match 'app:S0201\s+\(BlockByOtherTask\).*\*\*Accepts Implemented:\*\* S0100') "pq inbox missing S0201 line: $($pqRes.text)"
-        Assert-That ($pqRes.text -match 'app:S0202\s+\(Draft\).*\*\*Accepts Implemented:\*\* S0100, mob:MOBS-0170') "pq inbox missing S0202 line: $($pqRes.text)"
+        Assert-That ($pqRes.text -notmatch '(?m)^unaccepted\b') "pq inbox still prints the unaccepted list: $($pqRes.text)"
         Assert-That ($pqRes.text -match 'mob:MOBS-0047 .* frees 1') "pq inbox did not show real root mob:MOBS-0047: $($pqRes.text)"
         Assert-That ($pqRes.text -notmatch 'mob:MOBS-0170 .* frees') "pq inbox showed false root mob:MOBS-0170: $($pqRes.text)"
         $j = $pqRes.json | ConvertFrom-Json
-        Assert-Equal $j.unaccepted.count 2 'pq inbox -Json unaccepted count'
+        Assert-That ($null -eq $j.PSObject.Properties['unaccepted']) 'pq inbox -Json still carries unaccepted'
 
         $blRes = $byMode['bl']
         Assert-Equal $blRes.sweepCode 0 "block-links -Sweep -DryRun exit $($blRes.sweepCode): $($blRes.sweep)"
         Assert-Equal $blRes.checkCode 0 "block-links -Check -DryRun exit $($blRes.checkCode): $($blRes.check)"
-        Assert-That ($blRes.sweep -match 'held only by unaccepted Implemented blocker\(s\) \(1;') "sweep summary missing: $($blRes.sweep)"
-        Assert-That ($blRes.sweep -match 'S0201: \*\*Accepts Implemented:\*\* S0100') "sweep S0201 accept line missing: $($blRes.sweep)"
-        Assert-That ($blRes.sweep -notmatch 'S0203: \*\*Accepts Implemented:\*\*') "sweep must not list S0203: $($blRes.sweep)"
-        Assert-That ($blRes.sweep -notmatch 'S0204: \*\*Accepts Implemented:\*\*') "sweep must not list S0204: $($blRes.sweep)"
-        Assert-That ($blRes.sweep -notmatch 'S0205: \*\*Accepts Implemented:\*\*') "sweep must not list S0205: $($blRes.sweep)"
-        Assert-That ($blRes.check -match 'S0100 is Implemented \(not accepted\)' -and $blRes.check -match 'accept with: \*\*Accepts Implemented:\*\* S0100') "check output: $($blRes.check)"
+        foreach ($free in @('S0201', 'S0205')) {
+            Assert-That ($blRes.sweep -match "$free released: would move $free BlockByOtherTask") "sweep did not release ${free}: $($blRes.sweep)"
+        }
+        foreach ($held in @('S0203', 'S0204')) {
+            Assert-That ($blRes.sweep -match "$held stays blocked") "sweep must keep ${held}: $($blRes.sweep)"
+        }
+        Assert-That ($blRes.check -match 'released: would move S0201') "check output: $($blRes.check)"
 
         Assert-Equal (Get-FileHash -LiteralPath (Join-Path $app.path 'PLAN\spec-catalog.jsonl')).Hash $ledgerBefore 'dry-run / inbox must write nothing'
     }

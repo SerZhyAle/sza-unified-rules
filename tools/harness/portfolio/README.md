@@ -193,7 +193,7 @@ only its own `ui-state.json` layout state.
 | Start / Stop / Force Kill | `pq start` in a terminal of its own, `pq stop`, `pq stop -Kill`; Stop and Force Kill run at once, also while another command of the panel is still running, and Force Kill always asks first |
 | Pause / Resume / Report / Problems | `pq pause`, `pq resume`, `pq report -Days 1`, `pq problems`, the output in the console; Pause and Resume toggle with the live `PAUSE` state in the banner, and all four run at once as Stop does |
 | the project list (**Projects** tab) | in project order; **▲ / ▼** move the selected project (`pq rank -Order ..`), **Arrange** runs `pq arrange`; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
-| Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`, plus any `+N` tickets held only by unaccepted `Implemented` blockers), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
+| Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
 | Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by **Refresh (F5)** and every minute when a release ledger changed): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
 | Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>`); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
 | **Queue** tab | the ticket rows of `PORTFOLIO_QUEUE.md` in the order the runner reads them, held rows last |
@@ -235,15 +235,11 @@ examples) and release test the picker uses. A local token counts only when its i
 `grammar.ticketIdPattern` (default `^S\d{4}$`) or `grammar.legacyTicketIdPatterns`; other words are prose. `-Json`
 gives the same records to the GUI. `quiz-list.ps1 -Status <name[,name]>` lists any other statuses through the same
 reader (default `BlockQuestions`). `pq status` ends with the same five counts and points at `pq inbox`.
-Under the five kinds `pq inbox` prints two more lines, neither of them one of the five counts or part of the total:
+Under the five kinds `pq inbox` prints one more line, not one of the five counts or part of the total:
 `stalled` lists the active rows of `PORTFOLIO_QUEUE.md` that carry the picker's `[idle N, <last outcome>]` marker -
 tickets in a working status that automatic ranking passes over, because N passes in a row did not move them
 (`pq start -Ticket <key>:<id>` does not pass that hold, so the line names `/sa <key>:<id>`; `-Json` carries it as
-`stalled`); `unaccepted` lists the open or `BlockByOtherTask` tickets held **only** by unaccepted `Implemented`
-blockers whose tactical plans are finished (TASK-FLOW 0.46 item B), each with the exact `**Accepts Implemented:**` line
-that would accept them (whether to accept stays a per-ticket judgement, followed by `block-links.ps1 -Check -Id <id>`
-when `BlockByOtherTask`; `-Json` carries it as `unaccepted`). `block-links.ps1 -Sweep` prints the same summary for
-`BlockByOtherTask` tickets of the repository it sweeps.
+`stalled`).
 
 The phone inbox listener files incoming packets as Draft tickets. `install-inbox-watcher.ps1` registers the
 listener and a separate drain every 10 minutes; `drain-inbox.ps1` also runs manually. Each drain ingests

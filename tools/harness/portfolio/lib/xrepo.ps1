@@ -14,7 +14,7 @@
 #
 # Released means what the repository's own picker means for a local blocker (`Test-BlockerReleased` of
 # spec_catalog/_status-sets.ps1): Archived, or Implemented / Verified / BlockNeedUserTest with its tactical plan finished
-# when the plan carries a `**Phases:** N / M done` counter. That file is loaded in a module of its own, because it pulls in
+# when the plan carries a `**Phases:** N / M done` counter. The waiting ticket adds nothing (TASK-FLOW 0.54). That file is loaded in a module of its own, because it pulls in
 # _profile.ps1, which caches one project root, and the dispatcher serves many repositories.
 # Both the spec file and the ledger's statusNote are read (S0042): a ticket parked in BlockByOtherTask on a qualified
 # cross-repo blocker may record `Blocker: <repoKey>:<id>` in either channel (rule 52).
@@ -22,7 +22,7 @@
 $script:PqStatusSets = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\..\spec_catalog\_status-sets.ps1') -ScriptBlock {
     param($StatusSets)
     . $StatusSets
-    Export-ModuleMember -Function Test-BlockerReleased, Test-AcceptsImplemented, Test-BlockerPlanComplete
+    Export-ModuleMember -Function Test-BlockerReleased
 }
 
 # The lookbehind is the closing gate's (spec_catalog/_blocker-links.ps1): a token right after a backtick or an angle
@@ -104,10 +104,7 @@ function Get-PqXrepoBlock {
         if (-not $byKey.ContainsKey($bKey)) { return @{ blocker = $pair; state = 'unknownKey'; status = $null; why = "no registered repository '$bKey'" } }
         $b = Get-PqXrepoTicket $byKey[$bKey] $bId $snaps
         if ($null -eq $b) { return @{ blocker = $pair; state = 'unreadable'; status = $null; why = "$pair is not in its ledger or archive, or the ledger cannot be read" } }
-        $released = & $script:PqStatusSets {
-            param($s, $i, $f, $text, $ref)
-            Test-BlockerReleased -Status $s -Id $i -File $f -DependentSpec $text -BlockerRef $ref
-        } $b.status $bId $b.file $spec $pair
+        $released = & $script:PqStatusSets { param($s, $i, $f) Test-BlockerReleased -Status $s -Id $i -File $f } $b.status $bId $b.file
         if ($released) { continue }
         # A cycle never releases either way; it is named so the owner sees why. Followed through qualified tokens only,
         # at most ten hops.
@@ -129,10 +126,7 @@ function Get-PqXrepoBlock {
             }
             $at = $next
         }
-        $planNote = if ($b.status -eq 'Implemented' -and
-            -not (& $script:PqStatusSets { param($text, $ref) Test-AcceptsImplemented -SpecText $text -Ref $ref } $spec $pair)) {
-            ', the dependent has not accepted Implemented'
-        } elseif ($b.status -cin @('Implemented', 'Verified', 'BlockNeedUserTest')) { ', its plan is not finished' } else { '' }
+        $planNote = if ($b.status -cin @('Implemented', 'Verified', 'BlockNeedUserTest')) { ', its plan is not finished' } else { '' }
         return @{ blocker = $pair; state = 'open'; status = $b.status; why = "$pair is $($b.status)$planNote" }
     }
     return $null

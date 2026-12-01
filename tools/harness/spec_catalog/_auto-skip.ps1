@@ -198,12 +198,8 @@ function Get-SpecAutoSkip {
     $autoSkip = $null
     $autoSkipReason = $null
     $tierVal = if ($Frontmatter['Tier']) { $Frontmatter['Tier'] } else { '' }
-    $localDependentId = if ((Get-AutoSkipField $Record 'status') -eq 'BlockByOtherTask') {
-        [string](Get-AutoSkipField $Record 'id')
-    }
     $unverifiedBlockers = @($dependsOn | Where-Object {
-            -not (Test-BlockerReleased -Status ([string]$_.status) -Id ([string]$_.id) -File ([string]$_.file) `
-                -DependentSpec $SpecText -LocalDependentId $localDependentId)
+            -not (Test-BlockerReleased -Status ([string]$_.status) -Id ([string]$_.id) -File ([string]$_.file))
         })
     if ($tierVal -match '^\s*5') {
         $autoSkip = 'tier-5-epic'
