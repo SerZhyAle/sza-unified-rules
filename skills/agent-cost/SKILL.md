@@ -132,6 +132,14 @@ the step.
 bill; it does not make a run faster. Argue a speed change from output volume and tool waits, a bill change
 from context.
 
+**Cache-read volume is not subscription-allowance percent.** Different model tiers weigh differently per
+token against a weekly subscription limit, so cache-read share from transcripts is not equivalent to
+allowance share unless compared within one tier or weighed against the provider's own usage report. Also
+report **uncompacted subagent runs** (peak context size with `compactions = 0`) separately from compacted
+runs; when testing an auto-compact environment variable (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` or
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), confirm on live transcripts for the exact launch path (interactive vs
+headless, main vs subagent) that compaction actually fired before claiming a fix.
+
 ## Step 5 - Decide gate, compress, or nothing
 
 Feed the result into [AI_USAGE.md](../../rules/AI_USAGE.md) §5. A finding earns a mechanical gate only
@@ -151,6 +159,14 @@ both.
 
 Watch the counter-metric too. Anything that narrows what the agent reads raises the risk of editing
 against partial context, so track the failed-edit rate alongside the saving.
+
+**Opt-in model-tier trial protocol.** When the owner opts into testing a cheaper tier on an otherwise
+strong-pinned route ([AI_USAGE.md](../../rules/AI_USAGE.md) §3) while leaving unapproved routes untouched,
+record four items before changing the project's profile or agent definition: (1) exact affected scope,
+(2) baseline cost and quality metrics (unique requests, cached input by model, peak context, compactions,
+failed-edit rate, and re-audit / `Partial` / `Broken` rework rate), (3) unchanged verification gates, and
+(4) a one-step rollback trigger if quality counter-metrics regress. Judge the trial over an adequate
+window (Step 4) without equating raw cache-read share to subscription-allowance share.
 
 ---
 

@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1201.4",
-      "builtAt": "2026-12-01T12:13:53+01:00",
-      "note": "CANONR-0271: Sitemap lastmod from source commit date"
+      "version": "2026.1201.5",
+      "builtAt": "2026-12-01T23:42:45+01:00",
+      "note": "CANONR-0272, CANONR-0273, CANONR-0274, CANONR-0275, CANONR-0276, CANONR-0277, CANONR-0278: Re-judge win-suite settings registry rows"
     }
   ]
 }

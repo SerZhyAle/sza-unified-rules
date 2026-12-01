@@ -1,7 +1,7 @@
 {
   "$comment": "Size budget of every rules/*.md in bytes without CR, judged by tools/check-rules.ps1. Growth needs an equal deletion in the same edit, or the line raised with the date and the reason.",
   "budgets": [
-    {"file":"AI_USAGE.md","bytes":32866,"date":"2026-11-27","reason":"CANONR-0244: local/gitignored agent rules and memory in public repos (REPO-LAYOUT 0.12)"},
+    {"file":"AI_USAGE.md","bytes":35697,"date":"2026-12-01","reason":"CANONR-0278: bounded capture, concurrency, auto-compact env vars vs observed behaviour, and opt-in model-tier trial guidance"},
     {"file":"AUTHOR.md","bytes":6476,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"CHANNEL_MATRIX.md","bytes":22215,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"CONTRACTS.md","bytes":18783,"date":"2026-11-27","reason":"CANONR-0244: local/gitignored docs/contracts pointers in public repos (REPO-LAYOUT 0.12)"},

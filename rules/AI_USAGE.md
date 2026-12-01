@@ -147,6 +147,11 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   it for the whole run, and let several instances run at once; the lock queue in
   [DEVELOPMENT.md](DEVELOPMENT.md) §10 already keeps them off each other. Prefer the driver for anything
   left running unattended, and keep the interactive loop for work a human is watching.
+- **Control burn rate through active concurrency and fresh sessions.** Concurrent interactive windows and
+  parallel unattended queue workers draw from the same weekly subscription allowance. When usage pace is
+  too high, pause or hold the queue or drop to one worker, keep active interactive windows to one or two
+  (an idle window spends nothing), and run `/clear` between unrelated tickets or tasks instead of carrying
+  prior context forward. No saving is claimed without a fresh measurement.
 - **Report context as a magnitude, not as a fraction of the window.** On a large window a percentage
   hides the cost at exactly the moment it peaks; band the warning by whichever of absolute size and
   fill fraction is worse, so a small window is not silently exempt.
@@ -177,6 +182,17 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   context, tripping the weekly limit. Give every workflow agent an explicit light/mid model pin for bounded
   extraction or editing slices, keep each slice narrow enough to finish without compaction, and apply the same
   fan-out cap as subagents below.
+- **Keep owner-approved strong-model routes; test cheaper tiers only as an opt-in measured trial.** Never
+  silently downgrade an owner-approved model pin, robot hard-tier profile, specialist agent definition, or
+  effort setting, and never edit machine-wide settings as an incidental cost fix; unapproved routes remain
+  unchanged. When the owner explicitly opts into a cheaper-tier trial (for example, testing a mid-tier
+  model on hard robot work or a specialist agent), specify four items before changing anything: **affected
+  scope** (the exact project `.sza-profile.json` keys, effort config, or named agent files, never other
+  repositories), **quality safeguards** (keep all existing gates, evidence rungs and audit checks unchanged,
+  watching failed-edit, re-audit and rework rates as counter-metrics), **rollback** (a one-step restore of
+  the original pins if defect or rework rate regresses), and a **measurable before/after comparison**
+  through the `agent-cost` skill that distinguishes raw cache-read token volume from subscription-allowance
+  weight.
 - **Fanning out writers over a shared file set: put each agent's exact file names in its own prompt.**
   Never point agents at "line N of the batch file" - in the reference project 2 of 10 translator agents
   read a 0-indexed line as 1-indexed, took a sibling's batch, overwrote each other while two batches went
@@ -186,6 +202,14 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   window; enforced by hook `guard-uncapped-read`, see [hooks/README.md](../hooks/README.md).
 - **Put the context warning where the human can act on it** - enforced by hook `on-user-prompt`, see
   [hooks/README.md](../hooks/README.md).
+- **Auto-compaction overrides are environment-configured and must be verified on the live launch path.**
+  Official Claude Code documentation names `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (token window size) and
+  `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (percentage trigger, documented as applying to subagents). Distinguish
+  documentation from observed behaviour: do not rely on undocumented `settings.json` key names without
+  verifying them against official docs, and do not promise that setting either variable fixes subagents
+  that failed to compact in transcripts (observed long capture and sweep subagents reached 385k-698k tokens
+  with zero compactions for unconfirmed reasons). Measure live transcripts on the installed version and
+  launch path (interactive vs headless, main vs subagent) before claiming compaction works as intended.
 - **A hook that spawns a shell on every tool call must pre-filter in the harness's own shell first**, and
   the pre-filter may only skip calls the real check would have allowed - see
   [hooks/README.md](../hooks/README.md) "Cost".
@@ -202,6 +226,11 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   Reach for a subagent when the work is a real fan-out or would flood context with raw output.
 - Offload raw artifacts (logs, captures, dumps) to `temp/<ticket>/` instead of holding them in the
   conversation.
+- **Bound repetitive screenshot and media capture: script collection, inspect in small slices.** Run
+  screenshot or media capture in a script that writes files to disk, open an image in an agent only to
+  verify it, and start a fresh bounded subagent per small batch (about 10-15 frames) rather than letting
+  one agent accumulate hundreds of turns and image payloads in one context. No saving is claimed until
+  re-measured.
 - Never run two heavyweight jobs that collide (e.g. two builds) - serialize via the project's advisory
   lock (DEVELOPMENT §10).
 - Give a subagent only the tools it needs; don't hand UI/emulator automation tools to an agent that

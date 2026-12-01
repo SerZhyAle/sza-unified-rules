@@ -30,6 +30,7 @@ $script:RepoRoot = $repoRoot
 # archiving path calls.
 . (Join-Path $libDir '_plan-ledger.ps1')
 . (Join-Path $libDir '_archive-reason.ps1')
+. (Join-Path $libDir '_spec-links.ps1')
 
 # The refusal journal, so a status gate that blocks a transition leaves a row a reader can find
 # after the tool output has scrolled away. Shared with every other harness cluster rather than
@@ -1339,8 +1340,9 @@ function Update-SpecSelfCitations {
     # move (a collision, an alternate-catalog run, a repository with one directory) leaves them as they were.
     #
     # Section 0 is verbatim captured material and is left alone, the exemption the evidence gate and the relocator
-    # apply. A path that is not repository-rooted (a link relative to the spec) needs no rewrite: file and folder
-    # move together. Returns how many citations were rewritten.
+    # apply. Relative Markdown links to targets that stay behind are rewritten separately by
+    # Update-SpecRelativeLinks (_spec-links.ps1); links within the moved spec/folder move together. Returns
+    # how many citations were rewritten.
     param(
         [Parameter(Mandatory)][string] $OldFileRel,
         [Parameter(Mandatory)][string] $NewFileRel,
@@ -1473,17 +1475,31 @@ function Move-SpecToStatusHome {
         # S0084: the files now cite a path that no longer exists wherever they name their own old place (the
         # evidence relocator wrote its attachments citations before this move). Housekeeping like the move: a
         # failure here is a printed reason, and the move stands.
+        $moved = @($dstFile)
         try {
+            if ($hasFolder) { $moved += @(Get-ChildItem -LiteralPath $dstFolder -Filter '*.md' -Recurse -File | ForEach-Object { $_.FullName }) }
             $oldRel = if ($fileAbs.StartsWith($script:RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
                 ($fileAbs.Substring($script:RepoRoot.Length).TrimStart('\', '/')) -replace '\\', '/'
             } else { ([string]$Record.file) -replace '\\', '/' }
-            $moved = @($dstFile)
-            if ($hasFolder) { $moved += @(Get-ChildItem -LiteralPath $dstFolder -Filter '*.md' -Recurse -File | ForEach-Object { $_.FullName }) }
             $rewritten = Update-SpecSelfCitations -OldFileRel $oldRel -NewFileRel $newFile -Files $moved
             if ($rewritten -gt 0) { $result.note += "; $rewritten citation(s) of its old path rewritten" }
         }
         catch {
             $result.note += "; citations of its old path not rewritten: $($_.Exception.Message)"
+        }
+
+        # CANONR-0276: relative Markdown links whose targets stayed behind must deepen/adjust to keep resolving.
+        try {
+            $relRewritten = Update-SpecRelativeLinks `
+                -OldSpecFile $fileAbs `
+                -NewSpecFile $dstFile `
+                -OldSpecFolder $(if ($hasFolder) { $srcFolder } else { '' }) `
+                -NewSpecFolder $(if ($hasFolder) { $dstFolder } else { '' }) `
+                -Files $moved
+            if ($relRewritten -gt 0) { $result.note += "; $relRewritten relative link(s) rewritten" }
+        }
+        catch {
+            $result.note += "; relative links not rewritten: $($_.Exception.Message)"
         }
     }
     catch {
