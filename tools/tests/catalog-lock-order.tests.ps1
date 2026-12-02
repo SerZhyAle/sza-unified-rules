@@ -194,6 +194,95 @@ foreach ($k in $steps.Keys) { Write-Output ('{0}={1}' -f $k, $steps[$k]) }
         $queue = [IO.File]::ReadAllText($queuePath)
         Assert-That ($queue -notmatch 'S0004_ready-file') "the row is still in the queue file too: $queue"
     }
+
+    Run-Case 'prune empty headings: Write-ReleaseQueue drops empty bare numeric headings while keeping comments, --, and an empty current marker' {
+        $probe = Join-Path $scratch 'prune-headings-probe.ps1'
+        Write-Utf8 $probe @'
+param([Parameter(Mandatory)][string] $Lib)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. $Lib
+
+$q = @(
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '# Release Queue' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = 'current-next-release: 46' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '3' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '4' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '10' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '# owner note kept' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '45' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '46' }
+    [pscustomobject]@{ Kind = 'ticket'; Release = '46'; Ticket = 'S0001_active'; Changed = '26-12-01 10:00'; Status = 'Draft'; Id = 'S0001' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '--' }
+)
+$p1 = Remove-EmptyReleaseHeadings -Lines $q
+$t1 = @($p1 | ForEach-Object { if ($_.Kind -eq 'ticket') { $_.Ticket } else { $_.Text } }) -join '|'
+Write-Output "WITH_TICKET=$t1"
+
+$emptyQ = @(
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '# Release Queue' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = 'current-next-release: 1' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '1' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '2' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '--' }
+)
+$p2 = Remove-EmptyReleaseHeadings -Lines $emptyQ
+$t2 = @($p2 | ForEach-Object { $_.Text }) -join '|'
+Write-Output "EMPTY_WITH_CURRENT=$t2"
+
+$noHeadingQ = @(
+    [pscustomobject]@{ Kind = 'verbatim'; Text = 'current-next-release: 1' }
+    [pscustomobject]@{ Kind = 'verbatim'; Text = '2' }
+)
+$p3 = Remove-EmptyReleaseHeadings -Lines $noHeadingQ
+$t3 = @($p3 | ForEach-Object { $_.Text }) -join '|'
+Write-Output "SAFEGUARD=$t3"
+'@
+        $r = Invoke-Tool $repo $probe @((Join-Path $Harness 'spec_catalog\_lib.ps1'))
+        Assert-Equal $r.code 0 "prune probe: $($r.out)"
+        $got = @{}
+        foreach ($l in ($r.out -split "`r?`n")) { if ($l -match '^(?<k>[A-Z0-9_]+)=(?<v>.*)$') { $got[$Matches['k']] = $Matches['v'] } }
+        Assert-Equal $got['WITH_TICKET'] '# Release Queue|current-next-release: 46||10|# owner note kept|46|S0001_active|--' 'pruned list with active ticket, note, and --'
+        Assert-Equal $got['EMPTY_WITH_CURRENT'] '# Release Queue|current-next-release: 1|1|--' 'empty queue keeps current heading and --'
+        Assert-Equal $got['SAFEGUARD'] 'current-next-release: 1|1' 'empty-queue safeguard restores current heading'
+    }
+
+    Run-Case 'ship keep-current: -Ship -KeepCurrent and ship-package -KeepCurrent record shipments and keep current-next-release unchanged' {
+        $queueTool = Join-Path $Harness 'spec_catalog\release-queue.ps1'
+        $shipPkgTool = Join-Path $Harness 'spec_catalog\ship-package.ps1'
+        $queuePath = Join-Path $repo 'PLAN\RELEASE_QUEUE.md'
+        $readyPath = Join-Path $repo 'PLAN\RELEASE_READY.md'
+        $archivePath = Join-Path $repo 'PLAN\spec-catalog-archive.jsonl'
+        if (Test-Path -LiteralPath $readyPath) { Remove-Item -LiteralPath $readyPath -Force }
+        if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
+
+        # Case A: release-queue.ps1 -Ship -KeepCurrent
+        Write-Utf8 (Join-Path $repo 'PLAN\spec-catalog.jsonl') (
+            ([ordered]@{ id = 'S0005'; name = 'ship-keep'; status = 'Implemented'; priority = 50; file = 'PLAN/S0005_ship-keep.md'; created = '2026-11-18'; updated = '2026-11-18 00:00'; package = '1'; packageOrder = 1; packageChanged = '26-11-18 12:00' } | ConvertTo-Json -Compress) + "`n"
+        )
+        Write-Utf8 (Join-Path $repo 'PLAN\S0005_ship-keep.md') "# S0005_ship-keep`n`n**Status:** Implemented`n"
+        Write-Utf8 $queuePath "# Release queue`r`ncurrent-next-release: 1`r`n`r`n1`r`n"
+        $r = Invoke-Tool $repo $queueTool @('-Ship', '-Release', '1', '-Version', '1.0.1', '-KeepCurrent')
+        Assert-Equal $r.code 0 "-Ship -KeepCurrent: $($r.out)"
+        $row = [IO.File]::ReadAllText((Join-Path $repo 'PLAN\spec-catalog.jsonl')) | ConvertFrom-Json
+        Assert-Equal @($row.shipments).Count 1 'shipments count after -Ship -KeepCurrent'
+        Assert-Equal $row.shipments[0].version '1.0.1' 'shipment version'
+        Assert-That (([IO.File]::ReadAllText($queuePath)) -match '(?m)^current-next-release:\s*1\r?$') 'marker changed under -Ship -KeepCurrent'
+
+        # Case B: ship-package.ps1 -KeepCurrent archives proven Verified ticket and keeps marker at 1
+        Write-Utf8 (Join-Path $repo 'PLAN\spec-catalog.jsonl') (
+            ([ordered]@{ id = 'S0006'; name = 'pkg-keep'; status = 'Verified'; priority = 50; file = 'PLAN/S0006_pkg-keep.md'; created = '2026-11-18'; updated = '2026-11-18 00:00'; package = '1'; packageOrder = 1; packageChanged = '26-11-18 12:00' } | ConvertTo-Json -Compress) + "`n"
+        )
+        Write-Utf8 (Join-Path $repo 'PLAN\S0006_pkg-keep.md') "# S0006_pkg-keep`n`n**Status:** Verified`n`n## Last Audit`n`n- ``check`` - exit 0`n"
+        $r2 = Invoke-Tool $repo $shipPkgTool @('-Version', '1.0.2', '-KeepCurrent')
+        Assert-Equal $r2.code 0 "ship-package -KeepCurrent: $($r2.out)"
+        Assert-That (Test-Path -LiteralPath $archivePath) 'archive file not created'
+        $archText = [IO.File]::ReadAllText($archivePath)
+        Assert-That ($archText -match '"id":"S0006"') 'Verified ticket not archived by ship-package -KeepCurrent'
+        Assert-That (([IO.File]::ReadAllText($queuePath)) -match '(?m)^current-next-release:\s*1\r?$') 'marker changed under ship-package -KeepCurrent'
+    }
 }
 finally {
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

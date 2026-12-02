@@ -131,8 +131,8 @@ in parentheses, any exception after it, because page, area and defect are what t
     non-text **LOW**.
 12. **Keyboard and links** (`a11y`; link text: `link`; UI_UX §5-6). No visible focus - a rule that removes the focus
     outline with no `:focus-visible` or `:focus` rule drawing an outline, border or shadow - is **MED**. **LOW**: no
-    skip link (`probe.skipLink`); a glyph-only control with no accessible name; a theme control without its visible
-    word, even with an `aria-label` (`PAGE-STYLE` 4.3); a decorative glyph a screen reader reads, such as a `#`
+    skip link (`probe.skipLink`); a glyph-only control with no accessible name; a theme control that still shows a
+    visible text label or lacks localized `aria-label` and `title` (`PAGE-STYLE` 4.3, amendment 3.14); a decorative glyph a screen reader reads, such as a `#`
     before each h2 with no `aria-hidden` (`PAGE-STYLE` amendment 2026-10-21 item 3); new-tab links with no visible
     or `aria` hint (`probe.newTabNoHint`, with the count). One link text repeated for different targets is **MED**
     (as robot check 9); a card whose name is not its link is **MED** on a hub, **LOW** elsewhere.
@@ -190,8 +190,8 @@ Changes from the prompt-pack source, `site-audit-ux.md`:
 - **Reloads**: "reload 3 times" is the probe's 3 desktop reloads of the first URL; a browser call on another page
   has no count and is judged from its `failed` lines.
 - **Heaviest assets**: listing the 3 heaviest moves to the robot lens (its check 8); this lens judges their weight.
-- **Contrast** of muted paragraphs becomes 4.5:1 text and 3:1 non-text in both themes; the theme control shows its
-  word and switches live; no flag stands for a language (UI_UX §5-6).
+- **Contrast** of muted paragraphs becomes 4.5:1 text and 3:1 non-text in both themes; the theme control is
+  icon-only (`PAGE-STYLE` 4.3, amendment 3.14) with localized `aria-label` and `title` and switches live; no flag stands for a language (UI_UX §5-6).
 - **Focus** is read from the stylesheet, not seen on Tab: the probe presses no key; tab order and keyboard operation
   go under "Not measured".
 - **Learn** reaches the mandatory pages, and the tracker and the email are one click from every page, both in its

@@ -178,7 +178,7 @@ try {
         $pubSite = $deployText.Substring($deployText.IndexOf('$cacheState = Update-PluginCache'))
         $shipAt = $pubSite.IndexOf("-Label 'ship-package'")
         Assert-That ($shipAt -gt $pubSite.IndexOf("'publish'")) 'ship-package is not called after publish'
-        Assert-That ($pubSite.Contains('tools\harness\spec_catalog\ship-package.ps1') -and $pubSite.Contains("-Arguments @('-Version', `$bumpedVersion)")) 'the ship-package script or its version argument is missing'
+        Assert-That ($pubSite.Contains('tools\harness\spec_catalog\ship-package.ps1') -and $pubSite.Contains("-Arguments @('-Version', `$bumpedVersion, '-KeepCurrent')")) 'the ship-package script or its arguments are missing'
         Assert-That ($pubSite.Contains('$env:SZA_PROJECT_ROOT = $root') -and $pubSite.Contains('$env:SZA_PROJECT_ROOT = $prevProjectRoot')) 'the project root is not pinned and restored'
         $script:calls = @()
         $all = @(Invoke-ReleaseLedgerStep -Root $emptyRoot -Arguments @('-Version', '2026.1118.2') -Pwsh 'fake-ledger-pwsh' -Label 'ship-package' -ScriptRel 'tools\harness\spec_catalog\ship-package.ps1' 6>&1)

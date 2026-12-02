@@ -9,13 +9,14 @@
     (TASK-FLOW 0.52). A Verified row with no such shipment - never planned, or shipped without -Version - stays
     active until someone archives it with a reason, and is counted. Rows under the unscheduled heading or a later
     package stay and are counted. -Version is recorded on each shipment; -Release names the package the release
-    closes (default: the marker of the queue file); -DryRun changes nothing. The marker never ends below where it
-    stood.
+    closes (default: the marker of the queue file); -DryRun changes nothing; -KeepCurrent leaves
+    current-next-release unchanged (for repositories that use a single fixed block). The marker never ends below
+    where it stood.
     Exit codes: 0 shipped, or nothing was ready; 1 a ship or an archive call failed (named in the output);
     2 cannot verify - no queue file, or no numeric current-next-release marker.
 #>
 [CmdletBinding()]
-param([string] $Version = '', [string] $Release = '', [switch] $DryRun)
+param([string] $Version = '', [string] $Release = '', [switch] $DryRun, [switch] $KeepCurrent)
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 trap { Write-Host $_ -ForegroundColor Red; exit 1 }
@@ -62,11 +63,12 @@ foreach ($package in $packages) {
     $argv = @('-NoProfile', '-File', $queueTool, '-Ship', '-Release', $package)
     if ($Version) { $argv += @('-Version', $Version) }
     if ($DryRun) { $argv += '-DryRun' }
+    if ($KeepCurrent) { $argv += '-KeepCurrent' }
     & $pwsh @argv | ForEach-Object { Write-Output "$_" }
     if ($LASTEXITCODE -ne 0) {
         Write-Output "ship-package: release-queue -Ship -Release $package exited $LASTEXITCODE - stopped before the archive sweep"
         # -Ship of an earlier package left the marker below where it stood: put it back before leaving.
-        if (-not $DryRun -and $fileNo -ge 0 -and $lastShipped -ge 0 -and ($lastShipped + 1) -ne $fileNo) { Set-PackageMarker $fileNo }
+        if (-not $DryRun -and -not $KeepCurrent -and $fileNo -ge 0 -and $lastShipped -ge 0 -and ($lastShipped + 1) -ne $fileNo) { Set-PackageMarker $fileNo }
         exit 1
     }
     $lastShipped = [int]$package
@@ -76,8 +78,13 @@ if ($stay -gt 0) { Write-Output "ship-package: $stay ready row(s) stay (unschedu
     # -Ship leaves the marker one above the package it moved; the release closes the marker's package, so the
     # marker goes to the next one - or stays where the file had it when that is further on.
 if ($lastShipped -ge 0 -and $fileNo -ge 0) {
-    if ($DryRun) { Write-Output "ship-package: DRY RUN - the marker would go to $nextNo" }
-    elseif (($lastShipped + 1) -ne $nextNo) { Set-PackageMarker $nextNo }
+    if ($KeepCurrent) {
+        if ($DryRun) { Write-Output "ship-package: DRY RUN - the marker would stay at $fileMarker" }
+    } elseif ($DryRun) {
+        Write-Output "ship-package: DRY RUN - the marker would go to $nextNo"
+    } elseif (($lastShipped + 1) -ne $nextNo) {
+        Set-PackageMarker $nextNo
+    }
 }
 
     # The sweep takes only what the plan no longer holds and what a recorded shipment proves, so it can never drop

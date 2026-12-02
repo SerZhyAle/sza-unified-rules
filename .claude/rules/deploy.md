@@ -46,10 +46,11 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
   [tools/tests/deploy-release-ledger.tests.ps1](../../tools/tests/deploy-release-ledger.tests.ps1) covers it with stubs.
 - **The deploy also ships the canon's own release package** (from 2026-11-18, TASK-FLOW rule 16): right after
   `publish -State live`, under the same guard, it runs `tools/harness/spec_catalog/ship-package.ps1 -Version <plugin
-  version>` with `SZA_PROJECT_ROOT` pinned to this checkout. The finished rows of the plan are recorded as a
-  shipment on their ledger rows, the marker advances, and the `Verified` tickets on neither side whose shipment names
-  a version are archived with that reason; `Implemented`, `BlockNeedUserTest` and unproven `Verified` tickets stay in
-  the ledger. A problem there warns and never changes the exit code. Case 9 of the suite above covers the call site.
+  version> -KeepCurrent` with `SZA_PROJECT_ROOT` pinned to this checkout. The finished rows of the plan are recorded
+  as a shipment on their ledger rows, `-KeepCurrent` keeps the queue marker fixed instead of advancing it on every
+  deploy, and the `Verified` tickets on neither side whose shipment names a version are archived with that reason;
+  `Implemented`, `BlockNeedUserTest` and unproven `Verified` tickets stay in the ledger. A problem there warns and
+  never changes the exit code. Case 9 of the suite above covers the call site.
 - **The deploy also brings this machine's plugin to the pushed version** (from 2026-10-29): after the push, on `main`,
   when the cache is behind, it runs `claude plugin marketplace update sza-unified-rules` and `claude plugin update
   sza@sza-unified-rules` and checks that the cache reached the version. A failure only warns and prints the commands;

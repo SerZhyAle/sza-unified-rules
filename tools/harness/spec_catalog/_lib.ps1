@@ -1,4 +1,4 @@
-﻿# Shared helpers for spec_catalog scripts.
+# Shared helpers for spec_catalog scripts.
 # Compatible with PowerShell 5.1 and 7+.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -690,11 +690,95 @@ function Write-ReleaseQueue {
     Write-ReleaseFile -Path $script:ReleaseQueuePath -Lines $Lines
 }
 
+function Remove-EmptyReleaseHeadings {
+    # Drop empty bare numeric headings (such as leftover `3`, `4`, ..) so retired packages do not
+    # pile up after their tickets finish. Keeps `--`, any heading carrying tickets or non-blank text
+    # (owner `#` comments/notes), and keeps one empty heading for `current-next-release` when that
+    # package has no active content so an empty queue stays a valid section file.
+    param([Parameter(Mandatory)][AllowEmptyCollection()] $Lines)
+
+    $currentMarker = $null
+    foreach ($line in $Lines) {
+        if ($line.Kind -ne 'ticket' -and ([string]$line.Text) -match '^\s*current-(?:next-)?release:\s*(\d+)\s*$') {
+            $currentMarker = $Matches[1]
+            break
+        }
+    }
+
+    $preamble = New-Object System.Collections.Generic.List[object]
+    $blocks = New-Object System.Collections.Generic.List[object]
+    $currentBlock = $null
+
+    foreach ($line in $Lines) {
+        $heading = $null
+        if ($line.Kind -ne 'ticket') {
+            $heading = Get-ReleaseSectionHeading -Text ([string]$line.Text)
+        }
+        if ($null -ne $heading) {
+            $currentBlock = [pscustomobject]@{
+                HeadingLine   = $line
+                Heading       = $heading
+                IsBareNumeric = (([string]$line.Text).Trim() -match '^\d+$')
+                Body          = (New-Object System.Collections.Generic.List[object])
+                HasContent    = $false
+            }
+            $blocks.Add($currentBlock)
+            continue
+        }
+        if ($null -eq $currentBlock) {
+            $preamble.Add($line)
+        } else {
+            $currentBlock.Body.Add($line)
+            if ($line.Kind -eq 'ticket' -or -not [string]::IsNullOrWhiteSpace([string]$line.Text)) {
+                $currentBlock.HasContent = $true
+            }
+        }
+    }
+
+    $currentHasContent = $false
+    if ($null -ne $currentMarker) {
+        foreach ($b in $blocks) {
+            if ($b.Heading -eq $currentMarker -and $b.HasContent) {
+                $currentHasContent = $true
+                break
+            }
+        }
+    }
+
+    $keptBlocks = New-Object System.Collections.Generic.List[object]
+    $keptCurrentEmpty = $false
+    foreach ($b in $blocks) {
+        if (-not $b.IsBareNumeric -or $b.HasContent) {
+            $keptBlocks.Add($b)
+        } elseif ($null -ne $currentMarker -and $b.Heading -eq $currentMarker -and -not $currentHasContent -and -not $keptCurrentEmpty) {
+            $keptBlocks.Add($b)
+            $keptCurrentEmpty = $true
+        }
+    }
+
+    $rebuilt = New-Object System.Collections.Generic.List[object]
+    $preambleHasTicket = $false
+    foreach ($line in $preamble) {
+        if ($line.Kind -eq 'ticket') { $preambleHasTicket = $true }
+        $rebuilt.Add($line)
+    }
+    foreach ($b in $keptBlocks) {
+        $rebuilt.Add($b.HeadingLine)
+        foreach ($bodyLine in $b.Body) { $rebuilt.Add($bodyLine) }
+    }
+    if ($keptBlocks.Count -eq 0 -and -not $preambleHasTicket -and $null -ne $currentMarker) {
+        $rebuilt.Add([pscustomobject]@{ Kind = 'verbatim'; Text = $currentMarker })
+    }
+
+    return ,$rebuilt
+}
+
 function Write-ReleaseFile {
     param(
         [Parameter(Mandatory)][string] $Path,
         [Parameter(Mandatory)][AllowEmptyCollection()] $Lines
     )
+    $Lines = Remove-EmptyReleaseHeadings -Lines $Lines
     $out = New-Object System.Collections.Generic.List[string]
     $leaseMap = Get-ReleaseQueueLeaseMap
     $idleMap = Get-ReleaseQueueIdleMap

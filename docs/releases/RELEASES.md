@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1201.4 | 2026-12-01 | - | [cc0e71b](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1201.5 | 2026-12-01 | - | [ae32a6b](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1201.5 | 2026-12-01 23:42:45+01:00 | - |
+| sza | default | release | 2026.1202.1 | 2026-12-02 16:10:05+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1201.5 | 2026-12-01 | 0 |
+| sza | default | 2026.1202.1 | 2026-12-02 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-01 23:42:58+01:00 | sza | marketplace | 2026.1201.5 | live | release | [ae32a6b](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0272, CANONR-0273, CANONR-0274, CANONR-0275, CANONR-0276, CANONR-0277, CANONR-0278 |
 | 2026-12-01 12:14:06+01:00 | sza | marketplace | 2026.1201.4 | live | release | [cc0e71b](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0271 |
 | 2026-12-01 11:12:52+01:00 | sza | marketplace | 2026.1201.3 | live | release | [89114f5](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0270 |
 | 2026-12-01 10:39:14+01:00 | sza | marketplace | 2026.1201.2 | live | release | [87235e6](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0266, CANONR-0267, CANONR-0268 |

@@ -55,6 +55,7 @@
 #                         marker. Holds the catalog lock from the first read to the last write (S0144).
 #         [-Version X]    Stamp the shipment with the released version name.
 #         [-DryRun]       Show what -Ship would record, change nothing.
+#         [-KeepCurrent]  Leave current-next-release unchanged instead of advancing it.
 #
 # Usage:
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Reconcile
@@ -86,6 +87,7 @@ param(
     [Parameter(ParameterSetName = 'List')][string] $Release = '',
     [Parameter(ParameterSetName = 'Ship')][string] $Version = '',
     [Parameter(ParameterSetName = 'Ship')][switch] $DryRun,
+    [Parameter(ParameterSetName = 'Ship')][switch] $KeepCurrent,
     [Parameter(ParameterSetName = 'Seed', Mandatory = $true)][switch] $Seed,
     # Print one view the ledger renders: the finished content (Ready) or the shipment history (Done).
     [Parameter(ParameterSetName = 'Show', Mandatory = $true)][ValidateSet('Ready', 'Done')][string] $Show,
@@ -395,16 +397,23 @@ switch ($PSCmdlet.ParameterSetName) {
 
         # Advance the marker, which lives in the queue - the file the owner plans in.
         $queueLines = Read-ReleaseQueue
-        foreach ($line in $queueLines) {
-            if ($line.Kind -eq 'verbatim' -and $line.Text -match '^\s*current-(?:next-)?release:\s*\d+\s*$') {
-                $line.Text = "current-next-release: $([int]$Release + 1)"
+        $currentBefore = Get-CurrentRelease
+        if (-not $KeepCurrent) {
+            foreach ($line in $queueLines) {
+                if ($line.Kind -eq 'verbatim' -and $line.Text -match '^\s*current-(?:next-)?release:\s*\d+\s*$') {
+                    $line.Text = "current-next-release: $([int]$Release + 1)"
+                }
             }
         }
         Write-ReleaseQueue -Lines $queueLines
         Exit-CatalogLock
 
         Write-Output ("release-queue: shipped release {0} - {1} ticket(s) recorded as shipped in the ledger (view: -Show Done)" -f $Release, $shipping.Count)
-        Write-Output ("release-queue: current release -> {0}" -f ([int]$Release + 1))
+        if ($KeepCurrent) {
+            Write-Output ("release-queue: current release kept at {0}" -f $currentBefore)
+        } else {
+            Write-Output ("release-queue: current release -> {0}" -f ([int]$Release + 1))
+        }
         exit 0
     }
 
