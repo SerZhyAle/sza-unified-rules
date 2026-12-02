@@ -14,7 +14,7 @@ collapse them.
 | GitHub Release | `v*` tag push | `[PAID]` CI minutes | you (`.sha256` sidecar) | none | the tag push; a shipped release is immutable |
 | winget | PR to `microsoft/winget-pkgs` | `[PUBLIC]` | Microsoft re-hosts | `PackageIdentifier` (+ `PackageName` where an installer exists) | the **merge**; the PR itself is closable |
 | Microsoft Store | manual Partner Center upload | `[PUBLIC]` | **the Store re-signs at certification** | MSIX Identity `Name` + `Publisher` | publication; identity is permanent from name reservation |
-| Google Play | console app setup, then a signed AAB to a track through the Play Developer API after the first-use checks | `[PUBLIC]` | Play App Signing (the upload key is yours) | `applicationId` + the upload key | **the create-app click binds the id**; a free app never becomes paid; then publication |
+| Google Play | console app setup, then a signed AAB to a track (Play Developer API or Play Console) after the first-use checks | `[PUBLIC]` | Play App Signing (the upload key is yours) | `applicationId` + the upload key | **the create-app click binds the id**; a free app never becomes paid; then publication |
 
 **Ordering**: the GitHub Release must exist first - winget is hard-gated on a public release URL and its
 SHA256. The Store leg is independent and may run in parallel. winget goes last. Google Play is its own track: its
@@ -151,7 +151,9 @@ without the channel.
 declaration, the store settings, the three-locale listing and its graphics, the Wear OS form factor, and what is not part
 of the run. The Pages workflow is [templates/github-pages.yml](../../templates/github-pages.yml). This leg covers the
 public presence **before any bundle exists**. For a release, use [section 7 of that reference](references/google-play.md#7-publishing-a-release-through-the-api)
-for the API upload, track, declarations and review alongside the [release](../release/SKILL.md) gates.
+for the API upload, track, declarations and review alongside the [release](../release/SKILL.md) gates, or
+[section 8](references/google-play.md#8-publishing-a-release-through-play-console-claude-in-chrome) when publishing
+through Play Console in the owner's signed-in Chrome.
 
 The four rules that decide most outcomes:
 

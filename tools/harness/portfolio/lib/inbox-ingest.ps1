@@ -14,10 +14,10 @@
 #     outcome:
 #       processed  the packet is in done/; result.json holds @{ packetId; tickets; verdict; at }; tickets is the
 #                  '<key>:<id>' list of what the captures printed - the `drafted` line is parsed, never guessed
-#       requeued    a retryable capture failure (spec-draft exit 1 or 2 - bad invocation, an unknown or half-set
-#                  project, a locked repo; a launch failure; a timeout): the packet is back in new/ with
-#                  attempts+1 and the backoff (1, 5, 15 min), or at the ceiling left in processing/ for the caller
-#                  to fail
+#       requeued    a retryable failure (transient Drive sync errors FileMissing / FileSizeMismatch only; spec-draft
+#                  exit 1 or 2 - bad invocation, an unknown or half-set project, a locked repo; a launch failure;
+#                  a timeout): the packet is back in new/ with attempts+1 and the backoff (1, 5, 15 min), or at
+#                  the ceiling left in processing/ for the caller to fail
 #       failed      the packet is in failed/ with reason.json: a refusal by the reader's reason names (the whole
 #                  INBOX-PACKET section 4 matrix), 'DedupHit' (spec-draft exit 3: a closed ticket already deals
 #                  with this symptom), 'RetryCeiling' or 'CaptureFailed'
@@ -55,6 +55,9 @@
 . (Join-Path $PSScriptRoot 'registry.ps1')
 
 $script:InboxProvenanceMark = 'phone packet'   # the marker every filed ticket carries: find it, never re-file
+# Reader errors that can arise from an unfinished Drive for desktop mirror: re-queued with backoff until the
+# retry ceiling, then permanently refused with the reader's own section 4 reason name (CANONR-0301).
+$script:InboxTransientSyncErrors = [string[]]@('FileMissing', 'FileSizeMismatch')
 
 # S0048: the packet's own words can name a publish channel or ask for a build. The recognition only READS - the
 # drafted ticket stays a normal Draft (the agent, not the transport, interprets the text) and the fields the
@@ -335,10 +338,10 @@ function Invoke-InboxIngestPacket {
     # through PowerShell's scope chain: the decision helpers below write reason.json, re-queue or fail the
     # packet, and return the record this function hands on - one place per terminal failure shape.
     $fail = {
-        param([string]$Reason, [string]$Detail, [string]$Outcome)
+        param([string]$Reason, [string]$Detail, [string]$Outcome, [int]$Attempts = 0)
         $move = Fail-InboxPacket -Root $Root -PacketId $packetId -Error $Reason -Detail $Detail
         Write-InboxIngestEvent -Log $Log -Outcome $Outcome -PacketId $packetId -Reason $Reason
-        return @{ outcome = 'failed'; ok = ([bool]$move.ok); tickets = @(); reason = $Reason; detail = $Detail; attempts = 0; moveError = $move.error }
+        return @{ outcome = 'failed'; ok = ([bool]$move.ok); tickets = @(); reason = $Reason; detail = $Detail; attempts = $Attempts; moveError = $move.error }
     }
     $retry = {
         param([string]$Why, [string]$Detail)
@@ -377,8 +380,22 @@ function Invoke-InboxIngestPacket {
         return $outcome
     }
     if (-not $check.ok) {
-        $names = @($check.errors | ForEach-Object { $_.name } | Select-Object -Unique)
+        $names = @($check.errors | ForEach-Object { [string]$_.name } | Select-Object -Unique)
         $detail = (@($check.errors) | ForEach-Object { "$($_.name): $($_.message)" }) -join ' | '
+        $allTransient = ($names.Count -gt 0) -and (@($names | Where-Object { $_ -cnotin $script:InboxTransientSyncErrors }).Count -eq 0)
+        if ($allTransient) {
+            $r = Requeue-InboxPacket -Root $Root -PacketId $packetId -LastError $detail -RetryCeiling $RetryCeiling -BackoffSeconds $BackoffSeconds
+            if ($r.outcome -ceq 'requeued') {
+                Write-InboxIngestEvent -Log $Log -Outcome 'failed' -PacketId $packetId -Reason 'RetryQueued'
+                return @{ outcome = 'requeued'; ok = $false; tickets = @(); reason = 'RetryQueued'; detail = $detail; attempts = [int]$r.attempts; retryAt = $r.nextRetryAtEpochMs }
+            }
+            if ($r.outcome -ceq 'error') {
+                Write-InboxIngestEvent -Log $Log -Outcome 'failed' -PacketId $packetId -Reason $r.error
+                $null = Release-InboxClaimOwner -Root $Root -PacketId $packetId
+                return @{ outcome = 'pending'; ok = $false; tickets = @(); reason = $r.error; detail = $detail; attempts = [int]$r.attempts }
+            }
+            return (& $fail ([string]$names[0]) ([string]$detail) 'refused' ([int]$r.attempts))
+        }
         return (& $fail ([string]$names[0]) ([string]$detail) 'refused')
     }
 

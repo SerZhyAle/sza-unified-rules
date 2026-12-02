@@ -26,6 +26,21 @@
                                                        returns, the packet is held by the stale window and recovery
                                                        re-queues it
       an-unreadable-payload-is-requeued                the move works: back in new/ with attempts 1 and the error text
+    Drive sync readiness and transient retry:
+      ready-waits-while-payload-missing-within-grace   manifest with missing payload waits during the 300 s window
+      ready-waits-while-payload-size-mismatches-within-grace  truncated payload waits; completes immediately once full
+      ready-admits-after-sync-grace-and-respects-newest-write  aged missing payload admits after 300 s; fresh sibling resets clock
+      ready-admits-empty-files-and-skips-unsafe-names  text-only files:[] and unsafe/malformed entries are not delayed
+      transient-file-missing-requeues-then-fails-at-ceiling  FileMissing re-queues with backoff, then fails at ceiling
+      transient-size-mismatch-requeues-and-mixed-errors-refuse-immediately  FileSizeMismatch re-queues; mixed errors fail first try
+    Drive sync readiness and transient retries (CANONR-0301):
+      manifest-ready-waits-while-payload-is-missing            manifest parses, listed file absent: not ready until file lands
+      manifest-ready-waits-while-payload-size-mismatches       listed file truncated: not ready until size matches
+      manifest-ready-claims-after-grace-and-skips-delay-for-empty-or-unsafe
+                                                               past 300 s grace claims; files=[] and unsafe names claim immediately
+      transient-file-missing-requeues-until-ceiling-then-fails FileMissing re-queues up to ceiling, then fails with FileMissing
+      transient-size-mismatch-requeues-and-mixed-errors-fail-immediately
+                                                               FileSizeMismatch re-queues; mixed FileMissing+UnexpectedFile fails once
 
     Run:  pwsh -NoProfile -File tools/tests/inbox-incomplete-packets.tests.ps1 [-KeepScratch]
 #>
@@ -64,14 +79,17 @@ function New-Spool {
     return (Initialize-InboxSpool (Join-Path $scratch ('inbox-' + $script:spoolSeq)))
 }
 # Every entry under (and including) the folder gets the same write and creation time, the folder last.
-function Set-TreeAge([string]$Dir, [double]$Days) {
-    $t = [DateTime]::UtcNow.AddDays(-$Days)
+function Set-TreeAgeSeconds([string]$Dir, [double]$Seconds) {
+    $t = [DateTime]::UtcNow.AddSeconds(-$Seconds)
     foreach ($e in [IO.Directory]::GetFileSystemEntries($Dir, '*', [IO.SearchOption]::AllDirectories) | Sort-Object -Property Length -Descending) {
         if ([IO.Directory]::Exists($e)) { [IO.Directory]::SetCreationTimeUtc($e, $t); [IO.Directory]::SetLastWriteTimeUtc($e, $t) }
         else { [IO.File]::SetCreationTimeUtc($e, $t); [IO.File]::SetLastWriteTimeUtc($e, $t) }
     }
     [IO.Directory]::SetCreationTimeUtc($Dir, $t)
     [IO.Directory]::SetLastWriteTimeUtc($Dir, $t)
+}
+function Set-TreeAge([string]$Dir, [double]$Days) {
+    Set-TreeAgeSeconds $Dir ($Days * 86400)
 }
 # A folder in new/ (or another stage) holding the named files, idle for $Days, with an optional attempts sidecar.
 function New-Folder([string]$Spool, [string]$Id, [hashtable]$Files, [double]$Days, [string]$Stage = 'new', [switch]$Sidecar) {
@@ -100,6 +118,58 @@ function New-ValidPacket([string]$Spool, [string]$Id) {
         project = $null; text = 'a ticket'
     }
     $null = Write-InboxPacketManifest -Manifest $manifest -Path (Join-Path $dir 'manifest.json')
+    return $dir
+}
+function Set-TreeAgeSeconds([string]$Dir, [double]$Seconds) {
+    $t = [DateTime]::UtcNow.AddSeconds(-$Seconds)
+    foreach ($e in [IO.Directory]::GetFileSystemEntries($Dir, '*', [IO.SearchOption]::AllDirectories) | Sort-Object -Property Length -Descending) {
+        if ([IO.Directory]::Exists($e)) { [IO.Directory]::SetCreationTimeUtc($e, $t); [IO.Directory]::SetLastWriteTimeUtc($e, $t) }
+        else { [IO.File]::SetCreationTimeUtc($e, $t); [IO.File]::SetLastWriteTimeUtc($e, $t) }
+    }
+    [IO.Directory]::SetCreationTimeUtc($Dir, $t)
+    [IO.Directory]::SetLastWriteTimeUtc($Dir, $t)
+}
+function New-SyncTestPacket([string]$Spool, [string]$Id, [System.Collections.IDictionary]$DeclaredBytes, [System.Collections.IDictionary]$DiskBytes, [double]$AgeSeconds = 0) {
+    $dir = Join-Path (Join-Path $Spool 'new') $Id
+    $null = [IO.Directory]::CreateDirectory($dir)
+    $fileEntries = [Collections.Generic.List[object]]::new()
+    $fileNames = [Collections.Generic.List[string]]::new()
+    [long]$total = 0
+    foreach ($name in $DeclaredBytes.Keys) {
+        $bytes = [byte[]]$DeclaredBytes[$name]
+        $fileNames.Add([string]$name)
+        $total += [long]$bytes.Length
+        $role = if ($name -ceq 'text.md') { 'text' } else { 'other' }
+        $mime = if ($name -ceq 'text.md') { 'text/markdown' } else { 'application/octet-stream' }
+        $fileEntries.Add([ordered]@{
+            name     = [string]$name
+            size     = [long]$bytes.Length
+            sha256   = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+            mimeType = $mime
+            role     = $role
+        })
+        if ($DiskBytes.Contains($name) -and $null -ne $DiskBytes[$name]) {
+            [IO.File]::WriteAllBytes((Join-Path $dir ([string]$name)), [byte[]]$DiskBytes[$name])
+        }
+    }
+    $manifest = [ordered]@{
+        schemaVersion    = 2
+        payloadKind      = 'TICKET'
+        packetId         = $Id
+        createdAtEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        senderDeviceName = 'Pixel 8 (test)'
+        senderDeviceId   = 'dev-test-000'
+        targetDeviceName = 'SZA-PC (test)'
+        status           = 'PENDING'
+        fileNames        = @($fileNames)
+        totalSizeBytes   = $total
+        ttlSeconds       = 604800
+        files            = @($fileEntries)
+        project          = $null
+        text             = 'a ticket'
+    }
+    $null = Write-InboxPacketManifest -Manifest $manifest -Path (Join-Path $dir 'manifest.json')
+    if ($AgeSeconds -gt 0) { Set-TreeAgeSeconds $dir $AgeSeconds }
     return $dir
 }
 # The spec-draft path is resolved before the check runs; the check throws before it is ever executed.
@@ -272,6 +342,122 @@ try {
         Assert-That ($null -ne $sidecar -and [int]$sidecar.attempts -eq 1 -and [string]$sidecar.lastError -match 'packet check failed \(UnauthorizedAccessException\)') "the sidecar: $($sidecar | ConvertTo-Json -Compress)"
         Assert-That ($sidecar.nextRetryAtEpochMs -gt [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) 'no backoff was set'
         Assert-That (-not [IO.File]::Exists((Get-InboxClaimPath -StageDir (Join-Path $spool 'processing') -PacketId $id))) 'the claim sidecar is still in processing/'
+    }
+
+    Write-Host 'incomplete Drive sync readiness and transient retry'
+
+    Run-Case 'ready-waits-while-payload-missing-within-grace' {
+        $spool = New-Spool
+        $id = 'pk-sync-missing'
+        $textBytes = [Text.UTF8Encoding]::new($false).GetBytes("hello`n")
+        $photoBytes = [byte[]](1..64)
+        $dir = New-SyncTestPacket $spool $id ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $photoBytes }) ([ordered]@{ 'text.md' = $textBytes })
+        Assert-That (-not (Test-InboxPacketManifestReady $dir)) 'ready returned true while photo.bin is missing within grace window'
+        $listed = @(Get-InboxNewPackets -Root $spool | Where-Object { $_.packetId -ceq $id })
+        Assert-That ($listed.Count -eq 1 -and -not $listed[0].manifestReady) 'Get-InboxNewPackets marked packet ready while payload missing'
+        $claim = Claim-InboxPacket -Root $spool -PacketId $id
+        Assert-That (-not $claim.ok -and $claim.error -ceq 'ManifestIncomplete') "claim should refuse with ManifestIncomplete, got $($claim.error)"
+        Assert-That (Test-Folder $spool $id 'new') 'packet should stay in new/'
+        [IO.File]::WriteAllBytes((Join-Path $dir 'photo.bin'), $photoBytes)
+        Assert-That (Test-InboxPacketManifestReady $dir) 'ready stayed false after photo.bin finished syncing'
+    }
+
+    Run-Case 'ready-waits-while-payload-size-mismatches-within-grace' {
+        $spool = New-Spool
+        $id = 'pk-sync-partial'
+        $textBytes = [Text.UTF8Encoding]::new($false).GetBytes("hello`n")
+        $photoBytes = [byte[]](1..64)
+        $partialBytes = [byte[]](1..16)
+        $dir = New-SyncTestPacket $spool $id ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $photoBytes }) ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $partialBytes })
+        Assert-That (-not (Test-InboxPacketManifestReady $dir)) 'ready returned true while photo.bin size mismatched'
+        $claimFail = Claim-InboxPacket -Root $spool -PacketId $id
+        Assert-That (-not $claimFail.ok -and $claimFail.error -ceq 'ManifestIncomplete') "claim should refuse partial payload, got $($claimFail.error)"
+        [IO.File]::WriteAllBytes((Join-Path $dir 'photo.bin'), $photoBytes)
+        Assert-That (Test-InboxPacketManifestReady $dir) 'ready stayed false after full photo.bin arrived'
+        $claimOk = Claim-InboxPacket -Root $spool -PacketId $id
+        Assert-That $claimOk.ok "claim failed once payload completed: $($claimOk.error)"
+    }
+
+    Run-Case 'ready-admits-after-sync-grace-and-respects-newest-write' {
+        $spool = New-Spool
+        $id = 'pk-sync-aged'
+        $textBytes = [Text.UTF8Encoding]::new($false).GetBytes("hello`n")
+        $photoBytes = [byte[]](1..64)
+        $dir = New-SyncTestPacket $spool $id ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $photoBytes }) ([ordered]@{ 'text.md' = $textBytes }) 305
+        Assert-That (Test-InboxPacketManifestReady $dir) 'ready did not admit packet after 300 s grace window elapsed'
+        # A fresh sibling write resets the newest write clock inside the folder.
+        [IO.File]::WriteAllBytes((Join-Path $dir 'text.md'), $textBytes)
+        Assert-That (-not (Test-InboxPacketManifestReady $dir)) 'fresh write in folder did not reset the sync grace clock'
+        Set-TreeAgeSeconds $dir 305
+        $claim = Claim-InboxPacket -Root $spool -PacketId $id
+        Assert-That $claim.ok "claim failed after grace window elapsed: $($claim.error)"
+    }
+
+    Run-Case 'ready-admits-empty-files-and-skips-unsafe-names' {
+        $spool = New-Spool
+        $textOnly = New-SyncTestPacket $spool 'pk-text-only' ([ordered]@{}) ([ordered]@{})
+        Assert-That (Test-InboxPacketManifestReady $textOnly) 'text-only files:[] packet was delayed'
+        $unsafeDir = Join-Path (Join-Path $spool 'new') 'pk-unsafe-entry'
+        $null = [IO.Directory]::CreateDirectory($unsafeDir)
+        $badManifest = [ordered]@{
+            schemaVersion = 2; payloadKind = 'TICKET'; packetId = 'pk-unsafe-entry'; createdAtEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            senderDeviceName = 'Pixel 8 (test)'; fileNames = @('../evil.txt'); totalSizeBytes = 5; ttlSeconds = 604800
+            files = @([ordered]@{ name = '../evil.txt'; size = 5; sha256 = ('0' * 64); mimeType = 'text/plain'; role = 'text' })
+            text = 'bad'
+        }
+        $null = Write-InboxPacketManifest -Manifest $badManifest -Path (Join-Path $unsafeDir 'manifest.json')
+        Assert-That (Test-InboxPacketManifestReady $unsafeDir) 'unsafe files[] entry should be admitted immediately for refusal'
+    }
+
+    Run-Case 'transient-file-missing-requeues-then-fails-at-ceiling' {
+        $spool = New-Spool
+        $id = 'pk-transient-missing'
+        $textBytes = [Text.UTF8Encoding]::new($false).GetBytes("hello`n")
+        $photoBytes = [byte[]](1..64)
+        $null = New-SyncTestPacket $spool $id ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $photoBytes }) ([ordered]@{ 'text.md' = $textBytes }) 305
+        $claim1 = Claim-InboxPacket -Root $spool -PacketId $id
+        Assert-That $claim1.ok "first claim failed: $($claim1.error)"
+        $r1 = Invoke-InboxIngestPacket -Root $spool -PacketPath $claim1.path -SpecDraft $specDraft -RetryCeiling 2 -BackoffSeconds ([int[]]@(0, 0))
+        Assert-That ($r1.outcome -ceq 'requeued' -and $r1.reason -ceq 'RetryQueued' -and [int]$r1.attempts -eq 1 -and $r1.detail -match 'FileMissing') "first attempt: $($r1 | ConvertTo-Json -Compress)"
+        Assert-That ((Test-Folder $spool $id 'new') -and -not (Test-Folder $spool $id 'failed')) 'packet was not re-queued to new/'
+        $sidecar = Read-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir (Join-Path $spool 'new') -PacketId $id)
+        Assert-That ($null -ne $sidecar -and [int]$sidecar.attempts -eq 1 -and [string]$sidecar.lastError -match 'FileMissing') 'attempts sidecar missing or wrong'
+        $claim2 = Claim-InboxPacket -Root $spool -PacketId $id -Attempts 1
+        Assert-That $claim2.ok "second claim failed: $($claim2.error)"
+        $r2 = Invoke-InboxIngestPacket -Root $spool -PacketPath $claim2.path -SpecDraft $specDraft -RetryCeiling 2 -BackoffSeconds ([int[]]@(0, 0))
+        Assert-That ($r2.outcome -ceq 'requeued' -and [int]$r2.attempts -eq 2) "second attempt: $($r2 | ConvertTo-Json -Compress)"
+        Assert-That (Test-Folder $spool $id 'new') 'packet was not re-queued on second attempt'
+        $claim3 = Claim-InboxPacket -Root $spool -PacketId $id -Attempts 2
+        Assert-That $claim3.ok "third claim failed: $($claim3.error)"
+        $r3 = Invoke-InboxIngestPacket -Root $spool -PacketPath $claim3.path -SpecDraft $specDraft -RetryCeiling 2 -BackoffSeconds ([int[]]@(0, 0))
+        Assert-That ($r3.outcome -ceq 'failed' -and $r3.reason -ceq 'FileMissing' -and [int]$r3.attempts -eq 3) "ceiling attempt: $($r3 | ConvertTo-Json -Compress)"
+        Assert-That (Test-Folder $spool $id 'failed') 'packet did not land in failed/ after retry ceiling'
+        $reason = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $spool 'failed') $id) 'reason.json'))) -AsHashtable
+        Assert-That ([string]$reason['error'] -ceq 'FileMissing') "reason.json error was $($reason['error'])"
+    }
+
+    Run-Case 'transient-size-mismatch-requeues-and-mixed-errors-refuse-immediately' {
+        $spool = New-Spool
+        $textBytes = [Text.UTF8Encoding]::new($false).GetBytes("hello`n")
+        $photoBytes = [byte[]](1..64)
+        $partialBytes = [byte[]](1..16)
+        $idSize = 'pk-transient-size'
+        $null = New-SyncTestPacket $spool $idSize ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $photoBytes }) ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $partialBytes }) 305
+        $cSize = Claim-InboxPacket -Root $spool -PacketId $idSize
+        Assert-That $cSize.ok "claim size mismatch failed: $($cSize.error)"
+        $rSize = Invoke-InboxIngestPacket -Root $spool -PacketPath $cSize.path -SpecDraft $specDraft -RetryCeiling 1 -BackoffSeconds ([int[]]@(0, 60))
+        Assert-That ($rSize.outcome -ceq 'requeued' -and [int]$rSize.attempts -eq 1 -and $rSize.detail -match 'FileSizeMismatch') "size mismatch attempt: $($rSize | ConvertTo-Json -Compress)"
+        Assert-That (Test-Folder $spool $idSize 'new') 'size-mismatched packet was not re-queued to new/'
+
+        $idMixed = 'pk-mixed-errors'
+        $dirMixed = New-SyncTestPacket $spool $idMixed ([ordered]@{ 'text.md' = $textBytes; 'photo.bin' = $photoBytes }) ([ordered]@{ 'text.md' = $textBytes }) 305
+        [IO.File]::WriteAllText((Join-Path $dirMixed 'stray.bin'), 'unexpected')
+        Set-TreeAgeSeconds $dirMixed 305
+        $cMixed = Claim-InboxPacket -Root $spool -PacketId $idMixed
+        Assert-That $cMixed.ok "claim mixed failed: $($cMixed.error)"
+        $rMixed = Invoke-InboxIngestPacket -Root $spool -PacketPath $cMixed.path -SpecDraft $specDraft -RetryCeiling 2 -BackoffSeconds ([int[]]@(0, 60))
+        Assert-That ($rMixed.outcome -ceq 'failed' -and $rMixed.reason -ceq 'FileMissing') "mixed errors should refuse immediately: $($rMixed | ConvertTo-Json -Compress)"
+        Assert-That ((Test-Folder $spool $idMixed 'failed') -and -not (Test-Folder $spool $idMixed 'new')) 'mixed-error packet was re-queued instead of refused'
     }
 }
 finally {

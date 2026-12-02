@@ -5,7 +5,8 @@ Android and Wear OS, overlay B), where every step below ran for real on the owne
 StreamsPlayer_mob, Tourist_mob, filler_mob and any new overlay-B product repeat it from this page and not from a copy.
 Sections 0 to 6 cover what exists **before any bundle is uploaded**: the GitHub repository, the Pages site, the Play
 Console app, the store settings, the listing, the form factors, and the notices to the family. Section 7 covers the
-Play Developer API upload and its review boundary; it runs only as part of an authorized release.
+Play Developer API upload and its review boundary; section 8 covers publishing a full release through Play Console in
+the owner's signed-in Chrome when no API publisher is used. Both release sections run only as part of an authorized release.
 
 First re-run: `streamsplayer_mob`, 2026-11-13. Three corrections from it are folded in below (S0060): what `.gitignore`
 hides, the tracked `PLAN/` and `docs/` prose, and a Pages site that answers before its landing exists.
@@ -410,3 +411,46 @@ Google's references: [edit concurrency](https://developers.google.com/android-pu
 [AAB upload](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.bundles/upload),
 [foreground-service declarations](https://support.google.com/googleplay/android-developer/answer/13392821) and
 [release lifecycle read-back](https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases/list).
+
+## 8. Publishing a release through Play Console (Claude in Chrome)
+
+Use this path when an authorized release goes through Play Console in the owner's signed-in Chrome without opening a
+Play Developer API edit - for example a first track release, the Wear OS policy opt-in, a multi-language listing rollout,
+or an app without an API publisher. Proven end to end on `Tourist_mob` `2.61.2021.513` (2026-12-02, `TOURST-0094`):
+phone `production`, `wear:production`, 13 listing languages, new graphics, and the Wear OS opt-in in one submission of
+20 changes, plus the watch face in its own console app in the same sitting.
+
+Apply the same [release](../../release/SKILL.md) pre-flight and `GOOGLE-PLAY` rules as section 7: bind the exact release
+and artifacts first, serialize against any concurrent API edit (`GOOGLE-PLAY` rule 19 / section 8A), navigate the
+console UI instead of guessing URLs, and read typed field values back before saving (section 3).
+
+- **Browser safety boundary:** never read cookies or stored passwords, and never accept or toggle the remote-debugging
+  Allow prompt yourself. Stop immediately at a password, 2FA, OAuth consent, or payment form.
+- **AAB over the 10 MB `file_upload` cap:** `file_upload` refuses files larger than 10 MB per call. Split the signed
+  `.aab` locally into parts under 10 MB, inject one hidden `<input type="file">` per part into the page, fill each part
+  with `file_upload`, join the parts in page JS into one `File`, verify its SHA-256 via `crypto.subtle.digest` against
+  the local `.aab` hash, and pass the joined `File` to the console's `.aab` `<input type="file">` via `DataTransfer`
+  plus a dispatched `change` event.
+- **Loading a local JSON (multi-language listing texts):** inject a hidden `<input type="file">`, fill it with
+  `file_upload`, and read it in the page with `FileReader` rather than inlining large multi-locale payloads.
+- **Filling Angular fields:** set the value through the native `HTMLInputElement` or `HTMLTextAreaElement` `value`
+  setter and dispatch `input`, `change`, and `blur` events. Assigning `.value` directly does not register in Angular
+  forms and will not save.
+- **Add-languages dialog on RTL rows:** in Manage languages, the dialog's "Next" button misbehaves when an RTL language
+  row is present. Tick the target languages through the menu's radio or checkbox items by script instead.
+- **Long JS loops (over ~45 s):** synchronous or awaited JS longer than about 45 s times out the browser tool. Start
+  the loop unawaited, write progress and results to `window.__out`, and poll `window.__out` in separate calls.
+- **Tab health:** if screenshots on a tab time out or return zero size, retries will not repair it. Open a new tab and
+  continue there.
+- **Rule 7 per track:** "Significantly higher than your previous version code" reappears on each production track
+  (`production`, `wear:production`, and the watch face's `wear:production`) even when internal testing already holds
+  codes of the same family (`GOOGLE-PLAY` section 12B). Clear it with "Proceed anyway" per track.
+- **Managed publishing off - shape 1 salvo:** every Save queues under Publishing overview (`Changes not yet submitted
+  for review`), and one "Send N changes for review" submits the whole salvo (`GOOGLE-PLAY` 0.6 shape 1 / section 10
+  item A.1 and section 12D). Read the change count on Publishing overview and record it with the release (rule 16).
+- **Release-page flags naming R8 symbols:** a release-page warning such as "Restricted foreground service types:
+  `BOOT_COMPLETED` receivers" is distinct from the rule 22 commit refusal and does not block Save or "Send changes for
+  review" (`GOOGLE-PLAY` section 12A). Resolve the named symbol against the mapping inside the **shipped** AAB
+  (`BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`, rule 5), never against a local build. R8
+  horizontal/class merging can merge coroutine lambdas into unrelated classes, so record whether a real call path exists
+  or only a merge artifact; like rule 11, treat the flag as cleared only after a fresh upload shows it gone.

@@ -3,9 +3,9 @@
 # claim, the crash-recovery re-queue and the processed marking of INBOX-PACKET.md sections 1 and 5.
 #
 # Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none. The packet
-# itself is validated by lib/inbox-packet.ps1, which this file loads; the claim needs only a complete manifest.json
-# (the phone writes it last, so it is the commit marker), the full validation is the ingest's first step and a
-# refusal lands the packet in failed/ without ingesting a byte.
+# itself is validated by lib/inbox-packet.ps1, which this file loads; the claim waits for a complete manifest.json
+# and declared safe files[] payloads (up to the sync grace window), the full validation is the ingest's first step
+# and a refusal lands the packet in failed/ without ingesting a byte.
 #
 # Named folders and files the moment a packet spends in the spool:
 #
@@ -31,9 +31,9 @@
 #                                         the sidecar names of the claim and the attempts record.
 #   Get-InboxNewPackets -Root             the packet folders in new/: @{ packetId; stage; path; manifestReady;
 #                                         attempts; lastError; retryReady; ageSeconds; age }, oldest first.
-#                                         A missing manifest waits (until Remove-InboxIncompletePackets collects it);
-#                                         an invalid manifest is claimed for refusal after one minute, allowing an
-#                                         incomplete sync to finish.
+#                                         A missing manifest or unsynced declared payload waits (up to the sync
+#                                         grace window for payloads, or until Remove-InboxIncompletePackets collects
+#                                         manifest-less folders); an invalid manifest is claimed after one minute.
 #   Remove-InboxIncompletePackets -Root [-MaxAgeSeconds] -> @{ removed; failed }
 #                                         S0085, once per watcher pass: removes a new\ folder with no manifest.json
 #                                         that nothing in it has written to for 7 days, with its attempts sidecar.
@@ -103,6 +103,9 @@ $script:InboxSpoolAgeThresholdSeconds = 900
 # How long a packet folder with no manifest.json may sit idle in new/ before the PC removes it (S0085; INBOX-PACKET
 # section 2.3, DEVICE-EXCHANGE item FD): 7 days.
 $script:InboxIncompleteMaxAgeSeconds = 604800
+# How long a packet whose manifest.json parses waits in new/ for Drive for desktop to finish mirroring its
+# declared files[] payload entries before being claimed (CANONR-0301): 5 minutes since the newest write/creation.
+$script:InboxSyncGraceSeconds = 300
 $script:InboxStages = [string[]]@('new', 'processing', 'done', 'failed')
 
 function Resolve-InboxSpoolRoot {
@@ -184,7 +187,7 @@ function ConvertTo-InboxAgeText($Seconds) {
 }
 
 # The packets waiting in new/, complete or not, oldest first. manifestReady: a manifest.json that parses as one
-# JSON object - the claim's only gate (S0045 writes it last; the ingest validates the rest).
+# JSON object and whose declared safe files[] payloads match on disk (or whose sync grace window has elapsed).
 function Get-InboxNewPackets {
     param([Parameter(Mandatory)][string]$Root)
     $newDir = Join-Path $Root 'new'
@@ -370,7 +373,7 @@ function Claim-InboxPacket {
     $source = Join-Path $newDir $PacketId
     if (-not [IO.Directory]::Exists($source)) { return @{ ok = $false; path = $null; claim = $null; error = 'ClaimLost'; message = "no packet '$PacketId' in new/" } }
     if (-not (Test-InboxPacketManifestReady $source)) {
-        return @{ ok = $false; path = $null; claim = $null; error = 'ManifestIncomplete'; message = "packet '$PacketId' has no parsable manifest.json" }
+        return @{ ok = $false; path = $null; claim = $null; error = 'ManifestIncomplete'; message = "packet '$PacketId' manifest or declared payload files are not ready" }
     }
     $dest = Join-Path $processingDir $PacketId
     try { [IO.Directory]::Move($source, $dest) }
@@ -400,14 +403,63 @@ function Claim-InboxPacket {
     return @{ ok = $true; path = $dest; claim = $claim; error = $null; message = $null }
 }
 
-# A parsable manifest is ready immediately; an invalid one is given a minute to finish syncing.
-function Test-InboxPacketManifestReady([string]$PacketPath) {
-    $path = Join-Path $PacketPath 'manifest.json'
+# A parsable manifest is ready once every declared safe files[] entry exists on disk with its declared size,
+# or after the sync grace window (300 s since the newest write/creation in the folder) has elapsed so Drive for
+# desktop can finish mirroring payload files before Claim-InboxPacket moves the folder out of new/.
+# Malformed/unsafe manifests are not delayed (Test-InboxPacketFolder refuses them immediately); an unparsable
+# manifest keeps its 60 s grace window.
+function Test-InboxPacketManifestReady {
+    param(
+        [Parameter(Mandatory)][string]$PacketPath,
+        [int]$SyncGraceSeconds = $script:InboxSyncGraceSeconds
+    )
+    $path = Join-Path $PacketPath $script:InboxManifestName
     if (-not [IO.File]::Exists($path)) { return $false }
     $read = Read-InboxPacketManifest -Path $path
-    if ($read.ok) { return $true }
-    # Allow a sync in progress one polling interval before refusing a malformed commit marker.
-    return ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($path)).TotalSeconds -ge 60
+    if (-not $read.ok) {
+        # Allow a sync in progress one polling interval before refusing a malformed commit marker.
+        return ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($path)).TotalSeconds -ge 60
+    }
+    $filesNode = Get-InboxMember $read.document 'files'
+    if (-not $filesNode.has -or $null -eq $filesNode.value) { return $true }
+    $entries = @($filesNode.value)
+    if ($entries.Count -eq 0) { return $true }
+    $allPresent = $true
+    foreach ($entry in $entries) {
+        if ($null -eq $entry -or ($entry -isnot [Management.Automation.PSCustomObject] -and $entry -isnot [Collections.IDictionary])) {
+            return $true
+        }
+        $nameNode = Get-InboxMember $entry 'name'
+        $sizeNode = Get-InboxMember $entry 'size'
+        if ($nameNode.value -isnot [string] -or [string]::IsNullOrEmpty($nameNode.value)) { return $true }
+        $safe = Test-InboxPacketFileName $nameNode.value
+        if (-not $safe.ok) { return $true }
+        if (($sizeNode.value -isnot [long]) -and ($sizeNode.value -isnot [int]) -or [long]$sizeNode.value -lt 0) { return $true }
+        if (-not $allPresent) { continue }
+        $filePath = Join-Path $PacketPath $nameNode.value
+        if (-not [IO.File]::Exists($filePath)) {
+            $allPresent = $false
+            continue
+        }
+        try {
+            $length = [long]([IO.FileInfo]::new($filePath)).Length
+        }
+        catch {
+            $allPresent = $false
+            continue
+        }
+        if ($length -ne [long]$sizeNode.value) {
+            $allPresent = $false
+        }
+    }
+    if ($allPresent) { return $true }
+    try {
+        $newest = Get-InboxPacketNewestWriteUtc $PacketPath
+    }
+    catch {
+        return $false
+    }
+    return ([DateTime]::UtcNow - $newest).TotalSeconds -ge $SyncGraceSeconds
 }
 
 # The startup re-scan of processing/. One action per packet folder, the order of the done criteria: a packet
