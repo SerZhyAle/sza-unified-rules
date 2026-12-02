@@ -44,11 +44,11 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
   finds what that version holds. The `publish` row gets the ids as its note. With a message, the subject is the
   message and the build note is its first line.
   [tools/tests/deploy-release-ledger.tests.ps1](../../tools/tests/deploy-release-ledger.tests.ps1) covers it with stubs.
-- **The deploy also ships the canon's own release package** (from 2026-11-18, TASK-FLOW rule 16): right after
+- **The deploy also ships the canon's own release package** (from 2026-11-18, amended 2026-12-02, TASK-FLOW 0.55 rule 16): right after
   `publish -State live`, under the same guard, it runs `tools/harness/spec_catalog/ship-package.ps1 -Version <plugin
-  version> -KeepCurrent` with `SZA_PROJECT_ROOT` pinned to this checkout. The finished rows of the plan are recorded
-  as a shipment on their ledger rows, `-KeepCurrent` keeps the queue marker fixed instead of advancing it on every
-  deploy, and the `Verified` tickets on neither side whose shipment names a version are archived with that reason;
+  version>` with `SZA_PROJECT_ROOT` pinned to this checkout. The finished rows of the plan are recorded
+  as a shipment on their ledger rows, `current-next-release` advances by 1 (`-KeepCurrent` is retired), and the
+  `Verified` tickets on neither side whose shipment names a version are archived with that reason;
   `Implemented`, `BlockNeedUserTest` and unproven `Verified` tickets stay in the ledger. A problem there warns and
   never changes the exit code. Case 9 of the suite above covers the call site.
 - **The deploy also brings this machine's plugin to the pushed version** (from 2026-10-29): after the push, on `main`,

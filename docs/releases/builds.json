@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1202.1",
-      "builtAt": "2026-12-02T16:10:05+01:00",
-      "note": "CANONR-0252, CANONR-0279, CANONR-0280, CANONR-0281, CANONR-0282, CANONR-0283, CANONR-0284, CANONR-0285, CANONR-0286, CANONR-0287, CANONR-0288, CANONR-0289, CANONR-0291: Track ABOUT-PAGE rule 7 adoption across portfolio"
+      "version": "2026.1202.2",
+      "builtAt": "2026-12-02T17:52:17+01:00",
+      "note": "CANONR-0290, CANONR-0292, CANONR-0295, CANONR-0296, CANONR-0297: Publish Web sharing proposal and Drive role amendment"
     }
   ]
 }

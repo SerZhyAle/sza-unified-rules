@@ -179,6 +179,7 @@ Partial Class MainForm
         }
         ThemeService.EnableDoubleBuffering(_dgvReleases)
         AddTextColumn(_dgvReleases, "colRelRepo", "Project", 115)
+        AddTextColumn(_dgvReleases, "colRelNum", "Rel", 44)
         AddTextColumn(_dgvReleases, "colRelBuild", "Last build", 150)
         AddTextColumn(_dgvReleases, "colRelBuilt", "Built", 80)
         For Each c In ReleasesSnapshot.Columns
@@ -321,6 +322,16 @@ Partial Class MainForm
         For Each r In _releases.Repos
             Dim idx = _dgvReleases.Rows.Add(r.Key)
             Dim row = _dgvReleases.Rows(idx)
+            Dim relNum = PortfolioState.GetCurrentRelease(r.Path)
+            Dim relCell = row.Cells("colRelNum")
+            If relNum <> "" Then
+                relCell.Value = relNum
+                relCell.ToolTipText = $"Current release in preparation: {relNum} (current-next-release)"
+            Else
+                relCell.Value = "-"
+                relCell.ToolTipText = "No numeric current-next-release marker"
+                relCell.Style.ForeColor = p.TextMuted
+            End If
             If r.ErrorText <> "" Then
                 row.Cells("colRelBuild").Value = "error"
                 row.Cells("colRelBuild").ToolTipText = r.ErrorText

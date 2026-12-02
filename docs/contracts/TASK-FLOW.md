@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.54, draft |
+| Version | 0.55, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -48,6 +48,13 @@
   `**Accepts Implemented:**` line or `at:` back-link field is written or read, and `pq inbox` has no `unaccepted`
   list. Covered by `picker-eligibility` and `pq-chain-roots` (fast, run). The back-link suite, the campaign suite and
   the PQShell build are release checks; PQShell still holds its unused reader of the withdrawn list.
+- 0.55 (2026-12-02, CANONR-0295, section 31, rules 14 and 16): sequential per-project release numbering. Package
+  numbers count published releases (`current-next-release: N >= highest_shipped + 1`, independent of versioning).
+  `release-queue.ps1 -Ship` and `ship-package.ps1` refuse mismatched `-Release`, already-shipped release numbers, and
+  retired `-KeepCurrent`, and advance `current-next-release` unconditionally by 1; `deploy.ps1` drops `-KeepCurrent`;
+  `tools/check-compliance.ps1` adds `SZA-REL02` (wrapped by `tools/check-release-numbering.ps1`); PQShell shows each
+  project's `Rel` column beside `Project` on Projects and Releases tabs. Covered by `sequential-release-numbering`,
+  `release-plan-ledger`, `catalog-lock-order`, `deploy-release-ledger`, `pqshell-state`.
 - 0.47 (2026-11-26, CANONR-0204, section 23: a per-launch ceiling of the repository runner and its context handoff,
   rules 25 and 46) is implemented by the repository runner. The `pass-ceiling` suite exercises the threshold decision.
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line

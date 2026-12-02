@@ -249,7 +249,7 @@ Write-Output "SAFEGUARD=$t3"
         Assert-Equal $got['SAFEGUARD'] 'current-next-release: 1|1' 'empty-queue safeguard restores current heading'
     }
 
-    Run-Case 'ship keep-current: -Ship -KeepCurrent and ship-package -KeepCurrent record shipments and keep current-next-release unchanged' {
+    Run-Case 'ship keep-current: -KeepCurrent is retired and refused by both -Ship and ship-package; shipping advances marker' {
         $queueTool = Join-Path $Harness 'spec_catalog\release-queue.ps1'
         $shipPkgTool = Join-Path $Harness 'spec_catalog\ship-package.ps1'
         $queuePath = Join-Path $repo 'PLAN\RELEASE_QUEUE.md'
@@ -258,30 +258,30 @@ Write-Output "SAFEGUARD=$t3"
         if (Test-Path -LiteralPath $readyPath) { Remove-Item -LiteralPath $readyPath -Force }
         if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
 
-        # Case A: release-queue.ps1 -Ship -KeepCurrent
+        # Case A: release-queue.ps1 -Ship -KeepCurrent refused
         Write-Utf8 (Join-Path $repo 'PLAN\spec-catalog.jsonl') (
             ([ordered]@{ id = 'S0005'; name = 'ship-keep'; status = 'Implemented'; priority = 50; file = 'PLAN/S0005_ship-keep.md'; created = '2026-11-18'; updated = '2026-11-18 00:00'; package = '1'; packageOrder = 1; packageChanged = '26-11-18 12:00' } | ConvertTo-Json -Compress) + "`n"
         )
         Write-Utf8 (Join-Path $repo 'PLAN\S0005_ship-keep.md') "# S0005_ship-keep`n`n**Status:** Implemented`n"
         Write-Utf8 $queuePath "# Release queue`r`ncurrent-next-release: 1`r`n`r`n1`r`n"
-        $r = Invoke-Tool $repo $queueTool @('-Ship', '-Release', '1', '-Version', '1.0.1', '-KeepCurrent')
-        Assert-Equal $r.code 0 "-Ship -KeepCurrent: $($r.out)"
-        $row = [IO.File]::ReadAllText((Join-Path $repo 'PLAN\spec-catalog.jsonl')) | ConvertFrom-Json
-        Assert-Equal @($row.shipments).Count 1 'shipments count after -Ship -KeepCurrent'
-        Assert-Equal $row.shipments[0].version '1.0.1' 'shipment version'
-        Assert-That (([IO.File]::ReadAllText($queuePath)) -match '(?m)^current-next-release:\s*1\r?$') 'marker changed under -Ship -KeepCurrent'
+        $rKeep = Invoke-Tool $repo $queueTool @('-Ship', '-Release', '1', '-Version', '1.0.1', '-KeepCurrent')
+        Assert-Equal $rKeep.code 1 "-Ship -KeepCurrent must exit 1: $($rKeep.out)"
+        Assert-That (([IO.File]::ReadAllText($queuePath)) -match '(?m)^current-next-release:\s*1\r?$') 'marker changed under refused -Ship -KeepCurrent'
 
-        # Case B: ship-package.ps1 -KeepCurrent archives proven Verified ticket and keeps marker at 1
+        # Case B: ship-package.ps1 -KeepCurrent refused; without -KeepCurrent ships and advances marker
+        $rPkgKeep = Invoke-Tool $repo $shipPkgTool @('-Version', '1.0.1', '-KeepCurrent')
+        Assert-Equal $rPkgKeep.code 1 "ship-package -KeepCurrent must exit 1: $($rPkgKeep.out)"
+
         Write-Utf8 (Join-Path $repo 'PLAN\spec-catalog.jsonl') (
             ([ordered]@{ id = 'S0006'; name = 'pkg-keep'; status = 'Verified'; priority = 50; file = 'PLAN/S0006_pkg-keep.md'; created = '2026-11-18'; updated = '2026-11-18 00:00'; package = '1'; packageOrder = 1; packageChanged = '26-11-18 12:00' } | ConvertTo-Json -Compress) + "`n"
         )
         Write-Utf8 (Join-Path $repo 'PLAN\S0006_pkg-keep.md') "# S0006_pkg-keep`n`n**Status:** Verified`n`n## Last Audit`n`n- ``check`` - exit 0`n"
-        $r2 = Invoke-Tool $repo $shipPkgTool @('-Version', '1.0.2', '-KeepCurrent')
-        Assert-Equal $r2.code 0 "ship-package -KeepCurrent: $($r2.out)"
+        $r2 = Invoke-Tool $repo $shipPkgTool @('-Version', '1.0.2')
+        Assert-Equal $r2.code 0 "ship-package: $($r2.out)"
         Assert-That (Test-Path -LiteralPath $archivePath) 'archive file not created'
         $archText = [IO.File]::ReadAllText($archivePath)
-        Assert-That ($archText -match '"id":"S0006"') 'Verified ticket not archived by ship-package -KeepCurrent'
-        Assert-That (([IO.File]::ReadAllText($queuePath)) -match '(?m)^current-next-release:\s*1\r?$') 'marker changed under ship-package -KeepCurrent'
+        Assert-That ($archText -match '"id":"S0006"') 'Verified ticket not archived by ship-package'
+        Assert-That (([IO.File]::ReadAllText($queuePath)) -match '(?m)^current-next-release:\s*2\r?$') 'marker did not advance under ship-package'
     }
 }
 finally {

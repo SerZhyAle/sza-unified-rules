@@ -181,6 +181,26 @@ function Get-NextShipBlock {
     return ($max + 1)
 }
 
+function Get-HighestShippedRelease {
+    # Highest numeric release number ever recorded across active/archive ledger shipments and any legacy done file.
+    # Returns 0 when nothing numeric has shipped (TASK-FLOW 0.55 rule 14).
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]] $Records)
+    $max = 0
+    foreach ($r in $Records) {
+        foreach ($s in @(Get-RecordShipments -Record $r)) {
+            $rel = [string](Get-PlanProp $s 'release')
+            if ($rel -match '^\d+$' -and [int]$rel -gt $max) { $max = [int]$rel }
+        }
+    }
+    foreach ($block in @(Get-LegacyDoneBlocks)) {
+        if ([string]$block.Title -match '^##\s+release\s+(\d+)\b') {
+            $n = [int]$Matches[1]
+            if ($n -gt $max) { $max = $n }
+        }
+    }
+    return $max
+}
+
 function Get-ShipBlocks {
     # The shipment history of the given records: newest block first, rows in shipped order. Wrap the call in @(..).
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]] $Records)

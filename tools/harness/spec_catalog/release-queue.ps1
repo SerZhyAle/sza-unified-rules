@@ -51,11 +51,13 @@
 #   -SetCurrent N         Point the "current-next-release:" marker at package N. A label only: the queue
 #                         ranking reads package headings and line order, never this marker. Holds the
 #                         catalog lock for the read and the rewrite, like -Reconcile (S0144).
-#   -Ship -Release N      Record the finished rows of package N as one shipment on their ledger rows and advance the
-#                         marker. Holds the catalog lock from the first read to the last write (S0144).
+#   -Ship -Release N      Record all finished rows of numeric packages <= N under release N on their ledger rows
+#                         and advance current-next-release unconditionally to N+1. Refuses if -Release does not match
+#                         current-next-release or if N was already shipped (TASK-FLOW 0.55). Holds the catalog lock
+#                         from the first read to the last write (S0144).
 #         [-Version X]    Stamp the shipment with the released version name.
 #         [-DryRun]       Show what -Ship would record, change nothing.
-#         [-KeepCurrent]  Leave current-next-release unchanged instead of advancing it.
+#         [-KeepCurrent]  Retired (TASK-FLOW 0.55): refused with exit 1.
 #
 # Usage:
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Reconcile
@@ -348,19 +350,42 @@ switch ($PSCmdlet.ParameterSetName) {
     }
 
     'Ship' {
+        if ($KeepCurrent) {
+            Write-Error "-KeepCurrent is retired (TASK-FLOW 0.55): every shipment spends its release number and advances current-next-release by 1" -ErrorAction Continue
+            exit 1
+        }
         # S0144: the read of the plan and its rewrite are one critical section under the catalog lock, as in
         # -Reconcile. No child is started in between, so the lock cannot starve one.
         Enter-CatalogLock
+        $currentBefore = [string](Get-CurrentRelease)
+        if ($currentBefore -notmatch '^\d+$' -or [int]$currentBefore -lt 1) {
+            Exit-CatalogLock
+            Write-Error "No positive numeric 'current-next-release:' marker in $queuePath (got '$currentBefore')" -ErrorAction Continue
+            exit 1
+        }
+        if ($Release -cne $currentBefore) {
+            Exit-CatalogLock
+            Write-Error "release-queue: -Release '$Release' does not match current-next-release: $currentBefore (TASK-FLOW 0.55: only the current release package may ship)" -ErrorAction Continue
+            exit 1
+        }
         if (-not $DryRun) { Save-LegacyPlanImport }
         $plan = Read-PlanRecords
         $records = $plan.Active
+        $highestShipped = Get-HighestShippedRelease -Records (@($records) + @($plan.Archived))
+        if ($highestShipped -ge [int]$Release) {
+            Exit-CatalogLock
+            Write-Error "release-queue: release $Release was already shipped (highest shipped is $highestShipped; TASK-FLOW 0.55 forbids reusing release numbers)" -ErrorAction Continue
+            exit 1
+        }
         # The shipped content is the finished side - the queue holds what did NOT make it.
+        # Late-finishing ready rows in earlier numeric packages (<= current release) ship under the current release number.
         $readyLines = Get-ReadyLinesFromRecords -Records $records
         if ($null -ne $plan.Import) { Add-ReadyRows -Target $readyLines -Additions $plan.Import.ReadyRows }
         $byId = @{}
         foreach ($r in $records) { $byId[[string]$r.id] = $r }
+        $releaseNo = [int]$Release
         $shipping = @(Get-QueueTickets -Lines $readyLines |
-                Where-Object { $_.Release -eq $Release -and (Test-ReleaseReadyStatus -Status $byId[[string]$_.Id].status) })
+                Where-Object { $_.Release -match '^\d+$' -and [int]$_.Release -le $releaseNo -and (Test-ReleaseReadyStatus -Status $byId[[string]$_.Id].status) })
         if ($shipping.Count -eq 0) {
             Exit-CatalogLock
             Write-Error "Nothing ready for release $Release" -ErrorAction Continue
@@ -368,7 +393,7 @@ switch ($PSCmdlet.ParameterSetName) {
         }
 
         # Leftovers stay the owner's call: they are re-sorted into a later package by hand.
-        $leftover = @(Get-QueueTickets -Lines (Read-ReleaseQueue) | Where-Object { $_.Release -eq $Release })
+        $leftover = @(Get-QueueTickets -Lines (Read-ReleaseQueue) | Where-Object { $_.Release -match '^\d+$' -and [int]$_.Release -le $releaseNo })
         if ($leftover.Count -gt 0) {
             Write-Output ("release-queue: WARNING - {0} unfinished ticket(s) still assigned to release {1}:" -f $leftover.Count, $Release)
             foreach ($u in $leftover) { Write-Output ("  {0,-18} {1}" -f $u.Status, $u.Ticket) }
@@ -397,23 +422,17 @@ switch ($PSCmdlet.ParameterSetName) {
 
         # Advance the marker, which lives in the queue - the file the owner plans in.
         $queueLines = Read-ReleaseQueue
-        $currentBefore = Get-CurrentRelease
-        if (-not $KeepCurrent) {
-            foreach ($line in $queueLines) {
-                if ($line.Kind -eq 'verbatim' -and $line.Text -match '^\s*current-(?:next-)?release:\s*\d+\s*$') {
-                    $line.Text = "current-next-release: $([int]$Release + 1)"
-                }
+        $nextRelease = $releaseNo + 1
+        foreach ($line in $queueLines) {
+            if ($line.Kind -eq 'verbatim' -and $line.Text -match '^\s*current-(?:next-)?release:\s*\d+\s*$') {
+                $line.Text = "current-next-release: $nextRelease"
             }
         }
         Write-ReleaseQueue -Lines $queueLines
         Exit-CatalogLock
 
         Write-Output ("release-queue: shipped release {0} - {1} ticket(s) recorded as shipped in the ledger (view: -Show Done)" -f $Release, $shipping.Count)
-        if ($KeepCurrent) {
-            Write-Output ("release-queue: current release kept at {0}" -f $currentBefore)
-        } else {
-            Write-Output ("release-queue: current release -> {0}" -f ([int]$Release + 1))
-        }
+        Write-Output ("release-queue: current release -> {0}" -f $nextRelease)
         exit 0
     }
 

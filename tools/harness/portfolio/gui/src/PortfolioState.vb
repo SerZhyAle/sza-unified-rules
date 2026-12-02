@@ -21,6 +21,8 @@ Public Class RepoInfo
     ' The registry's own hold flag (TASK-FLOW rule 41), and a bare key under the queue file's hold heading.
     Public Property RegistryHold As Boolean = False
     Public Property QueueHold As Boolean = False
+    ' Current sequential release number in preparation (current-next-release from paths.releaseQueue).
+    Public Property CurrentRelease As String = ""
     ' Active rows of this repository in PORTFOLIO_QUEUE.md, '--' included.
     Public Property QueuedRows As Integer = 0
     ' Of those, the ticket rows the runner would take (PortfolioState.IsRunnable); 0 for a repository it does not
@@ -335,6 +337,9 @@ Public Class PortfolioState
     Private Shared _cachedPassesStamp As String = ""
     Private Shared _cachedPassesCount As Integer = 0
     Private Shared ReadOnly ProfileCache As New Dictionary(Of String, CachedProfile)(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly ReleaseMarkerPattern As New Regex("^\s*current-(?:next-)?release:\s*(\d+)\s*$", RegexOptions.CultureInvariant)
+    ' queue path -> (file stamp, current-next-release digits or empty)
+    Private Shared ReadOnly ReleaseMarkerCache As New Dictionary(Of String, KeyValuePair(Of String, String))(StringComparer.OrdinalIgnoreCase)
 
     Public Shared ReadOnly Property PortfolioRoot As String
         Get
@@ -533,6 +538,45 @@ Public Class PortfolioState
         If repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) Then Return ""
         Dim prof = GetCachedProfile(repo.Path)
         Return ResolveRepoFile(repo.Path, prof.ReleaseQueue)
+    End Function
+
+    ''' <summary>
+    ''' Current sequential release number in preparation (current-next-release from the project's queue file), stamp-cached and read-only. Returns "" when absent or unreadable.
+    ''' </summary>
+    Public Shared Function GetCurrentRelease(repoPath As String) As String
+        If String.IsNullOrWhiteSpace(repoPath) Then Return ""
+        Try
+            Dim prof = GetCachedProfile(repoPath)
+            Dim queuePath = ResolveRepoFile(repoPath, prof.ReleaseQueue)
+            If String.IsNullOrWhiteSpace(queuePath) Then Return ""
+            Dim stamp = GetFileStamp(queuePath)
+            SyncLock ReleaseMarkerCache
+                Dim hit As KeyValuePair(Of String, String) = Nothing
+                If ReleaseMarkerCache.TryGetValue(queuePath, hit) AndAlso hit.Key = stamp Then Return hit.Value
+            End SyncLock
+
+            Dim value = ""
+            If File.Exists(queuePath) Then
+                Using fs = OpenShared(queuePath), sr As New StreamReader(fs, Encoding.UTF8, True)
+                    For i = 1 To 60
+                        Dim line = sr.ReadLine()
+                        If line Is Nothing Then Exit For
+                        Dim m = ReleaseMarkerPattern.Match(line)
+                        If m.Success Then
+                            value = m.Groups(1).Value
+                            Exit For
+                        End If
+                    Next
+                End Using
+            End If
+
+            SyncLock ReleaseMarkerCache
+                ReleaseMarkerCache(queuePath) = New KeyValuePair(Of String, String)(stamp, value)
+            End SyncLock
+            Return value
+        Catch
+            Return ""
+        End Try
     End Function
 
     ' The spec file of one ticket, from the project's own ledger and its archive (.sza-profile.json paths.journal and
@@ -1093,6 +1137,7 @@ Public Class PortfolioState
                 r.PermissionMode = $"{defaultMode} (registry)"
             End If
             r.QueueHold = heldKeys.Contains(r.Key)
+            r.CurrentRelease = GetCurrentRelease(r.Path)
             Dim n As Integer
             If counts.TryGetValue(r.Key, n) Then r.QueuedRows = n
             If r.Enabled AndAlso Not r.IsHeld Then

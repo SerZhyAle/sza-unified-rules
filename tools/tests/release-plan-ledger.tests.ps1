@@ -166,12 +166,14 @@ try {
     }
 
     Run-Case 'sweep: only a ticket whose shipment names a version is archived, with that reason' {
-        # S0008 shipped by a step that named no version; S0007 was never planned.
+        # S0008 shipped by a step that named no version; S0007 was never planned; S0003 sits in a later package (4 > marker 3).
         $path = Join-Path $repo 'PLAN\spec-catalog.jsonl'
         $lines = @([IO.File]::ReadAllLines($path) | ForEach-Object {
-                if ($_ -match '"id":"S0008"') { $_.TrimEnd('}') + ',"shipments":[{"release":"1","block":1,"order":9,"title":"## release 1 - 2026-10-01","date":"2026-10-01","changed":"26-10-01 09:00","status":"Verified"}]}' } else { $_ } })
+                if ($_ -match '"id":"S0008"') { $_.TrimEnd('}') + ',"shipments":[{"release":"1","block":1,"order":9,"title":"## release 1 - 2026-10-01","date":"2026-10-01","changed":"26-10-01 09:00","status":"Verified"}]}' }
+                elseif ($_ -match '"id":"S0003"') { $_ -replace '"package":"3"', '"package":"4"' }
+                else { $_ } })
         Write-Utf8 $path (($lines -join "`n") + "`n")
-        $r = Invoke-Script 'ship-package.ps1' @{ Release = '2'; Version = '2.0.1' }
+        $r = Invoke-Script 'ship-package.ps1' @{ Version = '2.0.1' }
         Assert-Equal $r.code 0 "ship-package: $($r.out)"
         Assert-That ($r.out -match '2 Verified ticket\(s\) stay[^\r\n]*S0007, S0008') "the unproven rows are not named: $($r.out)"
         $five = Get-Row 'S0005'

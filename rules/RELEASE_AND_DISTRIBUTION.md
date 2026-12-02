@@ -329,8 +329,10 @@ One ticket per line, four columns, padded so the file stays readable and re-orde
 <package>  <ticket>  <changed>  <status>
 ```
 
-- **package** - a release package **number**, not a version. Tie it to the working branch so it needs no
-  separate bookkeeping (branch `DEBUG-v030` -> package `30`). A **"not scheduled" bucket is required**;
+- **package** - the project's sequential **release number**, internal bookkeeping and never a version string
+  (`TASK-FLOW` 0.55 rule 14). It counts published releases (`1, 2, 3..`), grows by one per release, is never reused,
+  encodes no kind of work, and is never derived from or into a version string; `current-next-release: N` names the
+  release in preparation, `N + 1` the next. A **"not scheduled" bucket is required**;
   `--` is the recommended marker for it.
 - **ticket** - whatever identifies a ticket in this project: a spec file name, a catalog id, an issue
   number.
@@ -390,11 +392,14 @@ Two consequences of being a projection:
 
 ### Shipping a package
 
-One operator command, and the order inside it matters:
+The release number is spent once at the ship step, after every channel of the release has been handed over, without
+waiting for a store review to finish (a later rejection is repaired in the next release number); it is internal
+bookkeeping and never versioning (`TASK-FLOW` 0.55 rules 14 and 16). One operator command (`spec_catalog/ship-package.ps1`
+/ `release-queue.ps1 -Ship`), and the order inside it matters:
 
-1. Move the ready file's block for the current package into the history file - **newest first**, stamped
-   with the version that actually shipped.
-2. Advance the current-package marker.
+1. Move the ready file's block for the current release number `N` (including any late-finished rows with numeric package
+   `<= N`) into the history view - **newest first**, stamped with `N` and the version that actually shipped.
+2. Advance the `current-next-release` marker unconditionally by one to `N + 1`.
 3. **Report** the unfinished lines still in the work-remaining file. They are never shipped and never
    auto-moved; re-sorting them into a later package is the human's decision, taken with the shipped
    release in hand.

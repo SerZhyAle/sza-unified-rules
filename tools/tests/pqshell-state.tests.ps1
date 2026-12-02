@@ -243,6 +243,17 @@ try {
             'MainForm missing shared steering resolver, OpenFolder action, or worker context menu actions'
         Assert-That ($drVb.Contains('ClassifyDoctorLine') -and $drVb.Contains('WM_SETREDRAW') -and -not $drVb.Contains('line.Contains("OK")')) `
             'FormDoctor must use anchored line token classification and batched redraw'
+        Assert-That ($psVb.Contains('Public Property CurrentRelease As String = ""') -and
+                     $psVb.Contains('Function GetCurrentRelease(') -and
+                     $psVb.Contains('ReleaseMarkerPattern') -and
+                     $psVb.Contains('ReleaseMarkerCache') -and
+                     $psVb.Contains('r.CurrentRelease = GetCurrentRelease(r.Path)')) `
+            'PortfolioState must cache and populate RepoInfo.CurrentRelease from current-next-release'
+        Assert-That ($mfVb.Contains('AddTextColumn(dgvRepos, "colRelease", "Rel"') -and
+                     $mfVb.Contains('row.Cells("colRelease")') -and
+                     $mrVb.Contains('AddTextColumn(_dgvReleases, "colRelNum", "Rel"') -and
+                     $mrVb.Contains('row.Cells("colRelNum")')) `
+            'MainForm and MainForm.Releases must display the Rel column beside Project'
     }
 
     Run-Case '6. gui/build.ps1 and install-gui-shortcut.ps1 honour SZA_DELIVERY_ROOT' {

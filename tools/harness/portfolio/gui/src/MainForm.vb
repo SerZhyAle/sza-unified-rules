@@ -150,6 +150,7 @@ Partial Class MainForm
         dgvRepos.Columns.Clear()
         AddTextColumn(dgvRepos, "colOrder", "#", 32)
         AddTextColumn(dgvRepos, "colKey", "Project", 115)
+        AddTextColumn(dgvRepos, "colRelease", "Rel", 42)
         AddTextColumn(dgvRepos, "colStatus", "Status", 80)
         AddTextColumn(dgvRepos, "colQueued", "Queued", 72)
         For Each c In InboxColumns
@@ -546,6 +547,15 @@ Partial Class MainForm
                 Dim row = dgvRepos.Rows(idx)
                 row.Cells("colOrder").Value = idx + 1
                 row.Cells("colKey").Value = r.Key
+                Dim relCell = row.Cells("colRelease")
+                If r.CurrentRelease <> "" Then
+                    relCell.Value = r.CurrentRelease
+                    relCell.ToolTipText = $"Current release in preparation: {r.CurrentRelease} (current-next-release in {PortfolioState.GetTicketQueuePath(r)})"
+                Else
+                    relCell.Value = "-"
+                    relCell.ToolTipText = $"No numeric current-next-release marker in {PortfolioState.GetTicketQueuePath(r)}"
+                    relCell.Style.ForeColor = p.TextMuted
+                End If
                 row.Cells("colStatus").Value = statusText
                 row.Cells("colQueued").Value = queuedText
                 If r.RunnableRows = 0 AndAlso r.IdleRows > 0 Then

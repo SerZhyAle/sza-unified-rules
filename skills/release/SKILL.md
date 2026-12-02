@@ -346,17 +346,20 @@ A release is not done until it is proven live.
   file. Note every credential with a fixed lifetime and its rotation date in the release doc (the Edge Add-ons API key
   lasts about 72 days; an expired key shows as HTTP 401 at the one-way step, so check it in Phase 2).
 - Reset state: `## [Unreleased]` empty again.
-- **Ship the release package, and ship it before any archive or cleanup sweep.** Where the repository runs the
+- **Ship the release package, and ship it before any archive or cleanup sweep.** The release number `<N>` is internal
+  release bookkeeping, not versioning, and never derives from or into a version string (`TASK-FLOW` 0.55 rules 14 and
+  16; [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §8): it is spent here once every channel
+  has been handed over (without waiting for store review). Where the repository runs the
   shared harness this is one script, `spec_catalog/ship-package` (the repository's
   `tools/harness.ps1 spec_catalog/ship-package ..` or the plugin's `tools/harness/spec_catalog/ship-package.ps1`).
   Run it with `-Release <N> -Version <v> -DryRun` first - `<N>` is the package marker the run plan printed,
   `<v>` the version that shipped - read the counts, then run it again without `-DryRun`. It records every numbered
-  ready block up to `<N>` as shipped (newest first, stamped with the version), puts the marker on `<N>+1`, and only
+  ready block up to `<N>` under release `<N>` as shipped (newest first, stamped with the version), puts the marker on `<N>+1`, and only
   then archives the `Verified` tickets on neither side whose recorded shipment names a version. A ticket shipped as
   `Implemented` or awaiting the owner's test stays in the ticket store until it is verified; a `Verified` ticket with
   no recorded shipment, or shipped without `-Version`, stays too and is named - archive it with a reason. Skip the script
   where the repository's own release script already shipped the package: a second run with the same
-  `-Release <N>` finds nothing ready and moves nothing. A repository with a plan tool of its own keeps the same
+  `-Release <N>` finds nothing ready and moves nothing (a finished release number cannot be reused). A repository with a plan tool of its own keeps the same
   order - never run the sweep first: it drops those lines, and the record of what shipped goes with them. Then
   report the unfinished lines and the rows the script says stay; never auto-move them and never re-order the file.
 - Record the release - the ledger's events carry the version, the date and the channels shipped; put the

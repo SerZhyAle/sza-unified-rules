@@ -59,8 +59,8 @@ ZCode's own CLI under ZCode's runtime; the same rules apply, and -NoPluginUpdate
 
 When the version was raised and this machine's plugin reached it, the deploy also ships the canon's own release
 package: tools/harness/spec_catalog/ship-package.ps1 records the finished rows of the plan as a shipment on their
-ledger rows and archives the Verified tickets a recorded shipment proves (TASK-FLOW rule 16), passing -KeepCurrent
-so current-next-release stays fixed on 1 rather than advancing on every deploy. Best effort, like the release-ledger steps.
+ledger rows, advances current-next-release by one (TASK-FLOW 0.55 rule 16), and archives the Verified tickets a
+recorded shipment proves. Best effort, like the release-ledger steps.
 
 Exit codes: 0 = pushed, or nothing to push; 1 = gate failed, the version bump failed, a git step
 failed, or a new path at the repo root (without -AllowNew); 2 = cannot verify (not a repo, gate script
@@ -585,15 +585,15 @@ if ($bumpedVersion -and $cacheState -in @('updated', 'current')) {
     # The history row of RELEASES.md says which tickets the version carries.
     if ($tickets.Count -gt 0) { $publishArgs += @('-Note', (@($tickets | ForEach-Object { $_.id }) -join ', ')) }
     $null = Invoke-ReleaseLedgerStep -Root $root -Arguments $publishArgs
-    # TASK-FLOW rule 16, steps 2 and 3: this deploy released everything finished in the tree, so the ready rows
-    # leave the plan and the verified tickets leave the ledger; -KeepCurrent keeps current-next-release fixed on 1
-    # rather than advancing on every deploy. Best effort like the ledger steps: a problem warns and never changes
+    # TASK-FLOW 0.55 rule 16, steps 2 and 3: this deploy released everything finished in the tree, so the ready rows
+    # leave the plan, current-next-release advances by 1, and the verified tickets leave the ledger. Best effort like
+    # the ledger steps: a problem warns and never changes
     # the exit code. The project root is pinned for the child, because the harness would otherwise take the first
     # profile above the caller's working directory.
     $prevProjectRoot = $env:SZA_PROJECT_ROOT
     try {
         $env:SZA_PROJECT_ROOT = $root
-        $null = Invoke-ReleaseLedgerStep -Root $root -Label 'ship-package' -ScriptRel 'tools\harness\spec_catalog\ship-package.ps1' -Arguments @('-Version', $bumpedVersion, '-KeepCurrent')
+        $null = Invoke-ReleaseLedgerStep -Root $root -Label 'ship-package' -ScriptRel 'tools\harness\spec_catalog\ship-package.ps1' -Arguments @('-Version', $bumpedVersion)
     }
     finally { $env:SZA_PROJECT_ROOT = $prevProjectRoot }
 }

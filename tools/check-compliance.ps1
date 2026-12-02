@@ -11,7 +11,8 @@ Groups:
   RULES  the agent-rules file: canon pointer, no restatement, no self-declared fork
   MEM    an agent-memory index on disk stays within the 200 lines / 8,000 chars that are loaded (MEM01, advisory)
   CI     workflows holding a write token or a secret pin third-party actions by commit (CI01, advisory)
-  REL    release scripts with console-input markers (REL01, advisory)
+  REL    release scripts with console-input markers (REL01, advisory); release queue sequential release marker
+         consistency (REL02, advisory, TASK-FLOW 0.55 rule 14)
   HOOK   the enforcement layer: every registered hook is in the inventory table
   LAY    layout, ledger, and public-vs-local repository contents boundary (LAY07, REPO-LAYOUT 0.12 rule 8)
   FLOW   the task flow stands: profile, ledger, launcher (FLOW01-FLOW03, advisory, off unless -CheckTaskFlow;
@@ -746,6 +747,90 @@ try {
                 Add-Finding -Id 'SZA-REL01' -Severity 'warn' -Path $f -Line $hit.LineNumber `
                     -Message "release script contains a console-input marker: $($hit.Matches[0].Value)" `
                     -Fix 'Provide a non-interactive path for an owner-approved release while preserving the release safety checks.'
+            }
+        }
+    }
+
+    # SZA-REL02 - release queue sequential release marker consistency (TASK-FLOW 0.55 rule 14).
+    # Reads directly from disk (queue/done/ledger files may be gitignored in public repos or local in canon-home).
+    # Accepts any positive integer marker >= highest_shipped + 1 (including owner-declared starting numbers like 50).
+    if (Test-Enabled 'SZA-REL02') {
+        $queueRel = 'PLAN/RELEASE_QUEUE.md'
+        $doneRel = 'PLAN/RELEASE_QUEUE_DONE.md'
+        $journalRelRel = 'PLAN/spec-catalog.jsonl'
+        $archiveRelRel = 'PLAN/spec-catalog-archive.jsonl'
+        if (Test-RepoPath '.sza-profile.json') {
+            try {
+                $relProf = Get-Content -LiteralPath (Join-RepoPath '.sza-profile.json') -Raw | ConvertFrom-Json
+                if ($relProf.PSObject.Properties['paths'] -and $null -ne $relProf.paths) {
+                    $pObj = $relProf.paths
+                    if ($pObj.PSObject.Properties['releaseQueue'] -and $pObj.releaseQueue -is [string] -and $pObj.releaseQueue.Trim()) { $queueRel = $pObj.releaseQueue.Trim() }
+                    if ($pObj.PSObject.Properties['releaseQueueDone'] -and $pObj.releaseQueueDone -is [string] -and $pObj.releaseQueueDone.Trim()) { $doneRel = $pObj.releaseQueueDone.Trim() }
+                    if ($pObj.PSObject.Properties['journal'] -and $pObj.journal -is [string] -and $pObj.journal.Trim()) { $journalRelRel = $pObj.journal.Trim() }
+                    if ($pObj.PSObject.Properties['journalArchive'] -and $pObj.journalArchive -is [string] -and $pObj.journalArchive.Trim()) { $archiveRelRel = $pObj.journalArchive.Trim() }
+                }
+            }
+            catch { }
+        }
+        $queueFull = Join-RepoPath $queueRel
+        if (Test-Path -LiteralPath $queueFull -PathType Leaf) {
+            $highestShipped = 0
+            $doneFull = Join-RepoPath $doneRel
+            if (Test-Path -LiteralPath $doneFull -PathType Leaf) {
+                foreach ($dl in (Get-Content -LiteralPath $doneFull -Encoding UTF8)) {
+                    if ($dl -match '^##\s+release\s+(\d+)\b') {
+                        $n = [int]$Matches[1]
+                        if ($n -gt $highestShipped) { $highestShipped = $n }
+                    }
+                }
+            }
+            foreach ($jRel in @($journalRelRel, $archiveRelRel)) {
+                $jFull = Join-RepoPath $jRel
+                if (-not (Test-Path -LiteralPath $jFull -PathType Leaf)) { continue }
+                foreach ($jl in (Get-Content -LiteralPath $jFull -Encoding UTF8)) {
+                    if ($jl -notmatch '"shipments"\s*:') { continue }
+                    try {
+                        $jObj = $jl | ConvertFrom-Json
+                        if ($jObj.PSObject.Properties['shipments'] -and $null -ne $jObj.shipments) {
+                            foreach ($sh in @($jObj.shipments)) {
+                                if ($null -ne $sh -and $sh.PSObject.Properties['release']) {
+                                    $rText = [string]$sh.release
+                                    if ($rText -match '^\d+$') {
+                                        $rn = [int]$rText
+                                        if ($rn -gt $highestShipped) { $highestShipped = $rn }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            $minValid = $highestShipped + 1
+            $markerRaw = $null
+            $markerLine = 0
+            $qLines = @(Get-Content -LiteralPath $queueFull -Encoding UTF8)
+            for ($qi = 0; $qi -lt $qLines.Count; $qi++) {
+                if ($qLines[$qi] -match '^\s*current-(?:next-)?release:\s*(.*)$') {
+                    $markerRaw = $Matches[1].Trim()
+                    $markerLine = $qi + 1
+                    break
+                }
+            }
+            if ($null -eq $markerRaw -or $markerRaw -eq '') {
+                Add-Finding -Id 'SZA-REL02' -Severity 'warn' -Path $queueRel `
+                    -Message "release queue has no current-next-release marker (minimum valid release number is $minValid, highest shipped is $highestShipped)" `
+                    -Fix "Add 'current-next-release: $minValid' to $queueRel (or an owner-declared starting number >= $minValid; TASK-FLOW 0.55 rule 14)."
+            }
+            elseif ($markerRaw -notmatch '^\d+$' -or [int]$markerRaw -lt 1) {
+                Add-Finding -Id 'SZA-REL02' -Severity 'warn' -Path $queueRel -Line $markerLine `
+                    -Message "current-next-release marker '$markerRaw' is not a positive integer (minimum valid release number is $minValid)" `
+                    -Fix "Set 'current-next-release: $minValid' in $queueRel (TASK-FLOW 0.55 rule 14)."
+            }
+            elseif ([int]$markerRaw -lt $minValid) {
+                Add-Finding -Id 'SZA-REL02' -Severity 'warn' -Path $queueRel -Line $markerLine `
+                    -Message "current-next-release is $markerRaw, below highest shipped + 1 ($minValid; highest shipped is $highestShipped)" `
+                    -Fix "Advance current-next-release to at least $minValid with release-queue.ps1 -SetCurrent $minValid (TASK-FLOW 0.55 rule 14)."
             }
         }
     }
