@@ -114,6 +114,17 @@ build without it (§1 safety levers). The writer refuses a dirty tree and writes
 requires the version to match the tag, the judged commit to be HEAD or an ancestor of the tag, and nothing
 outside `release-verdicts/` to have changed since, so any later edit voids the verdict.
 
+**Reuse unchanged capture and device-walk evidence on a republication.** When a republication or small
+non-visual release follows a verified pass whose covered UI, `ICON-SET` glyphs, layouts, shown strings,
+and device conditions did not change ([TESTING_AND_QA.md](TESTING_AND_QA.md) §5), do not repeat full help
+or store screenshot captures or multi-hour device walks. Verify with
+`git diff --stat <prior judged commit> HEAD -- <covered paths>`, record the diff reason in the release
+evidence, and bind the new version's `inputsHash` through the hash-bound carry-forward attestation of
+`CONTEXT-HELP` 0.8 and `PRODUCT-IDENTITY` 0.10 so static freshness gates stay green (re-capturing only any
+changed surface or locale slice). Binary and artifact version verification (`BUILD-EVIDENCE`) still runs
+against the new release build, and missing, corrupted, sentinel, or visually changed captures are never
+waived.
+
 ### Contract gate (the same shape, for what binds other products)
 
 A release also carries the product's **shared contracts**, and they fail the same way a verdict does -

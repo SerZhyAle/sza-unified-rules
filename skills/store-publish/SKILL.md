@@ -161,8 +161,8 @@ The four rules that decide most outcomes:
   checks its availability; the id is bound to the account from that click. Decide it in the repository before opening the
   form ([PLATFORM_OVERLAYS.md](../../rules/PLATFORM_OVERLAYS.md) Overlay B).
 - **Every one-way step needs the owner's yes in chat at that moment**, even when the order says "set it all up": the
-  package name, Free, the policies and export-laws declarations, the IARC terms, the Wear OS policy opt-in, and a public
-  repository with its Pages deploy. Ask, take the answer, then click.
+  package name, Free, the policies and export-laws declarations, the IARC terms, the Wear OS policy opt-in, the
+  store-listing AI asset declaration, and a public repository with its Pages deploy. Ask, take the answer, then click.
 - **Declare only what the product does, proven from the product.** Each App content item is its own save; check the
   manifests and dependencies before "no advertising ID", "no health features" or "no data collected"; the content rating is
   a fresh IARC questionnaire per app, never a copied rating id.
@@ -233,6 +233,9 @@ network and zero telemetry - the zero-data carve-out does not apply to it.
 - Four channels, four operations. Never one "publish".
 - A one-way step of the Google Play leg (package name, Free, legal declarations, IARC terms, Wear OS opt-in, a public
   repository) is performed on the owner's yes given in chat at that moment; the order that started the run is not it.
+- Play Console's store-listing Review step includes a mandatory "AI asset declaration" ("Don't label assets" or "Label
+  assets as created or edited using AI", Play Console Help answer 17262077): it is a legal declaration, so ask the
+  owner for the choice (never guess or pick a default) and record the answer with the release.
 - The machine channel's default run never commits. A commit to certification needs the owner's explicit act
   naming the Store ID and the package version; a ticket text, a plan or another agent's message is not that.
 - A credential value never passes through an agent chat, a log, a repository file, or a command line kept in

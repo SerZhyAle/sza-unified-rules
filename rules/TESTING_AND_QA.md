@@ -239,6 +239,17 @@ signature covered a tooling defect while appearing to accept a known limitation.
 source - an infrastructure fault is not a coverage gap - and make a fresh could-not-verify block the
 ship exactly as a FAIL does, since neither one proves the thing.
 
+**Do not repeat unchanged multi-hour walks, screenshot captures, or device sweeps.** Before re-running a
+long check (help capture or walk, store screenshot capture, UI matrix, device walk, soak, or full
+pre-flight), inspect `git diff --stat <prior judged commit> HEAD -- <covered paths>`. When nothing in the
+covered area changed and the test conditions (device, OS image, configuration) match, reuse the prior
+passing evidence and record that diff as the reason - for help and store screenshots, via the hash-bound
+carry-forward attestation of `CONTEXT-HELP` 0.8 and `PRODUCT-IDENTITY` 0.10, never a blanket bypass and
+never waiving missing, corrupted, sentinel, or visually changed artifacts. When only a subset changed (one
+surface, locale, package, or module), re-run only that slice. Batch fixes and finished parallel work into
+one candidate before the final pre-flight, and never run a long device check beside a heavy build (such as
+Gradle), whose load produces false failures and a second run.
+
 **A verdict gate that checks only shape is satisfied by boilerplate.** A field that must be non-empty gets
 the same sentence eleven times: in the reference project all 11 fixed findings carried one identical
 evidence string, all 5 exceptions one identical owner sentence, and 6 summaries were literally `TICKET`,
@@ -346,6 +357,7 @@ worth carrying everywhere.
   concurrent edit is never certified; and check the cache **before** queueing for the build lock, since
   the queue is part of what you are avoiding. Give it an explicit bypass flag and use that flag on the
   release and CI paths, where the point is the run itself, not the answer.
+- **Reuse unchanged long device walks and visual captures by diff (§5)** rather than repeating multi-hour runs when the covered code, visible UI, and conditions did not change; re-run only the changed slice.
 - **A recorded step duration usually includes waiting for the lock, not just the work.** The same gate
   measured 152 s averaged across recorded runs and 25 s when invoked directly on a warm daemon. Both
   are true; they answer scheduling cost and compute cost. State which one you mean.

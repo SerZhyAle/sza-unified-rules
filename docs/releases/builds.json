@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1202.3",
-      "builtAt": "2026-12-02T22:22:18+01:00",
-      "note": "CANONR-0294, CANONR-0298, CANONR-0299, CANONR-0300, CANONR-0301, CANONR-0302, CANONR-0303: Accept open contract proposals and deploy canon"
+      "version": "2026.1203.1",
+      "builtAt": "2026-12-03T01:42:14+01:00",
+      "note": "CANONR-0304, CANONR-0305, CANONR-0306: Play Console AI asset declaration and artwork rules"
     }
   ]
 }

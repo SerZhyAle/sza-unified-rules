@@ -143,6 +143,15 @@ refuses a dirty tree and writes nothing on red; the checker needs the judged com
 tag and nothing outside `release-verdicts/` changed since). Rules:
 [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2.
 
+**Unchanged captures and long device checks:** before starting a help screenshot capture, store screenshot
+capture, UI matrix, or multi-hour device walk on a republication or narrow fix, run
+`git diff --stat <prior judged commit> HEAD -- <covered paths>`. If nothing visible or covered changed
+and device/OS conditions match, reuse the prior passing evidence with that diff recorded as the reason and
+bind the new version's `inputsHash` via the hash-bound carry-forward attestation (`CONTEXT-HELP` 0.8,
+`PRODUCT-IDENTITY` 0.10) instead of re-capturing everything; when only one surface, locale, or module
+changed, re-run only that slice. Batch fixes before the final pre-flight, and never run a long device
+check beside a heavy build (such as Gradle).
+
 Check every channel credential that has a fixed lifetime against its recorded rotation date (Phase 8).
 
 For a Microsoft Store product, before the tag run the shared read-only preflight when its machine channel is

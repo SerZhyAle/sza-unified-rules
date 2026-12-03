@@ -10,7 +10,9 @@ import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from fnmatch import fnmatchcase
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 
@@ -31,7 +33,7 @@ LOCAL_IGNORE = [
 # --init-local writes them into a new local corpus; every local corpus also applies them whatever its config says,
 # so a corpus created before a pattern existed does not turn red the first time a pass writes such a file.
 TICKET_ARTIFACT_IGNORE = [
-    {"pattern": f"PLAN/{home}*/{folder}/*",
+    {"pattern": f"PLAN/{home}*/{folder}/**",
      "reason": f"{'Archived t' if home else 'T'}icket {folder} files are owned by the ticket ledger record, not "
                "independently maintained documents."}
     for home in ("", "DONE/") for folder in ("attachments", "evidence", "research")
@@ -95,6 +97,31 @@ def links(text):
         yield match[1], True
 
 
+def matches_pattern(name, pattern):
+    if "**" not in pattern:
+        return Path(name).match(pattern)
+    parts = PurePosixPath(name).parts
+    tokens = tuple(part for part in pattern.replace("\\", "/").split("/") if part)
+
+    @lru_cache(maxsize=None)
+    def match_from(pi, ti):
+        while ti < len(tokens):
+            token = tokens[ti]
+            if token == "**":
+                while ti + 1 < len(tokens) and tokens[ti + 1] == "**":
+                    ti += 1
+                if ti == len(tokens) - 1:
+                    return pi < len(parts)
+                return any(match_from(k, ti + 1) for k in range(pi, len(parts) + 1))
+            if pi >= len(parts) or not fnmatchcase(parts[pi], token):
+                return False
+            pi += 1
+            ti += 1
+        return pi == len(parts)
+
+    return match_from(0, 0)
+
+
 def inventory(root, config):
     files = set()
     for item in config["roots"]:
@@ -108,7 +135,7 @@ def inventory(root, config):
     for ignore in ignores:
         if not ignore.get("reason"):
             raise ValueError("Ignore entry needs a reason")
-        files = {f for f in files if not Path(f).match(ignore["pattern"])}
+        files = {f for f in files if not matches_pattern(f, ignore["pattern"])}
     return files
 
 
@@ -159,7 +186,7 @@ def check_corpus(root, config_path, register=False, render=False, warnings=None)
             raise ValueError("Generated entry needs a pattern, generator and check as non-empty strings")
 
     def is_generated(name):
-        return any(Path(name).match(entry["pattern"]) for entry in generated)
+        return any(matches_pattern(name, entry["pattern"]) for entry in generated)
 
     registry = root / config["registry"]
     files = inventory(root, config)

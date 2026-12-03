@@ -267,10 +267,10 @@ questionnaire left a stray character in it; only a triple-click, Delete and a re
      flags show only in the listing editor, not at create-app. After the first listing save, read the editor for "App quality
      guidance" lines; a save of a clean text makes them disappear, and the replacement wording is the owner's to choose, so
      ask it with the other open inputs.
-   - "Save as draft" (Next belongs to the review step).
+   - "Save as draft" (Next belongs to the review step, which requires the mandatory AI asset declaration - see section 8).
    - Languages: the language chip, Manage languages, search and tick each shipped locale (`ru-RU`, `uk` on the reference
      product), Apply; fill each language's name, short and full description, "Next language", Save as draft. Graphics fall
-     back to the default language. One "Save as draft" saves every language at once. A translated listing inherits the default
+     back to the default language unless a translation holds its own copies (section 8). One "Save as draft" saves every language at once. A translated listing inherits the default
      language's screenshots, and the first edit copies them into that language (on the Tourist_mob run, 10 / 8 in `ru-RU`
      and `uk`, which blocked every save). Removing them returns the language to inheritance; uploading the language's own
      files then replaces the inherited set. Give localized captures distinct file names (`ru_01_<name>.png`,
@@ -426,11 +426,23 @@ console UI instead of guessing URLs, and read typed field values back before sav
 
 - **Browser safety boundary:** never read cookies or stored passwords, and never accept or toggle the remote-debugging
   Allow prompt yourself. Stop immediately at a password, 2FA, OAuth consent, or payment form.
-- **AAB over the 10 MB `file_upload` cap:** `file_upload` refuses files larger than 10 MB per call. Split the signed
-  `.aab` locally into parts under 10 MB, inject one hidden `<input type="file">` per part into the page, fill each part
-  with `file_upload`, join the parts in page JS into one `File`, verify its SHA-256 via `crypto.subtle.digest` against
-  the local `.aab` hash, and pass the joined `File` to the console's `.aab` `<input type="file">` via `DataTransfer`
-  plus a dispatched `change` event.
+- **AAB upload via `file_upload` (direct vs over 10 MB):** when the signed `.aab` is under 10 MB, `file_upload` carries
+  it directly into the release page's `.aab` `<input type="file">` in one call. Over 10 MB, `file_upload` refuses the
+  call: split the signed `.aab` locally into parts under 10 MB, inject one hidden `<input type="file">` per part into
+  the page, fill each part with `file_upload`, join the parts in page JS into one `File`, verify its SHA-256 via
+  `crypto.subtle.digest` against the local `.aab` hash, and pass the joined `File` to the console's `.aab`
+  `<input type="file">` via `DataTransfer` plus a dispatched `change` event.
+- **Asset side panel slot binding:** an upload into the asset side panel attaches to the slot whose "Add assets" button
+  opened it. Expand and click the target slot's own visible "Add assets" button before calling `file_upload` on the side
+  panel's input (consistent with section 3 steps 5-6).
+- **Listing artwork across every language:** a listing translation can hold its own icon and feature graphic copies (and
+  miss phone screenshots) instead of falling back to the default language. On an artwork release, inspect and replace the
+  icon and feature graphic in every listing language, not only the default one, and check phone screenshots per
+  language.
+- **AI asset declaration (store-listing Review step):** saving the default store listing stops at a Review step with a
+  mandatory "AI asset declaration" ("Don't label assets" or "Label assets as created or edited using AI", Play Console
+  Help answer 17262077). It is a legal declaration: ask the owner for the choice (never guess or pick a default), select
+  the owner's answer before finishing the Review step, and record the answer with the release.
 - **Loading a local JSON (multi-language listing texts):** inject a hidden `<input type="file">`, fill it with
   `file_upload`, and read it in the page with `FileReader` rather than inlining large multi-locale payloads.
 - **Filling Angular fields:** set the value through the native `HTMLInputElement` or `HTMLTextAreaElement` `value`

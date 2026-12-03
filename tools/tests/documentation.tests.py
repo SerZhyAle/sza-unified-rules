@@ -260,17 +260,32 @@ class Documents(unittest.TestCase):
         (self.root / "dev/map.md").touch()
         ticket = self.root / "PLAN/CANONR-0001_ticket"
         archived = self.root / "PLAN/DONE/CANONR-0002_done"
-        for folder in (ticket / "evidence", ticket / "research", archived / "evidence", archived / "research"):
+        for folder in (ticket / "attachments/sub", ticket / "evidence", ticket / "research/sub/deep",
+                       archived / "evidence/catalog-lag-fixture/_meta",
+                       archived / "evidence/catalog-lag-fixture/package-versioning",
+                       archived / "research"):
             folder.mkdir(parents=True)
         (self.root / "dev/note.md").write_text("# Note\n")
         self.assertEqual(self.check(register=True, render=True)[0], [])
+        (ticket / "attachments/sub/note.md").write_text("# Nested attachment\n")
         (ticket / "evidence/log.md").write_text("# Evidence log\n")
         (ticket / "research/draft.md").write_text("# Draft\n")
+        (ticket / "research/sub/deep/notes.md").write_text("# Nested research\n")
         (archived / "evidence/log.md").write_text("# Archived log\n")
+        (archived / "evidence/catalog-lag-fixture/_meta/REGISTRY.md").write_text("# Registry\n")
+        (archived / "evidence/catalog-lag-fixture/package-versioning/README.md").write_text(
+            "# Fixture\n[Versioning](../_meta/VERSIONING.md)\n")
         (archived / "research/notes.md").write_text("# Archived notes\n")
         self.assertEqual(self.check()[0], [])
+        self.assertTrue(DOCS.matches_pattern("PLAN/DONE/t/evidence/a/b.md", "PLAN/DONE/*/evidence/**"))
+        self.assertFalse(DOCS.matches_pattern("PLAN/DONE/t/evidence", "PLAN/DONE/*/evidence/**"))
+        self.assertTrue(DOCS.matches_pattern("PLAN/a/b/README.md", "PLAN/**/README.md"))
+        self.assertTrue(DOCS.matches_pattern("PLAN/README.md", "PLAN/**/README.md"))
+        self.assertTrue(DOCS.matches_pattern("PLAN/DONE/t.md", "PLAN/DONE/*.md"))
         (ticket / "VENUES.md").write_text("# Venues\n")
         self.assertFailure("PLAN/CANONR-0001_ticket/VENUES.md: missing registry entry")
+        (archived / "plan.md").write_text("# Archived plan\n")
+        self.assertFailure("PLAN/DONE/CANONR-0002_done/plan.md: missing registry entry")
 
 
 if __name__ == "__main__":
