@@ -3,14 +3,14 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.3, draft |
+| Version | 0.4, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
 ## What this repo is, and is not
 
 This repository offers no command of its own and runs no first instance, so rules 1 to 17 (the command line, the
-request-response profile, the risk gate, the base verbs) and cases C1 to C20 bind the products that adopted the
+request-response profile, the risk gate, the base verbs) and cases C1 to C24 bind the products that adopted the
 contract and do not apply here. What binds the canon is the reader side: rule 18 (the manifest, its members, "a
 reader ignores one it does not know"), item R.1 of 0.2 (one manifest per program) and rule 20 (the manifests are
 the discovery interface, and a tool that lists the commands of every product reads only those). The canon's duty

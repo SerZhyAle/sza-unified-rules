@@ -596,6 +596,22 @@ function Get-AgentTicketLiveness {
     return 'foreign-stale'
 }
 
+function Get-AgentProcessStartInfo {
+    param([int]$ProcessId, $Process)
+    $started = $null
+    try { $started = $Process.StartTime } catch { $started = $null }
+    if ($null -ne $started) {
+        return @{ alive = $true; startTime = $started; exact = $true }
+    }
+    try {
+        $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -Property CreationDate -ErrorAction Stop
+        if ($null -eq $cim) { return @{ alive = $false; startTime = $null; exact = $false } }
+        if ($null -ne $cim.CreationDate) { return @{ alive = $true; startTime = [DateTime]$cim.CreationDate; exact = $false } }
+    }
+    catch { }
+    return @{ alive = $true; startTime = $null; exact = $false }
+}
+
 function Test-AgentTicketProcessAlive {
     <#
     .SYNOPSIS
@@ -636,15 +652,19 @@ function Test-AgentTicketProcessAlive {
     $process = Get-Process -Id $ticketPid -ErrorAction SilentlyContinue
     if (-not $process) { return $false }
 
-    $started = $null
-    try { $started = $process.StartTime } catch { $started = $null }
+    $info = Get-AgentProcessStartInfo -ProcessId $ticketPid -Process $process
+    if (-not $info.alive) { return $false }
+    $started = $info.startTime
     if ($null -eq $started) { return $true }
 
     $expectedTicks = 0
     if ($Ticket.PSObject.Properties.Name -contains 'procStart' -and $Ticket.procStart) {
         $expectedTicks = [int64]$Ticket.procStart
     }
-    if ($expectedTicks -gt 0) { return ([int64]$started.Ticks -eq $expectedTicks) }
+    if ($expectedTicks -gt 0) {
+        if ($info.exact) { return ([int64]$started.Ticks -eq $expectedTicks) }
+        return ([Math]::Abs([int64]$started.Ticks - $expectedTicks) -lt 20000000L)
+    }
 
     if ($Ticket.PSObject.Properties.Name -contains 'enqueuedAt' -and $Ticket.enqueuedAt) {
         $writtenAt = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Ticket.enqueuedAt).LocalDateTime
@@ -1815,16 +1835,13 @@ function Get-AgentLockStatus {
         $proc = Get-Process -Id ([int]$raw.pid) -ErrorAction SilentlyContinue
         $alive = $false
         if ($proc) {
-            try {
-                # StartTime match defends against PID reuse (a dead build's PID recycled by an
-                # unrelated later process would otherwise look "alive").
-                $alive = ($proc.StartTime.Ticks -eq [int64]$raw.procStart)
-            }
-            catch {
-                # Some processes deny StartTime (cross-session/elevated) - treat as alive rather
-                # than force-clearing a lock we can't actually disprove.
-                $alive = $true
-            }
+            # StartTime match (with Win32_Process.CreationDate fallback when StartTime is denied)
+            # defends against PID reuse by system/elevated processes such as svchost.
+            $info = Get-AgentProcessStartInfo -ProcessId ([int]$raw.pid) -Process $proc
+            if (-not $info.alive) { $alive = $false }
+            elseif ($null -eq $info.startTime) { $alive = $true }
+            elseif ($info.exact) { $alive = ($info.startTime.Ticks -eq [int64]$raw.procStart) }
+            else { $alive = ([Math]::Abs([int64]$info.startTime.Ticks - [int64]$raw.procStart) -lt 20000000L) }
         }
         $result.ProcessAlive = $alive
         $result.Stale = (-not $alive) -or ($ageSeconds -gt ($StaleMinutes * 60))

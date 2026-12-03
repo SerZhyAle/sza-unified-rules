@@ -199,6 +199,12 @@ try {
         $claudeAgent = [pscustomobject]@{ name = 'claude'; promptForm = 'slash'; contractFile = 'CLAUDE.md' }
         $p4 = Get-PqAgentPrompt -Agent $claudeAgent -RepoPath $rArea
         Assert ($p4.ok -and $null -eq $p4.template) "slash agent should still return null template"
+
+        $rFwd = Join-Path $scratch 'pq-forwarder'
+        Write-Utf8 (Join-Path $rFwd '.sza-profile.json') '{"runner":{"promptTemplate":"/spec-all {Id}"}}'
+        Write-Utf8 (Join-Path $rFwd '.claude/commands/spec-all.md') "---`nmetadata:`n  forwards_to: sza:spec-all`n---`nstub`n"
+        $p5 = Get-PqAgentPrompt -Agent $codex -RepoPath $rFwd
+        Assert ($p5.ok -and $p5.template -match 'skills/spec-all/SKILL\.md' -and $p5.template -match 'as the command /sza:spec-all would, with this argument string: \{id\}') "forwarder stub should unwrap to skills/spec-all/SKILL.md: $($p5.template)"
     }
 }
 finally {

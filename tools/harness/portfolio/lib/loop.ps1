@@ -261,7 +261,20 @@ function Test-PqProcessAlive([int]$ProcessId, $StartedAt) {
     if ($ProcessId -le 0) { return $false }
     $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if ($null -eq $p) { return $false }
-    return (-not $StartedAt -or $p.StartTime.ToUniversalTime().ToString('o') -ceq $StartedAt)
+    if (-not $StartedAt) { return $true }
+    $started = $null
+    try { $started = $p.StartTime } catch { $started = $null }
+    if ($null -ne $started) { return ($started.ToUniversalTime().ToString('o') -ceq $StartedAt) }
+    try {
+        $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -Property CreationDate -ErrorAction Stop
+        if ($null -eq $cim) { return $false }
+        if ($null -ne $cim.CreationDate) {
+            $expectedUtc = [DateTimeOffset]::Parse([string]$StartedAt, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+            return ([Math]::Abs((([DateTime]$cim.CreationDate).ToUniversalTime() - $expectedUtc).TotalSeconds) -lt 2)
+        }
+    }
+    catch { }
+    return $true
 }
 
 # The owners of these files are processes, not agent sessions: the dispatcher lives for the whole run, and the pass it

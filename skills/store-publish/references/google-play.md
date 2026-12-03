@@ -352,8 +352,12 @@ release.
 
 1. **Bind the release.** The owner must have ordered this exact release. Require a written pre-flight PASS for the
    version and each artifact, the frozen application id and upload signer, monotonic version codes, no reach regression,
-   the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. Identify the exact signed AAB and
-   localized release notes from the release's own sources. A missing input or an unproven check stops the upload.
+   the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any module declaring
+   `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any
+   Wear OS bundle (exit 1 stops the upload on WO-V15 violations; for visual frame proof without a full build, use the
+   resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`). Identify the
+   exact signed AAB and localized release notes from the release's own sources. A missing input or an unproven check
+   stops the upload.
 2. **Bind access and check the publisher.** Use a service account authorized to upload and commit for every target app.
    The shared release probe and new or updated publishers use `SZA_PLAY_SERVICE_ACCOUNT_JSON` to locate the key file
    outside every repository. Keep key contents out of logs and commits. A successful track read establishes read access
@@ -421,7 +425,8 @@ phone `production`, `wear:production`, 13 listing languages, new graphics, and t
 20 changes, plus the watch face in its own console app in the same sitting.
 
 Apply the same [release](../../release/SKILL.md) pre-flight and `GOOGLE-PLAY` rules as section 7: bind the exact release
-and artifacts first, serialize against any concurrent API edit (`GOOGLE-PLAY` rule 19 / section 8A), navigate the
+and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any Wear `.aab`,
+serialize against any concurrent API edit (`GOOGLE-PLAY` rule 19 / section 8A), navigate the
 console UI instead of guessing URLs, and read typed field values back before saving (section 3).
 
 - **Browser safety boundary:** never read cookies or stored passwords, and never accept or toggle the remote-debugging

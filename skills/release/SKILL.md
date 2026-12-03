@@ -161,6 +161,14 @@ version to [Store-Preflight.ps1](../../tools/Store-Preflight.ps1); the invocatio
 preflight on a state or data problem; exit 2 means the Store step is manual and the release can continue.
 The submission-channel contract proposal remains pending and unverified.
 
+For an Android product with a Wear OS module declaring `android.hardware.type.watch`, run
+[check-wear-splash.ps1](../../tools/check-wear-splash.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-splash.ps1 -RepoRoot <repo>`)
+before uploading any bundle. It checks Wear App Quality requirement WO-V15 statically in under a second:
+pre-31 `android:windowBackground` drawing the 48x48 dp launcher icon on black, explicit `values-v31` black
+`android:windowSplashScreenBackground` plus launcher-icon `android:windowSplashScreenAnimatedIcon` (or `Theme.SplashScreen`),
+and `setTheme` / `installSplashScreen` before `super.onCreate`. Exit 1 blocks the release; watchface modules without
+a `LAUNCHER` activity are skipped cleanly.
+
 Handle environment blockers the gate itself trips on (a running tray app can lock the output exe and kill the
 build) - and restore what you stopped.
 

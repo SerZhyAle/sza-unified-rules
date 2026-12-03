@@ -231,3 +231,52 @@ function Write-FeatureLines {
     [System.IO.File]::WriteAllText($tmp, $payload, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
+
+function Get-FlavorMatrixFlags {
+    <#
+    .SYNOPSIS
+        flag name -> the flavors it is ON in, read from the generated flavor matrix (S1929).
+    .DESCRIPTION
+        docs/FLAVOR_MATRIX.md is generated from the productFlavors block and is the only permitted
+        source for this grid: CLAUDE.md forbids restating it from memory after S1392, where a
+        summary in a prompt claimed `lite` had no audio and four documents followed it.
+
+        The column order is read from the table's own header rather than assumed, so the parser
+        does not silently transpose if a flavor is ever added or reordered.
+
+        A cell is ON when it carries `[+]`. The trailing asterisk in `[+]*` / `[-]*` means the
+        value was inherited from defaultConfig rather than declared by the flavor (see the file's
+        own legend) - that is a fact about where the value came from, not about what it is.
+
+        Returns an empty hashtable when the matrix cannot be read; the caller decides what that
+        means rather than having a guess made for it here.
+    #>
+    param([Parameter(Mandatory)][string]$MatrixPath)
+
+    $flags = @{}
+    if (-not (Test-Path -LiteralPath $MatrixPath)) { return $flags }
+
+    $columns = @()
+    foreach ($line in (Get-Content -LiteralPath $MatrixPath -Encoding UTF8)) {
+        if ($line -notmatch '^\s*\|') { continue }
+        $cells = @($line.Trim().Trim('|').Split('|') | ForEach-Object { $_.Trim() })
+        if ($cells.Count -lt 2) { continue }
+
+        if ($columns.Count -eq 0) {
+            # The header is the first table row whose leading cell is the flag column's title.
+            if ($cells[0] -eq 'Flag') { $columns = @($cells[1..($cells.Count - 1)]) }
+            continue
+        }
+        if ($cells[0] -match '^:?-{2,}') { continue }   # the alignment row
+
+        $name = $cells[0].Trim('`')
+        if ($name -notmatch '^[A-Z][A-Z0-9_]*$') { continue }
+
+        $on = @()
+        for ($i = 0; $i -lt $columns.Count -and ($i + 1) -lt $cells.Count; $i++) {
+            if ($cells[$i + 1] -like '*[[]+]*') { $on += $columns[$i] }
+        }
+        $flags[$name] = $on
+    }
+    return $flags
+}

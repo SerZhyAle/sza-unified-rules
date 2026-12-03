@@ -8,6 +8,7 @@
 [CmdletBinding()]
 param(
     [switch] $Check,
+    [switch] $MapOnly,
     [string] $RepoRoot = ''
 )
 
@@ -150,6 +151,13 @@ try {
         }
     }
     $mapContent = $map.ToString()
+    if ($MapOnly) {
+        $mapDrift = Set-GeneratedFile -Path (Join-Path $RepoRoot 'docs/DOCS_MAP.md') -Content $mapContent
+        if ($Check -and $mapDrift) { Write-Host 'Generated document map is stale.' -ForegroundColor Red; exit 1 }
+        $message = if ($Check) { 'Generated document map is current.' } else { 'Generated document map written.' }
+        Write-Host $message -ForegroundColor Green
+        exit 0
+    }
     $sitemap = [System.Text.StringBuilder]::new()
     [void]$sitemap.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
     [void]$sitemap.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">')

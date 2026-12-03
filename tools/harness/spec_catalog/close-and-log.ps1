@@ -186,6 +186,35 @@ $pwshExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
     'pwsh'
 }
 
+# Validate the identical record before the status or any log is changed.
+if (-not $SkipFuncLog -and $FuncOp -and $FuncDesc) {
+    $slug = ($FeatName.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+    $slugParts = @($slug -split '-' | Where-Object { $_ })
+    if ($slugParts.Count -gt 8) { $slugParts = $slugParts[0..7] }
+    $slug = ($slugParts -join '-'); if (-not $slug) { $slug = 'item' }
+    # S0665: the record id prefix is the AREA slug, not the spec id. validate.ps1
+    # rejects 's####.' prefixes (a spec id is not an area). Mirror all_features/add.ps1's
+    # '<area>.<feature>' kebab contract by slugifying -FeatArea the same way as the feature.
+    $areaSlug = ($FeatArea.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+    $recId = if ($FeatId) { $FeatId } else { "$areaSlug.$slug" }
+    # Named $recStatus, not $status: PowerShell variable names are case-insensitive, so a
+    # local $status would collide with this script's $Status parameter (S1063).
+    $recStatus = if ($FuncOp -eq 'DELETE') { 'removed' } else { 'active' }
+    $addArgs = @{ Id = $recId; Area = $FeatArea; Name = $FeatName; Description = $FuncDesc; Flavors = $FeatFlavors; Spec = $Id; Status = $recStatus; Quiet = $true }
+    if ($FeatNoLegal) { $addArgs.NoLegal = $true }
+    # S2937: passthrough only - add.ps1 -Gate validates the flag names, '+' conjunction and repeats.
+    if ($FeatGate.Trim() -ne '') { $addArgs.Gate = $FeatGate.Trim() }
+
+    $addScript = (Get-SzaHarnessScript 'all_features/add.ps1')
+    $checkArgs = @('-NoProfile', '-File', $addScript, '-Id', $recId, '-Area', $FeatArea,
+        '-Name', $FeatName, '-Description', $FuncDesc, '-Flavors', $FeatFlavors,
+        '-Spec', $Id, '-Status', $recStatus, '-CheckOnly')
+    if ($FeatNoLegal) { $checkArgs += '-NoLegal' }
+    if ($FeatGate.Trim()) { $checkArgs += @('-Gate', $FeatGate.Trim()) }
+    & $pwshExe @checkArgs
+    if ($LASTEXITCODE -ne 0) { Reject 'Feature record was refused; correct the record using the message above.' }
+}
+
 $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
 $doneSteps = New-Object System.Collections.Generic.List[string]
 $failedSteps = New-Object System.Collections.Generic.List[string]
@@ -265,22 +294,6 @@ if (-not $SkipFuncLog -and $FuncOp -and $FuncDesc) {
         # S1072: -FeatName is the name, verbatim. It used to fall back to $FuncDesc cut at 80 chars,
         # which slices mid-word and is never a name - only the caller knows what the feature is called.
         # The pre-flight guarantees -FeatName/-FeatArea are non-empty by the time we get here.
-        $slug = ($FeatName.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
-        $slugParts = @($slug -split '-' | Where-Object { $_ })
-        if ($slugParts.Count -gt 8) { $slugParts = $slugParts[0..7] }
-        $slug = ($slugParts -join '-'); if (-not $slug) { $slug = 'item' }
-        # S0665: the record id prefix is the AREA slug, not the spec id. validate.ps1
-        # rejects 's####.' prefixes (a spec id is not an area). Mirror all_features/add.ps1's
-        # '<area>.<feature>' kebab contract by slugifying -FeatArea the same way as the feature.
-        $areaSlug = ($FeatArea.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
-        $recId = if ($FeatId) { $FeatId } else { "$areaSlug.$slug" }
-        # Named $recStatus, not $status: PowerShell variable names are case-insensitive, so a
-        # local $status would collide with this script's $Status parameter (S1063).
-        $recStatus = if ($FuncOp -eq 'DELETE') { 'removed' } else { 'active' }
-        $addArgs = @{ Id = $recId; Area = $FeatArea; Name = $FeatName; Description = $FuncDesc; Flavors = $FeatFlavors; Spec = $Id; Status = $recStatus; Quiet = $true }
-        if ($FeatNoLegal) { $addArgs.NoLegal = $true }
-        # S2937: passthrough only - add.ps1 -Gate validates the flag names, '+' conjunction and repeats.
-        if ($FeatGate.Trim() -ne '') { $addArgs.Gate = $FeatGate.Trim() }
         & $addScript @addArgs | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "all_features/add.ps1 exited $LASTEXITCODE" }
     }

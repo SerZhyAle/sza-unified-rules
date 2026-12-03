@@ -56,3 +56,11 @@ Read the **exit code**, not the last line: the ratchet verdict prints at the top
 `wearFlavors` deliberately takes no part in the ratchet. It is an added axis, not a reinterpretation
 of `flavors` - which is why shape 3 keeps the full six rather than narrowing the field that the
 ratchet reads.
+
+## Authoring checks
+
+Before writing, `add.ps1` checks the proposed reach against the configured matrix. An ungated
+record must name the full dimension or exactly one flag row; a set shared by several rows needs
+`-Gate` to name the actual flag. A gated set must match the named row or intersection. A declared
+unreadable matrix is refused. `close-and-log.ps1` runs this check before changing the ticket status.
+`validate.ps1 -Gate` prints errors while keeping successful checks quiet.

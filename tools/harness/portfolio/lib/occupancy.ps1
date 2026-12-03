@@ -144,14 +144,26 @@ function Get-PqRepoLocksDir([string]$RepoPath) {
     return (Join-Path $RepoPath $rel)
 }
 
-# A lock's process is alive with the start time the lock recorded. A StartTime the process denies counts as alive, as
-# agent-lock.ps1's own status read does; a lock without procStart is judged by the pid alone.
+# A lock's process is alive with the start time the lock recorded. When Process.StartTime is denied (e.g. a recycled
+# system/elevated PID like svchost), fall back to Win32_Process.CreationDate before counting it as alive; a lock
+# without procStart is judged by the pid alone.
 function Test-PqLockProcessAlive([int]$ProcessId, [long]$ProcStart) {
     if ($ProcessId -le 0) { return $false }
     $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if ($null -eq $proc) { return $false }
     if ($ProcStart -eq 0) { return $true }
-    try { return ($proc.StartTime.Ticks -eq $ProcStart) } catch { return $true }
+    $started = $null
+    try { $started = $proc.StartTime } catch { $started = $null }
+    if ($null -ne $started) { return ($started.Ticks -eq $ProcStart) }
+    try {
+        $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -Property CreationDate -ErrorAction Stop
+        if ($null -eq $cim) { return $false }
+        if ($null -ne $cim.CreationDate) {
+            return ([Math]::Abs(([DateTime]$cim.CreationDate).Ticks - $ProcStart) -lt 20000000L)
+        }
+    }
+    catch { }
+    return $true
 }
 
 # The pass intervals of one repository (TASK-FLOW rule 61, lock evidence): the live pass of the repository lock
@@ -173,7 +185,22 @@ function Get-PqRepoPassIntervals([string]$RepoKey) {
                 $start = [DateTimeOffset]::Parse($since, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
                 $proc = Get-Process -Id $passPid -ErrorAction SilentlyContinue
                 $same = $false
-                if ($null -ne $proc) { try { $same = ([Math]::Abs(($proc.StartTime.ToUniversalTime() - $start).TotalSeconds) -lt 2) } catch { $same = $true } }
+                if ($null -ne $proc) {
+                    $started = $null
+                    try { $started = $proc.StartTime } catch { $started = $null }
+                    if ($null -ne $started) { $same = ([Math]::Abs(($started.ToUniversalTime() - $start).TotalSeconds) -lt 2) }
+                    else {
+                        try {
+                            $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$passPid" -Property CreationDate -ErrorAction Stop
+                            if ($null -eq $cim) { $same = $false }
+                            elseif ($null -ne $cim.CreationDate) {
+                                $same = ([Math]::Abs((([DateTime]$cim.CreationDate).ToUniversalTime() - $start).TotalSeconds) -lt 2)
+                            }
+                            else { $same = $true }
+                        }
+                        catch { $same = $true }
+                    }
+                }
                 if ($same) {
                     $runners.Add($passPid)
                     $intervals.Add(@{ start = $start; end = [DateTime]::UtcNow })

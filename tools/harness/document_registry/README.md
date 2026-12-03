@@ -5,6 +5,12 @@
 invoked by the closure facade whenever a registered document changes. Never hand-edit the two
 generated files.
 
+For a site that maintains its own sitemap, invoke `generate.ps1 -MapOnly` to write only
+`docs/DOCS_MAP.md`, or `generate.ps1 -MapOnly -Check` to check only that map. Neither invocation
+reads, writes, deletes, or validates a sitemap; the site must maintain and check its own sitemap.
+Without `-MapOnly`, generation and `-Check` continue to include the root `sitemap.xml`. Callers
+that invoke the generator automatically must pass the switch too.
+
 ## The model (S1803)
 
 Four sentences, and they are the whole contract:

@@ -1,7 +1,7 @@
 ---
 # Contribution: streamsplayer_mob (overlay B, flavor shape, three packages, LIVE-BROADCAST producer) -> Unified_Rules
-Source repo: P:\ANDROID\StreamsPlayer_mob | Date: 2026-10-02, refreshed 2026-11-13 (S0059), re-synced 2026-11-30 (STRMOB-0230)
-Read: CONTRACTS, PROMOTION (delta re-sync against canon 2026.11.30.2; prior delta 2026-11-27 against 2026.11.27.6, 2026-11-26 against 2026.11.26.9, and full 20-doc re-sync 2026-11-20 against 2026.11.20.4); harness README and spec_catalog SCHEMA; the store-publish skill's Google Play reference; the repository's own stamp, profile, `.git/config`, `.github/workflows/pages.yml`, `docs/play/`, `docs/releases/` and `docs/contracts/`; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/streams_player.md
+Source repo: P:\ANDROID\StreamsPlayer_mob | Date: 2026-10-02, refreshed 2026-11-13 (S0059), re-synced 2026-12-03 (STRMOB-0261)
+Read: AI_USAGE, RELEASE_AND_DISTRIBUTION, TESTING_AND_QA (delta re-sync against canon 2026.12.03.2; prior delta 2026-11-30 against 2026.11.30.2, 2026-11-27 against 2026.11.27.6, 2026-11-26 against 2026.11.26.9, and full 20-doc re-sync 2026-11-20 against 2026.11.20.4); harness README and spec_catalog SCHEMA; the store-publish skill's Google Play reference; the repository's own stamp, profile, `.git/config`, `.github/workflows/pages.yml`, `docs/play/`, `docs/releases/` and `docs/contracts/`; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/streams_player.md
 ---
 
 > **Owner decision, 2026-11-16:** `PLAN/` and its archive are local and ignored (`CLAUDE.md` section 4 item 6, `.gitignore` `/PLAN/`, `git ls-files PLAN` is 0). Earlier statements below that the workspace was tracked or public describe the former 2026-11-13 snapshot.
@@ -129,7 +129,7 @@ Recorded as the owner's session reported it; what the canon session measured its
 ## Deltas by document
 
 ### AI_USAGE.md
-- CONFIRM: section 5 always-loaded rules budget (20,000 budget, 40,000 hard limit) and area-rule split hold (`CLAUDE.md` delegates area detail to 7 `.claude/rules/*.md` files with `paths:` frontmatter; `AGENTS.md` carries the area-rules paragraph).
+- CONFIRM: section 5 always-loaded rules budget (20,000 budget, 40,000 hard limit) and area-rule split hold (`CLAUDE.md` delegates area detail to 7 `.claude/rules/*.md` files with `paths:` frontmatter; `AGENTS.md` carries the area-rules paragraph); `.sza-profile.json` carries no custom runner/model overrides or undocumented compaction keys.
 
 ### CONTRACTS.md
 - CONFIRM: the repo names the catalog in one file (`CLAUDE.md` line 3); 28 pointers in `docs/contracts/` covering 41
@@ -161,7 +161,8 @@ Recorded as the owner's session reported it; what the canon session measured its
 - CONFIRM: fast gates (5 s or less) are listed with measured wall times in `CLAUDE.md` section 5a; `.sza-profile.json`
   declares no `commands.compileCheck` because Android/Gradle has no measured fast compile form between releases, so passes
   record "no compile command" and defer full builds, Gradle unit suites and slow tool self-tests to
-  `tools/release/pre-release-sweep.ps1`.
+  `tools/release/pre-release-sweep.ps1`. Section 5/10 unchanged-capture/walk diff reuse aligns with `CONTEXT-HELP` 0.8 and
+  `PRODUCT-IDENTITY` 0.10 hash-bound carry-forward attestation (not yet wired into `tools/help/assert-help-map.ps1`).
 
 ### SECURITY_AND_PRIVACY.md
 - EXEMPT (`SZA-SEC01`, `SZA-SEC04`): `.sza-canon.json` records dated exemptions for `exchange-core/src/test/resources/device-exchange/tunnel-test.p12` (self-signed `BroadcastTunnelTlsTest` fixture) and `wear/src/test/resources/golden/wear-payload/payload_sync_v1.json` (ported golden v1 fixture from FastMediaSorter whose `sshPrivateKey` stub `b3BlbnNzaA==` decodes to `openssh`, `STRMOB-0209`).

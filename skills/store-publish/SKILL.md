@@ -155,7 +155,7 @@ for the API upload, track, declarations and review alongside the [release](../re
 [section 8](references/google-play.md#8-publishing-a-release-through-play-console-claude-in-chrome) when publishing
 through Play Console in the owner's signed-in Chrome.
 
-The four rules that decide most outcomes:
+The five rules that decide most outcomes:
 
 - **The application id freezes at the create-app form, not at the first upload.** The form asks for the package name and
   checks its availability; the id is bound to the account from that click. Decide it in the repository before opening the
@@ -168,6 +168,9 @@ The four rules that decide most outcomes:
   a fresh IARC questionnaire per app, never a copied rating id.
 - **Navigate the console, never guess a path** - an unknown page redirects to Home - and upload one graphic per call: the
   asset panel's file input takes a single file.
+- **Run the Wear OS splash gate before uploading a watch bundle.** For any Android repo with a module declaring
+  `android.hardware.type.watch`, run [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) and stop on exit 1
+  (Wear App Quality requirement WO-V15, "Missing app icon in splash screen").
 
 ---
 

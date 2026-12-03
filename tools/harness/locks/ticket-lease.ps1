@@ -835,8 +835,18 @@ switch ($Verb) {
                 try {
                     $proc = Get-Process -Id ([int]$lease.pid) -ErrorAction Stop
                     $started = $null
-                    try { $started = $proc.StartTime } catch { }
-                    if ($null -eq $started -or $writtenAt -eq [datetime]::MinValue -or $started -le $writtenAt.AddMinutes(1)) {
+                    $unreadable = $false
+                    try { $started = $proc.StartTime } catch { $started = $null }
+                    if ($null -eq $started) {
+                        try {
+                            $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$([int]$lease.pid)" -Property CreationDate -ErrorAction Stop
+                            if ($null -eq $cim) { $started = [datetime]::MaxValue }
+                            elseif ($null -ne $cim.CreationDate) { $started = [DateTime]$cim.CreationDate }
+                            else { $unreadable = $true }
+                        }
+                        catch { $unreadable = $true }
+                    }
+                    if ($unreadable -or ($null -ne $started -and ($writtenAt -eq [datetime]::MinValue -or $started -le $writtenAt.AddMinutes(1)))) {
                         $processAlive = $true
                     }
                 } catch { }

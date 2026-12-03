@@ -1,4 +1,4 @@
-﻿# The agent of a pass (TASK-FLOW rules 42 and 48; S0016 R9, R17, R26, R27): the first agent of the owner's agentOrder
+# The agent of a pass (TASK-FLOW rules 42 and 48; S0016 R9, R17, R26, R27): the first agent of the owner's agentOrder
 # that may take the ticket, and the machine-wide per-agent hold that makes a spent agent wait while the next one works.
 #
 # Dot-source this file after paths.ps1, registry.ps1, ledger-watch.ps1 and loop.ps1; it defines functions only, sets
@@ -135,6 +135,30 @@ function Get-PqRulesReminder {
     return " $head."
 }
 
+function Get-PqCommandForwardTarget([string]$Path) {
+    if (-not $Path -or -not [IO.File]::Exists($Path)) { return $null }
+    try {
+        $lines = [IO.File]::ReadLines($Path)
+        $idx = 0
+        $inFrontmatter = $false
+        foreach ($line in $lines) {
+            if ($idx -eq 0) {
+                if ($line.Trim() -cne '---') { return $null }
+                $inFrontmatter = $true
+                $idx++
+                continue
+            }
+            if ($idx -ge 40 -or ($inFrontmatter -and $line.Trim() -ceq '---')) { break }
+            if ($line -match '^\s*forwards_to:\s*(?<target>sza:[A-Za-z0-9_-]+)\s*$') {
+                return $Matches['target']
+            }
+            $idx++
+        }
+    }
+    catch { }
+    return $null
+}
+
 function Get-PqAgentPrompt {
     param([Parameter(Mandatory)]$Agent, [Parameter(Mandatory)][string]$RepoPath)
     if ((Get-PqValue $Agent 'promptForm' 'slash') -cne 'file') { return @{ ok = $true; template = $null; why = $null } }
@@ -164,6 +188,16 @@ function Get-PqAgentPrompt {
     }
     $name = $Matches['name']
     $rest = $Matches['rest'].Trim()
+    # Unwrap plugin forwarder stubs (e.g. .claude/commands/spec-all.md with `forwards_to: sza:spec-all`)
+    # so non-Claude agents open the actual skill SKILL.md instead of stopping on the missing Skill tool.
+    $fwd = Get-PqCommandForwardTarget $commandFile
+    if ($fwd) {
+        $fwdFile = Find-PqCommandFile -Template "/$fwd" -Paths $paths
+        if ($fwdFile) {
+            $commandFile = $fwdFile
+            $name = $fwd
+        }
+    }
     $rel = [IO.Path]::GetRelativePath($paths.Root, $commandFile)
     if ([IO.Path]::IsPathRooted($rel) -or $rel.StartsWith('..')) { $rel = $commandFile }
     $rel = $rel.Replace('\', '/')

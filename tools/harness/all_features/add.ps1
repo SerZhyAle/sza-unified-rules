@@ -44,6 +44,7 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'List')] [switch]$ListAreas,
     [switch]$NoLegal,
     [switch]$Quiet,
+    [switch]$CheckOnly,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -92,6 +93,9 @@ if ($ListAreas) {
 $idN = $Id.Trim()
 if ($idN -notmatch '^[a-z0-9]+(?:[-_][a-z0-9]+)*\.[a-z0-9]+(?:[-_][a-z0-9]+)*$') {
     Fail "Invalid -Id '$idN'. Expected kebab '<area>.<feature>' (lowercase)."
+}
+if ($Status -ne 'removed' -and ($idN.Split('.')[0] -match '^s\d{4}$')) {
+    Fail "Invalid -Id '$idN'. Use an area slug instead of a spec id."
 }
 $areaN = $Area.Trim()
 $nameN = $Name.Trim()
@@ -149,6 +153,32 @@ if ($gateN) {
     }
 }
 
+# Judge the proposed record against the same matrix the inventory gate reads.
+$matrixRel = [string](Get-SzaProfileValue 'paths.featureMatrix')
+if ($matrixRel) {
+    $matrixFlags = Get-FlavorMatrixFlags -MatrixPath (Join-Path $repoRoot $matrixRel)
+    if ($matrixFlags.Count -eq 0 -or @(Get-FlavorMatrixColumns -RepoRoot $repoRoot).Count -eq 0) {
+        Fail "Cannot read the declared feature matrix '$matrixRel'. Regenerate it before recording a capability."
+    }
+    $actualSet = (@($flavorList | Sort-Object) -join ',')
+    if ($gateN) {
+        $terms = @($gateN -split '\+')
+        foreach ($term in $terms) {
+            if (-not $matrixFlags.ContainsKey($term)) { Fail "Unknown gate '$term'. Choose a flag from $matrixRel." }
+        }
+        $expectedSet = @($matrixFlags[$terms[0]])
+        foreach ($term in $terms) { $row = $matrixFlags[$term]; $expectedSet = @($expectedSet | Where-Object { $row -contains $_ }) }
+        $expected = (@($expectedSet | Sort-Object) -join ',')
+        if ($actualSet -ne $expected) { Fail "Flavors disagree with gate '$gateN'. Use [$expected] from $matrixRel." }
+    } elseif ($actualSet -ne (@($validFlavors | Sort-Object) -join ',')) {
+        $matches = @($matrixFlags.Keys | Where-Object { (@($matrixFlags[$_] | Sort-Object) -join ',') -eq $actualSet })
+        if ($matches.Count -eq 0) { Fail "Flavors are unexplained. Use the full dimension or a flag row from $matrixRel, and supply -Gate when needed." }
+        if ($matches.Count -gt 1) { Fail "Flavors match multiple flag rows [$($matches -join ', ')]. Supply -Gate with the actual flag from $matrixRel." }
+    }
+} elseif ($gateN) {
+    Fail "A gate requires a feature matrix. Configure paths.featureMatrix before recording this capability."
+}
+
 # EN-only inventory: reject non-ASCII in name/description
 if ((Test-NonAscii $nameN) -or (Test-NonAscii $descN)) {
     Fail "ALL_FEATURES is EN-only: non-ASCII found in -Name/-Description."
@@ -176,6 +206,7 @@ if ($wearFlavorList.Count -gt 0) {
     $record.Insert($record.Keys.Count - 2, $secondary.Name, $wearFlavorList)
 }
 $line = ($record | ConvertTo-Json -Compress -Depth 5)
+if ($CheckOnly) { exit 0 }
 
 # S1537: read -> upsert -> write is one critical section. Serializing only the write would
 # still lose this record - the other writer's snapshot was taken before it existed. Every

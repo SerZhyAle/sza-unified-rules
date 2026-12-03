@@ -222,6 +222,16 @@ try {
     [IO.File]::WriteAllText($lockFile, ([ordered]@{ lockType = 'Build'; pid = $PID; procStart = $me.StartTime.Ticks; acquiredAt = $acqOld; reason = 'build' } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
     $o = Get-PqRepoOccupancy -Repo $lockRec -Registry $lockReg -NoLease -SkipTranscript
     if (-not $o.occupied -or $o.freeInSeconds -ne 0) { throw "a lock of a live process should occupy: $($o | ConvertTo-Json -Compress)" }
+    # Regression: a dead lock whose PID was recycled by an elevated/system process (e.g. svchost denying StartTime) must not occupy.
+    $deniedProc = Get-Process svchost -ErrorAction SilentlyContinue | Where-Object {
+        try { $null -eq $_.StartTime } catch { $true }
+    } | Select-Object -First 1
+    if ($null -ne $deniedProc) {
+        if (Test-PqLockProcessAlive $deniedProc.Id 1) { throw "Test-PqLockProcessAlive should detect recycled StartTime-denied PID $($deniedProc.Id) as dead" }
+        [IO.File]::WriteAllText($lockFile, ([ordered]@{ lockType = 'Build'; pid = $deniedProc.Id; procStart = 1; acquiredAt = $acqOld; reason = 'recycled-svchost' } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+        $o = Get-PqRepoOccupancy -Repo $lockRec -Registry $lockReg -NoLease -SkipTranscript
+        if ($o.occupied) { throw "a dead lock with StartTime-denied recycled PID should not occupy: $($o | ConvertTo-Json -Compress)" }
+    }
     # A lock taken inside a finished pass of the repository (runs.jsonl, widened by 60 s) is the pass's own.
     & $writeLock 30 'edit by a pass'
     $fin = [DateTime]::Now.AddSeconds(-10).ToString('yyyy-MM-ddTHH:mm:ss')

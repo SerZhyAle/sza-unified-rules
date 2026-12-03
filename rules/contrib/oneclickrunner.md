@@ -86,6 +86,8 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   `INDEX.md`, status from the working tree not the filename - the same lifecycle as Overlay B's `Sxxxx`
   catalog but with a `T` prefix and living under `PLAN/` on a Windows-desktop project (evidence:
   `git ls-files PLAN/`).
+  Since 2026-12-03 the ids are `ONECLK-####` (ONECLK-0058, TASK-FLOW 0.37): open tickets were renamed with
+  their numbers kept, closed ones keep `T####`, and every old id stays in the ledger's `formerIds`.
 
 ### SITE_CONFIGURATION.md / DOCUMENTATION_CONCEPT.md
 - CONFIRM (`/docs` Pages source + mirrored SZA kit): the site is served from **`docs/`** with `.nojekyll`

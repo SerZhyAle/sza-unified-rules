@@ -1,4 +1,4 @@
-# Shared parser for a spec's research / open-questions section.
+﻿# Shared parser for a spec's research / open-questions section.
 #
 # Dot-sourced, never invoked: this file sets no preferences, holds no mutable state and
 # knows nothing about the catalog journal, so a consumer inherits only these functions.
@@ -80,13 +80,15 @@ function Resolve-ResearchSpecPath {
 }
 
 function Get-SpecSectionLines {
-    # Return the lines of one top-level spec section, each carrying its 1-based file
-    # line number so a caller can name the offending line back to the owner.
+    # Return the lines of one spec section, each carrying its 1-based file line number
+    # so a caller can name the offending line back to the owner.
     #
-    # The section is located by matching its HEADING TEXT against -HeadingPattern and
-    # ends at the next '## ' heading. An absent section returns an empty collection
-    # rather than throwing: a spec that never wrote the section is a different
-    # condition from a malformed one, and callers treat "nothing to check" as a pass.
+    # The section is located by matching its HEADING TEXT against -HeadingPattern at any
+    # ATX heading level (## through ######) and ends at the next heading of the same or
+    # a higher level (fewer or equal '#' characters). Deeper sub-headings stay inside the
+    # section. An absent section returns an empty collection rather than throwing: a spec
+    # that never wrote the section is a different condition from a malformed one, and
+    # callers treat "nothing to check" as a pass.
     param(
         [Parameter(Mandatory, ParameterSetName = 'Path')][string] $Path,
         # AllowEmptyString is what makes this set usable at all: every spec has blank lines, and
@@ -105,15 +107,26 @@ function Get-SpecSectionLines {
 
     $out = New-Object System.Collections.Generic.List[object]
     $inSection = $false
+    $sectionLevel = 0
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
-        if ($line -match '^##\s+(.+)$') {
-            if ($inSection) { break }
-            $heading = $Matches[1].Trim()
-            foreach ($pattern in $HeadingPattern) {
-                if ($heading -match $pattern) { $inSection = $true; break }
+        if ($line -match '^(#{1,6})\s+(.+)$') {
+            $level = $Matches[1].Length
+            if ($inSection) {
+                if ($level -le $sectionLevel) { break }
+            } else {
+                if ($level -ge 2) {
+                    $heading = $Matches[2].Trim()
+                    foreach ($pattern in $HeadingPattern) {
+                        if ($heading -match $pattern) {
+                            $inSection = $true
+                            $sectionLevel = $level
+                            break
+                        }
+                    }
+                }
+                continue
             }
-            continue
         }
         if ($inSection) {
             $out.Add([pscustomobject]@{ LineNumber = $i + 1; Text = $line })
