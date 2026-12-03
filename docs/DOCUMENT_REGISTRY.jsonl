@@ -74,6 +74,7 @@
 {"path": "skills/agent-cost/SKILL.md", "topic": "Agent cost - measure before you rule", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/app-commands/SKILL.md", "topic": "Discover and use product commands", "area": "skills", "update_triggers": ["Changes to product command discovery or the agent risk policy"], "role": "source"}
 {"path": "skills/caveman/SKILL.md", "topic": "Caveman - terse mode", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "skills/consolidate/SKILL.md", "topic": "Consolidate - fast canon consolidation round", "area": "skills", "update_triggers": ["Changes to consolidate-prep.ps1, consolidate-close.ps1, or the consolidation round workflow"], "role": "source"}
 {"path": "skills/contract-sync/SKILL.md", "topic": "Contract sync - align this repo with the shared catalog", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/device-lease/SKILL.md", "topic": "Device lease - one target, one session, the whole machine", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/feature-to-site/SKILL.md", "topic": "Feature to site - the ship-together fan-out", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

@@ -33,6 +33,8 @@ Nothing is built. Everything is PowerShell 7 plus one Python checker, run from t
 ```powershell
 pwsh -NoProfile -File tools/check-rules.ps1               # canon text + skill frontmatter; the one gate that blocks a deploy
 pwsh -NoProfile -File tools/check-contracts.ps1           # the contracts catalog (SZA_CONTRACTS_ROOT or the default)
+pwsh -NoProfile -File tools/consolidate-prep.ps1          # read-only consolidation startup summary (-Acquire takes lock + snapshot)
+pwsh -NoProfile -File tools/consolidate-close.ps1 -ManifestPath <json>  # render, verify, draft owed tickets, record, snapshot, release (-Deploy runs deploy.ps1)
 python tools/docs/check-documents.py                      # both documentation corpora; writes nothing
 pwsh -NoProfile -File tools/harness/assert-portable.ps1   # no project value inside a shipped harness script
 pwsh -NoProfile -File tools/tests/<name>.tests.ps1        # one suite

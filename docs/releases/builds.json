@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1203.1",
-      "builtAt": "2026-12-03T01:42:14+01:00",
-      "note": "CANONR-0304, CANONR-0305, CANONR-0306: Play Console AI asset declaration and artwork rules"
+      "version": "2026.1203.2",
+      "builtAt": "2026-12-03T14:40:43+01:00",
+      "note": "CANONR-0245, CANONR-0250, CANONR-0259, CANONR-0293, CANONR-0307, CANONR-0308, CANONR-0309, CANONR-0310, CANONR-0311, CANONR-0312, CANONR-0313, CANONR-0315, CANONR-0316, CANONR-0317: Track public repo contents adoption campaign"
     }
   ]
 }

@@ -187,7 +187,9 @@ sees one opens the catch-up as its own ticket.
 
 Only a session of the canon (`sza-unified-rules`), and only on the owner's order. Asked from any other
 repository, say that the round runs in the canon and stop. The authority is [CONTRACTS.md](../../rules/CONTRACTS.md)
-§4 and the catalog's `_meta\RULES.md` section 7.
+§4 and the catalog's `_meta\RULES.md` section 7. For routine runs, use the thin
+[consolidate](../consolidate/SKILL.md) skill (`/consolidate`) backed by `tools/consolidate-prep.ps1` and
+`tools/consolidate-close.ps1`.
 
 1. **Open it.** Take the catalog snapshot (the canon's agent-rules file gives the commands), then run
    `pwsh -NoProfile -File tools/check-contracts.ps1`: check `CTR-PROP` names every open proposal, so none is looked
