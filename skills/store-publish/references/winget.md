@@ -75,7 +75,8 @@ folder being parsed as YAML.
    `InstallerSha256` in the installer file, `ReleaseNotesUrl` in the default locale (a 15-file set is not "three
    manifests"). Skip this and the local install test below re-verifies the *previous* zip.
 3. `winget validate --manifest <yaml-only dir>` - **schema only**. It does not download the URL and does not
-   verify the hash.
+   verify the hash. `Manifest Warning: Field usage requires verified publishers. [Icons]` is not noise: the
+   submission copy carries an `Icons` block it may not - see the Icons section below.
 4. `winget settings --enable LocalManifestFiles`, then `winget install --manifest <dir>` - the only gate that
    verifies URL + SHA end to end.
 5. Line endings: `git ls-files --eol -- manifests/<letter>/<Publisher>/<Pkg>/<ver>/*`.
@@ -149,6 +150,7 @@ per-user.
 | `Validation-Line-Endings-Error` | Mixed or LF endings. Repair as above. |
 | Upgrade exits 1, no file touched | An Inno `AppMutex` on a resident app; `/SUPPRESSMSGBOXES` answered Cancel. See the Inno upgrade traps. |
 | `mapping values are not allowed in this context` | A `': '` inside a substituted plain scalar - the YAML scanner reads it as a nested mapping. Use a spaced hyphen, or a block scalar (`ReleaseNotes: \|-`, `Description: >-`) which tolerates `: `. **First thing to check** when validation rejects a manifest that looks fine. |
+| `Manifest Warning: Field usage requires verified publishers. [Icons]` | The submission copy carries an `Icons` block - a verified-publisher field the community repository does not accept. Strip it from the submission copies; see the Icons section. |
 
 **Non-blocking noise, ignore it**: the "Missing property `NestedInstallerType`/`NestedInstallerFiles` /
 Sequence `Tags` contains fewer items" note is an informational `Validation-Guide` that fires whenever the
@@ -227,6 +229,17 @@ path the process sees as its own is the link, not the install directory. A progr
 beside its exe (`os.Executable()` in Go, the module path elsewhere) must **resolve the symlink first**, or it
 looks in `Links\`, misses what the listing promises, and may create its working folder in the shared Links
 directory. Test it with a winget-style alias to the exe, not only the exe in place.
+
+## Icons - a verified-publisher field, not a submission field
+
+An `Icons` block in the default-locale manifest is a **verified-publisher field**: the community repository does
+not accept it from anyone else - Microsoft injects icons server-side (microsoft/winget-pkgs#177487) - and
+`winget validate` answers `Manifest Warning: Field usage requires verified publishers. [Icons]` for a
+community-repository publisher that is not verified. Measured in fms-lite release 50 (2026-12-04,
+microsoft/winget-pkgs#497032 and #497033): the upload copies left the block out and validated with no warning,
+the committed repo manifests kept it. So **strip the `Icons` block from the submission copies unless the
+publisher is verified**, and expect the committed repo manifests to keep it - the repo manifest is not the
+submission, and the warning is about the copy `winget validate` sees.
 
 ## Locales
 

@@ -254,7 +254,7 @@ Read 2026-10-09; re-read before acting. **W** Windows desktop, **C** command-lin
 | Google Play listing | A | metadata policy: no ranking, price or promo wording, no keyword repetition | title 30, short 80 |
 | awesome-* lists | by list | age, stars, format; several refuse AI-generated work | read the list's own contributing note at attempt time; one entry per PR |
 | Chrome / Edge / VS Code listings | K, extensions | per store | search terms and keywords from the worksheet |
-| 4PDA product threads | A, W | section template, natural Russian prose, compact real screenshots, non-commercial rule 1.8, single account | Android in `Android - Программы` via Мастер тем, Windows in `Компьютеры и периферия -> Софт`; owner signs in (`A→O`), agent creates/updates under go (`A·GO`); procedure in `promote` skill `references/4pda-threads.md` (read 2026-11-28) |
+| 4PDA product threads | A, W | section template, natural Russian prose, compact real screenshots, non-commercial rule 1.8, single account | own Android apps in `Создание программ и игр под Android`, Windows in `Компьютеры и периферия -> Софт`; owner signs in (`A→O`), agent posts under go (`A·GO`); see `promote` skill `references/4pda-threads.md` (2026-12-04) |
 
 Refused everywhere: a portable-software directory that defines "portable" as settings beside the program, unless
 the product really does that; any topical list whose association a resolved owner decision removed; a channel

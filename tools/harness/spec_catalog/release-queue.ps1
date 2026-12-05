@@ -56,6 +56,10 @@
 #                         current-next-release or if N was already shipped (TASK-FLOW 0.55). Holds the catalog lock
 #                         from the first read to the last write (S0144).
 #         [-Version X]    Stamp the shipment with the released version name.
+#         [-Exclude A,B]  Leave the named ready rows out of the shipment (CANONR-0334): each keeps its package on
+#                         the ledger row and ships with the next release, because the marker advances past it as
+#                         always. An id that names no ready row with a numeric package <= N is refused with exit 1,
+#                         a dry run included, so a typo cannot ship a ticket that stayed out.
 #         [-DryRun]       Show what -Ship would record, change nothing.
 #         [-KeepCurrent]  Retired (TASK-FLOW 0.55): refused with exit 1.
 #
@@ -67,6 +71,7 @@
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -List -Release 30
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -List -Release 30 -WithLeases
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Ship -Release 30 -Version 2.60.7300.900
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Ship -Release 30 -Version 2.60.7300.900 -Exclude S0123,S0124
 #
 # Exit codes:
 #   0  success (for -Validate: no drift).
@@ -88,6 +93,9 @@ param(
     [Parameter(ParameterSetName = 'Seed', Mandatory = $true)]
     [Parameter(ParameterSetName = 'List')][string] $Release = '',
     [Parameter(ParameterSetName = 'Ship')][string] $Version = '',
+    # CANONR-0334: comma-separated ticket ids to leave out of the shipment; each keeps its package and ships with
+    # the next release. An id that names no ready row with a numeric package <= -Release refuses the ship.
+    [Parameter(ParameterSetName = 'Ship')][string] $Exclude = '',
     [Parameter(ParameterSetName = 'Ship')][switch] $DryRun,
     [Parameter(ParameterSetName = 'Ship')][switch] $KeepCurrent,
     [Parameter(ParameterSetName = 'Seed', Mandatory = $true)][switch] $Seed,
@@ -384,12 +392,41 @@ switch ($PSCmdlet.ParameterSetName) {
         $byId = @{}
         foreach ($r in $records) { $byId[[string]$r.id] = $r }
         $releaseNo = [int]$Release
-        $shipping = @(Get-QueueTickets -Lines $readyLines |
+        $candidates = @(Get-QueueTickets -Lines $readyLines |
                 Where-Object { $_.Release -match '^\d+$' -and [int]$_.Release -le $releaseNo -and (Test-ReleaseReadyStatus -Status $byId[[string]$_.Id].status) })
+        # CANONR-0334: -Exclude names ready rows that stay out of this shipment. Every named id must be a candidate:
+        # an id that is not refuses the ship, so a typo cannot record a ticket as shipped that stayed out.
+        $excludeIds = @{}
+        if (-not [string]::IsNullOrWhiteSpace($Exclude)) {
+            foreach ($token in ($Exclude -split ',')) {
+                $name = $token.Trim()
+                if ($name) { $excludeIds[$name] = $true }
+            }
+        }
+        $candidateIds = @{}
+        foreach ($row in $candidates) { $candidateIds[[string]$row.Id] = $true }
+        $unknown = @($excludeIds.Keys | Where-Object { -not $candidateIds.ContainsKey($_) })
+        if ($unknown.Count -gt 0) {
+            Exit-CatalogLock
+            Write-Error ("release-queue: -Exclude names id(s) that are not ready rows with a numeric package <= {0}: {1} - nothing shipped" -f $Release, ($unknown -join ', ')) -ErrorAction Continue
+            exit 1
+        }
+        $shipping = @($candidates | Where-Object { -not $excludeIds.ContainsKey([string]$_.Id) })
+        $excluded = @($candidates | Where-Object { $excludeIds.ContainsKey([string]$_.Id) })
         if ($shipping.Count -eq 0) {
             Exit-CatalogLock
-            Write-Error "Nothing ready for release $Release" -ErrorAction Continue
+            if ($excluded.Count -gt 0) {
+                Write-Error "Nothing left to ship for release $Release - every ready row of the package was named in -Exclude" -ErrorAction Continue
+            }
+            else {
+                Write-Error "Nothing ready for release $Release" -ErrorAction Continue
+            }
             exit 1
+        }
+        # A left-out row keeps its package fields, so it is a ready row of a numeric package <= the new marker and
+        # ships under the next release number - the same late-finish rule that picks it up in the first place.
+        if ($excluded.Count -gt 0) {
+            Write-Output ("release-queue: {0} ready row(s) left out by -Exclude, package kept for the next release: {1}" -f $excluded.Count, (($excluded | ForEach-Object { $_.Ticket }) -join ', '))
         }
 
         # Leftovers stay the owner's call: they are re-sorted into a later package by hand.

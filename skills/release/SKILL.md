@@ -370,7 +370,11 @@ A release is not done until it is proven live.
   shared harness this is one script, `spec_catalog/ship-package` (the repository's
   `tools/harness.ps1 spec_catalog/ship-package ..` or the plugin's `tools/harness/spec_catalog/ship-package.ps1`).
   Run it with `-Release <N> -Version <v> -DryRun` first - `<N>` is the package marker the run plan printed,
-  `<v>` the version that shipped - read the counts, then run it again without `-DryRun`. It records every numbered
+  `<v>` the version that shipped - and check every ready row it counts against the **tagged tree**: a ready row whose
+  change is not in the tagged commit - finished after the release was cut, its work still uncommitted - is recorded as
+  shipped by nothing; leave it out with `-Exclude <ids>`, which keeps its package and lets it ship with the next
+  release (the script refuses an id that is not a ready row of the current or an earlier package). Read the counts,
+  then run it again without `-DryRun`. It records every numbered
   ready block up to `<N>` under release `<N>` as shipped (newest first, stamped with the version), puts the marker on `<N>+1`, and only
   then archives the `Verified` tickets on neither side whose recorded shipment names a version. A ticket shipped as
   `Implemented` or awaiting the owner's test stays in the ticket store until it is verified; a `Verified` ticket with

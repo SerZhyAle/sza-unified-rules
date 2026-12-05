@@ -4,9 +4,9 @@ Reference for the [promote](../SKILL.md) skill. Covers creating and updating off
 `4pda.to/forum` under the owner's signed-in account (`SZA`), in Russian, with compact real screenshots and
 section-compliant templates.
 
-Third-party forum rules change without notice. Rules below were researched on 2026-11-28; re-read the pinned
-rules topic of the target section in the live browser before every create or update pass and record the new
-date in the product ticket.
+Third-party forum rules change without notice. Rules below were researched on 2026-11-28; the Android developer
+section, its rules and the release post were read live on 2026-12-04. Re-read the rules of the target section in
+the live browser before every create or update pass and record the new date in the product ticket.
 
 Executor tags follow [PROMOTION.md](../../../rules/PROMOTION.md) §1 rule 9: **A** the agent alone, **A·GO** the
 agent after the owner's explicit go naming the product(s) and action, **A→O** the agent up to a human boundary
@@ -28,8 +28,10 @@ agent after the owner's explicit go naming the product(s) and action, **A→O** 
 - **Anti-warez:** only legal freeware, open-source builds and official links. Never link or attach cracked
   software or third-party repacks.
 - **No duplicates:** before creating a thread, search `4pda.to/forum` by **product name** and (for Android) by
-  **package name** (`applicationId`, e.g. `com.sza.fastmediasorter`). If a thread already exists, switch the
-  action to `UPDATE`.
+  **package name** (`applicationId`, e.g. `com.sza.fastmediasorter`), and list every topic the owner ever
+  started: `index.php?act=search&query=&username=SZA&forums=all&subforums=1&source=top&sort=dd&result=topics`.
+  That list also names archived and trashed topics. A live thread switches the action to `UPDATE`; an archived or
+  trashed one of the same product makes revive-or-create an owner decision.
 - **Canon truth & no competitors ([PROMOTION.md](../../../rules/PROMOTION.md) §1 rule 4):** every stated feature
   must be shipped today (no "planned" or "in development" claims), every version number read from the release
   manifest/tag, and zero competitor product names anywhere in the post.
@@ -38,11 +40,28 @@ agent after the owner's explicit go naming the product(s) and action, **A→O** 
 
 | Platform | Target 4PDA section | Creation flow | Header media & template |
 | --- | --- | --- | --- |
-| **Android** (phone / tablet / TV / Wear OS companion) | Root of **«Android - Программы»** (curators move into subsections after review) | Always use **«Мастер тем»** (topic wizard); never improvise BBCode headers or decorative Unicode | Square icon **120-200 px** (the only image outside spoiler); real screenshots inside `[spoiler=Скриншоты]`; strictly 1-sentence short description; required `Требуется Android`, `Русский интерфейс`, `Разработчик`, `Домашняя страница`, `Google Play` (or `Нет`), `Имя пакета`, `[spoiler=Скачать:]` with working APK |
+| **Android**, the owner's own apps (phone / tablet / TV / Wear OS) | **«Android - Разработка и программирование» -> «Создание программ и игр под Android»** (`showforum=550`) | New topic in the section root through **«Универсальный мастер тем»**; never improvise BBCode headers or decorative Unicode. A release goes through **«Релизер»** (section 3.2) | Square icon **120-200 px** (the only image outside spoiler); real screenshots inside `[spoiler=Скриншоты]`; strictly 1-sentence short description; required `Требуется Android`, `Русский интерфейс`, `Разработчик`, `Домашняя страница`, `Google Play` (or `Нет`), `Имя пакета`, `Скачать` with working APK |
 | **Windows PC** (desktop utilities & apps) | **«Компьютеры и периферия» -> «Софт»** (or **«Софт от форумчан (Ваши программы)»**) | Standard topic form following pinned **«Оформление шапок тем по программам для ПК»** | Header logo or main UI shot at **320x240 px**; additional real screenshots inside `[spoiler=Скриншоты]`; capabilities in `[LIST][*]..[/LIST]`; supported Windows versions, languages, license, `[url]` official site & GitHub/winget/Store download links |
 
 Note on `Программы -> Для ПК` under `Безопасность в сети`: that subsection holds VPN clients only and is
 **not** the Windows desktop software section (observed 2026-11-15 in `CANONR-0023`).
+
+**«Android - Программы» is not where the owner's own apps live.** The live Fast Media Sorter thread sits in the
+developer section, while an earlier thread of the same product is listed under «Андроидный Мусор» (author search,
+2026-12-04; the topic itself answers 404, so the reason was not read). Use «Android - Программы» only on an
+explicit owner choice, after reading its own rules.
+
+### Developer section rules (in force since 2024-10-23, read live 2026-12-04)
+
+- **1.3** - a topic with no useful activity for more than 3 months may be closed and moved to the section
+  archive; reopening is asked through «Жалоба» under a post of that topic.
+- **2.1** - a new topic is created in the section root through «Универсальный мастер тем»; the author may then
+  correct the header or ask a moderator to.
+- **2.2** - moderators may change the header structure, name and description, and move the topic.
+- **3.1** - no links to paid file hosts or to resources that need registration, social networks and messengers
+  included.
+- **3.2** - a changelog posted in the open is recommended inside `[code]`.
+- **3.3** - images go under a spoiler; in an app header the one exception is an icon up to 200 px per side.
 
 ---
 
@@ -95,10 +114,10 @@ function Resize-For4Pda {
 
 ## 3. BBCode templates
 
-### 3.1 Android (`Android - Программы`, via Мастер тем)
+### 3.1 Android new topic (via «Универсальный мастер тем»)
 
-Fill the corresponding fields in **Мастер тем** (do not inject custom colors, emojis or Unicode decorations into
-the title):
+Fill the corresponding fields in the wizard (do not inject custom colors, emojis or Unicode decorations into
+the title). The header it produces, newest download line first and older ones under `Прошлые версии`:
 
 - **Название темы:** exact manifest name (optional English name in parentheses), e.g. `Fast Media Sorter` or
   `Filler: Fill Storage Space` - never `Full`, `RUS`, `Free`, `Лучший`.
@@ -117,7 +136,53 @@ the title):
 - **Скачать:** `[spoiler=Скачать:]` with `[B]Версия: <versionName>[/B]` and the signed release APK attachment
   (plus Wear OS APK if shipped) and official GitHub Releases / Google Play links.
 
-### 3.2 Windows PC (`Компьютеры и периферия -> Софт`)
+### 3.2 Android release post (via «Релизер»)
+
+The proven way to ship a new version into a live thread (post `146356230` in `showtopic=1120883`, 2026-12-04).
+In the reply form switch from «Ответ» to **«Релизер»**. Its fields:
+
+| Field | What goes in |
+| --- | --- |
+| `Тип обновления` | `Новая версия` (the others: `Beta`, `Модификация`, `Другое`) |
+| `Версия` | the released `versionName`, nothing else |
+| `Минимальная версия Android` | the `minSdk` of the attached file; `Нет` is allowed only with `Другое` |
+| `Краткое описание` | one line of what changed, ending `(изменения с версии <previous posted version>)`; no BB codes or links, no version or program name (the form's own text) |
+| `Описание` | the body below |
+| `Скриншоты` | optional, at most five |
+| `Файлы программы` | the released APK of every shipped form factor, plus the sideload build when the owner ships one |
+
+```bbcode
+<one line for a notable change such as a rename, if any>
+Google Play, телефон и часы: <store-url>
+<other store pages, e.g. Циферблат в Google Play: <url>>
+Документация на русском: <url>
+Сайт приложения: <url>
+
+[spoiler=Что нового]
+[b]<Group>[/b]
+[list]
+[*]<shipped capability>
+[/list]
+[/spoiler]
+
+[spoiler=Что исправлено]
+[list]
+[*]<fix>
+[/list]
+[/spoiler]
+
+[spoiler=noLegal (sideload-сборка)]
+[list]
+[*]<what only the sideload build has - keep this spoiler only when that build is attached>
+[/list]
+[/spoiler]
+```
+
+Take the changes from the previous version **posted on the forum**, not from the previous release. Do not edit
+the header afterwards: the section curator updates its version, date, `Скачать` line and `Прошлые версии`
+(observed 2026-12-04: post at 21:21, header edited by the curator at 21:24).
+
+### 3.3 Windows PC (`Компьютеры и периферия -> Софт`)
 
 ```bbcode
 [size=4][b]<Product Name>[/b][/size]
@@ -162,9 +227,9 @@ the title):
 | --- | --- | --- | --- |
 | 0 | Eligibility & asset prep | **A** | Confirm a public release exists (no unreleased / preview-only apps unless owner explicitly orders preview). Read exact version, `minSdk` / OS, links and Russian prose from the product repo. Draft the post text, resize icon and real Russian screenshots into `temp/<ticket>/4pda-assets/<product>/`, verify dimensions and byte sizes. |
 | 1 | Signed-in browser session | **A→O** | Owner signs into `https://4pda.to/forum` in Chrome (account `SZA`) and enables the Chrome extension or Chrome remote debugging (`127.0.0.1:9222`, clicking Allow). Agent opens a tab, verifies the signed-in handle is `SZA`, and never reads or stores cookies or passwords. |
-| 2 | Live rules & duplicate check | **A** | Open the pinned rules topic of the target section (`Android - Программы` or `Компьютеры и периферия -> Софт`) and record the read date. Search `4pda.to/forum` by product name and Android package name. Classify each product as `CREATE` (no thread exists) or `UPDATE` (owner's thread exists). If another user already maintains a thread, stop and ask the owner before acting. |
-| 3 | Create or update thread | **A·GO** | Quote the owner's go naming the product(s) in the go ledger first. **Create:** fill Мастер тем (Android) or new-topic form (Windows), attach icon, compact screenshots and release APK (when approved), preview rendered BBCode, submit once. **Update:** edit the first post (version, update date, move prior version to `[spoiler=Прошлые версии]`, attach/link new release, refresh changed features/screenshots), save, then post one concise Russian changelog reply (`Обновлено до версии <v>: ...`). Stagger across products per `PROMOTION.md` §1 rule 7. |
-| 4 | Verify & record | **A** | Open the live topic URL, confirm HTTP 200, author handle `SZA`, clean rendering of icon, `[spoiler=Скриншоты]` and `[spoiler=Скачать:]`, and working links/attachments. Record URL, section, version and date in the 4PDA thread ledger and the product's promotion ticket. |
+| 2 | Live rules & duplicate check | **A** | Open the rules of the target section and record the read date. Search by product name and Android package name and list the owner's own topics (section 1). Classify each product as `CREATE` (no thread exists) or `UPDATE` (owner's thread exists). If another user already maintains a thread, stop and ask the owner before acting. |
+| 3 | Create or update thread | **A·GO** | Quote the owner's go naming the product(s) in the go ledger first. **Re-read the topic's last page and header right before submitting:** the owner, a product session or the curator may have acted meanwhile; a version already posted is recorded, never posted again. **Create:** «Универсальный мастер тем» (Android) or the new-topic form (Windows), attach icon, compact screenshots and release APK (when approved), preview, submit once. **Update, Android:** one «Релизер» post (section 3.2); the curator updates the header. **Update, Windows** (not yet verified live): edit the first post, then one short changelog reply. Stagger across products per `PROMOTION.md` §1 rule 7. |
+| 4 | Verify & record | **A** | Open the live topic, confirm it loads, author handle `SZA`, spoilers and attachments (names and sizes against the files meant to ship; the release asset by SHA256), working links, and the header's version and date. A header the curator has not updated is reported; editing it needs its own go. Record URL, section, version and date in the 4PDA thread ledger and the product's promotion ticket. |
 
 ---
 
@@ -178,6 +243,8 @@ Stop immediately and hand the exact step back to the owner on any of:
   requires Administration agreement under rule 1.8.
 - An existing thread created by another forum member for the same product (curator transfer / official
   developer status is an owner decision).
+- The thread already carries a post for this version, or it changes while the pass is reading it: someone else
+  is working on it.
 - Any control that deletes a topic, deletes an attachment irreversibly, or modifies account settings.
 - Two to three failed form or upload attempts (`PROMOTION.md` §1 rule 9).
 

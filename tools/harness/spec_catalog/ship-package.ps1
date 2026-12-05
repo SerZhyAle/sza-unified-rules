@@ -9,13 +9,15 @@
     shipment with a release version (TASK-FLOW 0.52). A Verified row with no such shipment - never planned, or shipped
     without -Version - stays active until someone archives it with a reason, and is counted. Rows under the unscheduled
     heading or a later package stay and are counted. -Version is recorded on each shipment; -Release (if given) must
-    match current-next-release; -DryRun changes nothing; -KeepCurrent is retired (TASK-FLOW 0.55) and refused with
-    exit 1.
+    match current-next-release; -Exclude <ids> (CANONR-0334) names ready rows that stay out of the shipment - each keeps
+    its package and ships with the next release; the ids are passed to release-queue.ps1 -Ship, which refuses (exit 1,
+    a dry run included) an id that is not a ready row of the current or an earlier package; -DryRun changes nothing;
+    -KeepCurrent is retired (TASK-FLOW 0.55) and refused with exit 1.
     Exit codes: 0 shipped, or nothing was ready; 1 a ship or an archive call failed or -Release/-KeepCurrent refused;
     2 cannot verify - no queue file, or no positive numeric current-next-release marker.
 #>
 [CmdletBinding()]
-param([string] $Version = '', [string] $Release = '', [switch] $DryRun, [switch] $KeepCurrent)
+param([string] $Version = '', [string] $Release = '', [string] $Exclude = '', [switch] $DryRun, [switch] $KeepCurrent)
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 trap { Write-Host $_ -ForegroundColor Red; exit 1 }
@@ -46,8 +48,18 @@ $nextNo = $markerNo + 1
 
     # A row keeps its package when it finishes, so a row that finished after its package shipped sits under an
     # earlier number: every ready row with a numeric package <= marker ships under the current release number.
+    # CANONR-0334: a row named in -Exclude stays out of that count - it keeps its package and ships with the next
+    # release, and the ship call below carries the same list, so both scripts leave the same rows out.
+$excludeIds = @{}
+if (-not [string]::IsNullOrWhiteSpace($Exclude)) {
+    foreach ($token in ($Exclude -split ',')) {
+        $name = $token.Trim()
+        if ($name) { $excludeIds[$name] = $true }
+    }
+}
 $shippingIds = @{}
 $stay = 0
+$leftOut = New-Object System.Collections.Generic.List[string]
 $ledgerStatus = @{}
 $records = Read-Catalog
 foreach ($record in $records) { $ledgerStatus[[string]$record.id] = [string]$record.status }
@@ -56,12 +68,21 @@ foreach ($line in $readyLines) {
     if ($line.Kind -ne 'ticket') { continue }
     if (-not (Test-ReleaseReadyStatus -Status $ledgerStatus[[string]$line.Id])) { continue }
     $package = [string]$line.Release
+    if ($excludeIds.ContainsKey([string]$line.Id)) {
+        if ($package -match '^\d+$' -and [int]$package -le $markerNo) { $leftOut.Add([string]$line.Id) }
+        else { $stay++ }
+        continue
+    }
     if ($package -match '^\d+$' -and [int]$package -le $markerNo) { $shippingIds[[string]$line.Id] = $true }
     else { $stay++ }
+}
+if ($leftOut.Count -gt 0) {
+    Write-Output ("ship-package: {0} ready row(s) left out by -Exclude, package kept for the next release: {1}" -f $leftOut.Count, ($leftOut -join ', '))
 }
 if ($shippingIds.Count -gt 0) {
     $argv = @('-NoProfile', '-File', $queueTool, '-Ship', '-Release', $marker)
     if ($Version) { $argv += @('-Version', $Version) }
+    if ($Exclude) { $argv += @('-Exclude', $Exclude) }
     if ($DryRun) { $argv += '-DryRun' }
     & $pwsh @argv | ForEach-Object { Write-Output "$_" }
     if ($LASTEXITCODE -ne 0) {

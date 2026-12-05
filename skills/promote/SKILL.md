@@ -77,8 +77,9 @@ Use the store's header format and PROMOTION §8's sections. In particular:
   the row from [references/sourceforge-listing.md](references/sourceforge-listing.md), which carries the executor tags,
   the order, the stops and the integrity script; cite the contract by id and rule number, never by path.
 - A **4PDA** row (Android or Windows product, PROMOTION §5): follow [references/4pda-threads.md](references/4pda-threads.md)
-  for section mapping (`Android - Программы` via Мастер тем vs `Компьютеры и периферия -> Софт`), icon and compact
-  Russian screenshot rules, BBCode templates, duplicate checks, `A→O` sign-in (`SZA`) and `A·GO` thread creation/updates.
+  for section mapping (own Android apps in `Создание программ и игр под Android`, Windows in
+  `Компьютеры и периферия -> Софт`), the `Релизер` release post, icon and compact Russian screenshot rules, BBCode
+  templates, duplicate checks, `A→O` sign-in (`SZA`) and `A·GO` thread creation/updates.
 - Acceptance criteria: PROMOTION §8's list as static predicates for this repo (the gate command, the API
   field, the file); criteria the shape voids are listed void with the reason.
 - The portfolio dependency: the hub ticket owns the host-root `robots.txt` and console property; cite it by repo

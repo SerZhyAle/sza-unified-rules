@@ -30,7 +30,8 @@ A new repository, created on 2026-11-24; nothing ships yet.
 - **Version shape.** None, and no tag. Every build carries a `rulesVersion` and a `contentVersion`, and a saved run
   records both (S4859 check AC-VERSION-STAMP); the tag shape per edition is an owner decision for the release tickets.
   (evidence: the stamp's `versionShape.tagRegex` is null)
-- **Channels + listing files.** None committed. (evidence: the stamp's `channels` is empty)
+- **Channels + listing files.** Play (`publishing/play/`), Microsoft Store (`publishing/msix/`), winget (`publishing/winget/SZA.KnC.template.yaml`), and static site (`site/`, origin `https://knc.sza.od.ua`, Pages workflow `.github/workflows/pages.yml`, renderer `tools/site/render-site.ps1`, fast gate `scripts/quality/check-site.ps1`). Live publication waits for the authorized release flow.
+- **Promotion campaign.** Ticket `KNCGAM-0035` (`Draft`, gated on first public release) holds the `PROMOTION.md` §8 baseline, positioning worksheet (`publishing/promotion/positioning.json`), social cards (`1200x630` and `1280x640`), 4PDA Android/Windows thread plans, and telemetry-free measurement plan.
 - **Frozen anchors.** None reserved. Each app reserves its own before its first upload: the Play `applicationId` and
   signing key of KNC_A and of KNC_A_WEAR, the Windows package identity, the web origin and manifest id.
 - **Editions + parity mechanism.** Base product: the Android phone client (overlay B). Editions: `wear` (overlay B),

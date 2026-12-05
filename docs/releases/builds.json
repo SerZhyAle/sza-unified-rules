@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1203.3",
-      "builtAt": "2026-12-03T23:29:18+01:00",
-      "note": "CANONR-0318, CANONR-0319, CANONR-0320, CANONR-0321, CANONR-0322, CANONR-0323, CANONR-0324, CANONR-0325"
+      "version": "2026.1205.1",
+      "builtAt": "2026-12-05T01:57:13+01:00",
+      "note": "CANONR-0023, CANONR-0256, CANONR-0314, CANONR-0326, CANONR-0327, CANONR-0328, CANONR-0329, CANONR-0330, CANONR-0331, CANONR-0332, CANONR-0333, CANONR-0334, CANONR-0335, CANONR-0337, CANONR-0338: Portfolio forum promotion baseline and weekly checker"
     }
   ]
 }
