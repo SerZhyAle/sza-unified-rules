@@ -29,14 +29,21 @@ that acts on one re-reads the source first and records the new date.
    the constant that produces it at write time, never copied from an older sentence. No superlatives or
    rankings ("best", "#1"), no invented rating, review, download count or traffic figure - in a listing, in
    structured data, or in a ticket's own baseline.
+   **Every claim is checked at the released tag, never the working tree, before a post or listing text is
+   used** (owner, 2026-12-05) - privacy and network claims first: a draft that passed its ticket can still
+   claim what the release does not meet (the 2026-12-05 wave: drafts said "100% offline, zero network
+   requests" while the release ships optional network modules off by default, and described an exchange
+   the released README does not mention). A claim the released version does not meet is cut or reworded at
+   the tag, never softened from the draft.
    **No competitor's name in anything we publish** (owner, 2026-10-09) - not as a keyword, topic or tag, not in
    a listing, site page, README or outreach text, not as "X alternative". A generic alternative is named instead
    ("unlike online converters"). Competitor names live only in the internal positioning worksheet and research.
    A component credit (a bundled library named in its notices) is not a competitor name.
-5. **Disclosure is unconditional.** Every post names the author as the author. Where a community's rule asks
-   about AI assistance, the product is disclosed as built with it or is not posted there; where a platform
-   refuses generated text, the text is the owner's own. No second accounts, no vote or review requests, no
-   comment posing as an ordinary user.
+5. **Disclosure is unconditional.** Every post names the author as the author. **No AI marking unless the
+   venue's rule asks** (owner, 2026-12-05): neither a platform's AI label nor an AI note in the post itself;
+   where the rule asks, the literally true label - this supersedes any earlier marking choice, the
+   same-day "Fully Autonomous" on DEV.to included. Where a platform refuses generated text, the text is the
+   owner's own. No second accounts, no vote or review requests, no comment posing as an ordinary user.
 6. **Binary integrity.** A directory may link to, or mirror unmodified, the release files with their published
    SHA256. A site that wraps the download in its own installer or downloader is refused whatever traffic it
    offers; a listing found serving a different file is a removal request, checked by downloading through the
@@ -279,6 +286,13 @@ and checks the owner's draft against the rules; the owner writes where a platfor
 and answers. Outreach texts live in the ticket's folder, one file per target, with a header naming the rules
 they were checked against and the date, before they are used.
 
+Three rules of each post (owner, 2026-12-05): a venue's live guidelines are re-read before **each**
+post, never trusted from a previous read; a post the moderators moved or removed is a signal, not noise -
+re-read the rules and reconsider the venue (Hsoub I/O moved a product post to another community, and its
+guidelines forbid promoting one's own services); and a venue the automation refuses - the browser tool
+declining a domain, reddit.com on 2026-12-05 - is the owner's step (**O**), never routed around with another
+account, proxy or tool.
+
 ## 7. Measurement without telemetry
 
 Success is read only from public or owner-held counters:
@@ -315,7 +329,8 @@ Required sections:
    3. the sitemap is generated, lists every page, and a console reports it read;
    4. one social-card artwork at 1200x630 and 1280x640; `usesCustomOpenGraphImage` true;
    5. one demo capture, referenced from the README and the site;
-   6. every outreach text exists in the folder before use;
+   6. every outreach text exists in the folder before use, its claims checked at the released tag
+      (§1 rule 4), privacy and network claims first, the check dated in its header;
    7. one outcome line per attempted channel, refusals included;
    8. metrics at baseline and at each checkpoint, at most fourteen days apart while active;
    9. no analytics, tracker, telemetry or redirector added; privacy page still literally true;

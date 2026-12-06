@@ -91,7 +91,20 @@ Use the store's header format and PROMOTION §8's sections. In particular:
 If the owner approves the ticket, write the tactical folder: phases in dependency order with executor tags and a
 go ledger (PROMOTION §8 item 8).
 
-## Step 5 - Record and report
+## Step 5 - Claim check at the released tag (before any post)
+
+Every outreach text, listing change and announcement is checked claim by claim **against the released tag** -
+`git show <tag>:<path>`, the published README, the store listing as shipped - never the working tree, with
+privacy and network claims first (PROMOTION §1 rule 4; owner, 2026-12-05). A draft that passed its ticket can
+still claim what the release does not meet; a claim the released version does not meet is cut or reworded at
+the tag, and the check is dated in the text's header. Three venue rules of the same date: the venue's live
+guidelines are re-read before each post, never trusted from a previous read, and a moderator-moved post is a
+signal to re-read the rules and reconsider the venue, not to repost; no AI label and no AI note anywhere
+unless the venue's rule asks, and where it asks, the literally true label; a venue the automation refuses
+(the browser tool declining a domain) is the owner's step (**O**), never routed around with another account,
+proxy or tool.
+
+## Step 6 - Record and report
 
 - Write one line into the repo's facts record (`rules/contrib/<project>.md`) in place: the campaign ticket id
   and its state. That record is the only canon file a project session may touch.
@@ -109,4 +122,10 @@ go ledger (PROMOTION §8 item 8).
 - [ ] Channels by shape with refusals recorded; no wrapper portal; AI rules of each venue respected.
 - [ ] Every outward step tagged A·GO, A→O or O; nothing outward executed without a go.
 - [ ] No telemetry, analytics or redirector planned.
+- [ ] Every outreach text claim-checked at the released tag before use, privacy and network claims first; the
+      check dated in the text's header.
+- [ ] No AI label and no AI note anywhere unless the venue's rule asks; where it asks, the literally true label.
+- [ ] Venue live guidelines re-read before each post; a moved or removed post re-read and reconsidered, never
+      reposted blind.
+- [ ] A venue the automation refuses is the owner's step; never routed around.
 - [ ] Contrib record line added.

@@ -12,7 +12,7 @@
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":28471,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"PROMOTION.md","bytes":27525,"date":"2026-11-28","reason":"CANONR-0256: 4PDA product threads channel row and owner-authorized thread maintenance"},
+    {"file":"PROMOTION.md","bytes":28927,"date":"2026-12-05","reason":"CANONR-0343: claim check at the released tag, AI marking only where the venue asks, venue-guideline re-read, moved-post signal and refused-venue rules"},
     {"file":"README.md","bytes":14889,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"RELEASE_AND_DISTRIBUTION.md","bytes":37028,"date":"2026-12-03","reason":"CANONR-0305: diff-backed reuse of unchanged long walks and capture carry-forward (CONTEXT-HELP 0.8, PRODUCT-IDENTITY 0.10)"},
     {"file":"REPOSITORY_LAYOUT.md","bytes":17298,"date":"2026-11-27","reason":"CANONR-0244: public vs local repository contents boundary (REPO-LAYOUT 0.12 rule 8)"},

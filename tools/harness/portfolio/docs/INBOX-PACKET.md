@@ -183,7 +183,8 @@ The marking is owner choice 5(a): a move, not a message.
   created. After the inbox drain decides execution, it adds `execution` and `executions`: per-ticket
   outcomes and reasons; after it builds (S0048), the per-ticket `builds` rows. The ingest also marks what
   the owner's own words asked for, additively: `publishIntent` ("ms-store"|"github"|"winget", absent when
-  the text names no channel) and `buildIntent` (true when the text asks for a build). The original fields
+  the text asks for no channel publish - a channel name alone is a mention, not an ask, so a CI report that
+  names GitHub gets no intent) and `buildIntent` (true when the text asks for a build). The original fields
   and packet payload remain intact.
 - A refused packet moves to `failed\<packetId>\` with `reason.json`: `{ "error", "detail" }` -
   the `error` is a reason name of section 4, or one of the ingest's receiver-side names:

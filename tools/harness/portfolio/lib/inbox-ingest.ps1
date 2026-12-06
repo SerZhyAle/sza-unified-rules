@@ -62,11 +62,16 @@ $script:InboxTransientSyncErrors = [string[]]@('FileMissing', 'FileSizeMismatch'
 # S0048: the packet's own words can name a publish channel or ask for a build. The recognition only READS - the
 # drafted ticket stays a normal Draft (the agent, not the transport, interprets the text) and the fields the
 # result carries are additive so an older reader skips them. ms-store first: the owner's phrasing for THE store.
+# A channel name alone is a mention, not an ask (CANONR-0348): a packet reporting "GitHub CI: 5 runs failed"
+# names GitHub and requests nothing, so Get-InboxPublishIntent first requires a publish/release verb
+# (InboxPublishIntentVerbPattern) and the github row skips the non-publish collocations - CI, Actions, an issue,
+# a workflow - that ride along a bare mention.
 $script:InboxPublishIntentPatterns = [ordered]@{
     'ms-store' = '(?i)ms[- ]?store|microsoft\s+store|\bв\s+стор\b|\bв\s+сторе\b|\bмс\s*стор'
-    'github'   = '(?i)github|гитхаб'
+    'github'   = '(?i)(?:\bgithub\b|гитхаб\w*)(?!\s+(?:ci|actions?|issues?|workflows?))'
     'winget'   = '(?i)winget|вингет'
 }
+$script:InboxPublishIntentVerbPattern = '(?i)\b(?:publish\w*|release\w*|опублик\w*|вылож\w*|выклад\w*|релиз\w*|обнов\w*)\b'
 $script:InboxBuildIntentPattern = '(?i)\bсобери\w*\b|\bсобрать\b|\bсборк\w*\b|\bbuild a (new )?version\b|\bmake (me )?a build\b'
 
 function Get-InboxIntentText {
@@ -78,9 +83,12 @@ function Get-InboxIntentText {
     catch { return '' }
 }
 
-# -> 'ms-store' | 'github' | 'winget' | $null ("publish <project> in MS Store", "выложи в стор", "вингет").
+# -> 'ms-store' | 'github' | 'winget' | $null ("publish <project> in MS Store", "выложи в стор", "вингет"). The
+# channel name alone is not an ask (CANONR-0348): the text must also carry a publish/release verb, so "GitHub CI:
+# 5 runs failed" names a channel and gets no intent.
 function Get-InboxPublishIntent {
     param([Parameter(Mandatory)][string]$Text)
+    if ($Text -cnotmatch $script:InboxPublishIntentVerbPattern) { return $null }
     foreach ($k in @($script:InboxPublishIntentPatterns.Keys)) {
         if ($Text -cmatch $script:InboxPublishIntentPatterns[$k]) { return [string]$k }
     }

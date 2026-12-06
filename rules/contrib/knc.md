@@ -1,6 +1,6 @@
 ---
 # Contribution: KnC (overlays B + A + E, shared Kotlin Multiplatform core) -> Unified_Rules
-Source repo: P:\MIX\KnC | Date: 26-11-30
+Source repo: P:\MIX\KnC | Date: 26-12-05
 Read: NEW_PROJECT_CHECKLIST, PLATFORM_OVERLAYS, REPOSITORY_LAYOUT, CONTRACTS; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/fastmediasorter_web.md
 ---
 
@@ -27,13 +27,17 @@ A new repository, created on 2026-11-24; nothing ships yet.
   android, js), `content/`, `android/`, `wear/`, `desktop/`, `web/` and, when the leaderboard starts, `server/`; the
   first implementation tickets create it. (evidence: the repository holds only the root files and the task-flow files
   on 2026-11-24; S4859 `architecture-decision.json` AD-02)
-- **Version shape.** None, and no tag. Every build carries a `rulesVersion` and a `contentVersion`, and a saved run
-  records both (S4859 check AC-VERSION-STAMP); the tag shape per edition is an owner decision for the release tickets.
-  (evidence: the stamp's `versionShape.tagRegex` is null)
+- **Version shape.** No tag cut yet; the shape is decided. Every build carries a `rulesVersion` and a `contentVersion`,
+  and a saved run records both (S4859 check AC-VERSION-STAMP); the tag per edition is `v`, `wear-v`, `desktop-v`, `web-v`
+  + `YY.MMDD.HHmm`. (evidence: the stamp's `versionShape`, owner approval of 2026-12-04 recorded in the repo's rules
+  file section 4)
 - **Channels + listing files.** Play (`publishing/play/`), Microsoft Store (`publishing/msix/`), winget (`publishing/winget/SZA.KnC.template.yaml`), and static site (`site/`, origin `https://knc.sza.od.ua`, Pages workflow `.github/workflows/pages.yml`, renderer `tools/site/render-site.ps1`, fast gate `scripts/quality/check-site.ps1`). Live publication waits for the authorized release flow.
 - **Promotion campaign.** Ticket `KNCGAM-0035` (`Draft`, gated on first public release) holds the `PROMOTION.md` §8 baseline, positioning worksheet (`publishing/promotion/positioning.json`), social cards (`1200x630` and `1280x640`), 4PDA Android/Windows thread plans, and telemetry-free measurement plan.
-- **Frozen anchors.** None reserved. Each app reserves its own before its first upload: the Play `applicationId` and
-  signing key of KNC_A and of KNC_A_WEAR, the Windows package identity, the web origin and manifest id.
+- **Frozen anchors.** Public identities approved 2026-12-04 and recorded in `publishing/identities.json` (evidence:
+  the repo's rules file section 3): GitHub slug `SerZhyAle/knc`, Play `applicationId` `com.sza.knc`, winget
+  `PackageIdentifier` `SZA.KnC`, web origin `https://knc.sza.od.ua` with `/play/` and `/privacy/`. The remote is not
+  created and nothing is pushed until the owner asks in a session; the console-side reservations (Play app, MSIX
+  `IdentityName`/`StoreId`) are made by the first release tickets before any upload.
 - **Editions + parity mechanism.** Base product: the Android phone client (overlay B). Editions: `wear` (overlay B),
   `desktop` (overlay A), `web` (overlay E), each released on its own schedule (S4859 Q-PUB-01). Parity is held by the
   shared `core/` and by the captured reference cases RC-* run on the jvm, android and js targets, not by a PARITY.md;
@@ -58,7 +62,10 @@ The catalog holds an initial `ABOUT-PAGE` (1.1, `pending`, tickets `KNCGAM-0018`
 
 ## Open questions for the owner
 
-- The licence of KnC. The owner's repositories carry MIT and Apache 2.0 and the predecessor `KnC_26` carries none;
-  the stamp holds an exemption of check SZA-LAY01 until `LICENSE` exists.
-- The GitHub remote and the public name. Nothing is created or pushed until the owner asks.
-- The order of the twenty-two tickets `KNCGAM-0001`..`KNCGAM-0022` (filed in dependency order, with `KNCGAM-0017`, `KNCGAM-0021` and `KNCGAM-0022` covering launcher, repo structure/CI and contract/canon alignment; the owner moves rows in `PORTFOLIO_QUEUE.md`), the public name of each app and the frozen anchors of each channel. The release ledger is hooked by `KNCGAM-0010` and the registry rows by `KNCGAM-0002` and `KNCGAM-0022`; nothing builds yet, so neither is set up.
+- The GitHub remote of `SerZhyAle/knc`: the public name and identities are approved (2026-12-04,
+  `publishing/identities.json`); the remote itself is not created and nothing is pushed until the owner asks in a
+  session.
+- The order of the twenty-two tickets `KNCGAM-0001`..`KNCGAM-0022` (filed in dependency order, with `KNCGAM-0017`,
+  `KNCGAM-0021` and `KNCGAM-0022` covering launcher, repo structure/CI and contract/canon alignment; the owner moves
+  rows in `PORTFOLIO_QUEUE.md`). The release ledger is hooked by `KNCGAM-0010` and the registry rows by
+  `KNCGAM-0002` and `KNCGAM-0022`; nothing builds yet, so neither is set up.

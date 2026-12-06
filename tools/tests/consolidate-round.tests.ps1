@@ -1,10 +1,12 @@
 #requires -Version 7.0
-<# consolidate-prep.ps1 and consolidate-close.ps1 over isolated scratch catalogs and stubs (CANONR-0316).
+<# consolidate-prep.ps1 and consolidate-close.ps1 over isolated scratch catalogs and stubs (CANONR-0316, CANONR-0341).
    Cases: read-only prep inspects proposals, mirrors, budgets, function-parity and canon tickets without locking;
    prep -Acquire takes lock and opening git snapshot, and refuses exit 4 when held by another live owner;
    close refuses open proposals without -AllowOpen and -DryRun writes nothing;
-   full closeout renders, verifies, drafts owed tickets, writes LF CONSOLIDATION record, commits, releases lock, and skips deploy;
+   full closeout renders, verifies, drafts owed tickets (stub prints with Write-Host), writes LF CONSOLIDATION record
+   with the drafted id, file and pq, commits, releases lock, and skips deploy;
    second round same day picks b suffix and invokes deploy.ps1 -Yes only when -Deploy is passed;
+   close exits 1 when spec-draft prints no parseable drafted line and writes no record (CANONR-0341);
    invalid manifest exits 2 without side effects.
    Touches temp/consolidate-round/<guid> only, removed at the end unless -KeepScratch.
    Codes: 0 pass, 1 fail, 2 could not run. #>
@@ -222,7 +224,16 @@ try {
     Set-TextLf $stubDraft @(
         'param([string]$Project, [string]$Slug, [string]$TextFile)',
         "Add-Content -LiteralPath '$stubDraftLog' -Value (`"`$Project|`$Slug|`$TextFile`")",
-        'Write-Output "drafted ${Project}:PRODA-0001 file=PLAN/PRODA-0001_${Slug}.md priority=50 pq=queued"',
+        'Write-Host "drafted ${Project}:PRODA-0001 file=PLAN/PRODA-0001_${Slug}.md priority=50 pq=queued position=0/0"',
+        'exit 0'
+    )
+
+    # CANONR-0341: a drafting child that prints no parseable drafted line must fail the close, not leave an empty entry.
+    $stubDraftNoLine = Join-Path $scratch 'stub-spec-draft-no-line.ps1'
+    Set-TextLf $stubDraftNoLine @(
+        'param([string]$Project, [string]$Slug, [string]$TextFile)',
+        "Add-Content -LiteralPath '$stubDraftLog' -Value (`"`$Project|`$Slug|`$TextFile`")",
+        'Write-Host "spec-draft: captured ${Project}:PRODA-0002 (PLAN/PRODA-0002_${Slug}.md), Draft, priority 50"',
         'exit 0'
     )
 
@@ -397,6 +408,9 @@ try {
         $cObj = $rClose.output | ConvertFrom-Json
         Assert-That ($cObj.consolidationFile -eq "_meta/CONSOLIDATION-$roundDate.md") "file=$($cObj.consolidationFile)"
         Assert-That ($cObj.commit -eq 'committed') "commit=$($cObj.commit)"
+        Assert-That ($cObj.drafted.Count -eq 1 -and $cObj.drafted[0].id -eq 'PRODA-0001') "drafted id: $($cObj.drafted[0].id)"
+        Assert-That ($cObj.drafted[0].file -eq 'PLAN/PRODA-0001_adopt-alpha-1-2.md') "drafted file: $($cObj.drafted[0].file)"
+        Assert-That ($cObj.drafted[0].pq -eq 'queued') "drafted pq: $($cObj.drafted[0].pq)"
         Assert-That (-not (Test-Path -LiteralPath $lockPath)) 'lock was not released'
         Assert-That (-not (Test-Path -LiteralPath $stubDeployLog)) 'deploy should not run without -Deploy'
         Assert-That (Test-Path -LiteralPath $stubDraftLog) 'spec-draft was not invoked'
@@ -405,6 +419,8 @@ try {
         $consBytes = [System.IO.File]::ReadAllText($consPath, [System.Text.UTF8Encoding]::new($false))
         Assert-That (-not $consBytes.Contains("`r")) 'CONSOLIDATION record must be pure LF'
         Assert-That ($consBytes -match 'PRODA-0001') 'CONSOLIDATION record missing drafted ticket id'
+        Assert-That ($consBytes -match 'PLAN/PRODA-0001_adopt-alpha-1-2\.md') 'CONSOLIDATION record missing drafted file'
+        Assert-That ($consBytes -match 'pq=queued') 'CONSOLIDATION record missing drafted pq verdict'
         $regText = [System.IO.File]::ReadAllText((Join-Path $cat '_meta/REGISTRY.md'), [System.Text.UTF8Encoding]::new($false))
         Assert-That ($regText -match '\|\s*`ALPHA`\s*\|\s*\[`alpha/`\]\(\.\./alpha/README\.md\)\s*\|\s*1\.2\s*\|') 'registry was not rendered to 1.2'
     }
@@ -419,15 +435,29 @@ try {
             SpecDraftScript      = $stubDraft
             DeployScript         = $stubDeploy
             Deploy               = $true
-            Json                 = $true
         }
         Assert-That ($rClose2.code -eq 0) "close2 exit=$($rClose2.code) out=$($rClose2.output)"
-        $cObj2 = $rClose2.output | ConvertFrom-Json
-        Assert-That ($cObj2.consolidationFile -eq "_meta/CONSOLIDATION-${roundDate}b.md") "file=$($cObj2.consolidationFile)"
-        Assert-That ($cObj2.deploy.requested -eq $true -and $cObj2.deploy.exitCode -eq 0) 'deploy result mismatch'
+        Assert-That ($rClose2.output -match "_meta/CONSOLIDATION-${roundDate}b\.md") "b-suffix file missing from summary: $($rClose2.output)"
+        Assert-That ($rClose2.output -match 'drafted prod-a:PRODA-0001 file=PLAN/PRODA-0001_adopt-alpha-1-2\.md pq=queued') "summary line missing the drafted id, file and pq: $($rClose2.output)"
+        Assert-That ($rClose2.output -match 'deploy: exit 0') "deploy line missing: $($rClose2.output)"
         Assert-That (Test-Path -LiteralPath $stubDeployLog) 'stub deploy was not called'
         $depLine = (Get-Content -LiteralPath $stubDeployLog -Raw).Trim()
         Assert-That ($depLine -eq 'deploy Yes=True') "deploy log=$depLine"
+    }
+
+    Test-Case 'close exits 1 when spec-draft prints no parseable drafted line' {
+        $rNoLine = Invoke-ScriptLocal $closeScript @{
+            ManifestPath         = $manifestPath
+            CatalogRoot          = $cat
+            CanonRoot            = $canon
+            LockPath             = $lockPath
+            CheckContractsScript = $stubCheckClean
+            SpecDraftScript      = $stubDraftNoLine
+            DeployScript         = $stubDeploy
+        }
+        Assert-That ($rNoLine.code -eq 1) "expected exit 1, got $($rNoLine.code): $($rNoLine.output)"
+        Assert-That ($rNoLine.output -match 'no drafted line for ''prod-a'' \(adopt-alpha-1-2\)') "refusal does not name project and slug: $($rNoLine.output)"
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $cat "_meta/CONSOLIDATION-${roundDate}c.md"))) 'refused close must not write the consolidation record'
     }
 
     Test-Case 'invalid manifest exits 2 without side effects' {

@@ -1,6 +1,6 @@
 ---
 # Contribution: streamsplayer_mob (overlay B, flavor shape, three packages, LIVE-BROADCAST producer) -> Unified_Rules
-Source repo: P:\ANDROID\StreamsPlayer_mob | Date: 2026-10-02, refreshed 2026-11-13 (S0059), re-synced 2026-12-03 (STRMOB-0261)
+Source repo: P:\ANDROID\StreamsPlayer_mob | Date: 2026-10-02, refreshed 2026-11-13 (S0059), re-synced 2026-12-03 (STRMOB-0261), updated 2026-12-06 (STRMOB-0048)
 Read: AI_USAGE, RELEASE_AND_DISTRIBUTION, TESTING_AND_QA (delta re-sync against canon 2026.12.03.2; prior delta 2026-11-30 against 2026.11.30.2, 2026-11-27 against 2026.11.27.6, 2026-11-26 against 2026.11.26.9, and full 20-doc re-sync 2026-11-20 against 2026.11.20.4); harness README and spec_catalog SCHEMA; the store-publish skill's Google Play reference; the repository's own stamp, profile, `.git/config`, `.github/workflows/pages.yml`, `docs/play/`, `docs/releases/` and `docs/contracts/`; deduped against: contrib/fastmediasorter_mob_v2.md, contrib/streams_player.md
 ---
 
@@ -15,7 +15,7 @@ product whose no-drift guarantee against its extraction source is a port ledger 
 than shared code, and the first adopter of the shipped harness that never had a local copy of it.
 
 Public presence since 2026-11-13 (section "Public presence 2026-11-13"): a public GitHub repository, a GitHub Pages
-privacy site and two Google Play Console apps, all created on the owner's order; `com.sza.streamsplayer.watchface` (`2.61.1210.302`) published 2026-11-27, while `com.sza.streamsplayer` (`2.61.1272.342`, `261127234`/`261127238`, Submission 4) was submitted 2026-11-28 and awaits Google Play review (`STRMOB-0222`).
+site and two Google Play Console apps, all created on the owner's order; `com.sza.streamsplayer.watchface` (`2.61.1210.302`) published 2026-11-27, and `com.sza.streamsplayer` (`2.61.1272.342`, phone and Wear OS) is live on Google Play (HTTP 200 in en/ru/uk since 2026-12-03, `STRMOB-0047`). The product landing (`/`, `ru/`, `uk/`) and hosted in-app help (`help/en/`, `help/ru/`, `help/uk/`) are live on GitHub Pages (`STRMOB-0045`, commit `347848b`, 2026-12-05), and `SITE-FAMILY-MAP` 1.20 carries the `StreamsPlayer` row (`hub:HUBSIT-0010`, 2026-12-06).
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
 > and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
@@ -57,12 +57,11 @@ privacy site and two Google Play Console apps, all created on the owner's order;
 Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen anchor | Verify live
 
 - **Google Play (Android), app "StreamsPlayer: Internet Radio", phone and Wear OS in one listing** | signed AAB to a track through the Play Developer API:
-  the phone bundle, then the Wear OS bundle to the same app; nothing published yet (`STRMOB-0047`, `STRMOB-0072`) | [PUBLIC] | Play Console, personal
+  the phone bundle, then the Wear OS bundle to the same app; `2.61.1272.342` live on Google Play (`STRMOB-0047`, `STRMOB-0222`) | [PUBLIC] | Play Console, personal
   developer account `8446656778368889827`, owner's login (`SZA_PLAY_SERVICE_ACCOUNT_JSON` for API/probe); the review account's sign-in details are the owner's to type | Play App Signing with
   imported app signing key `61:CF:..:F4:97` and separate upload key `A8:68:..:FB:D0` (valid 2026-11-19) | `docs/play/PLAY_LISTING*.md` (en-US,
   ru-RU, uk) + `docs/play/PLAY_DATA_SAFETY.md` + `docs/play/PLAY_RELEASE_RECORD.md`; graphics `docs/play/icon-512.png` and `docs/play/feature-graphic-1024x500.png`
-  | `com.sza.streamsplayer` (bound 2026-11-13, app `4972961129584993008`) | track read-back, review and public serving (`probe` prints readings only; `live` confirmed by hand); update over a prior install on a
-  phone and on a watch - **not run**, nothing is live. (evidence: `docs/play/PLAY_RELEASE_RECORD.md`, `docs/play/PLAY_DATA_SAFETY.md`)
+  | `com.sza.streamsplayer` (bound 2026-11-13, app `4972961129584993008`) | public store page HTTP 200 in en/ru/uk since 2026-12-03 (`tools/release/read-play-public.ps1`, `STRMOB-0047`); update over a prior install on a real phone and watch remains open in `STRMOB-0047`. (evidence: `docs/play/PLAY_RELEASE_RECORD.md`, `docs/play/PLAY_DATA_SAFETY.md`)
 - **Google Play (Android), app "StreamsPlayer Watch Face"** | signed AAB to a track through the Play Developer API; `2.61.1210.302` (versionCode `261121030`) published 2026-11-27 (`Submission ID 1`) | [PUBLIC] | same console account `8446656778368889827` | same app signing key `61:CF:..:F4:97` and upload key `A8:68:..:FB:D0` | `docs/play/PLAY_LISTING_WATCHFACE*.md` (en-US, ru-RU, uk) + `docs/play/PLAY_RELEASE_RECORD.md` | `com.sza.streamsplayer.watchface` (bound 2026-11-13, app `4976077107533670611`) | `release-ledger probe` = `PUBLISHED`, public store page HTTP 200 in en/ru/uk (recorded in `docs/releases/` and `docs/play/PLAY_RELEASE_RECORD.md`).
 
 The generic Google Play row of CHANNEL_MATRIX is unchanged: a project's own rows live in its record (`TEMPLATE.md`), and the
@@ -74,7 +73,7 @@ Recorded as the owner's session reported it; what the canon session measured its
 
 - **GitHub.** Public remote `https://github.com/SerZhyAle/StreamsPlayer_Android`, branch `main`, created 2026-11-13. GitHub
   detects the license as MIT (the repository's `LICENSE`); the description is the product's one-line statement from
-  POSITIONING section 1; 13 topics; no homepage yet (it waits for the landing, below); wiki and projects off, issues on.
+  POSITIONING section 1; 13 topics; homepage set to `https://serzhyale.github.io/StreamsPlayer_Android/` (`STRMOB-0014` P4 / `STRMOB-0045`); wiki and projects off, issues on.
   Commits on `main`: `fb96544` (foundation, canon adoption, contracts, ticket store), `b8cee28` (provenance of the bootstrap
   handoff), `7b6ce41` ("Import the product tree for the first public push"). (evidence, measured by the canon session
   2026-11-13: GitHub API for the repository, `.git/config` remote, `git log`)
@@ -90,14 +89,10 @@ Recorded as the owner's session reported it; what the canon session measured its
 - **Site.** `https://serzhyale.github.io/StreamsPlayer_Android/`, served by GitHub Pages with the workflow build type through
   `.github/workflows/pages.yml`: a check job on `windows-latest` that first runs `git config --global core.autocrlf false`
   (the fix for the CRLF render-target problem in SITE_CONFIGURATION section 4), then `tools/site/build-site.ps1 -Check`; then
-  the deploy job. The owner's report gives the first run as 43438392545, green. Measured by the canon session 2026-11-13:
-  `privacy.html`, `privacy-ru.html`, `privacy-uk.html`, `sitemap.xml` and `robots.txt` answer 200; the site root answers
-  **404**, because the product landing does not exist yet (the product's ticket STRMOB-0045), so the repository has no homepage and
-  the Play listing no website. On 2026-11-20 (STRMOB-0170) the three privacy pages gained their `og:image` (`social-card-1200x630.png`)
+  the deploy job. The product landing (`/`, `ru/`, `uk/`), `privacy.html`, `privacy-ru.html`, `privacy-uk.html`, `sitemap.xml` and `robots.txt` all answer HTTP 200 (landing published 2026-12-05 in `STRMOB-0045`, commit `347848b`; `.sza-canon.json` `site.pages` includes the three landing routes and three privacy routes). On 2026-11-20 (STRMOB-0170) the three privacy pages gained their `og:image` (`social-card-1200x630.png`)
   and regenerated permission tables.
-- **Help.** The in-app help is not hosted yet; it is published with the first release (the product's STRMOB-0048, decision D2,
-  owner's report). The shared media exchange portal answers 200, including the account-deletion page that the Data safety
-  form links (owner's report, not re-measured).
+- **Help.** The in-app help is hosted at `https://serzhyale.github.io/StreamsPlayer_Android/help/en/` (plus `help/ru/`, `help/uk/`), published with the landing (`STRMOB-0045`, 2026-12-05, answering HTTP 200) and recorded in `SITE-FAMILY-MAP` 1.20 (`hub:HUBSIT-0010`, 2026-12-06). The shared media exchange portal answers 200, including the account-deletion page that the Data safety
+  form links.
 - **Google Play Console** (personal developer account `8446656778368889827`, the one that holds DeviceInfo). App "StreamsPlayer: Internet Radio",
   package `com.sza.streamsplayer`, App, Free, en-US; Developer Program Policies and US export laws accepted on the owner's
   explicit yes. App content saved: privacy policy `https://serzhyale.github.io/StreamsPlayer_Android/privacy.html`; ads none;
@@ -122,9 +117,8 @@ Recorded as the owner's session reported it; what the canon session measured its
   collected, IARC all No (Everyone, PEGI 3), target audience 13 and over. Category Personalization, contact `sza@ukr.net`, Wear
   OS form factor. App signing key `61:CF:..:F4:97` imported 2026-11-17; upload key `A8:68:..:FB:D0` reset valid 2026-11-19 16:21.
   Listing sources authored in `docs/play/PLAY_LISTING_WATCHFACE*.md`; console upload awaits captured watch-face icons (`STRMOB-0099`).
-- **Published watch face; main app awaiting pre-flight & publication.** `com.sza.streamsplayer.watchface` (`2.61.1210.302`) is live on Google Play (`2026-11-27`); `com.sza.streamsplayer` awaits remaining pre-flight blockers (`STRMOB-0230`) and publication (`STRMOB-0047`, `STRMOB-0222`).
-- **Referring to the product.** The owner wants the other projects, `sza.od.ua` included, to refer to it once it is published.
-  That waits for the publication and for the landing (`STRMOB-0045`); the canon files nothing in another repository for it.
+- **Both Play apps published; landing and family map live.** `com.sza.streamsplayer.watchface` (`2.61.1210.302`) published 2026-11-27, `com.sza.streamsplayer` (`2.61.1272.342`) live on Google Play since 2026-12-03 (`STRMOB-0047`; remaining `STRMOB-0047` items are real-device install/update proof and watch-face console re-read), landing and help live on GitHub Pages (`STRMOB-0045`, 2026-12-05), and `SITE-FAMILY-MAP` 1.20 row and hub card built (`hub:HUBSIT-0010`, 2026-12-06).
+- **Referring to the product.** Cross-repo footer, hub, portal, sibling body-copy and canon tickets are tracked under `STRMOB-0048` (`hub:HUBSIT-0010`, `fms-a:S4564`, `streams-win:STRWIN-0266`, `cyrflip:CYRFLP-0102`, `epub2html:D2HTML-0139`, `filedo:FILEDO-0212` `Implemented` awaiting publish; remaining open tickets in `canon`, `fms-a`, `streams-win`, `fms-lite`, `oneclickrunner`, `uak`).
 
 ## Deltas by document
 
@@ -137,7 +131,7 @@ Recorded as the owner's session reported it; what the canon session measured its
   `USER-PLAYLIST`, `MEDIA-CLASSIFICATION`, `PACKAGE-VERSIONING`, `ICONOGRAPHY`, `INPUT-PARITY`, `LIVE-BROADCAST`,
   `DEVICE-EXCHANGE`, `INSTALL-TRUST`, `DIAGNOSTIC-REPORT`, `PRODUCT-WEB-PAGES`, `TEST-LAB`, `PORTAL-DOCS`, `UNIFIED-UI`,
   `CONTEXT-HELP`, `AUTOMATED-CHECKS`, `EXCHANGE-MARK`, `WAVE-PARTICLES`, `GOOGLE-PLAY`, `RELEASE-LEDGER`,
-  `PRODUCT-IDENTITY`, `SOURCEFORGE-CHANNEL`, `ABOUT-PAGE`) and 35 `streams-mob` adoption rows in `_meta/REGISTRY.md` (`check-sync.ps1`
+  `PRODUCT-IDENTITY`, `SOURCEFORGE-CHANNEL`, `ABOUT-PAGE`, with `SITE-FAMILY-MAP` 1.20 synced in `PRODUCT-WEB-PAGES.md` on 2026-12-06) and 35 `streams-mob` adoption rows in `_meta/REGISTRY.md` (`check-sync.ps1`
   PASS on 41 pointer versions; `contract-lag.ps1 -Product streams-mob -FailOnLag` exit 0 with 0 behind, 11 current,
   23 partial with dated reasons, 1 n/a). `docs/BOOTSTRAP_HANDOFF.md` names the catalog path too: an origin
   record written and amended on 2026-10-02 by the FastMediaSorter session of its ticket S4053, not edited from this
@@ -175,19 +169,15 @@ SUPPORT_AND_FEEDBACK, TESTING_AND_QA, UI_UX; WINDOWS_PACKAGING is not applicable
 
 ## Open questions for the owner
 
-Open as of 2026-11-20 (each carried by its project ticket; none blocks the canon):
+Open as of 2026-12-06 (each carried by its project ticket; none blocks the canon):
 
 - **Play variant.** Whether the Play app `com.sza.streamsplayer` ever carries a second variant beyond `store` stays as
   decided on 2026-10-02 (`noLegal` shares the base id as a sideload variant and is never co-published to one store).
-- **Landing (`STRMOB-0045`).** The repository homepage and the Play website field wait for it; they stay empty until
-  the landing answers 200.
 - **Watch-face captured icons (`STRMOB-0099`).** Replacing the drawn watch-face launcher vector and listing graphics with
   captures of the real face (`GOOGLE-PLAY` rule 25) before uploading `com.sza.streamsplayer.watchface` (`STRMOB-0072`).
-- **Pending Play publication steps (`STRMOB-0047`, `STRMOB-0072`).** Pre-release sweep PASS after drift/canon blockers,
-  followed by the first-use checks and Console inputs in the Play record above.
+- **Remaining Play release proof (`STRMOB-0047`, `STRMOB-0072`).** Real-device Play install/update proof, watch-face App content re-read, and Store Website URL (`STRMOB-0072` step 5b) after the landing went live.
 
 Settled or superseded since 2026-10-02 and 2026-11-13: 4.3 distribution (play first, per the stamp's comment; a sideload
 channel is added when it opens), 4.4 watch-face composition (the second app exists and its listing source is
-`docs/play/PLAY_LISTING_WATCHFACE*.md`), 4.5 GitHub remote (created 2026-11-13), 4.7 site (Pages is live; the landing is
-STRMOB-0045), public `PLAN/` (local and gitignored by owner decision of 2026-11-16), app signing key import and separate
-upload key registration (completed 2026-11-17, valid 2026-11-19).
+`docs/play/PLAY_LISTING_WATCHFACE*.md`), 4.5 GitHub remote (created 2026-11-13), 4.7 site (Pages is live; the landing and hosted help are live under `STRMOB-0045` and listed in `SITE-FAMILY-MAP` 1.20), public `PLAN/` (local and gitignored by owner decision of 2026-11-16), app signing key import and separate
+upload key registration (completed 2026-11-17, valid 2026-11-19), main app Play listing live (`2.61.1272.342`, `STRMOB-0047`, 2026-12-03).

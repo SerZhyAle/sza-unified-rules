@@ -254,17 +254,19 @@ try {
         try {
             [IO.File]::WriteAllText($tmpFile, $body, $utf8NoBom)
             $global:LASTEXITCODE = 0
-            $sdOut = @(& $SpecDraftScript -Project $proj -Slug $slug -TextFile $tmpFile 2>&1)
+            # spec-draft prints its drafted line with Write-Host (the information stream), so 6>&1 is part of the capture.
+            $sdOut = @(& $SpecDraftScript -Project $proj -Slug $slug -TextFile $tmpFile 2>&1 6>&1)
             $sdExit = $LASTEXITCODE
             $sdText = ($sdOut | ForEach-Object { "$_" }) -join "`n"
             if ($sdExit -ne 0) {
                 Write-Error "consolidate-close: spec-draft failed for '$proj' ($slug, exit $sdExit):`n$sdText" -ErrorAction Continue
                 exit 1
             }
-            $tid = ''; $tfile = ''; $tprio = ''; $tpq = ''
-            if ($sdText -match 'drafted\s+[^:\s]+:([^\s]+)\s+file=([^\s]+)\s+priority=([^\s]+)\s+pq=([^\s]+)') {
-                $tid = $Matches[1]; $tfile = $Matches[2]; $tprio = $Matches[3]; $tpq = $Matches[4]
+            if (-not ($sdText -match 'drafted\s+[^:\s]+:([^\s]+)\s+file=([^\s]+)\s+priority=([^\s]+)\s+pq=([^\s]+)')) {
+                Write-Error "consolidate-close: spec-draft printed no drafted line for '$proj' ($slug):`n$sdText" -ErrorAction Continue
+                exit 1
             }
+            $tid = $Matches[1]; $tfile = $Matches[2]; $tprio = $Matches[3]; $tpq = $Matches[4]
             $drafted.Add([pscustomobject]@{
                 project = $proj; id = $tid; slug = $slug; file = $tfile
                 priority = $tprio; pq = $tpq; summary = $summaryText

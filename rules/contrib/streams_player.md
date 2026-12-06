@@ -81,6 +81,7 @@ saturated by fastmediasorter_lite/epub/filedo and are NOT repeated.
 - DIVERGE: publication mechanics are documented **per channel** (a README inside each channel folder:
   `winget/README.md`, `msix/README.md`, plus a root `STORE_PUBLISHING.md` Store runbook) rather than in one
   `docs/guides/BUILD_AND_RELEASE.md`. Evidence: those three files.
+- DIVERGE (2026-12-05, SP-0039 / STRWIN-0039): `DOCUMENTATION_CONCEPT.md` section 3 SEO block asks for `ratingValue` in `SoftwareApplication` JSON-LD and `robots.txt` at the site root; StreamsPlayer omits `aggregateRating`/`ratingValue` (`PAGE-CONTENT`: no undemonstrable rating claim) and serves under a GitHub Pages project path where `/StreamsPlayer/robots.txt` is unread by crawlers (RFC 9309), so host-root `robots.txt` is owned by the hub (`SerZhyAle/SerZhyAle.github.io`, O4) and sitemap discovery uses Search Console and Bing submission.
 
 ### RELEASE_AND_DISTRIBUTION.md
 - ADD (CI tag semantic gate): the release job **rejects a malformed or impossible version tag before publishing** - it
