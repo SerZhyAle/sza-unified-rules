@@ -1,4 +1,4 @@
-# The agent of a pass (TASK-FLOW rules 42 and 48; S0016 R9, R17, R26, R27): the first agent of the owner's agentOrder
+﻿# The agent of a pass (TASK-FLOW rules 42 and 48; S0016 R9, R17, R26, R27): the first agent of the owner's agentOrder
 # that may take the ticket, and the machine-wide per-agent hold that makes a spent agent wait while the next one works.
 #
 # Dot-source this file after paths.ps1, registry.ps1, ledger-watch.ps1 and loop.ps1; it defines functions only, sets
@@ -36,6 +36,9 @@
 #   Select-PqAgent -Registry <registry> -RepoPath <dir> -Level <level>
 #       @{ agent; record; template; fallbacks } for the first agent that passes every test, or with agent $null when
 #       none does. fallbacks lists @{ from; why } (limit, maxParallel, levelNotAllowed, noPipelineForm) for each passed over.
+#       An agent whose spillover flag is false (Get-PqAgentSpillover) is passed over while an agent before it is at its
+#       maxParallel and would otherwise take the ticket: why spilloverRefused, with behind naming the busy agents
+#       (TASK-FLOW 0.57).
 #   Get-PqRankingFallbacks -Pick <pick>
 #       the pass-overs a ranking records with agent.fallback: every reason but a limit, which is recorded when its
 #       hold starts and ends, never per ranking (TASK-FLOW 0.50).
@@ -402,8 +405,17 @@ function Get-PqAgentLiveCount([Parameter(Mandatory)][string]$Name) {
 # The `why` vocabulary of `agent.fallback` (EVENTS.md). Select-PqAgent also records an agent the owner's
 # `STOP-agent__<name>` keeps out (why `stopped`) for the console summary; that is the owner's stop, recorded by the
 # stop itself, not a fallback test, so the loop writes no `agent.fallback` for it.
-$script:PqFallbackWhys = @('limit', 'maxParallel', 'levelNotAllowed', 'aboveCeiling', 'noPipelineForm', 'launchFailed')
+$script:PqFallbackWhys = @('limit', 'maxParallel', 'levelNotAllowed', 'aboveCeiling', 'noPipelineForm', 'launchFailed', 'spilloverRefused')
 function Test-PqFallbackWhy([string]$Why) { return $script:PqFallbackWhys -ccontains $Why }
+
+# Whether an agent takes a ticket that a busy agent before it in agentOrder would take (TASK-FLOW 0.57 item A): its
+# spilloverFromMaxParallel when the record carries a boolean, else false for costTier `metered` and true otherwise.
+function Get-PqAgentSpillover($Agent) {
+    if ($null -eq $Agent) { return $true }
+    $flag = Get-PqValue $Agent 'spilloverFromMaxParallel'
+    if ($flag -is [bool]) { return $flag }
+    return ([string](Get-PqValue $Agent 'costTier' '') -cne 'metered')
+}
 
 # The pass-overs a ranking records with agent.fallback (TASK-FLOW 0.50): every reason of the vocabulary but `limit`,
 # each once per ranking because it describes that one pick. A limit is recorded when its hold starts and when it ends
@@ -465,6 +477,8 @@ function Select-PqAgent {
     $byName = @{}
     foreach ($a in @($Registry.agents)) { $byName[[string]$a.name] = $a }
     $fallbacks = [Collections.Generic.List[object]]::new()
+    # TASK-FLOW 0.57 item B: the agents passed over only for their maxParallel, each of which would take the ticket.
+    $busy = [Collections.Generic.List[string]]::new()
     foreach ($name in @($Registry.agentOrder)) {
         $a = $byName[[string]$name]
         if ($null -eq $a) { continue }
@@ -474,10 +488,15 @@ function Select-PqAgent {
         if ($levels -cnotcontains $Level) { $fallbacks.Add(@{ from = $name; why = 'levelNotAllowed' }); continue }
         $route = Get-PqAgentRoute $a $score
         if (-not $route.ok) { $fallbacks.Add(@{ from = $name; why = 'aboveCeiling' }); continue }
-        $max = [int](Get-PqValue $a 'maxParallel' 1)
-        if ((Get-PqAgentLiveCount $name) -ge $max) { $fallbacks.Add(@{ from = $name; why = 'maxParallel' }); continue }
+        if ($busy.Count -gt 0 -and -not (Get-PqAgentSpillover $a)) {
+            $fallbacks.Add(@{ from = $name; why = 'spilloverRefused'; behind = $busy.ToArray() }); continue
+        }
+        # The pipeline form is tested before maxParallel, so a busy agent that could never take the ticket here refuses
+        # no spillover (TASK-FLOW 0.57 item B).
         $prompt = Get-PqAgentPrompt -Agent $a -RepoPath $RepoPath
         if (-not $prompt.ok) { $fallbacks.Add(@{ from = $name; why = $prompt.why }); continue }
+        $max = [int](Get-PqValue $a 'maxParallel' 1)
+        if ((Get-PqAgentLiveCount $name) -ge $max) { $fallbacks.Add(@{ from = $name; why = 'maxParallel' }); $busy.Add([string]$name); continue }
         return @{ agent = [string]$name; record = $a; template = $prompt.template; fallbacks = $fallbacks; route = $route; score = $score }
     }
     return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score }
@@ -605,6 +624,7 @@ function Get-PqNoAgentSummary {
             if ($rel) { "$($fb.from): usage limit, back at $($rel.LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "$($fb.from): usage limit" }
         }
         elseif ($fb.why -ceq 'aboveCeiling') { "$($fb.from): grade $($Pick.score) above its ceiling $(Get-PqAgentCeiling $byName[[string]$fb.from])" }
+        elseif ($fb.why -ceq 'spilloverRefused') { "$($fb.from): no spillover while $(@(Get-PqValue $fb 'behind' @()) -join ', ') at maxParallel" }
         else { "$($fb.from): $($fb.why)" }
     }
     return (@($parts) -join '; ')
@@ -615,7 +635,7 @@ function Get-PqNoAgentSummary {
 # passed over for this ticket only because of `aboveCeiling`, `levelNotAllowed` or `noPipelineForm`, and is under its
 # `maxParallel`), so a lower-grade ticket or another repository in the queue can run on that free provider instead of
 # waiting behind this ticket; or wait in place (`passOver` $false) when every provider of the order is held by a usage
-# limit, at `maxParallel` or stopped.
+# limit, at `maxParallel`, refused a spillover (`spilloverRefused`, TASK-FLOW 0.57) or stopped.
 function Get-PqNoAgentHold {
     param([Parameter(Mandatory)]$Pick, [Parameter(Mandatory)]$Registry, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     $byName = @{}
@@ -633,7 +653,8 @@ function Get-PqNoAgentHold {
             if ((Get-PqAgentLiveCount $name) -lt $max) { $anyFreeForOther = $true }
             else { $hasShortWait = $true }
         }
-        elseif ($why -ceq 'maxParallel') {
+        elseif ($why -cin @('maxParallel', 'spilloverRefused')) {
+            # A refused spillover waits for the busy agent's slot, as a full agent does (TASK-FLOW 0.57 item C).
             $hasShortWait = $true
         }
         elseif ($why -ceq 'limit') {
@@ -722,7 +743,7 @@ function Get-PqDatedLimitTime {
 function Get-PqSpanLimitTime {
     param([string]$Text, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     $sep = '[\s,]*(?:and\s+)?'
-    $spans = @([regex]::Matches($Text, "(?i)(?:resets?|(?:fully\s+)?refresh(?:es)?)\s+in\s+(?:(\d+)\s*d[a-z]*$sep)?(?:(\d+)\s*h[a-z]*$sep)?(?:(\d+)\s*m[a-z]*$sep)?(?:(\d+)\s*s[a-z]*)?") |
+    $spans = @([regex]::Matches($Text, "(?i)(?:resets?|(?:fully\s+)?refresh(?:es)?|try\s+again|retry)\s+in\s+(?:(\d+)\s*d[a-z]*$sep)?(?:(\d+)\s*h[a-z]*$sep)?(?:(\d+)\s*m[a-z]*$sep)?(?:(\d+)\s*s[a-z]*)?") |
         Where-Object { $_.Groups[1].Success -or $_.Groups[2].Success -or $_.Groups[3].Success -or $_.Groups[4].Success })
     if ($spans.Count -eq 0) { return $null }
     $m = $spans[$spans.Count - 1]
@@ -1078,7 +1099,8 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 argsTemplate = @($cli.prefix) + @('exec', '--model', '{model}', '-c', 'model_reasoning_effort="{effort}"', '--dangerously-bypass-approvals-and-sandbox', '{prompt}')
                 headlessMatch = '(?i)codex\.js"?\s.*\bexec\b'; promptForm = 'file'
                 model = 'gpt-6.1-terra'; effort = 'xhigh'; maxParallel = 2; contractFile = 'AGENTS.md'
-                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)usage limit|rate limit|quota'; status = 'unproven' }
+                # Verified against 43 real Codex limit logs across registered repositories on 2026-12-07 (TASK-FLOW 0.61).
+                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)usage limit|rate limit|quota'; status = 'proven' }
             }
         }
         'gemini' {
@@ -1157,6 +1179,7 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 headlessMatch = '(?i)vibe-acp-pass\.ps1'; promptForm = 'file'
                 model = 'glm-5-3'; effort = 'high'; maxParallel = 2; contractFile = 'AGENTS.md'
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[vibe\] limit reached'; status = 'unproven' }
+                routes = @([ordered]@{ max = 5 })
             }
         }
     }

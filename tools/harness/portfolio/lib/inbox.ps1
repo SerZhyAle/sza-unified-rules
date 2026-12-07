@@ -50,24 +50,28 @@ function Get-PqRowProp($Object, [string] $Name, $Default = $null) {
 
 # Every row of one project's ledger, as it stands. A line that is not a JSON object is skipped, never thrown: a
 # half-written last line must not hide the rest.
-function Read-PqLedgerRows([string] $RepoPath) {
+function Read-PqLedgerRows([string] $RepoPath, [string[]]$Status) {
     $paths = Get-PqRepoPaths -RepoPath $RepoPath
     if (-not [IO.File]::Exists($paths.Ledger)) { return @() }
     $fs = [IO.FileStream]::new($paths.Ledger, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() }
     $rows = [Collections.Generic.List[object]]::new()
+    $statusPattern = if ($Status) { [regex]::new('"(?:' + (($Status | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')"') }
     foreach ($raw in $text.TrimStart([char]0xFEFF).Split("`n")) {
+        if ($statusPattern -and -not ($statusPattern.IsMatch($raw) -or $raw.Contains('\u'))) { continue }
         $line = $raw.Trim()
         if ($line.Length -eq 0) { continue }
         try { $row = ConvertFrom-Json -InputObject $line -DateKind String -NoEnumerate } catch { continue }
         if ($row -isnot [Management.Automation.PSCustomObject]) { continue }
         if ($row.PSObject.Properties['id'] -isnot [Management.Automation.PSPropertyInfo]) { continue }
+        $rowStatus = [string](Get-PqRowProp $row 'status' '')
+        if ($Status -and $Status -cnotcontains $rowStatus) { continue }
         $note = [regex]::Replace([string](Get-PqRowProp $row 'statusNote' ''), '\s*[\r\n]+\s*', ' ')
         $rows.Add([pscustomobject]@{
             Root     = $paths.Root
             Id       = [string](Get-PqRowProp $row 'id' '')
             Name     = [string](Get-PqRowProp $row 'name' '')
-            Status   = [string](Get-PqRowProp $row 'status' '')
+            Status   = $rowStatus
             Priority = [int](Get-PqRowProp $row 'priority' 0)
             Updated  = [string](Get-PqRowProp $row 'updated' '')
             File     = [string](Get-PqRowProp $row 'file' '')
@@ -80,14 +84,15 @@ function Read-PqLedgerRows([string] $RepoPath) {
 }
 
 # Every registered repository's rows, read-only. $Registry is the registry with defaults applied.
-function Get-PqInboxRows($Registry) {
+function Get-PqInboxRows($Registry, [switch]$WaitingOnly) {
     $rows = [Collections.Generic.List[object]]::new()
     $skipped = [Collections.Generic.List[string]]::new()
+    $status = if ($WaitingOnly) { [string[]]@($script:PqInboxKinds.Values | ForEach-Object { $_.status }) }
     foreach ($r in @($Registry.repos)) {
         $key = [string]$r.key
         if (-not (Test-Path -LiteralPath ([string]$r.path) -PathType Container)) { $skipped.Add("$key - folder missing"); continue }
         try {
-            foreach ($row in @(Read-PqLedgerRows ([string]$r.path))) {
+            foreach ($row in @(Read-PqLedgerRows -RepoPath ([string]$r.path) -Status $status)) {
                 $rows.Add([pscustomobject]@{
                     repo = $key; id = $row.Id; name = $row.Name; status = $row.Status; priority = $row.Priority
                     updated = $row.Updated; file = $row.File; note = $row.Note; root = $row.Root
@@ -208,7 +213,7 @@ function Get-PqInboxChainRoot($Registry, $ByKey, $Snaps, [string] $RepoKey, [str
         $k, $i = $at -split ':', 2
         if (-not $ByKey.ContainsKey($k)) { return @{ pair = $at; state = 'unknownKey'; why = "no registered repository '$k'" } }
         $block = $null
-        try { $block = Get-PqXrepoBlock -Registry $Registry -RepoKey $k -TicketId $i } catch { $block = $null }
+        try { $block = Get-PqXrepoBlock -Registry $Registry -RepoKey $k -TicketId $i -Snapshots $Snaps } catch { $block = $null }
         $next = $null
         if ($null -ne $block) { $next = [string]$block.blocker; $state = [string]$block.state; $why = [string]$block.why }
         else {
@@ -260,9 +265,10 @@ function Get-PqLiftTarget {
     return $target
 }
 
-# The full inbox. -Held: the set of "key:id" rows held in PORTFOLIO_QUEUE.md (may be $null).
+# -Held: the set of "key:id" rows held in PORTFOLIO_QUEUE.md (may be $null).
+# -Compact: keep only owner question tickets and chain roots alongside the counts.
 function Get-PqInbox {
-    param([Parameter(Mandatory)]$Registry, $Held)
+    param([Parameter(Mandatory)]$Registry, $Held, [switch]$Compact)
     $gathered = Get-PqInboxRows $Registry
     $rows = @($gathered.rows)
     $byPair = @{}
@@ -273,8 +279,12 @@ function Get-PqInbox {
     $kinds = [ordered]@{}
     $chainRows = @($rows | Where-Object { $_.status -ceq 'BlockByOtherTask' })
     foreach ($label in $script:PqInboxKinds.Keys) {
+        if ($Compact -and $label -cnotin @('questions', 'chain')) { continue }
         $status = $script:PqInboxKinds[$label].status
-        $mine = if ($label -ceq 'chain') { $chainRows } else { @($rows | Where-Object { $_.status -ceq $status }) }
+        $mine = @(if ($label -ceq 'chain') {
+            if (-not $Compact) { $chainRows }
+        }
+        else { $rows | Where-Object { $_.status -ceq $status } })
         $tickets = @($mine | ForEach-Object { ConvertTo-PqInboxTicket $_ } | Sort-Object -Property @{ Expression = { -($_.ageSeconds ?? [long]::MaxValue) } }, 'repo', 'id')
         $oldest = $null
         foreach ($t in $tickets) { if ($null -ne $t.ageSeconds -and ($null -eq $oldest -or $t.ageSeconds -gt $oldest)) { $oldest = $t.ageSeconds } }
@@ -324,10 +334,13 @@ function Get-PqInbox {
         $kinds['chain']['roots'] = @($roots | Sort-Object -Property @{ Expression = { -$_.freesCount } }, 'pair')
         # The BlockByOtherTask tickets whose every blocker is released (or unreadable) wait on nothing foreign: they
         # print as ordinary ticket lines, the note says why they are still blocked.
-        $kinds['chain']['tickets'] = @($loose | ForEach-Object { ConvertTo-PqInboxTicket $_ } | Sort-Object -Property @{ Expression = { -($_.ageSeconds ?? [long]::MaxValue) } }, 'repo', 'id')
+        if (-not $Compact) {
+            $kinds['chain']['tickets'] = @($loose | ForEach-Object { ConvertTo-PqInboxTicket $_ } | Sort-Object -Property @{ Expression = { -($_.ageSeconds ?? [long]::MaxValue) } }, 'repo', 'id')
+        }
     }
 
     $counts = Get-PqInboxCounts $rows
+    $kinds['chain']['count'] = $counts.chain
     $projects = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($row in $rows) { $null = $projects.Add($row.repo) }
     return [ordered]@{
@@ -337,4 +350,40 @@ function Get-PqInbox {
         counts = $counts
         kinds = $kinds
     }
+}
+
+# The portfolio queue adds holds on chain roots and idle-run holds on active tickets.
+function Get-PqInboxReport($Registry, [string]$QueuePath, [switch]$Compact) {
+    $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    try {
+        if ([IO.File]::Exists($QueuePath)) {
+            $keys = @($Registry.repos | ForEach-Object { [string]$_.key })
+            $queue = Read-PqQueueFile -Path $QueuePath -KnownRepos $keys
+            foreach ($row in @($queue.held)) {
+                if ($row.id) { $null = $held.Add("$($row.repo):$($row.id)") }
+            }
+        }
+    }
+    catch { }
+    $inbox = Get-PqInbox -Registry $Registry -Held $held -Compact:$Compact
+    $idleRows = @()
+    try { $idleRows = @(Get-PqQueueIdleRows $QueuePath) } catch { }
+    $oldest = $null
+    $tickets = @(foreach ($row in $idleRows) {
+        $age = $null
+        $at = [DateTime]::MinValue
+        if ($row.changed -and [DateTime]::TryParseExact([string]$row.changed, 'yy-MM-dd HH:mm',
+                [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$at)) {
+            $age = [long][Math]::Max(0, [Math]::Floor(([DateTime]::Now - $at).TotalSeconds))
+            if ($null -eq $oldest -or $age -gt $oldest) { $oldest = $age }
+        }
+        [ordered]@{ repo = $row.repo; id = $row.id; idle = $row.idle; outcome = $row.outcome; ageSeconds = $age; age = (ConvertTo-PqInboxAgeText $age) }
+    })
+    $inbox['stalled'] = [ordered]@{
+        label = 'stalled'; count = $tickets.Count; oldestSeconds = $oldest
+        oldestAge = $(if ($null -eq $oldest) { 'none' } else { ConvertTo-PqInboxAgeText $oldest })
+        clear = '/sa <key>:<id> in a session (pq start -Ticket does not pass the idle-run hold)'
+        tickets = $tickets
+    }
+    return $inbox
 }

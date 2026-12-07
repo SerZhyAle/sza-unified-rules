@@ -443,9 +443,8 @@ function Get-PqLastDeliveries {
     $latest = [ordered]@{}
     # Plain day files and the archived ones (TASK-FLOW 0.51 item F): a delivery may be older than the plain days.
     foreach ($date in @(Get-PqLogDates -Root $root)) {
-        foreach ($f in @(Read-PqDayFiles -Root $root -Date $date)) {
+        foreach ($f in @(Read-PqDayFiles -Root $root -Date $date -EventName 'build.delivered')) {
             foreach ($e in $f.day.events) {
-                if ($e.ev -cne 'build.delivered') { continue }
                 $project = [string]$e.d.project
                 if (-not $project) { continue }
                 $prev = $latest[$project]

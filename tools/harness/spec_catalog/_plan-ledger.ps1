@@ -390,6 +390,12 @@ function Read-PlanRecords {
 
 function Read-ReleaseReady {
     # The finished side of the plan, rendered from the ledger, as the line objects Read-ReleaseFile returns.
+    param([AllowEmptyCollection()][object[]]$Records)
+    # Ranking already read the active journal. A current legacy import stamp means the ready view needs only that
+    # journal. If the import is stale, use fresh records because the in-memory import edits them.
+    if ($PSBoundParameters.ContainsKey('Records') -and (Test-LegacyPlanImported)) {
+        return ,(Get-ReadyLinesFromRecords -Records $Records)
+    }
     $plan = Read-PlanRecords
     $lines = Get-ReadyLinesFromRecords -Records $plan.Active
     if ($null -ne $plan.Import) { Add-ReadyRows -Target $lines -Additions $plan.Import.ReadyRows }

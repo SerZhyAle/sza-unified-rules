@@ -25,6 +25,16 @@ tmp/
 # versions (2026.1117.2, 2026.1117.3, 2026.1118.1) before deploy.ps1 learned to stop a new root file.
 history.json
 
+# Per-machine editor colour scheme, not project configuration - the hub, universal_agent_kit and
+# internal_ip_manager records closed the same file as personal; untracked, the file stays on disk.
+/.vscode/
+
+# Personal and frozen reference files stay in the working copy but are not part of the published tree.
+/rules/contrib/history/
+/docs/PROGRESS_CONTRACT-*.md
+/EXPERIENCE_MAP.md
+/memory/MEMORY.md
+
 # Build junk - deploy.ps1 stages everything, so this has to be excluded here or not at all.
 __pycache__/
 *.pyc

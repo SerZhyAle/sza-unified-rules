@@ -168,9 +168,10 @@ catch { Write-Output $_.Exception.Message; exit 2 }
                 if ($case.accepted) {
                     $p = $result.output | ConvertFrom-Json
                     switch ($case.ceiling) {
-                        'partial' { Assert-That ($p.runner.passCeiling.minutes -eq 2.5 -and $p.runner.passCeiling.usd -eq 15) 'Partial ceiling did not merge' }
+                        'partial' { Assert-That ($p.runner.passCeiling.minutes -eq 2.5 -and $p.runner.passCeiling.usd.hard -eq 15 -and $p.runner.passCeiling.usd.light -eq 10) 'Partial ceiling did not merge' }
                         'disabled' { Assert-That ($null -eq $p.runner.passCeiling) 'Null ceiling did not disable both limits' }
-                        default { Assert-That ($p.runner.passCeiling.minutes -eq 45 -and $p.runner.passCeiling.usd -eq 15) 'Pass ceiling defaults changed' }
+                        # HARNESS-PROFILE 0.26: usd by level, light 10, medium 10, hard 15.
+                        default { Assert-That ($p.runner.passCeiling.minutes -eq 45 -and $p.runner.passCeiling.usd.light -eq 10 -and $p.runner.passCeiling.usd.medium -eq 10 -and $p.runner.passCeiling.usd.hard -eq 15) 'Pass ceiling defaults changed' }
                     }
                     Assert-That ($p.modules.names.Count -eq 0 -and $null -eq $p.paths.changelog -and $p.future -eq 42) 'Payload replacement changed'
                     Assert-That ([string]$p.runner.promptTemplate -match '^/sza:spec-to-audit .*"Unattended pass"') 'Default prompt no longer points to the unattended guidance'

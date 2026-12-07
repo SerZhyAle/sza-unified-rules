@@ -81,10 +81,10 @@ try {
         Check ((Get-PqVerifyTokens 'emulator') -join ',') -ceq 'build,emulator' 'emulator takes build and emulator'
         Check ((@((Get-PqVerifyTokens 'device'))).Count -eq 0) 'device takes no token (it is never offered)'
     }
-    Case 'verify level read from the spec (first 40 lines, in doubt build)' {
+    Case 'verify level read from the spec (first 40 lines, TASK-FLOW 0.60 default edit)' {
         Check ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0001') -ceq 'emulator') 'S0001 has the Verify line -> emulator'
-        Check ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0002') -ceq 'build') 'no line -> build'
-        Check ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S9999') -ceq 'build') 'unknown ticket -> build'
+        Check ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0002') -ceq 'edit') 'no line -> edit'
+        Check ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S9999') -ceq 'edit') 'unknown ticket -> edit'
     }
     Case 'build cap 3 (the default of D17), all-or-nothing, re-ask by the same ticket is allowed' {
         $r1 = Request-PqResources -Registry $reg -RepoKey 'demo' -TicketId 'S0001' -Verify 'build' -PassId 'p1'

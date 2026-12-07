@@ -185,7 +185,8 @@ try {
         Write-Host "  spec file: $($rec.file)" -ForegroundColor DarkGray
         Write-Host "  commit history: not consulted (S1634)" -ForegroundColor DarkGray
         $mColor = if ($markers.Count -gt 0) { 'Yellow' } else { 'DarkGray' }
-        $files = ($markers | Select-Object -ExpandProperty file -Unique).Count
+        # @(..): an empty or single-marker set has no .Count where strict mode is in force.
+        $files = @($markers | Select-Object -ExpandProperty file -Unique).Count
         Write-Host "  code markers ($Id`:): $($markers.Count) in $files file(s)" -ForegroundColor $mColor
         if ($markers.Count -gt 0) {
             $markers | Select-Object -First 3 | ForEach-Object {

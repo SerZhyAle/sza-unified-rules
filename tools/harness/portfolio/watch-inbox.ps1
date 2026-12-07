@@ -108,7 +108,11 @@ try {
         $recovery = Invoke-InboxRecovery -Root $root -StaleMinutes $(if ($StaleMinutes -gt 0) { $StaleMinutes } else { 45 })
         foreach ($id in @($recovery.completed)) { Write-Host "watch-inbox: finished $id - result.json was already there (crash between result and move); done/" }
         foreach ($id in @($recovery.requeued)) { Write-Host "watch-inbox: re-queued $id - the claim was stale; new/" }
-        foreach ($id in @($recovery.left)) { Write-Host "watch-inbox: left $id in processing/ - its claim is live" }
+        foreach ($item in @($recovery.dedupedDetails)) {
+            Write-InboxIngestEvent -Log $log -Outcome 'deduped' -PacketId $item.packetId -Reason 'DuplicateProcessingCopy'
+            Write-Host "watch-inbox: dropped identical duplicate $($item.packetId) in processing/ (matches $($item.stage)/)"
+        }
+        foreach ($id in @($recovery.left)) { Write-Host "watch-inbox: left $id in processing/" }
     }
     if (-not $Once -or $RefreshProjects) {
         # projects.json stays current (INBOX-PACKET section 3): a phone with a stale list falls back to free
@@ -129,6 +133,10 @@ try {
             $recovery = Invoke-InboxRecovery -Root $root -StaleMinutes $(if ($StaleMinutes -gt 0) { $StaleMinutes } else { 45 })
             foreach ($id in @($recovery.completed)) { Write-Host "watch-inbox: recovered decision for $id" }
             foreach ($id in @($recovery.requeued)) { Write-Host "watch-inbox: re-queued stale claim $id" }
+            foreach ($item in @($recovery.dedupedDetails)) {
+                Write-InboxIngestEvent -Log $log -Outcome 'deduped' -PacketId $item.packetId -Reason 'DuplicateProcessingCopy'
+                Write-Host "watch-inbox: dropped identical duplicate $($item.packetId) in processing/ (matches $($item.stage)/)"
+            }
         }
         # S0085, once per pass: an upload that never finished (no manifest.json, nothing written for 7 days) goes.
         $collected = Remove-InboxIncompletePackets -Root $root

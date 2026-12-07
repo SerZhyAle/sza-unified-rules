@@ -79,6 +79,7 @@ param(
     [switch]$Claim,
     [string]$ClaimAs = '',
     [string]$Reason = 'spec-next-preflight',
+    [Parameter(DontShow)][switch]$RankProjection,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$AdditionalExclude = @(),
     [switch]$Help
@@ -86,6 +87,12 @@ param(
 
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
+if ($RankProjection -and ($Claim -or -not $NoDrift -or $Format -ne 'json')) {
+    Write-Error 'The rank projection requires -NoDrift and works only in the read-only, non-table path.' -ErrorAction Continue
+    exit 2
+}
+
+$SzaReuseProfile = $true
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
 # S4397: ValueFromRemainingArguments keeps the space-separated ids (-Exclude S0506 S0508) working, but
@@ -114,7 +121,8 @@ if (-not [string]::IsNullOrWhiteSpace($ClaimAs)) {
 
 # The auto-skip verdict and the preview payload, shared with preview.ps1 (see the header). Both are written to run
 # under the strict mode `_lib.ps1` just switched on.
-. (Join-Path $PSScriptRoot '_spec-preview.ps1')
+if ($RankProjection) { . (Join-Path $PSScriptRoot '_auto-skip.ps1') }
+else { . (Join-Path $PSScriptRoot '_spec-preview.ps1') }
 
 # S2695: the idle-run series, so a ticket that has come back unmoved twice in a row is passed over
 # instead of being offered again for ever. It belongs here rather than in the skip cache because
@@ -148,6 +156,13 @@ $eligibleStatuses = @(
     'Draft', 'Approved', 'Tactical', 'In Progress',
     'Partial', 'Broken', 'BlockByOtherTask'
 )
+
+if ($RankProjection) {
+    . (Join-Path $PSScriptRoot '_rank-projection.ps1')
+    $completeScan = $ScanAll.IsPresent -or ($env:SZA_PQ_PICKER -ceq '1')
+    Invoke-SpecNextRankProjection -Exclude (@($Exclude) + @($AdditionalExclude)) -MaxScan $MaxScan -CompleteScan:$completeScan
+    exit 0
+}
 $excludeSet = @{}
 $normalizedExcludeIds = New-Object System.Collections.Generic.List[string]
 # Split comma-joined elements: native pwsh parses `-Exclude S0506,S0508` into an array, but
@@ -167,7 +182,7 @@ $eligible = @($all | Where-Object { $eligibleStatuses -contains $_.status })
 
 # The catalog the blocker lookups of step 5 read: this same active journal, and the archive only when a blocker is
 # not in it - the order select.ps1 -Id resolves in, without a child process per blocker.
-$autoSkipCatalog = New-AutoSkipCatalog -Active $all -ArchiveLoader { $archived = Read-JsonlFile -Path (Get-ArchivePath); $archived }
+$autoSkipCatalog = New-AutoSkipCatalog -Active $all -ArchiveLoader { $archived = Read-JsonlFile -Path (Get-ArchivePath); $archived } -LazyActive:$RankProjection
 $projectRoot = Get-SzaProjectRoot
 
 # 2. Rank by the owner's release plan first. The catalog knows priority but not intent:
@@ -178,7 +193,8 @@ $queueRank = @{}
 $queueRel = @{}
 $queueSide = @{}
 $queueSeq = 0
-foreach ($line in (Read-ReleaseQueue)) {
+$releaseLines = Read-ReleaseQueue
+foreach ($line in $releaseLines) {
     if ($line.Kind -ne 'ticket') { continue }
     if ($queueRank.ContainsKey($line.Id)) { continue }
     $queueRank[$line.Id] = $queueSeq++
@@ -187,7 +203,11 @@ foreach ($line in (Read-ReleaseQueue)) {
 }
 # The ready side (RELEASE_READY.md) holds finished content - an `Implemented` row there still
 # needs its audit, but it is not planned work, so it sorts after every numbered package.
-foreach ($line in (Read-ReleaseReady)) {
+$readyLines = if (-not $RankProjection -or -not (Test-LegacyPlanImported) -or
+    @($eligible | Where-Object { Test-HasPackage $_ }).Count -gt 0) {
+    Read-ReleaseReady -Records $all
+}
+foreach ($line in $readyLines) {
     if ($line.Kind -ne 'ticket') { continue }
     if ($queueSide.ContainsKey($line.Id)) { continue }
     $queueRank[$line.Id] = $queueSeq++
@@ -242,7 +262,8 @@ try {
     $skipCacheText = $null
 }
 if ($null -eq $skipCacheText -or $skipCacheText.Trim() -notin @('', '{}')) {
-    $skipRaw = & $pwshExe -NoProfile -File $skipCachePath -Action list 2>$null
+    try { $skipRaw = & { Set-StrictMode -Off; & $skipCachePath -Action list } 2>$null }
+    catch { $skipRaw = $null }
 }
 if ($skipRaw -and $skipRaw.Trim() -ne '{}') {
     try {
@@ -276,7 +297,9 @@ try {
     $leaseFilesPresent = $true
 }
 if ($leaseFilesPresent -and (Test-Path -LiteralPath $leasePath)) {
-    $leaseRaw = & $pwshExe -NoProfile -File $leasePath -Verb Status -Json 2>$null
+    $leaseRaw = $null
+    try { $leaseRaw = & { Set-StrictMode -Off; & $leasePath -Verb Status -Json } 2>$null }
+    catch { $leaseRaw = $null }
     if ($leaseRaw) {
         try {
             foreach ($l in @($leaseRaw | ConvertFrom-Json)) {
@@ -413,6 +436,7 @@ $malformed = @()
 $claimLost = @()
 $selected = $null
 $scan = 0
+$idleMap = Get-IdleRunMap -OnlyId @($rankedLive | ForEach-Object { [string]$_.id })
 foreach ($cand in $rankedLive) {
     $selecting = ($null -eq $selected) -and ($MaxScan -le 0 -or $scan -lt $MaxScan)
     if (-not $selecting -and -not $completeScan) { break }
@@ -420,12 +444,12 @@ foreach ($cand in $rankedLive) {
 
     # Tested BEFORE the verdict: a held ticket is already decided. The series is read from the run
     # journals, so it costs one cached file walk for the whole loop.
-    $idleSeries = Get-IdleRunSeries -Id $cand.id
+    $idleSeries = $idleMap[[string]$cand.id]
     # The hold and its lift are one test (Test-IdleRunHeld, TASK-FLOW rule 24): a ticket whose spec file was
     # edited after its newest counted run is offered once more.
     $idleSpecPath = ''
     try { $idleSpecPath = Join-Path $projectRoot ([string]$cand.file) } catch { $idleSpecPath = '' }
-    if (Test-IdleRunHeld -Id ([string]$cand.id) -SpecPath $idleSpecPath) {
+    if ($null -ne $idleSeries -and (Test-IdleRunHeld -Id ([string]$cand.id) -SpecPath $idleSpecPath -Series $idleSeries)) {
         $autoSkipped += [PSCustomObject]@{
             id     = $cand.id
             reason = 'idle-hold'
@@ -447,6 +471,20 @@ foreach ($cand in $rankedLive) {
     }
     # Past the selected ticket (or past -MaxScan) on a complete scan: the verdict is all that is asked.
     if (-not $selecting) { continue }
+    if ($RankProjection) {
+        # The dispatcher uses the same head fields it already gets from ranked rows after the first head.
+        # The CLI preview still builds the full payload, including the source-tree probe search.
+        $selected = [pscustomobject]@{
+            id = [string]$cand.id
+            name = Get-AutoSkipField $cand 'name'
+            title = Get-AutoSkipField $cand 'title'
+            status = [string]$cand.status
+            priority = [int]$cand.priority
+            updated = [string]$cand.updated
+        }
+        if (-not $completeScan) { break }
+        continue
+    }
 
     # The selected ticket's payload, through the JSON round trip it always made out of the preview.ps1 child, so
     # its shape (frontmatter as an object, depends_on as an array) is the one every consumer parses.
@@ -482,7 +520,7 @@ foreach ($cand in $rankedLive) {
 }
 
 # 6. For the selected candidate: drift-check verdict + file/catalog status mismatch
-if ($selected) {
+if ($selected -and -not $RankProjection) {
     # status mismatch (file frontmatter vs catalog) - skill resolves via update.ps1
     $fileStatus = $null
     if ($selected.frontmatter -and ($selected.frontmatter.PSObject.Properties.Name -contains 'Status')) {
@@ -590,7 +628,7 @@ $result = [PSCustomObject]@{
     order_source   = ('{0}{1} (release package, then line order); catalog priority is the fallback' -f $(
             if ($portfolioRank.Count -gt 0) { "$($portfolioOrder.file) (the line order of the $($portfolioOrder.key): rows); then " } else { '' }
         ), (Get-SzaPath 'releaseQueue' -Relative))
-    current_release = (Get-CurrentRelease)
+    current_release = $(if (-not $RankProjection) { Get-CurrentRelease -QueueLines $releaseLines })
     ranked         = $rankedOut
     skip_cache     = $skipCacheOut
     skip_cached_ids = @($skipCachedIds)
@@ -622,12 +660,14 @@ $result = [PSCustomObject]@{
     )
 }
 
-if ($Format -eq 'json') {
+if ($RankProjection) {
+    $result
+} elseif ($Format -eq 'json') {
     $result | ConvertTo-Json -Depth 8 -Compress
 } else {
     Write-Host "spec-next preflight" -ForegroundColor Cyan
     Write-Host "  eligible: $($eligible.Count) / total: $($all.Count) | live ranked: $($rankedOut.Count)" -ForegroundColor DarkGray
-    Write-Host "  order: $(Get-SzaPath 'releaseQueue' -Relative) (package, then line order) | current release: $(Get-CurrentRelease)" -ForegroundColor DarkGray
+    Write-Host "  order: $(Get-SzaPath 'releaseQueue' -Relative) (package, then line order) | current release: $($result.current_release)" -ForegroundColor DarkGray
     if ($completeScan) {
         Write-Host "  scan: complete - every ranked candidate judged, not only those above the selected one" -ForegroundColor DarkGray
     }

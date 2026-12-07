@@ -12,7 +12,7 @@ Read [`CLAUDE.md`](CLAUDE.md) in full; it is the authoritative agent contract an
 - Put scratch material in `temp/<ticket>/`. No permanent read-only repository zones are declared; `P:\Contracts` is outside this checkout.
 - Checks: after an ordinary edit only what takes 5 seconds or less (`CLAUDE.md`, "Working here"). `pwsh -NoProfile -File tools/tests/run-tier.ps1 -List` shows which gate or suite is fast. A release-tier or unmeasured suite runs only when the owner names it.
 - Keep files below roughly 1,500 lines unless a documented cohesive exception exists. This tooling repository has no generic app build/run command or unified logger contract.
-- Durable, non-obvious memory belongs under `memory/`. Read `memory/MEMORY.md` when relevant; do not duplicate facts already derivable from the repository or `CLAUDE.md`.
+- Durable, non-obvious memory belongs under `memory/`. When the local-only `memory/MEMORY.md` is present, read it when relevant; do not duplicate facts already derivable from the repository or `CLAUDE.md`.
 - Commit on the checked-out branch (`main`) and do not create a branch for a commit unless the owner asks: a deploy pushed from another branch reaches no consumer, because the plugin follows `main`. This repository takes no pull requests.
 
 **Area rules.** The detail behind `CLAUDE.md` lives in `.claude/rules/*.md`. Only Claude Code loads those files by itself. Every other agent opens them by hand: each file starts with a `paths:` list, and before the first edit, review or command in a matching area you read the whole file. The table in `CLAUDE.md` names them.

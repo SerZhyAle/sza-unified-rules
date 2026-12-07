@@ -6,11 +6,12 @@
 (`tools/tests/data/inbox-ticket-vector/`).
 **Contract line:** the envelope is the DEVICE-EXCHANGE section 24 Drive packet (item CN,
 `schemaVersion` 2) with the `TICKET` `payloadKind`, folded into DEVICE-EXCHANGE 1.12 as items FC
-and FD (accepted 2026-11-12; the catalog adopted the conformance vector byte for byte) and amended
-by 1.16 (2026-11-15, the six owner answers of canon ticket S0086). This document stays the
+and FD (accepted 2026-11-12; the catalog adopted the conformance vector byte for byte), amended
+by 1.16 (2026-11-15, the six owner answers of canon ticket S0086) and amended by 1.32 (2026-12-07,
+item HL, CANONR-0375, voice-only packets without text). This document stays the
 implementation detail of the first deployment - the visible shared Drive
-folder, the spool layout and the reader's refusal names; where it and items FC and FD differ, the
-contract wins.
+folder, the spool layout and the reader's refusal names; where it and items FC, FD and HL differ,
+the contract wins.
 
 ## 1. The channel and the inbox root
 
@@ -68,7 +69,7 @@ order are frozen exactly as DEVICE-EXCHANGE item CN freezes them for Drive packe
 | `files`               | yes      | one object per payload file; `[]` for a text-only ticket |
 | `project`             | no       | a registry key (`^[a-z][a-z0-9-]*$`) or `null`; absent = `null` |
 | `projects`            | no       | array of registry keys; combined with `project` as a union when both present |
-| `text`                | no       | the ticket text inline; optional when `text.md` is a payload file |
+| `text`                | no       | the ticket text inline; optional when a text payload file or an audio attachment (`role: "voice"` or `audio/*` `mimeType`) is present (item HL, 1.32) |
 | `auth`                | no       | reserved (section 6); ignored by the v1 reader |
 
 A `files[]` entry is `{ name, size, sha256, mimeType, role }`:
@@ -189,9 +190,12 @@ The marking is owner choice 5(a): a move, not a message.
 - A refused packet moves to `failed\<packetId>\` with `reason.json`: `{ "error", "detail" }` -
   the `error` is a reason name of section 4, or one of the ingest's receiver-side names:
   `DedupHit`, `DuplicateActiveRecord`, `CaptureFailed` and `RetryCeiling` (filing failures, not
-  refusals of the packet) and `TextInvalid` for a packet with no words anywhere, neither a `text`
-  member nor a text payload file (item FD, 1.16). A phone that maps only the 26 names of section 4
-  shows its generic line for the five until it learns them.
+  refusals of the packet) and `TextInvalid` for a packet carrying neither words (a `text` member
+  or a text payload file) nor an audio attachment (`role: "voice"` or `audio/*` `mimeType`; item
+  FD as amended by item HL, 1.32). A voice-only packet with no text files as a Draft with its
+  audio attachment(s) attached and a short stub text referencing them for transcription and
+  triage. A phone that maps only the 26 names of section 4 shows its generic line for the five
+  until it learns them.
 - The phone reads `done/` on its next Drive sync and shows `processed: <key>:<id>`; deletion after
   receipt (item CR) stays the owner's manual call on the phone - the PC keeps the spool as the
   audit trail. A `REPLY`-shaped confirmation (item CO) is the later step, when the

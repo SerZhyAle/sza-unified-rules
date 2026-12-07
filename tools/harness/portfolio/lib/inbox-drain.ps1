@@ -198,9 +198,9 @@ function Get-InboxDrainSummary {
     $age = Get-InboxSpoolAge -Root $Root
     $out = @{ present = $age.present; new = 0; filedWaiting = 0; oldestAge = 'none'; stale = 0 }
     if (-not $age.present) { return $out }
-    $out.new = [int]$age.waiting + [int]$age.processing
-    $out.stale = [int]$age.stale
-    $oldest = $age.oldestAgeSeconds
+    $out.new = [int]$age.unprocessedWaiting + [int]$age.unprocessedProcessing
+    $out.stale = [int]$age.unprocessedStale
+    $oldest = $age.unprocessedOldestAgeSeconds
     try {
         $pending = @(Get-InboxDrainPending -Root $Root -State (Read-InboxDrainState -Root $Root))
         foreach ($p in $pending) { $out.filedWaiting += @($p.tickets).Count }

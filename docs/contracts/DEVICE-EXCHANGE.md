@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `DEVICE-EXCHANGE` |
-| Version | 1.23, active |
+| Version | 1.32, active |
 | Home | the shared contracts catalog, domain `device-exchange/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **receiver of one packet kind, partial**: the phone-ticket transport reads the `TICKET` kind of the Drive packet queue (section 24, items CN, FC and FD) and writes what the phone reads back (`projects.json`, `result.json`, `reason.json`). The owner is FastMediaSorter Android; this repository holds no record, server wire, sealed content or any other part of the contract |
 
@@ -26,6 +26,10 @@
 - The vector `tools/tests/data/inbox-ticket-vector/` is the catalog's `vectors/ticket-packet-v1/` byte for byte
   (manifest SHA-256 `d24baab4..`, the four payload files and `vector.json` equal; compared on 2026-11-15). It is
   replayed, never filed, and a product never writes it into a real inbox.
+
+## Voice-only packets without text (2026-12-07, CANONR-0375)
+
+1.24 to 1.31 move nothing in the `TICKET` packet kind, items FC and FD or the spool (broadcast pair, administration client naming, entry bound, browser broadcaster, Web sealed settings, Web Drive role, sealed Drive commands, StreamsPlayer Android settings identity). 1.32 (section 56, item HL, owner request in `fms-a:S5284`) amends item FD so a `TICKET` packet carrying at least one audio attachment (`role: "voice"` or `audio/*` `mimeType`) is valid without words, and receiver-side `TextInvalid` refuses only packets with neither words nor audio. `tools/harness/portfolio/lib/inbox-ingest.ps1` accepts voice-only packets with a packet-tagged stub text and all attachments passed via `-Attach`, triggering no false publish/build intent. `tools/tests/inbox-voice-only.tests.ps1` 4 of 4 (1.44 s), `inbox-packet.tests.ps1` 50 of 50, `inbox-publish-intent.tests.ps1`, `inbox-incomplete-packets.tests.ps1`, and `inbox-duplicate-processing.tests.ps1`, all exit 0; `tools/tests/inbox-listener.tests.ps1` stays release tier (unrun between releases).
 
 ## Read on 2026-11-25 (CANONR-0187)
 

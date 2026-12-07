@@ -22,12 +22,17 @@
 # read here has to survive its absence or this library would break them the moment it loads.
 $script:IdleRunDefaultThreshold = 2
 $script:IdleRunDefaultOutcomes = @(
-    'ok', 'timeout', 'claim-lost', 'no-progress', 'no-progress-or-claim-lost'
+    'ok', 'timeout', 'ceiling-hit', 'claim-lost', 'no-progress', 'no-progress-or-claim-lost'
 )
 
 # One outcome under two spellings (TASK-FLOW 0.51): rows written before it say no-progress-or-claim-lost, a profile
 # may name either, and a set that names one counts both.
 $script:IdleRunSpellings = @('no-progress', 'no-progress-or-claim-lost')
+
+# A runner's end of a child that worked the ticket (TASK-FLOW 0.56 item F): a set that names `timeout` counts
+# `ceiling-hit` too, so a project with its own runner.idleOutcomes keeps the hold on a ticket that keeps reaching it.
+$script:IdleRunCeilingKin = 'timeout'
+$script:IdleRunCeilingOutcome = 'ceiling-hit'
 
 # The third class (S4265). A run is one of: one that COUNTS (an idle outcome), one that ENDS the
 # series (any other outcome, or a status move), and one that is NEUTRAL - it says nothing about the
@@ -44,6 +49,10 @@ $script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'lau
 $script:IdleRunLiftGraceSeconds = 60
 
 $script:IdleRunMap = $null
+
+function Clear-IdleRunCache {
+    $script:IdleRunMap = $null
+}
 
 function Get-IdleRunProfileValue {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Default)
@@ -62,6 +71,9 @@ function Get-IdleRunPolicy {
     $outcomes = @($outcomes | ForEach-Object { [string] $_ })
     if (@($outcomes | Where-Object { $script:IdleRunSpellings -contains $_ }).Count -gt 0) {
         $outcomes = @($outcomes + $script:IdleRunSpellings | Select-Object -Unique)
+    }
+    if ($outcomes -contains $script:IdleRunCeilingKin -and $outcomes -notcontains $script:IdleRunCeilingOutcome) {
+        $outcomes = @($outcomes + $script:IdleRunCeilingOutcome)
     }
     return [pscustomobject]@{ Threshold = $threshold; Outcomes = $outcomes }
 }
@@ -88,6 +100,39 @@ function Format-IdleRunDate {
     return $date.ToString('s')
 }
 
+function Get-IdleRunSpecHash {
+    <#
+    .SYNOPSIS
+        SHA-256 of the spec file normalized to LF with robot-managed header/bookkeeping lines stripped.
+        Used so robot self-writes do not lift idle holds (TASK-FLOW 0.59). Compatible with PS 5.1 and 7+.
+    #>
+    param([string] $SpecPath = '')
+    if ([string]::IsNullOrWhiteSpace($SpecPath)) { return '' }
+    try {
+        if (-not [IO.File]::Exists($SpecPath)) { return '' }
+        $raw = [IO.File]::ReadAllText($SpecPath, [Text.Encoding]::UTF8)
+        $lines = $raw.Replace("`r`n", "`n").Replace("`r", "`n").Split("`n")
+        $kept = New-Object System.Collections.Generic.List[string]
+        foreach ($line in $lines) {
+            if ($line -match '^(?:\*\*Status:\*\*|\*\*Status note:\*\*|\*\*Updated:\*\*|Updated:|\*\*Complexity:\*\*|<!--\s*BlockQuestions entered:.*-->$|[ \t]*-\s+Blocks:\s)') {
+                continue
+            }
+            $kept.Add($line)
+        }
+        $norm = [string]::Join("`n", $kept.ToArray())
+        $bytes = [Text.Encoding]::UTF8.GetBytes($norm)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = $sha.ComputeHash($bytes)
+            return [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+    } catch {
+        return ''
+    }
+}
+
 function Get-IdleRunMap {
     <#
     .SYNOPSIS
@@ -96,12 +141,22 @@ function Get-IdleRunMap {
         Re-read the journals. Without it the first reading in this process is reused - this map is
         built on the hot path of every release-file write, and re-reading every journal there would
         put the cost of the whole run history on each status change.
+    .PARAMETER OnlyId
+        Read the offered candidates' histories without replacing the process-wide full map.
     #>
-    param([switch] $Refresh)
-    if ($null -ne $script:IdleRunMap -and -not $Refresh) { return $script:IdleRunMap }
+    param([switch] $Refresh, [string[]]$OnlyId)
+    $filtered = $PSBoundParameters.ContainsKey('OnlyId')
+    if (-not $filtered -and $null -ne $script:IdleRunMap -and -not $Refresh) { return $script:IdleRunMap }
 
     $map = @{}
-    $script:IdleRunMap = $map
+    if (-not $filtered) { $script:IdleRunMap = $map }
+    elseif (-not $OnlyId) { return $map }
+    $idSet = @{}
+    foreach ($id in $OnlyId) { $idSet[$id] = $true }
+    $idPattern = if ($filtered) {
+        [regex]::new('"(?:' + (($OnlyId | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')"',
+            [Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    }
 
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
@@ -110,19 +165,61 @@ function Get-IdleRunMap {
     $policy = Get-IdleRunPolicy
     $byId = @{}
     foreach ($file in (Get-ChildItem -LiteralPath $runsDir -Filter 'runs-*.jsonl' -ErrorAction SilentlyContinue)) {
-        $lines = @()
-        try { $lines = @(Get-Content -LiteralPath $file.FullName -Encoding UTF8 -ErrorAction Stop) } catch { continue }
-        foreach ($line in $lines) {
+        $stream = $null
+        $reader = $null
+        $text = $null
+        try {
+            $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false), $true)
+            $text = $reader.ReadToEnd()
+        }
+        catch { continue }
+        finally {
+            if ($null -ne $reader) { $reader.Dispose() }
+            elseif ($null -ne $stream) { $stream.Dispose() }
+        }
+        if ([string]::IsNullOrEmpty($text)) { continue }
+
+        if ($filtered) {
+            $hasUnicode = $text.Contains('\u')
+            if (-not $hasUnicode) {
+                $matches = $idPattern.Matches($text)
+                if ($matches.Count -eq 0) { continue }
+                $seenStarts = [Collections.Generic.HashSet[int]]::new()
+                foreach ($m in $matches) {
+                    $ls = $text.LastIndexOf([char]"`n", $m.Index) + 1
+                    if (-not $seenStarts.Add($ls)) { continue }
+                    $le = $text.IndexOf([char]"`n", $m.Index)
+                    if ($le -lt 0) { $le = $text.Length }
+                    $line = $text.Substring($ls, $le - $ls).TrimEnd("`r")
+                    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                    $record = $null
+                    try { $record = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
+                    if ($null -eq $record) { continue }
+                    $id = ''
+                    try { $id = [string] $record.id } catch { continue }
+                    if ([string]::IsNullOrWhiteSpace($id) -or -not $idSet.ContainsKey($id)) { continue }
+                    if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object System.Collections.Generic.List[object] }
+                    $byId[$id].Add($record)
+                }
+                continue
+            }
+        }
+
+        foreach ($rawLine in $text.Split("`n")) {
+            $line = $rawLine.TrimEnd("`r")
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            if ($filtered -and -not ($idPattern.IsMatch($line) -or $line.Contains('\u'))) { continue }
             # A half-written last line is normal: a run appends while this may be reading. Skipping
             # it silently is right - one unreadable record can only shorten a series, never invent
             # one, and refusing the whole file would hide every other ticket's history with it.
             $record = $null
-            try { $record = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+            try { $record = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
             if ($null -eq $record) { continue }
             $id = ''
             try { $id = [string] $record.id } catch { continue }
             if ([string]::IsNullOrWhiteSpace($id)) { continue }
+            if ($filtered -and -not $idSet.ContainsKey($id)) { continue }
             if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object System.Collections.Generic.List[object] }
             $byId[$id].Add($record)
         }
@@ -140,6 +237,7 @@ function Get-IdleRunMap {
         $count = 0
         $lastOutcome = ''
         $lastFinishedAt = ''
+        $lastSpecHash = ''
         for ($i = $ordered.Count - 1; $i -ge 0; $i--) {
             $record = $ordered[$i]
             $moved = $false
@@ -171,6 +269,10 @@ function Get-IdleRunMap {
             if ($count -eq 0) {
                 $lastOutcome = $outcome
                 try { $lastFinishedAt = Format-IdleRunDate $record.finishedAt } catch { $lastFinishedAt = '' }
+                try {
+                    $sh = $record.PSObject.Properties['specHash']
+                    if ($sh -and $sh.Value) { $lastSpecHash = [string] $sh.Value }
+                } catch { $lastSpecHash = '' }
             }
             $count++
         }
@@ -179,6 +281,7 @@ function Get-IdleRunMap {
             Count          = $count
             LastOutcome    = $lastOutcome
             LastFinishedAt = $lastFinishedAt
+            LastSpecHash   = $lastSpecHash
         }
     }
 
@@ -194,7 +297,7 @@ function Get-IdleRunSeries {
     param([Parameter(Mandatory)][string] $Id, [switch] $Refresh)
     $map = Get-IdleRunMap -Refresh:$Refresh
     if ($map.ContainsKey($Id)) { return $map[$Id] }
-    return [pscustomobject]@{ Id = $Id; Count = 0; LastOutcome = ''; LastFinishedAt = '' }
+    return [pscustomobject]@{ Id = $Id; Count = 0; LastOutcome = ''; LastFinishedAt = ''; LastSpecHash = '' }
 }
 
 function Test-IdleRunLifted {
@@ -211,7 +314,13 @@ function Test-IdleRunLifted {
     try {
         if (-not (Test-Path -LiteralPath $SpecPath -PathType Leaf)) { return $false }
         $written = (Get-Item -LiteralPath $SpecPath -ErrorAction Stop).LastWriteTime
-        return ($written -gt $finished.AddSeconds($script:IdleRunLiftGraceSeconds))
+        if ($written -le $finished.AddSeconds($script:IdleRunLiftGraceSeconds)) { return $false }
+        $shProp = $Series.PSObject.Properties['LastSpecHash']
+        if ($shProp -and -not [string]::IsNullOrWhiteSpace([string]$shProp.Value)) {
+            $nowHash = Get-IdleRunSpecHash -SpecPath $SpecPath
+            if ($nowHash -and $nowHash -ceq [string]$shProp.Value) { return $false }
+        }
+        return $true
     } catch {
         return $false
     }
@@ -224,8 +333,8 @@ function Test-IdleRunHeld {
         it over. The comparison lives here so the ranker, the queue renderer and the runner cannot
         disagree about where the line is. With -SpecPath the lift applies (TASK-FLOW rule 24).
     #>
-    param([Parameter(Mandatory)][string] $Id, [string] $SpecPath = '', [switch] $Refresh)
-    $series = Get-IdleRunSeries -Id $Id -Refresh:$Refresh
+    param([Parameter(Mandatory)][string] $Id, [string] $SpecPath = '', [switch] $Refresh, $Series)
+    if ($null -eq $Series) { $Series = Get-IdleRunSeries -Id $Id -Refresh:$Refresh }
     if ($series.Count -lt (Get-IdleRunPolicy).Threshold) { return $false }
     return (-not (Test-IdleRunLifted -Series $series -SpecPath $SpecPath))
 }

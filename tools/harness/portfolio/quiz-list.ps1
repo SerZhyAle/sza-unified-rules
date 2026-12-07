@@ -112,7 +112,7 @@ function Get-QuizQuestionBlock([string] $SpecPath, [string] $Note, [string] $Upd
     try { $lines = [IO.File]::ReadAllLines($SpecPath) } catch { $res.reason = 'the spec file cannot be read'; return [pscustomobject]$res }
     $blocks = @(Get-QuizQuestionBlocks -Lines $lines)
     if ($blocks.Count -eq 0) { return [pscustomobject]$res }
-    $freshest = @($blocks | Where-Object { -not $_.answered } | Sort-Object -Property date) | Select-Object -Last 1
+    $freshest = Get-QuizNewestOpenBlock $blocks
     if (-not $freshest) {
         $last = @($blocks | Sort-Object -Property date) | Select-Object -Last 1
         $res.state = 'answered'; $res.version = $last.version; $res.date = $last.date; $res.answered = $true
@@ -121,19 +121,11 @@ function Get-QuizQuestionBlock([string] $SpecPath, [string] $Note, [string] $Upd
     if ($freshest.version -cne 'v1') {
         $res.reason = ("version {0} is not v1" -f $freshest.version); return [pscustomobject]$res
     }
-    $day = Get-QuizEntryDay $Updated $lines
-    if ($day -and $freshest.date -lt $day) {
+    $reason = Get-QuizBlockStaleReason $freshest $Note (Get-QuizEntryDay $Updated $lines)
+    if ($reason) {
         $res.state = 'stale'; $res.version = $freshest.version; $res.date = $freshest.date
-        $res.reason = ("dated {0}, older than the block entry {1}" -f $freshest.date, $day)
+        $res.reason = $reason
         return [pscustomobject]$res
-    }
-    $flatQs = @($freshest.questions | ForEach-Object { ConvertTo-QuizFlatText $_ })
-    foreach ($wanted in (Get-QuizNoteQuestions $Note)) {
-        if ($flatQs -cnotcontains $wanted) {
-            $res.state = 'stale'; $res.version = $freshest.version; $res.date = $freshest.date
-            $res.reason = ("missing the note's Q: '{0}'" -f $wanted)
-            return [pscustomobject]$res
-        }
     }
     $res.state = 'current'; $res.version = $freshest.version; $res.date = $freshest.date
     $res.questions = @($freshest.questions)

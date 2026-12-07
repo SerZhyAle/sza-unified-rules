@@ -57,12 +57,18 @@
 #                                         and any other claim is live while its updatedAt falls inside the stale
 #                                         window (45 minutes, the shared SessionStaleMinutes); older is stale.
 #                                         $null (no claim.json read) is stale.
-#   Invoke-InboxRecovery -Root [-StaleMinutes] -> @{ completed; requeued; left }
+#   Invoke-InboxRecovery -Root [-StaleMinutes] -> @{ completed; requeued; deduped; dedupedDetails; left }
 #                                         the start-of-listener re-scan of processing/: a claim whose result.json
 #                                         exists is finished (moved to done/ - the crash fell between the result
-#                                         write and the move); a live claim is left alone (its process may still
-#                                         be working); a stale claim is re-queued to new/ (claim sidecar removed,
-#                                         attempts kept).
+#                                         write and the move, or dropped if an identical copy already exists in
+#                                         done/); a live claim is left alone (its process may still be working); a
+#                                         stale claim is re-queued to new/ (claim sidecar removed, attempts kept),
+#                                         or dropped if an identical copy already sits in done/ or failed/.
+#   Test-InboxPacketFoldersIdentical -Left -Right [-IgnoreRightDecisionFiles] -> [bool]
+#                                         strict recursive subdir, file-set and SHA-256 byte equality between two
+#                                         packet folders (fail-safe $false on any missing dir, empty set or I/O
+#                                         error); -IgnoreRightDecisionFiles ignores top-level result.json /
+#                                         reason.json in Right only when absent in Left.
 #   Test-InboxProcessedPacket -Root -PacketId -> $true when done\<id> or failed\<id> exists: the idempotency line
 #                                         no packet ever crosses twice.
 #   Complete-InboxPacket -Root -PacketId -Result  writes result.json beside the manifest (2-space JSON, LF, a final
@@ -76,10 +82,15 @@
 #                                         requeued is back in new/ with the wait, ceiling leaves the packet in
 #                                         processing/ for the caller to Fail-InboxPacket.
 #   Get-InboxSpoolAge -Root [-ThresholdSeconds] -> @{ present; waiting; processing; stale; oldestPacketId;
-#                                         oldestAgeSeconds; oldestAge; oldestStage; packets } - what
-#                                         pq status/problems surface (S0025's precedent): packets sitting in new/
-#                                         or processing/ past the threshold. present is $false when the root does
-#                                         not exist (the channel is not set up; nothing prints).
+#                                         oldestAgeSeconds; oldestAge; oldestStage; packets; duplicates;
+#                                         unprocessedWaiting; unprocessedProcessing; unprocessedStale;
+#                                         unprocessedOldestPacketId; unprocessedOldestAgeSeconds;
+#                                         unprocessedOldestAge; unprocessedOldestStage } - what pq status/problems
+#                                         surface (S0025's precedent): packets sitting in new/ or processing/ past
+#                                         the threshold, separating processing/ duplicates from unprocessed packets.
+#                                         present is $false when the root does not exist (nothing prints).
+#   Format-InboxSpoolStatusLines / Format-InboxSpoolProblemLines -Spool [-ThresholdSeconds]
+#                                         format status and problem lines for unprocessed packets and duplicates.
 
 . (Join-Path $PSScriptRoot 'inbox-packet.ps1')
 
@@ -462,31 +473,132 @@ function Test-InboxPacketManifestReady {
     return ([DateTime]::UtcNow - $newest).TotalSeconds -ge $SyncGraceSeconds
 }
 
-# The startup re-scan of processing/. One action per packet folder, the order of the done criteria: a packet
-# holding result.json is finished (the move to done/ resumes and loses nothing); a live claim is left alone (the
-# single-instance lock is per listener - a claim of a running process is never second-guessed); a stale claim goes
-# back to new/ (claim sidecar removed, attempts kept, the crash gap itself served any backoff). A packet without
-# a claim sidecar counts as stale: the crash fell between the rename and the claim write.
+function Get-InboxFolderTree {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [string[]]$IgnoreTopLevelFiles = @()
+    )
+    $dirs = [Collections.Generic.List[string]]::new()
+    $files = [Collections.Generic.Dictionary[string, IO.FileInfo]]::new([StringComparer]::OrdinalIgnoreCase)
+    $ignoreSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $IgnoreTopLevelFiles) { $null = $ignoreSet.Add($name) }
+    $rootInfo = [IO.DirectoryInfo]::new($Root)
+    foreach ($entry in $rootInfo.EnumerateFileSystemInfos('*', [IO.SearchOption]::AllDirectories)) {
+        $rel = [IO.Path]::GetRelativePath($Root, $entry.FullName).Replace('\', '/')
+        if ($entry -is [IO.DirectoryInfo]) {
+            $dirs.Add($rel)
+        }
+        elseif ($entry -is [IO.FileInfo]) {
+            if ($ignoreSet.Contains($rel)) { continue }
+            $files[$rel] = $entry
+        }
+    }
+    $dirArray = $dirs.ToArray()
+    [Array]::Sort($dirArray, [StringComparer]::OrdinalIgnoreCase)
+    return @{ dirs = $dirArray; files = $files }
+}
+
+function Test-InboxPacketFoldersIdentical {
+    param(
+        [Parameter(Mandatory)][string]$Left,
+        [Parameter(Mandatory)][string]$Right,
+        [switch]$IgnoreRightDecisionFiles
+    )
+    if (-not [IO.Directory]::Exists($Left) -or -not [IO.Directory]::Exists($Right)) { return $false }
+    try {
+        $leftTree = Get-InboxFolderTree -Root $Left
+        $ignoreRight = @()
+        if ($IgnoreRightDecisionFiles) {
+            foreach ($decisionFile in @('result.json', 'reason.json')) {
+                if (-not $leftTree.files.ContainsKey($decisionFile)) { $ignoreRight += $decisionFile }
+            }
+        }
+        $rightTree = Get-InboxFolderTree -Root $Right -IgnoreTopLevelFiles $ignoreRight
+        if ($leftTree.dirs.Count -ne $rightTree.dirs.Count) { return $false }
+        for ($i = 0; $i -lt $leftTree.dirs.Count; $i++) {
+            if ($leftTree.dirs[$i] -cne $rightTree.dirs[$i]) { return $false }
+        }
+        if ($leftTree.files.Count -eq 0 -or $leftTree.files.Count -ne $rightTree.files.Count) { return $false }
+        $leftNames = [string[]]$leftTree.files.Keys
+        [Array]::Sort($leftNames, [StringComparer]::OrdinalIgnoreCase)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            foreach ($rel in $leftNames) {
+                if (-not $rightTree.files.ContainsKey($rel)) { return $false }
+                $lInfo = $leftTree.files[$rel]
+                $rInfo = $rightTree.files[$rel]
+                if ($lInfo.Length -ne $rInfo.Length) { return $false }
+                $lStream = $null
+                $rStream = $null
+                try {
+                    $lStream = [IO.File]::Open($lInfo.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                    $rStream = [IO.File]::Open($rInfo.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                    $lHash = $sha.ComputeHash($lStream)
+                    $rHash = $sha.ComputeHash($rStream)
+                    if ($lHash.Length -ne $rHash.Length) { return $false }
+                    for ($b = 0; $b -lt $lHash.Length; $b++) {
+                        if ($lHash[$b] -ne $rHash[$b]) { return $false }
+                    }
+                }
+                finally {
+                    if ($null -ne $lStream) { $lStream.Dispose() }
+                    if ($null -ne $rStream) { $rStream.Dispose() }
+                }
+            }
+        }
+        finally {
+            $sha.Dispose()
+        }
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
+# The startup re-scan of processing/. One action per packet folder: a packet holding result.json/reason.json is
+# finished (moved to done/ or failed/, or dropped if an identical copy already exists there); a live claim is
+# left alone (the single-instance lock is per listener - a claim of a running process is never second-guessed);
+# a stale claim with an identical final copy in done/ or failed/ is dropped, a differing pair is left and
+# reported, and otherwise the stale claim goes back to new/ (claim sidecar removed, attempts kept). A packet
+# without a claim sidecar counts as stale: the crash fell between the rename and the claim write.
 function Invoke-InboxRecovery {
     param(
         [Parameter(Mandatory)][string]$Root,
         [int]$StaleMinutes = $script:InboxClaimStaleMinutes
     )
-    $result = @{ completed = @(); requeued = @(); left = @() }
+    $result = @{ completed = @(); requeued = @(); deduped = @(); dedupedDetails = @(); left = @() }
     $processingDir = Join-Path $Root 'processing'
     $newDir = Join-Path $Root 'new'
     if (-not [IO.Directory]::Exists($processingDir)) { return $result }
     foreach ($dir in [IO.Directory]::GetDirectories($processingDir)) {
         $packetId = Split-Path -Leaf $dir
         $finalStage = if ([IO.File]::Exists((Join-Path $dir 'result.json'))) { 'done' } elseif ([IO.File]::Exists((Join-Path $dir 'reason.json'))) { 'failed' } else { '' }
+        $existingDone = Join-Path (Join-Path $Root 'done') $packetId
+        $existingFailed = Join-Path (Join-Path $Root 'failed') $packetId
+        $existingFinalStage = if ([IO.Directory]::Exists($existingDone)) { 'done' } elseif ([IO.Directory]::Exists($existingFailed)) { 'failed' } else { '' }
         if ($finalStage) {
             $donePath = Join-Path (Join-Path $Root $finalStage) $packetId
             try {
-                if ([IO.Directory]::Exists($donePath)) {
-                    $result.left += "$packetId ($finalStage/ already exists; inspect both copies)"
+                if ($existingFinalStage) {
+                    $existingPath = if ($existingFinalStage -ceq 'done') { $existingDone } else { $existingFailed }
+                    if (($existingFinalStage -ceq $finalStage) -and (Test-InboxPacketFoldersIdentical -Left $dir -Right $existingPath)) {
+                        [IO.Directory]::Delete($dir, $true)
+                        foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
+                            if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+                        }
+                        $result.deduped += $packetId
+                        $result.dedupedDetails += [pscustomobject]@{ packetId = $packetId; stage = $existingFinalStage; duplicatePath = $existingPath }
+                    }
+                    else {
+                        $result.left += "$packetId ($existingFinalStage/ already exists and differs; inspect $dir and $existingPath)"
+                    }
                 }
                 else {
                     [IO.Directory]::Move($dir, $donePath)
+                    foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
+                        if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+                    }
                     $result.completed += $packetId
                 }
             }
@@ -496,6 +608,24 @@ function Invoke-InboxRecovery {
         $claim = Read-InboxClaim -Root $Root -PacketId $packetId
         if ((Test-InboxClaimLiveness -Claim $claim -StaleMinutes $StaleMinutes) -ceq 'live') {
             $result.left += "$packetId (claim live)"
+            continue
+        }
+        if ($existingFinalStage) {
+            $existingPath = if ($existingFinalStage -ceq 'done') { $existingDone } else { $existingFailed }
+            try {
+                if (Test-InboxPacketFoldersIdentical -Left $dir -Right $existingPath -IgnoreRightDecisionFiles) {
+                    [IO.Directory]::Delete($dir, $true)
+                    foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
+                        if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+                    }
+                    $result.deduped += $packetId
+                    $result.dedupedDetails += [pscustomobject]@{ packetId = $packetId; stage = $existingFinalStage; duplicatePath = $existingPath }
+                }
+                else {
+                    $result.left += "$packetId ($existingFinalStage/ already exists and differs; inspect $dir and $existingPath)"
+                }
+            }
+            catch { $result.left += "$packetId (duplicate recovery failed: $($_.Exception.Message))" }
             continue
         }
         $claimPath = Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId
@@ -678,18 +808,29 @@ function Get-InboxSpoolAge {
         [int]$ThresholdSeconds = $script:InboxSpoolAgeThresholdSeconds
     )
     $result = @{
-        present           = [IO.Directory]::Exists($Root)
-        waiting           = 0
-        processing        = 0
-        stale             = 0
-        oldestPacketId    = $null
-        oldestAgeSeconds  = $null
-        oldestAge         = 'none'
-        oldestStage       = $null
-        packets           = @()
+        present                    = [IO.Directory]::Exists($Root)
+        waiting                    = 0
+        processing                 = 0
+        stale                      = 0
+        oldestPacketId             = $null
+        oldestAgeSeconds           = $null
+        oldestAge                  = 'none'
+        oldestStage                = $null
+        packets                    = @()
+        duplicates                 = @()
+        unprocessedWaiting         = 0
+        unprocessedProcessing      = 0
+        unprocessedStale           = 0
+        unprocessedOldestPacketId  = $null
+        unprocessedOldestAgeSeconds = $null
+        unprocessedOldestAge       = 'none'
+        unprocessedOldestStage     = $null
     }
     if (-not $result.present) { return $result }
     $packets = [Collections.Generic.List[object]]::new()
+    $duplicates = [Collections.Generic.List[object]]::new()
+    $doneDir = Join-Path $Root 'done'
+    $failedDir = Join-Path $Root 'failed'
     foreach ($stage in @('new', 'processing')) {
         $dir = Join-Path $Root $stage
         if (-not [IO.Directory]::Exists($dir)) { continue }
@@ -697,20 +838,102 @@ function Get-InboxSpoolAge {
             $packetId = Split-Path -Leaf $p
             if ($stage -ceq 'new') { $result.waiting++ } else { $result.processing++ }
             $ageSeconds = Get-InboxFolderAgeSeconds $p
+            $ageText = ConvertTo-InboxAgeText $ageSeconds
             $stale = ($null -ne $ageSeconds -and $ageSeconds -gt $ThresholdSeconds)
             if ($stale) { $result.stale++ }
             if ($null -eq $result.oldestAgeSeconds -or ($null -ne $ageSeconds -and $ageSeconds -gt $result.oldestAgeSeconds)) {
                 $result.oldestAgeSeconds = $ageSeconds
-                $result.oldestAge = ConvertTo-InboxAgeText $ageSeconds
+                $result.oldestAge = $ageText
                 $result.oldestPacketId = $packetId
                 $result.oldestStage = $stage
             }
+            $duplicateStage = $null
+            $duplicatePath = $null
+            if ($stage -ceq 'processing') {
+                $doneCopy = Join-Path $doneDir $packetId
+                $failedCopy = Join-Path $failedDir $packetId
+                if ([IO.Directory]::Exists($doneCopy)) {
+                    $duplicateStage = 'done'
+                    $duplicatePath = $doneCopy
+                }
+                elseif ([IO.Directory]::Exists($failedCopy)) {
+                    $duplicateStage = 'failed'
+                    $duplicatePath = $failedCopy
+                }
+            }
+            if ($null -ne $duplicateStage) {
+                $duplicates.Add([pscustomobject]@{
+                    packetId       = $packetId
+                    stage          = $stage
+                    path           = $p
+                    duplicateStage = $duplicateStage
+                    duplicatePath  = $duplicatePath
+                    ageSeconds     = $ageSeconds
+                    age            = $ageText
+                    stale          = $stale
+                })
+            }
+            else {
+                if ($stage -ceq 'new') { $result.unprocessedWaiting++ } else { $result.unprocessedProcessing++ }
+                if ($stale) { $result.unprocessedStale++ }
+                if ($null -eq $result.unprocessedOldestAgeSeconds -or ($null -ne $ageSeconds -and $ageSeconds -gt $result.unprocessedOldestAgeSeconds)) {
+                    $result.unprocessedOldestAgeSeconds = $ageSeconds
+                    $result.unprocessedOldestAge = $ageText
+                    $result.unprocessedOldestPacketId = $packetId
+                    $result.unprocessedOldestStage = $stage
+                }
+            }
             $packets.Add([pscustomobject]@{
-                packetId = $packetId; stage = $stage; ageSeconds = $ageSeconds
-                age      = (ConvertTo-InboxAgeText $ageSeconds); stale = $stale
+                packetId       = $packetId
+                stage          = $stage
+                path           = $p
+                duplicateStage = $duplicateStage
+                duplicatePath  = $duplicatePath
+                ageSeconds     = $ageSeconds
+                age            = $ageText
+                stale          = $stale
             })
         }
     }
     $result.packets = @($packets | Sort-Object -Property @{ Expression = { -($_.ageSeconds ?? [long]::MaxValue) } }, packetId)
+    $result.duplicates = @($duplicates | Sort-Object -Property @{ Expression = { -($_.ageSeconds ?? [long]::MaxValue) } }, packetId)
     return $result
+}
+
+function Format-InboxSpoolStatusLines {
+    param(
+        $Spool,
+        [int]$ThresholdSeconds = $script:InboxSpoolAgeThresholdSeconds
+    )
+    if ($null -eq $Spool -or -not $Spool.present) { return @() }
+    $lines = [Collections.Generic.List[string]]::new()
+    $total = [int]$Spool.unprocessedWaiting + [int]$Spool.unprocessedProcessing
+    if ($total -gt 0) {
+        $spoolNote = ''
+        if ([int]$Spool.unprocessedStale -gt 0) {
+            $spoolNote = " - $($Spool.unprocessedStale) past the $($ThresholdSeconds / 60)m mark, is the watcher running?"
+        }
+        $lines.Add("phone inbox: $total unprocessed packet(s) (new $($Spool.unprocessedWaiting), processing $($Spool.unprocessedProcessing), oldest $($Spool.unprocessedOldestAge) in $($Spool.unprocessedOldestStage)/)$spoolNote")
+    }
+    foreach ($d in @($Spool.duplicates)) {
+        $lines.Add("phone inbox: duplicate packet $($d.packetId) in processing/ also exists in $($d.duplicateStage)/ (age $($d.age)) - inspect $($d.path) and $($d.duplicatePath)")
+    }
+    return @($lines)
+}
+
+function Format-InboxSpoolProblemLines {
+    param(
+        $Spool,
+        [int]$ThresholdSeconds = $script:InboxSpoolAgeThresholdSeconds
+    )
+    if ($null -eq $Spool -or -not $Spool.present) { return @() }
+    $lines = [Collections.Generic.List[string]]::new()
+    if ([int]$Spool.unprocessedStale -gt 0) {
+        $total = [int]$Spool.unprocessedWaiting + [int]$Spool.unprocessedProcessing
+        $lines.Add("phone inbox: $total packet(s) unprocessed past the $($ThresholdSeconds / 60)m mark (oldest $($Spool.unprocessedOldestPacketId) $($Spool.unprocessedOldestAge) in $($Spool.unprocessedOldestStage)/) - run install-inbox-watcher.ps1 or start watch-inbox.ps1 by hand")
+    }
+    foreach ($d in @($Spool.duplicates)) {
+        $lines.Add("phone inbox: duplicate packet $($d.packetId) in processing/ also exists in $($d.duplicateStage)/ (age $($d.age)) - inspect $($d.path) and $($d.duplicatePath)")
+    }
+    return @($lines)
 }

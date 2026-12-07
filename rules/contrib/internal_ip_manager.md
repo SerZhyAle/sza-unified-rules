@@ -18,7 +18,7 @@ is authorized (`INTIPM-0028`, canon `2026.11.30.2`). Microsoft Store / MSIX is o
 `tasks/spec-catalog.jsonl`, `tools/harness.ps1`, `r0`-`r3`, `rs`, `rm`, `rw`).
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 

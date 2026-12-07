@@ -35,11 +35,21 @@
 # it turned close-and-log.ps1's own `-DevLogs` validation, which tests `$parsed.desc` exactly to
 # reject an entry missing it, into a crash with a different exit code. Each harness script sets its
 # own strictness; the helpers below are written to be safe under either.
+# The portfolio preflight has one repository for its entire script scope. Its libraries can reuse
+# the already loaded profile there. Callers that re-source this file to switch projects keep the reset.
+if ((Get-Variable -Name SzaReuseProfile -Scope Local -ErrorAction Ignore) -and
+    (Get-Variable -Name SzaHarnessRoot -Scope Local -ErrorAction Ignore)) { return }
 $Script:SzaHarnessRoot = $PSScriptRoot
 if (-not $Script:SzaHarnessRoot) { $Script:SzaHarnessRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $Script:SzaProfileFileName = '.sza-profile.json'
 $Script:SzaProjectRootCache = $null
 $Script:SzaProfileCache = $null
+$Script:SzaProfileDefaultObjects = $null
+
+function Reset-SzaProfileCache {
+    $Script:SzaProjectRootCache = $null
+    $Script:SzaProfileCache = $null
+}
 . (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
 
 # Defaults describe the canon's own conventions. A project overrides any subset in its profile;
@@ -183,7 +193,8 @@ $Script:SzaProfileDefaults = [ordered]@{
         moduleCatalogSync = ''
     }
     runner      = [ordered]@{
-        passCeiling = [ordered]@{ minutes = 45; usd = 15 }
+        # HARNESS-PROFILE 0.26 rule 17: usd is one number or a map by level; a ticket with no level takes `hard`.
+        passCeiling = [ordered]@{ minutes = 45; usd = [ordered]@{ light = 10; medium = 10; hard = 15 } }
         command          = 'claude'
         # What a queue child is told when the project names nothing, or names a command it does not
         # have (Resolve-SzaPromptTemplate). The plugin's lifecycle skill runs in every repository that
@@ -423,7 +434,11 @@ function Merge-SzaProfileNode {
     foreach ($k in $Default.Keys) { $out[$k] = $Default[$k] }
     # An object with zero properties has no `.Properties.Name` to index under StrictMode - which is
     # exactly what an empty `{}` in a profile is, and what the template's own empty sections are.
-    $overrideKeys = if ($Override -is [System.Collections.IDictionary]) { @($Override.Keys) } else { @($Override.PSObject.Properties | ForEach-Object { $_.Name }) }
+    $overrideKeys = if ($Override -is [System.Collections.IDictionary]) { @($Override.Keys) } else {
+        $ks = [Collections.Generic.List[string]]::new()
+        foreach ($p in $Override.PSObject.Properties) { $ks.Add($p.Name) }
+        $ks.ToArray()
+    }
     foreach ($k in $overrideKeys) {
         # Read with a plain assignment, never `$v = if (..) {..} else {..}`: the output of an `if`
         # EXPRESSION goes through the pipeline, which unrolls an empty array to nothing, so an
@@ -449,12 +464,21 @@ function ConvertTo-SzaProfileObject {
             # Same rule as in Merge-SzaProfileNode: an array is built by an expression and stored,
             # never returned from a call, so an empty one survives as an empty one.
             $child = $Node[$k]
-            if ($child -is [array]) { $o[$k] = [object[]]@($child | ForEach-Object { ConvertTo-SzaProfileObject $_ }); continue }
+            if ($child -is [array]) {
+                $arr = [Collections.Generic.List[object]]::new()
+                foreach ($item in $child) { $arr.Add((ConvertTo-SzaProfileObject $item)) }
+                $o[$k] = [object[]]$arr.ToArray()
+                continue
+            }
             $o[$k] = ConvertTo-SzaProfileObject $child
         }
         return [pscustomobject]$o
     }
-    if ($Node -is [array]) { return [object[]]@($Node | ForEach-Object { ConvertTo-SzaProfileObject $_ }) }
+    if ($Node -is [array]) {
+        $arr = [Collections.Generic.List[object]]::new()
+        foreach ($item in $Node) { $arr.Add((ConvertTo-SzaProfileObject $item)) }
+        return [object[]]$arr.ToArray()
+    }
     return $Node
 }
 
@@ -477,7 +501,7 @@ function Get-SzaProfile {
     $stampPath = Join-Path $root '.sza-canon.json'
     if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
         try {
-            $stamp = Get-Content -LiteralPath $stampPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+            $stamp = [IO.File]::ReadAllText($stampPath, [Text.Encoding]::UTF8) | ConvertFrom-Json -AsHashtable
             if ($stamp -isnot [System.Collections.IDictionary]) { throw 'expected a JSON object' }
         } catch {
             throw "sza-profile: stamp '$stampPath' is not valid JSON object data - $($_.Exception.Message)"
@@ -489,12 +513,20 @@ function Get-SzaProfile {
             $changelog = ''
         }
     }
-    $merged = Merge-SzaProfileNode -Default $Script:SzaProfileDefaults -Override ([pscustomobject]@{
-        paths = [pscustomobject]@{ changelog = $changelog }
-    })
-    if (Test-Path -LiteralPath $path -PathType Leaf) {
+    if ($null -eq $Script:SzaProfileDefaultObjects) {
+        $defObjs = @{}
+        foreach ($k in $Script:SzaProfileDefaults.Keys) {
+            $v = $Script:SzaProfileDefaults[$k]
+            if ($v -is [System.Collections.IDictionary]) { $defObjs[$k] = ConvertTo-SzaProfileObject $v }
+            elseif ($v -is [array]) { $defObjs[$k] = [object[]](ConvertTo-SzaProfileObject $v) }
+            else { $defObjs[$k] = $v }
+        }
+        $Script:SzaProfileDefaultObjects = $defObjs
+    }
+    $json = $null
+    if ([IO.File]::Exists($path)) {
         try {
-            $json = Get-Content -LiteralPath $path -Raw -Encoding utf8 | ConvertFrom-Json
+            $json = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json
         } catch {
             throw "sza-profile: '$path' is not valid JSON - $($_.Exception.Message)"
         }
@@ -506,20 +538,59 @@ function Get-SzaProfile {
                     throw 'sza-profile: runner.passCeiling requires an object, zero or null.'
                 }
             } elseif ($null -ne $ceiling) {
+                $checks = [Collections.Generic.List[object]]::new()
                 foreach ($key in @('minutes', 'usd')) {
                     if (-not (Test-SzaHasProperty $ceiling $key)) { continue }
                     $value = $ceiling.$key
+                    # HARNESS-PROFILE 0.26: usd may be a map with one value per level, and only those three keys.
+                    if ($key -eq 'usd' -and $value -is [pscustomobject]) {
+                        foreach ($level in @($value.PSObject.Properties | ForEach-Object { $_.Name })) {
+                            if ($level -cnotin @('light', 'medium', 'hard')) {
+                                throw "sza-profile: runner.passCeiling.usd.$level names no level - use light, medium or hard."
+                            }
+                            $checks.Add(@("usd.$level", $value.$level))
+                        }
+                        continue
+                    }
+                    $checks.Add(@($key, $value))
+                }
+                foreach ($check in $checks) {
+                    $value = $check[1]
                     if ($null -ne $value -and ($value -isnot [ValueType] -or $value -is [bool] -or
                         $value -lt 0 -or -not [double]::IsFinite([double]$value))) {
-                        throw "sza-profile: runner.passCeiling.$key requires a positive number, zero or null."
+                        throw "sza-profile: runner.passCeiling.$($check[0]) requires a positive number, zero or null."
                     }
                 }
             }
         }
-        $merged = Merge-SzaProfileNode -Default $merged -Override $json
-        Add-SzaDerivedDefaults -Merged $merged -Declared $json   # no profile file: nothing to do, the shipped tree derives to itself
     }
-    $Script:SzaProfileCache = ConvertTo-SzaProfileObject $merged
+    $pathsNode = Merge-SzaProfileNode -Default $Script:SzaProfileDefaults['paths'] -Override ([pscustomobject]@{ changelog = $changelog })
+    $grammarNode = $Script:SzaProfileDefaults['grammar']
+    if ($null -ne $json) {
+        if (Test-SzaHasProperty $json 'paths') { $pathsNode = Merge-SzaProfileNode -Default $pathsNode -Override $json.paths }
+        if (Test-SzaHasProperty $json 'grammar') { $grammarNode = Merge-SzaProfileNode -Default $grammarNode -Override $json.grammar }
+        $derivedTarget = [ordered]@{ paths = $pathsNode; grammar = $grammarNode }
+        Add-SzaDerivedDefaults -Merged $derivedTarget -Declared $json   # no profile file: nothing to do, the shipped tree derives to itself
+        $pathsNode = $derivedTarget['paths']
+        $grammarNode = $derivedTarget['grammar']
+    }
+    $out = [ordered]@{}
+    foreach ($k in $Script:SzaProfileDefaults.Keys) {
+        if ($k -ceq 'paths') { $out[$k] = ConvertTo-SzaProfileObject $pathsNode }
+        elseif ($k -ceq 'grammar') { $out[$k] = ConvertTo-SzaProfileObject $grammarNode }
+        elseif ($null -ne $json -and (Test-SzaHasProperty $json $k)) {
+            $out[$k] = ConvertTo-SzaProfileObject (Merge-SzaProfileNode -Default $Script:SzaProfileDefaults[$k] -Override $json.$k)
+        }
+        else {
+            $out[$k] = $Script:SzaProfileDefaultObjects[$k]
+        }
+    }
+    if ($null -ne $json) {
+        foreach ($p in $json.PSObject.Properties) {
+            if (-not $out.Contains($p.Name)) { $out[$p.Name] = ConvertTo-SzaProfileObject $p.Value }
+        }
+    }
+    $Script:SzaProfileCache = [pscustomobject]$out
     return $Script:SzaProfileCache
 }
 

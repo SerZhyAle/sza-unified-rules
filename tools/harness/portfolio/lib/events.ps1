@@ -874,7 +874,7 @@ function Test-PqEnvelope {
 # ---- the reader (rules 53-55) ----
 
 function Read-PqDay {
-    param([string]$Path)
+    param([string]$Path, [string]$EventName)
     if (-not [IO.File]::Exists($Path)) { return @{ events = [object[]]@(); bad = 0; unsupported = 0; partial = $null; gaps = [object[]]@() } }
     $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
     try {
@@ -883,12 +883,12 @@ function Read-PqDay {
         $bytes = $ms.ToArray()
     }
     finally { $fs.Dispose() }
-    return (ConvertFrom-PqDayBytes -Bytes $bytes -Name ([IO.Path]::GetFileName($Path)))
+    return (ConvertFrom-PqDayBytes -Bytes $bytes -Name ([IO.Path]::GetFileName($Path)) -EventName $EventName)
 }
 
 # The bytes of one event file, from the log or from an archive, in the shape of Read-PqDay.
 function ConvertFrom-PqDayBytes {
-    param([byte[]]$Bytes, [string]$Name)
+    param([byte[]]$Bytes, [string]$Name, [string]$EventName)
     $result = @{ events = [object[]]@(); bad = 0; unsupported = 0; partial = $null; gaps = [object[]]@() }
     $offset = 0
     if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) { $offset = 3 }
@@ -898,12 +898,22 @@ function ConvertFrom-PqDayBytes {
     $file = $Name
     $events = [Collections.Generic.List[object]]::new()
     $walk = [Collections.Generic.List[object]]::new()
+    $needle = '"' + $EventName + '"'
     for ($i = 0; $i -lt $last; $i++) {
-        $check = Get-PqEnvelopeCheck ($parts[$i].TrimEnd([char]13))
+        $line = $parts[$i].TrimEnd([char]13)
+        # A filtered read projects events only. Skip unrelated lines before envelope validation, while allowing
+        # JSON unicode escapes and checking the actual event field after parsing.
+        if ($EventName -and -not ($line.Contains($needle) -or $line.Contains('\u'))) { continue }
+        $check = Get-PqEnvelopeCheck $line
         $o = $check.Object
         if ($null -eq $o) { $result.bad++; continue }
-        $seq = Get-PqMember $o 'seq'
-        if ((Test-PqInteger $seq) -and $seq -gt 0) { $walk.Add(@{ Seq = [long]$seq; Object = $o }) }
+        if ($EventName) {
+            if ((Get-PqMember $o 'ev') -cne $EventName) { continue }
+        }
+        else {
+            $seq = Get-PqMember $o 'seq'
+            if ((Test-PqInteger $seq) -and $seq -gt 0) { $walk.Add(@{ Seq = [long]$seq; Object = $o }) }
+        }
         $codes = $check.Codes
         if ($codes -ccontains 'missing-key:v' -or $codes -ccontains 'v-not-1') { $result.unsupported++; continue }
         if ($codes.Length -gt 0) { $result.bad++; continue }
@@ -1011,14 +1021,14 @@ function Read-PqZipEntry($Entry) {
 }
 
 function Read-PqDayFiles {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Date)
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Date, [string]$EventName)
     $found = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
     $pattern = '^events-' + [regex]::Escape($Date) + '\.[^.\\/]+\.jsonl$'
     $logDir = Join-Path $Root 'log'
     if ([IO.Directory]::Exists($logDir)) {
         foreach ($f in [IO.Directory]::GetFiles($logDir, "events-$Date.*.jsonl")) {
             $name = [IO.Path]::GetFileName($f)
-            if ($name -cmatch $pattern) { $found[$name] = @{ name = $name; day = (Read-PqDay -Path $f) } }
+            if ($name -cmatch $pattern) { $found[$name] = @{ name = $name; day = (Read-PqDay -Path $f -EventName $EventName) } }
         }
     }
     $zipFile = Join-Path (Get-PqArchiveDir $Root) "events-$Date.zip"
@@ -1029,7 +1039,7 @@ function Read-PqDayFiles {
                 foreach ($entry in $zip.Entries) {
                     $name = $entry.FullName
                     if ($name -cnotmatch $pattern -or $found.ContainsKey($name)) { continue }
-                    $found[$name] = @{ name = $name; day = (ConvertFrom-PqDayBytes -Bytes (Read-PqZipEntry $entry) -Name $name) }
+                    $found[$name] = @{ name = $name; day = (ConvertFrom-PqDayBytes -Bytes (Read-PqZipEntry $entry) -Name $name -EventName $EventName) }
                 }
             }
             finally { $zip.Dispose() }

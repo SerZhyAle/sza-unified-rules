@@ -16,7 +16,7 @@ program. The adoption mechanics are CONFIRM of `tourist_mob.md`. Genuinely new: 
 portfolio product whose artifact is a web application, neither an installed program nor a product page.
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 
@@ -36,9 +36,10 @@ portfolio product whose artifact is a web application, neither an installed prog
 - **Source root & release-mechanics.** Static HTML, CSS and ES modules under `web/`, no build step, dependencies
   vendored under `web/vendor/` (owner, 2026-10-16, S0003). Bundle script: `tools/build-release-bundle.ps1`.
 - **Version shape.** `versionShape.tagRegex`: `^v\d{2}\.\d{4}\.\d{4}$`, `editionTagPrefixes: []` (recorded in S0020;
-  no public tag cut yet).
+  first public release `v26.1207.1452` shipped 2026-12-07 in `FMSWEB-0068`).
 - **Channels + listing files.** `channels: ["github"]` (bundle via `tools/build-release-bundle.ps1`; release ledger
   under `releases/`, `paths.releasesDir`, gitignored under `REPO-LAYOUT` 0.12).
+- **Promotion campaign.** `FMSWEB-0061` (`BlockQuestions`, 2026-12-07): P1-P7 done and live; P8 inward work ready (demo MP4/GIF, `whats-new.html` in EN/RU/UK, build-time release facts/JSON-LD, `og:locale`, metrics checkpoint script, 7 claim-checked outreach packets at `v26.1207.1452`); awaiting owner go to push site updates and execute outward directory/launch/console steps.
 - **Frozen anchors.** Reserved 2026-11-17 (S0044): `SerZhyAle/FastMediaSorter_WEB` (public, MIT), GitHub Pages origin
   `https://serzhyale.github.io`, path `/FastMediaSorter_WEB/` served from `main /docs`. Web app manifest `id` and
   `start_url` follow S0020.
@@ -57,7 +58,7 @@ portfolio product whose artifact is a web application, neither an installed prog
 
 ## Channel-matrix rows (this project)
 
-- `github`: static bundle release (`tools/build-release-bundle.ps1`); no public tag cut yet. GitHub Pages serves the
+- `github`: static bundle release (`tools/build-release-bundle.ps1`); latest live release `v26.1207.1452` (2026-12-07). GitHub Pages serves the
   product site from `main /docs` (`https://serzhyale.github.io/FastMediaSorter_WEB/`).
 
 ## Deltas by document

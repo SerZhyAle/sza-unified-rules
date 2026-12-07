@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <# Fast cases of the limit detector, the reset provenance of a hold and the fallback written on change (CANONR-0206,
 TASK-FLOW 0.50). Exit 0 on success, 1 on a failed assertion.
 
@@ -99,6 +99,16 @@ try {
     Assert-Equal $v.Outcome 'limit-hit' 'outcome: the limit still comes before a provider outage'
     $v = Resolve-RunOutcome @quiet
     Assert-Equal $v.Outcome 'child-failed' 'outcome: without a limit the exit code decides, as before'
+    $v = Resolve-RunOutcome @quiet -StatusAfter 'Implemented'
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'ok/True' 'outcome: non-zero exit after move to Implemented without limit is ok'
+    $v = Resolve-RunOutcome -Outcome 'ok' -ExitCode 3 -StatusBefore 'In Progress' -StatusAfter 'Verified' -ElapsedSeconds 180
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'ok/True' 'outcome: non-zero exit after move to Verified without limit is ok'
+    $v = Resolve-RunOutcome @quiet -StatusAfter 'Implemented' -LimitHit
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'child-failed/True' 'outcome: limit-hit on move to Implemented keeps child-failed'
+    $v = Resolve-RunOutcome @quiet -StatusAfter 'Implemented' -ProviderErrorHit
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'provider-error/True' 'outcome: provider-error on move to Implemented keeps provider-error'
+    $v = Resolve-RunOutcome @quiet -StatusAfter 'In Progress'
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'child-failed/True' 'outcome: non-zero exit after move to In Progress stays child-failed'
 
     # -----------------------------------------------------------------------------------------
     # Case 3: where the reset time came from
@@ -118,6 +128,19 @@ try {
     Assert-Equal ([DateTimeOffset]::Parse($clock.at).ToString('yyyy-MM-dd')) '2026-11-26' 'reset: the guessed day is the next one the clock time names'
     Assert-Equal (ConvertFrom-PqLimitText -Text 'Try again at 2:38 AM.' -Now $now) $clock.at 'reset: the time alone is the same reading'
     Assert-Equal ($null -eq (ConvertFrom-PqLimitTextSource -Text 'RESOURCE_EXHAUSTED (code 429)' -Now $now)) $true 'reset: a message that names no time reads as none'
+
+    # Real Codex limit formats and span `try again in`.
+    $codexShort = "ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 4:54 AM."
+    $codexSig = Get-LimitSignal -LogBody "$codexShort`n" -ExitCode 1 -Pattern '(?i)usage limit|rate limit|quota'
+    Assert-Equal ($null -eq $codexSig) $false 'detector: real Codex curly-apostrophe short-window limit matches pattern'
+    $codexShortReset = ConvertFrom-PqLimitTextSource -Text $codexShort -Now $now
+    Assert-Equal $codexShortReset.source 'guessed' 'reset: real Codex short-window clock time parses as guessed'
+    $codexWeekly = "ERROR: You’ve hit your usage limit. Upgrade to Pro, or try again at Dec 10th, 2026 8:37 AM."
+    $codexWeeklyReset = ConvertFrom-PqLimitTextSource -Text $codexWeekly -Offset '+02:00' -Now ([DateTimeOffset]::Parse('2026-12-04T16:14:00Z'))
+    Assert-Equal $codexWeeklyReset.source 'log' 'reset: real Codex dated weekly limit parses as log'
+    $codexSpanReset = ConvertFrom-PqLimitTextSource -Text 'You hit a rate limit, try again in 2h 15m.' -Now $now
+    Assert-Equal "$($codexSpanReset.source)/$([int]([DateTimeOffset]::Parse($codexSpanReset.at) - $now.AddSeconds(60)).TotalSeconds)" 'log/8100' 'reset: try again in span parses as log'
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $pqLib 'agents.ps1')) -match "name = 'codex'[\s\S]*?limitDetector = \[ordered\]@\{[^}]*status = 'proven'") $true 'agents: shipped codex limitDetector status is proven'
 
     # The same reading of a pass's own log.
     $fakeRepo = Join-Path $scratch 'fakeRepo'

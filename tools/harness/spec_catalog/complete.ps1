@@ -59,7 +59,8 @@ $changelog = [string](Get-SzaProfileValue 'paths.changelog')
 if ([string]::IsNullOrWhiteSpace($changelog)) {
     Write-Host 'dev-log: NOT APPLICABLE (paths.changelog is empty; no dev-log is configured)'
 } elseif (Test-Path ($changelogPath = Get-SzaPath 'changelog')) {
-    $hits = (Select-String -LiteralPath $changelogPath -Pattern ([regex]::Escape($Id)) -SimpleMatch).Count
+    # @(..) - strict mode: 0 hits yields $null and 1 hit a bare MatchInfo, neither has .Count.
+    $hits = @(Select-String -LiteralPath $changelogPath -Pattern ([regex]::Escape($Id)) -SimpleMatch).Count
     if ($hits -eq 0) {
         Write-Warning "No $(Get-SzaPath 'changelog' -Relative) entry found for $Id. Run add_to_dev_log.ps1 before closing."
     } else {

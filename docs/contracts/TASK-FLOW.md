@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.55, draft |
+| Version | 0.61, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -57,6 +57,62 @@
   `release-plan-ledger`, `catalog-lock-order`, `deploy-release-ledger`, `pqshell-state`.
 - 0.47 (2026-11-26, CANONR-0204, section 23: a per-launch ceiling of the repository runner and its context handoff,
   rules 25 and 46) is implemented by the repository runner. The `pass-ceiling` suite exercises the threshold decision.
+- 0.56 (2026-12-07, CANONR-0361, section 32, rules 23-25, 46, 71, `EVENTS.md` section 15): a reached ceiling is
+  `ceiling-hit` - `batch/run-spec-queue.ps1` writes no marker, never relaunches and drops the ticket for the run; a
+  child's handoffs are capped at 2; the ceiling measures the chain (`Get-PassCeilingSpend` in
+  `batch/_context-handoff.ps1`), follows the level (`Resolve-PassCeiling`), is read every 15 s and reaches a Claude
+  child as `--max-budget-usd`, whose stop `Test-BudgetStop` recognises. `batch/_idle-runs.ps1` and PQShell count
+  `ceiling-hit` by default and wherever a set names `timeout`; `portfolio/lib/loop.ps1` maps it to `ceilingHit`;
+  `portfolio/lib/rater.ps1` leaves it out of the escalation. Covered by `pass-ceiling`, `idle-hold` and
+  `pqshell-state` (fast, run); `contract-reader` and the PQShell build are release checks.
+- 0.57 (2026-12-07, CANONR-0362, section 33, rules 42 and 48, `EVENTS.md` section 16): an agent whose
+  `spilloverFromMaxParallel` is false (by default one with `costTier` `metered`) is passed over, `spilloverRefused`,
+  while an agent before it in `agentOrder` is at its `maxParallel` and would otherwise take the ticket; a limit, a
+  stop, a level, a ceiling or a missing pipeline form ahead refuses nothing. `Select-PqAgent` and
+  `Get-PqAgentSpillover` in `portfolio/lib/agents.ps1` decide it, `Get-PqNoAgentHold` makes the ticket wait for the
+  busy agent, and `Test-PqRegistry` refuses a malformed key (`AgentCostTierInvalid`, `AgentSpilloverInvalid`).
+  Covered by `pq-spillover-guard` (fast, run); `portfolio-conformance` is a release check.
+- 0.58 (2026-12-07, CANONR-0363, section 34, rule 71 items D and E): `confidence: low` caps the starting grade at 4
+  (0-4 unchanged, 5-9 becomes 4) instead of adding +1 in `ConvertFrom-PqRaterAnswer` (`portfolio/lib/rater.ps1`), and
+  `portfolio/rater/RATER_PROMPT.md` drops upward rounding on ambiguity and adds four portable calibration examples from
+  historical over-ratings; `escalateBy` keeps default 2 and `Get-PqEscalatedScore` / `Invoke-PqTicketEscalation` skip
+  escalation after a moved `child-failed` pass whose `statusAfter` is not `Broken` (wired from `portfolio/lib/loop.ps1`).
+  Rule 51 and `EVENTS.md` are unchanged. Covered by `complexity-grade` and `portfolio-providers` (fast, run) plus a
+  measured rater replay in the ticket's evidence log; `portfolio-queue` and `smoke-portfolio-runner` are release checks.
+- 0.59 (2026-12-07, CANONR-0364, section 35, rules 6-7, 24, 43, 66 and `EVENTS.md` section 17): `portfolio/lib/offer-limit.ps1`
+  persists thrash quarantine in `run/quarantine.json` (`paths.ps1` `quarantine`) upon a 2nd `ticket.thrash` within 7
+  days, 3 consecutive unmoved `no-progress` passes, or >90 cumulative unmoved minutes within 7 days without a fresh
+  forward advance, with no auto-expiry; `Read-PqRecentRuns` expands backward until the 7-day window is covered;
+  quarantine lifts only on a substantive owner spec edit, `pq release <repo:id>` (`pq.ps1`), or `pq start -Ticket <repo:id>`
+  (`portfolio/lib/loop.ps1`), waking waiting polls (`waiting.ps1`). Robot self-writes (`Set-PqSpecComplexity` in
+  `rater.ps1`, status-unchanged `Sync-SpecHeaderStatus -PreserveMtime` in `spec_catalog/{_lib,update}.ps1`, and
+  normalized `specHash` checks in `batch/_idle-runs.ps1` and `offer-limit.ps1`) never lift idle, thrash, or quarantine
+  holds. `skills/spec-to-audit/SKILL.md` Unattended pass forbids leaving `In Progress` or `Partial` on environment,
+  dependency, or owner blockers and requires exit-0 status-write verification before reporting blocked. Covered by
+  `pq-records`, `idle-hold`, `header-mirror`, and `complexity-grade` (fast, run); `batch-runner`, `portfolio-queue`,
+  `portfolio-events`, `portfolio-s0016`, and `smoke-portfolio-runner` are release checks.
+- 0.60 (2026-12-07, CANONR-0365, section 36, rules 29 and 62): `locks/ticket-lease.ps1` `Status` (with or without
+  `-Id`) and `Invoke-LeaseSweep` recognise a live lease matching `SZA_PASS_LEASE` as this pass's own reservation
+  (`mine: true`, `ownReservation: true`, `liveness: "self"` in JSON; `[this pass's own reservation]` in text) even when
+  the child replaced `<envPrefix>_AGENT_ID`; `batch/_pass-bookkeeping.ps1` (`Add-PassIdentityPrompt`, wired in
+  `batch/run-spec-queue.ps1`) names the reserved id in the non-Claude pass preamble and forbids overwriting the
+  inherited `<envPrefix>_AGENT_ID` (keeping slash prompts untouched and `identityVar` reserved per section 9 item F);
+  `portfolio/lib/resources.ps1` (`Get-PqTicketVerify`, reading `type`/`tags` from `portfolio/lib/ledger-watch.ps1`)
+  defaults tickets without `**Verify:**` to `edit` between releases and to `build` for release-type tickets (ledger
+  `type: "release"`, `tags` containing `"release"`, or spec `**Type:** release`), while explicit declarations stand.
+  Covered by `pass-lease` and `verify-default` (fast, run); `portfolio-s0016`, `batch-runner`, `ledger-rules`, and
+  `portfolio-queue` are release checks.
+- 0.61 (2026-12-07, CANONR-0367, section 37, rules 23, 46, 48 and `EVENTS.md` section 18): `batch/_pass-usage.ps1`
+  falls back to `message.id` or `(timestamp, model, output_tokens)` deduplication (`complete=false`) when
+  `requestId` is absent, reads the multi-provider list-price snapshot `batch/model-prices.json` (with
+  `claude-prices.json` kept for compatibility) covering Claude, OpenAI/Codex, Google Gemini 4 and Z.AI/Mistral GLM-5,
+  and reads Mistral ACP usage via `Get-MistralPassUsage` from `portfolio/vibe-acp-pass.ps1` (`IdleMinutes=10`,
+  `MaxMinutes=35`, `[vibe] USAGE` footer); `batch/run-spec-queue.ps1` (`Resolve-RunOutcome`) keeps `ok` on non-zero
+  CLI teardown exit after a closing move to `Implemented` or `Verified` without a limit or provider outage;
+  `portfolio/lib/agents.ps1` promotes the `codex` `limitDetector` to `status: proven` (`(?i)usage limit|rate limit|quota`),
+  recognises `try again in`/`retry in` spans, and caps shipped `mistral` `routes` at `max: 5`. Covered by
+  `codex-usage`, `gemini-usage`, `limit-detector`, and `usage-fallback-mistral` (fast, run); `portfolio-usage`,
+  `batch-runner`, and `smoke-portfolio-runner` are release checks.
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line
   in the `## Last Audit` block and no open `RELEASE` item. `check-audit-recorded.ps1 -NewStatus Verified` applies it
   from `Assert-ClosingGates` (patterns in `_audit-evidence.ps1`), and `list-thin-verified.ps1` reports the rows that
@@ -108,13 +164,11 @@
   files, exit codes, R0's start step. It starts no agent, so it is regression evidence and not the live rung.
   The full runner now offers a ticket that moved again, as rule 24 says (the owner chose to change the
   runner, not the rule, on 2026-10-26), so `-MaxTickets` counts finished picks and not distinct tickets.
-  Details: [PROGRESS_CONTRACT-DELIVERY-S0012.md](../PROGRESS_CONTRACT-DELIVERY-S0012.md).
 - `tools/tests/ledger-rules.tests.ps1` drives the shipped ledger, plan-file, evidence and runner-coordination
   tools in throwaway projects (rules 1-4, 6, 9-11, 14-17, 19-20, 28-29, 32, 34, 38) and
   `tools/tests/layout-gate.tests.ps1` builds fixture repositories for REPO-LAYOUT rules 1, 2, 4, 5 and 6; both
   replay against the installed plugin under `verify-delivery.ps1 -IncludeHarness`. Rules 13 and 40 and the
   habit half of rule 20 bind conduct, and no command exercises them (the contract's section 4 says so).
-  Details: [PROGRESS_CONTRACT-TASKFLOW-S0013.md](../PROGRESS_CONTRACT-TASKFLOW-S0013.md).
 - The portfolio dispatcher in `tools/harness/portfolio/` implements S0015's scoped first version:
   terminal workers, repository locks, the registry and queue rank, one repository-runner pass at a time,
   stop, status and log. Registry, queue and event readers are covered by `portfolio-queue.tests.ps1` and

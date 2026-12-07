@@ -60,6 +60,7 @@
 $script:PqPermissionModes = @('acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')
 $script:PqRoles = @('product', 'canon-home', 'portfolio', 'internal')
 $script:PqLevels = @('light', 'medium', 'hard')
+$script:PqCostTiers = @('flat', 'subscription', 'metered')
 $script:PqKeyPattern = '^[a-z][a-z0-9-]*$'
 # The built-in console values (TASK-FLOW rule 41), the one copy: the registry's defaults and Resolve-PqConsoleSetting
 # both read it. graceSeconds is the registry's alone - the profile may override only the two below it (rule 10).
@@ -284,6 +285,16 @@ function Test-PqRegistry {
             if (Test-PqHasKey $a 'limitPollMinutes') {
                 $v = $a.limitPollMinutes
                 if (-not (Test-PqIntValue $v) -or $v -lt 1) { & $add 'AgentLimitPollRange' "$w.limitPollMinutes" "limitPollMinutes '$v' is not an integer of at least 1" }
+            }
+            # TASK-FLOW 0.57 item A (CANONR-0362): how the owner pays for the agent, and whether it takes a ticket that a
+            # busy agent before it in agentOrder would take.
+            if (Test-PqHasKey $a 'costTier') {
+                $v = $a.costTier
+                if ($v -isnot [string] -or $v -cnotin $script:PqCostTiers) { & $add 'AgentCostTierInvalid' "$w.costTier" "costTier '$v' is not one of $($script:PqCostTiers -join ' ')" }
+            }
+            if (Test-PqHasKey $a 'spilloverFromMaxParallel') {
+                $v = $a.spilloverFromMaxParallel
+                if ($v -isnot [bool]) { & $add 'AgentSpilloverInvalid' "$w.spilloverFromMaxParallel" "spilloverFromMaxParallel '$v' is not true or false" }
             }
             # TASK-FLOW 0.32 item B (S0139): rows { max, model?, effort? }, max 0-9 strictly rising; the last max is the ceiling.
             if (Test-PqHasKey $a 'routes') {

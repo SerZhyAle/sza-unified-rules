@@ -14,7 +14,7 @@
     the record's limitDetector pattern is matched against.
 
     Exit code: 0 the turn ended; 3 the provider answered with a usage or billing limit (402, 429, "Vibe budget
-    exhausted"); 4 no message from the agent for -IdleMinutes; 1 any other failure.
+    exhausted"); 4 no message from the agent for -IdleMinutes; 5 hard wall-clock limit -MaxMinutes reached; 1 any other failure.
 
 .PARAMETER Prompt
     The pass prompt.
@@ -27,7 +27,9 @@
 .PARAMETER Exe
     The vibe-acp binary; by default the newest one of an installed Mistral Vibe extension, else `vibe-acp` on PATH.
 .PARAMETER IdleMinutes
-    Minutes without any message from the agent before the pass is ended.
+    Minutes without any message from the agent before the pass is ended (default 10).
+.PARAMETER MaxMinutes
+    Hard wall-clock limit in minutes for the entire ACP pass before termination (default 35; 0 or less disables).
 #>
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
@@ -36,7 +38,8 @@ param(
     [Parameter(Position = 2)][string]$Thinking = '',
     [Parameter(Position = 3)][string]$Mode = 'auto-approve',
     [Parameter(Position = 4)][string]$Exe = '',
-    [Parameter(Position = 5)][int]$IdleMinutes = 30,
+    [Parameter(Position = 5)][int]$IdleMinutes = 10,
+    [Parameter(Position = 6)][int]$MaxMinutes = 35,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -82,6 +85,83 @@ $script:nextId = 0
 $script:pending = $null
 $script:agentText = [Text.StringBuilder]::new()
 $script:limitText = ''
+$script:startedUtc = [DateTime]::UtcNow
+$script:sessionId = ''
+$script:activeModel = $Model
+$script:usageWritten = $false
+$script:acpUsage = [ordered]@{ seen = $false; input = [int64]0; output = [int64]0; cacheRead = [int64]0; cacheWrite = [int64]0; requests = 0 }
+
+function Get-AcpProp($Obj, [string]$Name) {
+    if ($null -eq $Obj) { return $null }
+    $p = $Obj.PSObject.Properties[$Name]
+    if ($null -eq $p) { return $null }
+    return $p.Value
+}
+
+function Update-AcpUsage {
+    param($Update, $ResultUsage)
+    if ($null -ne $Update) {
+        $meta = Get-AcpProp $Update '_meta'
+        if ($null -ne $meta) {
+            $pTok = [int64](Get-AcpProp $meta 'promptTokens')
+            $cTok = [int64](Get-AcpProp $meta 'completionTokens')
+            $crTok = [int64](Get-AcpProp $meta 'cachedTokens')
+            $steps = [int](Get-AcpProp $meta 'steps')
+            $tot = [int64](Get-AcpProp $meta 'totalTokens')
+            if (($pTok + $cTok + $crTok + $tot) -gt 0) {
+                $script:acpUsage.seen = $true
+                $script:acpUsage.cacheRead = [Math]::Max($script:acpUsage.cacheRead, $crTok)
+                $uncached = [Math]::Max([int64]0, $pTok - $crTok)
+                $script:acpUsage.input = [Math]::Max($script:acpUsage.input, $uncached)
+                $script:acpUsage.output = [Math]::Max($script:acpUsage.output, $cTok)
+                $script:acpUsage.requests = [Math]::Max($script:acpUsage.requests, [Math]::Max(1, $steps))
+            }
+        }
+    }
+    if ($null -ne $ResultUsage) {
+        $inTok = [int64](Get-AcpProp $ResultUsage 'inputTokens')
+        $outTok = [int64](Get-AcpProp $ResultUsage 'outputTokens')
+        $thoughtTok = [int64](Get-AcpProp $ResultUsage 'thoughtTokens')
+        $crTok = [int64](Get-AcpProp $ResultUsage 'cachedReadTokens')
+        $cwTok = [int64](Get-AcpProp $ResultUsage 'cachedWriteTokens')
+        $tot = [int64](Get-AcpProp $ResultUsage 'totalTokens')
+        if (($inTok + $outTok + $thoughtTok + $crTok + $cwTok + $tot) -gt 0) {
+            $script:acpUsage.seen = $true
+            $uncached = if (($crTok + $cwTok) -gt 0 -and $tot -gt 0 -and (($inTok + $outTok + $thoughtTok) -eq $tot -or ($inTok + $outTok) -eq $tot)) {
+                [Math]::Max([int64]0, $inTok - $crTok - $cwTok)
+            } else {
+                $inTok
+            }
+            $outTotal = if ($thoughtTok -gt 0 -and $tot -gt 0 -and ($inTok + $outTok + $thoughtTok) -eq $tot) {
+                $outTok + $thoughtTok
+            } else {
+                $outTok
+            }
+            $script:acpUsage.input = [Math]::Max($script:acpUsage.input, $uncached)
+            $script:acpUsage.output = [Math]::Max($script:acpUsage.output, $outTotal)
+            $script:acpUsage.cacheRead = [Math]::Max($script:acpUsage.cacheRead, $crTok)
+            $script:acpUsage.cacheWrite = [Math]::Max($script:acpUsage.cacheWrite, $cwTok)
+            $script:acpUsage.requests = [Math]::Max(1, $script:acpUsage.requests)
+        }
+    }
+}
+
+function Write-AcpUsageFooter {
+    if ($script:usageWritten -or -not $script:acpUsage.seen) { return }
+    $total = $script:acpUsage.input + $script:acpUsage.output + $script:acpUsage.cacheRead + $script:acpUsage.cacheWrite
+    if ($total -le 0 -and $script:acpUsage.requests -le 0) { return }
+    $script:usageWritten = $true
+    $payload = [ordered]@{
+        session    = $script:sessionId
+        model      = $script:activeModel
+        input      = $script:acpUsage.input
+        output     = $script:acpUsage.output
+        cacheRead  = $script:acpUsage.cacheRead
+        cacheWrite = $script:acpUsage.cacheWrite
+        requests   = $script:acpUsage.requests
+    }
+    Write-Log ('[vibe] USAGE ' + ($payload | ConvertTo-Json -Compress))
+}
 
 function Send-Message($Object) {
     $proc.StandardInput.WriteLine(($Object | ConvertTo-Json -Depth 30 -Compress))
@@ -106,6 +186,18 @@ function Show-Update($Update) {
         'tool_call_update' {
             if ($Update.PSObject.Properties['status'] -and [string]$Update.status -ceq 'failed') { Write-Log ("[tool failed] {0}" -f $Update.toolCallId) }
         }
+        'usage_update' { Update-AcpUsage -Update $Update }
+        'config_option_update' {
+            if (-not $script:activeModel) {
+                foreach ($opt in @(Get-AcpProp $Update 'configOptions')) {
+                    if ([string](Get-AcpProp $opt 'id') -ceq 'model' -or [string](Get-AcpProp $opt 'configId') -ceq 'model') {
+                        $val = [string](Get-AcpProp $opt 'currentValue')
+                        if (-not $val) { $val = [string](Get-AcpProp $opt 'value') }
+                        if ($val) { $script:activeModel = $val }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -128,10 +220,13 @@ function Invoke-Acp([string]$Method, $Params) {
     $id = $script:nextId
     Send-Message @{ jsonrpc = '2.0'; id = $id; method = $Method; params = $Params }
     $idleMs = [Math]::Max(1, $IdleMinutes) * 60000
+    $deadlineUtc = if ($MaxMinutes -gt 0) { $script:startedUtc.AddMinutes($MaxMinutes) } else { [DateTime]::MaxValue }
     $lastMessage = [DateTime]::UtcNow
     while ($true) {
+        if ([DateTime]::UtcNow -ge $deadlineUtc) { throw [OperationCanceledException]::new("wall-clock limit of $MaxMinutes minutes reached") }
         if (-not $script:pending) { $script:pending = $proc.StandardOutput.ReadLineAsync() }
         if (-not $script:pending.Wait(5000)) {
+            if ([DateTime]::UtcNow -ge $deadlineUtc) { throw [OperationCanceledException]::new("wall-clock limit of $MaxMinutes minutes reached") }
             if (([DateTime]::UtcNow - $lastMessage).TotalMilliseconds -gt $idleMs) { throw [TimeoutException]::new("no message from the agent for $IdleMinutes minutes") }
             continue
         }
@@ -162,19 +257,24 @@ try {
     $null = Invoke-Acp 'initialize' @{ protocolVersion = 1; clientCapabilities = @{ fs = @{ readTextFile = $false; writeTextFile = $false }; terminal = $false } }
     $session = Invoke-Acp 'session/new' @{ cwd = $cwd; mcpServers = @() }
     $sid = [string]$session.sessionId
+    $script:sessionId = $sid
     Write-Log "[vibe] session $sid in $cwd"
     $null = Invoke-Acp 'session/set_mode' @{ sessionId = $sid; modeId = $Mode }
     if ($Model) { $null = Invoke-Acp 'session/set_config_option' @{ sessionId = $sid; configId = 'model'; value = $Model } }
     if ($Thinking -cin @('low', 'high')) { $null = Invoke-Acp 'session/set_config_option' @{ sessionId = $sid; configId = 'thinking'; value = $Thinking } }
     $result = Invoke-Acp 'session/prompt' @{ sessionId = $sid; prompt = @(@{ type = 'text'; text = $Prompt }) }
     if ($script:agentText.Length) { Write-Log $script:agentText.ToString() }
+    Update-AcpUsage -ResultUsage (Get-AcpProp $result 'usage')
+    Write-AcpUsageFooter
     Write-Log "[vibe] stopReason $($result.stopReason)"
 }
 catch {
     $message = $_.Exception.Message
     if ($script:agentText.Length) { Write-Log $script:agentText.ToString() }
+    Write-AcpUsageFooter
     # A limit gets its own marker line, so the record's limitDetector matches this and never a word of the agent's prose.
-    if ($_.Exception -is [TimeoutException]) { $exit = 4; Write-Log "[vibe] ERROR: $message" }
+    if ($_.Exception -is [OperationCanceledException]) { $exit = 5; Write-Log "[vibe] ERROR: $message" }
+    elseif ($_.Exception -is [TimeoutException]) { $exit = 4; Write-Log "[vibe] ERROR: $message" }
     elseif ($message -match $limitPattern) { $exit = 3; Write-Log "[vibe] LIMIT reached: $message" }
     else { $exit = 1; Write-Log "[vibe] ERROR: $message" }
 }

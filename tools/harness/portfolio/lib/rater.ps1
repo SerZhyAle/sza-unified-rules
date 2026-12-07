@@ -13,8 +13,8 @@
 #       one line per grade 0-9: the first agent of agentOrder whose route takes it, its model, effort and parallel axis.
 #   ConvertFrom-PqRaterAnswer -Text
 #       @{ ok; score; reason; confidence; why } from the LAST JSON object of the output that names a score (braces
-#       inside its strings included): score an integer 0-9, confidence high/medium/low (absent reads medium), low raises
-#       the score by one (at most 9).
+#       inside its strings included): score an integer 0-9, confidence high/medium/low (absent reads medium), low caps
+#       the score at 4 (TASK-FLOW 0.58 rule 71 item D).
 #   Invoke-PqRaterRecord -Rater -Prompt [-WorkingDirectory]
 #       one rater record run: @{ ok; text; why } (why timeout, launchFailed, noAnswer), the prompt on the standard input
 #       unless argsTemplate carries {prompt}. timeoutSeconds covers the writing of the prompt and the answer together.
@@ -29,9 +29,10 @@
 #       One worker rates a ticket at a time: a second one waits, and asks nothing when it waited or the line is graded.
 #   Test-PqGradeRewritten -Before -After
 #       whether a pass changed the ticket's grade itself (two level infos), so the escalation leaves it alone.
-#   Get-PqEscalatedScore -Info -Outcome -StatusAfter -By
-#       the raised grade after a failed pass, or -1 when nothing is to be raised; a neutral end raises nothing.
-#   Invoke-PqTicketEscalation -Registry -Info -Outcome -StatusAfter -RepoKey -TicketId -Log -Run -Pass -Worker -Agent
+#   Get-PqEscalatedScore -Info -Outcome -StatusAfter -By [-Moved]
+#       the raised grade after a failed pass, or -1 when nothing is to be raised; a neutral end or a moved child-failed
+#       pass (statusAfter not Broken) raises nothing (TASK-FLOW 0.58 rule 71 item E).
+#   Invoke-PqTicketEscalation -Registry -Info -Outcome -StatusAfter -RepoKey -TicketId -Log -Run -Pass -Worker -Agent [-Moved]
 #       write the raised grade and ticket.complexity (by escalation). Returns the new grade or -1.
 
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
@@ -159,7 +160,7 @@ function ConvertFrom-PqRaterAnswer([string]$Text) {
     if ($conf -cnotin @('high', 'medium', 'low')) { $res.why = 'invalid'; return $res }
     $reason = if ($obj.PSObject.Properties['reason'] -and $obj.reason) { ([string]$obj.reason -replace '[\r\n\t]+', ' ').Trim() } else { '' }
     if ($reason.Length -gt 160) { $reason = $reason.Substring(0, 157) + '..' }
-    if ($conf -ceq 'low' -and $n -lt 9) { $n++ }
+    if ($conf -ceq 'low' -and $n -gt 4) { $n = 4 }
     return @{ ok = $true; score = $n; reason = $reason; confidence = $conf; why = '' }
 }
 
@@ -278,9 +279,13 @@ function Set-PqSpecComplexity([string]$SpecPath, [string]$Line, [switch]$AllowPi
     }
     $outText = [string]::Join('', $parts)
     $enc = [Text.UTF8Encoding]::new($bom)
+    # Rater and escalation complexity rewrites are robot self-writes and must not bump mtime to lift idle/thrash/quarantine holds (TASK-FLOW 0.59).
+    $stamp = $null
+    try { if ([IO.File]::Exists($SpecPath)) { $stamp = [IO.File]::GetLastWriteTimeUtc($SpecPath) } } catch { $stamp = $null }
     $tmp = "$SpecPath.rate.tmp"
     [IO.File]::WriteAllText($tmp, $outText, $enc)
     Move-Item -LiteralPath $tmp -Destination $SpecPath -Force
+    if ($null -ne $stamp) { try { [IO.File]::SetLastWriteTimeUtc($SpecPath, $stamp) } catch { } }
     return $true
 }
 
@@ -374,11 +379,12 @@ function Test-PqGradeRewritten($Before, $After) {
     return ([int]$Before.score -ne [int]$After.score) -or ([bool]$Before.numeric -ne [bool]$After.numeric)
 }
 
-function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [int]$By) {
+function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [int]$By, [bool]$Moved = $false) {
     if ($By -le 0 -or $null -eq $Info) { return -1 }
     if (-not $Info.numeric -or $Info.pinned) { return -1 }
     $Outcome = ConvertTo-PqEscalationOutcome $Outcome
     if ($script:PqRaterNeutralOutcomes -ccontains $Outcome) { return -1 }
+    if ($Outcome -ceq 'child-failed' -and $Moved -and $StatusAfter -cne 'Broken') { return -1 }
     $failed = ($script:PqRaterFailureOutcomes -ccontains $Outcome) -or ($StatusAfter -ceq 'Broken')
     if (-not $failed) { return -1 }
     $to = [Math]::Min(9, [int]$Info.score + $By)
@@ -386,10 +392,10 @@ function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [in
     return $to
 }
 
-function Invoke-PqTicketEscalation($Registry, $Info, [string]$Outcome, [string]$StatusAfter, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, [string]$Pass, $Worker, [string]$Agent) {
+function Invoke-PqTicketEscalation($Registry, $Info, [string]$Outcome, [string]$StatusAfter, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, [string]$Pass, $Worker, [string]$Agent, [bool]$Moved = $false) {
     $by = [int](Get-PqValue $Registry 'escalateBy' 2)
     $Outcome = ConvertTo-PqEscalationOutcome $Outcome
-    $to = Get-PqEscalatedScore -Info $Info -Outcome $Outcome -StatusAfter $StatusAfter -By $by
+    $to = Get-PqEscalatedScore -Info $Info -Outcome $Outcome -StatusAfter $StatusAfter -By $by -Moved $Moved
     if ($to -lt 0 -or -not $Info.spec) { return -1 }
     $hit = Find-SzaComplexityLine ([string[]][IO.File]::ReadAllLines($Info.spec, [Text.Encoding]::UTF8))
     $oldReason = if ($hit.index -ge 0) { [string](ConvertFrom-SzaComplexityValue $hit.value).reason } else { '' }

@@ -29,12 +29,21 @@ try {
             ($count -f 3000, 2000, 100, 3100),
             ($count -f 3000, 2000, 100, 3100)))
 
+    $snap = Read-PassPriceSnapshot
     # Fixture 1: codex output, the answer on stdout quoting another session id before the banner on stderr.
     $codex = "session id: 99999999-0000-0000-0000-000000000000`r`n`n--- stderr ---`nOpenAI Codex v0.171.0`r`n--------`r`nworkdir: P:\x`r`nmodel: gpt-6.2-sol`r`nsession id: $id`r`n--------`r`ntokens used`r`n1,100`r`n"
     $u = Get-CodexPassUsage -LogBody $codex -SessionsRoot $work
     Check ($null -ne $u -and $u.usage.session -eq $id -and $u.usage.model -eq 'gpt-6.2-sol') 'codex session found by the banner'
     Check ($u.usage.input -eq 1000 -and $u.usage.output -eq 100 -and $u.usage.cacheRead -eq 2000 -and $u.usage.cacheWrite -eq 0) 'last cumulative total, cached input kept apart'
-    Check ($u.usage.requests -eq 2 -and $u.usage.complete -eq $false -and $null -eq $u.costUsd) 'repeated total counted once; incomplete and unpriced'
+    Check ($u.usage.requests -eq 2 -and $u.usage.complete -eq $false) 'repeated total counted once; incomplete'
+    Check ($u.costUsd -eq 0.0032 -and $u.priceAsOf -eq $snap.priceAsOf) "known codex model priced from snapshot (got $($u.costUsd) / $($u.priceAsOf))"
+
+    $unkId = '01a21567-1586-7112-a8e9-e984c96731c7'
+    [IO.File]::WriteAllLines((Join-Path $day "rollout-2026-11-26T03-00-00-$unkId.jsonl"), @(
+            '{"type":"turn_context","payload":{"model":"gpt-99-unknown"}}',
+            ($count -f 1000, 500, 50, 1050)))
+    $uUnk = Get-CodexPassUsage -LogBody ($codex -replace $id, $unkId) -SessionsRoot $work
+    Check ($null -ne $uUnk -and $null -eq $uUnk.costUsd -and $null -eq $uUnk.priceAsOf) 'unknown codex model leaves cost and priceAsOf absent'
     Check ($null -eq (Get-CodexPassUsage -LogBody ($codex -replace $id, '00000000-0000-0000-0000-000000000000') -SessionsRoot $work)) 'absent rollout gives no usage'
 
     # Fixture 2: gemini print-mode output carries the answer only.

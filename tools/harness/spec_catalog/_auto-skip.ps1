@@ -1,4 +1,4 @@
-# Shared auto-skip verdict: may the picker hand this spec out automatically, and if not, why not.
+﻿# Shared auto-skip verdict: may the picker hand this spec out automatically, and if not, why not.
 #
 # Dot-sourced, never invoked: this file sets no preferences and holds no mutable state of its own, so a consumer
 # inherits only these functions. Same shape and same reason as `_blocker-links.ps1` and `_status-sets.ps1` (S1621):
@@ -44,14 +44,17 @@ function New-AutoSkipCatalog {
     param(
         [AllowNull()][AllowEmptyCollection()][object[]] $Active,
         [AllowNull()][AllowEmptyCollection()][object[]] $Archived,
-        [scriptblock] $ArchiveLoader
+        [scriptblock] $ArchiveLoader,
+        [switch]$LazyActive
     )
     $catalog = [PSCustomObject]@{
         Index         = @{}
+        PendingActive = $null
         ArchiveLoaded = $false
         ArchiveLoader = $ArchiveLoader
     }
-    Add-AutoSkipCatalogRecords -Catalog $catalog -Records $Active
+    if ($LazyActive -and $null -eq $Archived) { $catalog.PendingActive = $Active }
+    else { Add-AutoSkipCatalogRecords -Catalog $catalog -Records $Active }
     if ($null -ne $Archived) {
         Add-AutoSkipCatalogRecords -Catalog $catalog -Records $Archived
         $catalog.ArchiveLoaded = $true
@@ -86,6 +89,10 @@ function Find-AutoSkipRecord {
     # The catalog record of one id, or $null when neither journal holds it.
     param($Catalog, [Parameter(Mandatory)][string] $Id)
     if ($null -eq $Catalog) { return $null }
+    if ($null -ne $Catalog.PendingActive) {
+        Add-AutoSkipCatalogRecords -Catalog $Catalog -Records $Catalog.PendingActive
+        $Catalog.PendingActive = $null
+    }
     if ($Catalog.Index.ContainsKey($Id)) { return $Catalog.Index[$Id] }
     if (-not $Catalog.ArchiveLoaded) {
         $Catalog.ArchiveLoaded = $true
@@ -102,7 +109,10 @@ function Read-AutoSkipSpecText {
     # The spec body. $null for an empty file: the caller treats that as a spec it cannot preview, as preview.ps1
     # always did by failing on it.
     param([Parameter(Mandatory)][string] $Path)
-    return (Get-Content -LiteralPath $Path -Raw)
+    if (-not [IO.File]::Exists($Path)) { return $null }
+    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    if ($text.Length -eq 0) { return $null }
+    return $text
 }
 
 function Get-SpecFrontmatter {

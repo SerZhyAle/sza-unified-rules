@@ -17,7 +17,7 @@ build-deploys-to-sync-folders facts are already saturated by streams_player/file
 are **CONFIRM, deduped out**.
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 

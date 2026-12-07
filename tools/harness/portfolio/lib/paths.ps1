@@ -22,6 +22,7 @@
 #   holds / hold   holds / holds\<Agent>.json
 #   run            run
 #   runState       run\current.json
+#   quarantine     run\quarantine.json
 #   beat           run\beat
 #   log            log
 #   logArchive     log\archive (the zipped day files older than 14 days)
@@ -119,6 +120,7 @@ function Get-PqPath {
         'hold' { Assert-PqSegment 'Agent' $Agent; Join-Path 'holds' "$Agent.json" }
         'run' { 'run' }
         'runState' { Join-Path 'run' 'current.json' }
+        'quarantine' { Join-Path 'run' 'quarantine.json' }
         'beat' { Join-Path 'run' 'beat' }
         'log' { 'log' }
         'logArchive' { Join-Path 'log' 'archive' }

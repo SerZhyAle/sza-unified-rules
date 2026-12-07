@@ -1,4 +1,4 @@
-# What a context-handoff marker claims, and whether the claim holds.
+# What a context-handoff marker claims, and whether the claim holds; and the pass ceiling that ends a pass.
 #
 # Dot-sourced by run-spec-queue.ps1, never invoked. Pure functions, no state, no I/O.
 #
@@ -40,12 +40,107 @@ function ConvertTo-HandoffTokens {
     return [long][Math]::Floor($number)
 }
 
+# THE PASS CEILING (TASK-FLOW 0.56 section 32, HARNESS-PROFILE 0.26 rule 17). A reached ceiling ends the pass: the
+# launch is `ceiling-hit`, no handoff marker is written and nothing is relaunched. Until 0.56 the runner wrote a
+# marker at the ceiling and relaunched the ticket with a fresh context up to six times - 69 of the 95 markers of
+# 2026-11-27..12-06 came from the ceiling, and the 40 passes with more than one launch took 54.2 h and USD 273.88.
+# The ceiling now measures the launches a child's own handoffs chain together, and its cost line follows the level.
+
+# What the Claude Code CLI prints when --max-budget-usd stops it: the text form, then the JSON form's error and
+# subtype (CLI 2.1.337, probed 2026-12-07). Read in the tail of the output only, beside a non-zero exit.
+$script:CliBudgetStopPatterns = @('^Error: Exceeded USD budget', 'Reached maximum budget', '"subtype":"error_max_budget_usd"')
+$script:CliBudgetTailLines = 40
+
+function Get-PassCeilingPart {
+    param($Object, [string] $Name)
+    if ($null -eq $Object) { return $null }
+    if ($Object -is [System.Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return $Object[$Name] }
+        return $null
+    }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $null }
+    return $property.Value
+}
+
+function Resolve-PassCeiling {
+    <#
+        The ceiling of one ticket as two plain numbers @{ minutes; usd }, or $null when the whole ceiling is off.
+        -Ceiling is `runner.passCeiling` as the profile gives it; `usd` is one number or a map by level. -Level is the
+        ticket's level at the launch (light, medium or hard); an empty or unknown one takes the map's `hard` value.
+        A value that is absent, $null or 0 comes back as $null, which no measurement reaches.
+    #>
+    param($Ceiling, [string] $Level)
+    if ($null -eq $Ceiling -or ($Ceiling -is [ValueType] -and $Ceiling -eq 0)) { return $null }
+    $minutes = Get-PassCeilingPart $Ceiling 'minutes'
+    $usd = Get-PassCeilingPart $Ceiling 'usd'
+    if ($null -ne $usd -and $usd -isnot [ValueType]) {
+        $key = if ($Level -cin @('light', 'medium', 'hard')) { $Level } else { 'hard' }
+        $usd = Get-PassCeilingPart $usd $key
+    }
+    $minutes = if ($null -ne $minutes -and [double]$minutes -gt 0) { [double]$minutes } else { $null }
+    $usd = if ($null -ne $usd -and [double]$usd -gt 0) { [double]$usd } else { $null }
+    return [pscustomobject]@{ minutes = $minutes; usd = $usd }
+}
+
 function Test-PassCeiling {
-    <# The threshold reached for this launch, or no value while it may continue. #>
+    <# The threshold reached by this measurement, or no value while the pass may continue. #>
     param([double] $Minutes, $Usd, $Ceiling)
-    if ($null -eq $Ceiling -or $Ceiling -eq 0) { return }
-    if ($Ceiling.minutes -gt 0 -and $Minutes -ge $Ceiling.minutes) { return 'minutes' }
-    if ($Ceiling.usd -gt 0 -and $null -ne $Usd -and $Usd -ge $Ceiling.usd) { return 'usd' }
+    if ($null -eq $Ceiling -or ($Ceiling -is [ValueType] -and $Ceiling -eq 0)) { return }
+    $limit = Get-PassCeilingPart $Ceiling 'minutes'
+    if ($null -ne $limit -and $limit -gt 0 -and $Minutes -ge $limit) { return 'minutes' }
+    $limit = Get-PassCeilingPart $Ceiling 'usd'
+    if ($null -ne $limit -and $limit -is [ValueType] -and $limit -gt 0 -and $null -ne $Usd -and $Usd -ge $limit) { return 'usd' }
+}
+
+function Get-PassCeilingSpend {
+    <#
+        What one ticket's handoff chain has spent, the launch in hand included (TASK-FLOW 0.56 item D). -Spent is the
+        chain's record so far, @{ minutes; usd } or $null; -Minutes and -Usd are this launch's ($null when its cost is
+        unknown). Minutes add up. A cost the runner cannot compute adds nothing, so `usd` is a lower bound, and $null
+        while no launch of the chain has a known cost - an unknown cost is never read as reached.
+    #>
+    param($Spent, [double] $Minutes, $Usd)
+    $spentMinutes = [double](Get-PassCeilingPart $Spent 'minutes')
+    $spentUsd = Get-PassCeilingPart $Spent 'usd'
+    $total = $null
+    if ($null -ne $spentUsd) { $total = [double]$spentUsd }
+    if ($null -ne $Usd) { $total = [double]$Usd + $(if ($null -ne $total) { $total } else { 0.0 }) }
+    return [pscustomobject]@{ minutes = $spentMinutes + $Minutes; usd = $total }
+}
+
+function Get-PassCeilingBudget {
+    <#
+        What is left of the cost ceiling for the next launch of a chain, for the CLI's --max-budget-usd; $null when no
+        cost ceiling applies. Never below one cent, so a chain at its line still passes a value the CLI accepts - the
+        runner does not relaunch such a chain anyway.
+    #>
+    param($Ceiling, $Spent)
+    $limit = Get-PassCeilingPart $Ceiling 'usd'
+    if ($null -eq $limit -or $limit -isnot [ValueType] -or $limit -le 0) { return $null }
+    $used = Get-PassCeilingPart $Spent 'usd'
+    $left = [double]$limit - $(if ($null -ne $used) { [double]$used } else { 0.0 })
+    return [Math]::Round([Math]::Max(0.01, $left), 2)
+}
+
+function Test-BudgetStop {
+    <#
+        Did the Claude Code CLI end the child at the budget the runner passed (TASK-FLOW 0.56 item E)? Only for a child
+        given -Budget that exited non-zero: its output's tail carries the CLI's budget message, or the measured cost is
+        at or above the budget. The tail alone, because a pass may well print those words while it works.
+    #>
+    param($Budget, $ExitCode, [string] $LogBody, $MeasuredUsd)
+    if ($null -eq $Budget -or $null -eq $ExitCode -or [int]$ExitCode -eq 0) { return $false }
+    if ($LogBody) {
+        $lines = @($LogBody -split "\r?\n" | Where-Object { $_.Trim() })
+        $tail = $lines | Select-Object -Last $script:CliBudgetTailLines
+        foreach ($line in $tail) {
+            foreach ($pattern in $script:CliBudgetStopPatterns) {
+                if ($line.Trim() -match $pattern) { return $true }
+            }
+        }
+    }
+    return ($null -ne $MeasuredUsd -and [double]$MeasuredUsd -ge [double]$Budget)
 }
 
 function Test-ContextHandoffClaim {
@@ -70,28 +165,4 @@ function Test-ContextHandoffClaim {
         return [pscustomobject]@{ Valid = $false; Tokens = $tokens; Reason = ('{0} tokens is below the {1} a handoff needs' -f $tokens, $MinTokens) }
     }
     return [pscustomobject]@{ Valid = $true; Tokens = $tokens; Reason = '' }
-}
-
-function Write-CeilingHandoffMarker {
-    param([string] $Directory, [string] $Id, [datetime] $Since, [string] $Boundary)
-    $marker = Join-Path $Directory 'context-handoff.json'
-    $pending = "$marker.$PID.pending"
-    try {
-        $item = Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue
-        if ($item -and $item.LastWriteTime -ge $Since) { return }
-        [void][IO.Directory]::CreateDirectory($Directory)
-        @{ id = $Id; boundary = $Boundary } | ConvertTo-Json -Compress |
-            Set-Content -LiteralPath $pending -Encoding utf8 -ErrorAction Stop
-        if ($item) {
-            $item.Refresh()
-            if ($item.Exists -and $item.LastWriteTime -lt $Since) {
-                Remove-Item -LiteralPath $marker -ErrorAction Stop
-            }
-        }
-        [IO.File]::Move($pending, $marker)
-    } catch {
-        Write-Host ("  Could not write ceiling handoff marker: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
-    } finally {
-        Remove-Item -LiteralPath $pending -ErrorAction SilentlyContinue
-    }
 }

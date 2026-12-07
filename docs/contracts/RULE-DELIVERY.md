@@ -25,8 +25,7 @@
   DELIVERED only for the same version, a pair that derives, equal reader files and a passing replay; a
   change under an unchanged version is reported as such (rule 1). Run it before a deploy and after
   `claude plugin update` to get the two rows rung 4 asks for. Reader file hashes read CRLF as LF, because an
-  installed copy takes the machine's `autocrlf` setting. Record and limits:
-  [PROGRESS_CONTRACT-DELIVERY-S0012.md](../PROGRESS_CONTRACT-DELIVERY-S0012.md).
+  installed copy takes the machine's `autocrlf` setting.
 - The published `2026.1026.1` release was installed and replayed on 2026-10-26: DELIVERED, exit 0,
   all 8 reader files equal, reader PASS (44 cases), harness PASS (24 cases, 4 known gaps). This is
   evidence for that installed release; wider layout/writer fixtures and full harness conformance

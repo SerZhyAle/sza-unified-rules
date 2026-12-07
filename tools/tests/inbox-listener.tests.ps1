@@ -369,33 +369,34 @@ Run-Case 'ingest-refuses-a-hash-mismatch-without-capturing' {
     }
     finally { $null = Close-PqLog -Log $log }
 }
-Run-Case 'ingest-refuses-a-textless-packet' {
+Run-Case 'ingest-refuses-a-textless-and-voiceless-packet' {
     $m = [ordered]@{
         schemaVersion      = 2
         payloadKind        = 'TICKET'
-        packetId           = 'pk-voice-only'
+        packetId           = 'pk-screenshot-only'
         createdAtEpochMs   = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         senderDeviceName   = 'Pixel 8 (test)'
-        fileNames          = @('voice.m4a')
+        fileNames          = @('shot.png')
         totalSizeBytes     = [long]0
         ttlSeconds         = 604800
         files              = @()
         project            = $null
     }
-    $dir = Join-Path (Join-Path $script:spoolRoot 'new') 'pk-voice-only'
+    $dir = Join-Path (Join-Path $script:spoolRoot 'new') 'pk-screenshot-only'
     $null = [IO.Directory]::CreateDirectory($dir)
-    $bytes = [Text.UTF8Encoding]::new($false).GetBytes('fake aac bytes')
-    [IO.File]::WriteAllBytes((Join-Path $dir 'voice.m4a'), $bytes)
-    $m.files = @([ordered]@{ name = 'voice.m4a'; size = [long]$bytes.Length; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant(); mimeType = 'audio/mp4'; role = 'voice' })
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes('fake png bytes')
+    [IO.File]::WriteAllBytes((Join-Path $dir 'shot.png'), $bytes)
+    $m.files = @([ordered]@{ name = 'shot.png'; size = [long]$bytes.Length; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant(); mimeType = 'image/png'; role = 'screenshot' })
     $m.totalSizeBytes = [long]$bytes.Length
     $null = Write-InboxPacketManifest -Manifest $m -Path (Join-Path $dir 'manifest.json')
     $log = Open-TestLog
-    $claim = Claim-InboxPacket -Root $script:spoolRoot -PacketId 'pk-voice-only'
+    $claim = Claim-InboxPacket -Root $script:spoolRoot -PacketId 'pk-screenshot-only'
     try {
         $r = Invoke-InboxIngestPacket -Root $script:spoolRoot -PacketPath $claim.path -Log $log
-        Assert-That ($r.outcome -ceq 'failed' -and $r.reason -ceq 'TextInvalid') "a textless packet was $($r.outcome)/$($r.reason)"
-        $reason = Read-Json (Join-Path (Join-Path (Join-Path $script:spoolRoot 'failed') 'pk-voice-only') 'reason.json')
+        Assert-That ($r.outcome -ceq 'failed' -and $r.reason -ceq 'TextInvalid') "a textless and voiceless packet was $($r.outcome)/$($r.reason)"
+        $reason = Read-Json (Join-Path (Join-Path (Join-Path $script:spoolRoot 'failed') 'pk-screenshot-only') 'reason.json')
         Assert-That ([string]$reason['error'] -ceq 'TextInvalid') 'reason.json is not the reader reason name TextInvalid'
+        Assert-That (@(Get-StubCalls | Where-Object { $_.dedup -cmatch 'pk-screenshot-only' }).Count -eq 0) 'a refused textless/voiceless packet reached the capture'
     }
     finally { $null = Close-PqLog -Log $log }
 }
@@ -568,6 +569,73 @@ Run-Case 'inline-text-is-not-replaced-by-log-attachment' {
     $manifest = @{ text = 'owner request' }
     $source = Get-InboxTextSource -Manifest $manifest -PacketPath $script:spoolRoot -Files @(@{ name = 'app.txt'; role = 'log' })
     Assert-That ($source.kind -ceq 'member' -and $source.text -ceq 'owner request') 'a log replaced the owner request'
+}
+Run-Case 'ingest-accepts-a-voice-only-packet' {
+    $m = [ordered]@{
+        schemaVersion      = 2
+        payloadKind        = 'TICKET'
+        packetId           = 'pk-voice-only'
+        createdAtEpochMs   = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        senderDeviceName   = 'Pixel 8 (test)'
+        fileNames          = @('voice.m4a')
+        totalSizeBytes     = [long]0
+        ttlSeconds         = 604800
+        files              = @()
+        project            = $null
+    }
+    $dir = Join-Path (Join-Path $script:spoolRoot 'new') 'pk-voice-only'
+    $null = [IO.Directory]::CreateDirectory($dir)
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes('fake aac bytes')
+    [IO.File]::WriteAllBytes((Join-Path $dir 'voice.m4a'), $bytes)
+    $m.files = @([ordered]@{ name = 'voice.m4a'; size = [long]$bytes.Length; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant(); mimeType = 'audio/mp4'; role = 'voice' })
+    $m.totalSizeBytes = [long]$bytes.Length
+    $null = Write-InboxPacketManifest -Manifest $m -Path (Join-Path $dir 'manifest.json')
+    $log = Open-TestLog
+    $claim = Claim-InboxPacket -Root $script:spoolRoot -PacketId 'pk-voice-only'
+    try {
+        $r = Invoke-InboxIngestPacket -Root $script:spoolRoot -PacketPath $claim.path -Log $log
+        Assert-That ($r.outcome -ceq 'processed') "a voice-only packet was $($r.outcome)/$($r.reason): $($r.detail)"
+        Assert-That (@($r.tickets).Count -eq 1 -and @($r.tickets)[0] -cmatch '^canon:S\d{4,}$') "voice-only ticket did not file in canon: $(@($r.tickets) -join ',')"
+        $result = Read-Json (Join-Path (Join-Path (Join-Path $script:spoolRoot 'done') 'pk-voice-only') 'result.json')
+        Assert-That (-not $result.ContainsKey('publishIntent') -and -not $result.ContainsKey('buildIntent')) 'voice-only packet gained spurious publish/build intent'
+        $calls = @(Get-StubCalls | Where-Object { $_.dedup -cmatch 'pk-voice-only' })
+        Assert-That ($calls.Count -eq 1) 'voice-only capture was not called once'
+        Assert-That (@($calls[0].attach | Where-Object { $_ -like '*voice.m4a' }).Count -eq 1) 'voice.m4a was not passed via -Attach'
+        Assert-That ("$($calls[0].text)".IndexOf('voice.m4a') -ge 0) 'stub text did not reference voice.m4a'
+        Assert-That ("$($calls[0].text)".IndexOf('Filed from phone packet pk-voice-only') -ge 0) 'provenance marker missing on voice-only ticket'
+    }
+    finally { $null = Close-PqLog -Log $log }
+}
+Run-Case 'ingest-accepts-an-audio-mime-packet-without-voice-role' {
+    $m = [ordered]@{
+        schemaVersion      = 2
+        payloadKind        = 'TICKET'
+        packetId           = 'pk-audio-mime'
+        createdAtEpochMs   = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        senderDeviceName   = 'Pixel 8 (test)'
+        fileNames          = @('clip.mp3')
+        totalSizeBytes     = [long]0
+        ttlSeconds         = 604800
+        files              = @()
+        project            = 'chon'
+    }
+    $dir = Join-Path (Join-Path $script:spoolRoot 'new') 'pk-audio-mime'
+    $null = [IO.Directory]::CreateDirectory($dir)
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes('fake mp3 bytes')
+    [IO.File]::WriteAllBytes((Join-Path $dir 'clip.mp3'), $bytes)
+    $m.files = @([ordered]@{ name = 'clip.mp3'; size = [long]$bytes.Length; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant(); mimeType = 'audio/mpeg'; role = 'other' })
+    $m.totalSizeBytes = [long]$bytes.Length
+    $null = Write-InboxPacketManifest -Manifest $m -Path (Join-Path $dir 'manifest.json')
+    $log = Open-TestLog
+    $claim = Claim-InboxPacket -Root $script:spoolRoot -PacketId 'pk-audio-mime'
+    try {
+        $r = Invoke-InboxIngestPacket -Root $script:spoolRoot -PacketPath $claim.path -Log $log
+        Assert-That ($r.outcome -ceq 'processed') "an audio/* packet was $($r.outcome)/$($r.reason): $($r.detail)"
+        Assert-That (@($r.tickets).Count -eq 1 -and @($r.tickets)[0] -cmatch '^chon:S\d{4,}$') "audio/* packet did not file in chon: $(@($r.tickets) -join ',')"
+        $calls = @(Get-StubCalls | Where-Object { $_.dedup -cmatch 'pk-audio-mime' })
+        Assert-That ($calls.Count -eq 1 -and @($calls[0].attach | Where-Object { $_ -like '*clip.mp3' }).Count -eq 1) 'clip.mp3 was not passed via -Attach'
+    }
+    finally { $null = Close-PqLog -Log $log }
 }
 
 Write-Host 'the event name'

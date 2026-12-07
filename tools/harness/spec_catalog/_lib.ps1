@@ -1,4 +1,4 @@
-# Shared helpers for spec_catalog scripts.
+﻿# Shared helpers for spec_catalog scripts.
 # Compatible with PowerShell 5.1 and 7+.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -7,6 +7,34 @@ $ErrorActionPreference = 'Stop'
 
 $libDir = $PSScriptRoot
 if (-not $libDir) { $libDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+function Initialize-SpecCatalogContext {
+    $repoRoot = (Get-SzaProjectRoot)
+    $script:RepoRoot = $repoRoot
+
+    $script:CatalogPath = (Get-SzaPath 'journal')
+    $script:ArchivePath = (Get-SzaPath 'journalArchive')
+    $script:BurnedIdsPath = (Get-SzaPath 'burnedIds')
+    if ((Get-SzaEnv 'SPEC_CATALOG_DIR')) {
+        $altDir = (Get-SzaEnv 'SPEC_CATALOG_DIR')
+        if (-not (Test-Path -LiteralPath $altDir -PathType Container)) {
+            throw "$(Get-SzaEnvName 'SPEC_CATALOG_DIR') points at '$altDir', which is not an existing directory."
+        }
+        $script:CatalogPath = Join-Path $altDir 'spec-catalog.jsonl'
+        $script:ArchivePath = Join-Path $altDir 'spec-catalog-archive.jsonl'
+        $script:BurnedIdsPath = Join-Path $altDir 'spec-catalog-burned-ids.jsonl'
+    }
+    $script:ReleaseQueuePath     = (Get-SzaPath 'releaseQueue')
+    $script:ReleaseReadyPath     = (Get-SzaPath 'releaseReady')
+    $script:ReleaseQueueDonePath = (Get-SzaPath 'releaseQueueDone')
+    $script:SpecsDirPath         = (Get-SzaPath 'specsDir')
+    $script:ReleaseQueueDuplicatesDropped = 0
+    $script:ReleaseQueueMissingNoted = $false
+    $script:ReleaseQueueLeaseMap = $null
+    $script:StatusEnum       = @(Get-SzaProfileValue 'grammar.statusVocabulary')
+    $script:IdPattern        = [string](Get-SzaProfileValue 'grammar.ticketIdPattern')
+    $script:FilePattern      = [string](Get-SzaProfileValue 'grammar.specFilePattern')
+}
+
 $repoRoot = (Get-SzaProjectRoot)
 $script:RepoRoot = $repoRoot
 
@@ -37,17 +65,17 @@ $script:RepoRoot = $repoRoot
 # owned here: one journal is what makes one reader able to answer for all of them.
 . (Join-Path $libDir '..' 'lib' 'tool-failure-journal.ps1')
 
-$script:CatalogPath = (Get-SzaPath 'journal')
+$script:CatalogPath = $null
 # Archived records live in a separate journal so the hot read path scans only
 # active tickets. See PLAN/S0454_spec-catalog-journal-compaction.md.
-$script:ArchivePath = (Get-SzaPath 'journalArchive')
+$script:ArchivePath = $null
 # S1534: ids that were allocated and then removed from both journals. An id lands here only via
 # purge-probe-records.ps1, and only ever gains rows. It exists because deleting a record is the one
 # way an id can silently return to circulation: New-CatalogId is max+1 over what the journals hold,
 # so removing the highest record would hand its id to the next ticket, and two different tickets
 # would answer to one id in the dev log, the changelog and every commit message already written.
 # Reading it here also lets validate.ps1 tell a deliberate hole from a lost record.
-$script:BurnedIdsPath = (Get-SzaPath 'burnedIds')
+$script:BurnedIdsPath = $null
 # S1534: redirect BOTH journals to an alternate directory. SCHEMA.md already named
 # "alternate-catalog runs" a supported mode via $env:FMS_SKIP_RELEASE_QUEUE, but the paths
 # themselves were hardcoded, so a test harness spawning CLI children had no way to write
@@ -56,28 +84,19 @@ $script:BurnedIdsPath = (Get-SzaPath 'burnedIds')
 # files still resolve from the real PLAN/, so a sandboxed run reads live spec bodies.
 # Fails loudly on a missing directory - silently creating a second production journal would
 # split the catalog in two and neither half would know.
-if ((Get-SzaEnv 'SPEC_CATALOG_DIR')) {
-    $altDir = (Get-SzaEnv 'SPEC_CATALOG_DIR')
-    if (-not (Test-Path -LiteralPath $altDir -PathType Container)) {
-        throw "$(Get-SzaEnvName 'SPEC_CATALOG_DIR') points at '$altDir', which is not an existing directory."
-    }
-    $script:CatalogPath = Join-Path $altDir 'spec-catalog.jsonl'
-    $script:ArchivePath = Join-Path $altDir 'spec-catalog-archive.jsonl'
-    $script:BurnedIdsPath = Join-Path $altDir 'spec-catalog-burned-ids.jsonl'
-}
 # Owner-facing release queue: which release package each open ticket belongs to, in the
 # owner's hand-kept order. The catalog stays the source of truth for STATUS; the queue owns
 # ORDER and RELEASE ASSIGNMENT of unfinished work, which no script may reshuffle. Finished work and
 # shipments are ledger fields (TASK-FLOW 0.52, _plan-ledger.ps1): the ready and the done path are read
 # once, for the import of what an older tool left there, and never written. See PLAN/RELEASE_QUEUE.md.
-$script:ReleaseQueuePath     = (Get-SzaPath 'releaseQueue')
-$script:ReleaseReadyPath     = (Get-SzaPath 'releaseReady')
-$script:ReleaseQueueDonePath = (Get-SzaPath 'releaseQueueDone')
+$script:ReleaseQueuePath     = $null
+$script:ReleaseReadyPath     = $null
+$script:ReleaseQueueDonePath = $null
 $script:ReleaseQueueBacklog  = '--'
 # S2921: where a queue row's spec body is read from. A row carries the spec file's base name and
 # nothing else, so placing it above the package's owner-gated boundary row needs the directory the
 # profile declares - never a literal, which assert-portable.ps1 refuses in a shipped script body.
-$script:SpecsDirPath         = (Get-SzaPath 'specsDir')
+$script:SpecsDirPath         = $null
 # S1698: how many duplicate ticket lines the last Sync-ReleaseQueue collapsed. Reported by
 # release-queue.ps1 -Reconcile, because a silent repair of a line the owner can see is
 # indistinguishable from the reconcile having done nothing - which is what the defect looked like.
@@ -88,12 +107,13 @@ $script:ReleaseQueueMissingNoted = $false   # set once the missing-queue-file li
 $script:RequiredFields = @('id', 'name', 'status', 'priority', 'file', 'created', 'updated')
 # S2402: the vocabulary and the two grammars come from the project profile; the defaults in
 # _profile.ps1 are the canon's own (Sxxxx ids, PLAN/, the thirteen statuses).
-$script:StatusEnum       = @(Get-SzaProfileValue 'grammar.statusVocabulary')
-$script:IdPattern        = [string](Get-SzaProfileValue 'grammar.ticketIdPattern')
+$script:StatusEnum       = $null
+$script:IdPattern        = $null
 # S1620: an archived record's file lives in the archive directory, so the pattern admits that
 # one optional segment. The `_spec_` ban and the id prefix still apply in both locations -
 # archiving must not become a way to smuggle a non-conforming name into the journal.
-$script:FilePattern      = [string](Get-SzaProfileValue 'grammar.specFilePattern')
+$script:FilePattern      = $null
+Initialize-SpecCatalogContext
 $script:PriorityMin      = 0
 $script:PriorityMax      = 100
 $script:PriorityDefault  = 50
@@ -151,13 +171,17 @@ function Read-JsonlFile {
     # In an assignment the extra layer comes straight back off, so @(..) there is harmless -
     # which is why the safe and the broken form look identical at a call site.
     param([Parameter(Mandatory)][string] $Path)
-    if (-not (Test-Path $Path)) {
+    if (-not [IO.File]::Exists($Path)) {
         return ,@()
     }
-    $raw = Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop
-    if (-not $raw) { return ,@() }
-    $fileName = Split-Path -Leaf $Path
-    $lines = @(@($raw) | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $raw = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)
+    if ($null -eq $raw -or $raw.Length -eq 0) { return ,@() }
+    $fileName = [IO.Path]::GetFileName($Path)
+    $lines = [Collections.Generic.List[string]]::new($raw.Length)
+    foreach ($r in $raw) {
+        $t = $r.Trim()
+        if ($t.Length -gt 0) { $lines.Add($t) }
+    }
     $records = New-Object System.Collections.Generic.List[object]
     # One parse for the whole journal. A per-line ConvertFrom-Json costs ~8x more on a file this
     # size, and every catalog script pays it before it can answer anything. The per-line loop is
@@ -165,7 +189,7 @@ function Read-JsonlFile {
     # a bulk failure reports an offset into a string nobody can look at.
     try {
         if ($lines.Count -gt 0) {
-            foreach ($record in @(('[' + ($lines -join ',') + ']') | ConvertFrom-Json)) { $records.Add($record) }
+            foreach ($record in (ConvertFrom-Json -InputObject ('[' + [string]::Join(',', $lines) + ']') -NoEnumerate)) { $records.Add($record) }
         }
     }
     catch {
@@ -637,12 +661,16 @@ function Read-ReleaseFile {
     # which is why the safe and the broken form look identical at a call site.
     param([Parameter(Mandatory)][string] $Path)
     $result = New-Object System.Collections.Generic.List[object]
-    if (-not (Test-Path $Path)) { return ,$result }
-    $raw = Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop
+    if (-not [IO.File]::Exists($Path)) { return ,$result }
+    $raw = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)
     # The package a row belongs to is the nearest heading above it (S2852). A file that opens with
     # rows before any heading is malformed rather than unscheduled, but reading them as backlog is
     # the only answer that loses nothing: the writer then emits the heading the file was missing.
     $section = $script:ReleaseQueueBacklog
+    $changedPattern = '(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?|\d{2}-\d{2}-\d{2}(?: \d{2}:\d{2})?)'
+    $idFragment = Get-SzaTicketIdFragment
+    $rowPattern = '^\s*(' + $idFragment + '_\S*)\s+' + $changedPattern + '\s+(\S.*?)\s*$'
+    $legacyRowPattern = '^\s*(\d+|--)\s+(' + $idFragment + '_\S*)\s+' + $changedPattern + '\s+(\S.*?)\s*$'
     foreach ($line in @($raw)) {
         # A data line is: <Sxxxx_slug> <yy-MM-dd HH:mm> <Status>. Anchoring on the id shape keeps
         # prose and the column header from ever being mistaken for data. The pre-S2852 shape - a
@@ -657,10 +685,7 @@ function Read-ReleaseFile {
             $result.Add([pscustomobject]@{ Kind = 'verbatim'; Text = "$line" })
             continue
         }
-        $changedPattern = '(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?|\d{2}-\d{2}-\d{2}(?: \d{2}:\d{2})?)'
-        # The id is what comes before the first underscore of the ticket token; its shape is the profile's grammar.
-        $idFragment = Get-SzaTicketIdFragment
-        if ($parsable -match ('^\s*(' + $idFragment + '_\S*)\s+' + $changedPattern + '\s+(\S.*?)\s*$')) {
+        if ($parsable -match $rowPattern) {
             $result.Add([pscustomobject]@{
                 Kind    = 'ticket'
                 Release = $section
@@ -669,7 +694,7 @@ function Read-ReleaseFile {
                 Status  = $Matches[3]
                 Id      = ($Matches[1] -split '_', 2)[0]
             })
-        } elseif ($parsable -match ('^\s*(\d+|--)\s+(' + $idFragment + '_\S*)\s+' + $changedPattern + '\s+(\S.*?)\s*$')) {
+        } elseif ($parsable -match $legacyRowPattern) {
             $result.Add([pscustomobject]@{
                 Kind    = 'ticket'
                 Release = $Matches[1]
@@ -830,9 +855,10 @@ function Write-ReleaseFile {
 }
 
 function Get-CurrentRelease {
+    param($QueueLines = (Read-ReleaseQueue))
     # Authority order: the queue's own header marker, then the DEBUG-v0NN branch name, then
     # the backlog bucket. The marker wins so the queue keeps working with no git available.
-    foreach ($line in (Read-ReleaseQueue)) {
+    foreach ($line in $QueueLines) {
         if ($line.Kind -eq 'verbatim' -and $line.Text -match '^\s*current-(?:next-)?release:\s*(\d+)\s*$') {
             return $Matches[1]
         }
@@ -2159,7 +2185,8 @@ function Sync-SpecHeaderStatus {
         # i.e. the release archive sweep. Left undefaulted the parameter is simply $null when
         # omitted, and the guards below already test for that.
         [ref] $Wrote,
-        [string] $QuizEntryDay
+        [string] $QuizEntryDay,
+        [switch] $PreserveMtime
     )
     if ($null -ne $Wrote) { $Wrote.Value = $false }
     try {
@@ -2203,10 +2230,13 @@ function Sync-SpecHeaderStatus {
         # open editor/agent read state and produces a stale-file Edit failure - so a header
         # that already reads the target status must not touch the file at all.
         if ($patched -ne $raw) {
+            $stamp = $null
+            if ($PreserveMtime) { try { $stamp = [IO.File]::GetLastWriteTimeUtc($abs) } catch { $stamp = $null } }
             $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             $tmp = "$abs.tmp"
             [System.IO.File]::WriteAllText($tmp, $patched, $utf8NoBom)
             Move-ReplaceFile -Source $tmp -Destination $abs
+            if ($null -ne $stamp) { try { [IO.File]::SetLastWriteTimeUtc($abs, $stamp) } catch { } }
             if ($null -ne $Wrote) { $Wrote.Value = $true }
         }
         return $true

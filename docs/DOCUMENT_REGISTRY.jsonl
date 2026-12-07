@@ -5,14 +5,9 @@
 {"path": ".claude/rules/tests-and-gates.md", "topic": "Tests and gates", "area": "repository", "update_triggers": ["Changes to test tiers, the tier runner or the compliance gate rules"], "role": "source"}
 {"path": "AGENTS.md", "topic": "Repository Guidelines", "area": "repository", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "CLAUDE.md", "topic": "CLAUDE.md - sza-unified-rules (the canon and its plugin)", "area": "repository", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "EXPERIENCE_MAP.md", "topic": "Experience map - sza-unified-rules", "area": "repository", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "README.md", "topic": "SZA Unified Rules", "area": "repository", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/DOCS_MAP.md", "topic": "Documentation map", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "render"}
 {"path": "docs/DOCUMENTATION.md", "topic": "Documentation maintenance", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "docs/PROGRESS_CONTRACT-DELIVERY-S0012.md", "topic": "S0012 - Delivery replay and queue-runner evidence", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "docs/PROGRESS_CONTRACT-READERS-S0011.md", "topic": "S0011 - Contract reader and documentation evidence", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "docs/PROGRESS_CONTRACT-SYNC-S0008.md", "topic": "S0008 - Contract synchronization evidence", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "docs/PROGRESS_CONTRACT-TASKFLOW-S0013.md", "topic": "S0013 - TASK-FLOW harness gaps and the first real agent child", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/README.md", "topic": "docs", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/ABOUT-PAGE.md", "topic": "ABOUT-PAGE - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/APP-COMMANDS.md", "topic": "APP-COMMANDS - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
@@ -29,7 +24,6 @@
 {"path": "docs/contracts/TASK-FLOW.md", "topic": "TASK-FLOW - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/releases/RELEASES.md", "topic": "Releases", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "render"}
 {"path": "hooks/README.md", "topic": "hooks/ - the canon's enforcement layer", "area": "hooks", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "memory/MEMORY.md", "topic": "Agent Memory Index", "area": "memory", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/AI_USAGE.md", "topic": "AI Usage - how agents work on these projects", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/AUTHOR.md", "topic": "Author - who you are collaborating with", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/CHANNEL_MATRIX.md", "topic": "Channel Matrix - the per-channel publishing reference", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
@@ -99,7 +93,10 @@
 {"path": "skills/spec-to-audit/SKILL.md", "topic": "Spec to audit - the lifecycle and its gates", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/spec-to-audit/references/audit-campaign.md", "topic": "The audit campaign - auditing a tree too large for one pass", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/spec-to-audit/references/audit-verdict.md", "topic": "The audit verdict - vocabulary, scoring, and the output block", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "skills/spec-to-audit/references/evidence-and-gates.md", "topic": "Evidence ladder, traps, and audit hand-over details", "area": "skills", "update_triggers": ["Changes to Stage 4/5 evidence rules, compile-gate note wording, or spec relocation in skills/spec-to-audit/SKILL.md"], "role": "source"}
+{"path": "skills/spec-to-audit/references/implement-and-commit.md", "topic": "Implementation, question blocks, and commit mechanics", "area": "skills", "update_triggers": ["Changes to Stage 3/7 implementation, question-block format, hygiene, or commit rules in skills/spec-to-audit/SKILL.md"], "role": "source"}
 {"path": "skills/spec-to-audit/references/quiz-mode.md", "topic": "Quiz mode - draining the owner's questions", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "skills/spec-to-audit/references/spec-and-blockers.md", "topic": "Spec authoring, blockers, and mega-ticket splits", "area": "skills", "update_triggers": ["Changes to Stage 1 spec/blocker rules, canon-home catalog rules, or ceiling-hit split rules in skills/spec-to-audit/SKILL.md"], "role": "source"}
 {"path": "skills/spec-to-audit/references/sweep-mode.md", "topic": "Sweep mode - draining the human gate", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/spec-to-audit/references/ticket-lifecycle-traps.md", "topic": "Ticket lifecycle traps", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/sq/SKILL.md", "topic": "sq - /spec-quiz, short", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

@@ -160,6 +160,74 @@ try {
         Assert-That (($held -join ',') -ceq 'S0009') "expected only the unfinished plan to hold; held $($held -join ',')"
         Assert-That ($p.selected.id -ceq 'S0002') "expected to select the first released dependent; selected $($p.selected.id)"
     }
+    Test-Case 'in-process rank matches the child verdict and observes the next repository and ledger edit' {
+        . (Join-Path $harness 'portfolio/lib/picker.ps1')
+        $originalRoot = [Environment]::GetEnvironmentVariable('SZA_PROJECT_ROOT')
+        $originalProfile = [Environment]::GetEnvironmentVariable('SZA_PROFILE_PATH')
+        $originalAgent = [Environment]::GetEnvironmentVariable('SZA_AGENT_ID')
+        $originalLocation = (Get-Location).Path
+        $ledger = Join-Path $finished 'PLAN/spec-catalog.jsonl'
+        $originalLedger = [IO.File]::ReadAllText($ledger)
+        try {
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $finished)
+            [Environment]::SetEnvironmentVariable('SZA_PROFILE_PATH', (Join-Path $scratch 'missing-profile.json'))
+            [Environment]::SetEnvironmentVariable('SZA_AGENT_ID', 'picker-caller')
+            $child = Read-Payload $got.picker
+            $rank = Invoke-PqPicker -RepoPath $mixed -RankProjection
+            Assert-That $rank.ok "in-process picker failed: $($rank.message)"
+            foreach ($key in 'ranked', 'auto_skipped', 'malformed', 'scan_complete', 'claimed') {
+                Assert-That ((ConvertTo-Json -InputObject $rank.payload.$key -Depth 8 -Compress) -ceq
+                    (ConvertTo-Json -InputObject $child.$key -Depth 8 -Compress)) "the $key projection differs from the child"
+            }
+            Assert-That ($rank.payload.selected.id -ceq $child.selected.id) 'the selected ticket differs from the child'
+            $head = Get-PqPickerHead -RepoPath $mixed -RankProjection -Exclude @('S0001') -ForceId S0002
+            Assert-That ($head.head.id -ceq 'S0002') 'the named head or exclusion was lost'
+            $other = Invoke-PqPicker -RepoPath $finished -RankProjection
+            Assert-That ($other.ok -and $other.payload.eligible_count -eq 0) 'profile or catalog state leaked between repositories'
+            $custom = Join-Path $scratch 'custom-grammar'
+            Write-Utf8 (Join-Path $custom '.sza-profile.json') '{"version":"1","grammar":{"ticketIdPattern":"^CUST-\\d{4}$"}}'
+            Write-Utf8 (Join-Path $custom 'PLAN/CUST-0001_custom.md') "# CUST-0001_custom`n`n**Status:** Draft`n"
+            Write-Utf8 (Join-Path $custom 'PLAN/spec-catalog.jsonl') (([ordered]@{ id = 'CUST-0001'; name = 'custom'; status = 'Draft'; priority = 50; file = 'PLAN/CUST-0001_custom.md'; created = '2026-11-24'; updated = '2026-11-24 00:00' } | ConvertTo-Json -Compress) + "`n")
+            $customRank = Invoke-PqPicker -RepoPath $custom -RankProjection
+            Assert-That ($customRank.ok -and $customRank.payload.selected.id -ceq 'CUST-0001' -and @($customRank.payload.malformed).Count -eq 0) 'profile grammar leaked across cached module calls'
+            $changed = $originalLedger.Replace('"status":"Implemented"', '"status":"Draft"')
+            Write-Utf8 $ledger $changed
+            $fresh = Invoke-PqPicker -RepoPath $finished -RankProjection
+            Assert-That ($fresh.ok -and $fresh.payload.selected.id -ceq 'S0001') 'a new rank missed the ledger write'
+            $leaseFile = Join-Path $finished 'temp/SPEC-TICKET.LEASES/S0001.json'
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $foreignLease = @{ id = 'S0001'; sessionId = [guid]::NewGuid().ToString(); host = $env:COMPUTERNAME
+                pid = $PID; reason = 'test fixture'; claimedAt = $now; lastSeenAt = $now; transcriptPath = '' }
+            Write-Utf8 $leaseFile (ConvertTo-Json -InputObject $foreignLease -Compress)
+            $leased = Invoke-PqPicker -RepoPath $finished -RankProjection
+            Assert-That ($leased.ok -and $null -eq $leased.payload.selected -and $leased.payload.leased_ids[0].id -ceq 'S0001') 'a new foreign lease did not exclude the ticket'
+            [IO.File]::Delete($leaseFile)
+            $released = Invoke-PqPicker -RepoPath $finished -RankProjection
+            Assert-That ($released.ok -and $released.payload.selected.id -ceq 'S0001') 'a removed lease held the ticket on the next rank'
+            Assert-That ((Get-Location).Path -ceq $originalLocation -and $env:SZA_PROJECT_ROOT -ceq $finished -and
+                $env:SZA_PROFILE_PATH -like '*missing-profile.json' -and $env:SZA_AGENT_ID -ceq 'picker-caller') 'picker context leaked to the caller'
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $originalRoot)
+            [Environment]::SetEnvironmentVariable('SZA_PROFILE_PATH', $originalProfile)
+            [Environment]::SetEnvironmentVariable('SZA_AGENT_ID', $originalAgent)
+            Write-Utf8 $ledger $originalLedger
+        }
+    }
+    Test-Case 'status waiting projection counts all five waiting states and accepts escaped status text' {
+        . (Join-Path $harness 'portfolio/lib/inbox.ps1')
+        $ledgerPath = Join-Path $mixed 'PLAN/spec-catalog.jsonl'
+        $original = [IO.File]::ReadAllText($ledgerPath)
+        try {
+            Write-Utf8 $ledgerPath ($original.Replace('"status":"BlockQuestions"', '"status":"Block\u0051uestions"'))
+            $reg = @{ repos = @(@{ key = 'mixed'; path = $mixed }) }
+            $full = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg).rows
+            $fast = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg -WaitingOnly).rows
+            Assert-That (($fast.Values -join ',') -ceq '1,1,1,1,1') "unexpected waiting counts: $($fast.Values -join ',')"
+            Assert-That (($fast.Values -join ',') -ceq ($full.Values -join ',')) 'filtered and unfiltered waiting counts differ'
+        }
+        finally { Write-Utf8 $ledgerPath $original }
+    }
     Test-Case 'the qualified resolver releases on Implemented with no line in the waiting spec' {
         $lib = Join-Path $harness 'portfolio/lib'
         . (Join-Path $lib 'registry.ps1')

@@ -8,7 +8,7 @@
 
 . (Join-Path $PSScriptRoot '..\..\releases\_lib.ps1')
 
-function Get-PqReleases($Registry) {
+function Get-PqReleases($Registry, [switch]$ChannelsOnly) {
     $order = @(Get-PqRepoOrder $Registry)
     $rows = [System.Collections.Generic.List[object]]::new()
     foreach ($o in $order) {
@@ -24,7 +24,7 @@ function Get-PqReleases($Registry) {
             $dir = Resolve-RlDirForRepo $path
             $row.dir = ConvertTo-RlRepoPath -RepoRoot $path -Path $dir
             if ([IO.Directory]::Exists($dir)) {
-                $snap = Get-RlSnapshot $dir
+                $snap = Get-RlSnapshot $dir -ChannelsOnly:$ChannelsOnly
                 $row.hasLedger = $true
                 $row.builds = [object[]]$snap.builds
                 $row.lastBuild = @($snap.builds | Sort-Object -Property @{ Expression = { $t = ConvertTo-RlInstant ([string](Get-RlProp $_ 'builtAt')); if ($t) { $t.UtcTicks } else { 0 } } } -Descending) | Select-Object -First 1

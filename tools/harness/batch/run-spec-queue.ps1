@@ -1177,7 +1177,8 @@ function Add-RunRecord {
         $ExitCode,
         [int] $Minutes,
         [string] $Complexity = '',
-        $Usage = $null
+        $Usage = $null,
+        [string] $SpecHash = ''
     )
     $record = [pscustomobject][ordered]@{
         id           = $Id
@@ -1205,6 +1206,9 @@ function Add-RunRecord {
             Add-Member -InputObject $record -NotePropertyName 'costUsd' -NotePropertyValue $Usage.costUsd
             Add-Member -InputObject $record -NotePropertyName 'priceAsOf' -NotePropertyValue $Usage.priceAsOf
         }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SpecHash)) {
+        Add-Member -InputObject $record -NotePropertyName 'specHash' -NotePropertyValue $SpecHash
     }
     $results.Add($record)
     # A row that cannot be written must not end the loop. This runs after the child is gone, so the
@@ -1236,7 +1240,7 @@ function Resolve-RunOutcome {
 
         The order of the rules is the point:
 
-        1. An established verdict is never overwritten. 'timeout', 'claim-lost',
+        1. An established verdict is never overwritten. 'timeout', 'ceiling-hit', 'claim-lost',
            'claim-lost-before-launch', 'launch-failed' and 'limit-hit' all observed the child itself,
            and a killed process's exit code is a consequence of the kill rather than a diagnosis of it.
         2. A usage limit (-LimitHit, decided by the caller from the child's transcript, S4265) is
@@ -1248,7 +1252,9 @@ function Resolve-RunOutcome {
            Since TASK-FLOW 0.50 (CANONR-0206) only a pass that moved nothing is 'limit-hit': a pass
            after which the status differs is journaled by its exit, as any other pass, and writes no
            hold.
-        3. A non-zero exit is 'child-failed'.
+        3. A non-zero exit is 'child-failed', except when the pass closed the ticket (moved is true and
+           StatusAfter is 'Implemented' or 'Verified') without a provider limit or provider outage
+           (TASK-FLOW 0.61: CLI teardown failures after a closing move stay 'ok', with exitCode preserved).
         4. Otherwise the pre-existing guess: a child that exited quickly having changed nothing
            usually lost its claim to a parallel instance.
 
@@ -1282,15 +1288,19 @@ function Resolve-RunOutcome {
     }
 
     $resolved = $Outcome
-    if ($LimitHit -and -not $moved -and $resolved -in @('ok', 'timeout', 'context-handoff')) {
+    # 'ceiling-hit' is the runner's own stop, as 'timeout' is: a limit or an outage the child's last act shows still
+    # names the run (TASK-FLOW 0.47 section 23 item B, kept by 0.56 section 32 item B).
+    if ($LimitHit -and -not $moved -and $resolved -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit')) {
         $resolved = 'limit-hit'
     }
-    if ($ProviderErrorHit -and $resolved -in @('ok', 'timeout', 'child-failed', 'context-handoff')) {
+    if ($ProviderErrorHit -and $resolved -in @('ok', 'timeout', 'child-failed', 'context-handoff', 'ceiling-hit')) {
         $resolved = 'provider-error'
     }
     if ($resolved -eq 'ok') {
         if ($null -ne $ExitCode -and [int]$ExitCode -ne 0) {
-            $resolved = 'child-failed'
+            if ($LimitHit -or -not ($moved -and $StatusAfter -in @('Implemented', 'Verified'))) {
+                $resolved = 'child-failed'
+            }
         } elseif ($StatusBefore -eq $StatusAfter -and $ElapsedSeconds -lt 120) {
             $resolved = 'no-progress'
         }
@@ -1455,12 +1465,17 @@ $endedOnLimit = $false
 # ticket has been handed back in this process. The cap keeps a child that crosses the threshold
 # right after its own start from being relaunched forever. Only a marker that names a context of at least
 # $script:ContextHandoffMinTokens counts as a handoff at all (Test-ContextHandoffClaim); the cap is the
-# second line of defence behind that one.
+# second line of defence behind that one. Only the child's own handoff is relaunched: a reached pass ceiling
+# ends the pass (TASK-FLOW 0.56 section 32, ceiling-hit), and the ceiling measures the whole chain - what the
+# chain's earlier launches spent is kept in $chainSpend until a launch is not relaunched.
 $relaunchId = $null
 $handoffCounts = @{}
+$chainSpend = @{}
 $providerErrorStreaks = @{}
-$handoffCap = 6
+$handoffCap = 2
 $passCeiling = Get-SzaProfileValue 'runner.passCeiling'
+# How often the running cost of a priced launch is read (TASK-FLOW 0.56 item E: at least every 15 seconds).
+$passCostProbeSeconds = 15
 
 while ($true) {
 
@@ -1629,6 +1644,10 @@ while ($true) {
     $logBody = ''
     $statusAfter = $statusBefore
     $ceilingBoundary = $null
+    $cliBudget = $null
+    # The ceiling of this ticket's level, and what its handoff chain spent before this launch (HARNESS-PROFILE rule 17).
+    $launchCeiling = Resolve-PassCeiling -Ceiling $passCeiling -Level $childComplexity
+    $chainSpent = if ($chainSpend.ContainsKey($id)) { $chainSpend[$id] } else { $null }
     try {
         # --- run it in its own process --------------------------------------------------------
         $ticketRec = if ($ticket -and $ticket.file) { $ticket } else { Get-TicketRecord -Id $id }
@@ -1652,6 +1671,9 @@ while ($true) {
             $pass = Initialize-PassBookkeeping -Id $id -Root $RepoRoot -TempDir $tempDir
             $prompt = Add-PassBookkeepingPrompt -Prompt $prompt -Skill $managedSkill -Pass $pass
         }
+        $identitySessionId = if ($reservation -and $reservation.session_id) { [string]$reservation.session_id } else { [string]$plannedSessionId }
+        $prompt = Add-PassIdentityPrompt -Prompt $prompt -IsClaudeChild $isClaudeChild -TicketId $id `
+                -SessionId $identitySessionId -AgentIdVar (Get-SzaEnvName 'AGENT_ID') -HasReservation ([bool]($reservation -and $reservation.session_id))
         $childArgs = @(Expand-ChildArgs -Template $runnerArgsTemplate -Prompt $prompt `
                 -Mode $PermissionMode -Model $childModel -Effort (Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel))
 
@@ -1675,6 +1697,17 @@ while ($true) {
         $isClaudeCli = $isClaudeChild -or ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'claude')
         if ($isClaudeCli -and [array]::IndexOf($childArgs, '--chrome') -lt 0 -and [array]::IndexOf($childArgs, '--no-chrome') -lt 0 -and (Test-ChildHelpLists '--chrome')) {
             $childArgs += '--chrome'
+        }
+
+        # The cost ceiling judges a Claude launch whose running cost the runner can compute (HARNESS-PROFILE rule 17), and
+        # the CLI enforces it too: --max-budget-usd with what is left of it for the chain (TASK-FLOW 0.56 item E), so a
+        # launch stops at the line even between two probes. Not for z.ai and the like, which the CLI would price as Claude.
+        $priceLaunch = $null -ne $launchCeiling -and $null -ne $launchCeiling.usd -and $providerLabel -in @('claude', 'claude-api') -and $sessionId
+        if ($priceLaunch -and $isClaudeCli -and [array]::IndexOf($childArgs, '--max-budget-usd') -lt 0 -and (Test-ChildHelpLists '--max-budget-usd')) {
+            $cliBudget = Get-PassCeilingBudget -Ceiling $launchCeiling -Spent $chainSpent
+            if ($null -ne $cliBudget) {
+                $childArgs += @('--max-budget-usd', $cliBudget.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture))
+            }
         }
 
         # S0041's context trial, appended after the template like the session id above, and only on a
@@ -1905,8 +1938,6 @@ while ($true) {
             # A third of the lease's liveness window (SpecTicket.SessionStaleMinutes), so one missed renewal costs nothing.
             $leaseBeatAt = $launchStart.AddMinutes(15)
             $runningUsd = $null
-            $ceilingEnabled = $null -ne $passCeiling -and $passCeiling -ne 0
-            $priceLaunch = $ceilingEnabled -and $providerLabel -in @('claude', 'claude-api') -and $sessionId -and $passCeiling.usd -gt 0
 
             while ($true) {
                 $remainingMs = [int](($deadline - (Get-Date)).TotalMilliseconds)
@@ -1939,7 +1970,7 @@ while ($true) {
 
                 $observedAt = Get-Date
                 if ($priceLaunch -and $observedAt -ge $costProbeAt) {
-                    $costProbeAt = $observedAt.AddSeconds(60)
+                    $costProbeAt = $observedAt.AddSeconds($passCostProbeSeconds)
                     $runningUsd = $null
                     try {
                         if (-not $childTranscriptPath) { $childTranscriptPath = Find-ChildTranscript -SessionId $sessionId }
@@ -1950,17 +1981,19 @@ while ($true) {
                     }
                 }
                 $launchMinutes = ($observedAt - $launchStart).TotalMinutes
-                $reached = Test-PassCeiling -Minutes $launchMinutes -Usd $runningUsd -Ceiling $passCeiling
+                # The chain is measured, not the launch alone (TASK-FLOW 0.56 item D).
+                $chainNow = Get-PassCeilingSpend -Spent $chainSpent -Minutes $launchMinutes -Usd $runningUsd
+                $reached = Test-PassCeiling -Minutes $chainNow.minutes -Usd $chainNow.usd -Ceiling $launchCeiling
                 if ($proc.HasExited) { break }
                 if ($reservation -and $observedAt -ge $leaseBeatAt) {
                     $leaseBeatAt = $observedAt.AddMinutes(15)
                     Update-PassLeaseHeartbeat -Id $id -LeaseScript $leaseScript -LeaseDir (Get-LeaseStoreDir) -Reservation $reservation
                 }
                 if ($reached) {
-                    $costText = if ($null -eq $runningUsd) { 'unknown' } else { '{0:0.0000}' -f $runningUsd }
-                    $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD {2}' -f $reached, $launchMinutes, $costText
-                    Write-CeilingHandoffMarker -Directory (Join-Path $tempDir $id) -Id $id -Since $launchStart -Boundary $ceilingBoundary
-                    Write-Host ("  {0}: {1}. Waiting up to 60 seconds for the child to exit." -f $id, $ceilingBoundary)
+                    # TASK-FLOW 0.56 item B: no handoff marker - the pass ends here and nothing is relaunched.
+                    $costText = if ($null -eq $chainNow.usd) { 'unknown' } else { '{0:0.0000}' -f $chainNow.usd }
+                    $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD {2} over the pass' -f $reached, $chainNow.minutes, $costText
+                    Write-Host ("  {0}: {1}. Waiting up to 60 seconds for the child to exit; the pass then ends without a relaunch." -f $id, $ceilingBoundary)
                     if (-not $proc.WaitForExit(60000)) {
                         Stop-ProcessTree -ProcessId $proc.Id
                         if (-not $proc.WaitForExit(5000)) { throw "Child process $($proc.Id) is still running." }
@@ -1973,9 +2006,12 @@ while ($true) {
                 # When StatusGraceMinutes is configured shorter (e.g. in targeted tests), poll at that interval.
                 $pollIntervalMs = [Math]::Min(60000, [Math]::Max(1000, [int]([TimeSpan]::FromMinutes($StatusGraceMinutes).TotalMilliseconds)))
                 $sliceMs = [Math]::Min($remainingMs, $pollIntervalMs)
-                if ($ceilingEnabled -and $passCeiling.minutes -gt 0) {
-                    $ceilingRemainingMs = ($passCeiling.minutes - $launchMinutes) * 60000
+                if ($null -ne $launchCeiling -and $null -ne $launchCeiling.minutes) {
+                    $ceilingRemainingMs = ($launchCeiling.minutes - $chainNow.minutes) * 60000
                     $sliceMs = [Math]::Max(1, [Math]::Min($sliceMs, [Math]::Ceiling($ceilingRemainingMs)))
+                }
+                if ($priceLaunch) {
+                    $sliceMs = [Math]::Max(1, [Math]::Min($sliceMs, $passCostProbeSeconds * 1000))
                 }
                 if ($null -ne $statusMovedAt) {
                     $statusRemainingMs = [int](([TimeSpan]::FromMinutes($StatusGraceMinutes) - ((Get-Date) - $statusMovedAt)).TotalMilliseconds)
@@ -2055,8 +2091,8 @@ while ($true) {
                 Write-Host ("  run-spec-queue: {0}{3} exceeded {1} min - killing the process tree. {2}." -f $id, $TimeoutMinutes, $progress, $titleSuffix) -ForegroundColor Red
                 Stop-ProcessTree -ProcessId $proc.Id
             } elseif ($ceilingBoundary) {
-                # The final transcript or a stop request can take precedence over the ceiling.
-                $outcome = 'context-handoff'
+                # The final transcript or a stop request can take precedence over the ceiling (Resolve-RunOutcome).
+                $outcome = 'ceiling-hit'
             } elseif ($stoppedAfterStatus) {
                 $outcome = 'ok'
                 $exitCode = 0
@@ -2075,6 +2111,23 @@ while ($true) {
                 [System.IO.File]::WriteAllText($logFile, $body, [System.Text.Encoding]::UTF8)
             } catch {
                 Write-Host ("  run-spec-queue: could not write {0} - {1}" -f $logFile, $_.Exception.Message) -ForegroundColor DarkYellow
+            }
+        }
+
+        # TASK-FLOW 0.56 item E: a child the CLI ended at the --max-budget-usd it was given reached the cost ceiling.
+        # Its exit is non-zero; the CLI's message in the output's tail says so, else the measured cost does.
+        if ($outcome -eq 'ok' -and $null -ne $cliBudget -and $null -ne $exitCode -and [int]$exitCode -ne 0) {
+            $budgetUsd = $null
+            try {
+                $budgetTranscript = Find-ChildTranscript -SessionId $sessionId
+                $budgetUsage = Get-PassUsage -TranscriptPath $budgetTranscript -SessionId $sessionId
+                if ($null -ne $budgetUsage -and $budgetUsage.priceAsOf) { $budgetUsd = $budgetUsage.costUsd }
+            } catch {
+                $budgetUsd = $null
+            }
+            if (Test-BudgetStop -Budget $cliBudget -ExitCode $exitCode -LogBody $logBody -MeasuredUsd $budgetUsd) {
+                $ceilingBoundary = 'usd ceiling reached: the CLI stopped the child at its budget of USD {0:0.00}' -f $cliBudget
+                $outcome = 'ceiling-hit'
             }
         }
 
@@ -2186,7 +2239,7 @@ while ($true) {
     # comes from the child's transcript, found by the session id it was given; the -Quiet log is the
     # fallback when no transcript exists. A failure to ask is no answer, never a failed runner.
     $limitSignal = $null
-    if ($outcome -in @('ok', 'timeout', 'context-handoff')) {
+    if ($outcome -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit')) {
         try {
             $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
             $limitSignal = Get-LimitSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode -Pattern $agentLimitPattern
@@ -2196,7 +2249,7 @@ while ($true) {
     }
 
     $providerErrorSignal = $null
-    if ($outcome -in @('ok', 'timeout', 'context-handoff') -or ($null -ne $exitCode -and [int]$exitCode -ne 0)) {
+    if ($outcome -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit') -or ($null -ne $exitCode -and [int]$exitCode -ne 0)) {
         try {
             $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
             $providerErrorSignal = Get-ProviderErrorSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode
@@ -2224,6 +2277,27 @@ while ($true) {
         $outcome = 'context-handoff'
     }
 
+    # What the child's session used (S0037). Read once, after the child is gone; a failure to read is no
+    # answer, never a failed runner. Read before the relaunch is decided: a relaunch inherits the cost of
+    # its chain (TASK-FLOW 0.56 item D).
+    $passUsage = $null
+    if ($outcome -notin @('launch-failed', 'claim-lost-before-launch')) {
+        try {
+            $passTranscript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
+            $passUsage = Get-PassUsage -TranscriptPath $passTranscript -SessionId $sessionId
+            # No Claude transcript: a codex child is known by the banner in its captured output.
+            if ($null -eq $passUsage) { $passUsage = Get-CodexPassUsage -LogBody $logBody }
+            # A Mistral Vibe ACP child prints a [vibe] USAGE footer in its captured output.
+            if ($null -eq $passUsage) { $passUsage = Get-MistralPassUsage -LogBody $logBody }
+            # An agy child prints no totals: they are in the transcript of the session it opened.
+            if ($null -eq $passUsage -and [IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'agy') {
+                $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started
+            }
+        } catch {
+            $passUsage = $null
+        }
+    }
+
     # What the run was, and whether the ticket moved. Both answers come from one function so the
     # journal row, the summary colour and the idle series cannot disagree - see Resolve-RunOutcome
     # for the rules and the measurements behind each of them (S2873).
@@ -2245,6 +2319,20 @@ while ($true) {
         $handoffCounts[$id] = 1 + [int]$handoffCounts[$id]
         $relaunch = $handoffCounts[$id] -le $handoffCap -and -not $handoffClosed
     }
+    if ($relaunch) {
+        # The next launch starts with what its chain has spent (TASK-FLOW 0.56 item D); a chain already at its
+        # ceiling is not relaunched - its next launch would be stopped at once - and the pass ends as ceiling-hit.
+        $launchUsd = if ($null -ne $passUsage -and $null -ne $passUsage.costUsd) { $passUsage.costUsd } else { $null }
+        $chainSpend[$id] = Get-PassCeilingSpend -Spent $chainSpent -Minutes ($elapsedSeconds / 60.0) -Usd $launchUsd
+        $chainReached = Test-PassCeiling -Minutes $chainSpend[$id].minutes -Usd $chainSpend[$id].usd -Ceiling $launchCeiling
+        if ($chainReached) {
+            $relaunch = $false
+            $outcome = 'ceiling-hit'
+            $costText = if ($null -eq $chainSpend[$id].usd) { 'unknown' } else { '{0:0.0000}' -f $chainSpend[$id].usd }
+            $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD {2} over the pass, at a handoff' -f $chainReached, $chainSpend[$id].minutes, $costText
+        }
+    }
+    if (-not $relaunch) { $chainSpend.Remove($id) }
     $limitHold = $null
     if ($outcome -eq 'limit-hit') {
         # A limit is nothing the ticket did. It is not added to $processed, so the ranking offers it
@@ -2277,30 +2365,18 @@ while ($true) {
         $relaunchId = $id
     } else {
         $handled++
-        if (-not $moved -or $outcome -eq 'context-handoff') { $processed.Add($id) }
+        # A reached ceiling drops the ticket for the rest of the run even when it moved (TASK-FLOW 0.56 item C):
+        # ranked again, it would start the same scope from nothing - the relaunch the ceiling exists to stop.
+        if (-not $moved -or $outcome -in @('context-handoff', 'ceiling-hit')) { $processed.Add($id) }
     }
 
-    # What the child's session used (S0037). Read once, after the child is gone; a failure to read is no
-    # answer, never a failed runner.
-    $passUsage = $null
-    if ($outcome -notin @('launch-failed', 'claim-lost-before-launch')) {
-        try {
-            $passTranscript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
-            $passUsage = Get-PassUsage -TranscriptPath $passTranscript -SessionId $sessionId
-            # No Claude transcript: a codex child is known by the banner in its captured output.
-            if ($null -eq $passUsage) { $passUsage = Get-CodexPassUsage -LogBody $logBody }
-            # An agy child prints no totals: they are in the transcript of the session it opened.
-            if ($null -eq $passUsage -and [IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'agy') {
-                $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started
-            }
-        } catch {
-            $passUsage = $null
-        }
+    $specHashAfter = ''
+    if ($null -ne $recAfter -and -not [string]::IsNullOrWhiteSpace([string]$recAfter.file)) {
+        $specHashAfter = Get-IdleRunSpecHash -SpecPath (Join-Path $RepoRoot ([string]$recAfter.file))
     }
-
     $runRecord = Add-RunRecord -Id $id -ChildModel $childModel -StatusBefore $statusBefore `
             -StatusAfter $statusAfter -Moved $moved -Outcome $outcome -ExitCode $exitCode `
-            -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage
+            -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage -SpecHash $specHashAfter
 
     # Read AFTER the row is written, and forced fresh, so the series includes the run that just
     # ended. The count is attached to the in-memory record only - the journal is the input to this
@@ -2315,9 +2391,12 @@ while ($true) {
         Write-Host ("  {0} left a context-handoff marker, but {1} - not a handoff: no relaunch, the pass counts as it ended." -f $id, $handoffRejected) -ForegroundColor DarkYellow
     }
     if ($relaunch) {
-        $boundary = if ($ceilingBoundary) { $ceilingBoundary } else { '{0} tokens ({1})' -f $handoff.tokens, $handoff.boundary }
+        $boundary = '{0} tokens ({1})' -f $handoff.tokens, $handoff.boundary
         Write-Host ("  {0} handed back at {1} - relaunching with a fresh context, handoff {2} of {3}." -f `
                 $id, $boundary, $handoffCounts[$id], $handoffCap) -ForegroundColor DarkCyan
+    } elseif ($outcome -eq 'ceiling-hit') {
+        Write-Host ("  {0} reached its pass ceiling ({1}) - the pass ends here, nothing is relaunched, and the ticket is dropped for the rest of this run." -f `
+                $id, $(if ($ceilingBoundary) { $ceilingBoundary } else { 'runner.passCeiling' })) -ForegroundColor DarkYellow
     } elseif ($outcome -eq 'context-handoff' -and $handoffClosed) {
         Write-Host ("  {0} handed back after moving to {1}." -f $id, $statusAfter) -ForegroundColor DarkCyan
     } elseif ($outcome -eq 'context-handoff') {

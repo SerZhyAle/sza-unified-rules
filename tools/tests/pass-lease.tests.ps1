@@ -1,11 +1,14 @@
 <#
-    CANONR-0267: a queue runner's child keeps the lease of its pass whatever agent id it gives itself.
+    CANONR-0267 & CANONR-0365: a queue runner's child keeps and recognises the lease of its pass
+    whatever agent id it gives itself, and a non-Claude pass preamble names the reserved id.
     Cases, over a throwaway project and its real lease store:
       1. the variable a runner builds names the reservation, and drops an inherited value;
       2. a child with its own id is refused without the variable, for another ticket and for another session;
       3. with the variable it gets 'already-mine' and the lease keeps the reservation's id;
       4. the runner's renewal refreshes its own lease and leaves another session's alone;
-      5. the child releases the pass's lease, and a renewal afterwards creates nothing.
+      5. Status (with and without -Id, JSON and text) marks the SZA_PASS_LEASE reservation as own and keeps foreign/mismatched foreign;
+      6. Add-PassIdentityPrompt adds the reserved id and no-overwrite rule to non-Claude non-slash prompts only;
+      7. the child releases the pass's lease, and a renewal afterwards creates nothing.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -84,6 +87,63 @@ try {
     Assert-That ((Read-FixtureLease).lastSeenAt -gt $old) 'the runner renews its reservation'
     Assert-That (-not $env:SZA_PASS_LEASE -and $env:SZA_AGENT_ID -ceq $childSession) 'the renewal restores the environment'
     Write-Host 'PASS the renewal touches its own lease only'
+
+    # Case 5 (CANONR-0365): Status recognises SZA_PASS_LEASE as this pass's own reservation even after child overwrote AGENT_ID.
+    $foreignId = 'S0002'
+    $foreignSession = [guid]::NewGuid().ToString()
+    $env:SZA_AGENT_ID = $foreignSession
+    $env:SZA_PASS_LEASE = $null
+    Assert-That ((Invoke-Claim $foreignId).code -eq 0) 'a sibling claims another ticket'
+
+    $env:SZA_AGENT_ID = $childSession
+    $env:SZA_PASS_LEASE = $variable
+    $statusOneRaw = & $leaseScript -Verb Status -Id $id -Json 6>$null | Select-Object -Last 1
+    Assert-That ($LASTEXITCODE -eq 0) 'Status -Id -Json exits 0'
+    $statusOne = @($statusOneRaw | ConvertFrom-Json)
+    Assert-That ($statusOne.Count -eq 1 -and $statusOne[0].id -ceq $id -and $statusOne[0].mine -eq $true -and
+        $statusOne[0].ownReservation -eq $true -and $statusOne[0].liveness -ceq 'self') 'Status -Id -Json reports own reservation as mine/self'
+
+    $statusOneText = (& $leaseScript -Verb Status -Id $id 6>&1 | Out-String)
+    Assert-That ($LASTEXITCODE -eq 0 -and $statusOneText -match ">\s+$id\b" -and $statusOneText.Contains($runnerSession) -and
+        $statusOneText.Contains("[this pass's own reservation]") -and -not $statusOneText.Contains($foreignId)) 'Status -Id text marks own reservation and filters to -Id'
+
+    $statusAllRaw = & $leaseScript -Verb Status -Json 6>$null | Select-Object -Last 1
+    Assert-That ($LASTEXITCODE -eq 0) 'Status -Json without -Id exits 0'
+    $statusAll = @($statusAllRaw | ConvertFrom-Json)
+    $rowOwn = @($statusAll | Where-Object { $_.id -ceq $id })[0]
+    $rowForeign = @($statusAll | Where-Object { $_.id -ceq $foreignId })[0]
+    Assert-That ($statusAll.Count -eq 2 -and $rowOwn.mine -eq $true -and $rowOwn.ownReservation -eq $true -and
+        $rowForeign.mine -eq $false -and $rowForeign.ownReservation -eq $false) 'Status without -Id marks only the pass reservation as own'
+
+    $env:SZA_PASS_LEASE = "${id}:$([guid]::NewGuid())"
+    $statusMismatch = @((& $leaseScript -Verb Status -Id $id -Json 6>$null | Select-Object -Last 1) | ConvertFrom-Json)
+    Assert-That ($statusMismatch.Count -eq 1 -and $statusMismatch[0].mine -eq $false -and $statusMismatch[0].ownReservation -eq $false) 'mismatched session in SZA_PASS_LEASE stays foreign'
+    $statusMismatchText = (& $leaseScript -Verb Status -Id $id 6>&1 | Out-String)
+    Assert-That (-not $statusMismatchText.Contains("[this pass's own reservation]")) 'mismatched Status text carries no own-reservation tag'
+
+    $env:SZA_AGENT_ID = $foreignSession
+    $env:SZA_PASS_LEASE = $null
+    & $leaseScript -Verb Release -Id $foreignId *> $null
+    Assert-That ($LASTEXITCODE -eq 0) 'sibling releases its own ticket'
+    $env:SZA_AGENT_ID = $childSession
+    Write-Host 'PASS Status recognises own reservation under SZA_PASS_LEASE and keeps foreign foreign'
+
+    # Case 6 (CANONR-0365): non-Claude pass preamble names the reserved id and forbids overwriting inherited <envPrefix>_AGENT_ID.
+    $nonClaudeBase = 'You have no slash commands. Open the file skills/spec-to-audit/SKILL.md and follow its instructions exactly, as the command /sza:spec-to-audit would, with this argument string: S0001'
+    $withIdentity = Add-PassIdentityPrompt -Prompt $nonClaudeBase -IsClaudeChild $false -TicketId $id -SessionId $runnerSession -AgentIdVar 'FMS_AGENT_ID' -HasReservation $true
+    Assert-That ($withIdentity.StartsWith('You have no slash commands. ') -and
+        $withIdentity.Contains($runnerSession) -and $withIdentity.Contains('FMS_AGENT_ID') -and
+        $withIdentity.Contains('SZA_PASS_LEASE') -and $withIdentity -match 'do not overwrite or replace' -and
+        $withIdentity.EndsWith('with this argument string: S0001') -and
+        (Get-ManagedPassSkill $withIdentity) -ceq 'spec-to-audit') 'non-Claude preamble names reserved id, forbids replacing inherited AGENT_ID, and preserves managed skill detection and trailing argument'
+
+    $slashPrompt = '/spec-all S0001'
+    Assert-That ((Add-PassIdentityPrompt -Prompt $slashPrompt -IsClaudeChild $true -TicketId $id -SessionId $runnerSession -AgentIdVar 'FMS_AGENT_ID' -HasReservation $true) -ceq $slashPrompt) 'Claude child prompt stays untouched'
+    Assert-That ((Add-PassIdentityPrompt -Prompt $slashPrompt -IsClaudeChild $false -TicketId $id -SessionId $runnerSession -AgentIdVar 'FMS_AGENT_ID' -HasReservation $true) -ceq $slashPrompt) 'slash prompt on non-Claude agent stays untouched'
+    $customNonSlash = 'Work ticket S0001.'
+    $customOut = Add-PassIdentityPrompt -Prompt $customNonSlash -IsClaudeChild $false -TicketId $id -SessionId $runnerSession -AgentIdVar 'SZA_AGENT_ID' -HasReservation $false
+    Assert-That ($customOut.Contains($runnerSession) -and $customOut.Contains('SZA_AGENT_ID') -and $customOut.EndsWith($customNonSlash)) 'custom non-slash prompt receives session id notice'
+    Write-Host 'PASS non-Claude pass preamble carries reserved id and keep-AGENT_ID rule'
 
     $env:SZA_PASS_LEASE = $variable
     & $leaseScript -Verb Release -Id $id *> $null

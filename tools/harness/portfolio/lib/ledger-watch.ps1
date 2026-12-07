@@ -20,7 +20,7 @@
 #          paths.<key> throws 'ProfileUnreadable: <profile path> - <why>'. Creates nothing.
 #   Get-PqLedgerSnapshot -RepoPath <dir> [-Key <registry key>] [-At <DateTimeOffset>] [-Paths <Get-PqRepoPaths>]
 #       -> [pscustomobject] repo (the key, $null without one), root, at (UTC; the system clock without -At),
-#          tickets (id -> [pscustomobject] id, status, updated, created, priority, file; ordinal ids, the ledger's
+#          tickets (id -> [pscustomobject] id, status, updated, created, priority, file, type, tags; ordinal ids, the ledger's
 #          rows in file order, then the archive's), bad, ledgerRead, archiveRead, complete, errors.
 #          The ledger and the archive are read line by line, never written and never locked (FileShare.ReadWrite and
 #          Delete). A BOM and CR before LF are tolerated, a blank line is skipped. A line that is not a JSON object
@@ -236,7 +236,7 @@ function Get-PqRepoPaths {
 
 # ---- the snapshot ----
 
-function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive) {
+function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$OnlyId) {
     if (-not [IO.File]::Exists($Path)) { return }
     $bytes = $null
     try {
@@ -256,34 +256,75 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive) {
     if ($IsArchive) { $Snap.archiveRead = $true } else { $Snap.ledgerRead = $true }
     $text = [Text.UTF8Encoding]::new($false).GetString($bytes)
     if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+    $needle = '"' + $OnlyId + '"'
+    $canFilter = $OnlyId -cmatch '^[A-Za-z0-9_-]+$'
+    $hasStatusNotes = ($null -ne $Snap.PSObject.Properties['statusNotes'] -and $Snap.statusNotes -is [Collections.IDictionary])
+    $hasAliases = ($null -ne $Snap.PSObject.Properties['aliases'] -and $Snap.aliases -is [Collections.IDictionary])
     foreach ($raw in $text.Split("`n")) {
+        if ($canFilter -and -not ($raw.Contains($needle) -or $raw.Contains('\u'))) { continue }
         $line = $raw.TrimEnd("`r")
         if ($line.Trim().Length -eq 0) { continue }
         $row = $null
         try { $row = ConvertFrom-Json -InputObject $line -DateKind String -NoEnumerate }
         catch { $Snap.bad++; continue }
         if ($row -isnot [Management.Automation.PSCustomObject]) { $Snap.bad++; continue }
-        $id = Get-PqLwField $row 'id'
-        $status = Get-PqLwField $row 'status'
+        $props = $row.PSObject.Properties
+        $propId = $props['id']
+        $id = if ($null -ne $propId) { $propId.Value } else { $null }
+        if ($OnlyId -and $id -cne $OnlyId) { continue }
+        $pStatus = $props['status']
+        $status = if ($null -ne $pStatus) { $pStatus.Value } else { $null }
         if ($id -isnot [string] -or $id.Length -eq 0 -or $status -isnot [string] -or $status.Length -eq 0) { $Snap.bad++; continue }
         if ($Snap.tickets.Contains($id)) { $Snap.bad++; continue }
         # A priority that is an array or an object is kept as its compact JSON, so two looks at an unchanged row
         # compare equal (a reference compare would make it touched every time); ranking judges such a value, the
         # reader only keeps it. updated, created and file that are no scalar read as $null.
-        $priority = Get-PqLwField $row 'priority'
-        if (Test-PqLwComposite $priority) { $priority = ConvertTo-Json -InputObject $priority -Compress -Depth 20 -WarningAction Ignore }
+        $pPri = $props['priority']
+        $priority = if ($null -ne $pPri) { $pPri.Value } else { $null }
+        if ($null -ne $priority -and ($priority -is [array] -or $priority -is [Collections.IList] -or $priority -is [Collections.IDictionary] -or $priority -is [Management.Automation.PSCustomObject])) {
+            $priority = ConvertTo-Json -InputObject $priority -Compress -Depth 20 -WarningAction Ignore
+        }
+        $pTags = $props['tags']
+        $tagsRaw = if ($null -ne $pTags) { $pTags.Value } else { $null }
+        $tagsList = if ($null -ne $tagsRaw -and ($tagsRaw -is [array] -or $tagsRaw -is [Collections.IList])) {
+            $tl = [Collections.Generic.List[string]]::new()
+            foreach ($tg in $tagsRaw) {
+                if ($tg -is [string] -and $tg.Length -gt 0) { $tl.Add($tg) }
+            }
+            $tl.ToArray()
+        } else { @() }
+        $pUpd = $props['updated']; $vUpd = if ($null -ne $pUpd) { $pUpd.Value } else { $null }
+        $updated = if ($null -eq $vUpd -or $vUpd -is [array] -or $vUpd -is [Collections.IList] -or $vUpd -is [Collections.IDictionary] -or $vUpd -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vUpd }
+        $pCre = $props['created']; $vCre = if ($null -ne $pCre) { $pCre.Value } else { $null }
+        $created = if ($null -eq $vCre -or $vCre -is [array] -or $vCre -is [Collections.IList] -or $vCre -is [Collections.IDictionary] -or $vCre -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vCre }
+        $pFile = $props['file']; $vFile = if ($null -ne $pFile) { $pFile.Value } else { $null }
+        $file = if ($null -eq $vFile -or $vFile -is [array] -or $vFile -is [Collections.IList] -or $vFile -is [Collections.IDictionary] -or $vFile -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vFile }
+        $pType = $props['type']; $vType = if ($null -ne $pType) { $pType.Value } else { $null }
+        $type = if ($null -eq $vType -or $vType -is [array] -or $vType -is [Collections.IList] -or $vType -is [Collections.IDictionary] -or $vType -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vType }
         $Snap.tickets[$id] = [pscustomobject][ordered]@{
             id       = $id
             status   = $(if ($IsArchive) { 'Archived' } else { $status })
-            updated  = Get-PqLwText $row 'updated'
-            created  = Get-PqLwText $row 'created'
+            updated  = $updated
+            created  = $created
             priority = $priority
-            file     = Get-PqLwText $row 'file'
+            file     = $file
+            type     = $type
+            tags     = $tagsList
+        }
+        if (-not $IsArchive -and $hasStatusNotes) {
+            $pNote = $props['statusNote']
+            if ($null -ne $pNote) {
+                $snVal = $pNote.Value
+                if ($null -ne $snVal -and -not ($snVal -is [array] -or $snVal -is [Collections.IList] -or $snVal -is [Collections.IDictionary] -or $snVal -is [Management.Automation.PSCustomObject])) {
+                    $snStr = [string]$snVal
+                    if ($snStr.Length -gt 0) { $Snap.statusNotes[$id] = $snStr }
+                }
+            }
         }
         # TASK-FLOW 0.37: the old ids a prefix migration replaced, kept apart from `tickets` so the diff never sees them.
-        $former = Get-PqLwField $row 'formerIds'
-        if ($null -ne $former -and (Get-PqLwField $Snap 'aliases') -is [Collections.IDictionary]) {
-            foreach ($f in @($former)) { if ($f -is [string] -and $f.Length -gt 0 -and -not $Snap.aliases.ContainsKey($f)) { $Snap.aliases[$f] = $id } }
+        $pFormer = $props['formerIds']
+        if ($null -ne $pFormer -and $null -ne $pFormer.Value -and $hasAliases) {
+            foreach ($f in @($pFormer.Value)) { if ($f -is [string] -and $f.Length -gt 0 -and -not $Snap.aliases.ContainsKey($f)) { $Snap.aliases[$f] = $id } }
         }
     }
 }
@@ -324,7 +365,7 @@ function Resolve-PqCurrentTicketId {
 }
 
 function Get-PqLedgerSnapshot {
-    param([string]$RepoPath, [string]$Key, $At, $Paths)
+    param([string]$RepoPath, [string]$Key, $At, $Paths, [switch]$SkipArchive, [string]$OnlyId)
     if ($null -eq $Paths) { $Paths = Get-PqRepoPaths -RepoPath $RepoPath }
     $when = if ($null -eq $At) { [DateTimeOffset]::UtcNow } else { ([DateTimeOffset]$At).ToUniversalTime() }
     $snap = [pscustomobject][ordered]@{
@@ -333,14 +374,15 @@ function Get-PqLedgerSnapshot {
         at          = $when
         tickets     = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         aliases     = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+        statusNotes = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
         bad         = 0
         ledgerRead  = $false
         archiveRead = $false
         complete    = $true
         errors      = [Collections.Generic.List[string]]::new()
     }
-    Read-PqLedgerFile $snap $Paths.Ledger $false
-    Read-PqLedgerFile $snap $Paths.Archive $true
+    Read-PqLedgerFile $snap $Paths.Ledger $false $OnlyId
+    if (-not $SkipArchive) { Read-PqLedgerFile $snap $Paths.Archive $true $OnlyId }
     return $snap
 }
 

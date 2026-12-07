@@ -276,7 +276,7 @@ $headerWrote = $false
 if ($PSBoundParameters.ContainsKey('Status') -or $noteExplicit) {
     $quizEntryDay = if ($statusChanged -and $updated.status -eq 'BlockQuestions') { Get-QuizEntryDay $updated.updated }
     $headerOk = Sync-SpecHeaderStatus -PathRef $updated.file -Status $updated.status `
-        -StatusNote $resolvedNote -QuizEntryDay $quizEntryDay -Wrote ([ref]$headerWrote)
+        -StatusNote $resolvedNote -QuizEntryDay $quizEntryDay -Wrote ([ref]$headerWrote) -PreserveMtime:(-not $statusChanged)
     if ($headerOk -and $headerWrote) {
         $noteHint = if ($null -ne $resolvedNote -and $resolvedNote -ne '') { ' + note' } elseif ($resolvedNote -eq '') { ' (note cleared)' } else { '' }
         Write-Host ("  header synced -> {0}{1}" -f $updated.status, $noteHint) -ForegroundColor DarkGray

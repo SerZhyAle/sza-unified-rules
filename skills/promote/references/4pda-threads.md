@@ -40,8 +40,8 @@ agent after the owner's explicit go naming the product(s) and action, **A→O** 
 
 | Platform | Target 4PDA section | Creation flow | Header media & template |
 | --- | --- | --- | --- |
-| **Android**, the owner's own apps (phone / tablet / TV / Wear OS) | **«Android - Разработка и программирование» -> «Создание программ и игр под Android»** (`showforum=550`) | New topic in the section root through **«Универсальный мастер тем»**; never improvise BBCode headers or decorative Unicode. A release goes through **«Релизер»** (section 3.2) | Square icon **120-200 px** (the only image outside spoiler); real screenshots inside `[spoiler=Скриншоты]`; strictly 1-sentence short description; required `Требуется Android`, `Русский интерфейс`, `Разработчик`, `Домашняя страница`, `Google Play` (or `Нет`), `Имя пакета`, `Скачать` with working APK |
-| **Windows PC** (desktop utilities & apps) | **«Компьютеры и периферия» -> «Софт»** (or **«Софт от форумчан (Ваши программы)»**) | Standard topic form following pinned **«Оформление шапок тем по программам для ПК»** | Header logo or main UI shot at **320x240 px**; additional real screenshots inside `[spoiler=Скриншоты]`; capabilities in `[LIST][*]..[/LIST]`; supported Windows versions, languages, license, `[url]` official site & GitHub/winget/Store download links |
+| **Android**, the owner's own apps (phone / tablet / TV / Wear OS) | **«Android - Разработка и программирование» -> «Создание программ и игр под Android»** (`showforum=550`) | Open **«Универсальный мастер тем»** in the root (`index.php?act=zfw&f=284`). Moderators move the topic to the appropriate subforum. Follow the wizard's header fields. A release goes through **«Релизер»** (section 3.2) | Square icon **120-200 px** (the only image outside spoiler); real screenshots inside `[spoiler=Скриншоты]`; strictly 1-sentence short description; required `Требуется Android`, `Русский интерфейс`, `Разработчик`, `Домашняя страница`, `Google Play` (or `Нет`), `Имя пакета`, `Скачать` with working APK |
+| **Windows PC** (desktop utilities & apps) | **«Компьютеры и периферия» -> «Софт»** (or **«Софт от форумчан (Ваши программы)»**) | Open the standard form in **«Мой компьютер (десктоп)»** (`index.php?act=post&do=new_post&f=609`) and follow pinned **«Оформление шапок тем по программам для ПК»**. Moderators move the topic to the appropriate subforum. | Header logo or main UI shot at **320x240 px**; additional real screenshots inside `[spoiler=Скриншоты]`; capabilities in `[LIST][*]..[/LIST]`; supported Windows versions, languages, license, `[url]` official site & GitHub/winget/Store download links |
 
 Note on `Программы -> Для ПК` under `Безопасность в сети`: that subsection holds VPN clients only and is
 **not** the Windows desktop software section (observed 2026-11-15 in `CANONR-0023`).
@@ -62,6 +62,22 @@ explicit owner choice, after reading its own rules.
   included.
 - **3.2** - a changelog posted in the open is recommended inside `[code]`.
 - **3.3** - images go under a spoiler; in an app header the one exception is an icon up to 200 px per side.
+
+### Live CREATE rights (CANONR-0353)
+
+- **2026-12-05, Android subforum:** `SZA` saw no new-topic control in `showforum=550` or on `showtopic=1120883`. Both
+  `index.php?act=zfw&f=550` and `index.php?act=post&do=new_post&f=550` returned
+  `"У вас нет прав на создание тем в этом форуме"`.
+- **2026-12-07, signed-in Chrome:** `SZA` (`showuser=63359`) was in group «Постоянный», with 56 forum posts,
+  4 topics, reputation 3, warnings 0%, and the «Релизер» award. The `showforum=550` moderators were Boy77ruS
+  and Papa Legba. Rules 2.1 and 2.2 describe root creation followed by moderator moves. The wizard at
+  `index.php?act=zfw&f=284` opened for `SZA`.
+- **2026-12-07, Windows:** `index.php?act=zfw&f=610`, `index.php?act=zfw&f=613` and
+  `index.php?act=post&do=new_post&f=613` returned the same refusal. `f=607` is a category. Rule 1.1 of
+  «Компьютеры и периферия» directs authors to create topics in the section root for moderators to move.
+  The standard form at `index.php?act=post&do=new_post&f=609` opened for `SZA`.
+- **Creation access:** `SZA` already has access to both root forms. Use the root route for the platform and
+  check it live before preparing assets (section 4, step 2).
 
 ---
 
@@ -225,11 +241,12 @@ the header afterwards: the section curator updates its version, date, `Скач�
 
 | # | Step | Tag | What it does |
 | --- | --- | --- | --- |
-| 0 | Eligibility & asset prep | **A** | Confirm a public release exists (no unreleased / preview-only apps unless owner explicitly orders preview). Read exact version, `minSdk` / OS, links and Russian prose from the product repo. Draft the post text, resize icon and real Russian screenshots into `temp/<ticket>/4pda-assets/<product>/`, verify dimensions and byte sizes. |
+| 0 | Eligibility & text check | **A** | Confirm a public release exists (no unreleased / preview-only apps unless owner explicitly orders preview). Read exact version, `minSdk` / OS, links and Russian prose from the product repo and draft/claim-check the post text at the released tag. **For `CREATE` (or unclassified products), do not resize icons/screenshots or download/stage APKs yet:** wait until step 2 confirms create-topic rights. |
 | 1 | Signed-in browser session | **A→O** | Owner signs into `https://4pda.to/forum` in Chrome (account `SZA`) and enables the Chrome extension or Chrome remote debugging (`127.0.0.1:9222`, clicking Allow). Agent opens a tab, verifies the signed-in handle is `SZA`, and never reads or stores cookies or passwords. |
-| 2 | Live rules & duplicate check | **A** | Open the rules of the target section and record the read date. Search by product name and Android package name and list the owner's own topics (section 1). Classify each product as `CREATE` (no thread exists) or `UPDATE` (owner's thread exists). If another user already maintains a thread, stop and ask the owner before acting. |
-| 3 | Create or update thread | **A·GO** | Quote the owner's go naming the product(s) in the go ledger first. **Re-read the topic's last page and header right before submitting:** the owner, a product session or the curator may have acted meanwhile; a version already posted is recorded, never posted again. **Create:** «Универсальный мастер тем» (Android) or the new-topic form (Windows), attach icon, compact screenshots and release APK (when approved), preview, submit once. **Update, Android:** one «Релизер» post (section 3.2); the curator updates the header. **Update, Windows** (not yet verified live): edit the first post, then one short changelog reply. Stagger across products per `PROMOTION.md` §1 rule 7. |
-| 4 | Verify & record | **A** | Open the live topic, confirm it loads, author handle `SZA`, spoilers and attachments (names and sizes against the files meant to ship; the release asset by SHA256), working links, and the header's version and date. A header the curator has not updated is reported; editing it needs its own go. Record URL, section, version and date in the 4PDA thread ledger and the product's promotion ticket. |
+| 2 | Live rules, duplicate check & CREATE rights precheck | **A** | Open the target section rules and record the read date. Search by product name and Android package name and list the owner's topics (section 1). Classify as `CREATE` (no thread exists) or `UPDATE` (owner's thread exists). If another user maintains the thread, stop and ask the owner. **First step of `CREATE` (before any asset prep):** in the creation root listed in section 1, check for the new-topic or «Универсальный мастер тем» control and open the root creation endpoint (`index.php?act=zfw&f=284` for Android, `index.php?act=post&do=new_post&f=609` for Windows). Confirm that it renders the form. If the root control is absent or the root endpoint refuses rights, stop before preparing assets and follow section 5. |
+| 3 | Compact asset & APK prep | **A** | Run only after `UPDATE` is confirmed or the `CREATE` rights precheck in step 2 passed. Resize icon and real Russian screenshots into `temp/<ticket>/4pda-assets/<product>/` (section 2), verify dimensions and byte sizes, and stage SHA256-verified release APKs. |
+| 4 | Create or update thread | **A·GO** | Quote the owner's go naming the product(s) in the go ledger first. **Re-read the topic's last page and header right before submitting:** the owner, a product session or the curator may have acted meanwhile; a version already posted is recorded, never posted again. **Create:** «Универсальный мастер тем» (Android) or the new-topic form (Windows), attach icon, compact screenshots and release APK (when approved), preview, submit once. **Update, Android:** one «Релизер» post (section 3.2); the curator updates the header. **Update, Windows** (not yet verified live): edit the first post, then one short changelog reply. Stagger across products per `PROMOTION.md` §1 rule 7. |
+| 5 | Verify & record | **A** | Open the live topic, confirm it loads, author handle `SZA`, spoilers and attachments (names and sizes against the files meant to ship; the release asset by SHA256), working links, and the header's version and date. A header the curator has not updated is reported; editing it needs its own go. Record URL, section, version and date in the 4PDA thread ledger and the product's promotion ticket. |
 
 ---
 
@@ -239,6 +256,10 @@ Stop immediately and hand the exact step back to the owner on any of:
 
 - A sign-in form, password prompt, CAPTCHA, e-mail/SMS verification code, or Chrome remote-debugging Allow
   prompt when no human is present (headless queue passes never attempt live 4PDA browser steps).
+- The creation root shows no new-topic or wizard control, or its creation endpoint answers
+  `"У вас нет прав на создание тем в этом форуме"`. Stop before asset prep. Record the root URL, the exact
+  forum message if shown, `SZA`'s visible group and post count, and the section moderators list. Hand the
+  access question back to the owner.
 - A moderator warning, pre-moderation hold notice, or live section rule stating that the product category
   requires Administration agreement under rule 1.8.
 - An existing thread created by another forum member for the same product (curator transfer / official

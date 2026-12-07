@@ -34,6 +34,8 @@ function Get-PqXrepoBlockers([string]$SpecText, [string]$StatusNote = '') {
     $pairs = [Collections.Generic.List[string]]::new()
     foreach ($src in @($SpecText, $StatusNote)) {
         if (-not $src) { continue }
+        if ($src.IndexOf('blocker', [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+            $src.IndexOf('блокер', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         foreach ($m in [regex]::Matches($src, $script:PqXrepoTokenPattern)) {
             $pair = $m.Groups[1].Value.ToLowerInvariant() + ':' + $m.Groups[2].Value
             if ($seen.Add($pair)) { $pairs.Add($pair) }
@@ -45,14 +47,18 @@ function Get-PqXrepoBlockers([string]$SpecText, [string]$StatusNote = '') {
 function Get-PqXrepoStatusNote([string]$Root, [string]$Id, [hashtable]$Cache = $null) {
     if (-not $Root -or -not $Id) { return '' }
     try {
-        $ledger = [string](Get-PqRepoPaths -RepoPath $Root).Ledger
-        if (-not $ledger -or -not [IO.File]::Exists($ledger)) { return '' }
         # ReadAllLines, never a foreach over [IO.File]::ReadLines left by return or break: PowerShell does not dispose
         # that enumerator, and the handle left open in this long-lived process refused the robot's status write into
         # this very ledger. The lines are kept in the walk's snapshot cache, so one walk reads each ledger once.
-        $ck = "lines|$ledger"
-        $lines = if ($null -ne $Cache -and $Cache.ContainsKey($ck)) { $Cache[$ck] } else { [IO.File]::ReadAllLines($ledger) }
-        if ($null -ne $Cache) { $Cache[$ck] = $lines }
+        $ck = "lines|$Root"
+        if ($null -ne $Cache -and $Cache.ContainsKey($ck)) {
+            $lines = $Cache[$ck]
+        }
+        else {
+            $ledger = [string](Get-PqRepoPaths -RepoPath $Root).Ledger
+            $lines = @(if ([IO.File]::Exists($ledger)) { [IO.File]::ReadAllLines($ledger) })
+            if ($null -ne $Cache) { $Cache[$ck] = $lines }
+        }
         $needle = '"id":"' + $Id + '"'
         foreach ($line in $lines) {
             if ($line.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) { continue }
@@ -67,17 +73,35 @@ function Get-PqXrepoStatusNote([string]$Root, [string]$Id, [hashtable]$Cache = $
 # The ledger record and the absolute spec path of one ticket, or $null.
 function Get-PqXrepoTicket($Repo, [string]$Id, [hashtable]$Snapshots) {
     $key = [string]$Repo.key
+    $archiveKey = "archive|$key"
     if (-not $Snapshots.ContainsKey($key)) {
-        try { $Snapshots[$key] = Get-PqLedgerSnapshot -RepoPath ([string]$Repo.path) } catch { $Snapshots[$key] = $null }
+        try {
+            $paths = Get-PqRepoPaths -RepoPath ([string]$Repo.path)
+            $Snapshots[$key] = Get-PqLedgerSnapshot -Paths $paths -SkipArchive
+            $Snapshots[$archiveKey] = $paths.Archive
+        }
+        catch { $Snapshots[$key] = $null }
     }
     $snap = $Snapshots[$key]
     if ($null -eq $snap -or -not $snap.complete) { return $null }
+    # Most blockers are active. Read the archive only on a miss, at most once in this walk.
+    if (-not $snap.tickets.Contains($Id) -and $Snapshots.ContainsKey($archiveKey)) {
+        Read-PqLedgerFile $snap $Snapshots[$archiveKey] $true
+        $Snapshots.Remove($archiveKey)
+        if (-not $snap.complete) { return $null }
+    }
     # TASK-FLOW 0.37: a former id resolves to the ticket the prefix migration renamed.
     if (-not $snap.tickets.Contains($Id) -and $snap.PSObject.Properties['aliases'] -and $snap.aliases.ContainsKey($Id)) { $Id = $snap.aliases[$Id] }
     if (-not $snap.tickets.Contains($Id)) { return $null }
     $t = $snap.tickets[$Id]
     $file = if ($t.file) { Resolve-PqRepoPathValue $snap.root ([string]$t.file) } else { $null }
-    $note = Get-PqXrepoStatusNote $snap.root $Id $Snapshots
+    $snProp = $snap.PSObject.Properties['statusNotes']
+    $note = if ($null -ne $snProp -and $snProp.Value -is [Collections.IDictionary]) {
+        if (([Collections.IDictionary]$snProp.Value).Contains($Id)) { [string]$snProp.Value[$Id] } else { '' }
+    }
+    else {
+        Get-PqXrepoStatusNote $snap.root $Id $Snapshots
+    }
     return @{ status = [string]$t.status; file = $file; statusNote = $note }
 }
 
@@ -86,18 +110,45 @@ function Read-PqSpecText([string]$File) {
     try { return [IO.File]::ReadAllText($File) } catch { return '' }
 }
 
+function Get-PqXrepoSpecText([string]$File, [hashtable]$Cache = $null) {
+    if (-not $File) { return '' }
+    if ($null -ne $Cache) {
+        $ck = "spec|$File"
+        if ($Cache.ContainsKey($ck)) { return $Cache[$ck] }
+        $txt = Read-PqSpecText $File
+        $Cache[$ck] = $txt
+        return $txt
+    }
+    return (Read-PqSpecText $File)
+}
+
 function Get-PqXrepoBlock {
     param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoKey, [Parameter(Mandatory)][string]$TicketId,
         # Ledger snapshots shared across calls of ONE rank walk (the head filter asks once per queue row); omitted, each
         # call reads the ledgers afresh, as before.
         [hashtable]$Snapshots = $null)
-    $byKey = @{}
-    foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
-    if (-not $byKey.ContainsKey($RepoKey)) { return $null }
     $snaps = if ($null -ne $Snapshots) { $Snapshots } else { @{} }
+    $byKey = $null
+    if ($null -ne $Snapshots) {
+        $bkKey = "__byKey|$([Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($Registry))"
+        $cachedBk = $Snapshots[$bkKey]
+        if ($null -ne $cachedBk -and [object]::ReferenceEquals($cachedBk.reg, $Registry)) {
+            $byKey = $cachedBk.map
+        }
+        else {
+            $byKey = @{}
+            foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
+            $Snapshots[$bkKey] = @{ reg = $Registry; map = $byKey }
+        }
+    }
+    else {
+        $byKey = @{}
+        foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
+    }
+    if (-not $byKey.ContainsKey($RepoKey)) { return $null }
     $self = Get-PqXrepoTicket $byKey[$RepoKey] $TicketId $snaps
     if ($null -eq $self) { return $null }
-    $spec = Read-PqSpecText $self.file
+    $spec = Get-PqXrepoSpecText $self.file $snaps
     foreach ($pair in @(Get-PqXrepoBlockers $spec $self.statusNote)) {
         $bKey, $bId = $pair -split ':', 2
         if ($bKey -ceq $RepoKey -and $bId -ceq $TicketId) { continue }
@@ -116,7 +167,7 @@ function Get-PqXrepoBlock {
         for ($hop = 0; $hop -lt 10 -and $at; $hop++) {
             if (-not $visited.Add($at)) { break }
             $next = $null
-            foreach ($p in @(Get-PqXrepoBlockers (Read-PqSpecText $file) $note)) {
+            foreach ($p in @(Get-PqXrepoBlockers (Get-PqXrepoSpecText $file $snaps) $note)) {
                 if ($p -ceq $start) { return @{ blocker = $pair; state = 'cycle'; status = $b.status; why = "$start and $pair block each other" } }
                 $nKey, $nId = $p -split ':', 2
                 if ($byKey.ContainsKey($nKey)) {
@@ -135,7 +186,7 @@ function Get-PqXrepoBlock {
 # Read-only preview of the dispatcher's blocker check. Re-rank with each blocked ticket excluded so the next
 # eligible ticket can occupy its place, including tickets that appear only in the multi-slot plan.
 function Get-PqXrepoFilteredRank {
-    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][scriptblock]$Ranker)
+    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][scriptblock]$Ranker, [hashtable]$Snapshots = @{})
     $blocked = [ordered]@{}
     while ($true) {
         $rank = & $Ranker ([string[]]@($blocked.Keys))
@@ -151,7 +202,7 @@ function Get-PqXrepoFilteredRank {
         foreach ($candidate in @($rank.candidates) + @($rank.plan)) {
             $key = "$($candidate.repo):$($candidate.id)"
             if ($blocked.Contains($key)) { continue }
-            $reason = Get-PqXrepoBlock -Registry $Registry -RepoKey ([string]$candidate.repo) -TicketId ([string]$candidate.id)
+            $reason = Get-PqXrepoBlock -Registry $Registry -RepoKey ([string]$candidate.repo) -TicketId ([string]$candidate.id) -Snapshots $Snapshots
             if ($null -ne $reason) { $blocked[$key] = $reason; $added = $true }
         }
         if (-not $added) { break }

@@ -43,6 +43,8 @@ minute ceiling rather than this file's 480.
 CANONR-0267 - a queue runner's child speaks as its reservation. SZA_PASS_LEASE
 ('<id>:<sessionId>') makes Claim and Release of that one ticket answer as the named session while
 the lease still names it, whatever agent id the caller resolves to. -Handoff wins over it.
+CANONR-0365 - Status (with or without -Id) and Sweep also recognise a lease matching SZA_PASS_LEASE
+as this pass's own reservation (mine=true, ownReservation=true, liveness='self' in JSON; tagged in text).
 
 .PARAMETER Verb
     Claim   - take the ticket. Atomic; idempotent for a lease this session already owns.
@@ -285,6 +287,21 @@ function Read-PassReservation {
     return $parts[1]
 }
 
+function Test-LeaseIsPassReservation {
+    <#
+        CANONR-0365 (TASK-FLOW 0.60 rule 29). True when SZA_PASS_LEASE ('<id>:<sessionId>') names
+        this exact live lease (same ticket id and holder sessionId). Lets Status and Sweep recognise
+        the runner's reservation as this pass's own even when the child replaced <envPrefix>_AGENT_ID,
+        whether or not Status was called with -Id.
+    #>
+    param([Parameter(Mandatory)]$Lease)
+    $raw = [string]$env:SZA_PASS_LEASE
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $false }
+    $parts = @($raw -split ':', 2)
+    if ($parts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($parts[0]) -or [string]::IsNullOrWhiteSpace($parts[1])) { return $false }
+    return ([string]$Lease.id -ceq $parts[0] -and [string]$Lease.sessionId -ceq $parts[1])
+}
+
 function Get-LeaseAgeMinutes {
     param([Parameter(Mandatory)]$Lease)
     if (-not $Lease.claimedAt) { return [double]::MaxValue }
@@ -525,6 +542,7 @@ function Invoke-LeaseSweep {
             }
             continue
         }
+        if (Test-LeaseIsPassReservation -Lease $lease) { continue }
         $liveness = Get-LeaseLiveness -Lease $lease
         if ($liveness -eq 'undetermined') { continue }
         $ageMinutes = Get-LeaseAgeMinutes -Lease $lease
@@ -541,7 +559,11 @@ function Get-LiveLeases {
     foreach ($file in (Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
         $lease = Read-Lease -Path $file.FullName
         if ($null -eq $lease) { continue }
+        $ownReservation = Test-LeaseIsPassReservation -Lease $lease
+        $adoptedMatch = (-not [string]::IsNullOrWhiteSpace($Id) -and $null -ne $adoptedSessionId -and
+            [string]$lease.id -ceq $Id -and [string]$lease.sessionId -ceq $adoptedSessionId)
         $liveness = Get-LeaseLiveness -Lease $lease
+        if ($ownReservation -or $adoptedMatch) { $liveness = 'self' }
         # S2372: every evidence of life counts - transcript, heartbeat, chat - through the one helper
         # Clean already judges by, so Status and Clean cannot disagree about the same lease.
         $quiet = Get-LeaseQuietMinutes -Lease $lease
@@ -557,6 +579,7 @@ function Get-LiveLeases {
             lastSeenMinutes = $lastSeenMinutes
             liveness        = $liveness
             mine            = ($liveness -eq 'self')
+            ownReservation  = $ownReservation
         }
     }
     return ($out | Sort-Object id)
@@ -910,12 +933,16 @@ switch ($Verb) {
     'Status' {
         [void](Invoke-LeaseSweep)
         $leases = @(Get-LiveLeases)
+        if (-not [string]::IsNullOrWhiteSpace($Id)) {
+            $leases = @($leases | Where-Object { $_.id -ceq $Id })
+        }
         if ($Json) {
             ConvertTo-Json -InputObject @($leases) -Depth 5 -Compress
             exit 0
         }
         if ($leases.Count -eq 0) {
-            Write-Host 'no leases held'
+            if (-not [string]::IsNullOrWhiteSpace($Id)) { Write-Host "ticket-lease: $Id holds no lease." }
+            else { Write-Host 'no leases held' }
             exit 0
         }
         Write-Host "Ticket leases ($($leases.Count)):" -ForegroundColor Cyan
@@ -923,8 +950,9 @@ switch ($Verb) {
             $marker = if ($l.mine) { '>' } else { ' ' }
             $seen = if ($null -ne $l.lastSeenMinutes) { "last seen $($l.lastSeenMinutes) min ago" } else { 'last seen unknown' }
             $color = if ($l.mine) { 'Green' } else { 'Gray' }
-            Write-Host ("  {0} {1}  {2} on {3}  ({4}, held {5} min)  {6}" -f `
-                    $marker, $l.id, $l.sessionId, $l.host, $seen, $l.ageMinutes, $l.reason) -ForegroundColor $color
+            $ownTag = if ($l.ownReservation) { "  [this pass's own reservation]" } else { '' }
+            Write-Host ("  {0} {1}  {2} on {3}  ({4}, held {5} min)  {6}{7}" -f `
+                    $marker, $l.id, $l.sessionId, $l.host, $seen, $l.ageMinutes, $l.reason, $ownTag) -ForegroundColor $color
         }
         exit 0
     }

@@ -22,9 +22,8 @@
 #   Get-PqLedgerStatuses -RepoPath [-HarnessRoot] [-TimeoutSeconds]
 #       @{ id = status } for the whole ledger (archive included) from one select.ps1 run, or $null when it cannot be read.
 #
-# Cost: one child process per call, two for a -ForceId that is not the head (S0015 Phase 02 evidence,
-# picker-latency.json) - unless the picker's payload is a complete scan (SZA_PQ_PICKER=1 asks for one): then -ForceId
-# costs no second child, and with -Cache every later question about the same repository in the rank costs none.
+# A rank projection runs the catalog preflight in a fresh script scope. Its complete scan answers later head requests
+# about the same repository in one rank without another read. Full previews keep process isolation and their timeout.
 
 function Get-PqHarnessRoot([string]$HarnessRoot) {
     if ($HarnessRoot) { return $HarnessRoot }
@@ -88,26 +87,152 @@ function ConvertFrom-PqLastJsonLine([string]$Text, [switch]$Array) {
     return @{ ok = $false; value = $null }
 }
 
+$script:PqPreflightModule = $null
+$script:PqPreflightModuleRoot = ''
+
+function Get-PqPreflightModule([string]$HarnessRoot, [string]$InitRepoPath = '') {
+    if ($null -ne $script:PqPreflightModule -and $script:PqPreflightModuleRoot -ieq $HarnessRoot) {
+        return $script:PqPreflightModule
+    }
+    $prevRoot = [Environment]::GetEnvironmentVariable('SZA_PROJECT_ROOT')
+    $prevProfile = [Environment]::GetEnvironmentVariable('SZA_PROFILE_PATH')
+    try {
+        if ($InitRepoPath) {
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $InitRepoPath)
+            [Environment]::SetEnvironmentVariable('SZA_PROFILE_PATH', $null)
+        }
+        $mod = New-Module -ArgumentList $HarnessRoot -ScriptBlock {
+            param($Root)
+            $SzaReuseProfile = $true
+            . (Join-Path $Root '_profile.ps1')
+            . (Join-Path $Root 'spec_catalog\_lib.ps1')
+            . (Join-Path $Root 'spec_catalog\_auto-skip.ps1')
+            . (Join-Path $Root 'batch\_idle-runs.ps1')
+            . (Join-Path $Root 'spec_catalog\_portfolio-order.ps1')
+            . (Join-Path $Root 'spec_catalog\_rank-projection.ps1')
+            Export-ModuleMember -Function Invoke-SpecNextRankProjection
+        }
+        $script:PqPreflightModule = $mod
+        $script:PqPreflightModuleRoot = $HarnessRoot
+        return $mod
+    }
+    finally {
+        if ($InitRepoPath) {
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $prevRoot)
+            [Environment]::SetEnvironmentVariable('SZA_PROFILE_PATH', $prevProfile)
+        }
+    }
+}
+
+function Invoke-PqPreflightInProcess {
+    param([string]$RepoPath, [string]$ScriptPath, [string[]]$Exclude, [switch]$RankProjection)
+
+    # Calling into one isolated module keeps its profile, catalog and idle-run caches out of the dispatcher,
+    # while avoiding re-parsing the shared harness libraries for every repository.
+    # Match the child process's environment and working directory for code that also serves attended callers.
+    $envBefore = [Environment]::GetEnvironmentVariables()
+    $changed = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    # The lease reader can also populate the Claude session variable from the Codex session id.
+    foreach ($fixed in @('SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_PQ_PICKER', 'CLAUDE_CODE_SESSION_ID')) {
+        if ($envBefore.Contains($fixed)) { $changed[$fixed] = $envBefore[$fixed] }
+    }
+    foreach ($name in $envBefore.Keys) {
+        $nStr = [string]$name
+        if ($nStr -cmatch '^[A-Z0-9]+_AGENT_ID$' -or $nStr -match $script:PqAgentSessionEnvPattern) {
+            $changed[$nStr] = $envBefore[$name]
+        }
+    }
+    $exitBefore = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    $root = (Resolve-Path -LiteralPath $RepoPath -ErrorAction Stop).ProviderPath
+    Push-Location -LiteralPath $root -ErrorAction Stop
+    try {
+        foreach ($name in $changed.Keys) { [Environment]::SetEnvironmentVariable($name, $null) }
+        [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $root)
+        [Environment]::SetEnvironmentVariable('SZA_PQ_PICKER', '1')
+        if ($RankProjection) {
+            try {
+                $hRoot = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $ScriptPath) '..'))
+                $mod = Get-PqPreflightModule -HarnessRoot $hRoot
+                $proj = & $mod {
+                    param($ex)
+                    Set-StrictMode -Off
+                    $ErrorActionPreference = 'Stop'
+                    Invoke-SpecNextRankProjection -Exclude $ex -CompleteScan
+                } $Exclude
+                return @{
+                    code = 0
+                    stdout = ''
+                    projection = $proj
+                    stderr = ''
+                    timedOut = $false
+                }
+            }
+            catch {
+                return @{
+                    code = 1
+                    stdout = ''
+                    projection = $null
+                    stderr = $_.Exception.Message
+                    timedOut = $false
+                }
+            }
+        }
+        $output = @(& {
+            Set-StrictMode -Off
+            $ErrorActionPreference = 'Continue'
+            $pickerArgs = @{ NoDrift = $true; Format = 'json'; Exclude = $Exclude }
+            & $ScriptPath @pickerArgs
+        } 2>&1)
+        return @{
+            code = $LASTEXITCODE
+            stdout = @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n"
+            projection = $null
+            stderr = (@($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] }) -join "`n")
+            timedOut = $false
+        }
+    }
+    finally {
+        foreach ($fixed in @('SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_PQ_PICKER', 'CLAUDE_CODE_SESSION_ID')) {
+            if (-not $changed.ContainsKey($fixed)) { [Environment]::SetEnvironmentVariable($fixed, $null) }
+        }
+        foreach ($name in $changed.Keys) { [Environment]::SetEnvironmentVariable($name, $changed[$name]) }
+        Pop-Location
+        if ($null -eq $exitBefore) { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+        else { Set-Variable -Name LASTEXITCODE -Scope Global -Value $exitBefore }
+    }
+}
+
 function Invoke-PqPicker {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
         [string[]]$Exclude,
         [int]$TimeoutSeconds = 300,
         [string]$HarnessRoot,
-        [string]$ScriptPath
+        [string]$ScriptPath,
+        [switch]$RankProjection
     )
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
+    $useChild = -not $RankProjection -or [bool]$ScriptPath -or $TimeoutSeconds -ne 300 -or
+        [IO.Path]::GetFullPath($HarnessRoot).TrimEnd('\', '/') -ine (Get-PqHarnessRoot).TrimEnd('\', '/')
     if (-not $ScriptPath) { $ScriptPath = Join-Path $HarnessRoot 'spec_catalog\spec-next-preflight.ps1' }
     # Read-only: -NoDrift, and never the picker's claim switch (R2).
     $arguments = @('-NoDrift', '-Format', 'json')
     $ids = @(@($Exclude) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($ids.Count -gt 0) { $arguments += @('-Exclude', ($ids -join ',')) }
-    try { $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $ScriptPath -Arguments $arguments -TimeoutSeconds $TimeoutSeconds -ExtraEnv @{ SZA_PQ_PICKER = '1' } }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($useChild) {
+            $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $ScriptPath -Arguments $arguments -TimeoutSeconds $TimeoutSeconds -ExtraEnv @{ SZA_PQ_PICKER = '1' }
+        }
+        else { $r = Invoke-PqPreflightInProcess -RepoPath $RepoPath -ScriptPath $ScriptPath -Exclude $ids -RankProjection:$RankProjection }
+    }
     catch { return @{ ok = $false; payload = $null; code = $null; error = 'PickerFailed'; message = $_.Exception.Message; ms = 0 } }
+    $r.ms = [int]$watch.ElapsedMilliseconds
     if ($r.timedOut) { return @{ ok = $false; payload = $null; code = $null; error = 'PickerTimeout'; message = "the picker outlived $TimeoutSeconds s and was killed"; ms = $r.ms } }
     $stderr = [string]$r.stderr
     if ($stderr.Length -gt 300) { $stderr = $stderr.Substring(0, 300) }
-    $parsed = ConvertFrom-PqLastJsonLine $r.stdout
+    $parsed = if (-not $useChild -and $RankProjection) { @{ ok = $null -ne $r.projection; value = $r.projection } }
+    else { ConvertFrom-PqLastJsonLine $r.stdout }
     if ($r.code -ne 0 -or -not $parsed.ok) {
         return @{ ok = $false; payload = $null; code = $r.code; error = 'PickerFailed'; message = $stderr; ms = $r.ms }
     }
@@ -224,17 +349,19 @@ function Get-PqPickerHead {
         [string]$ForceId,
         [string]$HarnessRoot,
         [int]$TimeoutSeconds = 300,
-        [hashtable]$Cache
+        [hashtable]$Cache,
+        [switch]$RankProjection
     )
+    $cacheRepo = if ($RankProjection) { "$RepoPath|<rank>" } else { $RepoPath }
     # -Cache keeps the unforced run per (repository, exclusion) for one rank: every ticket row of a repository asks the
     # same first question, and a queue whose blocked rows pile up above the head paid one child per row (a night of
     # 2026-10-29 spent 15 minutes a pass ranking 58 such rows).
-    $ck = "$RepoPath|$(@($Exclude) -join ',')"
+    $ck = "$cacheRepo|$(@($Exclude) -join ',')"
     # A complete-scan payload (Resolve-PqHeadFromPayload) judged every ranked ticket of the repository, so any earlier one
     # of this rank answers a later question - another row's ticket, or the head under a grown exclusion - without a new
     # child. One picker run per repository per rank is then the whole cost; before 2026-11-13 a rank of the portfolio
     # queue made 167-190 of them (100-170 s), most of them a second run per row with every id above the row excluded.
-    $completeKey = "$RepoPath|<complete>"
+    $completeKey = "$cacheRepo|<complete>"
     if ($null -ne $Cache -and -not $Cache.ContainsKey($ck) -and $Cache.ContainsKey($completeKey)) {
         foreach ($known in @($Cache[$completeKey])) {
             $answer = Resolve-PqHeadFromPayload -Payload $known -Exclude $Exclude -ForceId $ForceId
@@ -246,7 +373,7 @@ function Get-PqPickerHead {
     # repository in the same rank answers a "no" without a new child. Measured 2026-11-13: every refused head grew the
     # exclusion, and each growth re-ran the picker for every later row of that repository (2-5 s a row). This is the
     # path of a payload that is not a complete scan; a complete one has answered above.
-    $anyKey = "$RepoPath|<any>"
+    $anyKey = "$cacheRepo|<any>"
     if ($ForceId -and $null -ne $Cache -and -not $Cache.ContainsKey($ck) -and $Cache.ContainsKey($anyKey)) {
         $known = $Cache[$anyKey].payload
         if ($null -ne $known) {
@@ -260,7 +387,7 @@ function Get-PqPickerHead {
     }
     if ($null -ne $Cache -and $Cache.ContainsKey($ck)) { $first = $Cache[$ck] }
     else {
-        $first = Invoke-PqPicker -RepoPath $RepoPath -Exclude $Exclude -HarnessRoot $HarnessRoot -TimeoutSeconds $TimeoutSeconds
+        $first = Invoke-PqPicker -RepoPath $RepoPath -Exclude $Exclude -HarnessRoot $HarnessRoot -TimeoutSeconds $TimeoutSeconds -RankProjection:$RankProjection
         if ($null -ne $Cache -and $first.ok) {
             $Cache[$ck] = $first
             $Cache[$anyKey] = $first
@@ -292,7 +419,7 @@ function Get-PqPickerHead {
     $answer = Resolve-PqHeadFromPayload -Payload $payload -Exclude $Exclude -ForceId $ForceId
     if ($null -ne $answer) { $answer.ms = $ms; return $answer }
     $above = if ($at -gt 0) { $ranked[0..($at - 1)] } else { @() }
-    $second = Invoke-PqPicker -RepoPath $RepoPath -Exclude (@($Exclude) + @($above)) -HarnessRoot $HarnessRoot -TimeoutSeconds $TimeoutSeconds
+    $second = Invoke-PqPicker -RepoPath $RepoPath -Exclude (@($Exclude) + @($above)) -HarnessRoot $HarnessRoot -TimeoutSeconds $TimeoutSeconds -RankProjection:$RankProjection
     $ms += $second.ms
     if (-not $second.ok) { return @{ ok = $false; head = $null; payload = $payload; why = 'pickerFailed'; error = $second.error; ms = $ms } }
     $p2 = $second.payload
@@ -310,20 +437,34 @@ function Get-PqPickerHead {
 # (timeout, non-zero exit, unparsable output) - the caller then asks ticket by ticket through Get-PqTicketRecord. One
 # child per queue row costs minutes on a queue of a hundred rows.
 function Get-PqLedgerStatuses {
-    param([Parameter(Mandatory)][string]$RepoPath, [string]$HarnessRoot, [int]$TimeoutSeconds = 120)
+    param([Parameter(Mandatory)][string]$RepoPath, [string]$HarnessRoot, [int]$TimeoutSeconds = 120,
+        [hashtable]$RankSnapshots, [string]$RepoKey, [switch]$SkipArchive)
     # In process first: the ledger snapshot of ledger-watch.ps1 reads the same two files the profile names, in
     # milliseconds, where the child below costs a pwsh start per repository (about 8 s of every rank over 19 of them).
     # Archive rows read as Archived, which is what the queue reader asks (exists, closed). A snapshot that could not
     # read a file, or a process without ledger-watch.ps1, falls back to the child.
     if (Get-Command Get-PqLedgerSnapshot -ErrorAction SilentlyContinue) {
         try {
-            $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
+            $paths = $null
+            $archiveKey = "archive|$RepoKey"
+            $snap = if ($null -ne $RankSnapshots -and $RankSnapshots.ContainsKey($RepoKey) -and
+                ($SkipArchive -or -not $RankSnapshots.ContainsKey($archiveKey))) { $RankSnapshots[$RepoKey] }
+            else {
+                $paths = Get-PqRepoPaths -RepoPath $RepoPath
+                Get-PqLedgerSnapshot -Paths $paths -SkipArchive:$SkipArchive
+            }
             if ($snap.complete -and $snap.ledgerRead) {
+                if ($null -ne $paths -and $null -ne $RankSnapshots -and $RepoKey) {
+                    $RankSnapshots[$RepoKey] = $snap
+                    if ($SkipArchive) { $RankSnapshots[$archiveKey] = $paths.Archive }
+                    else { $RankSnapshots.Remove($archiveKey) }
+                }
                 $map = [hashtable]::new([StringComparer]::Ordinal)
                 foreach ($id in @($snap.tickets.Keys)) { $map[[string]$id] = [string]$snap.tickets[$id].status }
                 # TASK-FLOW 0.37: a queue row by an old id reads its ticket's status, not unknownTicket (CANONR-0195 G3).
                 $al = $snap.PSObject.Properties['aliases']
-                if ($al -and $al.Value -is [Collections.IDictionary]) {
+                # On an active-only lookup, a former id still needs the archive check in case an exact id is there.
+                if (-not $SkipArchive -and $al -and $al.Value -is [Collections.IDictionary]) {
                     foreach ($f in @($al.Value.Keys)) {
                         $t = $snap.tickets[[string]$al.Value[$f]]
                         if ($null -ne $t -and -not $map.ContainsKey([string]$f)) { $map[[string]$f] = [string]$t.status }

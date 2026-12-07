@@ -78,7 +78,8 @@ function Get-InboxIntentText {
     param([Parameter(Mandatory)]$Source)
     try {
         if ($Source.kind -ceq 'payload') { return [IO.File]::ReadAllText($Source.path, [Text.Encoding]::UTF8) }
-        return [string]$Source.text
+        if ($Source.kind -ceq 'member') { return [string]$Source.text }
+        return ''
     }
     catch { return '' }
 }
@@ -87,7 +88,8 @@ function Get-InboxIntentText {
 # channel name alone is not an ask (CANONR-0348): the text must also carry a publish/release verb, so "GitHub CI:
 # 5 runs failed" names a channel and gets no intent.
 function Get-InboxPublishIntent {
-    param([Parameter(Mandatory)][string]$Text)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
     if ($Text -cnotmatch $script:InboxPublishIntentVerbPattern) { return $null }
     foreach ($k in @($script:InboxPublishIntentPatterns.Keys)) {
         if ($Text -cmatch $script:InboxPublishIntentPatterns[$k]) { return [string]$k }
@@ -96,7 +98,8 @@ function Get-InboxPublishIntent {
 }
 
 function Test-InboxBuildIntent {
-    param([Parameter(Mandatory)][string]$Text)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
     return ($Text -cmatch $script:InboxBuildIntentPattern)
 }
 
@@ -219,31 +222,77 @@ function Get-InboxIngestTargets {
     return @{ targets = @($targets); unknown = @($unknown) }
 }
 
-# The owner's words: a text-role payload file, else the text member, else a .md/.txt payload. kind none = the
-# packet carries nothing a ticket could be written from (the reader accepts such a manifest; the ingest refuses
-# it with the reader's own reason name TextInvalid).
+# The owner's words: a text-role payload file, else the text member, else a .md/.txt payload (excluding log/voice),
+# else an audio attachment (role 'voice' or audio/* mimeType - DEVICE-EXCHANGE 1.32 item HL, CANONR-0375). kind none
+# = the packet carries neither words nor audio (the reader accepts such a manifest; the ingest refuses it with the
+# reader's own reason name TextInvalid).
 function Get-InboxTextSource {
     param(
         [Parameter(Mandatory)]$Manifest,
         [Parameter(Mandatory)][string]$PacketPath,
-        [Parameter(Mandatory)]$Files
+        [Parameter(Mandatory)][AllowEmptyCollection()]$Files
     )
     foreach ($f in @($Files)) {
-        if ([string]$f.role -ceq 'text') { return @{ kind = 'payload'; name = [string]$f.name; path = (Join-Path $PacketPath ([string]$f.name)) } }
+        if ($null -eq $f) { continue }
+        $role = [string](Get-InboxMember $f 'role').value
+        if ($role -ceq 'text') {
+            $name = [string](Get-InboxMember $f 'name').value
+            return @{ kind = 'payload'; name = $name; path = (Join-Path $PacketPath $name) }
+        }
     }
     $text = Get-InboxMember $Manifest 'text'
     if ($text.has -and $text.value -is [string] -and -not [string]::IsNullOrWhiteSpace($text.value)) {
         return @{ kind = 'member'; name = $null; path = $null; text = $text.value }
     }
     foreach ($f in @($Files)) {
-        if ([string]$f.name -cmatch '\.(md|txt)$' -and [string]$f.role -cne 'log') { return @{ kind = 'payload'; name = [string]$f.name; path = (Join-Path $PacketPath ([string]$f.name)) } }
+        if ($null -eq $f) { continue }
+        $name = [string](Get-InboxMember $f 'name').value
+        $role = [string](Get-InboxMember $f 'role').value
+        if ($name -cmatch '\.(md|txt)$' -and $role -cne 'log' -and $role -cne 'voice') {
+            return @{ kind = 'payload'; name = $name; path = (Join-Path $PacketPath $name) }
+        }
+    }
+    $voiceFiles = [Collections.Generic.List[string]]::new()
+    foreach ($f in @($Files)) {
+        if ($null -eq $f) { continue }
+        $role = [string](Get-InboxMember $f 'role').value
+        $mime = [string](Get-InboxMember $f 'mimeType').value
+        if ($role -ceq 'voice' -or $mime -imatch '^audio/\S+') {
+            $name = [string](Get-InboxMember $f 'name').value
+            if ($name) { $voiceFiles.Add($name) }
+        }
+    }
+    if ($voiceFiles.Count -gt 0) {
+        return @{ kind = 'voice'; name = $null; path = $null; text = $null; files = $voiceFiles.ToArray() }
     }
     return @{ kind = 'none'; name = $null; path = $null; text = $null }
 }
 
-# The -TextFile for one capture: the owner's words, then a separator and the machine lines below it. The
-# marker line is ALWAYS written - "phone packet <id>" is what the pre-scan finds in the project's PLAN/ (the
-# open-duplicate guard of a re-run after a crash) and what spec-draft's -DedupQuery is handed for the
+# Short stub body for a voice-only packet (DEVICE-EXCHANGE 1.32 item HL, CANONR-0375). Carries a compact
+# packet-derived alphanumeric tag so spec-draft's slug generator produces a distinct slug per packet instead of
+# colliding with DuplicateActiveRecord when two voice-only packets share the same audio filename.
+function New-InboxVoiceStubText {
+    param(
+        [Parameter(Mandatory)][string]$PacketId,
+        [string[]]$VoiceFiles = @()
+    )
+    $cleanId = ($PacketId -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+    $tag = if ($cleanId.Length -ge 3 -and $cleanId.Length -le 12) {
+        $cleanId
+    }
+    else {
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.UTF8Encoding]::new($false).GetBytes($PacketId))).ToLowerInvariant()
+        'p' + $hash.Substring(0, 8)
+    }
+    $names = @($VoiceFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $fileList = if ($names.Count -gt 0) { $names -join ', ' } else { 'audio attachment' }
+    $label = if ($names.Count -eq 1) { 'voice note' } else { 'voice notes' }
+    return "Voice ticket ($tag): no written text; see attached ${label}: $fileList. Transcribe the attached audio and triage or work the request."
+}
+
+# The -TextFile for one capture: the owner's words (or the voice-only stub), then a separator and the machine lines
+# below it. The marker line is ALWAYS written - "phone packet <id>" is what the pre-scan finds in the project's PLAN/
+# (the open-duplicate guard of a re-run after a crash) and what spec-draft's -DedupQuery is handed for the
 # closed-ticket hit (exit 3); passing a payload file byte for byte would file a ticket no later ingest could
 # recognize as this packet's. The owner's words stay byte for byte above the separator.
 function New-InboxTicketText {
@@ -254,7 +303,15 @@ function New-InboxTicketText {
         [string]$SenderName = ''
     )
     $notes = @($Notes | Where-Object { $_ })
-    $owner = if ($Source.kind -ceq 'payload') { [IO.File]::ReadAllText($Source.path, [Text.Encoding]::UTF8) } else { [string]$Source.text }
+    $owner = if ($Source.kind -ceq 'payload') {
+        [IO.File]::ReadAllText($Source.path, [Text.Encoding]::UTF8)
+    }
+    elseif ($Source.kind -ceq 'voice') {
+        New-InboxVoiceStubText -PacketId $PacketId -VoiceFiles @($Source.files)
+    }
+    else {
+        [string]$Source.text
+    }
     $lines = [Collections.Generic.List[string]]::new()
     $lines.Add('----')
     $marks = "$($script:InboxProvenanceMark) $PacketId"
@@ -420,7 +477,7 @@ function Invoke-InboxIngestPacket {
     $sender = (Get-InboxMember $check.packet 'senderDeviceName').value
     $source = Get-InboxTextSource -Manifest $check.packet -PacketPath $PacketPath -Files $check.files
     if ($source.kind -ceq 'none') {
-        return (& $fail 'TextInvalid' 'no ticket text: neither the text member nor a payload file carries words' 'refused')
+        return (& $fail 'TextInvalid' 'no ticket text or voice attachment: neither the text member, a text payload file nor an audio attachment is present' 'refused')
     }
 
     # S0048: what the owner's own words ask for beyond the ticket itself. Read once, recorded in result.json and
@@ -578,7 +635,11 @@ function Invoke-InboxIngestCli {
             $recovery = Invoke-InboxRecovery -Root $root -StaleMinutes $StaleMinutes
             foreach ($id in @($recovery.completed)) { Write-Host "ingest-inbox: finished $id (its result.json was there; moved to done/)" }
             foreach ($id in @($recovery.requeued)) { Write-Host "ingest-inbox: re-queued $id (stale claim)" }
-            foreach ($id in @($recovery.left)) { Write-Host "ingest-inbox: left $id in processing/ (claim live)" }
+            foreach ($item in @($recovery.dedupedDetails)) {
+                Write-InboxIngestEvent -Log $Log -Outcome 'deduped' -PacketId $item.packetId -Reason 'DuplicateProcessingCopy'
+                Write-Host "ingest-inbox: dropped identical duplicate $($item.packetId) in processing/ (matches $($item.stage)/)"
+            }
+            foreach ($id in @($recovery.left)) { Write-Host "ingest-inbox: left $id in processing/" }
         }
 
         # The claim list: -Packet names one (claimed here when it waits in new/), -All takes every claimable.

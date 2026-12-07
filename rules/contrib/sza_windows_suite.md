@@ -7,7 +7,7 @@ Read: rules/PLATFORM_OVERLAYS.md, rules/WINDOWS_PACKAGING.md, rules/CHANNEL_MATR
 SZA Windows Suite (`win-suite`) is a unified application discovery hub, workflow synergy explorer, and selective component installer for Windows tools in the SZA portfolio. Distributed via GitHub Releases, winget, and Microsoft Store as both an online bootstrapper and an offline standalone installer bundle.
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 

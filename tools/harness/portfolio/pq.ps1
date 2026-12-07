@@ -34,7 +34,8 @@
     pq sync [-Path <repository>]                    refresh the portfolio projection, optionally for one repository
     pq hold <repo[:id]>                             move a row under the hold heading
     pq release <repo[:id]>                          remove a row from under hold; a bare key also clears the
-                                                    registry hold of that repository (TASK-FLOW rule 41)
+                                                    registry hold of that repository (TASK-FLOW rule 41), and a
+                                                    <repo:id> target also lifts persistent thrash quarantine (0.59)
     pq agents [-Order <p1,p2,..>] [-Release <p>] [-Json]
                                                    the model providers (openai, anthropic, anthropic-api, gemini, zai, mistral) and the
                                                    order in which they spend tokens; bare, list them with their
@@ -86,6 +87,8 @@
     pq inbox [-Json]                               what waits for the owner across all projects, read-only: one line
                                                    per kind (count, oldest age, the command that clears it), then the
                                                    tickets with id, age and note; BlockByOtherTask as chain roots
+    pq brief                                      compact read-only environment status for chat: workers, providers,
+                                                   owner questions and actions, chains, stalls, reviews and phone inbox
     pq releases [-Repo <key>] [-Json]              the release ledger of every registered project, read-only: the last
                                                    build, the live and in-flight version per channel, release builds no
                                                    channel carries yet (RELEASE-LEDGER; written by releases/release-ledger.ps1)
@@ -323,10 +326,17 @@ function Invoke-PqQueueWriter([string]$Which) {
             if ($null -ne $t -and -not ($known -ccontains $t.repo)) { @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($t.repo)' in the registry" } }
             else {
                 $q = Remove-PqQueueHold -Path $qp -Target $Target -Log
-                # A bare key also clears the registry hold (rule 41).
+                # A bare key also clears the registry hold (rule 41); a ticket key also lifts persistent thrash quarantine (0.59).
                 if ($null -ne $t -and $null -eq $t.id) {
                     $h = Set-PqRepoHold -Key $t.repo -Hold $false -Log
                     if ($h.ok -and $h.changed) { $q = @{ ok = $true; changed = $true; error = $null; message = 'registry hold cleared' } }
+                }
+                elseif ($null -ne $t -and $null -ne $t.id) {
+                    $cl = Clear-PqQuarantine -Key $Target -Registry $read.registry
+                    if ($cl.ok -and $cl.changed) {
+                        $msg = if ($q.changed) { 'queue hold and quarantine cleared' } else { 'quarantine cleared' }
+                        $q = @{ ok = $true; changed = $true; error = $null; message = $msg }
+                    }
                 }
                 $q
             }
@@ -969,7 +979,7 @@ function Invoke-PqStatus {
     }
 
     $passesToday = [ordered]@{}
-    foreach ($e in @(Read-PqCliEvents -Today | Where-Object { $_.ev -ceq 'pass.end' })) {
+    foreach ($e in @(Read-PqCliEvents -Today -EventName 'pass.end')) {
         $oc = [string]$e.d.outcome
         if ($passesToday.Contains($oc)) { $passesToday[$oc]++ } else { $passesToday[$oc] = 1 }
     }
@@ -986,7 +996,7 @@ function Invoke-PqStatus {
             $liftMemoNext = @{}
             # The lift of the root of a blocker chain (TASK-FLOW 0.38 section 16) shows here as it will happen in the loop.
             $liftNext = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regNext -Refusal $refusal -Memo $liftMemoNext -Snapshots $snapsNext }.GetNewClosure()
-            $rank = Get-PqNextRank -Registry $reg -HarnessRoot $harness -Slots 1 -StopAfter 1 -HeadLift $liftNext -HeadFilter ({ param($k, $i) Get-PqXrepoBlock -Registry $regNext -RepoKey $k -TicketId $i -Snapshots $snapsNext }.GetNewClosure())
+            $rank = Get-PqNextRank -Registry $reg -HarnessRoot $harness -Slots 1 -StopAfter 1 -HeadLift $liftNext -HeadFilter ({ param($k, $i) Get-PqXrepoBlock -Registry $regNext -RepoKey $k -TicketId $i -Snapshots $snapsNext }.GetNewClosure()) -RankSnapshots $snapsNext
             if (@($rank.candidates).Count -gt 0) {
                 $nextCandidate = [ordered]@{
                     repo = [string]$rank.candidates[0].repo
@@ -1002,7 +1012,7 @@ function Invoke-PqStatus {
     # What waits for the owner, across every registered ledger (S0025): the counts pq inbox reports in full.
     $waiting = [ordered]@{ questions = 0; tests = 0; outside = 0; chain = 0; unbuilt = 0 }
     if ($null -ne $reg) {
-        try { $waiting = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg).rows } catch { }
+        try { $waiting = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg -WaitingOnly).rows } catch { }
     }
 
     # The phone inbox spool (S0046): packets sitting in new/ or processing/ - printed only when the inbox root
@@ -1054,7 +1064,7 @@ function Invoke-PqStatus {
             next = $nextCandidate
             nextRanked = [bool]$Next
             waiting = $waiting
-            inboxSpool = $(if ($null -ne $spool) { $spool } else { @{ present = $false; waiting = 0; processing = 0; stale = 0 } })
+            inboxSpool = $(if ($null -ne $spool) { $spool } else { @{ present = $false; waiting = 0; processing = 0; stale = 0; duplicates = @() } })
             inboxDrain = $(if ($null -ne $drain) { $drain } else { @{ present = $false; new = 0; filedWaiting = 0; oldestAge = 'none' } })
             lastBuilds = @($lastBuilds)
         }
@@ -1105,10 +1115,8 @@ function Invoke-PqStatus {
     else {
         "Next: (not ranked - pq status -Next runs the rank)"
     }
-    if ($spool -and $spool.present -and (($spool.waiting + $spool.processing) -gt 0)) {
-        $spoolNote = ''
-        if ($spool.stale -gt 0) { $spoolNote = " - $($spool.stale) past the $($script:InboxSpoolAgeThresholdSeconds / 60)m mark, is the watcher running?"; }
-        "phone inbox: $($spool.waiting + $spool.processing) unprocessed packet(s) (new $($spool.waiting), processing $($spool.processing), oldest $($spool.oldestAge) in $($spool.oldestStage)/)$spoolNote"
+    foreach ($line in @(Format-InboxSpoolStatusLines -Spool $spool)) {
+        $line
     }
     foreach ($b in @($lastBuilds)) {
         $age = ''
@@ -1128,38 +1136,7 @@ function Invoke-PqStatus {
 function Invoke-PqInbox {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
-    $registry = $read.registry
-    # The rows held under a hold heading of PORTFOLIO_QUEUE.md, so a chain root can print as held.
-    $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    try {
-        $qp = Get-PqQueuePath $registry
-        if ([IO.File]::Exists($qp)) {
-            $q = Read-PqQueueFile -Path $qp -KnownRepos (Get-PqKnownKeys $registry)
-            foreach ($h in @($q.held)) { if ($h.id) { $null = $held.Add("$($h.repo):$($h.id)") } }
-        }
-    }
-    catch { }
-    $inbox = Get-PqInbox -Registry $registry -Held $held
-    # S0105: the tickets every picker passes over on an idle-run hold - a working status, yet no robot takes them. Read
-    # from the marker the queue file already carries (no rank). No ledger status, so not a kind: out of counts and total.
-    $stalledRows = @()
-    try { $stalledRows = @(Get-PqQueueIdleRows (Get-PqQueuePath $registry)) } catch { }
-    $stalledOldest = $null
-    $stalledTickets = @(foreach ($sr in $stalledRows) {
-        $age = $null
-        $at = [DateTime]::MinValue
-        if ($sr.changed -and [DateTime]::TryParseExact([string]$sr.changed, 'yy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$at)) {
-            $age = [long][Math]::Max(0, [Math]::Floor(([DateTime]::Now - $at).TotalSeconds))
-            if ($null -eq $stalledOldest -or $age -gt $stalledOldest) { $stalledOldest = $age }
-        }
-        [ordered]@{ repo = $sr.repo; id = $sr.id; idle = $sr.idle; outcome = $sr.outcome; ageSeconds = $age; age = (ConvertTo-PqInboxAgeText $age) }
-    })
-    $inbox['stalled'] = [ordered]@{
-        label = 'stalled'; count = $stalledTickets.Count; oldestSeconds = $stalledOldest
-        oldestAge = $(if ($null -eq $stalledOldest) { 'none' } else { ConvertTo-PqInboxAgeText $stalledOldest })
-        clear = '/sa <key>:<id> in a session (pq start -Ticket does not pass the idle-run hold)'
-        tickets = $stalledTickets
-    }
+    $inbox = Get-PqInboxReport -Registry $read.registry -QueuePath (Get-PqQueuePath $read.registry)
     if ($Json) {
         ConvertTo-Json -InputObject $inbox -Depth 12
         return 0
@@ -1189,14 +1166,14 @@ function Invoke-PqInbox {
     return 0
 }
 
-function Read-PqCliEvents([switch]$Today) {
+function Read-PqCliEvents([switch]$Today, [string]$EventName) {
     $root = Get-PqRoot
     $logDir = Join-Path $root 'log'
     $events = [Collections.Generic.List[object]]::new()
     if (-not $Today) {
         # The whole log: the plain day files and the archived ones (TASK-FLOW 0.51 item F).
         foreach ($date in @(Get-PqLogDates -Root $root)) {
-            foreach ($f in @(Read-PqDayFiles -Root $root -Date $date)) { foreach ($e in $f.day.events) { $events.Add($e) } }
+            foreach ($f in @(Read-PqDayFiles -Root $root -Date $date -EventName $EventName)) { foreach ($e in $f.day.events) { $events.Add($e) } }
         }
     }
     elseif ([IO.Directory]::Exists($logDir)) {
@@ -1208,7 +1185,7 @@ function Read-PqCliEvents([switch]$Today) {
         foreach ($d in -1, 0, 1) { $null = $dates.Add($now.AddDays($d).UtcDateTime.ToString('yyyy-MM-dd')) }
         foreach ($date in $dates) {
             foreach ($f in [IO.Directory]::GetFiles($logDir, 'events-' + $date + '.*.jsonl')) {
-                foreach ($e in (Read-PqDay -Path $f).events) {
+                foreach ($e in (Read-PqDay -Path $f -EventName $EventName).events) {
                     $ts = [DateTimeOffset]::MinValue
                     if ([DateTimeOffset]::TryParse([string]$e.ts, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$ts) -and $ts.LocalDateTime.Date -eq $localToday) {
                         $events.Add($e)
@@ -1352,12 +1329,9 @@ function Invoke-PqProblems {
     # The phone inbox spool (S0046): an unprocessed packet past the threshold is a finding the engine cannot see
     # (the spool is not the ledger), printed the way S0025 surfaced the waiting statuses - only when the inbox
     # root exists, so a machine without the Drive channel reports nothing.
-    $spoolLines = @()
     $spool = $null
     try { $spool = Get-InboxSpoolAge -Root (Resolve-InboxSpoolRoot '') } catch { }
-    if ($spool -and $spool.present -and $spool.stale -gt 0) {
-        $spoolLines = @("phone inbox: $($spool.waiting + $spool.processing) packet(s) unprocessed past the $($script:InboxSpoolAgeThresholdSeconds / 60)m mark (oldest $($spool.oldestPacketId) $($spool.oldestAge) in $($spool.oldestStage)/) - run install-inbox-watcher.ps1 or start watch-inbox.ps1 by hand")
-    }
+    $spoolLines = @(Format-InboxSpoolProblemLines -Spool $spool)
     if ($spool -and $spool.present) {
         try {
             $registryRead = Read-PqRegistry -Path (Get-PqPath -Kind registry)
@@ -1475,6 +1449,7 @@ $verbs = [ordered]@{
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
     doctor = { Invoke-PqDoctor }; releases = { Invoke-PqReleases }
+    brief = { . (Join-Path $lib 'brief.ps1'); Invoke-PqBrief }
 }
 
 if ($Help -or -not $Verb) {

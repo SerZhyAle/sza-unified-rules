@@ -39,10 +39,19 @@ try {
     New-Session 'earlier' $since.AddHours(-1) $prompt $records
     New-Session 'other-repo' ([datetime]::Now) ($prompt -replace 'P:\\demo', 'P:\demo2') $records
 
+    $snap = Read-PassPriceSnapshot
     $u = Get-Usage
     Check ($null -ne $u -and $u.usage.session -eq 'own' -and $u.usage.model -eq 'gemini-x-high') 'the session of this launch, ticket and repository'
     Check ($u.usage.input -eq 300 -and $u.usage.output -eq 40 -and $u.usage.cacheRead -eq 100 -and $u.usage.requests -eq 2) 'model records summed, quoted text ignored'
-    Check ($u.usage.complete -eq $false -and $null -eq $u.costUsd) 'incomplete and unpriced'
+    Check ($u.usage.complete -eq $false -and $null -eq $u.costUsd -and $null -eq $u.priceAsOf) 'incomplete and unpriced when model is unknown'
+
+    $mixed = @(
+        '{"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":100000,"output_tokens":2000,"cache_read_tokens":200000}',
+        '{"type":"PLANNER_RESPONSE","model":"gemini-4-hydrogen-high","input_tokens":100000,"output_tokens":2000,"cache_read_tokens":200000}')
+    New-Session 'priced' ([datetime]::Now) ($prompt -replace 'DEMO-0001', 'DEMO-0004') $mixed
+    $uPriced = Get-Usage -Id 'DEMO-0004'
+    Check ($null -ne $uPriced -and $uPriced.usage.model -eq 'gemini-4-neon-high+gemini-4-hydrogen-high' -and $uPriced.usage.complete -eq $false) 'mixed orchestrator models recorded'
+    Check ($uPriced.costUsd -eq 0.54 -and $uPriced.priceAsOf -eq $snap.priceAsOf) "mixed orchestrator models priced per record (got $($uPriced.costUsd) / $($uPriced.priceAsOf))"
     Check ($null -eq (Get-Usage -Id 'DEMO-0002')) 'no matching session gives no usage'
 
     New-Session 'twin' ([datetime]::Now) $prompt $records

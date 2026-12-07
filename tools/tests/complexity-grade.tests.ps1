@@ -22,6 +22,8 @@
 # Canon ticket CANONR-0194 added to 1 the strict grade form, to 4 the audit pass that names no route, to 6 braces
 # inside the answer's strings, to 7 an exit with no answer and a CLI that never reads its input, to 8 kept line ends
 # and refused bytes, to 9 the neutral ends, the unmoved spelling and a grade the pass rewrote, to 10 the system prompt.
+# Canon ticket CANONR-0363 (TASK-FLOW 0.58) updated 6 for the confidence:low cap at 4 and RATER_PROMPT.md calibration,
+# and 9 for skipping escalation on a moved child-failed pass (statusAfter not Broken).
 $ErrorActionPreference = 'Stop'
 $harness = Join-Path (Split-Path $PSScriptRoot -Parent) 'harness'
 $pqLib = Join-Path $harness 'portfolio/lib'
@@ -292,8 +294,10 @@ Write-Output 'PS51 complexity reader: PASS'
     Test-Case '6 rater answer' {
         $a = ConvertFrom-PqRaterAnswer "thinking..`n{`"score`": 6, `"reason`": `"two layers`", `"confidence`": `"high`"}"
         Assert-Eq "$($a.ok)/$($a.score)/$($a.confidence)/$($a.reason)" 'True/6/high/two layers' 'valid'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 3, "reason": "x", "confidence": "low"}').score 4 'low +1'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 9, "reason": "x", "confidence": "low"}').score 9 'cap 9'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 3, "reason": "x", "confidence": "low"}').score 3 'low 3 stays 3'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 4, "reason": "x", "confidence": "low"}').score 4 'low 4 stays 4'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 7, "reason": "x", "confidence": "low"}').score 4 'low 7 capped at 4'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 9, "reason": "x", "confidence": "low"}').score 4 'low 9 capped at 4'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 1} then {"score": 7, "reason": "last wins"}').score 7 'last object'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 12, "reason": "x"}').why 'invalid' 'range'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 4, "confidence": "sure"}').why 'invalid' 'confidence'
@@ -304,6 +308,11 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":5,"reason":"a \"}\" mark"} and a { stray').score 5 'escaped quote and stray brace'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":6,"detail":{"score":1}}').score 6 'the outer object'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"result":{"score":3}}').score 3 'a wrapped object'
+        $promptText = [IO.File]::ReadAllText((Join-Path $harness 'portfolio/rater/RATER_PROMPT.md'), [Text.Encoding]::UTF8)
+        if ($promptText -match 'In doubt between two values, take the higher') { throw 'RATER_PROMPT.md still rounds ambiguity upward' }
+        if ($promptText -notmatch 'caps the starting grade at 4') { throw 'RATER_PROMPT.md missing low-confidence cap at 4' }
+        if ($promptText -notmatch '(?m)^Calibration examples') { throw 'RATER_PROMPT.md missing calibration examples' }
+        if ($promptText.TrimEnd() -notmatch 'The ticket:$') { throw 'RATER_PROMPT.md lost closing The ticket: anchor' }
     }
 
     Test-Case '7 rater run' {
@@ -355,7 +364,11 @@ Write-Output 'PS51 complexity reader: PASS'
 
     Test-Case '9 escalation' {
         $num = [pscustomobject]@{ numeric = $true; pinned = $false; score = 4; level = 'medium'; spec = '' }
-        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2) 6 'failed +2'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2) 6 'unmoved child-failed +2'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2 $false) 6 'explicit unmoved child-failed +2'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2 $true) -1 'moved child-failed skips escalation'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'Implemented' 2 $true) -1 'moved child-failed Implemented skips escalation'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'Broken' 2 $true) 6 'moved child-failed Broken still escalates'
         Assert-Eq (Get-PqEscalatedScore $num 'ok' 'Broken' 2) 6 'Broken +2'
         Assert-Eq (Get-PqEscalatedScore $num 'ok' 'Implemented' 2) -1 'success'
         Assert-Eq (Get-PqEscalatedScore $num 'timeout' '' 0) -1 'escalateBy 0'
@@ -375,7 +388,9 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (Test-PqGradeRewritten $g6 ([pscustomobject]@{ numeric = $true; score = 4 })) $true 'lowered inside the band'
         Assert-Eq (Test-PqGradeRewritten $g6 ([pscustomobject]@{ numeric = $true; score = 6 })) $false 'same grade'
         Assert-Eq (Test-PqGradeRewritten ([pscustomobject]@{ numeric = $false; score = 5 }) ([pscustomobject]@{ numeric = $true; score = 5 })) $true 'a word made a grade'
-        if (-not [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1')).Contains('if (-not (Test-PqGradeRewritten $levelInfo $afterInfo))')) { throw 'the worker does not ask whether the pass rewrote the grade' }
+        $loopSrc9 = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
+        if (-not $loopSrc9.Contains('if (-not (Test-PqGradeRewritten $levelInfo $afterInfo))')) { throw 'the worker does not ask whether the pass rewrote the grade' }
+        if (-not $loopSrc9.Contains('-Moved ([bool]$outcomeRes.moved)')) { throw 'the worker does not pass -Moved to Invoke-PqTicketEscalation' }
     }
 
     Test-Case '12 one rating per ticket' {

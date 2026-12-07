@@ -1,0 +1,43 @@
+{
+  "$comment": "Multi-provider API list prices in USD per million tokens (Claude, OpenAI/Codex, Google Gemini 4, Z.AI/Mistral GLM-5), copied by hand from official provider pricing pages on priceAsOf (TASK-FLOW 0.20 and 0.61 rule 23). Read locally by _pass-usage.ps1; nothing fetches it at run or report time. A model missing here has an unknown price, never zero. Keys are model id prefixes, the longest matching one wins. Fast mode is not priced here: a request with speed other than standard has an unknown price.",
+  "priceAsOf": "2026-12-07",
+  "usGeoMultiplier": 1.1,
+  "models": {
+    "claude-fable-5-2":   { "input": 8,    "cacheWrite5m": 10,     "cacheWrite1h": 16,   "cacheRead": 0.20,  "output": 40 },
+    "claude-mythos-5-2":  { "input": 8,    "cacheWrite5m": 10,     "cacheWrite1h": 16,   "cacheRead": 0.20,  "output": 40 },
+    "claude-fable-5-1":   { "input": 10,   "cacheWrite5m": 12.50,  "cacheWrite1h": 20,   "cacheRead": 0.25,  "output": 50 },
+    "claude-mythos-5-1":  { "input": 10,   "cacheWrite5m": 12.50,  "cacheWrite1h": 20,   "cacheRead": 0.25,  "output": 50 },
+    "claude-fable-5":     { "input": 10,   "cacheWrite5m": 12.50,  "cacheWrite1h": 20,   "cacheRead": 1,     "output": 50 },
+    "claude-mythos-5":    { "input": 10,   "cacheWrite5m": 12.50,  "cacheWrite1h": 20,   "cacheRead": 1,     "output": 50 },
+    "claude-opus-5-5":    { "input": 4,    "cacheWrite5m": 5,      "cacheWrite1h": 8,    "cacheRead": 0.20,  "output": 20 },
+    "claude-opus-5":      { "input": 5,    "cacheWrite5m": 6.25,   "cacheWrite1h": 10,   "cacheRead": 0.50,  "output": 25 },
+    "claude-opus-4-8":    { "input": 5,    "cacheWrite5m": 6.25,   "cacheWrite1h": 10,   "cacheRead": 0.50,  "output": 25 },
+    "claude-opus-4-7":    { "input": 5,    "cacheWrite5m": 6.25,   "cacheWrite1h": 10,   "cacheRead": 0.50,  "output": 25 },
+    "claude-opus-4-6":    { "input": 5,    "cacheWrite5m": 6.25,   "cacheWrite1h": 10,   "cacheRead": 0.50,  "output": 25 },
+    "claude-opus-4-5":    { "input": 5,    "cacheWrite5m": 6.25,   "cacheWrite1h": 10,   "cacheRead": 0.50,  "output": 25 },
+    "claude-sonnet-5-5":  { "input": 2,    "cacheWrite5m": 2.50,   "cacheWrite1h": 4,    "cacheRead": 0.10,  "output": 10 },
+    "claude-sonnet-5":    { "input": 2,    "cacheWrite5m": 2.50,   "cacheWrite1h": 4,    "cacheRead": 0.20,  "output": 10 },
+    "claude-sonnet-4-6":  { "input": 3,    "cacheWrite5m": 3.75,   "cacheWrite1h": 6,    "cacheRead": 0.30,  "output": 15 },
+    "claude-sonnet-4-5":  { "input": 3,    "cacheWrite5m": 3.75,   "cacheWrite1h": 6,    "cacheRead": 0.30,  "output": 15 },
+    "claude-haiku-5-5": {
+      "input": 0.10, "cacheWrite5m": 0.125, "cacheWrite1h": 0.20, "cacheRead": 0.01, "output": 0.50,
+      "longPromptOver": 100000,
+      "long": { "input": 0.50, "cacheWrite5m": 0.625, "cacheWrite1h": 1, "cacheRead": 0.05, "output": 2.50 }
+    },
+    "claude-haiku-4-5":   { "input": 1,    "cacheWrite5m": 1.25,   "cacheWrite1h": 2,    "cacheRead": 0.10,  "output": 5 },
+    "gpt-6.2-sol":        { "input": 2.00, "cacheRead": 0.10,  "output": 10.00 },
+    "gpt-6.1-terra":      { "input": 1.00, "cacheRead": 0.05,  "output": 5.00 },
+    "gpt-6-luna":         { "input": 0.10, "cacheRead": 0.01,  "output": 0.50 },
+    "gemini-4-hydrogen":  { "input": 1.50, "cacheRead": 0.075, "output": 7.50 },
+    "gemini-4-neon":      { "input": 3.00, "cacheRead": 0.15,  "output": 15.00 },
+    "gemini-4-carbon":    { "input": 4.00, "cacheRead": 0.20,  "output": 20.00 },
+    "gemini-4-argon":     { "input": 4.00, "cacheRead": 0.20,  "output": 20.00 },
+    "glm-5.4":            { "input": 1.40, "cacheRead": 0.26,  "output": 4.40 },
+    "glm-5.3-flash":      { "input": 0.15, "cacheRead": 0.03,  "output": 0.50 },
+    "glm-5.3":            { "input": 1.40, "cacheRead": 0.26,  "output": 4.40 },
+    "glm-5-3-flash":      { "input": 0.15, "cacheRead": 0.03,  "output": 0.50 },
+    "glm-5-3":            { "input": 1.40, "cacheRead": 0.26,  "output": 4.40 },
+    "zai-glm-5-3-flash":  { "input": 0.15, "cacheRead": 0.03,  "output": 0.50 },
+    "zai-glm-5-3":        { "input": 1.40, "cacheRead": 0.26,  "output": 4.40 }
+  }
+}

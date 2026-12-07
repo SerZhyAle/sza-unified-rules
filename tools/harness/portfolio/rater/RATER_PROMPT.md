@@ -17,12 +17,29 @@ The scale, one anchor per value:
 - 4 - a change inside one feature or layer that needs reading the neighbouring code to find the approach.
 - 5 - a feature-sized change in one layer, a new screen or command following existing ones, a handful of files.
 - 6 - a change across two layers or modules, or one with a real design choice left open.
-- 7 - a new subsystem, a change of a shared mechanism or harness, persistence, concurrency or lifecycle work.
-- 8 - a change of a shared contract or format, a migration, or work spanning several repositories.
+- 7 - a new subsystem, an architectural change of a core shared mechanism or harness across callers, or deep persistence, concurrency or lifecycle work.
+- 8 - authoring or breaking a shared contract or wire format, a data migration, or coordinated code changes spanning several repositories.
 - 9 - an epic: several of the above at once, or a large open research question the ticket cannot settle alone.
 
-In doubt between two values, take the higher. The grade is never an estimate of hours, lines or money. A ticket that
-is only a question to a person, or a release step, is graded by the work it asks for, not by its length.
+Pick the value that best matches the work this ticket asks this repository to do; do not round ambiguity upward,
+because the first pass reads the code and revises the grade if needed. The grade is never an estimate of hours, lines
+or money. A ticket that is only a question to a person, or a release step, is graded by the work it asks for, not by
+its length.
+
+Calibration examples (avoid these common over-ratings):
+
+- Contract pointer, registry-row sync or single-repo adoption (grade 2-3, not 8): updating a contract pointer,
+  refreshing or re-judging catalog registry rows or dated exceptions, or adopting an already-decided contract version
+  in one repository does not redesign a wire format.
+- Localized bugfix mentioning a shared component, harness script or lifecycle word (grade 2-3, not 7): fixing one named
+  function in a harness helper, one test-gate assertion, or a stale state or close bug in one UI control is a bounded
+  local fix.
+- Tracking, routing or fan-out ticket naming several repositories or a routine release checklist (grade 2-3, not 8):
+  tracking a campaign, filing child Draft tickets in other repositories, or running a routine single-channel release
+  checklist is small orchestration work in this repository.
+- Thin or one-line report with no logs, repro or file path (grade 3-4 with confidence `low`, not 7-8): a bare user or
+  inbox report ("app crashes", "still asks for folder", "CI runs failed") or a misrouted report does not prove high
+  complexity; rate it 3-4 with confidence `low` so a cheap first pass inspects the code or routes it.
 
 Answer with exactly one JSON object on its own line and nothing after it:
 
@@ -30,6 +47,7 @@ Answer with exactly one JSON object on its own line and nothing after it:
 
 Write the reason in English whatever the language of the ticket.
 
-Use `low` when the ticket is too thin to judge; the dispatcher then takes the next grade up.
+Use `low` when the ticket is too thin to judge; the dispatcher then caps the starting grade at 4 so a cheap first pass
+inspects the code and sets the real grade.
 
 The ticket:

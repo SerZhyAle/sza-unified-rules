@@ -18,7 +18,7 @@ Public presence since 2026-11-13 (section "Public presence 2026-11-13"): a publi
 site and two Google Play Console apps, all created on the owner's order; `com.sza.streamsplayer.watchface` (`2.61.1210.302`) published 2026-11-27, and `com.sza.streamsplayer` (`2.61.1272.342`, phone and Wear OS) is live on Google Play (HTTP 200 in en/ru/uk since 2026-12-03, `STRMOB-0047`). The product landing (`/`, `ru/`, `uk/`) and hosted in-app help (`help/en/`, `help/ru/`, `help/uk/`) are live on GitHub Pages (`STRMOB-0045`, commit `347848b`, 2026-12-05), and `SITE-FAMILY-MAP` 1.20 carries the `StreamsPlayer` row (`hub:HUBSIT-0010`, 2026-12-06).
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 

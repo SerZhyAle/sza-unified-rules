@@ -118,7 +118,8 @@ pwsh -File deploy.ps1 -DryRun                             # the gates + what wou
 
 - **`.gitignore` is what stands between a local file and the payload**, because the deploy stages
   everything inside the tracked top-level folders (a new path at the repo root is refused instead). Local by design: `PLAN/` (this repo's tickets and ledger), `temp/`, the `dev/` registry files,
-  the `PQ *.lnk` launchers and `/.sza-profile.json` - the harness looks for a profile above its own root, so a
+  the `PQ *.lnk` launchers, `/.sza-profile.json`, `.vscode/`, `rules/contrib/history/`,
+  `docs/PROGRESS_CONTRACT-*.md`, `EXPERIENCE_MAP.md` and `memory/MEMORY.md` - the harness looks for a profile above its own root, so a
   shipped one would become the project root of every consumer that has none.
 
 ## Language

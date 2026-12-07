@@ -10,7 +10,8 @@
     5 one edit earns one pass; 6 the picker, the plan-file marker and the back-link writer are wired (read as text);
     7 the panel's walk applies the same lift (read as text); 8 this repository's R0 and the scaffold leave Implemented
     out (read as text); 9 repeat parks count and a forward move resets; 10 the three-row window
-    accepts a prior statusBefore and ignores the fourth preceding row.
+    accepts a prior statusBefore and ignores the fourth preceding row; 11 ceiling-hit counts by default and wherever a
+    set names timeout.
 #>
 [CmdletBinding()]
 param()
@@ -138,6 +139,66 @@ try {
         }
         Assert-That ((Get-IdleRunSeries -Id 'Within' -Refresh).Count -eq 1) 'the third preceding row counts'
         Assert-That ((Get-IdleRunSeries -Id 'Outside').Count -eq 0) 'the fourth preceding row is outside the window'
+    }
+    Run-Case '11. ceiling-hit counts by default and wherever a set names timeout (TASK-FLOW 0.56 item F)' {
+        [IO.File]::AppendAllLines($journal, [string[]]@(
+            (Row 'C1' '2026-11-12T10:00:00' 'ceiling-hit'), (Row 'C1' '2026-11-12T11:00:00' 'ceiling-hit'),
+            (Row 'C2' '2026-11-12T10:00:00' 'ceiling-hit'), (Row 'C2' '2026-11-12T11:00:00' 'ceiling-hit' $true 'Draft' 'Approved')
+        ), $utf8)
+        Assert-That ((Get-IdleRunSeries -Id 'C1' -Refresh).Count -eq 2 -and (Test-IdleRunHeld -Id 'C1')) 'two unmoved ceiling-hit rows must hold'
+        Assert-That ((Get-IdleRunSeries -Id 'C2').Count -eq 0) 'a ceiling-hit row that moved must end the series'
+        $profilePath = Join-Path $scratch 'profile.json'
+        $prior = $env:SZA_PROFILE_PATH
+        try {
+            $env:SZA_PROFILE_PATH = $profilePath
+            [IO.File]::WriteAllText($profilePath, '{"runner":{"idleOutcomes":["timeout"]}}', $utf8)
+            $Script:SzaProfileCache = $null
+            Assert-That ((Get-IdleRunPolicy).Outcomes -contains 'ceiling-hit') 'a set naming timeout must count ceiling-hit'
+            [IO.File]::WriteAllText($profilePath, '{"runner":{"idleOutcomes":["ok"]}}', $utf8)
+            $Script:SzaProfileCache = $null
+            Assert-That ((Get-IdleRunPolicy).Outcomes -notcontains 'ceiling-hit') 'a set without timeout must not gain ceiling-hit'
+        } finally {
+            $env:SZA_PROFILE_PATH = $prior
+            $Script:SzaProfileCache = $null
+        }
+    }
+    Run-Case '12. robot self-writes do not lift idle hold; real owner edits do, and rater/update preserve mtime (TASK-FLOW 0.59)' {
+        $spec12 = Join-Path $proj 'PLAN\R12.md'
+        $initialBody = "# R12`n`n**Status:** Draft`n`nOwner description line.`n"
+        [IO.File]::WriteAllText($spec12, $initialBody, $utf8)
+        $hash12 = Get-IdleRunSpecHash -SpecPath $spec12
+        Assert-That (-not [string]::IsNullOrWhiteSpace($hash12)) 'Get-IdleRunSpecHash must return a hash'
+        [IO.File]::AppendAllLines($journal, [string[]]@(
+            ('{"id":"R12","statusBefore":"Draft","statusAfter":"Draft","moved":false,"outcome":"ok","finishedAt":"2026-11-12T10:00:00","specHash":"' + $hash12 + '"}'),
+            ('{"id":"R12","statusBefore":"Draft","statusAfter":"Draft","moved":false,"outcome":"no-progress","finishedAt":"2026-11-12T11:00:00","specHash":"' + $hash12 + '"}')
+        ), $utf8)
+        $null = Get-IdleRunMap -Refresh
+
+        # Rewrite only robot-managed header/bookkeeping lines and advance mtime past the 60 s grace.
+        $robotOnly = "# R12`n`n**Status:** Draft`n**Status note:** note from pass`n**Updated:** 2026-11-12 11:05`nUpdated: 2026-11-12 11:05`n**Complexity:** 4 - rated by m (low): x`n<!-- BlockQuestions entered: 2026-11-12 -->`n- Blocks: S9999 | was: Draft | since: 2026-11-12`n`nOwner description line.`n"
+        [IO.File]::WriteAllText($spec12, $robotOnly, $utf8)
+        (Get-Item -LiteralPath $spec12).LastWriteTime = [datetime]'2026-11-12T11:05:00'
+        Assert-That (Test-IdleRunHeld -Id 'R12' -SpecPath $spec12) 'robot-only edits must not lift the idle hold'
+
+        # Now change substantive owner text with mtime past the grace: hold must lift.
+        [IO.File]::WriteAllText($spec12, $robotOnly.Replace('Owner description line.', 'Owner updated the requirement.'), $utf8)
+        (Get-Item -LiteralPath $spec12).LastWriteTime = [datetime]'2026-11-12T11:06:00'
+        Assert-That (-not (Test-IdleRunHeld -Id 'R12' -SpecPath $spec12)) 'substantive owner edit must lift the idle hold'
+
+        # Verify Set-PqSpecComplexity preserves LastWriteTimeUtc and update.ps1 passes -PreserveMtime.
+        . (Join-Path $root 'spec_catalog\lib\complexity-grade.ps1')
+        . (Join-Path $root 'portfolio\lib\paths.ps1')
+        . (Join-Path $root 'portfolio\lib\events.ps1')
+        . (Join-Path $root 'portfolio\lib\registry.ps1')
+        . (Join-Path $root 'portfolio\lib\rater.ps1')
+        $fixedUtc = [datetime]::SpecifyKind([datetime]'2026-11-12T08:00:00', [DateTimeKind]::Utc)
+        [IO.File]::SetLastWriteTimeUtc($spec12, $fixedUtc)
+        $wroteCx = Set-PqSpecComplexity -SpecPath $spec12 -Line '**Complexity:** 6 - escalated from 4 after a failed pass (no-progress): x'
+        Assert-That ($wroteCx -and [IO.File]::GetLastWriteTimeUtc($spec12) -eq $fixedUtc) 'Set-PqSpecComplexity must preserve LastWriteTimeUtc'
+
+        $updText = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\update.ps1') -Raw
+        $libText = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\_lib.ps1') -Raw
+        Assert-That ($updText -match '-PreserveMtime:\(-not \$statusChanged\)' -and $libText -match '\[switch\] \$PreserveMtime') 'update.ps1 and _lib.ps1 must preserve mtime when status is unchanged'
     }
 }
 finally {

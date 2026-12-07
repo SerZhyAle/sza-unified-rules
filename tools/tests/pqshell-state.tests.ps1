@@ -230,7 +230,8 @@ try {
                      ([regex]::Matches($mdVb, 'Me\.btnCopyConsole\.AccessibleName\s*=')).Count -eq 1) `
             'MainForm.Designer.vb must set AccessibleName on btnClearConsole and btnCopyConsole separately'
         Assert-That ($psVb.Contains('Case "limit-hit", "claim-lost-before-launch", "launch-failed"') -and
-                     $psVb.Contains('Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "claim-lost", "halted"') -and
+                     $psVb.Contains('Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "ceiling-hit", "claim-lost", "halted"') -and
+                     $psVb.Contains('"timeout", "ceiling-hit", "claim-lost", "no-progress", "no-progress-or-claim-lost"}') -and
                      -not $mfVb.Contains('pass.Outcome = "unmoved"')) `
             'Pass outcome classification must separate warning and neutral outcomes from errors'
         Assert-That ($psVb.Contains('Num(a, "limitPollMinutes", 30)') -and $psVb.Contains('ProviderFamily(') -and

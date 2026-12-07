@@ -45,13 +45,14 @@ try {
     $sub = Join-Path $work "$sid\subagents"
     $null = New-Item -ItemType Directory -Path $sub -Force
     [IO.File]::WriteAllLines((Join-Path $sub 'agent-1.jsonl'), @((New-Assistant 'req_s1' 'claude-haiku-5-5' 1000 10 0 0)))
+    $snap = Read-PassPriceSnapshot
     $u = Get-PassUsage -TranscriptPath $main -SessionId $sid
     Check ($u.usage.requests -eq 3) "three distinct requests (got $($u.usage.requests))"
     Check ($u.usage.input -eq 1015 -and $u.usage.output -eq 160 -and $u.usage.cacheRead -eq 1000 -and $u.usage.cacheWrite -eq 2000) 'tokens summed once per request, subagent included'
     Check ($u.usage.model -eq 'claude-opus-5-5+claude-haiku-5-5') "model list (got $($u.usage.model))"
     Check ($u.usage.complete -eq $true -and $u.usage.session -eq $sid) 'complete and keyed by session'
     # opus 5.5: 15*4 + 150*20 + 1000*0.2 + 2000*8 = 19260; haiku 5.5: 1000*0.1 + 10*0.5 = 105 -> 19365 / 1e6
-    Check ($u.costUsd -eq 0.0194 -and $u.priceAsOf -eq '2026-11-12') "list-price estimate (got $($u.costUsd))"
+    Check ($u.costUsd -eq 0.0194 -and $u.priceAsOf -eq $snap.priceAsOf) "list-price estimate (got $($u.costUsd))"
 
     # 3. Unknown price and unknown attribution are absent, never zero.
     $sid2 = 'aaaaaaaa-0000-0000-0000-000000000002'

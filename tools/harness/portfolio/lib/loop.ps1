@@ -49,7 +49,8 @@ function Get-PqNextRank {
         # Passed to Get-PqRank: offer the root of a refused ticket's blocker chain in its place (TASK-FLOW 0.38 section 16).
         [scriptblock]$HeadLift = $null,
         # Complete-scan picker payloads kept across immediate dispatch.skip retries of the same turn.
-        [hashtable]$PickerCache = $null
+        [hashtable]$PickerCache = $null,
+        [hashtable]$RankSnapshots = $null
     )
     if (-not $HarnessRoot) { $HarnessRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')) }
     if (@($Occupied).Count -eq 0) {
@@ -60,10 +61,18 @@ function Get-PqNextRank {
 
     # One ledger read per repository for the whole queue; a ledger that cannot be read in bulk is asked ticket by ticket.
     $ledgers = @{}
+    $queriedArchives = @{}
+    if ($null -eq $RankSnapshots) { $RankSnapshots = @{} }
     $lookup = {
         param($repo, $id)
         if (-not $byKey.ContainsKey($repo)) { return @{ exists = $false; closed = $false } }
-        if (-not $ledgers.ContainsKey($repo)) { $ledgers[$repo] = Get-PqLedgerStatuses -RepoPath $byKey[$repo].path -HarnessRoot $HarnessRoot }
+        if (-not $ledgers.ContainsKey($repo)) {
+            $ledgers[$repo] = Get-PqLedgerStatuses -RepoPath $byKey[$repo].path -HarnessRoot $HarnessRoot -RankSnapshots $RankSnapshots -RepoKey $repo -SkipArchive
+        }
+        if ($null -ne $ledgers[$repo] -and -not $ledgers[$repo].ContainsKey($id) -and -not $queriedArchives.ContainsKey($repo)) {
+            $ledgers[$repo] = Get-PqLedgerStatuses -RepoPath $byKey[$repo].path -HarnessRoot $HarnessRoot -RankSnapshots $RankSnapshots -RepoKey $repo
+            $queriedArchives[$repo] = $true
+        }
         $ledger = $ledgers[$repo]
         if ($null -ne $ledger) {
             if (-not $ledger.ContainsKey($id)) { return @{ exists = $false; closed = $false } }
@@ -83,7 +92,7 @@ function Get-PqNextRank {
     $pickerCache = if ($null -ne $PickerCache) { $PickerCache } else { @{} }
     $provider = {
         param($Repo, $Ex, $ForceId)
-        $a = @{ RepoPath = [string]$Repo.path; HarnessRoot = $HarnessRoot; Cache = $pickerCache }
+        $a = @{ RepoPath = [string]$Repo.path; HarnessRoot = $HarnessRoot; Cache = $pickerCache; RankProjection = $true }
         if (@($Ex).Count -gt 0) { $a.Exclude = [string[]]@($Ex) }
         if ($ForceId) { $a.ForceId = $ForceId }
         Get-PqPickerHead @a
@@ -97,7 +106,7 @@ function Get-PqNextRank {
     # rank for the same reason. The rank result names them (thrashHeld).
     $thrashHeld = @()
     if (-not $NamedTicket) {
-        $thrashHeld = @(Get-PqThrashHeld $Registry)
+        $thrashHeld = @(Get-PqThrashHeld -Registry $Registry -Snapshots $RankSnapshots)
         if ($thrashHeld.Count -gt 0) { $Exclude = [string[]]@(@($Exclude) + @($thrashHeld | ForEach-Object { $_.key })) }
     }
 
@@ -112,11 +121,20 @@ function Get-PqNextRank {
         # The preview applies rule 52 inside the one walk, as the loop does, so that the lift of the blocker chain's root
         # shows in `pq dry-run` exactly as it will happen; Get-PqXrepoFilteredRank still re-ranks for what the walk's
         # filter cannot see (a second head of a concurrent repository in the fill).
-        $previewSnaps = @{}
+        $previewSnaps = $RankSnapshots
         $previewMemo = @{}
         $rankArgs.HeadFilter = { param($k, $i) Get-PqXrepoBlock -Registry $Registry -RepoKey $k -TicketId $i -Snapshots $previewSnaps }.GetNewClosure()
         if ($null -eq $HeadLift -and $null -ne (Get-Command Get-PqLiftTarget -ErrorAction Ignore)) {
             $rankArgs.HeadLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $Registry -Refusal $refusal -Memo $previewMemo -Snapshots $previewSnaps }.GetNewClosure()
+        }
+    }
+    if ($null -ne (Get-Command Get-PqPreflightModule -ErrorAction Ignore)) {
+        foreach ($r in @($Registry.repos)) {
+            $rp = [string](Get-PqValue $r 'path' '')
+            if ($rp -and [IO.Directory]::Exists($rp)) {
+                $null = Get-PqPreflightModule -HarnessRoot $HarnessRoot -InitRepoPath $rp
+                break
+            }
         }
     }
     if ($CheckXrepo) {
@@ -125,7 +143,7 @@ function Get-PqNextRank {
             $rankArgs.Exclude = [string[]]@($Exclude + $blockedIds)
             Get-PqRank @rankArgs
         }
-        $result = Get-PqXrepoFilteredRank -Registry $Registry -Ranker $ranker
+        $result = Get-PqXrepoFilteredRank -Registry $Registry -Ranker $ranker -Snapshots $RankSnapshots
     }
     else { $result = Get-PqRank @rankArgs }
     $result['thrashHeld'] = $thrashHeld
@@ -917,7 +935,7 @@ function Read-PqPassOutcome {
     # Exit 5: the runner found the provider's usage limit already in force and launched nothing (-ExitOnLimit).
     if ($ChildExitCode -eq 5) { $outcome = 'limit-hit'; $limits = [Math]::Max(1, $limits) }
     # A runner whose claim was lost to a sibling launched nothing and exits 3 (rule 27); its row says so (rule 46).
-    elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'launch-failed', 'claim-lost', 'claim-lost-before-launch')) {
+    elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'ceiling-hit', 'launch-failed', 'claim-lost', 'claim-lost-before-launch')) {
         $outcome = 'child-failed'
     }
     elseif (-not $outcome -or $outcome -ceq 'ok') { $outcome = if ($moved) { 'ok' } else { 'no-progress' } }
@@ -977,7 +995,7 @@ function Merge-PqPassUsage($Rows) {
 function Get-PqDropMark {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId, $Snapshot)
     try {
-        $snap = if ($null -ne $Snapshot) { $Snapshot } else { Get-PqLedgerSnapshot -RepoPath $RepoPath }
+        $snap = if ($null -ne $Snapshot) { $Snapshot } else { Get-PqLedgerSnapshot -RepoPath $RepoPath -OnlyId $TicketId }
         if (-not $snap.complete -or -not $snap.tickets.Contains($TicketId)) { return $null }
         $t = $snap.tickets[$TicketId]
         $specMtime = $null
@@ -1332,6 +1350,7 @@ function ConvertTo-PqPassEndOutcome([string]$Outcome) {
         'orphaned' { 'orphaned' }
         'status-drift' { 'statusDrift' }
         'context-handoff' { 'ok' }
+        'ceiling-hit' { 'ceilingHit' }
         default { if ($Outcome) { $Outcome } else { 'unknown' } }
     }
 }
@@ -1849,10 +1868,10 @@ function Start-PqLoop {
                         $xrepoLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regForFilter -Refusal $refusal -Memo $liftMemo -Snapshots $xrepoSnaps }.GetNewClosure()
                     }
                     if ((Get-PqValue $Registry 'fill' 'depth') -ceq 'breadth' -and $busyRepos.Count -gt 0) {
-                        $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache @repoOnly
+                        $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @repoOnly
                         if (@($rank.candidates).Count -eq 0) { $rank = $null }
                     }
-                    if ($null -eq $rank) { $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache @repoOnly }
+                    if ($null -eq $rank) { $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @repoOnly }
                     $liftRows = @{}
                     foreach ($lf in @(Get-PqValue $rank 'lifts' @())) { $liftRows[[string]$lf.blocked] = $lf }
                     foreach ($hr in @(Get-PqValue $rank 'headRefused' @())) {
@@ -1888,11 +1907,26 @@ function Start-PqLoop {
                         Write-Host "ticket $xbKey waits on $($xb.blocker) ($($xb.state): $($xb.why))$liftTail"
                     }
                 }
-                # TASK-FLOW 0.51 item D: the hold of a ticket that advances nothing is written once per newest counted run.
+                # TASK-FLOW 0.51 item D / 0.59 section 35: the hold or quarantine of a ticket that advances nothing is written once per newest counted run / quarantine reason.
                 foreach ($th in @(Get-PqValue $rank 'thrashHeld' @())) {
-                    if (-not (Request-PqSay 'thrash-said' $th.key ([string]$th.newest))) { continue }
-                    $null = Write-PqEvent -Log $log -Ev 'ticket.thrash' -Run $runId -Repo $th.repo -Id $th.id -Worker $slot -D ([ordered]@{ passes = $th.passes; window = $script:PqOfferHours * 60; statuses = @($th.statuses) })
-                    Write-Host "ticket $($th.key) came back to where it started in $($th.passes) offers of the last $($script:PqOfferHours) h - held until they age out or its spec is edited"
+                    $isQ = [bool](Get-PqValue $th 'quarantined' $false)
+                    $qReason = [string](Get-PqValue $th 'reason' 'stuck-offers')
+                    if (-not (Request-PqSay 'thrash-said' $th.key "$($th.newest)|$isQ|$qReason")) { continue }
+                    $evD = [ordered]@{ passes = $th.passes; window = $(if ($isQ) { $script:PqQuarantineDays * 1440 } else { $script:PqOfferHours * 60 }); statuses = @($th.statuses) }
+                    if ($isQ) {
+                        $evD.quarantined = $true
+                        $evD.reason = $qReason
+                        $evD.unmovedMinutes = [double](Get-PqValue $th 'unmovedMinutes' 0)
+                        $evD.noProgressStreak = [int](Get-PqValue $th 'noProgressStreak' 0)
+                        $evD.thrashCount = [int](Get-PqValue $th 'thrashCount' 0)
+                    }
+                    $null = Write-PqEvent -Log $log -Ev 'ticket.thrash' -Run $runId -Repo $th.repo -Id $th.id -Worker $slot -D $evD
+                    if ($isQ) {
+                        Write-Host "ticket $($th.key) quarantined ($qReason, $($th.passes) offers in $($script:PqQuarantineDays)d) - held until you edit its spec, run 'pq release $($th.key)' or 'pq start -Ticket $($th.key)'"
+                    }
+                    else {
+                        Write-Host "ticket $($th.key) came back to where it started in $($th.passes) offers of the last $($script:PqOfferHours) h - held until they age out or its spec is edited"
+                    }
                 }
 
                 # Rule 58 (S0082): every rank is one picker call of the hour's poll.summary; a drain carry ranks nothing.
@@ -2360,9 +2394,18 @@ function Start-PqLoop {
 
                 # Outcome and runs.jsonl row
                 $namedPassRan = $true
+                if ($null -ne $named) {
+                    $null = Clear-PqQuarantine -Key "$repoKey`:$ticketId" -Root $root -Now $passBegan.LocalDateTime -Force
+                }
                 $outcomeRes = Read-PqPassOutcome -RepoPath $repoPath -Instance "pq$slot" -TicketId $ticketId -StatusBefore $statusBefore -ChildExitCode $childRes.code -HarnessRoot $harness -JournalOffset $journalOffset
                 if ($childRes.killed) { $outcomeRes.outcome = $(if ($childRes.halted) { 'halted' } else { 'killed' }) }
                 elseif ($childRes.failed) { $outcomeRes.outcome = 'launch-failed' }
+                $rowSpecHash = ''
+                try {
+                    $rowMark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
+                    if ($null -ne $rowMark -and $rowMark.specFile) { $rowSpecHash = Get-PqSpecOwnerHash -SpecPath $rowMark.specFile }
+                }
+                catch { $rowSpecHash = '' }
                 $runRow = [ordered]@{
                     run = $runId
                     pass = $passId
@@ -2389,6 +2432,7 @@ function Start-PqLoop {
                 if ($null -ne $agentExitValue) { $runRow.agentExit = $agentExitValue }
                 if ($null -ne $outcomeRes.usage) { $runRow.usage = $outcomeRes.usage }
                 if ($null -ne $outcomeRes.costUsd) { $runRow.costUsd = $outcomeRes.costUsd }
+                if ($rowSpecHash) { $runRow.specHash = $rowSpecHash }
                 $runsJsonl = Join-Path $root 'runs.jsonl'
                 Invoke-PqStateLock {
                     [IO.File]::AppendAllText($runsJsonl, (($runRow | ConvertTo-Json -Compress) + "`n"), [Text.Encoding]::UTF8)
@@ -2415,17 +2459,14 @@ function Start-PqLoop {
                 if ($null -ne $cxChange) {
                     $null = Write-PqEvent -Log $log -Ev 'ticket.complexity' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Cx $cxChange.to -D $cxChange
                 }
-                # Rule 71 (TASK-FLOW 0.32, S0139): a failed pass raises a numeric, unpinned grade by escalateBy, so the
-                # next launch takes an agent whose route admits it. A pass that changed the grade itself, inside the
-                # same band included, is obeyed instead. A moved child-failed pass whose log tail ended on a provider
-                # limit is kept out of escalation so quota exhaustion does not inflate complexity.
+                # Rule 71 (TASK-FLOW 0.32, S0139; 0.58, CANONR-0363): a failed pass raises a numeric, unpinned grade by
+                # escalateBy, so the next launch takes an agent whose route admits it. A pass that changed the grade
+                # itself, inside the same band included, is obeyed instead, and a moved child-failed pass (statusAfter
+                # not Broken) does not escalate.
                 if (-not (Test-PqGradeRewritten $levelInfo $afterInfo)) {
-                    $skipEscForMovedLimit = ([bool]$outcomeRes.moved -and ([string]$outcomeRes.outcome -ceq 'child-failed') -and $agentName -cne 'claude' -and (Test-PqPassLogHasLimit -RepoPath $repoPath -TicketId $ticketId -Record $pick.record))
-                    if (-not $skipEscForMovedLimit) {
-                        try {
-                            $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName
-                        } catch { }
-                    }
+                    try {
+                        $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName -Moved ([bool]$outcomeRes.moved)
+                    } catch { }
                 }
                 # Rule 59 (S0082): the pass's own moves are written now, with its id as viaPass, not at the next idle poll.
                 $endedPass = @{ repo = $repoKey; id = $ticketId; pass = $passId; startedAt = [DateTimeOffset]$passBegan; endedAt = [DateTimeOffset]::UtcNow }

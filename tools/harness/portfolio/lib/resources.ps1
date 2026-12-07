@@ -6,7 +6,9 @@
 #
 #   Get-PqTicketVerify -RepoPath <dir> -TicketId <id>
 #       edit | build | emulator | device from the spec's `**Verify:** <level> - <reason>` line within its first 40 lines.
-#       No line, an unreadable spec or a value outside the table is `build` (rule 62: in doubt, the higher level).
+#       TASK-FLOW 0.60 rule 62: absent line defaults to `edit` between releases, and to `build` for release-type tickets
+#       (ledger `type` equals `release`, ledger `tags` contains `release`, or spec first 40 lines carry `**Type:** release`).
+#       An explicit `**Verify:**` line always wins; an explicit value outside the table counts as `build`.
 #   Get-PqVerifyTokens -Verify <level>
 #       the tokens that level takes: edit none, build `build`, emulator `build` and `emulator`; device none (the pass does the work and parks the ticket in BlockNeedUserTest).
 #   Get-PqResourceHeld -Token <build|emulator> [-ClearStale]
@@ -37,25 +39,50 @@
 
 $script:PqVerifyLevels = @('edit', 'build', 'emulator', 'device')
 
+function Test-PqTicketIsRelease {
+    param($Ticket, [string[]]$HeaderLines = @())
+    if ($null -ne $Ticket) {
+        $t = Get-PqLwText $Ticket 'type'
+        if ($t -and $t.Trim() -ieq 'release') { return $true }
+        $tags = Get-PqLwField $Ticket 'tags'
+        if ($null -ne $tags) {
+            foreach ($tag in @($tags)) {
+                if ($tag -is [string] -and $tag.Trim() -ieq 'release') { return $true }
+            }
+        }
+    }
+    foreach ($line in @($HeaderLines)) {
+        if ($line -match '^\*\*Type:\*\*\s*release(?:\b|$)') { return $true }
+    }
+    return $false
+}
+
 function Get-PqTicketVerify {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
+    $ticket = $null
+    $headerLines = @()
     try {
         $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
-        if (-not $snap.tickets.Contains($TicketId)) { return 'build' }
-        $file = [string]$snap.tickets[$TicketId].file
-        if (-not $file) { return 'build' }
-        $spec = Resolve-PqRepoPathValue $snap.root $file
-        if (-not [IO.File]::Exists($spec)) { return 'build' }
-        foreach ($line in (Get-Content -LiteralPath $spec -TotalCount 40 -Encoding UTF8)) {
-            if ($line -match '^\*\*Verify:\*\*\s*([A-Za-z]+)') {
-                $level = $Matches[1].ToLowerInvariant()
-                if ($script:PqVerifyLevels -ccontains $level) { return $level }
-                return 'build'
+        if (-not $snap.tickets.Contains($TicketId)) { return 'edit' }
+        $ticket = $snap.tickets[$TicketId]
+        $file = [string]$ticket.file
+        if ($file) {
+            $spec = Resolve-PqRepoPathValue $snap.root $file
+            if ([IO.File]::Exists($spec)) {
+                $headerLines = @(Get-Content -LiteralPath $spec -TotalCount 40 -Encoding UTF8)
+                foreach ($line in $headerLines) {
+                    if ($line -match '^\*\*Verify:\*\*\s*([A-Za-z]+)') {
+                        $level = $Matches[1].ToLowerInvariant()
+                        if ($script:PqVerifyLevels -ccontains $level) { return $level }
+                        return 'build'
+                    }
+                }
             }
         }
     }
     catch { }
-    return 'build'
+    if (Test-PqTicketIsRelease -Ticket $ticket -HeaderLines $headerLines) { return 'build' }
+    return 'edit'
 }
 
 function Get-PqVerifyTokens([string]$Verify) {

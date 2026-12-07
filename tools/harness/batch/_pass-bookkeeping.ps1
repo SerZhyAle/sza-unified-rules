@@ -27,6 +27,38 @@ function Add-PassBookkeepingPrompt([string]$Prompt, [string]$Skill, $Pass) {
     return "$Prompt Read the prepared ticket context at `"$($Pass.preamble)`". Query the document registry only if the ticket changes files under docs/. If you changed files, write the change summary and paths to `"$($Pass.result)`" using the unattended pass format."
 }
 
+# CANONR-0365 (TASK-FLOW 0.60 rule 29): tell a non-Claude child (non-slash prompt) the reserved id
+# for its pass and forbid replacing the inherited <envPrefix>_AGENT_ID. Slash prompts stay untouched.
+function Add-PassIdentityPrompt {
+    param(
+        [string]$Prompt,
+        [bool]$IsClaudeChild,
+        [string]$TicketId,
+        [string]$SessionId,
+        [string]$AgentIdVar,
+        [bool]$HasReservation = $false
+    )
+    if ($IsClaudeChild -or [string]::IsNullOrWhiteSpace($SessionId) -or [string]::IsNullOrWhiteSpace($AgentIdVar)) {
+        return $Prompt
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Prompt) -and $Prompt.TrimStart().StartsWith('/')) {
+        return $Prompt
+    }
+    $note = if ($HasReservation) {
+        "Your ticket lease for $TicketId is already reserved under id $SessionId (exported in $AgentIdVar and SZA_PASS_LEASE). Keep the inherited $AgentIdVar value and do not overwrite or replace it."
+    } else {
+        "Your session id for $TicketId is $SessionId (exported in $AgentIdVar). Keep the inherited $AgentIdVar value and do not overwrite or replace it."
+    }
+    if ([string]::IsNullOrWhiteSpace($Prompt)) { return $note }
+    $prefix = 'You have no slash commands.'
+    if ($Prompt.StartsWith($prefix, [StringComparison]::Ordinal)) {
+        $rest = $Prompt.Substring($prefix.Length).TrimStart()
+        if ($rest) { return "$prefix $note $rest" }
+        return "$prefix $note"
+    }
+    return "$note $Prompt"
+}
+
 function Clear-PassBookkeeping([string]$Root, $Pass) {
     try {
         $preamble = Join-Path $Root $Pass.preamble

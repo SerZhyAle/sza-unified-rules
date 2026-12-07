@@ -15,8 +15,15 @@ function Get-PassJsonProperty($Object, [string] $Name) {
 }
 
 function Read-PassPriceSnapshot {
-    param([string] $Path = (Join-Path $PSScriptRoot 'claude-prices.json'))
-    try { return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
+    param([string] $Path = (Join-Path $PSScriptRoot 'model-prices.json'))
+    try { return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop) }
+    catch {
+        if ($Path -eq (Join-Path $PSScriptRoot 'model-prices.json')) {
+            $fallback = Join-Path $PSScriptRoot 'claude-prices.json'
+            try { return (Get-Content -LiteralPath $fallback -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
+        }
+        return $null
+    }
 }
 
 function Get-PassModelRates($Snapshot, [string] $Model) {
@@ -40,16 +47,74 @@ function Get-PassRequestCost {
     if ($null -eq $rates) { return $null }
     if ($Request.speed -and $Request.speed -ne 'standard') { return $null }
     $geo = 1.0
-    if ($Request.geo -eq 'us') { $geo = [double]$Snapshot.usGeoMultiplier }
+    if ($Request.geo -eq 'us') {
+        $mult = Get-PassJsonProperty $Snapshot 'usGeoMultiplier'
+        if ($null -eq $mult) { return $null }
+        $geo = [double]$mult
+    }
     elseif ($Request.geo -and $Request.geo -notin @('global', 'not_available')) { return $null }
-    if ($Request.cacheWrite -gt 0 -and -not $Request.cacheWriteSplit) { return $null }
     $promptTokens = $Request.input + $Request.cacheRead + $Request.cacheWrite
     $over = Get-PassJsonProperty $rates 'longPromptOver'
-    if ($null -ne $over -and $promptTokens -gt [double]$over) { $rates = $rates.long }
-    $usd = ($Request.input * [double]$rates.input + $Request.output * [double]$rates.output +
-        $Request.cacheRead * [double]$rates.cacheRead + $Request.cacheWrite5m * [double]$rates.cacheWrite5m +
-        $Request.cacheWrite1h * [double]$rates.cacheWrite1h) / 1000000.0
+    if ($null -ne $over -and $promptTokens -gt [double]$over) {
+        $longRates = Get-PassJsonProperty $rates 'long'
+        if ($null -eq $longRates) { return $null }
+        $rates = $longRates
+    }
+    $inRate = Get-PassJsonProperty $rates 'input'
+    $outRate = Get-PassJsonProperty $rates 'output'
+    if ($null -eq $inRate -or $null -eq $outRate) { return $null }
+    $crRate = Get-PassJsonProperty $rates 'cacheRead'
+    if ($Request.cacheRead -gt 0 -and $null -eq $crRate) { return $null }
+    $cwCost = 0.0
+    if ($Request.cacheWrite -gt 0) {
+        $cwFlat = Get-PassJsonProperty $rates 'cacheWrite'
+        if ($Request.cacheWriteSplit) {
+            $r5 = Get-PassJsonProperty $rates 'cacheWrite5m'
+            $r1 = Get-PassJsonProperty $rates 'cacheWrite1h'
+            if ($Request.cacheWrite5m -gt 0) {
+                if ($null -ne $r5) { $cwCost += $Request.cacheWrite5m * [double]$r5 }
+                elseif ($null -ne $cwFlat) { $cwCost += $Request.cacheWrite5m * [double]$cwFlat }
+                else { return $null }
+            }
+            if ($Request.cacheWrite1h -gt 0) {
+                if ($null -ne $r1) { $cwCost += $Request.cacheWrite1h * [double]$r1 }
+                elseif ($null -ne $cwFlat) { $cwCost += $Request.cacheWrite1h * [double]$cwFlat }
+                else { return $null }
+            }
+        } else {
+            if ($null -ne $cwFlat) { $cwCost += $Request.cacheWrite * [double]$cwFlat }
+            else { return $null }
+        }
+    }
+    $crCost = if ($Request.cacheRead -gt 0) { $Request.cacheRead * [double]$crRate } else { 0.0 }
+    $usd = ($Request.input * [double]$inRate + $Request.output * [double]$outRate + $crCost + $cwCost) / 1000000.0
     return $usd * $geo
+}
+
+function Get-PassAggregateCost {
+    <# List price of an aggregated token count in USD, or $null when any rate it needs is unknown. #>
+    param(
+        $Snapshot,
+        [string] $Model,
+        [int64] $InputTokens,
+        [int64] $OutputTokens,
+        [int64] $CacheRead = 0,
+        [int64] $CacheWrite = 0
+    )
+    if ($null -eq $Snapshot -or [string]::IsNullOrWhiteSpace($Model)) { return $null }
+    $req = [ordered]@{
+        model           = $Model
+        input           = $InputTokens
+        output          = $OutputTokens
+        cacheRead       = $CacheRead
+        cacheWrite      = $CacheWrite
+        cacheWrite5m    = [int64]0
+        cacheWrite1h    = [int64]0
+        cacheWriteSplit = $false
+        speed           = 'standard'
+        geo             = 'global'
+    }
+    return (Get-PassRequestCost -Snapshot $Snapshot -Request $req)
 }
 
 function Get-PassUsage {
@@ -71,6 +136,7 @@ function Get-PassUsage {
     }
 
     $complete = $true
+    $hasDroppedOrCorrupt = $false
     $requests = [ordered]@{}
     foreach ($file in $files) {
         $lines = $null
@@ -78,11 +144,11 @@ function Get-PassUsage {
             $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
             try { $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8); $lines = $reader.ReadToEnd() -split "`r?`n"; $reader.Dispose() }
             finally { $stream.Dispose() }
-        } catch { $complete = $false; continue }
+        } catch { $complete = $false; $hasDroppedOrCorrupt = $true; continue }
         foreach ($line in $lines) {
             if ($line -notmatch '"usage"' -or $line -notmatch '"type"\s*:\s*"assistant"') { continue }
             $rec = $null
-            try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { $complete = $false; continue }
+            try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { $complete = $false; $hasDroppedOrCorrupt = $true; continue }
             if ([string](Get-PassJsonProperty $rec 'type') -ne 'assistant') { continue }
             $msg = Get-PassJsonProperty $rec 'message'
             $u = Get-PassJsonProperty $msg 'usage'
@@ -90,7 +156,22 @@ function Get-PassUsage {
             $model = [string](Get-PassJsonProperty $msg 'model')
             if ($model -eq '<synthetic>') { continue }
             $rid = [string](Get-PassJsonProperty $rec 'requestId')
-            if ([string]::IsNullOrWhiteSpace($rid)) { $complete = $false; continue }
+            if ([string]::IsNullOrWhiteSpace($rid)) {
+                $complete = $false
+                $mid = [string](Get-PassJsonProperty $msg 'id')
+                if (-not [string]::IsNullOrWhiteSpace($mid)) {
+                    $rid = 'msg:' + $mid
+                } else {
+                    $ts = [string](Get-PassJsonProperty $rec 'timestamp')
+                    $outTok = [int64](Get-PassJsonProperty $u 'output_tokens')
+                    if (-not [string]::IsNullOrWhiteSpace($ts)) {
+                        $rid = "ts:$ts|$model|$outTok"
+                    } else {
+                        $hasDroppedOrCorrupt = $true
+                        continue
+                    }
+                }
+            }
             $cc = Get-PassJsonProperty $u 'cache_creation'
             $cur = [ordered]@{
                 model           = $model
@@ -138,10 +219,11 @@ function Get-PassUsage {
         complete   = $complete
     }
     if ($SessionId) { $usage.session = $SessionId }
+    $canPrice = ($priced -and -not $hasDroppedOrCorrupt -and $requests.Count -gt 0)
     return [ordered]@{
         usage     = $usage
-        costUsd   = $(if ($priced -and $complete) { [Math]::Round($cost, 4) } else { $null })
-        priceAsOf = $(if ($priced -and $complete) { [string]$Snapshot.priceAsOf } else { $null })
+        costUsd   = $(if ($canPrice) { [Math]::Round($cost, 4) } else { $null })
+        priceAsOf = $(if ($canPrice) { [string]$Snapshot.priceAsOf } else { $null })
     }
 }
 
@@ -156,7 +238,8 @@ function Get-CodexPassUsage {
     #>
     param(
         [string] $LogBody,
-        [string] $SessionsRoot = $(Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'sessions')
+        [string] $SessionsRoot = $(Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'sessions'),
+        $Snapshot = (Read-PassPriceSnapshot)
     )
     # Anchored on the banner: the child's own answer and tool output may quote a "session id:" line.
     $header = [regex]::Match([string]$LogBody, '(?m)^OpenAI Codex v[^\n]*\n(?:(?!session id:)[^\n]*\n){0,15}?session id: ([0-9a-fA-F-]{36})\s*$')
@@ -199,7 +282,12 @@ function Get-CodexPassUsage {
         complete   = $false
         session    = $id
     }
-    return [ordered]@{ usage = $usage; costUsd = $null; priceAsOf = $null }
+    $cost = Get-PassAggregateCost -Snapshot $Snapshot -Model $model -InputTokens $usage.input -OutputTokens $usage.output -CacheRead $usage.cacheRead -CacheWrite $usage.cacheWrite
+    return [ordered]@{
+        usage     = $usage
+        costUsd   = $(if ($null -ne $cost) { [Math]::Round($cost, 4) } else { $null })
+        priceAsOf = $(if ($null -ne $cost) { [string]$Snapshot.priceAsOf } else { $null })
+    }
 }
 
 function Get-GeminiPassUsage {
@@ -208,13 +296,14 @@ function Get-GeminiPassUsage {
         records of the session transcript, brain/<conversation>/.system_generated/logs/transcript_full.jsonl.
         The runner does not know the conversation id, so the session is the one whose first record is a user
         input made after the launch and naming this ticket and this repository; none, or more than one, is
-        unknown. complete=false: helper calls and subagent sessions leave no record there. There is no price.
+        unknown. complete=false: helper calls and subagent sessions leave no record there.
     #>
     param(
         [string] $TicketId,
         [string] $RepoRoot,
         [datetime] $Since,
-        [string] $BrainRoot = $(Join-Path $HOME '.gemini/antigravity-cli/brain')
+        [string] $BrainRoot = $(Join-Path $HOME '.gemini/antigravity-cli/brain'),
+        $Snapshot = (Read-PassPriceSnapshot)
     )
     if (-not $TicketId -or -not $RepoRoot -or -not (Test-Path -LiteralPath $BrainRoot -PathType Container)) { return $null }
     $from = $Since.ToUniversalTime().AddSeconds(-5)
@@ -247,13 +336,22 @@ function Get-GeminiPassUsage {
     if ($found.Count -ne 1 -or $found[0].records.Count -eq 0) { return $null }
     $sum = [ordered]@{ input = [int64]0; output = [int64]0; cacheRead = [int64]0 }
     $models = [Collections.Generic.List[string]]::new()
+    $cost = 0.0
+    $priced = ($null -ne $Snapshot)
     foreach ($rec in $found[0].records) {
         # input_tokens already leaves the cached tokens out, as this object does.
-        $sum.input += [int64](Get-PassJsonProperty $rec 'input_tokens')
-        $sum.output += [int64](Get-PassJsonProperty $rec 'output_tokens')
-        $sum.cacheRead += [int64](Get-PassJsonProperty $rec 'cache_read_tokens')
+        $inTok = [int64](Get-PassJsonProperty $rec 'input_tokens')
+        $outTok = [int64](Get-PassJsonProperty $rec 'output_tokens')
+        $crTok = [int64](Get-PassJsonProperty $rec 'cache_read_tokens')
+        $sum.input += $inTok
+        $sum.output += $outTok
+        $sum.cacheRead += $crTok
         $m = [string](Get-PassJsonProperty $rec 'model')
         if ($m -and -not $models.Contains($m)) { $models.Add($m) }
+        if ($priced) {
+            $c = Get-PassAggregateCost -Snapshot $Snapshot -Model $m -InputTokens $inTok -OutputTokens $outTok -CacheRead $crTok
+            if ($null -eq $c) { $priced = $false } else { $cost += $c }
+        }
     }
     $usage = [ordered]@{
         model     = ($models -join '+')
@@ -264,5 +362,52 @@ function Get-GeminiPassUsage {
         complete  = $false
         session   = $found[0].id
     }
-    return [ordered]@{ usage = $usage; costUsd = $null; priceAsOf = $null }
+    return [ordered]@{
+        usage     = $usage
+        costUsd   = $(if ($priced) { [Math]::Round($cost, 4) } else { $null })
+        priceAsOf = $(if ($priced) { [string]$Snapshot.priceAsOf } else { $null })
+    }
+}
+
+function Get-MistralPassUsage {
+    <#
+        Token usage of one Mistral Vibe ACP child, read from the `[vibe] USAGE {...}` footer emitted by
+        portfolio/vibe-acp-pass.ps1. Marked complete=false because ACP does not guarantee subagent or per-call
+        request-id parity. Returns $null when absent or zero.
+    #>
+    param(
+        [string] $LogBody,
+        $Snapshot = (Read-PassPriceSnapshot)
+    )
+    if ([string]::IsNullOrWhiteSpace($LogBody)) { return $null }
+    $matches = [regex]::Matches($LogBody, '(?m)^\[vibe\] USAGE (\{[^\r\n]+\})\s*$')
+    if ($matches.Count -eq 0) { return $null }
+    $rawJson = $matches[$matches.Count - 1].Groups[1].Value
+    $rec = $null
+    try { $rec = $rawJson | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
+    if ($null -eq $rec) { return $null }
+    $inTok = [int64](Get-PassJsonProperty $rec 'input')
+    $outTok = [int64](Get-PassJsonProperty $rec 'output')
+    $crTok = [int64](Get-PassJsonProperty $rec 'cacheRead')
+    $cwTok = [int64](Get-PassJsonProperty $rec 'cacheWrite')
+    $reqs = [int](Get-PassJsonProperty $rec 'requests')
+    if (($inTok + $outTok + $crTok + $cwTok) -le 0 -and $reqs -le 0) { return $null }
+    $model = [string](Get-PassJsonProperty $rec 'model')
+    $session = [string](Get-PassJsonProperty $rec 'session')
+    $usage = [ordered]@{
+        model      = $model
+        input      = $inTok
+        output     = $outTok
+        cacheRead  = $crTok
+        cacheWrite = $cwTok
+        requests   = $reqs
+        complete   = $false
+    }
+    if (-not [string]::IsNullOrWhiteSpace($session)) { $usage.session = $session }
+    $cost = Get-PassAggregateCost -Snapshot $Snapshot -Model $model -InputTokens $inTok -OutputTokens $outTok -CacheRead $crTok -CacheWrite $cwTok
+    return [ordered]@{
+        usage     = $usage
+        costUsd   = $(if ($null -ne $cost) { [Math]::Round($cost, 4) } else { $null })
+        priceAsOf = $(if ($null -ne $cost) { [string]$Snapshot.priceAsOf } else { $null })
+    }
 }

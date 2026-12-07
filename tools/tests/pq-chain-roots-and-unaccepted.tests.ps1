@@ -8,6 +8,7 @@
          chain walk, pq inbox (text and -Json) and block-links.ps1 (-Sweep and -Check, dry) release the dependent, an
          old accept line or `at:` field being inert; an unfinished plan or another open blocker still holds. pq inbox
          has no `unaccepted` list.
+      3. pq brief reads the same blocker data and reports complete owner items, holds, reviews and inbox health.
 
 .DESCRIPTION
     Builds throwaway repositories and a throwaway portfolio root under the system temp directory. Exercises the
@@ -29,6 +30,7 @@ $pwshExe = (Get-Command pwsh -CommandType Application | Select-Object -First 1).
 
 . (Join-Path $Lib 'inbox.ps1')
 . (Join-Path $Lib 'xrepo.ps1')
+. (Join-Path $Lib 'inbox-spool.ps1')
 
 $run = 0; $passed = 0; $failed = 0
 function Assert-That([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
@@ -168,9 +170,50 @@ try {
         Assert-Equal $inbox.counts.unbuilt 5 'unbuilt count'
         Assert-Equal $inbox.total 14 'total equals sum of five status kinds only'
     }
-    # --- Case 4: Direct CLI calls (pq.ps1 inbox / -Json and block-links.ps1 -Sweep -DryRun / -Check) in parallel ---
-    Run-Case '4 direct CLI: pq inbox (-Json and text) and block-links -Sweep -DryRun / -Check release without mutating on a dry run' {
-        $ledgerBefore = (Get-FileHash -LiteralPath (Join-Path $app.path 'PLAN\spec-catalog.jsonl')).Hash
+    $appLedger = (Get-PqRepoPaths $app.path).Ledger
+    $longQuestion = 'May this ticket keep the complete owner question, including the text after the old truncation point and this final clause?'
+    $extraRows = @(
+        (New-Row 'S0300' 'BlockQuestions' "Q: $longQuestion"),
+        (New-Row 'S0301' 'BlockQuestions' 'DO: Handle the old ticket from the ledger'),
+        (New-Row 'S0302' 'BlockNeedUserTest'),
+        (New-Row 'S0303' 'BlockByOtherTask' 'Blocker: dev:DEVI-0099')
+    )
+    [IO.File]::AppendAllText($appLedger, ($extraRows -join "`n") + "`n")
+    Write-Utf8 (Join-Path $app.path 'PLAN/S0300_t.md') @"
+# S0300
+### Owner inputs
+- **DO:** Confirm at the desk - done 2026-11-20
+- **DO:** Connect the device
+### Questions (v1, 2026-11-19)
+- Q: Old question?
+### Questions (v1, 2026-11-20)
+- Q: $longQuestion
+- Q: Should the second question be included?
+- DO: Confirm at the desk
+- DO: Send the report in chat
+"@
+    Write-Utf8 (Join-Path $app.path 'PLAN/S0301_t.md') "# S0301`n`n### Owner inputs`n- **DO:** Send the old receipt - done 2026-11-20`n"
+    Write-Utf8 (Get-PqRepoPaths $dev.path).Archive (New-Row 'DEVI-0099' 'Archived')
+    Write-Utf8 (Join-Path $dev.path 'PLAN/DEVI-0099_t.md') "# DEVI-0099`n`n**Status:** Archived`n"
+    Write-Utf8 (Join-Path $portfolio 'PORTFOLIO_QUEUE.md') "## 1`napp:S0103_t  26-11-20 10:00  In Progress  [idle 2, ok]`nhold`nmob:MOBS-0047  # waiting`n"
+    Write-Utf8 (Join-Path $portfolio 'PAUSE') ''
+    Write-Utf8 (Join-Path $portfolio 'run/worker-1.json') "{`"pid`":$PID,`"repository`":`"app`",`"ticket`":`"S0103`",`"agent`":`"codex`"}"
+    $reset = [DateTimeOffset]::Now.AddHours(1)
+    Write-Utf8 (Join-Path $portfolio 'holds/codex.json') (@{ until = $reset.ToString('o') } | ConvertTo-Json -Compress)
+    Write-Utf8 (Join-Path $app.path 'docs/releases/channels.json') '{"schemaVersion":"1.0","packages":[{"id":"app"}],"channels":[{"key":"store","channel":"msstore","package":"app"}]}'
+    Write-Utf8 (Join-Path $app.path 'docs/releases/history.jsonl') @'
+{"at":"2026-11-10T10:00:00Z","key":"store","package":"app","version":"1.0","state":"live","source":"manual"}
+{"at":"2026-11-20T10:00:00Z","key":"store","package":"app","version":"2.0","state":"submitted","source":"manual"}
+{"at":"2026-11-20T11:00:00Z","key":"store","package":"app","version":"2.1","state":"pending","source":"manual"}
+{"at":"2026-11-20T12:00:00Z","key":"store","package":"app","version":"3.0","state":"rejected","source":"manual"}
+'@
+    $inboxRoot = Join-Path $scratch 'phone-inbox'
+    $packet = [IO.Directory]::CreateDirectory((Join-Path $inboxRoot 'new/packet'))
+    $packet.LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-20)
+    $watcher = [Threading.Mutex]::new($true, (Get-InboxWatcherLockName -Root $inboxRoot))
+
+    Run-Case '4 direct CLI: pq inbox, pq brief and block-links report without mutating the fixture' {
+        $ledgerBefore = (Get-FileHash -LiteralPath $appLedger).Hash
         $runner = Join-Path $scratch 'cli-probe.ps1'
         Write-Utf8 $runner @'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -180,7 +223,13 @@ if ($mode -eq 'pq') {
     $tc = $LASTEXITCODE
     $j = (& $env:PQ_SCRIPT inbox -Json 2>&1 | Out-String)
     $jc = $LASTEXITCODE
-    [pscustomobject]@{ textCode = $tc; text = $t; jsonCode = $jc; json = $j } | ConvertTo-Json -Compress -Depth 4
+    $before = @(Get-ChildItem -LiteralPath $PSScriptRoot -File -Recurse | Get-FileHash)
+    $b = (& $env:PQ_SCRIPT brief *>&1 | Out-String)
+    $bc = $LASTEXITCODE
+    $after = @(Get-ChildItem -LiteralPath $PSScriptRoot -File -Recurse | Get-FileHash)
+    $changes = @(Compare-Object $before $after -Property Path, Hash).Count
+    [pscustomobject]@{ textCode = $tc; text = $t; jsonCode = $jc; json = $j; briefCode = $bc; brief = $b; changes = $changes } |
+        ConvertTo-Json -Compress -Depth 4
 } else {
     $s = (& $env:BL_SCRIPT -Sweep -DryRun *>&1 | Out-String)
     $sc = $LASTEXITCODE
@@ -197,6 +246,7 @@ if ($mode -eq 'pq') {
             $psi.RedirectStandardError = $true
             $psi.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
             $psi.Environment['SZA_PORTFOLIO_ROOT'] = $using:portfolio
+            $psi.Environment['SZA_INBOX_ROOT'] = $using:inboxRoot
             $psi.Environment['SZA_PROJECT_ROOT'] = $using:app.path
             $psi.Environment['PQ_SCRIPT'] = $using:pqScript
             $psi.Environment['BL_SCRIPT'] = $using:blockLinksScript
@@ -216,6 +266,24 @@ if ($mode -eq 'pq') {
         Assert-That ($pqRes.text -notmatch 'mob:MOBS-0170 .* frees') "pq inbox showed false root mob:MOBS-0170: $($pqRes.text)"
         $j = $pqRes.json | ConvertFrom-Json
         Assert-That ($null -eq $j.PSObject.Properties['unaccepted']) 'pq inbox -Json still carries unaccepted'
+        Assert-That ($j.kinds.chain.tickets.id -contains 'S0303') 'an archived cross-repo blocker releases its dependent'
+
+        Assert-Equal $pqRes.briefCode 0 "pq brief exit $($pqRes.briefCode): $($pqRes.brief)"
+        Assert-Equal $pqRes.changes 0 'pq brief fixture files added, removed or changed'
+        $brief = $pqRes.brief
+        $expected = @(
+            'Workers: 1 active | paused', '1: app:S0103 (codex)', "openai: limit reached (reset $($reset.ToString('yyyy-MM-dd HH:mm zzz')))",
+            "app:S0300 | Q: $longQuestion", 'Q: Should the second question be included?', 'DO: Connect the device',
+            'DO: Send the report in chat', 'app:S0301 | DO: Handle the old ticket from the ledger',
+            'Other inbox: 1 device tests, 1 external, 9 dependencies, 5 implemented', 'dev:DEVI-0014 (Approved) -> 2 ticket(s)',
+            'Stalled: 1 ticket(s)', 'app:S0103 (idle 2, ok,', 'Release reviews (recorded): 2',
+            'app/store app | 2.1 (pending), 2.0 (submitted)', 'Phone inbox: watcher running | new 1, processing 0, stale 1',
+            'Collected in '
+        )
+        foreach ($line in $expected) { Assert-That ($brief.Contains($line)) "brief lacks '$line' in:`n$brief" }
+        Assert-Equal ([regex]::Matches($brief, [regex]::Escape($longQuestion)).Count) 1 'duplicate question lines'
+        Assert-Equal ([regex]::Matches($brief, '(?m)^  \S+ \([^\r\n]+\) -> \d+ ticket\(s\)\r?$').Count) 3 'three largest roots'
+        Assert-That ($brief -notmatch 'Old question|Confirm at the desk|3\.0 \(rejected\)|1\.0 \(live\)') 'closed, stale or non-review items in briefing'
 
         $blRes = $byMode['bl']
         Assert-Equal $blRes.sweepCode 0 "block-links -Sweep -DryRun exit $($blRes.sweepCode): $($blRes.sweep)"
@@ -228,10 +296,11 @@ if ($mode -eq 'pq') {
         }
         Assert-That ($blRes.check -match 'released: would move S0201') "check output: $($blRes.check)"
 
-        Assert-Equal (Get-FileHash -LiteralPath (Join-Path $app.path 'PLAN\spec-catalog.jsonl')).Hash $ledgerBefore 'dry-run / inbox must write nothing'
+        Assert-Equal (Get-FileHash -LiteralPath $appLedger).Hash $ledgerBefore 'dry-run / inbox must write nothing'
     }
 }
 finally {
+    if (Get-Variable -Name watcher -ErrorAction Ignore) { $watcher.Dispose() }
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

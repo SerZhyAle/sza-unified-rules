@@ -7,7 +7,7 @@ Read: all 20 canon rule docs at 2026.11.30.2 (stamp coreDigest and 20-entry docD
 DeviceInfo for Android and Wear OS: the Device Information (System Info) sub-applications of FastMediaSorter (phone `SystemInfoActivity`, wear `SystemInfoScreen` and its contributor architecture, plus the battery work of FastMediaSorter S4529; `fastmediasorter_mob_v2.md`) as an independent product with its own release lifecycle, requested by FastMediaSorter S4528. The fourth Android extraction after StreamsPlayer, Tourist and Filler (`streamsplayer_mob.md`, `tourist_mob.md`, `filler_mob.md`). Two installable packages ship from one repository (`phone/` and `wear/`) under one frozen application id (`com.sza.deviceinfo`), with no watch face.
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 

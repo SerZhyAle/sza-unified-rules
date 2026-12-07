@@ -568,7 +568,7 @@ the GLM model itself (`glm-5.3`) and pins Claude Code's `opus`, `sonnet` and `ha
 `ANTHROPIC_DEFAULT_*_MODEL`, because z.ai echoes whatever name it was asked for: left to its own mapping of `opus`,
 the console, the events log and the transcript all say `opus` and nothing shows which GLM model ran. `GET
 https://api.z.ai/api/anthropic/v1/models` lists the names the account accepts; `model` in the record switches it.
-Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order: `gemini` (default `gemini-4-neon-high`) routes grades `0-2` to `gemini-4-hydrogen-low/medium/high`, `3-5` to `gemini-4-neon-low/medium/high`, `6-8` to `gemini-pro-orchestrator-neon`, and `9` to `gemini-pro-orchestrator`; `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-5` to `claude-sonnet-5-5-*` and `6-9` to `claude-opus-5-5-*` and takes tickets once the Google pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 4 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. If a moved `child-failed` pass ended on a quota error in its log tail, `pq` skips `escalateBy` so quota exhaustion never inflates a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
+Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order: `gemini` (default `gemini-4-neon-high`) routes grades `0-2` to `gemini-4-hydrogen-low/medium/high`, `3-5` to `gemini-4-neon-low/medium/high`, `6-8` to `gemini-pro-orchestrator-neon`, and `9` to `gemini-pro-orchestrator`; `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-5` to `claude-sonnet-5-5-*` and `6-9` to `claude-opus-5-5-*` and takes tickets once the Google pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 4 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. Any moved `child-failed` pass whose `statusAfter` is not `Broken` skips `escalateBy` (TASK-FLOW 0.58) so teardown or quota exits after forward progress never inflate a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
 
 **Models the runners use (the owner's rules of 2026-11-19, 2026-11-27 and 2026-11-30).** Each provider contributes its models across the light, medium and hard bands so every pool of the subscription is spent at its grade tier and cascades on quota holds.
 
@@ -664,6 +664,15 @@ the ticket waits for the primary provider's reset via temporary transient hold r
 providers (a free fallback agent may remain idle during the wait). Matched detector text is never stored in holds or
 events.
 
+A full agent is not a spent one (TASK-FLOW 0.57). An agent record may carry `costTier` (`flat`, `subscription` or
+`metered`) and `spilloverFromMaxParallel` (true or false; without it, false for `metered` and true otherwise). An agent
+whose flag is false never takes a ticket that an agent before it in `agentOrder` would take but for its `maxParallel`:
+it is passed over (`agent.fallback` why `spilloverRefused`) and the ticket waits for the busy agent's slot, checked
+again every 30 seconds - unless another agent of the order is free for other work, in which case the worker takes the
+next ticket. A held agent, a stopped one, or one whose level, ceiling or pipeline form keeps it from the ticket hands
+the ticket on as before, so a spent provider still falls through to the next one at once. The worker's line names the
+wait: `claude: no spillover while gemini at maxParallel`.
+
 ### Grades, routes and the rater
 
 A spec's `**Complexity:**` line may carry a grade from 0 to 9 (TASK-FLOW 0.32): 0-3 is `light`, 4-6 `medium`, 7-9 `hard`,
@@ -693,7 +702,8 @@ A grade is written `<digit>[ pinned] - <reason>`; anything else (`5pinned`, `7-9
 
 With `raters` present, a ticket whose line is absent, unrecognised or the capture default is graded once before its pass
 (one worker at a time per ticket; a second one waits and asks nothing):
-the first rater record that answers in time with a valid JSON grade wins, the line becomes
+the first rater record that answers in time with a valid JSON grade wins (`confidence: low` caps the starting grade at 4
+so a thin ticket starts on a cheap first pass that sets the real grade; TASK-FLOW 0.58), the line becomes
 `**Complexity:** <n> - rated by <model> (<confidence>): <reason>`, and `ticket.complexity` (by `rater`) records it. The
 prompt is `rater/RATER_PROMPT.md` beside this guide plus the start of the spec; before the ticket it carries the ladder
 of what each grade launches now - for each grade 0-9 the first agent of `agentOrder` whose route takes it, with its model,
@@ -703,10 +713,11 @@ the grade is written into the spec for good and must not follow a quota that res
 the standard input, so the rater gets no tools and never reads the project. `timeoutSeconds` covers sending the prompt and
 receiving the answer. No valid answer
 from any record leaves the line alone and the ticket runs at the grade 5 (`rater.fail`). The write keeps the file's
-byte-order mark and every line end, and a file that is not UTF-8 is left untouched. A pass that ends `child-failed`,
+byte-order mark and every line end, and a file that is not UTF-8 is left untouched. A pass that ends `child-failed`
+(unless it moved the ticket to a status other than `Broken`, TASK-FLOW 0.58),
 `no-progress` (spelled `no-progress-or-claim-lost` in rows written before TASK-FLOW 0.51) or `timeout`, or leaves the ticket `Broken`, raises a numeric,
 unpinned grade by `escalateBy` (default 2, at most 9; 0 turns it off), so the next pass goes to an agent that takes the
-higher grade. Nothing is raised when the pass changed the grade itself, or ended neutrally: `limit-hit`, `launch-failed`,
+higher grade. Nothing is raised when the pass changed the grade itself, ended `ceiling-hit` (TASK-FLOW 0.56), or ended neutrally: `limit-hit`, `launch-failed`,
 `claim-lost-before-launch`, `provider-error`, or the owner's halt or kill.
 
 `rate-ticket.ps1 -Project <key> -Id <id>` runs the rater by hand and prints the grade (`-Write` writes it,
@@ -804,6 +815,7 @@ the minute line alone. The view only reads: it holds no lock, writes nothing, an
 
 | Command | Shows |
 | --- | --- |
+| `pq brief` | compact development status for chat: live workers, provider limits, full owner questions and actions, inbox counts, the three largest chain roots, the five oldest stalled tickets, recorded release reviews, and phone inbox backlog and watcher state |
 | `pq inbox [-Json]` | what waits for the owner across all projects: one line per kind (count, oldest age, the command that clears it), then the tickets with id, age and note; `BlockByOtherTask` as chain roots |
 | `pq report [-Days n]` | the last n days (7): passes, moved and ok shares, outcomes, ending statuses overall and by agent, entries and exits for owner-waiting statuses, closed without a build per repository (counted from the ledgers), tokens and a list-price estimate by repository, model and outcome, the passes each registered repository's own R0 made outside pq (its `runs-mono.jsonl`, in the same window, counted apart from the pq figures, with any journal that could not be read named), the splits by agent, model, complexity and repository (only where n is at least 5), waiting, occupancy, resources, stops, robot-filed tickets, limits, log health and the open findings; `-Json` for the object |
 | `pq problems [-Days n]` | the open findings only, severity first, each with the events or run rows behind it: `PQ-RACE01` (a lost claim), `PQ-SAFE02` (the robot-filed cap), `PQ-LIMIT01` (a guessed hold longer than six hours), `PQ-THRASH01` (offers that advanced nothing), `PQ-RES03` (a token waited on for 30 minutes), `PQ-XREPO01` (a blocker cycle), `PQ-DATA01` (a log gap or error), `PQ-COST02` (`light` that needed three passes), `PQ-ADOPT01` (a repository far below the median); and a `stale hold:` line for a whole-project hold row whose comment says the project has no ticket queue while it now has one. The registry's `analysis.thresholds`, named by finding id, moves the threshold of `PQ-LIMIT01` (hours, 6), `PQ-THRASH01` (offers, 3; the loop's own bound stays 3 in 24 hours), `PQ-RES03` (minutes, 30), `PQ-COST02` (percent, 30) and `PQ-ADOPT01` (points, 25); a value that is not a number is ignored |
@@ -811,7 +823,13 @@ the minute line alone. The view only reads: it holds no lock, writes nothing, an
 | `pq export [-What runs|events] [-Format jsonl|csv] [-Days n]` | the run rows (default) or the events, to stdout |
 | `pq compare [-By canon|plugin|registryHash|profileHash|agent|model|complexity|repo] [-Days n]` | the run rows split by that field in the order its values first appear, with n, ok share, and a verdict between the last two values: `better` or `worse` at 15 points and n of at least 5 each, else `no evidence` |
 
-They read `runs.jsonl` and the event files - `pq report` also the ticket ledgers and the release ledgers - and compute each time; nothing is filed or written. The finding lifecycle
+The briefing reads local state and shows its collection time. It keeps submitted and pending review versions
+as recorded in the release ledgers and reads the watcher state for the configured phone inbox. The
+[portfolio queue skill](../../../skills/portfolio-queue/SKILL.md#overall-environment-status-from-chat)
+uses the briefing for status requests from chat.
+
+The history reports read `runs.jsonl` and the event files. `pq report` also reads the ticket ledgers and the
+release ledgers. These commands are read-only. The finding lifecycle
 (`finding.open` and `finding.close`), the daily digest and the `from-telemetry` tickets are not built.
 
 Ending statuses count passes, not unique tickets. An unchanged status is neither an entry nor an exit;
@@ -827,14 +845,19 @@ high, never low. A repository prints `not available` with the reason (`no releas
 `ticket ledger not read`) until it keeps a release ledger and has recorded a build; `pq releases` shows which ones do.
 
 **Usage** is read once per launch from the Claude transcript the runner chose by session id, with every file under
-`<session>/subagents/`, each request counted once by its `requestId`; a pass sums its launches (context handoffs too)
-and counts a repeated session once. The list-price estimate uses the dated local snapshot
-`tools/harness/batch/claude-prices.json` (`priceAsOf`), copied from the official Claude API pricing page; nothing is
-fetched at run or report time. It is an estimate, never an invoice: subscription use is not billed at these prices.
-A pass without a transcript (Codex, or a CLI without `--session-id`) shows as no usage (`agy` passes read `input`, `output`, `cacheRead` and `requests` from `transcript_full.jsonl` with `complete=false` and no price); a record without a
-`requestId` or a line that does not parse marks the usage incomplete; a model missing from the snapshot, fast mode, a
-cache write without its 5-minute / 1-hour split or an unknown inference region leaves the pass unpriced. Each of these is
-counted and printed as unknown, never as zero. Rows written before 2026-11-12 carry none of these fields.
+`<session>/subagents/`, each request counted once by its `requestId` (falling back to `message.id` or
+`(timestamp, model, output_tokens)` with `complete=false` when `requestId` is absent, such as Z.AI transcripts); a
+pass sums its launches (context handoffs too) and counts a repeated session once. The list-price estimate uses the dated
+local snapshot `tools/harness/batch/model-prices.json` (`priceAsOf`, alongside `claude-prices.json`), covering Claude,
+OpenAI/Codex, Google Gemini 4 and Z.AI/Mistral GLM-5 models copied from provider pricing pages; nothing is fetched at
+run or report time. It is an estimate, never an invoice: subscription use is not billed at these prices.
+Codex rollouts (`tokens` from the rollout file), `agy` transcripts (`input`, `output`, `cacheRead` and `requests` from
+`transcript_full.jsonl`) and Mistral Vibe ACP logs (`[vibe] USAGE {...}` footer from `vibe-acp-pass.ps1`) carry
+`complete=false` and are priced when every observed model and needed token rate exists in the snapshot; a pass without a
+transcript or footer shows as no usage, a corrupt or unattributable record marks the usage incomplete and leaves cost
+unknown, and a model missing from the snapshot, fast mode, a cache write without its split or an unknown inference
+region leaves the pass unpriced. Each of these is counted and printed as unknown, never as zero. Rows written before
+2026-11-12 carry none of these fields.
 
 A repository's own queue stop works on the portfolio too. While its shared stop file (`temp/STOP-SPEC-QUEUE`, written by
 its `rs` or by a release freeze) exists, `pq` takes no ticket there and `PQ Dry-run` prints `skip <key> - stopped`; it
@@ -859,7 +882,7 @@ The portfolio root is `SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`.
 | `runs.jsonl` | one row per pass: run, pass, repository, ticket, status before and after, exit code, seconds, outcome; the rule or setting versions it ran under (`canon`, `plugin`, `registryHash`, `profileHash`) |
 | `log\events-<UTC day>.<writer>.jsonl` | every step as an event, for the newest 14 days |
 | `log\archive\events-<UTC day>.zip` | the older days, one zip per day; every `pq` reader reads them too |
-| `run\xrepo-said.json`, `run\thrash-said.json` | what the log last said of a blocked or a held ticket, so it is not said again |
+| `run\xrepo-said.json`, `run\thrash-said.json`, `run\quarantine.json` | what the log last said of a blocked or a held ticket, and persistent thrash quarantine state + release cutoffs (TASK-FLOW 0.59) |
 
 File two is `PLAN/RELEASE_QUEUE.md` inside each repository. The repository's own runner keeps its rows for these passes as
 instance `pq<k>` (`runs-pq<k>.jsonl`), so they show up in the repository's monitor as one more instance.
@@ -888,8 +911,8 @@ environment values or keys.
 | `StampMissing` on register | the repository has not adopted the canon - run `adopt-canon` there first |
 | `start` waits and `Next: none` | no enabled repository offers a ticket: `PQ Dry-run`, then check `enabled`, a `hold` section in either file, and that the ticket is not leased by a manual session |
 | the order is not what the file says | `PQ Dry-run` prints the rule behind each pick and `PQ Doctor` lists bad rows; a repository named only by `<key>:<id>` rows offers just those tickets |
-| a ticket is passed over | it did not move last time and stays dropped until its status, `updated` or spec file changes; or its offers of the last 24 hours advanced nothing (`held <key>:<id>` in `PQ Dry-run`); or another worker holds the repository; or its `Blocker: <key>:<id>` is not released (the worker printed `waits on`) |
-| an agent gets no work | it is held after its usage limit (`holds\<agent>.json`, until the reset time, or probed by one pass after `limitPollMinutes`), at its `maxParallel`, its `levels` exclude the ticket, its `routes` stop below the ticket's grade (`aboveCeiling`), or the repository has no command file for it |
+| a ticket is passed over | it did not move last time and stays dropped until its status, `updated` or spec file changes; or its offers of the last 24 hours advanced nothing (`held <key>:<id>` in `PQ Dry-run`); or it entered persistent thrash quarantine (2nd thrash in 7 days, 3 consecutive unmoved `no-progress` passes, or >90 unmoved minutes in 7 days: robot self-writes never lift it; edit the spec body, run `pq release <key>:<id>`, or run `pq start -Ticket <key>:<id>`); or another worker holds the repository; or its `Blocker: <key>:<id>` is not released (the worker printed `waits on`) |
+| an agent gets no work | it is held after its usage limit (`holds\<agent>.json`, until the reset time, or probed by one pass after `limitPollMinutes`), at its `maxParallel`, its `levels` exclude the ticket, its `routes` stop below the ticket's grade (`aboveCeiling`), the repository has no command file for it, or its `spilloverFromMaxParallel` is false while an agent before it is full (`spilloverRefused`) |
 | a new repository did not join | the worker printed `not joined: <why>` once; fix that and the next scan, within ten minutes, picks it up. Registered but disabled: set a top-level `permissionMode` in `repos.json` |
 | `start` exits 3 at once | a previous `STOP` is still draining live workers - wait for them to leave |
 | refuses unattended work | the repository has no `permissionMode` - register it again with `-PermissionMode`, or set it in `repos.json` |

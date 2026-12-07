@@ -925,9 +925,11 @@ Public Class PortfolioState
     ' Outcomes that count as idle when the repository's profile (runner.idleOutcomes) does not say, and the three that
     ' are neutral: a run that ended on the account's usage limit, a claim lost before the launch and a failed launch say
     ' nothing about the ticket, so the walk steps over them (TASK-FLOW rule 24).
-    Private Shared ReadOnly IdleDefaultOutcomes As String() = {"ok", "timeout", "claim-lost", "no-progress", "no-progress-or-claim-lost"}
+    Private Shared ReadOnly IdleDefaultOutcomes As String() = {"ok", "timeout", "ceiling-hit", "claim-lost", "no-progress", "no-progress-or-claim-lost"}
     ' One outcome under two spellings (TASK-FLOW 0.51): a set that names either counts both.
     Private Shared ReadOnly IdleUnmovedSpellings As String() = {"no-progress", "no-progress-or-claim-lost"}
+    ' A runner's stop of a child that worked the ticket (TASK-FLOW 0.56 item F): a set that names timeout counts ceiling-hit.
+    Private Shared ReadOnly IdleCeilingKin As String() = {"timeout", "ceiling-hit"}
     Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed"}
     Private Shared ReadOnly IdleParkedStatuses As String() = {"BlockQuestions", "BlockExternal", "BlockByOtherTask"}
     ' The lift (_idle-runs.ps1 Test-IdleRunLifted): a spec file written more than this long after the newest counted run
@@ -970,6 +972,7 @@ Public Class PortfolioState
             Dim outcomes As String() = If(prof.IdleOutcomes, IdleDefaultOutcomes)
 
             If outcomes.Intersect(IdleUnmovedSpellings).Any() Then outcomes = outcomes.Union(IdleUnmovedSpellings).ToArray()
+            If outcomes.Contains(IdleCeilingKin(0)) Then outcomes = outcomes.Union(IdleCeilingKin).ToArray()
 
             Dim runsDir = ResolveRepoFile(repoPath, runsRel)
             If runsDir = "" OrElse Not Directory.Exists(runsDir) Then Return result
@@ -1251,7 +1254,7 @@ Public Class PortfolioState
         Select Case If(outcome, "").ToLowerInvariant()
             Case "limit-hit", "claim-lost-before-launch", "launch-failed"
                 Return "neutral"
-            Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "claim-lost", "halted"
+            Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "ceiling-hit", "claim-lost", "halted"
                 Return "warning"
             Case Else
                 Return "danger"

@@ -16,7 +16,7 @@ co-ships a **separate companion program** in every channel, and it is where the 
 failure-mode list** and the **frozen-anchor-vs-visible-name decoupling** were learned.
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
-> and append nothing under `history/` either: those files are frozen ([the rules of that folder](history/README.md))
+> and append nothing under `history/` either: those files are frozen
 > and are not reading for a task. A delta the core absorbed, a candidate that was applied or refused and a
 > question that was answered are deleted here.
 

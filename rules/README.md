@@ -74,7 +74,7 @@ SECURITY_AND_PRIVACY / SUPPORT_AND_FEEDBACK / SITE_CONFIGURATION / PROMOTION.**
 > active repos through 2026-07-27, then moved out of the site repository into its own home so it can be
 > installed rather than pointed at. `contrib/` keeps the per-project facts records (overlay facts, channel
 > rows, open project-specific questions) - read a project's facts record before working in that repo;
-> `contrib/history/` is frozen and is not reading for a task. Neighbouring kits
+> `contrib/history/` is a frozen local archive, excluded from the published repository, and is not read for a task. Neighbouring kits
 > these docs cross-reference and must not duplicate: the web style kit in the `sza.od.ua` repo, and the
 > `universal-agent-kit` repo (a public, scrubbed AI-usage distillation).
 
@@ -121,7 +121,7 @@ in this folder, is the live map of adoption - `tools/check-compliance.ps1` reads
 - **Surveying a new project:** copy `contrib/TEMPLATE.md`, fill it against the repo with evidence, dedupe
   against the existing records, and fold only owner-approved universal deltas into the core.
 - **A project's record is one file.** `contrib/<project>.md` holds the current facts, is edited in place and
-  is delivered by the plugin version like a rule change. `contrib/history/` is frozen.
+  is delivered by the plugin version like a rule change. `contrib/history/` is a frozen local archive and is not published.
 - **A channel-specific trap goes into the skill reference, not into a rule doc.** A console quirk, a form's field
   order, a word a store flags, a runner's default: its home is the reference of the skill that runs that channel
   (`skills/<skill>/references/`), which is outside the digest. The rule doc keeps the rule and one pointer, so a lesson
@@ -129,10 +129,9 @@ in this folder, is the live map of adoption - `tools/check-compliance.ps1` reads
 
 ## Adopting on a new project
 
-The ordered runbook now lives in its own doc: **[NEW_PROJECT_CHECKLIST.md](NEW_PROJECT_CHECKLIST.md)**.
-It sequences the skeleton, the overlay, the version/changelog flow, the engineering and testing
-discipline, the git/release conventions, the product surfaces, and the frozen-anchor reservation - each
-step linking the doc that owns it. Start there rather than re-deriving the steps here.
+Start with [NEW_PROJECT_CHECKLIST.md](NEW_PROJECT_CHECKLIST.md).
+The runbook covers project setup, overlay selection, versioning and changelog, engineering and testing,
+Git and release, product surfaces, and frozen anchors. Each step links to the relevant rule.
 
 ## House style
 

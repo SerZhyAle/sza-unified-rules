@@ -269,7 +269,7 @@ $results | ForEach-Object {
 
 Write-Host ''
 Write-Host ('Summary: {0} OK, {1} WARN, {2} FAIL' -f
-    (($results | Where-Object level -eq 'OK').Count),
+    (@($results | Where-Object level -eq 'OK').Count),   # @(..): 0 or 1 OK row has no .Count under strict mode
     $warnCount,
     $errCount
 ) -ForegroundColor Cyan

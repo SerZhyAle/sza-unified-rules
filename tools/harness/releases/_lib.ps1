@@ -464,21 +464,24 @@ function Get-RlClosedSinceBuild {
 function Get-RlSnapshot {
     # Everything a reader shows, from the three source files. History rows that name a key channels.json does
     # not declare are kept under that key as a manual channel: the history is never dropped for a config change.
-    param([Parameter(Mandatory)][string]$Dir)
+    param([Parameter(Mandatory)][string]$Dir, [switch]$ChannelsOnly)
     $exists = Test-Path -LiteralPath $Dir -PathType Container
     $ch = Read-RlChannels $Dir
-    $bu = Read-RlBuilds $Dir
+    $builds = [object[]]@(if (-not $ChannelsOnly) { (Read-RlBuilds $Dir).builds })
     $hi = Read-RlHistory $Dir
     $channels = [System.Collections.Generic.List[object]]::new()
-    foreach ($c in $ch.channels) { $channels.Add($c) }
+    $known = [System.Collections.Generic.HashSet[ValueTuple[string,string]]]::new()
+    foreach ($c in $ch.channels) {
+        $channels.Add($c)
+        $null = $known.Add([ValueTuple[string,string]]::new($c.key, $c.package))
+    }
     foreach ($e in $hi.events) {
         $k = [string]$e.event.key
         $p = [string]$e.event.package
-        if (@($channels | Where-Object { $_.key -ceq $k -and $_.package -ceq $p }).Count -gt 0) { continue }
+        if (-not $known.Add([ValueTuple[string,string]]::new($k, $p))) { continue }
         $channels.Add([pscustomobject]@{ key = $k; channel = 'manual'; kind = 'manual'; package = $p; title = 'not declared in channels.json'; declared = $false; spec = $null })
     }
     $states = [object[]]@($channels | ForEach-Object { Get-RlChannelState -Channel $_ -Events $hi.events })
-    $builds = [object[]]@($bu.builds)
     $warnings = [System.Collections.Generic.List[string]]::new()
     foreach ($w in $ch.errors) { $warnings.Add($w) }
     foreach ($w in $hi.warnings) { $warnings.Add($w) }
@@ -490,7 +493,7 @@ function Get-RlSnapshot {
         packageTitles    = $ch.packageTitles
         builds           = $builds
         channels         = $states
-        unpublished      = [object[]]@(Get-RlUnpublished -Builds $builds -States $states)
+        unpublished      = [object[]]@(if (-not $ChannelsOnly) { Get-RlUnpublished -Builds $builds -States $states })
         events           = $hi.events.Count
         warnings         = $warnings.ToArray()
     }
