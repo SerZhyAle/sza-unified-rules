@@ -29,9 +29,11 @@
       -Check  -Id <waiting> [-Was <status>]
               Release one waiting ticket of THIS repository if nothing holds it any more. A session that removed a
               Blocker: token by hand (the dependency ended for a reason no status shows) runs this.
-      -Sweep  [-AllRepos]
+      -Sweep  [-AllRepos] [-CheckExternal]
               Every BlockByOtherTask ticket of this repository (or of every registered repository): write the
-              missing back-links, then -Check it. How tickets blocked before rule 69 join it.
+              missing back-links, then -Check it. How tickets blocked before rule 69 join it. With
+              -CheckExternal, also run check-external-blocks.ps1 to re-check BlockExternal store/PR waits
+              (omitted by default so normal sweeps stay offline).
 
     -DryRun reports what would be written or moved and changes nothing.
 
@@ -53,6 +55,7 @@ param(
     [string] $Id,
     [string] $Was,
     [switch] $AllRepos,
+    [switch] $CheckExternal,
     [switch] $DryRun,
     [switch] $Help
 )
@@ -63,6 +66,10 @@ if ($Help) { Show-SzaHelp $PSCommandPath; exit 0 }
 $modes = @($Link, $Release, $Check, $Sweep | Where-Object { $_ })
 if ($modes.Count -ne 1) {
     Write-Host 'block-links.ps1: give exactly one of -Link, -Release, -Check, -Sweep (see -Help).' -ForegroundColor Red
+    exit 2
+}
+if ($CheckExternal -and -not $Sweep) {
+    Write-Host 'block-links.ps1: -CheckExternal is only valid with -Sweep (see -Help).' -ForegroundColor Red
     exit 2
 }
 if (-not $Sweep -and -not $Id) {
@@ -549,12 +556,35 @@ if ($Sweep -and $AllRepos) {
             if ($LASTEXITCODE -ne 0) { $rc = 1 }
         } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile }
     }
+    if ($CheckExternal) {
+        $extTool = Join-Path $PSScriptRoot 'check-external-blocks.ps1'
+        $extSplat = @{ AllRepos = $true }
+        if ($DryRun) { $extSplat['DryRun'] = $true }
+        $global:LASTEXITCODE = 0
+        & $extTool @extSplat
+        if ($LASTEXITCODE -ne 0) { $rc = 1 }
+    }
     exit $rc
 }
 
 if ($Link) { exit (Invoke-BlLink $Id $Was) }
 if ($Release) { exit (Invoke-BlRelease $Id) }
-if ($Sweep) { exit (Invoke-BlSweep) }
+if ($Sweep) {
+    $rc = Invoke-BlSweep
+    if ($CheckExternal) {
+        $extTool = Join-Path $PSScriptRoot 'check-external-blocks.ps1'
+        $extSplat = @{}
+        if ($DryRun) { $extSplat['DryRun'] = $true }
+        $saved = $env:SZA_PROJECT_ROOT
+        try {
+            $env:SZA_PROJECT_ROOT = $script:SelfRoot
+            $global:LASTEXITCODE = 0
+            & $extTool @extSplat
+            if ($LASTEXITCODE -ne 0) { $rc = 1 }
+        } finally { $env:SZA_PROJECT_ROOT = $saved }
+    }
+    exit $rc
+}
 if ($Check) {
     $res = Invoke-BlCheck $Id $Was
     $color = switch ($res.state) { 'released' { 'Green' } 'held' { 'Gray' } 'not-blocked' { 'Gray' } default { 'Yellow' } }

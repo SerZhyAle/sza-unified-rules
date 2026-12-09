@@ -193,6 +193,13 @@ shows the filled text. Never tick "tested with winget install locally" if you di
 SmartScreen, sandbox install), URLValidation, DefenderScan. Then `Validation-Completed` and a human moderator
 queue - hours to days, with extra scrutiny for first-time publishers.
 
+When a `BlockExternal` ticket waits on a `winget-pkgs` PR, never check only whether the PR is still open or merged:
+read its state and labels with `gh pr view <n> -R microsoft/winget-pkgs --json state,labels`, or run
+`spec_catalog/check-external-blocks.ps1 [-AllRepos] [-DryRun]` (or `spec_catalog/block-links.ps1 -Sweep -AllRepos
+-CheckExternal`). Open PRs with `Needs-Author-Feedback` or `Validation-*-Failed` / `Validation-*-Error` (as well as
+closed unmerged PRs) are waiting on the author, not the moderator - the tool records the failure in the spec and moves
+the ticket back to `Partial`.
+
 **Recovery**: patch the existing PR branch; never re-run `wingetcreate submit`, which opens a second PR.
 Cloning a fork of winget-pkgs is multi-GB, so use a partial clone with sparse-checkout:
 

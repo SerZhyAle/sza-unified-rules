@@ -57,6 +57,7 @@ action when they ask for it.
 | keep a worker on one project only | `pq start -Repo <key>` - hand the command to the owner |
 | which providers work, in what order, who is out of limit | `pq agents` (and `-Order codex,claude`, `-Release <provider>`) |
 | which version was built last, what each channel carries, what is in review, what was built and never published | `pq releases` (every project's release ledger, read-only; `-Repo <key>` for one, `-Json` for PQShell's Releases tab). It shows what the projects recorded - a fresh channel reading is `release-ledger probe` in that project |
+| whether `BlockExternal` tickets waiting on winget PRs, Partner Center, or Play reviews now need author action | `spec_catalog/check-external-blocks.ps1 -AllRepos [-DryRun]` (or `spec_catalog/block-links.ps1 -Sweep -AllRepos -CheckExternal`), which records actionable rejections in the spec and moves them to `Partial` |
 | is the setup sound | `pq doctor` (a `WARN stamp - stale since <version>` is a stamp behind the canon, a `WARN trust` a workspace Claude Code has not trusted under its exact key), `pq list` (`hold=queue` is a hold row in `PORTFOLIO_QUEUE.md`, `hold=true` the registry flag, `true+queue` both) |
 
 ## Run one ticket or one project

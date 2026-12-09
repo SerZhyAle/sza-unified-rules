@@ -155,7 +155,7 @@ for the API upload, track, declarations and review alongside the [release](../re
 [section 8](references/google-play.md#8-publishing-a-release-through-play-console-claude-in-chrome) when publishing
 through Play Console in the owner's signed-in Chrome.
 
-The five rules that decide most outcomes:
+The six rules that decide most outcomes:
 
 - **The application id freezes at the create-app form, not at the first upload.** The form asks for the package name and
   checks its availability; the id is bound to the account from that click. Decide it in the repository before opening the
@@ -171,6 +171,13 @@ The five rules that decide most outcomes:
 - **Run the Wear OS splash gate before uploading a watch bundle.** For any Android repo with a module declaring
   `android.hardware.type.watch`, run [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) and stop on exit 1
   (Wear App Quality requirement WO-V15, "Missing app icon in splash screen").
+- **Prove every Wear OS screen and state on both round shapes before upload.** For every Wear OS artifact, pass the
+  blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) walk on glass on the store flavor at default font size on
+  both `192 dp` and `227 dp` round displays (mid-gesture included): every screen and every reachable state (modes behind
+  a switch, locked or overlay states, secondary tiles, and the longest shipped languages), keeping one capture per state
+  plus an explicit walked list in the release record - a walk recorded without that list counts as not run and stops
+  the upload (see [release](../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2 and
+  [google-play.md](references/google-play.md#7-publishing-a-release-through-the-api)).
 
 ---
 
@@ -190,7 +197,10 @@ The five rules that decide most outcomes:
   a VR store) is `confirm`ed by hand with its URL. Then `release-ledger probe`: it reads each channel and records only
   what changed, so a `submitted` leg turns `live` when the channel shows it - except Google Play, whose probe
   prints the track and its release lifecycle and records nothing: a Play version is `confirm`ed `live` by hand
-  with the public store page as `-Url`. Put the coverage-gate result into the note of the first event.
+  with the public store page as `-Url`. `release-ledger probe` records open winget PRs carrying
+  `Needs-Author-Feedback` or `Validation-*-Failed`/`-Error` as `rejected`; run
+  `spec_catalog/check-external-blocks.ps1` to re-check `BlockExternal` store/PR waits (winget PRs, Partner Center
+  `*Failed`, Play `NOT_APPROVED`) and move actionable rejections back to `Partial`. Put the coverage-gate result into the note of the first event.
 
 ## New product - the one-time path
 

@@ -355,7 +355,17 @@ release.
    the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any module declaring
    `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any
    Wear OS bundle (exit 1 stops the upload on WO-V15 violations; for visual frame proof without a full build, use the
-   resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`). Identify the
+   resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), and pass the
+   blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) round-shape walk on glass for every Wear OS artifact:
+   store flavor (minified release build), default font size, both round sizes (`192 dp` and `227 dp`), mid-gesture
+   included, covering every screen and every reachable state (modes behind a switch, locked or overlay states,
+   secondary tiles, and the longest shipped languages) with one capture per state and an explicit walked
+   screen-and-state list recorded as evidence; a walk recorded without that list counts as not run and stops the
+   upload (see [release](../../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2).
+   Before uploading any bundle, require a passing per-module device walk on universal APKs built from the signed release AABs
+   (update over published build, clean-install first launch, every activity, and main data flows - never debug builds
+   alone; see [release](../../release/SKILL.md) Phase 2 and
+   [RELEASE_AND_DISTRIBUTION.md](../../../rules/RELEASE_AND_DISTRIBUTION.md) §2). Identify the
    exact signed AAB and localized release notes from the release's own sources. A missing input or an unproven check
    stops the upload.
 2. **Bind access and check the publisher.** Use a service account authorized to upload and commit for every target app.
@@ -425,7 +435,9 @@ phone `production`, `wear:production`, 13 listing languages, new graphics, and t
 20 changes, plus the watch face in its own console app in the same sitting.
 
 Apply the same [release](../../release/SKILL.md) pre-flight and `GOOGLE-PLAY` rules as section 7: bind the exact release
-and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any Wear `.aab`,
+and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) and complete the blocking
+`GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) every-state round-shape walk on `192 dp` and `227 dp` with
+per-state captures and a walked screen-and-state list before uploading any Wear `.aab`,
 serialize against any concurrent API edit (`GOOGLE-PLAY` rule 19 / section 8A), navigate the
 console UI instead of guessing URLs, and read typed field values back before saving (section 3).
 

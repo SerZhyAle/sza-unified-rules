@@ -134,6 +134,108 @@ function ConvertFrom-RlWingetVersions {
     return [object[]]@(Sort-RlVersions $out.ToArray())
 }
 
+function Get-RlWingetActionLabels {
+    param([AllowNull()]$Labels)
+    $out = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($l in @($Labels)) {
+        if ($null -eq $l) { continue }
+        $name = if ($l -is [string]) { $l.Trim() } else { ([string](Get-RlProp $l 'name')).Trim() }
+        if (-not $name) { continue }
+        if ($name -match '(?i)^(?:Needs-Author-Feedback|Validation-.*-(?:Failed|Error))$') {
+            if ($seen.Add($name)) { $out.Add($name) }
+        }
+    }
+    return [string[]]$out.ToArray()
+}
+
+function ConvertFrom-RlWingetPrState {
+    # gh pr view <n> -R microsoft/winget-pkgs --json state,labels,url,title
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Json, [int]$PrNumber = 0)
+    $labelRef = if ($PrNumber -gt 0) { "winget-pkgs PR#$PrNumber" } else { 'winget-pkgs PR' }
+    $mk = {
+        param([bool]$Ok, [bool]$ActionRequired, [bool]$Merged, [string]$Outcome, [string]$State,
+            [string[]]$ActionLabels, [string[]]$AllLabels, [string]$Url, [string]$Title, [string]$Reason)
+        return [pscustomobject]@{
+            ok             = $Ok
+            actionRequired = $ActionRequired
+            merged         = $Merged
+            outcome        = $Outcome
+            state          = $State
+            actionLabels   = [string[]]@($ActionLabels)
+            allLabels      = [string[]]@($AllLabels)
+            url            = $Url
+            title          = $Title
+            reason         = $Reason
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Json)) {
+        return (& $mk $false $false $false 'unverified' '' @() @() '' '' "$labelRef returned no JSON")
+    }
+    try { $pr = ConvertFrom-RlJson $Json } catch {
+        return (& $mk $false $false $false 'unverified' '' @() @() '' '' "$labelRef JSON does not parse")
+    }
+    if ($pr -is [System.Array]) { $pr = @($pr | Where-Object { $null -ne $_ }) | Select-Object -First 1 }
+    if ($null -eq $pr) {
+        return (& $mk $false $false $false 'unverified' '' @() @() '' '' "$labelRef returned empty data")
+    }
+    $state = ([string](Get-RlProp $pr 'state')).Trim().ToUpperInvariant()
+    $url = [string](Get-RlProp $pr 'url')
+    $title = [string](Get-RlProp $pr 'title')
+    $rawLabels = @(Get-RlProp $pr 'labels')
+    $allList = [System.Collections.Generic.List[string]]::new()
+    $seenAll = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($l in $rawLabels) {
+        if ($null -eq $l) { continue }
+        $nm = if ($l -is [string]) { $l.Trim() } else { ([string](Get-RlProp $l 'name')).Trim() }
+        if ($nm -and $seenAll.Add($nm)) { $allList.Add($nm) }
+    }
+    $allLabels = [string[]]$allList.ToArray()
+    $actionLabels = [string[]]@(Get-RlWingetActionLabels $rawLabels)
+
+    if ($state -ceq 'MERGED') {
+        return (& $mk $true $false $true 'merged' $state $actionLabels $allLabels $url $title "$labelRef merged")
+    }
+    if ($state -ceq 'CLOSED') {
+        $tail = if ($actionLabels.Count -gt 0) { " (labels: $($actionLabels -join ', '))" } else { '' }
+        return (& $mk $true $true $false 'action-required' $state $actionLabels $allLabels $url $title "$labelRef closed without merge$tail")
+    }
+    if ($state -ceq 'OPEN') {
+        if ($actionLabels.Count -gt 0) {
+            return (& $mk $true $true $false 'action-required' $state $actionLabels $allLabels $url $title "$labelRef requires author action (labels: $($actionLabels -join ', '))")
+        }
+        return (& $mk $true $false $false 'waiting' $state $actionLabels $allLabels $url $title "$labelRef open, awaiting review")
+    }
+    return (& $mk $false $false $false 'unverified' $state $actionLabels $allLabels $url $title "unexpected PR state '$state'")
+}
+
+function Invoke-RlProbeWingetPr {
+    param([Parameter(Mandatory)][int]$PrNumber)
+    if ($PrNumber -le 0) {
+        return [pscustomobject]@{
+            ok = $false; actionRequired = $false; merged = $false; outcome = 'unverified'; state = ''
+            actionLabels = [string[]]@(); allLabels = [string[]]@(); url = ''; title = ''
+            reason = "invalid PR number '$PrNumber'"
+        }
+    }
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        return [pscustomobject]@{
+            ok = $false; actionRequired = $false; merged = $false; outcome = 'unverified'; state = ''
+            actionLabels = [string[]]@(); allLabels = [string[]]@(); url = ''; title = ''
+            reason = 'gh is not on PATH'
+        }
+    }
+    $out = & gh pr view $PrNumber -R microsoft/winget-pkgs --json 'state,labels,url,title' 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        return [pscustomobject]@{
+            ok = $false; actionRequired = $false; merged = $false; outcome = 'unverified'; state = ''
+            actionLabels = [string[]]@(); allLabels = [string[]]@(); url = ''; title = ''
+            reason = "gh pr view failed: $(Get-RlFirstLine $out)"
+        }
+    }
+    return (ConvertFrom-RlWingetPrState -Json (@($out) -join "`n") -PrNumber $PrNumber)
+}
+
 function ConvertFrom-RlWingetPulls {
     # Open pull requests whose title names the identifier: "New version: SZA.App version 26.1117.1450".
     param([Parameter(Mandatory)][string]$Json, [Parameter(Mandatory)][string]$Id)
@@ -145,7 +247,10 @@ function ConvertFrom-RlWingetPulls {
         $m = [regex]::Matches($title, '(?<![\w.])(\d+(?:\.\d+)+)(?![\w.])')
         if ($m.Count -eq 0) { continue }
         $n = [string](Get-RlProp $p 'number')
-        $out.Add((New-RlObservation -Version $m[$m.Count - 1].Value -State 'submitted' -Ref "PR#$n" -Url ([string](Get-RlProp $p 'url')) -Note 'winget-pkgs pull request open'))
+        $actionLabels = @(Get-RlWingetActionLabels (Get-RlProp $p 'labels'))
+        $prState = if ($actionLabels.Count -gt 0) { 'rejected' } else { 'submitted' }
+        $prNote = if ($actionLabels.Count -gt 0) { "winget-pkgs pull request requires author action ($($actionLabels -join ', '))" } else { 'winget-pkgs pull request open' }
+        $out.Add((New-RlObservation -Version $m[$m.Count - 1].Value -State $prState -Ref "PR#$n" -Url ([string](Get-RlProp $p 'url')) -Note $prNote))
     }
     return [object[]]$out.ToArray()
 }
@@ -174,7 +279,7 @@ function Invoke-RlProbeWinget {
         if (-not $All -and $versions.Count -gt 0) { $versions = @($versions[-1]) }
         foreach ($v in $versions) { $observed.Add($v) }
     }
-    $pulls = & gh pr list -R microsoft/winget-pkgs --state open --search "$id in:title" --json 'number,title,url' --limit 20 2>&1
+    $pulls = & gh pr list -R microsoft/winget-pkgs --state open --search "$id in:title" --json 'number,title,url,labels' --limit 20 2>&1
     if ($LASTEXITCODE -eq 0) { foreach ($p in @(ConvertFrom-RlWingetPulls -Json (@($pulls) -join "`n") -Id $id)) { $observed.Add($p) } }
     return (New-RlProbeResult -Ok $true -Observed @($observed.ToArray()))
 }
@@ -410,6 +515,30 @@ function Invoke-RlProbePlay {
     }
     if (-not $lifecycleOk -and -not $trackOk) { return (New-RlProbeResult -Ok $false -Reason ($failed -join '; ')) }
     return (New-RlProbeResult -Ok $true -Diagnostics $diag.ToArray())
+}
+
+function Invoke-RlProbePlayLifecycle {
+    # Edit-free plain GET of tracks/<track>/releases: opens no transient edit and needs no Play lock.
+    param($Spec)
+    $appId = [string](Get-RlProp $Spec 'id')
+    if (-not $appId) { return (New-RlProbeResult -Ok $false -Reason 'no applicationId (id) in channels.json') }
+    if (-not (Test-RlApplicationId $appId)) { return (New-RlProbeResult -Ok $false -Reason "'$appId' in channels.json is not an application id") }
+    $track = [string](Get-RlProp $Spec 'track'); if (-not $track) { $track = 'production' }
+    $keyFile = [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
+    if (-not $keyFile -or -not (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+        return (New-RlProbeResult -Ok $false -Reason 'no Play Developer API credential (SZA_PLAY_SERVICE_ACCOUNT_JSON names no file)')
+    }
+    $base = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$appId"
+    try { $token = Get-RlGoogleAccessToken -KeyFile $keyFile -Scope 'https://www.googleapis.com/auth/androidpublisher' }
+    catch { return (New-RlProbeResult -Ok $false -Reason 'the service account token request was refused') }
+    $h = @{ Authorization = "Bearer $token" }
+    try {
+        $lc = Invoke-RestMethod -Method Get -Uri "$base/tracks/$track/releases" -Headers $h -TimeoutSec 25
+        $rows = @(ConvertFrom-RlPlayLifecycle -Response $lc -TrackName $track -AppId $appId)
+        return (New-RlProbeResult -Ok $true -Diagnostics $rows)
+    } catch {
+        return (New-RlProbeResult -Ok $false -Reason "the Play API did not return the release lifecycle of track '$track'")
+    }
 }
 
 # ---- Chrome Web Store, Edge Add-ons, VS Code Marketplace (public endpoints, live version only) ----

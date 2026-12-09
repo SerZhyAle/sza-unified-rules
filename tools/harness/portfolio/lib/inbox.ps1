@@ -35,7 +35,7 @@
 $script:PqInboxKinds = [ordered]@{
     questions = @{ status = 'BlockQuestions';    clear = '/spec-quiz <key>:<id>' }
     tests     = @{ status = 'BlockNeedUserTest'; clear = '/spec-to-audit <key>:<id> (Sweep mode - run the recorded manual check)' }
-    outside   = @{ status = 'BlockExternal';     clear = 'the outside party named in the note - no pq command' }
+    outside   = @{ status = 'BlockExternal';     clear = 'the outside party named in the note (re-check store/PR waits with spec_catalog/check-external-blocks.ps1 -AllRepos)' }
     chain     = @{ status = 'BlockByOtherTask';  clear = 'pq release <root>, or the root''s own status moves' }
     unbuilt   = @{ status = 'Implemented';       clear = '/spec-to-audit <key>:<id> (audit to Verified)' }
 }

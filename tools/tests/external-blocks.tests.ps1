@@ -1,0 +1,333 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    Fast tests for BlockExternal re-checks and winget PR action-label inspection (CANONR-0381).
+
+      1. ConvertFrom-RlWingetPrState & ConvertFrom-RlWingetPulls: OPEN waiting vs Validation-Guide alone vs
+         Needs-Author-Feedback / Validation-*-Failed / Validation-*-Error, CLOSED unmerged, MERGED, bad JSON.
+      2. Get-ExtBlockTargets: winget PR refs, winget-only in-flight fallback, Store Partner Center vs manual
+         staging exclusion, Google Play URL & channels.json track resolution.
+      3. Test-ExtStoreSubmissionAction & Test-ExtPlayLifecycleAction: *Failed vs version mismatch vs Published;
+         NOT_APPROVED vs IN_REVIEW mitigation vs unverified.
+      4. End-to-end check-external-blocks.ps1 over a throwaway repository with SZA_EXT_BLOCKS_STUB (-DryRun -Json
+         leaves files byte-identical; apply moves actionable failures to Partial with spec notes + CRLF kept).
+      5. block-links.ps1 -Sweep -AllRepos -CheckExternal across a two-repo throwaway portfolio registry (plain
+         -Sweep leaves BlockExternal untouched; -Check -CheckExternal exits 2; -Sweep -AllRepos -CheckExternal
+         releases BlockByOtherTask and moves actionable BlockExternal to Partial).
+
+    Everything uses throwaway folders and stub files; no network and no real repository.
+    Takes -KeepScratch to leave the throwaway folder for inspection.
+#>
+[CmdletBinding()]
+param([switch]$KeepScratch)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$SourceRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent)
+$specCatalog = Join-Path $SourceRoot 'tools/harness/spec_catalog'
+$checkExt = Join-Path $specCatalog 'check-external-blocks.ps1'
+$blockLinks = Join-Path $specCatalog 'block-links.ps1'
+$pwshExe = [Environment]::ProcessPath
+if (-not $pwshExe -or -not (Test-Path -LiteralPath $pwshExe)) { $pwshExe = 'pwsh' }
+
+function Invoke-HarnessCli([string]$ScriptPath, [hashtable]$Arguments = @{}, [string[]]$Switches = @()) {
+    # Run in-process (child script scope; exit ends only the called script) so the suite stays in the fast tier.
+    $splat = @{}
+    foreach ($k in $Arguments.Keys) { $splat[$k] = $Arguments[$k] }
+    foreach ($s in $Switches) { $splat[$s] = $true }
+    $global:LASTEXITCODE = 0
+    $out = & $ScriptPath @splat *>&1
+    $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+    return [pscustomobject]@{ code = $code; text = (@($out | ForEach-Object { "$_" }) -join "`n") }
+}
+
+$run = 0; $passed = 0; $failed = 0
+function Assert-That([bool]$Condition, [string]$Reason) { if (-not $Condition) { throw $Reason } }
+function Test-Case([string]$Name, [scriptblock]$Body) {
+    $script:run++
+    Write-Host -NoNewline "CASE  $Name ... "
+    try {
+        & $Body
+        $script:passed++
+        Write-Host 'PASS' -ForegroundColor Green
+    } catch {
+        $script:failed++
+        Write-Host 'FAIL' -ForegroundColor Red
+        Write-Host "      $($_.Exception.Message)" -ForegroundColor DarkRed
+    }
+}
+
+. (Join-Path $specCatalog '_external-blocks.ps1')
+
+$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('canonr0381-ext-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $scratch | Out-Null
+
+$savedRoot = $env:SZA_PROJECT_ROOT
+$savedProfile = $env:SZA_PROFILE_PATH
+$savedPortfolio = $env:SZA_PORTFOLIO_ROOT
+$savedStub = $env:SZA_EXT_BLOCKS_STUB
+
+function New-ThrowawayRepo {
+    param([string]$Name, [string]$Prefix, [string]$ChannelsJson = '')
+    $root = Join-Path $scratch $Name
+    New-Item -ItemType Directory -Path (Join-Path $root 'PLAN') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $root 'PLAN/archive') -Force | Out-Null
+    $profile = @{
+        schema  = 1
+        paths   = @{
+            specsDir       = 'PLAN'
+            specArchiveDir = 'PLAN/archive'
+            journal        = 'PLAN/spec-catalog.jsonl'
+            journalArchive = 'PLAN/spec-catalog-archive.jsonl'
+            releasesDir    = 'docs/releases'
+        }
+        grammar = @{
+            ticketIdPattern = "^$Prefix-\d{4}$"
+            ticketIdDisplay = "$Prefix-XXXX"
+            specFilePattern = "^PLAN/(?:archive/)?${Prefix}-\d{4}_[a-z0-9-]+\.md$"
+        }
+        probes  = @{ enabled = $false; scanRoots = @() }
+    } | ConvertTo-Json -Depth 6
+    [IO.File]::WriteAllText((Join-Path $root '.sza-profile.json'), $profile, [Text.UTF8Encoding]::new($false))
+    if ($ChannelsJson) {
+        New-Item -ItemType Directory -Path (Join-Path $root 'docs/releases') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root 'docs/releases/channels.json'), $ChannelsJson, [Text.UTF8Encoding]::new($false))
+    }
+    return $root
+}
+
+function Add-ThrowawayTicket {
+    param([string]$Root, [string]$Id, [string]$Slug, [string]$Status, [string]$Note = '', [string]$BodyExtra = '', [switch]$Crlf)
+    $relFile = "PLAN/${Id}_${Slug}.md"
+    $absFile = Join-Path $Root ($relFile -replace '/', '\')
+    $nl = if ($Crlf) { "`r`n" } else { "`n" }
+    $noteBlock = if ($Note) { "${nl}**Status Note:** $Note" } else { '' }
+    $lines = @(
+        "# ${Id}_${Slug}",
+        '',
+        "**Status:** $Status$noteBlock",
+        '**Created:** 2026-12-08',
+        '',
+        '## 0. Owner request (verbatim)',
+        '',
+        "Request for $Id."
+    )
+    if ($BodyExtra) { $lines += @('', $BodyExtra) }
+    $lines += @('', '## Last Audit', '', '**Date:** 26-12-08 | **Mode:** static | **Outcome:** Partial', '**Counts:** PASS 1 | WARN 0 | FAIL 0 | MANUAL 0 | UNCHECKABLE 0 | EXEMPT 0 | RELEASE 0')
+    [IO.File]::WriteAllText($absFile, (($lines -join $nl) + $nl), [Text.UTF8Encoding]::new($false))
+    $row = [ordered]@{
+        id       = $Id
+        name     = $Slug
+        status   = $Status
+        priority = 50
+        file     = $relFile
+        created  = '2026-12-08'
+        updated  = '2026-12-08 10:00'
+    }
+    if ($Note) { $row.statusNote = $Note }
+    $ledger = Join-Path $Root 'PLAN/spec-catalog.jsonl'
+    [IO.File]::AppendAllText($ledger, (($row | ConvertTo-Json -Compress) + "`n"), [Text.UTF8Encoding]::new($false))
+    return $absFile
+}
+
+function Get-FileSha256([string]$Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+try {
+    Test-Case 'winget PR state and pulls parsers distinguish waiting, action-required, closed, and merged' {
+        $openWait = ConvertFrom-RlWingetPrState -Json '{"state":"OPEN","labels":[{"name":"Validation-Guide"}],"url":"https://github.com/microsoft/winget-pkgs/pull/1","title":"New version"}' -PrNumber 1
+        Assert-That ($openWait.ok -and -not $openWait.actionRequired -and -not $openWait.merged -and $openWait.outcome -ceq 'waiting') 'OPEN with Validation-Guide alone must stay waiting'
+
+        $openFail = ConvertFrom-RlWingetPrState -Json '{"state":"OPEN","labels":[{"name":"Validation-Unattended-Failed"},{"name":"Needs-Author-Feedback"},{"name":"Validation-Guide"}],"url":"https://github.com/microsoft/winget-pkgs/pull/499308","title":"New version"}' -PrNumber 499308
+        Assert-That ($openFail.ok -and $openFail.actionRequired -and $openFail.outcome -ceq 'action-required' -and ($openFail.actionLabels -join ',') -ceq 'Validation-Unattended-Failed,Needs-Author-Feedback') 'OPEN with Needs-Author-Feedback + Validation-Unattended-Failed must require action'
+
+        $openErr = ConvertFrom-RlWingetPrState -Json '{"state":"OPEN","labels":[{"name":"Validation-Line-Endings-Error"}]}' -PrNumber 2
+        Assert-That ($openErr.ok -and $openErr.actionRequired -and $openErr.actionLabels[0] -ceq 'Validation-Line-Endings-Error') 'Validation-*-Error must require action'
+
+        $closed = ConvertFrom-RlWingetPrState -Json '{"state":"CLOSED","labels":[]}' -PrNumber 3
+        Assert-That ($closed.ok -and $closed.actionRequired -and $closed.outcome -ceq 'action-required' -and $closed.reason -match 'closed without merge') 'CLOSED unmerged PR must require action'
+
+        $merged = ConvertFrom-RlWingetPrState -Json '{"state":"MERGED","labels":[]}' -PrNumber 4
+        Assert-That ($merged.ok -and -not $merged.actionRequired -and $merged.merged -and $merged.outcome -ceq 'merged') 'MERGED PR must be merged and not actionRequired'
+
+        $bad = ConvertFrom-RlWingetPrState -Json 'not-json' -PrNumber 5
+        Assert-That (-not $bad.ok -and -not $bad.actionRequired -and $bad.outcome -ceq 'unverified') 'malformed JSON must be unverified'
+
+        $pulls = @(ConvertFrom-RlWingetPulls -Json '[{"number":10,"title":"New version: Pub.App version 1.2","url":"u1","labels":[{"name":"Validation-Guide"}]},{"number":11,"title":"New version: Pub.App version 1.3","url":"u2","labels":[{"name":"Needs-Author-Feedback"}]}]' -Id 'Pub.App')
+        Assert-That ($pulls.Count -eq 2 -and $pulls[0].state -ceq 'submitted' -and $pulls[1].state -ceq 'rejected' -and $pulls[1].note -match 'Needs-Author-Feedback') 'ConvertFrom-RlWingetPulls must map action labels to rejected'
+    }
+
+    Test-Case 'target extraction covers winget PRs, in-flight fallback, Store, and Play without staging false positives' {
+        $ch = @(
+            [pscustomobject]@{ key = 'msstore'; kind = 'msstore'; spec = [pscustomobject]@{ storeId = '9NBLGGH4NNS1' } },
+            [pscustomobject]@{ key = 'play'; kind = 'play'; spec = [pscustomobject]@{ id = 'com.example.app'; track = 'production' } },
+            [pscustomobject]@{ key = 'play-beta'; kind = 'play'; spec = [pscustomobject]@{ id = 'com.example.app'; track = 'beta' } }
+        )
+
+        $t1 = @(Get-ExtBlockTargets -StatusNote 'Microsoft winget review pending (microsoft/winget-pkgs#499308)' -Channels $ch)
+        Assert-That ($t1.Count -eq 1 -and $t1[0].kind -ceq 'winget-pr' -and $t1[0].pr -eq 499308) 'shorthand winget-pkgs#499308 failed'
+
+        $t2 = @(Get-ExtBlockTargets -StatusNote 'See https://github.com/microsoft/winget-pkgs/pull/499309 for 26.1207.1' -Channels $ch)
+        Assert-That ($t2.Count -eq 1 -and $t2[0].pr -eq 499309 -and $t2[0].versionHint -ceq '26.1207.1') 'URL winget PR + versionHint failed'
+
+        $t3 = @(Get-ExtBlockTargets -StatusNote 'Waiting for winget moderation' -Channels $ch -InFlightWingetPrs @{ '51234' = @{} })
+        Assert-That ($t3.Count -eq 1 -and $t3[0].pr -eq 51234) 'winget fallback to in-flight PR failed'
+
+        $t4 = @(Get-ExtBlockTargets -StatusNote 'store submission staged: app.msix - awaiting the owner''s manual Partner Center upload' -Channels $ch)
+        Assert-That ($t4.Count -eq 0) 'manual Partner Center staging wait must be excluded'
+
+        $t5 = @(Get-ExtBlockTargets -StatusNote 'Partner Center certification pending for 26.1207.1' -Channels $ch)
+        Assert-That ($t5.Count -eq 1 -and $t5[0].kind -ceq 'msstore' -and $t5[0].storeId -ceq '9NBLGGH4NNS1' -and $t5[0].versionHint -ceq '26.1207.1') 'Partner Center target extraction failed'
+
+        $t6 = @(Get-ExtBlockTargets -StatusNote 'Google Play policy review pending' -Channels $ch)
+        Assert-That ($t6.Count -eq 2 -and $t6[0].kind -ceq 'play' -and $t6[0].track -ceq 'production' -and $t6[1].track -ceq 'beta') 'Play channel target extraction failed'
+    }
+
+    Test-Case 'Store and Play lifecycle evaluators classify failure, version mismatch, IN_REVIEW, and unverified' {
+        $storeFail = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1207.1.0' -State 'rejected' -Note 'Store status CertificationFailed')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1207.1'
+        Assert-That ($storeFail.actionRequired -and $storeFail.outcome -ceq 'action-required') 'matching Store CertificationFailed must require action'
+
+        $storeOld = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1001.1.0' -State 'rejected' -Note 'Store status CertificationFailed')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1207.1'
+        Assert-That (-not $storeOld.actionRequired -and $storeOld.outcome -ceq 'waiting') 'older Store version rejection must stay waiting'
+
+        $storeLive = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1207.1.0' -State 'live' -Note 'Store status Published')) -StoreId '9NBLGGH4NNS1'
+        Assert-That (-not $storeLive.actionRequired -and $storeLive.outcome -ceq 'waiting') 'Published Store submission must not trigger actionRequired'
+
+        $playRej = Test-ExtPlayLifecycleAction -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.1'; lifecycle = 'NOT_APPROVED' })) -AppId 'com.x.y' -Track 'production'
+        Assert-That ($playRej.actionRequired -and $playRej.outcome -ceq 'action-required') 'Play NOT_APPROVED alone must require action'
+
+        $playMit = Test-ExtPlayLifecycleAction -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.0'; lifecycle = 'NOT_APPROVED' }, [pscustomobject]@{ kind = 'play-lifecycle'; release = '2.1'; lifecycle = 'IN_REVIEW' })) -AppId 'com.x.y' -Track 'production'
+        Assert-That (-not $playMit.actionRequired -and $playMit.outcome -ceq 'waiting') 'Play NOT_APPROVED alongside IN_REVIEW must stay waiting'
+
+        $playUnv = Test-ExtPlayLifecycleAction -ProbeResult (New-RlProbeResult -Ok $false -Reason 'no credential') -AppId 'com.x.y' -Track 'production'
+        Assert-That (-not $playUnv.actionRequired -and $playUnv.outcome -ceq 'unverified') 'Play failed probe must be unverified'
+    }
+
+    Test-Case 'check-external-blocks.ps1 dry-run is read-only and apply moves only actionable BlockExternal tickets to Partial' {
+        $channelsJson = '{"schema":"1","packages":[{"id":"app"}],"channels":[{"key":"msstore","channel":"msstore","storeId":"9NBLGGH4NNS1"},{"key":"play","channel":"play","id":"com.example.app","track":"production"}]}'
+        $repo = New-ThrowawayRepo -Name 'repo1' -Prefix 'WINSUT' -ChannelsJson $channelsJson
+
+        $fFail = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0047' -Slug 'winget-fail' -Status 'BlockExternal' -Note 'Pending microsoft/winget-pkgs#499308' -Crlf
+        $fClosed = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0048' -Slug 'winget-closed' -Status 'BlockExternal' -Note 'Pending https://github.com/microsoft/winget-pkgs/pull/499309'
+        $fWait = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0049' -Slug 'winget-wait' -Status 'BlockExternal' -Note 'Pending microsoft/winget-pkgs#499310'
+        $fMerged = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0050' -Slug 'winget-merged' -Status 'BlockExternal' -Note 'Pending microsoft/winget-pkgs#499311'
+        $fUnv = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0051' -Slug 'winget-unverified' -Status 'BlockExternal' -Note 'Pending microsoft/winget-pkgs#499312'
+        $fStore = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0052' -Slug 'store-fail' -Status 'BlockExternal' -Note 'Partner Center certification pending for 26.1207.1'
+        $fPlay = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0053' -Slug 'play-fail' -Status 'BlockExternal' -Note 'Google Play review pending'
+        $fSkip = Add-ThrowawayTicket -Root $repo -Id 'WINSUT-0054' -Slug 'hardware-wait' -Status 'BlockExternal' -Note 'Waiting for test phone delivery'
+
+        $stubPath = Join-Path $scratch 'ext-stub.json'
+        $stubObj = @{
+            'winget:499308'          = @{ state = 'OPEN'; labels = @(@{ name = 'Validation-Unattended-Failed' }, @{ name = 'Needs-Author-Feedback' }, @{ name = 'Validation-Guide' }); url = 'https://github.com/microsoft/winget-pkgs/pull/499308' }
+            'winget:499309'          = @{ state = 'CLOSED'; labels = @(); url = 'https://github.com/microsoft/winget-pkgs/pull/499309' }
+            'winget:499310'          = @{ state = 'OPEN'; labels = @(@{ name = 'Validation-Guide' }); url = 'https://github.com/microsoft/winget-pkgs/pull/499310' }
+            'winget:499311'          = @{ state = 'MERGED'; labels = @(); url = 'https://github.com/microsoft/winget-pkgs/pull/499311' }
+            'winget:499312'          = @{ ok = $false; reason = 'gh pr view failed: HTTP 502' }
+            'msstore:9NBLGGH4NNS1'   = @{ raw = '{"Id":"2","Status":"CertificationFailed","ApplicationPackages":[{"Version":"26.1207.1.0"}]}' }
+            'play:com.example.app/production' = @{ response = @{ releases = @(@{ releaseName = '2.0'; track = 'production'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_NOT_APPROVED' }) } }
+        }
+        [IO.File]::WriteAllText($stubPath, ($stubObj | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+
+        $ledgerPath = Join-Path $repo 'PLAN/spec-catalog.jsonl'
+        $ledgerHash0 = Get-FileSha256 $ledgerPath
+        $failHash0 = Get-FileSha256 $fFail
+
+        $env:SZA_PROJECT_ROOT = $repo
+        $env:SZA_PROFILE_PATH = $null
+        $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'no-portfolio'
+        $env:SZA_EXT_BLOCKS_STUB = $stubPath
+
+        $dryRes = Invoke-HarnessCli -ScriptPath $checkExt -Switches @('DryRun', 'Json')
+        Assert-That ($dryRes.code -eq 0) "dry-run failed: $($dryRes.text)"
+        $dryRows = @(($dryRes.text | ConvertFrom-Json))
+        Assert-That ($dryRows.Count -eq 8) "expected 8 dry-run rows, got $($dryRows.Count)"
+        $byId = @{}; foreach ($r in $dryRows) { $byId[$r.id] = $r }
+        Assert-That ($byId['WINSUT-0047'].action -ceq 'would-move' -and $byId['WINSUT-0048'].action -ceq 'would-move' -and $byId['WINSUT-0052'].action -ceq 'would-move' -and $byId['WINSUT-0053'].action -ceq 'would-move') 'expected 4 would-move rows'
+        Assert-That ($byId['WINSUT-0049'].action -ceq 'waiting' -and $byId['WINSUT-0050'].action -ceq 'merged' -and $byId['WINSUT-0051'].action -ceq 'unverified' -and $byId['WINSUT-0054'].action -ceq 'skipped') 'unexpected non-actionable dry-run actions'
+        Assert-That ((Get-FileSha256 $ledgerPath) -ceq $ledgerHash0 -and (Get-FileSha256 $fFail) -ceq $failHash0) 'dry-run modified files'
+
+        # Exercise Add-ExtBlockSpecNote directly in-process (written, before Last Audit, CRLF preserved, idempotent).
+        $w1 = Add-ExtBlockSpecNote -File $fFail -HeadingDate '2026-12-10' -SourceText 'microsoft/winget-pkgs#499308' -StateText 'OPEN' -LabelsText 'Validation-Unattended-Failed, Needs-Author-Feedback' -Reason 'winget-pkgs PR#499308 requires author action' -PreviousNote 'Pending microsoft/winget-pkgs#499308'
+        $w2 = Add-ExtBlockSpecNote -File $fFail -HeadingDate '2026-12-10' -SourceText 'microsoft/winget-pkgs#499308' -StateText 'OPEN' -LabelsText 'Validation-Unattended-Failed, Needs-Author-Feedback' -Reason 'winget-pkgs PR#499308 requires author action' -PreviousNote 'Pending microsoft/winget-pkgs#499308'
+        Assert-That ($w1 -ceq 'written' -and $w2 -ceq 'unchanged') "Add-ExtBlockSpecNote expected written/unchanged, got $w1/$w2"
+
+        $failText = [IO.File]::ReadAllText($fFail)
+        Assert-That ($failText.Contains("`r`n")) 'CRLF line endings were not preserved on WINSUT-0047'
+        Assert-That ($failText -match '### External block check \(' -and $failText.IndexOf('### External block check') -lt $failText.IndexOf('## Last Audit')) 'External block check section was not inserted before Last Audit'
+        Assert-That ($failText -match 'Request for WINSUT-0047\.') 'Owner request was disturbed'
+    }
+
+    Test-Case 'check-external-blocks -AllRepos and block-links.ps1 -Sweep -CheckExternal integrate cleanly' {
+        $repoA = New-ThrowawayRepo -Name 'repoA' -Prefix 'ALPHAA'
+        $repoB = New-ThrowawayRepo -Name 'repoB' -Prefix 'BETABB'
+
+        [void](Add-ThrowawayTicket -Root $repoA -Id 'ALPHAA-0001' -Slug 'ext-wait' -Status 'BlockExternal' -Note 'Pending microsoft/winget-pkgs#5002')
+        [void](Add-ThrowawayTicket -Root $repoB -Id 'BETABB-0003' -Slug 'blocker-local' -Status 'In Progress' -BodyExtra "## Blocked tickets`n`n- Blocks: BETABB-0001 | was: Draft | since: 2026-12-01")
+        [void](Add-ThrowawayTicket -Root $repoB -Id 'BETABB-0001' -Slug 'waiting-task' -Status 'BlockByOtherTask' -Note 'Blocker: BETABB-0003')
+        [void](Add-ThrowawayTicket -Root $repoB -Id 'BETABB-0002' -Slug 'ext-winget' -Status 'BlockExternal' -Note 'Pending microsoft/winget-pkgs#5001')
+
+        $pfRoot = Join-Path $scratch 'portfolio'
+        New-Item -ItemType Directory -Path $pfRoot -Force | Out-Null
+        $regJson = @{
+            schema = 1
+            repos  = @(
+                @{ key = 'alphaa'; path = $repoA; enabled = $true },
+                @{ key = 'betabb'; path = $repoB; enabled = $true }
+            )
+        } | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText((Join-Path $pfRoot 'repos.json'), $regJson, [Text.UTF8Encoding]::new($false))
+
+        $stubPath2 = Join-Path $scratch 'ext-stub2.json'
+        [IO.File]::WriteAllText($stubPath2, '{"winget:5001":{"state":"OPEN","labels":[{"name":"Needs-Author-Feedback"}]},"winget:5002":{"state":"OPEN","labels":[{"name":"Validation-Guide"}]}}', [Text.UTF8Encoding]::new($false))
+
+        $env:SZA_PORTFOLIO_ROOT = $pfRoot
+        $env:SZA_EXT_BLOCKS_STUB = $stubPath2
+        $env:SZA_PROJECT_ROOT = $repoB
+        $env:SZA_PROFILE_PATH = $null
+
+        $allDryRes = Invoke-HarnessCli -ScriptPath $checkExt -Switches @('AllRepos', 'DryRun', 'Json')
+        Assert-That ($allDryRes.code -eq 0) "-AllRepos -DryRun -Json failed: $($allDryRes.text)"
+        $allDryRows = @(($allDryRes.text | ConvertFrom-Json))
+        Assert-That ($allDryRows.Count -eq 2) "expected 2 -AllRepos rows, got $($allDryRows.Count)"
+        $byRepoId = @{}; foreach ($r in $allDryRows) { $byRepoId["$($r.repo):$($r.id)"] = $r }
+        Assert-That ($byRepoId['alphaa:ALPHAA-0001'].action -ceq 'waiting' -and $byRepoId['betabb:BETABB-0002'].action -ceq 'would-move') '-AllRepos -DryRun -Json verdicts wrong'
+
+        $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'no-portfolio'
+
+        $badFlagRes = Invoke-HarnessCli -ScriptPath $blockLinks -Arguments @{ Id = 'BETABB-0001' } -Switches @('Check', 'CheckExternal')
+        Assert-That ($badFlagRes.code -eq 2) "-Check -CheckExternal must exit 2, got $($badFlagRes.code) ($($badFlagRes.text))"
+
+        $plainSweepRes = Invoke-HarnessCli -ScriptPath $blockLinks -Switches @('Sweep')
+        Assert-That ($plainSweepRes.code -eq 0) "plain -Sweep failed: $($plainSweepRes.text)"
+        $bRows1 = @{}; foreach ($ln in [IO.File]::ReadAllLines((Join-Path $repoB 'PLAN/spec-catalog.jsonl'))) { if ($ln.Trim()) { $o = $ln | ConvertFrom-Json; $bRows1[$o.id] = $o } }
+        Assert-That ($bRows1['BETABB-0002'].status -ceq 'BlockExternal' -and $bRows1['BETABB-0001'].status -ceq 'BlockByOtherTask') 'plain -Sweep should leave BETABB-0001 held and BETABB-0002 untouched'
+
+        # Dry-run with BETABB-0003 Implemented verifies both blocker-release and external-check composition without spawning update.ps1 twice.
+        $bLedger = Join-Path $repoB 'PLAN/spec-catalog.jsonl'
+        $bLedgerOrig = [IO.File]::ReadAllText($bLedger)
+        [IO.File]::WriteAllText($bLedger, ($bLedgerOrig -replace '"status":"In Progress"', '"status":"Implemented"'), [Text.UTF8Encoding]::new($false))
+        $drySweepRes = Invoke-HarnessCli -ScriptPath $blockLinks -Switches @('Sweep', 'CheckExternal', 'DryRun')
+        Assert-That ($drySweepRes.code -eq 0 -and $drySweepRes.text -match 'BETABB-0001 released: would move' -and $drySweepRes.text -match 'BETABB-0002 would move BlockExternal -> Partial') "-Sweep -CheckExternal -DryRun failed: $($drySweepRes.text)"
+
+        # Restore BETABB-0003 In Progress so apply exercises block-links.ps1 -Sweep -CheckExternal moving BETABB-0002 -> Partial.
+        [IO.File]::WriteAllText($bLedger, $bLedgerOrig, [Text.UTF8Encoding]::new($false))
+        $fullSweepRes = Invoke-HarnessCli -ScriptPath $blockLinks -Switches @('Sweep', 'CheckExternal')
+        Assert-That ($fullSweepRes.code -eq 0) "-Sweep -CheckExternal failed: $($fullSweepRes.text)"
+        $bRows2 = @{}; foreach ($ln in [IO.File]::ReadAllLines($bLedger)) { if ($ln.Trim()) { $o = $ln | ConvertFrom-Json; $bRows2[$o.id] = $o } }
+        Assert-That ($bRows2['BETABB-0001'].status -ceq 'BlockByOtherTask') "BETABB-0001 should remain BlockByOtherTask while BETABB-0003 is In Progress (got $($bRows2['BETABB-0001'].status))"
+        Assert-That ($bRows2['BETABB-0002'].status -ceq 'Partial' -and $bRows2['BETABB-0002'].statusNote -match 'Needs-Author-Feedback') "-Sweep -CheckExternal must move BETABB-0002 to Partial with Needs-Author-Feedback (got $($bRows2['BETABB-0002'].status))"
+    }
+} finally {
+    $env:SZA_PROJECT_ROOT = $savedRoot
+    $env:SZA_PROFILE_PATH = $savedProfile
+    $env:SZA_PORTFOLIO_ROOT = $savedPortfolio
+    $env:SZA_EXT_BLOCKS_STUB = $savedStub
+    if ($KeepScratch) { Write-Host "scratch kept: $scratch" } else { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Write-Host ''
+Write-Host "external-blocks tests: $passed of $run passed, $failed failed"
+if ($failed -gt 0) { exit 1 }
+exit 0

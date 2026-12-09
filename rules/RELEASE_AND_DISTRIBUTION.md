@@ -114,6 +114,21 @@ build without it (§1 safety levers). The writer refuses a dirty tree and writes
 requires the version to match the tag, the judged commit to be HEAD or an ancestor of the tag, and nothing
 outside `release-verdicts/` to have changed since, so any later edit voids the verdict.
 
+**Exercise minified release builds on a device before upload *(overlay B)*.** Green unit tests, a passing R8
+build, and a working debug APK do not prove the shipped Android binary: R8 can strip reflection or
+serialization metadata (such as generic `TypeToken` signatures when a dependency ships no consumer keep rules),
+and screen-open crashes can stay invisible to unit suites. Before uploading any overlay-B release, build
+universal APKs from the signed release AABs (`bundletool build-apks --mode=universal`, signed with the release
+signing config; for a sideload-only APK flavor, use its signed minified release APK), claim the target through
+[TESTING_AND_QA.md](TESTING_AND_QA.md) §4, and walk every shippable module on a device or emulator:
+(1) **update over the published build** (install over the last published build and verify launch and persisted
+data survive; `n/a` only on a first release with no prior published artifact), (2) **first launch after a clean
+install** (zero-config startup and sane defaults), (3) **every activity** (every user-reachable screen opens
+without crashing; for a non-launcher module such as a watch face, its surface and settings entry points), and
+(4) **the main data flows** (network download, persistent storage/serialization round-trip, playback or the
+module's primary job). A debug build never substitutes for the minified release artifact, and a failure or an
+unrun walk blocks upload.
+
 **Reuse unchanged capture and device-walk evidence on a republication.** When a republication or small
 non-visual release follows a verified pass whose covered UI, `ICON-SET` glyphs, layouts, shown strings,
 and device conditions did not change ([TESTING_AND_QA.md](TESTING_AND_QA.md) §5), do not repeat full help
@@ -122,8 +137,9 @@ or store screenshot captures or multi-hour device walks. Verify with
 evidence, and bind the new version's `inputsHash` through the hash-bound carry-forward attestation of
 `CONTEXT-HELP` 0.8 and `PRODUCT-IDENTITY` 0.10 so static freshness gates stay green (re-capturing only any
 changed surface or locale slice). Binary and artifact version verification (`BUILD-EVIDENCE`) still runs
-against the new release build, and missing, corrupted, sentinel, or visually changed captures are never
-waived.
+against the new release build, an overlay-B module whose code, dependencies, or R8/build config changed
+always runs the minified release-build device pass fresh, and missing, corrupted, sentinel, or visually
+changed captures are never waived.
 
 ### Contract gate (the same shape, for what binds other products)
 

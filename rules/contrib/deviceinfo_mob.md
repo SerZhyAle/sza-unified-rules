@@ -32,7 +32,7 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 - **Site.** `https://serzhyale.github.io/DeviceInfo_Android/` deployed from `site/` by `.github/workflows/pages.yml` (`render-landing.ps1 -Check` and `check-help-map.ps1` gate the deploy). Pages: `index.html`, `ru/index.html`, `uk/index.html`, `privacy.html`, `privacy-ru.html`, `privacy-uk.html`, plus rendered help under `site/help/<locale>/` (permanent index `/help/en/`).
 - **Google Play Console.** App "DeviceInfo", `com.sza.deviceinfo`, App, Free; public listing HTTP `200` across `en-US`, `ru-RU`, `uk` (`DEVINF-0014`, serving `2.61.1151.340` while batch 3 `2.61.2030.023` is under Google review in `DEVINF-0054`).
 - **SourceForge.** `https://sourceforge.net/projects/deviceinfo-android/` (HTTP `200`, listed `2026-12-05` in `DEVINF-0060`, `Files` + `Git` at `git`, default `DeviceInfo_phone_2.61.2030.023.apk`).
-- **Promotion campaign.** `DEVINF-0064` (`BlockQuestions`, updated `2026-12-05`): baseline and checkpoints (`metrics-2026-12-02.json`, `metrics-2026-12-05.json`) via `tools/site/measure-promotion-metrics.ps1`; Google Play & SourceForge live; `AlternativeTo`, `pcqpcq/open-source-android-apps`, `4PDA` (`showforum=550`) and `Obtainium` outreach sheets tag-checked at `v2.61.2030.023`; awaiting owner `Q:` / `DO:` (GitHub social-preview upload, channel go-quotes, Obtainium link decision, attended `/site-audit` & demo capture).
+- **Promotion campaign.** `DEVINF-0064` (`BlockQuestions`, updated `2026-12-08`): baseline and checkpoints (`metrics-2026-12-02.json`, `metrics-2026-12-05.json`, `metrics-2026-12-08.json`) via `tools/site/measure-promotion-metrics.ps1`; GitHub social preview live (`usesCustomOpenGraphImage: true`), host-root `robots.txt` lists DeviceInfo (`true`), Bing sitemap submitted, Google Play & SourceForge live, `pcqpcq/open-source-android-apps` PR `#623` merged, `AlternativeTo` submitted (`403` anonymously pending moderation), `Obtainium` kept as recipe, silent demo recorded locally (unpublished), `4PDA` (`showforum=550`) waiting on released build with `DEVINF-0096`, and `2026-12-08` live `/site-audit` (HIGH `3`, MED `8`) awaiting owner disposition.
 
 ## Deltas by document
 
@@ -55,5 +55,5 @@ INVARIANTS, NEW_PROJECT_CHECKLIST, PLATFORM_OVERLAYS (overlay B), DEVELOPMENT se
 ## Open questions for the owner
 
 - Google Play batch 3 (`2.61.2030.023`, `DEVINF-0054`) review verdict and paired phone+watch Send-to-phone verification (`DEVINF-0007`).
-- Promotion campaign (`DEVINF-0064`, `BlockQuestions`): GitHub social-preview upload (`usesCustomOpenGraphImage`), channel rollout go-quotes (`pcqpcq`, `AlternativeTo`, `4PDA`), Obtainium link decision, and attended `/site-audit` + demo capture.
+- Promotion campaign (`DEVINF-0064`, `BlockQuestions`): disposition on carrying the `2026-12-08` live `/site-audit` HIGH/MED findings (`H2` DNS masking vs copy rewrite, `H3` `/help/` 404, `M1`-`M5`, `M7`-`M8`; `H1`/`M6` wait on Play `2.61.2030.023`).
 - Off-machine backup of `P:\ANDROID\DeviceInfo_credentials` and account-level trader status declaration.

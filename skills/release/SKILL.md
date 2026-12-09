@@ -169,6 +169,40 @@ pre-31 `android:windowBackground` drawing the 48x48 dp launcher icon on black, e
 and `setTheme` / `installSplashScreen` before `super.onCreate`. Exit 1 blocks the release; watchface modules without
 a `LAUNCHER` activity are skipped cleanly.
 
+For **every Wear OS artifact** (`android.hardware.type.watch`, watch apps and watch faces alike), also pass the
+blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", Wear App Quality `WO-V16`) round-shape walk before uploading any Wear
+bundle: claim the target via [device-lease](../device-lease/SKILL.md) and walk the **store flavor** (minified release
+build from the signed release AAB) on glass (device or emulator) at **default font size** on **both round sizes**
+(`1.2-inch 192 dp` and `1.39-inch 227 dp`), including **mid-gesture** (mid-scroll) frames. Walk **every screen and
+every reachable state of it** - modes behind a switch or toggle, locked, active, overlay, and dialog states,
+secondary tiles or cards, and the **longest shipped languages** - keeping **one capture per state** as evidence and
+recording the explicit walked screen-and-state list (screen, state, language, round size) in the release verdict or
+release record. **A walk recorded without that explicit list and per-state captures counts as not run and blocks
+upload.** Unchanged-capture carry-forward (above) applies only when `git diff` shows no change to the Wear module's
+layouts, UI code, theme/sizing resources, strings/locales, or build/R8 config and the prior walk already recorded the
+full screen-and-state list with captures.
+
+For an Android product (overlay B), **exercise the minified release build on a device or emulator before uploading
+any bundle** ([RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2). Unit tests, a green R8
+build, and debug-APK runs do not prove keep rules or runtime reflection/serialization (for example, R8 stripping
+generic `TypeToken` signatures) or catch activity-open crashes. Build universal APKs from the signed release AABs
+(`bundletool build-apks --mode=universal`, signed with the release signing config; or use the signed minified APK
+for a sideload-only flavor), claim the target through the [device-lease](../device-lease/SKILL.md) skill, and walk
+**each shippable module** (phone, Wear, companion, and any other shipped module):
+
+1. **Update over the published build** - install the candidate universal APK over the last published build and
+   verify launch and persisted data (`n/a` only on a first release with no prior published artifact).
+2. **First launch after a clean install** - uninstall or clear data, install the candidate universal APK, and
+   verify zero-config startup and defaults.
+3. **Every activity** - open every user-reachable activity or screen and check logcat for crashes (for a
+   non-launcher module such as a watch face, its surface and settings entry points).
+4. **Main data flows** - exercise network download, persistent storage/serialization round-trip, playback or the
+   module's primary end-to-end job.
+
+Record the per-module walk result in the pre-flight verdict. Carry-forward of a prior device walk (above) applies
+only to a module whose code, dependencies, and R8/build config are unchanged in `git diff`; any changed module runs
+fresh, and a debug build never substitutes. A failure or an unrun walk blocks upload.
+
 Handle environment blockers the gate itself trips on (a running tray app can lock the output exe and kill the
 build) - and restore what you stopped.
 
@@ -358,7 +392,9 @@ A release is not done until it is proven live.
   `releases/release-ledger` (the repository's `tools/harness.ps1 releases/release-ledger ..` or the plugin's
   `tools/harness/releases/release-ledger.ps1`): `publish -Key <channel> -Version <v> -State <state> -Ref <tag, PR,
   submission> -Url <public page>`, with `pending`, `submitted`, `live`, `blocked`, `rejected`, `withdrawn`, `n/a` -
-  `submitted` is not `live`. Then run `probe` and report what it still says `submitted` or `unverified`. A repository
+  `submitted` is not `live`. Then run `probe` and report what it still says `submitted` or `unverified`. Use
+  `spec_catalog/check-external-blocks.ps1` to re-check `BlockExternal` tickets waiting on winget PRs, Partner Center,
+  or Google Play and move actionable rejections back to `Partial`. A repository
   that still keeps a hand-run `RELEASE_STATE.md` records in the ledger as well, and its adoption ticket retires the old
   file. Note every credential with a fixed lifetime and its rotation date in the release doc (the Edge Add-ons API key
   lasts about 72 days; an expired key shows as HTTP 401 at the one-way step, so check it in Phase 2).
@@ -392,7 +428,10 @@ A release is not done until it is proven live.
 ## Done means
 
 - [ ] The operation was named a release, and the repo's autonomy policy was read and obeyed.
-- [ ] Pre-flight green **before** any billable or irreversible step, with a written PASS/FAIL sweep verdict.
+- [ ] Pre-flight green **before** any billable or irreversible step, with a written PASS/FAIL sweep verdict (for
+      overlay B, including the per-module device pass on universal APKs built from the signed release bundles, and, for
+      every Wear OS artifact, the `GOOGLE-PLAY` rule 24 every-state round-shape walk at 192 dp and 227 dp with
+      per-state captures and a walked screen-and-state list).
 - [ ] Coverage gate: no regression, or an explicit owner decision recorded.
 - [ ] Contract gate: PASS, WARN with its warnings named, `n/a` with its reason, or UNVERIFIED with the owner's
       decision recorded - never a FAIL shipped.

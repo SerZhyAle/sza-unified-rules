@@ -38,7 +38,7 @@ In `paths.releasesDir` of the repository's profile, `docs/releases` by default, 
 | Kind | Reads | Needs |
 | --- | --- | --- |
 | `github` | `gh release list` | `gh` signed in; `repo` or a github.com `origin`; `tagPrefix` (default `v`) |
-| `winget` | the `microsoft/winget-pkgs` manifests folder and its open pull requests | `gh`; `id` |
+| `winget` | the `microsoft/winget-pkgs` manifests folder and its open pull requests (open PRs carrying `Needs-Author-Feedback`, `Validation-*-Failed` or `Validation-*-Error` are recorded as `rejected` rather than `submitted`) | `gh`; `id` |
 | `msstore` | `msstore submission get <storeId>` - the only Store call the file can make | `msstore` configured; `storeId` |
 | `play` | the Play Developer API, one track: the release lifecycle by a plain GET, the track configuration through a transient edit that is deleted, opened only while the application's Play lock is held (see below) - printed as readings, never recorded | `SZA_PLAY_SERVICE_ACCOUNT_JSON` naming a service account key file outside every repository; `id` (an application id), `track` |
 | `chrome` | the public update service | `id` |
