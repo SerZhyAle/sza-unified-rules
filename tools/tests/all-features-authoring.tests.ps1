@@ -23,6 +23,21 @@ try {
     }
     & pwsh @common -Flavors 'a' -Gate ONE 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Explicit gate refused' }
+    $addWrongCase = @('-NoProfile','-File',$add,'-Id','general.case_test','-Area','general','-Name','Case Test','-Description','Test','-Flavors','a,b,c','-Spec','S0001')
+    & pwsh @addWrongCase 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Wrong-case area refused instead of canonicalized' }
+    $caseRec = Get-Content $inventory | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.id -eq 'general.case_test' }
+    if (-not $caseRec -or $caseRec.area -cne 'General') { throw "Area not canonicalized on add: '$($caseRec.area)'" }
+    $beforeArea = Get-Content $inventory -Raw
+    & pwsh @('-NoProfile','-File',$add,'-Id','general.bad_area','-Area','Unknown','-Name','Bad Area','-Description','Test','-Flavors','a,b,c','-Spec','S0001') 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0 -or (Get-Content $inventory -Raw) -cne $beforeArea) { throw 'Unknown area accepted or inventory changed' }
+    $patch = Join-Path $repo 'tools/harness/all_features/patch.ps1'
+    & pwsh -NoProfile -File $patch -Id 'general.case_test' -Area 'general' 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Wrong-case area refused on patch' }
+    $patchedRec = Get-Content $inventory | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.id -eq 'general.case_test' }
+    if (-not $patchedRec -or $patchedRec.area -cne 'General') { throw "Area not canonicalized on patch: '$($patchedRec.area)'" }
+    & pwsh -NoProfile -File $patch -Id 'general.case_test' -Area 'Unknown' 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { throw 'Unknown area accepted on patch' }
     $catalog = Join-Path $fixture 'PLAN/spec-catalog.jsonl'
     $beforeCatalog = Get-Content $catalog -Raw
     & pwsh -NoProfile -File (Join-Path $repo 'tools/harness/spec_catalog/close-and-log.ps1') -Id S0001 -Status 'In Progress' -FuncOp ADD -FuncDesc Test -FeatArea General -FeatName Test -FeatFlavors a -SkipCatalogSync 2>&1 | Out-Null

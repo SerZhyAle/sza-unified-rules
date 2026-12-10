@@ -39,7 +39,7 @@ portfolio product whose artifact is a web application, neither an installed prog
   first public release `v26.1207.1452` shipped 2026-12-07 in `FMSWEB-0068`).
 - **Channels + listing files.** `channels: ["github"]` (bundle via `tools/build-release-bundle.ps1`; release ledger
   under `releases/`, `paths.releasesDir`, gitignored under `REPO-LAYOUT` 0.12).
-- **Promotion campaign.** `FMSWEB-0061` (`BlockQuestions`, 2026-12-07): P1-P7 done and live; P8 inward work ready (demo MP4/GIF, `whats-new.html` in EN/RU/UK, build-time release facts/JSON-LD, `og:locale`, metrics checkpoint script, 7 claim-checked outreach packets at `v26.1207.1452`); awaiting owner go to push site updates and execute outward directory/launch/console steps.
+- **Promotion campaign.** `FMSWEB-0061` (`BlockExternal`, 2026-12-10): P1-P7 and P8 site/README updates live (`1adf32c`, 15 pages including `whats-new.html` EN/RU/UK, demo MP4/GIF, build-time release facts/JSON-LD, `og:locale`, 0 HIGH / 0 MED live `robot-check`), IndexNow 15-URL ping `200 OK`, Bing Webmaster Tools sitemap submitted (`Processing`, 2026-12-09), Google Search Console re-read (`Couldn't fetch`, 2026-12-09), AlternativeTo listing submitted (`00b94efd-97a8-4679-89e3-3416106b91b5`, awaiting moderation, 2026-12-10), `metrics-2026-12-10.md` captured (4 downloads); `awesome-*` PRs and one-shot launches deferred by owner; waiting externally on AlternativeTo moderation and Bing/Google sitemap crawl completion.
 - **Frozen anchors.** Reserved 2026-11-17 (S0044): `SerZhyAle/FastMediaSorter_WEB` (public, MIT), GitHub Pages origin
   `https://serzhyale.github.io`, path `/FastMediaSorter_WEB/` served from `main /docs`. Web app manifest `id` and
   `start_url` follow S0020.

@@ -132,6 +132,29 @@ function Get-FeatureAllowedAreas {
     return @()
 }
 
+function Resolve-FeatureArea {
+    <#
+    .SYNOPSIS
+        Validate and canonicalize -Area against Get-FeatureAllowedAreas (case-sensitive enum match).
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Area
+    )
+
+    $areaN = $Area.Trim()
+    if ([string]::IsNullOrWhiteSpace($areaN)) { throw "-Area is empty." }
+    $allowedAreas = @(Get-FeatureAllowedAreas -RepoRoot $RepoRoot)
+    if ($allowedAreas.Count -eq 0) { return $areaN }
+    if ($allowedAreas -ccontains $areaN) { return $areaN }
+    $ciMatches = @($allowedAreas | Where-Object { $_ -ieq $areaN })
+    if ($ciMatches.Count -eq 1) { return $ciMatches[0] }
+    if ($ciMatches.Count -gt 1) {
+        throw "Ambiguous -Area '$areaN'; matches multiple allowed areas: $($ciMatches -join ', ')."
+    }
+    throw "Invalid -Area '$areaN'. Allowed: $($allowedAreas -join ', ')."
+}
+
 function Get-FeatureInventoryPath {
     <#
     .SYNOPSIS

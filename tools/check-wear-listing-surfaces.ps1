@@ -1,0 +1,834 @@
+﻿#requires -Version 7.0
+<#
+.SYNOPSIS
+    Static Wear OS store-listing surface parity gate (GOOGLE-PLAY section F).
+
+.DESCRIPTION
+    Compares Wear OS surfaces declared in a watch bundle's AndroidManifest.xml
+    (or the repository's non-test/non-sideload Wear source sets) against every
+    Google Play listing language's full description:
+      - tile services (androidx.wear.tiles.action.BIND_TILE_PROVIDER or
+        com.google.android.wearable.permission.BIND_TILE_PROVIDER)
+      - complication data sources (ACTION_COMPLICATION_UPDATE_REQUEST or
+        com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER)
+      - watch faces (Watch Face Format property com.google.wear.watchface.format.version
+        or android.service.wallpaper.WallpaperService)
+
+    Every listing language's full description must name each surface the watch
+    bundle declares and must not claim a Wear surface the bundle does not ship
+    (explicit separate watch-face package references and complication modifiers
+    such as "watch face complications" are distinguished).
+
+    Usage:
+      pwsh -NoProfile -File tools/check-wear-listing-surfaces.ps1 [-RepoRoot <path>] [-ManifestPath <path>...] [-ListingPath <path>...] [-Target auto|app|watchface] [-Json] [-Help]
+
+    Exit codes:
+      0 = PASS (all Wear OS targets match every listing language, or none exist)
+      1 = FAIL (missing surface mention, over-claim, or missing listing)
+      2 = COULD NOT VERIFY (PowerShell < 7, missing path, malformed XML)
+#>
+[CmdletBinding()]
+param(
+    [string]$RepoRoot = '',
+    [string[]]$ManifestPath = @(),
+    [string[]]$ListingPath = @(),
+    [ValidateSet('auto', 'app', 'watchface')]
+    [string]$Target = 'auto',
+    [switch]$Json,
+    [switch]$Help
+)
+
+if ($Help) {
+    . (Join-Path $PSScriptRoot 'harness/_help.ps1')
+    Show-SzaHelp $PSCommandPath
+    exit 0
+}
+
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    Write-Error "check-wear-listing-surfaces: needs PowerShell 7+ (running $($PSVersionTable.PSVersion))" -ErrorAction Continue
+    exit 2
+}
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$script:AndroidNs = 'http://schemas.android.com/apk/res/android'
+$script:ToolsNs = 'http://schemas.android.com/tools'
+$script:ExcludedDirs = [System.Collections.Generic.HashSet[string]]::new(
+    [string[]]@(
+        '.git', '.gradle', '.idea', '.kotlin', 'build', 'build-logic', 'buildSrc',
+        'temp', 'PLAN', 'node_modules', 'docs', 'site', 'assets', 'DOWNLOADS',
+        '.claude', '.vscode', 'gradle', 'out', 'dist'
+    ),
+    [System.StringComparer]::OrdinalIgnoreCase
+)
+
+# Per-language and universal patterns for the 13 portfolio languages.
+$script:WatchContextPatterns = @{
+    en = '\b(?:wear\s*os|smart\s*watch(?:es)?|watch(?:es)?|wrist)\b'
+    ru = '(?:\bwear\s*os\b|(?<![\p{L}])(?:смарт-?час\p{L}*|час(?:ы|ов|ам|ами|ах)|наручн\p{L}*|запясть\p{L}*))'
+    uk = '(?:\bwear\s*os\b|(?<![\p{L}])(?:смарт-?годинник\p{L}*|годинник\p{L}*|наручн\p{L}*|зап[\x27\u2019]яст\p{L}*))'
+    de = '(?:\bwear\s*os\b|\b(?:smart\s*uhr(?:en)?|uhr(?:en)?|handgelenk)\b)'
+    es = '(?:\bwear\s*os\b|\b(?:reloj(?:es)?|muñeca)\b)'
+    fr = '(?:\bwear\s*os\b|\b(?:montre(?:s)?|poignet)\b)'
+    it = '(?:\bwear\s*os\b|\b(?:orologi[o]?|polso)\b)'
+    pt = '(?:\bwear\s*os\b|\b(?:rel[oó]gio(?:s)?|pulso)\b)'
+    ar = '(?:\bwear\s*os\b|(?<![\p{L}])ساع(?:ة(?!\s+(?:ال)?إيقاف)|ات|تك|تي)|معصم)'
+    bn = '(?:\bwear\s*os\b|স্মার্টওয়াচ|ঘড়ি(?:তে|র)?|কব্জি)'
+    hi = '(?:\bwear\s*os\b|स्मार्टवॉच|घड़ी|घड़ियों|कलाई)'
+    ur = '(?:\bwear\s*os\b|اسمارٹ\s*واچ|گھڑی|کلائی)'
+    zh = '(?:\bwear\s*os\b|手表|手錶|腕表|腕錶|手腕)'
+}
+
+$script:QuickSettingsStripPatterns = @(
+    '(?i)\bquick[- ]settings?\s+tiles?\b',
+    '(?i)плитк\p{L}*\s+(?:быстр\p{L}*\s+настро\p{L}*|панели\s+уведомлений)',
+    '(?i)плитк\p{L}*\s+(?:швидк\p{L}*\s+налаштув\p{L}*|панелі\s+сповіщень)',
+    '(?i)\bSchnelleinstellung\p{L}*\s*[- ]?Kachel\p{L}*',
+    '(?i)\b(?:mosaico|tarjeta|cuadro|icono)s?\s+de\s+ajustes?\s+r[aá]pidos?',
+    '(?i)\b(?:tuile|carte|vignette)s?\s+(?:de\s+)?r[eé]glages?\s+rapides?',
+    '(?i)\b(?:riquadr[oi]|tesser[ae]|sched[ae])\s+(?:delle\s+|di\s+)?impostazioni\s+rapide',
+    '(?i)\b(?:bloco|cart[aã]o|cart[oõ]es|mosaico)s?\s+(?:de\s+)?configura[cç][oõ]es\s+r[aá]pidas',
+    'بطاق(?:ة|ات)\s+الإعدادات\s+السريعة|لوح(?:ة|ات)\s+الإعدادات\s+السريعة',
+    'দ্রুত\s+সেটিংস\s+টাইল',
+    'क्विक\s+सेटिंग्स\s+टाइल',
+    'فوری\s+ترتیبات\s+ٹائل',
+    '快[捷速]设置(?:磁贴|瓷贴|图块|功能块)?|快[捷速]設定(?:磁貼|圖塊|功能塊)?'
+)
+
+$script:TilePatterns = @{
+    en = '\btiles?\b'
+    ru = '(?<![\p{L}])(?:плитк\p{L}*|плиток)'
+    uk = '(?<![\p{L}])(?:плитк\p{L}*|плиток)'
+    de = '\bkachel(?:n)?\b'
+    es = '\b(?:tarjeta|mosaico|cuadro)s?\b'
+    fr = '\b(?:tuile|carte|vignette)s?\b'
+    it = '\b(?:riquadr[oi]|sched[ae]|tesser[ae])\b'
+    pt = '\b(?:bloquinho|bloco|mosaico)s?\b|\bcart(?:ão|ões)\b'
+    ar = '(?<![\p{L}])(?:(?:[وبفكل])?(?:ال)?|لل)(?:بطاق(?:ة|ات)(?!\s+(?:ال)?ذاكرة|\s*SD)|مربع(?:ات)?(?!\s+(?:ال)?حوار))'
+    bn = '(?<![\p{L}\p{M}])(?:টাইল(?:স)?)'
+    hi = '(?<![\p{L}\p{M}])(?:टाइल(?:्स)?)'
+    ur = '(?<![\p{L}\p{M}])(?:ٹائل(?:ز)?)'
+    zh = '(?:功能块|功能塊|信息块|資訊方塊|磁贴|磁貼|瓷贴|图块|圖塊)'
+}
+
+$script:ComplicationPatterns = @{
+    en = '\bcomplications?\b'
+    ru = '(?<![\p{L}])(?:усложнени\p{L}*|компликаци\p{L}*|информер\p{L}*\s+циферблат\p{L}*|дополнени\p{L}*\s+(?:для\s+)?циферблат\p{L}*)'
+    uk = '(?<![\p{L}])(?:ускладненн\p{L}*|комплікаці\p{L}*|інформер\p{L}*\s+циферблат\p{L}*|доповненн\p{L}*\s+(?:для\s+)?циферблат\p{L}*)'
+    de = '\b(?:komplikation(?:en)?|zifferblatt-?(?:zusatz|widget|erweiterung)\p{L}*)\b'
+    es = '\bcomplicaci(?:ón|ones|on(?:es)?)\b'
+    fr = '\bcomplications?\b'
+    it = '\bcomplicazion[ei]\b'
+    pt = '\bcomplica(?:ção|ções|cao|coes)\b'
+    ar = '(?:مضاعف(?:ة|ات)|إضاف(?:ة|ات)\s+(?:ال)?واجهة|إضاف(?:ة|ات)\s+المينا)'
+    bn = '(?:কমপ্লিকেশন|জটিলতা)'
+    hi = '(?:कॉम्प्लिकेशन(?:्स|स)?|जटिलता)'
+    ur = '(?:کمپلیکیشن(?:ز)?)'
+    zh = '(?:复杂功能|複雜功能|表盘组件|錶盤組件|表盘小部件|錶盤小部件)'
+}
+
+$script:WatchFacePatterns = @{
+    en = '\bwatch\s*faces?\b'
+    ru = '(?<![\p{L}])циферблат\p{L}*'
+    uk = '(?<![\p{L}])циферблат\p{L}*'
+    de = '\bzifferbl[aä]tt(?:er|ern)?\b'
+    es = '\b(?:esfera|car[aá]tula)s?\b'
+    fr = '\bcadrans?\b'
+    it = '\bquadrant[ei]\b'
+    pt = '\bmostrador(?:es)?\b'
+    ar = '(?:واجه(?:ة|ات)\s*(?:ال)?ساع(?:ة|ات)|مينا\s*(?:ال)?ساعة)'
+    bn = '(?:ওয়াচ\s*ফেস|ঘড়ির\s*মুখ)'
+    hi = '(?:वॉच\s*फ़ेस|वॉच\s*फेस)'
+    ur = '(?:واچ\s*فیس)'
+    zh = '(?<!仪|儀)(?:表盘|錶盤)'
+}
+
+$script:NegationPattern = '(?i)(?:\b(?:no|without|excludes?|not\s+include[sd]?|does\s+not\s+(?:include|ship|provide|have))\b|(?<![\p{L}])(?:без|нет|не\s+включа\p{L}*|не\s+содерж\p{L}*|немає|не\s+містить|не\s+включає)|(?:\bohne\b|\bkein(?:e|en|es)?\b)|(?:\bsin\b|\bno\s+incluye\b)|(?:\bsans\b|\bne\s+comprend\s+pas\b)|(?:\bsenza\b|\bnon\s+include\b)|(?:\bsem\b|\bn[aã]o\s+inclui\b)|بدون|ছাড়া|बिना|بغیر|不含|不包含|没有)'
+
+$script:SeparateWatchFacePackagePattern = '(?i)(?:\bseparate\b|\bstandalone\b|\bcompanion\s+app\b|\bon\s+google\s+play\b|(?<![\p{L}])(?:в|у|на)\s+google\s+play|play\.google\.com/store/apps/details|\b__PLAY_STORE_APP_LINK__\b|(?<![\p{L}])(?:отдельн\p{L}*|окрем\p{L}*)|eigenst[aä]ndig\p{L}*|separat\p{L}*|independiente|por\s+separado|s[eé]par[eé]e?|separat[ao]|separado|منفصل(?:ة)?|مستقل(?:ة)?|পৃথক|আলাদা|अलग|الگ|独立|单独|單獨)'
+
+function Get-BaseLang {
+    param([string]$Locale)
+    if ([string]::IsNullOrWhiteSpace($Locale)) { return 'en' }
+    $norm = $Locale.Trim().ToLowerInvariant()
+    if ($norm -match '^([a-z]{2,3})(?:[-_].*)?$') {
+        return $Matches[1]
+    }
+    return 'en'
+}
+
+function Get-PatternForLang {
+    param(
+        [hashtable]$Map,
+        [string]$BaseLang
+    )
+    if ($Map.ContainsKey($BaseLang)) {
+        if ($BaseLang -eq 'en') { return "(?:$($Map['en']))" }
+        return "(?:$($Map[$BaseLang])|$($Map['en']))"
+    }
+    $all = ($Map.Values | ForEach-Object { "(?:$_)" }) -join '|'
+    return "(?:$all)"
+}
+
+function Get-XmlAttr {
+    param(
+        [Parameter(Mandatory)][System.Xml.XmlElement]$Element,
+        [Parameter(Mandatory)][string]$NamespaceUri,
+        [Parameter(Mandatory)][string]$LocalName
+    )
+    $v = $Element.GetAttribute($LocalName, $NamespaceUri)
+    if ($null -eq $v) { return '' }
+    return $v.Trim()
+}
+
+function Find-CandidateModuleDirs {
+    param(
+        [Parameter(Mandatory)][string]$Dir,
+        [int]$Depth = 0,
+        [AllowEmptyCollection()][System.Collections.Generic.List[string]]$Result
+    )
+    $srcPath = Join-Path $Dir 'src'
+    if (Test-Path -LiteralPath $srcPath -PathType Container) {
+        $Result.Add($Dir)
+        return
+    }
+    if ($Depth -ge 3) { return }
+    foreach ($sub in [System.IO.Directory]::EnumerateDirectories($Dir)) {
+        $name = [System.IO.Path]::GetFileName($sub)
+        if ($script:ExcludedDirs.Contains($name)) { continue }
+        Find-CandidateModuleDirs -Dir $sub -Depth ($Depth + 1) -Result $Result
+    }
+}
+
+function Get-StoreSourceSets {
+    param([Parameter(Mandatory)][string]$ModuleDir)
+    $srcDir = Join-Path $ModuleDir 'src'
+    $list = [System.Collections.Generic.List[string]]::new()
+    if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
+    $dirs = @([System.IO.Directory]::EnumerateDirectories($srcDir) | Sort-Object {
+        $n = [System.IO.Path]::GetFileName($_)
+        if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
+    })
+    foreach ($d in $dirs) {
+        $name = [System.IO.Path]::GetFileName($d)
+        if ($name -match '^(?:test|androidTest|debug|noLegal|sideload)(?:$|[A-Z])') { continue }
+        $list.Add($d)
+    }
+    return $list
+}
+
+function Read-ManifestSurfaceInfo {
+    param(
+        [Parameter(Mandatory)][object[]]$ManifestEntries,
+        [string[]]$SourceSets = @()
+    )
+    $hasWatchFeature = $false
+    $hasLauncher = $false
+    $hasWatchFaceFormat = $false
+    $services = @{}
+
+    foreach ($entry in $ManifestEntries) {
+        $doc = $entry.Doc
+        foreach ($uf in $doc.SelectNodes('/manifest/uses-feature')) {
+            if ($uf -isnot [System.Xml.XmlElement]) { continue }
+            $fname = Get-XmlAttr $uf $script:AndroidNs 'name'
+            $freq = Get-XmlAttr $uf $script:AndroidNs 'required'
+            if ($fname -eq 'android.hardware.type.watch') {
+                if ($freq -eq 'false') {
+                    $hasWatchFeature = $false
+                }
+                else {
+                    $hasWatchFeature = $true
+                }
+            }
+        }
+
+        $app = $doc.SelectSingleNode('/manifest/application')
+        if ($app -isnot [System.Xml.XmlElement]) { continue }
+
+        foreach ($node in $app.ChildNodes) {
+            if ($node -isnot [System.Xml.XmlElement]) { continue }
+
+            if ($node.LocalName -in @('activity', 'activity-alias')) {
+                $toolsNode = Get-XmlAttr $node $script:ToolsNs 'node'
+                if ($toolsNode -eq 'remove') { continue }
+                if ((Get-XmlAttr $node $script:AndroidNs 'enabled') -eq 'false') { continue }
+                foreach ($ifNode in $node.ChildNodes) {
+                    if ($ifNode -isnot [System.Xml.XmlElement] -or $ifNode.LocalName -ne 'intent-filter') { continue }
+                    foreach ($cat in $ifNode.ChildNodes) {
+                        if ($cat -is [System.Xml.XmlElement] -and $cat.LocalName -eq 'category') {
+                            if ((Get-XmlAttr $cat $script:AndroidNs 'name') -eq 'android.intent.category.LAUNCHER') {
+                                $hasLauncher = $true
+                            }
+                        }
+                    }
+                }
+            }
+            elseif ($node.LocalName -eq 'property') {
+                $pname = Get-XmlAttr $node $script:AndroidNs 'name'
+                $toolsNode = Get-XmlAttr $node $script:ToolsNs 'node'
+                if ($pname -eq 'com.google.wear.watchface.format.version') {
+                    $hasWatchFaceFormat = ($toolsNode -ne 'remove')
+                }
+            }
+            elseif ($node.LocalName -eq 'service') {
+                $sname = Get-XmlAttr $node $script:AndroidNs 'name'
+                if ([string]::IsNullOrWhiteSpace($sname)) { continue }
+                $toolsNode = Get-XmlAttr $node $script:ToolsNs 'node'
+                if ($toolsNode -eq 'remove') {
+                    $services.Remove($sname)
+                    continue
+                }
+
+                $enabledAttr = Get-XmlAttr $node $script:AndroidNs 'enabled'
+                $isEnabled = ($enabledAttr -ne 'false')
+                $perm = Get-XmlAttr $node $script:AndroidNs 'permission'
+
+                $isTile = ($perm -eq 'com.google.android.wearable.permission.BIND_TILE_PROVIDER')
+                $isComp = ($perm -eq 'com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER')
+                $isWf = $false
+
+                foreach ($ifNode in $node.ChildNodes) {
+                    if ($ifNode -isnot [System.Xml.XmlElement] -or $ifNode.LocalName -ne 'intent-filter') { continue }
+                    foreach ($act in $ifNode.ChildNodes) {
+                        if ($act -isnot [System.Xml.XmlElement] -or $act.LocalName -ne 'action') { continue }
+                        $aname = Get-XmlAttr $act $script:AndroidNs 'name'
+                        if ($aname -eq 'androidx.wear.tiles.action.BIND_TILE_PROVIDER') { $isTile = $true }
+                        if ($aname -eq 'android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST' -or
+                            $aname -eq 'androidx.wear.watchface.complications.datasource.action.ACTION_COMPLICATION_UPDATE_REQUEST') {
+                            $isComp = $true
+                        }
+                        if ($aname -eq 'android.service.wallpaper.WallpaperService') { $isWf = $true }
+                    }
+                }
+
+                if ($services.ContainsKey($sname) -and $toolsNode -ne 'replace') {
+                    $prev = $services[$sname]
+                    if ($enabledAttr -eq '') { $isEnabled = $prev.Enabled }
+                    $isTile = $isTile -or $prev.Tile
+                    $isComp = $isComp -or $prev.Complication
+                    $isWf = $isWf -or $prev.WatchFace
+                }
+
+                $services[$sname] = [pscustomobject]@{
+                    Name         = $sname
+                    Enabled      = $isEnabled
+                    Tile         = $isTile
+                    Complication = $isComp
+                    WatchFace    = $isWf
+                }
+            }
+        }
+    }
+
+    $tileServices = [System.Collections.Generic.List[string]]::new()
+    $compServices = [System.Collections.Generic.List[string]]::new()
+    $wfServices = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($svc in $services.Values) {
+        if (-not $svc.Enabled) { continue }
+        if ($svc.Tile) { $tileServices.Add($svc.Name) }
+        if ($svc.Complication) { $compServices.Add($svc.Name) }
+        if ($svc.WatchFace) { $wfServices.Add($svc.Name) }
+    }
+
+    $hasWatchFace = $hasWatchFaceFormat -or ($wfServices.Count -gt 0)
+    $declared = [System.Collections.Generic.List[string]]::new()
+    if ($tileServices.Count -gt 0) { $declared.Add('tile') }
+    if ($compServices.Count -gt 0) { $declared.Add('complication') }
+    if ($hasWatchFace) { $declared.Add('watchface') }
+
+    $kind = if ($hasWatchFace -and -not $hasLauncher) { 'watchface' } else { 'app' }
+
+    $hasComplicationSlots = $false
+    if ($kind -eq 'watchface' -and $SourceSets.Count -gt 0) {
+        foreach ($ss in $SourceSets) {
+            $rawDir = Join-Path $ss 'res\raw'
+            if (-not (Test-Path -LiteralPath $rawDir -PathType Container)) { continue }
+            foreach ($xf in [System.IO.Directory]::EnumerateFiles($rawDir, '*.xml')) {
+                $txt = [IO.File]::ReadAllText($xf)
+                if ($txt -match '<ComplicationSlot\b') {
+                    $hasComplicationSlots = $true
+                    break
+                }
+            }
+            if ($hasComplicationSlots) { break }
+        }
+    }
+
+    return [pscustomobject]@{
+        HasWatchFeature      = $hasWatchFeature
+        HasLauncher          = $hasLauncher
+        TargetKind           = $kind
+        DeclaredSurfaces     = @($declared)
+        TileServices         = @($tileServices)
+        ComplicationServices = @($compServices)
+        WatchFaceFormat      = $hasWatchFaceFormat
+        WatchFaceServices    = @($wfServices)
+        HasComplicationSlots = $hasComplicationSlots
+    }
+}
+
+function Parse-ListingMarkdown {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string]$RootDir
+    )
+    $raw = [IO.File]::ReadAllText($FilePath)
+    $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $FilePath) -replace '\\', '/') } else { $FilePath }
+    $fileName = [System.IO.Path]::GetFileNameWithoutExtension($FilePath)
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+
+    # Check single-locale shape: top-level ## Full description (or ru/uk equivalent).
+    $mSingle = [regex]::Match($raw, '(?ms)^##\s+(?:Full description|Полное описание|Повний опис)\s*\r?\n(.*?)(?=^##\s+|\z)')
+    if ($mSingle.Success) {
+        $loc = 'en-US'
+        if ($fileName -match '^(?:PLAY_LISTING|PLAY_LISTING_WATCHFACE)-(.+)$') {
+            $loc = $Matches[1].Trim()
+        }
+        $entries.Add([pscustomobject]@{
+            Locale   = $loc
+            BaseLang = Get-BaseLang $loc
+            Text     = $mSingle.Groups[1].Value.Trim()
+            File     = $rel
+        })
+        return @($entries)
+    }
+
+    # Check embedded multi-locale shape: ## Language (locale-code) with **Full description:** blocks.
+    $sectionMatches = [regex]::Matches($raw, '(?ms)^##\s+[^\r\n]*?\(([A-Za-z0-9-]+)\)\s*\r?\n(.*?)(?=^##\s+|\z)')
+    foreach ($sm in $sectionMatches) {
+        $loc = $sm.Groups[1].Value.Trim()
+        $body = $sm.Groups[2].Value
+        $mBody = [regex]::Match($body, '(?ms)^\*\*(?:Full description|Полное описание|Повний опис):\*\*\s*\r?\n(.*?)(?=^\*\*[^*\r\n]+:\*\*|\z)')
+        if ($mBody.Success) {
+            $entries.Add([pscustomobject]@{
+                Locale   = $loc
+                BaseLang = Get-BaseLang $loc
+                Text     = $mBody.Groups[1].Value.Trim()
+                File     = $rel
+            })
+        }
+    }
+    return @($entries)
+}
+
+function Resolve-ListingsFromDir {
+    param(
+        [Parameter(Mandatory)][string]$DirPath,
+        [Parameter(Mandatory)][string]$RootDir
+    )
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($sub in ([System.IO.Directory]::EnumerateDirectories($DirPath) | Sort-Object)) {
+        $fp = Join-Path $sub 'full_description.txt'
+        if (Test-Path -LiteralPath $fp -PathType Leaf) {
+            $loc = [System.IO.Path]::GetFileName($sub)
+            $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $fp) -replace '\\', '/') } else { $fp }
+            $entries.Add([pscustomobject]@{
+                Locale   = $loc
+                BaseLang = Get-BaseLang $loc
+                Text     = ([IO.File]::ReadAllText($fp)).Trim()
+                File     = $rel
+            })
+        }
+    }
+    if ($entries.Count -gt 0) { return @($entries) }
+
+    foreach ($mf in ([System.IO.Directory]::EnumerateFiles($DirPath, 'PLAY_LISTING*.md') | Sort-Object)) {
+        foreach ($e in (Parse-ListingMarkdown -FilePath $mf -RootDir $RootDir)) {
+            $entries.Add($e)
+        }
+    }
+    return @($entries)
+}
+
+function Find-ListingEntries {
+    param(
+        [string]$RootDir,
+        [Parameter(Mandatory)][ValidateSet('app', 'watchface')][string]$TargetKind,
+        [string[]]$ExplicitListingPaths = @()
+    )
+    $entries = [System.Collections.Generic.List[object]]::new()
+
+    if ($ExplicitListingPaths.Count -gt 0) {
+        foreach ($lp in $ExplicitListingPaths) {
+            if (Test-Path -LiteralPath $lp -PathType Container) {
+                foreach ($e in (Resolve-ListingsFromDir -DirPath $lp -RootDir $RootDir)) {
+                    $entries.Add($e)
+                }
+            }
+            elseif (Test-Path -LiteralPath $lp -PathType Leaf) {
+                $ext = [System.IO.Path]::GetExtension($lp).ToLowerInvariant()
+                if ($ext -eq '.md') {
+                    foreach ($e in (Parse-ListingMarkdown -FilePath $lp -RootDir $RootDir)) {
+                        $entries.Add($e)
+                    }
+                }
+                else {
+                    $loc = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($lp))
+                    if ([string]::IsNullOrWhiteSpace($loc)) { $loc = 'default' }
+                    $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $lp) -replace '\\', '/') } else { $lp }
+                    $entries.Add([pscustomobject]@{
+                        Locale   = $loc
+                        BaseLang = Get-BaseLang $loc
+                        Text     = ([IO.File]::ReadAllText($lp)).Trim()
+                        File     = $rel
+                    })
+                }
+            }
+        }
+        return @($entries)
+    }
+
+    if ([string]::IsNullOrWhiteSpace($RootDir)) { return @() }
+
+    if ($TargetKind -eq 'watchface') {
+        foreach ($relDir in @('play\watchface\listing', 'play\watchface')) {
+            $dir = Join-Path $RootDir $relDir
+            if (Test-Path -LiteralPath $dir -PathType Container) {
+                $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir)
+                if ($found.Count -gt 0) { return $found }
+            }
+        }
+        $docsPlay = Join-Path $RootDir 'docs\play'
+        if (Test-Path -LiteralPath $docsPlay -PathType Container) {
+            foreach ($mf in ([System.IO.Directory]::EnumerateFiles($docsPlay, 'PLAY_LISTING_WATCHFACE*.md') | Sort-Object)) {
+                foreach ($e in (Parse-ListingMarkdown -FilePath $mf -RootDir $RootDir)) {
+                    $entries.Add($e)
+                }
+            }
+            if ($entries.Count -gt 0) { return @($entries) }
+        }
+        return @()
+    }
+
+    # App target listing layouts in priority order.
+    $playListing = Join-Path $RootDir 'play\listing'
+    if (Test-Path -LiteralPath $playListing -PathType Container) {
+        $found = @(Resolve-ListingsFromDir -DirPath $playListing -RootDir $RootDir)
+        if ($found.Count -gt 0) { return $found }
+    }
+
+    $docsPlayDir = Join-Path $RootDir 'docs\play'
+    if (Test-Path -LiteralPath $docsPlayDir -PathType Container) {
+        $mdFiles = @([System.IO.Directory]::EnumerateFiles($docsPlayDir, 'PLAY_LISTING*.md') |
+            Where-Object { [System.IO.Path]::GetFileName($_) -notmatch '^PLAY_LISTING_WATCHFACE' } |
+            Sort-Object)
+        foreach ($mf in $mdFiles) {
+            foreach ($e in (Parse-ListingMarkdown -FilePath $mf -RootDir $RootDir)) {
+                $entries.Add($e)
+            }
+        }
+        if ($entries.Count -gt 0) { return @($entries) }
+    }
+
+    foreach ($relDir in @('fastlane\metadata\android', 'meta\listing')) {
+        $dir = Join-Path $RootDir $relDir
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir)
+            if ($found.Count -gt 0) { return $found }
+        }
+    }
+
+    return @()
+}
+
+function Test-PositiveMatchInParagraph {
+    param(
+        [Parameter(Mandatory)][string]$Paragraph,
+        [Parameter(Mandatory)][string]$Pattern
+    )
+    $sentences = $Paragraph -split '[.!?。！？۔।\r\n]+'
+    foreach ($s in $sentences) {
+        $trim = $s.Trim()
+        if (-not $trim) { continue }
+        if ($trim -match "(?i)$Pattern") {
+            if ($trim -notmatch $script:NegationPattern) {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
+function Get-MentionedSurfaces {
+    param(
+        [Parameter(Mandatory)][string]$Text,
+        [Parameter(Mandatory)][string]$BaseLang,
+        [Parameter(Mandatory)][ValidateSet('app', 'watchface')][string]$TargetKind
+    )
+    $watchRx = "(?i)$(Get-PatternForLang -Map $script:WatchContextPatterns -BaseLang $BaseLang)"
+    $tileRx = "(?i)$(Get-PatternForLang -Map $script:TilePatterns -BaseLang $BaseLang)"
+    $compRx = "(?i)$(Get-PatternForLang -Map $script:ComplicationPatterns -BaseLang $BaseLang)"
+    $wfRx = "(?i)$(Get-PatternForLang -Map $script:WatchFacePatterns -BaseLang $BaseLang)"
+
+    # Preserve Google Play store-app links as a dot-free token before stripping URLs so
+    # SeparateWatchFacePackagePattern matches them without exposing package IDs or breaking sentences.
+    $cleanText = [regex]::Replace($Text, '(?i)(?:https?://|(?<![\p{L}\d.]))play\.google\.com/store/apps/details(?:[^\s\)\]>]*[^\s\)\]>.,;!?])?', ' __PLAY_STORE_APP_LINK__ ')
+    $cleanText = [regex]::Replace($cleanText, 'https?://[^\s\)\]>]+', ' ')
+    foreach ($stripPat in $script:QuickSettingsStripPatterns) {
+        $cleanText = [regex]::Replace($cleanText, $stripPat, ' ')
+    }
+
+    $paragraphs = @($cleanText -split '\r?\n\s*\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $sectionIsWatch = ($TargetKind -eq 'watchface')
+
+    $mentionsTile = $false
+    $mentionsComp = $false
+    $mentionsWfDirect = $false
+    $mentionsWfOwned = $false
+
+    foreach ($para in $paragraphs) {
+        $isBulletPara = ($para -match '^(?:[•\-\*]|\d+[.)])\s+')
+        $paraHasWatch = ($para -match $watchRx)
+        if (-not $isBulletPara) {
+            $sectionIsWatch = ($TargetKind -eq 'watchface') -or $paraHasWatch
+        }
+        $inWatchContext = ($TargetKind -eq 'watchface') -or $sectionIsWatch -or $paraHasWatch
+
+        if ($inWatchContext -and -not $mentionsTile) {
+            if (Test-PositiveMatchInParagraph -Paragraph $para -Pattern $tileRx) {
+                $mentionsTile = $true
+            }
+        }
+
+        if (($inWatchContext -or ($para -match $wfRx)) -and -not $mentionsComp) {
+            if (Test-PositiveMatchInParagraph -Paragraph $para -Pattern $compRx) {
+                $mentionsComp = $true
+            }
+        }
+
+        # Check watch face mentions sentence-by-sentence.
+        $sentences = $para -split '[.!?。！？۔।\r\n]+'
+        foreach ($s in $sentences) {
+            $trim = $s.Trim()
+            if (-not $trim) { continue }
+            if ($trim -match $wfRx) {
+                if ($trim -match $script:NegationPattern) { continue }
+                $mentionsWfDirect = $true
+                # Complication modifiers ("watch face complications" / "усложнения циферблата")
+                # and explicit separate-package references do not claim an embedded watch face.
+                if ($trim -match $compRx) { continue }
+                if ($trim -match $script:SeparateWatchFacePackagePattern) { continue }
+                $mentionsWfOwned = $true
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Tile            = $mentionsTile
+        Complication    = $mentionsComp
+        WatchFaceDirect = $mentionsWfDirect
+        WatchFaceOwned  = $mentionsWfOwned
+    }
+}
+
+function Evaluate-WearTarget {
+    param(
+        [Parameter(Mandatory)][string]$TargetName,
+        [Parameter(Mandatory)][object]$SurfaceInfo,
+        [string]$RootDir,
+        [string[]]$ExplicitListingPaths = @()
+    )
+    $violations = [System.Collections.Generic.List[object]]::new()
+    $listings = @(Find-ListingEntries -RootDir $RootDir -TargetKind $SurfaceInfo.TargetKind -ExplicitListingPaths $ExplicitListingPaths)
+
+    if ($SurfaceInfo.DeclaredSurfaces.Count -gt 0 -and $listings.Count -eq 0) {
+        $violations.Add([pscustomobject]@{
+            Locale  = '*'
+            Rule    = 'missing-listing'
+            Surface = ($SurfaceInfo.DeclaredSurfaces -join ',')
+            File    = ''
+            Message = "Declares Wear OS surface(s) [$($SurfaceInfo.DeclaredSurfaces -join ', ')] for '$($SurfaceInfo.TargetKind)' target, but no Play listing full description was found."
+        })
+    }
+
+    $checkedLocales = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in $listings) {
+        $m = Get-MentionedSurfaces -Text $entry.Text -BaseLang $entry.BaseLang -TargetKind $SurfaceInfo.TargetKind
+        $localeViolations = [System.Collections.Generic.List[object]]::new()
+
+        foreach ($req in $SurfaceInfo.DeclaredSurfaces) {
+            $ok = switch ($req) {
+                'tile'         { $m.Tile }
+                'complication' { $m.Complication }
+                'watchface'    { $m.WatchFaceDirect }
+            }
+            if (-not $ok) {
+                $v = [pscustomobject]@{
+                    Locale  = $entry.Locale
+                    Rule    = 'missing-surface'
+                    Surface = $req
+                    File    = $entry.File
+                    Message = "$($entry.Locale) ($($entry.File)): full description does not mention declared Wear OS '$req' surface."
+                }
+                $violations.Add($v)
+                $localeViolations.Add($v)
+            }
+        }
+
+        if (('tile' -notin $SurfaceInfo.DeclaredSurfaces) -and $m.Tile) {
+            $v = [pscustomobject]@{
+                Locale  = $entry.Locale
+                Rule    = 'over-claim'
+                Surface = 'tile'
+                File    = $entry.File
+                Message = "$($entry.Locale) ($($entry.File)): full description mentions a Wear OS 'tile' surface, but no tile service is declared."
+            }
+            $violations.Add($v)
+            $localeViolations.Add($v)
+        }
+
+        $compAllowed = ('complication' -in $SurfaceInfo.DeclaredSurfaces) -or $SurfaceInfo.HasComplicationSlots
+        if ((-not $compAllowed) -and $m.Complication) {
+            $v = [pscustomobject]@{
+                Locale  = $entry.Locale
+                Rule    = 'over-claim'
+                Surface = 'complication'
+                File    = $entry.File
+                Message = "$($entry.Locale) ($($entry.File)): full description mentions a Wear OS 'complication' surface, but none is declared."
+            }
+            $violations.Add($v)
+            $localeViolations.Add($v)
+        }
+
+        if (('watchface' -notin $SurfaceInfo.DeclaredSurfaces) -and $m.WatchFaceOwned) {
+            $v = [pscustomobject]@{
+                Locale  = $entry.Locale
+                Rule    = 'over-claim'
+                Surface = 'watchface'
+                File    = $entry.File
+                Message = "$($entry.Locale) ($($entry.File)): full description claims a 'watchface' surface, but none is declared."
+            }
+            $violations.Add($v)
+            $localeViolations.Add($v)
+        }
+
+        $checkedLocales.Add([pscustomobject]@{
+            Locale     = $entry.Locale
+            File       = $entry.File
+            Status     = if ($localeViolations.Count -eq 0) { 'PASS' } else { 'FAIL' }
+            Mentioned  = $m
+            Violations = @($localeViolations)
+        })
+    }
+
+    return [pscustomobject]@{
+        Target           = $TargetName
+        TargetKind       = $SurfaceInfo.TargetKind
+        DeclaredSurfaces = $SurfaceInfo.DeclaredSurfaces
+        LocaleCount      = $listings.Count
+        Locales          = @($checkedLocales)
+        Status           = if ($violations.Count -eq 0) { 'PASS' } else { 'FAIL' }
+        Violations       = @($violations)
+    }
+}
+
+try {
+    $resolvedRoot = ''
+    if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
+        if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+            throw "RepoRoot not found: $RepoRoot"
+        }
+        $resolvedRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    }
+    elseif ($ManifestPath.Count -eq 0) {
+        $resolvedRoot = (Get-Location).Path
+    }
+
+    foreach ($lp in $ListingPath) {
+        if (-not (Test-Path -LiteralPath $lp)) {
+            throw "ListingPath not found: $lp"
+        }
+    }
+
+    $results = [System.Collections.Generic.List[object]]::new()
+
+    if ($ManifestPath.Count -gt 0) {
+        foreach ($mp in $ManifestPath) {
+            if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) {
+                throw "ManifestPath not found: $mp"
+            }
+            try {
+                [xml]$doc = [IO.File]::ReadAllText($mp)
+            }
+            catch {
+                throw "Malformed XML in manifest '$mp': $($_.Exception.Message)"
+            }
+            $info = Read-ManifestSurfaceInfo -ManifestEntries @(@{ Path = $mp; Doc = $doc })
+            if (-not $info.HasWatchFeature) { continue }
+            if ($Target -ne 'auto' -and $info.TargetKind -ne $Target) { continue }
+            $label = if ($resolvedRoot) { ([IO.Path]::GetRelativePath($resolvedRoot, (Resolve-Path -LiteralPath $mp).Path) -replace '\\', '/') } else { [System.IO.Path]::GetFileName($mp) }
+            $results.Add((Evaluate-WearTarget -TargetName $label -SurfaceInfo $info -RootDir $resolvedRoot -ExplicitListingPaths $ListingPath))
+        }
+    }
+    else {
+        $candidateDirs = [System.Collections.Generic.List[string]]::new()
+        Find-CandidateModuleDirs -Dir $resolvedRoot -Depth 0 -Result $candidateDirs
+        foreach ($modDir in $candidateDirs) {
+            $sourceSets = Get-StoreSourceSets -ModuleDir $modDir
+            $manifestEntries = [System.Collections.Generic.List[object]]::new()
+            foreach ($ss in $sourceSets) {
+                $mp = Join-Path $ss 'AndroidManifest.xml'
+                if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
+                try {
+                    [xml]$doc = [IO.File]::ReadAllText($mp)
+                }
+                catch {
+                    throw "Malformed XML in manifest '$mp': $($_.Exception.Message)"
+                }
+                $manifestEntries.Add(@{ Path = $mp; Doc = $doc })
+            }
+            if ($manifestEntries.Count -eq 0) { continue }
+            $info = Read-ManifestSurfaceInfo -ManifestEntries $manifestEntries -SourceSets $sourceSets
+            if (-not $info.HasWatchFeature) { continue }
+            if ($Target -ne 'auto' -and $info.TargetKind -ne $Target) { continue }
+            $relMod = [IO.Path]::GetRelativePath($resolvedRoot, $modDir) -replace '\\', '/'
+            if ($relMod -eq '.') { $relMod = [System.IO.Path]::GetFileName($modDir) }
+            $results.Add((Evaluate-WearTarget -TargetName $relMod -SurfaceInfo $info -RootDir $resolvedRoot -ExplicitListingPaths $ListingPath))
+        }
+    }
+
+    $failCount = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
+    $overall = if ($results.Count -eq 0) { 'N/A' } elseif ($failCount -eq 0) { 'PASS' } else { 'FAIL' }
+
+    if ($Json) {
+        [pscustomobject]@{
+            status  = $overall
+            targets = @($results)
+        } | ConvertTo-Json -Depth 8
+    }
+    else {
+        if ($results.Count -eq 0) {
+            Write-Output "wear-listing-surfaces: N/A (no matching Wear OS targets found)"
+        }
+        else {
+            foreach ($r in $results) {
+                $surfList = if ($r.DeclaredSurfaces.Count -gt 0) { $r.DeclaredSurfaces -join ',' } else { 'none' }
+                Write-Output ("{0} [{1}] kind={2} declared=[{3}] locales={4}" -f $r.Status, $r.Target, $r.TargetKind, $surfList, $r.LocaleCount)
+                foreach ($v in $r.Violations) {
+                    Write-Output ("  - [{0}:{1}] {2}" -f $v.Rule, $v.Surface, $v.Message)
+                }
+            }
+            Write-Output ("wear-listing-surfaces: {0} ({1} target(s), {2} failed)" -f $overall, $results.Count, $failCount)
+        }
+    }
+
+    if ($failCount -gt 0) { exit 1 }
+    exit 0
+}
+catch {
+    $msg = $_.Exception.Message
+    if ($Json) {
+        [pscustomobject]@{
+            status = 'COULD_NOT_VERIFY'
+            error  = $msg
+        } | ConvertTo-Json -Depth 4
+    }
+    else {
+        Write-Output "wear-listing-surfaces: COULD NOT VERIFY - $msg"
+    }
+    exit 2
+}

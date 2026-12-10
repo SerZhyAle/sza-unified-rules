@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1210.1",
-      "builtAt": "2026-12-10T00:19:43+01:00",
-      "note": "CANONR-0353, CANONR-0370, CANONR-0376, CANONR-0377, CANONR-0378, CANONR-0381: 4PDA CREATE rights precheck and SZA topic-create path"
+      "version": "2026.1210.2",
+      "builtAt": "2026-12-10T20:53:33+01:00",
+      "note": "CANONR-0382, CANONR-0384, CANONR-0385: Add Wear OS listing surfaces rule and gate"
     }
   ]
 }

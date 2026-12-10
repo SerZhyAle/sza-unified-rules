@@ -75,6 +75,10 @@ $fileName = Split-Path $dataFile -Leaf
 if (-not (Test-Path $dataFile)) { Fail "Not found: $dataFile" }
 
 $idN = $Id.Trim()
+$resolvedArea = $null
+if ($PSBoundParameters.ContainsKey('Area')) {
+    try { $resolvedArea = Resolve-FeatureArea -RepoRoot $repoRoot -Area $Area } catch { Fail $_.Exception.Message }
+}
 
 # S1537: the whole read -> patch -> write path is the critical section. Unlike add.ps1 the
 # validation here runs INSIDE it, one record at a time, so every Fail can fire with the lock
@@ -92,7 +96,7 @@ try {
         $found = $true
 
         # current values
-        $area = if ($Area) { $Area.Trim() } else { "$($o.area)" }
+        $area = if ($null -ne $resolvedArea) { $resolvedArea } else { "$($o.area)" }
         $name = if ($Name) { $Name.Trim() } else { "$($o.name)" }
         $desc = if ($Description) { ($Description -replace '\s+', ' ').Trim() } else { "$($o.description)" }
         # NB: local must not be named $spec - it would alias the [string]-typed $Spec param (case-insensitive) and coerce $null to "".

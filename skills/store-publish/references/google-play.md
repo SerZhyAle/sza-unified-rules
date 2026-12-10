@@ -362,6 +362,11 @@ release.
    secondary tiles, and the longest shipped languages) with one capture per state and an explicit walked
    screen-and-state list recorded as evidence; a walk recorded without that list counts as not run and stops the
    upload (see [release](../../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2).
+   Run [check-wear-listing-surfaces.ps1](../../../tools/check-wear-listing-surfaces.ps1)
+   (`pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo>`, or `-ManifestPath <merged store manifest>`)
+   to verify that every listing language's full description names each Wear OS surface declared in the watch bundle's
+   manifest (tile services with `androidx.wear.tiles.action.BIND_TILE_PROVIDER`, complication data sources, watch faces)
+   and claims none it does not ship; a miss (exit 1) blocks sending the batch for review.
    Before uploading any bundle, require a passing per-module device walk on universal APKs built from the signed release AABs
    (update over published build, clean-install first launch, every activity, and main data flows - never debug builds
    alone; see [release](../../release/SKILL.md) Phase 2 and
@@ -435,7 +440,10 @@ phone `production`, `wear:production`, 13 listing languages, new graphics, and t
 20 changes, plus the watch face in its own console app in the same sitting.
 
 Apply the same [release](../../release/SKILL.md) pre-flight and `GOOGLE-PLAY` rules as section 7: bind the exact release
-and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) and complete the blocking
+and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1), pass
+[check-wear-listing-surfaces.ps1](../../../tools/check-wear-listing-surfaces.ps1) (manifest tile, complication, and
+watch-face declarations named in every listing language's full description with no unshipped surface claimed; a miss
+blocks sending the batch for review), and complete the blocking
 `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) every-state round-shape walk on `192 dp` and `227 dp` with
 per-state captures and a walked screen-and-state list before uploading any Wear `.aab`,
 serialize against any concurrent API edit (`GOOGLE-PLAY` rule 19 / section 8A), navigate the

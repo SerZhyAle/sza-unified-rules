@@ -1,0 +1,362 @@
+﻿# Tests for CANONR-0382: tools/check-wear-listing-surfaces.ps1 static Wear OS listing-surfaces release gate.
+#
+# Cases:
+#   1. Clean watch app declaring tile + complication mentioned across 6 languages (en/ru/uk/de/zh-Hans/ar) -> exit 0 (PASS).
+#   2. Filler ZLFS regression: tile declared, mentioned only in ## What's new and omitted from ## Full description -> exit 1 (missing-surface:tile).
+#   3. Quick Settings tile false-positive guard: tile declared, listing mentions only "quick settings tile" outside watch context -> exit 1.
+#   4. Dashboard UI tile false-positive guard: tile + complication declared, listing has "compass hero tile" in Dashboard section -> exit 1 (both missing).
+#   5. Multilingual partial coverage: play/listing/<locale>/full_description.txt passes en-US/ru-RU/uk-UA and fails de-DE -> exit 1 naming de-DE only.
+#   6. Over-claim tile: no tile declared, watch section claims "Wear OS tile" -> exit 1 (over-claim:tile).
+#   7. Over-claim complication: no complication declared, watch section claims "complications" -> exit 1 (over-claim:complication).
+#   8. Over-claim watchface vs separate-package & complication-modifier exemptions:
+#      (a) "separate package" + "усложнения циферблата" + Play URL with ".watchface" -> exit 0;
+#      (b) "Includes a built-in watch face" -> exit 1 (over-claim:watchface).
+#   9. Standalone Watch Face Format (no LAUNCHER) with PLAY_LISTING_WATCHFACE*.md and <ComplicationSlot> in res/raw -> exit 0 when named, exit 1 when omitted.
+#  10. Embedded multi-locale docs/play/PLAY_LISTING.md (## Language (code) + **Full description:**) with no declared surfaces -> exit 0.
+#  11. Explicit -ManifestPath (merged store manifest), tools:node="remove", android:enabled="false", and ignored sideload flavor -> exit 0.
+#  12. Non-Wear repo -> exit 0 (N/A), malformed XML -> exit 2, -Help -> exit 0, and -Json output shape check.
+#  13. CANONR-0385: Play Store app link alone exempts companion watch face (trailing period isolates next sentence; non-Play URL still fails over-claim:watchface).
+#  14. CANONR-0385: Arabic definite article and proclitics ("المربعات", "البطاقات", "والمربعات") satisfy TilePatterns.ar while "مربع الحوار" does not.
+#
+# Touches: throwaway repositories under $env:TEMP (removed unless -KeepScratch).
+
+[CmdletBinding()]
+param(
+    [switch]$KeepScratch
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$gateScript = Join-Path $repoRoot 'tools\check-wear-listing-surfaces.ps1'
+
+$script:Passed = 0
+$script:Failed = 0
+
+function Assert-True {
+    param(
+        [bool]$Condition,
+        [string]$Name,
+        [string]$Detail = ''
+    )
+    if ($Condition) {
+        $script:Passed++
+        Write-Output "PASS: $Name"
+    }
+    else {
+        $script:Failed++
+        Write-Output "FAIL: $Name$(if ($Detail) { " - $Detail" })"
+    }
+}
+
+function Write-RepoFile {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$RelPath,
+        [Parameter(Mandatory)][string]$Content
+    )
+    $full = Join-Path $Root $RelPath
+    $dir = Split-Path -Parent $full
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $dir -Force)
+    }
+    [IO.File]::WriteAllText($full, $Content, [Text.UTF8Encoding]::new($false))
+}
+
+function New-WearManifestXml {
+    param(
+        [bool]$HasTile = $false,
+        [bool]$HasComplication = $false,
+        [bool]$HasWatchFaceFormat = $false,
+        [bool]$HasLauncher = $true
+    )
+    $launcherBlock = if ($HasLauncher) {
+@"
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+"@
+    } else { '' }
+
+    $tileBlock = if ($HasTile) {
+@"
+        <service android:name=".tile.AppTileService" android:exported="true" android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+        </service>
+"@
+    } else { '' }
+
+    $compBlock = if ($HasComplication) {
+@"
+        <service android:name=".complication.AppComplicationService" android:exported="true" android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+        </service>
+"@
+    } else { '' }
+
+    $wfProp = if ($HasWatchFaceFormat) {
+        '        <property android:name="com.google.wear.watchface.format.version" android:value="4" />'
+    } else { '' }
+
+    return @"
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.hardware.type.watch" />
+    <application android:icon="@mipmap/ic_launcher">
+$launcherBlock
+$tileBlock
+$compBlock
+$wfProp
+    </application>
+</manifest>
+"@
+}
+
+function New-ListingMd {
+    param(
+        [string]$Title = 'Test App',
+        [string]$Short = 'Test short description',
+        [Parameter(Mandatory)][string]$Full,
+        [string]$WhatsNew = ''
+    )
+    $wn = if ($WhatsNew) { "`n## What's new`n`n$WhatsNew`n" } else { '' }
+    return @"
+# Play listing
+
+## Title
+
+$Title
+
+## Short description
+
+$Short
+
+## Full description
+
+$Full
+$wn
+"@
+}
+
+function Invoke-Gate {
+    param(
+        [string]$Root = '',
+        [string[]]$ManifestPath = @(),
+        [string[]]$ListingPath = @(),
+        [string]$Target = 'auto'
+    )
+    $global:LASTEXITCODE = 0
+    $params = @{ Target = $Target; Json = $true }
+    if ($Root) { $params.RepoRoot = $Root }
+    if ($ManifestPath.Count -gt 0) { $params.ManifestPath = $ManifestPath }
+    if ($ListingPath.Count -gt 0) { $params.ListingPath = $ListingPath }
+    $jsonOut = & $gateScript @params 2>$null
+    $ec = $LASTEXITCODE
+    $parsed = ($jsonOut -join "`n") | ConvertFrom-Json
+    return [pscustomobject]@{ ExitCode = $ec; Data = $parsed }
+}
+
+$scratchRoot = Join-Path ([IO.Path]::GetTempPath()) ("sza-wear-listing-surfaces-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+[void](New-Item -ItemType Directory -Path $scratchRoot -Force)
+
+try {
+    # 1. Clean 6-language watch app with tile + complication in Watch sections -> PASS
+    $c1 = Join-Path $scratchRoot 'case1'
+    Write-RepoFile $c1 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+    Write-RepoFile $c1 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nThe Wear OS app includes a Wear OS tile and complications.")
+    Write-RepoFile $c1 'docs/play/PLAY_LISTING-ru.md' (New-ListingMd -Full "На часах`nПриложение Wear OS добавляет плитку и усложнения.")
+    Write-RepoFile $c1 'docs/play/PLAY_LISTING-uk.md' (New-ListingMd -Full "На годиннику`nЗастосунок Wear OS має плитку та ускладнення.")
+    Write-RepoFile $c1 'docs/play/PLAY_LISTING-de.md' (New-ListingMd -Full "Auf Ihrer Uhr`nDie Wear OS App bietet eine Kachel und Komplikationen.")
+    Write-RepoFile $c1 'docs/play/PLAY_LISTING-zh-Hans.md' (New-ListingMd -Full "在手表上`nWear OS 应用提供功能块和复杂功能。")
+    Write-RepoFile $c1 'docs/play/PLAY_LISTING-ar.md' (New-ListingMd -Full "على ساعتك`nيوفر تطبيق Wear OS مربعاً ومضاعفات للساعة.")
+    $r1 = Invoke-Gate -Root $c1
+    Assert-True ($r1.ExitCode -eq 0 -and $r1.Data.status -eq 'PASS') 'Case 1: 6-language watch app with tile + complication passes' "exit=$($r1.ExitCode) status=$($r1.Data.status)"
+
+    # 2. Filler ZLFS regression: tile mentioned only in What's new, omitted from Full description -> FAIL
+    $c2 = Join-Path $scratchRoot 'case2'
+    Write-RepoFile $c2 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c2 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "Any device, and the watch`nWorks on phones and on Wear OS watches." -WhatsNew "The watch app adds a quick-access tile.")
+    $r2 = Invoke-Gate -Root $c2
+    Assert-True ($r2.ExitCode -eq 1 -and @($r2.Data.targets[0].Violations | Where-Object { $_.Rule -eq 'missing-surface' -and $_.Surface -eq 'tile' }).Count -eq 1) 'Case 2: tile only in Whats new fails missing-surface:tile' "exit=$($r2.ExitCode)"
+
+    # 3. Quick Settings tile false-positive guard -> FAIL missing tile
+    $c3 = Join-Path $scratchRoot 'case3'
+    Write-RepoFile $c3 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c3 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "Quick settings`nAdd a quick settings tile on your phone.`n`nOn your watch`nWear OS companion view.")
+    $r3 = Invoke-Gate -Root $c3
+    Assert-True ($r3.ExitCode -eq 1 -and $r3.Data.targets[0].Violations[0].Rule -eq 'missing-surface') 'Case 3: Quick Settings tile does not satisfy Wear OS tile' "exit=$($r3.ExitCode)"
+
+    # 4. Phone Dashboard tile + Arabic stopwatch false-positive guard -> FAIL missing both tile & complication
+    $c4 = Join-Path $scratchRoot 'case4'
+    Write-RepoFile $c4 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+    Write-RepoFile $c4 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "Dashboard`nA compass hero tile and magnetic-field tile.`n`nOn your watch`nWear OS app on your wrist.")
+    Write-RepoFile $c4 'docs/play/PLAY_LISTING-ar.md' (New-ListingMd -Full "اللوحة`nبطاقة بوصلة رئيسية وساعة الإيقاف.`n`nعلى الساعة`nتطبيق Wear OS على معصمك.")
+    $r4 = Invoke-Gate -Root $c4
+    $c4Missing = @($r4.Data.targets[0].Violations | Where-Object { $_.Rule -eq 'missing-surface' })
+    Assert-True ($r4.ExitCode -eq 1 -and $c4Missing.Count -eq 4) 'Case 4: phone dashboard tiles and Arabic stopwatch do not satisfy Wear surfaces' "exit=$($r4.ExitCode) missing=$($c4Missing.Count)"
+
+    # 5. Multilingual partial coverage in play/listing/<locale>/full_description.txt -> only de-DE fails
+    $c5 = Join-Path $scratchRoot 'case5'
+    Write-RepoFile $c5 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+    Write-RepoFile $c5 'play/listing/en-US/full_description.txt' "On your watch:`nWear OS tiles and complications."
+    Write-RepoFile $c5 'play/listing/ru-RU/full_description.txt' "На часах:`nПлитки Wear OS и усложнения циферблата."
+    Write-RepoFile $c5 'play/listing/uk-UA/full_description.txt' "На годиннику:`nПлитки Wear OS та ускладнення циферблата."
+    Write-RepoFile $c5 'play/listing/de-DE/full_description.txt' "Auf Ihrer Uhr:`nWear OS Begleit-App ohne weitere Extras."
+    $r5 = Invoke-Gate -Root $c5
+    $c5FailingLocales = @($r5.Data.targets[0].Violations | Select-Object -ExpandProperty Locale -Unique)
+    Assert-True ($r5.ExitCode -eq 1 -and $c5FailingLocales.Count -eq 1 -and $c5FailingLocales[0] -eq 'de-DE') 'Case 5: play/listing passes en/ru/uk and fails only de-DE' "locales=$($c5FailingLocales -join ',')"
+
+    # 6. Over-claim tile -> FAIL over-claim:tile
+    $c6 = Join-Path $scratchRoot 'case6'
+    Write-RepoFile $c6 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    Write-RepoFile $c6 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nIncludes a Wear OS tile for instant start.")
+    $r6 = Invoke-Gate -Root $c6
+    Assert-True ($r6.ExitCode -eq 1 -and $r6.Data.targets[0].Violations[0].Rule -eq 'over-claim' -and $r6.Data.targets[0].Violations[0].Surface -eq 'tile') 'Case 6: unshipped Wear OS tile claim fails over-claim:tile' "exit=$($r6.ExitCode)"
+
+    # 7. Over-claim complication -> FAIL over-claim:complication
+    $c7 = Join-Path $scratchRoot 'case7'
+    Write-RepoFile $c7 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    Write-RepoFile $c7 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nProvides Wear OS complications for your dial.")
+    $r7 = Invoke-Gate -Root $c7
+    Assert-True ($r7.ExitCode -eq 1 -and $r7.Data.targets[0].Violations[0].Rule -eq 'over-claim' -and $r7.Data.targets[0].Violations[0].Surface -eq 'complication') 'Case 7: unshipped complication claim fails over-claim:complication' "exit=$($r7.ExitCode)"
+
+    # 8. Watchface over-claim vs separate-package + complication-modifier exemptions
+    $c8a = Join-Path $scratchRoot 'case8a'
+    Write-RepoFile $c8a 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasComplication $true)
+    Write-RepoFile $c8a 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nWatch face complications for your watch. A separate free watch face is on Google Play: https://play.google.com/store/apps/details?id=com.example.watchface")
+    Write-RepoFile $c8a 'docs/play/PLAY_LISTING-ru.md' (New-ListingMd -Full "На часах`nУсложнения циферблата. Бесплатный циферблат в Google Play: https://play.google.com/store/apps/details?id=com.example.watchface")
+    $r8a = Invoke-Gate -Root $c8a
+    $c8b = Join-Path $scratchRoot 'case8b'
+    Write-RepoFile $c8b 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    Write-RepoFile $c8b 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nIncludes a built-in watch face for Wear OS.")
+    $r8b = Invoke-Gate -Root $c8b
+    Assert-True ($r8a.ExitCode -eq 0 -and $r8b.ExitCode -eq 1 -and $r8b.Data.targets[0].Violations[0].Rule -eq 'over-claim' -and $r8b.Data.targets[0].Violations[0].Surface -eq 'watchface') 'Case 8: separate watch-face reference passes while built-in claim fails over-claim:watchface' "a=$($r8a.ExitCode) b=$($r8b.ExitCode)"
+
+    # 9. Standalone Watch Face Format with PLAY_LISTING_WATCHFACE*.md and <ComplicationSlot>
+    $c9a = Join-Path $scratchRoot 'case9a'
+    Write-RepoFile $c9a 'watchface/src/main/AndroidManifest.xml' (New-WearManifestXml -HasWatchFaceFormat $true -HasLauncher $false)
+    Write-RepoFile $c9a 'watchface/src/main/res/raw/watchface.xml' '<WatchFace><Scene><ComplicationSlot slotId="0" /></Scene></WatchFace>'
+    Write-RepoFile $c9a 'docs/play/PLAY_LISTING_WATCHFACE.md' (New-ListingMd -Full "A digital watch face for Wear OS 6 with six complication slots.")
+    $r9a = Invoke-Gate -Root $c9a -Target watchface
+    $c9b = Join-Path $scratchRoot 'case9b'
+    Write-RepoFile $c9b 'watchface/src/main/AndroidManifest.xml' (New-WearManifestXml -HasWatchFaceFormat $true -HasLauncher $false)
+    Write-RepoFile $c9b 'docs/play/PLAY_LISTING_WATCHFACE.md' (New-ListingMd -Full "Shows large digits and moving waves on Wear OS.")
+    $r9b = Invoke-Gate -Root $c9b -Target watchface
+    Assert-True ($r9a.ExitCode -eq 0 -and $r9b.ExitCode -eq 1 -and $r9b.Data.targets[0].Violations[0].Surface -eq 'watchface') 'Case 9: standalone Watch Face Format passes with mention+ComplicationSlot and fails when omitted' "a=$($r9a.ExitCode) b=$($r9b.ExitCode)"
+
+    # 10. Embedded multi-locale PLAY_LISTING.md (## Language (code) + **Full description:**)
+    $c10 = Join-Path $scratchRoot 'case10'
+    Write-RepoFile $c10 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    $embedded = @"
+# Play listing
+
+## English (en-US)
+
+**Title:** Demo
+**Short description:** Short
+**Full description:**
+
+Plain Wear OS companion app on your wrist.
+
+## Russian (ru-RU)
+
+**Название:** Demo
+**Краткое описание:** Кратко
+**Полное описание:**
+
+Простое приложение на часах Wear OS.
+
+## Ukrainian (uk)
+
+**Назва:** Demo
+**Короткий опис:** Коротко
+**Повний опис:**
+
+Простий застосунок на годиннику Wear OS.
+"@
+    Write-RepoFile $c10 'docs/play/PLAY_LISTING.md' $embedded
+    $r10 = Invoke-Gate -Root $c10
+    Assert-True ($r10.ExitCode -eq 0 -and $r10.Data.targets[0].LocaleCount -eq 3) 'Case 10: embedded multi-locale PLAY_LISTING.md parses all 3 locales' "exit=$($r10.ExitCode) locales=$($r10.Data.targets[0].LocaleCount)"
+
+    # 11. Explicit -ManifestPath, tools:node="remove", android:enabled="false", and ignored sideload flavor
+    $c11 = Join-Path $scratchRoot 'case11'
+    Write-RepoFile $c11 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+    $storeRemove = @"
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service android:name=".tile.AppTileService" tools:node="remove" />
+        <service android:name=".complication.AppComplicationService" android:enabled="false" />
+    </application>
+</manifest>
+"@
+    Write-RepoFile $c11 'wear/src/store/AndroidManifest.xml' $storeRemove
+    Write-RepoFile $c11 'wear/src/noLegal/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c11 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nWear OS companion view.")
+    $r11a = Invoke-Gate -Root $c11
+    $mergedPath = Join-Path $c11 'merged-store.xml'
+    [IO.File]::WriteAllText($mergedPath, (New-WearManifestXml -HasTile $false -HasComplication $false), [Text.UTF8Encoding]::new($false))
+    $r11b = Invoke-Gate -Root $c11 -ManifestPath @($mergedPath)
+    Assert-True ($r11a.ExitCode -eq 0 -and $r11b.ExitCode -eq 0) 'Case 11: tools:node=remove, enabled=false, noLegal skip, and explicit -ManifestPath pass' "a=$($r11a.ExitCode) b=$($r11b.ExitCode)"
+
+    # 12. Non-Wear repo -> N/A (exit 0); malformed XML -> exit 2; -Help -> exit 0
+    $c12a = Join-Path $scratchRoot 'case12a'
+    Write-RepoFile $c12a 'phone/src/main/AndroidManifest.xml' '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application /></manifest>'
+    $r12a = Invoke-Gate -Root $c12a
+    $c12b = Join-Path $scratchRoot 'case12b'
+    Write-RepoFile $c12b 'wear/src/main/AndroidManifest.xml' '<manifest><broken'
+    $r12b = Invoke-Gate -Root $c12b
+    $global:LASTEXITCODE = 0
+    $null = & $gateScript -Help
+    $helpEc = $LASTEXITCODE
+    Assert-True ($r12a.ExitCode -eq 0 -and $r12a.Data.status -eq 'N/A' -and $r12b.ExitCode -eq 2 -and $r12b.Data.status -eq 'COULD_NOT_VERIFY' -and $helpEc -eq 0) 'Case 12: N/A (exit 0), malformed XML (exit 2), and -Help (exit 0)' "na=$($r12a.ExitCode)/$($r12a.Data.status) bad=$($r12b.ExitCode)/$($r12b.Data.status) help=$helpEc"
+
+    # 13. CANONR-0385: Play Store link alone exempts watch-face mention; trailing period does not swallow next sentence; non-Play URL still fails
+    $c13a = Join-Path $scratchRoot 'case13a'
+    Write-RepoFile $c13a 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    Write-RepoFile $c13a 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nFree watch face for Wear OS 6 and newer: https://play.google.com/store/apps/details?id=com.sza.fastmediasorter.watchface")
+    $r13a = Invoke-Gate -Root $c13a
+    $c13b = Join-Path $scratchRoot 'case13b'
+    Write-RepoFile $c13b 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    Write-RepoFile $c13b 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nFree watch face: https://play.google.com/store/apps/details?id=com.sza.fastmediasorter.watchface. Includes a built-in watch face.")
+    $r13b = Invoke-Gate -Root $c13b
+    $c13c = Join-Path $scratchRoot 'case13c'
+    Write-RepoFile $c13c 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml)
+    Write-RepoFile $c13c 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nFree watch face: https://example.com/watchface")
+    $r13c = Invoke-Gate -Root $c13c
+    Assert-True ($r13a.ExitCode -eq 0 -and $r13b.ExitCode -eq 1 -and $r13b.Data.targets[0].Violations[0].Rule -eq 'over-claim' -and $r13c.ExitCode -eq 1 -and $r13c.Data.targets[0].Violations[0].Rule -eq 'over-claim') 'Case 13: Play Store link alone exempts companion watch face while trailing claim and non-Play URL fail' "a=$($r13a.ExitCode) b=$($r13b.ExitCode) c=$($r13c.ExitCode)"
+
+    # 14. CANONR-0385: Arabic definite article and proclitics satisfy TilePatterns.ar while dialog phrase does not
+    $c14a = Join-Path $scratchRoot 'case14a'
+    Write-RepoFile $c14a 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c14a 'docs/play/PLAY_LISTING-ar.md' (New-ListingMd -Full "على ساعتك`nيدعم تطبيق Wear OS المربعات للوصول السريع.")
+    $r14a = Invoke-Gate -Root $c14a
+    $c14b = Join-Path $scratchRoot 'case14b'
+    Write-RepoFile $c14b 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c14b 'docs/play/PLAY_LISTING-ar.md' (New-ListingMd -Full "على ساعتك`nيوفر تطبيق Wear OS البطاقات والمربعات.")
+    $r14b = Invoke-Gate -Root $c14b
+    $c14c = Join-Path $scratchRoot 'case14c'
+    Write-RepoFile $c14c 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c14c 'docs/play/PLAY_LISTING-ar.md' (New-ListingMd -Full "على ساعتك`nيعرض تطبيق Wear OS مربع الحوار فقط.")
+    $r14c = Invoke-Gate -Root $c14c
+    Assert-True ($r14a.ExitCode -eq 0 -and $r14b.ExitCode -eq 0 -and $r14c.ExitCode -eq 1 -and $r14c.Data.targets[0].Violations[0].Rule -eq 'missing-surface') 'Case 14: Arabic definite article and proclitics match tile while dialog phrase does not' "a=$($r14a.ExitCode) b=$($r14b.ExitCode) c=$($r14c.ExitCode)"
+}
+finally {
+    if (-not $KeepScratch -and (Test-Path -LiteralPath $scratchRoot)) {
+        Remove-Item -LiteralPath $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Output ("wear-listing-surfaces-gate: run={0} passed={1} failed={2}" -f ($script:Passed + $script:Failed), $script:Passed, $script:Failed)
+if ($script:Failed -gt 0) { exit 1 }
+exit 0

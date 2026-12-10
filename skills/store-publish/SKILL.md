@@ -155,7 +155,7 @@ for the API upload, track, declarations and review alongside the [release](../re
 [section 8](references/google-play.md#8-publishing-a-release-through-play-console-claude-in-chrome) when publishing
 through Play Console in the owner's signed-in Chrome.
 
-The six rules that decide most outcomes:
+The seven rules that decide most outcomes:
 
 - **The application id freezes at the create-app form, not at the first upload.** The form asks for the package name and
   checks its availability; the id is bound to the account from that click. Decide it in the repository before opening the
@@ -178,6 +178,11 @@ The six rules that decide most outcomes:
   plus an explicit walked list in the release record - a walk recorded without that list counts as not run and stops
   the upload (see [release](../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2 and
   [google-play.md](references/google-play.md#7-publishing-a-release-through-the-api)).
+- **Verify Wear OS listing surfaces match the watch bundle before sending for review.** Run
+  [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) against the watch bundle's manifest
+  (or merged store-build manifest) and every listing language's full description: every declared tile service
+  (`androidx.wear.tiles.action.BIND_TILE_PROVIDER`), complication data source, and watch face must be named in every
+  language, and none claimed that does not ship; a miss blocks sending the batch for review.
 
 ---
 

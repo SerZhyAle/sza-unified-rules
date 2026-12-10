@@ -225,15 +225,20 @@ function Invoke-RlProbeWingetPr {
             reason = 'gh is not on PATH'
         }
     }
-    $out = & gh pr view $PrNumber -R microsoft/winget-pkgs --json 'state,labels,url,title' 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $all = @(& gh pr view $PrNumber -R microsoft/winget-pkgs --json 'state,labels,url,title' 2>&1)
+    $code = $LASTEXITCODE
+    # WHY: gh writes advisory text to stderr after the JSON (since 2026-12 a "hint: ... gh event listen" block);
+    # merged into the JSON it made every PR read as "JSON does not parse". Parse stdout alone, report stderr.
+    $err = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    $out = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    if ($code -ne 0) {
         return [pscustomobject]@{
             ok = $false; actionRequired = $false; merged = $false; outcome = 'unverified'; state = ''
             actionLabels = [string[]]@(); allLabels = [string[]]@(); url = ''; title = ''
-            reason = "gh pr view failed: $(Get-RlFirstLine $out)"
+            reason = "gh pr view failed: $(Get-RlFirstLine (@($err) + @($out)))"
         }
     }
-    return (ConvertFrom-RlWingetPrState -Json (@($out) -join "`n") -PrNumber $PrNumber)
+    return (ConvertFrom-RlWingetPrState -Json ($out -join "`n") -PrNumber $PrNumber)
 }
 
 function ConvertFrom-RlWingetPulls {

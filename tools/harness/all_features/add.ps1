@@ -97,14 +97,9 @@ if ($idN -notmatch '^[a-z0-9]+(?:[-_][a-z0-9]+)*\.[a-z0-9]+(?:[-_][a-z0-9]+)*$')
 if ($Status -ne 'removed' -and ($idN.Split('.')[0] -match '^s\d{4}$')) {
     Fail "Invalid -Id '$idN'. Use an area slug instead of a spec id."
 }
-$areaN = $Area.Trim()
+try { $areaN = Resolve-FeatureArea -RepoRoot $repoRoot -Area $Area } catch { Fail $_.Exception.Message }
 $nameN = $Name.Trim()
 $descN = ($Description -replace '\s+', ' ').Trim()
-if ([string]::IsNullOrWhiteSpace($areaN)) { Fail "-Area is empty." }
-$allowedAreas = @(Get-FeatureAllowedAreas -RepoRoot $repoRoot)
-if ($allowedAreas.Count -gt 0 -and $allowedAreas -notcontains $areaN) {
-    Fail "Invalid -Area '$areaN'. Allowed: $($allowedAreas -join ', ')."
-}
 if ([string]::IsNullOrWhiteSpace($nameN)) { Fail "-Name is empty." }
 if ([string]::IsNullOrWhiteSpace($descN)) { Fail "-Description is empty." }
 

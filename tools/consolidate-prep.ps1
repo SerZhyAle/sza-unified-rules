@@ -257,7 +257,10 @@ try {
             foreach ($m in $mirrors) {
                 if ($sizeBudgets.ContainsKey($m)) { $budgets[$m] = $sizeBudgets[$m] }
             }
-            $fpList = if ($fpMap.ContainsKey($cid)) { $fpMap[$cid].ToArray() } else { @() }
+            # WHY: an `if` expression whose branch yields @() returns $null, and a one-item ToArray() unrolls to a
+            # scalar; under StrictMode the text report's .Count then throws. Keep it a typed array in every case.
+            [string[]]$fpList = @()
+            if ($fpMap.ContainsKey($cid)) { $fpList = [string[]]$fpMap[$cid].ToArray() }
             $contractDetails.Add([pscustomobject]@{
                 id = $b.id
                 version = $b.version

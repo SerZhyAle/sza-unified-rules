@@ -100,6 +100,10 @@ See [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §1.
   claim "no telemetry" only if it is true. ([SECURITY_AND_PRIVACY](../../rules/SECURITY_AND_PRIVACY.md) §4-5)
 - File a fresh **IARC questionnaire** whenever the app's content-exposure profile differs; never copy a
   portfolio rating id. ([SECURITY_AND_PRIVACY](../../rules/SECURITY_AND_PRIVACY.md) §5)
+- Keep every Play listing language's **full description** aligned with the **watch bundle's declared Wear OS
+  surfaces**: name every declared tile service (`androidx.wear.tiles.action.BIND_TILE_PROVIDER`), complication
+  data source, and watch face across every shipped listing language, and claim none the bundle does not ship. A
+  miss blocks sending the batch for review. (`GOOGLE-PLAY` section F)
 
 Check the [surface rules](../feature-to-site/SKILL.md#before-you-ship) before drafting or updating release copy.
 
@@ -181,6 +185,13 @@ release record. **A walk recorded without that explicit list and per-state captu
 upload.** Unchanged-capture carry-forward (above) applies only when `git diff` shows no change to the Wear module's
 layouts, UI code, theme/sizing resources, strings/locales, or build/R8 config and the prior walk already recorded the
 full screen-and-state list with captures.
+
+For **every Wear OS artifact** (`android.hardware.type.watch`, watch apps and watch faces alike), run
+[check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo>`, or with `-ManifestPath <merged store manifest>`)
+before uploading any Wear bundle or sending a Play listing/release batch for review. It checks the watch bundle's
+manifest (or merged store-build manifest) for tile (`androidx.wear.tiles.action.BIND_TILE_PROVIDER`), complication,
+and watch-face declarations and verifies each declared surface is named in every listing language's full description
+with no unshipped surface claimed. Exit 1 blocks sending the batch for review.
 
 For an Android product (overlay B), **exercise the minified release build on a device or emulator before uploading
 any bundle** ([RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2). Unit tests, a green R8
@@ -431,7 +442,8 @@ A release is not done until it is proven live.
 - [ ] Pre-flight green **before** any billable or irreversible step, with a written PASS/FAIL sweep verdict (for
       overlay B, including the per-module device pass on universal APKs built from the signed release bundles, and, for
       every Wear OS artifact, the `GOOGLE-PLAY` rule 24 every-state round-shape walk at 192 dp and 227 dp with
-      per-state captures and a walked screen-and-state list).
+      per-state captures and a walked screen-and-state list plus the [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1)
+      full-description parity check across every listing language).
 - [ ] Coverage gate: no regression, or an explicit owner decision recorded.
 - [ ] Contract gate: PASS, WARN with its warnings named, `n/a` with its reason, or UNVERIFIED with the owner's
       decision recorded - never a FAIL shipped.
