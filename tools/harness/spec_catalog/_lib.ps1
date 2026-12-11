@@ -575,7 +575,9 @@ function Get-ReleaseQueueLeaseMap {
 
     $map = @{}
     $script:ReleaseQueueLeaseMap = $map
-    $leaseDir = (Get-SzaPath 'leasesDir')
+    $leaseRoot = (Get-SzaEnv 'TICKET_LEASE_ROOT')
+    if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = (Get-SzaProjectRoot) }
+    $leaseDir = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
     if (-not (Test-Path -LiteralPath $leaseDir)) { return $map }
 
     try {
@@ -798,14 +800,14 @@ function Remove-EmptyReleaseHeadings {
     return ,$rebuilt
 }
 
-function Write-ReleaseFile {
+function Format-ReleaseFilePayload {
     param(
-        [Parameter(Mandatory)][string] $Path,
-        [Parameter(Mandatory)][AllowEmptyCollection()] $Lines
+        [Parameter(Mandatory)][AllowEmptyCollection()] $Lines,
+        [switch] $RefreshLeases
     )
     $Lines = Remove-EmptyReleaseHeadings -Lines $Lines
     $out = New-Object System.Collections.Generic.List[string]
-    $leaseMap = Get-ReleaseQueueLeaseMap
+    $leaseMap = Get-ReleaseQueueLeaseMap -Refresh:$RefreshLeases
     $idleMap = Get-ReleaseQueueIdleMap
     # S2852: the section heading is what carries the package now, so the writer tracks which one it
     # is standing under and emits a missing heading rather than letting a row be re-homed by the
@@ -848,6 +850,15 @@ function Write-ReleaseFile {
     }
     $payload = [string]::Join("`r`n", $out.ToArray())
     if ($payload.Length -gt 0) { $payload += "`r`n" }
+    return $payload
+}
+
+function Write-ReleaseFile {
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][AllowEmptyCollection()] $Lines
+    )
+    $payload = Format-ReleaseFilePayload -Lines $Lines
     $tmp = "$Path.tmp"
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($tmp, $payload, $utf8NoBom)
@@ -1996,7 +2007,11 @@ function Assert-TransitionChecks {
         $lines = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllLines($path) }
         $items = @(Get-OpenQuizItems -Note $(if ($note) { $note.Value }) -Updated $record.updated -Lines $lines)
         if ($items.Count -gt 0) {
-            throw ("Cannot move '{0}' from BlockQuestions to {1}. Open owner items:`n- {2}" -f $Id, $NewStatus, ($items -join "`n- "))
+            $hasOpenQ = @($items | Where-Object { $_ -like 'Q: *' }).Count -gt 0
+            $hint = if ($hasOpenQ) {
+                "`nTo clear each open Q:, put it verbatim as its own '- Q: <question>' line (with nothing after it, no numbering or trailing remarks) inside a current '### Questions (v1, <yyyy-MM-dd>) - answered <yyyy-MM-dd>' block."
+            } else { '' }
+            throw ("Cannot move '{0}' from BlockQuestions to {1}. Open owner items:`n- {2}{3}" -f $Id, $NewStatus, ($items -join "`n- "), $hint)
         }
     }
     if ($gatedStatuses -notcontains $NewStatus -and -not $isBlockEntry) { return }

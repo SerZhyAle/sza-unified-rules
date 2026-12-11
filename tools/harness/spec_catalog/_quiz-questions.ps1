@@ -11,6 +11,7 @@ function Get-QuizQuestionBlocks {
     $heading = [regex]'^### Questions \((v\d+), (\d{4}-\d{2}-\d{2})\)(.*)$'   # '### Questions (v1, 2026-11-12)'
     $edge = [regex]'^(#{1,3}(\s|$))'                                        # a heading of level 3 or above ends it
     $qText = [regex]'^-\s+Q:\s*(.+?)\s*$'                                   # '- Q: <question>?'
+    $qMalformed = [regex]'(?-i)^\s*(?:(?:\d+[.)]|[-*+])\s+)?(?:\*\*)?Q:(?:\*\*)?\s*\S'
     $doText = [regex]'^-\s+DO:\s*(.+?)\s*$'
 
     $open = $null
@@ -22,6 +23,7 @@ function Get-QuizQuestionBlocks {
                 date = $m.Groups[2].Value
                 answered = [regex]::Match($m.Groups[3].Value, '^\s+- answered (\d{4}-\d{2}-\d{2})\s*$').Groups[1].Value
                 questions = [Collections.Generic.List[string]]::new()
+                malformedQuestions = [Collections.Generic.List[string]]::new()
                 actions = [Collections.Generic.List[string]]::new()
             }
             $open
@@ -31,6 +33,7 @@ function Get-QuizQuestionBlocks {
         if ($null -eq $open) { continue }
         $q = $qText.Match($line)
         if ($q.Success) { $open.questions.Add($q.Groups[1].Value) }
+        elseif ($qMalformed.IsMatch($line)) { $open.malformedQuestions.Add($line.Trim()) }
         $action = $doText.Match($line)
         if ($action.Success) { $open.actions.Add($action.Groups[1].Value) }
     }

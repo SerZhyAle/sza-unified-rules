@@ -18,6 +18,9 @@
 #   -Reconcile            Force a sync against the catalog now (the automatic path, on demand). It holds the
 #                         catalog lock for the read and the rewrite of the ledger and the queue file, like every
 #                         mutator; the portfolio projection is refreshed after the lock is released.
+#   -SyncLeases           Refresh only the live `[taken ...]` occupancy markers in the queue file (and the
+#                         portfolio projection when the queue file changed), without touching the ledger.
+#                         Called by locks/ticket-lease.ps1 on lease mutations (CANONR-0394).
 #   -Validate             Report drift: unknown tickets, duplicates, status mismatches. It compares the plan with
 #                         the catalog, and the catalog does not know the queue file's packages, so a clean -Validate
 #                         says nothing about package membership: a row moved to the wrong package validates clean.
@@ -81,6 +84,7 @@
 [CmdletBinding(DefaultParameterSetName = 'List')]
 param(
     [Parameter(ParameterSetName = 'Reconcile')][switch] $Reconcile,
+    [Parameter(ParameterSetName = 'SyncLeases')][switch] $SyncLeases,
     [Parameter(ParameterSetName = 'Validate')][switch] $Validate,
     [Parameter(ParameterSetName = 'List')][switch] $List,
     # List the finished side (rendered from the ledger) instead of the work-remaining queue.
@@ -125,7 +129,7 @@ $queuePath = Get-ReleaseQueuePath
 # A listing of a plan file that does not exist yet is an empty listing (TASK-FLOW rules 15 and 35), the
 # way every write path already treats it. The other actions need the file to act on or to compare with,
 # so they keep saying "cannot verify".
-if (-not (Test-Path $queuePath) -and @('List', 'Show') -notcontains $PSCmdlet.ParameterSetName) {
+if (-not (Test-Path $queuePath) -and @('List', 'Show', 'SyncLeases') -notcontains $PSCmdlet.ParameterSetName) {
     Write-Error "Release queue not found: $queuePath" -ErrorAction Continue
     exit 2
 }
@@ -160,6 +164,31 @@ function Get-ActiveTicketLeases {
 }
 
 switch ($PSCmdlet.ParameterSetName) {
+
+    'SyncLeases' {
+        # CANONR-0394: refresh only the live `[taken ...]` markers in PLAN/RELEASE_QUEUE.md (and the portfolio
+        # projection when the queue file changed), without rewriting spec-catalog.jsonl.
+        if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE') -or -not (Test-Path -LiteralPath $queuePath)) { exit 0 }
+        $changed = $false
+        Enter-CatalogLock
+        try {
+            if (Test-Path -LiteralPath $queuePath) {
+                $before = [System.IO.File]::ReadAllText($queuePath, [System.Text.Encoding]::UTF8)
+                $lines = Read-ReleaseQueue
+                $after = Format-ReleaseFilePayload -Lines $lines -RefreshLeases
+                if ($after -cne $before) {
+                    $tmp = "$queuePath.tmp"
+                    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+                    [System.IO.File]::WriteAllText($tmp, $after, $utf8NoBom)
+                    Move-ReplaceFile -Source $tmp -Destination $queuePath
+                    $changed = $true
+                }
+            }
+        }
+        finally { Exit-CatalogLock }
+        if ($changed) { Sync-PortfolioProjection }
+        exit 0
+    }
 
     'Reconcile' {
         # Under the catalog lock every mutator holds (S1437): the catalog read and the rewrite of the ledger and

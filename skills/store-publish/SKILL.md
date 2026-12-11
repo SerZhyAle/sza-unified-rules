@@ -171,12 +171,17 @@ The seven rules that decide most outcomes:
 - **Run the Wear OS splash gate before uploading a watch bundle.** For any Android repo with a module declaring
   `android.hardware.type.watch`, run [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) and stop on exit 1
   (Wear App Quality requirement WO-V15, "Missing app icon in splash screen").
-- **Prove every Wear OS screen and state on both round shapes before upload.** For every Wear OS artifact, pass the
-  blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) walk on glass on the store flavor at default font size on
-  both `192 dp` and `227 dp` round displays (mid-gesture included): every screen and every reachable state (modes behind
-  a switch, locked or overlay states, secondary tiles, and the longest shipped languages), keeping one capture per state
-  plus an explicit walked list in the release record - a walk recorded without that list counts as not run and stops
-  the upload (see [release](../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2 and
+- **Prove every Wear OS screen and state on both round shapes before upload.** For every Wear OS artifact, first
+  verify each target reports `round` (never `hw.lcd.circular=false` / `notround`) via
+  [check-wear-round-avd.ps1](../../tools/check-wear-round-avd.ps1) (`dumpsys activity configuration` `round`,
+  `ro.boot.emulator.circular=1`), then pass the blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) walk on glass
+  on the store flavor at default font size on both `192 dp` and `227 dp` round displays (mid-gesture included): every
+  screen and every reachable state (modes behind a switch, locked or overlay states, secondary tiles, and the longest
+  shipped languages), keeping one capture per state plus an explicit walked list in the release record - a walk
+  recorded without that list (or walked on a `notround` AVD) counts as not run and stops the upload; use
+  [check-walk-scope.ps1](../../tools/check-walk-scope.ps1) from a valid prior `round` walk to re-walk only changed or
+  added sections and carry the rest with diff reasons (see
+  [release](../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2 and
   [google-play.md](references/google-play.md#7-publishing-a-release-through-the-api)).
 - **Verify Wear OS listing surfaces match the watch bundle before sending for review.** Run
   [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) against the watch bundle's manifest

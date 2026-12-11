@@ -12,7 +12,10 @@
     lease is not an error; 5 -Any takes the first free key and exits 3 when every one is held; 6 several keys are all or
     nothing; 7 a quiet owner and an abandoned lease are swept, a live foreign one is not; 8 -All gives back this session's
     leases and no other; 9 a key that is not a plain name is refused and nothing is written; 10 a portfolio root inside a
-    working tree is refused; 11 the CLI answers exit 3 with JSON and lists the live keys.
+    working tree is refused; 11 the CLI answers exit 3 with JSON and lists the live keys; 12 non-adb keys (node:<id>,
+    browser:<name>) claim, contend across projects, filter Status and release; 13 -NodeMap and -Node resolve Windows PC,
+    browser, emulator, phone serial and explicit leaseKey atomically; 14 missing/invalid node maps, unknown nodes and
+    unresolved placeholders exit 1 and write nothing.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -182,6 +185,73 @@ try {
         Assert-That ($obj.outcome -ceq 'claim-lost' -and $obj.heldBy -ceq 'sess-F') 'the JSON must carry the outcome and the holder'
         $list = @(& pwsh -NoProfile -File $cli -Verb List)
         Assert-That ($LASTEXITCODE -eq 0 -and $list -contains 'live-1' -and $list -contains 'avd:Pixel_6') "the list must name the live keys: $($list -join ',')"
+    }
+    Run-Case '12. non-adb keys (node:<id>, browser:<name>) claim, contend, filter Status and release' {
+        Use-Session 'sess-A' $projA
+        $r = Invoke-DeviceLease -Verb Claim -Id 'node:W25,node:P7,browser:lab' -Reason 'lab scenario F03-01'
+        Assert-That ($r.Exit -eq 0 -and $r.Outcome -ceq 'claimed') "non-adb claim: $($r.Exit) $($r.Text)"
+        Assert-That ((Test-Path -LiteralPath (Get-LeaseFile 'node:W25')) -and (Test-Path -LiteralPath (Get-LeaseFile 'node:P7')) -and (Test-Path -LiteralPath (Get-LeaseFile 'browser:lab'))) 'non-adb lease files must exist'
+        Use-Session 'sess-B' $projB
+        $lost = Invoke-DeviceLease -Verb Claim -Id 'node:W25' -Reason 'restart server'
+        Assert-That ($lost.Exit -eq 3 -and $lost.Outcome -ceq 'claim-lost' -and $lost.Data.heldBy -ceq 'sess-A') 'second session must lose claim on node:W25'
+        $filtered = Invoke-DeviceLease -Verb Status -Id 'node:W25,browser:lab'
+        $filteredIds = @($filtered.Data | ForEach-Object { $_.id })
+        Assert-That ($filtered.Exit -eq 0 -and $filteredIds.Count -eq 2 -and ($filteredIds -contains 'node:W25') -and ($filteredIds -contains 'browser:lab') -and -not ($filteredIds -contains 'node:P7')) "Status filter mismatch: $($filteredIds -join ',')"
+        $listFiltered = Invoke-DeviceLease -Verb List -Id 'node:P7'
+        Assert-That ($listFiltered.Exit -eq 0 -and @($listFiltered.Data).Count -eq 1 -and @($listFiltered.Data)[0] -ceq 'node:P7') 'List filter mismatch'
+        Use-Session 'sess-A' $projA
+        $rel = Invoke-DeviceLease -Verb Release -Id 'node:W25,node:P7,browser:lab'
+        Assert-That ($rel.Exit -eq 0 -and $rel.Outcome -ceq 'released') 'owner must release non-adb keys'
+    }
+    Run-Case '13. -NodeMap and -Node resolve PC, browser, emulator, phone and leaseKey atomically' {
+        $nodeMapPath = Join-Path $scratch 'nodes.json'
+        $nodeMap = [ordered]@{
+            nodes = @(
+                [ordered]@{ id = 'W25'; kind = 'windows-server' }
+                [ordered]@{ id = 'lab-browser'; kind = 'browser' }
+                [ordered]@{ id = 'avd-phone'; kind = 'android-emulator'; avd = 'Pixel_9' }
+                [ordered]@{ id = 'phone'; kind = 'android-phone'; adbSerial = 'RFCR110NBQJ' }
+                [ordered]@{ id = 'P7'; kind = 'windows-pc'; leaseKey = 'host:P7-main' }
+            )
+        }
+        [IO.File]::WriteAllText($nodeMapPath, ($nodeMap | ConvertTo-Json -Depth 6), $utf8)
+        Use-Session 'sess-A' $projA
+        $cli = Join-Path $harness 'devices\device-lease.ps1'
+        $cliOut = & pwsh -NoProfile -File $cli -Verb Claim -NodeMap $nodeMapPath -Node 'W25,lab-browser,phone' -Id 'browser:extra' -Reason 'F03-01' -Json
+        Assert-That ($LASTEXITCODE -eq 0) "CLI -NodeMap claim failed ($LASTEXITCODE): $($cliOut -join ' ')"
+        $cliObj = ($cliOut -join '') | ConvertFrom-Json
+        Assert-That (@($cliObj.ids) -contains 'node:W25' -and @($cliObj.ids) -contains 'browser:lab-browser' -and @($cliObj.ids) -contains 'RFCR110NBQJ' -and @($cliObj.ids) -contains 'browser:extra') "resolved ids mismatch: $($cliObj.ids -join ',')"
+        $rFail = Invoke-DeviceLease -Verb Claim -NodeMap $nodeMapPath -Node 'P7' -Id 'avd:Pixel_6'
+        Assert-That ($rFail.Exit -eq 3 -and -not (Test-Path -LiteralPath (Get-LeaseFile 'host:P7-main'))) 'all-or-nothing must roll back host:P7-main when avd:Pixel_6 is held'
+        $rCustom = Invoke-DeviceLease -Verb Claim -NodeMap $nodeMapPath -Node 'P7,avd-phone'
+        Assert-That ($rCustom.Exit -eq 0 -and @($rCustom.Data.ids) -contains 'host:P7-main' -and @($rCustom.Data.ids) -contains 'avd:Pixel_9') 'leaseKey and avd must resolve'
+        $null = Invoke-DeviceLease -Verb Release -All
+    }
+    Run-Case '14. node-map refusals exit 1 and write nothing' {
+        $beforeCount = @(Get-ChildItem -LiteralPath (Join-Path $portfolio 'devices') -Filter '*.json').Count
+        $rNoMap = Invoke-DeviceLease -Verb Claim -Node 'W25'
+        Assert-That ($rNoMap.Exit -eq 1 -and $rNoMap.Outcome -ceq 'no-node-map') "missing -NodeMap: $($rNoMap.Exit) $($rNoMap.Outcome)"
+        $rMissingFile = Invoke-DeviceLease -Verb Claim -NodeMap (Join-Path $scratch 'absent.json') -Node 'W25'
+        Assert-That ($rMissingFile.Exit -eq 1 -and $rMissingFile.Outcome -ceq 'bad-node-map') "absent file: $($rMissingFile.Exit) $($rMissingFile.Outcome)"
+        $badJsonPath = Join-Path $scratch 'bad.json'
+        [IO.File]::WriteAllText($badJsonPath, '{not json', $utf8)
+        $rBadJson = Invoke-DeviceLease -Verb Claim -NodeMap $badJsonPath -Node 'W25'
+        Assert-That ($rBadJson.Exit -eq 1 -and $rBadJson.Outcome -ceq 'bad-node-map') "bad JSON: $($rBadJson.Exit) $($rBadJson.Outcome)"
+        $placeholderMapPath = Join-Path $scratch 'placeholder-nodes.json'
+        $placeholderMap = [ordered]@{
+            nodes = @(
+                [ordered]@{ id = 'avd-phone'; kind = 'android-emulator'; avd = '<phone AVD name>' }
+                [ordered]@{ id = 'phone'; kind = 'android-phone'; adbSerial = '<adb serial>' }
+            )
+        }
+        [IO.File]::WriteAllText($placeholderMapPath, ($placeholderMap | ConvertTo-Json -Depth 4), $utf8)
+        $rUnknown = Invoke-DeviceLease -Verb Claim -NodeMap $placeholderMapPath -Node 'NOPE'
+        Assert-That ($rUnknown.Exit -eq 1 -and $rUnknown.Outcome -ceq 'unknown-node') "unknown node: $($rUnknown.Exit) $($rUnknown.Outcome)"
+        $rAvdPlaceholder = Invoke-DeviceLease -Verb Claim -NodeMap $placeholderMapPath -Node 'avd-phone'
+        Assert-That ($rAvdPlaceholder.Exit -eq 1 -and $rAvdPlaceholder.Outcome -ceq 'bad-node-map') "avd placeholder: $($rAvdPlaceholder.Exit) $($rAvdPlaceholder.Outcome)"
+        $rSerialPlaceholder = Invoke-DeviceLease -Verb Claim -NodeMap $placeholderMapPath -Node 'phone'
+        Assert-That ($rSerialPlaceholder.Exit -eq 1 -and $rSerialPlaceholder.Outcome -ceq 'bad-node-map') "serial placeholder: $($rSerialPlaceholder.Exit) $($rSerialPlaceholder.Outcome)"
+        Assert-That (@(Get-ChildItem -LiteralPath (Join-Path $portfolio 'devices') -Filter '*.json').Count -eq $beforeCount) 'refused node-map calls must write nothing'
     }
 }
 finally {

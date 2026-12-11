@@ -147,13 +147,17 @@ refuses a dirty tree and writes nothing on red; the checker needs the judged com
 tag and nothing outside `release-verdicts/` changed since). Rules:
 [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2.
 
-**Unchanged captures and long device checks:** before starting a help screenshot capture, store screenshot
-capture, UI matrix, or multi-hour device walk on a republication or narrow fix, run
-`git diff --stat <prior judged commit> HEAD -- <covered paths>`. If nothing visible or covered changed
-and device/OS conditions match, reuse the prior passing evidence with that diff recorded as the reason and
-bind the new version's `inputsHash` via the hash-bound carry-forward attestation (`CONTEXT-HELP` 0.8,
-`PRODUCT-IDENTITY` 0.10) instead of re-capturing everything; when only one surface, locale, or module
-changed, re-run only that slice. Batch fixes before the final pre-flight, and never run a long device
+**Unchanged captures and long device checks:** before any help walk (across locales and themes), help screenshot
+capture, store screenshot capture, UI matrix, Wear round walk, or multi-hour per-module walk on a subsequent build or
+release, scope the run per section (screen, surface, locale, module) against the commit of the last **valid** passing
+walk using [check-walk-scope.ps1](../../tools/check-walk-scope.ps1) or
+`git diff --stat <prior valid commit> HEAD -- <section's layouts, UI code, strings, theme, dimens>`. Never re-walk
+sections that were not changed and not extended: walk only the touched or added sections plus any section whose prior
+walk was invalid, and carry the unchanged sections forward with the diff recorded as the reason (for help and store
+captures, also bind the new version's `inputsHash` via the hash-bound carry-forward attestation of `CONTEXT-HELP` 0.8
+and `PRODUCT-IDENTITY` 0.10). A string-table edit stales only the surfaces and locales that use the changed keys, not
+every page in every locale. State in the release report which sections ran fresh and which were carried forward, with
+the diff that justified each carried section. Batch fixes before the final pre-flight, and never run a long device
 check beside a heavy build (such as Gradle).
 
 Check every channel credential that has a fixed lifetime against its recorded rotation date (Phase 8).
@@ -175,16 +179,21 @@ a `LAUNCHER` activity are skipped cleanly.
 
 For **every Wear OS artifact** (`android.hardware.type.watch`, watch apps and watch faces alike), also pass the
 blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", Wear App Quality `WO-V16`) round-shape walk before uploading any Wear
-bundle: claim the target via [device-lease](../device-lease/SKILL.md) and walk the **store flavor** (minified release
+bundle: first verify with [check-wear-round-avd.ps1](../../tools/check-wear-round-avd.ps1) that each target is genuinely
+round (`hw.lcd.circular=true` before booting via `-AvdName`, and `dumpsys activity configuration` reporting `round` with
+`ro.boot.emulator.circular=1` on the running target via `-Serial`; Wear AVDs with `hw.lcd.circular=false` report
+`notround` and walk the square layout, which is invalid evidence that blocks upload and cannot be carried forward).
+Claim the verified targets via [device-lease](../device-lease/SKILL.md) and walk the **store flavor** (minified release
 build from the signed release AAB) on glass (device or emulator) at **default font size** on **both round sizes**
 (`1.2-inch 192 dp` and `1.39-inch 227 dp`), including **mid-gesture** (mid-scroll) frames. Walk **every screen and
 every reachable state of it** - modes behind a switch or toggle, locked, active, overlay, and dialog states,
 secondary tiles or cards, and the **longest shipped languages** - keeping **one capture per state** as evidence and
 recording the explicit walked screen-and-state list (screen, state, language, round size) in the release verdict or
 release record. **A walk recorded without that explicit list and per-state captures counts as not run and blocks
-upload.** Unchanged-capture carry-forward (above) applies only when `git diff` shows no change to the Wear module's
-layouts, UI code, theme/sizing resources, strings/locales, or build/R8 config and the prior walk already recorded the
-full screen-and-state list with captures.
+upload.** Unchanged-section carry-forward via [check-walk-scope.ps1](../../tools/check-walk-scope.ps1) applies when a
+valid prior `round` walk recorded the full screen-and-state list with captures: if shared Wear inputs (theme, dimens,
+shared layout components, build/R8 config) are unchanged, re-walk only the Wear screens, states, or locales whose
+layouts, UI code, or strings changed or were added, carrying the rest forward with the diff reason recorded.
 
 For **every Wear OS artifact** (`android.hardware.type.watch`, watch apps and watch faces alike), run
 [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo>`, or with `-ManifestPath <merged store manifest>`)
@@ -443,9 +452,11 @@ A release is not done until it is proven live.
 - [ ] The operation was named a release, and the repo's autonomy policy was read and obeyed.
 - [ ] Pre-flight green **before** any billable or irreversible step, with a written PASS/FAIL sweep verdict (for
       overlay B, including the per-module device pass on universal APKs built from the signed release bundles, and, for
-      every Wear OS artifact, the `GOOGLE-PLAY` rule 24 every-state round-shape walk at 192 dp and 227 dp with
-      per-state captures and a walked screen-and-state list plus the [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1)
-      full-description parity check across every listing language).
+      every Wear OS artifact, the `GOOGLE-PLAY` rule 24 every-state round-shape walk at 192 dp and 227 dp verified
+      `round` via [check-wear-round-avd.ps1](../../tools/check-wear-round-avd.ps1) with per-state captures and a walked
+      screen-and-state list, fresh-vs-carried section diff reasons recorded, plus the
+      [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) full-description parity check across
+      every listing language).
 - [ ] Coverage gate: no regression, or an explicit owner decision recorded.
 - [ ] Contract gate: PASS, WARN with its warnings named, `n/a` with its reason, or UNVERIFIED with the owner's
       decision recorded - never a FAIL shipped.

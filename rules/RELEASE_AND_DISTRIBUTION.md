@@ -129,17 +129,21 @@ without crashing; for a non-launcher module such as a watch face, its surface an
 module's primary job). A debug build never substitutes for the minified release artifact, and a failure or an
 unrun walk blocks upload.
 
-**Reuse unchanged capture and device-walk evidence on a republication.** When a republication or small
-non-visual release follows a verified pass whose covered UI, `ICON-SET` glyphs, layouts, shown strings,
-and device conditions did not change ([TESTING_AND_QA.md](TESTING_AND_QA.md) §5), do not repeat full help
-or store screenshot captures or multi-hour device walks. Verify with
-`git diff --stat <prior judged commit> HEAD -- <covered paths>`, record the diff reason in the release
-evidence, and bind the new version's `inputsHash` through the hash-bound carry-forward attestation of
-`CONTEXT-HELP` 0.8 and `PRODUCT-IDENTITY` 0.10 so static freshness gates stay green (re-capturing only any
-changed surface or locale slice). Binary and artifact version verification (`BUILD-EVIDENCE`) still runs
-against the new release build, an overlay-B module whose code, dependencies, or R8/build config changed
-always runs the minified release-build device pass fresh, and missing, corrupted, sentinel, or visually
-changed captures are never waived.
+**Reuse unchanged capture and device-walk evidence across builds and releases.** Before repeating a help
+walk, help or store screenshot capture, UI matrix, Wear round walk, or per-module device sweep on a subsequent build or
+release, scope each section (screen, surface, locale, module) against the last **valid** passing walk using
+`tools/check-walk-scope.ps1` or
+`git diff --stat <prior valid commit> HEAD -- <section's layouts, UI code, strings, theme, dimens>`
+([TESTING_AND_QA.md](TESTING_AND_QA.md) §5). Never re-walk sections that did not change and were not extended: run
+only changed or added sections (plus any section whose prior walk was invalid), record each carried section's diff
+reason in the release evidence, and bind the new version's `inputsHash` via `CONTEXT-HELP` 0.8 and `PRODUCT-IDENTITY`
+0.10 for help/store captures. A string-table edit stales only the surfaces and locales using the changed keys, not
+every page in every locale. Prior evidence must itself be valid: Wear AVDs with `hw.lcd.circular=false` report
+`notround` and walk the square layout, so run `tools/check-wear-round-avd.ps1` (`dumpsys activity configuration`
+`round`, `ro.boot.emulator.circular=1`) before walking. State in the release report which sections ran fresh and which
+were carried with their diff. Binary and artifact version verification (`BUILD-EVIDENCE`) still runs against the new
+release build, an overlay-B module whose code, dependencies, or R8/build config changed always runs the minified
+release-build device pass fresh, and missing, corrupted, sentinel, or visually changed captures are never waived.
 
 ### Contract gate (the same shape, for what binds other products)
 

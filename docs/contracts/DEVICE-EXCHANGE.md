@@ -27,6 +27,18 @@
   (manifest SHA-256 `d24baab4..`, the four payload files and `vector.json` equal; compared on 2026-11-15). It is
   replayed, never filed, and a product never writes it into a real inbox.
 
+## Exchange lab F11 readiness (2026-12-11, CANONR-0396; triaged CANONR-0397)
+
+Per `DEVICE-EXCHANGE` items FC, FD, and GM, this repository's harness is by design the `TICKET` spool reader
+(`watch-inbox.ps1`), while `FMS_Win` holds the `ticket-inbox` exchange-server role and deposits opened packets into
+`new/` (being `TICKET`-only is not a gap). `tools/tests/inbox-f11-lab-ready.tests.ps1` exercises the real
+`tools/harness/portfolio/watch-inbox.ps1 -Once` listener end to end on phone-shaped packets with and without
+`project` (single hint, no hint, ambiguous two-project hint, explicit project wins, attachment alias hint, disabled
+project hint, and repeat-packet suppression; 7 of 7, exit 0). `tools/tests/inbox-listener.tests.ps1` stays release
+tier (unrun between releases), and live real-phone verification of `F11-01` and `F11-04` is handed off to the Stage-2
+F11 lab run ticket `fms-lite:FMSWIN-0731` after the owner's `fms-lite:FMSWIN-0724` bootstrap and `fms-a:S4806` sender
+readiness (`fms-lite:FMSWIN-0728` covers smoke, F7, and F1 only).
+
 ## A packet that names no project (2026-12-11, CANONR-0388)
 
 1.33 (section 57, item HM) lets this reader file a packet carrying neither `project` nor `projects` into the one

@@ -355,13 +355,17 @@ release.
    the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any Android bundle, run [check-gson-keep.ps1](../../../tools/check-gson-keep.ps1) (exit 1 stops the upload: Gson below 2.11 with TypeToken and no R8 keep rule). For any module declaring
    `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any
    Wear OS bundle (exit 1 stops the upload on WO-V15 violations; for visual frame proof without a full build, use the
-   resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), and pass the
-   blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) round-shape walk on glass for every Wear OS artifact:
-   store flavor (minified release build), default font size, both round sizes (`192 dp` and `227 dp`), mid-gesture
-   included, covering every screen and every reachable state (modes behind a switch, locked or overlay states,
-   secondary tiles, and the longest shipped languages) with one capture per state and an explicit walked
-   screen-and-state list recorded as evidence; a walk recorded without that list counts as not run and stops the
-   upload (see [release](../../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2).
+   resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), verify each
+   Wear target reports `round` (never `hw.lcd.circular=false` / `notround`) via
+   [check-wear-round-avd.ps1](../../../tools/check-wear-round-avd.ps1) (`dumpsys activity configuration` `round` and
+   `ro.boot.emulator.circular=1`), and pass the blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) round-shape
+   walk on glass for every Wear OS artifact: store flavor (minified release build), default font size, both round sizes
+   (`192 dp` and `227 dp`), mid-gesture included, covering every screen and every reachable state (modes behind a switch,
+   locked or overlay states, secondary tiles, and the longest shipped languages) with one capture per state and an
+   explicit walked screen-and-state list recorded as evidence; a walk recorded without that list (or run on a `notround`
+   target) counts as not run and stops the upload, while unchanged sections from a valid prior `round` walk carry
+   forward via [check-walk-scope.ps1](../../../tools/check-walk-scope.ps1) with the diff reason recorded (see
+   [release](../../release/SKILL.md#phase-2---pre-flight-gate-pay-locally-before-you-pay-ci) Phase 2).
    Run [check-wear-listing-surfaces.ps1](../../../tools/check-wear-listing-surfaces.ps1)
    (`pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo>`, or `-ManifestPath <merged store manifest>`)
    to verify that every listing language's full description names each Wear OS surface declared in the watch bundle's
@@ -445,9 +449,11 @@ Apply the same [release](../../release/SKILL.md) pre-flight and `GOOGLE-PLAY` ru
 and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1), pass
 [check-wear-listing-surfaces.ps1](../../../tools/check-wear-listing-surfaces.ps1) (manifest tile, complication, and
 watch-face declarations named in every listing language's full description with no unshipped surface claimed; a miss
-blocks sending the batch for review), and complete the blocking
+blocks sending the batch for review), verify target round shape (`round`, never `notround`) with
+[check-wear-round-avd.ps1](../../../tools/check-wear-round-avd.ps1), and complete the blocking
 `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) every-state round-shape walk on `192 dp` and `227 dp` with
-per-state captures and a walked screen-and-state list before uploading any Wear `.aab`,
+per-state captures and a walked screen-and-state list (scoping unchanged sections from a valid prior `round` walk via
+[check-walk-scope.ps1](../../../tools/check-walk-scope.ps1)) before uploading any Wear `.aab`,
 serialize against any concurrent API edit (`GOOGLE-PLAY` rule 19 / section 8A), navigate the
 console UI instead of guessing URLs, and read typed field values back before saving (section 3).
 

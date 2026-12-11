@@ -1,35 +1,43 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Take, hold and give back a lease on a test target - a phone, a watch or an emulator - for the whole machine.
+    Take, hold and give back a lease on a test target - a phone, a watch, an emulator, a Windows PC/host or a browser profile - for the whole machine.
 
 .DESCRIPTION
-    Two sessions on one machine share the adb server, the attached devices and the emulator ports, whatever project each
-    works in, and `adb devices` reports a target as online whether or not somebody is mid-run on it. A lease marks it as
-    driven by one session, so a sibling is told to take a different target instead of replacing the APK, switching HOME or
+    Two sessions on one machine share the adb server, the attached devices, the emulator ports, the test PCs/servers
+    and the lab browser profiles, whatever project each works in. A lease marks a target as driven by one session, so
+    a sibling is told to take a different target instead of replacing the APK, switching HOME, restarting a server or
     taking over the UI under a running scenario.
 
-    The key is a plain name and nothing here talks to adb: an adb serial for a physical target (every serial it answers
-    under - USB and wireless are two), avd:<name> for an emulator, claimed before the process starts. The store is outside
-    every repository (<portfolio root>\devices, see _device-lease.ps1), so a session in one project sees the lease of a
-    session in another. There is NO queue: a sibling's scenario has no bound, so a lost claim means a different target or a
-    deferred device stage, never a wait. The lease is advisory; it coordinates consenting callers and does not stop a raw
-    `adb` command.
+    The key is a plain name and nothing here talks to adb or SSH: an adb serial for a physical target (every serial it
+    answers under - USB and wireless are two), avd:<name> for an emulator (claimed before the process starts),
+    node:<id> for a PC or server host, browser:<name> for a browser profile. Named nodes can also be resolved from a
+    local node map with -NodeMap and -Node. The store is outside every repository (<portfolio root>\devices, see
+    _device-lease.ps1), so a session in one project sees the lease of a session in another. There is NO queue: a
+    sibling's scenario has no bound, so a lost claim means a different target or a deferred stage, never a wait. The
+    lease is advisory; it coordinates consenting callers and does not stop a raw `adb` or remote command.
 
 .PARAMETER Verb
     Claim   - take the target. Atomic; idempotent for a lease this session already owns. Several keys are taken all or
               none; with -Any the first free key is taken.
     Release - give it back. Owner-checked: a lease of a live foreign session is refused. -All gives back every lease of
               this session.
-    List    - the keys of the live leases, one per line (or a JSON array under -Json).
-    Status  - who holds what: key, session, project, last activity, reason.
+    List    - the keys of the live leases, one per line (or a JSON array under -Json). Filtered when -Id/-Node is passed.
+    Status  - who holds what: key, session, project, last activity, reason. Filtered when -Id/-Node is passed.
     Sweep   - drop stale leases and report which went.
 
 .PARAMETER Id
-    The key or keys, comma separated: emulator-5554, RFCR110NBQJ, 192.168.1.5:5555, avd:Pixel_9.
+    The key or keys, comma separated: emulator-5554, RFCR110NBQJ, 192.168.1.5:5555, avd:Pixel_9, node:W25, browser:lab.
+
+.PARAMETER NodeMap
+    Path to a local JSON node map containing a `nodes` array (used with -Node to resolve lease keys).
+
+.PARAMETER Node
+    One or more node ids from -NodeMap (comma separated or array). Resolves `leaseKey`, `avd:<avd>`, `adbSerial`,
+    `browser:<id>` (when kind is `browser`), or `node:<id>`.
 
 .PARAMETER Any
-    Claim only. Take the first key of -Id that is free; exit 3 when every one is held.
+    Claim only. Take the first key of -Id/-Node that is free; exit 3 when every one is held.
 
 .PARAMETER All
     Release only. Give back every lease this session holds.
@@ -43,6 +51,10 @@
 .EXAMPLE
     pwsh -NoProfile -File <harness>/devices/device-lease.ps1 -Verb Claim -Id avd:Pixel_9 -Reason "ticket 123 UI pass"
     Takes the Pixel_9 emulator before it is started. Exit 0 when taken, 3 when a live sibling got there first.
+
+.EXAMPLE
+    pwsh -NoProfile -File <harness>/devices/device-lease.ps1 -Verb Claim -NodeMap "<lab>\nodes.json" -Node W25,P7 -Id browser:lab -Reason "F03-01"
+    Resolves W25 and P7 from the node map and claims them together with browser:lab atomically.
 
 .EXAMPLE
     pwsh -NoProfile -File <harness>/devices/device-lease.ps1 -Verb Claim -Id avd:Pixel_9,avd:Pixel_6 -Any
@@ -61,6 +73,8 @@
 param(
     [Parameter(Position = 0, Mandatory, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')][ValidateSet('Claim', 'Release', 'List', 'Status', 'Sweep')][string]$Verb,
     [Parameter(Position = 1)][string[]]$Id,
+    [string]$NodeMap = '',
+    [string[]]$Node = @(),
     [switch]$Any,
     [switch]$All,
     [Parameter(Position = 2)][string]$Reason = 'device-lease',
@@ -75,7 +89,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
 
 try {
-    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -Any:$Any -All:$All -Reason $Reason
+    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason
 }
 catch {
     [Console]::Error.WriteLine("device-lease: $($_.Exception.Message)")

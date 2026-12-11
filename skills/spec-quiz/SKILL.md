@@ -186,8 +186,10 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   The owner's own typed text goes in verbatim, in its language, inside quotes; an applied line is never written as
   the owner's answer and quotes nobody. A question block the sitting settled from is stamped by appending
   ` - answered <date>` to its heading once all its items are settled, whoever settled each. If the sitting had no
-  current question block, write a new block for the questions settled and stamp it the same way. Keep earlier
-  blocks and their lines. Mark each settled owner-input action with
+  current question block, write a new block for the questions settled and stamp it the same way. Each `Q:` from the
+  status note must appear verbatim as its own `- Q: <question>` line inside that stamped `v1` block, with nothing
+  after it (no numbering like `1. Q:` and no trailing remarks in brackets), or `update.ps1` will refuse the restore.
+  Keep earlier blocks and their lines. Mark each settled owner-input action with
   ` - done <yyyy-MM-dd>` or ` - dropped <yyyy-MM-dd>`, optionally followed by `: <result or reason>`
   (TASK-FLOW rule 7). Section 0 (the owner's capture) and
   every unrelated section stay untouched. Do not edit the ledger or the `**Status:**` line by hand.

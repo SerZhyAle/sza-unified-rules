@@ -155,6 +155,40 @@ if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q
     exit 1
 }
 
+if ($NewStatus -eq 'BlockQuestions') {
+    $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
+    if (Test-Path -LiteralPath $specPath -PathType Leaf) {
+        $specLines = [System.IO.File]::ReadAllLines($specPath)
+        $blocks = @(Get-QuizQuestionBlocks -Lines $specLines)
+        $current = Get-QuizNewestOpenBlock $blocks
+        if ($null -ne $current) {
+            $malformed = @($current.malformedQuestions)
+            $flat = @($current.questions | ForEach-Object { ConvertTo-QuizFlatText $_ })
+            $missing = @(foreach ($q in (Get-QuizNoteQuestions $note)) {
+                if ($flat -cnotcontains $q) { $q }
+            })
+            if ($malformed.Count -gt 0 -or $missing.Count -gt 0) {
+                Write-Output ""
+                Write-Output ("{0} -> BlockQuestions: the open '### Questions ({1}, {2})' block does not match the note." -f $Id, $current.version, $current.date)
+                Write-Output ""
+                if ($malformed.Count -gt 0) {
+                    Write-Output "Malformed question line(s) in the block (must start with '- Q: '):"
+                    foreach ($bad in $malformed) { Write-Output ("  {0}" -f $bad) }
+                    Write-Output ""
+                }
+                if ($missing.Count -gt 0) {
+                    Write-Output "Missing verbatim note question(s) in the block. Add each as its own line with nothing after it:"
+                    foreach ($q in $missing) { Write-Output ("  - Q: {0}" -f $q) }
+                    Write-Output ""
+                }
+                Write-Output "The status writer matches each note 'Q:' character for character against '- Q: <question>' lines"
+                Write-Output "in a stamped v1 block. Numbering (e.g. '1. Q:') or trailing remarks in brackets break the restore."
+                exit 1
+            }
+        }
+    }
+}
+
 if ($NewStatus -eq 'BlockNeedUserTest') {
     . (Join-Path $PSScriptRoot 'lib/device-check.ps1')
     try {

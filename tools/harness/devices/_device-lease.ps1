@@ -2,7 +2,9 @@
 # Machine-wide leases on test targets (canon TESTING_AND_QA section 4, skill device-lease).
 #
 # A lease says "this session is driving this target right now": an attached phone or watch (its adb serial), a running
-# emulator or an emulator about to start (avd:<name>). The key is an opaque plain name; nothing here talks to adb.
+# emulator or an emulator about to start (avd:<name>), a Windows PC or server host (node:<id>), or a browser profile
+# (browser:<name>). Named nodes can also be resolved from a local node map (-NodeMap + -Node). The key is an opaque
+# plain name; nothing here talks to adb or SSH.
 #
 # Dot-source this file; it defines functions only, sets no preference and prints nothing. Nothing here creates a file
 # except Request-DeviceLease (the lease), Update-DeviceLeaseHeartbeat (its refresh) and the directory under it.
@@ -22,11 +24,11 @@
 #   Get-DeviceLeaseDir                   <portfolio root>\devices (never creates it)
 #   Test-DeviceLeaseId <key>             a plain name: letters, digits, . _ : -, at most 96, first character alphanumeric
 #   Split-DeviceLeaseIds <string[]>      each element split on , and ;, trimmed, de-duplicated, order kept
-#   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-Any] [-All] [-Reason <text>]
+#   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>]
 #       -> @{ Exit; Outcome; Text; Data }   Exit 0 done, 1 error, 3 claim lost, 4 release refused.
 #          Claim takes every key or none; with -Any it takes the first key that is free. Release is owner-checked;
 #          with -All it releases every lease of this session. List is the keys of the live leases; Status is who holds
-#          what; Sweep drops the stale ones (every other verb sweeps first).
+#          what (both filter to -Id/-Node when passed); Sweep drops the stale ones (every other verb sweeps first).
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
@@ -217,15 +219,108 @@ function New-DeviceLeaseResult([int]$Exit, [string]$Outcome, [string]$Text, $Dat
     return [pscustomobject]@{ Exit = $Exit; Outcome = $Outcome; Text = $Text; Data = $Data }
 }
 
+function Get-DeviceLeaseNodeProperty($Object, [string]$Name) {
+    if ($null -eq $Object) { return $null }
+    if ($Object -is [Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return $Object[$Name] }
+        return $null
+    }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop) { return $prop.Value }
+    return $null
+}
+
+function Resolve-DeviceLeaseNodeKeys([string]$NodeMap, [string[]]$Node) {
+    $requested = @(Split-DeviceLeaseIds $Node)
+    if ($requested.Count -eq 0) {
+        return @{ ok = $true; ids = @(); outcome = $null; message = $null }
+    }
+    if ([string]::IsNullOrWhiteSpace($NodeMap)) {
+        return @{ ok = $false; ids = @(); outcome = 'no-node-map'; message = 'device-lease: -NodeMap is required when -Node is used.' }
+    }
+    if (-not [IO.File]::Exists($NodeMap)) {
+        return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: node map not found: $NodeMap" }
+    }
+    try {
+        $raw = Get-Content -LiteralPath $NodeMap -Raw -ErrorAction Stop
+        $map = $raw | ConvertFrom-Json -Depth 16
+    }
+    catch {
+        return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: node map is not valid JSON: $($_.Exception.Message)" }
+    }
+    $nodesVal = Get-DeviceLeaseNodeProperty $map 'nodes'
+    if ($null -eq $nodesVal) {
+        return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: node map '$NodeMap' has no 'nodes' array." }
+    }
+    $nodes = @($nodesVal)
+    if ($nodes.Count -eq 0) {
+        return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: node map '$NodeMap' has an empty 'nodes' array." }
+    }
+
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $out = [Collections.Generic.List[string]]::new()
+    foreach ($name in $requested) {
+        $match = $null
+        foreach ($entry in $nodes) {
+            $entryId = [string](Get-DeviceLeaseNodeProperty $entry 'id')
+            if ($entryId -ieq $name) { $match = $entry; break }
+        }
+        if ($null -eq $match) {
+            return @{ ok = $false; ids = @(); outcome = 'unknown-node'; message = "device-lease: node '$name' is not in $NodeMap." }
+        }
+        $matchId = [string](Get-DeviceLeaseNodeProperty $match 'id')
+        $leaseKey = Get-DeviceLeaseNodeProperty $match 'leaseKey'
+        $avd = [string](Get-DeviceLeaseNodeProperty $match 'avd')
+        $adbSerial = [string](Get-DeviceLeaseNodeProperty $match 'adbSerial')
+        $kind = [string](Get-DeviceLeaseNodeProperty $match 'kind')
+
+        $resolvedForNode = @()
+        if ($null -ne $leaseKey -and @($leaseKey).Count -gt 0) {
+            $resolvedForNode = @(Split-DeviceLeaseIds (@($leaseKey) | ForEach-Object { [string]$_ }))
+        }
+        if ($resolvedForNode.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($avd)) {
+            $trimmed = $avd.Trim()
+            if ($trimmed -cmatch '^<.*>$') {
+                return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: unresolved placeholder '$trimmed' for node '$matchId' avd." }
+            }
+            $resolvedForNode = @("avd:$trimmed")
+        }
+        elseif ($resolvedForNode.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($adbSerial)) {
+            $trimmed = $adbSerial.Trim()
+            if ($trimmed -cmatch '^<.*>$') {
+                return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: unresolved placeholder '$trimmed' for node '$matchId' adbSerial." }
+            }
+            $resolvedForNode = @(Split-DeviceLeaseIds @($trimmed))
+        }
+        elseif ($resolvedForNode.Count -eq 0 -and $kind -ieq 'browser') {
+            $resolvedForNode = @("browser:$matchId")
+        }
+        elseif ($resolvedForNode.Count -eq 0) {
+            $resolvedForNode = @("node:$matchId")
+        }
+
+        foreach ($k in $resolvedForNode) {
+            if ($seen.Add($k)) { $out.Add($k) }
+        }
+    }
+    return @{ ok = $true; ids = @($out.ToArray()); outcome = $null; message = $null }
+}
+
 function Invoke-DeviceLease {
     param(
         [Parameter(Mandatory)][ValidateSet('Claim', 'Release', 'List', 'Status', 'Sweep')][string]$Verb,
         [string[]]$Id = @(),
+        [string]$NodeMap = '',
+        [string[]]$Node = @(),
         [switch]$Any,
         [switch]$All,
         [string]$Reason = 'device-lease'
     )
-    $ids = @(Split-DeviceLeaseIds $Id)
+    $resolvedNodes = Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node
+    if (-not $resolvedNodes.ok) {
+        return (New-DeviceLeaseResult 1 $resolvedNodes.outcome $resolvedNodes.message $null)
+    }
+    $ids = @(Split-DeviceLeaseIds (@($Id) + @($resolvedNodes.ids)))
     foreach ($key in $ids) {
         if (-not (Test-DeviceLeaseId $key)) {
             return (New-DeviceLeaseResult 1 'bad-id' "device-lease: '$key' is not a plain target name (letters, digits and . _ : -, at most 96)." $null)
@@ -236,7 +331,7 @@ function Invoke-DeviceLease {
 
     switch ($Verb) {
         'Claim' {
-            if ($ids.Count -eq 0) { return (New-DeviceLeaseResult 1 'no-id' 'device-lease: -Id is required for Claim.' $null) }
+            if ($ids.Count -eq 0) { return (New-DeviceLeaseResult 1 'no-id' 'device-lease: -Id or -NodeMap/-Node is required for Claim.' $null) }
             [void](Invoke-DeviceLeaseSweep)
             $project = Get-DeviceLeaseProject
             $lost = [Collections.Generic.List[object]]::new()
@@ -309,11 +404,21 @@ function Invoke-DeviceLease {
         'List' {
             [void](Invoke-DeviceLeaseSweep)
             $keys = @(Get-DeviceLeases | ForEach-Object { $_.id })
+            if ($ids.Count -gt 0) {
+                $filter = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($k in $ids) { $null = $filter.Add($k) }
+                $keys = @($keys | Where-Object { $filter.Contains($_) })
+            }
             return (New-DeviceLeaseResult 0 'listed' ($keys -join "`n") $keys)
         }
         'Status' {
             [void](Invoke-DeviceLeaseSweep)
             $leases = @(Get-DeviceLeases)
+            if ($ids.Count -gt 0) {
+                $filter = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($k in $ids) { $null = $filter.Add($k) }
+                $leases = @($leases | Where-Object { $filter.Contains([string]$_.id) })
+            }
             if ($leases.Count -eq 0) { return (New-DeviceLeaseResult 0 'listed' 'device-lease: no target is leased.' $leases) }
             $lines = foreach ($l in $leases) {
                 $who = if ($l.mine) { 'this session' } else { $l.sessionId.Substring(0, [math]::Min(8, $l.sessionId.Length)) }

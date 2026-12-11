@@ -71,18 +71,20 @@ Releases tab read every registered repository's ledger.
 
 ## Device lease
 
-`devices/device-lease.ps1` is the machine-wide lease on a test target - a phone, a watch or an emulator (canon
-[TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §4, skill `device-lease`). Two sessions share one adb server and
-the same devices whatever project each works in, so the lease store is `<portfolio root>\devices` (`SZA_PORTFOLIO_ROOT`,
-else `%USERPROFILE%\.sza\portfolio`), outside every repository: a lease kept under one repository's `temp/` is invisible to
-the project that collides with it. The key is a plain name and nothing there talks to adb - an adb serial, or
-`avd:<name>` for an emulator. Verbs `Claim` (all keys or none; `-Any` takes the first free one), `Release` (owner-checked;
-`-All` gives back the session's own), `List`, `Status`, `Sweep`; exit 0 done, 1 error, 3 claim lost, 4 release refused.
-There is no queue: a lost claim means a different target or a deferred device stage. Ownership and liveness come from
+`devices/device-lease.ps1` is the machine-wide lease on a test target - a phone, a watch, an emulator, a Windows PC/host, or a
+browser profile (canon [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §4, skill `device-lease`). Two sessions share one adb
+server, the same devices, test hosts and lab browser profiles whatever project each works in, so the lease store is
+`<portfolio root>\devices` (`SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`), outside every repository: a lease kept
+under one repository's `temp/` is invisible to the project that collides with it. The key is a plain name and nothing there
+talks to adb or SSH - an adb serial, `avd:<name>` for an emulator, `node:<id>` for a PC/host, or `browser:<name>` for a browser
+profile; `-NodeMap <path> -Node <id,...>` resolves named nodes from a local node map (`leaseKey`, `avd`, `adbSerial`, `browser`,
+or `node:<id>`). Verbs `Claim` (all keys or none; `-Any` takes the first free one), `Release` (owner-checked; `-All` gives back
+the session's own), `List`, `Status` (both filter when `-Id`/`-Node` is passed), `Sweep`; exit 0 done, 1 error, 3 claim lost, 4
+release refused. There is no queue: a lost claim means a different target or a deferred stage. Ownership and liveness come from
 `locks/agent-lock.ps1` (the `Device` timings), so a lease is judged by its session, never by the clock alone.
 `pwsh -NoProfile -File tools/tests/device-lease.tests.ps1` checks it over a throwaway portfolio root. The portfolio queue
-reads the leases (TASK-FLOW 0.41): an `emulator` ticket is not started while a live emulator lease is held, and `pq status`
-lists them; `tools/tests/portfolio-device-leases.tests.ps1` checks that side.
+reads the leases (TASK-FLOW 0.41): an `emulator` ticket is not started while a live emulator lease (`avd:`/`emulator-`) is held,
+and `pq status` lists all live leases; `tools/tests/portfolio-device-leases.tests.ps1` checks that side.
 
 ## What is deliberately not here
 

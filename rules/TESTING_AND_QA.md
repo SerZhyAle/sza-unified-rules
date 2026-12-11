@@ -126,6 +126,14 @@ nobody waits on a robot - measured across the portfolio's unattended passes, 45 
 with source edits handed over code nobody had compiled, and the owner's own build was the first thing
 that caught the missing import and the undefined key.
 
+**Standing named runs (owner decision, 2026-12-11).** A standing named run that the owner explicitly approves for
+cross-device or multi-program scenarios (for example, an exchange lab run driven with the
+[lab-run skill](../skills/lab-run/SKILL.md)) is exempt from the 5 s between-release line: it may build the local or
+`.debug` artifacts it needs and run as long as a scenario takes. Three boundaries hold without exception: (1) it starts
+only on the owner's word, never from a schedule, hook, push, or ordinary ticket edit; (2) it stays on the build side of
+the billable wall (no release, `v*` tag, store upload, or winget change); and (3) ordinary edits and unattended passes
+between releases keep the 5 s line unchanged.
+
 ## 3. Test tiers
 
 - **Unit** - fast, logic in isolation; the default for domain/use-case code.
@@ -164,10 +172,11 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
 - Android reference: on-device UI drive + logcat harvest (`spec-test-device`), batch sweeps over pending
   tickets (`spec-sweep`), quick ad-hoc device chores via the adb wrapper. Beware emulator quirks
   (unindexed media store, untappable bottom-sheet items, touch wedges) - they cause false FAILs.
-- **A phone, a watch or an emulator is one session's at a time, on the whole machine - not per repository.** Sessions
-  of different projects share one adb server, the same attached devices and the same emulator ports, and `adb devices`
-  reports a target online whether or not somebody is mid-run on it, so the conflict is found by breaking something: a
-  sibling's APK replaced, its HOME switched, a running scenario taken over, and a false FAIL recorded for both (observed
+- **A phone, a watch, an emulator, a test PC/host or a browser profile is one session's at a time, on the whole machine - not per repository.** Sessions
+  of different projects share one adb server, the same attached devices, the same emulator ports, the same test PCs/servers
+  and the same lab browser profiles, and `adb devices` or a remote host port reports a target online whether or not
+  somebody is mid-run on it, so the conflict is found by breaking something: a sibling's APK replaced, its HOME switched,
+  a shared server restarted mid-scenario, a browser profile navigated away, and a false FAIL recorded for both (observed
   in the reference project: an emulator showing a sibling session's running player). A **lease** marks a target as
   driven. It lives in the portfolio root outside every repository (`SZA_PORTFOLIO_ROOT`, else
   `%USERPROFILE%\.sza\portfolio\devices`), because a store under one repository is invisible to the other project, which
@@ -175,11 +184,14 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
   [device-lease skill](../skills/device-lease/SKILL.md) is how a session is taught to use it.
 - **Claim before the first touch; release when the scenario ends, not the task.** A touch is anything that changes the
   target or what it shows: install, uninstall, launch, input, a settings or density change, clearing app data,
-  `logcat -c`, a reboot, a port forward, starting or killing an emulator. Reading (`adb devices`, `getprop`, a logcat
-  read, a screenshot) needs no claim. The key of a physical target is its adb serial, and every other serial it answers
-  under, since USB and wireless are two. The key of an emulator is `avd:<name>`, taken before the process starts,
-  because its serial is a port and the port moves. Release on the failure path too. A long run claims again at each
-  stage, because a lease has a ceiling and past it is taken for abandoned.
+  `logcat -c`, a reboot, a port forward, starting or killing an emulator, driving a Windows PC UI/share/service, restarting
+  a test server, or opening/navigating a shared browser profile. Reading (`adb devices`, `getprop`, a logcat read, a
+  screenshot, read-only status checks) needs no claim. The key of a physical target is its adb serial, and every other
+  serial it answers under, since USB and wireless are two. The key of an emulator is `avd:<name>`, taken before the
+  process starts, because its serial is a port and the port moves. Non-adb keys use `node:<id>` for a PC or host and
+  `browser:<name>` for a browser profile, or resolve named entries from a local node map (`-NodeMap` and `-Node`). Release
+  on the failure path too. A long run claims again at each stage, because a lease has a ceiling and past it is taken for
+  abandoned.
 - **A lost claim means a different target or a deferred device stage - never a wait, a queue or a takeover.** A build
   lock ends on its own and so queues ([DEVELOPMENT.md](DEVELOPMENT.md) §10); a sibling's scenario has no bound, so
   waiting for it does not end. Do the work that needs no target first - build, static checks, specs - and come back.
@@ -240,15 +252,21 @@ source - an infrastructure fault is not a coverage gap - and make a fresh could-
 ship exactly as a FAIL does, since neither one proves the thing.
 
 **Do not repeat unchanged multi-hour walks, screenshot captures, or device sweeps.** Before re-running a
-long check (help capture or walk, store screenshot capture, UI matrix, device walk, soak, or full
-pre-flight), inspect `git diff --stat <prior judged commit> HEAD -- <covered paths>`. When nothing in the
-covered area changed and the test conditions (device, OS image, configuration) match, reuse the prior
-passing evidence and record that diff as the reason - for help and store screenshots, via the hash-bound
-carry-forward attestation of `CONTEXT-HELP` 0.8 and `PRODUCT-IDENTITY` 0.10, never a blanket bypass and
-never waiving missing, corrupted, sentinel, or visually changed artifacts. When only a subset changed (one
-surface, locale, package, or module), re-run only that slice. Batch fixes and finished parallel work into
-one candidate before the final pre-flight, and never run a long device check beside a heavy build (such as
-Gradle), whose load produces false failures and a second run.
+long check (help walk across locales and themes, help capture, store screenshot capture, UI matrix, Wear round walk,
+device walk, soak, or full pre-flight) on a subsequent build or release, scope each section (screen, surface, locale,
+module) with `tools/check-walk-scope.ps1` or
+`git diff --stat <prior valid commit> HEAD -- <section's layouts, UI code, strings, theme, dimens>`. When nothing in
+a section's covered area changed and was not extended, and the prior passing walk was itself valid under matching
+test conditions (device, OS image, configuration), carry that section forward with the diff recorded as the reason -
+for help and store screenshots, via the hash-bound carry-forward attestation of `CONTEXT-HELP` 0.8 and
+`PRODUCT-IDENTITY` 0.10, never a blanket bypass and never waiving missing, corrupted, sentinel, or visually changed
+artifacts. A string-table edit stales only the surfaces and locales that use the changed keys, not every page in every
+locale. An invalid prior walk cannot be carried: for example, Wear AVDs with `hw.lcd.circular=false` report `notround`
+and walk the square layout, so verify `round` (`ro.boot.emulator.circular=1`) via `tools/check-wear-round-avd.ps1`
+(`dumpsys activity configuration`) before a Wear round walk. State in the release report which sections ran fresh and
+which were carried with their justifying diff. Batch fixes and finished parallel work into one candidate before the
+final pre-flight, and never run a long device check beside a heavy build (such as Gradle), whose load produces false
+failures and a second run.
 
 **A verdict gate that checks only shape is satisfied by boilerplate.** A field that must be non-empty gets
 the same sentence eleven times: in the reference project all 11 fixed findings carried one identical

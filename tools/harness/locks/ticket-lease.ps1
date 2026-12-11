@@ -728,6 +728,32 @@ function Update-LeaseHeartbeat {
     }
 }
 
+function Sync-LeaseQueueVisibility {
+    <#
+        CANONR-0394: refresh `[taken ...]` occupancy markers in PLAN/RELEASE_QUEUE.md (and its
+        PORTFOLIO_QUEUE.md projection when changed) right after a lease mutation so robots and desk
+        sessions show up in the owner's lists immediately instead of waiting for a status change.
+        Best-effort and silent: never alters the lease verb's exit code or -Json stdout.
+    #>
+    if (Get-SzaEnv 'SKIP_RELEASE_QUEUE') { return }
+    $leaseRootOverride = Get-SzaEnv 'TICKET_LEASE_ROOT'
+    if (-not [string]::IsNullOrWhiteSpace($leaseRootOverride)) {
+        try {
+            $p1 = [System.IO.Path]::GetFullPath($leaseRootOverride).TrimEnd('\', '/')
+            $p2 = [System.IO.Path]::GetFullPath((Get-SzaProjectRoot)).TrimEnd('\', '/')
+            if ($p1 -ine $p2) { return }
+        } catch { return }
+    }
+    $planFile = Get-SzaPath 'releaseQueue'
+    if ([string]::IsNullOrWhiteSpace($planFile) -or -not [System.IO.File]::Exists($planFile)) { return }
+    $queueScript = Get-SzaHarnessScript 'spec_catalog/release-queue.ps1'
+    if ([string]::IsNullOrWhiteSpace($queueScript) -or -not [System.IO.File]::Exists($queueScript)) { return }
+    try {
+        $pwshExe = (Get-Process -Id $PID).Path
+        & $pwshExe -NoProfile -File $queueScript -SyncLeases *> $null
+    } catch { }
+}
+
 $sessionId = Get-SessionId
 # S2404: a valid handoff speaks as the identity that claimed the lease, so the heartbeat this
 # invocation refreshes and the "already-mine" comparison below target that identity - this is
@@ -766,6 +792,7 @@ switch ($Verb) {
                 # The handoff is rewritten on every no-op too: its age bound is the liveness
                 # window, so a long ticket must not age out mid-session between phase boundaries.
                 $handoffPath = Save-TicketLeaseHandoff -TicketId $Id -SessionId ([string]$existing.sessionId)
+                if ($sweptForClaim.Count -gt 0) { Sync-LeaseQueueVisibility }
                 if ($Json) { [pscustomobject]@{ outcome = 'already-mine'; id = $Id; sessionId = $effectiveSessionId; handoffPath = $handoffPath } | ConvertTo-Json -Compress }
                 else {
                     Write-Host "ticket-lease: $Id already held by this session." -ForegroundColor DarkGray
@@ -786,6 +813,7 @@ switch ($Verb) {
             # waiting and other work without asking anyone. Best effort - the verdict stays exit 3.
             $holderChat = @()
             try { $holderChat = @(Get-AgentChatMessages -Stream all -AgentId $holderId -Last 3 | ForEach-Object { Format-AgentChatLine $_ }) } catch { $holderChat = @() }
+            if ($sweptForClaim.Count -gt 0) { Sync-LeaseQueueVisibility }
             if ($Json) {
                 [pscustomobject]@{ outcome = 'claim-lost'; id = $Id; heldBy = $holderId; host = $holderHost; holderChat = $holderChat } | ConvertTo-Json -Compress
             }
@@ -809,6 +837,7 @@ switch ($Verb) {
 
         [void](Send-AgentChatMessage -Kind ticket -Ticket $Id -Note "claimed ${Id}: $Reason")
         $handoffPath = Save-TicketLeaseHandoff -TicketId $Id -SessionId $sessionId
+        Sync-LeaseQueueVisibility
         if ($Json) { [pscustomobject]@{ outcome = 'claimed'; id = $Id; sessionId = $sessionId; handoffPath = $handoffPath } | ConvertTo-Json -Compress }
         else {
             Write-Host "ticket-lease: claimed $Id (session $sessionId)." -ForegroundColor Green
@@ -914,6 +943,7 @@ switch ($Verb) {
         $viaHandoff = $handoffProof -and ($liveness -eq 'foreign-live')
         Remove-Item -LiteralPath $path -Force
         [void](Send-AgentChatMessage -Kind ticket -Ticket $Id -Note "released $Id$(if ($forced) { ' (forced)' })$(if ($viaHandoff) { ' (via handoff)' })")
+        Sync-LeaseQueueVisibility
         if ($Json) { [pscustomobject]@{ outcome = 'released'; id = $Id; forced = $forced; viaHandoff = $viaHandoff } | ConvertTo-Json -Compress }
         elseif ($forced) { Write-Host "ticket-lease: force-released $Id (owner looked live; caller says its process exited)." -ForegroundColor Yellow }
         elseif ($viaHandoff) { Write-Host "ticket-lease: released $Id (via handoff from session $adoptedSessionId)." -ForegroundColor Green }
@@ -1020,6 +1050,7 @@ switch ($Verb) {
             $dropped += [pscustomobject]@{ id = $id; reason = $why; heldBy = $record.heldBy; mine = $record.mine }
         }
 
+        if ($dropped.Count -gt 0) { Sync-LeaseQueueVisibility }
         if ($Json) {
             [pscustomobject]@{ outcome = 'cleaned'; dropped = @($dropped); kept = @($kept) } | ConvertTo-Json -Depth 4 -Compress
             exit 0
@@ -1044,6 +1075,7 @@ switch ($Verb) {
         # S2407: `removed` keeps its shape - a flat id list existing readers already parse - and
         # `dropped` carries the owner beside each id for anyone who needs to name the victim.
         $removedIds = @($removed | ForEach-Object { [string]$_.id })
+        if ($removed.Count -gt 0) { Sync-LeaseQueueVisibility }
         if ($Json) { [pscustomobject]@{ outcome = 'swept'; removed = $removedIds; dropped = @($removed) } | ConvertTo-Json -Depth 4 -Compress }
         elseif ($removed.Count -eq 0) { Write-Host 'ticket-lease: nothing stale.' }
         else {

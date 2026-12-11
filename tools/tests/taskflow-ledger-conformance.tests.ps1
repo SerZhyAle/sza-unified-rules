@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
   Fast cases of S0083 (TASK-FLOW 0.27 rules 7, 9, 65, 66 and 68 against tools/harness): the ledger-side rules that
@@ -125,6 +125,36 @@ try {
         Assert-Equal (Test-QuestionsNote 'q: which package number?') 1 'lowercase "q:" is prose'
     }
 
+    Run-Case 'rule 7: BlockQuestions entry refuses mismatched, bracketed, or non-bullet question lines in an open block' {
+        $specPath = Join-Path $gateRoot 'PLAN\S0001_gate.md'
+        try {
+            # Different wording in block vs note
+            Write-Utf8 $specPath "# S0001_gate`n`n**Status:** Draft`n`n### Questions (v1, 2026-12-11)`n- Q: Different wording?`n"
+            $r1 = Invoke-Tool $gateRoot $gate @('-Id', 'S0001', '-NewStatus', 'BlockQuestions', '-StatusNote', 'Q: Exact note question?', '-NoteSupplied')
+            Assert-Equal $r1.code 1 "mismatched wording refused: $($r1.out)"
+            Assert-That ($r1.out -match '- Q: Exact note question\?') "refusal names the exact line to add: $($r1.out)"
+
+            # Trailing remark in brackets breaks exact match
+            Write-Utf8 $specPath "# S0001_gate`n`n**Status:** Draft`n`n### Questions (v1, 2026-12-11)`n- Q: Exact note question? (see section 2)`n"
+            $r2 = Invoke-Tool $gateRoot $gate @('-Id', 'S0001', '-NewStatus', 'BlockQuestions', '-StatusNote', 'Q: Exact note question?', '-NoteSupplied')
+            Assert-Equal $r2.code 1 "trailing bracket remark refused: $($r2.out)"
+            Assert-That ($r2.out -match '- Q: Exact note question\?') "bracket refusal names exact line: $($r2.out)"
+
+            # Numbered '1. Q:' is refused as malformed
+            Write-Utf8 $specPath "# S0001_gate`n`n**Status:** Draft`n`n### Questions (v1, 2026-12-11)`n1. Q: Exact note question?`n"
+            $r3 = Invoke-Tool $gateRoot $gate @('-Id', 'S0001', '-NewStatus', 'BlockQuestions', '-StatusNote', 'Q: Exact note question?', '-NoteSupplied')
+            Assert-Equal $r3.code 1 "numbered 1. Q: refused: $($r3.out)"
+            Assert-That ($r3.out -match '1\. Q: Exact note question\?' -and $r3.out -match '- Q: Exact note question\?') "malformed refusal names bad line and exact line: $($r3.out)"
+
+            # Verbatim match passes
+            Write-Utf8 $specPath "# S0001_gate`n`n**Status:** Draft`n`n### Questions (v1, 2026-12-11)`n- Q: Exact note question?`n"
+            $r4 = Invoke-Tool $gateRoot $gate @('-Id', 'S0001', '-NewStatus', 'BlockQuestions', '-StatusNote', 'Q: Exact note question?', '-NoteSupplied')
+            Assert-Equal $r4.code 0 "verbatim match passes: $($r4.out)"
+        } finally {
+            Write-Utf8 $specPath "# S0001_gate`n`n**Status:** Draft`n"
+        }
+    }
+
     Run-Case 'rule 7: quiz restore requires current answers and completed owner actions' {
         $root = Join-Path $scratch 'quiz-restore'
         Write-Utf8 (Join-Path $root '.sza-profile.json') '{}'
@@ -146,6 +176,7 @@ try {
             $refused = Invoke-Tool $root $updater @('-Id', 'S0001', '-Status', 'In Progress', '-StatusNote', 'replacement')
             Assert-Equal $refused.code 1 "open quiz items: $($refused.out)"
             Assert-That ($refused.out -match 'Q: Which package\?' -and $refused.out -match 'DO: Check the device') "the refusal did not name both items: $($refused.out)"
+            Assert-That ($refused.out -match "verbatim as its own '- Q: <question>' line") "the refusal did not explain the exact '- Q:' line rule: $($refused.out)"
             Assert-Equal ([IO.File]::ReadAllText($ledger).Trim()) $before 'the ledger and its note stay blocked'
             Assert-That ([IO.File]::ReadAllText($file).StartsWith($header)) 'the mirrored status and note stay blocked'
             $answered = $current.Replace('2026-11-15)', '2026-11-15) - answered 2026-11-15')

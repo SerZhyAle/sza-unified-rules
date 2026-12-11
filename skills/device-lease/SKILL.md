@@ -1,15 +1,16 @@
 ---
 name: device-lease
-description: 'Lease an Android phone, watch or emulator before adb install, launch, input, settings, reboot or device tests. See who holds a target or hand it back. Use when an emulator or device is busy, or on «эмулятор занят», «устройство занято», «подключённый телефон», «не мешай другой сессии», «параллельные сеансы», «возьми устройство», «кто сидит на эмуляторе».'
+description: 'Lease an Android phone, watch, emulator, Windows PC/host or browser profile before driving, installing, restarting or running lab scenarios. See who holds a target or hand it back. Use on busy targets or «эмулятор занят», «устройство занято», «компьютер занят», «хост занят», «не мешай другой сессии», «возьми устройство», «кто сидит на эмуляторе».'
 ---
 
 # Device lease - one target, one session, the whole machine
 
-Sessions of different projects share one adb server, the same attached phones and watch, and the same emulator ports.
-`adb devices` says a target is online whether or not somebody is mid-run on it, so without a claim the collision is found
-by breaking something: a sibling's APK replaced, its HOME switched, a running scenario taken over, and a false FAIL
-written down by both sides. A lease says "this session is driving this target"; it lives in the portfolio root, outside
-every repository, so a session in one project sees the lease of a session in another.
+Sessions of different projects share one adb server, the same attached phones and watch, the same emulator ports,
+the same test PCs and server hosts, and the same lab browser profiles. `adb devices` says an Android target is online
+and a remote host answers SSH/RDP whether or not somebody is mid-run on it, so without a claim the collision is found
+by breaking something: a sibling's APK replaced, its HOME switched, a shared server restarted mid-scenario, a browser
+profile navigated away, and a false FAIL written down by both sides. A lease says "this session is driving this target";
+it lives in the portfolio root, outside every repository, so a session in one project sees the lease of a session in another.
 
 The rule is [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) section 4; this skill is the procedure.
 
@@ -25,13 +26,15 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb <Cla
 ## Step 1 - Look, then choose
 
 Reading needs no claim. Run `adb devices` and `device-lease.ps1 -Verb Status` (who holds what: key, session, project, last
-activity, reason). A target with no lease is not proof it is free - the lease is advisory, and a session that never
-claimed leaves nothing: read what it is showing before the first touch, and leave it if a scenario is on the screen.
+activity, reason; pass `-Id` or `-NodeMap`/`-Node` to filter to specific targets). A target with no lease is not proof it
+is free - the lease is advisory, and a session that never claimed leaves nothing: read what it is showing before the first
+touch, and leave it if a scenario is running.
 
 ## Step 2 - Claim before the first touch
 
 A touch is anything that changes the target or what it shows: install, uninstall, launch, input, a settings or density
-change, clearing app data, `logcat -c`, a reboot, a port forward, starting or killing an emulator.
+change, clearing app data, `logcat -c`, a reboot, a port forward, starting or killing an emulator, driving a Windows PC
+UI/share/service, restarting an exchange server, or opening/navigating a shared browser profile.
 
 | You need | Claim |
 | --- | --- |
@@ -39,10 +42,15 @@ change, clearing app data, `logcat -c`, a reboot, a port forward, starting or ki
 | a phone or watch that answers under two serials (USB and wireless) | `-Id <serial one>,<serial two>` - all or none |
 | any free emulator of a list | `-Id avd:<name one>,avd:<name two> -Any` - the first free one; read `id` of the answer |
 | a running emulator you found | its AVD name first: `adb -s <serial> emu avd name` (the first line), then `-Id avd:<name>` |
+| a Windows PC or server host | `-Verb Claim -Id node:<id> -Reason "<ticket, scenario>"` |
+| a lab browser profile | `-Verb Claim -Id browser:<name> -Reason "<ticket, scenario>"` |
+| named nodes from a local node map (`nodes.json`) | `-Verb Claim -NodeMap "<lab>\nodes.json" -Node <id1>,<id2> [-Id browser:<name>] -Reason "<scenario>"` |
 
 The key of an emulator is `avd:<name>`, claimed **before** the process starts: its serial is a port and the port moves, and
 the AVD name is what stays. Start the emulator only after the claim, keep the PID from the start call, stop that one and no
-other. A key is a plain name (letters, digits, `.` `_` `:` `-`); nothing here talks to adb.
+other. When `-NodeMap` and `-Node` are passed, each node resolves `leaseKey` (if present), else `avd:<avd>`, else
+`adbSerial`, else `browser:<id>` (when `kind` is `browser`), else `node:<id>`; unresolved `<..>` placeholders are refused
+with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A key is a plain name (letters, digits, `.` `_` `:` `-`); nothing here talks to adb or SSH.
 
 ## Step 3 - Read the exit code
 
@@ -78,13 +86,14 @@ not has no use for MCP or adb tools at all ([AI_USAGE.md](../../rules/AI_USAGE.m
 
 ## What this does not do
 
-- It does not stop a raw `adb` command. It coordinates sessions that claim.
+- It does not stop a raw `adb`, SSH, or browser command. It coordinates sessions that claim.
 - It has no queue. A sibling's scenario has no bound, so a wait would not end.
 - The portfolio queue (`pq`) reads it: a robot ticket with `**Verify:** emulator` is not started while a live emulator lease
-  (`avd:<name>` or `emulator-<port>`) is held, and `pq status` lists the live leases. A robot pass is a session like any
-  other and claims through this tool. The other direction depends on that claim: you see a robot's emulator as a lease only
-  once its pass has claimed `avd:<name>`.
-- It does not decide which device a product may use. The product's own device roster is that authority (the shared
-  `TEST-LAB-ANDROID` profile names the fleet), and a lease grants no right to install, clear or reconfigure a target.
+  (`avd:<name>` or `emulator-<port>`) is held, and `pq status` lists all live leases (including `node:` and `browser:` keys,
+  which do not count against the `emulator` cap). A robot pass is a session like any other and claims through this tool. The
+  other direction depends on that claim: you see a robot's emulator as a lease only once its pass has claimed `avd:<name>`.
+- It does not decide which device or host a product may use. The product's own device roster is that authority (the shared
+  `TEST-LAB-ANDROID` / `TEST-LAB-WINDOWS` / `TEST-LAB-WEB` profiles and local `nodes.json` name the fleet), and a lease grants
+  no right to install, clear or reconfigure a target.
 - A project that keeps its own repository-local lease script keeps using it for its own sessions - and claims here as well,
   until that script forwards to this tool; otherwise its lease is invisible to every other project.
