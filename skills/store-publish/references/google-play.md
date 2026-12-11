@@ -401,7 +401,9 @@ release.
    first-use checks pass. A documented Console bootstrap needs separate authorization for the exact release and its
    uploads, saves, commits and review submission. Record the observed results before resuming the API path.
 6. **Prepare and commit once.** In one edit, upload the same-app bundles, attach each to its chosen track with the release
-   notes, include changed listing content and validate when supported. If a version code is already present, verify the
+   notes, include changed listing content and validate when supported. When updating or re-entering listing copy without
+   a new bundle, diff the repository's listing files against the tag of the release under review and send only what that
+   build ships (section 8). If a version code is already present, verify the
    stored artifact's identity before using it. Immediately before each commit request, verify the authorized batch and
    confirm in Publishing overview that the entire app is clear of review, including other tracks and Console-only changes.
    Send `changesInReviewBehavior=ERROR_IF_IN_REVIEW` on the automatic commit and on the held fallback. Use the fallback
@@ -460,6 +462,13 @@ console UI instead of guessing URLs, and read typed field values back before sav
 - **Asset side panel slot binding:** an upload into the asset side panel attaches to the slot whose "Add assets" button
   opened it. Expand and click the target slot's own visible "Add assets" button before calling `file_upload` on the side
   panel's input (consistent with section 3 steps 5-6).
+- **Re-entering a listing without a new bundle:** before re-entering or re-submitting a store listing without uploading a
+  new bundle (for example, resolving a listing rejection or Wear OS surface omission on a release already under review),
+  diff the repository's listing files (such as `PLAY_LISTING*.md` across all shipped locales) against the **tag of the
+  release under review** (`git diff <release-tag> -- <listing-paths>`), and enter only what that build ships. Leave out
+  any post-tag feature copy committed later on `main` that the build under review does not contain (observed on
+  `filler-mob` `FILLER-0104`: post-tag commit `f133f71` added the "Use app folder" button to `PLAY_LISTING*.md` after
+  `v2.61.2032.158`, so entering the files verbatim would have claimed an unshipped feature).
 - **Listing artwork across every language:** a listing translation can hold its own icon and feature graphic copies (and
   miss phone screenshots) instead of falling back to the default language. On an artwork release, inspect and replace the
   icon and feature graphic in every listing language, not only the default one, and check phone screenshots per
