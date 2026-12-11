@@ -252,8 +252,12 @@ function Invoke-ReleaseLedgerStep {
         return 'missing'
     }
     $prevEap = $ErrorActionPreference
+    # The root is pinned for the child: a caller in the same process (consolidate-close after spec-draft) may
+    # have left SZA_PROJECT_ROOT on another project, and the step would then read that project's channels.
+    $prevRoot = $env:SZA_PROJECT_ROOT
     try {
         $ErrorActionPreference = 'Continue'
+        $env:SZA_PROJECT_ROOT = $Root
         $out = @(& $Pwsh -NoProfile -File $script @Arguments 2>&1)
         $code = $LASTEXITCODE
     }
@@ -263,6 +267,7 @@ function Invoke-ReleaseLedgerStep {
     }
     finally {
         $ErrorActionPreference = $prevEap
+        $env:SZA_PROJECT_ROOT = $prevRoot
     }
     if ($code -ne 0) {
         $detail = (@($out | ForEach-Object { "$_" } | Where-Object { $_.Trim() } | Select-Object -Last 2) -join '; ')

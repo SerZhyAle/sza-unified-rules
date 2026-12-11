@@ -214,6 +214,8 @@ Record the per-module walk result in the pre-flight verdict. Carry-forward of a 
 only to a module whose code, dependencies, and R8/build config are unchanged in `git diff`; any changed module runs
 fresh, and a debug build never substitutes. A failure or an unrun walk blocks upload.
 
+Before that walk, run [check-gson-keep.ps1](../../tools/check-gson-keep.ps1) (`pwsh -NoProfile -File <root>/tools/check-gson-keep.ps1 -Root <repo>`) on every Android repo: exit 1 means a module declares Gson below 2.11 (no consumer ProGuard rules), uses `TypeToken` and keeps it in no rules file, so R8 would strip its generic signatures; it blocks upload.
+
 Handle environment blockers the gate itself trips on (a running tray app can lock the output exe and kill the
 build) - and restore what you stopped.
 

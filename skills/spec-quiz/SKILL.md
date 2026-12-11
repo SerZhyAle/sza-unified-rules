@@ -166,6 +166,13 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   start every question and every table row with `<key>:<id>` - every ticket it settles, for a shared item.
   `multiSelect` only when the choices combine. A name, a number or an address that only the owner can supply: offer
   the researched candidates as options - the built-in *Other* takes the owner's own text.
+- **Attended `DO:` actions are executed, not promised.** When a `DO:` is settled as "the agent does it" (browser,
+  console, desk, or device work), execute it in the same sitting before marking the owner-input line
+  ` - done <yyyy-MM-dd>: <observed result>` and restoring the ticket. Never write a deferral to a later attended run
+  ("in the same attended run", "next attended sitting", "in an attended session") and restore `In Progress`,
+  `Approved`, or `Tactical`: a headless `pq` worker has no browser or device and will bounce the ticket back to
+  `BlockQuestions`. When the sitting cannot execute the action (no browser, no device, missing console session),
+  leave the `DO:` unmarked and keep the ticket in `BlockQuestions` with the note narrowed to that `DO:`.
 - **After each round**, check the chosen options against the owner's standing rules (the project's `CLAUDE.md`
   "Owner decisions", the canon's hard invariants). Where one contradicts the choice, show the collision once with
   both outcomes and let the owner pick.
@@ -189,7 +196,8 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   ```powershell
   pwsh -NoProfile -WorkingDirectory "<project root>" -File "<root>/tools/harness/spec_catalog/update.ps1" -Id <id> -Status <restored>
   ```
-  The status writer refuses the restore while it finds an unanswered `Q:` or an unmarked `DO:`.
+  The status writer refuses the restore while it finds an unanswered `Q:`, an unmarked `DO:`, or a deferred attended
+  `DO:` entry in `### Quiz decisions` lacking a `done` or `dropped` mark with a result in `Owner inputs`.
   A restore to `Approved` also passes the owner-inputs gate (`check-owner-inputs.ps1 -Id <id>`, exit 0); on
   exit 1 the residue it names is either one more round of questions or the ticket stays blocked with the note
   narrowed (step 7). The restored status is inferred from what exists (step 6); two equally plausible are one more
@@ -225,3 +233,5 @@ that lifting a hold is the owner's call.
 - Edit `spec-catalog.jsonl`, the queue files, or another project's files outside the tickets it was asked about and
   the tickets a shared item names.
 - Continue into the restored ticket's pipeline: that is a separate, explicit request.
+- Promise an attended `DO:` for a later run and lift `BlockQuestions` before it is executed and marked `done` with its
+  observed result.

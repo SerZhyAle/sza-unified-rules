@@ -151,9 +151,11 @@ a refuted recommendation that stays undocumented gets re-proposed every audit.
 can reach.** A harness's built-in general-purpose agent has no definition file, so it cannot carry a model
 pin and takes the session's default - the most expensive tier - and the mining pass shows the tier split
 and the per-type spawn counts side by side. The rule is [AI_USAGE.md](../../rules/AI_USAGE.md) §3, "route
-a subagent to a tier deliberately". Two cautions specific to reading it *here*: the miner records a
-spawn's `subagent_type` and a message's authoring model **separately and never correlates them**, so
-"these spawns ran on that tier" is a deduction and must be labelled one; and the tier split is an output
+a subagent to a tier deliberately". Two cautions specific to reading it *here*: the miner correlates a
+spawn's type with its own messages' model only when run with `--by-project` over a whole transcript store (the
+digest's "SPAWN TYPE x MODEL" table, from each subagent file's `meta.json`); a single-project run or an older miner
+does not, and then "these spawns ran on that tier" is a deduction and must be labelled one; and the tier split is an
+output
 figure, while cached input dominates the bill - do not present a tier saving as a bill saving without
 both.
 

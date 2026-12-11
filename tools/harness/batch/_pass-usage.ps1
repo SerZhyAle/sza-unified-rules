@@ -294,22 +294,31 @@ function Get-GeminiPassUsage {
     <#
         Token usage of one `agy --print` child. Its output carries the answer only; the counts are on the model
         records of the session transcript, brain/<conversation>/.system_generated/logs/transcript_full.jsonl.
-        The runner does not know the conversation id, so the session is the one whose first record is a user
-        input made after the launch and naming this ticket and this repository; none, or more than one, is
-        unknown. complete=false: helper calls and subagent sessions leave no record there.
+        The runner does not know the conversation id, so the session is matched first by the per-pass lease/session
+        UUID injected into USER_INPUT by Add-PassIdentityPrompt (-SessionId), falling back to a user input made
+        after the launch naming this ticket and this repository; none, or more than one, is unknown. Compaction
+        records (type=CHECKPOINT with null/absent model) are priced at the nearest preceding model record of the
+        same session. complete=false: helper calls and subagent sessions leave no record there.
     #>
     param(
         [string] $TicketId,
         [string] $RepoRoot,
         [datetime] $Since,
         [string] $BrainRoot = $(Join-Path $HOME '.gemini/antigravity-cli/brain'),
-        $Snapshot = (Read-PassPriceSnapshot)
+        $Snapshot = (Read-PassPriceSnapshot),
+        [string] $SessionId = ''
     )
-    if (-not $TicketId -or -not $RepoRoot -or -not (Test-Path -LiteralPath $BrainRoot -PathType Container)) { return $null }
+    if (-not (Test-Path -LiteralPath $BrainRoot -PathType Container)) { return $null }
+    $hasSession = -not [string]::IsNullOrWhiteSpace($SessionId)
+    $hasFallbackKey = (-not [string]::IsNullOrWhiteSpace($TicketId) -and -not [string]::IsNullOrWhiteSpace($RepoRoot))
+    if (-not $hasSession -and -not $hasFallbackKey) { return $null }
     $from = $Since.ToUniversalTime().AddSeconds(-5)
-    $idPattern = '(?<![\w-])' + [regex]::Escape($TicketId) + '(?![\w-])'
-    $rootPattern = [regex]::Escape($RepoRoot.Replace('\', '/').TrimEnd('/')) + '(?![\w-])'
-    $found = @()
+    $sessionPattern = if ($hasSession) { '(?<![\w-])' + [regex]::Escape($SessionId) + '(?![\w-])' } else { '' }
+    $idPattern = if (-not [string]::IsNullOrWhiteSpace($TicketId)) { '(?<![\w-])' + [regex]::Escape($TicketId) + '(?![\w-])' } else { '' }
+    $rootPattern = if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) { [regex]::Escape($RepoRoot.Replace('\', '/').TrimEnd('/')) + '(?![\w-])' } else { '' }
+    $otherIdentityPattern = '(?:reserved under id|session id for [^\s]+ is) ([0-9a-fA-F-]{36})(?![\w-])'
+    $bySession = [Collections.Generic.List[object]]::new()
+    $byFallback = [Collections.Generic.List[object]]::new()
     foreach ($dir in [IO.Directory]::EnumerateDirectories($BrainRoot)) {
         $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
         if (-not [IO.File]::Exists($file) -or [IO.File]::GetLastWriteTimeUtc($file) -lt $from) { continue }
@@ -322,22 +331,44 @@ function Get-GeminiPassUsage {
                 $created = Get-PassJsonProperty $first 'created_at'
                 if ($null -eq $created -or ([datetime]$created).ToUniversalTime() -lt $from) { continue }
                 $asked = ([string](Get-PassJsonProperty $first 'content')).Replace('\', '/')
-                if ($asked -notmatch $idPattern -or $asked -notmatch $rootPattern) { continue }
+                $matchedSession = ($hasSession -and $asked -match $sessionPattern)
+                $matchedFallback = $false
+                if (-not $matchedSession -and $hasFallbackKey -and $asked -match $idPattern -and $asked -match $rootPattern) {
+                    if (-not $hasSession) {
+                        $matchedFallback = $true
+                    } else {
+                        $idHit = [regex]::Match($asked, $otherIdentityPattern)
+                        if (-not $idHit.Success -or $idHit.Groups[1].Value -ieq $SessionId) {
+                            $matchedFallback = $true
+                        }
+                    }
+                }
+                if (-not $matchedSession -and -not $matchedFallback) { continue }
                 $records = [Collections.Generic.List[object]]::new()
                 while ($null -ne ($line = $reader.ReadLine())) {
                     if ($line -notmatch '"input_tokens"') { continue }
                     try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
                     if ($null -ne (Get-PassJsonProperty $rec 'input_tokens')) { $records.Add($rec) }
                 }
-                $found += @{ id = Split-Path -Leaf $dir; records = $records }
+                $entry = @{ id = Split-Path -Leaf $dir; records = $records }
+                if ($matchedSession) { $bySession.Add($entry) }
+                else { $byFallback.Add($entry) }
             } finally { $stream.Dispose() }
         } catch { continue }
     }
+    if ($hasSession -and $bySession.Count -gt 0) { $found = $bySession } else { $found = $byFallback }
     if ($found.Count -ne 1 -or $found[0].records.Count -eq 0) { return $null }
     $sum = [ordered]@{ input = [int64]0; output = [int64]0; cacheRead = [int64]0 }
     $models = [Collections.Generic.List[string]]::new()
+    $firstModel = ''
+    foreach ($r0 in $found[0].records) {
+        $m0 = [string](Get-PassJsonProperty $r0 'model')
+        if (-not [string]::IsNullOrWhiteSpace($m0)) { $firstModel = $m0; break }
+    }
+    $lastModel = ''
     $cost = 0.0
     $priced = ($null -ne $Snapshot)
+    $pricedRecords = 0
     foreach ($rec in $found[0].records) {
         # input_tokens already leaves the cached tokens out, as this object does.
         $inTok = [int64](Get-PassJsonProperty $rec 'input_tokens')
@@ -346,11 +377,24 @@ function Get-GeminiPassUsage {
         $sum.input += $inTok
         $sum.output += $outTok
         $sum.cacheRead += $crTok
+        $recType = [string](Get-PassJsonProperty $rec 'type')
         $m = [string](Get-PassJsonProperty $rec 'model')
-        if ($m -and -not $models.Contains($m)) { $models.Add($m) }
+        if (-not [string]::IsNullOrWhiteSpace($m)) {
+            $lastModel = $m
+            if (-not $models.Contains($m)) { $models.Add($m) }
+        }
+        $priceModel = $m
+        if ([string]::IsNullOrWhiteSpace($priceModel) -and $recType -ceq 'CHECKPOINT') {
+            $priceModel = if ($lastModel) { $lastModel } else { $firstModel }
+        }
         if ($priced) {
-            $c = Get-PassAggregateCost -Snapshot $Snapshot -Model $m -InputTokens $inTok -OutputTokens $outTok -CacheRead $crTok
-            if ($null -eq $c) { $priced = $false } else { $cost += $c }
+            if (-not [string]::IsNullOrWhiteSpace($priceModel)) {
+                $c = Get-PassAggregateCost -Snapshot $Snapshot -Model $priceModel -InputTokens $inTok -OutputTokens $outTok -CacheRead $crTok
+                if ($null -eq $c) { $priced = $false } else { $cost += $c; $pricedRecords++ }
+            }
+            elseif ($recType -cne 'CHECKPOINT') {
+                continue
+            }
         }
     }
     $usage = [ordered]@{
@@ -362,10 +406,11 @@ function Get-GeminiPassUsage {
         complete  = $false
         session   = $found[0].id
     }
+    $canPrice = ($priced -and $pricedRecords -gt 0)
     return [ordered]@{
         usage     = $usage
-        costUsd   = $(if ($priced) { [Math]::Round($cost, 4) } else { $null })
-        priceAsOf = $(if ($priced) { [string]$Snapshot.priceAsOf } else { $null })
+        costUsd   = $(if ($canPrice) { [Math]::Round($cost, 4) } else { $null })
+        priceAsOf = $(if ($canPrice) { [string]$Snapshot.priceAsOf } else { $null })
     }
 }
 

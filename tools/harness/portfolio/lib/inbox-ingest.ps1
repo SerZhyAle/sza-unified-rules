@@ -25,12 +25,17 @@
 #     -Log: an open PqLog handle; every decision writes one `ingest.packet` event. outcome is refused (the reader
 #     refused the packet), failed (a capture failure) or processed; a re-queue is failed with reason RetryQueued;
 #     the 'accepted' line is the claimer's (watch-inbox.ps1), not the ingest's. $null -Log writes none.
-#     d = { packetId, outcome, project, tickets, reason }.
+#     d = { packetId, outcome, project, tickets, reason, hint }; hint = { kind, text }, only on the processed
+#     line of a packet placed by hint.
 #
-#   Get-InboxIngestTargets -Manifest [-Registry]  project + projects[] as a union in the order named; none ->
-#                            canon. -> @{ targets; unknown }: a key the registry does not know comes back in
-#                            targets as 'canon' (owner choice 3(b): nothing is lost, the phone's stale
+#   Get-InboxIngestTargets -Manifest [-Registry] [-Words] [-FileNames]  project + projects[] as a union in the
+#                            order named. -> @{ targets; unknown; hint }: a key the registry does not know comes
+#                            back in targets as 'canon' (owner choice 3(b): nothing is lost, the phone's stale
 #                            projects.json must not eat a ticket) and in unknown (what the ticket's tail quotes).
+#                            Neither field: the one project Find-InboxProjectHints names (hint = @{ key; kind;
+#                            text }, quoted in the ticket's tail), else canon with hint $null.
+#   Find-InboxProjectHints -Registry [-Words] [-FileNames]  every enabled, non-triage repository whose GitHub
+#                            slug, folder name, key or alias stands whole in the words or an attachment's name.
 #   Test-InboxProjectAcceptsAttach -RepoPath   whether the project's capture path (its own
 #                            scripts/utils/capture-draft.ps1, else the canon's spec_catalog one) takes -Attach -
 #                            the same test spec-draft.ps1 runs; until S0028 lands everywhere, attachments are
@@ -104,12 +109,13 @@ function Test-InboxBuildIntent {
 }
 
 function Write-InboxIngestEvent {
-    param($Log, [string]$Outcome, [string]$PacketId, [string]$Project, $Tickets, [string]$Reason)
+    param($Log, [string]$Outcome, [string]$PacketId, [string]$Project, $Tickets, [string]$Reason, $Hint)
     if ($null -eq $Log) { return }
     $d = [ordered]@{ packetId = $PacketId; outcome = $Outcome }
     if ($Project) { $d['project'] = $Project }
     if ($null -ne $Tickets) { $d['tickets'] = @($Tickets) }
     if ($Reason) { $d['reason'] = $Reason }
+    if ($null -ne $Hint) { $d['hint'] = [ordered]@{ kind = [string]$Hint.kind; text = [string]$Hint.text } }
     $null = Write-PqEvent -Log $Log -Ev 'ingest.packet' -D $d
 }
 
@@ -188,13 +194,90 @@ function Find-InboxPacketTickets {
     return @($hits)
 }
 
-# project + projects[] as one ordered set; none -> canon. Unknown keys are routed to canon (kept in `unknown` so
-# the ticket's tail can quote them) - never refused: the phone's projects.json can be stale, and a refused packet
-# would silently eat a ticket (owner choice 3(b)).
+# `owner/name` of the repository's GitHub `origin` remote, read from its own .git/config; $null for any other
+# remote, a linked worktree or a folder without one.
+function Get-InboxRepoSlug {
+    param([string]$RepoPath)
+    if ([string]::IsNullOrWhiteSpace($RepoPath)) { return $null }
+    try {
+        $config = Join-Path (Join-Path $RepoPath '.git') 'config'
+        if (-not [IO.File]::Exists($config)) { return $null }
+        $inOrigin = $false
+        foreach ($line in [IO.File]::ReadAllLines($config)) {
+            if ($line -match '^\s*\[') { $inOrigin = $line -cmatch '^\s*\[remote "origin"\]'; continue }
+            if ($inOrigin -and $line -match '^\s*url\s*=.*\bgithub\.com[:/](?<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?\s*$') { return $Matches['slug'] }
+        }
+    }
+    catch { return $null }
+    return $null
+}
+
+# Whether $Name stands whole in $Text, ignoring letter case; `_`, `-` and a space are one separator, never dropped.
+# In the packet's words a name inside a longer `_`/`-` identifier is not whole; in a file name every character that
+# is not a letter or a digit separates, so a name ends where `_`, `-` or a space follows it.
+function Test-InboxNameInText {
+    param([Parameter(Mandatory)][string]$Name, [AllowEmptyString()][string]$Text, [switch]$FileName)
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
+    $parts = @($Name -split '[\s_\-]+' | Where-Object { $_ })
+    if ($parts.Count -eq 0) { return $false }
+    $body = (@($parts | ForEach-Object { [regex]::Escape($_) }) -join '[ \t_\-]+')
+    $before = '(?<![\p{L}\p{Nd}])'
+    $after = '(?![\p{L}\p{Nd}])'
+    if (-not $FileName) {
+        $before += '(?<![\p{L}\p{Nd}][_\-])'
+        $after += '(?![_\-][\p{L}\p{Nd}])'
+    }
+    return [regex]::IsMatch($Text, "$before$body$after", [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant')
+}
+
+# DEVICE-EXCHANGE item HM: the projects a packet that names none is about. One entry per enabled repository whose
+# GitHub slug, folder name, key or alias (TASK-FLOW rule 41) stands in the words or in an attachment's base name;
+# the triage project is never one. Only names are read - no attachment is opened. -> @{ key; kind; text }, text in
+# the registry's spelling (TASK-FLOW rule 56: no packet words in the event log).
+function Find-InboxProjectHints {
+    param(
+        $Registry,
+        [AllowEmptyString()][string]$Words = '',
+        [string[]]$FileNames = @()
+    )
+    if ($null -eq $Registry) { return @() }
+    $stems = @($FileNames | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    if ([string]::IsNullOrWhiteSpace($Words) -and $stems.Count -eq 0) { return @() }
+    $hints = [Collections.Generic.List[object]]::new()
+    foreach ($r in @($Registry.repos)) {
+        $key = [string](Get-PqValue $r 'key')
+        if ((Get-PqValue $r 'enabled') -ne $true -or $key -ieq 'canon' -or (Get-PqValue $r 'role') -ceq 'canon-home') { continue }
+        $path = [string](Get-PqValue $r 'path')
+        $names = @(
+            @{ kind = 'slug'; text = Get-InboxRepoSlug -RepoPath $path }
+            @{ kind = 'folder'; text = if ($path) { Split-Path -Leaf ($path.TrimEnd('\', '/')) } }
+            @{ kind = 'key'; text = $key }
+            foreach ($a in @(Get-PqValue $r 'aliases')) { if ($a -is [string]) { @{ kind = 'alias'; text = $a.Trim() } } }
+        )
+        foreach ($n in $names) {
+            $name = [string]$n.text
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            $found = Test-InboxNameInText -Name $name -Text $Words
+            foreach ($s in $stems) {
+                if ($found) { break }
+                $found = Test-InboxNameInText -Name $name -Text $s -FileName
+            }
+            if ($found) { $hints.Add(@{ key = $key; kind = [string]$n.kind; text = $name }); break }
+        }
+    }
+    return @($hints)
+}
+
+# project + projects[] as one ordered set; unknown keys are routed to canon (kept in `unknown` so the ticket's tail
+# can quote them) - never refused: the phone's projects.json can be stale, and a refused packet would silently eat a
+# ticket (owner choice 3(b)). A packet naming none goes to the one project its words or attachment names hint
+# (DEVICE-EXCHANGE item HM, `hint` says which); no hint or several -> canon.
 function Get-InboxIngestTargets {
     param(
         [Parameter(Mandatory)]$Manifest,
-        $Registry
+        $Registry,
+        [AllowEmptyString()][string]$Words = '',
+        [string[]]$FileNames = @()
     )
     $ordered = [Collections.Generic.List[string]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -208,8 +291,12 @@ function Get-InboxIngestTargets {
         if ($k -isnot [string] -or [string]::IsNullOrWhiteSpace($k)) { continue }
         if ($seen.Add($k)) { $ordered.Add($k) }
     }
-    if ($ordered.Count -eq 0) { return @{ targets = @('canon'); unknown = @() } }
-    if ($null -eq $Registry) { return @{ targets = @($ordered); unknown = @() } }
+    if ($ordered.Count -eq 0) {
+        $hints = @(Find-InboxProjectHints -Registry $Registry -Words $Words -FileNames $FileNames)
+        if ($hints.Count -eq 1) { return @{ targets = @($hints[0].key); unknown = @(); hint = $hints[0] } }
+        return @{ targets = @('canon'); unknown = @(); hint = $null }
+    }
+    if ($null -eq $Registry) { return @{ targets = @($ordered); unknown = @(); hint = $null } }
     $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($r in @($Registry.repos)) { $null = $known.Add([string]$r.key) }
     $targets = [Collections.Generic.List[string]]::new()
@@ -219,7 +306,7 @@ function Get-InboxIngestTargets {
         $unknown.Add($k)
         if (-not $targets.Contains('canon')) { $targets.Add('canon') }
     }
-    return @{ targets = @($targets); unknown = @($unknown) }
+    return @{ targets = @($targets); unknown = @($unknown); hint = $null }
 }
 
 # The owner's words: a text-role payload file, else the text member, else a .md/.txt payload (excluding log/voice),
@@ -473,7 +560,6 @@ function Invoke-InboxIngestPacket {
     catch { $registry = $null }
     if ($null -eq $registry) { return (& $retry 'the project registry is unavailable' 'Cannot safely deduplicate without the project registry') }
 
-    $targets = Get-InboxIngestTargets -Manifest $check.packet -Registry $registry
     $sender = (Get-InboxMember $check.packet 'senderDeviceName').value
     $source = Get-InboxTextSource -Manifest $check.packet -PacketPath $PacketPath -Files $check.files
     if ($source.kind -ceq 'none') {
@@ -490,6 +576,9 @@ function Invoke-InboxIngestPacket {
         if ($source.kind -ceq 'payload' -and [string]$f.name -ceq [string]$source.name) { continue }
         Join-Path $PacketPath ([string]$f.name)
     })
+
+    $targets = Get-InboxIngestTargets -Manifest $check.packet -Registry $registry -Words $intentText `
+        -FileNames @($attachFiles | ForEach-Object { Split-Path -Leaf $_ })
 
     $tickets = [Collections.Generic.List[string]]::new()
     $verdicts = [Collections.Generic.List[string]]::new()
@@ -514,6 +603,7 @@ function Invoke-InboxIngestPacket {
         else { return (& $retry "the registry has no path for $key" 'Cannot safely deduplicate without the project path') }
 
         $notes = [Collections.Generic.List[string]]::new()
+        if ($null -ne $targets.hint) { $notes.Add("routed to $key by hint: $($targets.hint.kind) `"$($targets.hint.text)`"") }
         if (@($targets.unknown).Count -gt 0) {
             $quoted = (@($targets.unknown) | ForEach-Object { "'$_'" }) -join ', '
             $one = (@($targets.unknown).Count -eq 1)
@@ -596,7 +686,7 @@ function Invoke-InboxIngestPacket {
         # A committed result must stay in processing/ for recovery; re-queueing it makes it an unexpected file.
         return @{ outcome = 'pending'; ok = $false; tickets = $result.tickets; reason = $move.error; detail = $move.message; attempts = 0 }
     }
-    Write-InboxIngestEvent -Log $Log -Outcome 'processed' -PacketId $packetId -Project $projectField -Tickets $result.tickets
+    Write-InboxIngestEvent -Log $Log -Outcome 'processed' -PacketId $packetId -Project $projectField -Tickets $result.tickets -Hint $targets.hint
     return @{ outcome = 'processed'; ok = $true; tickets = $result.tickets; reason = $null; detail = $null; attempts = 0; verdict = $verdict; result = $result }
 }
 

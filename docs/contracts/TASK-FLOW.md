@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.61, draft |
+| Version | 0.63, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -113,6 +113,18 @@
   recognises `try again in`/`retry in` spans, and caps shipped `mistral` `routes` at `max: 5`. Covered by
   `codex-usage`, `gemini-usage`, `limit-detector`, and `usage-fallback-mistral` (fast, run); `portfolio-usage`,
   `batch-runner`, and `smoke-portfolio-runner` are release checks.
+- 0.62 (2026-12-11, CANONR-0387, section 38, rules 53-59 and `EVENTS.md` section 19): `pass.end` `d` gains optional
+  `error*` (cut to 300 UTF-16 units, redacted under rule 56) carrying the runner-launch failure diagnostic when
+  `Invoke-PqPassChild` catches an exception (`outcome: launchFailed`), alongside pick `model`/`complexity` fallback in
+  `runs.jsonl`, bounded launch-failure retries, atomic state-file replace retry with shared readers, idle `seen`
+  refresh, stale dead-worker cleanup/summary, Gemini lease-UUID matching with `CHECKPOINT` pricing, and per-episode
+  `resource.wait`/`dispatch.skip` deduplication (`portfolio/lib/loop.ps1`, `portfolio/pq.ps1`,
+  `batch/_pass-usage.ps1`, `batch/run-spec-queue.ps1`). Covered by `pq-worker-reliability` and `gemini-usage` (fast,
+  run); `portfolio-queue`, `portfolio-events`, `batch-runner`, and `smoke-portfolio-runner` are release checks.
+- 0.63 (2026-12-11, CANONR-0388, section 39, rule 41 and `EVENTS.md` section 20): a repository record may carry
+  `aliases`, and `ingest.packet` carries `hint` `{ kind, text }` when a phone packet that named no project was filed
+  by one (`portfolio/lib/inbox-ingest.ps1`, `Find-InboxProjectHints`; the GitHub slug is read from the repository's
+  `.git/config`). Covered by `inbox-route-hints` (fast, run).
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line
   in the `## Last Audit` block and no open `RELEASE` item. `check-audit-recorded.ps1 -NewStatus Verified` applies it
   from `Assert-ClosingGates` (patterns in `_audit-evidence.ps1`), and `list-thin-verified.ps1` reports the rows that

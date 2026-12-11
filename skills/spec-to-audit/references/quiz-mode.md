@@ -43,7 +43,11 @@ any project and carries the mechanics; the procedure below is its authority.
    is asked is multiple choice: each question specific, 2-4 options, each with its one-line consequence, a
    recommendation, where there is one, **listed first** and marked recommended. For a `- **DO:** <action>` item,
    show the exact action line to the owner and take the result (completed with the observed output/value,
-   or an alternative/skip decision) as the owner input (S0042); no recommendation closes it. Most-blocking first,
+   or an alternative/skip decision) as the owner input (S0042); no recommendation closes it. When a `DO:` is settled
+   as "the agent does it" (browser, console, desk, or device work), execute it in the same sitting before marking
+   the owner-input line and restoring the ticket; never defer it to a later attended run and lift `BlockQuestions`.
+   If the sitting cannot execute it (no browser, no device, missing session), leave the `DO:` unmarked and keep the
+   ticket in `BlockQuestions`. Most-blocking first,
    in rounds where the runtime caps a round, never more than unblocking needs. **After each round, re-apply the
    owner's own standing rules to the chosen option.** Where one of them contradicts the choice, show the
    collision once, with both outcomes, and let the owner pick - the menu was at fault, not the answer.
@@ -52,15 +56,16 @@ any project and carries the mechanics; the procedure below is its authority.
    reason. An applied recommendation says `applied by recommendation` there and is never written as the owner's
    answer. A block that was settled from is stamped by appending ` - answered <yyyy-MM-dd>` to its heading,
    never deleted, once its items are settled. If the sitting had no current block, write and stamp a new
-   block for the settled questions. Mark each settled owner-input action ` - done <yyyy-MM-dd>` or
-   ` - dropped <yyyy-MM-dd>`, optionally followed by `: <result or reason>` (TASK-FLOW rule 7).
+   block for the settled questions. Mark each settled owner-input action ` - done <yyyy-MM-dd>: <observed result>`
+   (only after execution) or ` - dropped <yyyy-MM-dd>: <reason>` (TASK-FLOW rule 7).
    An interrupted sitting can then leave answered tickets still blocked,
    never moved tickets whose answers exist nowhere.
 6. **Restore one level.** The ticket returns to the status it would have had without the block, inferred
    from what exists: a plan with progress -> `In Progress`; a plan without progress -> `Tactical`; settled
    owner inputs and no plan -> `Approved`; otherwise `Draft`. Two equally plausible -> ask one more
    question. The move goes through the ticket's tool and runs whatever gate guards the restored status; a
-   refusal keeps the block and names the residue, including any open `Q:` and `DO:` items. Then stop - continuing the pipeline is a separate,
+   refusal keeps the block and names the residue, including any open `Q:`, unmarked `DO:`, or deferred attended `DO:`
+   items without a `done`/`dropped` mark and result. Then stop - continuing the pipeline is a separate,
    explicit request, and a quiz writes no code and runs no build.
 7. **A skipped answer is never invented.** The input stays unfilled, the gate that needs it stays closed,
    the ticket stays in `BlockQuestions` with its reason note narrowed to what is still open. The answers

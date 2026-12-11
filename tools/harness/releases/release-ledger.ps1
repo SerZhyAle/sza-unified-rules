@@ -121,6 +121,8 @@ function Format-RlStateLine($S) {
     }
     if ($parts.Count -eq 0) { $parts.Add($(if ($S.status -ne 'none') { $S.status } else { 'nothing recorded' })) }
     if ([int]$S.legacyApi -gt 0) { $parts.Add("$($S.legacyApi) legacy Play API row(s) not counted") }
+    $sup = @(Get-RlProp $S 'superseded' | Where-Object { $null -ne $_ })
+    if ($sup.Count -gt 0) { $parts.Add("superseded (not in flight): $(($sup | ForEach-Object { "$($_.version) $($_.state)" }) -join ', ')") }
     return ($parts -join '; ')
 }
 
@@ -128,7 +130,7 @@ function ConvertTo-RlPublicState($S) {
     # The JSON shape pq and PQShell read: the derived state without the per-version map.
     return [pscustomobject]@{
         key = $S.key; channel = $S.channel; kind = $S.kind; package = $S.package; title = $S.title; declared = $S.declared
-        status = $S.status; live = $S.live; inFlight = [object[]]$S.inFlight; last = $S.last; events = $S.events; legacyApi = $S.legacyApi
+        status = $S.status; live = $S.live; inFlight = [object[]]$S.inFlight; superseded = [object[]]@(Get-RlProp $S 'superseded' | Where-Object { $null -ne $_ }); last = $S.last; events = $S.events; legacyApi = $S.legacyApi
     }
 }
 

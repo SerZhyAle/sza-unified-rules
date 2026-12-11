@@ -354,7 +354,7 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
 
 # Last, so a more specific refusal above names its own cause first.
 if ($longestHeredoc -gt 15) {
-    Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): a heredoc body of $longestHeredoc lines (the limit is 15). Bash quoting corrupts a long heredoc without failing, or dies with 'unexpected EOF while looking for matching' - write the file with the Write tool, run it from the PowerShell tool.")
+    Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): a heredoc body of $longestHeredoc lines (the limit is 15). Bash quoting corrupts a long heredoc without failing, or dies with 'unexpected EOF while looking for matching' - write the file with the Write tool, run it from the PowerShell tool. This covers 'cat > file <<EOF' and 'python - <<EOF' alike: save the script with the Write tool (scratch under temp/<ticket>/) and run 'python <file>' or 'pwsh -NoProfile -File <file>'.")
 }
 
 Allow

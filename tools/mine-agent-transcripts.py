@@ -15,6 +15,7 @@ Usage:
 Exit codes: 0 report written; 1 error; 2 cannot verify (root missing/empty).
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -45,11 +46,17 @@ def parse_args(argv):
                    help="Directory to write transcript_metrics.json and digest.")
     p.add_argument("--since", default=None, help="Inclusive YYYY-MM-DD lower bound.")
     p.add_argument("--until", default=None, help="Inclusive YYYY-MM-DD upper bound.")
+    p.add_argument("--by-project", action="store_true",
+                   help="Treat each first-level folder of --root as one project "
+                        "(a whole transcript store); the spawn/model table is then per project.")
     return p.parse_args(argv)
 
 
-def discover_sessions(root):
-    """Return (path, session_id, tier) for every .jsonl under root.
+def discover_sessions(root, by_project=False, since=None):
+    """Return (path, session_id, tier, project) for every .jsonl under root.
+
+    With by_project, the first folder under root names the project and the tier is
+    judged on the path inside it; otherwise the project is the root's own name.
 
     Walks recursively so <session-id>/subagents/** is included - those files
     carry a sixth of all traffic with no requestId overlap, so they are purely
@@ -57,16 +64,48 @@ def discover_sessions(root):
     structurally shorter, and a flat average across both corrupts the headline
     per-turn figure.
     """
+    since_epoch = None
+    if since:
+        try:
+            since_epoch = datetime.datetime.strptime(since, "%Y-%m-%d").timestamp()
+        except ValueError:
+            since_epoch = None
     found = []
     for dirpath, _dirnames, filenames in os.walk(root):
         for fn in filenames:
             if not fn.endswith(".jsonl"):
                 continue
             path = os.path.join(dirpath, fn)
+            # A file last written before the window holds no record inside it.
+            if since_epoch is not None:
+                try:
+                    if os.path.getmtime(path) < since_epoch:
+                        continue
+                except OSError:
+                    continue
             rel = os.path.relpath(path, root).replace("\\", "/")
-            tier = "nested" if "/" in rel else "main"
-            found.append((path, rel[:-6], tier))
+            project = os.path.basename(os.path.normpath(root))
+            inner = rel
+            if by_project and "/" in rel:
+                project, inner = rel.split("/", 1)
+            tier = "nested" if "/" in inner else "main"
+            found.append((path, rel[:-6], tier, project))
     return found
+
+
+def read_spawn_meta(path):
+    """The sibling agent-<id>.meta.json of a subagent transcript, or {}.
+
+    It names the spawn's agentType and whether the model was named at the call
+    site (modelNotNamed) - the half of the correlation the main transcript lacks.
+    """
+    meta = path[:-len(".jsonl")] + ".meta.json"
+    try:
+        with open(meta, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def in_window(ts, since, until):
@@ -121,6 +160,12 @@ class Aggregate:
         self.tier_files = Counter()
         self.session_tier = {}
         self.compactions = []
+        # Spawn type x project x model, from each subagent file's own meta.json and the
+        # models of its own deduplicated requests: the correlation AI_USAGE section 3 said
+        # the miner lacked. Key (agentType, project, model, named) -> Counter.
+        self.spawn_models = defaultdict(Counter)
+        self.spawn_files = Counter()
+        self.group = ("(main session)", "", "-")
 
     def session(self, sid, size, tier):
         s = self.sess.setdefault(sid, Counter())
@@ -167,6 +212,11 @@ class Aggregate:
         s["cache_read"] += cr
         s["cache_create"] += cc
         self.model_tokens[model] += ot
+        g = self.spawn_models[self.group + (model,)]
+        if first_sighting:
+            g["requests"] += 1
+        g["out"] += ot
+        g["cache_read"] += cr
         if ts:
             d = self.daily[ts]
             d["out"] += ot
@@ -250,8 +300,15 @@ class Aggregate:
             self.corrections.append((sid, ts, text.strip()[:400]))
 
 
-def scan_session(agg, path, sid, tier, since, until):
+def scan_session(agg, path, sid, tier, since, until, project=""):
     s = agg.session(sid, os.path.getsize(path), tier)
+    if tier == "nested":
+        meta = read_spawn_meta(path)
+        named = "inherited" if meta.get("modelNotNamed") else ("named" if meta else "no-meta")
+        agg.group = (str(meta.get("agentType") or "(no meta)"), project, named)
+        agg.spawn_files[agg.group] += 1
+    else:
+        agg.group = ("(main session)", project, "-")
     pending = {}
     for e in iter_records(path):
         ts = (e.get("timestamp") or "")[:10]
@@ -342,6 +399,11 @@ def build_result(agg):
         "skills": agg.skill_invocations.most_common(),
         "agents": agg.agent_spawns.most_common(),
         "models": agg.model_tokens.most_common(),
+        "spawn_models": [
+            {"agentType": k[0], "project": k[1], "model_named": k[2], "model": k[3],
+             "requests": v["requests"], "out": v["out"], "cache_read": v["cache_read"]}
+            for k, v in sorted(agg.spawn_models.items(), key=lambda kv: -kv[1]["requests"])
+        ],
         "top_reads": agg.file_reads.most_common(60),
         "big_results": sorted(agg.big_results, reverse=True)[:60],
         "corrections": agg.corrections[-400:],
@@ -404,6 +466,13 @@ def render_digest(agg, tot):
     L.append("\n== SUBAGENTS ==")
     for c, n in agg.agent_spawns.most_common():
         L.append(f"{n:5d}  {c}")
+    L.append("\n== SPAWN TYPE x MODEL (requests of the spawn's own messages) ==")
+    by_type = defaultdict(Counter)
+    for (atype, _proj, named, model), v in agg.spawn_models.items():
+        by_type[(atype, named)][model] += v["requests"]
+    for (atype, named), mc in sorted(by_type.items(), key=lambda kv: -sum(kv[1].values())):
+        L.append(f"{sum(mc.values()):6d}  {atype} [{named}]  " + ", ".join(
+            f"{m} {n}" for m, n in mc.most_common()))
     L.append("\n== MODELS (output tokens) ==")
     for c, n in agg.model_tokens.most_common():
         L.append(f"{n:12d}  {c}")
@@ -428,15 +497,15 @@ def main(argv):
     if not os.path.isdir(root):
         print(f"transcript root not found: {root}", file=sys.stderr)
         return 2
-    sessions = discover_sessions(root)
+    sessions = discover_sessions(root, args.by_project, args.since)
     if not sessions:
         print(f"no .jsonl transcripts under: {root}", file=sys.stderr)
         return 2
     print(f"sessions: {len(sessions)}", file=sys.stderr)
 
     agg = Aggregate()
-    for path, sid, tier in sessions:
-        scan_session(agg, path, sid, tier, args.since, args.until)
+    for path, sid, tier, project in sessions:
+        scan_session(agg, path, sid, tier, args.since, args.until, project)
 
     tot, res = build_result(agg)
     os.makedirs(args.out, exist_ok=True)

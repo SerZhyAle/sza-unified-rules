@@ -352,7 +352,7 @@ release.
 
 1. **Bind the release.** The owner must have ordered this exact release. Require a written pre-flight PASS for the
    version and each artifact, the frozen application id and upload signer, monotonic version codes, no reach regression,
-   the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any module declaring
+   the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any Android bundle, run [check-gson-keep.ps1](../../../tools/check-gson-keep.ps1) (exit 1 stops the upload: Gson below 2.11 with TypeToken and no R8 keep rule). For any module declaring
    `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any
    Wear OS bundle (exit 1 stops the upload on WO-V15 violations; for visual frame proof without a full build, use the
    resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), and pass the

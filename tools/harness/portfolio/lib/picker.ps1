@@ -45,9 +45,9 @@ function Remove-PqAgentSessionEnv {
     }
 }
 
-# Runs `pwsh -NoProfile -File <Script> @Arguments` for one repository. Returns @{ code; stdout; stderr; timedOut; ms }.
-function Invoke-PqRepoChild {
-    param([string]$RepoPath, [string]$Script, [string[]]$Arguments, [int]$TimeoutSeconds = 300, [hashtable]$ExtraEnv = $null)
+# Starts `pwsh -NoProfile -File <Script> @Arguments` for one repository without waiting.
+function Start-PqRepoChild {
+    param([string]$RepoPath, [string]$Script, [string[]]$Arguments = @(), [int]$TimeoutSeconds = 300, [hashtable]$ExtraEnv = $null)
     $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
     $psi = [Diagnostics.ProcessStartInfo]::new($pwsh)
     foreach ($a in (@('-NoProfile', '-File', $Script) + @($Arguments))) { $psi.ArgumentList.Add([string]$a) }
@@ -65,15 +65,55 @@ function Invoke-PqRepoChild {
     $proc = [Diagnostics.Process]::Start($psi)
     $out = $proc.StandardOutput.ReadToEndAsync()
     $err = $proc.StandardError.ReadToEndAsync()
-    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
-        $null = & taskkill.exe /PID $proc.Id /T /F 2>&1
-        $null = $proc.WaitForExit(10000)
-        $sw.Stop()
-        return @{ code = $null; stdout = ''; stderr = ''; timedOut = $true; ms = [int]$sw.ElapsedMilliseconds }
+    return [pscustomobject]@{ proc = $proc; outTask = $out; errTask = $err; sw = $sw; timeoutMs = $TimeoutSeconds * 1000 }
+}
+
+# Polls or terminates a handle returned by Start-PqRepoChild. Returns $null while still running, or @{ code; stdout; stderr; timedOut; ms }.
+function Complete-PqRepoChild {
+    param($Handle, [switch]$Kill)
+    if ($Kill) {
+        try {
+            if (-not $Handle.proc.HasExited) {
+                $null = & taskkill.exe /PID $Handle.proc.Id /T /F 2>&1
+                $null = $Handle.proc.WaitForExit(10000)
+            }
+        }
+        finally { $Handle.proc.Dispose() }
+        return $null
     }
-    $proc.WaitForExit()
-    $sw.Stop()
-    return @{ code = $proc.ExitCode; stdout = $out.Result; stderr = $err.Result; timedOut = $false; ms = [int]$sw.ElapsedMilliseconds }
+    if (-not $Handle.proc.HasExited -and $Handle.sw.ElapsedMilliseconds -lt $Handle.timeoutMs) {
+        return $null
+    }
+    if (-not $Handle.proc.HasExited) {
+        $null = & taskkill.exe /PID $Handle.proc.Id /T /F 2>&1
+        $null = $Handle.proc.WaitForExit(10000)
+        $Handle.sw.Stop()
+        $Handle.proc.Dispose()
+        return @{ code = $null; stdout = ''; stderr = ''; timedOut = $true; ms = [int]$Handle.sw.ElapsedMilliseconds }
+    }
+    $Handle.proc.WaitForExit()
+    $Handle.sw.Stop()
+    $code = $Handle.proc.ExitCode
+    $stdout = $Handle.outTask.Result
+    $stderr = $Handle.errTask.Result
+    $Handle.proc.Dispose()
+    return @{ code = $code; stdout = $stdout; stderr = $stderr; timedOut = $false; ms = [int]$Handle.sw.ElapsedMilliseconds }
+}
+
+# Runs `pwsh -NoProfile -File <Script> @Arguments` for one repository. Returns @{ code; stdout; stderr; timedOut; ms }.
+function Invoke-PqRepoChild {
+    param([string]$RepoPath, [string]$Script, [string[]]$Arguments, [int]$TimeoutSeconds = 300, [hashtable]$ExtraEnv = $null)
+    $handle = Start-PqRepoChild -RepoPath $RepoPath -Script $Script -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds -ExtraEnv $ExtraEnv
+    try {
+        while ($true) {
+            if ($handle.proc.WaitForExit(100)) { break }
+            if ($handle.sw.ElapsedMilliseconds -ge $handle.timeoutMs) { break }
+        }
+        return (Complete-PqRepoChild -Handle $handle)
+    }
+    finally {
+        try { $handle.proc.Dispose() } catch { }
+    }
 }
 
 function ConvertFrom-PqLastJsonLine([string]$Text, [switch]$Array) {

@@ -242,6 +242,8 @@ try {
 
     # 4. File owed Draft tickets.
     $drafted = New-Object System.Collections.Generic.List[object]
+    # spec-draft runs in this process and leaves SZA_PROJECT_ROOT on the project it drafted into.
+    $prevProjectRoot = $env:SZA_PROJECT_ROOT
     foreach ($o in $owedList) {
         $proj = [string]$o.project
         $slug = [string]$o.slug
@@ -273,6 +275,7 @@ try {
             })
         }
         finally {
+            $env:SZA_PROJECT_ROOT = $prevProjectRoot
             if (Test-Path -LiteralPath $tmpFile) { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
         }
     }

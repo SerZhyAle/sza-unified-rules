@@ -925,9 +925,9 @@ $script:PqProviders = @(
     # falls back to them (support.claude.com, "Monthly API credits for Max, Ultra, and Team plans"). So the credits are
     # a provider of their own: the same Claude Code, the key set for that pass only, and a balance that ends in a stop.
     @{ id = 'anthropic-api'; agent = 'claude-api'; label = 'Anthropic API credits (Claude)'; aliases = @('anthropicapi', 'claudeapi', 'apicredits', 'credits') }
-    # `also` names the provider's second quota pool (all Google Gemini 4 models share one quota pool in Antigravity,
-    # observed on 2026-11-28, while `gemini-claude` uses the separate Claude and GPT pool).
-    @{ id = 'gemini'; agent = 'gemini'; also = @('gemini-claude'); label = 'Google (Gemini)'; aliases = @('gemini', 'google', 'antigravity', 'agy') }
+    # `before` names a quota pool spent ahead of the provider's primary record (owner, 2026-12-11: Antigravity's
+    # separate Claude and GPT pool `gemini-claude` runs before the shared Google Gemini 4 pool `gemini`).
+    @{ id = 'gemini'; agent = 'gemini'; before = @('gemini-claude'); label = 'Google (Gemini)'; aliases = @('gemini', 'google', 'antigravity', 'agy') }
     @{ id = 'zai'; agent = 'zai'; label = 'z.ai (GLM)'; aliases = @('zai', 'glm', 'zcode', 'zhipu') }
     # Mistral's own subscription (admin.mistral.ai/subscription), used through the Mistral Vibe VS Code extension: the same
     # GLM-5.3 as z.ai, hosted by Mistral, with its own "Vibe budget".
@@ -940,9 +940,10 @@ function Resolve-PqProvider([string]$Name) {
     return $null
 }
 
-# The agent records of a provider in the order they take a ticket: its own, then its `also` records.
+# The agent records of a provider in the order they take a ticket: any `before` records, then its own, then any `also` records.
 function Get-PqProviderAgents($Provider) {
     $names = [Collections.Generic.List[string]]::new()
+    if ($Provider.ContainsKey('before')) { foreach ($n in $Provider.before) { $names.Add([string]$n) } }
     $names.Add([string]$Provider.agent)
     if ($Provider.ContainsKey('also')) { foreach ($n in $Provider.also) { $names.Add([string]$n) } }
     return [string[]]$names.ToArray()
@@ -1105,9 +1106,9 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
         }
         'gemini' {
             # One agy sign-in, two quota pools (Antigravity "Models & Usage", confirmed on 2026-11-28):
-            #   1. `gemini` - Google Gemini models (shared quota across Hydrogen, Neon, Argon, Carbon, Orchestrator).
+            #   1. `gemini-claude` - the separate Claude and GPT pool (Claude Sonnet 5.5 on 0-5, Opus 5.5 on 6-9), spent first.
+            #   2. `gemini` - Google Gemini models (shared quota across Hydrogen, Neon, Argon, Carbon, Orchestrator).
             #      Routes map 0-2 to Hydrogen, 3-5 to Neon, 6-8 to Orchestrator (Neon), and 9 to Orchestrator (Carbon).
-            #   2. `gemini-claude` - the separate Claude and GPT pool (Claude Sonnet 5.5 on 0-5, Opus 5.5 on 6-9).
             $isClaudePool = ($Agent -ceq 'gemini-claude')
             $recName = if ($isClaudePool) { 'gemini-claude' } else { 'gemini' }
             $model = if ($isClaudePool) { 'claude-sonnet-5-5-high' } else { 'gemini-4-neon-high' }
@@ -1203,6 +1204,11 @@ function Get-PqProviderStatus {
     foreach ($p in $script:PqProviders) {
         $cli = Find-PqProviderCli $p.id
         $rec = $byName[$p.agent]
+        if ($null -eq $rec) {
+            foreach ($m in @(Get-PqProviderAgents $p)) {
+                if ($byName.ContainsKey($m)) { $rec = $byName[$m]; break }
+            }
+        }
         # The provider's tokens are spent only when every one of its records is at its limit; it is back when the
         # first of them is, so the row carries the earliest release among them.
         $members = @(Get-PqProviderAgents $p | Where-Object { $_ -ceq $p.agent -or $byName.ContainsKey($_) })
@@ -1260,7 +1266,7 @@ function Set-PqAgentOrder {
             $have += $agentName
         }
     }
-    # A provider's records stay together, its own first: the order is chosen per provider, not per record.
+    # A provider's records stay together in Get-PqProviderAgents order: the order is chosen per provider, not per record.
     $names = [string[]]@($picked | ForEach-Object { Get-PqProviderAgents $_ })
     $before = if (Test-PqHasKey $doc 'agentOrder') { (@($doc.agentOrder) -join ',') } else { '' }
     $doc | Add-Member -NotePropertyName agents -NotePropertyValue @($records) -Force

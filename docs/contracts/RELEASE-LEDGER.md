@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `RELEASE-LEDGER` |
-| Version | 0.3, draft |
+| Version | 0.4, draft |
 | Home | the shared contracts catalog, domain `release-ledger/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **owner, writer and reader**: the canon ships the one writer, the probes, `pq releases` and the PQShell Releases tab; every application repository keeps a ledger |
 
@@ -16,6 +16,11 @@
 - `tools/harness/releases/release-ledger.ps1` is the only writer of the three data files (rules 2, 4, 5) and renders
   `RELEASES.md` after every write (rule 10); `build` keeps one row per package, flavor and kind, `history.jsonl` is only
   ever appended to, and a field the writer does not own is kept (rule 11).
+- Under 0.4 (CANONR-0392), rule 7 derives a **superseded** list beside the in-flight one: an in-flight version with a
+  newer `pending`, `submitted` or `live` event of the same channel key and package is not in flight. The fold writes
+  nothing and appends no state; `pq brief` shows one review per channel with `(+N superseded, see pq releases)`,
+  `pq releases` prints the list on its own line, and `pq releases -Probe` runs each repository's own probe in turn
+  (`-DryRun` writes nothing).
 - The fold of rule 7 lives in `tools/harness/releases/_lib.ps1` and is the one used by the writer, `pq releases`
   (`tools/harness/portfolio/lib/releases.ps1`) and, through `pq releases -Json`, PQShell. It leaves out the legacy Play
   rows that rule 12 names, counts them as `legacyApi` and never edits them; the render marks them.

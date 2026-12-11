@@ -1108,3 +1108,15 @@ function Sync-PqQueueFile {
     $r.added = $stats.added; $r.updated = $stats.updated; $r.removed = $stats.removed
     return $r
 }
+
+function Get-PqQueuePath($Registry) {
+    $override = $null
+    if ($null -ne $Registry) {
+        $paths = Get-PqValue $Registry 'paths'
+        if ($null -ne $paths) { $override = Get-PqValue $paths 'portfolioQueue' }
+    }
+    if ($override) { return (Get-PqPath -Kind queue -Override $override) }
+    return (Get-PqPath -Kind queue)
+}
+
+function Get-PqKnownKeys($Registry) { return [string[]]@(@($Registry.repos) | ForEach-Object { [string]$_.key }) }

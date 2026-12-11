@@ -238,6 +238,17 @@ function Get-IdleRunMap {
         $lastOutcome = ''
         $lastFinishedAt = ''
         $lastSpecHash = ''
+        # The outcome of the newest run that a child worked, moved or not (CANONR-0390): the idle walk below stops at a
+        # status move, but a pass that moved the ticket and then hit the ceiling is exactly the one a later pass must
+        # not repeat whole. Neutral rows (no child worked the ticket) are stepped over.
+        $previousOutcome = ''
+        for ($i = $ordered.Count - 1; $i -ge 0; $i--) {
+            $candidate = ''
+            try { $candidate = [string] $ordered[$i].outcome } catch { $candidate = '' }
+            if ($script:IdleRunNeutralOutcomes -contains $candidate) { continue }
+            $previousOutcome = $candidate
+            break
+        }
         for ($i = $ordered.Count - 1; $i -ge 0; $i--) {
             $record = $ordered[$i]
             $moved = $false
@@ -282,10 +293,25 @@ function Get-IdleRunMap {
             LastOutcome    = $lastOutcome
             LastFinishedAt = $lastFinishedAt
             LastSpecHash   = $lastSpecHash
+            PreviousOutcome = $previousOutcome
         }
     }
 
     return $map
+}
+
+function Get-PreviousRunOutcome {
+    <#
+    .SYNOPSIS
+        The outcome of the newest run that worked the ticket ('ceiling-hit', 'ok', ..), or '' when the journals never
+        mention it. Reads only this ticket's rows and leaves the process-wide map alone. Never throws.
+    #>
+    param([Parameter(Mandatory)][string] $Id)
+    try {
+        $map = Get-IdleRunMap -OnlyId @($Id)
+        if ($map.ContainsKey($Id)) { return [string] $map[$Id].PreviousOutcome }
+    } catch { }
+    return ''
 }
 
 function Get-IdleRunSeries {
@@ -297,7 +323,7 @@ function Get-IdleRunSeries {
     param([Parameter(Mandatory)][string] $Id, [switch] $Refresh)
     $map = Get-IdleRunMap -Refresh:$Refresh
     if ($map.ContainsKey($Id)) { return $map[$Id] }
-    return [pscustomobject]@{ Id = $Id; Count = 0; LastOutcome = ''; LastFinishedAt = ''; LastSpecHash = '' }
+    return [pscustomobject]@{ Id = $Id; Count = 0; LastOutcome = ''; LastFinishedAt = ''; LastSpecHash = ''; PreviousOutcome = '' }
 }
 
 function Test-IdleRunLifted {

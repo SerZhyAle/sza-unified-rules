@@ -136,7 +136,9 @@ versioned op that may cost money or become public) has one home:
 - **Bash quoting corrupts text without failing.** Backticks inside a quoted argument run as command
   substitution; `\$VAR` and `$false` inside a double-quoted `pwsh -Command` are expanded by Bash first; a
   heredoc collapses a doubled backslash, turns `\a` into BEL, breaks on an apostrophe and mangles Cyrillic.
-  Author a file with the editor's write tool, not a heredoc (hook `guard-bash` limits its length).
+  Author a file with the editor's write tool, not a heredoc (hook `guard-bash` limits its length): a
+  `cat > file <<EOF` or `python - <<EOF` over 15 lines is the refusal agents hit most, so save the script with the
+  write tool and run `python <file>` or `pwsh -NoProfile -File <file>`.
 - **Encoding across the shell boundary.** A child `pwsh`'s console output is cp866 while its arguments
   arrive intact, so verify text on disk, never from the echo; a script whose stdout is parsed as JSON writes
   raw UTF-8 bytes; in Git Bash `grep -c $'\r'` counts every line, and `grep -i` does not fold Cyrillic case.

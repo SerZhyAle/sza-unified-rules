@@ -7,10 +7,11 @@
 **Contract line:** the envelope is the DEVICE-EXCHANGE section 24 Drive packet (item CN,
 `schemaVersion` 2) with the `TICKET` `payloadKind`, folded into DEVICE-EXCHANGE 1.12 as items FC
 and FD (accepted 2026-11-12; the catalog adopted the conformance vector byte for byte), amended
-by 1.16 (2026-11-15, the six owner answers of canon ticket S0086) and amended by 1.32 (2026-12-07,
-item HL, CANONR-0375, voice-only packets without text). This document stays the
+by 1.16 (2026-11-15, the six owner answers of canon ticket S0086), by 1.32 (2026-12-07,
+item HL, CANONR-0375, voice-only packets without text) and by 1.33 (2026-12-11, item HM, CANONR-0388,
+placement of a packet that names no project). This document stays the
 implementation detail of the first deployment - the visible shared Drive
-folder, the spool layout and the reader's refusal names; where it and items FC, FD and HL differ,
+folder, the spool layout and the reader's refusal names; where it and items FC, FD, HL and HM differ,
 the contract wins.
 
 ## 1. The channel and the inbox root
@@ -86,10 +87,38 @@ A `files[]` entry is `{ name, size, sha256, mimeType, role }`:
   role to place an attachment into the captured ticket.
 
 A reader ignores a member it does not know - the same forward-compatibility rule as item CN. A
-packet with no project and no `projects` files once into `canon` for triage; a key unknown to the
-PC registry is accepted by the format (the ingest decides where it lands). `targetDeviceName` and
+packet with no project and no `projects` files once: where section 2.1.1 places it; a key unknown to
+the PC registry is accepted by the format (the ingest decides where it lands). `targetDeviceName` and
 `targetDeviceId` are type-checked and otherwise informational here: the v1 PC has no device
 identity and files every packet of the inbox root whatever its target (item FC, 1.16).
+
+#### 2.1.1 A packet that names no project (item HM)
+
+The ingest looks for a **hint** in the packet's words and in the base name of each attachment
+(extension removed; no file is opened, a voice note is not transcribed). For every enabled
+repository of the registry, except `canon`, these names count:
+
+| Kind     | Name |
+|----------|------|
+| `slug`   | `owner/name` of its GitHub `origin` remote, read from `.git/config` |
+| `folder` | the last segment of its registry `path` |
+| `key`    | its registry key |
+| `alias`  | each string of its optional `aliases` array (TASK-FLOW rule 41, 0.63) |
+
+A name is found whole, ignoring letter case, with `_`, `-` and a space read as one separator
+(`Fms_a` is `fms-a`). In the words, a name inside a longer `_`/`-` identifier does not count; in a
+file name, `_`, `-` and a space end a name, so an alias also matches as a file-name prefix.
+
+Exactly one repository hinted: the ticket is filed there, and its tail says
+`routed to <key> by hint: <kind> "<name>"`. None or several: the ticket is filed in `canon` for
+triage, as before. A packet with `project` or `projects` is never placed by hint. A hinted ticket
+is not auto-run by the drain.
+
+A product that its reports call by another name needs that name as an alias, for example:
+
+```json
+{ "key": "photo-app", "path": "D:\\apps\\PhotoApp", "enabled": true, "aliases": ["Photo App Pro", "PhotoApp-logs"] }
+```
 
 ### 2.2 Limits
 
@@ -133,7 +162,7 @@ output it reads from, so the file changes only when the registry does. Shape:
   `Register-ScheduledTask` run of the script, a manual call, or the S0046 watcher on start)
   keeps it current.
 - A stale or missing `projects.json` makes the phone fall back to free text with `project: null`
-  - the ticket still files, into `canon`.
+  - the ticket still files, where section 2.1.1 places it.
 
 ## 4. Reader acceptance - the named reasons
 

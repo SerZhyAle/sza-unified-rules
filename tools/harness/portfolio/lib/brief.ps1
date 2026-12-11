@@ -41,6 +41,11 @@ function Write-PqBriefQuestions($Questions, $Registry) {
     "Owner questions and actions: $($Questions.count) ticket(s)"
     $paths = @{}
     foreach ($repo in $Registry.repos) { $paths[[string]$repo.key] = [string]$repo.path }
+    $idPrefixes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($ticket in @($Questions.tickets)) {
+        if ([string]$ticket.id -match '^(.*?[^\d])\d+$') { [void]$idPrefixes.Add($Matches[1]) }
+    }
+    $prefixArr = @($idPrefixes)
     foreach ($ticket in $Questions.tickets) {
         $pair = "$($ticket.repo):$($ticket.id)"
         $lines = @()
@@ -49,11 +54,37 @@ function Write-PqBriefQuestions($Questions, $Registry) {
             if ($ticket.file -and [IO.File]::Exists($file)) { $lines = [IO.File]::ReadAllLines($file) }
         }
         catch { }
-        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        $items = @(foreach ($item in (Get-OpenQuizItems -Note $ticket.note -Updated $ticket.updated -Lines $lines -IncludeCurrentBlock)) {
-            $text = $item -creplace ' \(requires a current done or dropped mark in Owner inputs\)$', ''
-            if ($seen.Add((ConvertTo-QuizFlatText $text))) { $text }
-        })
+        $src = Get-OpenQuizItemSources -Note $ticket.note -Updated $ticket.updated -Lines $lines -IncludeCurrentBlock
+        $items = [Collections.Generic.List[string]]::new()
+        $seenQ = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($q in (@($src.noteQuestions) + @($src.blockQuestions))) {
+            $k = Get-QuizShareKey $q $prefixArr
+            if ($seenQ.Add($k)) { $items.Add("Q: $(ConvertTo-QuizFlatText $q)") }
+        }
+        $noteActionKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $uniqueNoteActions = [Collections.Generic.List[string]]::new()
+        foreach ($a in @($src.noteActions)) {
+            $k = Get-QuizShareKey $a $prefixArr
+            if ($noteActionKeys.Add($k)) { $uniqueNoteActions.Add((ConvertTo-QuizFlatText $a)) }
+        }
+        $extraActionKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $extraSpecActions = [Collections.Generic.List[string]]::new()
+        foreach ($a in (@($src.ownerActions) + @($src.blockActions))) {
+            $k = Get-QuizShareKey $a $prefixArr
+            if (-not $noteActionKeys.Contains($k) -and $extraActionKeys.Add($k)) {
+                $extraSpecActions.Add((ConvertTo-QuizFlatText $a))
+            }
+        }
+        if ($uniqueNoteActions.Count -gt 0) {
+            foreach ($a in $uniqueNoteActions) { $items.Add("DO: $a") }
+            if ($extraSpecActions.Count -gt 0) {
+                $word = if ($extraSpecActions.Count -eq 1) { 'line' } else { 'lines' }
+                $items.Add("(+ $($extraSpecActions.Count) older open DO $word in the spec)".Replace('+ ', '+'))
+            }
+        }
+        else {
+            foreach ($a in $extraSpecActions) { $items.Add("DO: $a") }
+        }
         if ($items.Count -gt 0) {
             "  $pair | $($items[0])"
             foreach ($item in ($items | Select-Object -Skip 1)) { "    $item" }
@@ -63,27 +94,41 @@ function Write-PqBriefQuestions($Questions, $Registry) {
     }
 }
 
-function Write-PqBriefReleases($Registry) {
-    $releases = Get-PqReleases $Registry -ChannelsOnly
+function Get-PqBriefReleaseLines($Releases) {
+    # One in-flight review per channel: RELEASE-LEDGER 0.4 rule 7 folds an older version out once a newer pending,
+    # submitted or live event exists, and the older reviews that were folded are counted at the end of the block.
     $count = 0
-    $reviews = @(foreach ($repo in $releases.repos) {
+    $folded = 0
+    $reviews = @(foreach ($repo in $Releases.repos) {
         foreach ($channel in $repo.channels) {
-            $versions = @(foreach ($flight in $channel.inFlight) {
-                if ($flight.state -cin @('submitted', 'pending')) {
-                    "$($flight.version) ($($flight.state))"
-                }
-            })
-            if (-not $versions.Count) { continue }
-            $count += $versions.Count
-            "  $($repo.key)/$($channel.key) $($channel.package) | $($versions -join ', ')"
+            $flights = @($channel.inFlight | Where-Object { $_.state -cin @('submitted', 'pending') } | Select-Object -First 1)
+            $folded += @(Get-RlProp $channel 'superseded' | Where-Object { $null -ne $_ -and $_.state -cin @('submitted', 'pending') }).Count
+            if (-not $flights.Count) { continue }
+            $count += 1
+            "  $($repo.key)/$($channel.key) $($channel.package) | $($flights[0].version) ($($flights[0].state))"
         }
     })
     "Release reviews (recorded): $count"
     $reviews
-    $errors = @($releases.repos | Where-Object error | ForEach-Object key)
+    $errors = @($Releases.repos | Where-Object error | ForEach-Object key)
     if ($errors.Count) { "Release ledgers unavailable: $($errors -join ', ')" }
-    $warnings = @($releases.repos | Where-Object { $_.warnings.Count -gt 0 } | ForEach-Object key)
+    $warnings = @($Releases.repos | Where-Object { $_.warnings.Count -gt 0 } | ForEach-Object key)
     if ($warnings.Count) { "Release ledger warnings: $($warnings -join ', ')" }
+    if ($folded -gt 0) { "(+$folded superseded, see pq releases)" }
+}
+
+function Write-PqBriefReleases($Registry) {
+    Get-PqBriefReleaseLines (Get-PqReleases $Registry -ChannelsOnly)
+}
+
+# CANONR-0392: repositories with 10 or more Implemented tickets since their last recorded build, one line, or nothing.
+function Write-PqBriefUnbuilt($Registry) {
+    try {
+        $gathered = Get-PqInboxRows $Registry -WaitingOnly
+        $line = Format-PqClosedUnbuiltLine (Get-PqUnbuiltBacklog -Registry $Registry -Rows $gathered.rows -Skipped $gathered.skipped)
+    }
+    catch { return }
+    if ($line) { $line }
 }
 
 function Write-PqBriefPhoneInbox {
@@ -137,6 +182,7 @@ function Invoke-PqBrief {
         "  $($ticket.repo):$($ticket.id) (idle $($ticket.idle), $($ticket.outcome), $($ticket.age))"
     }
     Write-PqBriefReleases $registry
+    Write-PqBriefUnbuilt $registry
     Write-PqBriefPhoneInbox
     'Collected in {0:F2} s' -f $stopwatch.Elapsed.TotalSeconds
     return 0

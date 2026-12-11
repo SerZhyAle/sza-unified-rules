@@ -1637,6 +1637,7 @@ while ($true) {
     try { $host.UI.RawUI.WindowTitle = "$id$titleSuffix | run-spec-queue ($Instance)" } catch { }
 
     $pass = $null
+    $identitySessionId = ''
     $proc = $null
     $canRelease = $true
     $exitCode = $null
@@ -1674,6 +1675,10 @@ while ($true) {
         $identitySessionId = if ($reservation -and $reservation.session_id) { [string]$reservation.session_id } else { [string]$plannedSessionId }
         $prompt = Add-PassIdentityPrompt -Prompt $prompt -IsClaudeChild $isClaudeChild -TicketId $id `
                 -SessionId $identitySessionId -AgentIdVar (Get-SzaEnvName 'AGENT_ID') -HasReservation ([bool]($reservation -and $reservation.session_id))
+        # CANONR-0390: after a ceiling-hit the next pass is told to split, whatever the project's prompt template is.
+        $splitLine = Get-CeilingSplitLine -TicketId $id -PreviousOutcome (Get-PreviousRunOutcome -Id $id)
+        $prompt = Add-CeilingSplitPrompt -Prompt $prompt -Line $splitLine
+        $splitAsk = if ($splitLine -and -not (Test-CeilingSplitInPrompt $prompt)) { $splitLine } else { '' }
         $childArgs = @(Expand-ChildArgs -Template $runnerArgsTemplate -Prompt $prompt `
                 -Mode $PermissionMode -Model $childModel -Effort (Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel))
 
@@ -1739,7 +1744,7 @@ while ($true) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-9 (0-3 light, 4-6 medium, 7-9 hard) with the reason for your assessment.'
         } else { '' }
         $finalAsk = 'Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
-        $tailAsk = @($gradeAsk, $finalAsk).Where({ $_ }) -join ' '
+        $tailAsk = @($gradeAsk, $splitAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($optIn -or $tailAsk) {
             # A template that names the flag says the CLI takes it; otherwise the CLI's own --help does.
             if (@($childArgs -cmatch '^--append-system-prompt(=|$)').Count -gt 0 -or (Test-ChildHelpLists '--append-system-prompt')) {
@@ -1748,6 +1753,7 @@ while ($true) {
             else {
                 if ($optIn) { Write-Host "  parallel       : $Parallel asked, but the CLI's --help does not list --append-system-prompt; the pass runs single" -ForegroundColor Yellow }
                 if ($gradeAsk) { Write-Host "  complexity     : no grade declared, and the CLI's --help does not list --append-system-prompt; the pass is not asked for one" -ForegroundColor Yellow }
+                if ($splitAsk) { Write-Host "  ceiling split  : the previous pass hit the ceiling, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not told to split" -ForegroundColor Yellow }
                 Write-Host "  final message  : not asked, and the CLI's --help does not list --append-system-prompt; the pass runs with the CLI's default length"
             }
         }
@@ -2291,7 +2297,8 @@ while ($true) {
             if ($null -eq $passUsage) { $passUsage = Get-MistralPassUsage -LogBody $logBody }
             # An agy child prints no totals: they are in the transcript of the session it opened.
             if ($null -eq $passUsage -and [IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'agy') {
-                $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started
+                $geminiSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
+                $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $geminiSessionId
             }
         } catch {
             $passUsage = $null

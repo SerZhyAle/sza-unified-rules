@@ -9,7 +9,7 @@
     No agent process, no real registry, no network: the CLI probe is a stub and the registry / scratch files live
     under SZA_PORTFOLIO_ROOT / TEMP. Cases:
 
-      1. The Google provider lists gemini, gemini-claude in that order, and `antigravity` / `agy` name it like `gemini`.
+      1. The Google provider lists gemini-claude, gemini in that order, and `antigravity` / `agy` name it like `gemini`.
       2. New-PqProviderRecord builds each record with its own model slug (`gemini-4-neon-high`, `claude-sonnet-5-5-high`),
          default 0-9 routes (including `gemini-pro-orchestrator-neon` and `gemini-pro-orchestrator`), and `proven` detector.
       3. Set-PqAgentOrder on a registry that already holds `gemini` adds only `gemini-claude`, keeps the existing
@@ -55,7 +55,7 @@ try {
     $google = Resolve-PqProvider 'gemini'
     Check ($null -ne $google) 'gemini does not resolve'
     $names = (Get-PqProviderAgents $google) -join ','
-    Check ($names -ceq 'gemini,gemini-claude') "expected gemini,gemini-claude, got '$names'"
+    Check ($names -ceq 'gemini-claude,gemini') "expected gemini-claude,gemini, got '$names'"
     foreach ($alias in 'google', 'antigravity', 'agy', 'Antigravity') {
         $r = Resolve-PqProvider $alias
         Check ($null -ne $r -and $r.id -ceq 'gemini') "alias '$alias' does not resolve to the gemini provider"
@@ -102,7 +102,7 @@ try {
     Check $res.ok "Set-PqAgentOrder failed: $($res.error) $($res.message)"
     Check $res.changed 'the order was reported unchanged though a record was added'
     $after = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($regPath))
-    Check ((@($after.agentOrder) -join ',') -ceq 'claude,gemini,gemini-claude') "agentOrder is '$(@($after.agentOrder) -join ',')'"
+    Check ((@($after.agentOrder) -join ',') -ceq 'claude,gemini-claude,gemini') "agentOrder is '$(@($after.agentOrder) -join ',')'"
     Check ((@($after.agents | ForEach-Object { $_.name }) -join ',') -ceq 'claude,gemini,gemini-claude') "records are '$(@($after.agents | ForEach-Object { $_.name }) -join ',')'"
     $kept = @($after.agents | Where-Object { $_.name -ceq 'gemini' })[0]
     Check ($kept.model -ceq 'gemini-4-hydrogen-high' -and @($kept.routes).Count -eq 1 -and $kept.routes[0].max -eq 6) 'the existing gemini record was rewritten (its route is gone)'
@@ -123,9 +123,10 @@ try {
     Write-Host ' PASS' -ForegroundColor Green
 
     Case 'audit cap restricts Implemented and BlockNeedUserTest for agy records without touching build grades'
-    $regAudit = [pscustomobject]@{ agents = @($built['gemini'], $built['gemini-claude']); agentOrder = @('gemini', 'gemini-claude') }
-    $pick9 = Select-PqAgent -Registry $regAudit -RepoPath $scratch -Level 'hard' -Score 9
-    Check ($pick9.agent -ceq 'gemini') "expected gemini, got '$($pick9.agent)'"
+    $regAudit = [pscustomobject]@{ agents = @($built['gemini'], $built['gemini-claude']); agentOrder = @(Get-PqProviderAgents $google) }
+    $pickClaudeOrder = Select-PqAgent -Registry $regAudit -RepoPath $scratch -Level 'medium' -Score 5
+    Check ($pickClaudeOrder.agent -ceq 'gemini-claude') "expected gemini-claude first for grade 5, got '$($pickClaudeOrder.agent)'"
+    $pick9 = @{ agent = 'gemini'; record = $built['gemini']; route = (Get-PqAgentRoute $built['gemini'] 9); score = 9; template = $null }
     Check ((Get-PqPickLaunch $pick9 'Approved').model -ceq 'gemini-pro-orchestrator') 'Approved should keep orchestrator'
     foreach ($auditStatus in @('Implemented', 'BlockNeedUserTest')) {
         $launch = Get-PqPickLaunch $pick9 $auditStatus
@@ -133,7 +134,7 @@ try {
         $passArgs = Get-PqAgentPassArgs $pick9 $auditStatus
         Check ($passArgs[$passArgs.IndexOf('-Model') + 1] -ceq 'gemini-4-neon-medium') "$auditStatus passArgs -Model is not capped"
     }
-    $pick2 = Select-PqAgent -Registry $regAudit -RepoPath $scratch -Level 'light' -Score 2
+    $pick2 = @{ agent = 'gemini'; record = $built['gemini']; route = (Get-PqAgentRoute $built['gemini'] 2); score = 2; template = $null }
     Check ((Get-PqPickLaunch $pick2 'Implemented').model -ceq 'gemini-4-hydrogen-high') 'grade 2 audit should stay hydrogen-high'
     $pickClaude9 = @{ agent = 'gemini-claude'; record = $built['gemini-claude']; route = (Get-PqAgentRoute $built['gemini-claude'] 9); score = 9; template = $null }
     Check ((Get-PqPickLaunch $pickClaude9 'Implemented').model -ceq 'claude-sonnet-5-5-medium') 'gemini-claude audit should cap at sonnet-medium'

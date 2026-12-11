@@ -59,6 +59,26 @@ function Add-PassIdentityPrompt {
     return "$note $Prompt"
 }
 
+# CANONR-0390 (CANONR-0368's rule, for every project): a pass launched on a ticket whose previous pass ended
+# `ceiling-hit` is told not to retry the whole ticket. The runner owns this line because a project's own prompt
+# template (for example its own spec-all command) never loads the canon skill that carries the rule.
+function Get-CeilingSplitLine([string]$TicketId, [string]$PreviousOutcome) {
+    if ($PreviousOutcome -cne 'ceiling-hit') { return '' }
+    return "The previous pass on $TicketId stopped at the pass ceiling (ceiling-hit). Do not retry the whole ticket in this pass: split the unfinished slices into focused Draft tickets (spec-draft), record the child ids in the parent spec with Blocker: lines, and move the parent to BlockByOtherTask through the status tool; if the parent's own scope is already complete, run its self-audit and close it instead."
+}
+
+# A slash prompt keeps its argument clean (words after `/cmd <id>` are read as part of the argument), so the line
+# goes to the system prompt there (Test-CeilingSplitInPrompt is $false); any other prompt carries it as text.
+function Test-CeilingSplitInPrompt([string]$Prompt) {
+    return ([string]::IsNullOrWhiteSpace($Prompt) -or -not $Prompt.TrimStart().StartsWith('/'))
+}
+
+function Add-CeilingSplitPrompt([string]$Prompt, [string]$Line) {
+    if ([string]::IsNullOrWhiteSpace($Line) -or -not (Test-CeilingSplitInPrompt $Prompt)) { return $Prompt }
+    if ([string]::IsNullOrWhiteSpace($Prompt)) { return $Line }
+    return "$Prompt $Line"
+}
+
 function Clear-PassBookkeeping([string]$Root, $Pass) {
     try {
         $preamble = Join-Path $Root $Pass.preamble

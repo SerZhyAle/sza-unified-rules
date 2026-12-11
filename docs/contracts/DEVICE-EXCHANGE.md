@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `DEVICE-EXCHANGE` |
-| Version | 1.32, active |
+| Version | 1.33, active |
 | Home | the shared contracts catalog, domain `device-exchange/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **receiver of one packet kind, partial**: the phone-ticket transport reads the `TICKET` kind of the Drive packet queue (section 24, items CN, FC and FD) and writes what the phone reads back (`projects.json`, `result.json`, `reason.json`). The owner is FastMediaSorter Android; this repository holds no record, server wire, sealed content or any other part of the contract |
 
@@ -26,6 +26,15 @@
 - The vector `tools/tests/data/inbox-ticket-vector/` is the catalog's `vectors/ticket-packet-v1/` byte for byte
   (manifest SHA-256 `d24baab4..`, the four payload files and `vector.json` equal; compared on 2026-11-15). It is
   replayed, never filed, and a product never writes it into a real inbox.
+
+## A packet that names no project (2026-12-11, CANONR-0388)
+
+1.33 (section 57, item HM) lets this reader file a packet carrying neither `project` nor `projects` into the one
+project its registry hints name, and keeps it in triage when none or several are hinted; an explicit key is never
+overridden. `Find-InboxProjectHints` of `lib/inbox-ingest.ps1` looks for each enabled repository's GitHub slug,
+folder name, key and `aliases` (TASK-FLOW 0.63) in the words and the attachment base names, opening no attachment;
+the ticket's tail says `routed to <key> by hint: <kind> "<name>"`. A hinted ticket is not auto-run: the drain still
+starts only a key the packet named. `tools/tests/inbox-route-hints.tests.ps1` 11 of 11, exit 0.
 
 ## Voice-only packets without text (2026-12-07, CANONR-0375)
 

@@ -90,8 +90,16 @@
     pq brief                                      compact read-only environment status for chat: workers, providers,
                                                    owner questions and actions, chains, stalls, reviews and phone inbox
     pq releases [-Repo <key>] [-Json]              the release ledger of every registered project, read-only: the last
-                                                   build, the live and in-flight version per channel, release builds no
+                                                   build, the live and in-flight version per channel, older versions a newer
+                                                   pending, submitted or live event superseded (on their own line), release builds no
                                                    channel carries yet (RELEASE-LEDGER; written by releases/release-ledger.ps1)
+    pq releases -Probe [-Repo <key>] [-DryRun] [-Json]
+                                                   first run each ledger-keeping project's own `release-ledger.ps1 probe` in turn
+                                                   (read-only on the channels; appends to a project's history.jsonl only what changed,
+                                                   nothing with -DryRun) and print one line per channel - changed, unchanged or
+                                                   unverified with the reason; a Play channel also prints the exact confirm command, because
+                                                   a Play probe writes nothing (RELEASE-LEDGER rule 12); then the table above. Exit 1 when a
+                                                   project's probe failed
     pq tail [<repo:id>] [-Worker <n>] [-Last <n>]   follow what the agent of a running pass is doing, read from the
                                                    transcript it writes (Claude passes; another agent writes none
                                                    until the pass ends); Ctrl+C leaves, it ends by itself with the pass
@@ -153,6 +161,8 @@ param(
     [ValidateSet('', 'jsonl', 'csv')][string]$Format = '',
     [ValidateSet('', 'runs', 'events')][string]$What = '',
     [switch]$Next,
+    [switch]$Probe,
+    [switch]$DryRun,
     [switch]$Help
 )
 
@@ -216,18 +226,6 @@ function Get-PqRegistryOrFail {
     }
     return $read
 }
-
-function Get-PqQueuePath($Registry) {
-    $override = $null
-    if ($null -ne $Registry) {
-        $paths = Get-PqValue $Registry 'paths'
-        if ($null -ne $paths) { $override = Get-PqValue $paths 'portfolioQueue' }
-    }
-    if ($override) { return (Get-PqPath -Kind queue -Override $override) }
-    return (Get-PqPath -Kind queue)
-}
-
-function Get-PqKnownKeys($Registry) { return [string[]]@(@($Registry.repos) | ForEach-Object { [string]$_.key }) }
 
 # The registry when one exists (for -KnownRepos and paths.portfolioQueue), else $null.
 function Read-PqRegistryIfAny {
@@ -576,151 +574,6 @@ function Invoke-PqDryRun {
     return 0
 }
 
-function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust) {
-    $k = [string]$Repo.key
-    $p = [string]$Repo.path
-    $add = { param($v, $check, $detail) $Out.Add("$v $k $check - $detail") }
-    if (-not [IO.Directory]::Exists($p)) { & $add 'FAIL' 'path' "$p does not exist"; return }
-    & $add 'PASS' 'path' $p
-    # stamp: the checks of check-compliance.ps1 that need no canon digest.
-    $stampFile = Join-Path $p '.sza-canon.json'
-    if (-not [IO.File]::Exists($stampFile)) { & $add 'FAIL' 'stamp' 'no .sza-canon.json' }
-    else {
-        $stamp = $null
-        try { $stamp = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($stampFile)) -DateKind String } catch { }
-        if (-not (Test-PqObjectValue $stamp)) { & $add 'FAIL' 'stamp' '.sza-canon.json does not parse as an object' }
-        else {
-            $missing = @(foreach ($n in @('canon', 'overlay', 'ledgerShape')) { if (-not (Test-PqHasKey $stamp $n)) { $n } })
-            $canon = Get-PqValue $stamp 'canon'
-            if (Test-PqObjectValue $canon) {
-                $missing += @(foreach ($n in @('version', 'coreDigest', 'model')) { if (-not (Test-PqHasKey $canon $n) -or [string]::IsNullOrWhiteSpace([string]$canon.$n)) { "canon.$n" } })
-            }
-            $carrier = $null
-            try { Assert-SzaSchemaCarrier $stamp 'schemaVersion' 'REPO-STAMP' } catch { $carrier = $_.Exception.Message }
-            if ($missing.Count -gt 0) { & $add 'FAIL' 'stamp' "missing $($missing -join ', ')" }
-            elseif ($carrier) { & $add 'FAIL' 'stamp' $carrier }
-            else {
-                # S0044: the digest compare check-compliance.ps1 makes, against the canon this harness ships in. A
-                # digest that could not be compared is a WARN, never a PASS: no evidence is not freshness.
-                $fresh = Get-PqStampFreshness -Stamp $stamp -Canon $CanonInfo
-                if ($fresh.state -ceq 'current') { & $add 'PASS' 'stamp' $fresh.detail }
-                elseif ($fresh.state -ceq 'stale') { & $add 'WARN' 'stamp' $fresh.detail }
-                else { & $add 'WARN' 'stamp' "canon $($canon.version), $($fresh.detail)" }
-            }
-        }
-    }
-    # profile: R37, ready needs a profile. Read with ConvertFrom-Json, never through _profile.ps1 (one project per process).
-    $profileFile = Join-Path $p '.sza-profile.json'
-    if (-not [IO.File]::Exists($profileFile)) { & $add 'FAIL' 'profile' 'no .sza-profile.json' }
-    else {
-        $prof = $null
-        try { $prof = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profileFile)) -DateKind String } catch { }
-        if (-not (Test-PqObjectValue $prof)) { & $add 'FAIL' 'profile' '.sza-profile.json does not parse as an object' }
-        else {
-            $carrier = $null
-            try { Assert-SzaSchemaCarrier $prof 'version' 'HARNESS-PROFILE' } catch { $carrier = $_.Exception.Message }
-            if ($carrier) { & $add 'FAIL' 'profile' $carrier } else { & $add 'PASS' 'profile' "version $(Get-PqValue $prof 'version' '1.0')" }
-        }
-    }
-    $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $v = Invoke-PqRepoChild -RepoPath $p -Script (Join-Path $harness 'spec_catalog\validate.ps1') -Arguments @() -TimeoutSeconds 300
-    if ($v.timedOut) { & $add 'FAIL' 'ledger' 'validate.ps1 timed out' }
-    elseif ($v.code -ne 0) {
-        $last = @(([string]$v.stdout + [string]$v.stderr) -split '\r?\n' | Where-Object { $_ -match 'FAIL' } | Select-Object -First 1)
-        & $add 'FAIL' 'ledger' "validate.ps1 exit $($v.code)$(if ($last.Count) { ': ' + $last[0].Trim() })"
-    }
-    else { & $add 'PASS' 'ledger' 'validate.ps1 exit 0' }
-    # S0041: which workable tickets declare no level the runner recognises - the population that
-    # launches the default model (sonnet) until a pass writes their `**Complexity:**` line. Workable =
-    # open and not blocked: a Verified, Archived or Block* status never reaches a routing decision, and
-    # a ticket whose line the reader accepts is already routed by it. Read-only - the snapshot reads the
-    # ledger, the archive and each spec header, and writes nothing. A ledger that does not read whole is
-    # skipped here: validate.ps1 above already failed it, and two reports of one defect is how a check
-    # gets ignored. The capture default is a recognised level (rule 51), so it is counted beside the
-    # list, never folded into it.
-    try {
-        $snap = Get-PqLedgerSnapshot -RepoPath $p
-        if ($snap.complete) {
-            $workable = 0
-            $capture = 0
-            $missing = [Collections.Generic.List[string]]::new()
-            foreach ($id in @($snap.tickets.Keys)) {
-                $st = [string]$snap.tickets[$id].status
-                if (@('Verified', 'Archived') -contains $st -or $st.StartsWith('Block')) { continue }
-                $workable++
-                $li = Get-PqTicketLevelInfo -RepoPath $p -TicketId ([string]$id)
-                if ($li.captureDefault) { $capture++; continue }
-                if ($li.level) { continue }
-                $missing.Add(('{0} ({1})' -f $id, $li.why))
-            }
-            $capPart = ''
-            if ($capture -gt 0) { $capPart = "; $capture at the capture default" }
-            if ($missing.Count -gt 0) {
-                $shown = @($missing | Sort-Object) -join ', '
-                & $add 'WARN' 'complexity' "no recognised level: $shown$capPart - $($missing.Count) of $workable workable"
-            }
-            else { & $add 'PASS' 'complexity' "$workable workable, all declared$capPart" }
-        }
-    }
-    catch { & $add 'WARN' 'complexity' "ledger unreadable - $($_.Exception.Message)" }
-    # The same three shapes check-compliance.ps1 accepts as a launcher (SZA-FLOW03): the rendered r0.ps1, an
-    # r0.cmd, or a root a.ps1 that declares an r0 target - the text is matched, never run. A repository whose
-    # launcher is the third shape was reported as having none.
-    $launcher = ''
-    if ([IO.File]::Exists((Join-Path $p 'r0.ps1'))) { $launcher = 'r0.ps1' }
-    elseif ([IO.File]::Exists((Join-Path $p 'r0.cmd'))) { $launcher = 'r0.cmd' }
-    elseif ([IO.File]::Exists((Join-Path $p 'a.ps1'))) {
-        try { if ([IO.File]::ReadAllText((Join-Path $p 'a.ps1')) -match "'r0'\s*=\s*@\{") { $launcher = 'a.ps1 (r0 target)' } }
-        catch { $launcher = '' }
-    }
-    if ($launcher) { & $add 'PASS' 'launcher' $launcher }
-    else { & $add 'WARN' 'launcher' 'no launcher: no r0.ps1 or r0.cmd, and no a.ps1 with an r0 target (init-task-flow.ps1 renders them; the migration of existing repositories is S0016 Phase 09)' }
-    # S0044: a repository whose Claude settings or hooks a headless pass loads needs its workspace trusted under the
-    # exact key Claude Code writes; read-only, the trust itself is the owner's to accept.
-    if (Test-PqTrustNeeded $p) {
-        $tk = ConvertTo-PqTrustKey $p
-        if ($null -eq $Trust -or -not $Trust.ok) { & $add 'WARN' 'trust' "not checked - $(if ($null -ne $Trust) { $Trust.error } else { 'no Claude config read' })" }
-        elseif ($Trust.projects.ContainsKey($tk) -and $Trust.projects[$tk]) { & $add 'PASS' 'trust' $tk }
-        else { & $add 'WARN' 'trust' "$tk has no hasTrustDialogAccepted in $($Trust.path) - open the folder in Claude Code once and accept the trust dialog" }
-    }
-}
-
-function Invoke-PqDoctor {
-    $out = [Collections.Generic.List[string]]::new()
-    $read = Read-PqRegistry
-    $repos = @()
-    if (-not $read.ok) {
-        foreach ($e in @($read.errors)) { $out.Add("FAIL registry - $($e.name): $($e.where) $($e.message)") }
-    }
-    else {
-        $out.Add("PASS registry - $(@($read.registry.repos).Count) repositories")
-        $repos = @(@($read.registry.repos) | Where-Object { $All -or $_.enabled -eq $true })
-    }
-    # S0134: the harness copy the workers run and the copy a repository's forwarder resolves for an attended session.
-    # NOTE is neither counted nor a defect: two copies with differing scripts is the normal state before a deploy.
-    $out.Add((Format-PqHarnessLine -Own (Get-PqHarnessRoot '') -Session (Get-PqSessionHarnessRoot)))
-    # Computed once: the canon digest of the tree this harness ships in, and the trust map (S0044).
-    $canonInfo = Get-PqCanonDigestInfo ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..')))
-    $trust = Read-PqClaudeTrust $env:SZA_CLAUDE_CONFIG
-    foreach ($r in $repos) { Test-PqDoctorRepo $r $out $canonInfo $trust }
-    $registry = if ($read.ok) { $read.registry } else { $null }
-    $qp = Get-PqQueuePath $registry
-    if (-not [IO.File]::Exists($qp)) { $out.Add("WARN queue - no $qp; run 'pq queue -Init'") }
-    else {
-        $a = @{ Path = $qp }
-        if ($null -ne $registry) { $a.KnownRepos = Get-PqKnownKeys $registry }
-        $q = Read-PqQueueFile @a
-        if (@($q.bad).Count -gt 0) { $out.Add("WARN queue - $(@($q.bad).Count) bad rows") }
-        else { $out.Add("PASS queue - $(@($q.rows).Count) rows, $(@($q.held).Count) held") }
-    }
-    $out
-    $fails = @($out | Where-Object { $_.StartsWith('FAIL ') }).Count
-    $warns = @($out | Where-Object { $_.StartsWith('WARN ') }).Count
-    "pq doctor: $($repos.Count) repositories, $fails FAIL, $warns WARN"
-    if ($fails -gt 0) { return 1 }
-    return 0
-}
-
 function Invoke-PqStart {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
@@ -935,7 +788,7 @@ function Invoke-PqStatus {
     $stopLevel = $null
     if ($stopPresent) {
         try {
-            $stopObj = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($stopFile, [Text.Encoding]::UTF8)) -DateKind String
+            $stopObj = ConvertFrom-Json -InputObject (Read-PqTextShared $stopFile) -DateKind String
             $stopLevel = [string]$stopObj.level
         }
         catch { $stopLevel = 'pass' }
@@ -950,7 +803,7 @@ function Invoke-PqStatus {
             $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
             $k = [int]($fn.Substring('worker-'.Length))
             try {
-                $wObj = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($wf, [Text.Encoding]::UTF8)) -DateKind String
+                $wObj = ConvertFrom-Json -InputObject (Read-PqTextShared $wf) -DateKind String
                 $p = [int]$wObj.pid
                 $alive = Test-PqStateOwner $wObj
                 $target = if ($wObj.repository -and $wObj.ticket) { "$($wObj.repository):$($wObj.ticket)" } else { '-' }
@@ -1011,8 +864,14 @@ function Invoke-PqStatus {
 
     # What waits for the owner, across every registered ledger (S0025): the counts pq inbox reports in full.
     $waiting = [ordered]@{ questions = 0; tests = 0; outside = 0; chain = 0; unbuilt = 0 }
+    $closedUnbuilt = [ordered]@{}
     if ($null -ne $reg) {
-        try { $waiting = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg -WaitingOnly).rows } catch { }
+        try {
+            $waitRows = Get-PqInboxRows $reg -WaitingOnly
+            $waiting = Get-PqInboxCounts -Rows $waitRows.rows
+            # CANONR-0392: repositories with 10 or more Implemented tickets since their last build, from the same rows.
+            try { $closedUnbuilt = Get-PqUnbuiltBacklog -Registry $reg -Rows $waitRows.rows -Skipped $waitRows.skipped } catch { }
+        } catch { }
     }
 
     # The phone inbox spool (S0046): packets sitting in new/ or processing/ - printed only when the inbox root
@@ -1067,6 +926,7 @@ function Invoke-PqStatus {
             inboxSpool = $(if ($null -ne $spool) { $spool } else { @{ present = $false; waiting = 0; processing = 0; stale = 0; duplicates = @() } })
             inboxDrain = $(if ($null -ne $drain) { $drain } else { @{ present = $false; new = 0; filedWaiting = 0; oldestAge = 'none' } })
             lastBuilds = @($lastBuilds)
+            closedUnbuilt = @(Get-PqUnbuiltItems $closedUnbuilt)
         }
         ConvertTo-Json -InputObject $res -Depth 16
         return 0
@@ -1078,15 +938,29 @@ function Invoke-PqStatus {
     if ($holds.Count -gt 0) { "Held: $((@($holds) | ForEach-Object { "$($_.repo) hold=$($_.hold)" }) -join ', ')" }
     if ($frozen.Count -gt 0) { "Frozen: $($frozen -join ', ') - the project's own queue stop file exists (an owner stop or a release freeze)" }
     if ($disabled.Count -gt 0) { "Disabled: $($disabled -join ', ') - enabled is false in the registry" }
-    if ($workers.Count -eq 0) {
+    $liveWorkers = @($workers | Where-Object { $_.alive })
+    $deadWorkers = @($workers | Where-Object { -not $_.alive })
+    if ($liveWorkers.Count -eq 0 -and $deadWorkers.Count -eq 0) {
         "Workers: none active"
     }
     else {
-        "Workers:"
-        foreach ($w in $workers) {
-            $targetStr = if ($w.title) { "$($w.target) ($($w.title))" } else { $w.target }
-            $seenPart = if ($null -ne $w.seenMinutes) { "  last seen $($w.seenMinutes) min ago" } else { '' }
-            "  slot {0}  pid={1}  alive={2}  target={3}  since={4}{5}" -f $w.slot, $w.pid, $w.alive.ToString().ToLowerInvariant(), $targetStr, $w.since, $seenPart
+        if ($liveWorkers.Count -eq 0) {
+            "Workers: none active"
+        }
+        else {
+            "Workers:"
+            foreach ($w in $liveWorkers) {
+                $targetStr = if ($w.title) { "$($w.target) ($($w.title))" } else { $w.target }
+                $seenPart = if ($null -ne $w.seenMinutes) { "  last seen $($w.seenMinutes) min ago" } else { '' }
+                "  slot {0}  pid={1}  alive={2}  target={3}  since={4}{5}" -f $w.slot, $w.pid, $w.alive.ToString().ToLowerInvariant(), $targetStr, $w.since, $seenPart
+            }
+        }
+        if ($deadWorkers.Count -gt 0) {
+            $deadParts = foreach ($dw in $deadWorkers) {
+                $ageStr = if ($null -ne $dw.seenMinutes) { ", last seen $($dw.seenMinutes) min ago" } else { '' }
+                "slot $($dw.slot) (pid=$($dw.pid)$ageStr)"
+            }
+            "  dead slots: $($deadParts -join '; ')"
         }
     }
     if ($passesToday.Count -eq 0) {
@@ -1127,6 +1001,8 @@ function Invoke-PqStatus {
         }
         "delivered: $($b.project) $($b.version)$(if ($age) { " ($age)" }) -> $(Get-PqDeliveryRoot)"
     }
+    $unbuiltLine = Format-PqClosedUnbuiltLine $closedUnbuilt
+    if ($unbuiltLine) { $unbuiltLine }
     $inboxFragment = if ($drain -and $drain.present) { "; inbox: $($drain.new) new, $($drain.filedWaiting) filed waiting, oldest $($drain.oldestAge)" } else { '' }
     "waiting for you: questions $($waiting.questions), tests $($waiting.tests), outside $($waiting.outside), chain $($waiting.chain), unbuilt $($waiting.unbuilt)$inboxFragment -> pq inbox"
     return 0
@@ -1269,7 +1145,13 @@ function Invoke-PqReport {
     'entered / left:'
     foreach ($status in $r.statuses.gates.Keys) {
         $counts = $r.statuses.gates[$status]
-        "  ${status}: $($counts.entered) / $($counts.left)"
+        $byActor = Get-PqValue $counts 'byActor' $null
+        $actorSuffix = ''
+        if ($null -ne $byActor -and $byActor.Count -gt 0) {
+            $parts = @($byActor.Keys | Sort-Object | ForEach-Object { "$_ $($byActor[$_].entered)/$($byActor[$_].left)" })
+            $actorSuffix = "  ($($parts -join ', '))"
+        }
+        "  ${status}: $($counts.entered) / $($counts.left)$actorSuffix"
     }
     if ($closedUnbuiltWhy) { "closed without a build: not available ($closedUnbuiltWhy)" }
     elseif ($r.closedUnbuilt.Count -gt 0) {
@@ -1407,6 +1289,20 @@ function Invoke-PqReleases {
     if ($null -eq $read) { return 2 }
     $r = Get-PqReleases $read.registry
     if ($Repo) { $r.repos = [object[]]@($r.repos | Where-Object { $_.key -ceq $Repo }) }
+    $probeFailed = 0
+    if ($Probe) {
+        # CANONR-0392: the sweep runs each repository's own probe first, then the table below is read again.
+        $sweep = Invoke-PqReleasesProbe -Releases $r -DryRun:$DryRun
+        $probeFailed = $sweep.failed
+        $r = Get-PqReleases $read.registry
+        if ($Repo) { $r.repos = [object[]]@($r.repos | Where-Object { $_.key -ceq $Repo }) }
+        if ($Json) {
+            ConvertTo-Json -InputObject ([ordered]@{ probe = [object[]]$sweep.results; dryRun = [bool]$DryRun; releases = $r }) -Depth 12
+            return $(if ($probeFailed) { 1 } else { 0 })
+        }
+        $sweep.lines
+    }
+    elseif ($DryRun) { Write-PqError 'ArgumentConflict' '-DryRun belongs to pq releases -Probe'; return 2 }
     if ($Json) { ConvertTo-Json -InputObject $r -Depth 12; return 0 }
     $withLedger = 0
     foreach ($x in $r.repos) {
@@ -1416,12 +1312,16 @@ function Invoke-PqReleases {
         $b = $x.lastBuild
         $bt = if ($null -ne $b) { "last build $(Get-RlProp $b 'package')/$(Get-RlProp $b 'flavor') $(Get-RlProp $b 'kind') $(Get-RlProp $b 'version') ($(Format-RlDay ([string](Get-RlProp $b 'builtAt'))))" } else { 'no build recorded' }
         '{0,-16} {1}' -f $x.key, $bt
-        foreach ($c in @($x.channels)) { '  {0,-14} {1,-8} {2}' -f $c.key, $c.package, (Format-PqReleaseChannel $c) }
+        foreach ($c in @($x.channels)) {
+            '  {0,-14} {1,-8} {2}' -f $c.key, $c.package, (Format-PqReleaseChannel $c)
+            $sup = Format-PqReleaseSuperseded $c
+            if ($sup) { '  {0,-14} {1,-8} {2}' -f '', '', $sup }
+        }
         foreach ($u in @($x.unpublished)) { '  built, not published: {0}/{1} {2} ({3})' -f $u.package, $u.flavor, $u.version, (Format-RlDay $u.builtAt) }
         foreach ($w in @($x.warnings)) { '  warning: {0}' -f $w }
     }
     "pq releases: $withLedger of $(@($r.repos).Count) project(s) keep a release ledger"
-    return 0
+    return $(if ($probeFailed) { 1 } else { 0 })
 }
 
 function Invoke-PqCompare {
@@ -1448,7 +1348,7 @@ $verbs = [ordered]@{
     rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; agents = { Invoke-PqAgents }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
-    doctor = { Invoke-PqDoctor }; releases = { Invoke-PqReleases }
+    doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }
     brief = { . (Join-Path $lib 'brief.ps1'); Invoke-PqBrief }
 }
 
@@ -1472,9 +1372,16 @@ if ($null -eq $handler) {
 $script:PqBound = @($PSBoundParameters.Keys)
 $code = 2
 try {
-    $output = @(& $handler)
-    $code = $output[-1]
-    if ($output.Count -gt 1) { $output[0..($output.Count - 2)] }
+    if ($Verb -ceq 'doctor') {
+        $script:PqDoctorExitCode = 0
+        & $handler
+        $code = $script:PqDoctorExitCode
+    }
+    else {
+        $output = @(& $handler)
+        $code = $output[-1]
+        if ($output.Count -gt 1) { $output[0..($output.Count - 2)] }
+    }
 }
 catch {
     $m = $_.Exception.Message

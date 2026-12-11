@@ -171,11 +171,10 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   nobody audits an invisible default. **No saving is claimed.** What is measured, on one machine's mined
   telemetry over 2026-08-03..2026-08-17 (1 150 sessions, ~54 700 requests): the unpinnable built-in was
   the most-spawned subagent type at **182 spawns in 14 days**, and output tokens split **34.29 M on the
-  expensive tier against 7.13 M on the mid tier**, 82.8% on the expensive one. That those spawns are what
-  carried the 82.8% is a **deduction, not a measurement** - the miner records a spawn's type and a
-  message's authoring model separately and never correlates the two. The earliest honest re-measurement
-  is a fresh mining pass after this rule has been live; the telemetry itself is a local, repeatable mining
-  run against a transcript store outside any repository, not committed history.
+  expensive tier against 7.13 M on the mid tier**, 82.8% on the expensive one. That those spawns carried the
+  82.8% was a deduction; the miner (`--by-project`) now correlates each subagent file's `meta.json` agent type with
+  the models of its own requests. Over 2026-12-04..2026-12-11 every unpinned built-in spawn (`general-purpose`,
+  `workflow-subagent`) came from an attended session and ran on its parent's model, none from a robot pass.
 - **A Workflow fan-out is a multiplier on model cost - pin every workflow agent and cap its slice.** Measured on
   the reference machine (2026-11-25): 127 workflow-spawned agents accounted for 77% of a day's spend, with
   every unpinned agent inheriting the session's expensive model and 102 of 127 compacting from a ~70k start

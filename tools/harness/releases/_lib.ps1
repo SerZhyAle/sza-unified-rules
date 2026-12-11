@@ -23,6 +23,8 @@ $script:RlSchemaMajor = 1
 $script:RlKnownKinds = @('github', 'winget', 'msstore', 'play', 'chrome', 'edge', 'vscode', 'url', 'manual')
 $script:RlStates = @('pending', 'submitted', 'live', 'blocked', 'rejected', 'withdrawn', 'n/a')
 $script:RlInFlightStates = @('pending', 'submitted', 'blocked', 'rejected')
+# RELEASE-LEDGER 0.4 rule 7: a newer event in one of these states supersedes an older in-flight version of the channel.
+$script:RlSupersedingStates = @('pending', 'submitted', 'live')
 $script:RlBuildKinds = @('release', 'test', 'debug')
 $script:RlSources = @('release', 'manual', 'probe', 'import')
 $script:RlIdPattern = '^[a-z0-9][a-z0-9-]*$'
@@ -355,8 +357,14 @@ function Get-RlChannelState {
     foreach ($m in $ordered) { $byVersion[[string]$m.event.version] = $m }
     $live = $null
     foreach ($m in $byVersion.Values) { if ([string]$m.event.state -ceq 'live' -and (Test-RlNewer $m $live)) { $live = $m } }
-    $flight = @($byVersion.Values | Where-Object { $script:RlInFlightStates -ccontains [string]$_.event.state -and (Test-RlNewer $_ $live) } |
+    $flightAll = @($byVersion.Values | Where-Object { $script:RlInFlightStates -ccontains [string]$_.event.state -and (Test-RlNewer $_ $live) } |
             Sort-Object -Property @{ Expression = { $_.at.UtcTicks } }, @{ Expression = { $_.line } } -Descending)
+    # Rule 7 (0.4): an in-flight version is superseded when another version has a newer pending, submitted or live
+    # event. The newest such event decides for all of them; nothing is written and the version stays in $versions.
+    $top = $null
+    foreach ($m in $byVersion.Values) { if ($script:RlSupersedingStates -ccontains [string]$m.event.state -and (Test-RlNewer $m $top)) { $top = $m } }
+    $flight = @($flightAll | Where-Object { -not (Test-RlNewer $top $_) })
+    $superseded = @($flightAll | Where-Object { Test-RlNewer $top $_ })
     $last = if ($ordered.Count -gt 0) { $ordered[-1] } else { $null }
     $status = 'none'
     if ($flight.Count -gt 0) {
@@ -376,6 +384,7 @@ function Get-RlChannelState {
         status   = $status
         live     = ConvertTo-RlView $live
         inFlight = [object[]]@($flight | ForEach-Object { ConvertTo-RlView $_ })
+        superseded = [object[]]@($superseded | ForEach-Object { ConvertTo-RlView $_ })
         last     = ConvertTo-RlView $last
         events   = $ordered.Count
         legacyApi = $legacyApi
@@ -421,7 +430,7 @@ function Get-RlUnpublished {
         $carried = $false
         foreach ($s in $mine) {
             if ($null -ne $s.live -and (Test-RlVersionMatch $s.live.version $ver)) { $carried = $true; break }
-            foreach ($f in $s.inFlight) { if (Test-RlVersionMatch $f.version $ver) { $carried = $true; break } }
+            foreach ($f in @($s.inFlight) + @(Get-RlProp $s 'superseded')) { if ($null -ne $f -and (Test-RlVersionMatch $f.version $ver)) { $carried = $true; break } }
             if ($carried) { break }
         }
         if ($carried) { continue }
@@ -443,10 +452,11 @@ function Get-RlClosedSinceBuild {
     )
     $last = $null
     $lastText = ''
+    $lastKind = ''
     foreach ($b in $Builds) {
         $text = [string](Get-RlProp $b 'builtAt')
         $t = ConvertTo-RlInstant $text
-        if ($null -ne $t -and ($null -eq $last -or $t -gt $last)) { $last = $t; $lastText = $text }
+        if ($null -ne $t -and ($null -eq $last -or $t -gt $last)) { $last = $t; $lastText = $text; $lastKind = [string](Get-RlProp $b 'kind') }
     }
     $floor = if ($null -ne $last) { $last.AddTicks(-($last.Ticks % [TimeSpan]::TicksPerMinute)) } else { $null }
     $atStatus = 0
@@ -458,7 +468,7 @@ function Get-RlClosedSinceBuild {
         $u = ConvertTo-RlInstant ([string](Get-RlProp $row 'updated'))
         if ($null -eq $u -or $u -ge $floor) { $since++ }
     }
-    return [pscustomobject]@{ lastBuiltAt = $lastText; atStatus = $atStatus; sinceBuild = $(if ($null -ne $floor) { $since } else { $null }) }
+    return [pscustomobject]@{ lastBuiltAt = $lastText; lastKind = $lastKind; atStatus = $atStatus; sinceBuild = $(if ($null -ne $floor) { $since } else { $null }) }
 }
 
 function Get-RlSnapshot {

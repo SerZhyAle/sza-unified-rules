@@ -8,8 +8,9 @@
 
 . (Join-Path $PSScriptRoot '..\..\releases\_lib.ps1')
 
-function Get-PqReleases($Registry, [switch]$ChannelsOnly) {
+function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
     $order = @(Get-PqRepoOrder $Registry)
+    if ($PSBoundParameters.ContainsKey('Only')) { $order = @($order | Where-Object { @($Only) -ccontains [string]$_.key }) }
     $rows = [System.Collections.Generic.List[object]]::new()
     foreach ($o in $order) {
         $repo = @($Registry.repos) | Where-Object { [string](Get-PqValue $_ 'key') -ceq $o.key } | Select-Object -First 1
@@ -29,7 +30,7 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly) {
                 $row.builds = [object[]]$snap.builds
                 $row.lastBuild = @($snap.builds | Sort-Object -Property @{ Expression = { $t = ConvertTo-RlInstant ([string](Get-RlProp $_ 'builtAt')); if ($t) { $t.UtcTicks } else { 0 } } } -Descending) | Select-Object -First 1
                 $row.channels = [object[]]@($snap.channels | ForEach-Object {
-                        [pscustomobject]@{ key = $_.key; channel = $_.channel; kind = $_.kind; package = $_.package; title = $_.title; status = $_.status; live = $_.live; inFlight = [object[]]$_.inFlight; events = $_.events; legacyApi = $_.legacyApi }
+                        [pscustomobject]@{ key = $_.key; channel = $_.channel; kind = $_.kind; package = $_.package; title = $_.title; status = $_.status; live = $_.live; inFlight = [object[]]$_.inFlight; superseded = [object[]]@(Get-RlProp $_ 'superseded' | Where-Object { $null -ne $_ }); events = $_.events; legacyApi = $_.legacyApi }
                     })
                 $row.unpublished = [object[]]$snap.unpublished
                 $row.events = $snap.events
@@ -50,7 +51,7 @@ function Get-PqClosedUnbuilt {
     $out = [ordered]@{}
     foreach ($x in @($Releases.repos)) {
         $key = [string]$x.key
-        $entry = [ordered]@{ available = $false; why = ''; lastBuiltAt = ''; implemented = $null; sinceBuild = $null }
+        $entry = [ordered]@{ available = $false; why = ''; lastBuiltAt = ''; lastKind = ''; implemented = $null; sinceBuild = $null }
         $out[$key] = $entry
         if ($x.error) { $entry.why = "release ledger not read: $($x.error)"; continue }
         if (-not $x.hasLedger) { $entry.why = 'no release ledger'; continue }
@@ -61,6 +62,7 @@ function Get-PqClosedUnbuilt {
         if (-not $f.lastBuiltAt) { $entry.why = 'no build recorded'; continue }
         $entry.available = $true
         $entry.lastBuiltAt = $f.lastBuiltAt
+        $entry.lastKind = $f.lastKind
         $entry.sinceBuild = $f.sinceBuild
     }
     return $out
@@ -74,4 +76,140 @@ function Format-PqReleaseChannel($C) {
     $legacy = [int](Get-RlProp $C 'legacyApi')
     if ($legacy -gt 0) { $parts.Add("$legacy legacy Play API row(s) not counted") }
     return ($parts -join '; ')
+}
+
+# ---- the superseded list, the unbuilt backlog and the probe sweep (CANONR-0392, RELEASE-LEDGER 0.4) ----
+
+# Closed without a build is shown in the brief and in pq status from this many Implemented tickets since the last build.
+$script:PqUnbuiltBriefThreshold = 10
+
+function Format-PqReleaseSuperseded($C) {
+    # The channel's superseded in-flight versions (RELEASE-LEDGER 0.4 rule 7) on one line, '' when there are none.
+    $sup = @(Get-RlProp $C 'superseded' | Where-Object { $null -ne $_ })
+    if ($sup.Count -eq 0) { return '' }
+    return 'superseded: ' + ((@($sup | ForEach-Object { "$($_.state) $($_.version) ($(Format-RlDay $_.at))" })) -join '; ')
+}
+
+function Get-PqUnbuiltBacklog {
+    # Closed-without-a-build figures (Get-PqClosedUnbuilt's shape) for the repositories that hold at least -Threshold
+    # Implemented rows. Only those repositories' ledgers are read, so the brief and status stay cheap.
+    param($Registry, $Rows, $Skipped, [int]$Threshold = $script:PqUnbuiltBriefThreshold)
+    $counts = @{}
+    foreach ($r in @($Rows)) {
+        if ($null -eq $r -or [string]$r.status -cne 'Implemented') { continue }
+        $k = [string]$r.repo
+        $counts[$k] = 1 + [int]$counts[$k]
+    }
+    $keys = [string[]]@($counts.Keys | Where-Object { $counts[$_] -ge $Threshold })
+    if ($keys.Count -eq 0) { return [ordered]@{} }
+    $rel = Get-PqReleases $Registry -Only $keys
+    return Get-PqClosedUnbuilt -Releases $rel -Tickets $Rows -Skipped $Skipped
+}
+
+function Get-PqUnbuiltItems {
+    # The repositories of a Get-PqClosedUnbuilt result at or over the threshold, biggest backlog first.
+    param($ClosedUnbuilt, [int]$Threshold = $script:PqUnbuiltBriefThreshold)
+    $items = foreach ($k in @($ClosedUnbuilt.Keys)) {
+        $e = $ClosedUnbuilt[$k]
+        if (-not $e.available -or $null -eq $e.sinceBuild -or [int]$e.sinceBuild -lt $Threshold) { continue }
+        [pscustomobject]@{ repo = [string]$k; count = [int]$e.sinceBuild; since = (Format-RlDay ([string]$e.lastBuiltAt)); kind = [string](Get-RlProp $e 'lastKind') }
+    }
+    return [object[]]@($items | Sort-Object -Property @{ Expression = { -$_.count } }, repo)
+}
+
+function Format-PqClosedUnbuiltLine {
+    # One line for pq brief and pq status: 'closed without a build: fms-a 12 since 2026-12-11 (debug), ..'; '' when no
+    # repository is at the threshold. The kind is the newest build of any kind (TASK-FLOW 0.36 rule 23), so a debug or
+    # test build that reset the figure shows.
+    param($ClosedUnbuilt, [int]$Threshold = $script:PqUnbuiltBriefThreshold)
+    $items = @(Get-PqUnbuiltItems -ClosedUnbuilt $ClosedUnbuilt -Threshold $Threshold)
+    if ($items.Count -eq 0) { return '' }
+    $parts = foreach ($i in $items) { "$($i.repo) $($i.count) since $($i.since)$(if ($i.kind) { " ($($i.kind))" })" }
+    return 'closed without a build: ' + ($parts -join ', ')
+}
+
+function ConvertFrom-PqProbeOutput {
+    # Folds the console output of one `release-ledger.ps1 probe` into one result per declared channel: changed (an event
+    # was or, in a dry run, would be recorded), unchanged, or unverified with the reason. -Channels: key, kind of each.
+    param([AllowEmptyCollection()][string[]]$Lines = @(), [AllowEmptyCollection()][object[]]$Channels = @())
+    $by = [ordered]@{}
+    foreach ($c in $Channels) { $by[[string]$c.key] = [ordered]@{ key = [string]$c.key; kind = [string]$c.kind; changed = [System.Collections.Generic.List[string]]::new(); unverified = ''; seen = $false } }
+    foreach ($line in $Lines) {
+        if ($line -cnotmatch '^(would record|recorded|unverified|seen|same|ignored|reading)\s+(\S+)\s*(.*)$') { continue }
+        $key = $Matches[2]
+        if (-not $by.Contains($key)) { continue }
+        $e = $by[$key]
+        $e.seen = $true
+        switch ($Matches[1]) {
+            'unverified' { $e.unverified = $Matches[3].Trim() }
+            'recorded' { $e.changed.Add($Matches[3].Trim()) }
+            'would record' { $e.changed.Add($Matches[3].Trim()) }
+        }
+    }
+    foreach ($e in $by.Values) {
+        $result = 'unchanged'; $detail = ''
+        if ($e.unverified) { $result = 'unverified'; $detail = $e.unverified }
+        elseif ($e.changed.Count -gt 0) { $result = 'changed'; $detail = ($e.changed -join ', ') }
+        elseif (-not $e.seen) { $result = 'unverified'; $detail = 'the probe printed nothing for this channel' }
+        [pscustomobject]@{ key = $e.key; kind = $e.kind; result = $result; detail = $detail }
+    }
+}
+
+function Invoke-PqProbeCli {
+    # The default probe runner: the repository's own ledger writer in a child process, so an exit or a lock in it never
+    # reaches pq. Returns the exit code and the output lines.
+    param([Parameter(Mandatory)][string]$RepoPath, [switch]$DryRun)
+    $script = Join-Path $PSScriptRoot '..\..\releases\release-ledger.ps1'
+    $a = @('-NoProfile', '-File', $script, 'probe', '-RepoRoot', $RepoPath)
+    if ($DryRun) { $a += '-DryRun' }
+    $out = & pwsh @a 2>&1
+    return [pscustomobject]@{ code = $LASTEXITCODE; lines = [string[]]@($out | ForEach-Object { "$_" }) }
+}
+
+function Invoke-PqReleasesProbe {
+    # pq releases -Probe: each ledger-keeping repository's own `release-ledger.ps1 probe`, in turn (RELEASE-LEDGER rule 8:
+    # a probe only reads and appends what changed; -DryRun passes through and nothing is written). -Releases is
+    # Get-PqReleases' result, already narrowed to -Repo. -Runner is a scriptblock { param($RepoPath, $DryRun) } that
+    # returns @{ code; lines }; tests stub it. Returns { lines; results; failed } - lines are the console text.
+    param([Parameter(Mandatory)]$Releases, [switch]$DryRun, [scriptblock]$Runner)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $results = [System.Collections.Generic.List[object]]::new()
+    $failed = 0
+    $ledger = Join-Path $PSScriptRoot '..\..\releases\release-ledger.ps1'
+    $ledger = [IO.Path]::GetFullPath($ledger)
+    foreach ($x in @($Releases.repos)) {
+        if ($x.error -or -not $x.hasLedger) { continue }
+        if (@($x.channels).Count -eq 0) { $lines.Add(('{0,-16} no channels declared, not probed' -f $x.key)); continue }
+        $lines.Add(('{0,-16} probe{1}' -f $x.key, $(if ($DryRun) { ' (dry run)' } else { '' })))
+        try {
+            $run = if ($Runner) { & $Runner ([string]$x.path) $DryRun.IsPresent } else { Invoke-PqProbeCli -RepoPath ([string]$x.path) -DryRun:$DryRun }
+        } catch { $run = [pscustomobject]@{ code = 1; lines = @($_.Exception.Message) } }
+        if ([int]$run.code -ne 0) {
+            $failed++
+            $why = (@($run.lines) | Where-Object { $_ } | Select-Object -First 1)
+            $lines.Add(('  probe failed (exit {0}): {1}' -f $run.code, $why))
+            $results.Add([pscustomobject]@{ repo = [string]$x.key; key = ''; kind = ''; result = 'failed'; detail = [string]$why; confirm = '' })
+            continue
+        }
+        foreach ($r in @(ConvertFrom-PqProbeOutput -Lines ([string[]]@($run.lines)) -Channels @($x.channels))) {
+            $text = switch ($r.result) { 'changed' { "changed: $($r.detail)" } 'unverified' { "unverified: $($r.detail)" } default { 'unchanged' } }
+            $lines.Add(('  {0,-14} {1}' -f $r.key, $text))
+            $confirm = ''
+            if ($r.kind -ceq 'play') {
+                # RELEASE-LEDGER rule 12: a Play probe writes nothing, so the live state is confirmed by hand.
+                $ch = @($x.channels | Where-Object { [string]$_.key -ceq $r.key }) | Select-Object -First 1
+                $v = @(@($ch.inFlight) | Where-Object { $null -ne $_ } | Select-Object -First 1)
+                $ver = if ($v.Count -gt 0) { [string]$v[0].version } else { '<version>' }
+                $confirm = "pwsh -NoProfile -File `"$ledger`" confirm -RepoRoot `"$([string]$x.path)`" -Key $($r.key) -Version $ver -State live"
+                $lines.Add("                 manual confirm needed (a Play probe writes nothing): $confirm")
+            }
+            $results.Add([pscustomobject]@{ repo = [string]$x.key; key = $r.key; kind = $r.kind; result = $r.result; detail = $r.detail; confirm = $confirm })
+        }
+    }
+    $n = @($results | Where-Object { $_.result -cne 'failed' }).Count
+    $lines.Add(('pq releases -Probe: {0} channel(s): changed {1}, unchanged {2}, unverified {3}{4}{5}' -f $n,
+            @($results | Where-Object { $_.result -ceq 'changed' }).Count, @($results | Where-Object { $_.result -ceq 'unchanged' }).Count,
+            @($results | Where-Object { $_.result -ceq 'unverified' }).Count, $(if ($failed) { ", $failed repository probe(s) failed" } else { '' }),
+            $(if ($DryRun) { ' (dry run, nothing written)' } else { '' })))
+    return [pscustomobject]@{ lines = $lines.ToArray(); results = $results.ToArray(); failed = $failed }
 }

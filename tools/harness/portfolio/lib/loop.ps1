@@ -22,6 +22,14 @@
 # mode, where even `$null -ne $script:PqProviderStreaks` throws "cannot be retrieved because it has not been set" until
 # the variable exists, and that turn error dropped a ticket that had just closed Verified (S0035).
 $script:PqProviderStreaks = @{}
+# Transient state-file replace retry schedule (CANONR-0387): 5 attempts with 50..200 ms sleeps (~0.5 s), well under the 10 s state lock.
+$script:PqMoveRetryDelaysMs = @(50, 100, 150, 200)
+# Launch-failure retry backoff schedule (CANONR-0387): 2 retries (30 s, 120 s) when launches == 0 before ticket.dropped.
+$script:PqLaunchFailBackoffSeconds = @(30, 120)
+# Recheck window for a ticket waiting on a shared resource token (CANONR-0387).
+$script:PqResourceWaitRecheckSeconds = 60
+# Test seam: when > 0, overrides the wait-loop poll slice duration in milliseconds (0 = use $poll * 1000).
+$script:PqWaitPollMsOverride = 0
 
 # The rater and the escalation of rule 71 (TASK-FLOW 0.32, S0139), read by Start-PqLoop; loaded here so every loader of
 # this file has them. They call agents.ps1 and events.ps1 at run time only.
@@ -248,7 +256,7 @@ function Request-PqIntakeAnnounce([string[]]$Keys) {
                 if ($told.Count -gt 500) { $told.RemoveRange(0, $told.Count - 500) }
                 $tmp = "$record.$PID.tmp"
                 [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject @($told) -Compress), [Text.UTF8Encoding]::new($false))
-                [IO.File]::Move($tmp, $record, $true)
+                Move-PqStateFile -TempPath $tmp -TargetPath $record
             }
             $unseen
         }
@@ -304,8 +312,88 @@ function Test-PqStateOwner($State) {
     return (Test-PqProcessAlive ([int](Get-PqValue $State 'passPid' 0)) (Get-PqValue $State 'passStartedAt'))
 }
 
+# Lock-free readers share ReadWrite|Delete (matching PQShell PortfolioState.vb) so atomic state-file replaces never collide.
+function Read-PqTextShared([string]$Path) {
+    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $sr = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8)
+        try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    }
+    finally { $fs.Dispose() }
+}
+
+function Test-PqTransientReplaceError($ErrorRecord) {
+    $ex = $ErrorRecord.Exception
+    while ($ex -is [System.Management.Automation.MethodInvocationException] -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+    if ($ex -is [UnauthorizedAccessException]) { return $true }
+    if ($ex -is [IO.IOException] -and $ex -isnot [IO.FileNotFoundException] -and $ex -isnot [IO.DirectoryNotFoundException]) {
+        $code = $ex.HResult -band 0xFFFF
+        if ($code -eq 32 -or $code -eq 33 -or $code -eq 5) { return $true }
+    }
+    return $false
+}
+
+function Move-PqStateFile {
+    param(
+        [Parameter(Mandatory)][string]$TempPath,
+        [Parameter(Mandatory)][string]$TargetPath,
+        [int[]]$RetryDelaysMs = $script:PqMoveRetryDelaysMs
+    )
+    $delays = @($RetryDelaysMs)
+    $maxAttempts = $delays.Count + 1
+    $lastEx = $null
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        try {
+            [IO.File]::Move($TempPath, $TargetPath, $true)
+            return
+        }
+        catch {
+            $lastEx = $_.Exception
+            while ($lastEx -is [System.Management.Automation.MethodInvocationException] -and $null -ne $lastEx.InnerException) { $lastEx = $lastEx.InnerException }
+            if (-not (Test-PqTransientReplaceError $_) -or $attempt -ge $maxAttempts) {
+                Remove-Item -LiteralPath $TempPath -Force -ErrorAction SilentlyContinue
+                throw [IO.IOException]::new("StateFileReplaceFailed: could not replace '$TargetPath' after $attempt attempt(s): $($lastEx.Message)", $lastEx)
+            }
+            $waitMs = [int]$delays[$attempt - 1]
+            if ($waitMs -gt 0) { Start-Sleep -Milliseconds $waitMs }
+        }
+    }
+}
+
+function Get-PqLaunchFailRetry {
+    param(
+        [int]$AttemptIndex,
+        [double[]]$BackoffSeconds = $script:PqLaunchFailBackoffSeconds
+    )
+    $schedule = @($BackoffSeconds)
+    if ($AttemptIndex -lt 1 -or $AttemptIndex -gt $schedule.Count) {
+        return @{ retry = $false; backoffSeconds = 0.0; attempt = $AttemptIndex; maxRetries = $schedule.Count }
+    }
+    return @{ retry = $true; backoffSeconds = [double]$schedule[$AttemptIndex - 1]; attempt = $AttemptIndex; maxRetries = $schedule.Count }
+}
+
+# Rule 58 (CANONR-0387): emit resource.wait and dispatch.skip (resource) once when a wait episode begins,
+# and again only when held or cap (or resource/why) changes; cleared when the ticket acquires its resources.
+function Test-PqResourceWaitEventDue {
+    param(
+        [Parameter(Mandatory)][hashtable]$State,
+        [Parameter(Mandatory)][string]$TicketKey,
+        [string]$Why,
+        [string]$Resource,
+        [string]$Verify,
+        [int]$Held,
+        [int]$Cap
+    )
+    $sig = "$Why|$Resource|$Verify|$Held|$Cap"
+    if ($State.ContainsKey($TicketKey) -and [string]$State[$TicketKey] -ceq $sig) {
+        return $false
+    }
+    $State[$TicketKey] = $sig
+    return $true
+}
+
 function Read-PqState([string]$Path) {
-    try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)) -DateKind String) }
+    try { return (ConvertFrom-Json -InputObject (Read-PqTextShared $Path) -DateKind String) }
     catch { return $null }
 }
 
@@ -457,11 +545,56 @@ function Reclaim-PqDeadWorker($WorkerState, [int]$Slot, [string]$Root) {
     }
 }
 
+# Reclaim and remove dead worker-<k>.json files that no live worker will reclaim (slot above maxWorkers, or dead
+# longer than StaleHours). Live workers are never touched. Call under Invoke-PqStateLock.
+function Remove-PqStaleWorkerFiles {
+    param(
+        [Parameter(Mandatory)]$Registry,
+        [double]$StaleHours = 24
+    )
+    $removed = [Collections.Generic.List[int]]::new()
+    $root = Get-PqRoot
+    $runDir = Join-Path $root 'run'
+    if (-not [IO.Directory]::Exists($runDir)) { return [int[]]@() }
+    $max = [Math]::Max(1, [int](Get-PqValue $Registry 'maxWorkers' 1))
+    $nowUtc = [DateTimeOffset]::UtcNow
+    foreach ($wf in [IO.Directory]::GetFiles($runDir, 'worker-*.json')) {
+        $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
+        if ($fn -cnotmatch '^worker-(\d+)$') { continue }
+        $k = [int]$Matches[1]
+        $st = Read-PqState $wf
+        if (Test-PqStateOwner $st) { continue }
+        $isStale = ($k -gt $max)
+        if (-not $isStale) {
+            $stampRaw = [string](Get-PqValue $st 'seen' '')
+            if (-not $stampRaw) { $stampRaw = [string](Get-PqValue $st 'since' '') }
+            $stampDt = [DateTimeOffset]::MinValue
+            if ($stampRaw -and [DateTimeOffset]::TryParse($stampRaw, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$stampDt)) {
+                if (($nowUtc - $stampDt.ToUniversalTime()).TotalHours -ge $StaleHours) { $isStale = $true }
+            }
+            else {
+                try {
+                    if (($nowUtc - [DateTimeOffset]([IO.File]::GetLastWriteTimeUtc($wf))).TotalHours -ge $StaleHours) { $isStale = $true }
+                } catch { }
+            }
+        }
+        if ($isStale) {
+            if ($null -ne $st -and $st.ticket) {
+                Reclaim-PqDeadWorker -WorkerState $st -Slot $k -Root $root
+            }
+            Remove-Item -LiteralPath $wf -Force -ErrorAction SilentlyContinue
+            $removed.Add($k)
+        }
+    }
+    return [int[]]@($removed)
+}
+
 function Get-PqWorkerSlot($Registry) {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
         if (-not [IO.Directory]::Exists($runDir)) { $null = [IO.Directory]::CreateDirectory($runDir) }
+        $null = Remove-PqStaleWorkerFiles -Registry $Registry
         $max = [Math]::Max(1, [int](Get-PqValue $Registry 'maxWorkers' 1))
         for ($k = 1; $k -le $max; $k++) {
             $wf = Join-Path $runDir "worker-$k.json"
@@ -494,7 +627,7 @@ function Update-PqWorkerSeen([int]$Slot) {
                 }
                 $tmp = "$wf.$PID.tmp"
                 [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
-                [IO.File]::Move($tmp, $wf, $true)
+                Move-PqStateFile -TempPath $tmp -TargetPath $wf
             }
         }
     }
@@ -522,7 +655,7 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
         if ($Carry) { $obj.drainCarry = $Carry; $obj.carryAgent = $CarryAgent }
         $tmp = "$wf.$PID.tmp"
         [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
-        [IO.File]::Move($tmp, $wf, $true)
+        Move-PqStateFile -TempPath $tmp -TargetPath $wf
     }
 }
 
@@ -537,7 +670,7 @@ function Set-PqWorkerPass([int]$Slot, [string]$Run, [string]$Pass, [string]$Stat
         foreach ($k in $facts.Keys) { $state | Add-Member -NotePropertyName $k -NotePropertyValue $facts[$k] -Force }
         $tmp = "$wf.$PID.tmp"
         [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
-        [IO.File]::Move($tmp, $wf, $true)
+        Move-PqStateFile -TempPath $tmp -TargetPath $wf
     }
 }
 
@@ -559,7 +692,7 @@ function Write-PqSaid([string]$File, $Map) {
     while ($Map.Count -gt 500) { $Map.RemoveAt(0) }
     $tmp = "$File.$PID.tmp"
     [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $Map -Compress), [Text.UTF8Encoding]::new($false))
-    [IO.File]::Move($tmp, $File, $true)
+    Move-PqStateFile -TempPath $tmp -TargetPath $File
 }
 function Request-PqSay([string]$Record, [string]$Key, [string]$Signature, [switch]$Prefix) {
     try {
@@ -698,7 +831,7 @@ function Lock-PqRepo([string]$RepoKey) {
         }
         $tmp = "$lf.$PID.tmp"
         [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
-        [IO.File]::Move($tmp, $lf, $true)
+        Move-PqStateFile -TempPath $tmp -TargetPath $lf
         return $lf
     }
 }
@@ -719,7 +852,7 @@ function Set-PqRepoLockPass([string]$LockFile, [int]$PassPid) {
         }
         $tmp = "$LockFile.$PID.tmp"
         [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
-        [IO.File]::Move($tmp, $LockFile, $true)
+        Move-PqStateFile -TempPath $tmp -TargetPath $LockFile
     }
 }
 
@@ -750,7 +883,7 @@ function Remove-PqKilledPassLease {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $file = Join-Path $paths.LeasesDir "$TicketId.json"
         if (-not [IO.File]::Exists($file)) { return $false }
-        $lease = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
+        $lease = ConvertFrom-Json -InputObject (Read-PqTextShared $file)
         if ([string]$lease.reason -cne "run-spec-queue $Instance") { return $false }
         $script = Join-Path (Get-PqHarnessRoot $HarnessRoot) 'locks\ticket-lease.ps1'
         $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $script -Arguments @('-Verb', 'Release', '-Id', $TicketId, '-Force') -TimeoutSeconds 60
@@ -874,11 +1007,12 @@ function Invoke-PqPassChild {
                 }
             }
         }
-        return @{ code = $proc.ExitCode; pid = $proc.Id; killed = $killed; halted = $halted; failed = $false }
+        return @{ code = $proc.ExitCode; pid = $proc.Id; killed = $killed; halted = $halted; failed = $false; error = '' }
     }
     catch [Management.Automation.PipelineStoppedException] { throw }
     catch {
-        return @{ code = 2; pid = $null; killed = $false; halted = $false; failed = $true }
+        $errMsg = Get-PqErrorText $_
+        return @{ code = 2; pid = $null; killed = $false; halted = $false; failed = $true; error = $errMsg }
     }
     finally {
         if ($null -ne $proc) {
@@ -1188,7 +1322,7 @@ function Get-PqLedgerWatchPath([string]$Key) {
 function Read-PqLedgerWatch([string]$Path) {
     try {
         if (-not [IO.File]::Exists($Path)) { return $null }
-        $o = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+        $o = (Read-PqTextShared $Path) | ConvertFrom-Json
         $tickets = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         foreach ($t in @($o.tickets)) {
             if ($null -eq $t -or -not $t.id -or $tickets.Contains([string]$t.id)) { continue }
@@ -1220,7 +1354,7 @@ function Save-PqLedgerWatch([string]$Path, $Snapshot, $EnteredAt) {
     }
     $tmp = "$Path.$PID.tmp"
     [IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Compress -Depth 6), [Text.Encoding]::UTF8)
-    [IO.File]::Move($tmp, $Path, $true)
+    Move-PqStateFile -TempPath $tmp -TargetPath $Path
 }
 
 # The repository runner's journal rows (rule 23) with their instance, from runs-<instance>.jsonl in its runs folder:
@@ -1540,6 +1674,8 @@ function Start-PqLoop {
     $stopNoticeState = @{}
     $transient = @{}
     $transientSaid = @{}
+    $resourceWaitState = @{}
+    $launchFailRetries = @{}
     # Tickets the raters were asked about in this worker run (TASK-FLOW rule 71): asked once, answered or not.
     $raterTried = @{}
     $heldResources = $null
@@ -2009,14 +2145,18 @@ function Start-PqLoop {
                     $waitSw = [Diagnostics.Stopwatch]::StartNew()
                     $trigger = 'heartbeat'
                     while ($true) {
-                        $sliceEnd = $waitSw.ElapsedMilliseconds + ([long]$poll * 1000)
+                        $sliceMs = if ($script:PqWaitPollMsOverride -gt 0) { [long]$script:PqWaitPollMsOverride } else { [long]$poll * 1000 }
+                        $sliceEnd = $waitSw.ElapsedMilliseconds + $sliceMs
                         $interrupted = $false
                         while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
+                            if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break }
+                            if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                             Start-Sleep -Milliseconds ([Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds))))
                             if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break }
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                         }
                         if ($interrupted) { break }
+                        try { Update-PqWorkerSeen -Slot $slot } catch { }
                         $fpNow = Get-PqFingerprint -Registry $Registry -PathsCache $pathsCache -Extra (Get-PqDropFingerprint $drops)
                         $cmp = Compare-PqFingerprint $lastFp $fpNow
                         if ($cmp.changed) {
@@ -2198,6 +2338,7 @@ function Start-PqLoop {
                         $noAgentSaid = $noAgentKey
                     }
                     for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Start-Sleep -Seconds 1 }
+                    try { Update-PqWorkerSeen -Slot $slot } catch { }
                     continue
                 }
 
@@ -2252,19 +2393,20 @@ function Start-PqLoop {
                 if (-not $resReq.ok) {
                     Set-PqWorkerState -Slot $slot
                     $tk = "$repoKey`:$ticketId"
-                    $recheck = 60
+                    $recheck = [double]$script:PqResourceWaitRecheckSeconds
                     $transient[$tk] = @{ until = [DateTime]::UtcNow.AddSeconds($recheck); why = 'resource' }
-                    $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = $resReq.why })
-                    if ($resReq.why -ceq 'resource') {
-                        $null = Write-PqEvent -Log $log -Ev 'resource.wait' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ resource = $resReq.resource; verify = $verify; held = $resReq.heldCount; cap = $resReq.cap })
-                    }
-                    if (-not $transientSaid.ContainsKey($tk)) {
-                        $transientSaid[$tk] = $true
+                    $emitResWait = Test-PqResourceWaitEventDue -State $resourceWaitState -TicketKey $tk -Why ([string]$resReq.why) -Resource ([string]$resReq.resource) -Verify ([string]$verify) -Held ([int]$resReq.heldCount) -Cap ([int]$resReq.cap)
+                    if ($emitResWait) {
+                        $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = $resReq.why })
+                        if ($resReq.why -ceq 'resource') {
+                            $null = Write-PqEvent -Log $log -Ev 'resource.wait' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ resource = $resReq.resource; verify = $verify; held = $resReq.heldCount; cap = $resReq.cap })
+                        }
                         Write-Host "ticket $tk waits for the $($resReq.resource) resource ($($resReq.heldCount) of $($resReq.cap) held) - the next ticket is taken"
                     }
                     $rerankAfterSkip = $true
                     continue
                 }
+                $resourceWaitState.Remove("$repoKey`:$ticketId")
                 $turnPickerCache.Clear()
                 if (@($resReq.held).Count -gt 0) {
                     $heldResources = @($resReq.held)
@@ -2406,14 +2548,16 @@ function Start-PqLoop {
                     if ($null -ne $rowMark -and $rowMark.specFile) { $rowSpecHash = Get-PqSpecOwnerHash -SpecPath $rowMark.specFile }
                 }
                 catch { $rowSpecHash = '' }
+                $endModel = if ($outcomeRes.model) { $outcomeRes.model } else { $pickModel }
+                $endCx = if ($outcomeRes.complexity) { $outcomeRes.complexity } else { $passCx.cx }
                 $runRow = [ordered]@{
                     run = $runId
                     pass = $passId
                     repo = $repoKey
                     id = $ticketId
                     agent = $agentName
-                    model = $outcomeRes.model
-                    complexity = $outcomeRes.complexity
+                    model = $endModel
+                    complexity = $endCx
                     statusBefore = $statusBefore
                     statusAfter = $outcomeRes.statusAfter
                     moved = [bool]$outcomeRes.moved
@@ -2441,9 +2585,7 @@ function Start-PqLoop {
 
                 $mappedOutcome = ConvertTo-PqPassEndOutcome $outcomeRes.outcome
                 # S0082: the envelope of pass.end carries the model the runner actually launched and the level it read.
-                $endModel = if ($outcomeRes.model) { $outcomeRes.model } else { $pickModel }
-                $endCx = if ($outcomeRes.complexity) { $outcomeRes.complexity } else { $passCx.cx }
-                $null = Write-PqEvent -Log $log -Ev 'pass.end' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Model $endModel -Cx $endCx -D ([ordered]@{
+                $endD = [ordered]@{
                     exit = $childRes.code
                     agentExit = $outcomeRes.exitCode
                     outcome = $mappedOutcome
@@ -2452,7 +2594,10 @@ function Start-PqLoop {
                     statusAfter = $outcomeRes.statusAfter
                     moved = [bool]$outcomeRes.moved
                     elapsed = $elapsedSec
-                })
+                }
+                $launchErr = [string](Get-PqValue $childRes 'error' '')
+                if ($launchErr) { $endD.error = ConvertTo-PqCut $launchErr 300 }
+                $null = Write-PqEvent -Log $log -Ev 'pass.end' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Model $endModel -Cx $endCx -D $endD
                 # Rule 51 (S0082): a pass that rewrote the ticket's `**Complexity:**` line leaves ticket.complexity.
                 $afterInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
                 $cxChange = Get-PqComplexityChange $ticketLevel ([string]$afterInfo.level) $statusBefore
@@ -2592,8 +2737,29 @@ function Start-PqLoop {
                     }
                 }
 
-                # V5: A ticket that did not move (or failed, except on limit-hit and provider-error)
-                if (-not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error') -and (-not $outcomeRes.moved -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
+                # CANONR-0387: bounded retry on launch-failed (launches == 0) before firing ticket.dropped.
+                $passKey = "$repoKey`:$ticketId"
+                $retryingLaunchFail = $false
+                if ($null -eq $named -and -not $agentHeldNow -and $outcomeRes.outcome -ceq 'launch-failed' -and [int]$outcomeRes.launches -eq 0) {
+                    $prevAttempts = if ($launchFailRetries.ContainsKey($passKey)) { [int]$launchFailRetries[$passKey] } else { 0 }
+                    $nextAttempt = $prevAttempts + 1
+                    $retryPlan = Get-PqLaunchFailRetry -AttemptIndex $nextAttempt
+                    if ($retryPlan.retry) {
+                        $launchFailRetries[$passKey] = $nextAttempt
+                        $transient[$passKey] = @{ until = [DateTime]::UtcNow.AddSeconds($retryPlan.backoffSeconds); why = 'launchFailed' }
+                        $retryingLaunchFail = $true
+                        Write-Host "ticket $passKey launch failed (attempt $nextAttempt of $($retryPlan.maxRetries + 1)) - retrying in $($retryPlan.backoffSeconds) s$(if ($launchErr) { ": $(ConvertTo-PqCut $launchErr 160)" })" -ForegroundColor DarkYellow
+                    }
+                    else {
+                        $launchFailRetries.Remove($passKey)
+                    }
+                }
+                else {
+                    $launchFailRetries.Remove($passKey)
+                }
+
+                # V5: A ticket that did not move (or failed, except on limit-hit, provider-error, or bounded launch-failed retry)
+                if (-not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error') -and (-not $outcomeRes.moved -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
                     $exclude.Add("$repoKey`:$ticketId")
                     $mark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
                     if ($null -ne $mark) { $drops["$repoKey`:$ticketId"] = @{ repo = $repoKey; id = $ticketId; mark = $mark } }

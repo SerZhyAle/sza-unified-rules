@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1210.2",
-      "builtAt": "2026-12-10T20:53:33+01:00",
-      "note": "CANONR-0382, CANONR-0384, CANONR-0385: Add Wear OS listing surfaces rule and gate"
+      "version": "2026.1211.2",
+      "builtAt": "2026-12-11T15:44:23+01:00",
+      "note": "CANONR-0387, CANONR-0388, CANONR-0389, CANONR-0390, CANONR-0391, CANONR-0392: Fix pq worker state, Gemini usage and launch failures"
     }
   ]
 }

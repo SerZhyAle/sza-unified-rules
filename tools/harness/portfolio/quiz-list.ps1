@@ -233,7 +233,7 @@ foreach ($t in $sorted) {
     $items = @(Get-OpenQuizItems -Note $t.note -Updated $t.updated -Lines $lines)
     if ($t.block.state -ceq 'current') { $items += @($t.block.questions | ForEach-Object { "Q: $_" }) }
     foreach ($item in $items) {
-        if ($item -cnotmatch '^(Q|DO): (.+?)(?: \(requires a current done or dropped mark in Owner inputs\))?$') { continue }
+        if ($item -cnotmatch '^(Q|DO): (.+?)(?: \((?:requires a current done or dropped mark in Owner inputs|deferred to a later attended run[^)]*)\))?$') { continue }
         $kind = $Matches[1]; $text = ConvertTo-QuizFlatText $Matches[2]
         $key = '{0}|{1}' -f $kind, (Get-QuizShareKey $text @($idPrefixes))
         if (-not $groups.Contains($key)) { $groups[$key] = @{ kind = $kind; text = $text; rows = [ordered]@{} } }

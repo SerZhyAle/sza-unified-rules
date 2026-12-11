@@ -134,15 +134,14 @@ function Get-PqRunStats($Runs) {
     }
 }
 
-function Get-PqStatusFigures($Runs) {
+function Get-PqStatusFigures($Runs, $Events = $null) {
     $ended = [ordered]@{}
     $byAgent = [ordered]@{}
     $gates = [ordered]@{}
     foreach ($status in @('BlockQuestions', 'BlockNeedUserTest', 'BlockExternal', 'BlockByOtherTask', 'Implemented')) {
-        $gates[$status] = [ordered]@{ entered = 0; left = 0 }
+        $gates[$status] = [ordered]@{ entered = 0; left = 0; byActor = [ordered]@{} }
     }
     foreach ($row in @($Runs)) {
-        $before = [string](Get-PqValue $row 'statusBefore' '')
         $after = [string](Get-PqValue $row 'statusAfter' '')
         $agent = [string](Get-PqValue $row 'agent' '')
         if (-not $after) { $after = '(unknown)' }
@@ -152,12 +151,42 @@ function Get-PqStatusFigures($Runs) {
         if (-not $byAgent.Contains($agent)) { $byAgent[$agent] = [ordered]@{} }
         if (-not $byAgent[$agent].Contains($after)) { $byAgent[$agent][$after] = 0 }
         $byAgent[$agent][$after]++
-        # A missing endpoint cannot establish a transition.
-        if (-not $before -or $after -eq '(unknown)' -or $before -ceq $after) { continue }
-        if ($gates.Contains($after)) { $gates[$after].entered++ }
-        if ($gates.Contains($before)) { $gates[$before].left++ }
     }
-    return [ordered]@{ ended = $ended; byAgent = $byAgent; gates = $gates }
+    $transitions = @($Events | Where-Object { $null -ne $_ -and [string](Get-PqValue $_ 'ev' '') -ceq 'ticket.transition' })
+    if ($transitions.Count -gt 0) {
+        $gatesSource = 'events'
+        foreach ($e in $transitions) {
+            $d = Get-PqValue $e 'd' $null
+            $from = [string](Get-PqValue $d 'from' '')
+            $to = [string](Get-PqValue $d 'to' '')
+            $actor = [string](Get-PqValue $d 'actor' '')
+            if (-not $actor) { $actor = 'unknown' }
+            if (-not $from -or -not $to -or $from -ceq $to) { continue }
+            if ($gates.Contains($to)) {
+                $gates[$to].entered++
+                if (-not $gates[$to].byActor.Contains($actor)) { $gates[$to].byActor[$actor] = [ordered]@{ entered = 0; left = 0 } }
+                $gates[$to].byActor[$actor].entered++
+            }
+            if ($gates.Contains($from)) {
+                $gates[$from].left++
+                if (-not $gates[$from].byActor.Contains($actor)) { $gates[$from].byActor[$actor] = [ordered]@{ entered = 0; left = 0 } }
+                $gates[$from].byActor[$actor].left++
+            }
+        }
+    }
+    else {
+        $gatesSource = 'runs'
+        foreach ($row in @($Runs)) {
+            $before = [string](Get-PqValue $row 'statusBefore' '')
+            $after = [string](Get-PqValue $row 'statusAfter' '')
+            if (-not $after) { $after = '(unknown)' }
+            # A missing endpoint cannot establish a transition.
+            if (-not $before -or $after -eq '(unknown)' -or $before -ceq $after) { continue }
+            if ($gates.Contains($after)) { $gates[$after].entered++ }
+            if ($gates.Contains($before)) { $gates[$before].left++ }
+        }
+    }
+    return [ordered]@{ ended = $ended; byAgent = $byAgent; gates = $gates; gatesSource = $gatesSource }
 }
 
 function Get-PqUsageFigures($Runs) {
@@ -333,7 +362,7 @@ function Get-PqReport {
     $outcomes = [ordered]@{}
     foreach ($g in @($runs | Group-Object { [string](Get-PqValue $_ 'outcome' 'unknown') } | Sort-Object Count -Descending)) { $outcomes[$g.Name] = $g.Count }
     $report.outcomes = $outcomes
-    $report.statuses = Get-PqStatusFigures $runs
+    $report.statuses = Get-PqStatusFigures -Runs $runs -Events $events
     $report.usage = Get-PqUsageFigures $runs
     # S0037: a repository's own R0 runs, outside pq - kept apart so the pq figures above stay pq's alone.
     $monoRows = @($mono.rows)

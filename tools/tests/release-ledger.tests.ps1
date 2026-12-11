@@ -35,6 +35,55 @@
          them, history.jsonl is byte-identical, and the writer's show, the render and the portfolio reader agree.
      16. The CLI over a Play channel: probe and import print readings and write nothing - twice, with an unavailable
          response, with an empty one, and with an adapter that returns an observation anyway.
+     17. Superseded in-flight versions (CANONR-0392, RELEASE-LEDGER 0.4 rule 7): a newer pending, submitted or live event
+         retires every older in-flight version of the channel, a newer blocked or rejected one does not, two spellings of
+         one version leave one, and the history file is untouched.
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    Fast tests for the release ledger (RELEASE-LEDGER 0.2, canon S0092 and CANONR-0165): tools/harness/releases.
+
+      1. channels.json: a valid declaration reads; an unknown probe kind is kept and handled as manual; a bad key, a
+         repeated key and a channel with no package where two are declared are errors (rules 2, 3).
+      2. The schema carrier: absent and a higher minor read, a higher major is refused (section 3).
+      3. builds.json keeps one row per package, flavor and kind, sorted, and keeps fields it does not know (rules 4, 11).
+      4. history.jsonl is appended to, a missing final newline is supplied, and a bad line is skipped with a warning
+         naming its number (rule 5).
+      5. The fold: the live version is the newest live one, in flight is what is newer than it, the status prefers
+         rejected/blocked over submitted, and a withdrawn live version falls back to the earlier live one (rule 7).
+      6. Version matching across shapes: a v prefix, the MSIX remap and a Play release name.
+      7. Built, not published: a release build no channel carries is listed; one carried in flight is not; a package
+         with no channel is not.
+      8. The render is deterministic, has its sections and never holds an absolute local path (rules 9, 10).
+      9. The probe parsers over recorded channel responses: GitHub, winget, the Store, Play, Chrome, Edge, VS Code
+         and a public page - no network.
+     10. The CLI end to end with a probe stub: probe appends only what differs, a second probe writes nothing, an
+         invalid state is exit 2.
+     11. Closed since the last build (S0135): tickets at Implemented written in or after the minute of the newest
+         build are counted, an unreadable date counts, no build gives no figure, and a repository with no ledger or
+         no build says why.
+     12. Empty GitHub probe/import (S0148): New-RlProbeResult keeps an empty [object[]] under StrictMode when
+         parsers return nothing, and release-ledger probe/import exit 0 when gh release list returns [].
+     13. A Play track reading (CANONR-0165, RELEASE-LEDGER 0.2 rule 12): an edit-based response with completed,
+         inProgress, halted, draft and an unknown status keeps the exact track, release name, version codes and rollout,
+         and makes no state and no claim; an empty response gives nothing.
+     14. A Play lifecycle reading: IN_REVIEW, APPROVED_NOT_PUBLISHED, NOT_APPROVED, PUBLISHED and an unknown value are
+         kept as reported, scoped to the track and the version codes, PUBLISHED is not public serving; a missing
+         summary is no verdict.
+     15. A schema-1 history with legacy Play API rows: the production key keeps its confirmed 1.0 (also against a
+         legacy row on 1.0 itself), the tester key shows only its own confirmation, a github channel folds as without
+         them, history.jsonl is byte-identical, and the writer's show, the render and the portfolio reader agree.
+     16. The CLI over a Play channel: probe and import print readings and write nothing - twice, with an unavailable
+         response, with an empty one, and with an adapter that returns an observation anyway.
+     17. Superseded in-flight versions (CANONR-0392, RELEASE-LEDGER 0.4 rule 7): a newer pending, submitted or live event
+         retires every older in-flight version of the channel, a newer blocked or rejected one does not, two spellings of
+         one version leave one, and the history file is untouched.
+     18. pq brief: one review per channel, `(+N superseded, see pq releases)` at the end of the block; pq releases prints
+         the superseded versions on their own line.
+     19. The unbuilt backlog line of pq brief and pq status (CANONR-0392): 9 tickets absent, 10 present, the kind of the
+         newest build shown, the biggest backlog first.
+     20. pq releases -Probe (CANONR-0392): a changed, an unchanged and an unverified channel, a Play channel with the confirm
+         command, a dry run that writes nothing, and a repository whose probe fails - through the real CLI in this process.
 
     Cases 15 and 16 run the CLI in this process (the script's exit ends only the script), so the suite stays inside
     the 5 s line of the fast tier.
@@ -449,6 +498,46 @@ try {
         $r = Invoke-RlCli @{ Verb = 'probe'; RepoRoot = $repo }
         Assert-That ($r.code -eq 0 -and $r.text -match 'ignored\s+play\s+1 Play observation\(s\)' -and (Get-FileSha $histPath) -ceq $h0) "an adapter observation was written or not reported`n$($r.text)"
         Assert-That (-not (Test-Path (Join-Path $rd 'RELEASES.md'))) 'a probe that wrote nothing rendered RELEASES.md'
+    }
+    Test-Case 'superseded in-flight versions: a newer pending, submitted or live event retires the older ones' {
+        $ev = { param($d, $at, $ver, $state) Add-Line $d ('{"at":"' + $at + '","key":"github","package":"app","version":"' + $ver + '","state":"' + $state + '","source":"release"}') }
+        $d = New-Ledger $twoChannels
+        & $ev $d '2026-11-11T10:00:00+02:00' 'A' 'submitted'
+        & $ev $d '2026-11-17T10:00:00+02:00' 'B' 'blocked'
+        & $ev $d '2026-11-27T10:00:00+02:00' 'C' 'submitted'
+        & $ev $d '2026-12-07T10:00:00+02:00' 'D' 'pending'
+        $hist = Get-FileSha (Join-Path $d 'history.jsonl')
+        $s = (Get-RlSnapshot $d).channels | Where-Object key -ceq 'github'
+        Assert-That ((($s.inFlight | ForEach-Object version) -join ',') -ceq 'D') "in flight is $(($s.inFlight | ForEach-Object version) -join ',')"
+        Assert-That ((($s.superseded | ForEach-Object version) -join ',') -ceq 'C,B,A') "superseded is $(($s.superseded | ForEach-Object version) -join ',')"
+        Assert-That ($s.status -ceq 'pending' -and $s.versions.Count -eq 4) "status $($s.status), versions $($s.versions.Count)"
+        Assert-That ((Get-FileSha (Join-Path $d 'history.jsonl')) -ceq $hist) 'the fold changed the history file'
+        # a release build carried only by a superseded version is still carried (it was submitted)
+        $env:SZA_RELEASES_NOW = '2026-12-10T10:00:00+02:00'
+        Set-RlBuild -Dir $d -Build ([ordered]@{ package = 'app'; flavor = 'x64'; kind = 'release'; version = 'A'; builtAt = '2026-11-10T10:00:00+02:00' })
+        Assert-That (@((Get-RlSnapshot $d).unpublished).Count -eq 0) 'a build carried by a superseded version is listed as not published'
+        # a live event newer than all four: nothing in flight, nothing superseded (rule 7 already dropped them)
+        & $ev $d '2026-12-08T10:00:00+02:00' 'D' 'live'
+        $s = (Get-RlSnapshot $d).channels | Where-Object key -ceq 'github'
+        Assert-That (@($s.inFlight).Count -eq 0 -and @($s.superseded).Count -eq 0 -and $s.live.version -ceq 'D') 'a newer live event left something in flight or superseded'
+        # a channel whose only in-flight event is newer than live keeps it
+        $d2 = New-Ledger $twoChannels
+        & $ev $d2 '2026-11-01T10:00:00+02:00' '1.0' 'live'
+        & $ev $d2 '2026-11-05T10:00:00+02:00' '1.1' 'submitted'
+        $s2 = (Get-RlSnapshot $d2).channels | Where-Object key -ceq 'github'
+        Assert-That ((($s2.inFlight | ForEach-Object version) -join ',') -ceq '1.1' -and @($s2.superseded).Count -eq 0) 'the only in-flight version was dropped or superseded'
+        # a newer blocked or rejected event never supersedes
+        $d3 = New-Ledger $twoChannels
+        & $ev $d3 '2026-11-05T10:00:00+02:00' 'X' 'submitted'
+        & $ev $d3 '2026-11-06T10:00:00+02:00' 'Y' 'rejected'
+        $s3 = (Get-RlSnapshot $d3).channels | Where-Object key -ceq 'github'
+        Assert-That ((($s3.inFlight | ForEach-Object version) -join ',') -ceq 'Y,X' -and @($s3.superseded).Count -eq 0 -and $s3.status -ceq 'rejected') 'a rejected event superseded an older review'
+        # two spellings of one version on one day: one stays in flight
+        $d4 = New-Ledger $twoChannels
+        & $ev $d4 '2026-11-27T09:00:00+02:00' '26.1127.1135.0' 'submitted'
+        & $ev $d4 '2026-11-27T10:00:00+02:00' '26.11.27.1135' 'pending'
+        $s4 = (Get-RlSnapshot $d4).channels | Where-Object key -ceq 'github'
+        Assert-That ((($s4.inFlight | ForEach-Object version) -join ',') -ceq '26.11.27.1135' -and (($s4.superseded | ForEach-Object version) -join ',') -ceq '26.1127.1135.0') 'two spellings left two in flight'
     }
 } finally {
     $env:SZA_RELEASES_NOW = $savedNow

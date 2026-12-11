@@ -56,6 +56,8 @@ Problem, goals, constraints, open questions - **no** class names, file paths, or
 - **Authoritative record and title:** mutate status and title only through the catalog tool (`update.ps1 -Id <id> -Title "<3-8 English words, <=80 chars>"`), never by hand-editing `**Status:**` or renaming files. Archiving takes a reason (`duplicate of <id>`, `not needed: <why>`, `done in <id>`).
 - **Complexity line:** rewrite `**Complexity:**` at the spec pass starting with grade digit `0-9` (never `primitive`/`complex`/`low`/`high`; primitive rung skips reassessment unless writing a line).
 
+**Batch split:** a batch ticket over about 25-30 items of the same kind (screenshots, UI cases, bulk migrations), or across more than one device profile, is split at the spec pass into focused `Draft` tickets of that size before any item is executed - one pass that runs the whole batch hits the pass ceiling and repeats it.
+
 **Status vocabulary:** `Draft -> Approved -> Tactical -> In Progress -> Implemented -> Verified`, plus `Partial`, `Broken`, `Archived`, and `Block*` (`BlockNeedUserTest`, `BlockByOtherTask`, `BlockQuestions`, `BlockExternal`). Every `Block*` transition carries a one-line reason note; `BlockQuestions` exits only via [Quiz mode](#quiz-mode---draining-the-owners-questions). `BlockExternal` is strictly for outside parties - never for this repo, another portfolio repo (file via `spec-draft.ps1 -Project <key>` + `Blocker: <key>:<id>` -> `BlockByOtherTask`), or an owner action (`DO:` -> `BlockQuestions`). Read `## Blocked tickets` (`TASK-FLOW` rule 69) on intake, never edit `- Blocks:` lines by hand, and report freed dependents.
 
 ## Stage 2 - Plan: the tactical how
