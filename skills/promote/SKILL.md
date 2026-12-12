@@ -122,8 +122,11 @@ due, a reply or a first-post edit by forum, the go, and the release-ledger recor
 
 A request to watch forum threads for new comments or answer reader replies runs
 [references/thread-monitoring.md](references/thread-monitoring.md) and `tools/forum-thread-watcher.ps1` (or
-`PLAN/reports/watch-forum-threads.ps1` in this canon repo). Headless passes detect, update state on changes, and write
-triage drafts; factual replies on Ru-Board, 4PDA and Hsoub I/O post only from an attended signed-in Chrome session.
+`PLAN/reports/watch-forum-threads.ps1` in this canon repo). For the combined daily schedule (store reviews, ratings,
+Play crash/ANR error issues, forum threads, release probes, and external blocks), run `tools/daily-watch.ps1` (or
+`PLAN/reports/run-daily-routine.ps1`, schedulable via `tools/harness/portfolio/install-daily-routine.ps1`). Headless
+passes detect, update state on changes, and write triage drafts; factual replies on Ru-Board, 4PDA and Hsoub I/O post
+only from an attended signed-in Chrome session.
 
 ## Checklist
 

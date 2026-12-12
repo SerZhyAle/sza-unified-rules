@@ -19,7 +19,7 @@
     {"file":"SECURITY_AND_PRIVACY.md","bytes":16670,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SITE_CONFIGURATION.md","bytes":8259,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7322,"date":"2026-11-27","reason":"CANONR-0248: cite the ABOUT-PAGE contract"},
+    {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7650,"date":"2026-12-12","reason":"CANONR-0409: daily read-only store review, rating, and crash/ANR monitoring cadence in §6"},
     {"file":"TESTING_AND_QA.md","bytes":33810,"date":"2026-12-11","reason":"CANONR-0396: standing named runs in §2 and non-adb host/browser leases in §4"},
     {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}

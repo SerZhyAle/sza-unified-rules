@@ -59,6 +59,10 @@ When a user hits something you can't reproduce, a diagnostic bundle is the bridg
 - Reply to store reviews honestly: acknowledge, state the real status or caveat, never over-promise a
   fix or a date.
 - Public feedback that names a real defect becomes a ticket like any other report.
+- Monitor store reviews, ratings, and crash/ANR error reports on a regular daily cadence alongside
+  forum thread checks (`tools/store-watch.ps1` and `tools/daily-watch.ps1`): automated runs are
+  strictly read-only (detect, persist snapshots on change, surface alerts in `pq brief`) and never
+  auto-post public store replies.
 
 ## 7. What a product may count about its users
 

@@ -1,0 +1,111 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    Install (or remove) the daily scheduled watch task for store reviews/crashes, forum threads, and release probes.
+
+.DESCRIPTION
+    Registers a user-level Windows Scheduled Task that runs the daily portfolio watch routine once per day
+    at the configured local time (default 09:00), with StartWhenAvailable so a missed run executes after
+    wake/logon. Runs hidden as the current user without stealing window focus.
+
+.PARAMETER TaskName
+    The name of the scheduled task ('SZA daily watch' by default).
+
+.PARAMETER At
+    Daily local clock time in HH:mm format ('09:00' by default).
+
+.PARAMETER ScriptPath
+    Optional path to the daily routine script to execute. Defaults to `tools/daily-watch.ps1`.
+
+.PARAMETER Uninstall
+    Remove the scheduled task instead of registering it.
+
+.PARAMETER DryRun
+    Print what would run; write nothing.
+
+.PARAMETER Help
+    Print help text and exit 0.
+
+.EXAMPLE
+    pwsh -NoProfile -File install-daily-routine.ps1                # install daily at 09:00
+    pwsh -NoProfile -File install-daily-routine.ps1 -At 10:30      # install daily at 10:30
+    pwsh -NoProfile -File install-daily-routine.ps1 -Uninstall     # remove
+
+.Exit codes
+    0 the task was registered (or removed), or -DryRun printed the plan
+    1 the registration failed
+    2 invalid arguments or the task to remove was not found
+#>
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [string] $TaskName = 'SZA daily watch',
+    [string] $At = '09:00',
+    [string] $ScriptPath = '',
+    [switch] $Uninstall,
+    [switch] $DryRun,
+    [switch] $Help
+)
+
+if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($TaskName) -or $At -notmatch '^(?:[01]\d|2[0-3]):[0-5]\d$') {
+    [Console]::Error.WriteLine("install-daily-routine: invalid TaskName or -At '$At' (expected HH:mm)")
+    exit 2
+}
+
+$repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+if ([string]::IsNullOrWhiteSpace($ScriptPath)) {
+    $ScriptPath = Join-Path $repoRoot 'tools/daily-watch.ps1'
+}
+$targetScript = [IO.Path]::GetFullPath($ScriptPath)
+if (-not $Uninstall -and -not [IO.File]::Exists($targetScript)) {
+    [Console]::Error.WriteLine("install-daily-routine: target script not found ($targetScript)")
+    exit 1
+}
+
+$pwshExe = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+
+if ($Uninstall) {
+    if ($DryRun) {
+        Write-Host "install-daily-routine: -DryRun - would unregister '$TaskName'"
+        exit 0
+    }
+    try {
+        $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if (-not $existing) {
+            [Console]::Error.WriteLine("install-daily-routine: task '$TaskName' does not exist")
+            exit 2
+        }
+        $null = Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        Write-Host "install-daily-routine: task '$TaskName' removed"
+        exit 0
+    } catch {
+        [Console]::Error.WriteLine("install-daily-routine: removing '$TaskName' failed: $($_.Exception.Message)")
+        exit 1
+    }
+}
+
+$argument = "-NoProfile -WindowStyle Hidden -File `"$targetScript`" -Quiet"
+if ($DryRun) {
+    Write-Host "install-daily-routine: -DryRun - would register '$TaskName' daily at ${At}: pwsh $argument"
+    exit 0
+}
+
+try {
+    $action = New-ScheduledTaskAction -Execute $pwshExe -Argument $argument
+    $trigger = New-ScheduledTaskTrigger -Daily -At $At
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+    $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force -Description `
+        "CANONR-0409: daily read-only watch for store reviews/ratings/crashes, forum threads, release probes, and external blocks."
+    Write-Host "install-daily-routine: task '$TaskName' registered - daily at $At"
+    Write-Host "install-daily-routine: manual test run:"
+    Write-Host "  pwsh -NoProfile -File `"$targetScript`""
+    exit 0
+} catch {
+    [Console]::Error.WriteLine("install-daily-routine: registering '$TaskName' failed: $($_.Exception.Message)")
+    [Console]::Error.WriteLine("The manual form works without a task: pwsh -NoProfile -File `"$targetScript`"")
+    exit 1
+}

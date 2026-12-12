@@ -248,6 +248,12 @@ The dispatcher retains its normal locks, leases, stops and registry gates; a nam
 lines only for that ticket. Packets without a known project wait for the owner. `-MaxTickets` changes the
 cap and `-FileOnly` records the tickets for the regular queue instead. The cursor beside the spool prevents
 repeat starts, and `result.json` records each outcome; an interrupted start is not repeated automatically.
+
+`install-daily-routine.ps1` registers a daily Windows Scheduled Task (`SZA daily watch`, default `09:00` local time,
+`-DryRun` and `-Uninstall` supported) that runs `tools/daily-watch.ps1` (or a custom `-ScriptPath`): read-only store
+monitoring (`tools/store-watch.ps1` for Google Play reviews/crashes, Microsoft Store catalog ratings, VS Code
+Marketplace ratings, Chrome/Edge status), forum thread monitoring, `pq releases -Probe`, and `check-external-blocks.ps1`.
+When a run writes `<portfolioRoot>/daily-watch-state.json`, `pq brief` prints one compact `Daily watch` line.
 `pq status` shows new packets, filed tickets waiting for the drain and their oldest age.
 
 ## Remote delivery - build-deliver

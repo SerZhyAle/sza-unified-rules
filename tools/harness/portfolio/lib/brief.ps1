@@ -156,6 +156,36 @@ function Write-PqBriefPhoneInbox {
     "Phone inbox: watcher $watcher | new $($spool.waiting), processing $($spool.processing), stale $($spool.stale), oldest $($spool.oldestAge)"
 }
 
+function Format-PqDailyWatchBriefLine($State) {
+    if ($null -eq $State) { return '' }
+    $date = [string](Get-PqValue $State 'checkedDate')
+    if (-not $date) {
+        $at = [string](Get-PqValue $State 'checkedAt')
+        $date = if ($at.Length -ge 10) { $at.Substring(0, 10) } else { 'unknown' }
+    }
+    $alerts = [int](Get-PqValue $State 'alertCount')
+    $unreplied = [int](Get-PqValue $State 'unrepliedReviews')
+    $issues = [int](Get-PqValue $State 'errorIssues')
+    $forum = [int](Get-PqValue $State 'forumAlerts')
+    $errors = [int](Get-PqValue $State 'errorCount')
+    if ($alerts -eq 0 -and $unreplied -eq 0 -and $issues -eq 0 -and $forum -eq 0 -and $errors -eq 0) {
+        return "Daily watch ($date): clean"
+    }
+    $errPart = if ($errors -gt 0) { " | errors: $errors" } else { '' }
+    return "Daily watch ($date): $alerts alert(s) | store: $unreplied unreplied review(s), $issues crash/ANR issue(s) | forum: $forum alert(s)$errPart"
+}
+
+function Write-PqBriefDailyWatch {
+    try {
+        $path = Join-Path (Get-PqRoot) 'daily-watch-state.json'
+        if (-not [IO.File]::Exists($path)) { return }
+        $state = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 10
+        $line = Format-PqDailyWatchBriefLine $state
+        if ($line) { $line }
+    }
+    catch { return }
+}
+
 function Invoke-PqBrief {
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     $read = Get-PqRegistryOrFail
@@ -186,6 +216,7 @@ function Invoke-PqBrief {
     Write-PqBriefReleases $registry
     Write-PqBriefUnbuilt $registry
     Write-PqBriefPhoneInbox
+    Write-PqBriefDailyWatch
     'Collected in {0:F2} s' -f $stopwatch.Elapsed.TotalSeconds
     return 0
 }

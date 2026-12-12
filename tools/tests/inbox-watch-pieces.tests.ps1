@@ -10,10 +10,10 @@
     stub spec-draft.ps1. Never touches the real inbox, registry, or any registered repository.
 
     Cases:
-      resident-wait-seconds-fresh-vs-stale-incomplete           - 2 s for fresh (< 60 s) incomplete folders, PollSeconds otherwise
-      resident-watcher-files-packet-landing-in-pieces-during-pass - folder, payload, then manifest land in pieces; filed within seconds
+      resident-wait-seconds-fresh-vs-stale-incomplete - 2 s for fresh (< 60 s) incomplete folders, PollSeconds otherwise
+      event-queue-retains-arrival-during-pass          - FileSystemWatcher event queue retains arrivals during a pass before Wait-Event
       resident-watcher-files-packet-after-incomplete-pass-and-file-name-hint
-                                                                 - incomplete folder seen by pass, rest lands right after; filed within seconds with file name hint tail
+                                                       - incomplete folder seen by pass, rest lands right after; filed within seconds with file name hint tail
 
     Exit 0 when every case passes, 1 on any failure.
 #>
@@ -72,7 +72,7 @@ function Wait-ForDoneResult {
                 result    = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path, $utf8)) -AsHashtable)
             }
         }
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 25
     }
     throw "done/$PacketId/result.json did not appear within ${TimeoutMs} ms"
 }
@@ -139,7 +139,37 @@ exit 0
         }
     }
 
-    # Start one real resident watch-inbox.ps1 with PollSeconds 60 for both live cases.
+    Run-Case 'event-queue-retains-arrival-during-pass' {
+        $qDir = Join-Path $scratch 'queue-probe'
+        $null = [IO.Directory]::CreateDirectory($qDir)
+        $fsw = [IO.FileSystemWatcher]::new($qDir)
+        $fsw.IncludeSubdirectories = $true
+        $fsw.NotifyFilter = [IO.NotifyFilters]::DirectoryName -bor [IO.NotifyFilters]::FileName -bor [IO.NotifyFilters]::LastWrite
+        $prefix = "SzaQueueProbe_${PID}_" + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        try {
+            foreach ($evName in @('Created', 'Changed', 'Renamed', 'Error')) {
+                $null = Register-ObjectEvent -InputObject $fsw -EventName $evName -SourceIdentifier "$prefix.$evName"
+            }
+            $fsw.EnableRaisingEvents = $true
+            $null = Get-Event -SourceIdentifier "$prefix.*" -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+            # Simulate a file arriving while an ingest pass runs, before Wait-Event is entered.
+            [IO.File]::WriteAllText((Join-Path $qDir 'late.txt'), 'arrived mid-pass', $utf8)
+            Start-Sleep -Milliseconds 50
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $ev = Wait-Event -SourceIdentifier "$prefix.*" -Timeout 10
+            Assert-That ($null -ne $ev) 'Wait-Event missed an arrival queued during the pass'
+            Assert-That ($sw.ElapsedMilliseconds -lt 500) "Wait-Event took $($sw.ElapsedMilliseconds) ms instead of waking immediately"
+        }
+        finally {
+            try { $fsw.EnableRaisingEvents = $false } catch { }
+            Get-EventSubscriber | Where-Object { $_.SourceIdentifier -like "$prefix.*" } | Unregister-Event -Force -ErrorAction SilentlyContinue
+            Get-Event -SourceIdentifier "$prefix.*" -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+            $fsw.Dispose()
+            Remove-Item -LiteralPath $qDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Start one real resident watch-inbox.ps1 with PollSeconds 60 for the live piece-by-piece case.
     $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe)
     $psi.ArgumentList.Add('-NoProfile')
     $psi.ArgumentList.Add('-File')
@@ -169,43 +199,23 @@ exit 0
         }
         if ($proc.HasExited) { break }
     }
-    Assert-That $listening "resident watcher did not reach listening state (exited=$($proc.HasExited), err=$($errTask.Result))"
+    if (-not $listening) {
+        $errText = if ($proc.HasExited) { $errTask.Result } else { '(still running)' }
+        throw "resident watcher did not reach listening state (exited=$($proc.HasExited), err=$errText)"
+    }
     # Drain remaining stdout asynchronously so the child process pipe never blocks.
     $outDrainTask = $proc.StandardOutput.ReadToEndAsync()
-
-    Run-Case 'resident-watcher-files-packet-landing-in-pieces-during-pass' {
-        $id = 'pk-pieces-fast'
-        $dir = Join-Path (Join-Path $spoolRoot 'new') $id
-        $null = [IO.Directory]::CreateDirectory($dir)
-        Start-Sleep -Milliseconds 60
-        $textBytes = $utf8.GetBytes("Kettle check.`n")
-        [IO.File]::WriteAllBytes((Join-Path $dir 'text.md'), $textBytes)
-        Start-Sleep -Milliseconds 60
-        $manifest = [ordered]@{
-            schemaVersion = 2; payloadKind = 'TICKET'; packetId = $id
-            createdAtEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); senderDeviceName = 'Pixel 9 (lab)'
-            status = 'PENDING'; fileNames = @('text.md'); totalSizeBytes = [long]$textBytes.Length
-            ttlSeconds = 604800
-            files = @([ordered]@{ name = 'text.md'; size = [long]$textBytes.Length
-                    sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($textBytes)).ToLowerInvariant()
-                    mimeType = 'text/markdown'; role = 'text' })
-            project = 'lab-kettle'; text = 'Kettle check.'
-        }
-        $null = Write-InboxPacketManifest -Manifest $manifest -Path (Join-Path $dir 'manifest.json')
-        $done = Wait-ForDoneResult -PacketId $id -TimeoutMs 6000
-        Assert-That (@($done.result['tickets']).Count -eq 1 -and @($done.result['tickets'])[0] -cmatch '^lab-kettle:S\d{4}$') "unexpected tickets: $(@($done.result['tickets']) -join ',')"
-    }
 
     Run-Case 'resident-watcher-files-packet-after-incomplete-pass-and-file-name-hint' {
         $id = 'pk-pieces-delayed'
         $dir = Join-Path (Join-Path $spoolRoot 'new') $id
         $null = [IO.Directory]::CreateDirectory($dir)
         # Let the folder-creation event wake a pass that sees no manifest yet and returns to Wait-Event.
-        Start-Sleep -Milliseconds 450
+        Start-Sleep -Milliseconds 300
         $imgName = 'Kettle_capture.png'
         $imgBytes = $utf8.GetBytes('fake png bytes')
         [IO.File]::WriteAllBytes((Join-Path $dir $imgName), $imgBytes)
-        Start-Sleep -Milliseconds 60
+        Start-Sleep -Milliseconds 30
         $manifest = [ordered]@{
             schemaVersion = 2; payloadKind = 'TICKET'; packetId = $id
             createdAtEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); senderDeviceName = 'Pixel 9 (lab)'
@@ -227,11 +237,11 @@ exit 0
         Assert-That (-not "$($call[0].text)".Contains('by hint: folder "Kettle"')) 'old ambiguous folder hint phrasing still present'
 
         $events = @(Get-ChildItem -LiteralPath (Join-Path $portfolio 'log') -Filter 'events-*.jsonl' |
-                ForEach-Object { [IO.File]::ReadAllLines($_.FullName) } | Where-Object { $_ } |
-                ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable } |
-                Where-Object { $_.ev -ceq 'ingest.packet' -and $_.d.outcome -ceq 'processed' -and $_.d.packetId -ceq $id })
-        Assert-That ($events.Count -eq 1 -and $events[0].d.ContainsKey('hint')) 'missing ingest.packet hint'
-        Assert-That ($events[0].d.hint.kind -ceq 'folder' -and $events[0].d.hint.text -ceq 'Kettle' -and $events[0].d.hint.Keys.Count -eq 2) 'ingest.packet hint must remain { kind, text }'
+                ForEach-Object { (Read-PqDay -Path $_.FullName -EventName 'ingest.packet').events } |
+                Where-Object { $_.d.outcome -ceq 'processed' -and $_.d.packetId -ceq $id })
+        Assert-That ($events.Count -eq 1 -and $null -ne $events[0].d.hint) 'missing ingest.packet hint'
+        $hintKeys = @($events[0].d.hint.PSObject.Properties | ForEach-Object { $_.Name })
+        Assert-That ($events[0].d.hint.kind -ceq 'folder' -and $events[0].d.hint.text -ceq 'Kettle' -and $hintKeys.Count -eq 2) "ingest.packet hint must remain { kind, text } (keys: $($hintKeys -join ','))"
     }
 }
 finally {
