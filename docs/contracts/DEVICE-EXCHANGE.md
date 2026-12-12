@@ -45,7 +45,8 @@ readiness (`fms-lite:FMSWIN-0728` covers smoke, F7, and F1 only).
 project its registry hints name, and keeps it in triage when none or several are hinted; an explicit key is never
 overridden. `Find-InboxProjectHints` of `lib/inbox-ingest.ps1` looks for each enabled repository's GitHub slug,
 folder name, key and `aliases` (TASK-FLOW 0.63) in the words and the attachment base names, opening no attachment;
-the ticket's tail says `routed to <key> by hint: <kind> "<name>"`. A hinted ticket is not auto-run: the drain still
+the ticket's tail says `routed to <key> by hint: <kind> "<name>"` (or
+`routed to <key> by hint: file name (<kind> "<name>")` when matched in an attachment name). A hinted ticket is not auto-run: the drain still
 starts only a key the packet named. `tools/tests/inbox-route-hints.tests.ps1` 11 of 11, exit 0.
 
 ## Voice-only packets without text (2026-12-07, CANONR-0375)

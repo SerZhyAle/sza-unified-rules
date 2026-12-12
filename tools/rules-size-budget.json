@@ -12,7 +12,7 @@
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":28471,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"PROMOTION.md","bytes":28927,"date":"2026-12-05","reason":"CANONR-0343: claim check at the released tag, AI marking only where the venue asks, venue-guideline re-read, moved-post signal and refused-venue rules"},
+    {"file":"PROMOTION.md","bytes":30253,"date":"2026-12-12","reason":"CANONR-0404: standing factual-reply authority on agent-allowed forums in §1 rule 9 and thread-monitoring pointer"},
     {"file":"README.md","bytes":14889,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"RELEASE_AND_DISTRIBUTION.md","bytes":39167,"date":"2026-12-11","reason":"CANONR-0395: per-section device-walk diff reuse, string-key scoping, prior-validity rule, and Wear round AVD check"},
     {"file":"REPOSITORY_LAYOUT.md","bytes":17298,"date":"2026-11-27","reason":"CANONR-0244: public vs local repository contents boundary (REPO-LAYOUT 0.12 rule 8)"},
@@ -21,7 +21,7 @@
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7322,"date":"2026-11-27","reason":"CANONR-0248: cite the ABOUT-PAGE contract"},
     {"file":"TESTING_AND_QA.md","bytes":33810,"date":"2026-12-11","reason":"CANONR-0396: standing named runs in §2 and non-adb host/browser leases in §4"},
-    {"file":"UI_UX.md","bytes":20164,"date":"2026-11-27","reason":"CANONR-0248: cite the ABOUT-PAGE contract"},
+    {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}
   ]
 }

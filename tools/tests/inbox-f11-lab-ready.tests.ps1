@@ -225,6 +225,8 @@ exit 0
     Run-Case 'f11-04-attachment-alias-via-watch-once' {
         $res = Get-DoneResult 'f11-alias'
         Assert-That (@($res['tickets'])[0] -cmatch '^lab-a:S\d{4}$') "tickets: $(@($res['tickets']) -join ',')"
+        $call = @($calls | Where-Object { $_.dedup -cmatch '\bf11-alias\b' })
+        Assert-That ($call.Count -eq 1 -and "$($call[0].text)".Contains('routed to lab-a by hint: file name (alias "LabApp-logs")')) 'ticket tail missing file name alias hint'
         $ev = @($events | Where-Object { $_.d.packetId -ceq 'f11-alias' })
         Assert-That ($ev.Count -eq 1 -and $ev[0].d.ContainsKey('hint') -and $ev[0].d.hint.kind -ceq 'alias' -and $ev[0].d.hint.text -ceq 'LabApp-logs') 'attachment alias hint missing'
     }

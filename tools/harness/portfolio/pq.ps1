@@ -1316,6 +1316,10 @@ function Invoke-PqReleases {
             '  {0,-14} {1,-8} {2}' -f $c.key, $c.package, (Format-PqReleaseChannel $c)
             $sup = Format-PqReleaseSuperseded $c
             if ($sup) { '  {0,-14} {1,-8} {2}' -f '', '', $sup }
+            foreach ($t in @($x.threads | Where-Object { $_.key -ceq $c.key -and $_.package -ceq $c.package })) {
+                $line = Format-PqThreadLine $t
+                if ($line) { '  {0,-14} {1,-8} {2}' -f '', '', $line }
+            }
         }
         foreach ($u in @($x.unpublished)) { '  built, not published: {0}/{1} {2} ({3})' -f $u.package, $u.flavor, $u.version, (Format-RlDay $u.builtAt) }
         foreach ($w in @($x.warnings)) { '  warning: {0}' -f $w }

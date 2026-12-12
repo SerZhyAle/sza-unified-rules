@@ -219,6 +219,8 @@ principles.
   manifest with their hashes. A store or season never gets a different drawing; an edition differs by colour or badge.
 - **The store icon is the installed icon.** What the user tapped in Play, the Microsoft Store or a marketplace is what
   they then find on the device.
+- **A watch face shows whose it is.** It draws the product's mark on its default state, and its preview and icons are
+  captured with that mark, so two products' faces are told apart while choosing (`PRODUCT-IDENTITY` section 14).
 - **A store screenshot is as honest as a help screenshot.** Taken by a script from the real build, in the listing's
   language, regenerated, never edited; so the glyphs in it are the ones the build ships.
 - **A help page shows the product and the glyphs.** Its title carries the product's picture, and an element that has a

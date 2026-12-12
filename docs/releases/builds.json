@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1212.1",
-      "builtAt": "2026-12-12T00:58:16+01:00",
-      "note": "CANONR-0393, CANONR-0394, CANONR-0395, CANONR-0396, CANONR-0397, CANONR-0398, CANONR-0399, CANONR-0400, CANONR-0401, CANONR-0402, CANONR-0403: Approve canon contracts and redeploy"
+      "version": "2026.1212.2",
+      "builtAt": "2026-12-12T02:30:44+01:00",
+      "note": "CANONR-0404, CANONR-0405, CANONR-0406, CANONR-0408: Monitor forum threads and reply to comments"
     }
   ]
 }

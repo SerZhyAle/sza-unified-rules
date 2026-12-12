@@ -18,7 +18,7 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
         $path = [string](Get-PqValue $repo 'path')
         $row = [ordered]@{
             key = $o.key; rank = $o.rank; path = $path; dir = $null; hasLedger = $false; error = $null
-            builds = @(); lastBuild = $null; channels = @(); unpublished = @(); events = 0; warnings = @()
+            builds = @(); lastBuild = $null; channels = @(); threads = @(); unpublished = @(); events = 0; warnings = @()
         }
         try {
             if (-not [IO.Directory]::Exists($path)) { throw "the repository path does not exist" }
@@ -32,6 +32,7 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
                 $row.channels = [object[]]@($snap.channels | ForEach-Object {
                         [pscustomobject]@{ key = $_.key; channel = $_.channel; kind = $_.kind; package = $_.package; title = $_.title; status = $_.status; live = $_.live; inFlight = [object[]]$_.inFlight; superseded = [object[]]@(Get-RlProp $_ 'superseded' | Where-Object { $null -ne $_ }); events = $_.events; legacyApi = $_.legacyApi }
                     })
+                $row.threads = [object[]]@(Get-PqThreadUpdates -Repo $o.key -Channels $row.channels)
                 $row.unpublished = [object[]]$snap.unpublished
                 $row.events = $snap.events
                 $row.warnings = [object[]]$snap.warnings
@@ -76,6 +77,61 @@ function Format-PqReleaseChannel($C) {
     $legacy = [int](Get-RlProp $C 'legacyApi')
     if ($legacy -gt 0) { $parts.Add("$legacy legacy Play API row(s) not counted") }
     return ($parts -join '; ')
+}
+
+# ---- forum threads that fell behind a release (CANONR-0406, PROMOTION section 1 rule 7) ----
+
+function Get-PqThreadUpdates {
+    # One row per forum thread of a repository: a channel whose key is 'forum' or starts with 'forum-' (a naming
+    # convention of this reader, not a RELEASE-LEDGER field). The version the thread names is the channel's live version;
+    # the public one is the newest live version of a github channel of the same package, where the thread's files come
+    # from. state: current; waiting (behind, but its last post is younger than one calendar month); due; unknown (no
+    # post recorded, or no live github version to compare with), with the reason in why.
+    param([Parameter(Mandatory)][string]$Repo, [AllowEmptyCollection()][object[]]$Channels = @())
+    $now = ConvertTo-RlInstant (Get-RlNow)
+    foreach ($c in @($Channels | Where-Object { [string]$_.key -cmatch '^forum(-|$)' })) {
+        $row = [ordered]@{
+            repo = $Repo; key = [string]$c.key; package = [string]$c.package; state = 'unknown'; why = ''
+            posted = ''; postedAt = ''; public = ''; dueOn = ''; url = ''
+        }
+        $public = @($Channels | Where-Object { [string]$_.kind -ceq 'github' -and [string]$_.package -ceq $row.package -and $null -ne $_.live } |
+                Sort-Object -Property @{ Expression = { (ConvertTo-RlInstant ([string]$_.live.at)).UtcTicks } } -Descending | Select-Object -First 1)
+        if ($public.Count -gt 0) { $row.public = [string]$public[0].live.version }
+        if ($null -eq $c.live) { $row.why = 'no post recorded' }
+        else {
+            $row.posted = [string]$c.live.version
+            $row.postedAt = [string]$c.live.at
+            $row.url = [string](Get-RlProp $c.live 'url')
+            $due = (ConvertTo-RlInstant $row.postedAt).AddMonths(1)
+            if (-not $row.public) { $row.why = "no live github version of package $($row.package)" }
+            elseif (Test-RlVersionMatch $row.posted $row.public) { $row.state = 'current' }
+            else {
+                $row.dueOn = $due.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+                $row.state = if ($now.Date -ge $due.Date) { 'due' } else { 'waiting' }
+            }
+        }
+        [pscustomobject]$row
+    }
+}
+
+function Format-PqThreadLine {
+    # One thread as pq releases prints it under its channel; '' when the thread names the public version.
+    param([Parameter(Mandatory)]$Thread)
+    switch ($Thread.state) {
+        'due' { return "thread update due since $($Thread.dueOn): $($Thread.public) is public" }
+        'waiting' { return "thread update due on $($Thread.dueOn): $($Thread.public) is public" }
+        'unknown' { return "thread not compared: $($Thread.why)" }
+    }
+    return ''
+}
+
+function Get-PqThreadBriefLines {
+    # The due threads of a Get-PqReleases result for pq brief; nothing at all when none is due.
+    param([Parameter(Mandatory)]$Releases)
+    $due = @(@($Releases.repos) | ForEach-Object { Get-RlProp $_ 'threads' } | Where-Object { $null -ne $_ -and $_.state -ceq 'due' })
+    if ($due.Count -eq 0) { return }
+    "Forum threads due for an update: $($due.Count)"
+    foreach ($t in $due) { "  $($t.repo)/$($t.key) | $($t.posted) -> $($t.public), last post $(Format-RlDay $t.postedAt)" }
 }
 
 # ---- the superseded list, the unbuilt backlog and the probe sweep (CANONR-0392, RELEASE-LEDGER 0.4) ----

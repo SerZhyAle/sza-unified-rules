@@ -34,6 +34,9 @@
 #                                         A missing manifest or unsynced declared payload waits (up to the sync
 #                                         grace window for payloads, or until Remove-InboxIncompletePackets collects
 #                                         manifest-less folders); an invalid manifest is claimed after one minute.
+#   Get-InboxResidentWaitSeconds -Packets -PollSeconds [-IncompletePollSeconds] [-FreshSeconds]
+#                                         resident wait timeout (CANONR-0407): 2 s while a fresh (< 60 s)
+#                                         incomplete packet sits in new/, else PollSeconds (60 s Drive guarantee).
 #   Remove-InboxIncompletePackets -Root [-MaxAgeSeconds] -> @{ removed; failed }
 #                                         S0085, once per watcher pass: removes a new\ folder with no manifest.json
 #                                         that nothing in it has written to for 7 days, with its attempts sidecar.
@@ -238,6 +241,37 @@ function Get-InboxPacketNewestWriteUtc([string]$Path) {
         foreach ($t in @($entry.LastWriteTimeUtc, $entry.CreationTimeUtc)) { if ($t -gt $newest) { $newest = $t } }
     }
     return $newest
+}
+
+# Next resident wait timeout (CANONR-0407): returns $PollSeconds (60 s Drive guarantee) when idle or when
+# remaining incomplete folders are older than $FreshSeconds (so an abandoned 7-day folder never busy-polls),
+# and min($IncompletePollSeconds, $PollSeconds) (2 s) while a fresh manifest-less or partial-payload folder
+# is actively landing in new/.
+function Get-InboxResidentWaitSeconds {
+    param(
+        [AllowEmptyCollection()]$Packets = @(),
+        [int]$PollSeconds = 60,
+        [int]$IncompletePollSeconds = 2,
+        [int]$FreshSeconds = 60
+    )
+    if ($PollSeconds -lt 1) { $PollSeconds = 1 }
+    if ($IncompletePollSeconds -lt 1) { $IncompletePollSeconds = 1 }
+    $shortWait = [Math]::Min($IncompletePollSeconds, $PollSeconds)
+    $incomplete = @($Packets | Where-Object { $null -ne $_ -and -not $_.manifestReady })
+    if ($incomplete.Count -eq 0) { return $PollSeconds }
+    $nowUtc = [DateTime]::UtcNow
+    foreach ($p in $incomplete) {
+        $dir = [string]$p.path
+        if ([string]::IsNullOrWhiteSpace($dir) -or -not [IO.Directory]::Exists($dir)) { continue }
+        try {
+            $newestUtc = Get-InboxPacketNewestWriteUtc $dir
+            if (($nowUtc - $newestUtc).TotalSeconds -lt $FreshSeconds) { return $shortWait }
+        }
+        catch {
+            return $shortWait
+        }
+    }
+    return $PollSeconds
 }
 
 # INBOX-PACKET section 2.3 / DEVICE-EXCHANGE item FD: a packet folder in new/ with no manifest.json that nothing has

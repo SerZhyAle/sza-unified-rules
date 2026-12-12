@@ -12,6 +12,9 @@
       3. pq releases -Probe: a changed, an unchanged and an unverified channel, a Play channel with the exact confirm
          command (RELEASE-LEDGER rule 12), a dry run that writes nothing, a second sweep that changes nothing, and a
          repository whose probe fails - through the real release-ledger CLI in this process with a stubbed channel.
+      4. Forum threads (CANONR-0406): a 'forum-' channel is compared with the live github version of its package -
+         waiting the day before a month has passed, due on the day, current, no post recorded, no github version; only a
+         due thread reaches pq brief, and a store version newer than the github one is not the public version.
 
     Takes -KeepScratch to leave the throwaway folder for inspection.
 #>
@@ -170,6 +173,34 @@ try {
         # the parser alone: a channel the probe printed nothing for is unverified, never unchanged
         $parsed = @(ConvertFrom-PqProbeOutput -Lines @('same        a              1.0 live') -Channels @([pscustomobject]@{ key = 'a'; kind = 'github' }, [pscustomobject]@{ key = 'b'; kind = 'github' }))
         Assert-That ($parsed[0].result -ceq 'unchanged' -and $parsed[1].result -ceq 'unverified') 'the parser folded a silent channel as unchanged'
+    }
+
+    Test-Case 'forum threads: current, waiting, due after one month, no post, no public version' {
+        $repo = Join-Path $scratch 'thread-repo'
+        $rd = Join-Path $repo 'docs/releases'
+        New-Item -ItemType Directory -Path $rd -Force | Out-Null
+        $key = { param($k, $p) "{`"key`":`"$k`",`"channel`":`"manual`",`"package`":`"$p`"}" }
+        [IO.File]::WriteAllText((Join-Path $rd 'channels.json'), ('{"schema":"1","packages":[{"id":"app"},{"id":"bare"}],"channels":[{"key":"github","channel":"github","package":"app","repo":"o/r"},{"key":"store","channel":"msstore","package":"app"},' +
+                ((@((& $key 'forum-old' 'app'), (& $key 'forum-same' 'app'), (& $key 'forum-empty' 'app'), (& $key 'forum-bare' 'bare'), (& $key 'forumlike' 'app'))) -join ',') + ']}'))
+        Add-Line $rd '{"at":"2026-12-11T20:00:00+01:00","key":"github","package":"app","version":"2.61.2111.238","state":"live","source":"release"}'
+        Add-Line $rd '{"at":"2026-12-12T20:00:00+01:00","key":"store","package":"app","version":"9.9","state":"live","source":"release"}'
+        Add-Line $rd '{"at":"2026-12-04T19:21:00+01:00","key":"forum-old","package":"app","version":"2.61.2040.130","state":"live","source":"manual","url":"https://f.example/t#1"}'
+        Add-Line $rd '{"at":"2026-10-01T10:00:00+01:00","key":"forum-same","package":"app","version":"v2.61.2111.238","state":"live","source":"manual"}'
+        Add-Line $rd '{"at":"2026-10-01T10:00:00+01:00","key":"forum-bare","package":"bare","version":"1.0","state":"live","source":"manual"}'
+        Add-Line $rd '{"at":"2026-10-01T10:00:00+01:00","key":"forumlike","package":"app","version":"1.0","state":"live","source":"manual"}'
+        $reg = [pscustomobject]@{ repos = @([pscustomobject]@{ key = 'p'; path = $repo }) }
+        $at = { param($now) $env:SZA_RELEASES_NOW = $now; $r = Get-PqReleases $reg -ChannelsOnly; $m = @{}; foreach ($t in $r.repos[0].threads) { $m[$t.key] = $t }; [pscustomobject]@{ map = $m; brief = @(Get-PqThreadBriefLines $r) } }
+        $before = & $at '2027-01-03T23:00:00+01:00'
+        Assert-That ($before.map.Count -eq 4 -and -not $before.map.ContainsKey('forumlike')) "threads: $(@($before.map.Keys) -join ',')"
+        Assert-That ($before.map['forum-old'].state -ceq 'waiting' -and $before.map['forum-old'].dueOn -ceq '2027-01-04') "the day before: $($before.map['forum-old'].state) $($before.map['forum-old'].dueOn)"
+        Assert-That ((Format-PqThreadLine $before.map['forum-old']) -ceq 'thread update due on 2027-01-04: 2.61.2111.238 is public') "waiting line: $(Format-PqThreadLine $before.map['forum-old'])"
+        Assert-That ($before.brief.Count -eq 0) "nothing is due, the brief printed: $($before.brief -join ' / ')"
+        $after = & $at '2027-01-04T08:00:00+01:00'
+        Assert-That ($after.map['forum-old'].state -ceq 'due' -and $after.map['forum-old'].url -ceq 'https://f.example/t#1') "one month later: $($after.map['forum-old'].state)"
+        Assert-That ($after.brief.Count -eq 2 -and $after.brief[1] -ceq '  p/forum-old | 2.61.2040.130 -> 2.61.2111.238, last post 2026-12-04') "brief: $($after.brief -join ' / ')"
+        Assert-That ($after.map['forum-same'].state -ceq 'current' -and (Format-PqThreadLine $after.map['forum-same']) -ceq '') 'a thread with the public version is not current'
+        Assert-That ($after.map['forum-empty'].state -ceq 'unknown' -and $after.map['forum-empty'].why -ceq 'no post recorded') "no post: $($after.map['forum-empty'].why)"
+        Assert-That ($after.map['forum-bare'].state -ceq 'unknown' -and $after.map['forum-bare'].why -match 'package bare') "no github channel: $($after.map['forum-bare'].why)"
     }
 } finally {
     $env:SZA_RELEASES_NOW = $savedNow

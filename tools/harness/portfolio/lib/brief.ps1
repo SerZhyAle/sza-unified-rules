@@ -118,7 +118,9 @@ function Get-PqBriefReleaseLines($Releases) {
 }
 
 function Write-PqBriefReleases($Registry) {
-    Get-PqBriefReleaseLines (Get-PqReleases $Registry -ChannelsOnly)
+    $releases = Get-PqReleases $Registry -ChannelsOnly
+    Get-PqBriefReleaseLines $releases
+    Get-PqThreadBriefLines $releases
 }
 
 # CANONR-0392: repositories with 10 or more Implemented tickets since their last recorded build, one line, or nothing.

@@ -12,8 +12,10 @@
     On start it re-scans processing/ (crash recovery): a packet whose result.json is already there is finished
     into done/, a claim whose process is gone and whose heartbeat (claim.json: pid, host, startedAt, updatedAt)
     is older than the lease window (45 minutes, the ticket-lease liveness rule) is re-queued to new/, and a live
-    claim is left alone. Then it watches new/ with a FileSystemWatcher and a 60-second polling fallback (Drive
-    for desktop sync raises no event the watcher can trust; the interval mirrors the queue poll) - a folder with
+    claim is left alone. Then it watches new/ with a continuously registered FileSystemWatcher event queue (no events
+    are lost while a pass runs) and a 60-second polling fallback (Drive for desktop sync raises no event the watcher
+    can trust; the interval mirrors the queue poll), repeating after 2 seconds while a fresh incomplete folder is
+    actively landing - a folder with
     a complete manifest.json is claimed atomically (renamed into processing/) and ingested: a valid TICKET
     packet becomes a Draft ticket through spec-draft.ps1 in the named project, in each of projects[] cross-linked,
     or in canon; a refusal lands the packet in failed/ with reason.json, a transient failure is retried with the
@@ -142,8 +144,10 @@ try {
         $collected = Remove-InboxIncompletePackets -Root $root
         foreach ($g in @($collected.removed)) { Write-Host "watch-inbox: removed incomplete packet $($g.packetId) - no manifest.json and idle for $($g.age); the upload never finished" }
         foreach ($g in @($collected.failed)) { Write-Host "watch-inbox: could not remove an incomplete packet$(if ($g.packetId) { " $($g.packetId)" }) - $($g.message)" }
+        $lastNew = @()
         while ($true) {
-            $pending = @(Get-InboxNewPackets -Root $root | Where-Object { $_.manifestReady -and $_.retryReady })
+            $lastNew = @(Get-InboxNewPackets -Root $root)
+            $pending = @($lastNew | Where-Object { $_.manifestReady -and $_.retryReady })
             $claimed = 0
             foreach ($p in $pending) {
                 $claim = Claim-InboxPacket -Root $root -PacketId $p.packetId -Attempts $p.attempts
@@ -173,28 +177,47 @@ try {
             }
             if ($claimed -eq 0) { break }
         }
-        return $decided
+        return @{ decided = $decided; remaining = $lastNew }
     }
 
-    $null = Invoke-WatchInboxPass
     if ($Once) {
+        $null = Invoke-WatchInboxPass
         Write-Host ("watch-inbox: one pass done in {0:N0} ms -> {1}" -f $sw.ElapsedMilliseconds, $root)
         exit 0
     }
 
-    # ---- the resident loop: a FileSystemWatcher wakes the poll early; the 60 s timeout IS the fallback poll ----
-    $fsWatcher = [IO.FileSystemWatcher]::new((Join-Path $root 'new'))
+    # ---- the resident loop: continuous FileSystemWatcher event queue (no lost events during a pass), 2 s
+    # recheck while a fresh incomplete folder is landing, and the 60 s fallback poll for Drive ----
+    $newDir = Join-Path $root 'new'
+    $fsWatcher = [IO.FileSystemWatcher]::new($newDir)
     $fsWatcher.IncludeSubdirectories = $true
+    $fsWatcher.InternalBufferSize = 65536
     $fsWatcher.NotifyFilter = [IO.NotifyFilters]::DirectoryName -bor [IO.NotifyFilters]::FileName -bor [IO.NotifyFilters]::LastWrite
+    $watchPrefix = "SzaInboxWatch_${PID}_" + [guid]::NewGuid().ToString('N').Substring(0, 8)
     try {
+        foreach ($eventName in @('Created', 'Changed', 'Renamed', 'Error')) {
+            $null = Register-ObjectEvent -InputObject $fsWatcher -EventName $eventName -SourceIdentifier "$watchPrefix.$eventName"
+        }
+        $fsWatcher.EnableRaisingEvents = $true
+        Write-Host "watch-inbox: listening on $newDir (poll ${PollSeconds}s)"
         while ($true) {
-            $null = Invoke-WatchInboxPass
-            $change = $fsWatcher.WaitForChanged([IO.WatcherChangeTypes]::Created -bor [IO.WatcherChangeTypes]::Renamed -bor [IO.WatcherChangeTypes]::Changed, $PollSeconds * 1000)
-            # One quiet poll: DistinctLastWriteWithinSizeSpan of Drive means a long upload is still landing; the
-            # next pass sees the completed manifest and claims it. The poll, not the event, is the guarantee.
+            # Barrier before scan: clear already-queued events so only arrivals during or after the pass wake the next wait.
+            $null = Get-Event -SourceIdentifier "$watchPrefix.*" -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+            $pass = Invoke-WatchInboxPass
+            $waitSeconds = Get-InboxResidentWaitSeconds -Packets $pass.remaining -PollSeconds $PollSeconds
+            $ev = Wait-Event -SourceIdentifier "$watchPrefix.*" -Timeout $waitSeconds
+            if ($null -ne $ev) {
+                $null = Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 150
+            }
         }
     }
-    finally { $fsWatcher.Dispose() }
+    finally {
+        try { $fsWatcher.EnableRaisingEvents = $false } catch { }
+        Get-EventSubscriber | Where-Object { $_.SourceIdentifier -like "$watchPrefix.*" } | Unregister-Event -Force -ErrorAction SilentlyContinue
+        Get-Event -SourceIdentifier "$watchPrefix.*" -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+        $fsWatcher.Dispose()
+    }
 }
 catch {
     $after = $sw.Elapsed.TotalSeconds.ToString('0.0')

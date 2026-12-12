@@ -33,7 +33,8 @@
 #                            back in targets as 'canon' (owner choice 3(b): nothing is lost, the phone's stale
 #                            projects.json must not eat a ticket) and in unknown (what the ticket's tail quotes).
 #                            Neither field: the one project Find-InboxProjectHints names (hint = @{ key; kind;
-#                            text }, quoted in the ticket's tail), else canon with hint $null.
+#                            text; source }, quoted in the ticket's tail; ingest.packet keeps { kind, text }),
+#                            else canon with hint $null.
 #   Find-InboxProjectHints -Registry [-Words] [-FileNames]  every enabled, non-triage repository whose GitHub
 #                            slug, folder name, key or alias stands whole in the words or an attachment's name.
 #   Test-InboxProjectAcceptsAttach -RepoPath   whether the project's capture path (its own
@@ -232,8 +233,9 @@ function Test-InboxNameInText {
 
 # DEVICE-EXCHANGE item HM: the projects a packet that names none is about. One entry per enabled repository whose
 # GitHub slug, folder name, key or alias (TASK-FLOW rule 41) stands in the words or in an attachment's base name;
-# the triage project is never one. Only names are read - no attachment is opened. -> @{ key; kind; text }, text in
-# the registry's spelling (TASK-FLOW rule 56: no packet words in the event log).
+# the triage project is never one. Only names are read - no attachment is opened. -> @{ key; kind; text; source },
+# source = 'text' | 'fileName' (words take precedence over file names), text in the registry's spelling
+# (TASK-FLOW rule 56: no packet words in the event log).
 function Find-InboxProjectHints {
     param(
         $Registry,
@@ -254,16 +256,31 @@ function Find-InboxProjectHints {
             @{ kind = 'key'; text = $key }
             foreach ($a in @(Get-PqValue $r 'aliases')) { if ($a -is [string]) { @{ kind = 'alias'; text = $a.Trim() } } }
         )
-        foreach ($n in $names) {
-            $name = [string]$n.text
-            if ([string]::IsNullOrWhiteSpace($name)) { continue }
-            $found = Test-InboxNameInText -Name $name -Text $Words
-            foreach ($s in $stems) {
-                if ($found) { break }
-                $found = Test-InboxNameInText -Name $name -Text $s -FileName
+        $match = $null
+        if (-not [string]::IsNullOrWhiteSpace($Words)) {
+            foreach ($n in $names) {
+                $name = [string]$n.text
+                if ([string]::IsNullOrWhiteSpace($name)) { continue }
+                if (Test-InboxNameInText -Name $name -Text $Words) {
+                    $match = @{ key = $key; kind = [string]$n.kind; text = $name; source = 'text' }
+                    break
+                }
             }
-            if ($found) { $hints.Add(@{ key = $key; kind = [string]$n.kind; text = $name }); break }
         }
+        if ($null -eq $match -and $stems.Count -gt 0) {
+            foreach ($n in $names) {
+                $name = [string]$n.text
+                if ([string]::IsNullOrWhiteSpace($name)) { continue }
+                foreach ($s in $stems) {
+                    if (Test-InboxNameInText -Name $name -Text $s -FileName) {
+                        $match = @{ key = $key; kind = [string]$n.kind; text = $name; source = 'fileName' }
+                        break
+                    }
+                }
+                if ($null -ne $match) { break }
+            }
+        }
+        if ($null -ne $match) { $hints.Add($match) }
     }
     return @($hints)
 }
@@ -603,7 +620,15 @@ function Invoke-InboxIngestPacket {
         else { return (& $retry "the registry has no path for $key" 'Cannot safely deduplicate without the project path') }
 
         $notes = [Collections.Generic.List[string]]::new()
-        if ($null -ne $targets.hint) { $notes.Add("routed to $key by hint: $($targets.hint.kind) `"$($targets.hint.text)`"") }
+        if ($null -ne $targets.hint) {
+            $hintSource = [string](Get-PqValue $targets.hint 'source' '')
+            if ($hintSource -ceq 'fileName') {
+                $notes.Add("routed to $key by hint: file name ($($targets.hint.kind) `"$($targets.hint.text)`")")
+            }
+            else {
+                $notes.Add("routed to $key by hint: $($targets.hint.kind) `"$($targets.hint.text)`"")
+            }
+        }
         if (@($targets.unknown).Count -gt 0) {
             $quoted = (@($targets.unknown) | ForEach-Object { "'$_'" }) -join ', '
             $one = (@($targets.unknown).Count -eq 1)

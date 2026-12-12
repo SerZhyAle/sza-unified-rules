@@ -277,9 +277,10 @@ forwarder exists.
 
 1. `init` writes a starter `docs/releases/channels.json` from the stamp's `channels` (it never overwrites one). Fill
    each channel's public identity - the GitHub `repo`, the winget `id`, the Store's twelve-character `storeId`, the Play
-   `id` and `track`, the Chrome and Edge item ids, the VS Code `publisher.name`, a forum or VR-store `url` (with a
+   `id` and `track`, the Chrome and Edge item ids, the VS Code `publisher.name`, a VR-store `url` (with a
    `pattern` when the page shows the version) - and split `app` into one package per installable unit (phone, wear,
-   watch face, browser extension).
+   watch face, browser extension). A forum topic of the product is a `manual` channel with a `forum-<venue>` key
+   ([thread-updates.md](../promote/references/thread-updates.md) section 5).
 2. Hook the build: the last step of every successful build script, a test build included, calls `build -Package
    -Kind release|test|debug -Version [-Flavor] [-Artifact]` and reports, never fails, on a non-zero exit.
 3. `import`, then `probe`: the past publications from the automatic sources, then the current state. Read both

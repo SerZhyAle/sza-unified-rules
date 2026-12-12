@@ -110,7 +110,8 @@ A name is found whole, ignoring letter case, with `_`, `-` and a space read as o
 file name, `_`, `-` and a space end a name, so an alias also matches as a file-name prefix.
 
 Exactly one repository hinted: the ticket is filed there, and its tail says
-`routed to <key> by hint: <kind> "<name>"`. None or several: the ticket is filed in `canon` for
+`routed to <key> by hint: <kind> "<name>"`, or `routed to <key> by hint: file name (<kind> "<name>")`
+when matched in an attachment name. None or several: the ticket is filed in `canon` for
 triage, as before. A packet with `project` or `projects` is never placed by hint. A hinted ticket
 is not auto-run by the drain.
 

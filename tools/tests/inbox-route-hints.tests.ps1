@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     CANONR-0388 (DEVICE-EXCHANGE item HM, TASK-FLOW 0.63): a TICKET packet that names no project is filed into the
@@ -99,10 +99,14 @@ $registry = $read.registry
 function Get-Route([string]$Words = '', [string[]]$FileNames = @(), [hashtable]$Manifest = @{ project = $null }) {
     return Get-InboxIngestTargets -Manifest $Manifest -Registry $registry -Words $Words -FileNames $FileNames
 }
-function Assert-Hinted($Route, [string]$Key, [string]$Kind) {
+function Assert-Hinted($Route, [string]$Key, [string]$Kind, [string]$Source = '') {
     $got = @($Route.targets) -join ','
     Assert-That ($got -ceq $Key) "routed to '$got', expected '$Key'"
     Assert-That ($null -ne $Route.hint -and $Route.hint.kind -ceq $Kind) "hint kind was '$(if ($Route.hint) { $Route.hint.kind })', expected '$Kind'"
+    if ($Source) {
+        $gotSrc = [string]$Route.hint.source
+        Assert-That ($gotSrc -ceq $Source) "hint source was '$gotSrc', expected '$Source'"
+    }
 }
 function Assert-Triage($Route) {
     $got = @($Route.targets) -join ','
@@ -134,22 +138,23 @@ try {
     Assert-That ([bool]$read.ok) "the fixture registry is invalid: $(@($read.errors | ForEach-Object { $_.message }) -join '; ')"
 
     Run-Case 'github-slug' {
-        Assert-Hinted (Get-Route 'GitHub (SerZhyAle/KnC): 6 failed runs on main') 'knc' 'slug'
-        Assert-Hinted (Get-Route 'see https://github.com/serzhyale/KNC/actions') 'knc' 'slug'
+        Assert-Hinted (Get-Route 'GitHub (SerZhyAle/KnC): 6 failed runs on main') 'knc' 'slug' 'text'
+        Assert-Hinted (Get-Route 'see https://github.com/serzhyale/KNC/actions') 'knc' 'slug' 'text'
     }
     Run-Case 'repository-folder-name' {
-        Assert-Hinted (Get-Route 'GitHub CI (FastMediaSorter_mob_v2, main 868af80): 5 runs failed') 'fms-a' 'folder'
-        Assert-Hinted (Get-Route 'Tourist mob. Установил из магазина') 'travel' 'folder'
+        Assert-Hinted (Get-Route 'GitHub CI (FastMediaSorter_mob_v2, main 868af80): 5 runs failed') 'fms-a' 'folder' 'text'
+        Assert-Hinted (Get-Route 'Tourist mob. Установил из магазина') 'travel' 'folder' 'text'
     }
     Run-Case 'key-with-separators-folded' {
-        Assert-Hinted (Get-Route 'Fms_a циферблат. Когда я назначаю на область показывать дату') 'fms-a' 'key'
-        Assert-Hinted (Get-Route 'перепубликация каналов (FMS-A)') 'fms-a' 'key'
+        Assert-Hinted (Get-Route 'Fms_a циферблат. Когда я назначаю на область показывать дату') 'fms-a' 'key' 'text'
+        Assert-Hinted (Get-Route 'перепубликация каналов (FMS-A)') 'fms-a' 'key' 'text'
     }
     Run-Case 'attachment-alias' {
-        Assert-Hinted (Get-Route 'Аудо' @('Screenshot_20261205_223734_Fast Media Sorter & Organizer.png')) 'fms-a' 'alias'
+        Assert-Hinted (Get-Route 'Аудо' @('Screenshot_20261205_223734_Fast Media Sorter & Organizer.png')) 'fms-a' 'alias' 'fileName'
     }
     Run-Case 'attachment-alias-prefix' {
-        Assert-Hinted (Get-Route 'Ошибки в логах' @('FastMediaSorter-logs-2.61.2090.843-NoLegal-DEBUG-20261210-101928.zip')) 'fms-a' 'alias'
+        Assert-Hinted (Get-Route 'Ошибки в логах' @('FastMediaSorter-logs-2.61.2090.843-NoLegal-DEBUG-20261210-101928.zip')) 'fms-a' 'alias' 'fileName'
+        Assert-Hinted (Get-Route 'See fms-a details' @('FastMediaSorter-logs-2.61.2090.843.zip')) 'fms-a' 'key' 'text'
     }
     Run-Case 'two-projects-stay-in-triage' {
         $words = 'Для всех проектов streamsplayer. ещё при запуске можешь спрашивать предпочтения'
@@ -181,9 +186,23 @@ try {
     Run-Case 'ingest-records-the-hint' {
         Write-PacketFixture -PacketId 'pk-hinted' -Text 'Fms_a циферблат. Пусть дата будет 5/12'
         Write-PacketFixture -PacketId 'pk-triage' -VoiceName 'voice-note-1.m4a'
+        $pkFile = Join-Path (Join-Path $spoolRoot 'new') 'pk-filename'
+        $null = [IO.Directory]::CreateDirectory($pkFile)
+        $imgBytes = $utf8.GetBytes('fake png')
+        $imgName = 'FastMediaSorter_mob_v2_capture.png'
+        [IO.File]::WriteAllBytes((Join-Path $pkFile $imgName), $imgBytes)
+        $mFile = [ordered]@{
+            schemaVersion = 2; payloadKind = 'TICKET'; packetId = 'pk-filename'
+            createdAtEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); senderDeviceName = 'Pixel 8 (test)'
+            fileNames = @($imgName); totalSizeBytes = [long]$imgBytes.Length; ttlSeconds = 604800
+            files = @([ordered]@{ name = $imgName; size = [long]$imgBytes.Length; mimeType = 'image/png'; role = 'screenshot'
+                    sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($imgBytes)).ToLowerInvariant() })
+            project = $null; text = 'Please check the attached screenshot.'
+        }
+        $null = Write-InboxPacketManifest -Manifest $mFile -Path (Join-Path $pkFile 'manifest.json')
         $log = Open-PqLog -Writer imp
         try {
-            foreach ($id in @('pk-hinted', 'pk-triage')) {
+            foreach ($id in @('pk-hinted', 'pk-triage', 'pk-filename')) {
                 $claim = Claim-InboxPacket -Root $spoolRoot -PacketId $id
                 $r = Invoke-InboxIngestPacket -Root $spoolRoot -PacketPath $claim.path -Log $log
                 Assert-That ($r.outcome -ceq 'processed') "$id was $($r.outcome)/$($r.reason): $($r.detail)"
@@ -193,18 +212,23 @@ try {
         $calls = @([IO.File]::ReadAllLines($stubLog) | Where-Object { $_ } | ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable })
         $hinted = @($calls | Where-Object { $_.dedup -cmatch 'pk-hinted' })[0]
         $triage = @($calls | Where-Object { $_.dedup -cmatch 'pk-triage' })[0]
+        $byFile = @($calls | Where-Object { $_.dedup -cmatch 'pk-filename' })[0]
         Assert-That ($hinted.project -ceq 'fms-a') "the hinted packet was captured in $($hinted.project)"
         Assert-That ("$($hinted.text)".Contains("`nrouted to fms-a by hint: key `"fms-a`"")) 'the ticket tail does not name the hint'
         Assert-That ($triage.project -ceq 'canon') "the voice packet was captured in $($triage.project)"
         Assert-That (-not "$($triage.text)".Contains('by hint')) 'a canon-routed ticket names a hint'
+        Assert-That ($byFile.project -ceq 'fms-a') "the file-name hinted packet was captured in $($byFile.project)"
+        Assert-That ("$($byFile.text)".Contains("`nrouted to fms-a by hint: file name (folder `"FastMediaSorter_mob_v2`")")) 'the ticket tail does not state file name hint'
         $events = @(Get-ChildItem -LiteralPath (Join-Path $portfolio 'log') -Filter 'events-*.jsonl' |
                 ForEach-Object { [IO.File]::ReadAllLines($_.FullName) } | Where-Object { $_ } |
                 ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable } |
                 Where-Object { $_.ev -ceq 'ingest.packet' -and $_.d.outcome -ceq 'processed' })
         $h = @($events | Where-Object { $_.d.packetId -ceq 'pk-hinted' })
         $t = @($events | Where-Object { $_.d.packetId -ceq 'pk-triage' })
+        $fn = @($events | Where-Object { $_.d.packetId -ceq 'pk-filename' })
         Assert-That ($h.Count -eq 1 -and $h[0].d.ContainsKey('hint') -and $h[0].d.hint.kind -ceq 'key' -and $h[0].d.hint.text -ceq 'fms-a') 'ingest.packet of the hinted packet carries no matching hint'
         Assert-That ($t.Count -eq 1 -and -not $t[0].d.ContainsKey('hint')) 'ingest.packet of the canon-routed packet carries a hint'
+        Assert-That ($fn.Count -eq 1 -and $fn[0].d.ContainsKey('hint') -and $fn[0].d.hint.kind -ceq 'folder' -and $fn[0].d.hint.text -ceq 'FastMediaSorter_mob_v2' -and $fn[0].d.hint.Keys.Count -eq 2) 'ingest.packet hint for file-name match must keep strictly {kind, text}'
     }
 }
 finally {

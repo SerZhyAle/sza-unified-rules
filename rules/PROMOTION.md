@@ -50,6 +50,11 @@ that acts on one re-reads the source first and records the new date.
    directory's own button.
 7. **Release-anchored cadence.** Outreach happens on a release, never as a standing activity: at most one post
    per community per release, never the same day everywhere. One-shot moments (§6) fire once per product.
+   **A live product thread is kept current, once a month at most** (owner, 2026-12-12): a forum topic that
+   attaches our files or names our version gets one update covering every release since its last post, and none
+   when nothing was released. The forum's own rules decide between a reply and an edit of the first post.
+   `pq brief` names the threads that are due; the procedure and the venue table are the `promote` skill's
+   `references/thread-updates.md`.
 8. **No nagging inside the product.** No rate-us prompt, share button or notification that exists to feed a
    channel. No feature invented to qualify for a directory.
 9. **The agent executes; the owner authorises.** Every step carries one executor tag:
@@ -59,9 +64,17 @@ that acts on one re-reads the source first and records the new date.
 | **A** | agent alone | tree edits, local builds and gates, read-only API calls and browsing |
 | **A·GO** | agent after the owner's go naming the step | any outward one-way act: a `gh` write, a push that publishes a site, a form submit, a pull request to a third-party repository, a console field, or creating/updating an official product thread on a venue that allows it when the owner explicitly orders it |
 | **A→O** | agent drives, owner acts at one point | sign-in, 2FA, CAPTCHA, OAuth consent, terms acceptance, identity data for an account - the agent stops there and resumes after |
-| **O** | owner only | the human voice: community launch posts and every reply to users/moderators, and any text on a platform that refuses generated text |
+| **O** | owner only | the human voice: community launch posts, moderator dialogue, ambiguous or disputed questions, and any text or reply on a platform that refuses generated text or browser automation |
 
-A go is quoted in a go ledger beside the ticket. Browser work happens in the owner's own signed-in browser,
+A go is quoted in a go ledger beside the ticket. **Standing reply authority (owner, 2026-12-12):** on Ru-Board,
+4PDA and Hsoub I/O, an attended session in the owner's signed-in Chrome may auto-post factual replies to user
+questions without per-reply approval, provided every claim is verified at the released tag/source (§1 rule 4),
+live venue rules are re-read before posting (§6), zero competitor names and no unrequested AI labels appear
+(§1 rules 4-5), and the reply uses the thread's own language. Moderator dialogue, ambiguous or disputed questions,
+and all replies on Reddit or DEV.to stay **O**; headless passes detect and draft only and never post. The
+monitoring and reply workflow is in the `promote` skill's `references/thread-monitoring.md`.
+
+Browser work happens in the owner's own signed-in browser,
 records each submission (a GIF or the confirmation text), stops after two or three failed attempts, and never
 sees a credential.
 
@@ -281,9 +294,10 @@ and every package channel serves the current version. Firing one on a broken wee
 | dev.to | not primarily promotional; substantial content | AI assistance disclosed; AI may not promote | none |
 | Lobsters | self-promotion under a quarter of activity | "meaningful human authorship" | invite only, 70-day limits |
 
-The posting itself is always **O** (§1 rule 9): the agent prepares the facts, the rules record and the form,
+Launch posting itself is always **O** (§1 rule 9): the agent prepares the facts, the rules record and the form,
 and checks the owner's draft against the rules; the owner writes where a platform refuses generated text, posts,
-and answers. Outreach texts live in the ticket's folder, one file per target, with a header naming the rules
+and answers launch comments. Factual follow-up replies on agent-allowed forums follow the standing rule in §1 rule 9.
+Outreach texts live in the ticket's folder, one file per target, with a header naming the rules
 they were checked against and the date, before they are used.
 
 Three rules of each post (owner, 2026-12-05): a venue's live guidelines are re-read before **each**

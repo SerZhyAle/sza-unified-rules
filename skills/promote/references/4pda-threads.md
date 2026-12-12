@@ -246,7 +246,7 @@ the header afterwards: the section curator updates its version, date, `Скач�
 | 2 | Live rules, duplicate check & CREATE rights precheck | **A** | Open the target section rules and record the read date. Search by product name and Android package name and list the owner's topics (section 1). Classify as `CREATE` (no thread exists) or `UPDATE` (owner's thread exists). If another user maintains the thread, stop and ask the owner. **First step of `CREATE` (before any asset prep):** in the creation root listed in section 1, check for the new-topic or «Универсальный мастер тем» control and open the root creation endpoint (`index.php?act=zfw&f=284` for Android, `index.php?act=post&do=new_post&f=609` for Windows). Confirm that it renders the form. If the root control is absent or the root endpoint refuses rights, stop before preparing assets and follow section 5. |
 | 3 | Compact asset & APK prep | **A** | Run only after `UPDATE` is confirmed or the `CREATE` rights precheck in step 2 passed. Resize icon and real Russian screenshots into `temp/<ticket>/4pda-assets/<product>/` (section 2), verify dimensions and byte sizes, and stage SHA256-verified release APKs. |
 | 4 | Create or update thread | **A·GO** | Quote the owner's go naming the product(s) in the go ledger first. **Re-read the topic's last page and header right before submitting:** the owner, a product session or the curator may have acted meanwhile; a version already posted is recorded, never posted again. **Create:** «Универсальный мастер тем» (Android) or the new-topic form (Windows), attach icon, compact screenshots and release APK (when approved), preview, submit once. **Update, Android:** one «Релизер» post (section 3.2); the curator updates the header. **Update, Windows** (not yet verified live): edit the first post, then one short changelog reply. Stagger across products per `PROMOTION.md` §1 rule 7. |
-| 5 | Verify & record | **A** | Open the live topic, confirm it loads, author handle `SZA`, spoilers and attachments (names and sizes against the files meant to ship; the release asset by SHA256), working links, and the header's version and date. A header the curator has not updated is reported; editing it needs its own go. Record URL, section, version and date in the 4PDA thread ledger and the product's promotion ticket. |
+| 5 | Verify & record | **A** | Open the live topic, confirm it loads, author handle `SZA`, spoilers and attachments (names and sizes against the files meant to ship; the release asset by SHA256), working links, and the header's version and date. A header the curator has not updated is reported; editing it needs its own go. Record the version and the URL in the product's release ledger under the key `forum-4pda` ([thread-updates.md](thread-updates.md) section 5), and the section in its promotion ticket. |
 
 ---
 
@@ -260,8 +260,7 @@ Stop immediately and hand the exact step back to the owner on any of:
   `"У вас нет прав на создание тем в этом форуме"`. Stop before asset prep. Record the root URL, the exact
   forum message if shown, `SZA`'s visible group and post count, and the section moderators list. Hand the
   access question back to the owner.
-- A moderator warning, pre-moderation hold notice, or live section rule stating that the product category
-  requires Administration agreement under rule 1.8.
+- A moderator warning, pre-moderation hold notice, moderator dialogue, an ambiguous or disputed user question (stays **O** per `PROMOTION.md` §1 rule 9), or a live section rule stating that the product category requires Administration agreement under rule 1.8.
 - An existing thread created by another forum member for the same product (curator transfer / official
   developer status is an owner decision).
 - The thread already carries a post for this version, or it changes while the pass is reading it: someone else
@@ -273,8 +272,11 @@ Stop immediately and hand the exact step back to the owner on any of:
 
 ## 6. Release update cadence
 
-- Update a product's 4PDA thread **only when a new public release ships** (`PROMOTION.md` §1 rule 7); never
-  bump a thread without a real version update.
+- Update a product's 4PDA thread **only after a new public release, and at most once a month** (`PROMOTION.md` §1
+  rule 7); never bump a thread without a real version update. When a thread is due, how the changes are collected and
+  how the post is recorded: [thread-updates.md](thread-updates.md).
 - Keep one live thread per product (never create a second thread for a new version).
-- Human replies to user questions, bug discussions and moderator dialogue remain **O** (owner voice), with the
-  agent drafting suggested factual answers locally on request.
+- Factual replies to user questions on 4PDA may be auto-posted by an attended session in the owner's signed-in
+  Chrome (`SZA`) without per-reply approval (`PROMOTION.md` §1 rule 9), after released-tag verification and live
+  rules re-read ([thread-monitoring.md](thread-monitoring.md)). Moderator dialogue, warnings, and ambiguous or
+  disputed questions remain **O** (section 5); headless passes detect and draft only.

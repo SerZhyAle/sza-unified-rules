@@ -1,6 +1,6 @@
 ---
 name: promote
-description: 'Plan free product promotion, positioning, SEO, indexing (robots.txt, sitemap, Search Console, Bing, IndexNow), directories, 4PDA threads and launch. Use to advertise or get a product found. «реклама», «рекламная кампания», «продвижение», «раскрутка», «4pda», «индексация», «позиционирование», «SEO», «чтобы нас находили».'
+description: 'Plan free product promotion, positioning, SEO, indexing, directories, forum threads, comments and launch. Use to advertise, watch forum comments or refresh forum topics. «реклама», «рекламная кампания», «продвижение», «4pda», «обнови темы на форумах», «комментарии на форумах», «индексация», «позиционирование», «SEO», «чтобы нас находили».'
 ---
 
 # Promote - make a finished product findable without spending money
@@ -8,8 +8,9 @@ description: 'Plan free product promotion, positioning, SEO, indexing (robots.tx
 The canon is [PROMOTION.md](../../rules/PROMOTION.md); this skill is its procedure. It writes **tickets and
 tree files**, and runs **read-only** measurements. Every outward act - a push that publishes a site, a `gh`
 write, a form submit, a pull request to someone else's repository, a product thread create/update - is an
-**A·GO** step that waits for the owner's go naming it (PROMOTION §1 rule 9). Unprompted community posts and
-human-voice replies stay the owner's (**O**).
+**A·GO** step that waits for the owner's go naming it (PROMOTION §1 rule 9). Factual user replies on Ru-Board,
+4PDA and Hsoub I/O may be auto-posted from an attended signed-in Chrome session under PROMOTION §1 rule 9; launch posts,
+moderator dialogue, ambiguous/disputed questions, and all Reddit or DEV.to replies stay the owner's (**O**).
 
 Boundary: [feature-to-site](../feature-to-site/SKILL.md) keeps surfaces current per feature;
 [release](../release/SKILL.md) and [store-publish](../store-publish/SKILL.md) publish versions. This skill
@@ -110,6 +111,19 @@ proxy or tool.
   and its state. That record is the only canon file a project session may touch.
 - Report to the owner: the ticket path, the baseline numbers, the decisions the ticket needs from the owner, and
   the first A·GO steps that would run after a go.
+
+## Monthly - forum threads that fell behind
+
+A request to refresh our forum topics, or a `Forum threads due for an update` line in `pq brief`, runs
+[references/thread-updates.md](references/thread-updates.md) and none of the steps above: which topics count, when one is
+due, a reply or a first-post edit by forum, the go, and the release-ledger record.
+
+## Ongoing - watching forum threads and answering comments
+
+A request to watch forum threads for new comments or answer reader replies runs
+[references/thread-monitoring.md](references/thread-monitoring.md) and `tools/forum-thread-watcher.ps1` (or
+`PLAN/reports/watch-forum-threads.ps1` in this canon repo). Headless passes detect, update state on changes, and write
+triage drafts; factual replies on Ru-Board, 4PDA and Hsoub I/O post only from an attended signed-in Chrome session.
 
 ## Checklist
 
