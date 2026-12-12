@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Remind, at closing time, that a spec claiming user-visible impact left no inventory record (S1665).
@@ -78,11 +78,27 @@ if ($placeholderHit -or $section.Trim().Length -lt 20) { exit 0 }
 $inventoryPath = (Get-SzaPath 'allFeatures')
 if (-not (Test-Path -LiteralPath $inventoryPath)) { Stop-CannotVerify "$(Get-SzaPath 'allFeatures' -Relative) missing" }
 
+$matchIds = @($Id)
+$formerProp = $record.PSObject.Properties['formerIds']
+if ($null -ne $formerProp -and $null -ne $formerProp.Value) {
+    foreach ($f in @($formerProp.Value)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$f)) { $matchIds += [string]$f }
+    }
+}
+
 $hasRecord = $false
 foreach ($line in Get-Content -LiteralPath $inventoryPath) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
-    if ($line -notlike "*$Id*") { continue }
-    if (($line | ConvertFrom-Json).spec -eq $Id) { $hasRecord = $true; break }
+    $hitCandidate = $false
+    foreach ($candidate in $matchIds) {
+        if ($line -like "*$candidate*") { $hitCandidate = $true; break }
+    }
+    if (-not $hitCandidate) { continue }
+    $entry = $line | ConvertFrom-Json
+    $specProp = $entry.PSObject.Properties['spec']
+    if ($null -eq $specProp) { continue }
+    $entrySpec = [string]$specProp.Value
+    if ($entrySpec -eq $Id -or (Test-RecordFormerId -Record $record -Id $entrySpec)) { $hasRecord = $true; break }
 }
 if ($hasRecord) { exit 0 }
 

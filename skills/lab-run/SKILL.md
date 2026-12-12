@@ -35,6 +35,9 @@ Resolve the plugin root (`<root>`) the same way as [spec-all](../spec-all/SKILL.
 - **Node map:** `<lab>\nodes.json` (addresses, credentials via `secretFile`, `adbSerial`, `avd`, `repos` map).
 - **Lab tooling:** the repository hosting the scenario catalog (for example `tools/exchange-lab/` with `scenarios/F*.json`,
   `lexicon/novice-words.json`, `Test-NoviceWords.ps1`, `New-LabContent.ps1`).
+- **The contract of both:** `TEST-LAB-EXCHANGE` (contracts catalog) - what a scenario id means, how a run of it is cited, how
+  the two lexicon tiers are judged. A change to a scenario or a word is the owner's edit or a proposal there, never a
+  local copy.
 
 ## Step 1 - Load one scenario
 

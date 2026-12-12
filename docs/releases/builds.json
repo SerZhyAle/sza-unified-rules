@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1212.3",
-      "builtAt": "2026-12-12T14:56:48+01:00",
-      "note": "CANONR-0407, CANONR-0409, CANONR-0410, CANONR-0411, CANONR-0412"
+      "version": "2026.1212.4",
+      "builtAt": "2026-12-12T22:09:10+01:00",
+      "note": "CANONR-0413, CANONR-0414, CANONR-0415, CANONR-0416, CANONR-0417: Copy OCR-INVOCATION 1.3 record fixtures"
     }
   ]
 }

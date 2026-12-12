@@ -19,7 +19,9 @@ against the two existing contrib files.
 - **Source root & release-mechanics.** Gradle multi-module: `:app_v2` (app), `:wear` (Wear OS), `:lint-rules`
   (custom lint), `:benchmark` (macrobenchmark) (evidence: `settings.gradle.kts:42-45`). No `publishing/` -
   Gradle + the Play console are the release mechanics. Android-specific homes replacing the universal
-  taxonomy: specs in `PLAN/Sxxxx_<slug>.md` via `scripts/spec_catalog/` CLI + `PLAN/spec-catalog.jsonl`;
+  taxonomy: specs in `PLAN/FMSAND-####_<slug>.md` via `scripts/spec_catalog/` CLI + `PLAN/spec-catalog.jsonl`
+  (own ticket prefix FMSAND since 2026-12-12, repository ticket FMSAND-4689; a ticket closed before it keeps its
+  `S####` id);
   class navigation via the gitignored generated `dev/CATALOG/` (query before grep). Internal docs stay under
   `docs/` + `dev/` (not the `DEV/` umbrella epub/filedo use).
 - **Version shape.** `versionCode` (monotonic integer, the Play update key) + `versionName`, in
@@ -102,7 +104,7 @@ against the two existing contrib files.
 - ADD (closure facade): mechanical closure is **one call** - `scripts/post-change.ps1` chains dev-log +
   catalog-sync + gates - not N hand-run rituals. Transferable: one facade command per project so "I changed
   a file, now what" has a single answer (evidence: `scripts/post-change.ps1`, CLAUDE.md §12).
-- ADD (status-gated debug probe - a novel technique): a `Timber.d("Sxxxx: ..")` probe exists in code **iff**
+- ADD (status-gated debug probe - a novel technique): a `Timber.d("FMSAND-####: ..")` probe exists in code **iff**
   the ticket is in the `BlockNeedUserTest` state - inserted at the changed-flow entry before the test build,
   **deleted the moment the ticket leaves that state**, and **never present in a permanent/shipped log** (a
   fail-closed gate enforces no ticket id in permanent logs). A temporary probe whose lifetime is bound to a
@@ -173,7 +175,7 @@ against the two existing contrib files.
   `build.gradle.kts:457-462`, memory `release-no-coverage-regression`).
 
 ## No delta
-REPOSITORY_LAYOUT (this repo is the Android reference already captured, incl. the `PLAN/Sxxxx` + `dev/CATALOG`
+REPOSITORY_LAYOUT (this repo is the Android reference already captured, incl. the `PLAN/FMSAND-####` + `dev/CATALOG`
 notes), NEW_PROJECT_CHECKLIST, AUTHOR (same owner these rules were written from), SUPPORT_AND_FEEDBACK (the
 `newlog`/`log-reader` intake is already the Android reference in §3), SITE_CONFIGURATION (standard Jekyll
 Pages workflow; nothing epub/filedo/the core don't cover), LOCALIZATION (the `set-android-string.ps1` +
