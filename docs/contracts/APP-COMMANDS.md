@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.4, draft |
+| Version | 0.5, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
@@ -38,6 +38,8 @@ canon's business.
   manifest and `commands --json` carry them always), and `families[]` (item B) is not listed. No manifest of the
   portfolio carries either on 2026-11-15 (the six manifests of five repositories were read for this), so nothing is
   hidden today; the first manifest that uses one reopens the question.
+
+- 0.5 (2026-12-12, rule 13): allows a product's own local setup verb (`setup allow-commands on|off --yes`) to change the rule 13 setting under local-only, same-user/session and `--yes` guards; no wire, manifest schema (`schemaVersion` 1) or risk-class change, so this reader owes no code change (re-read 2026-12-13, `CANONR-0422`).
 
 ## Evidence
 

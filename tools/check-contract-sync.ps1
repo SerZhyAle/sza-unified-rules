@@ -1,0 +1,172 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    Is this repository in sync with the shared contracts it adopted - by its registry rows, its declared
+    exceptions, its pointers and its copies of the conformance vectors.
+
+.DESCRIPTION
+    Read-only and offline. An exception is a normal answer; an undeclared difference is not. Four findings fail:
+
+      ROW      an adoption row of this repository is behind its contract by a breaking or an additive entry, is
+               pending, ahead or unreadable, or its Product cell does not start with the repository key
+      PARTIAL  a row says `partial` and no open row of registry section 3 names that contract for this repository
+      POINTER  docs/contracts/<ID>.md does not name the contract's current version in its first 20 lines, or names
+               a contract this repository has no adoption row for
+      VECTOR   a file of this repository has the name of a catalog conformance vector and other content (line
+               endings are ignored); only names that occur once among the catalog's vectors are compared
+
+    One finding is printed and does not fail: REVIEW, the same comparison for the catalog's reference/ files, which a
+    product may adapt. It cannot see code: a row is true only when somebody read the contract against the code.
+
+    It reads tools/contract-lag.ps1 for the row states and runs no git command in the catalog. Designed for a direct
+    run in a repository and for `spec-draft.ps1 -Tracking -Check tools/check-contract-sync.ps1`.
+
+    Exit codes: 0 = in sync; 1 = at least one finding that fails; 2 = could not verify.
+
+.PARAMETER RepoRoot
+    The repository. Default: SZA_PROJECT_ROOT, then the current folder.
+
+.PARAMETER Product
+    The repository key. Default: the key of the portfolio registry record whose path is RepoRoot.
+
+.PARAMETER Help
+    Print this help.
+
+.EXAMPLE
+    pwsh -NoProfile -File tools/check-contract-sync.ps1 -RepoRoot P:\WINDOWS\CyrFlip
+#>
+[CmdletBinding()]
+param(
+    [string]$RepoRoot = '',
+    [string]$Product = '',
+    [string]$CatalogRoot = '',
+    [string]$PortfolioRoot = '',
+    [switch]$Help
+)
+
+if ($Help) { . (Join-Path $PSScriptRoot 'harness/_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
+
+$ErrorActionPreference = 'Stop'
+
+# Registry rows written before the repository key became the first word of the Product cell (REGISTRY section 2).
+$legacyNames = @{
+    'fms-a' = 'FastMediaSorter Android'; 'fms-web' = 'FastMediaSorter website'; 'fms-lite' = 'FMS Companion'
+    'streams-win' = 'StreamsPlayer'; 'cyrflip' = 'CyrFlip(?: website)?'; 'uak' = 'universal-agent-kit'
+    'win-suite' = 'SZA Windows Suite'; 'deviceinfo-mob' = 'DeviceInfo Android'; 'canon' = 'sza-unified-rules'
+}
+
+function Get-ContentHash([string]$Path) {
+    # Latin-1 maps every byte to one character, so dropping CR before LF is safe for a binary file too.
+    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($Path)).Replace("`r`n", "`n")
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Latin1.GetBytes($text)))
+}
+
+try {
+    if (-not $RepoRoot) { $RepoRoot = if ($env:SZA_PROJECT_ROOT) { $env:SZA_PROJECT_ROOT } else { (Get-Location).Path } }
+    $RepoRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RepoRoot).ProviderPath).TrimEnd('\', '/')
+    if (-not $CatalogRoot) { $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' } }
+    if (-not (Test-Path -LiteralPath $CatalogRoot)) { throw "contracts catalog not found at '$CatalogRoot'" }
+    $CatalogRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $CatalogRoot).ProviderPath).TrimEnd('\', '/')
+    if (-not $PortfolioRoot) {
+        $PortfolioRoot = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT }
+                         else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza/portfolio' }
+    }
+    if (-not $Product) {
+        $repos = (Get-Content -LiteralPath (Join-Path $PortfolioRoot 'repos.json') -Raw | ConvertFrom-Json).repos
+        $Product = [string](@($repos | Where-Object { [IO.Path]::GetFullPath($_.path).TrimEnd('\', '/') -ieq $RepoRoot })[0].key)
+        if (-not $Product) { throw "no registered repository at '$RepoRoot'; pass -Product <repository key>" }
+    }
+
+    $findings = [Collections.Generic.List[string]]::new()
+    $review = [Collections.Generic.List[string]]::new()
+    $legacy = $legacyNames[$Product]
+
+    # ---- ROW ----
+    $json = & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'contract-lag.ps1') -Json `
+        -CatalogRoot $CatalogRoot -PortfolioRoot $PortfolioRoot
+    if ($LASTEXITCODE -ne 0) { throw "contract-lag.ps1 exited $LASTEXITCODE" }
+    $lag = ($json -join "`n" | ConvertFrom-Json).rows
+    $versions = @{}
+    foreach ($row in $lag) { if ($row.current) { $versions[$row.contract] = $row.current } }
+    $unkeyed = "^(?:``$([regex]::Escape($Product))``" + $(if ($legacy) { "|$legacy" }) + ')(?: \(|$)'
+    $mine = @(foreach ($row in $lag) {
+        if ($row.key -ceq $Product) { $row; continue }
+        if (-not $row.key -and $row.product -cmatch $unkeyed) {
+            $findings.Add("ROW $($row.contract) '$($row.product)': the Product cell does not start with the key $Product (registry line $($row.line))")
+            $row
+        }
+    })
+    if (-not $mine.Count) { throw "no adoption row carries the key '$Product'" }
+    foreach ($row in $mine) {
+        if ($row.state -in 'pending', 'ahead', 'unparsed' -or $row.lag -in 'breaking', 'additive') {
+            $findings.Add("ROW $($row.contract) '$($row.product)': $($row.state) $($row.lag) synced '$($row.synced)' current '$($row.current)' verified $($row.verified)")
+        }
+    }
+
+    # ---- PARTIAL ----
+    . (Join-Path $PSScriptRoot 'lib/registry-tables.ps1')
+    $namesMe = "^``?$([regex]::Escape($Product))``?(?:[ ,(]|$)" + $(if ($legacy) { "|^$legacy(?: \(|$)" })
+    $excepted = @(foreach ($row in Read-SzaRegistryTables (Join-Path $CatalogRoot '_meta/REGISTRY.md')) {
+        if ($row.section -notlike 'Exceptions*' -or $row.cells['Until'] -eq 'closed') { continue }
+        if ($row.cells['Product'] -cnotmatch $namesMe) { continue }
+        [regex]::Matches($row.cells['Contract'], '`([A-Z][A-Z0-9-]*)`') | ForEach-Object { $_.Groups[1].Value }
+    })
+    foreach ($row in $mine) {
+        if ($row.state -eq 'partial' -and $row.contract -notin $excepted) {
+            $findings.Add("PARTIAL $($row.contract) '$($row.product)': no open exception in registry section 3 says what is missing")
+        }
+    }
+
+    # ---- POINTER ----
+    $adopted = @($mine | ForEach-Object contract | Sort-Object -Unique)
+    $applies = @($mine | Where-Object state -ne 'n/a' | ForEach-Object contract | Sort-Object -Unique)
+    $pointers = Join-Path $RepoRoot 'docs/contracts'
+    if (Test-Path -LiteralPath $pointers) {
+        foreach ($file in Get-ChildItem -LiteralPath $pointers -Filter '*.md' -File) {
+            $id = $file.BaseName
+            if (-not $versions.ContainsKey($id)) { continue }
+            if ($id -notin $adopted) { $findings.Add("POINTER $($id): docs/contracts/$($file.Name) has no adoption row"); continue }
+            if ($id -notin $applies) { continue }
+            $head = (Get-Content -LiteralPath $file.FullName -TotalCount 20) -join "`n"
+            if ($head -notmatch "(?<![\d.])$([regex]::Escape($versions[$id]))(?![\d])") {
+                $findings.Add("POINTER $($id): docs/contracts/$($file.Name) does not name the current version $($versions[$id])")
+            }
+        }
+    }
+
+    # ---- VECTOR and REVIEW ----
+    $names = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $CatalogRoot -Recurse -File) {
+        $relative = [IO.Path]::GetRelativePath($CatalogRoot, $file.FullName).Replace('\', '/')
+        if ($relative -notmatch '^[^/.][^/]*/(?:.+/)?(?:vectors|reference)/|^[^/]+/facet-[^/]+$') { continue }
+        if ($relative -match '/proposed-vectors/' -or $file.Extension -in '.md', '.html' -or
+            $file.Name -in 'PROVENANCE.txt', 'manifest.json', 'vectors.json', '.gitattributes') { continue }
+        if (-not $names.ContainsKey($file.Name)) { $names[$file.Name] = @() }
+        $names[$file.Name] += $relative
+    }
+    $listed = & git -C $RepoRoot ls-files -co --exclude-standard
+    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed in '$RepoRoot'" }
+    $copies = 0
+    foreach ($path in $listed) {
+        $name = ($path -split '/')[-1]
+        if (-not $names.ContainsKey($name) -or $names[$name].Count -ne 1 -or $path -match '^(?:PLAN|temp)/') { continue }
+        $full = Join-Path $RepoRoot $path
+        if (-not (Test-Path -LiteralPath $full)) { continue }
+        $copies++
+        $source = $names[$name][0]
+        if ((Get-ContentHash $full) -eq (Get-ContentHash (Join-Path $CatalogRoot $source))) { continue }
+        if ($source -match '/reference/') { $review.Add("REVIEW $path differs from the catalog's $source") }
+        else { $findings.Add("VECTOR $path differs from the catalog's $source") }
+    }
+
+    $findings | ForEach-Object { Write-Output $_ }
+    $review | ForEach-Object { Write-Output $_ }
+    $total = "$($mine.Count) row(s), $($excepted.Count) exception(s), $copies copied artifact(s), $($review.Count) to review"
+    if ($findings.Count) { Write-Output "CONTRACT-SYNC: FAIL - $($Product): $($findings.Count) finding(s); $total"; exit 1 }
+    Write-Output "CONTRACT-SYNC: PASS - $($Product): 0 findings; $total"
+    exit 0
+}
+catch {
+    Write-Output "CONTRACT-SYNC: could not verify - $($_.Exception.Message)"
+    exit 2
+}

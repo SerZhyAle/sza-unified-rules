@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `DEVICE-EXCHANGE` |
-| Version | 1.33, active |
+| Version | 1.34, active |
 | Home | the shared contracts catalog, domain `device-exchange/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **receiver of one packet kind, partial**: the phone-ticket transport reads the `TICKET` kind of the Drive packet queue (section 24, items CN, FC and FD) and writes what the phone reads back (`projects.json`, `result.json`, `reason.json`). The owner is FastMediaSorter Android; this repository holds no record, server wire, sealed content or any other part of the contract |
 
@@ -26,6 +26,10 @@
 - The vector `tools/tests/data/inbox-ticket-vector/` is the catalog's `vectors/ticket-packet-v1/` byte for byte
   (manifest SHA-256 `d24baab4..`, the four payload files and `vector.json` equal; compared on 2026-11-15). It is
   replayed, never filed, and a product never writes it into a real inbox.
+
+## Read on 2026-12-13 (1.34, CANONR-0422)
+
+1.34 (section 58, items HN to HR: `lastSeen`, empty-host tunnel `access.descriptor`, silent control stream after `welcome`, four UI messages, relay `broadcast-keyframe-hint`) does not touch section 24 (`TICKET` packet kind), items CN, FC, FD, GT-GU, HL, HM, or `vectors/ticket-packet-v1/`. `inbox-packet.ps1` (`schemaVersion` 2, `payloadKind` `TICKET`, 200 MiB / 50 files) and the local vector copy (`manifest.json` SHA-256 `d24baab4..` and the four payload/descriptor files) match the catalog byte for byte. An open Section 3 exception in the registry records the permanent `TICKET`-only scope plus unrun release-tier spool suites and the Stage-2 F11 lab (`fms-lite:FMSWIN-0731`).
 
 ## Exchange lab F11 readiness (2026-12-11, CANONR-0396; triaged CANONR-0397)
 

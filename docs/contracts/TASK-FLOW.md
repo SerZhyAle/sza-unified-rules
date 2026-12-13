@@ -33,7 +33,7 @@
   whose dry run decides a joining repository's readiness (rules 42 and 49). Gap G10 (0.7) closed on
   2026-11-23 (CANONR-0172): a dry run of the rendered launcher and of the contract's reference R0 prints the order
   of an empty ledger and exits 0 (rule 27).
-- The registry row is `partial 0.44`. The amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
+- The registry row is `partial 0.63` (advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
   clause by clause on 2026-11-25 (CANONR-0190, static, nothing above 5 seconds run): 36 differences. Those in code are
   tickets CANONR-0194 (0.32, 0.33), CANONR-0195 (0.37, 0.39), CANONR-0196 (0.35, 0.38, 0.40, 0.41) and CANONR-0197
   (0.29, 0.30, 0.31, 0.42), and each stands as a dated exception in the registry until its ticket closes it. Those in

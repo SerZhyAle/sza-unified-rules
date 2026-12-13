@@ -94,3 +94,6 @@
   `document_registry/validate.ps1` and `query.ps1` read it when the file exists and say nothing when it does not;
   `generate.ps1` never reads it. Fast case: `tools/tests/document-registry.tests.ps1`. The default was added to
   `_profile.ps1`, so the reader vectors are regenerated at the next release.
+- `site.sitemapLastmod` is optional (rule 19, 0.25, CANONR-0271): shipped default `true` in `_profile.ps1` and in the
+  profile template; `document_registry/generate.ps1` reads it to emit commit-date `<lastmod>` elements when `true`.
+  The default was added to `_profile.ps1`, so the reader vectors are regenerated at the next release.
