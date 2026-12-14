@@ -11,7 +11,8 @@
       "ClaudeInChromeDomain(platform.claude.com)",
       "ClaudeInChromeDomain(dev.to)",
       "ClaudeInChromeDomain(sourceforge.net)",
-      "ClaudeInChromeDomain(alternativeto.net)"
+      "ClaudeInChromeDomain(alternativeto.net)",
+      "mcp__claude-in-chrome__select_browser"
     ]
   }
 }

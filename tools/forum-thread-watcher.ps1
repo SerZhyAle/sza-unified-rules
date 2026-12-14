@@ -849,6 +849,15 @@ function Compare-ForumThreadState {
         $curIds[$cur.id] = $true
         $prev = if ($prevMap.ContainsKey($cur.id)) { $prevMap[$cur.id] } else { $null }
 
+        # A topic that was not read this time keeps its last known post: a day without the browser is no change, and the
+        # next reading is compared with the post really seen last.
+        if ($null -ne $prev -and [string](Get-OptionalPropValue $cur 'state' '') -in @('needs-chrome', 'not-checked', 'offline') -and
+            [string](Get-OptionalPropValue $prev 'lastCommentId' '')) {
+            foreach ($n in @('state', 'commentCount', 'lastCommentId', 'lastCommentAuthor', 'lastCommentAt', 'moderationNote')) {
+                $cur | Add-Member -NotePropertyName $n -NotePropertyValue (Get-OptionalPropValue $prev $n $null) -Force
+            }
+        }
+
         $curCount = Get-OptionalPropValue $cur 'commentCount' $null
         $curLastId = [string](Get-OptionalPropValue $cur 'lastCommentId' '')
         $curMod = [string](Get-OptionalPropValue $cur 'moderationNote' '')
@@ -899,7 +908,9 @@ function Compare-ForumThreadState {
             ($null -ne $curCount -and $null -eq $prevCount -and [int]$curCount -gt 0)
         $idAdvanced = ($curLastId -and $curLastId -cne $prevLastId)
         if ($countIncreased -or $idAdvanced) {
-            $routing = Get-ForumReplyAction -Thread $cur -ChangeType 'new-comments'
+            # Our own post answers nobody's question: it is recorded and routed nowhere.
+            $isOwn = [bool](Get-OptionalPropValue $cur 'isOwn' $false)
+            $routing = if ($isOwn) { $null } else { Get-ForumReplyAction -Thread $cur -ChangeType 'new-comments' }
             $changes.Add([pscustomobject]@{
                 id = $cur.id; type = 'new-comments'; url = $cur.url; product = $cur.product; language = $cur.language
                 detail = "Comment activity: count $prevCount -> $curCount, lastId '$prevLastId' -> '$curLastId'"
@@ -1127,6 +1138,7 @@ function Invoke-ForumThreadWatcher {
             $probe = $null
             $isMod = $false
             $isAmbig = $false
+            $isOwn = $false
             $snippet = ''
 
             if ($chromeById.ContainsKey($th.id)) {
@@ -1144,6 +1156,7 @@ function Invoke-ForumThreadWatcher {
                 }
                 $isMod = [bool](Get-OptionalPropValue $ci 'isModerator' $false)
                 $isAmbig = [bool](Get-OptionalPropValue $ci 'ambiguous' $false)
+                $isOwn = [bool](Get-OptionalPropValue $ci 'isOwn' $false)
                 $snippet = [string](Get-OptionalPropValue $ci 'snippet' '')
             } elseif ($null -ne $ProbeRunner) {
                 $probe = & $ProbeRunner $th
@@ -1180,6 +1193,7 @@ function Invoke-ForumThreadWatcher {
                 detail            = $probe.detail
                 isModerator       = $isMod
                 ambiguous         = $isAmbig
+                isOwn             = $isOwn
                 snippet           = $snippet
             })
         }

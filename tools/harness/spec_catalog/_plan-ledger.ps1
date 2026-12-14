@@ -461,7 +461,7 @@ function Update-ReleasePlan {
     $reopened = @($toQueue | ForEach-Object { [string]$_.Id })
 
     # A brand-new ticket is unfinished by definition, so it lands in the queue only.
-    $current = Get-CurrentRelease
+    $current = Get-CurrentRelease -QueueLines $queueLines
     foreach ($r in ($Records | Sort-Object -Property id)) {
         if ($seen.ContainsKey($r.id)) { continue }
         if (Test-ReleaseReadyStatus -Status $r.status) { continue }

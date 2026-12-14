@@ -251,9 +251,28 @@ repeat starts, and `result.json` records each outcome; an interrupted start is n
 
 `install-daily-routine.ps1` registers a daily Windows Scheduled Task (`SZA daily watch`, default `09:00` local time,
 `-DryRun` and `-Uninstall` supported) that runs `tools/daily-watch.ps1` (or a custom `-ScriptPath`): read-only store
-monitoring (`tools/store-watch.ps1` for Google Play reviews/crashes, Microsoft Store catalog ratings, VS Code
-Marketplace ratings, Chrome/Edge status), forum thread monitoring, `pq releases -Probe`, and `check-external-blocks.ps1`.
-When a run writes `<portfolioRoot>/daily-watch-state.json`, `pq brief` prints one compact `Daily watch` line.
+monitoring (`tools/store-watch.ps1` for Google Play reviews/crashes, Microsoft Store catalog ratings, VS Code Marketplace
+and Chrome Web Store ratings, Edge status), forum thread monitoring, `pq releases -Probe`, and `check-external-blocks.ps1`.
+The last two stores tell a program the number of ratings and no words, so a higher number stays in the report for seven
+days with a link to the reviews.
+
+With `-ConsoleTargetsPath` the same run first starts `tools/daily-console-pass.ps1`: three unattended `claude -p` runs
+read Play Console, Partner Center and the browser-only forum topics in the signed-in Chrome. They can open, read and
+close a tab and nothing else - no click, no typing, no script, no file. The targets file names the apps, products and
+forum accounts. When Chrome is closed at the start, the task asks again each hour for `-RepeatHours` hours (6) and then
+reads only what is missing, at most three times a day.
+
+With `"mail": { "reddit": true }` in the targets file the pass also finds Reddit's letters about answers to the owner's
+posts, because the site itself is closed to programs. It is one Gmail search of the claude.ai connector with one fixed
+query. `tools/daily-mail-guard.ps1` stands before every call of that run and refuses any other query and any other tool.
+An answer stays in the report until its letter is archived or is 14 days old.
+
+Every run rewrites the report (`-ReportPath`): ready to publish, stuck, waiting for an answer with drafts, crashes, in
+review, what changed, where a release ledger is behind a store, and what was not read. A finding stays until its source
+no longer shows it. The run record `<portfolioRoot>/daily-watch-run.json` feeds the `Daily watch` line of `pq brief`:
+the time of the last run, its counts and the parts it could not read; after 26 hours the line says that the routine
+did not run. The routine publishes nothing, answers nobody and confirms no ledger version.
+
 `pq status` shows new packets, filed tickets waiting for the drain and their oldest age.
 
 ## Remote delivery - build-deliver

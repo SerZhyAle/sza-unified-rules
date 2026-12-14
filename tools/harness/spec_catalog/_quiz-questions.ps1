@@ -13,6 +13,7 @@ function Get-QuizQuestionBlocks {
     $qText = [regex]'^-\s+Q:\s*(.+?)\s*$'                                   # '- Q: <question>?'
     $qMalformed = [regex]'(?-i)^\s*(?:(?:\d+[.)]|[-*+])\s+)?(?:\*\*)?Q:(?:\*\*)?\s*\S'
     $doText = [regex]'^-\s+DO:\s*(.+?)\s*$'
+    $approveText = [regex]'^-\s+APPROVE:\s*(.+?)\s*$'
 
     $open = $null
     foreach ($line in $lines) {
@@ -25,6 +26,7 @@ function Get-QuizQuestionBlocks {
                 questions = [Collections.Generic.List[string]]::new()
                 malformedQuestions = [Collections.Generic.List[string]]::new()
                 actions = [Collections.Generic.List[string]]::new()
+                approvals = [Collections.Generic.List[string]]::new()
             }
             $open
             continue
@@ -36,6 +38,8 @@ function Get-QuizQuestionBlocks {
         elseif ($qMalformed.IsMatch($line)) { $open.malformedQuestions.Add($line.Trim()) }
         $action = $doText.Match($line)
         if ($action.Success) { $open.actions.Add($action.Groups[1].Value) }
+        $approval = $approveText.Match($line)
+        if ($approval.Success) { $open.approvals.Add($approval.Groups[1].Value) }
     }
 }
 
@@ -48,10 +52,61 @@ function Get-QuizNoteQuestions([string] $Note) {
 function Get-QuizNoteActions([string] $Note) {
     $flat = ConvertTo-QuizFlatText $Note
     if (-not $flat) { return }
-    foreach ($match in [regex]::Matches($flat, '(?-i)(?<![A-Za-z0-9])DO:\s*(.+?)(?=(?:\s*;\s*|\s+)(?:DO|Q):\s*|$)')) {
+    foreach ($match in [regex]::Matches($flat, '(?-i)(?<![A-Za-z0-9])DO:\s*(.+?)(?=(?:\s*;\s*|\s+)(?:APPROVE|DO|Q):\s*|$)')) {
         $val = (ConvertTo-QuizFlatText $match.Groups[1].Value).TrimEnd(';', ' ')
         if ($val) { $val }
     }
+}
+
+function Get-QuizNoteApprovals([string] $Note) {
+    $flat = ConvertTo-QuizFlatText $Note
+    if (-not $flat) { return }
+    foreach ($match in [regex]::Matches($flat, '(?-i)(?<![A-Za-z0-9])APPROVE:\s*(.+?)(?=(?:\s*;\s*|\s+)(?:APPROVE|DO|Q):\s*|$)')) {
+        $val = (ConvertTo-QuizFlatText $match.Groups[1].Value).TrimEnd(';', ' ')
+        if ($val) { $val }
+    }
+}
+
+function Format-DraftApprovalSummary([string] $Summary, [string] $FallbackSlug) {
+    $clean = ConvertTo-QuizFlatText $Summary
+    if ($clean -cmatch '^APPROVE:\s*(.+)$') { $clean = ConvertTo-QuizFlatText $Matches[1] }
+    if ([string]::IsNullOrWhiteSpace($clean)) { $clean = ConvertTo-QuizFlatText $FallbackSlug }
+    return $clean
+}
+
+function Set-DraftApprovalBody {
+    param(
+        [Parameter(Mandatory)][string] $Body,
+        [Parameter(Mandatory)][string] $Summary,
+        [Parameter(Mandatory)][string] $Note,
+        [Parameter(Mandatory)][string] $Today,
+        [Parameter(Mandatory)][string] $Newline
+    )
+    $statusRx = [regex]::new('^\*\*Status:\*\*[^\r\n]*', [System.Text.RegularExpressions.RegexOptions]::Multiline)
+    $statusBlock = "**Status:** BlockQuestions${Newline}**Status note:** ${Note}${Newline}<!-- BlockQuestions entered: $Today -->"
+    $evaluator = [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $statusBlock }.GetNewClosure()
+    $out = $statusRx.Replace($Body, $evaluator, 1)
+
+    $ownerMatch = [regex]::Match($out, '(?mi)^(?<hashes>#{2,4})\s+(?:\d+(?:\.\d+)*\.?\s+)?Owner inputs[^\r\n]*')
+    $bullet = "- **APPROVE:** $Summary"
+    if (-not $ownerMatch.Success) {
+        return ($out.TrimEnd("`r", "`n") + "${Newline}${Newline}### 3.3 Owner inputs (Approval gate)${Newline}${Newline}- **Related tickets:** none${Newline}${bullet}${Newline}")
+    }
+    $ownerLevel = $ownerMatch.Groups['hashes'].Value.Length
+    $afterHeaderIdx = $ownerMatch.Index + $ownerMatch.Length
+    $nextHeading = $null
+    foreach ($hm in [regex]::Matches($out.Substring($afterHeaderIdx), '(?m)^(#{1,6})\s+')) {
+        if ($hm.Groups[1].Value.Length -le $ownerLevel) {
+            $nextHeading = $afterHeaderIdx + $hm.Index
+            break
+        }
+    }
+    if ($null -eq $nextHeading) {
+        return ($out.TrimEnd("`r", "`n") + "${Newline}${bullet}${Newline}")
+    }
+    $before = $out.Substring(0, $nextHeading).TrimEnd("`r", "`n")
+    $after = $out.Substring($nextHeading).TrimStart("`r", "`n")
+    return ($before + "${Newline}${bullet}${Newline}${Newline}" + $after)
 }
 
 function Get-QuizDecisionBlocks {
@@ -164,6 +219,10 @@ function Get-OpenQuizItemSources {
     $completedActionKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $completedWithResultDate = @{}
     $ownerActions = [Collections.Generic.List[string]]::new()
+    $freshApproval = $false
+    $completedApprovals = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $completedApprovalKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $ownerApprovals = [Collections.Generic.List[string]]::new()
     foreach ($line in $Lines) {
         if ($line -match '^(#{1,6})\s+') {
             if ($Matches[1].Length -le $ownerLevel) { $ownerLevel = 0 }
@@ -171,7 +230,23 @@ function Get-OpenQuizItemSources {
                 $ownerLevel = $Matches[1].Length
             }
         }
-        if (-not $ownerLevel -or $line -cnotmatch '^\s*-\s+\*\*DO:\*\*\s*(.*?)\s*$') { continue }
+        if (-not $ownerLevel) { continue }
+        if ($line -cmatch '^\s*-\s+\*\*APPROVE:\*\*\s*(.*?)\s*$') {
+            $approval = $Matches[1]
+            if ($approval -cmatch '^(.*?) - approved (\d{4}-\d{2}-\d{2})(?::(.*))?$') {
+                $appText = ConvertTo-QuizFlatText $Matches[1]
+                $appDate = $Matches[2]
+                $appKey = Get-QuizShareKey $appText @()
+                if ($appDate -ge $day) {
+                    $freshApproval = $true
+                    [void]$completedApprovals.Add($appText)
+                    [void]$completedApprovalKeys.Add($appKey)
+                }
+            }
+            else { $ownerApprovals.Add($approval) }
+            continue
+        }
+        if ($line -cnotmatch '^\s*-\s+\*\*DO:\*\*\s*(.*?)\s*$') { continue }
         $action = $Matches[1]
         if ($action -cmatch '^(.*?) - (?:done|dropped) (\d{4}-\d{2}-\d{2})(?::(.*))?$') {
             $actText = ConvertTo-QuizFlatText $Matches[1]
@@ -200,10 +275,19 @@ function Get-OpenQuizItemSources {
         if (-not $completed) { $noteActions.Add($action) }
     }
 
+    $noteApprovals = [Collections.Generic.List[string]]::new()
+    foreach ($approval in (Get-QuizNoteApprovals $Note)) {
+        $flat = ConvertTo-QuizFlatText $approval
+        $key = Get-QuizShareKey $flat @()
+        $completed = if ($IncludeCurrentBlock) { $completedApprovals.Contains($flat) -or $completedApprovalKeys.Contains($key) } else { $freshApproval }
+        if (-not $completed) { $noteApprovals.Add($approval) }
+    }
+
     $deferredActions = @(Get-QuizDeferredActions -Lines $Lines -EntryDay $day -CompletedWithResultDate $completedWithResultDate)
 
     $blockQuestions = [Collections.Generic.List[string]]::new()
     $blockActions = [Collections.Generic.List[string]]::new()
+    $blockApprovals = [Collections.Generic.List[string]]::new()
     if ($IncludeCurrentBlock) {
         $current = Get-QuizNewestOpenBlock $blocks
         if ($null -ne $current -and $current.version -ceq 'v1' -and -not (Get-QuizBlockStaleReason $current $Note $day)) {
@@ -212,6 +296,12 @@ function Get-OpenQuizItemSources {
                 $flat = ConvertTo-QuizFlatText $action
                 if (-not $completedActions.Contains($flat) -and -not $completedActionKeys.Contains((Get-QuizShareKey $flat @()))) {
                     $blockActions.Add($action)
+                }
+            }
+            foreach ($approval in $current.approvals) {
+                $flat = ConvertTo-QuizFlatText $approval
+                if (-not $completedApprovals.Contains($flat) -and -not $completedApprovalKeys.Contains((Get-QuizShareKey $flat @()))) {
+                    $blockApprovals.Add($approval)
                 }
             }
         }
@@ -224,6 +314,9 @@ function Get-OpenQuizItemSources {
         ownerActions    = @($ownerActions)
         blockActions    = @($blockActions)
         deferredActions = @($deferredActions)
+        noteApprovals   = @($noteApprovals)
+        ownerApprovals  = @($ownerApprovals)
+        blockApprovals  = @($blockApprovals)
     }
 }
 
@@ -235,8 +328,16 @@ function Get-OpenQuizItems {
     foreach ($a in $src.ownerActions) { "DO: $a" }
     foreach ($a in $src.noteActions) { "DO: $a (requires a current done or dropped mark in Owner inputs)" }
     foreach ($a in $src.deferredActions) { "DO: $a (deferred to a later attended run; execute and mark done or dropped with a result in Owner inputs)" }
+    foreach ($ap in $src.ownerApprovals) {
+        if ($ap -cmatch ' - (?:dropped|done) \d{4}-\d{2}-\d{2}') {
+            "APPROVE: $ap (dropped/done is not an approval mark; use ' - approved <yyyy-MM-dd>' in Owner inputs, or archive with 'not needed: <why>')"
+        }
+        else { "APPROVE: $ap" }
+    }
+    foreach ($ap in $src.noteApprovals) { "APPROVE: $ap (requires a current ' - approved <yyyy-MM-dd>' mark in Owner inputs, or archive with 'not needed: <why>')" }
     if ($IncludeCurrentBlock) {
         foreach ($q in $src.blockQuestions) { "Q: $q" }
         foreach ($a in $src.blockActions) { "DO: $a" }
+        foreach ($ap in $src.blockApprovals) { "APPROVE: $ap" }
     }
 }

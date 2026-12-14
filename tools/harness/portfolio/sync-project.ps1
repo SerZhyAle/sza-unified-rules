@@ -1,20 +1,62 @@
 #requires -Version 7.0
 # Refresh one registered project's projection after its local queue has been reconciled.
-param([Parameter(Mandatory)][string]$ProjectRoot)
+param(
+    [Parameter(Mandatory)][string]$ProjectRoot,
+    [switch]$Fast,
+    [string]$DirtyMarker = ''
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'lib/registry.ps1')
+. (Join-Path $PSScriptRoot 'lib/paths.ps1')
+. (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
+
+function Clear-SyncDirtyMarker([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return }
+    try {
+        $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+        $obj = $raw | ConvertFrom-Json -ErrorAction Stop
+        $needsLocal = ($obj.PSObject.Properties['needsLocal'] -and [bool]$obj.needsLocal)
+        if (-not $needsLocal) {
+            [IO.File]::Delete($Path)
+            return
+        }
+        $payload = ([ordered]@{
+            schema         = 1
+            repoRoot       = [string]$obj.repoRoot
+            reason         = [string]$obj.reason
+            updatedAt      = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+            needsLocal     = $true
+            needsPortfolio = $false
+        } | ConvertTo-Json -Compress)
+        $tmp = "$Path.tmp-$PID"
+        [IO.File]::WriteAllText($tmp, $payload, [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($tmp, $Path, $true)
+    } catch { }
+}
+
 try {
-    $registryPath = Get-PqPath -Kind registry
-    if (-not [IO.File]::Exists($registryPath)) { exit 0 }
-    $read = Read-PqRegistry -Path $registryPath
-    if (-not $read.ok) { throw "portfolio registry is unreadable: $registryPath" }
-    $key = ConvertTo-PqPathKey ([IO.Path]::GetFullPath($ProjectRoot))
-    $repo = @($read.registry.repos | Where-Object { (ConvertTo-PqPathKey ([IO.Path]::GetFullPath([string]$_.path))) -ceq $key }) | Select-Object -First 1
-    if ($null -eq $repo) { exit 0 }
-    & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'pq.ps1') sync -Path $ProjectRoot
-    exit $LASTEXITCODE
+    $lookup = Find-PqRegisteredRepo -ProjectRoot $ProjectRoot
+    if (-not $lookup.ok) { throw $lookup.error }
+    if (-not $lookup.found) {
+        Clear-SyncDirtyMarker $DirtyMarker
+        exit 0
+    }
+    $qp = [string]$lookup.queuePath
+    if (-not [IO.File]::Exists($qp)) {
+        throw "portfolio queue not found: $qp (run pq queue -Init)"
+    }
+    $result = Sync-PqRegisteredQueues -Path $qp -Registry $lookup.registry -Key ([string]$lookup.repo.key) -Fast:$Fast
+    if (-not $result.ok) {
+        throw "$($result.error): $($result.message)"
+    }
+    Clear-SyncDirtyMarker $DirtyMarker
+    if ($result.changed) {
+        Write-Output "pq sync: $($result.added) added, $($result.updated) updated, $($result.removed) removed"
+    } else {
+        Write-Output 'pq sync: no change'
+    }
+    exit 0
 } catch {
     [Console]::Error.WriteLine("portfolio sync: $($_.Exception.Message)")
     exit 2

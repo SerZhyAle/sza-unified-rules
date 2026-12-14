@@ -399,8 +399,78 @@ function Get-PqReport {
     $report.limits = [ordered]@{ passLimits = (& $count 'pass.limit'); holds = (& $count 'agent.hold'); resumes = (& $count 'agent.resume'); fallbacks = (& $count 'agent.fallback') }
     $runErrCount = @($events | Where-Object { $_.ev -ceq 'run.error' -and (Get-PqValue $_.d 'stage' '') -cne 'provider-pause' }).Count
     $report.telemetry = [ordered]@{ events = $events.Count; logErrors = (& $count 'log.error'); runErrors = $runErrCount; seqGaps = @($ev.gaps).Count; unparsable = $ev.bad; unsupported = $ev.unsupported }
+    $timings = @(Read-PqCommandTimings -Root $Root -Since $w.since)
+    $report.commandTimings = Get-PqCommandTimingSummary -Timings $timings -Top 3
     $report.findings = @(Get-PqFindings -Runs $runs -Events $events -Gaps $ev.gaps -Bad $ev.bad -Thresholds $Thresholds)
     return $report
+}
+
+function Read-PqCommandTimings {
+    param([Parameter(Mandatory)][string]$Root, [datetime]$Since = [datetime]::MinValue)
+    $path = Join-Path $Root 'cmd-timings.jsonl'
+    if (-not [IO.File]::Exists($path)) { return @() }
+    $sinceUtc = $Since.ToUniversalTime()
+    $rows = [Collections.Generic.List[object]]::new()
+    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+        try {
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
+                $cmd = [string](Get-PqValue $row 'cmd' '')
+                if (-not $cmd) { continue }
+                $at = [datetime]::MinValue
+                if ($Since -gt [datetime]::MinValue -and
+                    [datetime]::TryParse([string](Get-PqValue $row 'ts' ''), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$at) -and
+                    $at -lt $sinceUtc) { continue }
+                $rows.Add($row)
+            }
+        }
+        finally { $reader.Dispose() }
+    }
+    finally { $stream.Dispose() }
+    return @($rows)
+}
+
+function Get-PqCommandTimingSummary {
+    param($Timings, [int]$Top = 3)
+    $rows = @($Timings | Where-Object { $null -ne $_ })
+    if ($rows.Count -eq 0) {
+        return [ordered]@{ totalCalls = 0; commands = @(); slowest = @() }
+    }
+    $byCmd = @{}
+    foreach ($r in $rows) {
+        $cmd = [string](Get-PqValue $r 'cmd' '')
+        if (-not $cmd) { continue }
+        if (-not $byCmd.ContainsKey($cmd)) { $byCmd[$cmd] = [Collections.Generic.List[double]]::new() }
+        $byCmd[$cmd].Add([double](Get-PqValue $r 'ms' 0))
+    }
+    $stats = [Collections.Generic.List[object]]::new()
+    foreach ($cmd in $byCmd.Keys) {
+        $vals = @($byCmd[$cmd])
+        $sum = 0.0
+        $max = 0.0
+        foreach ($v in $vals) {
+            $sum += $v
+            if ($v -gt $max) { $max = $v }
+        }
+        $stats.Add([ordered]@{
+            cmd      = $cmd
+            count    = $vals.Count
+            avgMs    = [Math]::Round($sum / $vals.Count, 1)
+            p50Ms    = (Get-PqPercentile $vals 50)
+            p90Ms    = (Get-PqPercentile $vals 90)
+            maxMs    = [Math]::Round($max, 1)
+            totalSec = [Math]::Round($sum / 1000.0, 2)
+        })
+    }
+    $ordered = @($stats | Sort-Object -Property @{ Expression = { [double]$_.avgMs }; Descending = $true }, @{ Expression = { [double]$_.p90Ms }; Descending = $true }, @{ Expression = { [int]$_.count }; Descending = $true }, @{ Expression = { [string]$_.cmd }; Descending = $false })
+    return [ordered]@{
+        totalCalls = $rows.Count
+        commands   = $ordered
+        slowest    = @($ordered | Select-Object -First $Top)
+    }
 }
 
 function Get-PqTrace {

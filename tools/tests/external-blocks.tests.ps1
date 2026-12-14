@@ -192,8 +192,14 @@ try {
         $storeOld = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1001.1.0' -State 'rejected' -Note 'Store status CertificationFailed')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1207.1'
         Assert-That (-not $storeOld.actionRequired -and $storeOld.outcome -ceq 'waiting') 'older Store version rejection must stay waiting'
 
-        $storeLive = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1207.1.0' -State 'live' -Note 'Store status Published')) -StoreId '9NBLGGH4NNS1'
-        Assert-That (-not $storeLive.actionRequired -and $storeLive.outcome -ceq 'waiting') 'Published Store submission must not trigger actionRequired'
+        $storeLive = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1207.1.0' -State 'live' -Note 'Store status Published')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1207.1'
+        Assert-That ($storeLive.actionRequired -and $storeLive.outcome -ceq 'action-required') 'matching Published Store submission must trigger actionRequired'
+
+        $storeLiveOld = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1001.1.0' -State 'live' -Note 'Store status Published')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1207.1'
+        Assert-That (-not $storeLiveOld.actionRequired -and $storeLiveOld.outcome -ceq 'waiting') 'older Published Store version must stay waiting'
+
+        $storeCert = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1207.1.0' -State 'submitted' -Note 'Store status Certification')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1207.1'
+        Assert-That (-not $storeCert.actionRequired -and $storeCert.outcome -ceq 'waiting') 'in-flight Store Certification must stay waiting'
 
         $playRej = Test-ExtPlayLifecycleAction -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.1'; lifecycle = 'NOT_APPROVED' })) -AppId 'com.x.y' -Track 'production'
         Assert-That ($playRej.actionRequired -and $playRej.outcome -ceq 'action-required') 'Play NOT_APPROVED alone must require action'

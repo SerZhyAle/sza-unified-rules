@@ -27,6 +27,7 @@ param(
     <# How the ticket was born (TASK-FLOW rule 3): owner, robot, import, inbox or campaign. Left out, it is
        resolved by Resolve-TicketSource: the queue sync's child, then SZA_TICKET_SOURCE, then owner. #>
     [string] $Source = '',
+    [string] $StatusNote = '',
     [switch] $Help
 )
 
@@ -43,13 +44,17 @@ if (-not $Name) {
 
 # Convert terminating errors (Write-Error, throw, provider errors) into
 # the documented `exit 1` so callers can rely on $LASTEXITCODE.
+$cmdTimer = $null
 trap {
+    if ($null -ne $cmdTimer) { Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1 }
     Write-Host $_ -ForegroundColor Red
     exit 1
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_ticket-source.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'insert'
+Repair-PendingOverviewRefresh
 
 # -File and -Slug are mutually exclusive; exactly one supplies the spec path.
 # Validated up front so a bad call shape fails before New-CatalogId burns an id.
@@ -66,6 +71,15 @@ if ($Slug) {
    and no id is allocated. #>
 $ticketSource = Resolve-TicketSource -Explicit $Source
 
+if ($StatusNote -match '[\x00-\x1f]') {
+    throw 'Invalid -StatusNote - it is one line, with no line break or control character.'
+}
+if ($Status -eq 'BlockQuestions' -and $ticketSource -cne 'import') {
+    if ([string]::IsNullOrWhiteSpace($StatusNote) -or $StatusNote -cnotmatch '(?<![A-Za-z])(?:Q:\s*[^?]*\?|DO:\s*\S|APPROVE:\s*\S)') {
+        throw "Status 'BlockQuestions' at insert requires -StatusNote carrying a literal Q: ..?, DO: <action>, or APPROVE: <summary> token."
+    }
+}
+
 # S1437: the read, the id allocation, the duplicate check and the write are one critical section.
 # New-CatalogId is "max + 1" with no reservation, so two concurrent inserts outside this lock can
 # compute the same id, and the later write would drop the earlier record entirely.
@@ -75,13 +89,15 @@ Enter-CatalogLock
 
 $records = Read-Catalog
 
-if (-not $Id) {
+$idSupplied = -not [string]::IsNullOrWhiteSpace($Id)
+if (-not $idSupplied) {
     $Id = New-CatalogId
 } else {
     if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
 }
 
 if (-not (Test-SzaStatusName $Status)) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2
     Write-Error ("Unknown status '{0}'. Allowed: {1}" -f $Status, ((Get-SzaProfileValue 'grammar.statusVocabulary') -join ', ')) -ErrorAction Continue
     exit 2
 }
@@ -91,7 +107,7 @@ if ($Slug) { $File = [string](Get-SzaProfileValue 'grammar.specFileTemplate') -f
 
 # Id uniqueness is global (an archived id must never be reissued); name clash is
 # checked against active records only below (archived names may be reused).
-if (Find-Record -Id $Id) { throw "Duplicate id '$Id'." }
+if ($idSupplied -and (Find-Record -Id $Id)) { throw "Duplicate id '$Id'." }
 $activeNameClash = $records | Where-Object { $_.name -eq $Name -and $_.status -ne 'Archived' }
 if ($activeNameClash) {
     throw "Active record with name '$Name' already exists (id $($activeNameClash[0].id))."
@@ -114,6 +130,9 @@ if ($Tier -ge 0) {
 }
 
 $record | Add-Member -NotePropertyName 'source' -NotePropertyValue $ticketSource
+if (-not [string]::IsNullOrWhiteSpace($StatusNote)) {
+    $record | Add-Member -NotePropertyName 'statusNote' -NotePropertyValue $StatusNote
+}
 Assert-Record -Record $record
 
 $list = [System.Collections.Generic.List[object]]::new()
@@ -123,5 +142,6 @@ Write-Catalog -Records $list.ToArray()
 
 Exit-CatalogLock
 
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 Write-Output $Id
 exit 0

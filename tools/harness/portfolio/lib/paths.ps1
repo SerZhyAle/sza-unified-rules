@@ -31,6 +31,7 @@
 #   resourceToken  resources\<Token>\<Repo>__<Id>.json (Token build|emulator)
 #   monitor        monitor\index.html
 #   reports        reports
+#   cmdTimings     cmd-timings.jsonl (CANONR-0429: top-level ticket command self-timings)
 
 function ConvertTo-PqFullPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -142,7 +143,62 @@ function Get-PqPath {
         }
         'monitor' { Join-Path 'monitor' 'index.html' }
         'reports' { 'reports' }
+        'cmdTimings' { 'cmd-timings.jsonl' }
         default { throw "PqPathUnknownKind: $Kind" }
     }
     return (Join-Path $root $rel)
+}
+
+function Get-PqValue($Object, [string]$Name, $Default = $null) {
+    if ($null -eq $Object) { return $Default }
+    if ($Object -is [Collections.IDictionary]) { if ($Object.Contains($Name)) { return $Object[$Name] }; return $Default }
+    $p = $Object.PSObject.Properties[$Name]
+    if ($null -ne $p) { return $p.Value }
+    return $Default
+}
+
+function Find-PqRegisteredRepo {
+    # Fast single-repo lookup for catalog projection: reads repos.json once without loading registry.ps1
+    # or validating every registered repository's .sza-profile.json (CANONR-0429).
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [string]$RegistryPath
+    )
+    if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
+    if (-not [IO.File]::Exists($RegistryPath)) {
+        return @{ ok = $true; found = $false; repo = $null; registry = $null; queuePath = $null }
+    }
+    try {
+        $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($RegistryPath, [Text.Encoding]::UTF8)) -DateKind String
+    } catch {
+        return @{ ok = $false; found = $false; error = "portfolio registry is unreadable: $RegistryPath" }
+    }
+    if ($null -eq $doc -or ($doc -isnot [Management.Automation.PSCustomObject] -and $doc -isnot [Collections.IDictionary])) {
+        return @{ ok = $false; found = $false; error = "portfolio registry is unreadable: $RegistryPath" }
+    }
+    $normKey = {
+        param([string]$Path)
+        $p = $Path.Replace('/', '\').TrimEnd('\')
+        if ($p.Length -eq 2 -and $p[1] -eq ':') { $p += '\' }
+        $p.ToLowerInvariant()
+    }
+    $targetKey = & $normKey ([IO.Path]::GetFullPath($ProjectRoot))
+    $reposProp = if ($doc -is [Collections.IDictionary]) { if ($doc.Contains('repos')) { $doc['repos'] } else { $null } } else { $doc.PSObject.Properties['repos']?.Value }
+    $repo = @($reposProp | Where-Object {
+        $p = if ($_ -is [Collections.IDictionary]) { [string]$_['path'] } else { [string]$_.PSObject.Properties['path']?.Value }
+        $p -and (& $normKey ([IO.Path]::GetFullPath($p))) -ceq $targetKey
+    }) | Select-Object -First 1
+    $queueOverride = $null
+    $pathsProp = if ($doc -is [Collections.IDictionary]) { if ($doc.Contains('paths')) { $doc['paths'] } else { $null } } else { $doc.PSObject.Properties['paths']?.Value }
+    if ($null -ne $pathsProp) {
+        $queueOverride = if ($pathsProp -is [Collections.IDictionary]) { [string]$pathsProp['portfolioQueue'] } else { [string]$pathsProp.PSObject.Properties['portfolioQueue']?.Value }
+    }
+    $queuePath = if ($queueOverride) { Get-PqPath -Kind queue -Override $queueOverride } else { Get-PqPath -Kind queue }
+    return @{
+        ok        = $true
+        found     = ($null -ne $repo)
+        repo      = $repo
+        registry  = $doc
+        queuePath = $queuePath
+    }
 }

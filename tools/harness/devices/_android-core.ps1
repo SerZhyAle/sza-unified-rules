@@ -1,0 +1,475 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    Core Android adb, device selection, lease-key, protection, and profile helpers for android-device.ps1.
+
+.DESCRIPTION
+    Dot-sourced library. Defines functions only, sets no $ErrorActionPreference or StrictMode, and prints
+    nothing at load time. Reads project configuration from `.sza-profile.json` (`android` block,
+    HARNESS-PROFILE rule 20) via `_profile.ps1` so no product coordinate or module name lives here.
+#>
+
+function Find-AndroidAdb {
+    <#
+    .SYNOPSIS
+        Locates adb.exe via SZA_ANDROID_ADB, ANDROID_HOME/ANDROID_SDK_ROOT, PATH, and the standard SDK path.
+    #>
+    $override = $env:SZA_ANDROID_ADB
+    if (-not [string]::IsNullOrWhiteSpace($override)) {
+        if ($override.StartsWith('function:', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $fnName = $override.Substring(9)
+            if (Get-Command $fnName -CommandType Function -ErrorAction SilentlyContinue) { return $fnName }
+            return $null
+        }
+        if (Test-Path -LiteralPath $override -PathType Leaf) { return $override }
+        return $null
+    }
+    foreach ($root in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)) {
+        if ($root) {
+            $candidate = Join-Path $root 'platform-tools\adb.exe'
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        }
+    }
+    $onPath = Get-Command adb -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+
+    if ($env:LOCALAPPDATA) {
+        $known = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+        if (Test-Path -LiteralPath $known -PathType Leaf) { return $known }
+    }
+    return $null
+}
+
+function Start-AndroidAdbServerDetached {
+    <#
+    .SYNOPSIS
+        Starts the adb server with redirected file handles so a forked daemon never holds the caller's stdout pipe.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [int]$TimeoutMs = 20000
+    )
+    if ($env:SZA_ANDROID_SKIP_START_SERVER -eq '1') { return }
+    $outFile = [System.IO.Path]::GetTempFileName()
+    $errFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $proc = Start-Process -FilePath $AdbPath -ArgumentList 'start-server' -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        if (-not $proc.WaitForExit($TimeoutMs)) {
+            try { $proc.Kill() } catch { }
+        }
+    }
+    catch {
+        # Best-effort safeguard; subsequent adb calls report connection errors cleanly.
+    }
+    finally {
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-AndroidAdbBounded {
+    <#
+    .SYNOPSIS
+        Runs `adb -s <id> <args>` with a hard timeout and async stream reads.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [Parameter(Mandatory)][string]$Id,
+        [Parameter(Mandatory)][string[]]$AdbArgs,
+        [int]$TimeoutMs = 10000,
+        [switch]$IncludeStderr
+    )
+    $fnCmd = Get-Command $AdbPath -CommandType Function -ErrorAction SilentlyContinue
+    if ($fnCmd) {
+        $allArgs = @('-s', $Id) + $AdbArgs
+        $rawOut = @(& $fnCmd @allArgs 2>&1)
+        $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        return @{ Ok = ($code -eq 0); ExitCode = $code; Output = ($rawOut -join "`n"); TimedOut = $false }
+    }
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($AdbPath)
+    foreach ($a in @('-s', $Id) + $AdbArgs) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEndAsync()
+    $stderr = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit($TimeoutMs)) {
+        try { $proc.Kill($true) } catch { }
+        return @{ Ok = $false; ExitCode = -1; Output = ''; TimedOut = $true }
+    }
+    $outText = if ($stdout.Wait(2000)) { $stdout.Result } else { '' }
+    $errText = if ($IncludeStderr -and $stderr.Wait(500)) { $stderr.Result } else { '' }
+    $combined = if ($errText) { ($outText + "`n" + $errText).Trim("`r", "`n") } else { $outText }
+    return @{ Ok = ($proc.ExitCode -eq 0); ExitCode = $proc.ExitCode; Output = $combined; TimedOut = $false }
+}
+
+function Get-AndroidOnlineDevices {
+    <#
+    .SYNOPSIS
+        Returns serials of all online adb targets (`device` state), splitting strictly on TAB.
+    #>
+    param([Parameter(Mandatory)][string]$AdbPath)
+    $raw = & $AdbPath devices 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "adb devices returned exit $LASTEXITCODE" }
+    $lines = $raw -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^\s*List of devices' }
+    $devs = foreach ($line in $lines) {
+        $parts = ($line -split "`t", 2) | Where-Object { $_ }
+        if ($parts.Count -ge 2 -and $parts[1].Trim() -eq 'device') { $parts[0].Trim() }
+    }
+    return @($devs)
+}
+
+function Get-AndroidDeviceFormFactor {
+    <#
+    .SYNOPSIS
+        Returns 'watch' or 'phone' from ro.build.characteristics.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [Parameter(Mandatory)][string]$Serial
+    )
+    $chars = ''
+    try {
+        $chars = (& $AdbPath -s $Serial shell getprop ro.build.characteristics 2>$null) -join ''
+    }
+    catch {
+        $chars = ''
+    }
+    if ($chars -match '(^|,)\s*watch\s*($|,)') { return 'watch' }
+    return 'phone'
+}
+
+function Get-AndroidHardwareSerial {
+    <#
+    .SYNOPSIS
+        Reads ro.serialno (falling back to ro.boot.serialno) for physical devices.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [Parameter(Mandatory)][string]$Serial
+    )
+    foreach ($prop in @('ro.serialno', 'ro.boot.serialno')) {
+        $val = ((& $AdbPath -s $Serial shell getprop $prop 2>$null) -join '').Trim()
+        if ($LASTEXITCODE -eq 0 -and $val -cmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$' -and $val -ne 'unknown') {
+            return $val
+        }
+    }
+    return $null
+}
+
+function Get-AndroidAvdName {
+    <#
+    .SYNOPSIS
+        Returns the AVD name of a running emulator serial, or $null.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [Parameter(Mandatory)][string]$Serial
+    )
+    $lines = @(& $AdbPath -s $Serial emu avd name 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $first = ($lines | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $_ -ne 'OK' } | Select-Object -First 1)
+    if ($first -cmatch '^[A-Za-z0-9._-]{1,92}$') { return $first }
+    return $null
+}
+
+function Get-AndroidDeviceLeaseKeys {
+    <#
+    .SYNOPSIS
+        Resolves machine-wide device-lease keys (avd:<name> for emulators; serial + aliases for physical hardware).
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [Parameter(Mandatory)][string]$Serial,
+        [string[]]$OnlineSerials = @()
+    )
+    if ($Serial -match '^emulator-\d+$') {
+        $avd = Get-AndroidAvdName -AdbPath $AdbPath -Serial $Serial
+        if ($avd) { return @("avd:$avd") }
+        return @($Serial)
+    }
+
+    $keys = [System.Collections.Generic.List[string]]::new()
+    if ($Serial -cmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$') { $keys.Add($Serial) }
+    $hw = if ($Serial -notmatch '[:.]' -and $Serial -notlike 'adb-*') {
+        $Serial
+    } else {
+        Get-AndroidHardwareSerial -AdbPath $AdbPath -Serial $Serial
+    }
+    if ($hw) {
+        if (-not $keys.Contains($hw)) { $keys.Add($hw) }
+        foreach ($alias in $OnlineSerials) {
+            if ($keys.Contains($alias) -or $alias -match '^emulator-\d+$') { continue }
+            if ((Get-AndroidHardwareSerial -AdbPath $AdbPath -Serial $alias) -eq $hw) {
+                if ($alias -cmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$') { $keys.Add($alias) }
+            }
+        }
+    }
+    return @($keys | Select-Object -Unique)
+}
+
+function Get-AndroidDevicePreferenceOrder {
+    <#
+    .SYNOPSIS
+        Orders connected physical devices before emulators while preserving relative order in each group.
+    #>
+    param([AllowEmptyCollection()][string[]]$Serials = @())
+    $physical = @($Serials | Where-Object { $_ -and $_ -notmatch '^emulator-\d+$' })
+    $emulators = @($Serials | Where-Object { $_ -and $_ -match '^emulator-\d+$' })
+    return @($physical + $emulators)
+}
+
+function Get-AndroidPropSafe {
+    param($Object, [string]$Name, $Default = $null)
+    if ($null -eq $Object) { return $Default }
+    if ($Object -is [System.Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return $Object[$Name] }
+        return $Default
+    }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop) { return $prop.Value }
+    return $Default
+}
+
+function Resolve-AndroidProjectConfig {
+    <#
+    .SYNOPSIS
+        Reads `.sza-profile.json` `android` settings and normalizes defaults for the current repository.
+    #>
+    $repoRoot = $null
+    $profile = $null
+    try {
+        $repoRoot = Get-SzaProjectRoot
+        $profile = Get-SzaProfile
+    }
+    catch {
+        $repoRoot = (Get-Location).Path
+        $profile = $null
+    }
+
+    $tempRel = 'temp'
+    if ($null -ne $profile) {
+        $paths = Get-AndroidPropSafe $profile 'paths'
+        $td = [string](Get-AndroidPropSafe $paths 'tempDir' '')
+        if ($td) { $tempRel = $td }
+    }
+    $tempRoot = if ([System.IO.Path]::IsPathRooted($tempRel)) { $tempRel } else { Join-Path $repoRoot $tempRel }
+
+    $androidNode = Get-AndroidPropSafe $profile 'android'
+    $pkgId = [string](Get-AndroidPropSafe $androidNode 'packageId' '')
+    $debugPkgId = [string](Get-AndroidPropSafe $androidNode 'debugPackageId' '')
+    if (-not $debugPkgId -and $pkgId) { $debugPkgId = "$pkgId.debug" }
+
+    $defaultModule = [string](Get-AndroidPropSafe $androidNode 'defaultModule' '')
+    if (-not $defaultModule -and $null -ne $profile) {
+        $mods = Get-AndroidPropSafe $profile 'modules'
+        $defaultModule = [string](Get-AndroidPropSafe $mods 'default' '')
+    }
+    $defaultFlavor = [string](Get-AndroidPropSafe $androidNode 'defaultFlavor' '')
+
+    $modulesMap = [ordered]@{}
+    $rawModules = Get-AndroidPropSafe $androidNode 'modules'
+    if ($rawModules -is [System.Collections.IDictionary]) {
+        foreach ($k in $rawModules.Keys) { $modulesMap[[string]$k] = $rawModules[$k] }
+    } elseif ($null -ne $rawModules) {
+        foreach ($p in $rawModules.PSObject.Properties) { $modulesMap[$p.Name] = $p.Value }
+    }
+
+    $screensMap = [ordered]@{}
+    $rawScreens = Get-AndroidPropSafe $androidNode 'screens'
+    if ($rawScreens -is [System.Collections.IDictionary]) {
+        foreach ($k in $rawScreens.Keys) { $screensMap[[string]$k] = $rawScreens[$k] }
+    } elseif ($null -ne $rawScreens) {
+        foreach ($p in $rawScreens.PSObject.Properties) { $screensMap[$p.Name] = $p.Value }
+    }
+
+    $stateNode = Get-AndroidPropSafe $androidNode 'state'
+    $dsFiles = @((Get-AndroidPropSafe $stateNode 'dataStoreFiles' @()) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+
+    $logNode = Get-AndroidPropSafe $androidNode 'log'
+    $extraPatterns = @((Get-AndroidPropSafe $logNode 'extraPatterns' @()) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+
+    $protSerials = @((Get-AndroidPropSafe $androidNode 'protectedSerials' @()) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+
+    return [ordered]@{
+        repoRoot         = $repoRoot
+        tempDir          = $tempRoot
+        projectName      = if ($null -ne $profile) { [string](Get-AndroidPropSafe $profile 'projectName' '') } else { '' }
+        packageId        = $pkgId
+        debugPackageId   = $debugPkgId
+        defaultModule    = $defaultModule
+        defaultFlavor    = $defaultFlavor
+        modules          = $modulesMap
+        screens          = $screensMap
+        dataStoreFiles   = $dsFiles
+        logExtraPatterns = $extraPatterns
+        protectedSerials = $protSerials
+    }
+}
+
+function Get-AndroidProtectedSerials {
+    <#
+    .SYNOPSIS
+        Combines protected device serials from profile config, SZA_PROTECTED_DEVICE_SERIALS, and <pqRoot>/protected-devices.json.
+    #>
+    param($AndroidConfig)
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($s in @($AndroidConfig.protectedSerials)) {
+        if (-not [string]::IsNullOrWhiteSpace($s)) { [void]$set.Add($s.Trim()) }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:SZA_PROTECTED_DEVICE_SERIALS)) {
+        foreach ($part in ($env:SZA_PROTECTED_DEVICE_SERIALS -split '[,;]')) {
+            $t = $part.Trim()
+            if ($t) { [void]$set.Add($t) }
+        }
+    }
+    if (Get-Command Get-PqRoot -ErrorAction SilentlyContinue) {
+        try {
+            $protFile = Join-Path (Get-PqRoot) 'protected-devices.json'
+            if (Test-Path -LiteralPath $protFile -PathType Leaf) {
+                $doc = Get-Content -LiteralPath $protFile -Raw | ConvertFrom-Json
+                foreach ($s in @($doc.serials)) {
+                    $t = [string]$s
+                    if (-not [string]::IsNullOrWhiteSpace($t)) { [void]$set.Add($t.Trim()) }
+                }
+            }
+        }
+        catch { }
+    }
+    return @($set)
+}
+
+function Test-AndroidProtectedDevice {
+    <#
+    .SYNOPSIS
+        True when either the adb serial or hardware ro.serialno is in the protected serial list.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Serial,
+        [AllowNull()][string]$HardwareSerial,
+        [AllowEmptyCollection()][string[]]$ProtectedSerials = @()
+    )
+    foreach ($p in $ProtectedSerials) {
+        if ($p -ieq $Serial) { return $true }
+        if ($HardwareSerial -and $p -ieq $HardwareSerial) { return $true }
+    }
+    return $false
+}
+
+function Resolve-AndroidModuleForDevice {
+    <#
+    .SYNOPSIS
+        Selects and validates the project module entry matching an explicit -Module or the target device's form factor.
+    #>
+    param(
+        [Parameter(Mandatory)]$AndroidConfig,
+        [string]$ModuleName = '',
+        [bool]$ModuleWasNamed = $false,
+        [Parameter(Mandatory)][string]$FormFactor
+    )
+    $modules = $AndroidConfig.modules
+    $hasConfiguredModules = ($modules -is [System.Collections.IDictionary] -and $modules.Count -gt 0)
+
+    if ($ModuleWasNamed) {
+        if ($hasConfiguredModules) {
+            $matchedKey = $null
+            foreach ($k in $modules.Keys) {
+                if ($k -ieq $ModuleName) { $matchedKey = $k; break }
+            }
+            if (-not $matchedKey) {
+                return @{ ok = $false; error = "unknown module '$ModuleName' (declared: $($modules.Keys -join ', '))"; name = $null; entry = $null }
+            }
+            $entry = $modules[$matchedKey]
+            $expectedFf = [string](Get-AndroidPropSafe $entry 'formFactor' '')
+            if ($expectedFf -and $expectedFf -ine $FormFactor) {
+                return @{ ok = $false; error = "device form factor is '$FormFactor' but -Module '$matchedKey' targets '$expectedFf'"; name = $matchedKey; entry = $entry }
+            }
+            return @{ ok = $true; error = $null; name = $matchedKey; entry = $entry }
+        }
+        return @{ ok = $true; error = $null; name = $ModuleName; entry = $null }
+    }
+
+    if ($hasConfiguredModules) {
+        foreach ($k in $modules.Keys) {
+            $entry = $modules[$k]
+            $ff = [string](Get-AndroidPropSafe $entry 'formFactor' '')
+            if ($ff -ieq $FormFactor) {
+                return @{ ok = $true; error = $null; name = $k; entry = $entry }
+            }
+        }
+        if ($AndroidConfig.defaultModule -and $modules.Contains($AndroidConfig.defaultModule)) {
+            $dk = $AndroidConfig.defaultModule
+            return @{ ok = $true; error = $null; name = $dk; entry = $modules[$dk] }
+        }
+        $firstKey = @($modules.Keys)[0]
+        return @{ ok = $true; error = $null; name = $firstKey; entry = $modules[$firstKey] }
+    }
+    return @{ ok = $true; error = $null; name = $AndroidConfig.defaultModule; entry = $null }
+}
+
+function Resolve-AndroidScreenHint {
+    <#
+    .SYNOPSIS
+        Looks up a logical screen configuration from `android.screens` by name (case-insensitive).
+    #>
+    param(
+        [Parameter(Mandatory)]$AndroidConfig,
+        [AllowEmptyString()][string]$ScreenName = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($ScreenName)) { return $null }
+    foreach ($k in $AndroidConfig.screens.Keys) {
+        if ($k -ieq $ScreenName) { return $AndroidConfig.screens[$k] }
+    }
+    return $null
+}
+
+function Resolve-AndroidApkPath {
+    <#
+    .SYNOPSIS
+        Finds the APK matching -ExplicitApk or the module's apkDirTemplate + flavor + device ABI priority.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        $ModuleEntry,
+        [AllowEmptyString()][string]$Flavor = '',
+        [AllowEmptyCollection()][string[]]$DeviceAbis = @(),
+        [AllowEmptyString()][string]$ExplicitApk = ''
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitApk)) {
+        $resolved = if ([System.IO.Path]::IsPathRooted($ExplicitApk)) { $ExplicitApk } else { Join-Path $RepoRoot $ExplicitApk }
+        if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+            return @{ ok = $false; path = $null; error = "APK not found at '$resolved'" }
+        }
+        return @{ ok = $true; path = (Resolve-Path -LiteralPath $resolved).Path; error = $null }
+    }
+    if ($null -eq $ModuleEntry) {
+        return @{ ok = $false; path = $null; error = 'no APK directory configured in .sza-profile.json android.modules; pass -Apk <path>' }
+    }
+    $allowedFlavors = @((Get-AndroidPropSafe $ModuleEntry 'flavors' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+    if ($allowedFlavors.Count -gt 0 -and $Flavor -and ($allowedFlavors -notcontains $Flavor)) {
+        return @{ ok = $false; path = $null; error = "flavor '$Flavor' is not declared for this module (allowed: $($allowedFlavors -join ', '))" }
+    }
+    $tpl = [string](Get-AndroidPropSafe $ModuleEntry 'apkDirTemplate' '')
+    if (-not $tpl) {
+        return @{ ok = $false; path = $null; error = 'apkDirTemplate is not configured for this module; pass -Apk <path>' }
+    }
+    $relDir = $tpl.Replace('{flavor}', $Flavor).TrimStart('\', '/')
+    $fullDir = Join-Path $RepoRoot $relDir
+    if (-not (Test-Path -LiteralPath $fullDir -PathType Container)) {
+        return @{ ok = $false; path = $null; error = "APK output directory not found: $fullDir (build first or pass -Apk <path>)" }
+    }
+    $apks = @(Get-ChildItem -LiteralPath $fullDir -Filter '*.apk' -File -ErrorAction SilentlyContinue)
+    if ($apks.Count -eq 0) {
+        return @{ ok = $false; path = $null; error = "no *.apk found in $fullDir (build first or pass -Apk <path>)" }
+    }
+    foreach ($abi in $DeviceAbis) {
+        $hit = $apks | Where-Object { $_.Name -match ([regex]::Escape($abi)) } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($hit) { return @{ ok = $true; path = $hit.FullName; error = $null } }
+    }
+    $universal = $apks | Where-Object { $_.Name -match 'universal' } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if ($universal) { return @{ ok = $true; path = $universal.FullName; error = $null } }
+    $newest = $apks | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    return @{ ok = $true; path = $newest.FullName; error = $null }
+}

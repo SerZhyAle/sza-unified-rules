@@ -35,40 +35,50 @@ if ($Help) {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'select'
+$exitCode = 0
+try {
+    Repair-PendingOverviewRefresh -Quiet
 
-if ($Id) {
-    if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
-    # Single-id lookup always resolves across both journals (archive fallback),
-    # so an archived ticket stays addressable without -IncludeArchived.
-    $rec = Find-Record -Id $Id
-    $records = if ($rec) { @($rec) } else { @() }
-} else {
-    $records = Read-Catalog -IncludeArchived:$IncludeArchived
-}
-if ($Status) { $records = $records | Where-Object { $_.status -eq $Status } }
-if ($Query)  { $records = $records | Where-Object { $_.name -like $Query } }
-if ($MinPriority -ge 0) { $records = $records | Where-Object { [int]$_.priority -ge $MinPriority } }
-
-switch ($Format) {
-    'json' {
-        if (-not $records) { Write-Output '[]'; return }
-        $records | ConvertTo-Json -Depth 5 -Compress
+    if ($Id) {
+        if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
+        # Single-id lookup always resolves across both journals (archive fallback),
+        # so an archived ticket stays addressable without -IncludeArchived.
+        $rec = Find-Record -Id $Id
+        $records = if ($rec) { @($rec) } else { @() }
+    } else {
+        $records = Read-Catalog -IncludeArchived:$IncludeArchived
     }
-    'tsv' {
-        $headers = 'id','name','status','priority','tier','file','created','updated','days'
-        Write-Output ($headers -join "`t")
-        foreach ($r in $records) {
-            $tier = if ($r.PSObject.Properties.Name -contains 'tier') { $r.tier } else { '' }
-            $days = Get-DaysSinceUpdated -Updated $r.updated
-            $row = @($r.id, $r.name, $r.status, $r.priority, $tier, $r.file, $r.created, $r.updated, $days)
-            Write-Output ($row -join "`t")
+    if ($Status) { $records = $records | Where-Object { $_.status -eq $Status } }
+    if ($Query)  { $records = $records | Where-Object { $_.name -like $Query } }
+    if ($MinPriority -ge 0) { $records = $records | Where-Object { [int]$_.priority -ge $MinPriority } }
+
+    switch ($Format) {
+        'json' {
+            if (-not $records) { Write-Output '[]'; return }
+            $records | ConvertTo-Json -Depth 5 -Compress
+        }
+        'tsv' {
+            $headers = 'id','name','status','priority','tier','file','created','updated','days'
+            Write-Output ($headers -join "`t")
+            foreach ($r in $records) {
+                $tier = if ($r.PSObject.Properties.Name -contains 'tier') { $r.tier } else { '' }
+                $days = Get-DaysSinceUpdated -Updated $r.updated
+                $row = @($r.id, $r.name, $r.status, $r.priority, $tier, $r.file, $r.created, $r.updated, $days)
+                Write-Output ($row -join "`t")
+            }
+        }
+        default {
+            if (-not $records) { Write-Output '(no records)'; return }
+            $records `
+                | Select-Object id, name, status, priority, tier, file, created, updated, `
+                    @{ Name = 'days'; Expression = { Get-DaysSinceUpdated -Updated $_.updated } } `
+                | Format-Table -AutoSize
         }
     }
-    default {
-        if (-not $records) { Write-Output '(no records)'; return }
-        $records `
-            | Select-Object id, name, status, priority, tier, file, created, updated, `
-                @{ Name = 'days'; Expression = { Get-DaysSinceUpdated -Updated $_.updated } } `
-            | Format-Table -AutoSize
-    }
+} catch {
+    $exitCode = 1
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $exitCode
+    throw
 }
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $exitCode

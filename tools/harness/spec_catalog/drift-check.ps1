@@ -53,23 +53,19 @@ if (-not (Test-SzaTicketId $Id)) {
 }
 
 . (Join-Path $PSScriptRoot '_status-sets.ps1')
+. (Join-Path $PSScriptRoot '_lib.ps1')
 
+$cmdTimer = Start-SzaCommandTiming -Command 'drift-check'
 $root = (Get-SzaProjectRoot)
-$pwshExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
-    "$env:ProgramFiles\PowerShell\7\pwsh.exe"
-} else {
-    'pwsh'
-}
 
-# Resolve spec metadata via select.ps1
-$selectPath = Join-Path $PSScriptRoot 'select.ps1'
-$json = & $pwshExe -File $selectPath -Id $Id -Format json 2>$null
-if (-not $json -or $json -eq '[]') {
+# Resolve spec metadata in-process via Find-Record
+$rec = Find-Record -Id $Id
+if (-not $rec) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2
     Write-Error "Spec $Id not found in catalog" -ErrorAction Continue
     exit 2
 }
-$rec = $json | ConvertFrom-Json
-if ($rec -is [array]) { $rec = $rec[0] }
+$Id = [string]$rec.id
 
 $created = $rec.created
 $updated = $rec.updated
@@ -116,7 +112,7 @@ try {
 
     # Use ripgrep when it is on PATH (much faster on Windows); otherwise walk the tree in-process.
     $rgExe = Get-Command rg -ErrorAction SilentlyContinue
-    if ($rgExe -and $scanRoots.Count -gt 0) {
+    if ($scanRoots.Count -gt 0 -and $rgExe) {
         $rgRoots = @($scanRootsRel | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) })
         $rgOut = & rg --no-heading --line-number --color=never $markerRegex @rgRoots 2>$null
         if ($rgOut) {
@@ -132,7 +128,7 @@ try {
                 } | Where-Object { $_ })
         }
     }
-    else {
+    elseif ($scanRoots.Count -gt 0) {
         # S1800: the fallback used to be `git grep`, which reads the index and therefore cannot see
         # a marker in a file that is new and not yet committed. That made the verdict depend on
         # whether rg happened to be on PATH: the same marker in the same second read DRIFT from a
@@ -206,7 +202,9 @@ try {
         }
     }
 
-    if ($verdict -eq 'DRIFT') { exit 1 } else { exit 0 }
+    $driftCode = if ($verdict -eq 'DRIFT') { 1 } else { 0 }
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $driftCode
+    exit $driftCode
 }
 finally {
     Pop-Location

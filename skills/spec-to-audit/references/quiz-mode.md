@@ -12,9 +12,9 @@ any project and carries the mechanics; the procedure below is its authority.
    needs the party outside the portfolio, and `BlockByOtherTask` clears on its local or cross-repo
    (`Blocker: <repoKey>:<id>`) blocker's status - unless the owner picks a fallback that removes the
    dependency, which is a question like any other. Report the rest and mutate nothing.
-2. **Extract the decision points**: the questions (`Q: ..?`) and pre-implementation owner actions
-   (`DO: <action>`) in the block's reason note, plus every open research item and unfilled owner input
-   (including `- **DO:** <action>` lines in `### 3.3 Owner inputs (Approval gate)`) that note points at. On request (`--assumed`) the sitting also lists the
+2. **Extract the decision points**: the questions (`Q: ..?`), pre-implementation owner actions
+   (`DO: <action>`), and pending specification approvals (`APPROVE: <summary>`) in the block's reason note, plus every open research item and unfilled owner input
+   (including `- **DO:** <action>` and `- **APPROVE:** <summary>` lines in `### 3.3 Owner inputs (Approval gate)`) that note points at. On request (`--assumed`) the sitting also lists the
    ticket's `### Assumed (unattended, <date>)` and `### Assumed (attended, <date>)` entries and its earlier
    `applied by recommendation` lines - each with what was taken, the alternative it was
    weighed against and the date - so the owner can review and overrule them in the same sitting. An
@@ -33,10 +33,10 @@ any project and carries the mechanics; the procedure below is its authority.
    already recorded settles is **not asked**: fill it in and list it in the report as *resolved without
    asking*, with what settled it ([AI_USAGE.md](../../../rules/AI_USAGE.md) §1). Only a genuine decision -
    scope, product intent, priority, wording, platform reach, build versus buy - or a pre-implementation
-   owner `DO:` action (device, desk, or outside console account step) goes on to step 4. In the
+   owner `DO:` action (device, desk, or outside console account step) or a pending specification approval (`APPROVE:`) goes on to step 4. In the
    reference sitting this settled 5 of 20 decision points without a word to the owner. Nothing left to
    decide -> write the fills and go to step 6.
-4. **Apply the recommendation; ask the rest (and present `DO:` actions).** A question with a recommended answer
+4. **Apply the recommendation; ask the rest (and present `DO:` and `APPROVE:` items).** A question with a recommended answer
    is applied, not asked, and listed as **applied by recommendation** with the alternative, which the owner may
    overrule at any time. [AI_USAGE.md](../../../rules/AI_USAGE.md) §1 names what stays a question although a
    recommendation exists; a recommendation that collides with the owner's own standing rules is one of them. What
@@ -47,7 +47,13 @@ any project and carries the mechanics; the procedure below is its authority.
    as "the agent does it" (browser, console, desk, or device work), execute it in the same sitting before marking
    the owner-input line and restoring the ticket; never defer it to a later attended run and lift `BlockQuestions`.
    If the sitting cannot execute it (no browser, no device, missing session), leave the `DO:` unmarked and keep the
-   ticket in `BlockQuestions`. Most-blocking first,
+   ticket in `BlockQuestions`.
+   For an `APPROVE: <summary>` item (`TASK-FLOW` 0.64), present each ticket individually (never merged across tickets
+   or repositories, even when titles or wording match, and never closed by recommendation) using a compact 4-line card
+   extracted from the spec: (1) what it is, (2) who benefits, (3) rough cost/risk, (4) open choices. Offer three
+   outcomes: **Approve** (promote to development), **Request changes** (take the owner's edits, rewrite the
+   descriptive specification inline during the sitting, and re-ask immediately while staying in `BlockQuestions` with
+   zero `Draft` window), or **Reject** (archive with a valid reason). Most-blocking first,
    in rounds where the runtime caps a round, never more than unblocking needs. **After each round, re-apply the
    owner's own standing rules to the chosen option.** Where one of them contradicts the choice, show the
    collision once, with both outcomes, and let the owner pick - the menu was at fault, not the answer.
@@ -57,14 +63,23 @@ any project and carries the mechanics; the procedure below is its authority.
    answer. A block that was settled from is stamped by appending ` - answered <yyyy-MM-dd>` to its heading,
    never deleted, once its items are settled. If the sitting had no current block, write and stamp a new
    block for the settled questions. Mark each settled owner-input action ` - done <yyyy-MM-dd>: <observed result>`
-   (only after execution) or ` - dropped <yyyy-MM-dd>: <reason>` (TASK-FLOW rule 7).
+   (only after execution) or ` - dropped <yyyy-MM-dd>: <reason>` (TASK-FLOW rule 7). For `APPROVE:` items:
+   - **Approved:** append ` - approved <yyyy-MM-dd>` (optionally `: <note>`) to `- **APPROVE:** <summary>` in
+     `Owner inputs` (never ` - done ` or ` - dropped `, which the status gate refuses).
+   - **Changes requested:** rewrite the descriptive spec inline right in the sitting, refresh the `APPROVE:` note via
+     `update.ps1 -Status BlockQuestions -StatusNote "APPROVE: <updated summary>"` if needed, leave `- **APPROVE:**`
+     unmarked, and re-ask immediately (never move an `APPROVE:` ticket to `Draft`).
+   - **Rejected:** record the decision in `### Quiz decisions`, then archive directly via `update.ps1 -Status Archived -StatusNote "not needed: <reason>"` (or `duplicate of <id>` / `done in <id>`).
    An interrupted sitting can then leave answered tickets still blocked,
    never moved tickets whose answers exist nowhere.
-6. **Restore one level.** The ticket returns to the status it would have had without the block, inferred
+6. **Restore one level (or archive on rejection).** For approved specifications (`- **APPROVE:** ... - approved <yyyy-MM-dd>`)
+   or answered tickets, the ticket returns to the status it would have had without the block, inferred
    from what exists: a plan with progress -> `In Progress`; a plan without progress -> `Tactical`; settled
-   owner inputs and no plan -> `Approved`; otherwise `Draft`. Two equally plausible -> ask one more
-   question. The move goes through the ticket's tool and runs whatever gate guards the restored status; a
-   refusal keeps the block and names the residue, including any open `Q:`, unmarked `DO:`, or deferred attended `DO:`
+   owner inputs (including approved `APPROVE:` proposals) and no plan -> `Approved`; otherwise `Draft` (never `Draft`
+   for an `APPROVE:` ticket, which the gate refuses). Two equally plausible -> ask one more
+   question. A rejected `APPROVE:` proposal moves to `Archived` with a valid rule 17 reason. The move goes through the
+   ticket's tool and runs whatever gate guards the target status; a refusal keeps the block and names the residue,
+   including any open `Q:`, unmarked `DO:`, `APPROVE:` lacking ` - approved <yyyy-MM-dd>`, or deferred attended `DO:`
    items without a `done`/`dropped` mark and result. Then stop - continuing the pipeline is a separate,
    explicit request, and a quiz writes no code and runs no build.
 7. **A skipped answer is never invented.** The input stays unfilled, the gate that needs it stays closed,
@@ -79,7 +94,8 @@ the block defers is the owner's attention, and that is paid per sitting, not per
 sitting cleared three tickets with 15 questions in 5 rounds, where three single-ticket sittings would have
 cost three context loads and three interruptions for the same answers. What stays per ticket is what makes
 a ticket auditable on its own - its decisions live in its own record, its move is judged on its own
-evidence, and a question or owner action two tickets share - in one project or in several - is settled once and
-written into both; a ticket whose own part it does not cover stays open. Rounds may mix tickets;
+evidence, and a `Q:` question or `DO:` owner action two tickets share - in one project or in several - is settled once and
+written into both; a ticket whose own part it does not cover stays open. Pending `APPROVE:` specifications are never
+shared across tickets or projects and are always presented individually. Rounds may mix tickets;
 each question names the ticket it settles. "One ticket at a time" confuses the unit of conversation with
 the unit of record.

@@ -50,6 +50,12 @@
             "command": "input=$(cat); case \"$input\" in *'\"run_in_background\":true'*|*'\"run_in_background\": true'*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-fire-and-forget.ps1\" ;; esac",
             "shell": "bash",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "input=$(cat); case \"$input\" in *'cp '*|*Copy-Item*|*copy-item*|*robocopy*|*xcopy*|*Get-FileHash*|*get-filehash*|*sha256sum*|*sha1sum*|*sha512sum*|*md5sum*|*hashfile*|*Compress-Archive*|*Expand-Archive*|*'tar '*|*'zip '*|*'unzip '*|*'7z '*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/nudge-own-programs.ps1\" ;; esac",
+            "shell": "bash",
+            "timeout": 10
           }
         ]
       },

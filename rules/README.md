@@ -52,6 +52,7 @@ that sequences every doc below into one runbook.
 | File | Read it for |
 | --- | --- |
 | [AI_USAGE.md](AI_USAGE.md) | how an AI agent operates here: autonomy, evidence, cost, memory, skill routing |
+| [OWN_PROGRAMS_FIRST.md](OWN_PROGRAMS_FIRST.md) | using the owner's own CLIs first across every provider, quick command table, gap list, reminders and usage count |
 | [AUTHOR.md](AUTHOR.md) | who you collaborate with - background, language, working style, product compass |
 
 **Product surfaces** (what the user meets; take only what applies):

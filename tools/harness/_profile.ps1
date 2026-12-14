@@ -45,10 +45,12 @@ $Script:SzaProfileFileName = '.sza-profile.json'
 $Script:SzaProjectRootCache = $null
 $Script:SzaProfileCache = $null
 $Script:SzaProfileDefaultObjects = $null
+$Script:SzaTicketIdPatternsCache = $null
 
 function Reset-SzaProfileCache {
     $Script:SzaProjectRootCache = $null
     $Script:SzaProfileCache = $null
+    $Script:SzaTicketIdPatternsCache = $null
 }
 . (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
 
@@ -314,6 +316,19 @@ $Script:SzaProfileDefaults = [ordered]@{
     portfolio   = [ordered]@{
         console  = [ordered]@{ quietMinutes = $null; stallMinutes = $null }
         analysis = [ordered]@{ thresholds = [ordered]@{} }
+    }
+    # HARNESS-PROFILE rule 20 (0.27): shared Android device testing configuration.
+    # Every key is optional and merges key-by-key; non-Android repositories declare nothing.
+    android     = [ordered]@{
+        packageId        = ''
+        debugPackageId   = ''
+        defaultModule    = ''
+        defaultFlavor    = ''
+        modules          = [ordered]@{}
+        screens          = [ordered]@{}
+        state            = [ordered]@{ dataStoreFiles = @() }
+        log              = [ordered]@{ extraPatterns = @() }
+        protectedSerials = @()
     }
 }
 
@@ -922,13 +937,15 @@ function Get-SzaTicketIdPatterns {
         Every id shape this repository has carried: grammar.ticketIdPattern first, then grammar.legacyTicketIdPatterns
         (TASK-FLOW 0.37 rule 2 - a prefix migration keeps the old ids of closed tickets and the aliases of renamed ones).
     #>
+    if ($null -ne $Script:SzaTicketIdPatternsCache) { return $Script:SzaTicketIdPatternsCache }
     $out = [System.Collections.Generic.List[string]]::new()
     $out.Add([string](Get-SzaProfileValue 'grammar.ticketIdPattern'))
     foreach ($p in @(Get-SzaProfileValue 'grammar.legacyTicketIdPatterns')) {
         if ($p -and -not $out.Contains([string]$p)) { $out.Add([string]$p) }
     }
     # Enumerated on purpose: every caller wraps the call in @() or walks it with foreach.
-    return $out.ToArray()
+    $Script:SzaTicketIdPatternsCache = $out.ToArray()
+    return $Script:SzaTicketIdPatternsCache
 }
 
 function Get-SzaLegacyTicketIdSpecs {

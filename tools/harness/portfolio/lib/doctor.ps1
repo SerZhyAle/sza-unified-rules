@@ -84,6 +84,25 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
                 & $add 'WARN' 'complexity' "no recognised level: $shown$capPart - $($missing.Count) of $workable workable"
             }
             else { & $add 'PASS' 'complexity' "$workable workable, all declared$capPart" }
+
+            # CANONR-0430: warn when existing BlockExternal tickets wait on an owner click/sign-in/DO instead of BlockQuestions.
+            if ($null -eq (Get-Command Get-BlockExternalOwnerAction -ErrorAction Ignore)) {
+                $ownerHelper = Join-Path $harness 'spec_catalog\_block-external-owner.ps1'
+                if ([IO.File]::Exists($ownerHelper)) { . $ownerHelper }
+            }
+            if ($null -ne (Get-Command Get-BlockExternalOwnerAction -ErrorAction Ignore)) {
+                $misplacedExt = [Collections.Generic.List[string]]::new()
+                foreach ($id in @($snap.tickets.Keys)) {
+                    if ([string]$snap.tickets[$id].status -cne 'BlockExternal') { continue }
+                    $extNote = if ($snap.statusNotes.ContainsKey($id)) { [string]$snap.statusNotes[$id] } else { '' }
+                    $hit = Get-BlockExternalOwnerAction -Note $extNote
+                    if ($null -ne $hit) { $misplacedExt.Add("$id ($($hit.signal))") }
+                }
+                if ($misplacedExt.Count -gt 0) {
+                    $extShown = @($misplacedExt | Sort-Object) -join ', '
+                    & $add 'WARN' 'block-external' "owner action parked in BlockExternal (move to BlockQuestions with DO:): $extShown"
+                }
+            }
         }
     }
     catch { & $add 'WARN' 'complexity' "ledger unreadable - $($_.Exception.Message)" }

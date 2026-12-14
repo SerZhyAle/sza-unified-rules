@@ -1,0 +1,59 @@
+---
+name: android-device
+description: 'Drive and test an Android app on a phone, watch or emulator with the shared harness tool: ready, install, start, tap, type, swipe, screen, picture, log and restore state without fixed sleeps. Use for «тестируй на телефоне», «проверь на устройстве», «открой экран на телефоне», «общий инструмент тестирования».'
+---
+
+# Shared Android device testing (`android-device`)
+
+Use one shared CLI across every Android repository in the portfolio instead of writing throwaway adb scripts.
+Each repository declares its package id, modules, special screens, DataStore files, extra log patterns, and protected
+device serials in `.sza-profile.json` under `android` (`HARNESS-PROFILE` rule 20).
+
+Run it from any repository through the forwarder:
+
+```powershell
+pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
+```
+
+## Standard device-run lifecycle
+
+1. **Pre-flight & device selection:** run `ready -Json` (pass `-ClaimFree` or `-DeviceId <serial>`). Physical devices
+   are preferred before emulators; mutating verbs claim a machine-wide lease via [device-lease](../device-lease/SKILL.md)
+   and exit `3` naming the live holder if another session holds the target.
+2. **Open state journal:** run `state-begin -Json` before making device or app changes. It snapshots `wm density`,
+   `wm size`, `font_scale`, rotation lock, system/app locales, night mode, and declared DataStore files, and marks the
+   starting logcat cursor.
+3. **Drive by steps (no fixed pauses):** use `start`, `tap` (`-ResourceId` / `-Label` / `-X -Y`), `type` (`-ResourceId`
+   `-Text`), `swipe` (`-Direction up|down|left|right`), `key`, or `rotary`. Each action waits until the screen changes
+   and settles, then returns the updated screen tree, optional screenshot (`-Shot` / `-Picture`), and app errors since
+   the previous step.
+   - Pass `-FixedPauseMs <ms>` (or configure `screens.<name>.fixedPauseMs`) **only** when a screen never rests
+     (for example during video playback or live sensors).
+   - Use `-NoIdle` (or `screens.<name>.noIdle: true`) on screens with ticking readouts where `uiautomator` refuses idle.
+4. **Close and restore:** run `state-check` (alias `restore`) on both pass and failure paths. It restores density, size,
+   font scale, rotation, locales, night mode, and DataStore files, removes test files created via `push`, and releases
+   the run-owned lease.
+
+## Rules that stay in force
+
+- **Real phone before emulator:** connected physical hardware is selected before emulators unless you target an emulator
+  explicitly with `-DeviceId`.
+- **Protected personal phones:** `wipe-data` and `uninstall` refuse with exit `5` on serials listed in `protectedSerials`
+  (or `SZA_PROTECTED_DEVICE_SERIALS`) even when `-Yes` is passed.
+- **Only changed walks rerun:** follow [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §4-5.
+
+## Common verbs & exit codes
+
+| Verb | Purpose |
+| --- | --- |
+| `devices`, `ready` | List online targets and verify readiness / package / lease |
+| `state-begin`, `state-check` / `restore` | Snapshot before run, restore all drifted state + pushed files after |
+| `install`, `start` / `launch`, `stop` | Install APK (`-Module`, `-Flavor`, `-Apk`) and launch/stop activity (`-Screen`) |
+| `tap` / `tap-id` / `tap-label`, `type` / `set-text`, `swipe`, `key`, `rotary` | Step-settled UI actions returning screen + `-Shot` + errors since last step |
+| `screen` / `uidump`, `picture` / `shot`, `clip-check` | Inspect node tree, capture screenshot (`FLAG_SECURE`-aware), check watch/display clipping |
+| `log`, `logcat-clear`, `pull`, `push`, `prefs`, `shell` | Filtered app logs (`-SinceStart`, `-SinceLastStep`, `-ErrorsOnly`), file transfer, shell |
+
+Key exit codes: `0` OK, `1` bad args / adb missing / module mismatch, `2` offline, `3` leased by another session / ambiguous,
+`4` package missing, `5` destructive verb refused (missing `-Yes`, `clear`, or protected serial), `7` adb/uiautomator error,
+`8` node missing / sliver / under keyboard, `9`/`10` clip-check failure, `11` physical setting change needs `-Yes`,
+`12` `rotary` on non-watch, `13` state drift remains, `14` `set-text` readback mismatch.

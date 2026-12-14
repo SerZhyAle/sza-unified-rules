@@ -173,6 +173,10 @@ try {
         # the parser alone: a channel the probe printed nothing for is unverified, never unchanged
         $parsed = @(ConvertFrom-PqProbeOutput -Lines @('same        a              1.0 live') -Channels @([pscustomobject]@{ key = 'a'; kind = 'github' }, [pscustomobject]@{ key = 'b'; kind = 'github' }))
         Assert-That ($parsed[0].result -ceq 'unchanged' -and $parsed[1].result -ceq 'unverified') 'the parser folded a silent channel as unchanged'
+        # a lifecycle reading is kept beside the result; a track reading is not, and neither turns into a change
+        $life = @(ConvertFrom-PqProbeOutput -Lines @("reading     play           track production, release '2.0', lifecycle IN_REVIEW, versionCodes 20 - submitted and in review", 'reading     play           track production, release status completed', 'unverified  play2          no answer') -Channels @([pscustomobject]@{ key = 'play'; kind = 'play' }, [pscustomobject]@{ key = 'play2'; kind = 'play' }))
+        Assert-That ($life[0].result -ceq 'unchanged' -and @($life[0].readings).Count -eq 1 -and $life[0].readings[0] -match '^track production, release .2\.0., lifecycle IN_REVIEW') "readings: $($life[0].readings -join ' / ')"
+        Assert-That ($life[1].result -ceq 'unverified' -and $life[1].detail -ceq 'no answer') "unverified: $($life[1].detail)"
     }
 
     Test-Case 'forum threads: current, waiting, due after one month, no post, no public version' {

@@ -193,6 +193,27 @@ Write-Host '--- guard-rules-budget pre-filter (must SKIP: ordinary files) ---'
 Assert-Case 'README.md write'                 $budgetPat (EditJson 'P:/repo/README.md') 'nomatch'
 Assert-Case 'source file write'               $budgetPat (EditJson 'P:/repo/src/app.cs') 'nomatch'
 
+# ------------------------------------------------------- the own-programs nudge: match => the hook runs
+
+$ownCmd = Get-RegisteredCommand 'nudge-own-programs.ps1'
+if (-not $ownCmd) { Cannot-Verify 'no PreToolUse registration invokes nudge-own-programs.ps1' }
+$ownPat = Get-CasePattern $ownCmd
+if (-not $ownPat) { Cannot-Verify 'could not recover the case pattern from the nudge-own-programs registration' }
+
+Write-Host '--- nudge-own-programs pre-filter (must REACH: copy, checksum, archive) ---'
+Write-Host "    pattern: $ownPat"
+Assert-Case 'cp command'                      $ownPat (Json 'cp -r src dst') 'match'
+Assert-Case 'robocopy command'                $ownPat (Json 'robocopy src dst /E') 'match'
+Assert-Case 'sha256sum command'               $ownPat (Json 'sha256sum file.bin') 'match'
+Assert-Case 'Get-FileHash command'            $ownPat (Json 'pwsh -Command "Get-FileHash a.txt"') 'match'
+Assert-Case 'tar archive command'             $ownPat (Json 'tar -czf out.tar.gz dir') 'match'
+Assert-Case 'Compress-Archive command'        $ownPat (Json 'pwsh -Command "Compress-Archive a b.zip"') 'match'
+
+Write-Host '--- nudge-own-programs pre-filter (must SKIP: ordinary commands) ---'
+Assert-Case 'git status'                      $ownPat (Json 'git status') 'nomatch'
+Assert-Case 'rg search'                       $ownPat (Json 'rg -n pattern src/') 'nomatch'
+Assert-Case 'filedo copy'                     $ownPat (Json 'filedo copy src dst') 'nomatch'
+
 Write-Host ''
 if ($failures -gt 0) {
     Write-Error "smoke-prefilters: $failures case(s) failed" -ErrorAction Continue

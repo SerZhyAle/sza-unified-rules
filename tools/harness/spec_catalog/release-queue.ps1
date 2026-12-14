@@ -119,6 +119,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_lib.ps1')
+Repair-PendingOverviewRefresh -Quiet:($PSCmdlet.ParameterSetName -in @('List', 'Show', 'Validate'))
 
 trap {
     Write-Error $_ -ErrorAction Continue
@@ -150,12 +151,7 @@ function Get-ActiveTicketLeases {
         if (-not $raw) { return @() }
         return @($raw | ConvertFrom-Json)
     }
-    $pwsh = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
-        "$env:ProgramFiles\PowerShell\7\pwsh.exe"
-    } else {
-        'pwsh'
-    }
-    $raw = & $pwsh -NoProfile -File $leaseScript -Verb Status -Json
+    $raw = & { Set-StrictMode -Off; & $leaseScript -Verb Status -Json }
     if ($LASTEXITCODE -ne 0) {
         throw "ticket-lease Status failed with exit code $LASTEXITCODE"
     }

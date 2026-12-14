@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.63, draft |
+| Version | 0.64, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -33,7 +33,7 @@
   whose dry run decides a joining repository's readiness (rules 42 and 49). Gap G10 (0.7) closed on
   2026-11-23 (CANONR-0172): a dry run of the rendered launcher and of the contract's reference R0 prints the order
   of an empty ledger and exits 0 (rule 27).
-- The registry row is `partial 0.63` (advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
+- The registry row is `partial 0.64` (advanced from `partial 0.63` on 2026-12-13, CANONR-0426; earlier advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
   clause by clause on 2026-11-25 (CANONR-0190, static, nothing above 5 seconds run): 36 differences. Those in code are
   tickets CANONR-0194 (0.32, 0.33), CANONR-0195 (0.37, 0.39), CANONR-0196 (0.35, 0.38, 0.40, 0.41) and CANONR-0197
   (0.29, 0.30, 0.31, 0.42), and each stands as a dated exception in the registry until its ticket closes it. Those in
@@ -125,6 +125,15 @@
   `aliases`, and `ingest.packet` carries `hint` `{ kind, text }` when a phone packet that named no project was filed
   by one (`portfolio/lib/inbox-ingest.ps1`, `Find-InboxProjectHints`; the GitHub slug is read from the repository's
   `.git/config`). Covered by `inbox-route-hints` (fast, run).
+- 0.64 (2026-12-13, CANONR-0426, section 40, rules 5, 7, 12, 18, 0.46 item D, 0.49 item B): capture tools
+  (`spec_catalog/insert.ps1`, `spec_catalog/capture-draft.ps1`, `portfolio/spec-draft.ps1`) support atomic parked
+  capture (`-AwaitApproval [-ApprovalSummary]`) directly into `BlockQuestions` with literal uppercase
+  `APPROVE: <summary>` and `- **APPROVE:**` in `Owner inputs`, bypassing `Draft`; `check-block-note.ps1` admits
+  `APPROVE:`; `spec_catalog/_quiz-questions.ps1` and `_lib.ps1` require ` - approved <yyyy-MM-dd>` (refusing
+  `dropped`/`done` and `-> Draft`), keeping inline revision in `BlockQuestions` and rejection in `Archived`;
+  `portfolio/quiz-list.ps1` never merges `APPROVE:` items into `shared:`; and `portfolio/lib/brief.ps1` folds
+  approval-only tickets into `Pending approvals: <N> (<repo>: <k>, ..) - run /sq`. Covered by
+  `owner-approval-form` (fast, run).
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line
   in the `## Last Audit` block and no open `RELEASE` item. `check-audit-recorded.ps1 -NewStatus Verified` applies it
   from `Assert-ClosingGates` (patterns in `_audit-evidence.ps1`), and `list-thin-verified.ps1` reports the rows that

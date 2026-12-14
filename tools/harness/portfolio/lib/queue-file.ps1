@@ -77,8 +77,8 @@
 # In Progress'. The id ends at the first '_'; the rest of the line is a comment. The column header line
 # 'ticket  changed  status' is skipped.
 
-. (Join-Path $PSScriptRoot 'paths.ps1')
-. (Join-Path $PSScriptRoot 'events.ps1')
+if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
+if (-not (Get-Command Write-PqEvent -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 
 $script:PqQueueRowPattern = '^(?<repo>[a-z][a-z0-9-]*)(?::(?<id>\*|[^\s:#_]+)(?:_[^\s#]*)?)?$'
 # The ticket id shapes every repository's queue rows share; a repository's own grammar.ticketIdPattern joins them as
@@ -510,10 +510,15 @@ function Initialize-PqQueueFile {
 # module (that script caches one project root, so it is never dot-sourced here) and kept for the life of the process.
 function Get-PqProfileDefaults {
     if ($null -eq $script:PqProfileDefaults) {
-        $script:PqProfileDefaults = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\..\_profile.ps1') -ReturnResult -ScriptBlock {
-            param($ProfileScript)
-            . $ProfileScript
-            $script:SzaProfileDefaults
+        $existing = Get-Variable -Name SzaProfileDefaults -ErrorAction Ignore
+        if ($null -ne $existing -and $null -ne $existing.Value) {
+            $script:PqProfileDefaults = $existing.Value
+        } else {
+            $script:PqProfileDefaults = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\..\_profile.ps1') -ReturnResult -ScriptBlock {
+                param($ProfileScript)
+                . $ProfileScript
+                $script:SzaProfileDefaults
+            }
         }
     }
     return $script:PqProfileDefaults
@@ -553,12 +558,13 @@ function Get-PqTicketQueuePath($Repo) {
         $full = if ([IO.Path]::IsPathFullyQualified($p)) { $p } else { Join-Path $repoPath $p }
         if ([IO.File]::Exists($full)) { return [IO.Path]::GetFullPath($full) }
     }
-    if ($null -ne (Read-PqRepoProfile $repoPath)) {
-        $queue = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'releaseQueue'
+    $prof = Read-PqRepoProfile $repoPath
+    if ($null -ne $prof) {
+        $queue = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'releaseQueue' -Profile $prof
         if ([IO.File]::Exists($queue)) { return $queue }
         # A repository with a ledger and no harness queue file at the profile's path is read from its ledger: the
         # owner's own tables beside it (a RELEASE_QUEUE.md of another shape) are not the ticket list.
-        $journal = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'journal'
+        $journal = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'journal' -Profile $prof
         if ([IO.File]::Exists($journal)) { return $journal }
     }
     # No other file name is guessed: a repository that keeps its queue under another name says so in its profile
@@ -945,25 +951,28 @@ function Get-PqQueueSources($Registry) {
 # Serialize source reads and projection writes across catalog writers and portfolio workers. Otherwise a
 # worker could read an old local queue, wait for a newer status to be published, then overwrite it.
 function Sync-PqRegisteredQueues {
-    param([string]$Path, $Registry, [string]$Key, [switch]$Log)
+    param([string]$Path, $Registry, [string]$Key, [switch]$Log, [switch]$Fast)
     # File -> ledger first (rule 65), outside the lock: a ticket registered now is in this sync's sources. Every
     # registration is recorded, logged or not, because it writes a repository's ledger.
+    # -Fast with -Key skips rule 65/68 discovery (used by catalog mutator projection right after a ledger write).
     $registered = [Collections.Generic.List[object]]::new()
     $relinked = [Collections.Generic.List[object]]::new()
-    $targets = if ($Key) { @($Registry.repos | Where-Object { [string]$_.key -ceq $Key }) } else { @($Registry.repos | Where-Object { $_.enabled -eq $true }) }
-    foreach ($t in $targets) {
-        foreach ($reg in @(Register-PqTicketFiles -Repo $t)) {
-            $registered.Add($reg)
-            if ($null -eq $script:PqDefaultLog) { $null = Open-PqLog -Writer cli }
-            if ($reg.ok) { $null = Write-PqEvent -Ev 'ticket.created' -Repo $reg.repo -Id $reg.id -D ([ordered]@{ source = 'import'; status = $reg.status; priority = 50; file = $reg.file }) }
-            else { $null = Write-PqEvent -Ev 'queue.row' -Repo $reg.repo -Id $reg.id -D ([ordered]@{ kind = 'unregistered'; line = 0; text = (ConvertTo-PqCut "$($reg.file): $($reg.err)" 80) }) }
-        }
-        # Ledger row -> moved file (rule 68), same scope and the same reason to record every rewrite.
-        foreach ($rel in @(Repair-PqTicketFileRefs -Repo $t)) {
-            $relinked.Add($rel)
-            if ($null -eq $script:PqDefaultLog) { $null = Open-PqLog -Writer cli }
-            if ($rel.ok) { $null = Write-PqEvent -Ev 'ticket.relinked' -Repo $rel.repo -Id $rel.id -D ([ordered]@{ from = $rel.from; to = $rel.to }) }
-            else { $null = Write-PqEvent -Ev 'queue.row' -Repo $rel.repo -Id $rel.id -D ([ordered]@{ kind = 'unrelinked'; line = 0; text = (ConvertTo-PqCut "$($rel.to): $($rel.err)" 80) }) }
+    if (-not ($Fast -and $Key)) {
+        $targets = if ($Key) { @($Registry.repos | Where-Object { [string]$_.key -ceq $Key }) } else { @($Registry.repos | Where-Object { $_.enabled -eq $true }) }
+        foreach ($t in $targets) {
+            foreach ($reg in @(Register-PqTicketFiles -Repo $t)) {
+                $registered.Add($reg)
+                if ($null -eq $script:PqDefaultLog) { $null = Open-PqLog -Writer cli }
+                if ($reg.ok) { $null = Write-PqEvent -Ev 'ticket.created' -Repo $reg.repo -Id $reg.id -D ([ordered]@{ source = 'import'; status = $reg.status; priority = 50; file = $reg.file }) }
+                else { $null = Write-PqEvent -Ev 'queue.row' -Repo $reg.repo -Id $reg.id -D ([ordered]@{ kind = 'unregistered'; line = 0; text = (ConvertTo-PqCut "$($reg.file): $($reg.err)" 80) }) }
+            }
+            # Ledger row -> moved file (rule 68), same scope and the same reason to record every rewrite.
+            foreach ($rel in @(Repair-PqTicketFileRefs -Repo $t)) {
+                $relinked.Add($rel)
+                if ($null -eq $script:PqDefaultLog) { $null = Open-PqLog -Writer cli }
+                if ($rel.ok) { $null = Write-PqEvent -Ev 'ticket.relinked' -Repo $rel.repo -Id $rel.id -D ([ordered]@{ from = $rel.from; to = $rel.to }) }
+                else { $null = Write-PqEvent -Ev 'queue.row' -Repo $rel.repo -Id $rel.id -D ([ordered]@{ kind = 'unrelinked'; line = 0; text = (ConvertTo-PqCut "$($rel.to): $($rel.err)" 80) }) }
+            }
         }
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Path).ToLowerInvariant())

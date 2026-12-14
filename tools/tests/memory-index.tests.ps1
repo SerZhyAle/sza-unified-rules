@@ -125,9 +125,9 @@ try {
         Assert ($out -match "\.claude/rules \(1 path-scoped, on demand\)\s+on demand\s+$($scopedText.Length)\b") "missing path-scoped row: $out"
     }
 
-    Test-Case '3. install-agent-rules.ps1 check, dry-run, apply, preserve unrelated sections, idempotent' {
+    Test-Case '3. install-agent-rules.ps1 check, dry-run, apply across all 8 agents, strip legacy own-programs block, idempotent' {
         $fakeHome = Join-Path $scratch 'fake-home'
-        Write-Utf8 (Join-Path $fakeHome '.codex/AGENTS.md') "# My Codex rules`n`n## Personal preferences`n`nKeep this intact.`n"
+        Write-Utf8 (Join-Path $fakeHome '.codex/AGENTS.md') "# My Codex rules`n`n## Personal preferences`n`nKeep this intact.`n`n## Own programs first (owner order 2026-12-13)`n`n<!-- own-programs-first:start -->`n- old hand-made line`n<!-- own-programs-first:end -->`n"
         Write-Utf8 (Join-Path $fakeHome '.gemini/GEMINI.md') "# Global`n`n## Project rules (every repository)`n`n- outdated bullet`n`n## Trailing notes`n`nKeep trailing intact.`n"
 
         $chk1 = (& pwsh -NoProfile -File $installScript -HomeDir $fakeHome -Check 2>&1) -join "`n"
@@ -140,17 +140,28 @@ try {
         $app1 = (& pwsh -NoProfile -File $installScript -HomeDir $fakeHome 2>&1) -join "`n"
         Assert ($LASTEXITCODE -eq 0) "expected exit 0 on apply, got $LASTEXITCODE : $app1"
 
-        foreach ($rel in '.codex/AGENTS.md', '.gemini/GEMINI.md', '.zcode/AGENTS.md', '.vibe/AGENTS.md') {
+        $allRels = @(
+            '.claude/CLAUDE.md',
+            '.codex/AGENTS.md',
+            '.gemini/GEMINI.md',
+            '.zcode/AGENTS.md',
+            '.vibe/AGENTS.md',
+            '.copilot/copilot-instructions.md',
+            'AppData/Roaming/Code/User/prompts/copilot_instruction.instructions.md',
+            'Documents/Cline/Rules/sza-global-rules.md'
+        )
+        foreach ($rel in $allRels) {
             $fp = Join-Path $fakeHome $rel
             Assert (Test-Path -LiteralPath $fp) "missing installed file $rel"
             $bytes = [IO.File]::ReadAllBytes($fp)
             Assert (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) "BOM written to $rel"
             $txt = [IO.File]::ReadAllText($fp, $utf8)
-            Assert ($txt -match '## Project rules \(every repository\)' -and $txt -match 'budget 20,000 characters, hard limit 40,000') "canonical block missing in $rel"
+            Assert ($txt -match '## Project rules \(every repository\)' -and $txt -match 'budget 20,000 characters, hard limit 40,000' -and $txt -match '### Own programs first') "canonical block missing in $rel"
         }
 
         $codexTxt = [IO.File]::ReadAllText((Join-Path $fakeHome '.codex/AGENTS.md'), $utf8)
         Assert ($codexTxt -match 'Keep this intact\.') "codex existing section lost"
+        Assert ($codexTxt -notmatch 'own-programs-first:start' -and $codexTxt -notmatch 'old hand-made line') "legacy hand-made own-programs-first block was not stripped: $codexTxt"
         $geminiTxt = [IO.File]::ReadAllText((Join-Path $fakeHome '.gemini/GEMINI.md'), $utf8)
         Assert ($geminiTxt -match 'Keep trailing intact\.' -and $geminiTxt -notmatch 'outdated bullet') "gemini section update corrupted surrounding content"
 

@@ -310,7 +310,8 @@ function Invoke-PqQueueWriter([string]$Which) {
     $qp = Get-PqQueuePath $read.registry
     $null = Open-PqLog -Writer cli
     # TASK-FLOW 0.37: a pin or hold by an old id is written with the current id, so it holds the ticket and survives
-    # the sync (CANONR-0195 G3).
+    # the sync (CANONR-0195 G3). Keep the caller's raw target too so release clears any legacy hold or quarantine key.
+    $rawTarget = $Target
     $tq = ConvertTo-PqQueueTarget $Target
     if ($null -ne $tq -and $tq.id -and $Which -in @('pin', 'hold', 'release')) {
         $cur = Resolve-PqCurrentTicketId -Registry $read.registry -Repo $tq.repo -Id $tq.id
@@ -324,13 +325,20 @@ function Invoke-PqQueueWriter([string]$Which) {
             if ($null -ne $t -and -not ($known -ccontains $t.repo)) { @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($t.repo)' in the registry" } }
             else {
                 $q = Remove-PqQueueHold -Path $qp -Target $Target -Log
+                if ($rawTarget -cne $Target) {
+                    $qRaw = Remove-PqQueueHold -Path $qp -Target $rawTarget -Log
+                    if ($qRaw.ok -and $qRaw.changed) {
+                        $q = @{ ok = $true; changed = $true; error = $null; message = $qRaw.message }
+                    }
+                }
                 # A bare key also clears the registry hold (rule 41); a ticket key also lifts persistent thrash quarantine (0.59).
                 if ($null -ne $t -and $null -eq $t.id) {
                     $h = Set-PqRepoHold -Key $t.repo -Hold $false -Log
                     if ($h.ok -and $h.changed) { $q = @{ ok = $true; changed = $true; error = $null; message = 'registry hold cleared' } }
                 }
                 elseif ($null -ne $t -and $null -ne $t.id) {
-                    $cl = Clear-PqQuarantine -Key $Target -Registry $read.registry
+                    $altKeys = if ($rawTarget -cne $Target) { @($rawTarget) } else { @() }
+                    $cl = Clear-PqQuarantine -Key $Target -AlternateKeys $altKeys -Registry $read.registry
                     if ($cl.ok -and $cl.changed) {
                         $msg = if ($q.changed) { 'queue hold and quarantine cleared' } else { 'quarantine cleared' }
                         $q = @{ ok = $true; changed = $true; error = $null; message = $msg }
@@ -1196,6 +1204,14 @@ function Invoke-PqReport {
     "robot-filed tickets: $($r.intake.robotFiled) (capped $($r.intake.capped))"
     "limits: pass limits $($r.limits.passLimits), holds $($r.limits.holds), resumes $($r.limits.resumes), fallbacks $($r.limits.fallbacks)"
     "log: $($r.telemetry.events) events, $($r.telemetry.logErrors) log.error, $($r.telemetry.runErrors) run.error, $($r.telemetry.seqGaps) seq gap(s), $($r.telemetry.unparsable) unparsable"
+    $ct = Get-PqValue $r 'commandTimings' $null
+    if ($null -ne $ct -and [int](Get-PqValue $ct 'totalCalls' 0) -gt 0) {
+        $slowest = @($ct.slowest)
+        "ticket commands: $($ct.totalCalls) call(s), slowest $($slowest.Count):"
+        foreach ($s in $slowest) {
+            "  {0,-22} avg {1} ms  p90 {2} ms  (n={3}, total {4} s)" -f $s.cmd, $s.avgMs, $s.p90Ms, $s.count, $s.totalSec
+        }
+    }
     if (@($r.findings).Count -eq 0) { 'findings: none' }
     else { 'findings:'; foreach ($f in $r.findings) { '  ' + (Format-PqFinding $f) } }
     return 0

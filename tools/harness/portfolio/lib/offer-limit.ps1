@@ -26,6 +26,7 @@ $script:PqQuarantineUnmovedMinutes = 90
 $script:PqOfferLiftGraceSeconds = 60
 # A row of one of these says nothing about the ticket: no child worked it to an end, or the owner ended the pass.
 $script:PqNotAnOffer = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'provider-error', 'halted', 'killed')
+$script:PqQuarantineClosedStatuses = @('Implemented', 'Verified', 'Archived')
 # Initial tail read size; Read-PqRecentRuns expands backward automatically when a 7-day window spans further back.
 $script:PqOfferTailBytes = 1MB
 
@@ -311,23 +312,116 @@ function Test-PqSpecOwnerEdited {
     catch { return $false }
 }
 
+function Get-PqThrashRepoSnapshot {
+    param([string]$RepoKey, [string]$RepoPath, [hashtable]$Snapshots = $null, [hashtable]$Cache = $null)
+    if ($null -ne $Cache -and $Cache.ContainsKey($RepoKey)) { return $Cache[$RepoKey] }
+    $snap = $null
+    if ($null -ne $Snapshots -and $Snapshots.ContainsKey($RepoKey)) {
+        $cand = $Snapshots[$RepoKey]
+        if ($null -ne $cand -and $cand.complete -and $cand.ledgerRead) { $snap = $cand }
+    }
+    if ($null -eq $snap -and $RepoPath -and $null -ne (Get-Command Get-PqLedgerSnapshot -ErrorAction Ignore)) {
+        try {
+            $cand = Get-PqLedgerSnapshot -RepoPath $RepoPath
+            if ($null -ne $cand -and $cand.complete -and $cand.ledgerRead) { $snap = $cand }
+        }
+        catch { $snap = $null }
+    }
+    if ($null -ne $Cache) { $Cache[$RepoKey] = $snap }
+    return $snap
+}
+
+function Resolve-PqThrashTicketId {
+    param($Snap, [string]$TicketId)
+    if (-not $TicketId) { return '' }
+    if ($null -eq $Snap -or -not $Snap.complete -or -not $Snap.ledgerRead) { return $TicketId }
+    if ($Snap.tickets.Contains($TicketId)) { return $TicketId }
+    $aliases = $null
+    $ap = $Snap.PSObject.Properties['aliases']
+    if ($null -ne $ap) { $aliases = $ap.Value }
+    if ($aliases -is [Collections.IDictionary] -and ([Collections.IDictionary]$aliases).Contains($TicketId)) {
+        return [string]$aliases[$TicketId]
+    }
+    return ''
+}
+
+function Get-PqThrashAliasKeys {
+    param([string]$Repo, [string]$TicketId, $Snap = $null)
+    $keys = [Collections.Generic.List[string]]::new()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $add = {
+        param([string]$IdPart)
+        if ($IdPart) {
+            $full = "$Repo`:$IdPart"
+            if ($seen.Add($full)) { $keys.Add($full) }
+        }
+    }
+    $curId = Resolve-PqThrashTicketId -Snap $Snap -TicketId $TicketId
+    & $add $curId
+    & $add $TicketId
+    if ($curId -and $null -ne $Snap) {
+        $ap = $Snap.PSObject.Properties['aliases']
+        if ($null -ne $ap -and $ap.Value -is [Collections.IDictionary]) {
+            $aliases = [Collections.IDictionary]$ap.Value
+            foreach ($f in $aliases.Keys) {
+                if ([string]$aliases[$f] -ceq $curId) { & $add ([string]$f) }
+            }
+        }
+    }
+    return $keys.ToArray()
+}
+
+function Get-PqReleasedCutoff {
+    param([Collections.IDictionary]$Released, [string[]]$Keys)
+    $best = [datetime]::MinValue
+    if ($null -eq $Released -or $null -eq $Keys) { return $best }
+    foreach ($k in $Keys) {
+        if (-not $k -or -not $Released.Contains($k)) { continue }
+        $dt = ConvertTo-PqRowTime ([string]$Released[$k])
+        if ($dt -gt $best) { $best = $dt }
+    }
+    return $best
+}
+
 function Clear-PqQuarantine {
     param(
         [Parameter(Mandatory)][string]$Key,
         [string]$Root,
         [datetime]$Now = [datetime]::Now,
         $Registry = $null,
+        [string[]]$AlternateKeys = @(),
         [switch]$Force
     )
     if (-not $Root) { $Root = Get-PqRoot }
+    $keysToClear = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$keysToClear.Add($Key)
+    foreach ($ak in @($AlternateKeys)) {
+        if (-not [string]::IsNullOrWhiteSpace($ak)) { [void]$keysToClear.Add($ak) }
+    }
+    if ($null -ne $Registry -and $Key -match '^([^:]+):(.+)$') {
+        $repoKey = $Matches[1]
+        $ticketPart = $Matches[2]
+        $rec = @(@($Registry.repos) | Where-Object { $_ -and [string]$_.key -ceq $repoKey }) | Select-Object -First 1
+        if ($rec -and $rec.path) {
+            $snap = Get-PqThrashRepoSnapshot -RepoKey $repoKey -RepoPath ([string]$rec.path)
+            foreach ($ak in @(Get-PqThrashAliasKeys -Repo $repoKey -TicketId $ticketPart -Snap $snap)) {
+                [void]$keysToClear.Add($ak)
+            }
+        }
+    }
+
     $qState = Read-PqQuarantineState -Root $Root
-    $wasQuarantined = $qState.entries.Contains($Key)
+    $hadStoredEntry = $false
+    foreach ($ck in $keysToClear) {
+        if ($qState.entries.Contains($ck)) { $hadStoredEntry = $true; break }
+    }
+    $wasQuarantined = $hadStoredEntry
     $wasThrashHeld = $false
     if ($null -ne $Registry) {
         try {
             $heldList = @(Get-PqThrashHeld -Registry $Registry -Now $Now -Root $Root)
             foreach ($h in $heldList) {
-                if ($h.key -ceq $Key) {
+                if ($keysToClear.Contains([string]$h.key)) {
                     $wasThrashHeld = $true
                     if ([bool](Get-PqValue $h 'quarantined' $false)) { $wasQuarantined = $true }
                 }
@@ -336,17 +430,24 @@ function Clear-PqQuarantine {
         catch { }
     }
     $qState = Read-PqQuarantineState -Root $Root
-    $changed = $false
-    if ($qState.entries.Contains($Key)) {
-        $qState.entries.Remove($Key)
-        $changed = $true
+    $changed = $hadStoredEntry
+    foreach ($ck in $keysToClear) {
+        if ($qState.entries.Contains($ck)) {
+            $qState.entries.Remove($ck)
+            $changed = $true
+        }
     }
     if ($changed -or $wasQuarantined -or $wasThrashHeld -or $Force) {
-        $qState.released[$Key] = $Now.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+        $nowIso = $Now.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+        foreach ($ck in $keysToClear) {
+            $qState.released[$ck] = $nowIso
+        }
         Write-PqQuarantineState -Root $Root -State $qState
         if ($changed -or $wasQuarantined -or $wasThrashHeld) { $changed = $true }
         if ($null -ne (Get-Command Clear-PqSaid -ErrorAction Ignore)) {
-            $null = Clear-PqSaid 'thrash-said' $Key
+            foreach ($ck in $keysToClear) {
+                $null = Clear-PqSaid 'thrash-said' $ck
+            }
         }
     }
     return @{ ok = $true; changed = $changed; wasQuarantined = $wasQuarantined; wasThrashHeld = $wasThrashHeld }
@@ -374,34 +475,74 @@ function Get-PqThrashHeld {
         $qState = Read-PqQuarantineState -Root $Root
         $dirty = $false
         $alreadyHeld = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $repoSnaps = @{}
+        $inv = [Globalization.CultureInfo]::InvariantCulture
 
-        # 1. Existing persisted quarantine entries (never auto-expire; lifted only by owner spec edit, release, or closed ticket).
+        # 1. Existing persisted quarantine entries (never auto-expire; lifted only by owner spec edit, release, or closed/removed ticket).
         foreach ($k in @($qState.entries.Keys)) {
             $e = $qState.entries[$k]
             $eRepo = [string](Get-PqValue $e 'repo' '')
             $eId = [string](Get-PqValue $e 'id' '')
             if (-not $eRepo -or -not $eId -or -not $byKey.ContainsKey($eRepo)) { continue }
-            $mark = Get-PqThrashDropMark -RepoKey $eRepo -RepoPath ([string]$byKey[$eRepo].path) -TicketId $eId -Snapshots $Snapshots
-            if ($null -eq $mark) {
+            $snap = Get-PqThrashRepoSnapshot -RepoKey $eRepo -RepoPath ([string]$byKey[$eRepo].path) -Snapshots $Snapshots -Cache $repoSnaps
+            $curId = Resolve-PqThrashTicketId -Snap $snap -TicketId $eId
+            if (-not $curId) {
                 $qState.entries.Remove($k)
+                $dirty = $true
+                continue
+            }
+            $mark = Get-PqThrashDropMark -RepoKey $eRepo -RepoPath ([string]$byKey[$eRepo].path) -TicketId $curId -Snapshots $repoSnaps
+            if ($null -eq $mark -or ($script:PqQuarantineClosedStatuses -ccontains [string](Get-PqValue $mark 'status' ''))) {
+                $qState.entries.Remove($k)
+                $dirty = $true
+                continue
+            }
+            $curKey = "$eRepo`:$curId"
+            $aliasKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            [void]$aliasKeys.Add($k)
+            foreach ($ak in @(Get-PqThrashAliasKeys -Repo $eRepo -TicketId $curId -Snap $snap)) { [void]$aliasKeys.Add($ak) }
+            $eNewest = [string](Get-PqValue $e 'newest' '')
+            $cutoff = Get-PqReleasedCutoff -Released $qState.released -Keys ([string[]]@($aliasKeys))
+            if ($cutoff -gt [datetime]::MinValue -and $cutoff -ge (ConvertTo-PqRowTime $eNewest)) {
+                $qState.entries.Remove($k)
+                if ($curKey -cne $k -and $qState.entries.Contains($curKey)) { $qState.entries.Remove($curKey) }
                 $dirty = $true
                 continue
             }
             $specFile = [string](Get-PqValue $mark 'specFile' '')
-            $eNewest = [string](Get-PqValue $e 'newest' '')
             $eHash = [string](Get-PqValue $e 'specHash' '')
             if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $eNewest -StoredHash $eHash) {
                 $written = [IO.File]::GetLastWriteTime($specFile)
                 $qState.entries.Remove($k)
-                $qState.released[$k] = $written.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+                if ($curKey -cne $k -and $qState.entries.Contains($curKey)) { $qState.entries.Remove($curKey) }
+                $qState.released[$curKey] = $written.ToString("yyyy-MM-dd'T'HH:mm:ss", $inv)
                 $dirty = $true
                 continue
             }
-            [void]$alreadyHeld.Add($k)
+            if ($curKey -cne $k) {
+                $qState.entries.Remove($k)
+                if (-not $qState.entries.Contains($curKey)) {
+                    $qState.entries[$curKey] = [ordered]@{
+                        repo             = $eRepo
+                        id               = $curId
+                        reason           = [string](Get-PqValue $e 'reason' 'repeat-thrash')
+                        passes           = [int](Get-PqValue $e 'passes' 0)
+                        statuses         = [string[]]@(Get-PqValue $e 'statuses' @())
+                        newest           = $eNewest
+                        specHash         = $eHash
+                        unmovedMinutes   = [double](Get-PqValue $e 'unmovedMinutes' 0)
+                        noProgressStreak = [int](Get-PqValue $e 'noProgressStreak' 0)
+                        thrashCount      = [int](Get-PqValue $e 'thrashCount' 0)
+                        quarantinedAt    = [string](Get-PqValue $e 'quarantinedAt' '')
+                    }
+                }
+                $dirty = $true
+            }
+            if (-not $alreadyHeld.Add($curKey)) { continue }
             $held.Add(@{
-                key              = $k
+                key              = $curKey
                 repo             = $eRepo
-                id               = $eId
+                id               = $curId
                 passes           = [int](Get-PqValue $e 'passes' 0)
                 statuses         = [string[]]@(Get-PqValue $e 'statuses' @())
                 newest           = $eNewest
@@ -414,7 +555,6 @@ function Get-PqThrashHeld {
         }
 
         # 2. Evaluate the 7-day window in runs.jsonl for new quarantine triggers and 24-hour stuck offers.
-        $inv = [Globalization.CultureInfo]::InvariantCulture
         $since7d = $Now.AddDays(-$script:PqQuarantineDays)
         $since24h = $Now.AddHours(-$script:PqOfferHours)
         $rows = @(Read-PqRecentRuns -Path (Join-Path $Root 'runs.jsonl') -Since $since7d -Until $Now)
@@ -425,28 +565,34 @@ function Get-PqThrashHeld {
             $pRepo = $props['repo']; $repo = if ($null -ne $pRepo -and $null -ne $pRepo.Value) { [string]$pRepo.Value } else { '' }
             $propId = $props['id']; $id = if ($null -ne $propId -and $null -ne $propId.Value) { [string]$propId.Value } else { '' }
             if (-not $id -or -not $byKey.ContainsKey($repo)) { continue }
-            $k = "$repo`:$id"
+            $snap = Get-PqThrashRepoSnapshot -RepoKey $repo -RepoPath ([string]$byKey[$repo].path) -Snapshots $Snapshots -Cache $repoSnaps
+            $curId = Resolve-PqThrashTicketId -Snap $snap -TicketId $id
+            if (-not $curId) { continue }
+            if ($null -ne $snap -and $snap.complete -and $snap.tickets.Contains($curId)) {
+                $st = [string]$snap.tickets[$curId].status
+                if ($script:PqQuarantineClosedStatuses -ccontains $st) { continue }
+            }
+            $k = "$repo`:$curId"
             if ($alreadyHeld.Contains($k)) { continue }
-            if (-not $tickets.Contains($k)) { $tickets[$k] = @{ repo = $repo; id = $id; rows = [Collections.Generic.List[object]]::new() } }
+            if (-not $tickets.Contains($k)) { $tickets[$k] = @{ repo = $repo; id = $curId; snap = $snap; rows = [Collections.Generic.List[object]]::new() } }
             $tickets[$k].rows.Add($row)
         }
 
         foreach ($k in @($tickets.Keys)) {
             $t = $tickets[$k]
             $tRowsList = $t.rows
-            if ($qState.released.Contains($k)) {
-                $cutoff = ConvertTo-PqRowTime ([string]$qState.released[$k])
-                if ($cutoff -gt [datetime]::MinValue) {
-                    $filteredRows = [Collections.Generic.List[object]]::new($tRowsList.Count)
-                    foreach ($row in $tRowsList) {
-                        $fp = $row.PSObject.Properties['finishedAt']
-                        $rt = [datetime]::MinValue
-                        if ($null -ne $fp -and $null -ne $fp.Value -and [datetime]::TryParse([string]$fp.Value, $inv, [Globalization.DateTimeStyles]::None, [ref]$rt) -and $rt -gt $cutoff) {
-                            $filteredRows.Add($row)
-                        }
+            $aliasKeys = @(Get-PqThrashAliasKeys -Repo $t.repo -TicketId $t.id -Snap $t.snap)
+            $cutoff = Get-PqReleasedCutoff -Released $qState.released -Keys $aliasKeys
+            if ($cutoff -gt [datetime]::MinValue) {
+                $filteredRows = [Collections.Generic.List[object]]::new($tRowsList.Count)
+                foreach ($row in $tRowsList) {
+                    $fp = $row.PSObject.Properties['finishedAt']
+                    $rt = [datetime]::MinValue
+                    if ($null -ne $fp -and $null -ne $fp.Value -and [datetime]::TryParse([string]$fp.Value, $inv, [Globalization.DateTimeStyles]::None, [ref]$rt) -and $rt -gt $cutoff) {
+                        $filteredRows.Add($row)
                     }
-                    $tRowsList = $filteredRows
                 }
+                $tRowsList = $filteredRows
             }
             if ($tRowsList.Count -eq 0) { continue }
             if ($tRowsList.Count -lt $minimumOffers) {
@@ -464,7 +610,8 @@ function Get-PqThrashHeld {
 
             $eval = Get-PqQuarantineEval -Rows $tRowsList -Now $Now
             if ($null -ne $eval -and $eval.quarantined) {
-                $mark = Get-PqThrashDropMark -RepoKey $t.repo -RepoPath ([string]$byKey[$t.repo].path) -TicketId $t.id -Snapshots $Snapshots
+                $mark = Get-PqThrashDropMark -RepoKey $t.repo -RepoPath ([string]$byKey[$t.repo].path) -TicketId $t.id -Snapshots $repoSnaps
+                if ($null -ne $t.snap -and $t.snap.complete -and ($null -eq $mark -or ($script:PqQuarantineClosedStatuses -ccontains [string](Get-PqValue $mark 'status' '')))) { continue }
                 $specFile = [string](Get-PqValue $mark 'specFile' '')
                 $storedHash = $eval.newestSpecHash
                 if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $eval.newest -StoredHash $storedHash) {
@@ -522,7 +669,8 @@ function Get-PqThrashHeld {
                     $stuckHash = [string](Get-PqValue $r24 'specHash' '')
                 }
             }
-            $mark = Get-PqThrashDropMark -RepoKey $t.repo -RepoPath ([string]$byKey[$t.repo].path) -TicketId $t.id -Snapshots $Snapshots
+            $mark = Get-PqThrashDropMark -RepoKey $t.repo -RepoPath ([string]$byKey[$t.repo].path) -TicketId $t.id -Snapshots $repoSnaps
+            if ($null -ne $t.snap -and $t.snap.complete -and ($null -eq $mark -or ($script:PqQuarantineClosedStatuses -ccontains [string](Get-PqValue $mark 'status' '')))) { continue }
             $specFile = [string](Get-PqValue $mark 'specFile' '')
             if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $stuck.newest -StoredHash $stuckHash) { continue }
             $held.Add(@{

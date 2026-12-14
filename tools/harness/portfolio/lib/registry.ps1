@@ -53,8 +53,8 @@
 #                                   is ignored, as the registry ignores it (rule 10); a value that is not a number is
 #                                   skipped.
 
-. (Join-Path $PSScriptRoot 'paths.ps1')
-. (Join-Path $PSScriptRoot 'events.ps1')
+if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
+if (-not (Get-Command Write-PqEvent -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 . (Join-Path $PSScriptRoot '..\..\..\lib\schema-carrier.ps1')
 
 $script:PqPermissionModes = @('acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')

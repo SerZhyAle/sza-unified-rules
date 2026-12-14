@@ -38,7 +38,6 @@ function Write-PqBriefProviders($Registry) {
 }
 
 function Write-PqBriefQuestions($Questions, $Registry) {
-    "Owner questions and actions: $($Questions.count) ticket(s)"
     $paths = @{}
     foreach ($repo in $Registry.repos) { $paths[[string]$repo.key] = [string]$repo.path }
     $idPrefixes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -46,6 +45,10 @@ function Write-PqBriefQuestions($Questions, $Registry) {
         if ([string]$ticket.id -match '^(.*?[^\d])\d+$') { [void]$idPrefixes.Add($Matches[1]) }
     }
     $prefixArr = @($idPrefixes)
+    $regularEntries = [Collections.Generic.List[string]]::new()
+    $regularCount = 0
+    $approvalTotal = 0
+    $approvalByRepo = [ordered]@{}
     foreach ($ticket in $Questions.tickets) {
         $pair = "$($ticket.repo):$($ticket.id)"
         $lines = @()
@@ -85,12 +88,27 @@ function Write-PqBriefQuestions($Questions, $Registry) {
         else {
             foreach ($a in $extraSpecActions) { $items.Add("DO: $a") }
         }
-        if ($items.Count -gt 0) {
-            "  $pair | $($items[0])"
-            foreach ($item in ($items | Select-Object -Skip 1)) { "    $item" }
+        $hasOpenApproval = (@($src.noteApprovals).Count + @($src.ownerApprovals).Count + @($src.blockApprovals).Count) -gt 0
+        if ($hasOpenApproval) {
+            $approvalTotal++
+            $repoKey = [string]$ticket.repo
+            if (-not $approvalByRepo.Contains($repoKey)) { $approvalByRepo[$repoKey] = 0 }
+            $approvalByRepo[$repoKey]++
+            if ($items.Count -eq 0) { continue }
         }
-        elseif ($ticket.note -and $ticket.note -cnotmatch '\b(?:Q|DO):') { "  $pair | $($ticket.note)" }
-        else { "  $pair | No open item text found. Check the ticket with /sq." }
+        $regularCount++
+        if ($items.Count -gt 0) {
+            $regularEntries.Add("  $pair | $($items[0])")
+            foreach ($item in ($items | Select-Object -Skip 1)) { $regularEntries.Add("    $item") }
+        }
+        elseif ($ticket.note -and $ticket.note -cnotmatch '\b(?:Q|DO|APPROVE):') { $regularEntries.Add("  $pair | $($ticket.note)") }
+        else { $regularEntries.Add("  $pair | No open item text found. Check the ticket with /sq.") }
+    }
+    "Owner questions and actions: $regularCount ticket(s)"
+    foreach ($entryLine in $regularEntries) { $entryLine }
+    if ($approvalTotal -gt 0) {
+        $repoCounts = @($approvalByRepo.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join ', '
+        "Pending approvals: $approvalTotal ($repoCounts) - run /sq"
     }
 }
 
@@ -175,8 +193,41 @@ function Format-PqDailyWatchBriefLine($State) {
     return "Daily watch ($date): $alerts alert(s) | store: $unreplied unreplied review(s), $issues crash/ANR issue(s) | forum: $forum alert(s)$errPart"
 }
 
+function Format-PqDailyWatchRunLines($Record, [datetime]$Now) {
+    # The run record of the daily routine: when it ran, what it counted, which part it could not read. A routine that
+    # stopped running is said first, because its counts are then old news.
+    $at = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse([string](Get-PqValue $Record 'finishedAt'), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$at)) { return @() }
+    $stamp = $at.LocalDateTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $hours = [int][Math]::Floor(($Now - $at.LocalDateTime).TotalHours)
+    $c = Get-PqValue $Record 'counts'
+    $head = if ($hours -ge 26) { "Daily watch did not run for $hours h, last run ${stamp}:" } else { "Daily watch ${stamp}:" }
+    $line = "$head $([int](Get-PqValue $c 'publish')) to publish, $([int](Get-PqValue $c 'stuck')) stuck, $([int](Get-PqValue $c 'answer')) to answer, $([int](Get-PqValue $c 'crash')) with crashes, $([int](Get-PqValue $c 'review')) in review"
+    $names = @{ play = 'Play Console'; microsoft = 'Partner Center'; forums = 'forums'; mail = 'Reddit letters'; console = 'consoles'; store = 'store watch'; forum = 'forum watch'; releases = 'release probe'; externalBlocks = 'external waits' }
+    $missing = @()
+    $parts = Get-PqValue $Record 'parts'
+    if ($null -ne $parts) {
+        $missing = @(foreach ($p in $parts.PSObject.Properties) {
+                if ([string](Get-PqValue $p.Value 'status') -ceq 'ok') { continue }
+                $why = [string](Get-PqValue $p.Value 'reason')
+                if ($why.Length -gt 80) { $why = $why.Substring(0, 78) + '..' }
+                "$($names[$p.Name] ?? $p.Name)$(if ($why) { " ($why)" })"
+            })
+    }
+    if ($missing.Count) { $line += " | not read: $($missing -join ', ')" }
+    $line
+    $report = [string](Get-PqValue $Record 'reportPath')
+    if ($report) { "  report: $report" }
+}
+
 function Write-PqBriefDailyWatch {
     try {
+        $runPath = Join-Path (Get-PqRoot) 'daily-watch-run.json'
+        if ([IO.File]::Exists($runPath)) {
+            $record = [IO.File]::ReadAllText($runPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 20 -DateKind String
+            $lines = @(Format-PqDailyWatchRunLines $record (Get-Date))
+            if ($lines.Count) { return $lines }
+        }
         $path = Join-Path (Get-PqRoot) 'daily-watch-state.json'
         if (-not [IO.File]::Exists($path)) { return }
         $state = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 10

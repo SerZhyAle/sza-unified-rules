@@ -21,8 +21,10 @@ Add this where the repository has `.claude/rules/` files ([AI_USAGE.md](../rules
 
 ## Global project rules (every repository)
 
-Canonical section installed into non-Claude user-level instruction files (`~/.codex/AGENTS.md`,
-`~/.gemini/GEMINI.md`, `~/.zcode/AGENTS.md`, `~/.vibe/AGENTS.md`) by `tools/install-agent-rules.ps1`:
+Canonical section installed into user-level instruction files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
+`~/.gemini/GEMINI.md`, `~/.zcode/AGENTS.md`, `~/.vibe/AGENTS.md`, `~/.copilot/copilot-instructions.md`,
+VS Code Copilot `prompts/copilot_instruction.instructions.md`, and Cline `Rules/sza-global-rules.md`)
+by `tools/install-agent-rules.ps1`:
 
 <!-- sza-global-rules:start -->
 ## Project rules (every repository)
@@ -30,6 +32,14 @@ Canonical section installed into non-Claude user-level instruction files (`~/.co
 - The repository's agent contract is its root `CLAUDE.md`. Read it in full before the first change, even when your tool loads only `AGENTS.md` or `GEMINI.md`. When the repository's own `AGENTS.md` or `GEMINI.md` names a different contract for your tool, follow that file.
 - Area rules live in `.claude/rules/*.md`. Only Claude Code loads them by itself. Each file starts with a `paths:` list: before the first edit, review or command in a matching area, read that whole file. The core file's table names them.
 - Keep the always-loaded files small: new detail goes into the area rule file, never into `CLAUDE.md` or `AGENTS.md` (budget 20,000 characters, hard limit 40,000).
+
+### Own programs first
+
+- Do a work step with the owner's own programs when they can do it: `filedo` for files, folders, disks, archives and backups; Fast Media Sorter Share Manager (`FastMediaSorterCompanion.exe`, piped through `Out-String` in PowerShell) for devices, the exchange and schedules; `CyrFlip.exe` for pictures of windows and the screen; the enrolled agent-client (CLI or MCP) for remote devices. Prefer the installed release CLI over window automation or one-off scripts.
+- For the quick command table, reading answers, traps and gap tracking, read `rules/OWN_PROGRAMS_FIRST.md` in the canon (or `C:/Users/serzh/.claude/memory/own-programs-first.md`).
+- When the program has no matching command, refuses or is not running, use the usual tool and state which of those three applied in one line. Record gaps in `~/.claude/memory/own-programs-gaps.md`; repeated gaps (3 or more times) become a descriptive specification parked in `BlockQuestions` for the owner's approval, never a `Draft` that a robot may start.
+- Never turn on a permission, a grant or a command switch of these programs yourself. That is the owner's act.
+- Version control, compilers, package tools, text search, browsers and `adb` for tests stay as they are.
 <!-- sza-global-rules:end -->
 
 ## Product command line

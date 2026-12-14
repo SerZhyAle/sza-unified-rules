@@ -189,17 +189,19 @@ function ConvertFrom-PqProbeOutput {
     # was or, in a dry run, would be recorded), unchanged, or unverified with the reason. -Channels: key, kind of each.
     param([AllowEmptyCollection()][string[]]$Lines = @(), [AllowEmptyCollection()][object[]]$Channels = @())
     $by = [ordered]@{}
-    foreach ($c in $Channels) { $by[[string]$c.key] = [ordered]@{ key = [string]$c.key; kind = [string]$c.kind; changed = [System.Collections.Generic.List[string]]::new(); unverified = ''; seen = $false } }
+    foreach ($c in $Channels) { $by[[string]$c.key] = [ordered]@{ key = [string]$c.key; kind = [string]$c.kind; changed = [System.Collections.Generic.List[string]]::new(); readings = [System.Collections.Generic.List[string]]::new(); unverified = ''; seen = $false } }
     foreach ($line in $Lines) {
         if ($line -cnotmatch '^(would record|recorded|unverified|seen|same|ignored|reading)\s+(\S+)\s*(.*)$') { continue }
-        $key = $Matches[2]
+        # Taken out of $Matches first: the -cmatch below replaces it.
+        $word = $Matches[1]; $key = $Matches[2]; $rest = $Matches[3].Trim()
         if (-not $by.Contains($key)) { continue }
         $e = $by[$key]
         $e.seen = $true
-        switch ($Matches[1]) {
-            'unverified' { $e.unverified = $Matches[3].Trim() }
-            'recorded' { $e.changed.Add($Matches[3].Trim()) }
-            'would record' { $e.changed.Add($Matches[3].Trim()) }
+        switch ($word) {
+            'unverified' { $e.unverified = $rest }
+            'recorded' { $e.changed.Add($rest) }
+            'would record' { $e.changed.Add($rest) }
+            'reading' { if ($rest -cmatch '\blifecycle\b') { $e.readings.Add($rest) } }
         }
     }
     foreach ($e in $by.Values) {
@@ -207,7 +209,7 @@ function ConvertFrom-PqProbeOutput {
         if ($e.unverified) { $result = 'unverified'; $detail = $e.unverified }
         elseif ($e.changed.Count -gt 0) { $result = 'changed'; $detail = ($e.changed -join ', ') }
         elseif (-not $e.seen) { $result = 'unverified'; $detail = 'the probe printed nothing for this channel' }
-        [pscustomobject]@{ key = $e.key; kind = $e.kind; result = $result; detail = $detail }
+        [pscustomobject]@{ key = $e.key; kind = $e.kind; result = $result; detail = $detail; readings = [string[]]$e.readings.ToArray() }
     }
 }
 
@@ -250,6 +252,9 @@ function Invoke-PqReleasesProbe {
         foreach ($r in @(ConvertFrom-PqProbeOutput -Lines ([string[]]@($run.lines)) -Channels @($x.channels))) {
             $text = switch ($r.result) { 'changed' { "changed: $($r.detail)" } 'unverified' { "unverified: $($r.detail)" } default { 'unchanged' } }
             $lines.Add(('  {0,-14} {1}' -f $r.key, $text))
+            # What Play itself says of each release of the track (in review, approved and waiting, rejected): a reading, so
+            # it changes nothing in the ledger (RELEASE-LEDGER rule 12), and it is the one place the owner sees it.
+            foreach ($rd in @($r.readings)) { $lines.Add(('  {0,-14} reading: {1}' -f $r.key, ($rd -replace '; scoped to this track.*$', ''))) }
             $confirm = ''
             if ($r.kind -ceq 'play') {
                 # RELEASE-LEDGER rule 12: a Play probe writes nothing, so the live state is confirmed by hand.

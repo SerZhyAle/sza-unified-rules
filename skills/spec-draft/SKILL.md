@@ -87,10 +87,15 @@ a command-line argument: quotes, newlines and encodings do not survive it.
 ## Step 3 - One call
 
 ```powershell
-pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin]
+pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin] [-AwaitApproval [-ApprovalSummary "<one-line summary>"]]
 ```
 
 Leave `-Project` out to use the current folder's project. Add `-WhatIf` first when you want only the dedup report.
+Pass `-AwaitApproval [-ApprovalSummary "<one-line summary>"]` when capturing a descriptive innovation specification
+that must wait for the owner's approval before development (`TASK-FLOW` 0.64): it writes the ticket atomically in
+`BlockQuestions` with `statusNote` set to `APPROVE: <summary>` (defaulting to the slug) and `- **APPROVE:** <summary>`
+in `Owner inputs`, with zero transient `Draft` window visible to any picker. `-Pin` is refused with `-AwaitApproval`,
+and a `hotfix-` slug does not auto-pin when `-AwaitApproval` is set.
 A `hotfix-` slug is pinned first without a flag (`-NoPin` leaves it at the end of its package, only when the owner says
 so); add `-Pin` for any other ticket the owner asked to go first in the portfolio queue. `-Attach "<path;path>"` works in
 every project: each file (a screenshot, a phone log, a build log) is copied byte for byte into
@@ -162,8 +167,10 @@ one. Give the owner: the ticket id and file, the project, and what `pq` will do:
 | `unregistered` | `pq` does not know the project. Give the register command the script printed; registering needs the owner's choice of permission mode |
 | `no-task-flow` | the ticket is a plain file in the project's `PLAN/`; `pq` never sees it, and neither does a ledger. Say so, and that setting the flow up (task-flow-init) is the owner's call; **do not set it up yourself** |
 
-Do not summarise this as "queued" when the verdict is anything but `dispatchable`. Then **return to the task that
-was in flight** - a capture never switches the active ticket, and the ticket is not worked now.
+The script prints `captured <key>:<id> (<file>), BlockQuestions (APPROVE), priority <n>` when `-AwaitApproval` was passed
+(or `Draft` otherwise). Do not summarise this as "queued" when the verdict is anything but `dispatchable`, or when
+`-AwaitApproval` parked the ticket in `BlockQuestions`. Then **return to the task that was in flight** - a capture
+never switches the active ticket, and the ticket is not worked now.
 
 ## What this skill never does
 
@@ -172,8 +179,9 @@ was in flight** - a capture never switches the active ticket, and the ticket is 
   urgent blocker goes first. The automatic projection refresh keeps existing order and holds.
 - Commit, push, or run the ticket.
 
-An agent-noticed finding is captured as an ordinary `Draft`, which the runner may take. Use `BlockQuestions`
-only when the ticket records an actual question that needs the owner's answer.
+An agent-noticed finding is captured as an ordinary `Draft`, which the runner may take. Use `-AwaitApproval` only for
+a descriptive innovation specification that waits for the owner's approval before development, and `BlockQuestions` with
+`Q:`/`DO:` only when the ticket records a question or pre-implementation owner action.
 
 ## Gates - what refuses
 
@@ -181,6 +189,7 @@ only when the ticket records an actual question that needs the owner's answer.
 | --- | --- |
 | Step 1 | an ambiguous project; an empty description |
 | Step 3 | an invalid slug (a bare `hotfix-` included), a missing or empty text file, an unknown project, a profile with no ledger, a missing, unreadable, folder or repeated `-Attach` path |
+| Step 3 | `-ApprovalSummary` without `-AwaitApproval`, a multi-line `-ApprovalSummary`, or `-Pin` with `-AwaitApproval` |
 | Step 3 | a dedup hit on a closed ticket without `-AllowClosedDuplicate` |
 | Step 3 | `-Pin` for a project `pq` will not dispatch |
 | Step 3 | a campaign with `-Pin`, with `-Project`, with both `-Projects` and `-AllEnabled`, with an unknown key in `-Projects` or `-Skip`, or with a `-Parent` that names no ticket or an archived one; `-Skip` or `-Parent` without a campaign |

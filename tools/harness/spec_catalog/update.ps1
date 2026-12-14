@@ -46,12 +46,16 @@ if (-not $Id) {
 
 # Convert terminating errors (Write-Error, throw, provider errors) into
 # the documented `exit 1` so callers can rely on $LASTEXITCODE.
+$cmdTimer = $null
 trap {
+    if ($null -ne $cmdTimer) { Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1 }
     Write-Host $_ -ForegroundColor Red
     exit 1
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'update'
+Repair-PendingOverviewRefresh
 
 if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
 # TASK-FLOW 0.37: an old id of a ticket renamed by the prefix migration names the same ticket.
@@ -294,16 +298,22 @@ if ($PSBoundParameters.ContainsKey('Status')) {
     Invoke-BlockLinksHook -Id $Id -OldStatus $oldStatus -NewStatus $updated.status -NoteChanged:$noteExplicit
 }
 
-# S2372: a status transition is a moment sibling sessions want to see. Posted from a child process
-# so the catalog mutator stays decoupled from the lock library, and best effort so a chat failure
+# S2372: a status transition is a moment sibling sessions want to see. Posted in-process
+# so the catalog mutator avoids spawning another pwsh, and best effort so a chat failure
 # cannot change the transition that already happened.
 if ($statusChanged) {
     try {
-        $chatCli = (Get-SzaHarnessScript 'chat/agent-chat.ps1')
-        if (Test-Path -LiteralPath $chatCli) {
-            $chatExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") { "$env:ProgramFiles\PowerShell\7\pwsh.exe" } else { 'pwsh' }
-            & $chatExe -NoProfile -File $chatCli -Verb Post -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status) *> $null
-        }
+        & {
+            Set-StrictMode -Off
+            if (-not (Get-Command New-AgentChatMessage -ErrorAction Ignore)) {
+                $lockLib = Get-SzaHarnessScript 'locks/agent-lock.ps1'
+                if (Test-Path -LiteralPath $lockLib) { . $lockLib }
+            }
+            if (Get-Command New-AgentChatMessage -ErrorAction Ignore) {
+                $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status)
+            }
+        } *> $null
     } catch { }
 }
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 exit 0

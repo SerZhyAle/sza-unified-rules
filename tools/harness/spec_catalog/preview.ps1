@@ -79,6 +79,7 @@ $root = (Get-SzaProjectRoot)
 try {
     $journalReader = & {
         . (Join-Path $PSScriptRoot '_lib.ps1')
+        Repair-PendingOverviewRefresh -Quiet
         $active = Read-JsonlFile -Path (Get-CatalogPath)
         # The archive is read only if a lookup misses the active journal (New-AutoSkipCatalog), after this block
         # has returned - so the loader carries the reader and the path with it rather than naming them.

@@ -33,50 +33,58 @@ if ($Help) {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'search'
+try {
+    Repair-PendingOverviewRefresh -Quiet
 
-$records = Read-Catalog -IncludeArchived:$IncludeArchived
+    $records = Read-Catalog -IncludeArchived:$IncludeArchived
 
-if ($Query) {
-    $records = $records | Where-Object {
-        if ($_.name -ilike "*$Query*" -or
-            ($_.PSObject.Properties.Name -contains 'title' -and $_.title -ilike "*$Query*")) { return $true }
-        if (-not $Body -or -not ($_.PSObject.Properties.Name -contains 'file') -or -not $_.file) { return $false }
-        $specFile = Resolve-SpecPath -PathRef ([string]$_.file)
-        if (-not (Test-Path -LiteralPath $specFile -PathType Leaf)) { return $false }
-        return ([IO.File]::ReadAllText($specFile)).IndexOf($Query, [StringComparison]::OrdinalIgnoreCase) -ge 0
-    }
-}
-if ($Status) {
-    $records = $records | Where-Object { $_.status -eq $Status }
-}
-if ($Tag) {
-    $records = $records | Where-Object {
-        $_.PSObject.Properties.Name -contains 'tags' -and $_.tags -contains $Tag
-    }
-}
-if ($Type) {
-    $records = $records | Where-Object {
-        $_.PSObject.Properties.Name -contains 'type' -and $_.type -eq $Type
-    }
-}
-
-switch ($Format) {
-    'json' {
-        if (-not $records) { Write-Output '[]'; return }
-        $records | ConvertTo-Json -Depth 5 -Compress
-    }
-    default {
-        if (-not $records) { Write-Output '(no records)' }
-        else {
-            $records | Select-Object id, name, status, priority,
-                @{ Name = 'title'; Expression = {
-                    if ($_.PSObject.Properties.Name -contains 'title') { $_.title } else { '' }
-                }} | Format-Table -AutoSize
+    if ($Query) {
+        $records = $records | Where-Object {
+            if ($_.name -ilike "*$Query*" -or
+                ($_.PSObject.Properties.Name -contains 'title' -and $_.title -ilike "*$Query*")) { return $true }
+            if (-not $Body -or -not ($_.PSObject.Properties.Name -contains 'file') -or -not $_.file) { return $false }
+            $specFile = Resolve-SpecPath -PathRef ([string]$_.file)
+            if (-not (Test-Path -LiteralPath $specFile -PathType Leaf)) { return $false }
+            return ([IO.File]::ReadAllText($specFile)).IndexOf($Query, [StringComparison]::OrdinalIgnoreCase) -ge 0
         }
-        # Say what was NOT searched, so an empty answer is not read as "no such ticket".
-        $limits = @()
-        if ($Query -and -not $Body) { $limits += 'ticket text not searched (pass -Body)' }
-        if (-not $IncludeArchived) { $limits += 'archive not searched (pass -IncludeArchived)' }
-        if ($limits.Count -gt 0) { Write-Output ('note: ' + ($limits -join '; ')) }
     }
+    if ($Status) {
+        $records = $records | Where-Object { $_.status -eq $Status }
+    }
+    if ($Tag) {
+        $records = $records | Where-Object {
+            $_.PSObject.Properties.Name -contains 'tags' -and $_.tags -contains $Tag
+        }
+    }
+    if ($Type) {
+        $records = $records | Where-Object {
+            $_.PSObject.Properties.Name -contains 'type' -and $_.type -eq $Type
+        }
+    }
+
+    switch ($Format) {
+        'json' {
+            if (-not $records) { Write-Output '[]'; return }
+            $records | ConvertTo-Json -Depth 5 -Compress
+        }
+        default {
+            if (-not $records) { Write-Output '(no records)' }
+            else {
+                $records | Select-Object id, name, status, priority,
+                    @{ Name = 'title'; Expression = {
+                        if ($_.PSObject.Properties.Name -contains 'title') { $_.title } else { '' }
+                    }} | Format-Table -AutoSize
+            }
+            # Say what was NOT searched, so an empty answer is not read as "no such ticket".
+            $limits = @()
+            if ($Query -and -not $Body) { $limits += 'ticket text not searched (pass -Body)' }
+            if (-not $IncludeArchived) { $limits += 'archive not searched (pass -IncludeArchived)' }
+            if ($limits.Count -gt 0) { Write-Output ('note: ' + ($limits -join '; ')) }
+        }
+    }
+} catch {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
+    throw
 }
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0

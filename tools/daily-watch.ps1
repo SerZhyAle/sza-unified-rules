@@ -1,22 +1,28 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Run the daily read-only portfolio watch routine: store reviews/crashes, forum threads, release probes, and external blocks.
+    Run the daily read-only portfolio watch: what can be published, what is stuck, who waits for an answer, what crashes.
 
 .DESCRIPTION
-    Orchestrates scheduled portfolio watch operations in one idempotent command:
+    Orchestrates the scheduled portfolio watch in one command:
+      0. Console pass (`tools/daily-console-pass.ps1`, only with -ConsoleTargetsPath): an unattended model without any
+         click or type tool reads Play Console, Partner Center and the browser-only forum topics in the owner's signed-in
+         Chrome. Its answer feeds the two watchers below. With mail.reddit = true in the targets file it also makes one
+         fixed Gmail search for Reddit's letters about answers.
       1. Store watch (`tools/store-watch.ps1`): Google Play reviews & crash/ANR error issues, Microsoft Store
-         Display Catalog ratings, VS Code Marketplace ratings, and Chrome/Edge console status.
+         Display Catalog ratings, VS Code Marketplace and Chrome Web Store ratings, and Edge console status.
       2. Forum thread watch (`tools/forum-thread-watcher.ps1`): active forum threads + Gmail notification fallback
          (runs when forum inputs or -UsePqReleasesForForum are provided).
       3. Release channel probe (`pq releases -Probe`): read-only channel probe updating local release ledgers on change.
       4. External blocks check (`spec_catalog/check-external-blocks.ps1 -AllRepos`): checks BlockExternal store/PR waits.
 
-    Writes a compact summary JSON (`StatePath`, plus optional `PortfolioSummaryPath` read by `pq brief`) and a
-    Markdown digest (`ReportPath`) only when alerts exist or state changed (never rewrites unchanged files).
+    Every run writes the report (-ReportPath) and the run record `daily-watch-run.json` that `pq brief` reads: when the
+    routine ran, its counts, and which part was not read. The older summary JSON (-StatePath and its portfolio mirror)
+    is rewritten only when alerts exist or the state changed. Nothing is published, answered or confirmed.
 
     Exit codes:
-      0 - all enabled steps completed without errors (or -Help printed).
+      0 - all enabled steps completed without errors (or -Help printed). A console that was not read is no error of the
+          run: the report and the record name it.
       1 - one or more enabled steps reported an error.
       2 - invalid arguments.
 
@@ -39,20 +45,39 @@
     Pass `-UsePqReleases` to `forum-thread-watcher.ps1`.
 
 .PARAMETER StoreChromeSnapshotPath
-    Optional Chrome snapshot JSON path passed to `store-watch.ps1`.
+    Optional Chrome snapshot JSON path passed to `store-watch.ps1` (default: the console pass's own snapshot).
 
 .PARAMETER ForumChromeSnapshotPath
-    Optional Chrome snapshot JSON path passed to `forum-thread-watcher.ps1`.
+    Optional Chrome snapshot JSON path passed to `forum-thread-watcher.ps1` (default: the console pass's own snapshot).
+
+.PARAMETER ConsoleTargetsPath
+    JSON file with the consoles and forum accounts to read (see `tools/daily-console-pass.ps1`). Empty: no console pass.
+
+.PARAMETER ConsoleStatePath
+    State of the console pass (default: console-watch-state.json beside -StatePath).
+
+.PARAMETER ConsoleModel
+    Model alias or id of the console pass (default: sonnet).
+
+.PARAMETER SkipConsolePass
+    Start no model; use what the last console pass read, with its date.
+
+.PARAMETER OncePerDay
+    For a task that repeats within the day: exit at once when today's run is complete or had three attempts, and read only
+    the consoles that are still missing otherwise.
 
 .PARAMETER StatePath
     Path to the unified daily-watch summary JSON (default: daily-watch-state.json in current directory).
 
 .PARAMETER ReportPath
-    Optional Markdown digest path written when alerts or changes occur.
+    Optional Markdown report path, rewritten by every run.
 
 .PARAMETER PortfolioSummaryPath
     Optional path to mirror the compact daily-watch summary JSON for `pq brief`
     (defaults to `<portfolioRoot>/daily-watch-state.json` when not `-DryRun`).
+
+.PARAMETER RunRecordPath
+    Optional path of the run record (default: daily-watch-run.json beside -PortfolioSummaryPath, else in the portfolio root).
 
 .PARAMETER SkipStoreWatch
     Skip the store reviews/ratings/crashes step.
@@ -73,10 +98,10 @@
     Per-request HTTP timeout in seconds (default: 15).
 
 .PARAMETER Offline
-    Pass `-Offline` to store and forum watchers and skip live network probes.
+    Pass `-Offline` to store and forum watchers and skip live network probes and the console pass.
 
 .PARAMETER DryRun
-    Compute results without writing state, summary, or report files.
+    Compute results without writing state, summary, record or report files; starts no model.
 
 .PARAMETER Quiet
     Suppress console output when nothing changed and there are no alerts.
@@ -97,9 +122,15 @@ param(
     [switch] $UsePqReleasesForForum,
     [string] $StoreChromeSnapshotPath = '',
     [string] $ForumChromeSnapshotPath = '',
+    [string] $ConsoleTargetsPath = '',
+    [string] $ConsoleStatePath = '',
+    [string] $ConsoleModel = 'sonnet',
+    [switch] $SkipConsolePass,
+    [switch] $OncePerDay,
     [string] $StatePath = (Join-Path (Get-Location).Path 'daily-watch-state.json'),
     [string] $ReportPath = '',
     [string] $PortfolioSummaryPath = '',
+    [string] $RunRecordPath = '',
     [switch] $SkipStoreWatch,
     [switch] $SkipForumWatch,
     [switch] $SkipReleaseProbe,
@@ -129,21 +160,12 @@ if ($TimeoutSec -lt 1) {
 $toolsDir = Split-Path -Parent $PSCommandPath
 $storeWatcher = Join-Path $toolsDir 'store-watch.ps1'
 $forumWatcher = Join-Path $toolsDir 'forum-thread-watcher.ps1'
+$consolePass = Join-Path $toolsDir 'daily-console-pass.ps1'
 $pqScript = Join-Path $toolsDir 'harness/portfolio/pq.ps1'
 $extBlocksScript = Join-Path $toolsDir 'harness/spec_catalog/check-external-blocks.ps1'
 $pqPathsLib = Join-Path $toolsDir 'harness/portfolio/lib/paths.ps1'
-
-function Get-DwProp {
-    param([AllowNull()] $Obj, [Parameter(Mandatory)][string] $Name, $Default = $null)
-    if ($null -eq $Obj) { return $Default }
-    if ($Obj -is [System.Collections.IDictionary]) {
-        if ($Obj.Contains($Name)) { return $Obj[$Name] }
-        return $Default
-    }
-    $p = $Obj.PSObject.Properties[$Name]
-    if ($null -ne $p) { return $p.Value }
-    return $Default
-}
+. (Join-Path $toolsDir 'daily-console-lib.ps1')
+. (Join-Path $toolsDir 'daily-watch-report.ps1')
 
 function Invoke-DwSubprocessJson {
     param(
@@ -160,7 +182,7 @@ function Invoke-DwSubprocessJson {
     $end = $joined.LastIndexOf('}')
     if ($start -ge 0 -and $end -gt $start) {
         try {
-            $parsed = ($joined.Substring($start, $end - $start + 1) | ConvertFrom-Json -Depth 20)
+            $parsed = ($joined.Substring($start, $end - $start + 1) | ConvertFrom-Json -Depth 30 -DateKind String)
         } catch {
             $parsed = $null
         }
@@ -173,14 +195,90 @@ function Invoke-DwSubprocessJson {
     }
 }
 
-$checkedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK', [Globalization.CultureInfo]::InvariantCulture)
-$checkedDate = (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+function Get-DwStepError {
+    # One sentence for the report when a step failed as a whole; '' when its own items name what went wrong.
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Result)
+    if ($null -ne $Result.data) { return '' }
+    $why = @(@($Result.stderr) + @($Result.stdout) | Where-Object { $_ } | Select-Object -First 1) -join ''
+    return "${Name}: the step failed (exit $($Result.exitCode))$(if ($why) { ": $(($why -replace '\s+', ' ').Trim())" })"
+}
+
+$started = Get-Date
+$checkedAt = $started.ToString('yyyy-MM-ddTHH:mm:ssK', [Globalization.CultureInfo]::InvariantCulture)
+$checkedDate = $started.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
 $steps = [ordered]@{}
+$partStatus = @{}
 $alerts = [System.Collections.Generic.List[object]]::new()
+$stepErrors = [System.Collections.Generic.List[string]]::new()
 $errorCount = 0
 $anyChanged = $false
 
+# Where `pq brief` looks: the portfolio root, unless the caller names the files.
+$pqRoot = ''
+if ([IO.File]::Exists($pqPathsLib)) {
+    try {
+        . $pqPathsLib
+        $pqRoot = [string](Get-PqRoot)
+        if (-not [IO.Directory]::Exists($pqRoot)) { $pqRoot = '' }
+    } catch { $pqRoot = '' }
+}
+if (-not $RunRecordPath) {
+    $recordDir = if ($PortfolioSummaryPath) { Split-Path -Parent $PortfolioSummaryPath } else { $pqRoot }
+    if ($recordDir) { $RunRecordPath = Join-Path $recordDir 'daily-watch-run.json' }
+}
+$previousRun = Read-DcJson $RunRecordPath
+$sameDay = ([string](Get-DcProp $previousRun 'date' '') -ceq $checkedDate)
+
+# A later start of the same day: nothing to do when the day is read, and only the missing consoles otherwise.
+$catchUp = $false
+if ($OncePerDay -and $sameDay) {
+    if (Test-DwRunComplete -Record $previousRun -Now $started) {
+        if (-not $Quiet) { Write-Output "Daily watch ($checkedDate): already complete." }
+        exit 0
+    }
+    if (-not (Test-DcChromeRunning)) {
+        if (-not $Quiet) { Write-Output "Daily watch ($checkedDate): Chrome is still closed, nothing more can be read." }
+        exit 0
+    }
+    $catchUp = $true
+}
+
+# 0. Console pass
+$targets = Read-DcJson $ConsoleTargetsPath
+$console = $null
+$costUsd = 0.0
+$consoleReads = 0
+if ($ConsoleTargetsPath -and $null -eq $targets) {
+    $errorCount++; $partStatus['console'] = 'failed'
+    $stepErrors.Add("Consoles: the targets file is missing or does not parse ($ConsoleTargetsPath)")
+}
+if ($null -ne $targets) {
+    if (-not $ConsoleStatePath) { $ConsoleStatePath = Join-Path (Split-Path -Parent $StatePath) 'console-watch-state.json' }
+    $consoleDir = Split-Path -Parent $ConsoleStatePath
+    $storeSnapshot = Join-Path $consoleDir 'console-store-snapshot.json'
+    $forumSnapshot = Join-Path $consoleDir 'console-forum-snapshot.json'
+    if (-not $SkipConsolePass -and -not $Offline -and -not $DryRun) {
+        $passArgs = @('-TargetsPath', $ConsoleTargetsPath, '-StatePath', $ConsoleStatePath, '-StoreStatePath', $StoreStatePath, '-ForumStatePath', $ForumStatePath,
+            '-StoreSnapshotPath', $storeSnapshot, '-ForumSnapshotPath', $forumSnapshot, '-Model', $ConsoleModel, '-Json')
+        if ($catchUp) { $passArgs += '-OnlyMissing' }
+        $res = Invoke-DwSubprocessJson -ScriptPath $consolePass -Arguments $passArgs
+        $ok = ($null -ne $res.data)
+        if (-not $ok) { $errorCount++; $partStatus['console'] = 'failed'; $stepErrors.Add((Get-DwStepError 'Consoles' $res)) }
+        $steps['console'] = [ordered]@{ ok = $ok; exitCode = $res.exitCode; groups = (Get-DcProp $res.data 'groups') }
+    }
+    $console = Read-DcJson $ConsoleStatePath
+    foreach ($g in $script:DcGroupNames) {
+        $x = Get-DcProp (Get-DcProp $console 'groups') $g
+        if ($null -eq $x -or $null -eq (ConvertTo-DwDate ([string]$x.at)) -or (ConvertTo-DwDate ([string]$x.at)) -lt $started.AddSeconds(-1)) { continue }
+        $costUsd += [double]$x.costUsd
+        if ([string]$x.status -cne 'not-run' -and $g -cne 'mail') { $consoleReads++ }
+    }
+    if (-not $StoreChromeSnapshotPath -and (Test-Path -LiteralPath $storeSnapshot -PathType Leaf)) { $StoreChromeSnapshotPath = $storeSnapshot }
+    if (-not $ForumChromeSnapshotPath -and (Test-Path -LiteralPath $forumSnapshot -PathType Leaf)) { $ForumChromeSnapshotPath = $forumSnapshot }
+}
+
 # 1. Store watch
+$storeItems = @()
 if (-not $SkipStoreWatch) {
     $storeArgs = @('-StatePath', $StoreStatePath, '-TimeoutSec', "$TimeoutSec", '-Json')
     if ($StoreChannelsJsonPath.Count -gt 0) {
@@ -195,32 +293,36 @@ if (-not $SkipStoreWatch) {
 
     $res = Invoke-DwSubprocessJson -ScriptPath $storeWatcher -Arguments $storeArgs
     $ok = ($res.exitCode -eq 0)
-    if (-not $ok) { $errorCount++ }
+    $partStatus['store'] = if ($ok) { 'ok' } elseif ($null -ne $res.data) { 'partial' } else { 'failed' }
+    if (-not $ok) { $errorCount++; $stepErrors.Add((Get-DwStepError 'Store watch' $res)) }
     $d = $res.data
-    $stChanged = [bool](Get-DwProp $d 'changed' $false)
+    $storeItems = @(Get-DcProp $d 'items' @() | Where-Object { $null -ne $_ })
+    $stChanged = [bool](Get-DcProp $d 'changed' $false)
     if ($stChanged) { $anyChanged = $true }
-    $stAlerts = @(Get-DwProp $d 'alerts' @() | Where-Object { $null -ne $_ })
+    $stAlerts = @(Get-DcProp $d 'alerts' @() | Where-Object { $null -ne $_ })
     foreach ($a in $stAlerts) {
         $alerts.Add([pscustomobject]@{
             source   = 'store'
-            severity = [string](Get-DwProp $a 'severity' 'info')
-            kind     = [string](Get-DwProp $a 'kind' 'store-alert')
-            message  = [string](Get-DwProp $a 'message' '')
+            severity = [string](Get-DcProp $a 'severity' 'info')
+            kind     = [string](Get-DcProp $a 'kind' 'store-alert')
+            message  = [string](Get-DcProp $a 'message' '')
         })
     }
     $steps['store'] = [ordered]@{
         ok               = $ok
         exitCode         = $res.exitCode
         changed          = $stChanged
-        channelCount     = [int](Get-DwProp $d 'channelCount' 0)
-        unrepliedReviews = [int](Get-DwProp $d 'unrepliedTotal' 0)
-        errorIssues      = [int](Get-DwProp $d 'errorIssuesTotal' 0)
+        channelCount     = [int](Get-DcProp $d 'channelCount' 0)
+        unrepliedReviews = [int](Get-DcProp $d 'unrepliedTotal' 0)
+        errorIssues      = [int](Get-DcProp $d 'errorIssuesTotal' 0)
         alertCount       = $stAlerts.Count
-        errorCount       = [int](Get-DwProp $d 'errorCount' 0)
+        errorCount       = [int](Get-DcProp $d 'errorCount' 0)
     }
 }
 
 # 2. Forum thread watch
+$forumItems = @()
+$fmChanges = @()
 $hasForumInputs = ($UsePqReleasesForForum -or $ForumReportPath -or $ForumLedgerPath.Count -gt 0)
 if (-not $SkipForumWatch -and $hasForumInputs) {
     $forumArgs = @('-StatePath', $ForumStatePath, '-TimeoutSec', "$TimeoutSec", '-Json')
@@ -237,40 +339,54 @@ if (-not $SkipForumWatch -and $hasForumInputs) {
 
     $res = Invoke-DwSubprocessJson -ScriptPath $forumWatcher -Arguments $forumArgs
     $ok = ($res.exitCode -eq 0)
-    if (-not $ok) { $errorCount++ }
+    $partStatus['forum'] = if ($ok) { 'ok' } elseif ($null -ne $res.data) { 'partial' } else { 'failed' }
+    if (-not $ok) { $errorCount++; $stepErrors.Add((Get-DwStepError 'Forum watch' $res)) }
     $d = $res.data
-    $fmChanged = [bool](Get-DwProp $d 'changed' $false)
+    $forumItems = @(Get-DcProp $d 'items' @() | Where-Object { $null -ne $_ })
+    $fmChanged = [bool](Get-DcProp $d 'changed' $false)
     if ($fmChanged) { $anyChanged = $true }
-    $fmChanges = @(Get-DwProp $d 'changes' @() | Where-Object { $null -ne $_ })
-    $fmRoutes = @(Get-DwProp $d 'replyRoutes' @() | Where-Object { $null -ne $_ })
-    $fmAlertCount = $fmChanges.Count + $fmRoutes.Count
-    foreach ($r in $fmRoutes) {
+    $fmChanges = @(Get-DcProp $d 'changes' @() | Where-Object { $null -ne $_ })
+    $fmRouted = @($fmChanges | Where-Object { $null -ne (Get-DcProp $_ 'routing') })
+    foreach ($c in $fmRouted) {
         $alerts.Add([pscustomobject]@{
             source   = 'forum'
             severity = 'action'
-            kind     = [string](Get-DwProp $r 'action' 'forum-reply')
-            message  = "$([string](Get-DwProp $r 'product' '')) ($([string](Get-DwProp $r 'venue' ''))): $([string](Get-DwProp $r 'reason' 'new forum comment'))"
+            kind     = [string](Get-DcProp $c.routing 'action' 'forum-reply')
+            message  = "$([string](Get-DcProp $c 'product' '')) ($([string](Get-DcProp $c 'id' ''))): $([string](Get-DcProp $c.routing 'reason' 'new forum comment'))"
         })
     }
     $steps['forum'] = [ordered]@{
         ok          = $ok
         exitCode    = $res.exitCode
         changed     = $fmChanged
-        threadCount = [int](Get-DwProp $d 'threadCount' 0)
-        alertCount  = $fmAlertCount
-        errorCount  = [int](Get-DwProp $d 'errorCount' 0)
+        threadCount = [int](Get-DcProp $d 'threadCount' 0)
+        alertCount  = $fmRouted.Count
+        errorCount  = [int](Get-DcProp $d 'errorCount' 0)
     }
 }
 
-# 3. Release channel probe (read-only on channels; skipped in -Offline)
-if (-not $SkipReleaseProbe -and -not $Offline) {
+# 3. Release channel probe (read-only on channels; skipped in -Offline). A catch-up run keeps the morning's reading: the
+# Play API lists releases only a few times a day per app.
+$changeLines = [System.Collections.Generic.List[string]]::new()
+if ($sameDay) { foreach ($l in @(Get-DcProp $previousRun 'changes' @() | Where-Object { $_ })) { $changeLines.Add([string]$l) } }
+$probe = if ($sameDay) { Get-DcProp $previousRun 'probe' } else { $null }
+if ($catchUp) {
+    foreach ($k in @('releases', 'externalBlocks')) {
+        $was = Get-DcProp (Get-DcProp $previousRun 'parts') $k
+        if ($null -ne $was) { $partStatus[$k] = [string]$was.status }
+    }
+}
+if (-not $SkipReleaseProbe -and -not $Offline -and -not $catchUp) {
     $probeArgs = @('releases', '-Probe')
     if ($DryRun) { $probeArgs += '-DryRun' }
     $raw = @(& pwsh -NoProfile -File $pqScript @probeArgs 2>&1)
     $code = $LASTEXITCODE
     $ok = ($code -eq 0)
-    if (-not $ok) { $errorCount++ }
+    $partStatus['releases'] = if ($ok) { 'ok' } else { 'failed' }
     $lines = @($raw | ForEach-Object { "$_" })
+    if (-not $ok) { $errorCount++; $stepErrors.Add("Release probe: exit $code$(if ($lines.Count -gt 0) { ": $($lines[-1])" })") }
+    $probe = ConvertFrom-DwProbeLines -Lines ([string[]]$lines)
+    foreach ($x in @($probe.changes)) { $changeLines.Add("$($x.repo) on $($x.key): $($x.text)") }
     $summaryLine = @($lines | Where-Object { $_ -like 'pq releases -Probe:*' } | Select-Object -Last 1)
     $changedChannels = @($lines | Where-Object { $_ -match '^\s+\S+\s+changed:' }).Count
     if ($changedChannels -gt 0) {
@@ -290,16 +406,27 @@ if (-not $SkipReleaseProbe -and -not $Offline) {
     }
 }
 
+# What is still on its way to a store, from the ledgers as they stand after the probe (no network).
+$flights = @()
+if (-not $Offline) {
+    $res = Invoke-DwSubprocessJson -ScriptPath $pqScript -Arguments @('releases', '-Json')
+    if ($null -eq $res.data) { $errorCount++; $stepErrors.Add((Get-DwStepError 'Release ledgers' $res)) }
+    else { $flights = @(Get-DwFlights -ReleaseRepos @(Get-DcProp $res.data 'repos' @())) }
+}
+
 # 4. External blocks check (skipped in -Offline)
-if (-not $SkipExternalBlocks -and -not $Offline) {
+if (-not $SkipExternalBlocks -and -not $Offline -and -not $catchUp) {
     $ebArgs = @('-AllRepos')
     if ($DryRun) { $ebArgs += '-DryRun' }
     $raw = @(& pwsh -NoProfile -File $extBlocksScript @ebArgs 2>&1)
     $code = $LASTEXITCODE
     $ok = ($code -eq 0)
-    if (-not $ok) { $errorCount++ }
+    $partStatus['externalBlocks'] = if ($ok) { 'ok' } else { 'failed' }
+    if (-not $ok) { $errorCount++; $stepErrors.Add("External waits: exit $code") }
     $lines = @($raw | ForEach-Object { "$_" })
-    $movedCount = @($lines | Where-Object { $_ -match '\bPartial\b|\baction-required\b' }).Count
+    $moved = @($lines | Where-Object { $_ -match '\bPartial\b|\baction-required\b' })
+    $movedCount = $moved.Count
+    foreach ($l in $moved) { $changeLines.Add("external wait: $(($l -replace '^\s*check-external-blocks:\s*', '').Trim())") }
     if ($movedCount -gt 0) {
         $anyChanged = $true
         $alerts.Add([pscustomobject]@{
@@ -347,12 +474,12 @@ if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
     try {
         $prevObj = [IO.File]::ReadAllText($StatePath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 10
         $prevNorm = ([ordered]@{
-            errorCount       = [int](Get-DwProp $prevObj 'errorCount' 0)
-            alertCount       = [int](Get-DwProp $prevObj 'alertCount' 0)
-            unrepliedReviews = [int](Get-DwProp $prevObj 'unrepliedReviews' 0)
-            errorIssues      = [int](Get-DwProp $prevObj 'errorIssues' 0)
-            forumAlerts      = [int](Get-DwProp $prevObj 'forumAlerts' 0)
-            alerts           = @(Get-DwProp $prevObj 'alerts' @())
+            errorCount       = [int](Get-DcProp $prevObj 'errorCount' 0)
+            alertCount       = [int](Get-DcProp $prevObj 'alertCount' 0)
+            unrepliedReviews = [int](Get-DcProp $prevObj 'unrepliedReviews' 0)
+            errorIssues      = [int](Get-DcProp $prevObj 'errorIssues' 0)
+            forumAlerts      = [int](Get-DcProp $prevObj 'forumAlerts' 0)
+            alerts           = @(Get-DcProp $prevObj 'alerts' @())
         } | ConvertTo-Json -Depth 10 -Compress)
     } catch {
         $prevNorm = ''
@@ -364,6 +491,42 @@ $summary.changed = $summaryChanged
 $stateSaved = $false
 $reportSaved = $false
 
+# The findings of this run, from everything above.
+$specRoots = @{}
+if ($null -ne $targets -and $pqRoot) {
+    foreach ($r in @(Get-DcProp (Read-DcJson (Join-Path $pqRoot 'repos.json')) 'repos' @() | Where-Object { $null -ne $_ })) { $specRoots[[string]$r.key] = Join-Path ([string]$r.path) 'PLAN' }
+}
+foreach ($a in @($alerts | Where-Object { $_.kind -ceq 'rating-changed' })) { $changeLines.Add($a.message) }
+$browserIds = [string[]]@($forumItems | Where-Object { [string](Get-DcProp $_ 'monitorMode' '') -ceq 'chrome-or-gmail' } | ForEach-Object { [string]$_.id })
+$ownNames = @()
+$accounts = Get-DcProp (Get-DcProp $targets 'forums') 'accounts'
+if ($null -ne $accounts) { $ownNames = [string[]]@($accounts.PSObject.Properties | ForEach-Object { [string]$_.Value } | Where-Object { $_ }) }
+$forumOpen = @(Update-DwForumOpen -Previous @(Get-DcProp $previousRun 'forumOpen' @()) -Items $forumItems -Changes $fmChanges -BrowserIds $browserIds -OwnNames $ownNames -Now $started)
+$findings = @(Get-DwFindings -Console $console -Targets $targets -StoreItems $storeItems -ForumItems $forumItems -ForumOpen $forumOpen -Probe $probe -Flights $flights `
+        -SpecRoots $specRoots -PreviousOpen @(Get-DcProp $previousRun 'open' @()) -FirstRun:($null -eq $previousRun) -Now $started)
+$gaps = @(Get-DwGaps -Console $console -StoreItems $storeItems -ForumItems $forumItems -Probe $probe -StepErrors $stepErrors.ToArray())
+$behind = @(Get-DwBehind -Console $console -Targets $targets -Probe $probe -Flights $flights -Now $started)
+$changeLines = @($changeLines | Select-Object -Unique)
+$exitCode = if ($errorCount -gt 0) { 1 } else { 0 }
+$finished = Get-Date
+
+if (-not $DryRun) {
+    if ($ReportPath) {
+        $rDir = Split-Path -Parent $ReportPath
+        if ($rDir -and -not [IO.Directory]::Exists($rDir)) { $null = New-Item -ItemType Directory -Path $rDir -Force }
+        $text = Format-DwReport -Findings $findings -Gaps $gaps -Changes $changeLines -Behind $behind -Notes @(Get-DwNotes -Console $console -Now $started) `
+            -Limits @(Get-DwLimits -ForumItems $forumItems -ByMail:([bool](Get-DcProp (Get-DcProp $targets 'mail') 'reddit' $false))) `
+            -Now $started -Seconds ([int]($finished - $started).TotalSeconds) -CostUsd $costUsd
+        [IO.File]::WriteAllText($ReportPath, $text, [Text.UTF8Encoding]::new($false))
+        $reportSaved = $true
+    }
+    if ($RunRecordPath) {
+        $attempts = $(if ($sameDay) { [int](Get-DcProp $previousRun 'attempts' 0) } else { 0 }) + $(if ($consoleReads -gt 0) { 1 } else { 0 })
+        Write-DcJson -Path $RunRecordPath -Value (New-DwRunRecord -Findings $findings -Console $console -Probe $probe -Steps $partStatus -ReportPath $ReportPath `
+                -ForumOpen $forumOpen -Changes $changeLines -Started $started -Finished $finished -ExitCode $exitCode -Attempts $attempts)
+    }
+}
+
 if (-not $DryRun -and $summaryChanged) {
     $stDir = Split-Path -Parent $StatePath
     if ($stDir -and -not [IO.Directory]::Exists($stDir)) { $null = New-Item -ItemType Directory -Path $stDir -Force }
@@ -373,58 +536,15 @@ if (-not $DryRun -and $summaryChanged) {
 
     # Mirror compact summary to portfolio root for `pq brief`
     $targetPortfolioSummary = $PortfolioSummaryPath
-    if (-not $targetPortfolioSummary -and [IO.File]::Exists($pqPathsLib)) {
-        try {
-            . $pqPathsLib
-            $pqRoot = Get-PqRoot
-            if ($pqRoot -and [IO.Directory]::Exists($pqRoot)) {
-                $targetPortfolioSummary = Join-Path $pqRoot 'daily-watch-state.json'
-            }
-        } catch { }
-    }
+    if (-not $targetPortfolioSummary -and $pqRoot) { $targetPortfolioSummary = Join-Path $pqRoot 'daily-watch-state.json' }
     if ($targetPortfolioSummary) {
         $pDir = Split-Path -Parent $targetPortfolioSummary
         if ($pDir -and -not [IO.Directory]::Exists($pDir)) { $null = New-Item -ItemType Directory -Path $pDir -Force }
         [IO.File]::WriteAllText($targetPortfolioSummary, $jsonText, [Text.UTF8Encoding]::new($false))
     }
-
-    if ($ReportPath) {
-        $rDir = Split-Path -Parent $ReportPath
-        if ($rDir -and -not [IO.Directory]::Exists($rDir)) { $null = New-Item -ItemType Directory -Path $rDir -Force }
-        $md = [System.Collections.Generic.List[string]]::new()
-        $md.Add('# Daily Store and Forum Watch Digest')
-        $md.Add('')
-        $md.Add("**Checked:** $checkedAt | **Alerts:** $($summary.alertCount) | **Errors:** $errorCount")
-        $md.Add('')
-        $md.Add('## Summary')
-        $md.Add('')
-        if ($storeStep) {
-            $md.Add("- **Store watch:** $($storeStep.channelCount) channel(s), $($storeStep.unrepliedReviews) unreplied review(s), $($storeStep.errorIssues) crash/ANR issue(s), errors=$($storeStep.errorCount)")
-        }
-        if ($forumStep) {
-            $md.Add("- **Forum watch:** $($forumStep.threadCount) thread(s), $($forumStep.alertCount) alert(s), errors=$($forumStep.errorCount)")
-        }
-        if ($steps.Contains('releases')) {
-            $md.Add("- **Release probe:** changed=$($steps['releases'].changedChannels) ($($steps['releases'].summary))")
-        }
-        if ($steps.Contains('externalBlocks')) {
-            $md.Add("- **External blocks:** actionable=$($steps['externalBlocks'].actionableHits)")
-        }
-        $md.Add('')
-        $md.Add('## Alerts')
-        $md.Add('')
-        if ($alerts.Count -eq 0) {
-            $md.Add('None.')
-        } else {
-            foreach ($al in $alerts) {
-                $md.Add("- [$($al.severity)/$($al.source)/$($al.kind)] $($al.message)")
-            }
-        }
-        [IO.File]::WriteAllText($ReportPath, ($md -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
-        $reportSaved = $true
-    }
 }
 
+$counts = Get-DwCounts -Findings $findings
 $output = [pscustomobject]@{
     checkedAt        = $checkedAt
     checkedDate      = $checkedDate
@@ -438,20 +558,25 @@ $output = [pscustomobject]@{
     forumAlerts      = $summary.forumAlerts
     alerts           = $summary.alerts
     steps            = $summary.steps
+    counts           = $counts
+    findings         = $findings
+    notRead          = $gaps
+    ledgerBehind     = $behind
 }
 
 if ($Json) {
     $output | ConvertTo-Json -Depth 10
 } elseif (-not $Quiet -or $summaryChanged -or $summary.alertCount -gt 0 -or $errorCount -gt 0) {
-    Write-Output ("Daily watch ({0}): alerts={1}, unrepliedReviews={2}, errorIssues={3}, forumAlerts={4}, errors={5}" -f `
-        $checkedDate, $summary.alertCount, $summary.unrepliedReviews, $summary.errorIssues, $summary.forumAlerts, $errorCount)
-    foreach ($al in $alerts) {
-        Write-Output ("  [{0}/{1}] {2}" -f $al.severity, $al.source, $al.message)
+    Write-Output ("Daily watch ({0}): {1} to publish, {2} stuck, {3} to answer, {4} with crashes, {5} in review, {6} not read, errors={7}" -f `
+        $checkedDate, $counts.publish, $counts.stuck, $counts.answer, $counts.crash, $counts.review, $gaps.Count, $errorCount)
+    foreach ($f in @($findings | Where-Object { $_.section -cne 'review' })) {
+        Write-Output ("  [{0}] {1} - {2}" -f $f.section, $f.title, $f.text)
     }
+    foreach ($g in $gaps) { Write-Output "  [not read] $g" }
+    if ($reportSaved) { Write-Output "Report: $ReportPath" }
     if (-not $summaryChanged) {
         Write-Output 'NO_CHANGE: daily watch state unchanged.'
     }
 }
 
-if ($errorCount -gt 0) { exit 1 }
-exit 0
+exit $exitCode

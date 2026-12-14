@@ -73,6 +73,13 @@
 .PARAMETER Attach
     Semicolon-separated files copied into the ticket's attachments folder and linked in section 0.
 
+.PARAMETER AwaitApproval
+    Park the captured specification directly in BlockQuestions with an APPROVE: token (TASK-FLOW 0.64) instead of
+    starting in Draft, so no picker offers it to robots before the owner approves.
+
+.PARAMETER ApprovalSummary
+    One-line summary for the APPROVE: token when -AwaitApproval is set. Defaults to the ticket slug.
+
 .PARAMETER Help
     Print this help.
 
@@ -105,6 +112,10 @@ param(
     [string] $Complexity = '',
     [string] $Attach = '',
     [switch] $AllowClosedDuplicate,
+    [switch] $AwaitApproval,
+    [string] $ApprovalSummary = '',
+    [string] $BatchFile = '',
+    [string] $BatchJson = '',
     [string] $ProjectRoot = '',
     [switch] $Help
 )
@@ -127,31 +138,209 @@ if ($Help) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'attachment-capture.ps1')
+. (Join-Path $PSScriptRoot '_quiz-questions.ps1')
+. (Join-Path $PSScriptRoot '..\lib\command-timing.ps1')
+
+$cmdTimer = Start-SzaCommandTiming -Command 'capture-draft'
 
 function Stop-BadInvocation([string] $Reason) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2
     Write-Host "capture-draft: $Reason" -ForegroundColor Red
     exit 2
+}
+
+function Normalize-CaptureComplexity([string] $Raw) {
+    if ($Raw -match '[\r\n]') {
+        Stop-BadInvocation "invalid -Complexity - the reason is one line; expected '<0-9|light|medium|hard> - <one-line reason>'"
+    }
+    if ($Raw) {
+        $cx = [regex]::Match($Raw, '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+(\S.*?)\s*$', 'IgnoreCase')
+        if (-not $cx.Success) {
+            Stop-BadInvocation "invalid -Complexity '$Raw' - expected '<level> - <one-line reason>' with level 0-9 (optionally '<n> pinned'), light, medium or hard"
+        }
+        return ('{0} - {1}' -f ($cx.Groups[1].Value.ToLowerInvariant() -replace '\s+', ' '), $cx.Groups[2].Value)
+    }
+    return 'medium - not assessed at capture'
+}
+
+$isBatch = ($BatchFile -ne '' -or $BatchJson -ne '')
+$hasText = $PSBoundParameters.ContainsKey('Text')
+if ($isBatch) {
+    if ($BatchFile -ne '' -and $BatchJson -ne '') { Stop-BadInvocation 'give at most one of -BatchFile and -BatchJson' }
+    if ($Slug -ne '' -or $hasText -or $TextFile -ne '' -or $DedupQuery -ne '') {
+        Stop-BadInvocation '-BatchFile/-BatchJson cannot be combined with -Slug, -Text, -TextFile or -DedupQuery'
+    }
+    $batchRaw = if ($BatchFile) {
+        if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-BadInvocation "batch file '$BatchFile' does not exist" }
+        [IO.File]::ReadAllText((Resolve-Path -LiteralPath $BatchFile).Path, [Text.Encoding]::UTF8)
+    } else { $BatchJson }
+    if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-BadInvocation 'batch input is empty' }
+    try {
+        $batchItems = ConvertFrom-Json -InputObject $batchRaw -NoEnumerate -ErrorAction Stop
+    } catch {
+        Stop-BadInvocation "malformed batch JSON: $($_.Exception.Message)"
+    }
+    if ($null -eq $batchItems -or $batchItems -is [string] -or $batchItems -isnot [System.Collections.IEnumerable]) {
+        Stop-BadInvocation 'batch JSON must be an array of ticket objects'
+    }
+    $batchList = @($batchItems)
+    if ($batchList.Count -eq 0) { Stop-BadInvocation 'batch JSON array is empty' }
+
+    $prepared = New-Object System.Collections.Generic.List[object]
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($bi = 0; $bi -lt $batchList.Count; $bi++) {
+        $it = $batchList[$bi]
+        if ($null -eq $it -or $it -is [string] -or $it -is [ValueType]) { Stop-BadInvocation "batch item [$bi] is not an object" }
+        $pSlug = if ($it.PSObject.Properties['slug']) { [string]$it.slug } else { '' }
+        if ($pSlug -cnotmatch '^[a-z0-9][a-z0-9_-]*$' -or $pSlug -match '^spec_') {
+            Stop-BadInvocation "batch item [$bi] invalid slug '$pSlug'"
+        }
+        $hasItemText = ($null -ne $it.PSObject.Properties['text'] -and $null -ne $it.PSObject.Properties['text'].Value)
+        $pTextFile = if ($it.PSObject.Properties['textFile']) { [string]$it.textFile } else { '' }
+        if ($hasItemText -eq [bool]$pTextFile) { Stop-BadInvocation "batch item [$bi] ($pSlug): give exactly one of text and textFile" }
+        $pText = if ($pTextFile) {
+            if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-BadInvocation "batch item [$bi] textFile '$pTextFile' does not exist" }
+            [IO.File]::ReadAllText((Resolve-Path -LiteralPath $pTextFile).Path, [Text.Encoding]::UTF8)
+        } else { [string]$it.text }
+        if ([string]::IsNullOrWhiteSpace($pText)) { Stop-BadInvocation "batch item [$bi] ($pSlug): text is empty" }
+        $pName = if ($it.PSObject.Properties['name'] -and -not [string]::IsNullOrWhiteSpace([string]$it.name)) { [string]$it.name } else { $pSlug }
+        if (-not $seenNames.Add($pName)) { Stop-BadInvocation "batch item [$bi] duplicate name '$pName' within batch" }
+        $pPri = if ($it.PSObject.Properties['priority'] -and $null -ne $it.priority) { [int]$it.priority } else { $Priority }
+        if ($pPri -lt 0 -or $pPri -gt 100) { Stop-BadInvocation "batch item [$bi] ($pSlug) invalid priority '$pPri' (0..100)" }
+        $pTier = if ($it.PSObject.Properties['tier'] -and $null -ne $it.tier) { [int]$it.tier } else { $Tier }
+        $pCxRaw = if ($it.PSObject.Properties['complexity']) { [string]$it.complexity } else { $Complexity }
+        $pCx = Normalize-CaptureComplexity $pCxRaw
+        $pAttachRaw = if ($it.PSObject.Properties['attach']) { [string]$it.attach } else { '' }
+        $pAttach = @()
+        if ($pAttachRaw) {
+            try { $pAttach = @(Resolve-DraftAttachments $pAttachRaw) }
+            catch { Stop-BadInvocation "batch item [$bi] ($pSlug): $($_.Exception.Message)" }
+        }
+        $pAwait = ($it.PSObject.Properties['awaitApproval'] -and [bool]$it.awaitApproval) -or [bool]$AwaitApproval
+        $pSum = if ($it.PSObject.Properties['approvalSummary']) { [string]$it.approvalSummary } else { '' }
+        if ($pSum -and -not $pAwait) { Stop-BadInvocation "batch item [$bi] ($pSlug): approvalSummary requires awaitApproval" }
+        if ($pSum -match '[\x00-\x1f]') { Stop-BadInvocation "batch item [$bi] ($pSlug): invalid approvalSummary" }
+        $prepared.Add([pscustomobject]@{
+            slug = $pSlug; text = $pText; name = $pName; priority = $pPri; tier = $pTier
+            complexity = $pCx; attach = $pAttach; awaitApproval = $pAwait; approvalSummary = $pSum
+        })
+    }
+
+    $root = Get-SzaProjectRoot
+    $env:SZA_PROJECT_ROOT = $root
+    $templatePath = Join-Path (Get-SzaPath 'specsDir') 'TICKET_TEMPLATE.md'
+    if (-not (Test-Path -LiteralPath $templatePath -PathType Leaf)) {
+        $fallback = Join-Path $Script:SzaHarnessRoot 'scaffold/templates/ticket-template.md'
+        if (-not (Test-Path -LiteralPath $fallback -PathType Leaf)) {
+            Stop-BadInvocation "no ticket template at $templatePath and no canon form at $fallback - the harness install is missing its scaffold template"
+        }
+        Write-Host "capture-draft: no ticket template at $templatePath - laying the ticket out from the canon scaffold template ($fallback); init-task-flow gives the project its own form" -ForegroundColor Yellow
+        $templatePath = $fallback
+    }
+    $template = [IO.File]::ReadAllText($templatePath)
+    if (-not $template.Contains('{{TEXT}}')) {
+        Stop-BadInvocation "the ticket template $templatePath has no {{TEXT}} token, so the owner's words would be lost"
+    }
+    if (-not $PSCmdlet.ShouldProcess("$($prepared.Count) ticket(s)", 'create')) {
+        Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+        exit 0
+    }
+
+    . (Join-Path $PSScriptRoot '_lib.ps1')
+    . (Join-Path $PSScriptRoot '_ticket-source.ps1')
+    Repair-PendingOverviewRefresh
+    $ticketSource = Resolve-TicketSource -Explicit ''
+    $specTemplate = [string](Get-SzaProfileValue 'grammar.specFileTemplate')
+    $specSpec = Get-SzaTicketIdSpec
+    $maxId = [int][Math]::Pow(10, $specSpec.width) - 1
+    $today = Get-Today
+    $now = Get-Now
+    $createdOut = New-Object System.Collections.Generic.List[object]
+    $writtenFiles = New-Object System.Collections.Generic.List[string]
+
+    Enter-CatalogLock
+    try {
+        $active = Read-Catalog
+        $archived = Read-JsonlFile -Path (Get-ArchivePath)
+        $burned = Read-BurnedIds
+        $max = 0
+        foreach ($r in $active) { $n = ConvertTo-SzaTicketNumber ([string]$r.id); if ($null -ne $n -and $n -gt $max) { $max = $n } }
+        foreach ($r in $archived) { $n = ConvertTo-SzaTicketNumber ([string]$r.id); if ($null -ne $n -and $n -gt $max) { $max = $n } }
+        foreach ($b in $burned) { $n = ConvertTo-SzaTicketNumber ([string]$b.id); if ($null -ne $n -and $n -gt $max) { $max = $n } }
+        $activeNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($r in $active) { [void]$activeNames.Add([string]$r.name) }
+        foreach ($it in $prepared) {
+            if ($activeNames.Contains($it.name)) {
+                throw "Active record with name '$($it.name)' already exists."
+            }
+        }
+
+        $list = [System.Collections.Generic.List[object]]::new()
+        foreach ($r in $active) { $list.Add($r) }
+        $next = $max
+        foreach ($it in $prepared) {
+            $next++
+            if ($next -gt $maxId) { throw "Id space exhausted ($(Format-SzaTicketId $maxId) reached)." }
+            $id = Format-SzaTicketId $next
+            $fileRel = ($specTemplate -f $id, $it.slug) -replace '\\', '/'
+            $filePath = Join-Path $root $fileRel
+            if (Test-Path -LiteralPath $filePath) { throw "the spec file already exists: $filePath" }
+
+            $record = [pscustomobject]@{
+                id       = $id
+                name     = $it.name
+                status   = $(if ($it.awaitApproval) { 'BlockQuestions' } else { 'Draft' })
+                priority = $it.priority
+                file     = $fileRel
+                created  = $today
+                updated  = $now
+                source   = $ticketSource
+            }
+            if ($it.tier -ge 0) { $record | Add-Member -NotePropertyName 'tier' -NotePropertyValue $it.tier }
+            if ($it.awaitApproval) {
+                $sumText = Format-DraftApprovalSummary -Summary $it.approvalSummary -FallbackSlug $it.slug
+                $noteText = "APPROVE: $sumText"
+                $record | Add-Member -NotePropertyName 'statusNote' -NotePropertyValue $noteText
+            }
+            Assert-Record -Record $record
+
+            $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $it.slug).Replace('{{NAME}}', $it.name).Replace('{{DATE}}', $today).Replace('{{COMPLEXITY}}', $it.complexity)
+            $eol = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
+            if ($it.awaitApproval) {
+                $body = Set-DraftApprovalBody -Body $body -Summary $sumText -Note $noteText -Today $today -Newline $eol
+            }
+            $attachmentBlock = Copy-DraftAttachments -Paths $it.attach -SpecPath $filePath -Newline $eol
+            $body = Add-DraftOwnerText -Body $body -Value ($it.text + $attachmentBlock)
+            [IO.File]::WriteAllText($filePath, $body, [Text.UTF8Encoding]::new($false))
+            $writtenFiles.Add($filePath)
+            $list.Add($record)
+            $createdOut.Add([pscustomobject]@{ id = $id; fileRel = $fileRel; complexity = $it.complexity })
+        }
+        Write-Catalog -Records $list.ToArray()
+    } catch {
+        foreach ($wf in $writtenFiles) {
+            try { if (Test-Path -LiteralPath $wf) { Remove-Item -LiteralPath $wf -Force -ErrorAction SilentlyContinue } } catch { }
+        }
+        Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
+        Write-Host "capture-draft: batch failed - $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    } finally {
+        Exit-CatalogLock
+    }
+    foreach ($co in $createdOut) {
+        Write-Host "capture-draft: $($co.fileRel)"
+        Write-Host "Complexity: $($co.complexity)"
+        Write-Output $co.id
+    }
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    exit 0
 }
 
 # Case-sensitive on purpose: -notmatch is case-insensitive in PowerShell, so [a-z] would let `Bad_Slug` through.
 if ($Slug -cnotmatch '^[a-z0-9][a-z0-9_-]*$' -or $Slug -match '^spec_') {
     Stop-BadInvocation "invalid -Slug '$Slug' - lowercase [a-z0-9_-], starting alphanumeric, not starting with 'spec_'"
 }
-# Checked here, before insert.ps1 runs, so a refused level creates nothing.
-if ($Complexity -match '[\r\n]') {
-    Stop-BadInvocation "invalid -Complexity - the reason is one line; expected '<0-9|light|medium|hard> - <one-line reason>'"
-}
-if ($Complexity) {
-    # A level word, or a grade 0-9 with an optional `pinned` (TASK-FLOW 0.32, S0139).
-    $cx = [regex]::Match($Complexity, '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+(\S.*?)\s*$', 'IgnoreCase')
-    if (-not $cx.Success) {
-        Stop-BadInvocation "invalid -Complexity '$Complexity' - expected '<level> - <one-line reason>' with level 0-9 (optionally '<n> pinned'), light, medium or hard"
-    }
-    $Complexity = '{0} - {1}' -f ($cx.Groups[1].Value.ToLowerInvariant() -replace '\s+', ' '), $cx.Groups[2].Value
-} else {
-    $Complexity = 'medium - not assessed at capture'
-}
-$hasText = $PSBoundParameters.ContainsKey('Text')
+$Complexity = Normalize-CaptureComplexity $Complexity
 if ($hasText -eq [bool] $TextFile) { Stop-BadInvocation 'give exactly one of -Text and -TextFile' }
 if ($TextFile) {
     if (-not (Test-Path -LiteralPath $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
@@ -163,6 +352,8 @@ if ($Attach) {
     try { $attachmentPaths = @(Resolve-DraftAttachments $Attach) }
     catch { Stop-BadInvocation $_.Exception.Message }
 }
+if ($ApprovalSummary -and -not $AwaitApproval) { Stop-BadInvocation '-ApprovalSummary requires -AwaitApproval' }
+if ($ApprovalSummary -match '[\x00-\x1f]') { Stop-BadInvocation 'invalid -ApprovalSummary - one line only, no line break or control character' }
 if (-not $Name) { $Name = $Slug }
 
 $root = Get-SzaProjectRoot
@@ -188,7 +379,7 @@ if (-not $template.Contains('{{TEXT}}')) {
 $pwshExe = (Get-Process -Id $PID).Path
 
 if ($DedupQuery) {
-    $raw = (& $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'search.ps1') -Query $DedupQuery -IncludeArchived -Format json | Out-String).Trim()
+    $raw = (& (Join-Path $PSScriptRoot 'search.ps1') -Query $DedupQuery -IncludeArchived -Format json | Out-String).Trim()
     # The outer @() is what keeps an empty result an array: an `if` expression that yields @() unrolls to $null,
     # and under StrictMode `$null.Count` below then throws (found by the FMS_Web help ticket, 2026-10-16).
     $found = @(if ($raw) { $raw | ConvertFrom-Json })
@@ -200,24 +391,38 @@ if ($DedupQuery) {
     $closed = @($found | Where-Object { $closedSet -contains $_.status })
     if ($closed.Count -gt 0 -and -not $AllowClosedDuplicate) {
         Write-Host ("capture-draft: {0} is already {1} - the defect behind this symptom is dealt with. Pass -AllowClosedDuplicate if it is a genuine regression." -f $closed[0].id, $closed[0].status) -ForegroundColor Yellow
+        Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 3
         exit 3
     }
 }
 
-if (-not $PSCmdlet.ShouldProcess("ticket '$Slug'", 'create')) { exit 0 }
+if (-not $PSCmdlet.ShouldProcess("ticket '$Slug'", 'create')) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    exit 0
+}
 
-$insertArgs = @('-Name', $Name, '-Slug', $Slug, '-Priority', "$Priority")
-if ($Tier -ge 0) { $insertArgs += @('-Tier', "$Tier") }
-$out = & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'insert.ps1') @insertArgs 2>&1
+$insertHash = @{ Name = $Name; Slug = $Slug; Priority = $Priority }
+if ($Tier -ge 0) { $insertHash['Tier'] = $Tier }
+$approvalSummaryText = ''
+$approvalNote = ''
+if ($AwaitApproval) {
+    $approvalSummaryText = Format-DraftApprovalSummary -Summary $ApprovalSummary -FallbackSlug $Slug
+    $approvalNote = "APPROVE: $approvalSummaryText"
+    $insertHash['Status'] = 'BlockQuestions'
+    $insertHash['StatusNote'] = $approvalNote
+}
+$out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
 if ($LASTEXITCODE -ne 0) {
     Write-Host ($out | Out-String).TrimEnd() -ForegroundColor Red
     Write-Host 'capture-draft: the catalog refused the insert; nothing was created.' -ForegroundColor Red
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
     exit 1
 }
 $idPattern = Get-SzaProfileValue 'grammar.ticketIdPattern'
 $id = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match $idPattern }) | Select-Object -Last 1
 if (-not $id) {
     Write-Host "capture-draft: insert.ps1 exited 0 but printed no ticket id:`n$($out | Out-String)" -ForegroundColor Red
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
     exit 1
 }
 
@@ -225,20 +430,26 @@ $fileRel = ([string](Get-SzaProfileValue 'grammar.specFileTemplate')) -f $id, $S
 $filePath = Join-Path $root $fileRel
 try {
     if (Test-Path -LiteralPath $filePath) { throw "the spec file already exists: $filePath" }
-    $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Name).Replace('{{DATE}}', (Get-Date -Format 'yyyy-MM-dd'))
+    $today = Get-Date -Format 'yyyy-MM-dd'
+    $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Name).Replace('{{DATE}}', $today)
     $body = $body.Replace('{{COMPLEXITY}}', $Complexity)
     # The template's own line ending; the attachment block below follows it. The owner's words go in after the
     # tokens, so a token inside them is never expanded.
     $eol = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
+    if ($AwaitApproval) {
+        $body = Set-DraftApprovalBody -Body $body -Summary $approvalSummaryText -Note $approvalNote -Today $today -Newline $eol
+    }
     $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $filePath -Newline $eol
     $body = Add-DraftOwnerText -Body $body -Value ($Text + $attachmentBlock)
     [IO.File]::WriteAllText($filePath, $body, [Text.UTF8Encoding]::new($false))
 } catch {
     Write-Host "capture-draft: ledger row $id was written but its spec file was not: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "capture-draft: write $fileRel by hand, or retire the row with delete.ps1 -Id $id -Confirm -Reason 'not needed: <why>'." -ForegroundColor Red
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
     exit 1
 }
 Write-Host "capture-draft: $fileRel"
 Write-Host "Complexity: $Complexity"
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 Write-Output $id
 exit 0

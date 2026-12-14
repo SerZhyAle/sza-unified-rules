@@ -120,6 +120,13 @@
 .PARAMETER NoQueueReport
     Capture only: no sync, no project verdict, the result line says pq=deferred. The campaign form passes it to its children.
 
+.PARAMETER AwaitApproval
+    Park the captured specification directly in BlockQuestions with an APPROVE: token (TASK-FLOW 0.64) instead of
+    starting in Draft, so pq does not dispatch it until the owner approves. Refused with -Pin.
+
+.PARAMETER ApprovalSummary
+    One-line summary for the APPROVE: token when -AwaitApproval is set. Defaults to the ticket slug.
+
 .PARAMETER Help
     Print this help.
 
@@ -156,6 +163,10 @@ param(
     [string] $Check = '',
     [string] $TrackingTicket = '',
     [switch] $NoQueueReport,
+    [switch] $AwaitApproval,
+    [string] $ApprovalSummary = '',
+    [string] $BatchFile = '',
+    [string] $BatchJson = '',
     [switch] $Help
 )
 
@@ -175,8 +186,13 @@ $pwshExe = (Get-Process -Id $PID).Path
 . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1')
 . (Join-Path $PSScriptRoot 'lib/campaign-tracking.ps1')
 . (Join-Path $harness 'spec_catalog/attachment-capture.ps1')
+. (Join-Path $harness 'spec_catalog/_quiz-questions.ps1')
+. (Join-Path $harness 'lib/command-timing.ps1')
+
+$cmdTimer = Start-SzaCommandTiming -Command 'spec-draft'
 
 function Stop-Draft([int] $Code, [string] $Message) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $Code
     Write-Host "spec-draft: $Message" -ForegroundColor Red
     exit $Code
 }
@@ -349,11 +365,24 @@ if ($Check) {
 }
 $repos = @()   # the registry, read before the ticket is named: a derived name skips a registered key (section 2 uses it too)
 $registry = $null
-$list = Invoke-Pq @('list', '-Json')
-if ($list.code -eq 0) {
+if ($env:SZA_PQ_SCRIPT) {
+    $list = Invoke-Pq @('list', '-Json')
+    if ($list.code -eq 0) {
+        try {
+            $registry = ConvertFrom-Json -InputObject $list.text -DateKind String
+            $repos = @(Get-Prop $registry 'repos' @())
+        }
+        catch { $registry = $null; $repos = @() }
+    }
+}
+else {
     try {
-        $registry = ConvertFrom-Json -InputObject $list.text -DateKind String
-        $repos = @(Get-Prop $registry 'repos' @())
+        if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
+        $regFile = Get-PqPath -Kind registry
+        if ([IO.File]::Exists($regFile)) {
+            $registry = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($regFile, [Text.Encoding]::UTF8)) -DateKind String
+            $repos = @(Get-Prop $registry 'repos' @())
+        }
     }
     catch { $registry = $null; $repos = @() }
 }
@@ -379,6 +408,227 @@ if ($TrackingTicket) {
     catch { Stop-Draft 1 "could not write $($trackingRef.pair): $($_.Exception.Message)" }
     exit $(if ($checkFailed) { 1 } else { 0 })
 }
+$isBatch = ($BatchFile -ne '' -or $BatchJson -ne '')
+if ($isBatch) {
+    if ($BatchFile -and $BatchJson) { Stop-Draft 2 'give at most one of -BatchFile and -BatchJson' }
+    if ($TextFile -or $Projects -or $AllEnabled -or $Tracking -or $TrackingTicket -or $Pin -or $DedupQuery -or $Parent) {
+        Stop-Draft 2 '-BatchFile/-BatchJson cannot be combined with -TextFile, -Projects, -AllEnabled, -Tracking, -TrackingTicket, -Pin, -DedupQuery or -Parent'
+    }
+    $batchRaw = if ($BatchFile) {
+        if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-Draft 2 "-BatchFile '$BatchFile' does not exist" }
+        [IO.File]::ReadAllText((Resolve-Path -LiteralPath $BatchFile).Path, [Text.Encoding]::UTF8)
+    } else { $BatchJson }
+    if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-Draft 2 'batch input is empty' }
+    try {
+        $batchItems = ConvertFrom-Json -InputObject $batchRaw -NoEnumerate -ErrorAction Stop
+    } catch {
+        Stop-Draft 2 "malformed batch JSON: $($_.Exception.Message)"
+    }
+    if ($null -eq $batchItems -or $batchItems -is [string] -or $batchItems -isnot [System.Collections.IEnumerable]) {
+        Stop-Draft 2 'batch JSON must be an array of ticket objects'
+    }
+    $batchList = @($batchItems)
+    if ($batchList.Count -eq 0) { Stop-Draft 2 'batch JSON array is empty' }
+
+    $keys = if ($repos.Count) { (@($repos | ForEach-Object { [string]$_.key }) -join ', ') } else { 'none registered' }
+    $defaultProjectRoot = $null
+    if (-not $Project) {
+        $dir = (Get-Location).Path
+        while ($dir) {
+            if ((Test-Path -LiteralPath (Join-Path $dir '.sza-profile.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json') -PathType Leaf)) { $defaultProjectRoot = $dir; break }
+            $pdir = Split-Path -Parent $dir
+            if (-not $pdir -or $pdir -eq $dir) { break }
+            $dir = $pdir
+        }
+    }
+
+    $groups = [ordered]@{}
+    $orderedBatch = New-Object System.Collections.Generic.List[object]
+    for ($bi = 0; $bi -lt $batchList.Count; $bi++) {
+        $it = $batchList[$bi]
+        if ($null -eq $it -or $it -is [string] -or $it -is [ValueType]) { Stop-Draft 2 "batch item [$bi] is not an object" }
+        $projArg = if ($it.PSObject.Properties['project'] -and -not [string]::IsNullOrWhiteSpace([string]$it.project)) { [string]$it.project } else { $Project }
+        $tRec = $null
+        $tRoot = $null
+        if ($projArg) {
+            $tRec = @($repos | Where-Object { [string]$_.key -ieq $projArg }) | Select-Object -First 1
+            if ($tRec) { $tRoot = [string]$tRec.path }
+            elseif (Test-Path -LiteralPath $projArg -PathType Container) { $tRoot = (Resolve-Path -LiteralPath $projArg).Path }
+            else { Stop-Draft 2 "batch item [$bi]: unknown project '$projArg' (registered: $keys)" }
+        } else {
+            if (-not $defaultProjectRoot) { Stop-Draft 2 "batch item [$bi]: no project given and none found at $((Get-Location).Path)" }
+            $tRoot = $defaultProjectRoot
+        }
+        if (-not (Test-Path -LiteralPath $tRoot -PathType Container)) { Stop-Draft 2 "batch item [$bi]: project folder '$tRoot' does not exist" }
+        if (-not $tRec) {
+            $rk = ConvertTo-PathKey $tRoot
+            $tRec = @($repos | Where-Object { (ConvertTo-PathKey ([string]$_.path)) -ceq $rk }) | Select-Object -First 1
+        }
+        $pFile = Join-Path $tRoot '.sza-profile.json'
+        if (-not (Test-Path -LiteralPath $pFile -PathType Leaf)) {
+            Stop-Draft 2 "batch item [$bi]: $tRoot has no .sza-profile.json (batch mode requires task-flow ledger)"
+        }
+        $tProf = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($pFile)) -DateKind String
+        $tJournalRel = [string](Get-Prop (Get-Prop $tProf 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
+        if (-not (Test-Path -LiteralPath (Join-Path $tRoot $tJournalRel) -PathType Leaf)) {
+            Stop-Draft 2 "batch item [$bi]: $tRoot has no ticket ledger at $tJournalRel"
+        }
+
+        $hasItemText = ($null -ne $it.PSObject.Properties['text'] -and $null -ne $it.PSObject.Properties['text'].Value)
+        $pTextFile = if ($it.PSObject.Properties['textFile']) { [string]$it.textFile } else { '' }
+        if ($hasItemText -eq [bool]$pTextFile) { Stop-Draft 2 "batch item [$bi]: give exactly one of text and textFile" }
+        $pText = if ($pTextFile) {
+            if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-Draft 2 "batch item [$bi]: textFile '$pTextFile' does not exist" }
+            [IO.File]::ReadAllText((Resolve-Path -LiteralPath $pTextFile).Path, [Text.Encoding]::UTF8)
+        } else { [string]$it.text }
+        if ([string]::IsNullOrWhiteSpace($pText)) { Stop-Draft 2 "batch item [$bi]: text is empty" }
+
+        $pSlug = if ($it.PSObject.Properties['slug']) { [string]$it.slug } else { '' }
+        if ($pSlug -cmatch '^(?<prefix>(bugfix-|hotfix-)?)$') {
+            $named = ConvertTo-SlugFromText $pText @($repos | ForEach-Object { [string]$_.key })
+            if (-not $named) { $named = "captured-$bi-" + (Get-Date -Format 'yyyyMMdd-HHmmss') }
+            $pSlug = $Matches['prefix'] + $named
+        }
+        if ($pSlug -cnotmatch '^[a-z0-9][a-z0-9_-]*$' -or $pSlug -match '^spec_') { Stop-Draft 2 "batch item [$bi]: invalid slug '$pSlug'" }
+        if ($pSlug -match '[-_]$') { Stop-Draft 2 "batch item [$bi]: invalid slug '$pSlug' (ends with separator)" }
+
+        $pPri = if ($it.PSObject.Properties['priority'] -and $null -ne $it.priority) { [int]$it.priority }
+                elseif ($Priority -ge 0) { $Priority }
+                elseif ($pSlug -like 'hotfix-*') { 95 }
+                elseif ($pSlug -like 'bugfix-*') { 90 }
+                else { 50 }
+        if ($pPri -lt 0 -or $pPri -gt 100) { Stop-Draft 2 "batch item [$bi]: priority '$pPri' out of range 0..100" }
+
+        $pCx = if ($it.PSObject.Properties['complexity']) { [string]$it.complexity } else { $Complexity }
+        if ($pCx -cmatch '^(light|medium|hard|[0-9](?: pinned)?)$') {
+            $pCx = "$pCx - " + $(if ($pCx -ceq 'medium') { 'not assessed at capture' } else { 'level picked by the owner at capture' })
+        }
+        if ($pCx -match '[\r\n]') { Stop-Draft 2 "batch item [$bi]: invalid complexity (multiline)" }
+        if ($pCx -and $pCx -notmatch '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+\S') {
+            Stop-Draft 2 "batch item [$bi]: invalid complexity '$pCx'"
+        }
+
+        $pAttach = if ($it.PSObject.Properties['attach']) { [string]$it.attach } else { '' }
+        if ($pAttach) { try { $pAttach = @(Resolve-DraftAttachments $pAttach) -join ';' } catch { Stop-Draft 2 "batch item [$bi]: $($_.Exception.Message)" } }
+        $pAwait = ($it.PSObject.Properties['awaitApproval'] -and [bool]$it.awaitApproval) -or [bool]$AwaitApproval
+        $pSum = if ($it.PSObject.Properties['approvalSummary']) { [string]$it.approvalSummary } else { '' }
+        if ($pSum -and -not $pAwait) { Stop-Draft 2 "batch item [$bi]: approvalSummary requires awaitApproval" }
+        if ($pSum -match '[\x00-\x1f]') { Stop-Draft 2 "batch item [$bi]: invalid approvalSummary" }
+
+        $rootKey = ConvertTo-PathKey $tRoot
+        if (-not $groups.Contains($rootKey)) {
+            $groups[$rootKey] = [pscustomobject]@{
+                root = $tRoot; rec = $tRec; profile = $tProf
+                label = if ($tRec) { [string]$tRec.key } else { Split-Path -Leaf $tRoot }
+                items = (New-Object System.Collections.Generic.List[object])
+            }
+        }
+        $payloadItem = [ordered]@{
+            slug = $pSlug; text = $pText; priority = $pPri
+        }
+        if ($it.PSObject.Properties['name'] -and -not [string]::IsNullOrWhiteSpace([string]$it.name)) { $payloadItem['name'] = [string]$it.name }
+        if ($it.PSObject.Properties['tier'] -and $null -ne $it.tier) { $payloadItem['tier'] = [int]$it.tier }
+        if ($pCx) { $payloadItem['complexity'] = $pCx }
+        if ($pAttach) { $payloadItem['attach'] = $pAttach }
+        if ($pAwait) { $payloadItem['awaitApproval'] = $true }
+        if ($pSum) { $payloadItem['approvalSummary'] = $pSum }
+        $entryIdx = $groups[$rootKey].items.Count
+        $groups[$rootKey].items.Add($payloadItem)
+        $orderedBatch.Add([pscustomobject]@{ groupKey = $rootKey; groupIdx = $entryIdx; slug = $pSlug; priority = $pPri })
+    }
+
+    if ($WhatIfPreference) {
+        Write-Host "spec-draft: -WhatIf - $($orderedBatch.Count) ticket(s) validated across $($groups.Count) project(s); nothing was created"
+        Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+        exit 0
+    }
+
+    $multiGroup = $groups.Count -gt 1
+    $savedRoot = $env:SZA_PROJECT_ROOT
+    $savedNoProj = $env:SZA_PQ_NO_PROJECTION
+    if ($multiGroup -or $NoQueueReport) { $env:SZA_PQ_NO_PROJECTION = '1' }
+    $groupResults = @{}
+    $registeredTargets = New-Object System.Collections.Generic.List[object]
+    try {
+        foreach ($gk in $groups.Keys) {
+            $grp = $groups[$gk]
+            $rRoot = $grp.root
+            if ($grp.rec) { $registeredTargets.Add($grp.rec) }
+            $tGrammar = Get-Prop $grp.profile 'grammar'
+            $tIdPattern = [string](Get-Prop $tGrammar 'ticketIdPattern' '^S\d{4}$')
+            $tSpecTemplate = [string](Get-Prop $tGrammar 'specFileTemplate' $script:PqRepoDefaults.grammar.specFileTemplate)
+
+            $ownCap = Join-Path $rRoot (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
+            $useOwn = Test-Path -LiteralPath $ownCap -PathType Leaf
+            $capScript = Join-Path $harness 'spec_catalog/capture-draft.ps1'
+            $batchJsonStr = ConvertTo-Json -InputObject @($grp.items.ToArray()) -Compress -Depth 5
+            $env:SZA_PROJECT_ROOT = $rRoot
+            Push-Location -LiteralPath $rRoot
+            try {
+                if ($useOwn) {
+                    $idsOut = New-Object System.Collections.Generic.List[string]
+                    foreach ($itemObj in $grp.items) {
+                        $tmpTxt = [IO.Path]::GetTempFileName()
+                        try {
+                            [IO.File]::WriteAllText($tmpTxt, [string]$itemObj.text, [Text.UTF8Encoding]::new($false))
+                            $cArgs = @('-NoProfile', '-File', $ownCap, '-Slug', $itemObj.slug, '-TextFile', $tmpTxt, '-Priority', "$($itemObj.priority)")
+                            if ($itemObj.Contains('complexity')) { $cArgs += @('-Complexity', $itemObj.complexity) }
+                            $out = & $pwshExe @cArgs 2>&1
+                            if ($LASTEXITCODE -ne 0) { Stop-Draft 1 "batch capture failed in $($grp.label): $($out | Out-String)" }
+                            $foundId = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match $tIdPattern }) | Select-Object -Last 1
+                            $idsOut.Add($foundId)
+                        } finally {
+                            if (Test-Path -LiteralPath $tmpTxt) { Remove-Item -LiteralPath $tmpTxt -Force -ErrorAction SilentlyContinue }
+                        }
+                    }
+                } else {
+                    $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $capScript -BatchJson $batchJsonStr *>&1 }
+                    if ($LASTEXITCODE -ne 0) { Stop-Draft 1 "batch capture failed in $($grp.label): $($out | Out-String)" }
+                    $idsOut = [System.Collections.Generic.List[string]]::new()
+                    foreach ($l in @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })) {
+                        Write-Host $l
+                        if ($l -match $tIdPattern) { $idsOut.Add($l) }
+                    }
+                }
+            } finally {
+                Pop-Location
+            }
+            $groupResults[$gk] = [pscustomobject]@{
+                label = $grp.label; rec = $grp.rec; specTemplate = $tSpecTemplate; ids = $idsOut
+            }
+        }
+    } finally {
+        if ($null -eq $savedRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PROJECT_ROOT = $savedRoot }
+        if ($null -eq $savedNoProj) { Remove-Item Env:SZA_PQ_NO_PROJECTION -ErrorAction SilentlyContinue } else { $env:SZA_PQ_NO_PROJECTION = $savedNoProj }
+    }
+
+    if (-not $NoQueueReport -and $registeredTargets.Count -gt 0 -and ($multiGroup -or $env:SZA_PQ_SCRIPT)) {
+        if ($env:SZA_PQ_SCRIPT) {
+            $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
+            if ($sync.timedOut -or $sync.code -ne 0) { Write-Host "pq: sync after batch reported a problem: $($sync.text.Trim())" }
+        } else {
+            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
+            $qp = Get-PqQueuePath $registry
+            if ([IO.File]::Exists($qp)) {
+                foreach ($rt in ($registeredTargets | Sort-Object key -Unique)) {
+                    $null = Sync-PqRegisteredQueues -Path $qp -Registry $registry -Key ([string]$rt.key) -Fast
+                }
+            }
+        }
+    }
+
+    $heldKeys = if (-not $NoQueueReport -and $registry) { [string[]]@(Get-DraftQueueHeldKeys $registry) } else { @() }
+    foreach ($ob in $orderedBatch) {
+        $gr = $groupResults[$ob.groupKey]
+        $tid = $gr.ids[$ob.groupIdx]
+        $fRel = $gr.specTemplate -f $tid, $ob.slug
+        $v = if ($NoQueueReport) { 'deferred' } elseif ($null -eq $gr.rec) { 'unregistered' } else { Get-DraftVerdict $gr.rec $heldKeys }
+        Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4} position=0/0" -f $gr.label, $tid, $fRel, $ob.priority, $v)
+    }
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    exit 0
+}
+
 if (-not $TextFile -or -not (Test-Path -LiteralPath $TextFile -PathType Leaf)) {
     Stop-Draft 2 "-TextFile '$TextFile' does not exist - write the owner's words to a UTF-8 file and pass it"
 }
@@ -402,9 +652,12 @@ if ($Slug -cnotmatch '^[a-z0-9][a-z0-9_-]*$' -or $Slug -match '^spec_') {
 if ($Slug -match '[-_]$') {
     Stop-Draft 2 "invalid -Slug '$Slug' - it ends with a separator, so nothing names the ticket after its prefix; write what it is about, e.g. '${Slug}no-full-build-outside-release'"
 }
+if ($ApprovalSummary -and -not $AwaitApproval) { Stop-Draft 2 '-ApprovalSummary requires -AwaitApproval' }
+if ($ApprovalSummary -match '[\x00-\x1f]') { Stop-Draft 2 'invalid -ApprovalSummary - one line only, no line break or control character' }
 # An urgent blocker goes first: pq works it before everything else, so the pin is not left to a checkbox.
 if ($Pin -and $NoPin) { Stop-Draft 2 '-Pin and -NoPin contradict each other' }
-if ($Slug -like 'hotfix-*' -and -not $NoPin) { $Pin = $true }
+if ($AwaitApproval -and $PSBoundParameters.ContainsKey('Pin')) { Stop-Draft 2 '-Pin cannot be used with -AwaitApproval (a parked approval specification is not dispatched until approved)' }
+if ($Slug -like 'hotfix-*' -and -not $NoPin -and -not $AwaitApproval) { $Pin = $true }
 # A bare level is what the New Specification dialog sends; the capture scripts want '<level> - <reason>'.
 if ($Complexity -cmatch '^(light|medium|hard|[0-9](?: pinned)?)$') {
     $Complexity = "$Complexity - " + $(if ($Complexity -ceq 'medium') { 'not assessed at capture' } else { 'level picked by the owner at capture' })
@@ -450,6 +703,8 @@ else {
     if ($DedupQuery) { $childArgs += @('-DedupQuery', $DedupQuery) }
     if ($attachFull) { $childArgs += @('-Attach', $attachFull) }
     if ($AllowClosedDuplicate) { $childArgs += '-AllowClosedDuplicate' }
+    if ($AwaitApproval) { $childArgs += '-AwaitApproval' }
+    if ($ApprovalSummary) { $childArgs += @('-ApprovalSummary', $ApprovalSummary) }
     if ($WhatIfPreference) { $childArgs += '-WhatIf' }
     $rows = [Collections.Generic.List[object]]::new()
     $failed = [Collections.Generic.List[string]]::new()
@@ -671,10 +926,16 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
         $fileFull = Join-Path $root $fileRel
         if (Test-Path -LiteralPath $fileFull) { Stop-Draft 1 "the spec file already exists: $fileFull" }
 
-        $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Slug).Replace('{{DATE}}', (Get-Date -Format 'yyyy-MM-dd')).Replace('{{COMPLEXITY}}', $Complexity)
+        $today = Get-Date -Format 'yyyy-MM-dd'
+        $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Slug).Replace('{{DATE}}', $today).Replace('{{COMPLEXITY}}', $Complexity)
         # The template's own line ending; the attachment block below follows it. The owner's words go in after the
         # tokens, so a token inside them is never expanded.
         $eol = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
+        if ($AwaitApproval) {
+            $approvalSummaryText = Format-DraftApprovalSummary -Summary $ApprovalSummary -FallbackSlug $Slug
+            $approvalNote = "APPROVE: $approvalSummaryText"
+            $body = Set-DraftApprovalBody -Body $body -Summary $approvalSummaryText -Note $approvalNote -Today $today -Newline $eol
+        }
         if (-not (Test-Path -LiteralPath $planDir -PathType Container)) { New-Item -ItemType Directory -Path $planDir -Force | Out-Null }
         try {
             $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $fileFull -Newline $eol
@@ -685,7 +946,8 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     }
     finally { $lock.ReleaseMutex(); $lock.Dispose() }
 
-    Write-Host "spec-draft: captured ${label}:${id} ($fileRel), Draft - a plain file, no ledger; $($state.numbering)"
+    $capturedStatus = if ($AwaitApproval) { 'BlockQuestions (APPROVE)' } else { 'Draft' }
+    Write-Host "spec-draft: captured ${label}:${id} ($fileRel), $capturedStatus - a plain file, no ledger; $($state.numbering)"
     Write-Host "pq: NOT dispatched - $label has no task flow (no .sza-profile.json, so no ledger), pq never sees this ticket and it is a plain file for the project's own process. Setting the flow up (task-flow-init) is the owner's call"
     if ($Pin) { Write-Host "pq: pin refused - pq will not dispatch $label (no-task-flow)" }
     if ($Priority -ge 0) { Write-Host "spec-draft: -Priority $Priority is not recorded - there is no ledger to hold it" }
@@ -705,30 +967,67 @@ $specTemplate = [string](Get-Prop $grammar 'specFileTemplate' $script:PqRepoDefa
 $own = Join-Path $root (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
 $ownScript = Test-Path -LiteralPath $own -PathType Leaf
 $captureScript = if ($ownScript) { $own } else { Join-Path $harness 'spec_catalog/capture-draft.ps1' }
+if ($AwaitApproval -and $ownScript) {
+    $ownParams = (Get-Command -Name $captureScript -CommandType ExternalScript).Parameters
+    if (-not $ownParams.ContainsKey('AwaitApproval')) {
+        Write-Host "spec-draft: $own does not support -AwaitApproval; using shared capture-draft.ps1 so the ticket is parked atomically" -ForegroundColor Yellow
+        $ownScript = $false
+        $captureScript = Join-Path $harness 'spec_catalog/capture-draft.ps1'
+    }
+}
 # A capture script without -Attach still gets the files: they are linked after its capture, below.
 $attachAfter = $attachmentPaths.Count -gt 0 -and -not (Get-Command -Name $captureScript -CommandType ExternalScript).Parameters.ContainsKey('Attach')
 if ($Priority -lt 0) { $Priority = if ($Slug -like 'hotfix-*') { 95 } elseif ($Slug -like 'bugfix-*') { 90 } else { 50 } }
 
-$capture = @('-NoProfile', '-File', $captureScript, '-Slug', $Slug, '-TextFile', $textFull, '-Priority', "$Priority")
-if ($Complexity) { $capture += @('-Complexity', $Complexity) }
-if ($DedupQuery) { $capture += @('-DedupQuery', $DedupQuery) }
-if ($AllowClosedDuplicate) { $capture += '-AllowClosedDuplicate' }
+$captureHash = @{
+    Slug     = $Slug
+    TextFile = $textFull
+    Priority = $Priority
+}
+if ($Complexity) { $captureHash['Complexity'] = $Complexity }
+if ($DedupQuery) { $captureHash['DedupQuery'] = $DedupQuery }
+if ($AllowClosedDuplicate) { $captureHash['AllowClosedDuplicate'] = $true }
+if ($AwaitApproval) { $captureHash['AwaitApproval'] = $true }
+if ($ApprovalSummary) { $captureHash['ApprovalSummary'] = $ApprovalSummary }
 # Resolved paths: the child runs in the project folder, where a relative path would point somewhere else.
-if ($attachmentPaths.Count -and -not $attachAfter) { $capture += @('-Attach', ($attachmentPaths -join ';')) }
-if ($WhatIfPreference) { $capture += '-WhatIf' }
+if ($attachmentPaths.Count -and -not $attachAfter) { $captureHash['Attach'] = ($attachmentPaths -join ';') }
+if ($WhatIfPreference) { $captureHash['WhatIf'] = $true }
 
+$savedProjectRoot = $env:SZA_PROJECT_ROOT
 $env:SZA_PROJECT_ROOT = $root
 Push-Location -LiteralPath $root
 try {
-    $out = & $pwshExe @capture 2>&1
-    $captureCode = $LASTEXITCODE
+    if ($ownScript) {
+        $capture = @('-NoProfile', '-File', $captureScript, '-Slug', $Slug, '-TextFile', $textFull, '-Priority', "$Priority")
+        if ($Complexity) { $capture += @('-Complexity', $Complexity) }
+        if ($DedupQuery) { $capture += @('-DedupQuery', $DedupQuery) }
+        if ($AllowClosedDuplicate) { $capture += '-AllowClosedDuplicate' }
+        if ($AwaitApproval) { $capture += '-AwaitApproval' }
+        if ($ApprovalSummary) { $capture += @('-ApprovalSummary', $ApprovalSummary) }
+        if ($attachmentPaths.Count -and -not $attachAfter) { $capture += @('-Attach', ($attachmentPaths -join ';')) }
+        if ($WhatIfPreference) { $capture += '-WhatIf' }
+        $out = & $pwshExe @capture 2>&1
+        $captureCode = $LASTEXITCODE
+    }
+    else {
+        $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $captureScript @captureHash *>&1 }
+        $captureCode = $LASTEXITCODE
+    }
 }
-finally { Pop-Location }
+finally {
+    Pop-Location
+    if ($null -eq $savedProjectRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue }
+    else { $env:SZA_PROJECT_ROOT = $savedProjectRoot }
+}
 $lines = @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })
 foreach ($l in $lines) { Write-Host $l }
-if ($captureCode -ne 0) { exit $captureCode }
+if ($captureCode -ne 0) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $captureCode
+    exit $captureCode
+}
 if ($WhatIfPreference) {
     Write-Host "spec-draft: -WhatIf - $(if ($ownScript) { 'the project''s own' } else { 'the canon''s' }) capture ran its dedup report only; nothing was created"
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
     exit 0
 }
 
@@ -745,22 +1044,40 @@ if ($attachAfter) {
     catch { Stop-Draft 1 "ticket ${id} ($fileRel) was captured but its attachments were not linked: $($_.Exception.Message); copy the files into $([IO.Path]::GetFileNameWithoutExtension($fileRel))/attachments/ beside the spec and link them in section 0 by hand" }
 }
 
+$capturedStatus = if ($AwaitApproval) { 'BlockQuestions (APPROVE)' } else { 'Draft' }
 if ($NoQueueReport) {
     # The campaign form syncs once for all its targets; this child only captures.
     $label = if ($rec) { [string]$rec.key } else { Split-Path -Leaf $root }
-    Write-Host "spec-draft: captured ${label}:${id} ($fileShown), Draft, priority $Priority"
+    Write-Host "spec-draft: captured ${label}:${id} ($fileShown), $capturedStatus, priority $Priority"
     Write-Host ("drafted {0}:{1} file={2} priority={3} pq=deferred position=0/0" -f $label, $id, $fileShown, $Priority)
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
     exit 0
 }
 
-# Project-owned capture tools may not use the shared catalog writer. Reconcile their result too.
-if ($rec) {
-    $sync = Invoke-Pq @('sync', '-Path', $root) -TimeoutSeconds 60
-    if ($sync.timedOut) {
-        Write-Host "pq: sync timed out after capture; repair with pq sync -Path `"$root`""
+# Project-owned capture tools may not use the shared catalog writer. Reconcile their result too;
+# the shared canon capture-draft.ps1 already ran fast in-process projection inside Exit-CatalogLock.
+if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT)) {
+    if ($env:SZA_PQ_SCRIPT) {
+        $sync = Invoke-Pq @('sync', '-Path', $root) -TimeoutSeconds 60
+        if ($sync.timedOut) {
+            Write-Host "pq: sync timed out after capture; repair with pq sync -Path `"$root`""
+        }
+        elseif ($sync.code -ne 0) {
+            Write-Host "pq: sync failed after capture: $($sync.text.Trim()); repair with pq sync -Path `"$root`""
+        }
     }
-    elseif ($sync.code -ne 0) {
-        Write-Host "pq: sync failed after capture: $($sync.text.Trim()); repair with pq sync -Path `"$root`""
+    else {
+        try {
+            $qpSync = Get-PqQueuePath $registry
+            if ([IO.File]::Exists($qpSync)) {
+                $syncRes = Sync-PqRegisteredQueues -Path $qpSync -Registry $registry -Key ([string]$rec.key) -Fast
+                if (-not $syncRes.ok) {
+                    Write-Host "pq: sync failed after capture: $($syncRes.message); repair with pq sync -Path `"$root`""
+                }
+            }
+        } catch {
+            Write-Host "pq: sync failed after capture: $($_.Exception.Message); repair with pq sync -Path `"$root`""
+        }
     }
 }
 
@@ -796,7 +1113,8 @@ else {
     }
 }
 
-Write-Host "spec-draft: captured ${label}:${id} ($fileShown), Draft, priority $Priority"
+Write-Host "spec-draft: captured ${label}:${id} ($fileShown), $capturedStatus, priority $Priority"
 foreach ($n in $notes) { Write-Host $n }
 Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4} position=0/0" -f $label, $id, $fileShown, $Priority, $verdict)
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 exit 0

@@ -13,12 +13,16 @@ param(
 
 # Convert terminating errors (Write-Error, throw, provider errors) into
 # the documented `exit 1` so callers can rely on $LASTEXITCODE.
+$cmdTimer = $null
 trap {
+    if ($null -ne $cmdTimer) { Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1 }
     Write-Host $_ -ForegroundColor Red
     exit 1
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'close'
+Repair-PendingOverviewRefresh
 
 if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
 $Id = Resolve-CatalogId -Id $Id   # TASK-FLOW 0.37: a former id names the renamed ticket
@@ -115,4 +119,5 @@ Write-Output ("{0} {1} -> {2} [closed {3}]" -f $Id, $oldStatus, $Status, $today)
 # TASK-FLOW rule 69: a closed ticket releases the tickets it held.
 . (Join-Path $PSScriptRoot '_block-links-hook.ps1')
 Invoke-BlockLinksHook -Id $Id -OldStatus $oldStatus -NewStatus $Status
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 exit 0

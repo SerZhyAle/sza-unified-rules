@@ -9,6 +9,7 @@
     (for example internal and production tracks of one Play applicationId), queries read-only APIs,
     merges optional attended Chrome snapshots for gated store consoles, persists state only when
     changed, and emits typed alerts for new/unreplied reviews, crash/ANR issues, and rating shifts.
+    Chrome Web Store: the public page of the extension gives the average and the number of ratings (no words).
 
     Exit codes:
       0 - completed with zero probe errors (or -Help printed).
@@ -25,8 +26,7 @@
     Path to the persisted JSON state snapshot (default: store-watch-state.json in current directory).
 
 .PARAMETER ChromeSnapshotPath
-    Optional JSON file of attended signed-in Chrome observations for gated consoles (Partner Center,
-    Chrome Web Store, Edge Add-ons).
+    Optional JSON file of signed-in Chrome observations for gated consoles (Partner Center, Edge Add-ons).
 
 .PARAMETER TimeoutSec
     HTTP request timeout in seconds (default: 15).
@@ -84,6 +84,9 @@ $script:SwPortfolioRegistry = Join-Path $script:SwToolsDir 'harness/portfolio/li
 
 $script:SwStoreKinds = @('play', 'msstore', 'vscode', 'chrome', 'edge')
 $script:SwTokenCache = @{}
+# Stores that tell a program the number of ratings but not the words of a review.
+$script:SwCountOnlyKinds = @('chrome', 'vscode')
+$script:SwNewRatingDays = 7
 
 function Get-SwProp {
     param(
@@ -288,7 +291,7 @@ function ConvertFrom-SwPlayErrorIssues {
         $issueId = if ($name -match '/errorIssues/([^/]+)$') { $Matches[1] } else { $name }
         $type = ([string](Get-SwProp $iss 'type' '')).ToUpperInvariant()
         if ($type -eq 'CRASH') { $crashCount++ }
-        elseif ($type -eq 'ANR') { $anrCount++ }
+        elseif ($type -in @('ANR', 'APPLICATION_NOT_RESPONDING')) { $anrCount++ }
         $cause = ConvertTo-SwSnippet ([string](Get-SwProp $iss 'cause' '')) 120
         $location = ConvertTo-SwSnippet ([string](Get-SwProp $iss 'location' '')) 120
         $events = [int64](Get-SwProp $iss 'errorReportCount' 0)
@@ -367,7 +370,51 @@ function ConvertFrom-SwVsCodeGallery {
     return [pscustomobject]@{ ok = $true; reason = ''; averageRating = $avg; ratingCount = $rc; installs = $inst; downloads = $dl }
 }
 
+function ConvertFrom-SwChromePage {
+    # The public page of one extension. Its first data block opens with the id, the icon, the name, the average rating and
+    # the number of ratings; both figures are null until the first rating.
+    param([AllowNull()][AllowEmptyString()][string] $Html, [Parameter(Mandatory)][string] $Id)
+    $text = '(?:null|"(?:[^"\\]|\\.)*")'
+    $m = [regex]::Match([string]$Html, "AF_initDataCallback\(\{key: 'ds:0'[^\[]{0,80}data:\[\[`"$([regex]::Escape($Id))`",$text,$text,(null|[0-9]+(?:\.[0-9]+)?),(null|[0-9]+),")
+    if (-not $m.Success) {
+        return [pscustomobject]@{ ok = $false; reason = 'the store page has no rating data in the expected place'; averageRating = $null; ratingCount = 0; users = '' }
+    }
+    $count = if ($m.Groups[2].Value -ceq 'null') { 0 } else { [int]$m.Groups[2].Value }
+    $avg = if ($count -eq 0 -or $m.Groups[1].Value -ceq 'null') { $null } else { [Math]::Round([double]::Parse($m.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture), 2) }
+    $users = [regex]::Match([string]$Html, '>([0-9][0-9.,]*[KMB]?\+?)</span>\s*<span[^>]*>users?<').Groups[1].Value
+    return [pscustomobject]@{ ok = $true; reason = ''; averageRating = $avg; ratingCount = $count; users = $users }
+}
+
 # ---- Live channel probes ----
+
+function Get-SwDeclineForm {
+    # The "Reject all" form of Google's cookie page as [{ uri; fields }]; $null when the page offers no refusal.
+    param([AllowNull()][AllowEmptyString()][string] $Html)
+    foreach ($f in [regex]::Matches([string]$Html, '(?s)<form\b.*?</form>')) {
+        if ($f.Value -notmatch 'value="Reject all"') { continue }
+        $uri = [Net.WebUtility]::HtmlDecode([regex]::Match($f.Value, '\baction="([^"]+)"').Groups[1].Value)
+        if (-not $uri.StartsWith('https://consent.google.com/', [StringComparison]::Ordinal)) { continue }
+        $fields = @{}
+        foreach ($i in [regex]::Matches($f.Value, '<input\b[^>]*type="hidden"[^>]*>')) {
+            $name = [regex]::Match($i.Value, '\bname="([^"]*)"').Groups[1].Value
+            if ($name) { $fields[$name] = [Net.WebUtility]::HtmlDecode([regex]::Match($i.Value, '\bvalue="([^"]*)"').Groups[1].Value) }
+        }
+        return [pscustomobject]@{ uri = $uri; fields = $fields }
+    }
+    return $null
+}
+
+function Get-SwChromePage {
+    # One public store page. From the EU Google answers with its cookie page first: the cookies are refused there, as a
+    # visitor would, and nothing of that session is kept. robots.txt closes /detail/*/reviews, so that page is never asked.
+    param([Parameter(Mandatory)][string] $Id, [int] $Timeout = 15)
+    $page = Invoke-WebRequest -Uri "https://chromewebstore.google.com/detail/${Id}?hl=en" -SessionVariable visit -TimeoutSec $Timeout
+    if ($page.BaseResponse.RequestMessage.RequestUri.Host -cne 'consent.google.com') { return [string]$page.Content }
+    $form = Get-SwDeclineForm -Html $page.Content
+    if ($null -eq $form) { throw 'the cookie page of Google offers no refusal' }
+    $page = Invoke-WebRequest -Uri $form.uri -Method Post -Body $form.fields -WebSession $visit -TimeoutSec $Timeout
+    return [string]$page.Content
+}
 
 function Get-SwCachedPlayToken {
     param([Parameter(Mandatory)][string] $Scope)
@@ -410,12 +457,13 @@ function Invoke-SwProbeChannel {
         totalErrorEvents = [int64]0
         affectedUsers    = [int64]0
         reviews          = @()
+        openReviews      = @()
         issues           = @()
     }
 
     if ($IsOffline) {
-        $base.state = if ($Channel.kind -in @('msstore', 'chrome', 'edge')) { 'needs-chrome' } else { 'offline' }
-        $base.detailMode = if ($Channel.kind -in @('msstore', 'chrome', 'edge')) { 'needs-chrome' } else { 'offline' }
+        $base.state = if ($Channel.kind -in @('msstore', 'edge')) { 'needs-chrome' } else { 'offline' }
+        $base.detailMode = if ($Channel.kind -in @('msstore', 'edge')) { 'needs-chrome' } else { 'offline' }
         $base.detail = 'offline mode'
         return [pscustomobject]$base
     }
@@ -531,8 +579,31 @@ function Invoke-SwProbeChannel {
             }
         }
 
+        'chrome' {
+            $base.detailMode = 'public-page'
+            if ($Channel.targetId -cnotmatch '^[a-p]{32}$') {
+                $base.state = 'unverified'
+                $base.detail = 'no 32-letter Chrome item id in channels.json'
+                return [pscustomobject]$base
+            }
+            try {
+                $parsed = ConvertFrom-SwChromePage -Html (Get-SwChromePage -Id $Channel.targetId -Timeout $Timeout) -Id $Channel.targetId
+                if ($parsed.ok) {
+                    $base.averageRating = $parsed.averageRating
+                    $base.ratingCount = $parsed.ratingCount
+                    $base.detail = "rating=$($parsed.averageRating) count=$($parsed.ratingCount) users=$($parsed.users)"
+                } else {
+                    $base.state = 'error'
+                    $base.detail = $parsed.reason
+                }
+            } catch {
+                $base.state = 'error'
+                $base.detail = "Chrome Web Store page error: $((([string]$_.Exception.Message) -split "`n")[0])"
+            }
+        }
+
         default {
-            # chrome / edge: detailed reviews & health live in developer consoles
+            # edge: detailed reviews & health live in the developer console
             $base.state = 'needs-chrome'
             $base.detailMode = 'needs-chrome'
             $base.detail = 'verify reviews/ratings in signed-in Chrome console'
@@ -540,6 +611,84 @@ function Invoke-SwProbeChannel {
     }
 
     return [pscustomobject]$base
+}
+
+function Get-SwSnapshotAnswered {
+    # Review ids the console pass saw answered (the `answeredReviews` list of a Chrome snapshot).
+    param([string] $SnapshotPath)
+    if ([string]::IsNullOrWhiteSpace($SnapshotPath) -or -not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) { return [string[]]@() }
+    $snap = ConvertFrom-RlJson ([IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)))
+    return [string[]]@(Get-SwProp $snap 'answeredReviews' @() | Where-Object { $_ } | ForEach-Object { [string]$_ })
+}
+
+function Update-SwOpenReviews {
+    # Carries what a single reading cannot see. The Play Reviews API returns the last seven days only, so an unanswered
+    # review stays in openReviews until the API shows a reply or the console pass reports one. A store read through a
+    # signed-in browser keeps its last reviews and crash figures on a day that page was not read.
+    param(
+        [Parameter(Mandatory)][object[]] $Items,
+        [AllowNull()][object[]] $PreviousItems = @(),
+        [AllowEmptyCollection()][string[]] $AnsweredIds = @(),
+        [datetime] $Now = (Get-Date)
+    )
+    $prevById = @{}
+    foreach ($p in @($PreviousItems | Where-Object { $null -ne $_ })) { $prevById[[string](Get-SwProp $p 'id' '')] = $p }
+    foreach ($it in $Items) {
+        $prev = if ($prevById.ContainsKey($it.id)) { $prevById[$it.id] } else { $null }
+        if ($it.kind -eq 'play') {
+            $open = [ordered]@{}
+            $replied = @{}
+            foreach ($r in @($it.reviews | Where-Object { $null -ne $_ })) {
+                $rid = [string](Get-SwProp $r 'reviewId' '')
+                if ([bool](Get-SwProp $r 'hasReply' $false)) { $replied[$rid] = $true } elseif ($rid) { $open[$rid] = $r }
+            }
+            $before = @(Get-SwProp $prev 'openReviews' @() | Where-Object { $null -ne $_ })
+            if ($before.Count -eq 0) { $before = @(Get-SwProp $prev 'reviews' @() | Where-Object { $null -ne $_ -and -not [bool](Get-SwProp $_ 'hasReply' $false) }) }
+            foreach ($r in $before) {
+                $rid = [string](Get-SwProp $r 'reviewId' '')
+                if ($rid -and -not $open.Contains($rid) -and -not $replied.ContainsKey($rid)) { $open[$rid] = $r }
+            }
+            foreach ($a in $AnsweredIds) { if ($open.Contains($a)) { $open.Remove($a) } }
+            $it.openReviews = [object[]]@($open.Values)
+            $it.unrepliedCount = $open.Count
+            continue
+        }
+        if ($it.kind -cin $script:SwCountOnlyKinds) {
+            # These stores give the number of ratings and no words, so a higher number is the only sign of a new review. It
+            # stays visible for SwNewRatingDays; a day the store was not read keeps the last figures and raises nothing.
+            $before = [int](Get-SwProp $prev 'ratingCount' 0)
+            $known = ([string](Get-SwProp $prev 'state' '') -ceq 'ok' -or [bool](Get-SwProp $prev 'ratingsKnown' $false))
+            $grown = [int](Get-SwProp $prev 'newRatings' 0); $at = [string](Get-SwProp $prev 'newRatingsAt' '')
+            if ($at -and ($Now.Date - [datetime]::ParseExact($at, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)).Days -gt $script:SwNewRatingDays) { $grown = 0; $at = '' }
+            if ($it.state -cne 'ok') {
+                $it.averageRating = Get-SwProp $prev 'averageRating' $null
+                $it.ratingCount = $before
+            } elseif ($known -and [int]$it.ratingCount -gt $before) {
+                $grown += [int]$it.ratingCount - $before
+                $at = $Now.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+            }
+            $it | Add-Member -NotePropertyName ratingsKnown -NotePropertyValue ($it.state -ceq 'ok' -or $known) -Force
+            $it | Add-Member -NotePropertyName newRatings -NotePropertyValue $grown -Force
+            $it | Add-Member -NotePropertyName newRatingsAt -NotePropertyValue $at -Force
+            continue
+        }
+        if ($null -eq $prev -or [string](Get-SwProp $prev 'detailMode' '') -notlike 'chrome-snapshot*') { continue }
+        $seen = [string]$it.detailMode -like 'chrome-snapshot*'
+        if (-not $seen -or -not [bool](Get-SwProp $it 'reviewsRead' $false)) {
+            $it.reviewCount = [int](Get-SwProp $prev 'reviewCount' 0)
+            $it.unrepliedCount = [int](Get-SwProp $prev 'unrepliedCount' 0)
+            $it.openReviews = [object[]]@(Get-SwProp $prev 'openReviews' @() | Where-Object { $null -ne $_ })
+        }
+        if (-not $seen -or -not [bool](Get-SwProp $it 'healthRead' $false)) {
+            $it.errorIssueCount = [int](Get-SwProp $prev 'errorIssueCount' 0)
+            $it.crashIssueCount = [int](Get-SwProp $prev 'crashIssueCount' 0)
+        }
+        if (-not $seen) {
+            $it.detailMode = 'chrome-snapshot-kept'
+            if ($it.state -eq 'needs-chrome') { $it.state = [string](Get-SwProp $prev 'state' 'needs-chrome') }
+        }
+    }
+    return $Items
 }
 
 function Merge-SwChromeSnapshot {
@@ -576,6 +725,14 @@ function Merge-SwChromeSnapshot {
         if ($null -ne $errCnt) { $it.errorIssueCount = [int]$errCnt }
         $crCnt = Get-SwProp $o 'crashIssueCount' $null
         if ($null -ne $crCnt) { $it.crashIssueCount = [int]$crCnt }
+        $it | Add-Member -NotePropertyName reviewsRead -NotePropertyValue ($null -ne $revc) -Force
+        $it | Add-Member -NotePropertyName healthRead -NotePropertyValue ($null -ne $errCnt) -Force
+        $it.openReviews = [object[]]@(Get-SwProp $o 'reviews' @() | Where-Object { $null -ne $_ } | ForEach-Object {
+                [pscustomobject]@{
+                    reviewId = ''; author = [string](Get-SwProp $_ 'author' ''); starRating = [int](Get-SwProp $_ 'stars' 0); hasReply = $false
+                    lastModified = [string](Get-SwProp $_ 'date' ''); snippet = (ConvertTo-SwSnippet ([string](Get-SwProp $_ 'text' '')))
+                }
+            })
         $note = [string](Get-SwProp $o 'detail' '')
         if ($note) { $it.detail = $note }
     }
@@ -695,6 +852,8 @@ if ($MyInvocation.InvocationName -ne '.') {
                 $prevSnapJson = ''
             }
         }
+
+        $items = @(Update-SwOpenReviews -Items $items -PreviousItems $prevItems -AnsweredIds (Get-SwSnapshotAnswered -SnapshotPath $ChromeSnapshotPath))
 
         $curSnap = Get-SwNormalizedSnapshot -Items $items
         $curSnapJson = ($curSnap | ConvertTo-Json -Depth 10 -Compress)

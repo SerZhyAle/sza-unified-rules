@@ -1,7 +1,7 @@
 {
   "$comment": "Size budget of every rules/*.md in bytes without CR, judged by tools/check-rules.ps1. Growth needs an equal deletion in the same edit, or the line raised with the date and the reason.",
   "budgets": [
-    {"file":"AI_USAGE.md","bytes":35697,"date":"2026-12-01","reason":"CANONR-0278: bounded capture, concurrency, auto-compact env vars vs observed behaviour, and opt-in model-tier trial guidance"},
+    {"file":"AI_USAGE.md","bytes":36000,"date":"2026-12-13","reason":"CANONR-0427: own-programs-first pointer in §1"},
     {"file":"AUTHOR.md","bytes":6476,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"CHANNEL_MATRIX.md","bytes":22215,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"CONTRACTS.md","bytes":18783,"date":"2026-11-27","reason":"CANONR-0244: local/gitignored docs/contracts pointers in public repos (REPO-LAYOUT 0.12)"},
@@ -11,15 +11,16 @@
     {"file":"INVARIANTS.md","bytes":6333,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
+    {"file":"OWN_PROGRAMS_FIRST.md","bytes":5000,"date":"2026-12-13","reason":"CANONR-0427: own-programs-first rule, quick command table, gap list, cross-provider MCP and counter"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":28471,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"PROMOTION.md","bytes":30253,"date":"2026-12-12","reason":"CANONR-0404: standing factual-reply authority on agent-allowed forums in §1 rule 9 and thread-monitoring pointer"},
-    {"file":"README.md","bytes":14889,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
+    {"file":"README.md","bytes":15100,"date":"2026-12-13","reason":"CANONR-0427: add OWN_PROGRAMS_FIRST.md row to the document index"},
     {"file":"RELEASE_AND_DISTRIBUTION.md","bytes":39167,"date":"2026-12-11","reason":"CANONR-0395: per-section device-walk diff reuse, string-key scoping, prior-validity rule, and Wear round AVD check"},
     {"file":"REPOSITORY_LAYOUT.md","bytes":17298,"date":"2026-11-27","reason":"CANONR-0244: public vs local repository contents boundary (REPO-LAYOUT 0.12 rule 8)"},
     {"file":"SECURITY_AND_PRIVACY.md","bytes":16670,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SITE_CONFIGURATION.md","bytes":8259,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7650,"date":"2026-12-12","reason":"CANONR-0409: daily read-only store review, rating, and crash/ANR monitoring cadence in §6"},
+    {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7726,"date":"2026-12-13","reason":"CANONR-0425: the daily report and the limits of an unattended console reader in §6"},
     {"file":"TESTING_AND_QA.md","bytes":33810,"date":"2026-12-11","reason":"CANONR-0396: standing named runs in §2 and non-adb host/browser leases in §4"},
     {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}

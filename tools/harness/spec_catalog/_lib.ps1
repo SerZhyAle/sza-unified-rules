@@ -5,6 +5,11 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Invoke-WithSpecCatalogReuse {
+    param([Parameter(Mandatory)][scriptblock] $ScriptBlock)
+    & $ScriptBlock
+}
+
 $libDir = $PSScriptRoot
 if (-not $libDir) { $libDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 function Initialize-SpecCatalogContext {
@@ -59,6 +64,8 @@ $script:RepoRoot = $repoRoot
 . (Join-Path $libDir '_plan-ledger.ps1')
 . (Join-Path $libDir '_archive-reason.ps1')
 . (Join-Path $libDir '_spec-links.ps1')
+. (Join-Path $libDir '_overview-dirty.ps1')
+. (Join-Path $libDir '..\lib\command-timing.ps1')
 
 # The refusal journal, so a status gate that blocks a transition leaves a row a reader can find
 # after the tool output has scrolled away. Shared with every other harness cluster rather than
@@ -160,6 +167,25 @@ function ConvertTo-ReleaseChangedStamp {
     return (Get-ReleaseChangedStamp)
 }
 
+function Get-SzaJsonlCache {
+    $cache = [AppDomain]::CurrentDomain.GetData('SzaSpecCatalogJsonlCache')
+    if ($null -eq $cache) {
+        $cache = [System.Collections.Concurrent.ConcurrentDictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+        [AppDomain]::CurrentDomain.SetData('SzaSpecCatalogJsonlCache', $cache)
+    }
+    return $cache
+}
+
+function Clear-SzaJsonlCache {
+    param([string] $Path = '')
+    $cache = [AppDomain]::CurrentDomain.GetData('SzaSpecCatalogJsonlCache')
+    if ($null -eq $cache) { return }
+    if ([string]::IsNullOrWhiteSpace($Path)) { $cache.Clear(); return }
+    $norm = [IO.Path]::GetFullPath($Path)
+    $removed = $null
+    [void]$cache.TryRemove($norm, [ref]$removed)
+}
+
 function Read-JsonlFile {
     # Parse one JSONL journal file into a sorted-by-id object array.
     # Missing file -> empty array. Parse errors carry the file name + line.
@@ -171,12 +197,25 @@ function Read-JsonlFile {
     # In an assignment the extra layer comes straight back off, so @(..) there is harmless -
     # which is why the safe and the broken form look identical at a call site.
     param([Parameter(Mandatory)][string] $Path)
-    if (-not [IO.File]::Exists($Path)) {
+    $normPath = [IO.Path]::GetFullPath($Path)
+    $fi = [IO.FileInfo]::new($normPath)
+    if (-not $fi.Exists) {
         return ,@()
     }
-    $raw = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)
-    if ($null -eq $raw -or $raw.Length -eq 0) { return ,@() }
-    $fileName = [IO.Path]::GetFileName($Path)
+    $ticks = $fi.LastWriteTimeUtc.Ticks
+    $len = $fi.Length
+    $cache = Get-SzaJsonlCache
+    $cached = $null
+    if ($cache.TryGetValue($normPath, [ref]$cached) -and $cached.Ticks -eq $ticks -and $cached.Length -eq $len) {
+        return ,$cached.Records
+    }
+    $raw = [IO.File]::ReadAllLines($normPath, [Text.Encoding]::UTF8)
+    if ($null -eq $raw -or $raw.Length -eq 0) {
+        $empty = [object[]]@()
+        $cache[$normPath] = @{ Ticks = $ticks; Length = $len; Records = $empty }
+        return ,$empty
+    }
+    $fileName = [IO.Path]::GetFileName($normPath)
     $lines = [Collections.Generic.List[string]]::new($raw.Length)
     foreach ($r in $raw) {
         $t = $r.Trim()
@@ -205,6 +244,7 @@ function Read-JsonlFile {
         }
     }
     $sorted = [object[]]@($records | Sort-Object -Property id)
+    $cache[$normPath] = @{ Ticks = $ticks; Length = $len; Records = $sorted }
     return ,$sorted
 }
 
@@ -223,11 +263,13 @@ function Read-Catalog {
 
 function Assert-Record {
     param([Parameter(Mandatory)] $Record)
+    $props = $Record.PSObject.Properties
     foreach ($f in $script:RequiredFields) {
-        if (-not ($Record.PSObject.Properties.Name -contains $f)) {
+        $prop = $props[$f]
+        if ($null -eq $prop) {
             throw "Record missing required field '$f'."
         }
-        if ($null -eq $Record.$f -or "$($Record.$f)" -eq '') {
+        if ($null -eq $prop.Value -or "$($prop.Value)" -eq '') {
             throw "Record field '$f' is empty."
         }
     }
@@ -267,27 +309,32 @@ function Format-CatalogLines {
     $sorted = @($Records | Sort-Object -Property id)
     foreach ($r in $sorted) { Assert-Record -Record $r }
     $lines = New-Object System.Collections.Generic.List[string]
+    $fixedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('id','name','status','priority','tier','file','created','updated'), [StringComparer]::Ordinal)
     foreach ($r in $sorted) {
         # Re-shape to a fixed key order for stable diffs.
+        $props = $r.PSObject.Properties
         $ordered = [ordered]@{
             id       = [string]$r.id
             name     = [string]$r.name
             status   = [string]$r.status
             priority = [int]$r.priority
         }
-        if ($r.PSObject.Properties.Name -contains 'tier' -and $null -ne $r.tier -and "$($r.tier)" -ne '') {
-            $ordered['tier'] = [int]$r.tier
+        $tierProp = $props['tier']
+        if ($null -ne $tierProp -and $null -ne $tierProp.Value -and "$($tierProp.Value)" -ne '') {
+            $ordered['tier'] = [int]$tierProp.Value
         }
         $ordered['file']    = [string]$r.file
         $ordered['created'] = [string]$r.created
         $ordered['updated'] = [string]$r.updated
-        $fixedKeys = @('id','name','status','priority','tier','file','created','updated')
-        foreach ($prop in ($r.PSObject.Properties | Sort-Object Name)) {
-            if ($fixedKeys -notcontains $prop.Name) {
-                $ordered[$prop.Name] = $prop.Value
-            }
+        $extraKeys = [System.Collections.Generic.List[string]]::new()
+        foreach ($prop in $props) {
+            if (-not $fixedSet.Contains($prop.Name)) { $extraKeys.Add($prop.Name) }
         }
-        $lines.Add(($ordered | ConvertTo-Json -Compress -Depth 5))
+        $extraKeys.Sort([StringComparer]::Ordinal)
+        foreach ($k in $extraKeys) {
+            $ordered[$k] = $props[$k].Value
+        }
+        $lines.Add((ConvertTo-Json -InputObject $ordered -Compress -Depth 5))
     }
     return $lines
 }
@@ -331,6 +378,7 @@ function Write-JsonlFile {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($tmp, $payload, $utf8NoBom)
     Move-ReplaceFile -Source $tmp -Destination $Path
+    Clear-SzaJsonlCache -Path $Path
 }
 
 # ── Cross-process serialization (S1437) ──────────────────────────────────────────────────────
@@ -385,6 +433,7 @@ function Enter-CatalogLock {
         throw "Catalog is locked by another process (waited ${TimeoutSeconds}s). Journal: $script:CatalogPath"
     }
     $script:CatalogMutex = $mutex
+    Clear-SzaJsonlCache
 }
 
 function Exit-CatalogLock {
@@ -447,18 +496,29 @@ function Write-Catalog {
         Write-Host ("  release plan not updated: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
         Write-Host "  the journal is written and authoritative - rebuild the plan with release-queue.ps1 -Reconcile" -ForegroundColor DarkYellow
     }
-    # @() - an empty set formats to $null, which Write-JsonlFile refuses (S2400).
-    $lines = @(Format-CatalogLines -Records $Records)
-    Write-JsonlFile -Path $script:CatalogPath -Lines $lines
-    if ($null -ne $plan) {
-        try {
-            Complete-ReleasePlan -Plan $plan -Records $Records
-        } catch {
-            Write-Host ("  release queue not re-rendered: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
-            Write-Host "  the journal is written and authoritative - rebuild the file with release-queue.ps1 -Reconcile" -ForegroundColor DarkYellow
+    $skipLocal = [bool](Get-SzaEnv 'SKIP_RELEASE_QUEUE')
+    $wantPortfolio = (-not $SkipProjection) -and (-not $skipLocal) -and ($env:SZA_PQ_IN_SYNC -ne '1') -and ($env:SZA_PQ_NO_PROJECTION -ne '1')
+    try {
+        # @() - an empty set formats to $null, which Write-JsonlFile refuses (S2400).
+        $lines = @(Format-CatalogLines -Records $Records)
+        Write-JsonlFile -Path $script:CatalogPath -Lines $lines
+        if ($null -ne $plan -or $wantPortfolio) {
+            Set-OverviewDirtyMarker -NeedsLocal:($null -ne $plan) -NeedsPortfolio:$wantPortfolio -Reason 'write-catalog'
         }
+        $deferLocal = ($env:SZA_DEFER_OVERVIEW -eq '1' -and $env:SZA_DEFER_LOCAL_QUEUE -eq '1')
+        if ($null -ne $plan -and -not $deferLocal) {
+            try {
+                Complete-ReleasePlan -Plan $plan -Records $Records
+                Clear-OverviewDirtyMarker -LocalOnly
+            } catch {
+                Write-Host ("  release queue not re-rendered: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
+                Write-Host "  the journal is written and authoritative - rebuild the file with release-queue.ps1 -Reconcile" -ForegroundColor DarkYellow
+            }
+        }
+    } finally {
+        Clear-SzaJsonlCache -Path $script:CatalogPath
     }
-    if (-not $SkipProjection -and -not (Get-SzaEnv 'SKIP_RELEASE_QUEUE')) {
+    if (-not $SkipProjection -and -not $skipLocal) {
         try { Sync-PortfolioProjection }
         catch { Write-Host ("  portfolio queue not refreshed: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow }
     }
@@ -504,6 +564,7 @@ function Remove-ReleaseQueueLeaseMarker {
     # once, and each pattern is anchored to the end of the line, so one pass would leave whichever
     # sits further left glued to the status field.
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Line)
+    if (-not $Line.Contains('[')) { return $Line }
     $stripped = $Line
     while ($true) {
         $before = $stripped
@@ -521,11 +582,21 @@ function Get-ReleaseQueueIdleMap {
         refusal and this marker have to name the same set, and two implementations of "held" would
         eventually disagree in the file the owner uses to pick the next task (the S1621 rule).
     #>
-    param([switch] $Refresh)
-    if ($null -ne $script:ReleaseQueueIdleMap -and -not $Refresh) { return $script:ReleaseQueueIdleMap }
+    param(
+        [switch] $Refresh,
+        [string[]] $OnlyId,
+        [object[]] $Records
+    )
+    $hasOnlyId = $PSBoundParameters.ContainsKey('OnlyId')
+    if ($hasOnlyId -and @($OnlyId).Count -eq 0) { return @{} }
+    if (-not $hasOnlyId -and $null -ne $script:ReleaseQueueIdleMap -and -not $Refresh) { return $script:ReleaseQueueIdleMap }
 
     $map = @{}
-    $script:ReleaseQueueIdleMap = $map
+    if (-not $hasOnlyId) { $script:ReleaseQueueIdleMap = $map }
+    $runsDir = $null
+    try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
+    if (-not $runsDir -or -not [IO.Directory]::Exists($runsDir)) { return $map }
+    if (@(Get-ChildItem -LiteralPath $runsDir -Filter 'runs-*.jsonl' -ErrorAction SilentlyContinue).Count -eq 0) { return $map }
     try {
         . (Get-SzaHarnessScript 'batch/_idle-runs.ps1')
     } catch {
@@ -535,13 +606,15 @@ function Get-ReleaseQueueIdleMap {
     try {
         $threshold = (Get-IdleRunPolicy).Threshold
         $specFiles = $null
-        foreach ($series in (Get-IdleRunMap -Refresh:$Refresh).Values) {
+        $runMap = if ($hasOnlyId) { Get-IdleRunMap -Refresh:$Refresh -OnlyId $OnlyId } else { Get-IdleRunMap -Refresh:$Refresh }
+        foreach ($series in $runMap.Values) {
             if ($series.Count -lt $threshold) { continue }
             # The picker's own test, lift included, so the marker leaves the row when the hold does. The
             # ledger is read once, and only when some ticket is at the threshold.
             if ($null -eq $specFiles) {
                 $specFiles = @{}
-                foreach ($rec in (Read-Catalog)) {
+                $cat = if ($PSBoundParameters.ContainsKey('Records') -and $null -ne $Records) { $Records } else { Read-Catalog }
+                foreach ($rec in $cat) {
                     $idProp = $rec.PSObject.Properties['id']
                     $fileProp = $rec.PSObject.Properties['file']
                     if ($null -ne $idProp -and $null -ne $fileProp) { $specFiles[[string] $idProp.Value] = [string] $fileProp.Value }
@@ -551,7 +624,7 @@ function Get-ReleaseQueueIdleMap {
             if ($specFiles.ContainsKey([string] $series.Id) -and $specFiles[[string] $series.Id]) {
                 $specPath = Resolve-SpecPath -PathRef $specFiles[[string] $series.Id]
             }
-            if (-not (Test-IdleRunHeld -Id ([string] $series.Id) -SpecPath $specPath)) { continue }
+            if (-not (Test-IdleRunHeld -Id ([string] $series.Id) -SpecPath $specPath -Series $series)) { continue }
             $outcome = if ([string]::IsNullOrWhiteSpace([string] $series.LastOutcome)) { 'no outcome' } else { [string] $series.LastOutcome }
             $map[[string] $series.Id] = ('[idle {0}, {1}]' -f $series.Count, $outcome)
         }
@@ -579,6 +652,8 @@ function Get-ReleaseQueueLeaseMap {
     if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = (Get-SzaProjectRoot) }
     $leaseDir = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
     if (-not (Test-Path -LiteralPath $leaseDir)) { return $map }
+    $leaseFiles = @(Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)
+    if ($leaseFiles.Count -eq 0) { return $map }
 
     try {
         . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
@@ -588,7 +663,7 @@ function Get-ReleaseQueueLeaseMap {
         return $map
     }
 
-    foreach ($file in (Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+    foreach ($file in $leaseFiles) {
         try { $lease = Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8 | ConvertFrom-Json } catch { continue }
         if ($null -eq $lease -or [string]::IsNullOrWhiteSpace([string] $lease.id)) { continue }
         if ((Get-AgentTicketLiveness -Ticket $lease -StaleMinutes $staleMinutes) -eq 'foreign-stale') { continue }
@@ -808,7 +883,8 @@ function Format-ReleaseFilePayload {
     $Lines = Remove-EmptyReleaseHeadings -Lines $Lines
     $out = New-Object System.Collections.Generic.List[string]
     $leaseMap = Get-ReleaseQueueLeaseMap -Refresh:$RefreshLeases
-    $idleMap = Get-ReleaseQueueIdleMap
+    $queueIds = [string[]]@($Lines | Where-Object { $_.Kind -eq 'ticket' } | ForEach-Object { [string]$_.Id } | Select-Object -Unique)
+    $idleMap = Get-ReleaseQueueIdleMap -OnlyId $queueIds
     # S2852: the section heading is what carries the package now, so the writer tracks which one it
     # is standing under and emits a missing heading rather than letting a row be re-homed by the
     # section it happens to land in. This is what makes the round trip closed - read, write, read
@@ -863,6 +939,7 @@ function Write-ReleaseFile {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($tmp, $payload, $utf8NoBom)
     Move-ReplaceFile -Source $tmp -Destination $Path
+    Clear-SzaJsonlCache -Path $Path
 }
 
 function Get-CurrentRelease {
@@ -903,6 +980,8 @@ function Sync-PortfolioProjection {
         $result = Invoke-PortfolioProjectionChild -ToolPath $pqSync
         if ($result.code -ne 0) {
             Write-Host "  portfolio queue not refreshed: $($result.out); restore and reconcile the local release queue if missing, then run pq sync -Path `"$script:RepoRoot`"" -ForegroundColor DarkYellow
+        } elseif (-not ($result.ContainsKey('deferred') -and $result.deferred)) {
+            Clear-OverviewDirtyMarker -PortfolioOnly
         }
     }
 }
@@ -911,8 +990,59 @@ function Invoke-PortfolioProjectionChild {
     # The one place the projection child is started: a seam the lock-order case of
     # tools/tests/taskflow-ledger-conformance.tests.ps1 replaces to see whether the lock is free at that moment.
     param([Parameter(Mandatory)][string] $ToolPath)
-    $out = & (Get-Process -Id $PID).Path -NoProfile -File $ToolPath -ProjectRoot $script:RepoRoot 2>&1
-    return @{ code = $LASTEXITCODE; out = ($out -join ' ') }
+    if ($env:SZA_DEFER_OVERVIEW -eq '1') {
+        $marker = Get-OverviewDirtyMarkerPath
+        if ($env:SZA_DEFER_LOCAL_QUEUE -eq '1') {
+            return @{ code = 0; out = ''; deferred = $true }
+        }
+        $existingMarker = Read-OverviewDirtyMarker -Path $marker
+        if ($null -ne $existingMarker -and $existingMarker.PSObject.Properties['needsLocal'] -and [bool]$existingMarker.needsLocal) {
+            return @{ code = 0; out = ''; deferred = $true }
+        }
+        $pwshExe = (Get-Process -Id $PID).Path
+        $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe)
+        $psi.ArgumentList.Add('-NoProfile')
+        $psi.ArgumentList.Add('-File')
+        $psi.ArgumentList.Add($ToolPath)
+        $psi.ArgumentList.Add('-ProjectRoot')
+        $psi.ArgumentList.Add($script:RepoRoot)
+        $psi.ArgumentList.Add('-Fast')
+        if ($marker) {
+            $psi.ArgumentList.Add('-DirtyMarker')
+            $psi.ArgumentList.Add($marker)
+        }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.WorkingDirectory = $script:RepoRoot
+        [void][Diagnostics.Process]::Start($psi)
+        return @{ code = 0; out = ''; deferred = $true }
+    }
+    try {
+        $portfolioLibDir = Join-Path $libDir '../portfolio/lib'
+        $pathsLib = Join-Path $portfolioLibDir 'paths.ps1'
+        $qfLib = Join-Path $portfolioLibDir 'queue-file.ps1'
+        if (-not (Test-Path -LiteralPath $pathsLib) -or -not (Test-Path -LiteralPath $qfLib)) {
+            $out = & (Get-Process -Id $PID).Path -NoProfile -File $ToolPath -ProjectRoot $script:RepoRoot -Fast 2>&1
+            return @{ code = $LASTEXITCODE; out = ($out -join ' ') }
+        }
+        $syncResult = & {
+            Set-StrictMode -Version Latest
+            $ErrorActionPreference = 'Stop'
+            if (-not (Get-Command Find-PqRegisteredRepo -ErrorAction Ignore)) { . $pathsLib }
+            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore)) { . $qfLib }
+            $lookup = Find-PqRegisteredRepo -ProjectRoot $script:RepoRoot
+            if (-not $lookup.ok) { return @{ code = 2; out = $lookup.error } }
+            if (-not $lookup.found) { return @{ code = 0; out = '' } }
+            $qp = [string]$lookup.queuePath
+            if (-not [IO.File]::Exists($qp)) { return @{ code = 2; out = "portfolio queue not found: $qp (run pq queue -Init)" } }
+            $res = Sync-PqRegisteredQueues -Path $qp -Registry $lookup.registry -Key ([string]$lookup.repo.key) -Fast
+            if (-not $res.ok) { return @{ code = 2; out = "$($res.error): $($res.message)" } }
+            return @{ code = 0; out = '' }
+        }
+        return $syncResult
+    } catch {
+        return @{ code = 2; out = $_.Exception.Message }
+    }
 }
 
 function Get-ReleaseReadyHeaderLines {
@@ -1303,10 +1433,14 @@ function Write-ArchiveCatalog {
     # Writes the ARCHIVE journal. Empty set allowed (e.g. nothing archived yet). An archived ticket is on no
     # side of the plan, so the package fields leave it here; its shipment history stays.
     param([AllowEmptyCollection()][object[]] $Records = @())
-    foreach ($r in $Records) { if ($null -ne $r) { Remove-PackageFields -Record $r } }
-    # @() - an empty set formats to $null, which Write-JsonlFile refuses (S2400).
-    $lines = @(Format-CatalogLines -Records $Records)
-    Write-JsonlFile -Path $script:ArchivePath -Lines $lines
+    try {
+        foreach ($r in $Records) { if ($null -ne $r) { Remove-PackageFields -Record $r } }
+        # @() - an empty set formats to $null, which Write-JsonlFile refuses (S2400).
+        $lines = @(Format-CatalogLines -Records $Records)
+        Write-JsonlFile -Path $script:ArchivePath -Lines $lines
+    } finally {
+        Clear-SzaJsonlCache -Path $script:ArchivePath
+    }
 }
 
 function Add-ArchiveRecord {
@@ -1382,14 +1516,17 @@ function Find-Record {
     # TASK-FLOW 0.37: an id a prefix migration replaced resolves to the record that carries it in `formerIds`.
     param([Parameter(Mandatory)][string] $Id)
     $active = Read-JsonlFile -Path $script:CatalogPath
-    $archived = Read-JsonlFile -Path $script:ArchivePath
     foreach ($r in $active) {
         if ($r.id -eq $Id) { return $r }
     }
+    foreach ($r in $active) {
+        if (Test-RecordFormerId -Record $r -Id $Id) { return $r }
+    }
+    $archived = Read-JsonlFile -Path $script:ArchivePath
     foreach ($r in $archived) {
         if ($r.id -eq $Id) { return $r }
     }
-    foreach ($r in @($active) + @($archived)) {
+    foreach ($r in $archived) {
         if (Test-RecordFormerId -Record $r -Id $Id) { return $r }
     }
     return $null
@@ -1409,10 +1546,12 @@ function Resolve-CatalogId {
     # The current id for an id or a former id (TASK-FLOW 0.37). An id no record carries is returned unchanged, so the
     # caller's own "not found" message still names what was asked for.
     param([Parameter(Mandatory)][string] $Id)
-    foreach ($r in (Read-JsonlFile -Path $script:CatalogPath)) { if ($r.id -eq $Id) { return [string]$r.id } }
-    foreach ($r in (Read-JsonlFile -Path $script:ArchivePath)) { if ($r.id -eq $Id) { return [string]$r.id } }
-    $hit = Find-Record -Id $Id
-    if ($null -ne $hit) { return [string]$hit.id }
+    $active = Read-JsonlFile -Path $script:CatalogPath
+    foreach ($r in $active) { if ($r.id -eq $Id) { return [string]$r.id } }
+    foreach ($r in $active) { if (Test-RecordFormerId -Record $r -Id $Id) { return [string]$r.id } }
+    $archived = Read-JsonlFile -Path $script:ArchivePath
+    foreach ($r in $archived) { if ($r.id -eq $Id) { return [string]$r.id } }
+    foreach ($r in $archived) { if (Test-RecordFormerId -Record $r -Id $Id) { return [string]$r.id } }
     return $Id
 }
 
@@ -1652,7 +1791,7 @@ function Invoke-SpecCheckers {
         # Splatted per checker: most declare -Id alone and [CmdletBinding()] throws on an
         # unknown named parameter, so the extras cannot be passed to all of them.
         $extra = if ($CheckerArgs.ContainsKey($name)) { $CheckerArgs[$name] } else { @{} }
-        $output = & $checker -Id $Id @extra 2>&1
+        $output = Invoke-WithSpecCatalogReuse { & $checker -Id $Id @extra 2>&1 }
         # Exit 2 fails too: "could not look" is not "found nothing".
         if ($LASTEXITCODE -ne 0) {
             $checkerExit = $LASTEXITCODE
@@ -2003,15 +2142,24 @@ function Assert-TransitionChecks {
     if ($OldStatus -eq 'BlockQuestions' -and -not $isBlockEntry -and $NewStatus -ne 'Archived') {
         $record = Find-Record -Id $Id
         $note = $record.PSObject.Properties['statusNote']
+        $noteText = if ($note) { [string]$note.Value } else { '' }
         $path = Resolve-SpecPath -PathRef $record.file
         $lines = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllLines($path) }
-        $items = @(Get-OpenQuizItems -Note $(if ($note) { $note.Value }) -Updated $record.updated -Lines $lines)
+        $items = @(Get-OpenQuizItems -Note $noteText -Updated $record.updated -Lines $lines)
         if ($items.Count -gt 0) {
             $hasOpenQ = @($items | Where-Object { $_ -like 'Q: *' }).Count -gt 0
-            $hint = if ($hasOpenQ) {
-                "`nTo clear each open Q:, put it verbatim as its own '- Q: <question>' line (with nothing after it, no numbering or trailing remarks) inside a current '### Questions (v1, <yyyy-MM-dd>) - answered <yyyy-MM-dd>' block."
-            } else { '' }
+            $hasOpenApprove = @($items | Where-Object { $_ -like 'APPROVE: *' }).Count -gt 0
+            $hint = ''
+            if ($hasOpenQ) {
+                $hint += "`nTo clear each open Q:, put it verbatim as its own '- Q: <question>' line (with nothing after it, no numbering or trailing remarks) inside a current '### Questions (v1, <yyyy-MM-dd>) - answered <yyyy-MM-dd>' block."
+            }
+            if ($hasOpenApprove) {
+                $hint += "`nTo clear an APPROVE: proposal: mark '- **APPROVE:** <summary> - approved <yyyy-MM-dd>' in Owner inputs to promote to Approved, edit inline while staying in BlockQuestions for requested changes, or move to Archived with 'not needed: <why>'."
+            }
             throw ("Cannot move '{0}' from BlockQuestions to {1}. Open owner items:`n- {2}{3}" -f $Id, $NewStatus, ($items -join "`n- "), $hint)
+        }
+        if ($NewStatus -eq 'Draft' -and @(Get-QuizNoteApprovals $noteText).Count -gt 0) {
+            throw ("Cannot move '{0}' from BlockQuestions (APPROVE:) to Draft. Approved specifications promote to Approved; requested changes are edited inline while staying in BlockQuestions, and rejected specifications move to Archived with a valid archive reason." -f $Id)
         }
     }
     if ($gatedStatuses -notcontains $NewStatus -and -not $isBlockEntry) { return }
@@ -2128,7 +2276,7 @@ function Assert-TransitionChecks {
         # oversized, missing or directory citation - is a human choice, and the gate still refuses it.
         # Advisory by construction: its exit code is not read, the gate below decides.
         $relocator = Join-Path $PSScriptRoot 'relocate-temp-evidence.ps1'
-        if (Test-Path -LiteralPath $relocator) { & $relocator -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } }
+        if (Test-Path -LiteralPath $relocator) { Invoke-WithSpecCatalogReuse { & $relocator -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } } }
 
         # S1606 - a closed spec must not cite evidence under disposable temp/.
         # S1607 - a closed spec must not strand an open question nobody owns.
@@ -2167,7 +2315,7 @@ function Assert-TransitionChecks {
     foreach ($name in $advisories) {
         $checker = Join-Path $PSScriptRoot $name
         if (-not (Test-Path -LiteralPath $checker)) { continue }
-        & $checker -Id $Id 2>&1 | ForEach-Object { Write-Host $_ }
+        Invoke-WithSpecCatalogReuse { & $checker -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } }
     }
 }
 

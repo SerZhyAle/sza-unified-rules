@@ -207,3 +207,22 @@ throwaway folders in a few seconds. A project added to the portfolio later gets 
 
 Check this flow with `pwsh -NoProfile -File tools/tests/smoke-portfolio-runner.ps1` from the canon root.
 It uses throwaway repositories and fake children; it starts no agent.
+
+## Android device testing
+
+`devices/android-device.ps1` is the shared Android testing CLI for every Android repository in the portfolio
+(`CANONR-0428`, `HARNESS-PROFILE` rule 20, skill `android-device`). Repositories declare their `packageId`,
+`debugPackageId`, `modules`, `screens`, `state.dataStoreFiles`, `log.extraPatterns`, and `protectedSerials`
+in `.sza-profile.json` under `android`, and invoke `tools/harness.ps1 devices/android-device <verb>`.
+
+- **Step instead of pause:** action verbs (`start`, `tap`, `tap-id`, `tap-label`, `type`, `set-text`, `swipe`,
+  `key`, `rotary`) wait until the screen changes and settles (with `-FixedPauseMs` only for never-resting
+  screens) and return the updated node tree, optional screenshot (`-Shot`), and app logcat errors since the
+  previous step.
+- **Integrated leasing & protection:** mutating verbs claim the machine-wide lease via `devices/device-lease.ps1`,
+  prefer connected physical devices over emulators, and refuse `wipe-data`/`uninstall` with exit `5` on protected
+  device serials even with `-Yes`.
+- **Full state restoration:** `state-begin` snapshots display size/density, font scale, rotation lock, system and
+  app locales, night mode, and declared DataStore files; `push` tracks newly created test files; `state-check` /
+  `restore` puts everything back and releases the run-owned lease.
+- Fast stubbed suite: `pwsh -NoProfile -File tools/tests/android-device.tests.ps1`.

@@ -6,7 +6,10 @@
 .DESCRIPTION
     Registers a user-level Windows Scheduled Task that runs the daily portfolio watch routine once per day
     at the configured local time (default 09:00), with StartWhenAvailable so a missed run executes after
-    wake/logon. Runs hidden as the current user without stealing window focus.
+    wake/logon. Runs as the current user while they are signed in, without a window.
+
+    When the script has an -OncePerDay switch, the task starts again every hour for -RepeatHours hours: such a start ends at
+    once when the day is already read, and reads only what was missing otherwise (the browser was closed at 09:00).
 
 .PARAMETER TaskName
     The name of the scheduled task ('SZA daily watch' by default).
@@ -16,6 +19,9 @@
 
 .PARAMETER ScriptPath
     Optional path to the daily routine script to execute. Defaults to `tools/daily-watch.ps1`.
+
+.PARAMETER RepeatHours
+    For how many hours after -At the task starts again each hour (default 6, 0 for a single start, at most 23).
 
 .PARAMETER Uninstall
     Remove the scheduled task instead of registering it.
@@ -41,6 +47,7 @@ param(
     [string] $TaskName = 'SZA daily watch',
     [string] $At = '09:00',
     [string] $ScriptPath = '',
+    [int] $RepeatHours = 6,
     [switch] $Uninstall,
     [switch] $DryRun,
     [switch] $Help
@@ -53,6 +60,10 @@ $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrWhiteSpace($TaskName) -or $At -notmatch '^(?:[01]\d|2[0-3]):[0-5]\d$') {
     [Console]::Error.WriteLine("install-daily-routine: invalid TaskName or -At '$At' (expected HH:mm)")
+    exit 2
+}
+if ($RepeatHours -lt 0 -or $RepeatHours -gt 23) {
+    [Console]::Error.WriteLine("install-daily-routine: invalid -RepeatHours $RepeatHours (expected 0 to 23)")
     exit 2
 }
 
@@ -88,19 +99,31 @@ if ($Uninstall) {
     }
 }
 
-$argument = "-NoProfile -WindowStyle Hidden -File `"$targetScript`" -Quiet"
+$once = (Get-Command -Name $targetScript).Parameters.ContainsKey('OncePerDay')
+if (-not $once) { $RepeatHours = 0 }
+# A headless console host shows no window at all; -WindowStyle Hidden alone still flashes one and takes the focus.
+$conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+$argument = "--headless `"$pwshExe`" -NoProfile -File `"$targetScript`" -Quiet$(if ($once) { ' -OncePerDay' })"
+$when = "daily at $At$(if ($RepeatHours) { ", again each hour for $RepeatHours h until the day is read" })"
+. (Join-Path $PSScriptRoot 'lib/paths.ps1')
+$workDir = Split-Path -Parent $targetScript
+try { $pqRoot = Get-PqRoot; if ([IO.Directory]::Exists($pqRoot)) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside its script' }
 if ($DryRun) {
-    Write-Host "install-daily-routine: -DryRun - would register '$TaskName' daily at ${At}: pwsh $argument"
+    Write-Host "install-daily-routine: -DryRun - would register '$TaskName' ${when}: conhost $argument (in $workDir)"
     exit 0
 }
 
 try {
-    $action = New-ScheduledTaskAction -Execute $pwshExe -Argument $argument
+    $action = New-ScheduledTaskAction -Execute $conhost -Argument $argument -WorkingDirectory $workDir
     $trigger = New-ScheduledTaskTrigger -Daily -At $At
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+    if ($RepeatHours) {
+        # A daily trigger takes no repetition parameter, so the pattern comes from a one-time trigger.
+        $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At $At -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours $RepeatHours)).Repetition
+    }
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
     $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force -Description `
-        "CANONR-0409: daily read-only watch for store reviews/ratings/crashes, forum threads, release probes, and external blocks."
-    Write-Host "install-daily-routine: task '$TaskName' registered - daily at $At"
+        "Daily read-only watch: store consoles, reviews, ratings, crashes, forum threads, release probes and external waits (CANONR-0409, CANONR-0425)."
+    Write-Host "install-daily-routine: task '$TaskName' registered - $when"
     Write-Host "install-daily-routine: manual test run:"
     Write-Host "  pwsh -NoProfile -File `"$targetScript`""
     exit 0

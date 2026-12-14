@@ -19,9 +19,12 @@ Canon: [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §2 (standing named ru
   one from a schedule, hook, push, or ordinary ticket edit, and never run more than one scenario session at a time on the
   same leased nodes.
 - **Build side of the billable wall only.** A lab run never triggers a release, `v*` tag, store upload, or winget change.
-- **Lab accounts and lab folders only.** Use only `lab-*` accounts (`lab-main`, `lab-guest`, `lab-spare`) and the test
-  Google account; never touch the owner's personal account, Play builds, or existing shares/folders outside each node's
-  `labFolder`.
+- **Lab accounts and lab folders only.** Use only `lab-*` exchange accounts (`lab-main`, `lab-guest`, `lab-spare`);
+  never touch the owner's exchange account `sza`, Play builds, or existing shares/folders outside each node's
+  `labFolder`. For Google Drive scenarios, use the Google account named in the project's lab records - the owner's own
+  account included when a dated owner decision says so - under three limits whenever that account is not disposable:
+  (1) never fill its storage, (2) delete only packets and files that the lab created, and (3) run any step that
+  revokes access or signs out only while the owner is present.
 - **No inline product edits.** The lab only drives, observes, and measures. Record defects and UX/contract findings in the
   run folder and file them as tickets in the owning project (or proposals in the contracts catalog).
 - **Screenshots and UI dumps stay local.** Keep captures inside `<lab>\runs\` and cite their local folder path; never

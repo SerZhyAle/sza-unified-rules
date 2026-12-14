@@ -107,9 +107,9 @@ if (-not $NoteSupplied -or [string]::IsNullOrWhiteSpace($note)) {
         Write-Output "For a project command deferred to release, use Implemented and record '**Release gate:** <suite or command>' in the spec."
     }
     elseif ($NewStatus -eq 'BlockQuestions') {
-        Write-Output "For BlockQuestions the reason is the question itself: a literal 'Q:' token whose"
-        Write-Output "text ends in '?', because the quiz that drains this status asks exactly what the"
-        Write-Output "note asks (S0039)."
+        Write-Output "For BlockQuestions the reason is the question, owner action, or pending approval itself: a literal 'Q:'"
+        Write-Output "token ending in '?', a literal 'DO:' token, or a literal 'APPROVE:' token, because the quiz that"
+        Write-Output "drains this status asks exactly what the note asks (S0039, CANONR-0426)."
     }
     else {
         Write-Output "Describe the blocker and what would clear it - not merely that one exists."
@@ -123,29 +123,31 @@ if (-not $NoteSupplied -or [string]::IsNullOrWhiteSpace($note)) {
 }
 
 # The tokens are LITERAL (TASK-FLOW rule 7): exact case, so "need to do: x" is prose and not a DO: token (S0083).
-if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q:\s*[^?]*\?|DO:\s*\S)') {
+if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q:\s*[^?]*\?|DO:\s*\S|APPROVE:\s*\S)') {
     Write-Output ""
-    Write-Output ("{0} -> BlockQuestions is not a question or pre-implementation DO: action." -f $Id)
+    Write-Output ("{0} -> BlockQuestions is not a question, pre-implementation DO: action, or APPROVE: proposal." -f $Id)
     Write-Output ""
-    Write-Output "BlockQuestions is the quiz queue: its note must carry either the question itself as a"
-    Write-Output "literal 'Q:' token whose text ends in '?' (S0039) or a pre-implementation owner action"
-    Write-Output "as a literal 'DO:' token (S0042), because the quiz that drains this status presents"
-    Write-Output "exactly what the note records. This note states an impediment that is not a question:"
+    Write-Output "BlockQuestions is the quiz queue: its note must carry a literal 'Q:' token whose text"
+    Write-Output "ends in '?' (S0039), a pre-implementation owner action as a literal 'DO:' token (S0042),"
+    Write-Output "or a proposed specification awaiting owner approval as a literal 'APPROVE:' token (CANONR-0426),"
+    Write-Output "because the quiz that drains this status presents what the note records. This note states:"
     Write-Output ""
     Write-Output ("  {0}" -f $note)
     Write-Output ""
     Write-Output "Where an impediment of that kind belongs instead:"
     Write-Output ""
     Write-Output "  - a pre-implementation owner action    -> BlockQuestions with 'DO: <action>' (and - **DO:** in 3.3)"
+    Write-Output "  - a proposed spec awaiting approval    -> BlockQuestions with 'APPROVE: <summary>' (and - **APPROVE:** in 3.3)"
     Write-Output "  - post-implementation device test      -> BlockNeedUserTest, the list Sweep mode drains"
     Write-Output "  - a defect in a tool or a script       -> a Draft ticket against that tool"
     Write-Output "                                           (a canon tool gets its draft in the canon)"
     Write-Output "  - an idea deferred, not decided        -> its own Draft, parked"
     Write-Output ""
-    Write-Output "Re-run with the question or DO: action, or park the ticket where the impediment is drained:"
+    Write-Output "Re-run with the question, DO: action, or APPROVE: token, or park where the impediment is drained:"
     Write-Output ""
     Write-Output ("  update.ps1 -Id {0} -Status BlockQuestions -StatusNote 'Q: <the question this ticket waits on>?'" -f $Id)
     Write-Output ("  update.ps1 -Id {0} -Status BlockQuestions -StatusNote 'DO: <pre-implementation owner action>'" -f $Id)
+    Write-Output ("  update.ps1 -Id {0} -Status BlockQuestions -StatusNote 'APPROVE: <proposed specification summary>'" -f $Id)
     Write-Output ""
     Write-Output "A question the pass could answer itself with a researched, reversible recommendation"
     Write-Output "was not for the owner at all: take the recommendation and record it under"
@@ -204,6 +206,28 @@ if ($NewStatus -eq 'BlockNeedUserTest') {
     Write-Output "Name the step the owner must perform on a device or in the UI and why no project command covers it."
     Write-Output "For a project command deferred to release, use Implemented and record '**Release gate:** <suite or command>' in the spec."
     exit 1
+}
+
+if ($NewStatus -eq 'BlockExternal') {
+    . (Join-Path $PSScriptRoot '_block-external-owner.ps1')
+    $ownerAct = Get-BlockExternalOwnerAction -Note $note
+    if ($null -ne $ownerAct) {
+        Write-Output ""
+        Write-Output ("{0} -> BlockExternal waits on an owner action ({1}), not an external party." -f $Id, $ownerAct.signal)
+        Write-Output ""
+        Write-Output "BlockExternal is strictly for external parties outside the portfolio (store review,"
+        Write-Output "upstream maintainer, third-party vendor). Owner console clicks, sign-ins, and attended"
+        Write-Output "sessions never enter the owner inbox when parked in BlockExternal (CANONR-0430):"
+        Write-Output ""
+        Write-Output ("  {0}" -f $note)
+        Write-Output ""
+        Write-Output "Park this in BlockQuestions with a literal 'DO:' token (and '- **DO:**' in section 3.3),"
+        Write-Output "or use BlockNeedUserTest for a post-implementation device/UI verification:"
+        Write-Output ""
+        Write-Output ("  update.ps1 -Id {0} -Status BlockQuestions -StatusNote 'DO: <owner action>'" -f $Id)
+        exit 1
+    }
+    exit 0
 }
 
 if ($NewStatus -ne 'BlockByOtherTask') { exit 0 }

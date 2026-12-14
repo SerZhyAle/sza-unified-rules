@@ -136,5 +136,18 @@
   "harness": {
     "invokePrefix": "pwsh -NoProfile -File",
     "entryPoints": {}
+  },
+
+  "$comment_android": "Optional shared Android device testing configuration (HARNESS-PROFILE rule 20). Non-Android repositories omit this block.",
+  "android": {
+    "packageId": "",
+    "debugPackageId": "",
+    "defaultModule": "",
+    "defaultFlavor": "",
+    "modules": {},
+    "screens": {},
+    "state": { "dataStoreFiles": [] },
+    "log": { "extraPatterns": [] },
+    "protectedSerials": []
   }
 }

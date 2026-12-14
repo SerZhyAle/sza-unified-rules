@@ -414,6 +414,18 @@ function ConvertFrom-RlPlayLifecycle {
     return [object[]]$out.ToArray()
 }
 
+function Get-RlPlayRefusal {
+    # Why a Play API read was refused, in the API's own words: "HTTP 403: Listing releases quota exceeded." A spent quota
+    # and a missing permission share the status code, and only the text tells them apart.
+    param([Parameter(Mandatory)]$ErrorRecord)
+    $code = 0
+    try { $code = [int]$ErrorRecord.Exception.Response.StatusCode } catch { $code = 0 }
+    $text = ''
+    try { $text = [string]((ConvertFrom-RlJson ([string]$ErrorRecord.ErrorDetails.Message)).error.message) } catch { $text = '' }
+    if (-not $code) { return 'no HTTP answer' }
+    return "HTTP $code$(if ($text) { ": $($text.Trim())" })"
+}
+
 function New-RlPlayGap {
     # A read that returned nothing, or could not be made: reported as it is, never as a negative verdict.
     param([Parameter(Mandatory)][string]$Track, [Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][string]$Reason)
@@ -481,8 +493,9 @@ function Invoke-RlProbePlay {
         foreach ($d in $rows) { $diag.Add($d) }
         if ($rows.Count -eq 0) { $diag.Add((New-RlPlayGap -Track $track -What 'release lifecycle' -Reason 'no release is listed for the track')) }
     } catch {
-        $failed.Add("the Play API did not return the release lifecycle of track '$track'")
-        $diag.Add((New-RlPlayGap -Track $track -What 'release lifecycle' -Reason 'the read did not answer; nothing is known from it'))
+        $why = Get-RlPlayRefusal $_
+        $failed.Add("the Play API did not return the release lifecycle of track '$track' ($why)")
+        $diag.Add((New-RlPlayGap -Track $track -What 'release lifecycle' -Reason "the read did not answer ($why); nothing is known from it"))
     }
     # 2. The track configuration: an edit is opened for the read and deleted again. Play keeps one edit per application,
     # so the application's lock (GOOGLE-PLAY rule 19) is held from before the edit opens until it is deleted. One try, no
@@ -542,7 +555,7 @@ function Invoke-RlProbePlayLifecycle {
         $rows = @(ConvertFrom-RlPlayLifecycle -Response $lc -TrackName $track -AppId $appId)
         return (New-RlProbeResult -Ok $true -Diagnostics $rows)
     } catch {
-        return (New-RlProbeResult -Ok $false -Reason "the Play API did not return the release lifecycle of track '$track'")
+        return (New-RlProbeResult -Ok $false -Reason "the Play API did not return the release lifecycle of track '$track' ($(Get-RlPlayRefusal $_))")
     }
 }
 

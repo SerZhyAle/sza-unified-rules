@@ -80,11 +80,11 @@ pwsh -NoProfile -File "<root>/tools/harness/portfolio/quiz-list.ps1" [-Id <id>] 
 | `--all` | `-All` |
 
 Each waiting ticket prints as `BQ <key>:<id> p<priority> <updated> <name>`, its spec file, the ledger's reason
-note and the state of its question block (`block: current ... | stale - ... | answered ... | none - ...`,
+note, any open `approval:` lines (`APPROVE: <summary>`), and the state of its question block (`block: current .. | stale - .. | answered .. | none - ..`,
 TASK-FLOW rule 7). A `shared: <Q|DO> <text> [<key>:<id>, ..]` line names an open question or owner action that two
-or more listed tickets carry in the same words, ticket ids aside; the last line is the count (or, with `-Id`,
+or more listed tickets carry in the same words, ticket ids aside (`APPROVE:` items are never merged into `shared:`); the last line is the count (or, with `-Id`,
 `here=<key>:<id>=<status>` and `blockquestions=<list>`). `-Json` gives the same records with the full note, the
-block's questions and each record's `shared` items. `-All` lists the projects in registry rank order (the
+block's questions, open `approvals`, and each record's `shared` items. `-All` lists the projects in registry rank order (the
 dispatcher's order, the panel's #), then priority; every other scope puts the current folder's project first.
 
 | Outcome | Do |
@@ -100,7 +100,9 @@ There is no ticket cap: the sitting takes every listed ticket in the list's orde
 leaves the rest waiting, untouched (Quiz mode step 7). Tickets that name each other as prerequisites in their notes
 (`S0024` after `S0023`) go in that order.
 
-**A shared decision or owner action is settled once.** Every `shared:` line is one item. Before the first round,
+**A shared decision or owner action is settled once.** Every `shared:` line is one item. Pending specification
+approvals (`APPROVE:`) are **never** merged across tickets or projects, even when titles or wordings match - present
+each one individually with its own card and record its answer in its own ticket. Before the first round,
 compare the rest of the decision points too: two or more tickets - in one project or in several - hold one item
 when they need the same decision (the same subject, the same options, as cyrflip's GitHub topics in S0024 and
 S0058) or ask the owner for the same act in the same place (one console sign-in, one device walk), although each
@@ -140,7 +142,7 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   re-research, and a `DO:` line in the block is presented instead of composed. **Stale, answered, none or another
   version**: research (next bullet) exactly as before 0.23 and leave the old block where it stands - neither it
   nor any other part of the ticket is edited on the way in.
-- **Research first.** The decision points are the reason note (`Q: ..?` questions and `DO: <action>` pre-implementation owner actions), every open research item and every unfilled owner input (including `- **DO:** <action>` lines under `### 3.3 Owner inputs (Approval gate)`) the note points at. What the ticket's own spec, the code, a contract in the catalog or a recorded decision settles is **not asked**: fill it in and list it as *resolved without asking*, with what settled it.
+- **Research first.** The decision points are the reason note (`Q: ..?` questions, `DO: <action>` pre-implementation owner actions, and `APPROVE: <summary>` pending specification approvals), every open research item and every unfilled owner input (including `- **DO:** <action>` and `- **APPROVE:** <summary>` lines under `### 3.3 Owner inputs (Approval gate)`) the note points at. What the ticket's own spec, the code, a contract in the catalog or a recorded decision settles is **not asked**: fill it in and list it as *resolved without asking*, with what settled it.
 - **`--assumed` lists what was taken without a question.** With the flag, each ticket in scope has its
   `### Assumed (unattended, <date>)` and `### Assumed (attended, <date>)` blocks and its earlier
   `applied by recommendation` decision lines read out of the spec file and printed: date, decision, what was taken,
@@ -150,18 +152,23 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   only the owner has, a break of a hard invariant or of a recorded owner decision (the project's `CLAUDE.md`
   "Owner decisions" included), or a shared-contract amendment outside a consolidation round. Print one table before
   the first status move, headed **applied by recommendation**: `<key>:<id>`, question, applied answer, alternative,
-  consequence. No confirmation is asked about it.
+  consequence. No confirmation is asked about it. `DO:` actions and `APPROVE:` proposals are never closed by recommendation.
 - **Overrule.** The owner may overrule an applied or assumed entry at any time - in the sitting, in chat later, or
   through `--assumed`: the entry is marked `overruled <date>: <the owner's answer in quotes>` in place, the owner's
   value is written into the owner input or research item it settled, and where a pass already built on it - the
   ticket at `Implemented` or beyond - the rework is captured with the project's capture tool and reported as
   `parked: <id>`. Unoverruled entries stay as they are.
 - **Ask what is left with `AskUserQuestion`, in Russian** (chat language): a question with no recommendation, one
-  that section 1 keeps a question, and every `DO:` action. A `header` of at most 12 characters, a specific question
+  that section 1 keeps a question, every `DO:` action, and every `APPROVE:` proposal. A `header` of at most 12 characters, a specific question
   ending in `?`, 2-4 options, one line of consequence in each option's description, and a recommendation, where
   there is one, **first** with `(Рекомендуется)` appended. For a pre-implementation `- **DO:** <action>` line
   (device, desk, or outside console account action that precedes implementation, S0042), show the `DO:` line to the
-  owner and take the result (done + observed value/output, or fallback/skip) as the owner input. At most four
+  owner and take the result (done + observed value/output, or fallback/skip) as the owner input. For an `APPROVE:`
+  proposal (`TASK-FLOW` 0.64), print a compact 4-line card (what it is, who benefits, rough cost/risk, open choices)
+  for that single ticket (never merged across tickets) and ask in Russian with three options: **Утвердить** (promote
+  to `Approved`), **Изменить** (edit the descriptive spec inline in this sitting and re-ask immediately, staying in
+  `BlockQuestions` without entering `Draft`), or **Отклонить** (archive with `not needed: <why>` / `duplicate of <id>`
+  / `done in <id>`). At most four
   questions per call, the most blocking first. In a sitting over several tickets or projects (`--all` always),
   start every question and every table row with `<key>:<id>` - every ticket it settles, for a shared item.
   `multiSelect` only when the choices combine. A name, a number or an address that only the owner can supply: offer
@@ -191,14 +198,18 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   after it (no numbering like `1. Q:` and no trailing remarks in brackets), or `update.ps1` will refuse the restore.
   Keep earlier blocks and their lines. Mark each settled owner-input action with
   ` - done <yyyy-MM-dd>` or ` - dropped <yyyy-MM-dd>`, optionally followed by `: <result or reason>`
-  (TASK-FLOW rule 7). Section 0 (the owner's capture) and
+  (TASK-FLOW rule 7). For an `APPROVE:` proposal: on **Утвердить**, mark `- **APPROVE:** <summary> - approved <yyyy-MM-dd>`
+  (optionally `: <note>`), never ` - done ` or ` - dropped `; on **Изменить**, rewrite the descriptive spec inline right
+  here while keeping `- **APPROVE:**` unmarked and re-asking immediately; on **Отклонить**, keep `- **APPROVE:**`
+  unmarked and archive with a valid rule 17 archive reason. Section 0 (the owner's capture) and
   every unrelated section stay untouched. Do not edit the ledger or the `**Status:**` line by hand.
-- **Restore one level** through the project's ticket tool, which also rewrites the spec's status line and clears the
+- **Restore one level (or archive on rejection)** through the project's ticket tool, which also rewrites the spec's status line and clears the
   block's note:
   ```powershell
   pwsh -NoProfile -WorkingDirectory "<project root>" -File "<root>/tools/harness/spec_catalog/update.ps1" -Id <id> -Status <restored>
   ```
-  The status writer refuses the restore while it finds an unanswered `Q:`, an unmarked `DO:`, or a deferred attended
+  For a rejected `APPROVE:` proposal, archive via `-Status Archived -StatusNote "not needed: <why>"` (or `duplicate of <id>` / `done in <id>`).
+  The status writer refuses the restore while it finds an unanswered `Q:`, an unmarked `DO:`, an unmarked or `done`/`dropped`-marked `APPROVE:`, a move from `APPROVE:` into `Draft`, or a deferred attended
   `DO:` entry in `### Quiz decisions` lacking a `done` or `dropped` mark with a result in `Owner inputs`.
   A restore to `Approved` also passes the owner-inputs gate (`check-owner-inputs.ps1 -Id <id>`, exit 0); on
   exit 1 the residue it names is either one more round of questions or the ticket stays blocked with the note
@@ -237,3 +248,4 @@ that lifting a hold is the owner's call.
 - Continue into the restored ticket's pipeline: that is a separate, explicit request.
 - Promise an attended `DO:` for a later run and lift `BlockQuestions` before it is executed and marked `done` with its
   observed result.
+- Merge `APPROVE:` proposals across tickets or projects, close an `APPROVE:` item by recommendation or with `done`/`dropped`, or restore an `APPROVE:` ticket to `Draft` on requested changes.

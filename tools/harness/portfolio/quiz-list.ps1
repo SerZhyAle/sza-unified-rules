@@ -29,6 +29,7 @@
         BQ  <key>:<id>  p<priority>  <updated>  <name>
             file: <spec path, absolute>
             note: <the ledger's statusNote, one line>
+            approval: <open APPROVE: summary line, if any>
             block: see below
     The `block:` line is the state of the ticket's newest question block - the `### Questions (v1, <date>)`
     section a pass entering BlockQuestions writes into the spec file (TASK-FLOW rule 7):
@@ -38,15 +39,16 @@
         block: none - <why>                           no block, another version, or one that does not parse
     It is printed for every BlockQuestions ticket; for another listed status only when a block exists.
     then one line per open question or owner action that two or more listed BlockQuestions tickets carry in the
-    same words once ticket ids are normalized (Get-QuizShareKey) - the quiz settles it once:
+    same words once ticket ids are normalized (Get-QuizShareKey) - the quiz settles it once (`APPROVE:` items
+    are never merged into `shared:` across tickets or projects, TASK-FLOW 0.64):
         shared: <Q|DO>  <text>  [<key>:<id>, <key>:<id>]
     then the result line:
         quiz-list: <n> in <statuses> across <m> project(s)
     With -Id the result line is instead:
         quiz-list: id <X> here=<key>:<id>=<status|absent> blockquestions=<key:id,..|none>
         (waiting=... instead of blockquestions= when -Status lists more than BlockQuestions)
-    -Json prints the same records as one JSON array (full notes, the block's state, each record's shared items as
-    {kind, text, tickets}) and no result line.
+    -Json prints the same records as one JSON array (full notes, the block's state, open approvals, each record's
+    shared items as {kind, text, tickets}) and no result line.
 
     Exit codes: 0 listed (an empty list is still 0 - a report, not a gate); 2 bad invocation, an unknown project, or
     no project at or above the current folder without -All.
@@ -210,6 +212,7 @@ foreach ($s in $scope) {
             repo = $s.key; rank = $(if ($rankOf.ContainsKey($s.key)) { $rankOf[$s.key] } else { $rankOf.Count }); id = $row.Id; status = $row.Status; priority = $row.Priority; updated = $row.Updated
             name = $row.Name; file = $specFile; note = $row.Note; here = [bool]$isHere
             block = (Get-QuizQuestionBlock $specFile $row.Note $row.Updated)
+            approvals = @()
             shared = @()
         })
         $null = $projectsWith.Add($s.key)
@@ -224,12 +227,24 @@ $sorted = @($found | Sort-Object -Property $sortKeys)
 
 # ---- shared items: an open question or owner action that several waiting tickets carry in the same words ----
 # The open items are the status writer's own (Get-OpenQuizItems: the note's unanswered Q:, the unmarked DO: owner
-# inputs, the note's DO:) plus the questions of a current block.
+# inputs, the note's DO:) plus the questions of a current block. APPROVE: proposals stay strictly per-ticket and
+# are never merged into `shared:` across tickets or repositories (TASK-FLOW 0.64).
 $groups = [ordered]@{}
 foreach ($t in $sorted) {
     if ($t.status -cne 'BlockQuestions') { continue }
     $lines = @()
     if (Test-Path -LiteralPath $t.file -PathType Leaf) { try { $lines = [IO.File]::ReadAllLines($t.file) } catch { $lines = @() } }
+    $src = Get-OpenQuizItemSources -Note $t.note -Updated $t.updated -Lines $lines -IncludeCurrentBlock
+    $seenApprovals = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $ticketApprovals = [Collections.Generic.List[string]]::new()
+    foreach ($ap in (@($src.noteApprovals) + @($src.ownerApprovals) + @($src.blockApprovals))) {
+        $flatAp = ConvertTo-QuizFlatText $ap
+        if ($flatAp -and $seenApprovals.Add((Get-QuizShareKey $flatAp @($idPrefixes)))) {
+            $ticketApprovals.Add($flatAp)
+        }
+    }
+    $t.approvals = @($ticketApprovals)
+
     $items = @(Get-OpenQuizItems -Note $t.note -Updated $t.updated -Lines $lines)
     if ($t.block.state -ceq 'current') { $items += @($t.block.questions | ForEach-Object { "Q: $_" }) }
     foreach ($item in $items) {
@@ -258,6 +273,7 @@ foreach ($t in $sorted) {
     Write-Host ("{0}  {1}:{2}  p{3}  {4}  {5}" -f $prefix, $t.repo, $t.id, $t.priority, $t.updated, $t.name)
     Write-Host ("    file: {0}" -f $t.file)
     if ($t.note) { Write-Host ("    note: {0}" -f $t.note) }
+    foreach ($ap in @($t.approvals)) { Write-Host ("    approval: {0}" -f $ap) }
     $blk = $t.block
     if ($t.status -ceq 'BlockQuestions' -or $blk.state -cne 'none') {
         $line = switch ($blk.state) {

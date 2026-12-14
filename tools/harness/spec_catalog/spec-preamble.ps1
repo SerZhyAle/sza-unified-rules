@@ -53,12 +53,16 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 if (-not (Test-SzaTicketId $Id)) { Write-Error "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))."; exit 2 }
 
+$cmdTimer = $null
 trap {
+    if ($null -ne $cmdTimer) { Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2 }
     Write-Host "spec-preamble: $_" -ForegroundColor Red
     exit 2
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'spec-preamble'
+Repair-PendingOverviewRefresh -Quiet:($Json)
 
 $repoRoot   = (Get-SzaProjectRoot)
 $leasePs1   = (Get-SzaHarnessScript 'locks/ticket-lease.ps1')
@@ -108,7 +112,7 @@ if (-not $NoLease) {
     # received the literal string '-Verb' as its -Verb value and failed its own ValidateSet.
     $leaseArgs = @{ Verb = 'Claim'; Id = $Id; Reason = $Reason }
     if (-not [string]::IsNullOrWhiteSpace($Handoff)) { $leaseArgs['Handoff'] = $Handoff }
-    $leaseLines = @(& { Set-StrictMode -Off; & $leasePs1 @leaseArgs *>&1 } | ForEach-Object { "$_" })
+    $leaseLines = @(Invoke-WithSpecCatalogReuse { & { Set-StrictMode -Off; & $leasePs1 @leaseArgs *>&1 } } | ForEach-Object { "$_" })
     $leaseExit = $LASTEXITCODE
 }
 
@@ -124,7 +128,7 @@ $driftMarkers = 0
 $driftFiles = 0
 $runDrift = ($Drift -or ($driftStatuses -contains $status)) -and -not $NoDrift
 if ($runDrift) {
-    $driftRaw = @(& { Set-StrictMode -Off; & $driftPs1 -Id $Id -Format json 2>&1 } | ForEach-Object { "$_" }) -join "`n"
+    $driftRaw = @(Invoke-WithSpecCatalogReuse { & { Set-StrictMode -Off; & $driftPs1 -Id $Id -Format json 2>&1 } } | ForEach-Object { "$_" }) -join "`n"
     $driftExit = $LASTEXITCODE
     try {
         $driftObj = $driftRaw | ConvertFrom-Json
@@ -193,5 +197,6 @@ if ($Json) {
     }
 }
 
-if ($leaseExit -eq 3) { exit 3 }
-exit 0
+$finalCode = if ($leaseExit -eq 3) { 3 } else { 0 }
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $finalCode
+exit $finalCode

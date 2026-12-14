@@ -1,4 +1,4 @@
-# close-and-log.ps1 - Batch-finalize a spec in one pwsh invocation
+﻿# close-and-log.ps1 - Batch-finalize a spec in one pwsh invocation
 #
 # Replaces this 6-7 separate pwsh launches per /spec-all finalization:
 #   close.ps1 -Id Sxxxx -Status Verified
@@ -88,8 +88,10 @@ param(
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '..\lib\command-timing.ps1')
 
 $ErrorActionPreference = 'Stop'
+$cmdTimer = Start-SzaCommandTiming -Command 'close-and-log'
 
 # ---------------------------------------------------------------------------
 # Pre-flight: validate every argument shape BEFORE any mutation. A malformed
@@ -102,6 +104,7 @@ $ErrorActionPreference = 'Stop'
 # under which a plain Write-Error throws and kills the script before `exit 2` can run, so the
 # documented exit-2 contract silently degraded to exit 1 (S1063).
 function Reject([string]$msg) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2
     Write-Error $msg -ErrorAction Continue
     exit 2
 }
@@ -206,12 +209,13 @@ if (-not $SkipFuncLog -and $FuncOp -and $FuncDesc) {
     if ($FeatGate.Trim() -ne '') { $addArgs.Gate = $FeatGate.Trim() }
 
     $addScript = (Get-SzaHarnessScript 'all_features/add.ps1')
-    $checkArgs = @('-NoProfile', '-File', $addScript, '-Id', $recId, '-Area', $FeatArea,
-        '-Name', $FeatName, '-Description', $FuncDesc, '-Flavors', $FeatFlavors,
-        '-Spec', $Id, '-Status', $recStatus, '-CheckOnly')
-    if ($FeatNoLegal) { $checkArgs += '-NoLegal' }
-    if ($FeatGate.Trim()) { $checkArgs += @('-Gate', $FeatGate.Trim()) }
-    & $pwshExe @checkArgs
+    $checkHash = @{
+        Id = $recId; Area = $FeatArea; Name = $FeatName; Description = $FuncDesc
+        Flavors = $FeatFlavors; Spec = $Id; Status = $recStatus; CheckOnly = $true
+    }
+    if ($FeatNoLegal) { $checkHash['NoLegal'] = $true }
+    if ($FeatGate.Trim()) { $checkHash['Gate'] = $FeatGate.Trim() }
+    & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $addScript @checkHash }
     if ($LASTEXITCODE -ne 0) { Reject 'Feature record was refused; correct the record using the message above.' }
 }
 
@@ -234,6 +238,7 @@ function Step([string]$label, [scriptblock]$action, [switch]$Fatal) {
         Write-Host "    $_" -ForegroundColor Red
         $failedSteps.Add("$label - $_")
         if ($Fatal) {
+            Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
             Write-Host "close-and-log: aborted at [$label] - later steps skipped" -ForegroundColor Red
             exit 1
         }
@@ -257,16 +262,16 @@ Step "status" -Fatal {
     }
     elseif ($useClose) {
         $closePath = Join-Path $PSScriptRoot 'close.ps1'
-        $closeArgs = @('-File', $closePath, '-Id', $Id, '-Status', $Status)
-        if ($Status -eq 'Archived') { $closeArgs += @('-Reason', $StatusNote) }
-        & $pwshExe @closeArgs
+        $closeHash = @{ Id = $Id; Status = $Status }
+        if ($Status -eq 'Archived') { $closeHash['Reason'] = $StatusNote }
+        & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $closePath @closeHash }
         if ($LASTEXITCODE -ne 0) { throw "close.ps1 exited $LASTEXITCODE" }
     }
     else {
         $updatePath = Join-Path $PSScriptRoot 'update.ps1'
-        $updateArgs = @('-File', $updatePath, '-Id', $Id, '-Status', $Status)
-        if ($StatusNote -ne '') { $updateArgs += @('-StatusNote', $StatusNote) }
-        & $pwshExe @updateArgs
+        $updateHash = @{ Id = $Id; Status = $Status }
+        if ($StatusNote -ne '') { $updateHash['StatusNote'] = $StatusNote }
+        & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $updatePath @updateHash }
         if ($LASTEXITCODE -ne 0) { throw "update.ps1 exited $LASTEXITCODE" }
     }
 }
@@ -275,10 +280,22 @@ Step "status" -Fatal {
 if ($parsedDevLogs.Count -gt 0) {
     $devLogScript = (Get-SzaHarnessScript 'devlog/add_to_dev_log.ps1')
     Step "dev-log ($($parsedDevLogs.Count))" {
+        $branch = ''
+        if ($parsedDevLogs.Count -gt 1) {
+            $b = (& git -C $root branch --show-current 2>$null)
+            if (-not [string]::IsNullOrWhiteSpace("$b")) { $branch = "$b".Trim() }
+            else {
+                $sha = (& git -C $root rev-parse --short HEAD 2>$null)
+                if (-not [string]::IsNullOrWhiteSpace("$sha")) { $branch = "detached/$("$sha".Trim())" }
+            }
+        }
         # Per-entry isolation: one unwritable entry must not swallow the others.
         $entryFails = @()
         foreach ($p in $parsedDevLogs) {
-            try { & $devLogScript $p.file $p.target $p.desc | Out-Null }
+            try {
+                if ($branch) { & $devLogScript $p.file $p.target $p.desc -Branch $branch | Out-Null }
+                else { & $devLogScript $p.file $p.target $p.desc | Out-Null }
+            }
             catch { $entryFails += "$($p.file): $_" }
         }
         if ($entryFails.Count -gt 0) { throw ($entryFails -join ' | ') }
@@ -314,7 +331,7 @@ if (-not $SkipCatalogSync) {
         $hookLeaf = Split-Path $hookScript -Leaf
         Step "post-close $hookLeaf" {
             if (-not (Test-Path -LiteralPath $hookPath)) { throw "hook script not found: $hookPath" }
-            & $pwshExe -File $hookPath @hookArgs | Out-Null
+            & $pwshExe -NoProfile -File $hookPath @hookArgs | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "$hookLeaf exited $LASTEXITCODE" }
         }
     }
@@ -328,8 +345,10 @@ if ($failedSteps.Count -gt 0) {
     Write-Host "close-and-log: $($failedSteps.Count) step(s) FAILED in $([math]::Round($totalSw.Elapsed.TotalSeconds, 1)) s" -ForegroundColor Red
     Write-Host "  applied: $doneLabel" -ForegroundColor DarkGray
     foreach ($f in $failedSteps) { Write-Host "  FAILED:  $f" -ForegroundColor Red }
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
     exit 1
 }
 
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 Write-Host "Done in $([math]::Round($totalSw.Elapsed.TotalSeconds, 1)) s" -ForegroundColor Green
 exit 0

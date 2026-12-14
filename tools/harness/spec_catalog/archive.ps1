@@ -60,12 +60,16 @@ param(
 # terminating errors that abort the script before reaching `exit 1`. The trap
 # below converts any such terminating error into a proper exit-1 contract,
 # so callers can rely on $LASTEXITCODE.
+$cmdTimer = $null
 trap {
+    if ($null -ne $cmdTimer) { Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1 }
     Write-Host $_ -ForegroundColor Red
     exit 1
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$cmdTimer = Start-SzaCommandTiming -Command 'archive'
+Repair-PendingOverviewRefresh
 
 $ids = @($Id | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 if ($ids.Count -eq 0) { throw "No id given (-Id must carry at least one S#### id)." }
@@ -352,5 +356,6 @@ if ($ids.Count -gt 1) {
     if ($failed.Count -gt 0) { $tail += ' | FAILED: ' + ($failed -join ', ') }
     Write-Output ("ARCHIVED: $($archivedIds.Count) of $($ids.Count)$tail")
 }
-if ($failed.Count -gt 0) { exit 1 }
-exit 0
+$finalCode = if ($failed.Count -gt 0) { 1 } else { 0 }
+Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $finalCode
+exit $finalCode

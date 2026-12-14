@@ -1,13 +1,14 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Shared parsers and spec-note writers for re-checking BlockExternal tickets (CANONR-0381).
+    Shared parsers and spec-note writers for re-checking BlockExternal tickets (CANONR-0381, CANONR-0430).
 
 .DESCRIPTION
     Dot-sourced helper library for check-external-blocks.ps1. Extracts actionable external targets
     (microsoft/winget-pkgs pull requests, Microsoft Store Partner Center submissions, Google Play
-    release lifecycles) from a BlockExternal ticket's statusNote and repository release ledger, probes
-    them read-only (or via SZA_EXT_BLOCKS_STUB in tests), and records failure notes in the spec file.
+    release lifecycles, and Edge Add-ons listings) from a BlockExternal ticket's statusNote and
+    repository release ledger, probes them read-only (or via SZA_EXT_BLOCKS_STUB in tests), and
+    records actionable failure or approval notes in the spec file.
 #>
 
 . (Join-Path $PSScriptRoot '..\releases\_lib.ps1')
@@ -60,11 +61,46 @@ function Get-ExtVersionHint {
     return ''
 }
 
+function Compare-ExtVersion {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$A = '',
+        [AllowNull()][AllowEmptyString()][string]$B = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($A) -or [string]::IsNullOrWhiteSpace($B)) { return $null }
+    $ca = ConvertTo-RlVersionCore $A
+    $cb = ConvertTo-RlVersionCore $B
+    if ($ca -match '^\d+(?:\.\d+)*$' -and $cb -match '^\d+(?:\.\d+)*$') {
+        $pa = $ca.Split('.')
+        $pb = $cb.Split('.')
+        $max = [Math]::Max($pa.Length, $pb.Length)
+        for ($i = 0; $i -lt $max; $i++) {
+            $va = if ($i -lt $pa.Length) { [System.Numerics.BigInteger]::Parse($pa[$i]) } else { [System.Numerics.BigInteger]::Zero }
+            $vb = if ($i -lt $pb.Length) { [System.Numerics.BigInteger]::Parse($pb[$i]) } else { [System.Numerics.BigInteger]::Zero }
+            $c = $va.CompareTo($vb)
+            if ($c -ne 0) { return $c }
+        }
+        return 0
+    }
+    if ($ca -ceq $cb) { return 0 }
+    return $null
+}
+
+function Test-ExtPlayListingOnlyNote {
+    param([AllowNull()][AllowEmptyString()][string]$StatusNote = '')
+    if ([string]::IsNullOrWhiteSpace($StatusNote)) { return $false }
+    $hasListingCue = ($StatusNote -match '(?i)\b(?:listing\s+(?:text|update|metadata|change|review|localization|screenshot|graphic)|store\s+listing|metadata\s+(?:update|change|review)|data\s+safety|app\s+content|content\s+rating|age\s+rating|privacy\s+policy\s+declaration|declarations?)\b')
+    if (-not $hasListingCue) { return $false }
+    $hasBinaryCue = ($StatusNote -match '(?i)\b(?:aab|apk|versionCode|release\s+v?\d|resubmitted\s+release|production\s+\d{6,}|wear:production)\b')
+    return (-not $hasBinaryCue)
+}
+
 function Get-ExtBlockTargets {
     param(
         [AllowNull()][AllowEmptyString()][string]$StatusNote = '',
         [AllowNull()][AllowEmptyCollection()][object[]]$Channels = @(),
-        [AllowNull()][hashtable]$InFlightWingetPrs = @{}
+        [AllowNull()][hashtable]$InFlightWingetPrs = @{},
+        [AllowNull()][hashtable]$InFlightVersions = @{},
+        [AllowNull()][hashtable]$LiveVersions = @{}
     )
     $note = [string]$StatusNote
     if ([string]::IsNullOrWhiteSpace($note)) { return [object[]]@() }
@@ -150,6 +186,7 @@ function Get-ExtBlockTargets {
     # 3. Google Play review / policy waits
     $playUrlMatches = [regex]::Matches($note, '(?i)play\.google\.com/store/apps/details\?id=(?<id>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)')
     $hasPlayHint = ($playUrlMatches.Count -gt 0) -or ($note -match '(?i)\b(?:google\s+play|play\s+(?:console|store|review|policy|submission|publication|publishing))\b')
+    $playListingOnly = if ($hasPlayHint) { Test-ExtPlayListingOnlyNote -StatusNote $note } else { $false }
     if ($hasPlayHint) {
         $seenPlay = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($m in $playUrlMatches) {
@@ -180,6 +217,7 @@ function Get-ExtBlockTargets {
                             track       = $tr
                             ref         = "play:$appId ($tr)"
                             versionHint = $vh
+                            listingOnly = $playListingOnly
                         })
                 }
             }
@@ -204,8 +242,49 @@ function Get-ExtBlockTargets {
                             track       = $tr
                             ref         = "play:$appId ($tr)"
                             versionHint = $vh
+                            listingOnly = $playListingOnly
                         })
                 }
+            }
+        }
+    }
+
+    # 4. Microsoft Edge Add-ons submissions
+    $edgeUrlMatches = [regex]::Matches($note, '(?i)microsoftedge\.microsoft\.com/addons/(?:detail/(?:[^/\s]+/)?|getproductdetailsbycrxid/)(?<id>[a-p]{32})')
+    $hasEdgeHint = ($edgeUrlMatches.Count -gt 0) -or ($note -match '(?i)\b(?:edge\s+add-?ons?|microsoft\s+edge\s+(?:store|add-?ons?|extension|review|submission|certification|publish|publication)|edge\s+(?:store|extension)\s+(?:review|submission|certification|publish|publication))\b')
+    if (($edgeUrlMatches.Count -gt 0) -or (-not $isStagingWait -and $hasEdgeHint)) {
+        $seenEdge = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $addEdgeTarget = {
+            param([string]$EdgeId)
+            $eid = $EdgeId.ToLowerInvariant()
+            if ($eid -cmatch '^[a-p]{32}$' -and $seenEdge.Add($eid)) {
+                $tk = "edge:$eid"
+                $evh = $vh
+                if (-not $evh -and $null -ne $InFlightVersions -and $InFlightVersions.ContainsKey($tk)) {
+                    $evh = [string]$InFlightVersions[$tk]
+                }
+                $ebv = if ($null -ne $LiveVersions -and $LiveVersions.ContainsKey($tk)) { [string]$LiveVersions[$tk] } else { '' }
+                $targets.Add([pscustomobject]@{
+                        kind            = 'edge'
+                        key             = $tk
+                        edgeId          = $eid
+                        ref             = $tk
+                        versionHint     = $evh
+                        baselineVersion = $ebv
+                    })
+            }
+        }
+        foreach ($m in $edgeUrlMatches) {
+            & $addEdgeTarget $m.Groups['id'].Value
+        }
+        if ($seenEdge.Count -eq 0) {
+            foreach ($ch in @($Channels)) {
+                if ($null -eq $ch) { continue }
+                if ([string](Get-ExtProp $ch 'kind') -cne 'edge') { continue }
+                $spec = Get-ExtProp $ch 'spec'
+                $eid = [string](Get-ExtProp $spec 'id')
+                if (-not $eid) { $eid = [string](Get-ExtProp $ch 'id') }
+                if ($eid) { & $addEdgeTarget $eid }
             }
         }
     }
@@ -239,6 +318,25 @@ function Test-ExtStoreSubmissionAction {
                 -State $obsNote -Url $obsUrl `
                 -Reason "Partner Center submission failed ($obsNote, version $obsVer)")
     }
+    $live = @($obsList | Where-Object { [string](Get-ExtProp $_ 'state') -ceq 'live' })
+    if ($live.Count -gt 0) {
+        $obs = $live[0]
+        $obsVer = [string](Get-ExtProp $obs 'version')
+        $obsNote = [string](Get-ExtProp $obs 'note')
+        if (-not $obsNote) { $obsNote = 'Store status Published' }
+        $obsUrl = [string](Get-ExtProp $obs 'url')
+        if ($VersionHint -and $obsVer) {
+            $cmp = Compare-ExtVersion $obsVer $VersionHint
+            if (($null -ne $cmp -and $cmp -lt 0) -or ($null -eq $cmp -and -not (Test-RlVersionMatch $VersionHint $obsVer))) {
+                return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
+                        -State $obsNote -Url $obsUrl `
+                        -Reason "published Store version $obsVer does not match note version $VersionHint")
+            }
+        }
+        return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
+                -State $obsNote -Url $obsUrl `
+                -Reason "Partner Center submission published ($obsNote, version $obsVer; review passed)")
+    }
     $state = ''
     $url = ''
     if ($obsList.Count -gt 0) {
@@ -257,13 +355,36 @@ function Test-ExtPlayLifecycleAction {
         [Parameter(Mandatory)]$ProbeResult,
         [Parameter(Mandatory)][string]$AppId,
         [string]$Track = 'production',
-        [string]$VersionHint = ''
+        [string]$VersionHint = '',
+        [bool]$ListingOnly = $false
     )
     if (-not [bool](Get-ExtProp $ProbeResult 'ok')) {
+        $rawReason = [string](Get-ExtProp $ProbeResult 'reason')
+        $reason = if ($rawReason -match '(?i)quota|429|rate\s*limit') {
+            "no data - Play API quota exceeded ($rawReason)"
+        } else {
+            $rawReason
+        }
         return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
-                -Reason ([string](Get-ExtProp $ProbeResult 'reason')))
+                -State 'NO_DATA' -Reason $reason)
     }
-    $diags = @(Get-ExtProp $ProbeResult 'diagnostics' | Where-Object { $null -ne $_ -and [string](Get-ExtProp $_ 'kind') -ceq 'play-lifecycle' })
+    $allDiags = @(Get-ExtProp $ProbeResult 'diagnostics' | Where-Object { $null -ne $_ })
+    $diags = @($allDiags | Where-Object { [string](Get-ExtProp $_ 'kind') -ceq 'play-lifecycle' })
+    $gaps = @($allDiags | Where-Object { [string](Get-ExtProp $_ 'kind') -ceq 'play-gap' })
+    if ($diags.Count -eq 0) {
+        $reason = if ($gaps.Count -gt 0) {
+            "no data - $([string](Get-ExtProp $gaps[0] 'reason'))"
+        } else {
+            "no data - Google Play track '$Track' lists no releases (listing-only submissions do not appear in track lifecycle)"
+        }
+        return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                -State 'NO_DATA' -Reason $reason)
+    }
+    if ($ListingOnly) {
+        return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                -State 'NO_DATA' `
+                -Reason "no data - listing-only Google Play submissions do not appear in track '$Track' lifecycle; check Play Console Publishing overview")
+    }
     $pool = $diags
     if ($VersionHint -and $diags.Count -gt 0) {
         $matched = @($diags | Where-Object {
@@ -280,9 +401,80 @@ function Test-ExtPlayLifecycleAction {
                 -State 'NOT_APPROVED' `
                 -Reason "Google Play track '$Track' release '$rel' NOT_APPROVED (policy/review rejection)")
     }
+    $approvedNotPublished = @($pool | Where-Object { [string](Get-ExtProp $_ 'lifecycle') -ceq 'APPROVED_NOT_PUBLISHED' })
+    if ($approvedNotPublished.Count -gt 0 -and $inReview.Count -eq 0) {
+        $rel = [string](Get-ExtProp $approvedNotPublished[0] 'release')
+        return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
+                -State 'APPROVED_NOT_PUBLISHED' `
+                -Reason "Google Play track '$Track' release '$rel' APPROVED_NOT_PUBLISHED (approved under managed publishing; press Publish in Play Console)")
+    }
+    $published = @($pool | Where-Object { [string](Get-ExtProp $_ 'lifecycle') -ceq 'PUBLISHED' })
+    if ($VersionHint -and $inReview.Count -eq 0 -and $published.Count -gt 0) {
+        $matchedPub = @($published | Where-Object {
+                $rel = [string](Get-ExtProp $_ 'release')
+                if (-not $rel) { return $false }
+                if (Test-RlVersionMatch $VersionHint $rel) { return $true }
+                $cmp = Compare-ExtVersion $rel $VersionHint
+                return ($null -ne $cmp -and $cmp -ge 0)
+            })
+        if ($matchedPub.Count -gt 0) {
+            $rel = [string](Get-ExtProp $matchedPub[0] 'release')
+            return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
+                    -State 'PUBLISHED' `
+                    -Reason "Google Play track '$Track' release '$rel' PUBLISHED (review passed; verify/close ticket)")
+        }
+    }
     $state = if ($pool.Count -gt 0) { [string](Get-ExtProp $pool[0] 'lifecycle') } else { '' }
     return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
             -State $state -Reason "Google Play track '$Track' has no unmitigated NOT_APPROVED release")
+}
+
+function Test-ExtEdgeSubmissionAction {
+    param(
+        [Parameter(Mandatory)]$ProbeResult,
+        [Parameter(Mandatory)][string]$EdgeId,
+        [string]$VersionHint = '',
+        [string]$BaselineVersion = ''
+    )
+    if (-not [bool](Get-ExtProp $ProbeResult 'ok')) {
+        return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                -State 'NO_DATA' -Reason ([string](Get-ExtProp $ProbeResult 'reason')))
+    }
+    $obsList = @(Get-ExtProp $ProbeResult 'observed' | Where-Object { $null -ne $_ })
+    $live = @($obsList | Where-Object { [string](Get-ExtProp $_ 'state') -ceq 'live' })
+    if ($live.Count -eq 0) {
+        return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                -State 'NO_DATA' -Reason "edge:$EdgeId returned no live version")
+    }
+    $obs = $live[0]
+    $obsVer = [string](Get-ExtProp $obs 'version')
+    $obsUrl = [string](Get-ExtProp $obs 'url')
+    if (-not $obsUrl) { $obsUrl = "https://microsoftedge.microsoft.com/addons/detail/$EdgeId" }
+    if ($VersionHint) {
+        $cmp = Compare-ExtVersion $obsVer $VersionHint
+        if ((Test-RlVersionMatch $VersionHint $obsVer) -or ($null -ne $cmp -and $cmp -ge 0)) {
+            return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
+                    -State "Published $obsVer" -Url $obsUrl `
+                    -Reason "Edge Add-ons listing live at version $obsVer (matches/exceeds $VersionHint; review passed)")
+        }
+        return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
+                -State "live $obsVer" -Url $obsUrl `
+                -Reason "Edge Add-ons live version $obsVer is older than note version $VersionHint")
+    }
+    if ($BaselineVersion) {
+        $cmp = Compare-ExtVersion $obsVer $BaselineVersion
+        if ($null -ne $cmp -and $cmp -gt 0) {
+            return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
+                    -State "Published $obsVer" -Url $obsUrl `
+                    -Reason "Edge Add-ons listing advanced to live version $obsVer (was $BaselineVersion; review passed)")
+        }
+        return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
+                -State "live $obsVer" -Url $obsUrl `
+                -Reason "Edge Add-ons live version $obsVer unchanged from recorded live version $BaselineVersion")
+    }
+    return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
+            -State "Published $obsVer" -Url $obsUrl `
+            -Reason "Edge Add-ons listing live at version $obsVer (review passed; verify/close ticket)")
 }
 
 function Invoke-ExtBlockProbe {
@@ -299,12 +491,12 @@ function Invoke-ExtBlockProbe {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
                     -Reason "no stub for $($Target.key)")
         }
-        if ((Test-RlHasProp $stub 'ok') -and -not [bool](Get-ExtProp $stub 'ok')) {
-            return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
-                    -Reason ([string](Get-ExtProp $stub 'reason')))
-        }
         switch ($Target.kind) {
             'winget-pr' {
+                if ((Test-RlHasProp $stub 'ok') -and -not [bool](Get-ExtProp $stub 'ok')) {
+                    return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                            -Reason ([string](Get-ExtProp $stub 'reason')))
+                }
                 $rawJson = if (Test-RlHasProp $stub 'rawJson') { [string](Get-ExtProp $stub 'rawJson') } else { ConvertTo-Json -InputObject $stub -Compress -Depth 6 }
                 return (ConvertFrom-RlWingetPrState -Json $rawJson -PrNumber ([int]$Target.pr))
             }
@@ -331,7 +523,27 @@ function Invoke-ExtBlockProbe {
                     $diags = @(@(Get-ExtProp $stub 'diagnostics') | Where-Object { $null -ne $_ })
                     $pr = New-RlProbeResult -Ok $okVal -Reason ([string](Get-ExtProp $stub 'reason')) -Diagnostics $diags
                 }
-                return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint))
+                return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint) -ListingOnly ([bool](Get-ExtProp $Target 'listingOnly')))
+            }
+            'edge' {
+                if (Test-RlHasProp $stub 'raw') {
+                    $pr = ConvertFrom-RlEdgeDetails -Json ([string](Get-ExtProp $stub 'raw')) -Id ([string]$Target.edgeId)
+                } elseif (Test-RlHasProp $stub 'version') {
+                    $v = [string](Get-ExtProp $stub 'version')
+                    $u = [string](Get-ExtProp $stub 'url')
+                    if (-not $u) { $u = "https://microsoftedge.microsoft.com/addons/detail/$($Target.edgeId)" }
+                    $obs = if ($v) { @(New-RlObservation -Version $v -State 'live' -Url $u) } else { @() }
+                    $pr = New-RlProbeResult -Ok $true -Observed $obs
+                } else {
+                    $obs = @(@(Get-ExtProp $stub 'observed') | Where-Object { $null -ne $_ } | ForEach-Object {
+                            New-RlObservation -Version ([string](Get-ExtProp $_ 'version')) -State ([string](Get-ExtProp $_ 'state')) `
+                                -At ([string](Get-ExtProp $_ 'at')) -Ref ([string](Get-ExtProp $_ 'ref')) -Url ([string](Get-ExtProp $_ 'url')) `
+                                -Note ([string](Get-ExtProp $_ 'note')) -Track ([string](Get-ExtProp $_ 'track')) -Rollout (Get-ExtProp $_ 'rollout')
+                        })
+                    $okVal = if (Test-RlHasProp $stub 'ok') { [bool](Get-ExtProp $stub 'ok') } else { $true }
+                    $pr = New-RlProbeResult -Ok $okVal -Reason ([string](Get-ExtProp $stub 'reason')) -Observed $obs
+                }
+                return (Test-ExtEdgeSubmissionAction -ProbeResult $pr -EdgeId ([string]$Target.edgeId) -VersionHint ([string]$Target.versionHint) -BaselineVersion ([string](Get-ExtProp $Target 'baselineVersion')))
             }
             default {
                 return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
@@ -350,7 +562,11 @@ function Invoke-ExtBlockProbe {
         }
         'play' {
             $pr = Invoke-RlProbePlayLifecycle -Spec ([pscustomobject]@{ id = [string]$Target.appId; track = [string]$Target.track })
-            return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint))
+            return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint) -ListingOnly ([bool](Get-ExtProp $Target 'listingOnly')))
+        }
+        'edge' {
+            $pr = Invoke-RlProbeEdge -Spec ([pscustomobject]@{ id = [string]$Target.edgeId })
+            return (Test-ExtEdgeSubmissionAction -ProbeResult $pr -EdgeId ([string]$Target.edgeId) -VersionHint ([string]$Target.versionHint) -BaselineVersion ([string](Get-ExtProp $Target 'baselineVersion')))
         }
         default {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `

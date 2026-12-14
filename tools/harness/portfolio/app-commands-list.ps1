@@ -26,6 +26,9 @@
         MISSING  <key>  <path>                                      the registered folder is not there
     An OK product's command lines are indented under it:
             <verb>  risk=<class>  coldStart=<mode>  <summary>
+    If the manifest also declares `families` (groups of operations that run by their own grammar), each family
+    follows indented under the commands:
+            family <name>  help=<help>  <summary>
     A risk or coldStart the manifest does not state prints as `unknown` - which is never `safe`, so a caller that
     needs the person's setting for every class but `safe` (APP-COMMANDS rule 13) errs the cautious way.
     A verb is listed by its canonical name; aliases and the other members are in the manifest itself.
@@ -39,8 +42,8 @@
     The <m> of the result line counts the manifests that parse, a second program of one repository included.
 
     -Json prints the same records as one JSON array - repo, program ('' for the main manifest), state, path,
-    product, exe, cliVersion, schemaVersion, reason, commands[] (name, summary, risk, coldStart) - and no result
-    line; an empty set prints [].
+    product, exe, cliVersion, schemaVersion, reason, commands[] (name, summary, risk, coldStart),
+    families[] (name, summary, exe, help) - and no result line; an empty set prints [].
 
     Exit codes: 0 listed (an empty list, an invalid manifest and a missing folder are reports, not gates); 2 bad
     invocation or an unknown project.
@@ -103,7 +106,7 @@ function Get-AppManifestFiles([string] $Root) {
 # none | invalid | ok. Never throws.
 $script:ManifestLimit = 1MB
 function Read-AppManifest([string] $file) {
-    $res = [ordered]@{ state = 'none'; reason = ''; product = ''; exe = ''; cliVersion = ''; schemaVersion = $null; commands = @() }
+    $res = [ordered]@{ state = 'none'; reason = ''; product = ''; exe = ''; cliVersion = ''; schemaVersion = $null; commands = @(); families = @() }
     if (-not [IO.File]::Exists($file)) { return $res }
     $bad = { param($why) $res.state = 'invalid'; $res.reason = $why; return $res }
     try {
@@ -137,12 +140,28 @@ function Read-AppManifest([string] $file) {
                 coldStart = (Get-FlatOrUnknown (Get-PqValue $c 'coldStart'))
             })
     }
+    $famOut = [Collections.Generic.List[object]]::new()
+    $famProp = $doc.PSObject.Properties['families']
+    if ($null -ne $famProp -and $null -ne $famProp.Value -and $famProp.Value -is [array]) {
+        foreach ($f in $famProp.Value) {
+            if (-not (Test-PqObjectValue $f)) { continue }
+            $fname = ConvertTo-FlatText (Get-PqValue $f 'name')
+            if (-not $fname) { continue }
+            $famOut.Add([pscustomobject][ordered]@{
+                    name = $fname
+                    summary = (ConvertTo-FlatText (Get-PqValue $f 'summary'))
+                    exe = (ConvertTo-FlatText (Get-PqValue $f 'exe'))
+                    help = (ConvertTo-FlatText (Get-PqValue $f 'help'))
+                })
+        }
+    }
     $res.state = 'ok'
     $res.schemaVersion = [int]$sv
     $res.product = ConvertTo-FlatText (Get-PqValue $doc 'product')
     $res.exe = ConvertTo-FlatText (Get-PqValue $doc 'exe')
     $res.cliVersion = ConvertTo-FlatText (Get-PqValue $doc 'cliVersion')
     $res.commands = $out.ToArray()
+    $res.families = $famOut.ToArray()
     return $res
 }
 
@@ -183,7 +202,7 @@ else {
 # ---- gather ----
 $records = [Collections.Generic.List[object]]::new()
 foreach ($s in @($scope | Sort-Object -Property { $_.rank })) {
-    $new = { param([string] $program) [ordered]@{ repo = $s.key; program = $program; state = 'none'; path = $s.root; product = ''; exe = ''; cliVersion = ''; schemaVersion = $null; reason = ''; commands = @() } }
+    $new = { param([string] $program) [ordered]@{ repo = $s.key; program = $program; state = 'none'; path = $s.root; product = ''; exe = ''; cliVersion = ''; schemaVersion = $null; reason = ''; commands = @(); families = @() } }
     if ([string]::IsNullOrWhiteSpace($s.root) -or -not [IO.Directory]::Exists($s.root)) {
         $rec = & $new ''
         $rec.state = 'missing'
@@ -196,7 +215,7 @@ foreach ($s in @($scope | Sort-Object -Property { $_.rank })) {
     foreach ($f in $files) {
         $rec = & $new ([string]$f.program)
         $m = Read-AppManifest ([string]$f.file)
-        foreach ($k in @('state', 'reason', 'product', 'exe', 'cliVersion', 'schemaVersion', 'commands')) { $rec[$k] = $m[$k] }
+        foreach ($k in @('state', 'reason', 'product', 'exe', 'cliVersion', 'schemaVersion', 'commands', 'families')) { $rec[$k] = $m[$k] }
         $records.Add([pscustomobject]$rec)
     }
 }
@@ -219,6 +238,10 @@ foreach ($r in $records) {
             Write-Host ("OK       {0}  {1}  {2}  {3} command(s)" -f $label, $name, $cli, @($r.commands).Count)
             foreach ($c in @($r.commands)) {
                 Write-Host ("    {0}  risk={1}  coldStart={2}  {3}" -f $c.name, $c.risk, $c.coldStart, $c.summary)
+            }
+            foreach ($fam in @($r.families)) {
+                $helpPart = if ($fam.help) { "help=$($fam.help)" } else { 'help=unknown' }
+                Write-Host ("    family {0}  {1}  {2}" -f $fam.name, $helpPart, $fam.summary)
             }
         }
         'none' { Write-Host ("NONE     {0}" -f $label) }

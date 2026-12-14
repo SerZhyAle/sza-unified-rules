@@ -2,19 +2,21 @@
 <#
 .SYNOPSIS
     Re-check BlockExternal tickets waiting on winget-pkgs PRs, Microsoft Store Partner Center
-    submissions, or Google Play review, and return actionable failures to Partial.
+    submissions, Google Play review, or Edge Add-ons review, and return actionable outcomes to Partial.
 
 .DESCRIPTION
     Scans BlockExternal tickets in the repository (or all registered portfolio repositories with
     -AllRepos), inspects referenced winget-pkgs PRs (via gh pr view --json state,labels,url,title),
-    Microsoft Store submissions (via msstore submission get), and Google Play track lifecycles
-    (via edit-free GET tracks/<track>/releases), and moves any ticket whose external party now
-    requires author action (Needs-Author-Feedback, Validation-*-Failed/-Error, CLOSED unmerged PR,
-    Partner Center *Failed, or Play NOT_APPROVED) to Partial with the failure recorded in its spec
-    and statusNote.
+    Microsoft Store submissions (via msstore submission get), Google Play track lifecycles
+    (via edit-free GET tracks/<track>/releases), and Edge Add-ons public product details, and moves
+    any ticket whose external party now requires author action (Needs-Author-Feedback,
+    Validation-*-Failed/-Error, CLOSED unmerged PR, Partner Center *Failed or Published, Play
+    NOT_APPROVED, APPROVED_NOT_PUBLISHED, or matching PUBLISHED, or Edge Add-ons live version) to
+    Partial with the finding recorded in its spec and statusNote. Play quota-exceeded, empty
+    lifecycle, or listing-only submissions report as unverified (no data) rather than waiting.
 
     Set SZA_EXT_BLOCKS_STUB to a JSON file mapping target keys ("winget:<n>", "msstore:<id>",
-    "play:<appId>/<track>") to stub responses for offline testing.
+    "play:<appId>/<track>", "edge:<crxId>") to stub responses for offline testing.
 
     Exit codes: 0 = done (including nothing actionable or unverified targets); 1 = at least one
     ticket update was refused or failed; 2 = bad invocation or unknown ticket id.
@@ -126,20 +128,53 @@ foreach ($r in (Get-EbRegistry)) {
     if ((ConvertTo-EbPathKey $r.path) -eq $selfKeyNorm) { $selfKey = $r.key; break }
 }
 
-# Load release ledger channels & in-flight winget PR refs (best-effort; absent ledger is normal).
+# Load release ledger channels & in-flight/live context (best-effort; absent ledger is normal).
 $channels = @()
 $inFlightWingetPrs = @{}
+$inFlightVersions = @{}
+$liveVersions = @{}
 try {
     $rlDir = Resolve-RlDirForRepo $selfRoot
     $chRead = Read-RlChannels $rlDir
     if ($chRead.exists -and $chRead.errors.Count -eq 0) {
         $channels = @($chRead.channels)
+        $channelByKey = @{}
+        foreach ($ch in $channels) {
+            if ($null -ne $ch -and [string](Get-ExtProp $ch 'key')) { $channelByKey[[string](Get-ExtProp $ch 'key')] = $ch }
+        }
         $snap = Get-RlSnapshot $rlDir -ChannelsOnly
         foreach ($c in @($snap.channels)) {
-            if ([string](Get-ExtProp $c 'kind') -cne 'winget') { continue }
-            foreach ($f in @(Get-ExtProp $c 'inFlight')) {
-                $refText = [string](Get-ExtProp $f 'ref')
-                if ($refText -match '^PR#(\d+)$') { $inFlightWingetPrs[$Matches[1]] = $f }
+            $ck = [string](Get-ExtProp $c 'kind')
+            if ($ck -ceq 'winget') {
+                foreach ($f in @(Get-ExtProp $c 'inFlight')) {
+                    $refText = [string](Get-ExtProp $f 'ref')
+                    if ($refText -match '^PR#(\d+)$') { $inFlightWingetPrs[$Matches[1]] = $f }
+                }
+            } elseif ($ck -in @('edge', 'msstore')) {
+                $chDef = $channelByKey[[string](Get-ExtProp $c 'key')]
+                $spec = if ($null -ne $chDef) { Get-ExtProp $chDef 'spec' } else { $null }
+                $targetKey = ''
+                if ($ck -ceq 'edge') {
+                    $eid = [string](Get-ExtProp $spec 'id')
+                    if (-not $eid -and $null -ne $chDef) { $eid = [string](Get-ExtProp $chDef 'id') }
+                    if ($eid) { $targetKey = "edge:$($eid.ToLowerInvariant())" }
+                } else {
+                    $sid = [string](Get-ExtProp $spec 'storeId')
+                    if (-not $sid -and $null -ne $chDef) { $sid = [string](Get-ExtProp $chDef 'storeId') }
+                    if ($sid) { $targetKey = "msstore:$sid" }
+                }
+                if ($targetKey) {
+                    $fl = @(Get-ExtProp $c 'inFlight')
+                    if ($fl.Count -gt 0) {
+                        $fv = [string](Get-ExtProp $fl[0] 'version')
+                        if ($fv) { $inFlightVersions[$targetKey] = $fv }
+                    }
+                    $lv = Get-ExtProp $c 'live'
+                    if ($null -ne $lv) {
+                        $lver = [string](Get-ExtProp $lv 'version')
+                        if ($lver) { $liveVersions[$targetKey] = $lver }
+                    }
+                }
             }
         }
     }
@@ -189,7 +224,7 @@ $updateScript = Join-Path $PSScriptRoot 'update.ps1'
 foreach ($rec in $recordsToCheck) {
     $tid = [string]$rec.id
     $note = [string](Get-ExtProp $rec 'statusNote')
-    $targets = @(Get-ExtBlockTargets -StatusNote $note -Channels $channels -InFlightWingetPrs $inFlightWingetPrs)
+    $targets = @(Get-ExtBlockTargets -StatusNote $note -Channels $channels -InFlightWingetPrs $inFlightWingetPrs -InFlightVersions $inFlightVersions -LiveVersions $liveVersions)
     if ($targets.Count -eq 0) {
         $entry = [pscustomobject]@{
             repo         = $selfKey
@@ -198,10 +233,10 @@ foreach ($rec in $recordsToCheck) {
             action       = 'skipped'
             targetStatus = 'BlockExternal'
             targets      = [object[]]@()
-            reason       = 'no checkable winget, Store, or Play target in statusNote'
+            reason       = 'no checkable winget, Store, Play, or Edge target in statusNote'
         }
         $results.Add($entry)
-        Write-EbLine "$tid skipped: no checkable winget/Store/Play target." 'Gray'
+        Write-EbLine "$tid skipped: no checkable winget/Store/Play/Edge target." 'Gray'
         continue
     }
 
@@ -313,8 +348,9 @@ foreach ($rec in $recordsToCheck) {
                 reason       = $msg
             })
         Write-EbLine "$tid merged ($msg); left BlockExternal for closure/verification." 'Cyan'
-    } elseif ($unverifiedItems.Count -gt 0 -and $waitingItems.Count -eq 0) {
-        $msg = (@($unverifiedItems | ForEach-Object { $_.reason }) -join '; ')
+    } elseif ($unverifiedItems.Count -gt 0) {
+        $msg = (@($probeRows | ForEach-Object { $_.reason }) -join '; ')
+        $isNoData = @($unverifiedItems | Where-Object { ([string]$_.state -ceq 'NO_DATA') -or ([string]$_.reason -match '(?i)\bno data\b|quota') }).Count -gt 0
         $results.Add([pscustomobject]@{
                 repo         = $selfKey
                 id           = $tid
@@ -324,7 +360,8 @@ foreach ($rec in $recordsToCheck) {
                 targets      = [object[]]$probeRows.ToArray()
                 reason       = $msg
             })
-        Write-EbLine "$tid unverified ($msg)." 'Yellow'
+        if ($isNoData) { Write-EbLine "$tid no data ($msg)." 'Yellow' }
+        else { Write-EbLine "$tid unverified ($msg)." 'Yellow' }
     } else {
         $msg = (@($probeRows | ForEach-Object { $_.reason }) -join '; ')
         $results.Add([pscustomobject]@{

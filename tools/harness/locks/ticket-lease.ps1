@@ -749,8 +749,7 @@ function Sync-LeaseQueueVisibility {
     $queueScript = Get-SzaHarnessScript 'spec_catalog/release-queue.ps1'
     if ([string]::IsNullOrWhiteSpace($queueScript) -or -not [System.IO.File]::Exists($queueScript)) { return }
     try {
-        $pwshExe = (Get-Process -Id $PID).Path
-        & $pwshExe -NoProfile -File $queueScript -SyncLeases *> $null
+        & { Set-StrictMode -Off; & $queueScript -SyncLeases *> $null }
     } catch { }
 }
 

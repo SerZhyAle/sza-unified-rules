@@ -80,6 +80,9 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   it, and the researched reversible answer is taken and recorded under `### Assumed` like any other.
 - **Push back once, then obey.** If the owner's call looks wrong, argue the case once with evidence;
   if they hold, execute their decision cleanly.
+- **Own programs first.** Prefer the owner's installed CLIs (`filedo`, Share Manager, CyrFlip, agent-client)
+  over system commands or ad-hoc scripts whenever they cover the step; record repeated gaps as approval-gated
+  specifications ([OWN_PROGRAMS_FIRST.md](OWN_PROGRAMS_FIRST.md)).
 
 ## 2. Evidence over confidence
 
