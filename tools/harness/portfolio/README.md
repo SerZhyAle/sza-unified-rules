@@ -693,10 +693,13 @@ A full agent is not a spent one (TASK-FLOW 0.57). An agent record may carry `cos
 `metered`) and `spilloverFromMaxParallel` (true or false; without it, false for `metered` and true otherwise). An agent
 whose flag is false never takes a ticket that an agent before it in `agentOrder` would take but for its `maxParallel`:
 it is passed over (`agent.fallback` why `spilloverRefused`) and the ticket waits for the busy agent's slot, checked
-again every 30 seconds - unless another agent of the order is free for other work, in which case the worker takes the
-next ticket. A held agent, a stopped one, or one whose level, ceiling or pipeline form keeps it from the ticket hands
-the ticket on as before, so a spent provider still falls through to the next one at once. The worker's line names the
-wait: `claude: no spillover while gemini at maxParallel`.
+again every 5 seconds (TASK-FLOW 0.65) - unless another agent of the order is free for other work, in which case the
+worker takes the next ticket. While waiting for a busy provider's slot, the worker records its wait note (`waitAgent`,
+`waitAgents`, `waitSince`) in `run\worker-<k>.json` and prints its queue position (`waiting for a gemini slot, first in
+line`). When a slot frees, the worker finishing a pass gives way once for up to 15 seconds if a live, unstopped,
+unassigned worker has waited longer, so the longest waiter takes the freed slot first. A held agent, a stopped one, or
+one whose level, ceiling or pipeline form keeps it from the ticket hands the ticket on as before, so a spent provider
+still falls through to the next one at once.
 
 ### Grades, routes and the rater
 
@@ -898,7 +901,7 @@ The portfolio root is `SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`.
 | `repos.json` | the registry: repositories, `enabled`, `permissionMode`, `maxWorkers`, `pollSeconds`; a repository's `aliases` are the further names a phone ticket without a project is filed by ([INBOX-PACKET.md](docs/INBOX-PACKET.md) section 2.1.1) |
 | `STOP`, `STOP-worker__<n>`, `STOP-repo__<key>`, `STOP-agent__<name>`, `STOP-ticket__<key>__<id>` | present while a stop is requested, for everything or for one target; the level is in the file |
 | `PAUSE` | present while `pq pause` is in force |
-| `run\worker-<k>.json` | one live worker: pid, repository, ticket, agent, since |
+| `run\worker-<k>.json` | one live worker: pid, repository, ticket, agent, since, and optional busy-provider wait note (`waitAgent`, `waitAgents`, `waitSince`) |
 | `run\pass-sessions.json` | the newest 200 session ids `pq`'s own passes ran under, so their transcripts are not taken for yours |
 | `resources\<build\|emulator>\<key>__<id>.json` | a build or emulator token and who holds it |
 | `holds\<agent>.json` | an agent other than Claude held after a spent usage limit; delete the file to give it work again at once |

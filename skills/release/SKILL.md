@@ -225,6 +225,14 @@ fresh, and a debug build never substitutes. A failure or an unrun walk blocks up
 
 Before that walk, run [check-gson-keep.ps1](../../tools/check-gson-keep.ps1) (`pwsh -NoProfile -File <root>/tools/check-gson-keep.ps1 -Root <repo>`) on every Android repo: exit 1 means a module declares Gson below 2.11 (no consumer ProGuard rules), uses `TypeToken` and keeps it in no rules file, so R8 would strip its generic signatures; it blocks upload.
 
+When the release offers an APK anywhere but Google Play (a GitHub Release asset included), run
+[check-android-registration.ps1](../../tools/check-android-registration.ps1) (`pwsh -NoProfile -File <root>/tools/check-android-registration.ps1 -Apk <files or folder> -Record <the product's Play record>`)
+on the exact signed files **before the tag**. It requires each package name and signing key as a pair read as Verified in
+Play Console > Android developer verification; "Registered" beside the package name is not that proof. Exit 1 or 2
+blocks the offer until the key is added and the pair recorded
+([steps](../store-publish/references/google-play.md#9-an-apk-offered-outside-google-play---android-developer-verification)).
+Where only CI signs the files, judge the last published APK before the tag and the new one right after it.
+
 Handle environment blockers the gate itself trips on (a running tray app can lock the output exe and kill the
 build) - and restore what you stopped.
 
@@ -390,6 +398,8 @@ Release's asset URL and SHA256:
    [API release procedure](../store-publish/references/google-play.md#7-publishing-a-release-through-the-api).
    One release train is one review submission per application id: phone, Wear and listing changes ship in one edit and
    one commit, never as several submissions in a row (the procedure's opening section says why).
+   An APK goes to SourceForge, a forum, another store or a site only after the Phase 2 registration check passed on that
+   same file.
 5. **Site publish**, if the repo serves one - see [feature-to-site](../feature-to-site/SKILL.md).
 
 Cross-cutting: if the artifact bundles third-party binaries, `THIRD-PARTY-NOTICES.txt` must be **inside every
@@ -457,6 +467,9 @@ A release is not done until it is proven live.
       screen-and-state list, fresh-vs-carried section diff reasons recorded, plus the
       [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) full-description parity check across
       every listing language).
+- [ ] Every APK offered outside Google Play passed
+      [check-android-registration.ps1](../../tools/check-android-registration.ps1): package name and signing key recorded
+      as a Verified pair (`n/a` with no such APK).
 - [ ] Coverage gate: no regression, or an explicit owner decision recorded.
 - [ ] Contract gate: PASS, WARN with its warnings named, `n/a` with its reason, or UNVERIFIED with the owner's
       decision recorded - never a FAIL shipped.

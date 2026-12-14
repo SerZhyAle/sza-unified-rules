@@ -607,7 +607,7 @@ if ($isBatch) {
             $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
             if ($sync.timedOut -or $sync.code -ne 0) { Write-Host "pq: sync after batch reported a problem: $($sync.text.Trim())" }
         } else {
-            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
+            if ($null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
             $qp = Get-PqQueuePath $registry
             if ([IO.File]::Exists($qp)) {
                 foreach ($rt in ($registeredTargets | Sort-Object key -Unique)) {

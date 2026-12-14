@@ -17,6 +17,9 @@
 #  12. Non-Wear repo -> exit 0 (N/A), malformed XML -> exit 2, -Help -> exit 0, and -Json output shape check.
 #  13. CANONR-0385: Play Store app link alone exempts companion watch face (trailing period isolates next sentence; non-Play URL still fails over-claim:watchface).
 #  14. CANONR-0385: Arabic definite article and proclitics ("المربعات", "البطاقات", "والمربعات") satisfy TilePatterns.ar while "مربع الحوار" does not.
+#  15. CANONR-0443: publishing/play/listing/<locale>/listing.json is found without -ListingPath -> exit 0 with every locale;
+#      a tile named only in shortDescription fails that locale alone, discovered or passed with -ListingPath.
+#  16. CANONR-0443: listing.json that does not parse or has no fullDescription -> exit 2 naming the file.
 #
 # Touches: throwaway repositories under $env:TEMP (removed unless -KeepScratch).
 
@@ -350,6 +353,38 @@ Plain Wear OS companion app on your wrist.
     Write-RepoFile $c14c 'docs/play/PLAY_LISTING-ar.md' (New-ListingMd -Full "على ساعتك`nيعرض تطبيق Wear OS مربع الحوار فقط.")
     $r14c = Invoke-Gate -Root $c14c
     Assert-True ($r14a.ExitCode -eq 0 -and $r14b.ExitCode -eq 0 -and $r14c.ExitCode -eq 1 -and $r14c.Data.targets[0].Violations[0].Rule -eq 'missing-surface') 'Case 14: Arabic definite article and proclitics match tile while dialog phrase does not' "a=$($r14a.ExitCode) b=$($r14b.ExitCode) c=$($r14c.ExitCode)"
+
+    # 15. CANONR-0443: publishing/play/listing/<locale>/listing.json is discovered, and only fullDescription is judged
+    $newListingJson = {
+        param([string]$Short, [string]$Full)
+        [ordered]@{ title = 'Demo'; shortDescription = $Short; fullDescription = $Full } | ConvertTo-Json
+    }
+    $c15a = Join-Path $scratchRoot 'case15a'
+    Write-RepoFile $c15a 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c15a 'publishing/play/listing/en-US/listing.json' (& $newListingJson 'A game.' "A puzzle game.`n`nFeatures:`n- Optional Wear OS tile.")
+    Write-RepoFile $c15a 'publishing/play/listing/ru-RU/listing.json' (& $newListingJson 'Игра.' "Логическая игра.`n`nВозможности:`n- Плитка для Wear OS.")
+    Write-RepoFile $c15a 'publishing/play/listing/uk/listing.json' (& $newListingJson 'Гра.' "Логічна гра.`n`nМожливості:`n- Плитка для Wear OS.")
+    $r15a = Invoke-Gate -Root $c15a
+    $c15b = Join-Path $scratchRoot 'case15b'
+    Write-RepoFile $c15b 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c15b 'publishing/play/listing/en-US/listing.json' (& $newListingJson 'A game.' 'A puzzle game with a Wear OS tile.')
+    Write-RepoFile $c15b 'publishing/play/listing/de-DE/listing.json' (& $newListingJson 'Spiel mit Wear OS Kachel.' 'Ein Denkspiel.')
+    $r15b = Invoke-Gate -Root $c15b
+    $r15c = Invoke-Gate -Root $c15b -ListingPath @((Join-Path $c15b 'publishing/play/listing/de-DE/listing.json'))
+    $c15bLocales = @($r15b.Data.targets[0].Violations | Select-Object -ExpandProperty Locale -Unique)
+    Assert-True ($r15a.ExitCode -eq 0 -and $r15a.Data.targets[0].LocaleCount -eq 3 -and $r15b.ExitCode -eq 1 -and ($c15bLocales -join ',') -eq 'de-DE' -and $r15c.ExitCode -eq 1 -and $r15c.Data.targets[0].Violations[0].Rule -eq 'missing-surface') 'Case 15: publishing/play/listing listing.json is discovered and judged by fullDescription only' "a=$($r15a.ExitCode)/$($r15a.Data.targets[0].LocaleCount) b=$($r15b.ExitCode)/$($c15bLocales -join ',') c=$($r15c.ExitCode)"
+
+    # 16. CANONR-0443: an unreadable listing.json is COULD NOT VERIFY, never a skipped language
+    $c16a = Join-Path $scratchRoot 'case16a'
+    Write-RepoFile $c16a 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c16a 'publishing/play/listing/en-US/listing.json' (& $newListingJson 'A game.' 'A puzzle game with a Wear OS tile.')
+    Write-RepoFile $c16a 'publishing/play/listing/uk/listing.json' '{ "fullDescription": '
+    $r16a = Invoke-Gate -Root $c16a
+    $c16b = Join-Path $scratchRoot 'case16b'
+    Write-RepoFile $c16b 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+    Write-RepoFile $c16b 'publishing/play/listing/uk/listing.json' '{ "title": "Demo" }'
+    $r16b = Invoke-Gate -Root $c16b
+    Assert-True ($r16a.ExitCode -eq 2 -and $r16a.Data.error -match 'Malformed JSON.*listing\.json' -and $r16b.ExitCode -eq 2 -and $r16b.Data.error -match 'listing\.json.*fullDescription') 'Case 16: malformed or incomplete listing.json gives exit 2 naming the file' "a=$($r16a.ExitCode) b=$($r16b.ExitCode)"
 }
 finally {
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratchRoot)) {

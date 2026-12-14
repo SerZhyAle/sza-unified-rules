@@ -176,7 +176,10 @@ listing) is the [store-publish skill's Google Play reference](../skills/store-pu
 
 **Sideload / direct APK** - the escape hatch for a flavor carrying capabilities a store would reject (broad
 overlay / accessibility / capture permissions): self-hosted APK off the site or GitHub, self-signed, its own
-(often gitignored) feature inventory. No review, so *you* own the safety and the honest-limitations copy.
+(often gitignored) feature inventory. No review, so *you* own the safety and the honest-limitations copy. Google still
+ties the file to the account: its `applicationId` **and** signing key must be a Verified pair under Android developer
+verification before it is offered on a site, GitHub, a forum or another store, and Play registers only its own app signing
+key ([the check and the steps](../skills/store-publish/references/google-play.md#9-an-apk-offered-outside-google-play---android-developer-verification)).
 **VR store (Meta Horizon / Quest)** - a VR flavor to the VR store; the store binds the listing identity to
 `applicationId`, and review is its own track, decoupled from the Play flavors' cadence. Run the store's own
 validator (Meta: `ovr-platform-util upload-quest-build --validate`) before every upload - it caught four

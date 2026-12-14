@@ -64,6 +64,8 @@ $script:PqFastFailureSeconds = 120
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\lib\complexity-grade.ps1')
 # Get-LimitLogTail: the lines of a pass log a limit and its reset time are read from (TASK-FLOW 0.50).
 . (Join-Path $PSScriptRoot '..\..\batch\_limit-tail.ps1')
+# Longest-waiter-first provider slot queue (TASK-FLOW 0.65; CANONR-0441).
+. (Join-Path $PSScriptRoot 'slot-wait.ps1')
 function Get-PqTicketLevelInfo {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
     $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; score = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }

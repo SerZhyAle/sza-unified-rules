@@ -7,6 +7,7 @@ Sections 0 to 6 cover what exists **before any bundle is uploaded**: the GitHub 
 Console app, the store settings, the listing, the form factors, and the notices to the family. Section 7 covers the
 Play Developer API upload and its review boundary; section 8 covers publishing a full release through Play Console in
 the owner's signed-in Chrome when no API publisher is used. Both release sections run only as part of an authorized release.
+Section 9 covers an APK offered anywhere else: its signing key must be registered with Android developer verification.
 
 First re-run: `streamsplayer_mob`, 2026-11-13. Three corrections from it are folded in below (S0060): what `.gitignore`
 hides, the tracked `PLAN/` and `docs/` prose, and a Pages site that answers before its landing exists.
@@ -506,3 +507,49 @@ console UI instead of guessing URLs, and read typed field values back before sav
   (`BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`, rule 5), never against a local build. R8
   horizontal/class merging can merge coroutine lambdas into unrelated classes, so record whether a real call path exists
   or only a merge artifact; like rule 11, treat the flag as cleared only after a fresh upload shows it gone.
+
+## 9. An APK offered outside Google Play - Android developer verification
+
+Applies to every signed APK that leaves for a GitHub Release, SourceForge, a forum, another store or the product's own
+site: phone, watch app and watch face, every flavor. Google registers an app as a pair - package name **and** signing
+key. "Registered" beside a package name in the console covers only the keys listed on its page, and Google Play adds only
+the app signing key by itself. An APK signed with the upload key or a release key of your own needs its own entry. On
+2026-12-14 all 17 package names of the account read Registered, and three of them had an APK, offered or ready to be, signed with a
+key that was not listed (CANONR-0440).
+
+1. **Run the check before the APK is offered.**
+   [check-android-registration.ps1](../../../tools/check-android-registration.ps1)
+   (`pwsh -NoProfile -File <root>/tools/check-android-registration.ps1 -Apk <file or folder> -Record <the product's Play record>`)
+   reads the package name (`aapt2 dump packagename`) and every signer certificate (`apksigner verify --print-certs`) of
+   the exact files to be offered, and requires each pair in the record. Exit 1 or 2 stops the offer on every channel.
+2. **On a missing pair, read the package's page**: Play Console > Manage account > Android developer verification > the
+   package (`https://play.google.com/console/u/0/developers/<account>/android-developer-verification/packages/<applicationId>`).
+   Compare the full SHA-256, never the package's own state.
+3. **When the key is not listed, add it**: Add key > SHA-256 fingerprint > Add key. It read "In review" and then "Verified"
+   within minutes on all three packages. The owner's go for the release covers this step for a package already on the
+   account. A package name new to the account binds there, so it takes the owner's yes like the create-app form.
+4. **When the console asks for proof**, it shows a snippet: build any APK with that application id, put the snippet into
+   `assets/adi-registration.properties`, sign it with the key in question and upload it on that page. The proof APK is
+   never distributed. `com.sza.fastmediasorter.photos` (2026-12-13) and the three keys of 2026-12-14 needed none.
+5. **Record the pair once the page reads Verified**, one line in the product's Play record with the full fingerprint, then
+   run the check again: `` | `<applicationId>` | `<SHA-256 with colons>` | Verified | <date read> | ``. A shortened
+   fingerprint does not count.
+
+Repeat it for a new application id, a new flavor suffix and a key change. A store that signs the file with its own key
+(Galaxy Store can) is checked on the file it serves, because that is the key to register.
+
+**Where the requirement reaches users** (read 2026-12-14; read the guide again before you rely on it): since 2026-09-30 in
+Brazil, Indonesia, Singapore and Thailand, for installs from Google Play, HONOR App Market, OPPO App Market, Samsung Galaxy
+Store, Palm Store, V-Appstore and GetApps. A direct download is not covered yet; in 2027 it covers every app on certified
+devices worldwide. The check blocks on every channel all the same: a file published today is still downloaded then. ADB
+installs need no registration. **Unverified:** what a device does with a registered package signed by an unlisted key, and
+how a key rotated with signature scheme v3 is judged.
+
+The rule is proposed to `GOOGLE-PLAY` (`PROPOSAL-2026-12-14-android-developer-verification.md`, pending). A live reading
+without a browser exists, the Android Developer ID Status API; it needs a Google Cloud project with an API key and is not
+set up here.
+
+Google's references: [the guide](https://developer.android.com/developer-verification/guides),
+[its FAQ](https://developer.android.com/developer-verification/guides/faq),
+[adding a key](https://support.google.com/googleplay/android-developer/answer/16762301) and
+[the Status API](https://developer.android.com/developer-verification/guides/check-registration-status).

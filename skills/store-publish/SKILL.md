@@ -93,6 +93,11 @@ The authoritative asset host and the precondition for winget.
 - Watch the run (`gh run watch`) and confirm green before moving on.
 - Verify the asset set: expected names and count, each with a `.sha256`.
 - **Re-hash the uploaded asset yourself.** A `.sha256` sidecar can go stale after a rebuild.
+- **An APK asset passes the registration check first** - here, and before SourceForge, a forum, another store or the
+  product's site: [check-android-registration.ps1](../../tools/check-android-registration.ps1) requires each APK's
+  package name and signing key as a Verified pair in the product's Play record. A package that reads "Registered" in
+  Play Console does not prove it. Exit 1 or 2 stops the offer; the console steps are in
+  [section 9 of the Google Play reference](references/google-play.md#9-an-apk-offered-outside-google-play---android-developer-verification).
 - `THIRD-PARTY-NOTICES.txt` must be **inside** the release zip when third-party binaries are bundled - not
   only inside the MSIX. Check the workflow's packaging step actually copies it.
 
@@ -153,7 +158,8 @@ of the run. The Pages workflow is [templates/github-pages.yml](../../templates/g
 public presence **before any bundle exists**. For a release, use [section 7 of that reference](references/google-play.md#7-publishing-a-release-through-the-api)
 for the API upload, track, declarations and review alongside the [release](../release/SKILL.md) gates, or
 [section 8](references/google-play.md#8-publishing-a-release-through-play-console-claude-in-chrome) when publishing
-through Play Console in the owner's signed-in Chrome.
+through Play Console in the owner's signed-in Chrome. An APK offered outside Google Play takes
+[section 9](references/google-play.md#9-an-apk-offered-outside-google-play---android-developer-verification).
 
 The seven rules that decide most outcomes:
 

@@ -1,6 +1,7 @@
 # The picker adapter: asks one repository's own authority for its head (TASK-FLOW rules 18, 22, 29 and 43; S0015 R2).
 #
-# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none.
+# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: $script: variables
+# named Pq*, in the script scope that loads this file - a script run in-process by a caller does not have them.
 # Everything here is read-only: the shipped picker runs with -NoDrift and never with its claim switch (a dispatcher
 # worker claims through the repository's own runner), in a child process whose environment alone carries
 # SZA_PROJECT_ROOT and from which every <NAME>_AGENT_ID and the starting agent's session variables are removed

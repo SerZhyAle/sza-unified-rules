@@ -88,6 +88,7 @@ function Get-PqWorkerFiles {
                 agent = [string](Get-PqValue $s 'agent' ''); key = $(if ($repo -and $ticket) { "${repo}:$ticket" } else { '' })
                 carry = [string](Get-PqValue $s 'drainCarry' ''); carryAgent = [string](Get-PqValue $s 'carryAgent' '')
                 since = [string](Get-PqValue $s 'since' '')
+                waitAgent = [string](Get-PqValue $s 'waitAgent' ''); waitSince = [string](Get-PqValue $s 'waitSince' '')
             })
     }
     return @($out)

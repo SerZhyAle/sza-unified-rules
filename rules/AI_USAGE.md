@@ -83,6 +83,10 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
 - **Own programs first.** Prefer the owner's installed CLIs (`filedo`, Share Manager, CyrFlip, agent-client)
   over system commands or ad-hoc scripts whenever they cover the step; record repeated gaps as approval-gated
   specifications ([OWN_PROGRAMS_FIRST.md](OWN_PROGRAMS_FIRST.md)).
+- **Phone-ask safety and rollout.** Never use phone-ask (`exchange ask` / `device ask`) for irreversible or
+  destructive actions, secrets or passwords, or granting permissions / turning on switches; use it first by
+  hand and in interactive sessions only - unattended ticket robots must not call it until after a month of
+  real-world experience and an explicit owner go ([OWN_PROGRAMS_FIRST.md](OWN_PROGRAMS_FIRST.md) §7).
 
 ## 2. Evidence over confidence
 

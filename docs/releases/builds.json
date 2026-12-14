@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1214.1",
-      "builtAt": "2026-12-14T02:56:36+01:00",
-      "note": "CANONR-0424, CANONR-0425, CANONR-0426, CANONR-0427, CANONR-0429, CANONR-0430, CANONR-0431, CANONR-0432, CANONR-0433, CANONR-0434, CANONR-0435: Approve open proposals and redeploy the canon"
+      "version": "2026.1214.2",
+      "builtAt": "2026-12-14T03:52:24+01:00",
+      "note": "CANONR-0436, CANONR-0437, CANONR-0438, CANONR-0439, CANONR-0440, CANONR-0441, CANONR-0443"
     }
   ]
 }

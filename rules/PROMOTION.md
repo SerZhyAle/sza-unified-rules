@@ -264,8 +264,9 @@ Read 2026-10-09; re-read before acting. **W** Windows desktop, **C** command-lin
 | Chocolatey community | W, C | automated checks plus human moderation, 35-day response window | per-release maintenance; take it only when cheaper managers are current |
 | SourceForge import | W, C, A | none | mirrors repository and releases unmodified; apply the integrity check |
 | AlternativeTo | W, C, A | verified account, moderation, English, "solve real problems" | our description names no competitor (§1 rule 4) - the site's own users link alternatives; no links in the description |
-| FossHub | W | contact form, no promise | adware-free by policy |
-| Softpedia, MajorGeeks | W | manual form / e-mail to editors | rules unread at source on 2026-10-09; read before acting |
+| FossHub | W | `/submit` form (not contact form), no promise | adware-free by policy; solo open-source maintainers free, commercial and team-backed projects $149 once after approval (read 2026-12-13, `/submit` and `/faq.html`) |
+| MajorGeeks | W | e-mail to editors | unchanged, no AI rule on the "About / Contact" page (read 2026-12-13) |
+| Softpedia | W | manual form, required "No AI-written code" box; **refuses apps where any code was written by LLMs** | **refused without submitting** for an AI-assisted product (§1 rule 5; read 2026-12-13, `/user/submit.shtml`) |
 | Softonic, Uptodown, FileHippo, CNET Download | W | - | **refused**: wrapper and bundling history; if found listed, ask for a direct link or removal |
 | F-Droid | A | FLOSS build from source, no Play Services, Firebase or proprietary trackers | anti-features are labels, not bans |
 | IzzyOnDroid | A | FOSS, signed APK, size cap, **refuses apps made in part with generative AI** | apply §1 rule 5: not submitted for an AI-assisted app |

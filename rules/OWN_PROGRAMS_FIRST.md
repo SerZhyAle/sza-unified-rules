@@ -76,3 +76,24 @@ support MCP can additionally connect the agent-client as a stdio MCP server once
 - **Count across agents:** run `python tools/count-own-programs.py --days 7` (or `--since YYYY-MM-DD`,
   `--json`) to report own-program vs system-tool calls by step kind and by agent across Claude Code, Codex,
   Gemini/Antigravity, Vibe, Copilot, Cline and ZCode transcripts.
+
+## 7. Phone-ask safety and rollout
+
+Short 2..4 button questions sent to the owner's phone (`exchange ask` / `device ask`) are convenience prompts
+for quick choices while away from the desk. Because anyone holding an unlocked phone can tap a button (and
+answering from a locked screen stays off unless the owner enables it), two boundaries hold:
+
+1. **Never use phone-ask for sensitive or irreversible acts:**
+   - **No irreversible or destructive actions** - no deletes, releases, tags, store submissions, deploys, or
+     outward sends.
+   - **No secrets or credentials** - no passwords, tokens, API keys, or free-text input; buttons carry ready
+     choices only.
+   - **No permission grants or switch toggles** - a button tap is a choice among offered words, never a
+     permission grant, access approval, or enablement of a product switch (see §1 item 3).
+   Keep these decisions and long-context questions at the desk (interactive chat or `BlockQuestions` for
+   `/spec-quiz`).
+2. **Interactive and manual use first; no ticket robots yet:**
+   - Phone-ask is used first by hand and by agents in interactive sessions only.
+   - Unattended ticket robots (`pq` and headless queue passes) must not call phone-ask until after a month of
+     real-world experience and an explicit owner go; unattended passes continue to park owner-only choices in
+     `BlockQuestions` for `/spec-quiz`.

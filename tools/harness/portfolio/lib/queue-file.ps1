@@ -1,7 +1,8 @@
 # The owner's queue file, PORTFOLIO_QUEUE.md (TASK-FLOW rules 44 and 64; S0015 QUEUE-FILE.md section 4, R59-R61,
 # R66, R67).
 #
-# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none.
+# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: $script: variables
+# named Pq*, in the script scope that loads this file - a script run in-process by a caller does not have them.
 #
 #   Read-PqQueueFile -Path <file> [-KnownRepos <string[]>] [-TicketLookup <sb param($repo,$id)>]
 #       @{ rows; held; bad; hash; bom; eol; present }. Never writes, locks or touches the file (FileShare.ReadWrite,
@@ -77,8 +78,10 @@
 # In Progress'. The id ends at the first '_'; the rest of the line is a comment. The column header line
 # 'ticket  changed  status' is skipped.
 
+# paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
+# scope that loads it (CANONR-0442): a function found through the caller of this script reads state this script never set.
 if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
-if (-not (Get-Command Write-PqEvent -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
+if ($null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 
 $script:PqQueueRowPattern = '^(?<repo>[a-z][a-z0-9-]*)(?::(?<id>\*|[^\s:#_]+)(?:_[^\s#]*)?)?$'
 # The ticket id shapes every repository's queue rows share; a repository's own grammar.ticketIdPattern joins them as

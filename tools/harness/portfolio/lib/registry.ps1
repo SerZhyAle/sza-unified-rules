@@ -1,6 +1,7 @@
 # The portfolio registry, repos.json (TASK-FLOW rules 41, 42 and 60; S0015 R9, R60, R63).
 #
-# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none.
+# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: $script: variables
+# named Pq*, in the script scope that loads this file - a script run in-process by a caller does not have them.
 # Validation never throws: every problem is an entry @{ name; where; message } of an errors (or warnings) array,
 # all of them, not the first. Only I/O throws, and the write path turns its own failures into named errors.
 #
@@ -53,8 +54,10 @@
 #                                   is ignored, as the registry ignores it (rule 10); a value that is not a number is
 #                                   skipped.
 
+# paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
+# scope that loads it (CANONR-0442): a function found through the caller of this script reads state this script never set.
 if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
-if (-not (Get-Command Write-PqEvent -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
+if ($null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 . (Join-Path $PSScriptRoot '..\..\..\lib\schema-carrier.ps1')
 
 $script:PqPermissionModes = @('acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')

@@ -19,13 +19,19 @@
     (explicit separate watch-face package references and complication modifiers
     such as "watch face complications" are distinguished).
 
+    Without -ListingPath the app listing is the first of these that holds one:
+      play/listing, publishing/play/listing, docs/play/PLAY_LISTING*.md,
+      fastlane/metadata/android, meta/listing
+    A listing folder has one folder per language with full_description.txt or
+    listing.json (its "fullDescription" text), or PLAY_LISTING*.md files.
+
     Usage:
       pwsh -NoProfile -File tools/check-wear-listing-surfaces.ps1 [-RepoRoot <path>] [-ManifestPath <path>...] [-ListingPath <path>...] [-Target auto|app|watchface] [-Json] [-Help]
 
     Exit codes:
       0 = PASS (all Wear OS targets match every listing language, or none exist)
       1 = FAIL (missing surface mention, over-claim, or missing listing)
-      2 = COULD NOT VERIFY (PowerShell < 7, missing path, malformed XML)
+      2 = COULD NOT VERIFY (PowerShell < 7, missing path, malformed XML or listing JSON)
 #>
 [CmdletBinding()]
 param(
@@ -415,6 +421,24 @@ function Parse-ListingMarkdown {
     return @($entries)
 }
 
+function Read-ListingText {
+    # A .json listing holds every store field; only its full description is judged.
+    param([Parameter(Mandatory)][string]$FilePath)
+    $raw = [IO.File]::ReadAllText($FilePath)
+    if ([System.IO.Path]::GetExtension($FilePath) -ne '.json') { return $raw.Trim() }
+    try {
+        $data = $raw | ConvertFrom-Json -AsHashtable
+    }
+    catch {
+        throw "Malformed JSON in listing '$FilePath': $($_.Exception.Message)"
+    }
+    $full = if ($data -is [System.Collections.IDictionary]) { $data['fullDescription'] } else { $null }
+    if ($full -isnot [string] -or [string]::IsNullOrWhiteSpace($full)) {
+        throw "Listing '$FilePath' has no 'fullDescription' text."
+    }
+    return $full.Trim()
+}
+
 function Resolve-ListingsFromDir {
     param(
         [Parameter(Mandatory)][string]$DirPath,
@@ -423,13 +447,14 @@ function Resolve-ListingsFromDir {
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($sub in ([System.IO.Directory]::EnumerateDirectories($DirPath) | Sort-Object)) {
         $fp = Join-Path $sub 'full_description.txt'
+        if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { $fp = Join-Path $sub 'listing.json' }
         if (Test-Path -LiteralPath $fp -PathType Leaf) {
             $loc = [System.IO.Path]::GetFileName($sub)
             $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $fp) -replace '\\', '/') } else { $fp }
             $entries.Add([pscustomobject]@{
                 Locale   = $loc
                 BaseLang = Get-BaseLang $loc
-                Text     = ([IO.File]::ReadAllText($fp)).Trim()
+                Text     = Read-ListingText -FilePath $fp
                 File     = $rel
             })
         }
@@ -473,7 +498,7 @@ function Find-ListingEntries {
                     $entries.Add([pscustomobject]@{
                         Locale   = $loc
                         BaseLang = Get-BaseLang $loc
-                        Text     = ([IO.File]::ReadAllText($lp)).Trim()
+                        Text     = Read-ListingText -FilePath $lp
                         File     = $rel
                     })
                 }
@@ -505,10 +530,12 @@ function Find-ListingEntries {
     }
 
     # App target listing layouts in priority order.
-    $playListing = Join-Path $RootDir 'play\listing'
-    if (Test-Path -LiteralPath $playListing -PathType Container) {
-        $found = @(Resolve-ListingsFromDir -DirPath $playListing -RootDir $RootDir)
-        if ($found.Count -gt 0) { return $found }
+    foreach ($relDir in @('play\listing', 'publishing\play\listing')) {
+        $dir = Join-Path $RootDir $relDir
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir)
+            if ($found.Count -gt 0) { return $found }
+        }
     }
 
     $docsPlayDir = Join-Path $RootDir 'docs\play'

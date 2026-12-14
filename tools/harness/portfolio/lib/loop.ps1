@@ -633,7 +633,7 @@ function Update-PqWorkerSeen([int]$Slot) {
     }
 }
 
-function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = $null, [string]$Title = $null, [string]$Agent = $null, [string]$Carry = $null, [string]$CarryAgent = $null) {
+function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = $null, [string]$Title = $null, [string]$Agent = $null, [string]$Carry = $null, [string]$CarryAgent = $null, [string]$WaitAgent = $null, [string[]]$WaitAgents = @(), [string]$WaitSince = $null) {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
@@ -653,6 +653,13 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
         # Rule 47 drain (S0082): a worker between two passes of a drained ticket says which, so another worker does
         # not honour the stop over it while the carry goes on.
         if ($Carry) { $obj.drainCarry = $Carry; $obj.carryAgent = $CarryAgent }
+        $cleanWait = @(@($WaitAgents) | Where-Object { $_ } | Select-Object -Unique)
+        $wAgent = if ($WaitAgent) { $WaitAgent } elseif ($cleanWait.Count -gt 0) { [string]$cleanWait[0] } else { '' }
+        if ($wAgent) {
+            $obj.waitAgent = $wAgent
+            $obj.waitAgents = if ($cleanWait.Count -gt 0) { [string[]]$cleanWait } else { [string[]]@($wAgent) }
+            $obj.waitSince = if ($WaitSince) { $WaitSince } else { $now }
+        }
         $tmp = "$wf.$PID.tmp"
         [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
         Move-PqStateFile -TempPath $tmp -TargetPath $wf
@@ -1636,6 +1643,9 @@ function Start-PqLoop {
     $runSw = [Diagnostics.Stopwatch]::StartNew()
     $waiting = $false
     $noAgentSaid = ''
+    $slotWaitSince = ''
+    $slotWaitAgents = @()
+    $slotYielded = @{}
     $errStreak = 0
     # Waiting (rules 41, 58): what a poll saw last, whether a change is still settling, the hour's poll counters.
     $pathsCache = @{}
@@ -2136,16 +2146,44 @@ function Start-PqLoop {
                     # The console line speaks the owner's words (held, frozen, disabled); the event below keeps $whyCounts.
                     $waitWords = Get-PqWaitWords -Rank $rank -Why $whyCounts
                     $waitSummary = (@($waitWords.Keys | ForEach-Object { "$_ $($waitWords[$_])" }) -join ', ')
+                    $transientBusySet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                    $transientBusyList = [Collections.Generic.List[string]]::new()
+                    foreach ($trVal in @($transient.Values)) {
+                        if ($null -eq $trVal -or [string](Get-PqValue $trVal 'why' '') -cne 'noAgent') { continue }
+                        foreach ($ba in @(Get-PqValue $trVal 'busyAgents' @())) {
+                            $bas = [string]$ba
+                            if ($bas -and $transientBusySet.Add($bas)) { $transientBusyList.Add($bas) }
+                        }
+                    }
+                    $transientBusyAgents = [string[]]@($transientBusyList)
+                    if ($transientBusyAgents.Count -gt 0) {
+                        $keepSince = if ($slotWaitSince -and @($slotWaitAgents | Where-Object { $transientBusyAgents -ccontains $_ }).Count -gt 0) { $slotWaitSince } else { '' }
+                        $slotWaitSince = Set-PqWorkerWait -Slot $slot -Agents $transientBusyAgents -Since $keepSince
+                        $slotWaitAgents = @($transientBusyAgents)
+                        $poll = [Math]::Min($poll, $script:PqSlotWaitPollSeconds)
+                        $primaryBusy = $transientBusyAgents[0]
+                        $waitersNow = @(Get-PqProviderWaiters -Agent $primaryBusy)
+                        $posNow = Get-PqWaiterPosition -Waiters $waitersNow -Slot $slot
+                        $consoleWaitLine = Format-PqSlotWaitLine -Agent $primaryBusy -Position $posNow -PollSeconds $poll
+                    }
+                    else {
+                        if ($slotWaitSince) {
+                            Clear-PqWorkerWait -Slot $slot
+                            $slotWaitSince = ''
+                            $slotWaitAgents = @()
+                        }
+                        $consoleWaitLine = "waiting for tickets (poll ${poll}s) - nothing offerable: $waitSummary"
+                    }
                     $null = Write-PqEvent -Log $log -Ev 'wait.enter' -Run $runId -Worker $slot -D ([ordered]@{ open = 0; why = $whyCounts })
-                    if (-not $waiting -or $waitSummary -cne $waitSaid) {
-                        Write-Host "waiting for tickets (poll ${poll}s) - nothing offerable: $waitSummary"
+                    if (-not $waiting -or $consoleWaitLine -cne $waitSaid) {
+                        Write-Host $consoleWaitLine
                         $waiting = $true
-                        $waitSaid = $waitSummary
+                        $waitSaid = $consoleWaitLine
                     }
                     $waitSw = [Diagnostics.Stopwatch]::StartNew()
                     $trigger = 'heartbeat'
                     while ($true) {
-                        $sliceMs = if ($script:PqWaitPollMsOverride -gt 0) { [long]$script:PqWaitPollMsOverride } else { [long]$poll * 1000 }
+                        $sliceMs = if ($transientBusyAgents.Count -gt 0 -and $script:PqSlotWaitPollMsOverride -gt 0) { [long]$script:PqSlotWaitPollMsOverride } elseif ($script:PqWaitPollMsOverride -gt 0) { [long]$script:PqWaitPollMsOverride } else { [long]$poll * 1000 }
                         $sliceEnd = $waitSw.ElapsedMilliseconds + $sliceMs
                         $interrupted = $false
                         while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
@@ -2320,10 +2358,12 @@ function Start-PqLoop {
                     # Said once per change, not every half minute: a weekly limit is a wait of days.
                     $noAgentWhy = Get-PqNoAgentSummary -Pick $pick -Registry $Registry
                     if ($null -ne $named) { $namedFail = "no provider of the order may take it now ($noAgentWhy)"; break }
+                    $busyAgents = @(Get-PqBusyFallbackAgents -Pick $pick)
                     $noAgentHold = Get-PqNoAgentHold -Pick $pick -Registry $Registry
                     if ($noAgentHold.passOver) {
                         $tk = "$repoKey`:$ticketId"
-                        $transient[$tk] = @{ until = $noAgentHold.until; why = 'noAgent'; repoPath = $repoPath; level = $(if ($ticketLevel) { $ticketLevel } else { 'medium' }); score = $ticketScore }
+                        $transient[$tk] = @{ until = $noAgentHold.until; why = 'noAgent'; repoPath = $repoPath; level = $(if ($ticketLevel) { $ticketLevel } else { 'medium' }); score = $ticketScore; busyAgents = $busyAgents }
+                        foreach ($ba in $busyAgents) { $slotYielded.Remove($ba) }
                         if (-not $transientSaid.ContainsKey($tk)) {
                             $transientSaid[$tk] = $true
                             Write-Host "ticket $tk - no provider of the order may take it now ($noAgentWhy) - the next ticket is taken"
@@ -2332,6 +2372,63 @@ function Start-PqLoop {
                         continue
                     }
                     $turnPickerCache.Clear()
+                    if ($busyAgents.Count -gt 0) {
+                        foreach ($ba in $busyAgents) { $slotYielded.Remove($ba) }
+                        $keepSince = if ($slotWaitSince -and @($slotWaitAgents | Where-Object { $busyAgents -ccontains $_ }).Count -gt 0) { $slotWaitSince } else { '' }
+                        $slotWaitSince = Set-PqWorkerWait -Slot $slot -Agents $busyAgents -Since $keepSince
+                        $slotWaitAgents = @($busyAgents)
+                        $busyCaps = @{}
+                        foreach ($ra in @($Registry.agents)) {
+                            $an = [string](Get-PqValue $ra 'name' '')
+                            if ($an) { $busyCaps[$an] = [int](Get-PqValue $ra 'maxParallel' 1) }
+                        }
+                        $primaryBusy = $busyAgents[0]
+                        $pollLook = $script:PqSlotWaitPollSeconds
+                        $waitersNow = @(Get-PqProviderWaiters -Agent $primaryBusy)
+                        $posNow = Get-PqWaiterPosition -Waiters $waitersNow -Slot $slot
+                        $noAgentKey = "$repoKey`:$ticketId|slotWait|$primaryBusy|$posNow"
+                        if ($noAgentKey -cne $noAgentSaid) {
+                            Write-Host (Format-PqSlotWaitLine -RepoKey $repoKey -TicketId $ticketId -Agent $primaryBusy -Position $posNow -PollSeconds $pollLook)
+                            $noAgentSaid = $noAgentKey
+                        }
+                        try { $host.UI.RawUI.WindowTitle = "pq $slot - waiting ($primaryBusy, $(Format-PqWaitOrdinal $posNow) in line)" } catch { }
+                        $waitSw = [Diagnostics.Stopwatch]::StartNew()
+                        $slotFreed = $false
+                        while ($waitSw.Elapsed.TotalSeconds -lt 30) {
+                            $sliceMs = if ($script:PqSlotWaitPollMsOverride -gt 0) { [long]$script:PqSlotWaitPollMsOverride } else { [long]$pollLook * 1000 }
+                            $sliceEnd = $waitSw.ElapsedMilliseconds + $sliceMs
+                            $stopFired = $false
+                            while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
+                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) {
+                                    $stopFired = $true; break
+                                }
+                                Start-Sleep -Milliseconds ([Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds))))
+                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) {
+                                    $stopFired = $true; break
+                                }
+                            }
+                            if ($stopFired) { break }
+                            foreach ($ba in $busyAgents) {
+                                $cap = if ($busyCaps.ContainsKey($ba)) { [int]$busyCaps[$ba] } else { 1 }
+                                if ((Get-PqAgentLiveCount $ba) -lt $cap) { $slotFreed = $true; break }
+                            }
+                            if ($slotFreed) { break }
+                            $posAfter = Get-PqWaiterPosition -Waiters @(Get-PqProviderWaiters -Agent $primaryBusy) -Slot $slot
+                            $posKey = "$repoKey`:$ticketId|slotWait|$primaryBusy|$posAfter"
+                            if ($posKey -cne $noAgentSaid) {
+                                Write-Host (Format-PqSlotWaitLine -RepoKey $repoKey -TicketId $ticketId -Agent $primaryBusy -Position $posAfter -PollSeconds $pollLook)
+                                $noAgentSaid = $posKey
+                                try { $host.UI.RawUI.WindowTitle = "pq $slot - waiting ($primaryBusy, $(Format-PqWaitOrdinal $posAfter) in line)" } catch { }
+                            }
+                        }
+                        try { Update-PqWorkerSeen -Slot $slot } catch { }
+                        continue
+                    }
+                    if ($slotWaitSince) {
+                        Clear-PqWorkerWait -Slot $slot
+                        $slotWaitSince = ''
+                        $slotWaitAgents = @()
+                    }
                     $noAgentKey = "$repoKey`:$ticketId|$noAgentWhy"
                     if ($noAgentKey -cne $noAgentSaid) {
                         Write-Host "ticket $repoKey`:$ticketId - no provider of the order may take it now ($noAgentWhy); checking again every 30 s"
@@ -2375,12 +2472,33 @@ function Start-PqLoop {
                 # Rule 48 (S0082): past a poll hold's limitPollMinutes the pass is its probe, and the assignment's agent cap of
                 # 1 lets exactly one worker take it; the others see the agent held while it runs.
                 $isProbe = Test-PqAgentProbeDue (Get-PqAgentHold $agentName) $pick.record
-                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax (Get-PqPassAgentMax $pick))) {
+                $agentMax = Get-PqPassAgentMax $pick
+                if ($null -eq $named) {
+                    $myWaitForAgent = if ($slotWaitSince -and ($slotWaitAgents -ccontains $agentName)) { $slotWaitSince } else { '' }
+                    $alreadyYielded = $slotYielded.ContainsKey($agentName) -and [bool]$slotYielded[$agentName]
+                    $yieldCheck = Test-PqShouldYieldSlot -Agent $agentName -SelfSlot $slot -AgentMax $agentMax -SelfWaitSince $myWaitForAgent -AlreadyYielded $alreadyYielded
+                    if ($yieldCheck.yield) {
+                        $slotYielded[$agentName] = $true
+                        $slotWaitSince = Set-PqWorkerWait -Slot $slot -Agents @($agentName) -Since $myWaitForAgent
+                        $slotWaitAgents = @($agentName)
+                        Write-Host "yielding $agentName slot to worker $($yieldCheck.senior.slot) (waiting since $($yieldCheck.senior.waitSince)) - waiting up to $($script:PqSlotYieldMaxSeconds) s"
+                        $null = Invoke-PqSlotYieldWait -Agent $agentName -SelfSlot $slot -SeniorSlot $yieldCheck.senior.slot -AgentMax $agentMax -StopCheck {
+                            [IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)
+                        }
+                        try { Update-PqWorkerSeen -Slot $slot } catch { }
+                        $turnPickerCache.Clear()
+                        continue
+                    }
+                }
+                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax)) {
                     $occupiedMarks[$repoKey] = @{ until = [DateTime]::UtcNow.AddSeconds(5); why = 'workerCap' }
                     if ($script:PqAssignmentWhy -and (Test-PqSkipDue "$repoKey`:$ticketId`:$($script:PqAssignmentWhy)")) { $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = $script:PqAssignmentWhy }) }
                     $rerankAfterSkip = $true
                     continue
                 }
+                $slotWaitSince = ''
+                $slotWaitAgents = @()
+                $slotYielded.Clear()
                 # Rule 58 (S0082): the pick explained - the candidate, the alternatives the walk passed over, the agent.
                 $null = Write-PqEvent -Log $log -Ev 'dispatch.pick' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -Agent $agentName -Model $pickModel -Cx $passCx.cx -D (Get-PqDispatchPickData $cand $pick $Registry $passCx.cx $pickModel)
 
@@ -2799,6 +2917,9 @@ function Start-PqLoop {
                 $sNow = Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot -Repo $repoKey -Agent $agentName -Ticket "$repoKey`:$ticketId"
                 if (Test-PqDrainCarry $sNow ([bool]$outcomeRes.moved) ([bool]$childRes.killed)) { $drainCarry = "$repoKey`:$ticketId"; $drainCarryAgent = [string]$agentName }
                 Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null -Carry $drainCarry -CarryAgent $drainCarryAgent
+                $slotWaitSince = ''
+                $slotWaitAgents = @()
+                $slotYielded.Clear()
 
                 if ($outcomeRes.moved) { $movedCount++ }
                 Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore -> $($outcomeRes.statusAfter)$titlePart ($($outcomeRes.outcome), ${elapsedSec}s)"
@@ -2822,6 +2943,9 @@ function Start-PqLoop {
                     $heldResources = $null
                 }
                 try { Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null } catch { }
+                $slotWaitSince = ''
+                $slotWaitAgents = @()
+                $slotYielded.Clear()
                 $errStreak++
                 $retryIn = [Math]::Min(600, 60 * $errStreak)
                 $turnKey = if ($turnRepo -and $turnId) { "$turnRepo`:$turnId" } else { $null }
