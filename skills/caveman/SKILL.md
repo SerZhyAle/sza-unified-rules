@@ -1,6 +1,6 @@
 ---
 name: caveman
-description: 'Switch to terse caveman mode until told to stop. Use on /caveman, caveman mode, be brief, caveman commit, caveman review, or «кратко», «короче», «по делу», «без воды», «не разводи», «лаконично». Applies to chat, reviews and commit messages.'
+description: 'Terse caveman mode for chat, reviews, and commits until stopped. Triggers: /caveman, be brief, «кратко», «по делу», «без воды».'
 ---
 
 # Caveman - terse mode

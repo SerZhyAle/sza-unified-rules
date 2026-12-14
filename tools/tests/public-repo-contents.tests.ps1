@@ -20,6 +20,14 @@
       5. Dated SZA-LAY07 exemption in .sza-canon.json with a path wildcard suppresses only the matched bucket.
       6. Custom profile paths (paths.specsDir, paths.releasesDir, paths.documentRegistry) tracked in Git
          fire SZA-LAY07, and tools/check-public-repo-contents.ps1 exits 1 on violation and 0 on clean.
+      7. REPO-LAYOUT 0.13 extended SZA-LAY07 buckets (.vscode/, dist/, artifacts/, packages/, tmp/,
+         .scratchpad/, release-verdicts/, publishing/store/, store_assets/, publishing/play/listing/,
+         scripts/harness.ps1) fire SZA-LAY07 while buildable manifests (publishing/winget/, publishing/msix/,
+         publishing/installer/) stay clean.
+      8. Disk-mode SZA-CTR01 and SZA-CTR03 read pointers from dev/contracts/ when docs/contracts/ is absent.
+      9. SZA-LAY08 flags legacy structural folders (.secrets/, DOWNLOADS/, tools/, PLAN/archive/,
+         docs/contracts/, winget/, tmp/, DEV/) and honours .sza-canon.json SZA-LAY08 exemptions and
+         role canon-home exemptions.
 
     Exit codes: 0 all cases passed; 1 assertion failed.
 #>
@@ -40,10 +48,12 @@ function Write-Utf8([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, $utf8)
 }
 
-function Init-GitRepo([string]$Dir, [string[]]$TrackPaths) {
+function Init-GitRepo([string]$Dir, [string[]]$TrackPaths, [switch]$NoCommit) {
     $null = & git -C $Dir init -q 2>&1
     $null = & git -C $Dir add -f -- @TrackPaths 2>&1
-    $null = & git -C $Dir -c user.email=test@example.invalid -c user.name=Test commit -q -m 'init' 2>&1
+    if (-not $NoCommit) {
+        $null = & git -C $Dir -c user.email=test@example.invalid -c user.name=Test commit -q -m 'init' 2>&1
+    }
 }
 
 function Invoke-Gate([string]$Dir, [string]$Only) {
@@ -131,7 +141,7 @@ try {
         Write-Utf8 (Join-Path $d '.gitignore') $localGitignore
         Write-Utf8 (Join-Path $d 'README.md') "# Product`n"
         Write-Utf8 (Join-Path $d 'LICENSE') "MIT`n"
-        Init-GitRepo $d @('.gitignore', 'README.md', 'LICENSE')
+        Init-GitRepo $d @('.gitignore', 'README.md', 'LICENSE') -NoCommit
 
         Write-Utf8 (Join-Path $d '.sza-canon.json') $stampBase
         Write-Utf8 (Join-Path $d 'CLAUDE.md') "# Local rules without canon pointer or catalog path`n"
@@ -172,7 +182,7 @@ try {
             'dev/notes.md'                  = '# dev'
         }
         foreach ($k in $files.Keys) { Write-Utf8 (Join-Path $d $k) $files[$k] }
-        Init-GitRepo $d @($files.Keys)
+        Init-GitRepo $d @($files.Keys) -NoCommit
 
         $res = Invoke-Gate $d 'SZA-LAY07'
         Assert ($res.code -eq 1) "expected exit 1 for tracked local files, got $($res.code)"
@@ -196,7 +206,7 @@ try {
             Write-Utf8 (Join-Path $d '.claude/rules/a.md') '# a'
             Write-Utf8 (Join-Path $d 'docs/contracts/REPO-LAYOUT.md') $validPointer
             Write-Utf8 (Join-Path $d 'docs/releases/RELEASES.md') '# rel'
-            Init-GitRepo $d @('.sza-canon.json', 'CLAUDE.md', '.claude/rules/a.md', 'docs/contracts/REPO-LAYOUT.md', 'docs/releases/RELEASES.md')
+            Init-GitRepo $d @('.sza-canon.json', 'CLAUDE.md', '.claude/rules/a.md', 'docs/contracts/REPO-LAYOUT.md', 'docs/releases/RELEASES.md') -NoCommit
 
             $res = Invoke-Gate $d 'SZA-LAY07'
             Assert ($res.code -eq 0 -and $res.report.findings.Count -eq 0) "role '$role' must be exempt from SZA-LAY07; got $($res.report.findings | ConvertTo-Json -Compress)"
@@ -209,7 +219,7 @@ try {
         Write-Utf8 (Join-Path $d '.sza-canon.json') $st
         Write-Utf8 (Join-Path $d 'docs/releases/RELEASES.md') '# rel'
         Write-Utf8 (Join-Path $d 'CLAUDE.md') $validClaude
-        Init-GitRepo $d @('docs/releases/RELEASES.md', 'CLAUDE.md')
+        Init-GitRepo $d @('docs/releases/RELEASES.md', 'CLAUDE.md') -NoCommit
 
         $res = Invoke-Gate $d 'SZA-LAY07'
         $paths = @($res.report.findings | ForEach-Object path)
@@ -242,6 +252,89 @@ try {
         $null = & git -C $d commit -q -m 'untrack local paths' 2>&1
         $null = & $wrapper -RepoRoot $d 2>&1
         Assert ($LASTEXITCODE -eq 0) "wrapper expected exit 0 after git rm --cached, got $LASTEXITCODE"
+    }
+
+    Test-Case '7. REPO-LAYOUT 0.13 SZA-LAY07 catches IDE/dist/store-copy while keeping buildable manifests public' {
+        $d = Join-Path $scratch 'r7'
+        $files = [ordered]@{
+            'README.md'                           = "# Product`n"
+            'LICENSE'                             = "MIT`n"
+            'publishing/winget/app.yaml'          = "PackageIdentifier: SZA.App`n"
+            'publishing/msix/AppxManifest.xml'    = "<Package/>`n"
+            'publishing/installer/setup.iss'      = "[Setup]`n"
+            '.vscode/settings.json'               = '{}'
+            'dist/app.zip'                        = 'zip'
+            'artifacts/app.exe'                   = 'exe'
+            'packages/app.msix'                   = 'msix'
+            'tmp/dump.txt'                        = 'tmp'
+            '.scratchpad/note.txt'                = 'pad'
+            'release-verdicts/v1.txt'             = 'ok'
+            'publishing/store/listingData.csv'    = 'csv'
+            'store_assets/shot1.png'              = 'png'
+            'publishing/play/listing/en.txt'      = 'play'
+            'scripts/harness.ps1'                 = '# fwd'
+            'dev/DOCUMENT_REGISTRY.jsonl'         = '{}'
+        }
+        foreach ($k in $files.Keys) { Write-Utf8 (Join-Path $d $k) $files[$k] }
+        Init-GitRepo $d @($files.Keys) -NoCommit
+
+        $res = Invoke-Gate $d 'SZA-LAY07'
+        Assert ($res.code -eq 1) "expected exit 1 for 0.13 local files, got $($res.code)"
+        $paths = @($res.report.findings | ForEach-Object path)
+        foreach ($want in '.vscode/', 'dist/', 'artifacts/', 'packages/', 'tmp/', '.scratchpad/', 'release-verdicts/', 'publishing/store/', 'store_assets/', 'publishing/play/listing/', 'scripts/harness.ps1', 'dev/') {
+            Assert ($paths -contains $want) "expected SZA-LAY07 bucket '$want'; got $($paths -join ', ')"
+        }
+        foreach ($pub in 'publishing/winget/app.yaml', 'publishing/msix/AppxManifest.xml', 'publishing/installer/setup.iss') {
+            Assert ($paths -notcontains $pub) "buildable manifest '$pub' was falsely flagged by SZA-LAY07"
+        }
+    }
+
+    Test-Case '8. disk-mode SZA-CTR01 and SZA-CTR03 read pointers from dev/contracts/ without docs/contracts/' {
+        $d = Join-Path $scratch 'r8'
+        Write-Utf8 (Join-Path $d '.gitignore') "CLAUDE.md`ndev/`n.sza-canon.json`n"
+        Write-Utf8 (Join-Path $d 'README.md') "# Product`n"
+        Write-Utf8 (Join-Path $d 'LICENSE') "MIT`n"
+        Init-GitRepo $d @('.gitignore', 'README.md', 'LICENSE') -NoCommit
+
+        Write-Utf8 (Join-Path $d '.sza-canon.json') $stampBase
+        Write-Utf8 (Join-Path $d 'CLAUDE.md') "# Rules`nCanon: sza-unified-rules.`n"
+        Write-Utf8 (Join-Path $d 'dev/contracts/COPY.md') ((1..48 | ForEach-Object { "line $_ without contract id" }) -join "`n")
+
+        $res = Invoke-Gate $d 'SZA-CTR01,SZA-CTR03'
+        $ctr01 = @($res.report.findings | Where-Object { $_.id -eq 'SZA-CTR01' })
+        $ctr03 = @($res.report.findings | Where-Object { $_.id -eq 'SZA-CTR03' })
+        Assert ($ctr01.Count -eq 1 -and $ctr01[0].path -eq 'dev/contracts/COPY.md') "expected SZA-CTR01 on dev/contracts/COPY.md; got $($res.report.findings | ConvertTo-Json -Compress)"
+        Assert ($ctr03.Count -eq 1 -and $ctr03[0].message -match 'dev/contracts/') "expected SZA-CTR03 naming dev/contracts/; got $($res.report.findings | ConvertTo-Json -Compress)"
+    }
+
+    Test-Case '9. SZA-LAY08 flags legacy layout folders and honours exemptions and canon-home' {
+        $d = Join-Path $scratch 'r9'
+        $st = '{"schemaVersion":"1.0","role":"product","canon":{"version":"2026.12.14.1","coreDigest":"0","model":"reference"},"overlay":["A"],"ledgerShape":"none","exemptions":[{"id":"SZA-LAY08","path":"tools/*","reason":"test exemption"}]}'
+        Write-Utf8 (Join-Path $d '.sza-canon.json') $st
+        Write-Utf8 (Join-Path $d 'README.md') "# Product`n"
+        Write-Utf8 (Join-Path $d 'LICENSE') "MIT`n"
+        Write-Utf8 (Join-Path $d '.secrets/key.txt') 'secret'
+        Write-Utf8 (Join-Path $d 'DOWNLOADS/a.zip') 'zip'
+        Write-Utf8 (Join-Path $d 'tools/build.ps1') '# tool'
+        Write-Utf8 (Join-Path $d 'PLAN/archive/S0001_a.md') '# old'
+        Write-Utf8 (Join-Path $d 'docs/contracts/REPO-LAYOUT.md') $validPointer
+        Write-Utf8 (Join-Path $d 'winget/app.yaml') 'yaml'
+        Write-Utf8 (Join-Path $d 'tmp/x.txt') 'x'
+        Write-Utf8 (Join-Path $d 'DEV/note.md') 'note'
+
+        $res = Invoke-Gate $d 'SZA-LAY08'
+        $paths = @($res.report.findings | ForEach-Object path)
+        foreach ($want in '.secrets/', 'DOWNLOADS/', 'PLAN/archive/', 'docs/contracts/', 'winget/', 'tmp/', 'DEV/') {
+            Assert ($paths -contains $want) "expected SZA-LAY08 finding '$want'; got $($paths -join ', ')"
+        }
+        Assert ($paths -notcontains 'tools/') "exempted tools/ should be suppressed; got $($paths -join ', ')"
+
+        $dCanon = Join-Path $scratch 'r9-canon'
+        Write-Utf8 (Join-Path $dCanon '.sza-canon.json') ($stampBase.Replace('"role":"product"', '"role":"canon-home"'))
+        Write-Utf8 (Join-Path $dCanon 'tools/x.ps1') '# tool'
+        Write-Utf8 (Join-Path $dCanon 'docs/contracts/REPO-LAYOUT.md') $validPointer
+        $resCanon = Invoke-Gate $dCanon 'SZA-LAY08'
+        Assert ($resCanon.report.findings.Count -eq 0) "canon-home should be exempt from tools/ and docs/contracts/ LAY08; got $($resCanon.report.findings | ConvertTo-Json -Compress)"
     }
 }
 finally {

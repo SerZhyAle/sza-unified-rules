@@ -1644,32 +1644,123 @@ function Update-SpecSelfCitations {
     return $count
 }
 
+function Find-SpecFolders {
+    <#
+    .SYNOPSIS
+        Find all top-level subdirectories under $Directory that belong to $Record.
+    #>
+    param(
+        [Parameter(Mandatory)] $Record,
+        [Parameter(Mandatory)][string] $Directory,
+        [string] $ExcludeDir = '',
+        [string] $FileAbs = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($Directory) -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        return ,([string[]]@())
+    }
+    $dirNorm = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
+    $exclNorm = if ([string]::IsNullOrWhiteSpace($ExcludeDir)) { '' } else { [System.IO.Path]::GetFullPath($ExcludeDir).TrimEnd('\', '/') }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+
+    $stem = ''
+    if (-not [string]::IsNullOrWhiteSpace($FileAbs) -and $FileAbs.EndsWith('.md', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $stem = [System.IO.Path]::GetFileNameWithoutExtension($FileAbs)
+    }
+    $nameProp = $Record.PSObject.Properties['name']
+    $slug = if ($null -ne $nameProp -and $null -ne $nameProp.Value) { [string]$nameProp.Value } else { '' }
+    $recId = [string]$Record.id
+    $idSlug = if (-not [string]::IsNullOrWhiteSpace($slug)) { "${recId}_${slug}" } else { '' }
+
+    $formerIdPatterns = [System.Collections.Generic.List[string]]::new()
+    $idSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not [string]::IsNullOrWhiteSpace($recId)) { [void]$idSeen.Add($recId) }
+    $formerProp = $Record.PSObject.Properties['formerIds']
+    if ($null -ne $formerProp -and $null -ne $formerProp.Value) {
+        foreach ($fid in @($formerProp.Value)) {
+            $fs = "$fid".Trim()
+            if ($fs -and $idSeen.Add($fs)) {
+                $formerIdPatterns.Add('^' + [regex]::Escape($fs) + '(?:$|[_ -])')
+            }
+        }
+    }
+    $currentSlugFallbackPattern = if (-not [string]::IsNullOrWhiteSpace($recId)) { '^' + [regex]::Escape($recId) + '[_ -]' } else { '' }
+
+    $legacyNumPattern = ''
+    if (-not [string]::IsNullOrWhiteSpace($slug)) {
+        $num = $null
+        try { $num = ConvertTo-SzaTicketNumber $recId } catch { $num = $null }
+        if ($null -eq $num -and $recId -match '(\d+)$') { $num = [int]$Matches[1] }
+        if ($null -ne $num) {
+            $legacyNumPattern = '^0*' + [string]$num + '[_ -]' + [regex]::Escape($slug) + '$'
+        }
+    }
+
+    $candidates = [System.Collections.Generic.List[object]]::new()
+    foreach ($sub in @(Get-ChildItem -LiteralPath $dirNorm -Directory -Force -ErrorAction SilentlyContinue)) {
+        $subNorm = $sub.FullName.TrimEnd('\', '/')
+        if ($exclNorm) {
+            if ($subNorm -ieq $exclNorm) { continue }
+            if ($exclNorm.StartsWith($subNorm + $sep, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        }
+        $candidates.Add($sub)
+    }
+
+    $hasExactPrimary = $false
+    foreach ($sub in $candidates) {
+        $subName = $sub.Name
+        if (($stem -and $subName -ieq $stem) -or ($idSlug -and $subName -ieq $idSlug)) {
+            $hasExactPrimary = $true
+            break
+        }
+    }
+
+    $matchesList = [System.Collections.Generic.List[string]]::new()
+    foreach ($sub in $candidates) {
+        $subName = $sub.Name
+        $matched = $false
+        if ($stem -and $subName -ieq $stem) { $matched = $true }
+        elseif ($idSlug -and $subName -ieq $idSlug) { $matched = $true }
+        elseif ($recId -and $subName -ieq $recId) { $matched = $true }
+        else {
+            foreach ($rx in $formerIdPatterns) {
+                if ($subName -imatch $rx) { $matched = $true; break }
+            }
+            if (-not $matched -and $legacyNumPattern -and $subName -imatch $legacyNumPattern) {
+                $matched = $true
+            }
+            if (-not $matched -and -not $hasExactPrimary -and $currentSlugFallbackPattern -and $subName -imatch $currentSlugFallbackPattern) {
+                $matched = $true
+            }
+        }
+        if ($matched) { $matchesList.Add($sub.FullName) }
+    }
+    return @($matchesList | Sort-Object -Unique)
+}
+
 function Move-SpecToStatusHome {
-    # TASK-FLOW rule 70 (S0076): a finished ticket's spec file leaves the working folder with its status.
-    # Entering a release-ready status (Implemented, Verified, BlockNeedUserTest) moves the spec file, and its
-    # folder when it has one, from paths.specsDir into paths.specArchiveDir; leaving that set for a status that
-    # is not Archived moves them back. Archived stays archive.ps1's (rule 17).
+    # TASK-FLOW rules 17 and 70: a closed/finished ticket's spec file leaves the working folder with its status.
+    # Entering Implemented, Verified, BlockNeedUserTest or Archived moves the spec file, and its matching folders
+    # when any exist, from paths.specsDir into paths.specArchiveDir; leaving that set moves them back.
     #
-    # Called by every writer of a status (update.ps1, close.ps1, bulk-update.ps1) AFTER the gates of the target
-    # status passed - they read the spec at the path the row still names - and under the catalog lock, BEFORE the
-    # journal write, so the caller writes the returned `file` in the same write.
+    # Called by every writer of a status (update.ps1, close.ps1, bulk-update.ps1, delete.ps1) AFTER the gates of the
+    # target status passed - they read the spec at the path the row still names - and under the catalog lock, BEFORE
+    # the journal write, so the caller writes the returned `file` in the same write.
     #
     # Best effort, and it never throws: the status change is the contract, the folder is housekeeping. Every
     # case that cannot be moved cleanly returns moved = $false with the reason in `note`; a row the move left
-    # behind is healed by the queue sync (rule 68). Silent no-ops (note empty): a status that moves nothing, a
-    # file that is already at home or lives somewhere other than the top level of the folder it would leave,
-    # and a repository whose two directories are one (that is how a repository opts out).
+    # behind is healed by reconcile-spec-homes.ps1 or the queue sync (rule 68). Silent no-ops (note empty): a status
+    # that moves nothing, a file that is already at home with no stray folders, a file outside the top level of the
+    # folder it would leave, and a repository whose two directories are one (that is how a repository opts out).
     #
-    # Returns @{ moved; file; note }: `file` is the row's `file` to write (unchanged unless moved).
+    # Returns @{ moved; file; note; foldersMoved }: `file` is the row's `file` to write (unchanged unless moved).
     param(
         [Parameter(Mandatory)] $Record,
         [string] $OldStatus,
         [Parameter(Mandatory)][string] $NewStatus
     )
-    $result = [pscustomobject]@{ moved = $false; file = [string]$Record.file; note = '' }
-    $toArchive = Test-ReleaseReadyStatus -Status $NewStatus
-    $leaving = (-not $toArchive) -and $NewStatus -ne 'Archived' -and
-        (-not [string]::IsNullOrEmpty($OldStatus)) -and (Test-ReleaseReadyStatus -Status $OldStatus)
+    $result = [pscustomobject]@{ moved = $false; file = [string]$Record.file; note = ''; foldersMoved = 0 }
+    $toArchive = Test-ArchiveHomeStatus -Status $NewStatus
+    $leaving = (-not $toArchive) -and (-not [string]::IsNullOrEmpty($OldStatus)) -and (Test-ArchiveHomeStatus -Status $OldStatus)
     if (-not $toArchive -and -not $leaving) { return $result }
 
     try {
@@ -1685,89 +1776,213 @@ function Move-SpecToStatusHome {
 
         $fromDir = if ($toArchive) { $specsAbs } else { $archiveAbs }
         $toDir   = if ($toArchive) { $archiveAbs } else { $specsAbs }
+        $fromKey = if ($toArchive) { 'specsDir' } else { 'specArchiveDir' }
         $toKey   = if ($toArchive) { 'specArchiveDir' } else { 'specsDir' }
+        $fromRel = ([string](Get-SzaPath -Key $fromKey -Relative) -replace '\\', '/').TrimEnd('/')
         $toRel   = ([string](Get-SzaPath -Key $toKey -Relative) -replace '\\', '/').TrimEnd('/')
 
         $fileAbs = [System.IO.Path]::GetFullPath((Resolve-SpecPath -PathRef ([string]$Record.file)))
         $fileDir = ([System.IO.Path]::GetDirectoryName($fileAbs)).TrimEnd('\', '/')
-        if ($fileDir -ieq $toDir) { return $result }
-        if ($fileDir -ine $fromDir) { return $result }
-        if (-not (Test-Path -LiteralPath $fileAbs -PathType Leaf)) {
-            $result.note = "not moved: $($Record.file) does not exist"
+        $leaf = [System.IO.Path]::GetFileName($fileAbs)
+        $specStem = $leaf -replace '\.md$', ''
+        $newFile = "$toRel/$leaf"
+        $dstFile = Join-Path $toDir $leaf
+
+        $moveFoldersAndRewrite = {
+            param(
+                [string[]] $Folders,
+                [bool] $MoveSpecFile,
+                [string] $OldSpecPathForLinks,
+                [string] $NewSpecPathForLinks
+            )
+            foreach ($sf in @($Folders)) {
+                $fLeaf = [System.IO.Path]::GetFileName($sf)
+                $df = Join-Path $toDir $fLeaf
+                if (Test-Path -LiteralPath $df) {
+                    return [pscustomobject]@{ ok = $false; note = "not moved: $toRel/$fLeaf/ already exists"; pairs = @(); selfCount = 0; relCount = 0 }
+                }
+            }
+            if (-not (Test-Path -LiteralPath $toDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $toDir -Force | Out-Null
+            }
+            $movedPairs = [System.Collections.Generic.List[hashtable]]::new()
+            # Folders first: they are the part a running process can hold (a shell standing in one), and a refusal
+            # there must leave the pair untouched. The file goes second; if it fails the folders go back.
+            foreach ($sf in @($Folders)) {
+                $fLeaf = [System.IO.Path]::GetFileName($sf)
+                $df = Join-Path $toDir $fLeaf
+                Move-PathWithRetry -Source $sf -Destination $df -Directory
+                $movedPairs.Add(@{ Src = $sf; Dst = $df; Leaf = $fLeaf })
+            }
+            if ($MoveSpecFile) {
+                try {
+                    Move-PathWithRetry -Source $fileAbs -Destination $dstFile
+                }
+                catch {
+                    for ($ri = $movedPairs.Count - 1; $ri -ge 0; $ri--) {
+                        try { Move-PathWithRetry -Source $movedPairs[$ri].Dst -Destination $movedPairs[$ri].Src -Directory } catch { }
+                    }
+                    throw
+                }
+            }
+
+            $oldRel = if ($OldSpecPathForLinks.StartsWith($script:RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                ($OldSpecPathForLinks.Substring($script:RepoRoot.Length).TrimStart('\', '/')) -replace '\\', '/'
+            } else { ([string]$Record.file) -replace '\\', '/' }
+            $allMovedFiles = [System.Collections.Generic.List[string]]::new()
+            if ($MoveSpecFile) { $allMovedFiles.Add($dstFile) }
+            $primaryFolderPair = $null
+            foreach ($mp in $movedPairs) {
+                if ($mp.Leaf -ceq $specStem) { $primaryFolderPair = $mp }
+                foreach ($mf in @(Get-ChildItem -LiteralPath $mp.Dst -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue)) {
+                    $allMovedFiles.Add($mf.FullName)
+                }
+            }
+
+            $selfCount = 0
+            $selfErr = ''
+            if ($allMovedFiles.Count -gt 0) {
+                try {
+                    $selfCount += Update-SpecSelfCitations -OldFileRel $oldRel -NewFileRel $newFile -Files @($allMovedFiles)
+                    foreach ($mp in $movedPairs) {
+                        if ($mp.Leaf -cne $specStem) {
+                            $selfCount += Update-SpecSelfCitations -OldFileRel "$fromRel/$($mp.Leaf).md" -NewFileRel "$toRel/$($mp.Leaf).md" -Files @($allMovedFiles)
+                        }
+                    }
+                }
+                catch { $selfErr = $_.Exception.Message }
+            }
+
+            $relCount = 0
+            $relErr = ''
+            if ($allMovedFiles.Count -gt 0) {
+                try {
+                    if ($MoveSpecFile -or $null -ne $primaryFolderPair) {
+                        $primTargets = [System.Collections.Generic.List[string]]::new()
+                        if ($MoveSpecFile) { $primTargets.Add($dstFile) }
+                        if ($null -ne $primaryFolderPair) {
+                            foreach ($mf in @(Get-ChildItem -LiteralPath $primaryFolderPair.Dst -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue)) {
+                                $primTargets.Add($mf.FullName)
+                            }
+                        }
+                        if ($primTargets.Count -gt 0) {
+                            $relCount += Update-SpecRelativeLinks `
+                                -OldSpecFile $OldSpecPathForLinks `
+                                -NewSpecFile $NewSpecPathForLinks `
+                                -OldSpecFolder $(if ($null -ne $primaryFolderPair) { $primaryFolderPair.Src } else { '' }) `
+                                -NewSpecFolder $(if ($null -ne $primaryFolderPair) { $primaryFolderPair.Dst } else { '' }) `
+                                -Files @($primTargets)
+                        }
+                    }
+                    foreach ($mp in $movedPairs) {
+                        if ($null -ne $primaryFolderPair -and $mp.Leaf -ceq $primaryFolderPair.Leaf) { continue }
+                        $extraMds = @(Get-ChildItem -LiteralPath $mp.Dst -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+                        if ($extraMds.Count -gt 0) {
+                            $relCount += Update-SpecRelativeLinks `
+                                -OldSpecFile $OldSpecPathForLinks `
+                                -NewSpecFile $NewSpecPathForLinks `
+                                -OldSpecFolder $mp.Src `
+                                -NewSpecFolder $mp.Dst `
+                                -Files $extraMds
+                        }
+                    }
+                }
+                catch { $relErr = $_.Exception.Message }
+            }
+
+            return [pscustomobject]@{
+                ok = $true; note = ''; pairs = @($movedPairs)
+                selfCount = $selfCount; selfErr = $selfErr
+                relCount = $relCount; relErr = $relErr
+            }
+        }
+
+        # Branch 1: row already names destination home -> sweep any stray matching folders still left in $fromDir.
+        if ($fileDir -ieq $toDir) {
+            $strayFolders = @(Find-SpecFolders -Record $Record -Directory $fromDir -ExcludeDir $toDir -FileAbs (Join-Path $fromDir $leaf))
+            if ($strayFolders.Count -eq 0) { return $result }
+            $outcome = & $moveFoldersAndRewrite -Folders $strayFolders -MoveSpecFile $false -OldSpecPathForLinks (Join-Path $fromDir $leaf) -NewSpecPathForLinks $fileAbs
+            if (-not $outcome.ok) {
+                $result.note = $outcome.note
+                return $result
+            }
+            $result.foldersMoved = @($outcome.pairs).Count
+            $folderNames = (@($outcome.pairs) | ForEach-Object { $_.Leaf + '/' }) -join ', '
+            $result.note = "folder(s) moved to $toRel/: $folderNames"
+            if ($outcome.selfErr) { $result.note += "; citations of its old path not rewritten: $($outcome.selfErr)" }
+            elseif ($outcome.selfCount -gt 0) { $result.note += "; $($outcome.selfCount) citation(s) of its old path rewritten" }
+            if ($outcome.relErr) { $result.note += "; relative links not rewritten: $($outcome.relErr)" }
+            elseif ($outcome.relCount -gt 0) { $result.note += "; $($outcome.relCount) relative link(s) rewritten" }
             return $result
         }
 
-        $leaf = [System.IO.Path]::GetFileName($fileAbs)
-        $newFile = "$toRel/$leaf"
+        # Branch 2: file lives outside both top-level directories -> silent no-op.
+        if ($fileDir -ine $fromDir) { return $result }
+
+        # Branch 3: source file is missing at $fileAbs -> check if it already sits in $dstFile (relink) or fail.
+        if (-not (Test-Path -LiteralPath $fileAbs -PathType Leaf)) {
+            if (-not (Test-Path -LiteralPath $dstFile -PathType Leaf)) {
+                $result.note = "not moved: $($Record.file) does not exist"
+                return $result
+            }
+            if ($newFile -notmatch $script:FilePattern) {
+                $result.note = "not moved: '$newFile' does not match the profile's grammar.specFilePattern"
+                return $result
+            }
+            $strayFolders = @(Find-SpecFolders -Record $Record -Directory $fromDir -ExcludeDir $toDir -FileAbs $fileAbs)
+            $outcome = & $moveFoldersAndRewrite -Folders $strayFolders -MoveSpecFile $false -OldSpecPathForLinks $fileAbs -NewSpecPathForLinks $dstFile
+            if (-not $outcome.ok) {
+                $result.note = $outcome.note
+                return $result
+            }
+            $result.moved = $true
+            $result.file = $newFile
+            $result.foldersMoved = @($outcome.pairs).Count
+            $result.note = "relinked to $newFile (already there)"
+            if (@($outcome.pairs).Count -gt 0) {
+                $result.note += " (moved folders: $((@($outcome.pairs) | ForEach-Object { $_.Leaf + '/' }) -join ', '))"
+            }
+            if ($outcome.selfErr) { $result.note += "; citations of its old path not rewritten: $($outcome.selfErr)" }
+            elseif ($outcome.selfCount -gt 0) { $result.note += "; $($outcome.selfCount) citation(s) of its old path rewritten" }
+            if ($outcome.relErr) { $result.note += "; relative links not rewritten: $($outcome.relErr)" }
+            elseif ($outcome.relCount -gt 0) { $result.note += "; $($outcome.relCount) relative link(s) rewritten" }
+            return $result
+        }
+
+        # Branch 4: normal move of spec file and all matching folders from $fromDir to $toDir.
         if ($newFile -notmatch $script:FilePattern) {
             $result.note = "not moved: '$newFile' does not match the profile's grammar.specFilePattern"
             return $result
         }
-        $dstFile = Join-Path $toDir $leaf
         if (Test-Path -LiteralPath $dstFile) {
             $result.note = "not moved: $newFile already exists"
             return $result
         }
 
-        # -replace, not ChangeExtension: a slug may carry a dot and ChangeExtension would cut at it.
-        $srcFolder = $fileAbs -replace '\.md$', ''
-        $hasFolder = ($srcFolder -ne $fileAbs) -and (Test-Path -LiteralPath $srcFolder -PathType Container)
-        $dstFolder = Join-Path $toDir ([System.IO.Path]::GetFileName($srcFolder))
-        if ($hasFolder -and (Test-Path -LiteralPath $dstFolder)) {
-            $result.note = "not moved: $toRel/$([System.IO.Path]::GetFileName($srcFolder))/ already exists"
+        $srcFolders = @(Find-SpecFolders -Record $Record -Directory $fromDir -ExcludeDir $toDir -FileAbs $fileAbs)
+        $outcome = & $moveFoldersAndRewrite -Folders $srcFolders -MoveSpecFile $true -OldSpecPathForLinks $fileAbs -NewSpecPathForLinks $dstFile
+        if (-not $outcome.ok) {
+            $result.note = $outcome.note
             return $result
         }
 
-        if (-not (Test-Path -LiteralPath $toDir -PathType Container)) {
-            New-Item -ItemType Directory -Path $toDir -Force | Out-Null
-        }
-        # The folder first: it is the part a running process can hold (a shell standing in it), and a refusal
-        # there must leave the pair untouched. The file goes second; if it fails the folder goes back.
-        if ($hasFolder) { Move-PathWithRetry -Source $srcFolder -Destination $dstFolder -Directory }
-        try {
-            Move-PathWithRetry -Source $fileAbs -Destination $dstFile
-        }
-        catch {
-            if ($hasFolder) { try { Move-PathWithRetry -Source $dstFolder -Destination $srcFolder -Directory } catch { } }
-            throw
-        }
+        $movedPairs = @($outcome.pairs)
         $result.moved = $true
         $result.file = $newFile
-        $result.note = "moved to $newFile" + $(if ($hasFolder) { ' (with its folder)' } else { '' })
-
-        # S0084: the files now cite a path that no longer exists wherever they name their own old place (the
-        # evidence relocator wrote its attachments citations before this move). Housekeeping like the move: a
-        # failure here is a printed reason, and the move stands.
-        $moved = @($dstFile)
-        try {
-            if ($hasFolder) { $moved += @(Get-ChildItem -LiteralPath $dstFolder -Filter '*.md' -Recurse -File | ForEach-Object { $_.FullName }) }
-            $oldRel = if ($fileAbs.StartsWith($script:RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-                ($fileAbs.Substring($script:RepoRoot.Length).TrimStart('\', '/')) -replace '\\', '/'
-            } else { ([string]$Record.file) -replace '\\', '/' }
-            $rewritten = Update-SpecSelfCitations -OldFileRel $oldRel -NewFileRel $newFile -Files $moved
-            if ($rewritten -gt 0) { $result.note += "; $rewritten citation(s) of its old path rewritten" }
-        }
-        catch {
-            $result.note += "; citations of its old path not rewritten: $($_.Exception.Message)"
-        }
-
-        # CANONR-0276: relative Markdown links whose targets stayed behind must deepen/adjust to keep resolving.
-        try {
-            $relRewritten = Update-SpecRelativeLinks `
-                -OldSpecFile $fileAbs `
-                -NewSpecFile $dstFile `
-                -OldSpecFolder $(if ($hasFolder) { $srcFolder } else { '' }) `
-                -NewSpecFolder $(if ($hasFolder) { $dstFolder } else { '' }) `
-                -Files $moved
-            if ($relRewritten -gt 0) { $result.note += "; $relRewritten relative link(s) rewritten" }
-        }
-        catch {
-            $result.note += "; relative links not rewritten: $($_.Exception.Message)"
-        }
+        $result.foldersMoved = $movedPairs.Count
+        $folderNote = if ($movedPairs.Count -eq 1 -and $movedPairs[0].Leaf -ceq $specStem) { ' (with its folder)' }
+                      elseif ($movedPairs.Count -gt 0) { " (with $($movedPairs.Count) folder(s))" }
+                      else { '' }
+        $result.note = "moved to $newFile$folderNote"
+        if ($outcome.selfErr) { $result.note += "; citations of its old path not rewritten: $($outcome.selfErr)" }
+        elseif ($outcome.selfCount -gt 0) { $result.note += "; $($outcome.selfCount) citation(s) of its old path rewritten" }
+        if ($outcome.relErr) { $result.note += "; relative links not rewritten: $($outcome.relErr)" }
+        elseif ($outcome.relCount -gt 0) { $result.note += "; $($outcome.relCount) relative link(s) rewritten" }
     }
     catch {
         $result.moved = $false
         $result.file = [string]$Record.file
+        $result.foldersMoved = 0
         $result.note = "not moved: $($_.Exception.Message)"
     }
     return $result

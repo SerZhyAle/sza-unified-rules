@@ -930,7 +930,7 @@ Public Class PortfolioState
     Private Shared ReadOnly IdleUnmovedSpellings As String() = {"no-progress", "no-progress-or-claim-lost"}
     ' A runner's stop of a child that worked the ticket (TASK-FLOW 0.56 item F): a set that names timeout counts ceiling-hit.
     Private Shared ReadOnly IdleCeilingKin As String() = {"timeout", "ceiling-hit"}
-    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed"}
+    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall"}
     Private Shared ReadOnly IdleParkedStatuses As String() = {"BlockQuestions", "BlockExternal", "BlockByOtherTask"}
     ' The lift (_idle-runs.ps1 Test-IdleRunLifted): a spec file written more than this long after the newest counted run
     ' ended was edited since, and its ticket is not held.
@@ -1255,6 +1255,8 @@ Public Class PortfolioState
             Case "limit-hit", "claim-lost-before-launch", "launch-failed"
                 Return "neutral"
             Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "ceiling-hit", "claim-lost", "halted"
+                Return "warning"
+            Case "idle-stall"
                 Return "warning"
             Case Else
                 Return "danger"

@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Check the public-vs-local repository contents boundary (REPO-LAYOUT 0.12 rule 8, SZA-LAY07).
+    Check the public-vs-local repository contents boundary (REPO-LAYOUT 0.13 rule 8, SZA-LAY07).
 
 .DESCRIPTION
     Runs tools/check-compliance.ps1 -Only SZA-LAY07 against the target repository root (defaults to

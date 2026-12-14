@@ -1,6 +1,6 @@
 ---
 name: app-commands
-description: Discover and use a product's command line before driving its window or writing a script. Use when asked to list product commands, control an app from an agent or script, inspect an app's status, or use its CLI instead of clicks. Also use for Russian requests such as "какие команды есть у программы", "управляй приложением из скрипта", "инструменты приложений", "не кликай по окнам".
+description: 'Discover and run a product CLI before driving windows or scripting. Triggers: list commands, «какие команды есть у программы», «не кликай по окнам».'
 ---
 
 # Use a product's commands
@@ -41,8 +41,8 @@ pwsh -NoProfile -File "$sza/tools/harness/portfolio/app-commands-list.ps1"
 ```
 
 Pass `-Project <repo-key>` to narrow the list, or `-Json` for data. `OK` lists each verb, summary,
-risk and cold-start mode, followed by any `family` groups the manifest declares (with their help command
-and summary). A label `<repo-key>/<program>` identifies another program in the same
+risk and cold-start mode, followed by any `family` groups the manifest declares (with their help command,
+summary and declared operations). A label `<repo-key>/<program>` identifies another program in the same
 repository. `NONE` means no manifest, `INVALID` means a manifest could not be trusted, and `MISSING`
 means the registered folder is absent; none of these says a running executable has no commands.
 

@@ -47,7 +47,7 @@ Answer with exactly one JSON object on its own line and nothing after it:
 
 Write the reason in English whatever the language of the ticket.
 
-Use `low` when the ticket is too thin to judge; the dispatcher then caps the starting grade at 4 so a cheap first pass
+Use `low` when the ticket is too thin to judge; the dispatcher then caps the starting grade at 5 so a cheap first pass
 inspects the code and sets the real grade.
 
 The ticket:

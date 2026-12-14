@@ -11,15 +11,15 @@ This file is only: where a site lives, how its domain resolves, and how a change
 
 ## 1. Hosting model
 
-- **GitHub Pages, served from the repo root or `/docs`.** The live site is the root `index.html` + root
-  `assets/`, **or** a `docs/`-served static site when Pages is set to the `/docs` source. A `docs/` tree is
-  the live site or an unpublished staging copy depending on that setting - check which source Pages uses,
-  never assume root and `docs/` HTML are meant to match.
+- **GitHub Pages, served from `site/` via the Pages workflow (`REPO-LAYOUT` 0.13 rule 9).** Product repositories
+  place website HTML/CSS/assets under `site/` and deploy through [templates/github-pages.yml](../templates/github-pages.yml).
+  Pure-site `hub` (`sza.od.ua`) is exempt at repo root; legacy root- or `/docs`-served product sites migrate to `site/`
+  instead of mixing web pages with `docs/` documentation. Check Pages settings before touching an unmigrated repo.
 - **One repo per property.** The hub (`sza.od.ua`), each app's marketing page, and each docs site
   (e.g. `universal-agent-kit`) are separate repos with their own Pages. The site taxonomy (which role a
   given property plays) is in the web style guide.
-- **`.nojekyll`** at the served root (repo root, or `docs/.nojekyll` when serving from `/docs`) when the
-  site is hand-authored HTML, so Pages serves files verbatim without Jekyll processing.
+- **`.nojekyll`** at the served root (`site/.nojekyll`, or repo root for `hub`) when the site is hand-authored HTML, so
+  Pages serves files verbatim without Jekyll processing.
 - **Every tracked file under the served root is public.** For a site served from the repository root that is
   the whole repository: a prompt, a spec, an audit report or a ticket workspace committed there is published
   and indexed - on 2026-11-03 the hub repository's `kit/prompts/*.md` outranked the hub itself for a product
@@ -91,9 +91,8 @@ release flow instead - see [GITHUB_INTERACTION.md](GITHUB_INTERACTION.md) §4.
 
 ## 6. Applying to a new site
 
-1. New repo, root `index.html`, `assets/sza-kit.css` from the kit, `.nojekyll`.
-2. Add `CNAME` (or wire the redirect repo if it shares the apex), enable Pages from root - or, for a `site/` folder
-   built by a check, copy the workflow template (§4) and enable the workflow build type.
+1. New repo, `site/index.html`, `site/assets/sza-kit.css` from the kit, `site/.nojekyll`.
+2. Add `site/CNAME` (or wire the redirect repo if it shares the apex), copy the workflow template (§4, `templates/github-pages.yml`) and enable the `workflow` Pages build type.
 3. Copy the `deploy.bat` shape; point `origin` at the new repo.
 4. Add the SEO block + mandatory pages (DOCUMENTATION_CONCEPT §3-4) and build from the style-guide
    components.

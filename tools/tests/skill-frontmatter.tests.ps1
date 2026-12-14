@@ -10,7 +10,7 @@
       1. The refused tree exits 1.
       2. One case per refused skill: the gate names the file, the line and the reason.
       3. The refused tree also detects a SessionStart UTF-8 payload over budget.
-      4. The accepted tree exits 0 and counts every skill: plain, quoted and block values, exactly 400 characters,
+      4. The accepted tree exits 0 and counts every skill: plain, quoted and block values, exactly 220 characters,
          CRLF endings, a byte order mark, extra keys, comments, and a SessionStart payload within budget.
 
     -KeepScratch leaves the two trees on disk and prints their folder.
@@ -85,16 +85,16 @@ $refused = [ordered]@{
     'empty-plain'       = @((New-Skill 'name: case', 'description:'), 3, "'description' is empty")
     'empty-quoted'      = @((New-Skill "name: ''", 'description: text'), 2, "'name' is empty")
     'empty-block'       = @((New-Skill 'name: case', 'description: >'), 3, "'description' is empty")
-    'long-plain'        = @((New-Described ('a' * 401)), 3, '401 characters')
-    'long-quoted'       = @((New-Described ('"' + ('a' * 401) + '"')), 3, '401 characters')
-    'long-block'        = @((New-Skill 'name: case', 'description: |', ('  ' + ('a' * 400))), 3, '401 characters')
-    'long-block-space'  = @((New-Skill 'name: case', 'description: |-', '  a', (' ' * 401)), 3, '401 characters')
+    'long-plain'        = @((New-Described ('a' * 221)), 3, '221 characters')
+    'long-quoted'       = @((New-Described ('"' + ('a' * 221) + '"')), 3, '221 characters')
+    'long-block'        = @((New-Skill 'name: case', 'description: |', ('  ' + ('a' * 220))), 3, '221 characters')
+    'long-block-space'  = @((New-Skill 'name: case', 'description: |-', '  a', (' ' * 221)), 3, '221 characters')
 }
 
 $accepted = [ordered]@{
     'plain'          = (New-Described "Use on /sa, `"take S0123`", the owner's C# app, host:80 and a - dash")
-    'exact-limit'    = (New-Described ('a' * 400))
-    'quoted-limit'   = (New-Described ("'" + ('a' * 400) + "'"))
+    'exact-limit'    = (New-Described ('a' * 220))
+    'quoted-limit'   = (New-Described ("'" + ('a' * 220) + "'"))
     'single'         = (New-Described "'Gates: spec, plan # and the owner''s call'")
     'double'         = (New-Described '"Gates: spec \"plan\" \\ \u0041 # done" # a comment')
     'folded'         = (New-Skill 'name: case', 'description: >-', '  Gates: spec', '', '    # indented text', '  and plan')

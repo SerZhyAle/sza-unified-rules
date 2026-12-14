@@ -27,8 +27,9 @@
     An OK product's command lines are indented under it:
             <verb>  risk=<class>  coldStart=<mode>  <summary>
     If the manifest also declares `families` (groups of operations that run by their own grammar), each family
-    follows indented under the commands:
+    follows indented under the commands, with any declared operations indented beneath it:
             family <name>  help=<help>  <summary>
+                <op>  <summary>
     A risk or coldStart the manifest does not state prints as `unknown` - which is never `safe`, so a caller that
     needs the person's setting for every class but `safe` (APP-COMMANDS rule 13) errs the cautious way.
     A verb is listed by its canonical name; aliases and the other members are in the manifest itself.
@@ -43,7 +44,8 @@
 
     -Json prints the same records as one JSON array - repo, program ('' for the main manifest), state, path,
     product, exe, cliVersion, schemaVersion, reason, commands[] (name, summary, risk, coldStart),
-    families[] (name, summary, exe, help) - and no result line; an empty set prints [].
+    families[] (name, summary, exe, help, operations[] with name, summary, synopsis, aliases, supportsJson) -
+    and no result line; an empty set prints [].
 
     Exit codes: 0 listed (an empty list, an invalid manifest and a missing folder are reports, not gates); 2 bad
     invocation or an unknown project.
@@ -147,11 +149,38 @@ function Read-AppManifest([string] $file) {
             if (-not (Test-PqObjectValue $f)) { continue }
             $fname = ConvertTo-FlatText (Get-PqValue $f 'name')
             if (-not $fname) { continue }
+            $opsOut = [Collections.Generic.List[object]]::new()
+            $opsProp = $f.PSObject.Properties['operations']
+            if ($null -ne $opsProp -and $null -ne $opsProp.Value -and $opsProp.Value -is [array]) {
+                foreach ($op in $opsProp.Value) {
+                    if (-not (Test-PqObjectValue $op)) { continue }
+                    $opName = ConvertTo-FlatText (Get-PqValue $op 'name')
+                    if (-not $opName) { continue }
+                    $aliasList = [Collections.Generic.List[string]]::new()
+                    $alProp = $op.PSObject.Properties['aliases']
+                    if ($null -ne $alProp -and $null -ne $alProp.Value -and $alProp.Value -is [array]) {
+                        foreach ($al in $alProp.Value) {
+                            $at = ConvertTo-FlatText $al
+                            if ($at) { $aliasList.Add($at) }
+                        }
+                    }
+                    $sjVal = Get-PqValue $op 'supportsJson'
+                    $sjOut = if ($sjVal -is [bool]) { [bool]$sjVal } else { $null }
+                    $opsOut.Add([pscustomobject][ordered]@{
+                            name         = $opName
+                            summary      = (ConvertTo-FlatText (Get-PqValue $op 'summary'))
+                            synopsis     = (ConvertTo-FlatText (Get-PqValue $op 'synopsis'))
+                            aliases      = $aliasList.ToArray()
+                            supportsJson = $sjOut
+                        })
+                }
+            }
             $famOut.Add([pscustomobject][ordered]@{
-                    name = $fname
-                    summary = (ConvertTo-FlatText (Get-PqValue $f 'summary'))
-                    exe = (ConvertTo-FlatText (Get-PqValue $f 'exe'))
-                    help = (ConvertTo-FlatText (Get-PqValue $f 'help'))
+                    name       = $fname
+                    summary    = (ConvertTo-FlatText (Get-PqValue $f 'summary'))
+                    exe        = (ConvertTo-FlatText (Get-PqValue $f 'exe'))
+                    help       = (ConvertTo-FlatText (Get-PqValue $f 'help'))
+                    operations = $opsOut.ToArray()
                 })
         }
     }
@@ -221,7 +250,7 @@ foreach ($s in @($scope | Sort-Object -Property { $_.rank })) {
 }
 
 if ($Json) {
-    if ($records.Count -eq 0) { Write-Output '[]' } else { ConvertTo-Json -InputObject @($records) -Depth 6 }
+    if ($records.Count -eq 0) { Write-Output '[]' } else { ConvertTo-Json -InputObject @($records) -Depth 8 }
     exit 0
 }
 
@@ -242,6 +271,10 @@ foreach ($r in $records) {
             foreach ($fam in @($r.families)) {
                 $helpPart = if ($fam.help) { "help=$($fam.help)" } else { 'help=unknown' }
                 Write-Host ("    family {0}  {1}  {2}" -f $fam.name, $helpPart, $fam.summary)
+                foreach ($op in @($fam.operations)) {
+                    if ($op.summary) { Write-Host ("        {0}  {1}" -f $op.name, $op.summary) }
+                    else { Write-Host ("        {0}" -f $op.name) }
+                }
             }
         }
         'none' { Write-Host ("NONE     {0}" -f $label) }

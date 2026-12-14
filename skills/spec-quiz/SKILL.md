@@ -1,6 +1,6 @@
 ---
 name: spec-quiz
-description: 'Clear BlockQuestions: apply researched recommendations, ask the owner the rest, record and restore status. /spec-quiz, /sq, quiz S0021, unblock the tickets, answer the open questions, what is waiting for my answers, «разблокируй тикеты», «задай мне вопросы по тикету», «вопросы по спеке», «что ждёт моих ответов», «квиз», «сними блок вопросов».'
+description: 'Clear BlockQuestions: apply researched recommendations, ask the owner the rest, restore status. Triggers: /spec-quiz, /sq, «разблокируй тикеты», «вопросы по спеке», «квиз».'
 ---
 
 # Spec quiz - drain the owner's questions in any project

@@ -3,7 +3,9 @@
 ## Delegating stub, for `AGENTS.md`
 
 Use this as the entire body of `AGENTS.md` in a repository whose core contract is `CLAUDE.md` (include the
-second paragraph whenever `.claude/rules/` exists, `SZA-RULES09`):
+second paragraph whenever `.claude/rules/` exists, `SZA-RULES09`). Author both `AGENTS.md` and `CLAUDE.md`
+in plain terse English (never compressed "robo-English") and avoid repeating rules already delivered by
+global agent rules or `rules/INVARIANTS.md`:
 
 ```markdown
 Read CLAUDE.md in full; it is the authoritative agent contract and carries the canon pointer; the
@@ -35,7 +37,7 @@ by `tools/install-agent-rules.ps1`:
 
 ### Own programs first
 
-- Do a work step with the owner's own programs when they can do it: `filedo` for files, folders, disks, archives and backups; Fast Media Sorter Share Manager (`FastMediaSorterCompanion.exe`, piped through `Out-String` in PowerShell) for devices, the exchange and schedules; `CyrFlip.exe` for pictures of windows and the screen; the enrolled agent-client (CLI or MCP) for remote devices. Prefer the installed release CLI over window automation or one-off scripts.
+- Do a work step with the owner's own programs when they can do it: `filedo` (with `--json`) for copying, comparing, listing, folder sizes, checksums, deleting/moving/undoing, safe text replacement, encoding/line-ending checks, waiting instead of sleep, system/CPU/process/drive/device/git-file queries, disks, archives and backups; Fast Media Sorter Share Manager (`FastMediaSorterCompanion.exe`, piped through `Out-String` in PowerShell) for devices, the exchange and schedules; `CyrFlip.exe` for pictures of windows and the screen; the enrolled agent-client (CLI or MCP) for remote devices. Prefer the installed release CLI over window automation or one-off scripts.
 - For the quick command table, reading answers, traps and gap tracking, read `rules/OWN_PROGRAMS_FIRST.md` in the canon (or `C:/Users/serzh/.claude/memory/own-programs-first.md`).
 - When the program has no matching command, refuses or is not running, use the usual tool and state which of those three applied in one line. Record gaps in `~/.claude/memory/own-programs-gaps.md`; repeated gaps (3 or more times) become a descriptive specification parked in `BlockQuestions` for the owner's approval, never a `Draft` that a robot may start.
 - Never turn on a permission, a grant or a command switch of these programs yourself. That is the owner's act.

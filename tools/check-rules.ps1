@@ -9,7 +9,7 @@ Checks (core docs = rules/*.md; contrib/ and contrib/history/ get link-check onl
   3. Section references ("DOC.md §N", "DOC §N-M", bare "§N") point at existing headings.
   4. House text style: no em/en-dash, no "..." or ellipsis in prose (outside code spans/fences).
   5. Every skills/<name>/SKILL.md carries a frontmatter block its host can read: closed, YAML-safe, with a
-     non-empty name and description, the description 400 characters at most.
+     non-empty name and description, the description 220 characters at most.
   6. The canon-controlled SessionStart stdout fits its UTF-8 byte budget.
   7. Every core doc fits its line in tools/rules-size-budget.json, every doc has a line and every line a doc,
      and each line carries a date and a reason. A tree without that file is not judged, and the verdict says so.
@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 # before it ships. Emits one '<line>: <reason>' string per problem and nothing for a good file.
 function Test-SkillFrontmatter {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
-    $maxDescription = 400
+    $maxDescription = 220
 
     $lines = @($Text -split "\r?\n")
     if ($lines[0] -notmatch '^--- *$') { return "1: no frontmatter - the first line is not '---'" }

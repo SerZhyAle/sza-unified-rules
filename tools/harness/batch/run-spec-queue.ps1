@@ -195,6 +195,11 @@ param(
     # Implemented or Verified, before the runner terminates the process tree (preventing worker hangs).
     [double] $StatusGraceMinutes = 5.0,
 
+    # CANONR-0456 (TASK-FLOW 0.67): How long a redirected child may stay quiet (zero stdout, non-marker stderr,
+    # and session transcript growth) after stderr prints `root agent idle; waiting for <N> background task`
+    # before the runner kills the process tree early as `idle-stall`. <= 0 disables.
+    [double] $IdleStallGraceMinutes = 8.0,
+
     # S0031: Hard ceiling for deadline extensions when child transcript activity is detected.
     [int] $MaxTimeoutMinutes = 150,
 
@@ -289,6 +294,7 @@ param(
 . (Join-Path $PSScriptRoot '_pass-usage.ps1')
 . (Join-Path $PSScriptRoot '_pass-bookkeeping.ps1')
 . (Join-Path $PSScriptRoot '_context-handoff.ps1')
+. (Join-Path $PSScriptRoot '_idle-stall.ps1')
 . (Join-Path $PSScriptRoot '_instance-settings.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\lib\complexity-grade.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
@@ -1240,7 +1246,7 @@ function Resolve-RunOutcome {
 
         The order of the rules is the point:
 
-        1. An established verdict is never overwritten. 'timeout', 'ceiling-hit', 'claim-lost',
+        1. An established verdict is never overwritten. 'timeout', 'ceiling-hit', 'idle-stall', 'claim-lost',
            'claim-lost-before-launch', 'launch-failed' and 'limit-hit' all observed the child itself,
            and a killed process's exit code is a consequence of the kill rather than a diagnosis of it.
         2. A usage limit (-LimitHit, decided by the caller from the child's transcript, S4265) is
@@ -1248,10 +1254,11 @@ function Resolve-RunOutcome {
            exits non-zero, so read the other way round it would be filed as a failure of the ticket,
            and two such rows in a row are what took tickets out of automatic ranking. A child the
            runner killed on its timeout takes the same name when its last act was the limit: the
-           limit is why it made no more progress. Only 'ok' and 'timeout' are ever renamed this way.
-           Since TASK-FLOW 0.50 (CANONR-0206) only a pass that moved nothing is 'limit-hit': a pass
-           after which the status differs is journaled by its exit, as any other pass, and writes no
-           hold.
+           limit is why it made no more progress.
+           When the pass moved the ticket and exited non-zero (CANONR-0455), a detected usage limit
+           still classifies as 'limit-hit' (preserving Moved = $true and writing the provider hold)
+           instead of 'child-failed'. A moved pass that exited 0 or ended in 'context-handoff' keeps
+           its non-limit outcome.
         3. A non-zero exit is 'child-failed', except when the pass closed the ticket (moved is true and
            StatusAfter is 'Implemented' or 'Verified') without a provider limit or provider outage
            (TASK-FLOW 0.61: CLI teardown failures after a closing move stay 'ok', with exitCode preserved).
@@ -1288,12 +1295,18 @@ function Resolve-RunOutcome {
     }
 
     $resolved = $Outcome
+    $nonZeroExit = ($null -ne $ExitCode -and [int]$ExitCode -ne 0)
     # 'ceiling-hit' is the runner's own stop, as 'timeout' is: a limit or an outage the child's last act shows still
     # names the run (TASK-FLOW 0.47 section 23 item B, kept by 0.56 section 32 item B).
-    if ($LimitHit -and -not $moved -and $resolved -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit')) {
+    # CANONR-0455: a mid-pass usage limit after a status move with a non-zero exit also classifies as 'limit-hit'
+    # while preserving Moved = $true so the provider hold is written immediately and no false child-failed is logged.
+    if ($LimitHit -and (
+        (-not $moved -and $resolved -in @('ok', 'timeout', 'child-failed', 'context-handoff', 'ceiling-hit', 'idle-stall')) -or
+        ($moved -and $nonZeroExit -and $resolved -in @('ok', 'timeout', 'child-failed', 'ceiling-hit', 'idle-stall'))
+    )) {
         $resolved = 'limit-hit'
     }
-    if ($ProviderErrorHit -and $resolved -in @('ok', 'timeout', 'child-failed', 'context-handoff', 'ceiling-hit')) {
+    if ($ProviderErrorHit -and $resolved -in @('ok', 'timeout', 'child-failed', 'context-handoff', 'ceiling-hit', 'idle-stall')) {
         $resolved = 'provider-error'
     }
     if ($resolved -eq 'ok') {
@@ -1645,6 +1658,7 @@ while ($true) {
     $logBody = ''
     $statusAfter = $statusBefore
     $ceilingBoundary = $null
+    $idleStallVerdict = $null
     $cliBudget = $null
     # The ceiling of this ticket's level, and what its handoff chain spent before this launch (HARNESS-PROFILE rule 17).
     $launchCeiling = Resolve-PassCeiling -Ceiling $passCeiling -Level $childComplexity
@@ -1863,11 +1877,12 @@ while ($true) {
 
         # Start draining before waiting. A redirected pipe that fills while nobody reads it blocks
         # the child forever, and the timeout below would then report a hang this script caused.
-        $outTask = $null
-        $errTask = $null
+        # Live capture (CANONR-0456) drains continuously into memory so the wait loop can inspect stderr/stdout growth.
+        $outCap = $null
+        $errCap = $null
         if ($Quiet) {
-            $outTask = $proc.StandardOutput.ReadToEndAsync()
-            $errTask = $proc.StandardError.ReadToEndAsync()
+            $outCap = Start-LiveStreamCapture -Reader $proc.StandardOutput
+            $errCap = Start-LiveStreamCapture -Reader $proc.StandardError
         }
 
         # --- did this child win the claim? ------------------------------------------------
@@ -1939,6 +1954,10 @@ while ($true) {
             $childTranscriptPath = $null
             $statusMovedAt = $null
             $stoppedAfterStatus = $false
+            $idleStallState = New-IdleStallMonitor
+            $idleStallReadOffset = 0
+            $agyTranscriptPath = $null
+            $isAgyChild = ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'agy')
             $launchStart = if ($childStartTicks) { [datetime]::new($childStartTicks) } else { $started }
             $costProbeAt = $launchStart
             # A third of the lease's liveness window (SpecTicket.SessionStaleMinutes), so one missed renewal costs nothing.
@@ -2009,8 +2028,12 @@ while ($true) {
                 }
 
                 # S0031: Wake every 60 s also when the ticket has no tactical folder, to poll ledger status.
-                # When StatusGraceMinutes is configured shorter (e.g. in targeted tests), poll at that interval.
+                # When StatusGraceMinutes or IdleStallGraceMinutes is configured shorter (e.g. in targeted tests), poll at that interval.
                 $pollIntervalMs = [Math]::Min(60000, [Math]::Max(1000, [int]([TimeSpan]::FromMinutes($StatusGraceMinutes).TotalMilliseconds)))
+                if ($Quiet -and $IdleStallGraceMinutes -gt 0) {
+                    $stallPollMs = [Math]::Max(250, [int]([TimeSpan]::FromMinutes($IdleStallGraceMinutes).TotalMilliseconds / 2))
+                    $pollIntervalMs = [Math]::Min($pollIntervalMs, $stallPollMs)
+                }
                 $sliceMs = [Math]::Min($remainingMs, $pollIntervalMs)
                 if ($null -ne $launchCeiling -and $null -ne $launchCeiling.minutes) {
                     $ceilingRemainingMs = ($launchCeiling.minutes - $chainNow.minutes) * 60000
@@ -2023,6 +2046,13 @@ while ($true) {
                     $statusRemainingMs = [int](([TimeSpan]::FromMinutes($StatusGraceMinutes) - ((Get-Date) - $statusMovedAt)).TotalMilliseconds)
                     if ($statusRemainingMs -gt 0) {
                         $sliceMs = [Math]::Max(500, [Math]::Min($sliceMs, $statusRemainingMs))
+                    }
+                } elseif ($Quiet -and $IdleStallGraceMinutes -gt 0 -and $idleStallState.markerActive -and $null -ne $idleStallState.quietSinceUtc) {
+                    $stallRemainingMs = [int](([TimeSpan]::FromMinutes($IdleStallGraceMinutes) - ([datetime]::UtcNow - [datetime]$idleStallState.quietSinceUtc)).TotalMilliseconds)
+                    if ($stallRemainingMs -gt 0) {
+                        $sliceMs = [Math]::Max(200, [Math]::Min($sliceMs, $stallRemainingMs))
+                    } else {
+                        $sliceMs = [Math]::Min($sliceMs, 200)
                     }
                 }
                 if ($proc.WaitForExit($sliceMs)) { break }
@@ -2049,6 +2079,46 @@ while ($true) {
                     }
                 } else {
                     $statusMovedAt = $null
+                }
+
+                # CANONR-0456 (TASK-FLOW 0.67): Detect agy.exe idle background-task stall (stderr waiting marker +
+                # zero stdout, non-marker stderr, and session transcript growth for IdleStallGraceMinutes).
+                # Yield to S0031 status-grace whenever the ticket already reached a terminal or blocked status.
+                if ($Quiet -and $null -ne $errCap -and $IdleStallGraceMinutes -gt 0 -and $null -eq $statusMovedAt) {
+                    $outCharsNow = if ($outCap) { $outCap.GetChars() } else { [long]0 }
+                    $outLastUtc = if ($outCap) { $outCap.GetLastWriteUtc() } else { [datetime]::MinValue }
+                    $errSlice = $errCap.GetSlice($idleStallReadOffset)
+                    $idleStallReadOffset += $errSlice.Length
+                    $errCharsNow = [long]$idleStallReadOffset
+                    $errLastUtc = $errCap.GetLastWriteUtc()
+
+                    $tLen = [long]-1
+                    $tWriteUtc = $null
+                    if (-not $agyTranscriptPath -and ($isAgyChild -or -not [string]::IsNullOrWhiteSpace($env:SZA_AGY_BRAIN_ROOT) -or $idleStallState.markerActive -or ($errSlice -match $script:AgyIdleStallPattern))) {
+                        $agySid = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
+                        $agyTranscriptPath = Find-AgySessionTranscript -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $agySid
+                    }
+                    if ($agyTranscriptPath) {
+                        $tStamp = Get-FileGrowthStamp -Path $agyTranscriptPath
+                        if ($tStamp.Exists) {
+                            $tLen = $tStamp.Length
+                            $tWriteUtc = $tStamp.LastWriteUtc
+                        }
+                    }
+
+                    $stallEval = Update-IdleStallMonitor -State $idleStallState -NowUtc ([datetime]::UtcNow) `
+                        -StdoutChars $outCharsNow -StdoutLastWriteUtc $outLastUtc `
+                        -StderrChars $errCharsNow -StderrNewText $errSlice -StderrLastWriteUtc $errLastUtc `
+                        -TranscriptLength $tLen -TranscriptLastWriteUtc $tWriteUtc `
+                        -GraceMinutes $IdleStallGraceMinutes
+                    if ($stallEval.Stalled) {
+                        $idleStallVerdict = $stallEval
+                        Write-Host ''
+                        Write-Host ("  run-spec-queue: {0}{1} stalled in agy idle-waiting state (`"{2}`") with no stdout/stderr/transcript growth for {3:N1} min - killing the process tree (recorded idle-stall)." -f `
+                                $id, $titleSuffix, $stallEval.MatchedLine, $stallEval.QuietMinutes) -ForegroundColor DarkYellow
+                        Stop-ProcessTree -ProcessId $proc.Id
+                        break
+                    }
                 }
 
                 if ($null -ne $stepMarks) {
@@ -2096,6 +2166,9 @@ while ($true) {
                 Write-Host ''
                 Write-Host ("  run-spec-queue: {0}{3} exceeded {1} min - killing the process tree. {2}." -f $id, $TimeoutMinutes, $progress, $titleSuffix) -ForegroundColor Red
                 Stop-ProcessTree -ProcessId $proc.Id
+            } elseif ($null -ne $idleStallVerdict) {
+                $outcome = 'idle-stall'
+                try { if ($proc.WaitForExit(5000)) { $exitCode = $proc.ExitCode } } catch { }
             } elseif ($ceilingBoundary) {
                 # The final transcript or a stop request can take precedence over the ceiling (Resolve-RunOutcome).
                 $outcome = 'ceiling-hit'
@@ -2109,9 +2182,14 @@ while ($true) {
 
         if ($Quiet -and $logFile) {
             try {
+                if ($outCap) { [void]$outCap.Completion.Wait(5000) }
+                if ($errCap) { [void]$errCap.Completion.Wait(5000) }
                 $body = ''
-                if ($outTask -and $outTask.IsCompleted) { $body += $outTask.Result }
-                if ($errTask -and $errTask.IsCompleted -and $errTask.Result) { $body += "`n--- stderr ---`n" + $errTask.Result }
+                if ($outCap) { $body += $outCap.GetText() }
+                if ($errCap) {
+                    $errText = $errCap.GetText()
+                    if ($errText) { $body += "`n--- stderr ---`n" + $errText }
+                }
                 $logBody = $body
                 Confirm-RunDir
                 [System.IO.File]::WriteAllText($logFile, $body, [System.Text.Encoding]::UTF8)
@@ -2245,7 +2323,7 @@ while ($true) {
     # comes from the child's transcript, found by the session id it was given; the -Quiet log is the
     # fallback when no transcript exists. A failure to ask is no answer, never a failed runner.
     $limitSignal = $null
-    if ($outcome -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit')) {
+    if ($outcome -in @('ok', 'timeout', 'child-failed', 'context-handoff', 'ceiling-hit', 'idle-stall')) {
         try {
             $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
             $limitSignal = Get-LimitSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode -Pattern $agentLimitPattern
@@ -2255,7 +2333,7 @@ while ($true) {
     }
 
     $providerErrorSignal = $null
-    if ($outcome -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit') -or ($null -ne $exitCode -and [int]$exitCode -ne 0)) {
+    if ($outcome -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit', 'idle-stall') -or ($null -ne $exitCode -and [int]$exitCode -ne 0)) {
         try {
             $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
             $providerErrorSignal = Get-ProviderErrorSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode
@@ -2391,7 +2469,7 @@ while ($true) {
     $series = Get-IdleRunSeries -Id $id -Refresh
     Add-Member -InputObject $runRecord -NotePropertyName 'idle' -NotePropertyValue $series.Count -Force
 
-    $colour = if ($moved) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -eq 'provider-error') { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
+    $colour = if ($moved) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
     Write-Host ''
     Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
     if ($null -ne $handoffRejected) {
@@ -2414,6 +2492,9 @@ while ($true) {
                 $id, $limitSignal.RateLimitType, $limitSignal.Source, $until) -ForegroundColor Magenta
     } elseif ($outcome -eq 'provider-error') {
         Write-Host ("  {0} ended on a provider outage ({1}) - not counted against the ticket." -f $id, $(if ($providerErrorSignal) { $providerErrorSignal.Error } else { 'transient API error' })) -ForegroundColor DarkYellow
+    } elseif ($outcome -eq 'idle-stall') {
+        $stallDetail = if ($null -ne $idleStallVerdict) { '{0} quiet for {1:N1} min' -f $idleStallVerdict.MatchedLine, $idleStallVerdict.QuietMinutes } else { 'idle background-task stall' }
+        Write-Host ("  {0} ended on an agy idle background-task stall ({1}) - terminated early; not counted toward idle hold, thrash quarantine, or complexity escalation." -f $id, $stallDetail) -ForegroundColor DarkYellow
     } elseif (-not $moved) {
         Write-Host ("  {0} did not move - dropped for the rest of this run." -f $id) -ForegroundColor DarkYellow
     }

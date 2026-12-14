@@ -1076,7 +1076,7 @@ function Read-PqPassOutcome {
     # Exit 5: the runner found the provider's usage limit already in force and launched nothing (-ExitOnLimit).
     if ($ChildExitCode -eq 5) { $outcome = 'limit-hit'; $limits = [Math]::Max(1, $limits) }
     # A runner whose claim was lost to a sibling launched nothing and exits 3 (rule 27); its row says so (rule 46).
-    elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'ceiling-hit', 'launch-failed', 'claim-lost', 'claim-lost-before-launch')) {
+    elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'ceiling-hit', 'idle-stall', 'launch-failed', 'claim-lost', 'claim-lost-before-launch')) {
         $outcome = 'child-failed'
     }
     elseif (-not $outcome -or $outcome -ceq 'ok') { $outcome = if ($moved) { 'ok' } else { 'no-progress' } }
@@ -1492,6 +1492,7 @@ function ConvertTo-PqPassEndOutcome([string]$Outcome) {
         'status-drift' { 'statusDrift' }
         'context-handoff' { 'ok' }
         'ceiling-hit' { 'ceilingHit' }
+        'idle-stall' { 'idleStall' }
         default { if ($Outcome) { $Outcome } else { 'unknown' } }
     }
 }

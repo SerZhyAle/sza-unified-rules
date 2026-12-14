@@ -1,6 +1,6 @@
 ---
 name: store-publish
-description: 'Publish or update GitHub Release, winget, Microsoft Store (MSIX, Partner Center) or Google Play (AAB). Use for msstore preflight, a winget PR, Android onboarding to GitHub, Pages and Play Console, App content, Data safety or listing. «проверь Microsoft Store», «настроить msstore», «опубликовать Android в Google Play», «создать приложение в Google Play», «настроить Play Console».'
+description: 'Publish to GitHub Release, winget, Microsoft Store, or Google Play (onboarding, listing, Data safety). Triggers: msstore, winget PR, «опубликовать Android в Google Play».'
 ---
 
 # Store publishing - four channels, four one-way operations

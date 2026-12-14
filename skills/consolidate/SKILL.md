@@ -1,6 +1,6 @@
 ---
 name: consolidate
-description: 'Run a fast canon consolidation round on open contract proposals and canon tickets using consolidate-prep.ps1 and consolidate-close.ps1, with optional deploy. «раунд консолидации», «прими предложения», «принять предложения и задеплоить», «консолидация контрактов».'
+description: 'Run a canon consolidation round on open contract proposals and canon tickets, with optional deploy. Triggers: «раунд консолидации», «прими предложения».'
 ---
 
 # Consolidate - fast canon consolidation round

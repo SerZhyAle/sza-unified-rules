@@ -1,7 +1,9 @@
 #requires -Version 7.0
 # The reader and writer of the phone-ticket inbox packet (S0045, INBOX-PACKET.md v1).
 #
-# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none.
+# Dot-source this file; it sets $script:InboxManifestName, $script:InboxPacketIdPattern,
+# $script:InboxProjectKeyPattern, $script:InboxSha256Pattern, $script:InboxRoles and
+# $script:InboxStatuses; it sets no preference and prints nothing.
 # Validation never throws: every problem is an entry @{ name; where; message } of an errors array,
 # all of them, not the first - the shape of lib/registry.ps1. The reason names are frozen by
 # INBOX-PACKET.md section 4, so the phone can show one line per refusal. Only I/O throws.

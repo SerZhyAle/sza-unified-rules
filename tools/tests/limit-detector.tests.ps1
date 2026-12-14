@@ -77,7 +77,7 @@ try {
     Assert-Equal ($null -eq $trailing) $false 'detector: a newline that ends the log is not a line of the tail'
 
     # -----------------------------------------------------------------------------------------
-    # Case 2: Resolve-RunOutcome - a pass that moved the ticket is never a limit hit
+    # Case 2: Resolve-RunOutcome - usage limit handling (unmoved and mid-pass after status move)
     # -----------------------------------------------------------------------------------------
     $tokens = $null; $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $harness 'batch/run-spec-queue.ps1'), [ref]$tokens, [ref]$errors)
@@ -88,7 +88,11 @@ try {
     $v = Resolve-RunOutcome @quiet -LimitHit
     Assert-Equal "$($v.Outcome)/$($v.Moved)" 'limit-hit/False' 'outcome: a limit on a pass that moved nothing is limit-hit'
     $v = Resolve-RunOutcome @quiet -StatusAfter 'In Progress' -LimitHit
-    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'child-failed/True' 'outcome: a limit on a pass that moved the ticket and exited 1 is child-failed'
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'limit-hit/True' 'outcome: mid-pass limit after move to In Progress with exit 1 is limit-hit with Moved=True'
+    $v = Resolve-RunOutcome @quiet -StatusBefore 'Approved' -StatusAfter 'In Progress' -Outcome 'child-failed' -LimitHit
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'limit-hit/True' 'outcome: mid-pass limit on child-failed after move to In Progress is limit-hit with Moved=True'
+    $v = Resolve-RunOutcome @quiet -StatusAfter 'In Progress' -Outcome 'timeout' -LimitHit
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'limit-hit/True' 'outcome: mid-pass limit on timeout after move to In Progress is limit-hit with Moved=True'
     $v = Resolve-RunOutcome @quiet -StatusAfter 'In Progress' -ExitCode 0 -LimitHit
     Assert-Equal "$($v.Outcome)/$($v.Moved)" 'ok/True' 'outcome: a limit on a pass that moved the ticket and exited 0 is ok'
     $v = Resolve-RunOutcome @quiet -StatusAfter 'In Progress' -Outcome 'context-handoff' -LimitHit
@@ -104,7 +108,7 @@ try {
     $v = Resolve-RunOutcome -Outcome 'ok' -ExitCode 3 -StatusBefore 'In Progress' -StatusAfter 'Verified' -ElapsedSeconds 180
     Assert-Equal "$($v.Outcome)/$($v.Moved)" 'ok/True' 'outcome: non-zero exit after move to Verified without limit is ok'
     $v = Resolve-RunOutcome @quiet -StatusAfter 'Implemented' -LimitHit
-    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'child-failed/True' 'outcome: limit-hit on move to Implemented keeps child-failed'
+    Assert-Equal "$($v.Outcome)/$($v.Moved)" 'limit-hit/True' 'outcome: limit-hit on move to Implemented with exit 1 is limit-hit with Moved=True'
     $v = Resolve-RunOutcome @quiet -StatusAfter 'Implemented' -ProviderErrorHit
     Assert-Equal "$($v.Outcome)/$($v.Moved)" 'provider-error/True' 'outcome: provider-error on move to Implemented keeps provider-error'
     $v = Resolve-RunOutcome @quiet -StatusAfter 'In Progress'

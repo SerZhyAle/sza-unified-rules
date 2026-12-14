@@ -221,7 +221,10 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   [hooks/README.md](../hooks/README.md) "Cost".
 - **Audit installed plugins, MCP servers and connectors by measured usage, not by intent.** They are
   paid for on every session - process memory, startup, and their descriptions in the system prompt of
-  every request. Count actual invocations over a few weeks before keeping one: in the reference audit
+  every request. Every enabled third-party plugin also injects its skill descriptions and eager MCP tool
+  schemas on every turn, so toggle unused plugins and MCP servers off on demand instead of keeping them
+  loaded globally (host built-in tools, built-in skills, and host-managed featured plugins sit outside repo
+  control). Count actual invocations over a few weeks before keeping one: in the reference audit
   four plugins and two connectors had zero calls in three weeks while each session still started their
   processes. Removing them is small next to session hygiene, so do it for the tidiness, and do not
   mistake it for the fix.
@@ -379,6 +382,11 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   in the ticket or the script header. An always-loaded file carries no ticket tags, and new rule prose goes
   path-scoped where the harness supports it. When a size budget refuses a rule the owner asked for, raise
   the limit by one slack unit with a dated reason - do not drop the rule.
+- **Write agent rules in plain terse English and eliminate cross-layer duplication.** Never compress rules
+  into "robo-English" or custom abbreviations - it hurts BPE tokenization, weakens compliance on negations
+  and exceptions, and makes edits error-prone. Do not repeat rules already delivered by global agent rules,
+  [INVARIANTS.md](INVARIANTS.md), or path-scoped `.claude/rules/*.md` files. Keep shipped skill
+  `description` frontmatter concise: core purpose plus 2-3 anchor triggers instead of long synonym chains.
 - Prefer **a skill loaded on demand over a rule read on every turn**, and one method that travels over
   ten copies of a script. A command or skill body is injected in full and stays for the rest of the
   session, so a large one is paid for long after the paragraph that mattered - split it into a driver

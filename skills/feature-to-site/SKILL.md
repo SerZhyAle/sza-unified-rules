@@ -1,6 +1,6 @@
 ---
 name: feature-to-site
-description: 'Carry an ordered feature to app strings, ledger, READMEs, site, support, store listings and the hub in every locale in one edit. Use at feature start, after a user-visible change, or on /docs-sync, update the docs, propagate this feature, the site is out of date, «напиши справку», «обнови документацию».'
+description: 'Propagate a feature to app strings, ledger, READMEs, site, support, store listings, and hub in all locales. Triggers: /docs-sync, «обнови документацию», «напиши справку».'
 ---
 
 # Feature to site - the ship-together fan-out

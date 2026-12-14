@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.65, draft |
+| Version | 0.67, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -33,7 +33,7 @@
   whose dry run decides a joining repository's readiness (rules 42 and 49). Gap G10 (0.7) closed on
   2026-11-23 (CANONR-0172): a dry run of the rendered launcher and of the contract's reference R0 prints the order
   of an empty ledger and exits 0 (rule 27).
-- The registry row is `partial 0.65` (advanced from `partial 0.64` on 2026-12-14, CANONR-0441; earlier advanced from `partial 0.63` on 2026-12-13, CANONR-0426; earlier advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
+- The registry row is `partial 0.67` (advanced from `partial 0.66` on 2026-12-14, CANONR-0456; earlier advanced from `partial 0.65` on 2026-12-14, CANONR-0454; earlier advanced from `partial 0.64` on 2026-12-14, CANONR-0441; earlier advanced from `partial 0.63` on 2026-12-13, CANONR-0426; earlier advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
   clause by clause on 2026-11-25 (CANONR-0190, static, nothing above 5 seconds run): 36 differences. Those in code are
   tickets CANONR-0194 (0.32, 0.33), CANONR-0195 (0.37, 0.39), CANONR-0196 (0.35, 0.38, 0.40, 0.41) and CANONR-0197
   (0.29, 0.30, 0.31, 0.42), and each stands as a dated exception in the registry until its ticket closes it. Those in
@@ -144,6 +144,19 @@
   when at least as many strictly senior waiters `(waitSince, slot)` stand ahead as there are free slots. Covered by
   `pq-slot-queue` (fast, run) and a live two-worker `pq start` proof; `portfolio-conformance`, `portfolio-queue`, and
   `smoke-portfolio-runner` are release checks.
+- 0.66 (2026-12-14, CANONR-0454, section 42, rule 71 item D): `confidence: low` caps the starting grade at 5 (0-5
+  unchanged, 6-9 becomes 5) in `ConvertFrom-PqRaterAnswer` (`portfolio/lib/rater.ps1`) and
+  `portfolio/rater/RATER_PROMPT.md` (amending 0.58 section 34 item A). Rule 51, rule 71 item E, and `EVENTS.md` are
+  unchanged. Covered by `complexity-grade` (fast, run).
+- 0.67 (2026-12-14, CANONR-0456, section 43, rules 23-25, 43, 46, 66, 71 and `EVENTS.md` section 21): `batch/_idle-stall.ps1`
+  and `batch/run-spec-queue.ps1` capture redirected stdout/stderr live in memory, detect `agy.exe` idle background-task
+  stalls (`root agent idle; waiting for \d+ background task` on stderr with zero stdout, non-marker stderr, and session
+  transcript growth for `-IdleStallGraceMinutes`, default 8 min, yielding to status-grace when already terminal/blocked),
+  terminate the process tree early, and record outcome `idle-stall` (`idleStall` in `pass.end` via
+  `portfolio/lib/loop.ps1`). `batch/_idle-runs.ps1`, `portfolio/lib/offer-limit.ps1`, `portfolio/lib/rater.ps1`, and
+  `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
+  no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
+  `smoke-portfolio-runner`, and the `PQShell` build are release checks.
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line
   in the `## Last Audit` block and no open `RELEASE` item. `check-audit-recorded.ps1 -NewStatus Verified` applies it
   from `Assert-ClosingGates` (patterns in `_audit-evidence.ps1`), and `list-thin-verified.ps1` reports the rows that

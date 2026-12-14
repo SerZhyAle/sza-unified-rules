@@ -1,6 +1,6 @@
 ---
 name: promote
-description: 'Plan free product promotion, positioning, SEO, indexing, directories, forum threads, comments and launch. Use to advertise, watch forum comments or refresh forum topics. «реклама», «рекламная кампания», «продвижение», «4pda», «обнови темы на форумах», «комментарии на форумах», «индексация», «позиционирование», «SEO», «чтобы нас находили».'
+description: 'Plan free product promotion: SEO, indexing, directories, forum threads and comments. Triggers: advertise, «реклама», «продвижение», «4pda», «обнови темы на форумах».'
 ---
 
 # Promote - make a finished product findable without spending money

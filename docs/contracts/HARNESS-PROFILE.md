@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `HARNESS-PROFILE` |
-| Version | 0.27, draft; source reader verified at 0.13; rules 9 to 12 and 14 to 20 implemented, rule 8 in part |
+| Version | 0.28, draft; source reader verified at 0.13; rules 9 to 12 and 14 to 21 implemented, rule 8 in part |
 | Home | the shared contracts catalog, domain `rule-adoption/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **consumer**, and the schema's owner. Each repository running the harness writes its own profile |
 
@@ -102,3 +102,9 @@
   `log.extraPatterns`, `protectedSerials`), shipped with empty defaults in `_profile.ps1` and `templates/.sza-profile.json`,
   and read by `tools/harness/devices/android-device.ps1`. Fast case: `tools/tests/android-device.tests.ps1`.
   The reader vectors are regenerated at the next release.
+- `paths.contractsDir` and `temp` are optional (rule 21, 0.28, CANONR-0452): `paths.contractsDir` (default `""` = auto-detect
+  `dev/contracts` then `docs/contracts`) and `temp` (`archiveAfterDays` `7`, `compressAfterDays` `30`, `deleteAfterDays` `90`,
+  `protectedDirs` `[]`, `protectedFiles` `[]`, `protectedFilePatterns` `[]`), read by `tools/harness/temp/clean-temp.ps1`
+  and `tools/check-compliance.ps1`. `templates/.sza-profile.json` carries canonical 0.13 target paths (`PLAN/DONE`, `dev/releases`,
+  `dev/DOCUMENT_REGISTRY.jsonl`, `dev/contracts`), while `_profile.ps1` retains legacy runtime fallback defaults until portfolio
+  migration completes. Fast case: `tools/tests/temp-clean.tests.ps1`. Reader vectors regenerate at the next release.

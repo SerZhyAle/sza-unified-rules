@@ -9,9 +9,9 @@
   "paths": {
     "$comment_specsDir": "Three facts place the ticket flow: paths.specsDir, paths.specArchiveDir and grammar.ticketIdPattern. The ledger files (journal, journalArchive, burnedIds), the queue files (releaseQueue, releaseReady, releaseQueueDone), grammar.specFileTemplate and grammar.specFilePattern follow them (Get-SzaDerivedDefaults in tools/harness/_profile.ps1). Write one of those eight keys only for a file that is not named the default way.",
     "specsDir": "PLAN",
-    "specArchiveDir": "PLAN/archive",
+    "specArchiveDir": "PLAN/DONE",
     "$comment_releasesDir": "The release ledger (RELEASE-LEDGER): channels.json, builds.json, history.jsonl and the rendered RELEASES.md. Written only by releases/release-ledger.ps1.",
-    "releasesDir": "docs/releases",
+    "releasesDir": "dev/releases",
     "tempDir": "temp",
     "locksDir": "temp",
     "leasesDir": "temp/SPEC-TICKET.LEASES",
@@ -22,7 +22,9 @@
     "queueStopFile": "temp/STOP-SPEC-QUEUE",
     "skipCache": "temp/spec-next-skip-cache.json",
     "changelog": "dev/CHANGELOG.md",
-    "documentRegistry": "docs/DOCUMENT_REGISTRY.jsonl",
+    "documentRegistry": "dev/DOCUMENT_REGISTRY.jsonl",
+    "$comment_contractsDir": "Local contract pointers (REPO-LAYOUT 0.13 rule 2).",
+    "contractsDir": "dev/contracts",
     "$comment_localDocumentRegistry": "The registry of the local, ignored corpus, such as dev/DOCUMENT_REGISTRY.jsonl. Read by the registry validator and query when the file exists, never by the renderer. Leave empty when the project keeps none.",
     "localDocumentRegistry": "",
     "docsMap": "docs/DOCS_MAP.md",
@@ -149,5 +151,15 @@
     "state": { "dataStoreFiles": [] },
     "log": { "extraPatterns": [] },
     "protectedSerials": []
+  },
+
+  "$comment_temp": "Temp retention thresholds in days and project-specific protected entries inside temp/ (HARNESS-PROFILE rule 21, REPO-LAYOUT 0.13 rule 11).",
+  "temp": {
+    "archiveAfterDays": 7,
+    "compressAfterDays": 30,
+    "deleteAfterDays": 90,
+    "protectedDirs": [],
+    "protectedFiles": [],
+    "protectedFilePatterns": []
   }
 }

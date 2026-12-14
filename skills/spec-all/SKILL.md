@@ -1,6 +1,6 @@
 ---
 name: spec-all
-description: 'Take one ticket through the SZA lifecycle to audit, with lease and drift checks, or capture a new Draft. Accepts an id, <key>:<id>, or a project key for its next ticket. Use /spec-all, /sa, do this ticket, take S0123 to done, «доведи тикет до конца», «прогони тикет», «сделай тикет», «возьми S0123 в работу», «возьми тикет проекта».'
+description: 'Run one ticket (id, <key>:<id>, or project key) through the SZA lifecycle to audit, or draft one. Triggers: /spec-all, /sa, «доведи тикет до конца», «сделай тикет».'
 ---
 
 # Spec all - one ticket, end to end

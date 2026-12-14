@@ -730,8 +730,8 @@ A grade is written `<digit>[ pinned] - <reason>`; anything else (`5pinned`, `7-9
 
 With `raters` present, a ticket whose line is absent, unrecognised or the capture default is graded once before its pass
 (one worker at a time per ticket; a second one waits and asks nothing):
-the first rater record that answers in time with a valid JSON grade wins (`confidence: low` caps the starting grade at 4
-so a thin ticket starts on a cheap first pass that sets the real grade; TASK-FLOW 0.58), the line becomes
+the first rater record that answers in time with a valid JSON grade wins (`confidence: low` caps the starting grade at 5
+so a thin ticket starts below `hard` without being pushed down to 4; TASK-FLOW 0.66), the line becomes
 `**Complexity:** <n> - rated by <model> (<confidence>): <reason>`, and `ticket.complexity` (by `rater`) records it. The
 prompt is `rater/RATER_PROMPT.md` beside this guide plus the start of the spec; before the ticket it carries the ladder
 of what each grade launches now - for each grade 0-9 the first agent of `agentOrder` whose route takes it, with its model,

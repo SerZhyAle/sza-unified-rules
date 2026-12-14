@@ -97,6 +97,8 @@ $Script:SzaProfileDefaults = [ordered]@{
         watchdogLog      = 'temp/scratch/watchdog/watchdog.log'
         changelog        = 'dev/CHANGELOG.md'
         documentRegistry = 'docs/DOCUMENT_REGISTRY.jsonl'
+        # HARNESS-PROFILE rule 21 (0.28): path to local contract pointers; empty auto-detects dev/contracts then docs/contracts.
+        contractsDir     = ''
         # HARNESS-PROFILE rule 18: the registry of the local, ignored corpus (DOC-INTERNAL-QUALITY item K).
         # Empty means "this repository declares no local registry". A declared path is read by the
         # registry validator and query only when the file exists - a clone does not carry an ignored
@@ -329,6 +331,15 @@ $Script:SzaProfileDefaults = [ordered]@{
         state            = [ordered]@{ dataStoreFiles = @() }
         log              = [ordered]@{ extraPatterns = @() }
         protectedSerials = @()
+    }
+    # HARNESS-PROFILE rule 21 (0.28), REPO-LAYOUT 0.13 rule 11: temp/ retention and root protection overrides.
+    temp        = [ordered]@{
+        archiveAfterDays      = 7
+        compressAfterDays     = 30
+        deleteAfterDays       = 90
+        protectedDirs         = @()
+        protectedFiles        = @()
+        protectedFilePatterns = @()
     }
 }
 

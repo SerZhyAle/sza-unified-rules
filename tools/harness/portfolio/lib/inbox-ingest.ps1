@@ -2,7 +2,9 @@
 # The inbox ingest (S0046): a claimed packet -> a real Draft ticket through the shared capture path, the result
 # written beside the manifest, the packet moved to done/ or failed/, and one event line per decision.
 #
-# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none. It loads
+# Dot-source this file; it sets $script:InboxProvenanceMark, $script:InboxTransientSyncErrors,
+# $script:InboxPublishIntentPatterns, $script:InboxPublishIntentVerbPattern and
+# $script:InboxBuildIntentPattern; it sets no preference and prints nothing. It loads
 # the spool and the packet reader itself, plus the portfolio paths, the event log and the registry;
 # watch-inbox.ps1, ingest-inbox.ps1 and the tests all reach the capture through the one function here, so a ticket
 # in another repository is never written by hand (TASK-FLOW 4/5/12 hold by construction: every write goes through

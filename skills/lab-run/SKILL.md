@@ -1,6 +1,6 @@
 ---
 name: lab-run
-description: 'Run one scenario of a cross-device lab catalog: lease its nodes, record every step live, collect measures, scan captured screens with the novice lexicon, and file findings as project tickets. Use for exchange lab runs, «запусти сценарий лабы», «прогони сценарий», «лабораторный прогон», «стенд обмена».'
+description: 'Run a cross-device lab scenario: lease nodes, record steps, measure, novice-lexicon scan, file findings. Triggers: exchange lab, «запусти сценарий лабы», «прогони сценарий».'
 ---
 
 # Lab run - execute one cross-device scenario, measure, and file findings

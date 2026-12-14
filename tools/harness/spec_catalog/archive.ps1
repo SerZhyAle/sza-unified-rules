@@ -103,7 +103,8 @@ function Test-SamePath([string] $A, [string] $B) {
     return ([System.IO.Path]::GetFullPath($A).TrimEnd('\', '/') -ieq [System.IO.Path]::GetFullPath($B).TrimEnd('\', '/'))
 }
 
-$planDir = Join-Path $repoRoot 'PLAN'
+$planDir = [System.IO.Path]::GetFullPath((Get-SzaPath 'specsDir')).TrimEnd('\', '/')
+$specsRelLabel = ([string](Get-SzaPath 'specsDir' -Relative) -replace '\\', '/').TrimEnd('/')
 $lines      = [System.Collections.Generic.List[string]]::new()
 $failed     = [System.Collections.Generic.List[string]]::new()
 $plans      = [System.Collections.Generic.List[object]]::new()
@@ -136,27 +137,38 @@ foreach ($oneId in $ids) {
     $recordFilePath   = Join-Path $repoRoot ($recordFileRelative -replace '/', '\')
     $fallbackSpecFile = Join-Path $planDir "${oneId}_${slug}.md"
 
+    $doneRecordSpecFile = Join-Path $doneDir ([System.IO.Path]::GetFileName($recordFilePath))
+    $doneFallbackSpecFile = Join-Path $doneDir "${oneId}_${slug}.md"
+
     $specFile = $null
-    foreach ($candidate in @($recordFilePath, $fallbackSpecFile) | Select-Object -Unique) {
+    foreach ($candidate in @($recordFilePath, $fallbackSpecFile, $doneRecordSpecFile, $doneFallbackSpecFile) | Select-Object -Unique) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { $specFile = $candidate; break }
     }
 
-    # Strip the extension to get the tactical folder path; ChangeExtension($p, $null)
-    # yields "path." in PowerShell 7+ which then fails to resolve, so build it manually.
-    $recordTacticalDir = Join-Path `
-        ([System.IO.Path]::GetDirectoryName($recordFilePath)) `
-        ([System.IO.Path]::GetFileNameWithoutExtension($recordFilePath))
-    $fallbackTacticalDir = Join-Path $planDir "${oneId}_${slug}"
+    $searchDirs = @(([System.IO.Path]::GetDirectoryName($recordFilePath)), $planDir) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+    $tacticalSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $tacticalDirs = [System.Collections.Generic.List[string]]::new()
-    foreach ($candidate in @($recordTacticalDir, $fallbackTacticalDir) | Select-Object -Unique) {
-        if (Test-Path -LiteralPath $candidate -PathType Container) { $tacticalDirs.Add($candidate) }
+    $doneNorm = $doneDir.TrimEnd('\', '/')
+    $dirSep = [System.IO.Path]::DirectorySeparatorChar
+    foreach ($sd in $searchDirs) {
+        foreach ($fd in (Find-SpecFolders -Record $record -Directory $sd -ExcludeDir $doneDir -FileAbs $recordFilePath)) {
+            $fdNorm = $fd.TrimEnd('\', '/')
+            if ($fdNorm -ieq $doneNorm -or $fdNorm.StartsWith($doneNorm + $dirSep, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($tacticalSeen.Add($fdNorm)) { $tacticalDirs.Add($fd) }
+        }
     }
 
-    if ($record.status -eq 'Archived' -and $null -eq $specFile -and $tacticalDirs.Count -eq 0) {
+    $expectedArchiveRel = if ($null -ne $specFile) {
+        ((Get-SzaPath 'specArchiveDir' -Relative) -replace '\\', '/').TrimEnd('/') + '/' + (Split-Path -Path $specFile -Leaf)
+    } else { '' }
+    $specNeedsMove = ($null -ne $specFile) -and (-not (Test-SamePath ([System.IO.Path]::GetDirectoryName($specFile)) $doneDir))
+    $rowNeedsRelink = ($null -ne $specFile) -and ($recordFileRelative -ine $expectedArchiveRel)
+
+    if ($record.status -eq 'Archived' -and -not $specNeedsMove -and $tacticalDirs.Count -eq 0 -and -not $rowNeedsRelink) {
         $failed.Add($oneId); $lines.Add("${oneId}: already Archived."); continue
     }
     if ($record.status -eq 'Archived') {
-        Write-Warning "$oneId is already Archived in the catalog; continuing to move remaining artefacts from $(Get-SzaPath 'specsDir' -Relative)/."
+        Write-Warning "$oneId is already Archived in the catalog; continuing to repair/move remaining artefacts from $specsRelLabel/."
     }
 
     # S2617: refuse here, in phase 1, so a refused id never enters $plans and nothing is moved for
@@ -253,20 +265,28 @@ if ($plans.Count -gt 0) {
                 $moved = [System.Collections.Generic.List[string]]::new()
                 if ($null -ne $plan.SpecFile) {
                     $specFileName = Split-Path -Path $plan.SpecFile -Leaf
-                    if (-not (Test-SamePath $plan.SpecFile (Join-Path $doneDir $specFileName))) {
-                        Move-Item -LiteralPath $plan.SpecFile -Destination (Join-Path $doneDir $specFileName) -Force
+                    $dstSpec = Join-Path $doneDir $specFileName
+                    if (-not (Test-SamePath $plan.SpecFile $dstSpec)) {
+                        if (Test-Path -LiteralPath $dstSpec) {
+                            throw "not moved: $doneLabel$specFileName already exists"
+                        }
+                        Move-PathWithRetry -Source $plan.SpecFile -Destination $dstSpec
                         $moved.Add($specFileName)
                     } else {
                         $moved.Add("$specFileName (already there)")
                     }
                 } else {
                     $noArtefact.Add($oneId)
-                    Write-Warning "Strategic file not found in PLAN for '$($plan.SpecFileRel)' - skipping file move."
+                    Write-Warning "Strategic file not found in $specsRelLabel for '$($plan.SpecFileRel)' - skipping file move."
                 }
                 foreach ($tacticalDir in $plan.TacticalDirs) {
                     $tacticalDirName = Split-Path -Path $tacticalDir -Leaf
-                    if (-not (Test-SamePath $tacticalDir (Join-Path $doneDir $tacticalDirName))) {
-                        Move-Item -LiteralPath $tacticalDir -Destination (Join-Path $doneDir $tacticalDirName) -Force
+                    $dstTactical = Join-Path $doneDir $tacticalDirName
+                    if (-not (Test-SamePath $tacticalDir $dstTactical)) {
+                        if (Test-Path -LiteralPath $dstTactical) {
+                            throw "not moved: $doneLabel$tacticalDirName/ already exists"
+                        }
+                        Move-PathWithRetry -Source $tacticalDir -Destination $dstTactical -Directory
                         $moved.Add("${tacticalDirName}/")
                     } else {
                         $moved.Add("${tacticalDirName}/ (already there)")

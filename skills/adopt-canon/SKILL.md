@@ -1,6 +1,6 @@
 ---
 name: adopt-canon
-description: 'Adopt or re-sync the SZA Unified Rules in a repo. Write or refresh .sza-canon.json, add the canon pointer, reconcile drift, and update the contrib record. Use for a new project, a missing or stale stamp, or «прими канон», «примени единые правила», «синхронизируй канон», «раскидай правила».'
+description: 'Adopt or re-sync SZA Unified Rules in a repo: stamp, canon pointer, drift, contrib record. Triggers: «прими канон», «синхронизируй канон».'
 ---
 
 # Adopt the canon in this repository
@@ -121,7 +121,9 @@ live tree. This one file is what every other skill and the compliance gate read.
 
 - Add the canon pointer: the plugin, the overlay, the consumption model, the contrib record.
 - **Delete every restated universal rule.** Keep only deltas and repo specifics - architecture, frozen
-  anchors, build commands, known-broken gates, owner decisions.
+  anchors, build commands, known-broken gates, owner decisions. Write in plain terse English (never
+  compressed "robo-English" or custom abbreviations) and do not repeat rules already delivered by global
+  agent rules, `rules/INVARIANTS.md`, or `.claude/rules/*.md`.
 - **Keep the always-loaded set within budget** ([AI_USAGE.md](../../rules/AI_USAGE.md) §5): **20,000
   characters budget, 40,000 hard limit** (`SZA-RULES07`). Move area-specific detail verbatim into
   `.claude/rules/<area>.md` files with `paths:` frontmatter (keeping each area file under 40,000 characters,

@@ -61,6 +61,17 @@ function Get-ExtVersionHint {
     return ''
 }
 
+function ConvertFrom-ExtPlayReleaseVersion {
+    param([AllowNull()][AllowEmptyString()][string]$Release = '')
+    if ([string]::IsNullOrWhiteSpace($Release)) { return '' }
+    $t = $Release.Trim()
+    # Play track lifecycle releases often arrive as "<versionCode> (<versionName>)", e.g. "261117170 (2.61.1171.702)".
+    if ($t -match '^\d+\s*\(\s*([^)]+?)\s*\)\s*$') {
+        return $Matches[1].Trim()
+    }
+    return $t
+}
+
 function Compare-ExtVersion {
     param(
         [AllowNull()][AllowEmptyString()][string]$A = '',
@@ -69,6 +80,10 @@ function Compare-ExtVersion {
     if ([string]::IsNullOrWhiteSpace($A) -or [string]::IsNullOrWhiteSpace($B)) { return $null }
     $ca = ConvertTo-RlVersionCore $A
     $cb = ConvertTo-RlVersionCore $B
+    # Never compare a bare numeric versionCode against a dotted versionName.
+    if (($ca -match '^\d+$' -and $cb -match '^\d+\.\d+') -or ($cb -match '^\d+$' -and $ca -match '^\d+\.\d+')) {
+        return $null
+    }
     if ($ca -match '^\d+(?:\.\d+)*$' -and $cb -match '^\d+(?:\.\d+)*$') {
         $pa = $ca.Split('.')
         $pb = $cb.Split('.')
@@ -92,6 +107,16 @@ function Test-ExtPlayListingOnlyNote {
     if (-not $hasListingCue) { return $false }
     $hasBinaryCue = ($StatusNote -match '(?i)\b(?:aab|apk|versionCode|release\s+v?\d|resubmitted\s+release|production\s+\d{6,}|wear:production)\b')
     return (-not $hasBinaryCue)
+}
+
+function Test-ExtPlayTrackAllowed {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Track = '',
+        [AllowNull()][AllowEmptyString()][string]$StatusNote = ''
+    )
+    if ($Track -notmatch '(?i)(?:^|:)internal$') { return $true }
+    if ([string]::IsNullOrWhiteSpace($StatusNote)) { return $false }
+    return ($StatusNote -match '(?i)(?:\b[a-z]+:internal\b|\binternal\s+(?:track|testing|test|release|review|channel)\b|\btrack\s+internal\b)')
 }
 
 function Get-ExtBlockTargets {
@@ -203,7 +228,9 @@ function Get-ExtBlockTargets {
                     $tr = [string](Get-ExtProp $spec 'track')
                     if (-not $tr) { $tr = [string](Get-ExtProp $ch 'track') }
                     if (-not $tr) { $tr = 'production' }
-                    $matchedTracks.Add($tr)
+                    if (Test-ExtPlayTrackAllowed -Track $tr -StatusNote $note) {
+                        $matchedTracks.Add($tr)
+                    }
                 }
             }
             if ($matchedTracks.Count -eq 0) { $matchedTracks.Add('production') }
@@ -233,6 +260,7 @@ function Get-ExtBlockTargets {
                 $tr = [string](Get-ExtProp $spec 'track')
                 if (-not $tr) { $tr = [string](Get-ExtProp $ch 'track') }
                 if (-not $tr) { $tr = 'production' }
+                if (-not (Test-ExtPlayTrackAllowed -Track $tr -StatusNote $note)) { continue }
                 $pk = "$appId/$tr"
                 if ($seenPlay.Add($pk)) {
                     $targets.Add([pscustomobject]@{
@@ -388,8 +416,8 @@ function Test-ExtPlayLifecycleAction {
     $pool = $diags
     if ($VersionHint -and $diags.Count -gt 0) {
         $matched = @($diags | Where-Object {
-                $rel = [string](Get-ExtProp $_ 'release')
-                $rel -and (Test-RlVersionMatch $VersionHint $rel)
+                $relVer = ConvertFrom-ExtPlayReleaseVersion ([string](Get-ExtProp $_ 'release'))
+                $relVer -and (Test-RlVersionMatch $VersionHint $relVer)
             })
         if ($matched.Count -gt 0) { $pool = $matched }
     }
@@ -411,10 +439,10 @@ function Test-ExtPlayLifecycleAction {
     $published = @($pool | Where-Object { [string](Get-ExtProp $_ 'lifecycle') -ceq 'PUBLISHED' })
     if ($VersionHint -and $inReview.Count -eq 0 -and $published.Count -gt 0) {
         $matchedPub = @($published | Where-Object {
-                $rel = [string](Get-ExtProp $_ 'release')
-                if (-not $rel) { return $false }
-                if (Test-RlVersionMatch $VersionHint $rel) { return $true }
-                $cmp = Compare-ExtVersion $rel $VersionHint
+                $relVer = ConvertFrom-ExtPlayReleaseVersion ([string](Get-ExtProp $_ 'release'))
+                if (-not $relVer) { return $false }
+                if (Test-RlVersionMatch $VersionHint $relVer) { return $true }
+                $cmp = Compare-ExtVersion $relVer $VersionHint
                 return ($null -ne $cmp -and $cmp -ge 0)
             })
         if ($matchedPub.Count -gt 0) {

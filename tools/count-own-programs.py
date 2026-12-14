@@ -24,35 +24,77 @@ STEP_KINDS = (
     "copy",
     "compare_hash",
     "archive_backup",
+    "list_size",
+    "delete_move",
+    "text_ops",
+    "wait_poll",
+    "sys_query",
     "screenshot",
     "exchange_schedule",
     "file_ops",
 )
 
 OWN_PATTERNS = {
-    "copy": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+copy\b"),
-    "compare_hash": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:compare|rehash|check)\b"),
-    "archive_backup": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:backup|restore|secure|unsecure|reveal)\b"),
+    "copy": re.compile(
+        r"(?i)\bfiledo(?:\.exe)?\s+(?:copy|cp|fastcopy|synccopy|balanced|maxcopy|smartcopy|safecopy)\b"
+    ),
+    "compare_hash": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:compare|cmp|hash|checksum|rehash|check)\b"),
+    "archive_backup": re.compile(
+        r"(?i)\bfiledo(?:\.exe)?\s+(?:backup|restore|secure|unsecure|reveal|fdsec)\b"
+    ),
+    "list_size": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:list|ls|sizes|size|du)\b"),
+    "delete_move": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:delete|del|rm|move|mv|undo)\b"),
+    "text_ops": re.compile(
+        r"(?i)\bfiledo(?:\.exe)?\s+(?:replace-text|text-replace|treplace|text-info|textinfo|tinfo)\b"
+    ),
+    "wait_poll": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:wait|wait-for|waitfor)\b"),
+    "sys_query": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+query\b"),
     "screenshot": re.compile(r"(?i)\bcyrflip(?:\.exe)?\s+screenshot\b"),
     "exchange_schedule": re.compile(
         r"(?i)(?:\bfastmediasortercompanion(?:\.exe)?\b|\bagent-client[\\/]+cli\.js\b)"
     ),
     "file_ops": re.compile(
-        r"(?i)\bfiledo(?:\.exe)?\s+(?:info|clean|wipe|vd|hist|speed|test|fill|cd)\b"
+        r"(?i)\bfiledo(?:\.exe)?\s+(?:info|clean|wipe|vd|hist|speed|test|fill|cd|probe|recover|from)\b"
+        r"|\bfiledo(?:\.exe)?\s+\S+\s+(?:info|short|wipe|clean|speed|test|fill|cd|probe|recover)\b"
     ),
 }
 
+_HEAD = r"(?:^|[;&|\n(]\s*|-(?:c|command)\s+['\"]\s*)"
+
 BYPASS_PATTERNS = {
-    "copy": re.compile(r"(?i)(?:^|[;&|\n(]\s*)(?:cp|copy-item|robocopy|xcopy)(?:\.exe)?(?:\s|$)"),
+    "copy": re.compile(rf"(?i){_HEAD}(?:cp|copy-item|robocopy|xcopy)(?:\.exe)?(?:\s|$)"),
     "compare_hash": re.compile(
-        r"(?i)(?:^|[;&|\n(]\s*)(?:get-filehash|sha256sum|sha1sum|sha512sum|md5sum|cksum)(?:\.exe)?(?:\s|$)"
+        rf"(?i){_HEAD}(?:get-filehash|sha256sum|sha1sum|sha512sum|md5sum|cksum)(?:\.exe)?(?:\s|$)"
         r"|\bcertutil(?:\.exe)?\b[^;&|\n]*-hashfile\b"
     ),
     "archive_backup": re.compile(
-        r"(?i)(?:^|[;&|\n(]\s*)(?:compress-archive|expand-archive|tar|zip|unzip|7z|7za)(?:\.exe)?(?:\s|$)"
+        rf"(?i){_HEAD}(?:compress-archive|expand-archive|tar|zip|unzip|7z|7za)(?:\.exe)?(?:\s|$)"
+    ),
+    "list_size": re.compile(
+        rf"(?i){_HEAD}(?:du|get-childitem|gci|tree)(?:\.exe)?(?:\s|$)"
+        rf"|{_HEAD}ls\s+-[a-zA-Z]*[lRSth]"
+        rf"|{_HEAD}dir\s+/s\b"
+    ),
+    "delete_move": re.compile(
+        rf"(?i){_HEAD}(?:remove-item|move-item|rename-item|rmdir|del|erase|mv)(?:\.exe)?(?:\s|$)"
+        rf"|{_HEAD}rm(?:\.exe)?\s+"
+    ),
+    "text_ops": re.compile(
+        rf"(?i){_HEAD}sed(?:\.exe)?\s+(?:-[a-zA-Z]*i\b|['\"]?s[/|#])"
+        rf"|{_HEAD}perl(?:\.exe)?\s+-[a-zA-Z]*[ip]"
+        r"|(?:-replace|\.replace\s*\()[^;\n]*\|\s*set-content\b"
+        r"|\bset-content\b[^;\n]*(?:-replace|\.replace\s*\()"
+        r"|\bwritealltext\s*\([^;\n]*\.replace\s*\("
+    ),
+    "wait_poll": re.compile(
+        rf"(?i){_HEAD}(?:sleep|start-sleep)(?:\.exe)?(?:\s|$)|{_HEAD}timeout(?:\.exe)?\s+/t\b"
+    ),
+    "sys_query": re.compile(
+        rf"(?i){_HEAD}(?:get-process|gps|get-ciminstance|get-wmiobject|gwmi|get-psdrive|get-volume|"
+        r"get-disk|get-pnpdevice|get-computerinfo|tasklist|wmic|systeminfo|driverquery|ps|top|df|"
+        r"uname|lscpu|free|uptime)(?:\.exe)?(?:\s|$)"
     ),
     "screenshot": re.compile(r"(?i)(?:copyfromscreen|\bscreencap\b|\bnircmd(?:\.exe)?\s+savescreenshot\b)"),
-    "file_ops": re.compile(r"(?i)(?:^|[;&|\n(]\s*)(?:remove-item(?:\s|$)|rm\s+-[a-z]*r[a-z]*f)"),
 }
 
 CODEX_CMD_RE = re.compile(r"""cmd\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")

@@ -226,3 +226,12 @@ in `.sza-profile.json` under `android`, and invoke `tools/harness.ps1 devices/an
   app locales, night mode, and declared DataStore files; `push` tracks newly created test files; `state-check` /
   `restore` puts everything back and releases the run-owned lease.
 - Fast stubbed suite: `pwsh -NoProfile -File tools/tests/android-device.tests.ps1`.
+
+## Temp lifecycle
+
+`temp/clean-temp.ps1` implements the three-stage retention lifecycle for `paths.tempDir` (`REPO-LAYOUT` 0.13 rule 11,
+`HARNESS-PROFILE` 0.28 rule 21): moves closed-ticket scratch (`Verified`, `Archived`, or absent from the ledger) and
+items older than 7 days from the root and `investigations/`, `build/`, `scratch/` into `archive/<stamp>/`, compresses
+archive directories older than 30 days into verified `.zip` archives, and deletes `.zip` archives older than 90 days.
+Harness runtime directories, lock/queue files, and project `temp.protected*` declarations stay untouched. Fast fixture
+suite: `pwsh -NoProfile -File tools/tests/temp-clean.tests.ps1`.

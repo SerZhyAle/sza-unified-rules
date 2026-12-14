@@ -19,11 +19,24 @@ waiting for the owner's approval.
 
 Short enough to read at session start. Grows as approved wishes ship.
 
+Every FileDO operation accepts `--json` for one machine-readable answer line (verdict, exit code, reason, numbers;
+never prompts). Run `filedo commands --json` (`families[].operations`) to see which operations the installed build
+provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-letter path is a drive for `list`,
+`sizes`, `hash`, `text-info` and `wait` (`a` -> `A:\`), but a folder for `copy` and `compare` (write `.\a`).
+
 | Step | Command | How to read the answer |
 | --- | --- | --- |
-| Copy a folder or file | `filedo copy <src> <dst>` | Exit 0 copied, 2 `KEPT` (never overwrites a differing file); add `--events <file>` and read the last JSON line (`kind: result`) |
-| Strict comparison / hash proof | `filedo compare <a> <b> --strict --by-hash` | Exit 0 identical, 1 differs, 2 could not verify; run from scratch folder because it writes `compare_report_*.log` |
-| Backup / restore / sealed files / duplicates / read check | `filedo help` | Target-first, `fdsec` and `vd` families; `--events <file>` gives structured result lines (`--json` is for window verbs only) |
+| Copy a folder or file | `filedo copy <src> <dst> [replace] --json` | Exit 0 copied, 2 `KEPT` (without `replace`, differing files are never overwritten; `replace` moves overwritten versions to the Recycle Bin); `--json` prints one result line |
+| Strict folder comparison | `filedo compare <a> <b> --strict --by-hash --json` | Folders only; exit 0 identical, 1 differs, 2 could not verify; `--json` leaves no `compare_report_*.log` file (for two single files use `hash --expect`) |
+| Checksums | `filedo hash <path> [--algo sha1\|md5] [--expect <hex> \| --write <file> \| --check <file>] --json` | Read-only SHA-256/SHA-1/MD5; exit 0 match or written, 1 differs (unlike `rehash`, never modifies files) |
+| File listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] --json`; `filedo sizes <dir> [--depth <N>] --json` | Read-only listing with filters and totals; subfolder sizes sorted largest first |
+| Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
+| Text replacement | `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json>) [--expect <N\|all>] [--dry-run] --json` | Preserves encoding, BOM and line endings; atomic all-or-nothing writes with count, shrink and binary guards |
+| Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
+| Wait instead of sleep | `filedo wait <path> --exists\|--absent\|--stable\|--unlocked\|--contains <text> --timeout <dur> --json`; `filedo wait --pid <N> --timeout <dur> --json` | Mandatory `--timeout`; exit 0 met, 2 timed out with last state |
+| System, CPU, process, drive and device facts | `filedo query system\|cpu\|processes [--name <exe>]\|drives\|devices [--class <name>] --json` | Live Windows facts without opening the FileDO window (`cpu` samples ~1.2 s) |
+| A file's Git commits | `filedo query git [--limit <N>] --json -- <file>` | Recent local Git commits affecting one file, following renames (keep `--json` before `--`) |
+| Backup / restore / sealed files / duplicates / read check | `filedo help` | Target-first, `fdsec`, `vd` and `query` families; every operation accepts `--json` (and `--events <file>` streams structured lines) |
 | Backup schedule and journal | `FastMediaSorterCompanion.exe schedule list --json \| Out-String` (`schedule history`) | Pipe through `Out-String` in PowerShell (window executable drops stdout/exit code if unpiped); works with no manager running |
 | Exchange state and clipboard | `FastMediaSorterCompanion.exe exchange status --json \| Out-String` (`clipboard send`) | Same pipe rule; read JSON payload; `clipboard send` requires the owner's switch |
 | Picture of a window or screen | `CyrFlip.exe screenshot window\|full --out <file>` | Exit 0 and file written at `--out` |
@@ -71,8 +84,9 @@ support MCP can additionally connect the agent-client as a stdio MCP server once
 ## 6. Measuring compliance and reminders
 
 - **Reminder hook:** `hooks/nudge-own-programs.ps1` emits a non-blocking one-line reminder on Bash calls
-  that copy files, compute checksums or handle archives with system tools. It never refuses a command
-  (escape hatch: `SZA_HOOKS_OFF=1` or `SZA_NO_OWN_PROGRAMS_NUDGE=1`).
+  that copy files, list folders or measure sizes, compute checksums, delete or move files, handle archives,
+  replace text in place, run sleep-and-poll loops, or query system/process/drive/device facts with system tools.
+  It never refuses a command (escape hatch: `SZA_HOOKS_OFF=1` or `SZA_NO_OWN_PROGRAMS_NUDGE=1`).
 - **Count across agents:** run `python tools/count-own-programs.py --days 7` (or `--since YYYY-MM-DD`,
   `--json`) to report own-program vs system-tool calls by step kind and by agent across Claude Code, Codex,
   Gemini/Antigravity, Vibe, Copilot, Cline and ZCode transcripts.

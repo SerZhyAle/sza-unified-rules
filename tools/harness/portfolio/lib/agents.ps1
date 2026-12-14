@@ -271,7 +271,7 @@ function Get-PqPassAgentMax($Pick) {
 # run or ended in a failure outcome, else ok.
 function Get-PqProbeResult([int]$Limits, [bool]$Killed, [bool]$Failed, [string]$Outcome) {
     if ($Limits -gt 0) { return 'limit' }
-    if ($Killed -or $Failed -or $Outcome -cin @('child-failed', 'launch-failed', 'timeout', 'provider-error')) { return 'error' }
+    if ($Killed -or $Failed -or $Outcome -cin @('child-failed', 'launch-failed', 'timeout', 'provider-error', 'idle-stall')) { return 'error' }
     return 'ok'
 }
 

@@ -1,6 +1,6 @@
 ---
 name: site-audit
-description: 'Audit a published site, all portfolio sites, or site changes before publishing. Inspect indexing, SEO, locales, release facts, metadata, help and the visitor path. /site-audit, audit or review a site, «аудит сайта», «проверь сайт», «проверь все сайты», «SEO аудит», «как робот видит сайт», «глазами посетителя», «почему сайт не находится», «проверка сайта перед публикацией».'
+description: 'Audit published sites or site changes: indexing, SEO, locales, release facts, UX. Triggers: /site-audit, «аудит сайта», «проверь сайт», «проверь все сайты».'
 ---
 
 # Site audit - what a robot and a visitor meet on a published site

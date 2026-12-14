@@ -1,6 +1,6 @@
 ---
 name: portfolio-queue
-description: 'Inspect or steer pq and report development environment status. Start, stop or pause robots, see queue status, find stalled tickets, or decide what to do from chat. «какой статус среды разработки общий», «какой статус среды ращработки общий», «что мы сейчас можем предпринять эффективно отсюда», «что делают роботы», «задачи по всем проектам», «запусти роботов», «отчёт по роботам».'
+description: 'Inspect or steer pq robots and report dev environment status across all projects. Triggers: «статус среды разработки», «что делают роботы», «запусти роботов».'
 ---
 
 # Portfolio queue - the robots over all projects

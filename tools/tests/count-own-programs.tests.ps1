@@ -114,6 +114,50 @@ try {
         $null = & python $counter --home (Join-Path $scratch 'does-not-exist') 2>&1
         Assert ($LASTEXITCODE -eq 2) "expected exit 2 on missing home, got $LASTEXITCODE"
     }
+
+    Test-Case '4. FileDO 1.1 step kinds (list_size, delete_move, text_ops, wait_poll, sys_query, hash) and git/echo exclusions' {
+        $v11Home = Join-Path $scratch 'v11-home'
+        $cmds = @(
+            'filedo hash app.zip --json'
+            'filedo list src --json'
+            'filedo sizes src --json'
+            'filedo delete tmp.txt --yes --json'
+            'filedo move a.txt b.txt --yes --json'
+            'filedo undo list --json'
+            'filedo replace-text a.txt --old-file o.txt --new-file n.txt --json'
+            'filedo text-info a.txt --json'
+            'filedo wait out.log --exists --timeout 5s --json'
+            'filedo query system --json'
+            'filedo query git -- README.md'
+            'du -sh .'
+            'pwsh -Command "Get-ChildItem src"'
+            'pwsh -Command "Remove-Item tmp"'
+            'mv a b'
+            "sed -i 's/a/b/' f.txt"
+            'pwsh -Command "Start-Sleep -Seconds 2"'
+            'tasklist'
+            'pwsh -Command "Get-CimInstance Win32_OperatingSystem"'
+            'git rm foo.txt'
+            'git mv a b'
+            'echo "rm -rf /"'
+        )
+        $lines = foreach ($c in $cmds) {
+            @{ timestamp = '2026-12-14T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
+        }
+        Write-Utf8 (Join-Path $v11Home '.claude/projects/demo/v11.jsonl') (($lines -join "`n") + "`n")
+
+        $out = (& python $counter --home $v11Home --since 2026-12-14 --until 2026-12-14 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "v11 exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.totalShellCalls -eq 22) "expected 22 calls, got $($j.totalShellCalls)"
+        Assert ($j.totals.own -eq 11 -and $j.totals.bypass -eq 8) "expected own=11 bypass=8, got own=$($j.totals.own) bypass=$($j.totals.bypass)"
+        Assert ($j.byKind.compare_hash.own -eq 1 -and $j.byKind.compare_hash.bypass -eq 0) "compare_hash counts wrong"
+        Assert ($j.byKind.list_size.own -eq 2 -and $j.byKind.list_size.bypass -eq 2) "list_size counts wrong"
+        Assert ($j.byKind.delete_move.own -eq 3 -and $j.byKind.delete_move.bypass -eq 2) "delete_move counts wrong"
+        Assert ($j.byKind.text_ops.own -eq 2 -and $j.byKind.text_ops.bypass -eq 1) "text_ops counts wrong"
+        Assert ($j.byKind.wait_poll.own -eq 1 -and $j.byKind.wait_poll.bypass -eq 1) "wait_poll counts wrong"
+        Assert ($j.byKind.sys_query.own -eq 2 -and $j.byKind.sys_query.bypass -eq 2) "sys_query counts wrong"
+    }
 }
 finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

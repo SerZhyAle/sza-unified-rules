@@ -19,6 +19,8 @@ if ($Help) { Show-SzaHelp $PSCommandPath; exit $LASTEXITCODE }
 
 $problems = 0
 $moved = 0
+$relinked = 0
+$foldersMoved = 0
 $already = 0
 $missing = 0
 $leased = 0
@@ -29,6 +31,7 @@ try {
     if (Get-SzaEnv 'SPEC_CATALOG_DIR') { throw 'An alternate catalog cannot move the real specification files.' }
     $specs = [IO.Path]::GetFullPath((Get-SzaPath 'specsDir')).TrimEnd('\', '/')
     $archive = [IO.Path]::GetFullPath((Get-SzaPath 'specArchiveDir')).TrimEnd('\', '/')
+    $specsRel = ([string](Get-SzaPath 'specsDir' -Relative) -replace '\\', '/').TrimEnd('/')
     $archiveRel = ([string](Get-SzaPath 'specArchiveDir' -Relative) -replace '\\', '/').TrimEnd('/')
     $leaseDir = Get-SzaPath 'leasesDir'
     if ($specs -ieq $archive) { throw 'The specification and archive directories are the same.' }
@@ -42,70 +45,214 @@ try {
     )) {
         $plans = [Collections.Generic.List[object]]::new()
         foreach ($row in $store.Rows) {
-            if (-not (Test-ReleaseReadyStatus -Status ([string]$row.status)) -and $row.status -ne 'Archived') { continue }
+            $statusStr = [string]$row.status
+            $isArchiveHome = Test-ArchiveHomeStatus -Status $statusStr
             $path = [IO.Path]::GetFullPath((Resolve-SpecPath -PathRef ([string]$row.file)))
             $parent = [IO.Path]::GetDirectoryName($path).TrimEnd('\', '/')
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                Write-Host "MISSING $($row.id): $($row.file)"
-                $missing++
+            $name = [IO.Path]::GetFileName($path)
+            $fileExists = Test-Path -LiteralPath $path -PathType Leaf
+            $isLeased = Test-Path -LiteralPath (Join-Path $leaseDir "$($row.id).json") -PathType Leaf
+
+            if (-not $isArchiveHome) {
+                if ($fileExists) { continue }
+                $otherRel = if ($parent -ieq $archive) { $specsRel } elseif ($parent -ieq $specs) { $archiveRel } else { $null }
+                $otherDir = if ($parent -ieq $archive) { $specs } elseif ($parent -ieq $specs) { $archive } else { $null }
+                if ($otherDir -and (Test-Path -LiteralPath (Join-Path $otherDir $name) -PathType Leaf) -and ("$otherRel/$name" -match $script:FilePattern)) {
+                    if ($isLeased) {
+                        Write-Host "SKIP $($row.id): ticket has a lease"
+                        $leased++
+                        continue
+                    }
+                    Write-Host "RELINK $($row.id) [$statusStr]: $($row.file) -> $otherRel/$name"
+                    $plans.Add([pscustomobject]@{
+                        Kind = 'relink'; Row = $row; OldFile = [string]$row.file; NewFile = "$otherRel/$name"
+                        IsArchiveHome = $false; FileMissing = $false; Folders = @()
+                    })
+                } else {
+                    Write-Host "MISSING $($row.id): $($row.file)"
+                    $missing++
+                }
                 continue
             }
-            if ($parent -ieq $archive) { $already++; continue }
+
+            $strayFolders = @(Find-SpecFolders -Record $row -Directory $specs -ExcludeDir $archive -FileAbs (Join-Path $specs $name))
+            $folderCollision = $null
+            foreach ($sf in $strayFolders) {
+                $fLeaf = [IO.Path]::GetFileName($sf)
+                if (Test-Path -LiteralPath (Join-Path $archive $fLeaf)) { $folderCollision = $fLeaf; break }
+            }
+            $inArchivePath = Join-Path $archive $name
+
+            if (-not $fileExists -and (Test-Path -LiteralPath $inArchivePath -PathType Leaf)) {
+                if ("$archiveRel/$name" -notmatch $script:FilePattern) {
+                    Write-Host "SKIP $($row.id): the configured file pattern rejects $archiveRel/$name"
+                    $problems++
+                    continue
+                }
+                if ($isLeased) {
+                    Write-Host "SKIP $($row.id): ticket has a lease"
+                    $leased++
+                    continue
+                }
+                if ($folderCollision) {
+                    Write-Host "SKIP $($row.id): destination folder $archiveRel/$folderCollision/ already exists"
+                    $problems++
+                    continue
+                }
+                $fNote = if ($strayFolders.Count -gt 0) { " (+ folders: $((@($strayFolders | ForEach-Object { (Split-Path -Leaf $_) + '/' }) -join ', ')))" } else { '' }
+                Write-Host "RELINK $($row.id) [$statusStr]: $($row.file) -> $archiveRel/$name$fNote"
+                $plans.Add([pscustomobject]@{
+                    Kind = 'relink'; Row = $row; OldFile = [string]$row.file; NewFile = "$archiveRel/$name"
+                    IsArchiveHome = $true; FileMissing = $false; Folders = $strayFolders
+                })
+                continue
+            }
+
+            if (-not $fileExists) {
+                Write-Host "MISSING $($row.id): $($row.file)"
+                $missing++
+                if ($strayFolders.Count -gt 0) {
+                    if ($isLeased) {
+                        Write-Host "SKIP $($row.id): stray folder(s) left, ticket has a lease"
+                        $leased++
+                    } elseif ($folderCollision) {
+                        Write-Host "SKIP $($row.id): destination folder $archiveRel/$folderCollision/ already exists"
+                        $problems++
+                    } else {
+                        $fNames = (@($strayFolders | ForEach-Object { (Split-Path -Leaf $_) + '/' }) -join ', ')
+                        Write-Host "FOLDER $($row.id) [$statusStr]: stray folder(s) in $specsRel -> $archiveRel/: $fNames"
+                        $plans.Add([pscustomobject]@{
+                            Kind = 'folders'; Row = $row; OldFile = [string]$row.file; NewFile = [string]$row.file
+                            IsArchiveHome = $true; FileMissing = $true; Folders = $strayFolders
+                        })
+                    }
+                }
+                continue
+            }
+
+            if ($parent -ieq $archive) {
+                if ($strayFolders.Count -eq 0) { $already++; continue }
+                if ($isLeased) {
+                    Write-Host "SKIP $($row.id): stray folder(s) left, ticket has a lease"
+                    $leased++
+                    continue
+                }
+                if ($folderCollision) {
+                    Write-Host "SKIP $($row.id): destination folder $archiveRel/$folderCollision/ already exists"
+                    $problems++
+                    continue
+                }
+                $fNames = (@($strayFolders | ForEach-Object { (Split-Path -Leaf $_) + '/' }) -join ', ')
+                Write-Host "FOLDER $($row.id) [$statusStr]: stray folder(s) in $specsRel -> $archiveRel/: $fNames"
+                $plans.Add([pscustomobject]@{
+                    Kind = 'folders'; Row = $row; OldFile = [string]$row.file; NewFile = [string]$row.file
+                    IsArchiveHome = $true; FileMissing = $false; Folders = $strayFolders
+                })
+                continue
+            }
+
             if ($parent -ine $specs) {
                 Write-Host "SKIP $($row.id): $($row.file) is outside the configured specification directory"
                 $problems++
                 continue
             }
-            if (Test-Path -LiteralPath (Join-Path $leaseDir "$($row.id).json") -PathType Leaf) {
+            if ($isLeased) {
                 Write-Host "SKIP $($row.id): ticket has a lease"
                 $leased++
                 continue
             }
-            $name = [IO.Path]::GetFileName($path)
-            $destination = Join-Path $archive $name
-            $folder = $path -replace '\.md$', ''
-            $targetFolder = Join-Path $archive ([IO.Path]::GetFileName($folder))
             if (("$archiveRel/$name" -notmatch $script:FilePattern) -or
-                (Test-Path -LiteralPath $destination) -or
-                (($folder -ne $path) -and (Test-Path -LiteralPath $folder -PathType Container) -and
-                    (Test-Path -LiteralPath $targetFolder))) {
+                (Test-Path -LiteralPath $inArchivePath) -or
+                $null -ne $folderCollision) {
                 Write-Host "SKIP $($row.id): destination conflicts or the configured file pattern rejects it"
                 $problems++
                 continue
             }
-            $plans.Add([pscustomobject]@{ Row = $row; OldFile = [string]$row.file })
+            $fNote = if ($strayFolders.Count -gt 0) { " (+ folders: $((@($strayFolders | ForEach-Object { (Split-Path -Leaf $_) + '/' }) -join ', ')))" } else { '' }
+            Write-Host "MOVE $($row.id) [$statusStr]: $($row.file) -> $archiveRel/$name$fNote"
+            $plans.Add([pscustomobject]@{
+                Kind = 'move'; Row = $row; OldFile = [string]$row.file; NewFile = "$archiveRel/$name"
+                IsArchiveHome = $true; FileMissing = $false; Folders = $strayFolders
+            })
         }
         if ($plans.Count -eq 0) { continue }
         # The writer validates every row. Check before any file moves, including the old archived rows.
-        foreach ($row in $store.Rows) { Assert-Record -Record $row }
+        if (@($plans | Where-Object { $_.Kind -in @('move', 'relink') }).Count -gt 0) {
+            foreach ($row in $store.Rows) { Assert-Record -Record $row }
+        }
         $pending += $plans.Count
         if (-not $Apply) { continue }
-        $done = [Collections.Generic.List[object]]::new()
+
+        $doneJournal = [Collections.Generic.List[object]]::new()
         foreach ($plan in $plans) {
-            # Archived is not a status transition here: ask the shared ready-home mover to do the same
-            # housekeeping while the record itself keeps its Archived status and journal.
-            $result = Move-SpecToStatusHome -Record $plan.Row -OldStatus 'In Progress' -NewStatus 'Implemented'
+            if ($plan.Kind -eq 'folders') {
+                if (-not $plan.FileMissing) {
+                    $result = Move-SpecToStatusHome -Record $plan.Row -OldStatus 'In Progress' -NewStatus ([string]$plan.Row.status)
+                    if ($result.foldersMoved -le 0) {
+                        Write-Host "SKIP $($plan.Row.id): $($result.note)"
+                        $problems++
+                        continue
+                    }
+                    $foldersMoved += [int]$result.foldersMoved
+                    if ($result.note -match 'not rewritten') { Write-Host "WARN $($plan.Row.id): $($result.note)"; $problems++ }
+                } else {
+                    foreach ($sf in @($plan.Folders)) {
+                        $fLeaf = [IO.Path]::GetFileName($sf)
+                        $df = Join-Path $archive $fLeaf
+                        if (Test-Path -LiteralPath $df) {
+                            Write-Host "SKIP $($plan.Row.id): $archiveRel/$fLeaf/ already exists"
+                            $problems++
+                            continue
+                        }
+                        Move-PathWithRetry -Source $sf -Destination $df -Directory
+                        $foldersMoved++
+                    }
+                }
+                continue
+            }
+
+            if ($plan.Kind -eq 'relink' -and -not $plan.IsArchiveHome) {
+                $plan.Row.file = $plan.NewFile
+                $doneJournal.Add($plan)
+                continue
+            }
+
+            $result = Move-SpecToStatusHome -Record $plan.Row -OldStatus 'In Progress' -NewStatus ([string]$plan.Row.status)
             if (-not $result.moved) {
                 Write-Host "SKIP $($plan.Row.id): $($result.note)"
                 $problems++
                 continue
             }
             $plan.Row.file = $result.file
-            $done.Add($plan)
+            $doneJournal.Add($plan)
+            $foldersMoved += [int]$result.foldersMoved
             if ($result.note -match 'not rewritten') { Write-Host "WARN $($plan.Row.id): $($result.note)"; $problems++ }
         }
-        if ($done.Count -eq 0) { continue }
+        if ($doneJournal.Count -eq 0) { continue }
         try {
             if ($store.Name -eq 'active') { Write-Catalog -Records ([object[]]$store.Rows) }
             else { Write-ArchiveCatalog -Records ([object[]]$store.Rows) }
-            $moved += $done.Count
+            foreach ($plan in $doneJournal) {
+                if ($plan.Kind -eq 'relink') { $relinked++ } else { $moved++ }
+            }
         }
         catch {
             # Do not leave a journal pointing to a file we just moved if its write failed.
-            foreach ($plan in $done) {
-                $rollback = Move-SpecToStatusHome -Record $plan.Row -OldStatus 'Implemented' -NewStatus 'In Progress'
-                if (-not $rollback.moved) { Write-Host "ROLLBACK FAILED $($plan.Row.id): $($rollback.note)" }
-                else { $plan.Row.file = $plan.OldFile }
+            foreach ($plan in $doneJournal) {
+                if ($plan.Kind -eq 'move') {
+                    $rollback = Move-SpecToStatusHome -Record $plan.Row -OldStatus 'Implemented' -NewStatus 'In Progress'
+                    if (-not $rollback.moved) { Write-Host "ROLLBACK FAILED $($plan.Row.id): $($rollback.note)" }
+                    else { $plan.Row.file = $plan.OldFile }
+                } else {
+                    foreach ($sf in @($plan.Folders)) {
+                        $fLeaf = [IO.Path]::GetFileName($sf)
+                        $df = Join-Path $archive $fLeaf
+                        if ((Test-Path -LiteralPath $df -PathType Container) -and -not (Test-Path -LiteralPath $sf)) {
+                            try { Move-PathWithRetry -Source $df -Destination $sf -Directory } catch { Write-Host "ROLLBACK FAILED $($plan.Row.id): $($_.Exception.Message)" }
+                        }
+                    }
+                    $plan.Row.file = $plan.OldFile
+                }
             }
             throw
         }
@@ -117,6 +264,6 @@ catch {
 }
 finally { Exit-CatalogLock }
 
-Write-Host "reconcile-spec-homes [$mode]: candidates=$pending moved=$moved already=$already missing=$missing leased=$leased other-problems=$problems"
+Write-Host "reconcile-spec-homes [$mode]: candidates=$pending moved=$moved relinked=$relinked folders=$foldersMoved already=$already missing=$missing leased=$leased other-problems=$problems"
 if ($missing -gt 0 -or $leased -gt 0 -or $problems -gt 0) { exit 1 }
 exit 0

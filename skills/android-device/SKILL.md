@@ -1,6 +1,6 @@
 ---
 name: android-device
-description: 'Drive and test an Android app on a phone, watch or emulator with the shared harness tool: ready, install, start, tap, type, swipe, screen, picture, log and restore state without fixed sleeps. Use for «тестируй на телефоне», «проверь на устройстве», «открой экран на телефоне», «общий инструмент тестирования».'
+description: 'Drive and test Android apps on phone, watch, or emulator via the shared harness tool without fixed sleeps. Triggers: «тестируй на телефоне», «проверь на устройстве».'
 ---
 
 # Shared Android device testing (`android-device`)

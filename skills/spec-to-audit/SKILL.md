@@ -1,6 +1,6 @@
 ---
 name: spec-to-audit
-description: 'Run the SZA lifecycle through spec, plan, implementation, verification, audit and docs. Use to implement a spec, do this properly, check what is implemented, audit before commit, go to the next phase or sweep manual checks. «сделай по спецификации», «разблокируй задачи», «задай мне вопросы по тикетам»; routes owner questions to spec-quiz.'
+description: 'Run the SZA lifecycle: spec, plan, implement, verify, audit, docs (questions route to spec-quiz). Triggers: «сделай по спецификации», «разблокируй задачи».'
 ---
 
 # Spec to audit - the lifecycle and its gates

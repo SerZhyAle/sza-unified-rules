@@ -24,6 +24,7 @@
 # and refused bytes, to 9 the neutral ends, the unmoved spelling and a grade the pass rewrote, to 10 the system prompt.
 # Canon ticket CANONR-0363 (TASK-FLOW 0.58) updated 6 for the confidence:low cap at 4 and RATER_PROMPT.md calibration,
 # and 9 for skipping escalation on a moved child-failed pass (statusAfter not Broken).
+# Canon ticket CANONR-0454 (TASK-FLOW 0.66) raised the confidence:low cap in 6 from 4 to 5.
 $ErrorActionPreference = 'Stop'
 $harness = Join-Path (Split-Path $PSScriptRoot -Parent) 'harness'
 $pqLib = Join-Path $harness 'portfolio/lib'
@@ -246,7 +247,7 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (@(Add-ChildSystemPrompt -ChildArgs @('-p', 'x')) -join '|') '-p|x' 'nothing to add'
         $src = [IO.File]::ReadAllText($runner)
         if (-not $src.Contains('Add-ChildSystemPrompt -ChildArgs $childArgs -Lead $optIn -Tail $tailAsk')) { throw 'the runner does not append the opt-in' }
-        if (-not $src.Contains('@($gradeAsk, $finalAsk)')) { throw 'the final-message request does not reach the system prompt' }
+        if (-not $src.Contains('$tailAsk = @($gradeAsk, $splitAsk, $finalAsk)')) { throw 'the final-message request does not reach the system prompt' }
         if ($src -match '\$prompt \+=') { throw 'the runner still adds words after the prompt' }
     }
 
@@ -296,8 +297,10 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq "$($a.ok)/$($a.score)/$($a.confidence)/$($a.reason)" 'True/6/high/two layers' 'valid'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 3, "reason": "x", "confidence": "low"}').score 3 'low 3 stays 3'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 4, "reason": "x", "confidence": "low"}').score 4 'low 4 stays 4'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 7, "reason": "x", "confidence": "low"}').score 4 'low 7 capped at 4'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 9, "reason": "x", "confidence": "low"}').score 4 'low 9 capped at 4'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 5, "reason": "x", "confidence": "low"}').score 5 'low 5 stays 5'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 6, "reason": "x", "confidence": "low"}').score 5 'low 6 capped at 5'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 7, "reason": "x", "confidence": "low"}').score 5 'low 7 capped at 5'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 9, "reason": "x", "confidence": "low"}').score 5 'low 9 capped at 5'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 1} then {"score": 7, "reason": "last wins"}').score 7 'last object'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 12, "reason": "x"}').why 'invalid' 'range'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 4, "confidence": "sure"}').why 'invalid' 'confidence'
@@ -310,7 +313,7 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (ConvertFrom-PqRaterAnswer '{"result":{"score":3}}').score 3 'a wrapped object'
         $promptText = [IO.File]::ReadAllText((Join-Path $harness 'portfolio/rater/RATER_PROMPT.md'), [Text.Encoding]::UTF8)
         if ($promptText -match 'In doubt between two values, take the higher') { throw 'RATER_PROMPT.md still rounds ambiguity upward' }
-        if ($promptText -notmatch 'caps the starting grade at 4') { throw 'RATER_PROMPT.md missing low-confidence cap at 4' }
+        if ($promptText -notmatch 'caps the starting grade at 5') { throw 'RATER_PROMPT.md missing low-confidence cap at 5' }
         if ($promptText -notmatch '(?m)^Calibration examples') { throw 'RATER_PROMPT.md missing calibration examples' }
         if ($promptText.TrimEnd() -notmatch 'The ticket:$') { throw 'RATER_PROMPT.md lost closing The ticket: anchor' }
     }

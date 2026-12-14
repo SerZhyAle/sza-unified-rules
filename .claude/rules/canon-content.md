@@ -24,8 +24,8 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
   beside it. Keep the frontmatter `description` written in the words the owner actually uses to ask for the
   task, in both languages where that is how the request arrives - it is the trigger, not a summary.
   `tools/check-rules.ps1` judges the frontmatter, and the deploy blocks on it: `key: value` on one line (plain or
-  quoted) or a block value, nothing nested, `name` and `description` present, the description 400 characters at
-  most. Run it after a skill edit.
+  quoted) or a block value, nothing nested, `name` and `description` present, the description 220 characters at
+  most (target ~130-180: core purpose plus 2-3 anchor triggers, no overlapping synonym chains). Run it after a skill edit.
 
 - `.claude-plugin/` holds **both** `marketplace.json` and `plugin.json` - the repo is its own marketplace,
   with the plugin at `source: "./"`.
@@ -38,7 +38,8 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
 - `rules/` was moved here from the `sza.od.ua` site repo with its history intact (`git subtree split`). The
   site repo keeps a pointer, not a copy.
 - [AGENTS.md](../../AGENTS.md) is the Codex entry point: a delegating stub that sends the agent to this file, plus the
-  Codex-only routing bullets. It repeats no command, tier or style rule, so nothing here has a second copy to keep
-  in step. `memory/` holds that agent's notes.
+  Codex-only routing bullets. Author both `AGENTS.md` and `CLAUDE.md` in plain terse English (never compressed
+  "robo-English" or custom abbreviations) and never repeat rules already delivered by global agent rules,
+  `rules/INVARIANTS.md`, or `.claude/rules/*.md`. `memory/` holds that agent's notes.
 
 - Reports never mention commit, tree or deploy state.

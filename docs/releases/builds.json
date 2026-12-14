@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1214.2",
-      "builtAt": "2026-12-14T03:52:24+01:00",
-      "note": "CANONR-0436, CANONR-0437, CANONR-0438, CANONR-0439, CANONR-0440, CANONR-0441, CANONR-0443"
+      "version": "2026.1214.3",
+      "builtAt": "2026-12-14T16:36:06+01:00",
+      "note": "CANONR-0428, CANONR-0442, CANONR-0444, CANONR-0445, CANONR-0446, CANONR-0447, CANONR-0448, CANONR-0449, CANONR-0450, CANONR-0451, CANONR-0452, CANONR-0454, CANONR-0455, CANONR-0456: One phone testing tool for all Android projects"
     }
   ]
 }

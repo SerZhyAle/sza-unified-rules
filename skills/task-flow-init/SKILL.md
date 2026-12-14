@@ -1,6 +1,6 @@
 ---
 name: task-flow-init
-description: 'Set up a numbered ticket ledger, queue, template and R0 backlog runner. Use to set up a task queue, number or track tasks, or run all tasks automatically. «настрой задачи для проекта», «очередь задач», «нумерация задач», «раннер R0», «прогнать все задачи автоматически», «новый проект с нуля, много задач».'
+description: 'Set up a project ticket ledger, queue, template, and R0 backlog runner. Triggers: task queue, «настрой задачи для проекта», «очередь задач», «раннер R0».'
 ---
 
 # Task flow init - day 0 of a project's tickets and its R0 runner

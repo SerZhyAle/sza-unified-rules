@@ -14,7 +14,7 @@ Cases:
   5. resource.wait deduplication: emits one resource.wait and one dispatch.skip when wait starts, suppresses repeats on
      unchanged held/cap re-ranks, and emits again only when held or cap changes.
 
-Touches: portfolio/lib (paths, events, registry, ledger-watch, loop, picker, rank, xrepo, waiting, resources, agents, stop),
+Touches: portfolio/lib (paths, events, registry, ledger-watch, loop, picker, rank, xrepo, waiting, resources, agents, stop, releases),
 portfolio/pq.ps1 (status text formatting), and a throwaway directory under the system temp directory. Writes nothing else. #>
 
 Set-StrictMode -Version Latest
@@ -49,6 +49,7 @@ $env:SZA_PROJECT_ROOT = $demoRepo
 . (Join-Path $pqLib 'occupancy.ps1')
 . (Join-Path $pqLib 'resources.ps1')
 . (Join-Path $pqLib 'waiting.ps1')
+. (Join-Path $pqLib 'releases.ps1')
 
 $script:failed = 0
 $script:passed = 0

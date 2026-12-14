@@ -77,6 +77,9 @@ foreach ($prop in $old.PSObject.Properties) {
 }
 Set-PlanProp -Record $archived -Name 'statusNote' -Value $Reason
 Assert-Record -Record $archived
+$homeMove = Move-SpecToStatusHome -Record $archived -OldStatus ([string]$old.status) -NewStatus 'Archived'
+if ($homeMove.moved) { $archived.file = $homeMove.file }
+if ($homeMove.note) { Write-Host ("  spec file {0}" -f $homeMove.note) -ForegroundColor DarkGray }
 # Relocate into the archive journal (append) and drop from the active one, so
 # the split invariant holds (no Archived row in the active journal).
 Add-ArchiveRecord -Record $archived

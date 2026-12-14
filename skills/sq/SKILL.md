@@ -1,6 +1,6 @@
 ---
 name: sq
-description: Short form of /spec-quiz - the same sitting with the same arguments. Kept for the PQShell "Answer questions" button and the "PQ Answer questions" shortcut, which start it as /sza:sq. Use only on /sq or /sza:sq; any other wording is spec-quiz.
+description: 'Short alias for /spec-quiz (PQShell shortcut). Use only on /sq or /sza:sq; other wording uses spec-quiz.'
 ---
 
 # sq - /spec-quiz, short

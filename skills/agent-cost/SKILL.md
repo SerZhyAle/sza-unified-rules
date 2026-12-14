@@ -1,6 +1,6 @@
 ---
 name: agent-cost
-description: 'Measure agent cost from Claude Code transcripts - token spend, context growth, tool failures and compaction. Use to find where tokens go, why a session is expensive or slow, or whether a rule is followed. Triggers include «сколько стоит», «почему так дорого», «измерь расход токенов», «куда уходит контекст», «замерь процесс».'
+description: 'Measure agent cost from transcripts: tokens, context growth, tool failures, compaction. Triggers: «сколько стоит», «расход токенов», «замерь процесс».'
 ---
 
 # Agent cost - measure before you rule
@@ -97,7 +97,9 @@ rather than collapsing them.
 session-start injection, the agent-rules files, the skill listing and the lifecycle skill by section, the
 sections agents write into closed tickets, and - from the portfolio run log - passes per closed ticket by
 model and the share of cached input that fixed text can account for. Run it before proposing to cut a
-rule text and again after the cut; `-PluginRoot` points it at another copy of the canon text.
+rule text and again after the cut; `-PluginRoot` points it at another copy of the canon text. Third-party
+plugin skill listings and eager MCP tool schemas add to the same per-request fixed prompt overhead and
+should be toggled off on demand when unused ([AI_USAGE.md](../../rules/AI_USAGE.md) §3).
 
 ## Step 3 - Record a baseline before changing anything
 

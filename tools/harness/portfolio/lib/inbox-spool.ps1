@@ -2,7 +2,9 @@
 # The phone-ticket inbox spool (S0046): the new/processing/done/failed layout under the inbox root, the atomic
 # claim, the crash-recovery re-queue and the processed marking of INBOX-PACKET.md sections 1 and 5.
 #
-# Dot-source this file; it defines functions only, sets no preference and prints nothing. State: none. The packet
+# Dot-source this file; it sets $script:InboxClaimStaleMinutes, $script:InboxRetryCeiling,
+# $script:InboxRetryBackoffSeconds, $script:InboxSpoolAgeThresholdSeconds, $script:InboxIncompleteMaxAgeSeconds,
+# $script:InboxSyncGraceSeconds and $script:InboxStages; it sets no preference and prints nothing. The packet
 # itself is validated by lib/inbox-packet.ps1, which this file loads; the claim waits for a complete manifest.json
 # and declared safe files[] payloads (up to the sync grace window), the full validation is the ingest's first step
 # and a refusal lands the packet in failed/ without ingesting a byte.

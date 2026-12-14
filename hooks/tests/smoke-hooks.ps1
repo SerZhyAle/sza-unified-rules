@@ -337,16 +337,25 @@ finally {
 }
 
 Write-Host '--- nudge-own-programs (canon OWN_PROGRAMS_FIRST.md section 6) ---'
-Invoke-Case 'cp -r - warns (exit 0)'                  'nudge-own-programs.ps1' (Bash 'cp -r src dst') 0 -MustContain 'filedo copy'
-Invoke-Case 'sha256sum - warns (exit 0)'              'nudge-own-programs.ps1' (Bash 'sha256sum app.zip') 0 -MustContain 'filedo compare'
-Invoke-Case 'tar -czf - warns (exit 0)'               'nudge-own-programs.ps1' (Bash 'tar -czf out.tar.gz dir') 0 -MustContain 'filedo backup'
-Invoke-Case 'filedo copy - silent'                    'nudge-own-programs.ps1' (Bash 'filedo copy src dst') 0 -MustBeSilent
-Invoke-Case 'cp inside quotes - silent'               'nudge-own-programs.ps1' (Bash 'echo "cp a b"') 0 -MustBeSilent
-Invoke-Case 'git status - silent'                     'nudge-own-programs.ps1' (Bash 'git status') 0 -MustBeSilent
+Invoke-Case 'cp -r - warns (exit 0)'                  'nudge-own-programs.ps1' (Bash-Payload 'cp -r src dst') 0 -MustContain 'filedo copy'
+Invoke-Case 'sha256sum - warns (exit 0)'              'nudge-own-programs.ps1' (Bash-Payload 'sha256sum app.zip') 0 -MustContain 'filedo hash'
+Invoke-Case 'tar -czf - warns (exit 0)'               'nudge-own-programs.ps1' (Bash-Payload 'tar -czf out.tar.gz dir') 0 -MustContain 'filedo backup'
+Invoke-Case 'du -sh - warns (exit 0)'                 'nudge-own-programs.ps1' (Bash-Payload 'du -sh .') 0 -MustContain 'filedo sizes'
+Invoke-Case 'rm -rf - warns (exit 0)'                 'nudge-own-programs.ps1' (Bash-Payload 'rm -rf tmp') 0 -MustContain 'filedo delete'
+Invoke-Case 'mv - warns (exit 0)'                     'nudge-own-programs.ps1' (Bash-Payload 'mv a b') 0 -MustContain 'filedo move'
+Invoke-Case 'sed -i - warns (exit 0)'                 'nudge-own-programs.ps1' (Bash-Payload "sed -i 's/a/b/' f") 0 -MustContain 'filedo replace-text'
+Invoke-Case 'sleep - warns (exit 0)'                  'nudge-own-programs.ps1' (Bash-Payload 'sleep 3') 0 -MustContain 'filedo wait'
+Invoke-Case 'tasklist - warns (exit 0)'               'nudge-own-programs.ps1' (Bash-Payload 'tasklist') 0 -MustContain 'filedo query'
+Invoke-Case 'pwsh Get-Process - warns (exit 0)'       'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-Process"') 0 -MustContain 'filedo query'
+Invoke-Case 'filedo copy - silent'                    'nudge-own-programs.ps1' (Bash-Payload 'filedo copy src dst') 0 -MustBeSilent
+Invoke-Case 'filedo query system - silent'            'nudge-own-programs.ps1' (Bash-Payload 'filedo query system --json') 0 -MustBeSilent
+Invoke-Case 'git rm - silent'                         'nudge-own-programs.ps1' (Bash-Payload 'git rm a.txt') 0 -MustBeSilent
+Invoke-Case 'cp inside quotes - silent'               'nudge-own-programs.ps1' (Bash-Payload 'echo "cp a b"') 0 -MustBeSilent
+Invoke-Case 'git status - silent'                     'nudge-own-programs.ps1' (Bash-Payload 'git status') 0 -MustBeSilent
 $prevOwnOff = $env:SZA_NO_OWN_PROGRAMS_NUDGE
 try {
     $env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'
-    Invoke-Case 'SZA_NO_OWN_PROGRAMS_NUDGE=1 - silent' 'nudge-own-programs.ps1' (Bash 'cp -r src dst') 0 -MustBeSilent
+    Invoke-Case 'SZA_NO_OWN_PROGRAMS_NUDGE=1 - silent' 'nudge-own-programs.ps1' (Bash-Payload 'cp -r src dst') 0 -MustBeSilent
 }
 finally {
     if ($null -eq $prevOwnOff) { Remove-Item Env:SZA_NO_OWN_PROGRAMS_NUDGE -ErrorAction SilentlyContinue }

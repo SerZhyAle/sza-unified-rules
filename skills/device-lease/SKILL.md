@@ -1,6 +1,6 @@
 ---
 name: device-lease
-description: 'Lease an Android phone, watch, emulator, Windows PC/host or browser profile before driving, installing, restarting or running lab scenarios. See who holds a target or hand it back. Use on busy targets or «эмулятор занят», «устройство занято», «компьютер занят», «хост занят», «не мешай другой сессии», «возьми устройство», «кто сидит на эмуляторе».'
+description: 'Lease a phone, watch, emulator, host, or browser profile before driving or lab runs. Triggers: busy target, «устройство занято», «эмулятор занят», «возьми устройство».'
 ---
 
 # Device lease - one target, one session, the whole machine

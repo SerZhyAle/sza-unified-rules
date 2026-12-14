@@ -200,7 +200,7 @@ if (-not $ownCmd) { Cannot-Verify 'no PreToolUse registration invokes nudge-own-
 $ownPat = Get-CasePattern $ownCmd
 if (-not $ownPat) { Cannot-Verify 'could not recover the case pattern from the nudge-own-programs registration' }
 
-Write-Host '--- nudge-own-programs pre-filter (must REACH: copy, checksum, archive) ---'
+Write-Host '--- nudge-own-programs pre-filter (must REACH: copy, list/size, checksum, delete/move, archive, replace-text, wait, sys-query) ---'
 Write-Host "    pattern: $ownPat"
 Assert-Case 'cp command'                      $ownPat (Json 'cp -r src dst') 'match'
 Assert-Case 'robocopy command'                $ownPat (Json 'robocopy src dst /E') 'match'
@@ -208,11 +208,27 @@ Assert-Case 'sha256sum command'               $ownPat (Json 'sha256sum file.bin'
 Assert-Case 'Get-FileHash command'            $ownPat (Json 'pwsh -Command "Get-FileHash a.txt"') 'match'
 Assert-Case 'tar archive command'             $ownPat (Json 'tar -czf out.tar.gz dir') 'match'
 Assert-Case 'Compress-Archive command'        $ownPat (Json 'pwsh -Command "Compress-Archive a b.zip"') 'match'
+Assert-Case 'du size command'                 $ownPat (Json 'du -sh .') 'match'
+Assert-Case 'ls -la listing command'          $ownPat (Json 'ls -la') 'match'
+Assert-Case 'Get-ChildItem command'           $ownPat (Json 'pwsh -Command "Get-ChildItem src"') 'match'
+Assert-Case 'rm delete command'               $ownPat (Json 'rm -rf tmp') 'match'
+Assert-Case 'mv move command'                 $ownPat (Json 'mv a b') 'match'
+Assert-Case 'Remove-Item command'             $ownPat (Json 'pwsh -Command "Remove-Item x"') 'match'
+Assert-Case 'sed -i replace command'          $ownPat (Json "sed -i 's/a/b/g' f.txt") 'match'
+Assert-Case 'Set-Content replace command'     $ownPat (Json "pwsh -Command `"(Get-Content f) -replace 'a','b' | Set-Content f`"") 'match'
+Assert-Case 'sleep wait command'              $ownPat (Json 'sleep 5') 'match'
+Assert-Case 'Start-Sleep command'             $ownPat (Json 'pwsh -Command "Start-Sleep -Seconds 2"') 'match'
+Assert-Case 'tasklist process query'          $ownPat (Json 'tasklist') 'match'
+Assert-Case 'ps aux process query'            $ownPat (Json 'ps aux') 'match'
+Assert-Case 'Get-Process command'             $ownPat (Json 'pwsh -Command "Get-Process"') 'match'
+Assert-Case 'Get-CimInstance command'         $ownPat (Json 'pwsh -Command "Get-CimInstance Win32_OperatingSystem"') 'match'
 
 Write-Host '--- nudge-own-programs pre-filter (must SKIP: ordinary commands) ---'
 Assert-Case 'git status'                      $ownPat (Json 'git status') 'nomatch'
 Assert-Case 'rg search'                       $ownPat (Json 'rg -n pattern src/') 'nomatch'
 Assert-Case 'filedo copy'                     $ownPat (Json 'filedo copy src dst') 'nomatch'
+Assert-Case 'filedo query system'             $ownPat (Json 'filedo query system --json') 'nomatch'
+Assert-Case 'pwsh check-rules script'         $ownPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
 
 Write-Host ''
 if ($failures -gt 0) {

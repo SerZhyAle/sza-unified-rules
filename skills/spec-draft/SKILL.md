@@ -1,6 +1,6 @@
 ---
 name: spec-draft
-description: 'Capture an idea or problem verbatim as a Draft in one or more project queues. /spec-draft, draft a spec, park this task, add a bug to pq, «создай спеку», «спека для проекта», «закинь задачу в очередь», «добавь баг в pq», «задача для», «зафиксируй проблему в проекте», «создай тикеты во всех проектах», «один тикет в несколько проектов».'
+description: 'Capture an idea or bug verbatim as a Draft in one or more project queues. Triggers: /spec-draft, park task, «создай спеку», «закинь задачу в очередь», «добавь баг в pq».'
 ---
 
 # Spec draft - one task into a project's queue and the portfolio queue

@@ -1,5 +1,138 @@
 # Repository health checks (`pq doctor`) with bounded parallel validate.ps1 children and per-repo streaming output.
 
+function Get-PqRepoSpecHomeFindings {
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)]$Snapshot
+    )
+    $closedFiles = [Collections.Generic.List[string]]::new()
+    $closedFolders = [Collections.Generic.List[string]]::new()
+    $missingRows = [Collections.Generic.List[string]]::new()
+    $relinkableCount = 0
+
+    $paths = Get-PqRepoPaths -RepoPath $RepoPath
+    $specsDir = [IO.Path]::GetFullPath([string]$paths.SpecsDir).TrimEnd('\', '/')
+    $archiveDir = [IO.Path]::GetFullPath([string]$paths.SpecArchiveDir).TrimEnd('\', '/')
+    $distinctHomes = ($specsDir -ine $archiveDir)
+    $sep = [IO.Path]::DirectorySeparatorChar
+
+    $formerById = @{}
+    if ($null -ne $Snapshot.PSObject.Properties['aliases'] -and $Snapshot.aliases -is [Collections.IDictionary]) {
+        foreach ($oldId in $Snapshot.aliases.Keys) {
+            $canonId = [string]$Snapshot.aliases[$oldId]
+            if (-not $formerById.ContainsKey($canonId)) {
+                $formerById[$canonId] = [Collections.Generic.List[string]]::new()
+            }
+            $formerById[$canonId].Add([string]$oldId)
+        }
+    }
+
+    $specsSubDirs = @()
+    if ($distinctHomes -and [IO.Directory]::Exists($specsDir)) {
+        $specsSubDirs = @(foreach ($d in [IO.DirectoryInfo]::new($specsDir).GetDirectories()) {
+            $dNorm = $d.FullName.TrimEnd('\', '/')
+            if ($dNorm -ieq $archiveDir) { continue }
+            if ($archiveDir.StartsWith($dNorm + $sep, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $d
+        })
+    }
+
+    $seenFolders = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $closedHomeStatuses = @('Implemented', 'Verified', 'BlockNeedUserTest', 'Archived')
+
+    foreach ($t in $Snapshot.tickets.Values) {
+        $id = [string]$t.id
+        $st = [string]$t.status
+        $isClosedHome = ($closedHomeStatuses -contains $st)
+        $fileRel = if ($null -ne $t.file) { [string]$t.file } else { '' }
+        $fileAbs = ''
+        if (-not [string]::IsNullOrWhiteSpace($fileRel)) {
+            $fileAbs = if ([IO.Path]::IsPathRooted($fileRel)) {
+                [IO.Path]::GetFullPath($fileRel)
+            } else {
+                [IO.Path]::GetFullPath((Join-Path $RepoPath ($fileRel -replace '/', '\')))
+            }
+            $fileExists = [IO.File]::Exists($fileAbs)
+            if (-not $fileExists) {
+                $leaf = [IO.Path]::GetFileName($fileAbs)
+                $relinkable = $false
+                if ($distinctHomes -and $leaf) {
+                    $parent = ([IO.Path]::GetDirectoryName($fileAbs)).TrimEnd('\', '/')
+                    $otherDir = if ($parent -ieq $specsDir) { $archiveDir } elseif ($parent -ieq $archiveDir) { $specsDir } else { '' }
+                    if ($otherDir -and [IO.File]::Exists((Join-Path $otherDir $leaf))) {
+                        $relinkable = $true
+                        $relinkableCount++
+                    }
+                }
+                $missingRows.Add(("{0} [{1}]{2}" -f $id, $st, $(if ($relinkable) { ' (relinkable)' } else { '' })))
+            }
+            elseif ($isClosedHome -and $distinctHomes) {
+                $parent = ([IO.Path]::GetDirectoryName($fileAbs)).TrimEnd('\', '/')
+                if ($parent -ieq $specsDir) {
+                    $closedFiles.Add("$id [$st]")
+                }
+            }
+        }
+
+        if ($isClosedHome -and $distinctHomes -and $specsSubDirs.Count -gt 0) {
+            $stem = if ($fileAbs -and $fileAbs.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase)) { [IO.Path]::GetFileNameWithoutExtension($fileAbs) } else { '' }
+            $slug = if ($null -ne $t.PSObject.Properties['name'] -and $null -ne $t.name) { [string]$t.name } else { '' }
+            $idSlug = if ($slug) { "${id}_${slug}" } else { '' }
+            $formerIdPatterns = [Collections.Generic.List[string]]::new()
+            if ($formerById.ContainsKey($id)) {
+                foreach ($fid in $formerById[$id]) {
+                    $formerIdPatterns.Add('^' + [regex]::Escape($fid) + '(?:$|[_ -])')
+                }
+            }
+            $currentSlugFallbackPattern = '^' + [regex]::Escape($id) + '[_ -]'
+            $legacyNumPattern = ''
+            if ($slug -and $id -match '(\d+)$') {
+                $legacyNumPattern = '^0*' + [string]([int]$Matches[1]) + '[_ -]' + [regex]::Escape($slug) + '$'
+            }
+
+            $hasExactPrimary = $false
+            foreach ($sub in $specsSubDirs) {
+                $sn = $sub.Name
+                if (($stem -and $sn -ieq $stem) -or ($idSlug -and $sn -ieq $idSlug)) {
+                    $hasExactPrimary = $true
+                    break
+                }
+            }
+
+            foreach ($sub in $specsSubDirs) {
+                if ($seenFolders.Contains($sub.FullName)) { continue }
+                $subName = $sub.Name
+                $matched = $false
+                if ($stem -and $subName -ieq $stem) { $matched = $true }
+                elseif ($idSlug -and $subName -ieq $idSlug) { $matched = $true }
+                elseif ($subName -ieq $id) { $matched = $true }
+                else {
+                    foreach ($rx in $formerIdPatterns) {
+                        if ($subName -imatch $rx) { $matched = $true; break }
+                    }
+                    if (-not $matched -and $legacyNumPattern -and $subName -imatch $legacyNumPattern) {
+                        $matched = $true
+                    }
+                    if (-not $matched -and -not $hasExactPrimary -and $subName -imatch $currentSlugFallbackPattern) {
+                        $matched = $true
+                    }
+                }
+                if ($matched) {
+                    [void]$seenFolders.Add($sub.FullName)
+                    $closedFolders.Add($subName)
+                }
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        closedFiles     = @($closedFiles)
+        closedFolders   = @($closedFolders)
+        missingRows     = @($missingRows)
+        relinkableCount = $relinkableCount
+    }
+}
+
 function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $null) {
     $k = [string]$Repo.key
     $p = [string]$Repo.path
@@ -103,6 +236,31 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
                     & $add 'WARN' 'block-external' "owner action parked in BlockExternal (move to BlockQuestions with DO:): $extShown"
                 }
             }
+
+            # CANONR-0451: read-only report of closed files/folders still in specsDir and rows with missing files.
+            try {
+                $homeFindings = Get-PqRepoSpecHomeFindings -RepoPath $p -Snapshot $snap
+                $parts = [Collections.Generic.List[string]]::new()
+                $fmtSample = {
+                    param([string[]]$Items, [string]$Label)
+                    if (@($Items).Count -eq 0) { return $null }
+                    $shown = @($Items | Sort-Object | Select-Object -First 5) -join ', '
+                    $more = if (@($Items).Count -gt 5) { " (+$(@($Items).Count - 5) more)" } else { '' }
+                    return ("{0} {1}: {2}{3}" -f @($Items).Count, $Label, $shown, $more)
+                }
+                foreach ($pair in @(
+                    @($homeFindings.closedFiles, 'closed file(s) in specsDir'),
+                    @($homeFindings.closedFolders, 'closed folder(s) in specsDir'),
+                    @($homeFindings.missingRows, 'missing file row(s)')
+                )) {
+                    $formatted = & $fmtSample $pair[0] $pair[1]
+                    if ($formatted) { $parts.Add($formatted) }
+                }
+                if ($parts.Count -gt 0) {
+                    & $add 'WARN' 'spec-homes' (($parts -join '; ') + ' - heal with spec_catalog/reconcile-spec-homes.ps1 -Apply')
+                }
+            }
+            catch { & $add 'WARN' 'spec-homes' "spec homes unreadable - $($_.Exception.Message)" }
         }
     }
     catch { & $add 'WARN' 'complexity' "ledger unreadable - $($_.Exception.Message)" }

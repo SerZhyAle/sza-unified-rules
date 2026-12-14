@@ -3,12 +3,16 @@
 | Field | Value |
 | --- | --- |
 | Contract | `RELEASE-LEDGER` |
-| Version | 0.4, draft |
+| Version | 0.5, draft |
 | Home | the shared contracts catalog, domain `release-ledger/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **owner, writer and reader**: the canon ships the one writer, the probes, `pq releases` and the PQShell Releases tab; every application repository keeps a ledger |
 
 ## What this repo must do to stay conformant
 
+- Under 0.5 (CANONR-0452, aligning with `REPO-LAYOUT` 0.13 and `HARNESS-PROFILE` 0.28), new and migrated public
+  repositories place their gitignored release ledger under `dev/releases/` (declared in `paths.releasesDir`), while
+  `_profile.ps1` keeps the legacy `docs/releases` runtime fallback for unmigrated repos and `canon-home` keeps
+  `docs/releases/` tracked.
 - Under 0.3 (aligning rule 1 with `REPO-LAYOUT` 0.12 rule 8), public repositories keep `paths.releasesDir`
   local and gitignored; `canon-home` (this repository) and `internal` repositories may keep their ledgers
   tracked. Readers read directly from disk and still treat an absent folder as "no ledger", never an error.

@@ -276,14 +276,15 @@ if ($mode -eq 'pq') {
             "app:S0300 | Q: $longQuestion", 'Q: Should the second question be included?', 'DO: Connect the device',
             'DO: Send the report in chat', 'app:S0301 | DO: Handle the old ticket from the ledger',
             'Other inbox: 1 device tests, 1 external, 9 dependencies, 5 implemented', 'dev:DEVI-0014 (Approved) -> 2 ticket(s)',
-            'Stalled: 1 ticket(s)', 'app:S0103 (idle 2, ok,', 'Release reviews (recorded): 2',
-            'app/store app | 2.1 (pending), 2.0 (submitted)', 'Phone inbox: watcher running | new 1, processing 0, stale 1',
+            'Stalled: 1 ticket(s)', 'app:S0103 (idle 2, ok,', 'Release reviews (recorded): 1',
+            'app/store app | 2.1 (pending)', '(+1 superseded, see pq releases)',
+            'Phone inbox: watcher running | new 1, processing 0, stale 1',
             'Collected in '
         )
         foreach ($line in $expected) { Assert-That ($brief.Contains($line)) "brief lacks '$line' in:`n$brief" }
         Assert-Equal ([regex]::Matches($brief, [regex]::Escape($longQuestion)).Count) 1 'duplicate question lines'
         Assert-Equal ([regex]::Matches($brief, '(?m)^  \S+ \([^\r\n]+\) -> \d+ ticket\(s\)\r?$').Count) 3 'three largest roots'
-        Assert-That ($brief -notmatch 'Old question|Confirm at the desk|3\.0 \(rejected\)|1\.0 \(live\)') 'closed, stale or non-review items in briefing'
+        Assert-That ($brief -notmatch 'Old question|Confirm at the desk|2\.0 \(submitted\)|3\.0 \(rejected\)|1\.0 \(live\)') 'closed, stale, superseded or non-review items in briefing'
 
         $blRes = $byMode['bl']
         Assert-Equal $blRes.sweepCode 0 "block-links -Sweep -DryRun exit $($blRes.sweepCode): $($blRes.sweep)"

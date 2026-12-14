@@ -1,6 +1,6 @@
 ---
 name: release
-description: 'Run an approved public release through preflight, version/tag, release notes, publication and proof. Use to release, publish a version, cut a tag or ship to GitHub, winget, Microsoft Store, Google Play or a marketplace. «релиз», «зарелизь», «опубликуй версию», «выпусти версию», «публикуем Android приложения». Local builds use /build.'
+description: 'Run an approved public release: preflight, tag, notes, publish, proof (local builds use /build). Triggers: release, publish, «релиз», «опубликуй версию».'
 ---
 
 # Release - the one-way operation

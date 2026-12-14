@@ -28,7 +28,7 @@ name, so a repo may keep its inventory wherever it documents hooks.
 | [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache | [INVARIANTS.md](../rules/INVARIANTS.md) |
 | [`guard-bash.ps1`](guard-bash.ps1) | `PreToolUse` (Bash) | refuses | five things that cannot work in Bash on Windows, one argument that corrupts silently, and a heredoc body over 15 lines; a `find` with a relative or in-repository start path passes without `-maxdepth` | [GITHUB_INTERACTION.md](../rules/GITHUB_INTERACTION.md) section 6 |
 | [`guard-fire-and-forget.ps1`](guard-fire-and-forget.ps1) | `PreToolUse` (Bash) | refuses | backgrounding a gate, a closure facade or a catalog mutator | [AI_USAGE.md](../rules/AI_USAGE.md) section 1 |
-| [`nudge-own-programs.ps1`](nudge-own-programs.ps1) | `PreToolUse` (Bash) | warns | non-blocking one-line reminder to prefer FileDO on system copy, checksum or archive commands | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 6 |
+| [`nudge-own-programs.ps1`](nudge-own-programs.ps1) | `PreToolUse` (Bash) | warns | non-blocking one-line reminder to prefer FileDO on system copy, listing/sizes, checksum, delete/move, archive, text-replacement, sleep/wait and system/process query commands | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 6 |
 | [`guard-uncapped-read.ps1`](guard-uncapped-read.ps1) | `PreToolUse` (Read) | rewrites | windows an uncapped read of a file over 500 lines, and says so | [AI_USAGE.md](../rules/AI_USAGE.md) sections 3 and 5 |
 | [`guard-rules-budget.ps1`](guard-rules-budget.ps1) | `PreToolUse` (Edit, Write) | refuses, warns | refuses growth of a rules file past its hard limit; warns over the budget of a rules file or a memory index | [AI_USAGE.md](../rules/AI_USAGE.md) sections 4 and 5 |
 | [`on-user-prompt.ps1`](on-user-prompt.ps1) | `UserPromptSubmit` | warns, nudges | context size past the band; a micro-task reaching for the full pipeline | [AI_USAGE.md](../rules/AI_USAGE.md) sections 3 and 5 |
@@ -206,7 +206,7 @@ the live registration.
 $env:SZA_HOOKS_OFF = '1'          # every hook in this folder steps aside
 $env:SZA_NO_CONTEXT_WARN = '1'    # keep the rung nudge, drop the context warning
 $env:SZA_NO_RUNG_NUDGE = '1'      # keep the context warning, drop the rung nudge
-$env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'  # silence the FileDO copy/checksum/archive reminder
+$env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'  # silence the FileDO own-programs reminder
 ```
 
 ## If you already wired these by hand

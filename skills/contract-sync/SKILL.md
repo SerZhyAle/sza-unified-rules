@@ -1,6 +1,6 @@
 ---
 name: contract-sync
-description: 'Sync shared contracts with the catalog: copies, pointers, registry rows, compatibility, and the canon consolidation round on proposals. For a shared format, schema or protocol, or before a boundary release. «контракты», «приведи контракты в порядок», «синхронизируй контракты», «контракты ждут правок», «всё принять по рекомендации», «общий формат с другим проектом», «версия контракта».'
+description: 'Sync shared contracts with the catalog: copies, pointers, registry, compatibility, proposals. Triggers: «контракты», «синхронизируй контракты», «версия контракта».'
 ---
 
 # Contract sync - align this repo with the shared catalog

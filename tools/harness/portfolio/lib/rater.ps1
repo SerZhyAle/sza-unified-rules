@@ -14,7 +14,7 @@
 #   ConvertFrom-PqRaterAnswer -Text
 #       @{ ok; score; reason; confidence; why } from the LAST JSON object of the output that names a score (braces
 #       inside its strings included): score an integer 0-9, confidence high/medium/low (absent reads medium), low caps
-#       the score at 4 (TASK-FLOW 0.58 rule 71 item D).
+#       the score at 5 (TASK-FLOW 0.66 rule 71 item D).
 #   Invoke-PqRaterRecord -Rater -Prompt [-WorkingDirectory]
 #       one rater record run: @{ ok; text; why } (why timeout, launchFailed, noAnswer), the prompt on the standard input
 #       unless argsTemplate carries {prompt}. timeoutSeconds covers the writing of the prompt and the answer together.
@@ -37,8 +37,8 @@
 
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
 $script:PqRaterFailureOutcomes = @('child-failed', 'no-progress', 'timeout')
-# Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D): no escalation, whatever status they leave.
-$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted')
+# Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67): no escalation, whatever status they leave.
+$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall')
 # The arguments of a rater record that names none: Claude Code in print mode with no built-in tool, no MCP server and no
 # saved session, the prompt on the standard input (rule 71: the rater is given no tools).
 $script:PqRaterDefaultArgs = @('-p', '--model', '{model}', '--tools', '', '--strict-mcp-config', '--no-session-persistence')
@@ -160,7 +160,7 @@ function ConvertFrom-PqRaterAnswer([string]$Text) {
     if ($conf -cnotin @('high', 'medium', 'low')) { $res.why = 'invalid'; return $res }
     $reason = if ($obj.PSObject.Properties['reason'] -and $obj.reason) { ([string]$obj.reason -replace '[\r\n\t]+', ' ').Trim() } else { '' }
     if ($reason.Length -gt 160) { $reason = $reason.Substring(0, 157) + '..' }
-    if ($conf -ceq 'low' -and $n -gt 4) { $n = 4 }
+    if ($conf -ceq 'low' -and $n -gt 5) { $n = 5 }
     return @{ ok = $true; score = $n; reason = $reason; confidence = $conf; why = '' }
 }
 

@@ -97,8 +97,9 @@ $script:PqRepoPathMap = [ordered]@{
     Done        = 'releaseQueueDone'
     LeasesDir   = 'leasesDir'
     RunsDir   = 'queueRunsDir'
-    SpecsDir    = 'specsDir'
-    TempDir     = 'tempDir'
+    SpecsDir       = 'specsDir'
+    SpecArchiveDir = 'specArchiveDir'
+    TempDir        = 'tempDir'
     CommandsDir = 'commandsDir'
     StopFile    = 'queueStopFile'
 }
@@ -301,8 +302,11 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
         $file = if ($null -eq $vFile -or $vFile -is [array] -or $vFile -is [Collections.IList] -or $vFile -is [Collections.IDictionary] -or $vFile -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vFile }
         $pType = $props['type']; $vType = if ($null -ne $pType) { $pType.Value } else { $null }
         $type = if ($null -eq $vType -or $vType -is [array] -or $vType -is [Collections.IList] -or $vType -is [Collections.IDictionary] -or $vType -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vType }
+        $pName = $props['name']; $vName = if ($null -ne $pName) { $pName.Value } else { $null }
+        $name = if ($null -eq $vName -or $vName -is [array] -or $vName -is [Collections.IList] -or $vName -is [Collections.IDictionary] -or $vName -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vName }
         $Snap.tickets[$id] = [pscustomobject][ordered]@{
             id       = $id
+            name     = $name
             status   = $(if ($IsArchive) { 'Archived' } else { $status })
             updated  = $updated
             created  = $created

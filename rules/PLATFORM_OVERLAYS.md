@@ -36,20 +36,20 @@ has one answer other repos copy wholesale:
 
 ```
 publishing/
-  installer/  Inno Setup (.iss) OR WiX MSI (.wxs) + helper .ps1 (elevation, pre-uninstall stop)
-  winget/     the 3 winget manifests (version / installer / defaultLocale) - source of truth
-  msix/       Store MSIX: AppxManifest.xml, build-msix.ps1, README.md (+ gitignored dist/, stage/)
-  store/      Partner Center listing material: listingData.csv, screenshot scripts, listing prompt
+  installer/  Inno Setup (.iss) OR WiX MSI (.wxs) + helper .ps1 (tracked)
+  winget/     the 3 winget manifests (version / installer / defaultLocale) - tracked source of truth
+  msix/       Store MSIX: AppxManifest.xml, build-msix.ps1, README.md (tracked; dist/, stage/ gitignored)
+  store/      Partner Center listing material & store screenshots (local/gitignored, REPO-LAYOUT 0.13 rule 8)
 ```
 
 Portability rules:
-- **The invariant is one committed folder per channel; the `publishing/` umbrella is optional.** Channels
-  may instead sit as top-level siblings (`winget/`, `msix/`, `installer/`, `store/` or `tools/store/`) when
-  a repo predates the umbrella or mixes in a Go source body. Keep them grouped and self-contained either way.
-- **Manifests are committed source, submissions are generated.** `publishing/winget/*.yaml` and
-  `publishing/store/listingData.csv` are the canonical copies edited each release; the winget-pkgs PR
-  and Partner Center upload are produced *from* them. Keep the repo copy in sync so the next release
-  starts from the last shipped text, never a blank export.
+- **Use the `publishing/` umbrella (`REPO-LAYOUT` 0.13 rule 9).** Group channel folders (`winget/`, `msix/`,
+  `installer/`, `store/`) under `publishing/` so all repositories share one top-level shape. Buildable manifests
+  (`winget/`, `msix/`, `installer/`) stay tracked on GitHub; marketing listings and screenshots (`publishing/store/`)
+  stay local and gitignored (`REPO-LAYOUT` 0.13 rule 8).
+- **Manifests are committed source, submissions are generated.** `publishing/winget/*.yaml` and `publishing/msix/`
+  are tracked canonical copies edited each release; `publishing/store/listingData.csv` stays local on disk so the
+  next release still starts from the last local copy rather than a blank export.
 - **Channel folders are self-contained.** A script inside `publishing/<channel>/` finds the repo root
   by going **two** levels up (`Split-Path (Split-Path $PSScriptRoot -Parent) -Parent`); relative paths
   to repo assets are `..\..\assets\...`. Re-check this one thing if you move a channel folder.
@@ -90,10 +90,7 @@ Publisher-*constant* values shared across all products (Partner Center `Publishe
 `PublisherDisplayName`) go into the msix build-script defaults - but a shared **IARC rating id is *not*
 one of them** unless the app's content-exposure profile matches (see [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md) "Store declarations").
 
-**Site.** GitHub Pages served from repo **root** or **`/docs`** - live pages are root `*.html` + root
-`assets/`, or a `docs/`-served static site (add `docs/.nojekyll` for hand-authored HTML). Check which source
-Pages is set to: a `docs/` tree is either the live site or an unpublished staging copy depending on that
-setting - don't assume root and `docs/` HTML match.
+**Site.** GitHub Pages served from **`site/`** via the Pages workflow (`templates/github-pages.yml`; [SITE_CONFIGURATION.md](SITE_CONFIGURATION.md)). Legacy root/`/docs` pages migrate to `site/`.
 
 ---
 
@@ -103,17 +100,16 @@ Reference project: `FastMediaSorter_mob_v2` - **and the source of the universal 
 [REPOSITORY_LAYOUT.md](REPOSITORY_LAYOUT.md) uses this repository's folder names, so what follows is only
 what is Android's own.
 
-**Source root & release-mechanics.** Gradle modules are the source root (`app_v2/`, `wear/`); there is
-no `publishing/` - Gradle + the Play console *are* the release mechanics, and the channel folders
-(`play/`, `meta/`, `fastlane/`, `fdroid/`, `store_assets/`) hold what each store is submitted from.
+**Source root & release-mechanics.** Gradle modules are the source root (`phone/` or `app_v2/`, `wear/`);
+channel material groups under `publishing/` (`publishing/play/` with local/gitignored `publishing/play/listing/` and
+store screenshots, `REPO-LAYOUT` 0.13 rules 8-9).
 Android-specific homes on top of the universal role map:
-- **Specs live in `PLAN/Sxxxx_<slug>.md`** driven by the `scripts/spec_catalog/` CLI and
-  `PLAN/spec-catalog.jsonl`. `PLAN/` is the universal home for specs and is not in git. The `Sxxxx`
-  lifecycle (Draft → Approved → Tactical → In Progress → Implemented → Verified) is the project's spec
-  engine.
+- **Specs live in `PLAN/` and close into `PLAN/DONE/`** driven by the harness `spec_catalog/` CLI and
+  `PLAN/spec-catalog.jsonl`. `PLAN/` is local and not in git.
+- **Collected build artifacts** (`.apk`, `.aab`, `.sha256`) go into local/gitignored `dist/`.
 - **Class navigation via `dev/CATALOG/`** (gitignored, regenerated by `catalog_sync.ps1`) - query it
   before grep.
-- `docs/contracts` and the rest of the role map apply unchanged.
+- `dev/contracts/` (legacy `docs/contracts/`) and the rest of the role map apply unchanged.
 
 **Version shape.** `versionCode` (monotonic integer, the Play update key) + `versionName` (human string)
 in `build.gradle.kts` - **not** the desktop date tag. Play requires a strictly increasing `versionCode`
@@ -187,9 +183,9 @@ Reference edition: the `extension/` tree of `doc-html-translate`. Usually an **e
 desktop/CLI app (see "Editions" below), not a standalone repo.
 
 **Source root & release-mechanics.** A self-contained `extension/` subtree: `manifest.json` (MV3), `src/`,
-`_locales/<lang>/messages.json`, a bundler (`build.mjs` or similar), and `store/` for listing material
-(`LISTING.md`, `PRIVACY.md`, `screenshots/`). No `publishing/` - the two stores plus the bundler are the
-release mechanics.
+`_locales/<lang>/messages.json`, a bundler (`build.mjs` or similar), and local/gitignored `extension/store/` for
+listing material (`LISTING.md`, `PRIVACY.md`, `screenshots/`, `REPO-LAYOUT` 0.13 rule 8). No `publishing/` needed
+when extension-only; collected outputs go to `dist/`.
 
 **Version shape.** The manifest `version` (dotted integers, e.g. `26.718.1849`); each store requires a
 strictly increasing version per upload. Derive it mechanically from the date like the desktop stamp. An
@@ -356,9 +352,10 @@ on-disk file, that format is a **frozen contract**, owned by one repo and consum
 the others.
 
 - **Home:** the shared contracts catalog, in the folder named after the *function*, with its conformance
-  vectors beside it. The producing repo keeps a **pointer** at `docs/contracts/<ID>.md` - id,
-  version, home, role - and never a copy. The full law, and the one rule doc that gives the catalog's
-  path, is [CONTRACTS.md](CONTRACTS.md); this section only places it among the other coupling shapes.
+  vectors beside it. The producing repo keeps a local **pointer** at `dev/contracts/<ID>.md` (legacy
+  `docs/contracts/<ID>.md`, tracked in `canon-home`) - id, version, home, role - and never a copy. The full law,
+  and the one rule doc that gives the catalog's path, is [CONTRACTS.md](CONTRACTS.md); this section only places it
+  among the other coupling shapes.
 - **Example:** `FMSCFG`, the `.fmscfg` config format, produced by the companion and consumed by the Android
   importer - a byte-identical canonical vector on both ends. The Go repo is the reference implementation
   even though the companion is discontinued as a shipped product.

@@ -325,6 +325,45 @@ try {
         Assert-That ($bRows2['BETABB-0001'].status -ceq 'BlockByOtherTask') "BETABB-0001 should remain BlockByOtherTask while BETABB-0003 is In Progress (got $($bRows2['BETABB-0001'].status))"
         Assert-That ($bRows2['BETABB-0002'].status -ceq 'Partial' -and $bRows2['BETABB-0002'].statusNote -match 'Needs-Author-Feedback') "-Sweep -CheckExternal must move BETABB-0002 to Partial with Needs-Author-Feedback (got $($bRows2['BETABB-0002'].status))"
     }
+
+    Test-Case 'Play versionCode (versionName) parsing and internal track filtering prevent false BlockExternal unblocks (CANONR-0448)' {
+        Assert-That ((ConvertFrom-ExtPlayReleaseVersion '261117170 (2.61.1171.702)') -ceq '2.61.1171.702') 'ConvertFrom-ExtPlayReleaseVersion must extract parenthesized versionName'
+        Assert-That ($null -eq (Compare-ExtVersion '261117170' '2.61.2120.355')) 'Compare-ExtVersion must not compare bare numeric versionCode against dotted versionName'
+
+        $oldPub = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '261117170 (2.61.1171.702)'; lifecycle = 'PUBLISHED' })) `
+            -AppId 'com.example.app' -Track 'production' -VersionHint '2.61.2120.355'
+        Assert-That (-not $oldPub.actionRequired -and $oldPub.outcome -ceq 'waiting') "Old Play release '261117170 (2.61.1171.702)' must stay waiting for 2.61.2120.355 (got $($oldPub.outcome): $($oldPub.reason))"
+
+        $bareCodePub = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '261117170'; lifecycle = 'PUBLISHED' })) `
+            -AppId 'com.example.app' -Track 'production' -VersionHint '2.61.2120.355'
+        Assert-That (-not $bareCodePub.actionRequired -and $bareCodePub.outcome -ceq 'waiting') 'Bare numeric versionCode PUBLISHED must not match dotted VersionHint'
+
+        $matchPub = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '261212035 (2.61.2120.355)'; lifecycle = 'PUBLISHED' })) `
+            -AppId 'com.example.app' -Track 'production' -VersionHint '2.61.2120.355'
+        Assert-That ($matchPub.actionRequired -and $matchPub.outcome -ceq 'action-required' -and $matchPub.state -ceq 'PUBLISHED') 'Matching Play release versionName must trigger action-required PUBLISHED'
+
+        $playChannels = @(
+            [pscustomobject]@{ key = 'play-prod'; kind = 'play'; spec = [pscustomobject]@{ id = 'com.example.app'; track = 'production' } },
+            [pscustomobject]@{ key = 'play-wear-prod'; kind = 'play'; spec = [pscustomobject]@{ id = 'com.example.app'; track = 'wear:production' } },
+            [pscustomobject]@{ key = 'play-int'; kind = 'play'; spec = [pscustomobject]@{ id = 'com.example.app'; track = 'internal' } },
+            [pscustomobject]@{ key = 'play-wear-int'; kind = 'play'; spec = [pscustomobject]@{ id = 'com.example.app'; track = 'wear:internal' } }
+        )
+
+        $prodTargets = @(Get-ExtBlockTargets -StatusNote 'Google Play production and wear:production review pending for 2.61.2120.355' -Channels $playChannels)
+        $prodTracks = @($prodTargets | ForEach-Object { $_.track })
+        Assert-That ($prodTracks.Count -eq 2 -and ($prodTracks -contains 'production') -and ($prodTracks -contains 'wear:production')) "Production note must exclude internal tracks, got: $($prodTracks -join ', ')"
+
+        $urlTargets = @(Get-ExtBlockTargets -StatusNote 'Waiting for https://play.google.com/store/apps/details?id=com.example.app review of 2.61.2120.355' -Channels $playChannels)
+        $urlTracks = @($urlTargets | ForEach-Object { $_.track })
+        Assert-That ($urlTracks.Count -eq 2 -and ($urlTracks -contains 'production') -and ($urlTracks -contains 'wear:production')) "Play URL note without internal mention must exclude internal tracks, got: $($urlTracks -join ', ')"
+
+        $intTargets = @(Get-ExtBlockTargets -StatusNote 'Google Play internal testing review pending for 2.61.2120.355' -Channels $playChannels)
+        $intTracks = @($intTargets | ForEach-Object { $_.track })
+        Assert-That ($intTracks.Count -eq 4 -and ($intTracks -contains 'internal') -and ($intTracks -contains 'wear:internal')) "Internal testing note must include internal tracks, got: $($intTracks -join ', ')"
+    }
 } finally {
     $env:SZA_PROJECT_ROOT = $savedRoot
     $env:SZA_PROFILE_PATH = $savedProfile

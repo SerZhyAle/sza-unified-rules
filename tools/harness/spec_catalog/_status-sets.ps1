@@ -24,6 +24,12 @@ function Test-ReleaseReadyStatus {
     return $Status -in @('Implemented', 'Verified', 'BlockNeedUserTest')
 }
 
+function Test-ArchiveHomeStatus {
+    # Statuses whose spec file and folder live in paths.specArchiveDir (TASK-FLOW rules 17 and 70).
+    param([Parameter(Mandatory)][string] $Status)
+    return (Test-ReleaseReadyStatus -Status $Status) -or ($Status -eq 'Archived')
+}
+
 function Get-SpecHeaderStatus {
     # The status word the first '**Status:**' line of a spec file opens with, or $null when the file is absent,
     # carries no such line or opens with no word of the vocabulary. The header is a rendering of the ledger row

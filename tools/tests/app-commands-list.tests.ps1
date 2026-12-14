@@ -67,7 +67,13 @@ function ConvertTo-ManifestText($Object) { return (ConvertTo-Json -InputObject $
 $good = [ordered]@{
     schemaVersion = 1; product = 'Alpha Tool'; exe = 'AlphaTool.exe'; cliVersion = '1.2'; futureMember = @{ x = 1 }
     families = @(
-        [ordered]@{ name = 'ops'; summary = 'Target-first operations (copy, compare).'; exe = 'AlphaTool.exe'; help = 'alphatool help' }
+        [ordered]@{
+            name = 'ops'; summary = 'Target-first operations (copy, compare).'; exe = 'AlphaTool.exe'; help = 'alphatool help'
+            operations = @(
+                [ordered]@{ name = 'list'; aliases = @('ls'); summary = "List files`n  by filter."; synopsis = 'alphatool list <dir> [--json]'; supportsJson = $true }
+                [ordered]@{ name = 'bare-op' }
+            )
+        }
         [ordered]@{ name = 'bare-fam'; summary = 'A family without help.' }
     )
     commands = @(
@@ -259,13 +265,18 @@ try {
         $alphaJson = @($plain | Where-Object { $_.repo -eq 'alpha' })[0]
         Assert-That ($null -ne $alphaJson.PSObject.Properties['program'] -and $alphaJson.program -ceq '') 'the main record carries program as an empty string'
     }
-    Run-Case '8 operation families listed with help command' {
+    Run-Case '8 operation families listed with help command and operations' {
         $r = $results['all']
         Assert-That ($r.lines -contains '    family ops  help=alphatool help  Target-first operations (copy, compare).') "family line with help missing: $($r.text)"
+        Assert-That ($r.lines -contains '        list  List files by filter.') "family operation line missing or not flattened: $($r.text)"
+        Assert-That ($r.lines -contains '        bare-op') "bare family operation line missing: $($r.text)"
         Assert-That ($r.lines -contains '    family bare-fam  help=unknown  A family without help.') "family line without help missing: $($r.text)"
         $plain = ConvertFrom-Json -InputObject $results['json'].text -NoEnumerate
         $a = @($plain | Where-Object { $_.repo -eq 'alpha' })[0]
         Assert-That (@($a.families).Count -eq 2 -and $a.families[0].name -eq 'ops' -and $a.families[0].help -eq 'alphatool help' -and $a.families[0].exe -eq 'AlphaTool.exe') 'alpha families in json'
+        Assert-That (@($a.families[0].operations).Count -eq 2 -and $a.families[0].operations[0].name -eq 'list' -and $a.families[0].operations[0].synopsis -eq 'alphatool list <dir> [--json]' -and @($a.families[0].operations[0].aliases)[0] -eq 'ls' -and $a.families[0].operations[0].supportsJson -eq $true) 'alpha family operations in json'
+        Assert-That ($a.families[0].operations[1].name -eq 'bare-op' -and @($a.families[0].operations[1].aliases).Count -eq 0 -and $null -eq $a.families[0].operations[1].supportsJson) 'bare family operation defaults in json'
+        Assert-That ($null -ne $a.families[1].PSObject.Properties['operations'] -and @($a.families[1].operations).Count -eq 0) 'family without operations has empty array in json'
         $b = @($plain | Where-Object { $_.repo -eq 'beta' })[0]
         Assert-That ($null -ne $b.PSObject.Properties['families'] -and @($b.families).Count -eq 0) 'manifest without families has empty array in json'
     }

@@ -6,12 +6,14 @@ projects, (3) nothing secret or heavy ever committed by accident, (4) **git carr
 *user* or a *forker* meets it** - the working developer's own material (the ticket workspace, the
 engineering notes) stays local and ignored.
 
-**The defaults are the names `FastMediaSorter_mob_v2` uses.** It is the repository where the practice is
-earned and the others receive it ([PLATFORM_OVERLAYS.md](PLATFORM_OVERLAYS.md) "Overlay B"), so where this
-page says *default* it means the folder that repository already has - and the one the shared harness already
-reads (`PLAN/`, `temp/`, `dev/CHANGELOG.md`). A project keeps the *role* and may keep another *name* when
-it already has one, and says so once in its agent-rules file so no reader has to guess. Anything
-platform-specific (the source root, the release-mechanics folders, the version remap) is deferred to
+**The canonical structure converges across every portfolio repository (`REPO-LAYOUT` 0.13).** All repositories
+share one top-level skeleton: `docs/` (outer user/contributor documentation), `site/` (product site via GitHub Pages
+workflow), `publishing/` (channel manifests tracked; store listings/screenshots local), `scripts/` (automation;
+`canon-home` exempt for `tools/`), `assets/` (shared images), `dev/` (local engineering notes and portfolio glue:
+`dev/contracts/`, `dev/releases/`, `dev/DOCUMENT_REGISTRY.jsonl`, `dev/CHANGELOG.md`), `PLAN/` and `PLAN/DONE/`
+(tickets and frozen archive), `temp/` (structured scratch), and `dist/` (local collected build results). Rare
+structural deviations use dated exemptions without deadlines in `.sza-canon.json` and the catalog registry
+(`REPO-LAYOUT` 0.13 rule 12). Anything platform-specific (source root, channel manifests, version remap) lives in
 [PLATFORM_OVERLAYS.md](PLATFORM_OVERLAYS.md); this file is only what holds for **all** project types.
 
 ## The role map
@@ -22,33 +24,37 @@ its published explanation - while the rows marked **no** are the working develop
 are gitignored *by name*. A fresh clone - a user's download, a fork's starting point - must build and
 understand the project without them.
 
-| Role | Default | In git | What goes there |
+| Role | Canonical path (0.13) | In git | What goes there |
 | --- | --- | --- | --- |
 | Product intro, licence | `README.md` (+ `README_<lang>.md`), `LICENSE` | yes | root, user-facing |
-| Agent rules | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` | **no** | root on disk, gitignored in public repos (`REPO-LAYOUT` 0.12 rule 8); `check-compliance.ps1` reads them from disk ([AI_USAGE.md](AI_USAGE.md)). `canon-home` exempt; a product's own deliverable tree (`kit/`) stays tracked |
-| Agent config & memory | `.claude/`, `.agents/`, `.codex/`, `.gemini/`, `memory/` | **no** | local agent skills, rules, settings and memory (`REPO-LAYOUT` 0.12 rule 8); `canon-home` and `internal` exempt |
-| Portfolio & harness glue | `.sza-canon.json`, `.sza-profile.json`, `docs/contracts/`, `docs/DOCUMENT_REGISTRY.jsonl`, `docs/releases/`, `r0..rw.*`, `tools/harness.ps1` | **no** | local portfolio metadata, contract pointers, doc/release registries and queue launchers (`REPO-LAYOUT` 0.12 rule 8, `RELEASE-LEDGER` 0.3); read from disk by canon tools; `canon-home` and `internal` exempt |
+| Agent rules | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` | **no** | root on disk, gitignored in public repos (`REPO-LAYOUT` 0.13 rule 8); `check-compliance.ps1` reads them from disk ([AI_USAGE.md](AI_USAGE.md)). `canon-home` exempt; a product's own deliverable tree (`kit/`) stays tracked |
+| Agent config & memory | `.claude/`, `.agents/`, `.codex/`, `.gemini/`, `memory/` | **no** | local agent skills, rules, settings and memory (`REPO-LAYOUT` 0.13 rule 8); `canon-home` and `internal` exempt |
+| IDE local config | `.vscode/` | **no** | local editor settings and launch profiles (`REPO-LAYOUT` 0.13 rule 8) |
+| Portfolio & harness glue | `.sza-canon.json`, `.sza-profile.json`, `dev/contracts/` (legacy `docs/contracts/`), `dev/DOCUMENT_REGISTRY.jsonl` (legacy `docs/`), `dev/releases/` (legacy `docs/releases/`), `r0..rw.*`, `scripts/harness.ps1` (legacy `tools/harness.ps1`) | **no** | local portfolio metadata, contract pointers, doc/release registries and queue launchers (`REPO-LAYOUT` 0.13 rules 8-9, `RELEASE-LEDGER` 0.5); read from disk by canon tools; `canon-home` and `internal` exempt |
 | Launcher | `a.ps1` | yes | the one command a contributor runs - build, check, test, release; the toolchain's own wrapper (`gradlew`) sits beside it |
-| Source and tests | the platform's source root(s) | yes | named by the [overlay](PLATFORM_OVERLAYS.md): `app_v2/` and `wear/` on Android, `src/` and `tests/` on desktop |
-| Automation | `scripts/` | yes | everything that *drives* a build, check or release and is not tied to one channel; sub-folders by purpose, a script's own tests beside it (`guard.tests/`) |
-| Engineering docs | `dev/` | **no** | developer-support documentation, local like `PLAN/`: process, the routing index, the ledger (`dev/CHANGELOG.md` for ledger shape `2`), dated research notes `<YY-MM-DD_HHm>_<slug>.md`, refuted approaches; `dev/archive/` is read-only |
-| Maintained docs | `docs/` | yes | what a *user* or a *forker* reads - guides, public architecture/build docs, `docs/README.md`, `docs/CLI.md`, `docs/PARITY.md`, `docs/DOCS_MAP.md`, `docs/cli-commands*.json`, legal (`docs/privacy.html`); portfolio glue under `docs/` (`contracts/`, `DOCUMENT_REGISTRY.jsonl`, `releases/`) stays local |
-| Site | the repo root, plus `documentation/` for a portal | yes | the published pages, as the stamp's `site.root` says ([SITE_CONFIGURATION.md](SITE_CONFIGURATION.md)) |
+| Source and tests | the platform's source root(s) | yes | named by the [overlay](PLATFORM_OVERLAYS.md): `app_v2/`/`phone/` and `wear/` on Android, `src/` and `tests/` on desktop |
+| Automation | `scripts/` | yes | everything that *drives* a build, check or release and is not tied to one channel; `tools/` merges into `scripts/` (`canon-home` exempt for `tools/`) |
+| Engineering docs | `dev/` | **no** | developer-support documentation and local glue: `dev/CHANGELOG.md`, `dev/contracts/`, `dev/releases/`, `dev/DOCUMENT_REGISTRY.jsonl`, dated research notes `<YY-MM-DD_HHm>_<slug>.md`, refuted approaches; `dev/archive/` is read-only |
+| Maintained docs | `docs/` | yes | what a *user* or a *forker* reads - guides, public architecture/build docs, `docs/README.md`, `docs/CLI.md`, `docs/PARITY.md`, `docs/DOCS_MAP.md`, `docs/cli-commands*.json`, legal (`docs/privacy.html`); no gitignored glue mixed inside `docs/` |
+| Site | `site/` | yes | product website published through GitHub Pages workflow ([SITE_CONFIGURATION.md](SITE_CONFIGURATION.md)); pure-site `hub` exempt at root |
 | Shared assets | `assets/` | yes | icons and images the product and its site ship |
-| Channel sources | one folder per distribution channel, named after it, plus `store_assets/` | yes | the listing text, manifests and operator runbooks a channel is submitted *from*: `play/`, `meta/`, `fastlane/`, `fdroid/` on Android; `winget/`, `msix/`, `installer/` on desktop. `store_assets/` holds what several channels share - runbooks, screenshots, release waivers |
-| Specs, tickets, roadmap, release queue | `PLAN/` | **no** | `PLAN/<id>_<slug>.md` per ticket and a `PLAN/<id>_<slug>/` folder for *that ticket's* research and evidence; the journal, the queue, `PLAN/archive/`. A local specification workspace the harness reads by name |
-| Scratch | `temp/` | **no** | `temp/<ticket-id>/` for ticket-bound work, `temp/scratch/` for none; backups before editing a large file. Fixed infrastructure at the `temp/` root is *declared* by one inventory script, never listed in prose |
-| Captured logs | `logs/` | **no** | runtime and device captures, crash dumps, evidence that belongs to no ticket |
-| Built packages | toolchain output stays where the toolchain puts it (`build/`, `bin/`, `obj/`); packages collected for hand-off go to `DOWNLOADS/` | **no** | exe, msix, zip, apk, aab, `.sha256`, the build list |
-| Secrets | `.secrets/` | **no** | keystores, `keystore.properties`, store API keys - see "Secrets" below |
+| Channel manifests | `publishing/winget/`, `publishing/msix/`, `publishing/installer/` | yes | buildable channel manifests and installer scripts grouped under `publishing/` |
+| Store listings & shots | `publishing/store/`, `publishing/play/listing/`, `store_assets/`, `extension/store/` | **no** | store marketing copy, listing CSVs, and store screenshots (`REPO-LAYOUT` 0.13 rule 8) |
+| Specs, tickets, roadmap, release queue | `PLAN/`, `PLAN/DONE/` | **no** | `PLAN/<id>_<slug>.md` per ticket, `PLAN/<id>_<slug>/` for research/evidence, catalog journals, release queue, and frozen `PLAN/DONE/` archive |
+| Scratch | `temp/` | **no** | structured buckets (`temp/<TICKET-ID>/`, `temp/investigations/<YY-MM-DD>_<slug>/`, `temp/build/`, `temp/scratch/`, `temp/archive/`) plus harness runtime dirs/locks; cleaned via `clean-temp.ps1` |
+| Captured logs | `dev/logs/` or `temp/` | **no** | runtime and device captures, crash dumps, evidence that belongs to no ticket (not stray root `logs/`) |
+| Built packages | `dist/` (collected); `build/`, `bin/`, `obj/`, `.gradle/` (toolchain) | **no** | collected deliverables (`.apk`, `.aab`, `.msix`, `.exe`, `.zip`, `.sha256`) live in `dist/`; toolchain intermediates stay in their toolchain directories |
+| Secrets | `$HOME/.sza/secrets/<project>/` | **no** | machine-level secrets vault (`SZA_SECRETS_ROOT`), outside every repo tree; tracked `*.template` stays in repo |
 | Bulky test data | `test_media/` | **no** | media and fixtures too large for the repo |
 
-**Public-vs-local boundary enforcement (`REPO-LAYOUT` 0.12 rule 8).** In public repositories (`role` other than
+**Public-vs-local boundary enforcement (`REPO-LAYOUT` 0.13 rules 8-12).** In public repositories (`role` other than
 `canon-home` and `internal`), `check-compliance.ps1` `SZA-LAY07` flags any Git-tracked file matching the **no**
-rows above, while reading local agent rules, `.claude/rules/`, memory indexes and `docs/contracts/` directly from
-disk. Existing public repos untrack violating files with `git rm --cached` plus `.gitignore` without rewriting
-history; private/internal repos are exempt until published. Verify ignore coverage with `git check-ignore -v <path>`
-and `git ls-files`.
+rows above (including `.vscode/`, collected build-result dirs, stray scratch/verdict dirs, and store marketing
+listings/screenshots), while reading local agent rules, `.claude/rules/`, memory indexes, and `dev/contracts/` or
+`docs/contracts/` directly from disk. `SZA-LAY08` warns on legacy non-canonical folders (`DEV/`, `tools/`, `.secrets/`,
+`DOWNLOADS/`, `artifacts/`, `PLAN/archive/`, top-level channel dirs, or local glue left under `docs/`). Existing
+public repos untrack violating files with `git rm --cached` plus `.gitignore` without rewriting history; private or
+internal repos are exempt until published. Verify ignore coverage with `git check-ignore -v <path>` and `git ls-files`.
 
 **The specification workspace is local in every project.** Ignore the whole configured `paths.specsDir`,
 its archive (`paths.specArchiveDir`, even when it is elsewhere), and any separate ticket journals, including
@@ -59,18 +65,17 @@ alone does not untrack them. Check both `git check-ignore --no-index` and `git l
 paths. The existing Git history is not rewritten by this change. Keep any desired backup outside Git.
 
 **Finished specifications move with their status.** The status tool moves a finished ticket's spec file and
-its folder into the configured archive (`DONE/` or `archive/`) and back on reopening; configure that archive
+its folder into `PLAN/DONE/` (legacy `PLAN/archive/`) and back on reopening; configure that archive
 as a directory distinct from the active one. The mechanics and the reconcile command are in
 [SCHEMA.md](../tools/harness/spec_catalog/SCHEMA.md), "Where the spec file lives" (`TASK-FLOW` rules 17 and 70).
 
 **Root stays minimal.** Only what a *user* or a *first-time contributor* expects at eye level is tracked at
-root: the README(s), LICENSE, the launcher and the toolchain's own build files, the site's pages when the
-repo hosts one, and public dot-files (`.gitignore`, `.gitattributes`). Local agent rules (`CLAUDE.md`,
-`AGENTS.md`, `GEMINI.md`), `.sza-*` metadata and `r*.ps1` launchers live at root on disk and stay gitignored
-in public repositories (`REPO-LAYOUT` 0.12 rule 8). Everything explanatory goes under `docs/`,
-where a user or a forker reads it, or `dev/`, the developer's local workspace; everything automated
-under `scripts/`, and **nothing generated lands at root** - an exe, a zip or a log at the root is a
-build output or a capture in the wrong place.
+root: the README(s), LICENSE, the launcher and the toolchain's own build files, and public dot-files (`.gitignore`,
+`.gitattributes`). Local agent rules (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`), `.sza-*` metadata, and `r*.ps1`
+launchers live at root on disk and stay gitignored in public repositories (`REPO-LAYOUT` 0.13 rule 8). Product web
+pages live under `site/`, outer docs under `docs/`, local glue and internal notes under `dev/`, automation under
+`scripts/`, channels under `publishing/`, and collected build outputs under `dist/` - **nothing generated lands at
+root**.
 
 ## Documents - where a type goes and what it is called
 
@@ -79,11 +84,12 @@ build output or a capture in the wrong place.
 document takes the prefix of its type and lands in the folder its role names: a spec or a roadmap in
 `PLAN/`, a research note beside the ticket it served (or, when it serves none, in `dev/`), a guide in
 `docs/`. The prefix is what makes `grep`/glob and the index reliable; the folder can change without
-renaming the file. Contract pointers are the one exception: a pointer lives in `docs/contracts/` and is
-named after the contract id it points at (`STREAM-BANK.md`), because the id is what a reader looks it up
-by. The older `CONTRACT_<ID>.md` spelling is still read.
+renaming the file. Contract pointers are the one exception: in public repositories under `REPO-LAYOUT` 0.13,
+pointers live in `dev/contracts/` (legacy `docs/contracts/`, tracked in `canon-home`) and are named after the
+contract id (`STREAM-BANK.md`), because the id is what a reader looks it up by. The older `CONTRACT_<ID>.md` spelling
+is still read.
 
-> **Archive is frozen.** Files under `PLAN/archive/`, `dev/archive/` or a `done/` tree may predate this
+> **Archive is frozen.** Files under `PLAN/DONE/`, `PLAN/archive/`, `dev/archive/`, or a `done/` tree may predate this
 > convention (mixed-case, suffix-instead-of-prefix, cross-linked by exact filename). They are historical
 > records - leave them. Apply the convention to *new* docs only.
 
@@ -91,12 +97,11 @@ by. The older `CONTRACT_<ID>.md` spelling is still read.
 > (`Sxxxx_<slug>`, `SP-XXXX`, `DEV/plan/NN_<date>_<slug>`) keeps it wherever those files live, and the
 > type-prefix rule above is not applied to them.
 
-> **A repository that already keeps its specs elsewhere** (`docs/specifications/`, `DEV/plan/`, `tasks/`)
-> keeps them there and says so; the roles are unchanged - one home per document type, a dated or prefixed
-> filename a glob can find. The ledger sits where the stamp's `ledgerShape` says, so it moves off the repo
-> root only on shape `2` (see [DOCUMENTATION_CONCEPT.md](DOCUMENTATION_CONCEPT.md) §2 for the internal
-> ledger plus curated notes). On shape `2` the dev-log rides in gitignored `dev/`, so the curated public
-> notes are the only ledger rendering a clone or a fork ever receives.
+> **Converging legacy spec trees.** New and migrated repositories place specs in `PLAN/` and closed specs in
+> `PLAN/DONE/`, while `dev/` holds internal docs, `dev/CHANGELOG.md`, `dev/contracts/`, `dev/releases/`, and
+> `dev/DOCUMENT_REGISTRY.jsonl` (legacy `tasks/`, `docs/specifications/`, `DEV/plan/`, `docs/releases/` migrate
+> unless granted a rare exemption). On ledger shape `2`, `dev/CHANGELOG.md` stays gitignored in `dev/`, so curated
+> public notes are the only changelog a clone receives.
 
 > **`docs/guides/` is the mirror home, and nothing else.** Only a repository on the *mirror* consumption
 > model ([README.md](README.md)) has it: the canon's copies, each stamped with the sync marker.
@@ -107,26 +112,40 @@ Scripts that *drive* a build or release but are not tied to one distribution cha
 orchestrator, local CI mirrors, payload stagers, clean/test runners, the quality gates, download caches
 (gitignored). A script references its siblings by the script-dir variable (`$PSScriptRoot`,
 depth-independent) and repo-root files by a computed repo-root path - so scripts survive a folder reorg
-without edits. Channel-specific scripts live *inside* the channel's folder instead (see the overlay).
+without edits. Channel-specific scripts live *inside* `publishing/<channel>/` instead (see the overlay).
 
-`tools/` is the same role under the name most desktop repositories already use; it stays valid until the
-repository migrates. This repository keeps `tools/` because that is the plugin's own layout.
+Under `REPO-LAYOUT` 0.13 rule 9, `scripts/` is the single automation directory (`tools/` merges into `scripts/`).
+This repository (`role: canon-home`) keeps `tools/` because that is the plugin's own shipped payload layout.
 
-## Secrets - never in the repo (universal)
+## Temp workspace and retention (`REPO-LAYOUT` 0.13 rule 11)
 
-No secret is ever committed. Design each channel so none is required in-repo.
+`temp/` stays local and gitignored with structured sub-buckets:
+- Harness/profile runtime dirs and lock/queue files (derived from `.sza-profile.json` and `locks.domains`).
+- `temp/<TICKET-ID>/` for ticket-bound scratch and backups before large edits.
+- `temp/investigations/<YY-MM-DD>_<slug>/` for dated diagnostic dumps and ad-hoc investigations.
+- `temp/build/` for local build scratch outside toolchain caches (`build/`, `bin/`, `obj/`, `.gradle/`).
+- `temp/scratch/` for unattached scratch; `temp/archive/` for staged retention.
+
+Run `tools/harness/temp/clean-temp.ps1` (7/30/90 lifecycle): stale items (>7 days, plus `temp/<TICKET-ID>/` for
+`Verified`, `Archived`, or catalog-absent tickets) move to `temp/archive/<stamp>/`, archive folders >30 days
+compress to verified `.zip` archives, and `.zip` archives >90 days are deleted.
+
+## Secrets - machine-level vault (never in the repo)
+
+No secret is ever committed, and new work keeps no repo-local `.secrets/` directory. Credentials live outside every
+working tree at `$HOME/.sza/secrets/<project>/` (overridable via `SZA_SECRETS_ROOT`) with one encrypted backup of
+`$HOME/.sza/secrets/`. Existing `.secrets/` directories migrate out.
 
 | Secret | Where it lives | Why not in-repo |
 | --- | --- | --- |
 | Git host token (GitHub release/API) | the machine's `gh auth` cache / CI's injected token | ambient to the runner; scripts read it at call time |
-| Code-signing cert / upload keystore | `.secrets/` (gitignored), or outside the working tree, or the store re-signs | per-publisher credential, not source |
-| Store API credentials (a Play service-account key) | `.secrets/` | per-publisher credential, not source |
-| Store/publisher identity (CN, package name) | script *defaults* + the store console | not a secret, but passed as a parameter, never hardcoded as a credential |
+| Code-signing cert / upload keystore | `$HOME/.sza/secrets/<project>/` (or store re-signs) | per-publisher credential, never inside repo trees |
+| Store API credentials (Play service-account key) | `$HOME/.sza/secrets/<project>/` | per-publisher credential, never inside repo trees |
+| Store/publisher identity (CN, package name) | script *defaults* + the store console | not a secret, passed as a parameter, never a credential |
 | App-level API keys (if any) | the user's machine via the OS secret store, at runtime | belongs to the end user, not the build |
 
-`.secrets/` is a folder of the working tree that is **not** part of the repository: ignored by name, holding
-nothing a fresh clone needs in order to build. A *template* with placeholder values
-(`test_credentials.json.template`) is tracked beside it, so a new machine knows what to fill in.
+Tracked placeholder templates (`*.template`, e.g. `test_credentials.json.template`) stay in the repo beside build
+config so a new machine knows what keys to populate in `$HOME/.sza/secrets/<project>/`.
 
 If a project genuinely needs a build secret, it goes in the CI secrets store and is referenced by
 name in the workflow - never written to a tracked file. `.gitignore` should pre-empt the common leaks
@@ -151,11 +170,12 @@ ignored file of a code kind that one of the two words hides, offline; a secret s
 
 Binaries are **build output, not source** - the repo never stores a compiled release.
 
-- **Local build output** (`bin/`, `obj/`, `build/`, `.gradle/`, the `DOWNLOADS/` collection folder, platform
-  equivalents) is gitignored; it regenerates from a tag. **Caveat:** a case-folded build-output glob
-  (`[Rr]elease/`) also matches a *source* dir literally named `release/` (e.g. a `/release` skill folder)
-  and silently untracks it - negate it explicitly (`!.../release/` + `/**`) with a why-comment. Reference:
-  `CyrFlip`.
+- **Local build output and collected results.** Toolchain intermediates (`bin/`, `obj/`, `build/`, `.gradle/`) stay
+  gitignored in their toolchain folders; collected build deliverables (`.apk`, `.aab`, `.msix`, `.exe`, `.zip`,
+  `.sha256`) go to a single gitignored `dist/` folder (replacing legacy `DOWNLOADS/`, `artifacts/`,
+  `exe_to_download/`, `stage/`). **Caveat:** a case-folded build-output glob (`[Rr]elease/`) also matches a *source*
+  dir literally named `release/` (e.g. a `/release` skill folder) and silently untracks it - negate it explicitly
+  (`!.../release/` + `/**`) with a why-comment. Reference: `CyrFlip`.
 - **The authoritative published binary is the release-host asset** (the GitHub Release asset, or the
   store's own hosted build), named from the version. The release *is* the artifact archive - versioned,
   immutable, downloadable. Don't duplicate it into the repo.
@@ -180,14 +200,15 @@ Binaries are **build output, not source** - the repo never stores a compiled rel
 
 ## Applying this to a new project - checklist
 
-1. Create the universal skeleton: the tracked root files (`README.md`, `LICENSE`), `scripts/`, `docs/`,
-   the source root and tests, and a `.gitignore` that names every **no** row of the role map (agent rules,
-   agent config/memory, portfolio/harness glue, `PLAN/`, `dev/`, `temp/`, `.secrets/`).
+1. Create the universal skeleton: tracked root files (`README.md`, `LICENSE`), `scripts/`, `docs/`, `site/`,
+   `publishing/` (buildable channel manifests tracked), `assets/`, source root and tests, and a `.gitignore` naming
+   every **no** row of the role map (agent rules, `.vscode/`, agent config/memory, portfolio/harness glue in `dev/`,
+   `PLAN/`, `temp/`, `dist/`, `publishing/store/`, `publishing/play/listing/`, `test_media/`).
 2. Add the channel folders and source root from your [platform overlay](PLATFORM_OVERLAYS.md).
 3. Adopt the version + ledger flow (see DOCUMENTATION_CONCEPT §2).
 4. Reserve the platform's **frozen anchors** (overlay) - unique per product.
-5. Create the local support files/folders (`CLAUDE.md`, `.sza-canon.json`, `docs/contracts/`, `PLAN/`, `dev/`,
-   `temp/`, `.secrets/`) locally and prove with `git check-ignore -v` and `check-compliance.ps1 -Only SZA-LAY07`
-   that none is tracked in Git.
-6. If site-hosted, set Pages to serve the right root and add the mandatory pages
-   (DOCUMENTATION_CONCEPT §4).
+5. Create local support files (`CLAUDE.md`, `.sza-canon.json`, `dev/contracts/`, `PLAN/`, `dev/`, `temp/`, `dist/`)
+   locally, place secrets in `$HOME/.sza/secrets/<project>/`, and prove with `git check-ignore -v` and
+   `check-compliance.ps1 -Only SZA-LAY07,SZA-LAY08` that no local path is tracked and no legacy folder remains.
+6. Set GitHub Pages to deploy `site/` via the Pages workflow (`templates/github-pages.yml`) and add the mandatory
+   pages (DOCUMENTATION_CONCEPT §4).

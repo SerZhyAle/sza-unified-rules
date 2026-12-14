@@ -14,7 +14,7 @@ Groups:
   REL    release scripts with console-input markers (REL01, advisory); release queue sequential release marker
          consistency (REL02, advisory, TASK-FLOW 0.55 rule 14)
   HOOK   the enforcement layer: every registered hook is in the inventory table
-  LAY    layout, ledger, and public-vs-local repository contents boundary (LAY07, REPO-LAYOUT 0.12 rule 8)
+  LAY    layout, ledger, public-vs-local contents boundary (LAY07) and canonical skeleton (LAY08, REPO-LAYOUT 0.13)
   FLOW   the task flow stands: profile, ledger, launcher (FLOW01-FLOW03, advisory, off unless -CheckTaskFlow;
          Phase 09 of S0015 turns it on)
   CTR    shared contracts: pointers not copies, the catalog path, and agent discovery of product commands
@@ -1055,11 +1055,12 @@ try {
             -Message 'docs/ holds 3+ markdown files but has no index' -Fix 'Add docs/README.md - the index of this tree.'
     }
 
-    # SZA-LAY07 - public repository contents boundary (REPO-LAYOUT 0.12 rule 8).
+    # SZA-LAY07 - public repository contents boundary (REPO-LAYOUT 0.13 rule 8).
     # In public repositories (roles other than canon-home and internal), agent rules/configs/memory,
-    # development workflow trees and portfolio/harness glue stay local and gitignored rather than tracked
-    # in Git. Grouped by root file or top-level bucket (like SZA-SEC03) so a large local directory emits
-    # one actionable finding instead of hundreds.
+    # IDE config, development workflow trees, collected build results, stray scratch, store marketing
+    # listings/screenshots and portfolio/harness glue stay local and gitignored rather than tracked in Git.
+    # Grouped by root file or top-level bucket (like SZA-SEC03) so a large local directory emits one
+    # actionable finding instead of hundreds.
     $lay07Role = if ($stamp -and $stamp.role) { [string]$stamp.role } else { 'product' }
     if ($isGit -and (Test-Enabled 'SZA-LAY07') -and $lay07Role -notin @('canon-home', 'internal')) {
         $customDirs = New-Object System.Collections.Generic.List[string]
@@ -1068,7 +1069,7 @@ try {
             try {
                 $layProfile = Get-Content -LiteralPath (Join-RepoPath '.sza-profile.json') -Raw | ConvertFrom-Json
                 if ($layProfile.paths) {
-                    foreach ($dirKey in @('specsDir', 'specArchiveDir', 'releasesDir', 'tempDir')) {
+                    foreach ($dirKey in @('specsDir', 'specArchiveDir', 'releasesDir', 'tempDir', 'contractsDir')) {
                         $prop = $layProfile.paths.PSObject.Properties[$dirKey]
                         if ($null -eq $prop -or [string]::IsNullOrWhiteSpace([string]$prop.Value)) { continue }
                         $norm = (([string]$prop.Value).Trim() -replace '\\', '/').Trim('/')
@@ -1098,19 +1099,31 @@ try {
             elseif ($f -cmatch '^(\.(?:claude|agents|codex|gemini)|memory)/') {
                 $bucket = "$($Matches[1])/"; $category = 'agent config/memory'
             }
+            elseif ($f -cmatch '^\.vscode/') {
+                $bucket = '.vscode/'; $category = 'local IDE config'
+            }
             elseif ($f -cmatch '^(PLAN|tasks|docs/specifications|DEV/plan|dev/plan)/') {
                 $bucket = "$($Matches[1])/"; $category = 'development workflow'
             }
             elseif ($f -cmatch '^(?:.+/)?(?:spec-catalog(?:-archive|-burned-ids)?\.jsonl|RELEASE_(?:QUEUE(?:_DONE)?|READY)\.md)$') {
                 $bucket = $f; $category = 'development workflow'
             }
-            elseif ($f -cmatch '^(dev|DEV|temp|logs|DOWNLOADS|\.secrets|test_media)/') {
+            elseif ($f -cmatch '^(dist|artifacts|packages|exe_to_download|stage|DOWNLOADS)/') {
+                $bucket = "$($Matches[1])/"; $category = 'build results'
+            }
+            elseif ($f -cmatch '^(publishing/msix/(?:dist|stage))/') {
+                $bucket = "$($Matches[1])/"; $category = 'build results'
+            }
+            elseif ($f -cmatch '^(dev|DEV|temp|tmp|\.scratchpad|logs|release-verdicts|\.secrets|test_media)/') {
                 $bucket = "$($Matches[1])/"; $category = 'local engineering/scratch'
             }
-            elseif ($f -cmatch '^(\.sza-canon\.json|\.sza-profile\.json|tools/harness\.ps1|r(?:[0-3]|s|m|w)\.(?:ps1|cmd)|(?:docs/)?DOCUMENT_REGISTRY\.jsonl)$') {
+            elseif ($f -cmatch '^(publishing/store|store|store_assets|publishing/play/listing|play/listing|fastlane/metadata|extension/store)/') {
+                $bucket = "$($Matches[1])/"; $category = 'store marketing listings/screenshots'
+            }
+            elseif ($f -cmatch '^(\.sza-canon\.json|\.sza-profile\.json|(?:tools|scripts)/harness\.ps1|r(?:[0-3]|s|m|w)\.(?:ps1|cmd)|(?:docs/|dev/)?DOCUMENT_REGISTRY\.jsonl)$') {
                 $bucket = $f; $category = 'portfolio/harness glue'
             }
-            elseif ($f -cmatch '^(docs/contracts|docs/releases)/') {
+            elseif ($f -cmatch '^(docs/contracts|dev/contracts|docs/releases|dev/releases)/') {
                 $bucket = "$($Matches[1])/"; $category = 'portfolio/harness glue'
             }
             else {
@@ -1137,14 +1150,103 @@ try {
             if ($bucket.EndsWith('/')) {
                 $sample = ($entry.files | Select-Object -First 3 | ForEach-Object { Split-Path $_ -Leaf }) -join ', '
                 $more = if ($count -gt 3) { " (+$($count - 3) more)" } else { '' }
-                $msg = "$count tracked $($entry.category) file(s) under '$bucket': $sample$more (REPO-LAYOUT 0.12 rule 8)"
+                $msg = "$count tracked $($entry.category) file(s) under '$bucket': $sample$more (REPO-LAYOUT 0.13 rule 8)"
             }
             else {
-                $msg = "tracked $($entry.category) file '$bucket' must stay local/gitignored in public repositories (REPO-LAYOUT 0.12 rule 8)"
+                $msg = "tracked $($entry.category) file '$bucket' must stay local/gitignored in public repositories (REPO-LAYOUT 0.13 rule 8)"
             }
             Add-Finding -Id 'SZA-LAY07' -Severity 'error' -Path $bucket `
                 -Message $msg `
-                -Fix 'Untrack with `git rm --cached` and add to .gitignore without rewriting history (REPO-LAYOUT 0.12 rule 8), or record a dated SZA-LAY07 exemption in .sza-canon.json and _meta/REGISTRY.md.'
+                -Fix 'Untrack with `git rm --cached` and add to .gitignore without rewriting history (REPO-LAYOUT 0.13 rule 8), or record a dated SZA-LAY07 exemption in .sza-canon.json and _meta/REGISTRY.md.'
+        }
+    }
+
+    # SZA-LAY08 - strict unified repository skeleton (REPO-LAYOUT 0.13 rules 9-12).
+    # Offline disk inspection for legacy top-level directories, duplicate doc/spec trees, repo-local .secrets/,
+    # non-canonical build output dirs, and un-grouped channel directories.
+    if (Test-Enabled 'SZA-LAY08') {
+        $rootDirsExact = @(Get-ChildItem -LiteralPath $RepoRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.git' })
+        $rootDirNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($rd in $rootDirsExact) { [void]$rootDirNames.Add($rd.Name) }
+
+        foreach ($dupDoc in @('doc', 'documentation', 'help', 'portal')) {
+            if ($rootDirNames.Contains($dupDoc)) {
+                Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "$dupDoc/" `
+                    -Message "non-canonical outer documentation folder '$dupDoc/' (REPO-LAYOUT 0.13 rule 9)" `
+                    -Fix 'Consolidate outer documentation into docs/.'
+            }
+        }
+        if ($rootDirNames.Contains('DEV')) {
+            Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path 'DEV/' `
+                -Message "uppercase 'DEV/' breaks canonical lowercase 'dev/' (REPO-LAYOUT 0.13 rule 9)" `
+                -Fix 'Rename DEV/ to dev/ and update profile paths.'
+        }
+        foreach ($legacySpecs in @('tasks', 'docs/specifications', 'DEV/plan')) {
+            if (Test-RepoPath $legacySpecs) {
+                Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "$legacySpecs/" `
+                    -Message "non-canonical specification tree '$legacySpecs/' (REPO-LAYOUT 0.13 rule 9)" `
+                    -Fix 'Move specifications and catalog files into PLAN/ with PLAN/DONE/ archive.'
+            }
+        }
+        $planPath = Join-RepoPath 'PLAN'
+        if (Test-Path -LiteralPath $planPath -PathType Container) {
+            foreach ($pd in @(Get-ChildItem -LiteralPath $planPath -Directory -Force -ErrorAction SilentlyContinue)) {
+                if ($pd.Name -ceq 'archive' -or ($pd.Name -ieq 'done' -and $pd.Name -cne 'DONE')) {
+                    Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "PLAN/$($pd.Name)/" `
+                        -Message "non-canonical spec archive folder 'PLAN/$($pd.Name)/' (REPO-LAYOUT 0.13 rule 9)" `
+                        -Fix 'Rename spec archive folder to PLAN/DONE/ and update paths.specArchiveDir.'
+                }
+            }
+        }
+        if ($lay07Role -ne 'canon-home' -and $rootDirNames.Contains('tools')) {
+            Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path 'tools/' `
+                -Message "legacy automation folder 'tools/' should merge into 'scripts/' (REPO-LAYOUT 0.13 rule 9)" `
+                -Fix 'Merge tools/ into scripts/ (or declare a rare SZA-LAY08 exemption).'
+        }
+        if ($rootDirNames.Contains('.secrets')) {
+            Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path '.secrets/' `
+                -Message 'repo-local .secrets/ is forbidden in REPO-LAYOUT 0.13 rule 10' `
+                -Fix 'Move secrets to $HOME/.sza/secrets/<project>/ (SZA_SECRETS_ROOT) and remove repo-local .secrets/.'
+        }
+        foreach ($legacyOut in @('DOWNLOADS', 'artifacts', 'exe_to_download', 'stage')) {
+            if ($rootDirNames.Contains($legacyOut)) {
+                Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "$legacyOut/" `
+                    -Message "legacy collected build-output folder '$legacyOut/' (REPO-LAYOUT 0.13 rule 9)" `
+                    -Fix 'Consolidate collected build results into gitignored dist/.'
+            }
+        }
+        foreach ($strayTemp in @('tmp', '.scratchpad', 'logs', 'release-verdicts')) {
+            if ($rootDirNames.Contains($strayTemp)) {
+                Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "$strayTemp/" `
+                    -Message "stray scratch/log directory '$strayTemp/' outside temp/ or dev/ (REPO-LAYOUT 0.13 rules 9, 11)" `
+                    -Fix 'Move into temp/ (structured bucket) or dev/.'
+            }
+        }
+        foreach ($legacyChan in @('winget', 'msix', 'installer', 'packaging', 'store', 'store_assets', 'play', 'fastlane', 'fdroid', 'meta', 'delivery')) {
+            if ($rootDirNames.Contains($legacyChan)) {
+                Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "$legacyChan/" `
+                    -Message "top-level channel directory '$legacyChan/' should live under publishing/ (REPO-LAYOUT 0.13 rule 9)" `
+                    -Fix 'Move channel directories under publishing/ (keeping buildable manifests tracked and store copy/shots gitignored).'
+            }
+        }
+        if ($lay07Role -ne 'canon-home') {
+            foreach ($legacyGlue in @('docs/contracts', 'docs/releases', 'releases', 'docs/DOCUMENT_REGISTRY.jsonl', 'DOCUMENT_REGISTRY.jsonl')) {
+                if (Test-RepoPath $legacyGlue) {
+                    $dispPath = if ((Test-Path -LiteralPath (Join-RepoPath $legacyGlue) -PathType Container)) { "$legacyGlue/" } else { $legacyGlue }
+                    Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path $dispPath `
+                        -Message "legacy portfolio glue '$dispPath' outside dev/ (REPO-LAYOUT 0.13 rule 9)" `
+                        -Fix 'Move local portfolio glue under dev/ (dev/contracts/, dev/releases/, dev/DOCUMENT_REGISTRY.jsonl) and update .sza-profile.json.'
+                }
+            }
+            $hasSite = $stamp -and $stamp.PSObject.Properties['site'] -and $stamp.site -and ([string]$stamp.site.kind -ne 'none')
+            if ($hasSite -and -not $rootDirNames.Contains('site')) {
+                $siteRootDecl = if ($stamp.site.PSObject.Properties['root']) { [string]$stamp.site.root } else { '' }
+                if ((Test-RepoPath 'index.html') -or (Test-RepoPath 'docs/index.html') -or ($siteRootDecl -in @('.', 'docs'))) {
+                    Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path 'site/' `
+                        -Message 'product site lives outside site/ (REPO-LAYOUT 0.13 rule 9)' `
+                        -Fix 'Move product website into site/ with GitHub Pages workflow (or record a rare SZA-LAY08 exemption).'
+                }
+            }
         }
     }
 
@@ -1189,38 +1291,63 @@ try {
     # --------------------------------------------------------- group CTR
     # Shared contracts live in one catalog outside every repo (CONTRACTS.md). A repo holds pointers and
     # implementations, never copies, and names the catalog in exactly one file. Both are mechanical.
-    # REPO-LAYOUT 0.12 rule 8: docs/contracts/ stays local and gitignored in public repositories, so
-    # pointer checks read directly from disk whether tracked or gitignored.
+    # REPO-LAYOUT 0.13 rules 2, 8: contract pointers stay local and gitignored in public repositories
+    # (canonically dev/contracts/, with legacy docs/contracts/ still accepted during migration), so pointer
+    # checks read directly from disk across configured paths.contractsDir, dev/contracts, and docs/contracts.
 
-    $contractsDir = Join-RepoPath 'docs/contracts'
-    $contractDocs = @()
-    if (((Test-Enabled 'SZA-CTR01') -or (Test-Enabled 'SZA-CTR03')) -and (Test-Path -LiteralPath $contractsDir)) {
-        $contractDocs = @(Get-ChildItem -Path $contractsDir -Filter *.md -File -ErrorAction SilentlyContinue)
+    $contractRoots = [System.Collections.Generic.List[string]]::new()
+    if (Test-RepoPath '.sza-profile.json') {
+        try {
+            $ctrProf = Get-Content -LiteralPath (Join-RepoPath '.sza-profile.json') -Raw | ConvertFrom-Json
+            if ($ctrProf.paths -and $ctrProf.paths.PSObject.Properties['contractsDir'] -and -not [string]::IsNullOrWhiteSpace([string]$ctrProf.paths.contractsDir)) {
+                $normCtr = (([string]$ctrProf.paths.contractsDir).Trim() -replace '\\', '/').Trim('/')
+                if ($normCtr) { $contractRoots.Add($normCtr) }
+            }
+        } catch { }
+    }
+    foreach ($candCtr in @('dev/contracts', 'docs/contracts')) {
+        if (-not ($contractRoots -contains $candCtr)) { $contractRoots.Add($candCtr) }
+    }
+
+    $contractDocItems = @()
+    if ((Test-Enabled 'SZA-CTR01') -or (Test-Enabled 'SZA-CTR03')) {
+        $seenCtrRel = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($cr in $contractRoots) {
+            $crFull = Join-RepoPath $cr
+            if (-not (Test-Path -LiteralPath $crFull -PathType Container)) { continue }
+            foreach ($doc in @(Get-ChildItem -Path $crFull -Filter *.md -File -ErrorAction SilentlyContinue)) {
+                $relPath = "$cr/$($doc.Name)"
+                if ($seenCtrRel.Add($relPath)) {
+                    $contractDocItems += [pscustomobject]@{ file = $doc; relDir = $cr; relPath = $relPath }
+                }
+            }
+        }
     }
 
     if (Test-Enabled 'SZA-CTR01') {
-        foreach ($doc in $contractDocs) {
-            if ($doc.Name -eq 'README.md') { continue }
-            $lines = @(Get-Content -LiteralPath $doc.FullName)
+        foreach ($item in $contractDocItems) {
+            if ($item.file.Name -eq 'README.md') { continue }
+            $lines = @(Get-Content -LiteralPath $item.file.FullName)
             # A pointer names the contract it points at. Length alone is not the test - a short note with no
             # id is still a note - but a long file with no id is a copy of something that belongs elsewhere.
             # The id line comes as `id: X`, `- **Id:** `X``, or a table row `| **Id** | `X` |` - all pointers.
             $hasId = ($lines -join "`n") -match '(?im)^\s*(?:[-*]\s+)?(?:\|\s*)?(?:\*\*)?(contract|ids?)(?:\*\*)?\s*[:|]\s*(?:\*\*)?\s*`?[A-Z][A-Z0-9-]{2,}'
             if (-not $hasId -and $lines.Count -gt 40) {
-                Add-Finding -Id 'SZA-CTR01' -Severity 'warn' -Path "docs/contracts/$($doc.Name)" `
+                Add-Finding -Id 'SZA-CTR01' -Severity 'warn' -Path $item.relPath `
                     -Message "$($lines.Count) lines and no contract id - reads like a copy, not a pointer into the shared catalog" `
                     -Fix 'If this file restates a contract, move that text into the catalog under its function. If it already points at the catalog, trim it to the contract id, version, home, role and what this repo owes (its obligations), and drop the rest. Run the contract-sync skill.'
             }
         }
     }
 
-    if ((Test-Enabled 'SZA-CTR03') -and $contractDocs.Count -gt 0 -and $agentFiles.Count -gt 0) {
+    if ((Test-Enabled 'SZA-CTR03') -and $contractDocItems.Count -gt 0 -and $agentFiles.Count -gt 0) {
         $namesCatalog = @($agentFiles | Where-Object {
             (Get-Content -LiteralPath (Join-RepoPath $_) -Raw) -match '(?i)P:[\\/]Contracts|contracts catalog'
         })
         if ($namesCatalog.Count -eq 0) {
+            $firstCtrDir = ($contractDocItems | Select-Object -First 1).relDir
             Add-Finding -Id 'SZA-CTR03' -Severity 'warn' -Path ($agentFiles | Select-Object -First 1) `
-                -Message 'docs/contracts/ exists but no agent-rules file says where the shared contracts catalog is' `
+                -Message "$firstCtrDir/ exists but no agent-rules file says where the shared contracts catalog is" `
                 -Fix 'Name the catalog once, in the agent-rules file, and nowhere else (CONTRACTS.md section 3).'
         }
     }
