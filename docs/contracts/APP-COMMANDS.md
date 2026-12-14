@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.5, draft |
+| Version | 0.6, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
@@ -40,6 +40,7 @@ canon's business.
   hidden today; the first manifest that uses one reopens the question.
 
 - 0.5 (2026-12-12, rule 13): allows a product's own local setup verb (`setup allow-commands on|off --yes`) to change the rule 13 setting under local-only, same-user/session and `--yes` guards; no wire, manifest schema (`schemaVersion` 1) or risk-class change, so this reader owes no code change (re-read 2026-12-13, `CANONR-0422`).
+- 0.6 (2026-12-14, rules 7 and 11): rule 7 adds optional `command` and `verdict` JSON response members (ignored by readers that do not read them), and rule 11 aligns with `CLI-EVENT-STREAM` 0.19 unified container band `20-24`; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (`CANONR-0459`).
 
 ## Evidence
 

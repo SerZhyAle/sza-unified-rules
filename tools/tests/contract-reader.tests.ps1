@@ -32,8 +32,41 @@ function Invoke-Child([string]$Path, [string[]]$Arguments) {
 function Write-Json([string]$Path, $Value) {
     $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path -Encoding utf8
 }
+function ConvertTo-PluginVersion([string]$CanonVersion) {
+    if ($CanonVersion -notmatch '^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$') { throw "Invalid CANON_VERSION: $CanonVersion" }
+    return "$($Matches[1]).$([int]$Matches[2])$($Matches[3]).$($Matches[4])"
+}
 try {
-    $contractVersions = @{ 'REPO-STAMP' = '0.14'; 'HARNESS-PROFILE' = '0.23'; 'RULE-DELIVERY' = '0.13' }
+    $contractVersions = @{ 'REPO-STAMP' = '0.14'; 'HARNESS-PROFILE' = '0.28'; 'RULE-DELIVERY' = '0.13' }
+    $deliveryRecord = [ordered]@{
+        rung = 4
+        description = 'Recorded real installed-plugin delivery (RULE-DELIVERY rules 1 and 2)'
+        rows = @(
+            [ordered]@{
+                recordedOn = '2026-10-26'
+                ticket = 'S0012'
+                commit = 'd4d69229511e2069d7d65ae592f971cd257221da'
+                command = 'claude plugin update sza@sza-unified-rules; pwsh -NoProfile -File tools/tests/verify-delivery.ps1 -IncludeHarness'
+                sourceRecord = 'docs/PROGRESS_CONTRACT-DELIVERY-S0012.md'
+                before = [ordered]@{
+                    canonVersion = '2026.10.21.2'
+                    pluginVersion = '2026.1021.2'
+                    coreDigest = 'sha256:a68993630be3f1748d7d9be44540c2b2301dc5bd737e8ec1e058dfcc1b3c5d35'
+                    readerEquality = '0 of 8'
+                    verdict = 'NOT DELIVERED'
+                    exitCode = 1
+                }
+                after = [ordered]@{
+                    canonVersion = '2026.10.26.1'
+                    pluginVersion = '2026.1026.1'
+                    coreDigest = 'sha256:bfa85c0bf9bdb08e8d1d1aa6f2d12904b3ea2a745e9ba05df30aea1014b8a071'
+                    readerEquality = '8 of 8'
+                    verdict = 'DELIVERED'
+                    exitCode = 0
+                }
+            }
+        )
+    }
     $lifecycleSkill = 'skills/spec-to-audit/SKILL.md'
     $sources = @('tools/check-compliance.ps1', 'tools/harness/_profile.ps1', 'tools/lib/schema-carrier.ps1',
         'tools/lib/registry-tables.ps1', 'tools/check-contracts.ps1', 'tools/contract-lag.ps1',
@@ -65,9 +98,9 @@ catch { Write-Output $_.Exception.Message; exit 2 }
         foreach ($id in $contractVersions.Keys) {
             Assert-That ($manifest.contracts.$id -eq $contractVersions[$id]) "Stale catalog version for $id"
         }
-        Assert-That ($manifest.files.Count -eq 2 -and $manifest.sources.Count -eq $sources.Count) 'Incomplete artifact manifest'
+        Assert-That ($manifest.files.Count -eq 3 -and $manifest.sources.Count -eq $sources.Count) 'Incomplete artifact manifest'
         foreach ($entry in $manifest.files) {
-            Assert-That ($entry.path -in @('reader-cases.json', 'reader-verdicts.json')) 'Unexpected vector artifact path'
+            Assert-That ($entry.path -in @('reader-cases.json', 'reader-verdicts.json', 'delivery-record.json')) 'Unexpected vector artifact path'
             Assert-That ((Get-FileHash (Join-Path $vectorDir $entry.path) -Algorithm SHA256).Hash -eq $entry.sha256) "Vector hash mismatch: $($entry.path)"
         }
         Assert-That ($manifest.PSObject.Properties.Name -contains 'sourceHash') 'Manifest predates newline-normalized source hashes; regenerate artifacts with the owner implementation'
@@ -76,9 +109,10 @@ catch { Write-Output $_.Exception.Message; exit 2 }
             Assert-That ((Get-TextHash (Join-Path $SourceRoot $entry.path)) -eq $entry.sha256) "Source hash mismatch: $($entry.path); regenerate artifacts with the owner implementation"
         }
         $cases = @(Get-Content (Join-Path $vectorDir 'reader-cases.json') -Raw | ConvertFrom-Json -AsHashtable)
-        Assert-That ($cases.Count -ge 31) 'Incomplete catalog reader cases'
+        Assert-That ($cases.Count -ge 53) 'Incomplete catalog reader cases'
         $expectedVerdicts = @(Get-Content (Join-Path $vectorDir 'reader-verdicts.json') -Raw | ConvertFrom-Json)
         Assert-That ($expectedVerdicts.Count -eq $cases.Count) 'Incomplete observed verdicts'
+        $catalogDelivery = Get-Content (Join-Path $vectorDir 'delivery-record.json') -Raw | ConvertFrom-Json
     } else {
         $cases = [System.Collections.Generic.List[object]]::new()
         foreach ($kind in @('stamp', 'profile')) {
@@ -120,6 +154,23 @@ catch { Write-Output $_.Exception.Message; exit 2 }
             input = @{ future = 42; modules = @{ names = @() }; paths = @{ changelog = $null }; runner = @{ passCeiling = $null } } })
         $cases.Add(@{ name = 'profile runner.passCeiling malformed usd'; kind = 'profile'; accepted = $false; refusal = 'runner.passCeiling.usd';
             input = @{ runner = @{ passCeiling = @{ usd = '15' } } } })
+        # Rung 6 (HARNESS-PROFILE 0.11/0.12, rule 2 + 2026-10-17 amendment): a repository with no profile
+        # resolves paths.changelog from the stamp per ledgerShape without writing anything; an explicit profile value wins.
+        $cases.Add(@{ name = 'no-profile ledgerShape 1'; kind = 'no-profile'; accepted = $true;
+            stamp = @{ ledgerShape = '1'; ledgerFile = 'CHANGELOG.md' }; expectedChangelog = 'dev/CHANGELOG.md' })
+        $cases.Add(@{ name = 'no-profile ledgerShape 2 default'; kind = 'no-profile'; accepted = $true;
+            stamp = @{ ledgerShape = '2' }; expectedChangelog = 'dev/CHANGELOG.md' })
+        $cases.Add(@{ name = 'no-profile ledgerShape 2 ledgerFile'; kind = 'no-profile'; accepted = $true;
+            stamp = @{ ledgerShape = '2'; ledgerFile = 'dev/DEV_LOG.md' }; expectedChangelog = 'dev/DEV_LOG.md' })
+        $cases.Add(@{ name = 'no-profile ledgerShape 3'; kind = 'no-profile'; accepted = $true;
+            stamp = @{ ledgerShape = '3'; ledgerFile = 'docs/INVENTORY.md' }; expectedChangelog = 'dev/CHANGELOG.md' })
+        $cases.Add(@{ name = 'no-profile ledgerShape 4'; kind = 'no-profile'; accepted = $true;
+            stamp = @{ ledgerShape = '4' }; expectedChangelog = '' })
+        $cases.Add(@{ name = 'no-profile ledgerShape none'; kind = 'no-profile'; accepted = $true;
+            stamp = @{ ledgerShape = 'none' }; expectedChangelog = '' })
+        $cases.Add(@{ name = 'profile paths.changelog overrides stamp'; kind = 'profile'; accepted = $true;
+            stamp = @{ ledgerShape = '4' }; expectedChangelog = 'dev/CUSTOM_LOG.md';
+            input = @{ future = 42; modules = @{ names = @() }; paths = @{ changelog = 'dev/CUSTOM_LOG.md' } } })
     }
     $observed = [System.Collections.Generic.List[object]]::new()
     foreach ($case in $cases) {
@@ -128,10 +179,13 @@ catch { Write-Output $_.Exception.Message; exit 2 }
             New-Item -ItemType Directory $root | Out-Null
             $env:SZA_PROJECT_ROOT = $root
             $stamp = @{ canon = @{ version = '2026.01.01.1'; coreDigest = $digest; model = 'reference' }; overlay = @(); ledgerShape = 'none'; role = 'canon-home' }
+            if ($case.ContainsKey('stamp') -and $null -ne $case.stamp) {
+                foreach ($k in $case.stamp.Keys) { $stamp[$k] = $case.stamp[$k] }
+            }
             if ($case.kind -eq 'stamp') {
                 foreach ($k in $case.input.Keys) { $stamp[$k] = $case.input[$k] }
                 if ($case.maximal) { $stamp.canon.coreDigest = $digest }
-            } else { Write-Json (Join-Path $root '.sza-profile.json') $case.input }
+            } elseif ($case.kind -eq 'profile') { Write-Json (Join-Path $root '.sza-profile.json') $case.input }
             if ($case.age) {
                 $stamp.canon.coreDigest = 'sha256:old'
                 $stamp.role = 'portfolio'   # canon-home owes no staleness finding (REPO-STAMP 0.14); the age cases need another role
@@ -162,6 +216,11 @@ catch { Write-Output $_.Exception.Message; exit 2 }
                 # The harness's stamp reader must refuse before deriving even an explicit path.
                 $loaded = Invoke-Child $loader @($profile)
                 Assert-That (($loaded.code -eq 0) -eq [bool]$case.accepted) $loaded.output
+            } elseif ($case.kind -eq 'no-profile') {
+                $result = Invoke-Child $loader @($profile)
+                Assert-That ($result.code -eq 0) $result.output
+                $p = $result.output | ConvertFrom-Json
+                Assert-That ([string]$p.paths.changelog -ceq [string]$case.expectedChangelog) "Expected paths.changelog '$($case.expectedChangelog)', got '$($p.paths.changelog)'"
             } else {
                 $result = Invoke-Child $loader @($profile)
                 Assert-That (($result.code -eq 0) -eq [bool]$case.accepted) $result.output
@@ -173,7 +232,11 @@ catch { Write-Output $_.Exception.Message; exit 2 }
                         # HARNESS-PROFILE 0.26: usd by level, light 10, medium 10, hard 15.
                         default { Assert-That ($p.runner.passCeiling.minutes -eq 45 -and $p.runner.passCeiling.usd.light -eq 10 -and $p.runner.passCeiling.usd.medium -eq 10 -and $p.runner.passCeiling.usd.hard -eq 15) 'Pass ceiling defaults changed' }
                     }
-                    Assert-That ($p.modules.names.Count -eq 0 -and $null -eq $p.paths.changelog -and $p.future -eq 42) 'Payload replacement changed'
+                    if ($case.ContainsKey('expectedChangelog')) {
+                        Assert-That ($p.modules.names.Count -eq 0 -and [string]$p.paths.changelog -ceq [string]$case.expectedChangelog -and $p.future -eq 42) 'Explicit paths.changelog override failed'
+                    } else {
+                        Assert-That ($p.modules.names.Count -eq 0 -and $null -eq $p.paths.changelog -and $p.future -eq 42) 'Payload replacement changed'
+                    }
                     Assert-That ([string]$p.runner.promptTemplate -match '^/sza:spec-to-audit .*"Unattended pass"') 'Default prompt no longer points to the unattended guidance'
                     if ($case.compileCheck) {
                         Assert-That ([string]$p.commands.compileCheck -ceq 'pwsh -NoProfile -File tools/Invoke-Tests.ps1 -Build modern' -and
@@ -200,7 +263,24 @@ catch { Write-Output $_.Exception.Message; exit 2 }
                 }
             }
             Assert-That (-not (Test-Path (Join-Path $root 'dev'))) 'Reader wrote data'
-            $observed.Add(@{ name = $case.name; accepted = [bool]$case.accepted; result = 'PASS'; writes = 0 })
+            $obs = [ordered]@{ name = $case.name; accepted = [bool]$case.accepted; result = 'PASS'; writes = 0 }
+            if ($case.ContainsKey('expectedChangelog')) { $obs['changelog'] = [string]$p.paths.changelog }
+            $observed.Add($obs)
+        }
+    }
+    $activeDelivery = if ($CatalogRoot) { $catalogDelivery } else { $deliveryRecord }
+    Test-Case 'recorded delivery row (rung 4)' {
+        Assert-That ($activeDelivery.rung -eq 4) 'Delivery record rung must be 4'
+        $rows = @($activeDelivery.rows)
+        Assert-That ($rows.Count -ge 1) 'Delivery record has no rows'
+        foreach ($row in $rows) {
+            Assert-That (-not [string]::IsNullOrWhiteSpace([string]$row.recordedOn)) 'Missing recordedOn'
+            Assert-That ((ConvertTo-PluginVersion $row.before.canonVersion) -ceq $row.before.pluginVersion) "Before version pair does not derive: $($row.before.canonVersion) vs $($row.before.pluginVersion)"
+            Assert-That ((ConvertTo-PluginVersion $row.after.canonVersion) -ceq $row.after.pluginVersion) "After version pair does not derive: $($row.after.canonVersion) vs $($row.after.pluginVersion)"
+            Assert-That ($row.before.pluginVersion -cne $row.after.pluginVersion) 'Delivery row did not move pluginVersion'
+            Assert-That ($row.before.coreDigest -match '^sha256:[0-9a-f]{64}$' -and $row.after.coreDigest -match '^sha256:[0-9a-f]{64}$') 'Invalid coreDigest format'
+            Assert-That ($row.before.coreDigest -cne $row.after.coreDigest) 'Delivery row coreDigest did not change'
+            Assert-That ($row.before.verdict -ceq 'NOT DELIVERED' -and $row.after.verdict -ceq 'DELIVERED') 'Delivery verdicts unexpected'
         }
     }
     if ($CatalogRoot) {
@@ -209,6 +289,9 @@ catch { Write-Output $_.Exception.Message; exit 2 }
             for ($i = 0; $i -lt $observed.Count; $i++) {
                 $a = $observed[$i]; $b = $expectedVerdicts[$i]
                 Assert-That ($a.name -ceq $b.name -and $a.accepted -eq $b.accepted -and $b.result -eq 'PASS' -and $b.writes -eq 0) "Observed verdict differs: $($a.name)"
+                if ($a.Contains('changelog')) {
+                    Assert-That ([string]$a['changelog'] -ceq [string]$b.changelog) "Observed changelog differs: $($a.name)"
+                }
             }
         }
     }
@@ -293,6 +376,8 @@ artifacts: none
         Write-Json $file @($cases.ToArray())
         $verdictFile = Join-Path $ExportDirectory 'reader-verdicts.json'
         Write-Json $verdictFile @($observed.ToArray())
+        $deliveryFile = Join-Path $ExportDirectory 'delivery-record.json'
+        Write-Json $deliveryFile $deliveryRecord
         $sourceHashes = foreach ($source in $sources) { @{ path = $source; sha256 = (Get-TextHash (Join-Path $SourceRoot $source)) } }
         Write-Json (Join-Path $ExportDirectory 'manifest.json') @{
             contracts = $contractVersions
@@ -300,8 +385,9 @@ artifacts: none
             sourceHash = 'SHA-256 of the source file with CRLF read as LF, so a checkout under any autocrlf setting matches; the files below are catalog-resident and hashed as stored'
             sources = @($sourceHashes); files = @(
                 @{ path = 'reader-cases.json'; sha256 = (Get-FileHash $file -Algorithm SHA256).Hash },
-                @{ path = 'reader-verdicts.json'; sha256 = (Get-FileHash $verdictFile -Algorithm SHA256).Hash })
-            scope = 'Stamp/profile readers and delivery age ladder only; no real delivery, full layout or live-agent claim.'
+                @{ path = 'reader-verdicts.json'; sha256 = (Get-FileHash $verdictFile -Algorithm SHA256).Hash },
+                @{ path = 'delivery-record.json'; sha256 = (Get-FileHash $deliveryFile -Algorithm SHA256).Hash })
+            scope = 'Stamp/profile readers (rungs 1-3), recorded delivery row (rung 4), delivery age ladder (rungs 5 and 7), and no-profile ledger-shape derivation (rung 6); no wider layout/writer generator or live-agent claim.'
         }
         "Artifacts written: $ExportDirectory"
     }

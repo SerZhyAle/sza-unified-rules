@@ -1,0 +1,11 @@
+{"at":"2026-11-11T10:00:00+00:00","key":"github","package":"app","version":"A","state":"submitted","source":"release"}
+{"at":"2026-11-17T10:00:00+00:00","key":"github","package":"app","version":"B","state":"blocked","source":"release"}
+{"at":"2026-11-27T10:00:00+00:00","key":"github","package":"app","version":"C","state":"submitted","source":"release"}
+{"at":"2026-12-07T10:00:00+00:00","key":"github","package":"app","version":"D","state":"pending","source":"release"}
+{"at":"2026-11-11T10:00:00+00:00","key":"winget","package":"app","version":"A","state":"submitted","source":"release"}
+{"at":"2026-11-17T10:00:00+00:00","key":"winget","package":"app","version":"B","state":"blocked","source":"release"}
+{"at":"2026-11-27T10:00:00+00:00","key":"winget","package":"app","version":"C","state":"submitted","source":"release"}
+{"at":"2026-12-07T10:00:00+00:00","key":"winget","package":"app","version":"D","state":"pending","source":"release"}
+{"at":"2026-12-08T10:00:00+00:00","key":"winget","package":"app","version":"D","state":"live","source":"probe"}
+{"at":"2026-11-05T10:00:00+00:00","key":"msstore","package":"app","version":"X","state":"submitted","source":"release"}
+{"at":"2026-11-06T10:00:00+00:00","key":"msstore","package":"app","version":"Y","state":"rejected","source":"probe"}

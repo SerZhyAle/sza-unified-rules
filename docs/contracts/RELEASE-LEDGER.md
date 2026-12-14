@@ -42,9 +42,11 @@
 
 ## Evidence
 
-`tools/tests/release-ledger.tests.ps1`: sixteen cases, 3.5 s, exit 0 on 2026-11-21 (CANONR-0165): the Play track and
-lifecycle readings, the schema-1 fold with legacy Play rows read through the fold, the render, `show` and the portfolio
-reader, and `probe` and `import` over a Play channel. On 2026-11-17 (S0092) a direct read-only run of the probes against
-doc-html-translate's public identities returned the live versions of GitHub, winget, the Microsoft Store, Chrome and
-Edge, and one public VS Code extension. The Play API itself was not called for 0.2. Generated vectors are owed
-(section 4 of the contract).
+`tools/tests/release-ledger.tests.ps1` (fast suite): replays the `0.5` conformance vector corpus in the contracts
+catalog (`release-ledger/vectors/`, 5 cases: `01-baseline`, `02-superseded-fold`, `03-legacy-play-fold`,
+`04-unknown-fields`, `05-higher-major-schema`) generated deterministically by
+`tools/tests/generate-release-ledger-vectors.ps1` (mirrored byte-for-byte at
+`tools/tests/data/release-ledger-vectors/`), verifies SHA-256 manifest parity, and tests rules 2-12, `show`,
+`RELEASES.md` render, and the portfolio reader with stubbed probes and no network. On 2026-11-17 (S0092) a direct
+read-only run of the probes against doc-html-translate's public identities returned the live versions of GitHub,
+winget, the Microsoft Store, Chrome and Edge, and one public VS Code extension.

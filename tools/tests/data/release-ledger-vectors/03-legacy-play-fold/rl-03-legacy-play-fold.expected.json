@@ -1,0 +1,124 @@
+{
+  "caseId": "03-legacy-play-fold",
+  "expect": "accept",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "snapshot": {
+    "channelsDeclared": true,
+    "packages": [
+      "app"
+    ],
+    "builds": [
+      {
+        "package": "app",
+        "flavor": "standard",
+        "kind": "release",
+        "version": "1.0",
+        "builtAt": "2026-11-01T08:00:00+00:00"
+      }
+    ],
+    "channels": [
+      {
+        "key": "play",
+        "channel": "play",
+        "kind": "play",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "live",
+        "live": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-11-01T10:00:00+00:00",
+          "source": "manual",
+          "url": "https://play.google.com/store/apps/details?id=com.example.app"
+        },
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-11-01T10:00:00+00:00",
+          "source": "manual",
+          "url": "https://play.google.com/store/apps/details?id=com.example.app"
+        },
+        "events": 1,
+        "legacyApi": 4
+      },
+      {
+        "key": "play-internal",
+        "channel": "play",
+        "kind": "play",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "submitted",
+        "live": {
+          "version": "1.5",
+          "state": "live",
+          "at": "2026-11-06T10:00:00+00:00",
+          "source": "manual",
+          "note": "installed from the internal testing link",
+          "track": "internal"
+        },
+        "inFlight": [
+          {
+            "version": "1.7",
+            "state": "submitted",
+            "at": "2026-11-08T10:00:00+00:00",
+            "source": "release",
+            "note": "Play status completed",
+            "track": "internal"
+          }
+        ],
+        "superseded": [],
+        "last": {
+          "version": "1.7",
+          "state": "submitted",
+          "at": "2026-11-08T10:00:00+00:00",
+          "source": "release",
+          "note": "Play status completed",
+          "track": "internal"
+        },
+        "events": 2,
+        "legacyApi": 1
+      },
+      {
+        "key": "github",
+        "channel": "github",
+        "kind": "github",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "submitted",
+        "live": {
+          "version": "9.0",
+          "state": "live",
+          "at": "2026-11-01T10:00:00+00:00",
+          "source": "release"
+        },
+        "inFlight": [
+          {
+            "version": "9.1",
+            "state": "submitted",
+            "at": "2026-11-02T10:00:00+00:00",
+            "source": "probe",
+            "note": "Play status completed"
+          }
+        ],
+        "superseded": [],
+        "last": {
+          "version": "9.1",
+          "state": "submitted",
+          "at": "2026-11-02T10:00:00+00:00",
+          "source": "probe",
+          "note": "Play status completed"
+        },
+        "events": 2,
+        "legacyApi": 0
+      }
+    ],
+    "unpublished": [],
+    "events": 10,
+    "warnings": []
+  }
+}

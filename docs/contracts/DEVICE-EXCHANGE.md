@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `DEVICE-EXCHANGE` |
-| Version | 1.34, active |
+| Version | 1.36, active |
 | Home | the shared contracts catalog, domain `device-exchange/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **receiver of one packet kind, partial**: the phone-ticket transport reads the `TICKET` kind of the Drive packet queue (section 24, items CN, FC and FD) and writes what the phone reads back (`projects.json`, `result.json`, `reason.json`). The owner is FastMediaSorter Android; this repository holds no record, server wire, sealed content or any other part of the contract |
 
@@ -26,6 +26,14 @@
 - The vector `tools/tests/data/inbox-ticket-vector/` is the catalog's `vectors/ticket-packet-v1/` byte for byte
   (manifest SHA-256 `d24baab4..`, the four payload files and `vector.json` equal; compared on 2026-11-15). It is
   replayed, never filed, and a product never writes it into a real inbox.
+
+## Permanent TICKET-only scope (2026-12-14, CANONR-0461)
+
+On 2026-12-14 the owner approved a `permanent` supported-variant exception in `REGISTRY.md` section 3 for `canon (the harness)` covering every section of `DEVICE-EXCHANGE` except section 24 (`TICKET` spool packet reading), extending the design note in "Exchange lab F11 readiness (2026-12-11, CANONR-0396; triaged CANONR-0397)" below. The unrun release-tier spool suites (`inbox-listener`, `inbox-drain`, `inbox-crash`) and live F11 phone-to-PC lab (`fms-lite:FMSWIN-0731`) remain in a separate temporary `9999-12-31` row. Review condition for the permanent row: re-open only if `canon` ever takes on a direct network exchange-client or server role.
+
+## Read on 2026-12-14 (1.36, CANONR-0459)
+
+1.35 (section 59, item HS: `vectors/fmsw-dy/` rung-2 server evidence) and 1.36 (section 60, items HT to HZ: targeted sealed exchange-server file delivery for the `file-inbox` role) do not touch section 24 (`TICKET` spool packet kind), items CN, FC, FD, GT-GU, HL, HM, or `vectors/ticket-packet-v1/`. `inbox-packet.ps1` (`schemaVersion` 2, `payloadKind` `TICKET`, 200 MiB / 50 files) and the local vector copy remain conformant without code changes.
 
 ## Read on 2026-12-13 (1.34, CANONR-0422)
 

@@ -30,6 +30,7 @@ param(
 # as advisory: the gate that follows is what decides the transition.
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+. (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
 
 if (-not (Test-SzaTicketId $Id)) {
     Write-Error "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." -ErrorAction Continue
@@ -68,17 +69,17 @@ function Get-AttachmentFor([string]$SourceFull) {
     $name = [IO.Path]::GetFileName($SourceFull)
     $stem = [IO.Path]::GetFileNameWithoutExtension($name)
     $ext = [IO.Path]::GetExtension($name)
-    $sourceHash = (Get-FileHash -LiteralPath $SourceFull -Algorithm SHA256).Hash
+    $sourceHash = Get-FileDoSha256 -Path $SourceFull -Upper
     $n = 1
     $candidate = $name
     while ($true) {
         $candidateFull = Join-Path $attachDir $candidate
         if (-not (Test-Path -LiteralPath $candidateFull)) {
             New-Item -ItemType Directory -Force -Path $attachDir | Out-Null
-            Copy-Item -LiteralPath $SourceFull -Destination $candidateFull
+            Copy-FileDoItem -Source $SourceFull -Destination $candidateFull -Permanent
             break
         }
-        if ((Get-FileHash -LiteralPath $candidateFull -Algorithm SHA256).Hash -eq $sourceHash) { break }
+        if ((Get-FileDoSha256 -Path $candidateFull -Upper) -eq $sourceHash) { break }
         $n++
         $candidate = "$stem-$n$ext"
     }

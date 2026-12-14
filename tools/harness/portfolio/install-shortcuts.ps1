@@ -83,6 +83,8 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+
 $pq = Join-Path $PSScriptRoot 'pq.ps1'
 $guide = Join-Path $PSScriptRoot 'README.md'
 $workDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
@@ -182,7 +184,7 @@ foreach ($folder in $folders) {
         if ($Remove) {
             if (-not $exists) { continue }
             if ($DryRun) { "would remove $($s.Name).lnk ($($folder.Label))" }
-            else { Remove-Item -LiteralPath $lnk -Force; "removed      $($s.Name).lnk ($($folder.Label))" }
+            else { Remove-FileDoItem -Path $lnk -Permanent; "removed      $($s.Name).lnk ($($folder.Label))" }
             $counts.removed++
             continue
         }
@@ -226,7 +228,7 @@ foreach ($folder in $folders) {
         $lnk = Join-Path $dir0 ($name + '.lnk')
         if (-not [IO.File]::Exists($lnk) -or -not (Test-Ours $lnk)) { continue }
         if ($DryRun) { "would remove $name.lnk ($($folder.Label)) - no longer part of the set" }
-        else { Remove-Item -LiteralPath $lnk -Force; "removed      $name.lnk ($($folder.Label)) - no longer part of the set" }
+        else { Remove-FileDoItem -Path $lnk -Permanent; "removed      $name.lnk ($($folder.Label)) - no longer part of the set" }
         $counts.removed++
     }
 

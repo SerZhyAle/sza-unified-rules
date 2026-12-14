@@ -498,3 +498,7 @@ A release is not done until it is proven live.
 - Never reorder the release package plan or rewrite its package column. That column and that order are the
   owner's intent, and they are the only thing in those files a ticket store cannot reconstruct.
 - Report a contrib-vs-script conflict; never silently pick one.
+- Catch FileDO or own-program errors, exit-code or JSON mismatches, and usability friction during packaging,
+  hashing, or verification instead of silently swallowing them; keep native fallbacks where needed, log the exact
+  command and output in `~/.claude/memory/own-programs-gaps.md`, and recommend or file a concrete FileDO fix
+  per [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4.

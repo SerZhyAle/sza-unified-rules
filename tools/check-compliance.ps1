@@ -99,6 +99,7 @@ if ($PSVersionTable.PSVersion.Major -lt 7 -and -not $PrintDigest) {
 
 try {
     . (Join-Path $PSScriptRoot 'lib/schema-carrier.ps1')
+    . (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
     # ---------------------------------------------------------------- setup
 
     if (-not $CanonRoot) {
@@ -1712,8 +1713,8 @@ try {
                 Add-Finding -Id 'SZA-LAY06' -Severity 'error' -Path $pair[0] -Message "declared byte-identical pair is missing a file" -Fix 'Fix the stamp or restore the file.'
                 continue
             }
-            $ha = (Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash
-            $hb = (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash
+            $ha = Get-FileDoSha256 -Path $a -Upper
+            $hb = Get-FileDoSha256 -Path $b -Upper
             if ($ha -ne $hb) {
                 Add-Finding -Id 'SZA-LAY06' -Severity 'error' -Path $pair[1] `
                     -Message "must be byte-identical to $($pair[0]) but differs ($($ha.Substring(0,8)) vs $($hb.Substring(0,8)))" `

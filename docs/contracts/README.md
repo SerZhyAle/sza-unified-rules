@@ -13,8 +13,8 @@ of truth; these files are concise pointers, not local copies.
 | `CHECK-VERDICT` | 0.16, draft | `automated-checks/` | scoped test producer | [CHECK-VERDICT.md](CHECK-VERDICT.md) |
 | `DOC-INTERNAL-QUALITY` | 0.14, draft | `documentation-quality/` | declared technical corpora | [DOC-INTERNAL-QUALITY.md](DOC-INTERNAL-QUALITY.md) |
 | `DOC-EXTERNAL-QUALITY` | 0.14, draft | `documentation-quality/` | not bound; no public end-user corpus | [DOC-EXTERNAL-QUALITY.md](DOC-EXTERNAL-QUALITY.md) |
-| `APP-COMMANDS` | 0.5, draft | `app-commands/` | reader of the discovery interface (rules 18 and 20, item R.1) | [APP-COMMANDS.md](APP-COMMANDS.md) |
-| `DEVICE-EXCHANGE` | 1.34, active | `device-exchange/` | receiver of the `TICKET` packet kind (section 24, items CN, FC, FD; the six answers of S0086 folded by 1.16, the repeated packet by 1.23, voice-only packets without text by 1.32 item HL, placement by hint by 1.33 item HM; 1.34 items HN-HR do not touch section 24), partial | [DEVICE-EXCHANGE.md](DEVICE-EXCHANGE.md) |
+| `APP-COMMANDS` | 0.6, draft | `app-commands/` | reader of the discovery interface (rules 18 and 20, item R.1) | [APP-COMMANDS.md](APP-COMMANDS.md) |
+| `DEVICE-EXCHANGE` | 1.36, active | `device-exchange/` | receiver of the `TICKET` packet kind (section 24, items CN, FC, FD; the six answers of S0086 folded by 1.16, the repeated packet by 1.23, voice-only packets without text by 1.32 item HL, placement by hint by 1.33 item HM; 1.34-1.36 items HN-HZ do not touch section 24), partial | [DEVICE-EXCHANGE.md](DEVICE-EXCHANGE.md) |
 
 It also implements two contracts it does not own: `TASK-FLOW` (domain `task-flow/`, owner `shared`), through the
 harness - see [TASK-FLOW.md](TASK-FLOW.md) - and `ABOUT-PAGE` (domain `about-page/`, owner `shared`) in PQ Control

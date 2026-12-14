@@ -14,6 +14,7 @@ $script:DcDeniedTools = @('computer', 'javascript_tool', 'form_input', 'file_upl
 $script:DcMailTool = 'mcp__claude_ai_Gmail__search_threads'
 $script:DcMailQuery = 'in:inbox from:noreply@redditmail.com subject:(replied OR mentioned) newer_than:14d'
 $script:DcMailGuard = Join-Path $PSScriptRoot 'daily-mail-guard.ps1'
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
 # Every group of the pass, in the order it is read. The mail group exists only where the targets file asks for it.
 $script:DcGroupNames = @('play', 'microsoft', 'forums', 'mail')
 
@@ -307,7 +308,7 @@ function Invoke-DcModel {
     } finally { $p.Dispose() }
 }
 
-function Test-DcChromeRunning { return [bool](Get-Process -Name chrome -ErrorAction SilentlyContinue | Select-Object -First 1) }
+function Test-DcChromeRunning { return (Test-FileDoProcessRunning -Name 'chrome') }
 
 $script:DcListNames = @{ play = 'apps'; microsoft = 'products'; forums = 'threads'; mail = 'letters' }
 $script:DcIdNames = @{ play = 'package'; microsoft = 'id'; forums = 'id' }

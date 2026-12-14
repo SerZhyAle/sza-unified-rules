@@ -1,0 +1,13 @@
+{"at":"2026-11-01T10:00:00+00:00","key":"github","package":"app","version":"1.0","state":"live","source":"import"}
+{"at":"2026-11-05T10:00:00+00:00","key":"github","package":"app","version":"1.2","state":"live","source":"release"}
+{"at":"2026-11-06T10:00:00+00:00","key":"github","package":"app","version":"1.2","state":"withdrawn","source":"manual"}
+{"at":"2026-11-07T10:00:00+00:00","key":"github","package":"app","version":"1.3","state":"submitted","source":"release"}
+{"at":"2026-11-08T10:00:00+00:00","key":"github","package":"app","version":"1.3","state":"live","source":"probe","ref":"v1.3","url":"https://example.invalid/releases/tag/v1.3"}
+{"at":"2026-11-09T10:00:00+00:00","key":"github","package":"app","version":"1.3.1","state":"submitted","source":"release","ref":"v1.3.1"}
+{"at":"2026-11-01T10:00:00+00:00","key":"winget","package":"app","version":"1.0","state":"live","source":"import"}
+{"at":"2026-11-02T10:00:00+00:00","key":"winget","package":"app","version":"1.1","state":"live","source":"probe"}
+{"at":"2026-11-03T10:00:00+00:00","key":"winget","package":"app","version":"1.1","state":"withdrawn","source":"manual"}
+{"at":"2026-11-04T10:00:00+00:00","key":"winget","package":"app","version":"1.2","state":"submitted","source":"release","ref":"PR#12"}
+{"at":"2026-11-05T10:00:00+00:00","key":"winget","package":"app","version":"1.3","state":"blocked","source":"manual","note":"signing key rotation"}
+{"at":"2026-11-02T10:00:00+00:00","key":"forum","package":"app","version":"1.0","state":"submitted","source":"manual"}
+{"at":"2026-11-02T10:00:00+00:00","key":"forum","package":"app","version":"1.0","state":"live","source":"manual"}

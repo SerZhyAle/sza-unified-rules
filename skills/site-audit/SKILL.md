@@ -114,7 +114,10 @@ was measured; the JSON is saved after every visit, so a cut run still leaves wha
 Read every `report.md` saved in Step 2, and `portfolio.md` when there is one. Per site: the HIGH and MED counts,
 the top findings in plain words, what is fixed since the previous run, how many findings the skeptic refuted, and what
 was not measured. Give the paths of the reports. Never call a finding fixed that this run did not re-measure, and say
-plainly when a lens or a site produced nothing.
+plainly when a lens or a site produced nothing. If any FileDO or own-program step hit an unexpected exit code, JSON
+mismatch, or friction during collection or reporting, log the exact command and output in
+`~/.claude/memory/own-programs-gaps.md` and include a concrete FileDO fix recommendation
+([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
 
 ## Step 4 - Carry the findings, only when the owner asks
 

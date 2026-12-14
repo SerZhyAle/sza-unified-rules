@@ -1,0 +1,29 @@
+{
+  "schema": "1.1",
+  "futureMeta": {
+    "flag": true
+  },
+  "packages": [
+    {
+      "id": "app",
+      "title": "Example App",
+      "vendorTag": "alpha"
+    }
+  ],
+  "channels": [
+    {
+      "key": "github",
+      "channel": "github",
+      "package": "app",
+      "repo": "example/app",
+      "customProp": 42
+    },
+    {
+      "key": "meta-store",
+      "channel": "meta-horizon",
+      "package": "app",
+      "title": "Meta Horizon",
+      "region": "eu"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{"at":"2026-12-01T10:00:00+00:00","key":"github","package":"app","version":"1.0","state":"live","source":"future-bot","futureField":"ignored-on-fold"}
+{"at":"2026-12-02T10:00:00+00:00","key":"meta-store","package":"app","version":"1.0","state":"queued-custom","source":"manual"}
+
+not-json-line
+{"at":"2026-12-03T10:00:00+00:00","key":"undeclared-channel","package":"app","version":"0.5","state":"live","source":"manual"}

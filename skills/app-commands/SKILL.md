@@ -72,3 +72,8 @@ grants the person set on the target.
   a product to gate by the setting of rule 13.
 - If there is no usable command for the requested work, use another appropriate method. A missing or
   invalid manifest is not permission to treat an unclassified command as `safe`.
+- When calling FileDO or any registered product CLI hits an unexpected exit code, malformed JSON,
+  process-vs-JSON `exitCode` mismatch, missing flag, path/quoting trap, or usability friction, log the exact
+  command and output to `~/.claude/memory/own-programs-gaps.md`, recommend a concrete fix, and file a ticket
+  after dedup (`spec-draft.ps1 -Project <key> -AwaitApproval` for repeated gaps, or `Draft` for a CLI defect;
+  see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).

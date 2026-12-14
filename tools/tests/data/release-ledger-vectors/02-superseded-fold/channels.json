@@ -1,0 +1,29 @@
+{
+  "schema": "1",
+  "packages": [
+    {
+      "id": "app",
+      "title": "Example App"
+    }
+  ],
+  "channels": [
+    {
+      "key": "github",
+      "channel": "github",
+      "package": "app",
+      "repo": "example/app"
+    },
+    {
+      "key": "winget",
+      "channel": "winget",
+      "package": "app",
+      "id": "Example.App"
+    },
+    {
+      "key": "msstore",
+      "channel": "msstore",
+      "package": "app",
+      "storeId": "9ABCDEFGHJKL"
+    }
+  ]
+}

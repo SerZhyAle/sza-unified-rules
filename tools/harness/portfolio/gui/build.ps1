@@ -27,6 +27,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+
 $ScriptRoot = $PSScriptRoot
 $Solution   = Join-Path $ScriptRoot 'PQShell.slnx'
 $Project    = Join-Path $ScriptRoot 'src\PQShell.vbproj'
@@ -79,17 +81,17 @@ switch ($Task) {
             $previous = "$target.old"
             # A running exe cannot be overwritten but can be renamed: the open panel keeps running from the renamed
             # file and the next launch gets the new one.
-            if (Test-Path $previous) { Remove-Item $previous -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $previous) { Remove-FileDoItem -Path $previous -Permanent -IgnoreErrors }
             try {
-                Copy-Item $exe.FullName -Destination $target -Force
+                Copy-FileDoItem -Source $exe.FullName -Destination $target -Replace -Permanent
                 Write-Host "Copied PQShell.exe -> $DeployDir" -ForegroundColor Green
             }
             catch {
                 $copyError = $_
                 if (-not (Test-Path $target)) { throw }
-                try { Move-Item $target $previous -Force }
+                try { Move-FileDoItem -Source $target -Destination $previous -Replace -Permanent }
                 catch { throw "PQShell.exe in $DeployDir is in use and cannot be renamed aside: close the panel and publish again ($($copyError.Exception.Message))" }
-                Copy-Item $exe.FullName -Destination $target -Force
+                Copy-FileDoItem -Source $exe.FullName -Destination $target -Replace -Permanent
                 Write-Host "PQShell.exe was running: copied the new build, the old one stays as PQShell.exe.old. Restart the panel to pick it up." -ForegroundColor Yellow
             }
         }

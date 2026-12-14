@@ -1,0 +1,31 @@
+{
+  "schema": "1",
+  "packages": [
+    {
+      "id": "app",
+      "title": "Example App"
+    }
+  ],
+  "channels": [
+    {
+      "key": "play",
+      "channel": "play",
+      "package": "app",
+      "id": "com.example.app",
+      "track": "production"
+    },
+    {
+      "key": "play-internal",
+      "channel": "play",
+      "package": "app",
+      "id": "com.example.app",
+      "track": "internal"
+    },
+    {
+      "key": "github",
+      "channel": "github",
+      "package": "app",
+      "repo": "example/app"
+    }
+  ]
+}

@@ -114,6 +114,10 @@ For each product defect, UI/UX friction point, failed failure-message expectatio
 3. For a shared contract gap or UX rule amendment, file a proposal in the contracts catalog or a ticket in `canon`
    (`-Project canon`) instead of editing product code.
 4. Record every filed ticket id in `findings.json` inside the run folder.
+5. For any FileDO or own-program CLI error, exit-code/JSON mismatch, path/quoting trap, or missing flag hit
+   during the lab run, log the exact command and output in `~/.claude/memory/own-programs-gaps.md` and file a
+   concrete FileDO ticket (`spec-draft.ps1 -Project filedo [-AwaitApproval]`,
+   [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
 
 ## Step 7 - Restore state and release all leases
 

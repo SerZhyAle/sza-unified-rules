@@ -1,0 +1,14 @@
+{
+  "schema": "1.1",
+  "extraRoot": 7,
+  "builds": [
+    {
+      "package": "app",
+      "flavor": "x64",
+      "kind": "release",
+      "version": "1.0",
+      "builtAt": "2026-12-10T10:00:00+00:00",
+      "customNote": "kept"
+    }
+  ]
+}

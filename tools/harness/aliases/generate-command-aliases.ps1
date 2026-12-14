@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Generate the short slash-command alias files under .claude/commands/ from one table.
@@ -57,6 +57,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 
 $ErrorActionPreference = 'Stop'
 
@@ -169,7 +170,7 @@ foreach ($file in Get-ChildItem -LiteralPath $commandsDir -Filter '*.md' -File) 
 if ($orphans.Count -gt 0) {
     if ($Prune) {
         foreach ($orphan in $orphans) {
-            Remove-Item -LiteralPath (Join-Path $commandsDir "$orphan.md") -Force
+            Remove-FileDoItem -Path (Join-Path $commandsDir "$orphan.md") -Permanent
             Write-Host "pruned $(Get-SzaPath 'commandsDir' -Relative)/$orphan.md"
         }
     } else {

@@ -1,0 +1,151 @@
+{
+  "caseId": "01-baseline",
+  "expect": "accept",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "snapshot": {
+    "channelsDeclared": true,
+    "packages": [
+      "app",
+      "tool"
+    ],
+    "builds": [
+      {
+        "package": "app",
+        "flavor": "x64",
+        "kind": "debug",
+        "version": "1.5",
+        "builtAt": "2026-12-12T12:00:00+00:00"
+      },
+      {
+        "package": "app",
+        "flavor": "x64",
+        "kind": "release",
+        "version": "1.4",
+        "builtAt": "2026-12-11T12:00:00+00:00",
+        "artifact": "dist/app-x64.zip"
+      },
+      {
+        "package": "tool",
+        "flavor": "default",
+        "kind": "release",
+        "version": "2.0",
+        "builtAt": "2026-12-10T12:00:00+00:00"
+      }
+    ],
+    "channels": [
+      {
+        "key": "github",
+        "channel": "github",
+        "kind": "github",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "submitted",
+        "live": {
+          "version": "1.3",
+          "state": "live",
+          "at": "2026-11-08T10:00:00+00:00",
+          "source": "probe",
+          "ref": "v1.3",
+          "url": "https://example.invalid/releases/tag/v1.3"
+        },
+        "inFlight": [
+          {
+            "version": "1.3.1",
+            "state": "submitted",
+            "at": "2026-11-09T10:00:00+00:00",
+            "source": "release",
+            "ref": "v1.3.1"
+          }
+        ],
+        "superseded": [],
+        "last": {
+          "version": "1.3.1",
+          "state": "submitted",
+          "at": "2026-11-09T10:00:00+00:00",
+          "source": "release",
+          "ref": "v1.3.1"
+        },
+        "events": 6,
+        "legacyApi": 0
+      },
+      {
+        "key": "winget",
+        "channel": "winget",
+        "kind": "winget",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "blocked",
+        "live": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-11-01T10:00:00+00:00",
+          "source": "import"
+        },
+        "inFlight": [
+          {
+            "version": "1.3",
+            "state": "blocked",
+            "at": "2026-11-05T10:00:00+00:00",
+            "source": "manual",
+            "note": "signing key rotation"
+          },
+          {
+            "version": "1.2",
+            "state": "submitted",
+            "at": "2026-11-04T10:00:00+00:00",
+            "source": "release",
+            "ref": "PR#12"
+          }
+        ],
+        "superseded": [],
+        "last": {
+          "version": "1.3",
+          "state": "blocked",
+          "at": "2026-11-05T10:00:00+00:00",
+          "source": "manual",
+          "note": "signing key rotation"
+        },
+        "events": 5,
+        "legacyApi": 0
+      },
+      {
+        "key": "forum",
+        "channel": "url",
+        "kind": "url",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "live",
+        "live": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-11-02T10:00:00+00:00",
+          "source": "manual"
+        },
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-11-02T10:00:00+00:00",
+          "source": "manual"
+        },
+        "events": 2,
+        "legacyApi": 0
+      }
+    ],
+    "unpublished": [
+      {
+        "package": "app",
+        "flavor": "x64",
+        "version": "1.4",
+        "builtAt": "2026-12-11T12:00:00+00:00",
+        "days": 3
+      }
+    ],
+    "events": 13,
+    "warnings": []
+  }
+}

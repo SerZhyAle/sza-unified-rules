@@ -84,6 +84,9 @@
          newest build shown, the biggest backlog first.
      20. pq releases -Probe (CANONR-0392): a changed, an unchanged and an unverified channel, a Play channel with the confirm
          command, a dry run that writes nothing, and a repository whose probe fails - through the real CLI in this process.
+     21. Conformance vectors (CANONR-0460, RELEASE-LEDGER 0.5 section 4): manifest SHA-256 verification, catalog parity,
+         exact snapshot and CLI show -Json replay across all 5 cases, render and portfolio reader parity on
+         03-legacy-play-fold, rule 11 unknown-field preservation on Set-RlBuild, and higher-major schema refusal.
 
     Cases 15 and 16 run the CLI in this process (the script's exit ends only the script), so the suite stays inside
     the 5 s line of the fast tier.
@@ -538,6 +541,162 @@ try {
         & $ev $d4 '2026-11-27T10:00:00+02:00' '26.11.27.1135' 'pending'
         $s4 = (Get-RlSnapshot $d4).channels | Where-Object key -ceq 'github'
         Assert-That ((($s4.inFlight | ForEach-Object version) -join ',') -ceq '26.11.27.1135' -and (($s4.superseded | ForEach-Object version) -join ',') -ceq '26.1127.1135.0') 'two spellings left two in flight'
+    }
+
+    Test-Case 'conformance vectors (RELEASE-LEDGER 0.5): manifest hashes, catalog parity, fold, render, CLI show and portfolio reader' {
+        $vecRoot = Join-Path $SourceRoot 'tools\tests\data\release-ledger-vectors'
+        $manifestPath = Join-Path $vecRoot 'manifest.json'
+        $provPath = Join-Path $vecRoot 'PROVENANCE.txt'
+        Assert-That ((Test-Path -LiteralPath $manifestPath -PathType Leaf) -and (Test-Path -LiteralPath $provPath -PathType Leaf)) 'local release-ledger vector mirror is missing manifest.json or PROVENANCE.txt'
+        $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json -DateKind String
+        Assert-That ($manifest.contract -ceq 'RELEASE-LEDGER' -and $manifest.contractVersion -ceq '0.5' -and $manifest.wireSchema -ceq '1') 'unexpected vector manifest header'
+        Assert-That (@($manifest.cases).Count -eq 5) "expected 5 vector cases, got $(@($manifest.cases).Count)"
+
+        foreach ($fe in @($manifest.files)) {
+            $fp = Join-Path $vecRoot ($fe.path -replace '/', '\')
+            Assert-That (Test-Path -LiteralPath $fp -PathType Leaf) "missing vector file: $($fe.path)"
+            $bytes = [IO.File]::ReadAllBytes($fp)
+            Assert-That ($bytes.Length -eq [int]$fe.bytes) "byte length mismatch on $($fe.path)"
+            $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+            Assert-That ($sha -ceq [string]$fe.sha256) "SHA-256 mismatch on $($fe.path)"
+        }
+
+        $catalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
+        $catVecRoot = Join-Path $catalogRoot 'release-ledger\vectors'
+        if (Test-Path -LiteralPath $catVecRoot -PathType Container) {
+            foreach ($rel in @('manifest.json', 'PROVENANCE.txt') + @($manifest.files | ForEach-Object { [string]$_.path })) {
+                $localPath = Join-Path $vecRoot ($rel -replace '/', '\')
+                $catPath = Join-Path $catVecRoot ($rel -replace '/', '\')
+                Assert-That (Test-Path -LiteralPath $catPath -PathType Leaf) "catalog missing vector file: $rel"
+                $lb = [IO.File]::ReadAllBytes($localPath)
+                $cb = [IO.File]::ReadAllBytes($catPath)
+                Assert-That ($lb.Length -eq $cb.Length) "catalog byte length differs on $rel"
+                for ($i = 0; $i -lt $lb.Length; $i++) {
+                    if ($lb[$i] -ne $cb[$i]) { throw "catalog content differs on $rel" }
+                }
+            }
+        }
+
+        $toCanonView = {
+            param($View)
+            if ($null -eq $View) { return $null }
+            $o = [ordered]@{ version = [string]$View.version; state = [string]$View.state; at = [string]$View.at; source = [string]$View.source }
+            foreach ($k in 'ref', 'url', 'note', 'track', 'rollout') {
+                $p = $View.PSObject.Properties[$k]
+                if ($null -ne $p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $o[$k] = $p.Value }
+            }
+            return [pscustomobject]$o
+        }
+        $toCanonSnap = {
+            param($Snap)
+            $blds = [object[]]@(@($Snap.builds) | ForEach-Object {
+                $bo = [ordered]@{}
+                foreach ($p in $_.PSObject.Properties) { $bo[$p.Name] = $p.Value }
+                [pscustomobject]$bo
+            })
+            $chans = [object[]]@(@($Snap.channels) | ForEach-Object {
+                $sup = @(Get-RlProp $_ 'superseded' | Where-Object { $null -ne $_ })
+                [pscustomobject][ordered]@{
+                    key        = [string]$_.key
+                    channel    = [string]$_.channel
+                    kind       = [string]$_.kind
+                    package    = [string]$_.package
+                    title      = [string]$_.title
+                    declared   = [bool]$_.declared
+                    status     = [string]$_.status
+                    live       = & $toCanonView $_.live
+                    inFlight   = [object[]]@(@($_.inFlight) | ForEach-Object { & $toCanonView $_ })
+                    superseded = [object[]]@($sup | ForEach-Object { & $toCanonView $_ })
+                    last       = & $toCanonView $_.last
+                    events     = [int]$_.events
+                    legacyApi  = [int]$_.legacyApi
+                }
+            })
+            $unpub = [object[]]@(@($Snap.unpublished) | ForEach-Object {
+                [pscustomobject][ordered]@{
+                    package = [string]$_.package; flavor = [string]$_.flavor; version = [string]$_.version
+                    builtAt = [string]$_.builtAt; days = $(if ($null -eq $_.days) { $null } else { [int]$_.days })
+                }
+            })
+            [pscustomobject][ordered]@{
+                channelsDeclared = [bool]$Snap.channelsDeclared
+                packages         = [object[]]@(@($Snap.packages) | ForEach-Object { [string]$_ })
+                builds           = $blds
+                channels         = $chans
+                unpublished      = $unpub
+                events           = [int]$Snap.events
+                warnings         = [object[]]@(@($Snap.warnings) | ForEach-Object { [string]$_ })
+            }
+        }
+
+        $env:SZA_RELEASES_NOW = [string]$manifest.pinnedNow
+        foreach ($c in @($manifest.cases)) {
+            $repo = Join-Path $scratch ("vec-" + [string]$c.id)
+            $rd = Join-Path $repo 'docs\releases'
+            New-Item -ItemType Directory -Path $rd -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $vecRoot ($c.channels -replace '/', '\')) -Destination (Join-Path $rd 'channels.json')
+            Copy-Item -LiteralPath (Join-Path $vecRoot ($c.builds -replace '/', '\')) -Destination (Join-Path $rd 'builds.json')
+            Copy-Item -LiteralPath (Join-Path $vecRoot ($c.history -replace '/', '\')) -Destination (Join-Path $rd 'history.jsonl')
+            $exp = [IO.File]::ReadAllText((Join-Path $vecRoot ($c.expected -replace '/', '\'))) | ConvertFrom-Json -DateKind String
+
+            if ($c.expect -ceq 'accept') {
+                $histPath = Join-Path $rd 'history.jsonl'
+                $beforeSha = Get-FileSha $histPath
+                $snap = Get-RlSnapshot $rd
+                Assert-That ((Get-FileSha $histPath) -ceq $beforeSha) "$($c.id): Get-RlSnapshot mutated history.jsonl"
+
+                $actualJson = (& $toCanonSnap $snap) | ConvertTo-Json -Depth 20 -Compress
+                $expectedJson = (& $toCanonSnap $exp.snapshot) | ConvertTo-Json -Depth 20 -Compress
+                Assert-That ($actualJson -ceq $expectedJson) "$($c.id): snapshot mismatch`nactual:   $actualJson`nexpected: $expectedJson"
+
+                $show = Invoke-RlCli @{ Verb = 'show'; RepoRoot = $repo; Json = $true }
+                Assert-That ($show.code -eq 0) "$($c.id): show -Json exited $($show.code)"
+                $showObj = $show.text | ConvertFrom-Json -DateKind String
+                $showJson = (& $toCanonSnap $showObj) | ConvertTo-Json -Depth 20 -Compress
+                Assert-That ($showJson -ceq $expectedJson) "$($c.id): CLI show -Json mismatch"
+
+                if ($c.id -ceq '03-legacy-play-fold') {
+                    Assert-That (Write-RlRender $rd) '03-legacy-play-fold: Write-RlRender wrote nothing'
+                    $md = Get-Content (Join-Path $rd 'RELEASES.md') -Raw
+                    Assert-That ($md -match '(?m)^\| app \| play \| play \| 1\.0 \| 2026-11-01 \| - \|') '03-legacy-play-fold: render missing confirmed 1.0'
+                    Assert-That ([regex]::Matches($md, [regex]::Escape('not counted (legacy Play API reading)')).Count -eq 5) '03-legacy-play-fold: render did not mark exactly 5 legacy rows'
+
+                    $reg = [pscustomobject]@{ repos = @([pscustomobject]@{ key = 'vec-play'; path = $repo }) }
+                    $pq = (Get-PqReleases $reg).repos[0]
+                    $pqPlay = @($pq.channels | Where-Object key -ceq 'play')[0]
+                    $pqInt = @($pq.channels | Where-Object key -ceq 'play-internal')[0]
+                    Assert-That ($pq.hasLedger -and $pqPlay.live.version -ceq '1.0' -and $pqPlay.legacyApi -eq 4) '03-legacy-play-fold: portfolio reader mismatch on play'
+                    Assert-That ($pqInt.live.version -ceq '1.5' -and (($pqInt.inFlight | ForEach-Object version) -join ',') -ceq '1.7' -and $pqInt.legacyApi -eq 1) '03-legacy-play-fold: portfolio reader mismatch on play-internal'
+                }
+
+                if ($c.id -ceq '04-unknown-fields') {
+                    Set-RlBuild -Dir $rd -Build ([ordered]@{ package = 'app'; flavor = 'x64'; kind = 'debug'; version = '1.1'; builtAt = [string]$manifest.pinnedNow })
+                    $afterBuilds = Read-RlBuilds $rd
+                    Assert-That ($afterBuilds.raw.extraRoot -eq 7) '04-unknown-fields: extraRoot dropped on Set-RlBuild'
+                    $relRow = @($afterBuilds.builds | Where-Object { $_.kind -ceq 'release' })[0]
+                    Assert-That ($relRow.customNote -ceq 'kept') '04-unknown-fields: customNote dropped on Set-RlBuild'
+                }
+            } else {
+                $chErr = ''; $bldErr = ''; $snapErr = ''
+                try { $null = Read-RlChannels $rd } catch { $chErr = $_.Exception.Message }
+                try { $null = Read-RlBuilds $rd } catch { $bldErr = $_.Exception.Message }
+                try { $null = Get-RlSnapshot $rd } catch { $snapErr = $_.Exception.Message }
+                foreach ($needle in @($exp.refusals.channels)) { Assert-That ($chErr.Contains([string]$needle)) "$($c.id): channels refusal missing '$needle': $chErr" }
+                foreach ($needle in @($exp.refusals.builds)) { Assert-That ($bldErr.Contains([string]$needle)) "$($c.id): builds refusal missing '$needle': $bldErr" }
+                foreach ($needle in @($exp.refusals.snapshot)) { Assert-That ($snapErr.Contains([string]$needle)) "$($c.id): snapshot refusal missing '$needle': $snapErr" }
+
+                $savedErr = [Console]::Error
+                $errBuf = [IO.StringWriter]::new()
+                try {
+                    [Console]::SetError($errBuf)
+                    $badShow = Invoke-RlCli @{ Verb = 'show'; RepoRoot = $repo; Json = $true }
+                } finally {
+                    [Console]::SetError($savedErr)
+                }
+                $errText = $errBuf.ToString()
+                Assert-That ($badShow.code -eq 1 -and $errText.Contains('channels.json') -and $errText.Contains("schema '2'")) "$($c.id): CLI show refusal unexpected (exit $($badShow.code)): $errText"
+            }
+        }
     }
 } finally {
     $env:SZA_RELEASES_NOW = $savedNow

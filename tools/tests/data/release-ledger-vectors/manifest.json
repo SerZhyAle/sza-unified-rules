@@ -1,0 +1,196 @@
+{
+  "contract": "RELEASE-LEDGER",
+  "contractVersion": "0.5",
+  "wireSchema": "1",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "sourceHashRule": "SHA-256 of the source file with CRLF normalized to LF; vector files below are hashed as stored (UTF-8 without BOM, LF).",
+  "command": "pwsh -NoProfile -File tools/tests/generate-release-ledger-vectors.ps1 -Out <dir>",
+  "sources": [
+    {
+      "path": "tools/harness/releases/_lib.ps1",
+      "sha256": "b3289a01073ff9f37f9ee984ad0bbc2b77170de750a24f8b688f12dfac94ca6f"
+    },
+    {
+      "path": "tools/harness/releases/release-ledger.ps1",
+      "sha256": "4995ebea6ff0a3fba88edaba99e5052048dc92fc59c1b26f55e20518b3512e8f"
+    },
+    {
+      "path": "tools/tests/generate-release-ledger-vectors.ps1",
+      "sha256": "eb6ce25578a2062ffe9855e8e717b73f30cbe25a47b1964ef14b6f4ed78c2ac8"
+    }
+  ],
+  "cases": [
+    {
+      "id": "01-baseline",
+      "expect": "accept",
+      "rules": [
+        "2",
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "channels": "01-baseline/channels.json",
+      "builds": "01-baseline/builds.json",
+      "history": "01-baseline/history.jsonl",
+      "expected": "01-baseline/rl-01-baseline.expected.json",
+      "summary": "Baseline multi-channel ledger: live fallback after withdrawal, blocked-over-submitted precedence, file-order tie-break, and unpublished release build vs channel-less package."
+    },
+    {
+      "id": "02-superseded-fold",
+      "expect": "accept",
+      "rules": [
+        "7"
+      ],
+      "channels": "02-superseded-fold/channels.json",
+      "builds": "02-superseded-fold/builds.json",
+      "history": "02-superseded-fold/history.jsonl",
+      "expected": "02-superseded-fold/rl-02-superseded-fold.expected.json",
+      "summary": "Rule 7 (0.4) superseded in-flight fold: submitted A, blocked B, submitted C, pending D leaves D in flight and C, B, A superseded; newer live drops all four; rejected never supersedes."
+    },
+    {
+      "id": "03-legacy-play-fold",
+      "expect": "accept",
+      "rules": [
+        "7",
+        "12",
+        "section 4"
+      ],
+      "channels": "03-legacy-play-fold/channels.json",
+      "builds": "03-legacy-play-fold/builds.json",
+      "history": "03-legacy-play-fold/history.jsonl",
+      "expected": "03-legacy-play-fold/rl-03-legacy-play-fold.expected.json",
+      "summary": "Rule 12 (0.2) and section 4 legacy Play API fold: confirmed 1.0 production + tester 1.5/1.7 + legacy Play rows for 2.0, 3.0, 4.0 and 1.0 itself; github channel unaffected."
+    },
+    {
+      "id": "04-unknown-fields",
+      "expect": "accept",
+      "rules": [
+        "3",
+        "5",
+        "6",
+        "11",
+        "section 3"
+      ],
+      "channels": "04-unknown-fields/channels.json",
+      "builds": "04-unknown-fields/builds.json",
+      "history": "04-unknown-fields/history.jsonl",
+      "expected": "04-unknown-fields/rl-04-unknown-fields.expected.json",
+      "summary": "Forward-tolerant minor schema 1.1, unknown fields kept/ignored, unknown channel kind handled as manual, unknown state non-live, blank/corrupt history lines, and undeclared channel retention."
+    },
+    {
+      "id": "05-higher-major-schema",
+      "expect": "refuse",
+      "rules": [
+        "section 3"
+      ],
+      "channels": "05-higher-major-schema/channels.json",
+      "builds": "05-higher-major-schema/builds.json",
+      "history": "05-higher-major-schema/history.jsonl",
+      "expected": "05-higher-major-schema/rl-05-higher-major-schema.expected.json",
+      "summary": "Section 3 higher-major schema refusal: channels.json schema 2 and builds.json schema 2.0 are refused with messages naming the file and schema value."
+    }
+  ],
+  "files": [
+    {
+      "path": "01-baseline/builds.json",
+      "bytes": 541,
+      "sha256": "7bb634de1fbd3f9e0f39b455d38502040aee5e484dfee1d25befd34718f4958d"
+    },
+    {
+      "path": "01-baseline/channels.json",
+      "bytes": 540,
+      "sha256": "08b0ceda3525a96794eff1a9fa08aaf3606c2e4aa7276e9cb090e1989ce2988f"
+    },
+    {
+      "path": "01-baseline/history.jsonl",
+      "bytes": 1652,
+      "sha256": "dd9cbb0b9900fb0491ed71e76691c7758f35fc10b1419671c58e5ea783b58a79"
+    },
+    {
+      "path": "01-baseline/rl-01-baseline.expected.json",
+      "bytes": 3620,
+      "sha256": "2735a33a3786430db04d3c4dfec5ec5754193ac483741972d5c5f00fac8989d6"
+    },
+    {
+      "path": "02-superseded-fold/builds.json",
+      "bytes": 190,
+      "sha256": "dd7c6679bd8377df24490a994ff6ed04be813877b545288827e028ba4aa100e6"
+    },
+    {
+      "path": "02-superseded-fold/channels.json",
+      "bytes": 470,
+      "sha256": "2e62eb8a7dad533440dd5d007d5b9b5f1d1876a1cf17e3a35c6175af26c884c5"
+    },
+    {
+      "path": "02-superseded-fold/history.jsonl",
+      "bytes": 1293,
+      "sha256": "55357f64adb3c0893d9083a4ea743e586be0a358a044b0e1f880c213501e14f7"
+    },
+    {
+      "path": "02-superseded-fold/rl-02-superseded-fold.expected.json",
+      "bytes": 3029,
+      "sha256": "6a80b31929e959d6f1f1cb2bce63848e45f6c2c7881834b9d03a0278a1630211"
+    },
+    {
+      "path": "03-legacy-play-fold/builds.json",
+      "bytes": 197,
+      "sha256": "d6b42f2dd66121de7bc943760299fa9a5e24b9a89bbf656a9f787ea64a9f59c7"
+    },
+    {
+      "path": "03-legacy-play-fold/channels.json",
+      "bytes": 527,
+      "sha256": "ecf884c5f033044f475eb5ccd2a36412fe7bcb8b56dc870de278dd6a04f758b2"
+    },
+    {
+      "path": "03-legacy-play-fold/history.jsonl",
+      "bytes": 1785,
+      "sha256": "a48cb07f3fc66d75ba7376e25c49bb0a83a27c5c0a3c10bead04538d2c05ff00"
+    },
+    {
+      "path": "03-legacy-play-fold/rl-03-legacy-play-fold.expected.json",
+      "bytes": 3154,
+      "sha256": "f5c7e192bee40895e7fdaadebd72a6fe6715349d00174d0c5e9aca0375108bab"
+    },
+    {
+      "path": "04-unknown-fields/builds.json",
+      "bytes": 240,
+      "sha256": "c4b68fa23be443ac74bb7d2ae02f2fc8b0472c9b0f67c3fe78c001a1f9b317af"
+    },
+    {
+      "path": "04-unknown-fields/channels.json",
+      "bytes": 479,
+      "sha256": "f90899e85d5de0a8156fe20d162901b4fc9f33c190c2fd5305aa2a6b5ee853b8"
+    },
+    {
+      "path": "04-unknown-fields/history.jsonl",
+      "bytes": 421,
+      "sha256": "d700873ab8ee104f3dc274cf1b02e02f42be8d4f70eefb55d4d50edb4cb9479d"
+    },
+    {
+      "path": "04-unknown-fields/rl-04-unknown-fields.expected.json",
+      "bytes": 2315,
+      "sha256": "8e598898eb11fb8d4b1b9c16fe1c8555a71c94a5da1e987aa36aba9140668a35"
+    },
+    {
+      "path": "05-higher-major-schema/builds.json",
+      "bytes": 38,
+      "sha256": "1900520f92d3e05099a80b2e710a9160feae88b6d00be1fbb6675580cd3ec181"
+    },
+    {
+      "path": "05-higher-major-schema/channels.json",
+      "bytes": 236,
+      "sha256": "447e3a6d05bca3b80554ac1be7712045bea8215c78e1cb6a74d3458c5d4d0734"
+    },
+    {
+      "path": "05-higher-major-schema/history.jsonl",
+      "bytes": 116,
+      "sha256": "09ad3dab8a7e1bcca677baf74ac36ebae47c5e15550329e42ff302bfdd706907"
+    },
+    {
+      "path": "05-higher-major-schema/rl-05-higher-major-schema.expected.json",
+      "bytes": 778,
+      "sha256": "4e5d6b6bee0a3a84e61010fed37a2fe933408b19298ae3a5b4cb6ecea75e9fc0"
+    }
+  ]
+}

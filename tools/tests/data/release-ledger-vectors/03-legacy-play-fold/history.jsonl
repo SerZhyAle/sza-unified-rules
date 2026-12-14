@@ -1,0 +1,10 @@
+{"at":"2026-11-01T10:00:00+00:00","key":"github","package":"app","version":"9.0","state":"live","source":"release"}
+{"at":"2026-11-02T10:00:00+00:00","key":"github","package":"app","version":"9.1","state":"submitted","source":"probe","note":"Play status completed"}
+{"at":"2026-11-01T10:00:00+00:00","key":"play","package":"app","version":"1.0","state":"live","source":"manual","url":"https://play.google.com/store/apps/details?id=com.example.app"}
+{"at":"2026-11-02T10:00:00+00:00","key":"play","package":"app","version":"2.0","state":"live","source":"probe","track":"production","note":"Play status completed, versionCodes 20"}
+{"at":"2026-11-03T10:00:00+00:00","key":"play","package":"app","version":"3.0","state":"live","source":"probe","track":"production","rollout":0.2,"note":"Play status inProgress, versionCodes 30"}
+{"at":"2026-11-04T10:00:00+00:00","key":"play","package":"app","version":"4.0","state":"submitted","source":"import","track":"production","note":"channel shows 4.0 (40); Play status statusUnspecified, versionCodes 40"}
+{"at":"2026-11-05T10:00:00+00:00","key":"play","package":"app","version":"1.0","state":"withdrawn","source":"probe","track":"production","note":"Play status halted, versionCodes 10"}
+{"at":"2026-11-06T10:00:00+00:00","key":"play-internal","package":"app","version":"1.5","state":"live","source":"manual","track":"internal","note":"installed from the internal testing link"}
+{"at":"2026-11-07T10:00:00+00:00","key":"play-internal","package":"app","version":"1.6","state":"live","source":"probe","track":"internal","note":"Play status completed, versionCodes 16"}
+{"at":"2026-11-08T10:00:00+00:00","key":"play-internal","package":"app","version":"1.7","state":"submitted","source":"release","track":"internal","note":"Play status completed"}

@@ -23,30 +23,18 @@ are **CONFIRM, deduped out**.
 
 ## Overlay facts (verified against this repo)
 
-- **Source root & release-mechanics.** `src/CyrFlip/` (net48 WinForms) + `tests/CyrFlip.Tests/` (xUnit);
-  channels as top-level siblings (no `publishing/` umbrella): `winget/`, `msix/`, `.github/workflows/`,
-  `store/` (plain-text listings). Release-mechanics are two root scripts: `build.ps1` (СБОРКА - free local
-  build, may push but never tags) + `release.ps1` (РЕЛИЗ - the only tagger). **No installer folder** (no Inno
-  `.iss` / WiX `.wxs`). Plus a self-contained `vscode-extension/` companion subtree (evidence: root `ls`,
-  `build.ps1`, `release.ps1`).
+- **Source root & release-mechanics.** Dual-edition: `.NET 10` x64 WPF mainline (`src/CyrFlip.Modern/` + `tests/CyrFlip.Modern.Tests/`, `Sza.UiKit` from repo-local `packages/uikit/`) + `net48` x86 maintenance edition (`src/CyrFlip/` + `tests/CyrFlip.Tests/`). Channels live under `publishing/` (`publishing/winget/`, `publishing/msix/`, gitignored `publishing/store/`), automation under `scripts/`, local glue under `dev/`, site under `site/` with `.github/workflows/pages.yml`, collected outputs under `dist/`, and closed specs under `PLAN/DONE/`. Release-mechanics are `build.ps1` (СБОРКА - free local build, may push but never tags) + `release.ps1` (РЕЛИЗ - the only tagger). **No installer folder** (no Inno `.iss` / WiX `.wxs`). Plus a self-contained `vscode-extension/` companion subtree (evidence: root `ls`, `build.ps1`, `release.ps1`).
 - **Version shape (+ padding choice).** Dotted **`YY.M.D.HHmm`** (`26.7.22.1712`), stamped in the csproj as
   `$([System.DateTime]::Now.ToString('yy.M.d.HHmm'))` (`src/CyrFlip/CyrFlip.csproj:24`). MSIX remap
   `YY.(M*100+D).HHmm.0` (already core, from fastmediasorter_lite). The **VS Code extension runs its own semver
   clock** (`package.json "version": "0.1.1"`), decoupled from the app date tag.
-- **Channels + listing files (4 publish ops + a site).** GitHub Release (`CyrFlip-<ver>-windows-x64.zip` +
-  `.sha256`, body auto from `generate_release_notes`); winget `SerZhyAle.CyrFlip` (`winget/*.yaml`,
-  `InstallerType: zip` / `NestedInstallerType: portable`, alias `cyrflip`, with `ReleaseNotes` in the locale
-  manifests); Microsoft Store MSIX (`msix/build-msix.ps1`, listing `msix/store-listings.md` +
-  `store-listing-export.csv`, manual Partner Center); **VS Code Marketplace** (`npx @vscode/vsce publish`,
-  listing = `vscode-extension/package.json` + `README.md` + `CHANGELOG.md`). GitHub Pages from `/docs`
-  (trilingual `docs/` + `docs/ru/` + `docs/uk/`, no CNAME). (evidence: `.github/workflows/release.yml`,
-  `winget/SerZhyAle.CyrFlip.installer.yaml`, `.claude/skills/release/SKILL.md`.)
+- **Channels + listing files (4 publish ops + a site).** GitHub Release (`CyrFlip-<ver>-windows-x64.zip` + `CyrFlip-<ver>-windows-x86.zip` + `.sha256`, body auto from `generate_release_notes`); winget `SerZhyAle.CyrFlip` (`publishing/winget/*.yaml`, `InstallerType: zip` / `NestedInstallerType: portable`, alias `cyrflip`, with `ReleaseNotes` in the locale manifests); Microsoft Store MSIX (`publishing/msix/build-msix.ps1`, listing `publishing/msix/store-listings.md` + `store-listing-export.csv`, manual Partner Center); **VS Code Marketplace** (`npx @vscode/vsce publish`, listing = `vscode-extension/package.json` + `README.md` + `CHANGELOG.md`). GitHub Pages from `site/` via `.github/workflows/pages.yml` (13 standalone landings + EN/RU/UK guide/store/support/faq + 13 privacy/trust pages, no CNAME). (evidence: `.github/workflows/release.yml`, `.github/workflows/pages.yml`, `publishing/winget/SerZhyAle.CyrFlip.installer.yaml`.)
 - **Frozen anchors.** winget `PackageIdentifier: SerZhyAle.CyrFlip`; MSIX Identity `Name: SZA.CyrFlip` +
   `Publisher: CN=F98ACEDB-1E22-4C39-AF63-F9FCFE807DCD` + PublisherDisplayName `SZA` + Store ID `9NB4W41NGQJ4`;
   exe/`AssemblyName` `CyrFlip`; **VS Code extension id `SerZhyAle.cyrflip-vscode`** (publisher + name). **No
   Inno `AppId` / WiX `UpgradeCode`** (portable-zip-only). The Publisher CN + PublisherDisplayName are the same
   SZA-constant values StreamsPlayer uses - CONFIRM of "publisher-constant, non-secret defaults" (evidence:
-  `release.ps1:96`, `msix/AppxManifest.xml:29-33`, `vscode-extension/package.json:2,6`).
+  `release.ps1:96`, `publishing/msix/AppxManifest.xml:29-33`, `vscode-extension/package.json:2,6`).
 - **Editions + parity mechanism.** **Single app edition.** The `vscode-extension/` is **not** an edition
   (it mirrors none of the product's behaviour - it only renders the layout marker at Monaco's caret) and
   **not** a co-shipped companion binary (it has its own channel, version clock and cadence, not the app's
@@ -58,10 +46,10 @@ are **CONFIRM, deduped out**.
 ## Channel-matrix rows (this project)
 Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen anchor | Verify live
 - **GitHub Release** | `v*` tag push (or `workflow_dispatch`) -> `release.yml` | [PAID] [PUBLIC] | `gh` ambient | self - **optional** Authenticode, secrets `SIGNING_CERT_*` unset so it ships **unsigned** | release body <- `generate_release_notes: true` (git log, no CHANGELOG) | exe name `CyrFlip.exe` (no installer id) | ZIP + `.sha256` download, hash matches (evidence: `release.yml:29-31,75-76,150`).
-- **winget** | `wingetcreate update SerZhyAle.CyrFlip --version <ver> --urls <ZIP_URL> --submit` -> PR | [PUBLIC] | `gh` + one-time CLA | Microsoft re-hosts | `winget/*.yaml` (committed; `ReleaseNotes`+`ReleaseNotesUrl`) | `SerZhyAle.CyrFlip` (portable-in-zip, alias `cyrflip`) | `winget install --manifest`, then `winget search` after merge (evidence: `installer.yaml:11-19`, `locale.en-US.yaml:21-27`).
-- **Microsoft Store (MSIX)** | **manual** Partner Center submission | [PUBLIC] | Partner Center console (individual MSA) | **Store re-signs** (unsigned `.msix` upload) | `msix/store-listing-export.csv` (13 languages; `msix/store-listings.md` + `store/listing-*.txt` generated by `msix/render-listing-mirrors.ps1`) | MSIX Identity `SZA.CyrFlip` + Publisher CN + Store ID `9NB4W41NGQJ4` | dashboard version; update over prior MSIX (evidence: `release.ps1`, `STORE_PUBLISHING.md`).
+- **winget** | `wingetcreate submit` from `publishing/winget/*.yaml` templates -> PR | [PUBLIC] | `gh` + one-time CLA | Microsoft re-hosts | `publishing/winget/*.yaml` (committed; `ReleaseNotes`+`ReleaseNotesUrl`) | `SerZhyAle.CyrFlip` (portable-in-zip, alias `cyrflip`) | `winget install --manifest`, then `winget search` after merge (evidence: `publishing/winget/SerZhyAle.CyrFlip.installer.yaml`).
+- **Microsoft Store (MSIX)** | **manual** Partner Center submission | [PUBLIC] | Partner Center console (individual MSA) | **Store re-signs** (unsigned `.msix` upload) | `publishing/msix/store-listing-export.csv` (13 languages; `publishing/msix/store-listings.md` + gitignored `publishing/store/listing-*.txt` generated by `publishing/msix/render-listing-mirrors.ps1`) | MSIX Identity `SZA.CyrFlip` + Publisher CN + Store ID `9NB4W41NGQJ4` | dashboard version; update over prior MSIX (evidence: `release.ps1`, `STORE_PUBLISHING.md`).
 - **VS Code Marketplace** | **manual** `npx @vscode/vsce publish` (only if `vscode-extension/` changed) | [PUBLIC] | Marketplace PAT (Azure DevOps-backed) | Marketplace | `vscode-extension/package.json` + `README.md` + `CHANGELOG.md` | extension id `SerZhyAle.cyrflip-vscode` (publisher + name) | Marketplace page shows the new version; installed copies auto-update (evidence: `release/SKILL.md:83-86`, `vscode-extension/package.json`).
-- **GitHub Pages** (site publish, not a release) | push to `main` touching `docs/**` | native Pages build | repo Pages setting (served from `/docs`) | - | `docs/*.html` + `docs/ru/` + `docs/uk/` | none (default `serzhyale.github.io/CyrFlip/`) | index/guide/privacy render EN/RU/UK; `sitemap.xml`/`robots.txt` resolve (evidence: `RELEASE.md:60`, `docs/sitemap.xml`).
+- **GitHub Pages** (site publish, not a release) | push to `main` touching `site/**` via `.github/workflows/pages.yml` | GitHub Actions workflow (`ubuntu-latest` + `windows-latest` check) | repo Pages workflow | - | `site/*.html` + `site/<locale>/` | none (default `serzhyale.github.io/CyrFlip/`) | index/guide/privacy render 13 locales; `sitemap.xml`/`robots.txt` resolve (evidence: `RELEASE.md`, `site/sitemap.xml`).
 
 ## Deltas by document
 
@@ -107,13 +95,13 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 - CONFIRM/instance (a whole app category draws extra Store review - a second concrete case beside
   stream-players): a **global keyboard hook + clipboard reads as a keylogger**, so MSIX certification adds
   scrutiny; pre-empt it with the `runFullTrust` justification + a plain "does not log keystrokes, no network,
-  no data" description (evidence: `STORE_PUBLISHING.md:104-106`, `msix/AppxManifest.xml:70-73`).
+  no data" description (evidence: `STORE_PUBLISHING.md:104-106`, `publishing/msix/AppxManifest.xml`).
 
 ### DOCUMENTATION_CONCEPT.md
 - DIVERGE/ADD (a fourth "What's new" shape - **no root CHANGELOG; the release skill is the ship-together
   manifest; git log is the ledger**): CyrFlip has **no `CHANGELOG.md` at repo root** and no `DEV/CHANGELOG.md`.
   The GitHub Release body is generated from commit history (`generate_release_notes: true`), and the same
-  "What's new in vXXX" is then authored **by hand into four surfaces** (Store `msix/store-listings.md`, winget
+  "What's new in vXXX" is then authored **by hand into four surfaces** (Store `publishing/msix/store-listings.md`, winget
   locale `ReleaseNotes`, the extension `CHANGELOG.md`, README EN/RU/UK) driven by the **`/release` skill
   checklist**, which plays the DOCS_SURFACES.md role as a *skill* rather than a checked-in manifest file. §2's
   three accepted shapes all assume one authoritative CHANGELOG/ledger that renders out; here the source of
@@ -128,9 +116,9 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 - CONFIRM (SEO instrumentation + zero-data carve-out **boundary**): full SEO block on `docs/index.html`
   (title/description/canonical/OG/Twitter/JSON-LD `SoftwareApplication`), plus newly-added `sitemap.xml` +
   `robots.txt` - all per §3. But CyrFlip is **not** a zero-data tool: it touches keyboard + clipboard
-  (sensitive), so it **does** host `docs/privacy.html` even though it is fully local. The zero-data
+  (sensitive), so it **does** host `site/privacy.html` even though it is fully local. The zero-data
   `privacy.html` carve-out (filedo) applies to no-data tools; a **local-but-sensitive** input/clipboard tool
-  still needs the hosted page (evidence: `docs/index.html:6-30`, `docs/sitemap.xml`, `docs/privacy.html`).
+  still needs the hosted page (evidence: `docs/index.html:6-30`, `docs/sitemap.xml`, `site/privacy.html`).
 
 ### RELEASE_AND_DISTRIBUTION.md
 - ADD (a portfolio-wide **GitHub Actions cost & safety-lever** set - the concrete engineering behind the
@@ -175,15 +163,15 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   `build.ps1:69-82`).
 - CONFIRM (§5 category-review + §4 promise for a **sensitive-but-local** tool): the keyboard-hook/clipboard
   keylogger-scrutiny instance (see CHANNEL_MATRIX) and the explicit "no keystroke logging, no network, no
-  telemetry, no data" promise stated in the listing, the `runFullTrust` justification, and `docs/privacy.html`
+  telemetry, no data" promise stated in the listing, the `runFullTrust` justification, and `site/privacy.html`
   (evidence: `STORE_PUBLISHING.md:104-106,150-186`).
 
 ### LOCALIZATION.md
 - CONFIRM (uniform EN/RU/UK across **every** surface): app UI (`AppConfig.UiLanguage` ru/uk/en), README
   (`README.md`/`README_RU.md`/`README_UK.md`), site (`docs/` + `docs/ru/` + `docs/uk/`), winget
-  (`locale.{en-US,ru-RU,uk-UA}.yaml`), Store (`msix/store-listings.md` EN/RU/UK). A uniform-coverage
+  (`locale.{en-US,ru-RU,uk-UA}.yaml`), Store (`publishing/msix/store-listings.md` EN/RU/UK). A uniform-coverage
   counterpoint to StreamsPlayer's per-surface split - confirms the core's "per-surface set is its own decision"
-  from the all-three-everywhere end (evidence: root `README*.md`, `winget/*.locale.*.yaml`, `docs/ru docs/uk`).
+  from the all-three-everywhere end (evidence: root `README*.md`, `publishing/winget/*.locale.*.yaml`, `site/ru site/uk`).
 
 ## No delta
 NEW_PROJECT_CHECKLIST, DEVELOPMENT (net48 single-concern modules + `WarningsAsErrors` convention + manual
@@ -193,10 +181,9 @@ for interop - the desktop device rung already in core; between releases `build.p
 AI_USAGE (per-user memory + `CLAUDE.md` with area files in `.claude/rules/` + delegating `AGENTS.md`; `/build` +
 `/release` skills as the canonical workflow - matches core §5), AUTHOR (same owner),
 SUPPORT_AND_FEEDBACK (issue tracker + support address in winget `PublisherSupportUrl`, site, About - standard),
-SITE_CONFIGURATION (Pages from `/docs`, no CNAME - already core via filedo/streams), RELEASE-LEDGER (local
-`releases/` ledger via `tools/release-ledger.ps1`, untracked/gitignored per `REPO-LAYOUT` 0.12 rule 8).
+SITE_CONFIGURATION (Pages from `site/` via `.github/workflows/pages.yml`, no CNAME), RELEASE-LEDGER (local `dev/releases/` ledger via `scripts/release-ledger.ps1`, untracked/gitignored per `REPO-LAYOUT` 0.13 rule 8/9).
 
 ## Open questions for the owner (project-specific, not folded into core)
 None - all four earlier questions are closed in the live tree (tag-format gate wired in `release.ps1`/`release.yml`,
-`msix/store-listing-export.csv` is the single Store-listing source with `render-listing-mirrors.ps1 -Check`,
+`publishing/msix/store-listing-export.csv` is the single Store-listing source with `render-listing-mirrors.ps1 -Check`,
 VS Code extension stays manual on its own semver, and `docs/index.html` `<title>` uses a plain hyphen).

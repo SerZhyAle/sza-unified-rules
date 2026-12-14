@@ -1,0 +1,98 @@
+{
+  "caseId": "04-unknown-fields",
+  "expect": "accept",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "snapshot": {
+    "channelsDeclared": true,
+    "packages": [
+      "app"
+    ],
+    "builds": [
+      {
+        "package": "app",
+        "flavor": "x64",
+        "kind": "release",
+        "version": "1.0",
+        "builtAt": "2026-12-10T10:00:00+00:00",
+        "customNote": "kept"
+      }
+    ],
+    "channels": [
+      {
+        "key": "github",
+        "channel": "github",
+        "kind": "github",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "live",
+        "live": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-12-01T10:00:00+00:00",
+          "source": "future-bot"
+        },
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-12-01T10:00:00+00:00",
+          "source": "future-bot"
+        },
+        "events": 1,
+        "legacyApi": 0
+      },
+      {
+        "key": "meta-store",
+        "channel": "meta-horizon",
+        "kind": "manual",
+        "package": "app",
+        "title": "Meta Horizon",
+        "declared": true,
+        "status": "queued-custom",
+        "live": null,
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "1.0",
+          "state": "queued-custom",
+          "at": "2026-12-02T10:00:00+00:00",
+          "source": "manual"
+        },
+        "events": 1,
+        "legacyApi": 0
+      },
+      {
+        "key": "undeclared-channel",
+        "channel": "manual",
+        "kind": "manual",
+        "package": "app",
+        "title": "not declared in channels.json",
+        "declared": false,
+        "status": "live",
+        "live": {
+          "version": "0.5",
+          "state": "live",
+          "at": "2026-12-03T10:00:00+00:00",
+          "source": "manual"
+        },
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "0.5",
+          "state": "live",
+          "at": "2026-12-03T10:00:00+00:00",
+          "source": "manual"
+        },
+        "events": 1,
+        "legacyApi": 0
+      }
+    ],
+    "unpublished": [],
+    "events": 3,
+    "warnings": [
+      "history.jsonl line 4: does not parse"
+    ]
+  }
+}

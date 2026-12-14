@@ -75,6 +75,7 @@ if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
 
 try {
     . (Join-Path $PSScriptRoot '..\_profile.ps1')
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
     Reset-SzaProfileCache
     $profile = Get-SzaProfile
     $tempDir = Get-SzaPath 'tempDir'
@@ -348,7 +349,7 @@ try {
             if (-not (Test-Path -LiteralPath $targetDir)) {
                 $null = New-Item -ItemType Directory -Path $targetDir -Force
             }
-            Move-Item -LiteralPath $entry.Source -Destination $targetPath -Force
+            Move-FileDoItem -Source $entry.Source -Destination $targetPath -Replace -Permanent
             $archivedList.Add([ordered]@{ name = $entry.Name; category = $entry.Category; target = $targetPath; reason = $entry.Reason })
         } catch {
             $errorList.Add("archive $($entry.Name): $($_.Exception.Message)")
@@ -380,8 +381,7 @@ try {
                 continue
             }
             try {
-                if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-                [System.IO.Compression.ZipFile]::CreateFromDirectory($dir.FullName, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+                New-FileDoZip -Source $dir.FullName -Destination $zipPath
                 $zipRead = $null
                 try {
                     $zipRead = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
@@ -390,7 +390,7 @@ try {
                     if ($null -ne $zipRead) { $zipRead.Dispose() }
                 }
                 [IO.File]::SetLastWriteTime($zipPath, $stampDate)
-                Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+                Remove-FileDoItem -Path $dir.FullName -Permanent
                 $compressedList.Add([ordered]@{ folder = $dir.Name; zip = "$($dir.Name).zip"; stampDate = $stampDate.ToString('s') })
             } catch {
                 $errorList.Add("compress $($dir.Name): $($_.Exception.Message)")
@@ -407,7 +407,7 @@ try {
                 continue
             }
             try {
-                Remove-Item -LiteralPath $zip.FullName -Force
+                Remove-FileDoItem -Path $zip.FullName -Permanent
                 $deletedList.Add([ordered]@{ zip = $zip.Name; stampDate = $stampDate.ToString('s') })
             } catch {
                 $errorList.Add("delete $($zip.Name): $($_.Exception.Message)")

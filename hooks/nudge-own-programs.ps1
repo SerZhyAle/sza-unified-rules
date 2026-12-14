@@ -246,7 +246,7 @@ if ($hits.Contains('replace_text')) { $hints.Add("text replacement: 'filedo repl
 if ($hits.Contains('wait_poll'))    { $hints.Add("waiting: 'filedo wait <path> --exists|--absent|--stable|--unlocked|--contains <text> --timeout <dur> --json' or '--pid <N>'") }
 if ($hits.Contains('sys_query'))    { $hints.Add("system/process/drive/device queries: 'filedo query system|cpu|processes|drives|devices --json'") }
 
-$note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; '). Call is allowed; use the fallback only if FileDO lacks the step, refuses, or is unavailable (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+$note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; '). Call is allowed; use the fallback only if FileDO lacks the step, refuses, or is unavailable. Log any FileDO error, JSON mismatch, or friction in ~/.claude/memory/own-programs-gaps.md and recommend a FileDO fix (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
 
 if ($script:isAgy) {
     @{ decision = 'allow'; reason = $note } | ConvertTo-Json -Compress -Depth 4

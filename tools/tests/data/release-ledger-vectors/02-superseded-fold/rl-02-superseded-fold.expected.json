@@ -1,0 +1,129 @@
+{
+  "caseId": "02-superseded-fold",
+  "expect": "accept",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "snapshot": {
+    "channelsDeclared": true,
+    "packages": [
+      "app"
+    ],
+    "builds": [
+      {
+        "package": "app",
+        "flavor": "x64",
+        "kind": "release",
+        "version": "A",
+        "builtAt": "2026-11-10T10:00:00+00:00"
+      }
+    ],
+    "channels": [
+      {
+        "key": "github",
+        "channel": "github",
+        "kind": "github",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "pending",
+        "live": null,
+        "inFlight": [
+          {
+            "version": "D",
+            "state": "pending",
+            "at": "2026-12-07T10:00:00+00:00",
+            "source": "release"
+          }
+        ],
+        "superseded": [
+          {
+            "version": "C",
+            "state": "submitted",
+            "at": "2026-11-27T10:00:00+00:00",
+            "source": "release"
+          },
+          {
+            "version": "B",
+            "state": "blocked",
+            "at": "2026-11-17T10:00:00+00:00",
+            "source": "release"
+          },
+          {
+            "version": "A",
+            "state": "submitted",
+            "at": "2026-11-11T10:00:00+00:00",
+            "source": "release"
+          }
+        ],
+        "last": {
+          "version": "D",
+          "state": "pending",
+          "at": "2026-12-07T10:00:00+00:00",
+          "source": "release"
+        },
+        "events": 4,
+        "legacyApi": 0
+      },
+      {
+        "key": "winget",
+        "channel": "winget",
+        "kind": "winget",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "live",
+        "live": {
+          "version": "D",
+          "state": "live",
+          "at": "2026-12-08T10:00:00+00:00",
+          "source": "probe"
+        },
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "D",
+          "state": "live",
+          "at": "2026-12-08T10:00:00+00:00",
+          "source": "probe"
+        },
+        "events": 5,
+        "legacyApi": 0
+      },
+      {
+        "key": "msstore",
+        "channel": "msstore",
+        "kind": "msstore",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "rejected",
+        "live": null,
+        "inFlight": [
+          {
+            "version": "Y",
+            "state": "rejected",
+            "at": "2026-11-06T10:00:00+00:00",
+            "source": "probe"
+          },
+          {
+            "version": "X",
+            "state": "submitted",
+            "at": "2026-11-05T10:00:00+00:00",
+            "source": "release"
+          }
+        ],
+        "superseded": [],
+        "last": {
+          "version": "Y",
+          "state": "rejected",
+          "at": "2026-11-06T10:00:00+00:00",
+          "source": "probe"
+        },
+        "events": 2,
+        "legacyApi": 0
+      }
+    ],
+    "unpublished": [],
+    "events": 11,
+    "warnings": []
+  }
+}

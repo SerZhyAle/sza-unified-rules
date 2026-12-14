@@ -1,0 +1,27 @@
+{
+  "schema": "1",
+  "builds": [
+    {
+      "package": "app",
+      "flavor": "x64",
+      "kind": "debug",
+      "version": "1.5",
+      "builtAt": "2026-12-12T12:00:00+00:00"
+    },
+    {
+      "package": "app",
+      "flavor": "x64",
+      "kind": "release",
+      "version": "1.4",
+      "builtAt": "2026-12-11T12:00:00+00:00",
+      "artifact": "dist/app-x64.zip"
+    },
+    {
+      "package": "tool",
+      "flavor": "default",
+      "kind": "release",
+      "version": "2.0",
+      "builtAt": "2026-12-10T12:00:00+00:00"
+    }
+  ]
+}

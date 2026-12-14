@@ -30,6 +30,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+
 $desktop = [Environment]::GetFolderPath('Desktop')
 if (-not $desktop -or -not [IO.Directory]::Exists($desktop)) {
     Write-Error "No desktop directory found."
@@ -50,7 +52,7 @@ if ($Remove) {
             Write-Host "[dry-run] Would remove: $shortcutPath" -ForegroundColor Yellow
         }
         else {
-            Remove-Item $shortcutPath -Force
+            Remove-FileDoItem -Path $shortcutPath -Permanent
             Write-Host "Removed: $shortcutPath" -ForegroundColor Green
         }
     }
@@ -83,7 +85,7 @@ if ($CleanLegacy) {
             Write-Host "[dry-run] Would delete legacy shortcut: $($f.Name)" -ForegroundColor Yellow
         }
         else {
-            Remove-Item $f.FullName -Force
+            Remove-FileDoItem -Path $f.FullName -Permanent
             Write-Host "Removed legacy shortcut: $($f.Name)" -ForegroundColor Gray
         }
     }

@@ -28,6 +28,7 @@ if ($Help) {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+. (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
 
 $sourceDir  = (Get-SzaPath 'migrateDoneDir')
 $targetDir  = (Get-SzaPath 'specArchiveDir')
@@ -84,12 +85,12 @@ foreach ($r in $records) {
     }
 
     if ($Apply) {
-        Move-Item -LiteralPath $sourceFile -Destination $targetFile -Force
+        Move-FileDoItem -Source $sourceFile -Destination $targetFile -Replace -Permanent
         # The tactical folder travels with its spec; it carries the phase files and their
         # verification, which is most of what makes a closed ticket worth keeping.
         $sourceTactical = Join-Path $sourceDir $stem
         if (Test-Path -LiteralPath $sourceTactical -PathType Container) {
-            Move-Item -LiteralPath $sourceTactical -Destination (Join-Path $targetDir $stem) -Force
+            Move-FileDoItem -Source $sourceTactical -Destination (Join-Path $targetDir $stem) -Replace -Permanent
         }
         $r.file = (Get-SzaPath 'specArchiveDir' -Relative) + '/' + $leaf
     }

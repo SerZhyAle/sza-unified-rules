@@ -85,6 +85,7 @@ Three passes, then self-review:
 - **Scratch & locks:** scratch goes to `temp/<ticket>/` (never repo root); serialize expensive shared operations via the repo's advisory lock.
 - **Probes:** ticket-id debug probes exist in code iff the ticket sits in `BlockNeedUserTest`, added last before build and deleted on any exit.
 - **Mandatory per-phase gate:** audit each finished phase before starting the next; fix P0/P1 and in-scope real bugs now with evidence, never ask the owner ([AI_USAGE.md](../../rules/AI_USAGE.md) §1).
+- **FileDO / own-program friction:** detect unexpected FileDO exit codes, malformed JSON or process-vs-JSON `exitCode` mismatches, quoting/path traps, or missing flags; log exact command and output to `~/.claude/memory/own-programs-gaps.md`, state a concrete recommended FileDO fix, and file via `spec-draft.ps1 -Project filedo -AwaitApproval` for repeated gaps (3 or more times) or a `Draft` bugfix ticket for CLI defects ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
 
 ## Stage 4 - Evidence
 

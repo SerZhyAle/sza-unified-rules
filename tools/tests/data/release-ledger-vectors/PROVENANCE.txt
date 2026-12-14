@@ -1,0 +1,30 @@
+RELEASE-LEDGER 0.5 conformance vectors (wire schema "1"), generated and never hand-edited (_meta/RULES.md section 9).
+command: pwsh -NoProfile -File tools/tests/generate-release-ledger-vectors.ps1 -Out <dir>
+date: 2026-12-14 (2026-12-14T12:00:00+00:00 pinned)
+sources (LF-normalized SHA-256):
+b3289a01073ff9f37f9ee984ad0bbc2b77170de750a24f8b688f12dfac94ca6f  tools/harness/releases/_lib.ps1
+4995ebea6ff0a3fba88edaba99e5052048dc92fc59c1b26f55e20518b3512e8f  tools/harness/releases/release-ledger.ps1
+eb6ce25578a2062ffe9855e8e717b73f30cbe25a47b1964ef14b6f4ed78c2ac8  tools/tests/generate-release-ledger-vectors.ps1
+
+SHA-256 of each generated file:
+7bb634de1fbd3f9e0f39b455d38502040aee5e484dfee1d25befd34718f4958d  01-baseline/builds.json
+08b0ceda3525a96794eff1a9fa08aaf3606c2e4aa7276e9cb090e1989ce2988f  01-baseline/channels.json
+dd9cbb0b9900fb0491ed71e76691c7758f35fc10b1419671c58e5ea783b58a79  01-baseline/history.jsonl
+2735a33a3786430db04d3c4dfec5ec5754193ac483741972d5c5f00fac8989d6  01-baseline/rl-01-baseline.expected.json
+dd7c6679bd8377df24490a994ff6ed04be813877b545288827e028ba4aa100e6  02-superseded-fold/builds.json
+2e62eb8a7dad533440dd5d007d5b9b5f1d1876a1cf17e3a35c6175af26c884c5  02-superseded-fold/channels.json
+55357f64adb3c0893d9083a4ea743e586be0a358a044b0e1f880c213501e14f7  02-superseded-fold/history.jsonl
+6a80b31929e959d6f1f1cb2bce63848e45f6c2c7881834b9d03a0278a1630211  02-superseded-fold/rl-02-superseded-fold.expected.json
+d6b42f2dd66121de7bc943760299fa9a5e24b9a89bbf656a9f787ea64a9f59c7  03-legacy-play-fold/builds.json
+ecf884c5f033044f475eb5ccd2a36412fe7bcb8b56dc870de278dd6a04f758b2  03-legacy-play-fold/channels.json
+a48cb07f3fc66d75ba7376e25c49bb0a83a27c5c0a3c10bead04538d2c05ff00  03-legacy-play-fold/history.jsonl
+f5c7e192bee40895e7fdaadebd72a6fe6715349d00174d0c5e9aca0375108bab  03-legacy-play-fold/rl-03-legacy-play-fold.expected.json
+c4b68fa23be443ac74bb7d2ae02f2fc8b0472c9b0f67c3fe78c001a1f9b317af  04-unknown-fields/builds.json
+f90899e85d5de0a8156fe20d162901b4fc9f33c190c2fd5305aa2a6b5ee853b8  04-unknown-fields/channels.json
+d700873ab8ee104f3dc274cf1b02e02f42be8d4f70eefb55d4d50edb4cb9479d  04-unknown-fields/history.jsonl
+8e598898eb11fb8d4b1b9c16fe1c8555a71c94a5da1e987aa36aba9140668a35  04-unknown-fields/rl-04-unknown-fields.expected.json
+1900520f92d3e05099a80b2e710a9160feae88b6d00be1fbb6675580cd3ec181  05-higher-major-schema/builds.json
+447e3a6d05bca3b80554ac1be7712045bea8215c78e1cb6a74d3458c5d4d0734  05-higher-major-schema/channels.json
+09ad3dab8a7e1bcca677baf74ac36ebae47c5e15550329e42ff302bfdd706907  05-higher-major-schema/history.jsonl
+4e5d6b6bee0a3a84e61010fed37a2fe933408b19298ae3a5b4cb6ecea75e9fc0  05-higher-major-schema/rl-05-higher-major-schema.expected.json
+9f810dea5005ed3e3bf0d227bce325026c463ca09f94393c9d5f470b340fc880  manifest.json

@@ -240,3 +240,7 @@ persist the table as `DOCS_SURFACES.md` in the repo; that materializes the manif
 - Never run a site deploy without explicit confirmation.
 - A doc-only change is cheap. On a repo whose CI ignores doc paths it costs nothing at all - do not hesitate
   to commit documentation.
+- When FileDO or another owner CLI hits an unexpected exit code, JSON parse or `exitCode` mismatch,
+  path/quoting trap, or friction during doc, site, or asset steps, log the exact command and output in
+  `~/.claude/memory/own-programs-gaps.md`, recommend a concrete fix, and file a ticket after dedup per
+  [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4.

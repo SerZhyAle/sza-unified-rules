@@ -78,6 +78,7 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_probes.ps1')
+. (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
 
 function Stop-Rl([int]$Code, [string]$Message) {
     [Console]::Error.WriteLine("release-ledger: $Message")
@@ -217,7 +218,7 @@ if ($Verb -ceq 'build') {
     if ($Artifact) {
         $full = if ([IO.Path]::IsPathRooted($Artifact)) { $Artifact } else { Join-Path $root $Artifact }
         $build.artifact = ConvertTo-RlRepoPath -RepoRoot $root -Path $Artifact
-        if (Test-Path -LiteralPath $full -PathType Leaf) { $build.sha256 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant() }
+        if (Test-Path -LiteralPath $full -PathType Leaf) { $build.sha256 = Get-FileDoSha256 -Path $full }
     }
     if ($Note) { $build.note = $Note }
     try { Set-RlBuild -Dir $dir -Build $build } catch { Stop-Rl 1 "builds.json was not written: $($_.Exception.Message)" }

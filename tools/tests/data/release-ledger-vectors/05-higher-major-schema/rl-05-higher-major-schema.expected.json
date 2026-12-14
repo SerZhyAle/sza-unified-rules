@@ -1,0 +1,27 @@
+{
+  "caseId": "05-higher-major-schema",
+  "expect": "refuse",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "refusals": {
+    "channels": [
+      "channels.json",
+      "schema '2'",
+      "schema 1.x"
+    ],
+    "builds": [
+      "builds.json",
+      "schema '2.0'",
+      "schema 1.x"
+    ],
+    "snapshot": [
+      "channels.json",
+      "schema '2'",
+      "schema 1.x"
+    ]
+  },
+  "observedMessages": {
+    "channels": "release-ledger: channels.json carries schema '2'; this reader knows schema 1.x - update the sza plugin",
+    "builds": "release-ledger: builds.json carries schema '2.0'; this reader knows schema 1.x - update the sza plugin",
+    "snapshot": "release-ledger: channels.json carries schema '2'; this reader knows schema 1.x - update the sza plugin"
+  }
+}

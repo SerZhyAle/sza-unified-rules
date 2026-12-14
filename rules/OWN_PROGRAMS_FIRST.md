@@ -12,8 +12,10 @@ waiting for the owner's approval.
    finish the step with the usual tool and state which of those three applied in one line. Nothing is blocked.
 3. **Owner switches stay off.** Never enable a permission, grant or command switch (`setup allow-commands`,
    remote-control grants) on the owner's behalf.
-4. **No silent rewrite of checked-in scripts.** Existing build, release and test scripts are not rewritten
-   solely for this rule; update them when they are already being changed.
+4. **Deliberate script migration and native fallbacks.** Existing build, release and test scripts are not rewritten
+   silently outside scope; deliberate migration of checked-in scripts happens under tracked migration tickets
+   while preserving bootstrap scripts (such as building `filedo` before a binary exists) and clean native
+   fallbacks when `filedo.exe` is absent (for example on CI runners) or lacks the requested operation.
 
 ## 2. Quick command table
 
@@ -45,21 +47,35 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 To see every registered product's commands and operation families across the portfolio, run
 `tools/harness/portfolio/app-commands-list.ps1` (see the [app-commands](../skills/app-commands/SKILL.md) skill).
 
+Finalized FileDO CLI set (`FILEDO-0304`, `FILEDO-0306`..`FILEDO-0333`):
+- Live in installed build `2612141256`: `hash` (single file and recursive folder), `copy`/`fastcopy`/`synccopy`/`balanced`/`maxcopy`/`smartcopy`/`safecopy`, `compare --strict --by-hash`, `list`, `sizes`, `delete`, `move`, `undo`, `replace-text`, `text-info`, `wait`, `query system|cpu|processes|drives|devices|git`, `backup`, `restore`, `commands --json`, `version --json`, `nohist`, `--json`.
+- Shipped in FileDO source (available via `filedo commands --json` once the next FileDO build deploys): extended timing/artifacts/undo/next-step JSON hints, `--turbo`/`--background`/`--verified`, `--dry-run`/`apply`, `--retry` with lock-holder diagnostics, universal `undo` extensions, `--atomic` fail-fast batch, `--on-conflict`, execution guardrails, `--resume` checkpoints, `--receipt`/`receipt`, `archive`, `chain`, `offload`, `select`, `mirror`, `cd` prefer-folder/archive-before-delete, and `vd run`.
+
+Operational traps discovered during script migration:
+- **Probe `nohist` per operation:** run `filedo commands --json` once per process and pass `nohist` only on operations whose `options` list includes `nohist` (`query` and `vd` reject `nohist` with exit 10).
+- **Archive root prefix:** `filedo backup <dir> to <zip>` packs folder contents at the archive root (`root` applies only to drive/share roots); keep a native zip fallback whenever `<dir>/` must be preserved as the top-level prefix inside the archive.
+
 ## 3. What stays with other tools
 
 Version control (`git`, `gh`), compilers and build tools, package managers, text search (`rg`, Grep/Glob),
 web browsers, and low-level `adb` calls for tests stay as they are.
 
-## 4. Recording gaps
+## 4. Recording gaps, errors, and friction
 
-When a step cannot be done by an owner's program, record it in the shared gap list
-(`~/.claude/memory/own-programs-gaps.md`, one table per program: step, count, fallback used, ticket/status):
+When a step cannot be done by an owner's program, or when an agent or helper script hits an unexpected exit
+code, malformed JSON, process-vs-JSON `exitCode` mismatch, missing flag/capability, path/quoting trap, or
+usability friction, record it in the shared gap list (`~/.claude/memory/own-programs-gaps.md`, one table per
+program: step, count, fallback used, ticket/status):
 
-- First time a gap is met: add a row (count 1) or increment an existing row. One gap met once does not
-  become a ticket.
-- When the same gap is met repeatedly (3 or more times): check for an open ticket first; if none exists,
-  file a descriptive specification in that product's queue parked for owner approval
+- Log the exact command, exit code, and output/error, and state a concrete recommended FileDO (or product) fix.
+- First time a missing capability is met: add a row (count 1) or increment an existing row. One missing feature
+  met once does not become a ticket.
+- When the same missing capability is met repeatedly (3 or more times): check for an open ticket first; if none
+  exists, file a descriptive specification in that product's queue parked for owner approval
   (`spec-draft.ps1 -Project <key> -AwaitApproval`), never a `Draft` that a robot may start.
+- When a clear CLI defect, regression, or JSON/exit-code bug is hit (such as `nohist` rejected or mismatched
+  `exitCode`): check for an open ticket first and file a `Draft` bugfix ticket (`spec-draft.ps1 -Project <key>`)
+  with the exact command, observed output, and recommended fix.
 
 ## 5. Every provider and MCP connection
 

@@ -63,6 +63,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding $false
+. (Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1')
 
 function Get-ClaudeHome {
     if ($env:CLAUDE_CONFIG_DIR) { return $env:CLAUDE_CONFIG_DIR }
@@ -380,7 +381,7 @@ switch ($Command) {
         if (Test-Path -LiteralPath $target) {
             foreach ($p in $Path) { $toRetire.Add((Resolve-Path -LiteralPath $p).Path) }
         } else {
-            Move-Item -LiteralPath $first -Destination $target
+            Move-FileDoItem -Source $first -Destination $target -Permanent
             $touched[(Split-Path $first -Parent)] = $true
             "moved   $first -> $target"
             foreach ($p in ($Path | Select-Object -Skip 1)) { $toRetire.Add((Resolve-Path -LiteralPath $p).Path) }
@@ -389,7 +390,7 @@ switch ($Command) {
             if ($src -eq $target) { continue }
             $bin = Join-Path (Join-Path (Get-MemoryRoot) '.retired') (Get-ProjectLabel $src)
             New-Item -ItemType Directory -Force -Path $bin | Out-Null
-            Move-Item -LiteralPath $src -Destination (Join-Path $bin ([IO.Path]::GetFileName($src))) -Force
+            Move-FileDoItem -Source $src -Destination (Join-Path $bin ([IO.Path]::GetFileName($src))) -Replace -Permanent
             $touched[(Split-Path $src -Parent)] = $true
             "retired $src (superseded by $slug)"
         }
