@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1215.2",
-      "builtAt": "2026-12-15T22:33:36+01:00",
-      "note": "CANONR-0483, CANONR-0484, CANONR-0485, CANONR-0486, CANONR-0488, CANONR-0489, CANONR-0490: Add streams-mob offline help CSS variant"
+      "version": "2026.1216.1",
+      "builtAt": "2026-12-16T00:44:58+01:00",
+      "note": "CANONR-0487, CANONR-0491, CANONR-0492: Collect CyrFlip CLI wishes survey answers"
     }
   ]
 }

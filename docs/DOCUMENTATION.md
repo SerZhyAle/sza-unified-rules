@@ -8,13 +8,17 @@ Local engineering records have an independent ignored registry under `dev/`. Ini
 checkout with `python tools/docs/check-documents.py --init-local --register --render`. The local corpus
 configuration declares the existing engineering roots and excludes frozen completed tickets and every
 ticket file (`PLAN/S<nnnn>_*.md` or `PLAN/CANONR-<nnnn>_*.md`): the ledger records a ticket, so a capture
-needs no registry row and no step is owed after one. Files inside a ticket folder's `attachments/`,
-`evidence/` and `research/` folders (at any depth), including archived ticket folders, are excluded with their owning ticket:
-every local corpus applies these three whatever its configuration lists, so a pass that writes an evidence log
-or a research note owes no row. Other documents under `PLAN/` - queue files and phase notes - are registered
-like any document. A checkout whose local corpus predates the ticket-file exclusions copies the newer entries
-from `LOCAL_IGNORE` in `tools/docs/check-documents.py` into its local configuration and runs
-`--register --render` once; ticket and ticket-folder rows drop out. Neither the published
+needs no registry row and no step is owed after one. A ticket's own folder, named like its spec
+(`PLAN/S<nnnn>_<slug>/` or `PLAN/<PREFIX>-<nnnn>_<slug>/`, and the same under `PLAN/DONE/`), is excluded with its
+ticket at any depth - its tactical plan and phase notes, plan notes, pass outputs, and the `attachments/`,
+`evidence/` and `research/` folders, which stay excluded under any `PLAN/` folder name. The closing move carries the
+folder into `PLAN/DONE` with the spec, so a row would repeat the ledger and go stale at the closure. Every local
+corpus applies these exclusions whatever its configuration lists, so a pass that writes a plan, an evidence log or
+a research note owes no row. Other documents under `PLAN/` - queue files and maintained reports - are registered
+like any document; a report a script writes whole is excluded by an ignore whose reason names its writer. A
+checkout whose local corpus predates the ticket-file exclusions copies the newer entries from `LOCAL_IGNORE` in
+`tools/docs/check-documents.py` into its local configuration and runs `--register --render` once; ticket and
+ticket-folder rows drop out. Neither the published
 registry nor its generated map lists local records. A clone without a local corpus checks
 the published corpus only; the verdict reports how many corpora it inspected.
 

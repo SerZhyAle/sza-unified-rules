@@ -227,6 +227,16 @@ in `.sza-profile.json` under `android`, and invoke `tools/harness.ps1 devices/an
   `restore` puts everything back and releases the run-owned lease.
 - Fast stubbed suite: `pwsh -NoProfile -File tools/tests/android-device.tests.ps1`.
 
+## Windows stage machine
+
+`devices/windows-stage.ps1` runs Windows UI checks and screenshot captures in the desktop session of the stage
+machine, so they never take the owner's desktop (`CANONR-0491`, [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §4,
+skill `windows-stage`). The machine is named outside every repository, in `<portfolio root>\stage.json`. It pushes
+files over SSH as files (never an encoded command line), starts the command in the signed-in console session through a
+scheduled task, pulls the outputs back and takes the stage lease from `devices/device-lease.ps1` for the call. Verbs:
+`check`, `setup`, `run`, `shot`, `release`; `-Help` carries the parameters and exit codes. Fast stubbed suite:
+`pwsh -NoProfile -File tools/tests/windows-stage.tests.ps1`.
+
 ## Temp lifecycle
 
 `temp/clean-temp.ps1` implements the three-stage retention lifecycle for `paths.tempDir` (`REPO-LAYOUT` 0.13 rule 11,

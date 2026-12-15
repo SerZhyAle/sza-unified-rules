@@ -28,8 +28,9 @@ LOCAL_IGNORE = [
                "move; a registry row would repeat it and go stale the day a ticket is captured."},
 ]
 
-# Files a pass writes into a ticket's own folder: attachments, the evidence log (TASK-FLOW rule 19) and research
-# notes. They belong to the ticket record, not to the maintained documentation, and a pass never registers them.
+# Files a pass writes into a ticket's own folder: attachments, the evidence log (TASK-FLOW rule 19), research
+# notes and the rest of the folder below. They belong to the ticket record, not to the maintained documentation, and
+# a pass never registers them.
 # --init-local writes them into a new local corpus; every local corpus also applies them whatever its config says,
 # so a corpus created before a pattern existed does not turn red the first time a pass writes such a file.
 TICKET_ARTIFACT_IGNORE = [
@@ -37,6 +38,16 @@ TICKET_ARTIFACT_IGNORE = [
      "reason": f"{'Archived t' if home else 'T'}icket {folder} files are owned by the ticket ledger record, not "
                "independently maintained documents."}
     for home in ("", "DONE/") for folder in ("attachments", "evidence", "research")
+]
+# CANONR-0492: the rest of a ticket's own folder - its tactical plan (index and phase notes), plan notes, scan
+# outputs - is the ticket record too. Passes write it unregistered, and the closing move carries the folder into
+# PLAN/DONE with the spec, so a registry row would repeat the ledger and go stale at the closure. A ticket folder is
+# named like its spec: the legacy S<nnnn>_<slug> or <PREFIX>-<nnnn>_<slug>.
+TICKET_ARTIFACT_IGNORE += [
+    {"pattern": f"PLAN/{home}{shape}/**",
+     "reason": f"{'Archived t' if home else 'T'}icket folder files (tactical plan, phase notes, pass outputs) are "
+               "owned by the ticket ledger record and move with it, not independently maintained documents."}
+    for home in ("", "DONE/") for shape in ("S[0-9][0-9][0-9][0-9]_*", "[A-Z]*-[0-9][0-9][0-9][0-9]_*")
 ]
 LOCAL_IGNORE += TICKET_ARTIFACT_IGNORE
 

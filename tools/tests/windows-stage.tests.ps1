@@ -1,0 +1,206 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    Cases for the Windows stage tool (canon TESTING_AND_QA section 4, skill windows-stage):
+    tools/harness/devices/windows-stage.ps1.
+.DESCRIPTION
+    No network and no stage machine: SZA_STAGE_SSH and SZA_STAGE_SCP name stub scripts that map the stage folder to a
+    scratch folder and answer as the stage driver would. Portfolio root, user profile and project are scratch folders.
+    Cases: 1 no config is exit 2 and nothing is called; 2 run pushes the layout under -Base, writes the command, pulls
+    the outputs under -Out, keeps the log and releases the lease it took; 3 a failed command and a missing -Pull item are
+    exit 1; 4 a lease held by another session is exit 3 with no call to the stage; 5 -Hold keeps the lease and release
+    gives it back; 6 an unreachable stage is exit 2 and leaves no lease; 7 nobody signed in and the time limit are
+    exit 2; 8 check is ready at the configured screen and not ready at another; 9 a -Pull outside the work folder is
+    refused.
+#>
+[CmdletBinding()]
+param([switch]$KeepScratch)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\harness'))
+$tool = Join-Path $harness 'devices\windows-stage.ps1'
+$run = 0; $passed = 0; $failed = 0
+function Assert-That([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
+function Run-Case([string] $Name, [scriptblock] $Body) {
+    $script:run++
+    Write-Host -NoNewline "CASE  $Name ... "
+    try { & $Body; $script:passed++; Write-Host 'PASS' -ForegroundColor Green }
+    catch { $script:failed++; Write-Host 'FAIL' -ForegroundColor Red; Write-Host "      $($_.Exception.Message)" -ForegroundColor DarkRed }
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('windows-stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$portfolio = Join-Path $scratch 'portfolio'
+$profileDir = Join-Path $scratch 'home'
+$project = Join-Path $scratch 'proj'
+$fake = Join-Path $scratch 'stage'
+$seen = Join-Path $scratch 'seen'
+New-Item -ItemType Directory -Path $portfolio, $profileDir, $project, $fake, $seen | Out-Null
+$utf8 = [Text.UTF8Encoding]::new($false)
+$names = 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_STAGE_SSH', 'SZA_STAGE_SCP',
+    'SZA_STAGE_CONFIG', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN'
+$saved = @{}
+foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+
+# The stub of ssh: the last words are the remote command; the control file says how the stage behaves.
+$sshStub = @'
+$fake = $env:STAGE_STUB_FAKE; $seen = $env:STAGE_STUB_SEEN
+Add-Content -LiteralPath (Join-Path $seen 'calls.txt') -Value ($args -join ' ')
+$control = Get-Content -LiteralPath (Join-Path $seen 'control.json') -Raw | ConvertFrom-Json
+if ($control.unreachable) { 'ssh: connect to host stub: Connection timed out'; exit 255 }
+$line = $args -join ' '
+function ConvertTo-Fake([string]$Path) { $Path.Replace('C:/SzaStage', $fake) }
+if ($line -match 'New-Item .* -Path (\S+)') { $null = New-Item -ItemType Directory -Force -Path (ConvertTo-Fake $Matches[1]); exit 0 }
+if ($line -match 'Remove-Item .* -LiteralPath (\S+)') { Remove-Item -LiteralPath (ConvertTo-Fake $Matches[1]) -Recurse -Force; exit 0 }
+if ($line -match '-File (\S+)/check\.ps1') {
+    'SZA-STAGE-RESULT {"computer":"STUB","session":1,"width":' + $control.width + ',"height":1080,"pwsh":true,"freeGB":10}'
+    exit 0
+}
+if ($line -match '-File (\S+)/driver\.ps1') {
+    $job = ConvertTo-Fake $Matches[1]
+    Copy-Item -Path (Join-Path $job '*') -Destination $seen -Force
+    if ($control.state -in @('no-session', 'no-pwsh')) { 'SZA-STAGE-RESULT {"state":"' + $control.state + '"}'; exit 0 }
+    $out = Join-Path $job 'out'
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $out 'pull/out')
+    Set-Content -LiteralPath (Join-Path $out 'log.txt') -Value 'stub log line'
+    if (-not $control.missing) { Set-Content -LiteralPath (Join-Path $out 'pull/out/result.txt') -Value 'from the stage' }
+    [IO.Compression.ZipFile]::CreateFromDirectory($out, (Join-Path $job 'out.zip'))
+    $missing = if ($control.missing) { '["out/result.txt"]' } else { '[]' }
+    'SZA-STAGE-RESULT {"state":"' + $control.state + '","exit":' + $control.exit + ',"missing":' + $missing + '}'
+    exit 0
+}
+exit 1
+'@
+$scpStub = @'
+$fake = $env:STAGE_STUB_FAKE
+$paths = [Collections.Generic.List[string]]::new()
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ($args[$i] -eq '-q') { continue }
+    if ($args[$i] -eq '-o') { $i++; continue }
+    $local = ([string]$args[$i]) -replace '^[^:]{2,}:C:/SzaStage', $fake
+    $paths.Add($local)
+}
+$destination = $paths[$paths.Count - 1]
+for ($i = 0; $i -lt $paths.Count - 1; $i++) { Copy-Item -LiteralPath $paths[$i] -Destination $destination -Force }
+exit 0
+'@
+
+function Set-Control([string]$State = 'done', [int]$Exit = 0, [bool]$Missing = $false, [bool]$Unreachable = $false, [int]$Width = 1920) {
+    $control = [ordered]@{ state = $State; exit = $Exit; missing = $Missing; unreachable = $Unreachable; width = $Width }
+    [IO.File]::WriteAllText((Join-Path $seen 'control.json'), ($control | ConvertTo-Json -Compress), $utf8)
+    Remove-Item -LiteralPath (Join-Path $seen 'calls.txt') -ErrorAction SilentlyContinue
+}
+# Runs the tool in this process; its refusals go to Console.Error, captured so a green run stays quiet.
+function Invoke-Tool([hashtable]$Arguments, [string]$Verb) {
+    $errors = [IO.StringWriter]::new()
+    $original = [Console]::Error
+    [Console]::SetError($errors)
+    try { $lines = @(& $tool $Verb @Arguments 2>&1 | ForEach-Object { "$_" }) }
+    finally { [Console]::SetError($original) }
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($lines -join "`n") + "`n" + $errors.ToString() }
+}
+function Get-CallCount { $file = Join-Path $seen 'calls.txt'; if (Test-Path -LiteralPath $file) { return @(Get-Content -LiteralPath $file).Count }; return 0 }
+$leaseFile = Join-Path $portfolio 'devices\node_stub.json'
+
+try {
+    $env:SZA_PORTFOLIO_ROOT = $portfolio
+    $env:USERPROFILE = $profileDir
+    $env:SZA_PROJECT_ROOT = $project
+    $env:SZA_AGENT_ID = 'sess-A'
+    $env:STAGE_STUB_FAKE = $fake
+    $env:STAGE_STUB_SEEN = $seen
+    $env:SZA_STAGE_CONFIG = $null
+    $env:SZA_STAGE_SSH = Join-Path $scratch 'ssh-stub.ps1'
+    $env:SZA_STAGE_SCP = Join-Path $scratch 'scp-stub.ps1'
+    [IO.File]::WriteAllText($env:SZA_STAGE_SSH, $sshStub, $utf8)
+    [IO.File]::WriteAllText($env:SZA_STAGE_SCP, $scpStub, $utf8)
+    New-Item -ItemType Directory -Path (Join-Path $project 'scripts'), (Join-Path $project 'bin') | Out-Null
+    Set-Content -LiteralPath (Join-Path $project 'scripts\shoot.ps1') -Value '1'
+    Set-Content -LiteralPath (Join-Path $project 'bin\app.txt') -Value 'app'
+    $job = @{ Base = $project; Push = 'scripts,bin\app.txt'; Command = '& .\scripts\shoot.ps1'; Pull = 'out\result.txt'; Out = (Join-Path $scratch 'pulled') }
+
+    Run-Case '1. no config is exit 2 and nothing is called' {
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 2 -and $r.Text -like '*stage.json*') "no config: $($r.Code) $($r.Text)"
+        Assert-That ((Get-CallCount) -eq 0) 'the stage must not be called'
+    }
+    [IO.File]::WriteAllText((Join-Path $portfolio 'stage.json'), '{"ssh":"stub","leaseKey":"node:stub","root":"C:/SzaStage","width":1920,"height":1080}', $utf8)
+
+    Run-Case '2. run pushes the layout, writes the command, pulls the outputs and releases the lease it took' {
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 0) "run: $($r.Code) $($r.Text)"
+        $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $seen 'push.zip'))
+        try { $entries = @($zip.Entries | ForEach-Object FullName | Sort-Object) } finally { $zip.Dispose() }
+        Assert-That (($entries -join ',') -ceq 'bin/app.txt,scripts/shoot.ps1') "push layout: $($entries -join ',')"
+        $command = Get-Content -LiteralPath (Join-Path $seen 'command.ps1') -Raw
+        Assert-That ($command.Contains('& .\scripts\shoot.ps1')) 'the command must be written for the stage'
+        $spec = Get-Content -LiteralPath (Join-Path $seen 'job.json') -Raw | ConvertFrom-Json
+        Assert-That ($spec.push -and @($spec.clear).Count -eq 2 -and @($spec.pull)[0] -ceq 'out\result.txt') 'the job names what to clear and pull'
+        Assert-That ((Get-Content -LiteralPath (Join-Path $scratch 'pulled\out\result.txt')) -ceq 'from the stage') 'the output lands under -Out with its path'
+        Assert-That (@(Get-ChildItem -LiteralPath (Join-Path $project 'temp\stage') -Recurse -Filter log.txt).Count -eq 1) 'the log is kept under the base temp'
+        Assert-That (-not (Test-Path -LiteralPath $leaseFile)) 'a one-shot run leaves no lease'
+        Assert-That (@(Get-ChildItem -LiteralPath (Join-Path $fake 'jobs')).Count -eq 0) 'the job folder is removed'
+    }
+    Run-Case '3. a failed command and a missing -Pull item are exit 1' {
+        Set-Control -Exit 3
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 1 -and $r.Text -like '*command exit 3*') "failed command: $($r.Code) $($r.Text)"
+        Set-Control -Missing $true
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 1 -and $r.Text -like '*not produced on the stage*') "missing output: $($r.Code) $($r.Text)"
+    }
+    Run-Case '4. a lease held by another session is exit 3 with no call to the stage' {
+        Set-Control
+        $env:SZA_AGENT_ID = 'sess-B'
+        . (Join-Path $harness 'devices\_device-lease.ps1')
+        $null = Invoke-DeviceLease -Verb Claim -Id 'node:stub' -Reason 'sibling'
+        $env:SZA_AGENT_ID = 'sess-A'
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 3 -and $r.Text -like '*sibling*') "held: $($r.Code) $($r.Text)"
+        Assert-That ((Get-CallCount) -eq 0) 'a held stage must not be touched'
+        Remove-Item -LiteralPath $leaseFile
+    }
+    Run-Case '5. -Hold keeps the lease and release gives it back' {
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments ($job + @{ Hold = $true })
+        Assert-That ($r.Code -eq 0 -and (Test-Path -LiteralPath $leaseFile)) "hold: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb release -Arguments @{}
+        Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $leaseFile)) "release: $($r.Code) $($r.Text)"
+    }
+    Run-Case '6. an unreachable stage is exit 2 and leaves no lease' {
+        Set-Control -Unreachable $true
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 2 -and $r.Text -like '*unreachable*') "unreachable: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $leaseFile)) 'no lease may stay behind a failure'
+    }
+    Run-Case '7. nobody signed in and the time limit are exit 2' {
+        Set-Control -State 'no-session'
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 2 -and $r.Text -like '*signed in*') "no session: $($r.Code) $($r.Text)"
+        Set-Control -State 'timeout'
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 2 -and $r.Text -like '*time limit*') "timeout: $($r.Code) $($r.Text)"
+    }
+    Run-Case '8. check is ready at the configured screen and not ready at another' {
+        Set-Control
+        $r = Invoke-Tool -Verb check -Arguments @{}
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*ready*') "check: $($r.Code) $($r.Text)"
+        Set-Control -Width 1024
+        $r = Invoke-Tool -Verb check -Arguments @{}
+        Assert-That ($r.Code -eq 1 -and $r.Text -like '*1024x1080*') "check at another screen: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $leaseFile)) 'check takes no lease'
+    }
+    Run-Case '9. a -Pull outside the work folder is refused' {
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments @{ Base = $project; Command = '1'; Pull = '..\secret' }
+        Assert-That ($r.Code -eq 2 -and (Get-CallCount) -eq 0) "outside pull: $($r.Code) $($r.Text)"
+    }
+}
+finally {
+    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    if ($KeepScratch) { Write-Host "scratch kept: $scratch" }
+    else { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+}
+Write-Host ("windows-stage tests: {0} run, {1} passed, {2} failed ({3:n1} s)" -f $run, $passed, $failed, $clock.Elapsed.TotalSeconds)
+exit $(if ($failed -gt 0) { 1 } else { 0 })

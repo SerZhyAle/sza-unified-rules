@@ -209,6 +209,14 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
   the installed version back from the device; a same-version debug build can silently keep the old code,
   and the old behaviour then looks like a failed fix. Prove it positively, with a build-unique marker read
   from the running thing (a stamped version or constant) - never from a log line that is missing.
+- **A Windows visual check runs on the stage machine, not on the owner's desktop** (owner, 2026-12-15). Whatever
+  opens a window, injects input or takes a screenshot - a UI behaviour check, a UI Automation walk, help, guide or
+  store capture, a look at a layout while building it - runs in the stage machine's console session through the
+  harness's `devices/windows-stage.ps1` ([windows-stage skill](../skills/windows-stage/SKILL.md)). The build stays on
+  the development PC and is pushed; unit tests and offscreen rendering, which show no window, stay there too. The
+  owner's desktop is used only when the check needs what the stage cannot give (a real GPU, several monitors or mixed
+  DPI, Defender or SmartScreen, a specific peripheral, the owner's own acceptance), and which one is said first. An
+  unreachable or busy stage defers the check; it never moves it to the owner's desktop.
 - Desktop/CLI: run the built artifact on a clean machine/VM; verify install, first-run, and uninstall.
   **A check that drives the real app on the owner's machine works on a copy where it can** (a sandboxed
   data folder). Where it cannot, it backs up the real state first, refuses to start if the backup fails,

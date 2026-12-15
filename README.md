@@ -84,6 +84,7 @@ compliance gate read instead of guessing.
 | [`portfolio-queue`](skills/portfolio-queue/SKILL.md) | development environment status in chat via `pq brief`, plus worker status, stalled tickets, queue controls, and activity reports |
 | [`app-commands`](skills/app-commands/SKILL.md) | discover each product's command line and use it before driving its window or writing a one-off script, with the person's risk setting respected |
 | [`device-lease`](skills/device-lease/SKILL.md) | one phone, watch or emulator per session on the whole machine, across projects: claim before the first touch, a different target or a deferred device stage on a lost claim (never a wait), release when the scenario ends |
+| [`windows-stage`](skills/windows-stage/SKILL.md) | Windows windows, UI behaviour and screenshots run on the stage machine, not on the owner's desktop: push the built program, run it in the stage's console session, pull the pictures back; a busy or unreachable stage defers the check |
 | [`agent-cost`](skills/agent-cost/SKILL.md) | measuring what a session actually costs, with the five corrections without which every token figure is inflated roughly threefold - and the subagent model tier, the largest single lever that measurement reaches |
 | [`caveman`](skills/caveman/SKILL.md) | terse mode - prose compressed, every exact string and every gate reason left intact; plus the commit and review shapes |
 

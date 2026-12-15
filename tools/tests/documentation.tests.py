@@ -235,7 +235,7 @@ class Documents(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stdout)
         registered = {r["path"] for r in DOCS.read_records(self.root / "dev/DOCUMENT_REGISTRY.jsonl")}
         self.assertIn("PLAN/NOTES.md", registered)
-        self.assertIn("PLAN/S0001_first-ticket/attachment.md", registered)
+        self.assertNotIn("PLAN/S0001_first-ticket/attachment.md", registered)
         self.assertNotIn("PLAN/S0001_first-ticket.md", registered)
         self.assertNotIn("PLAN/CANONR-0001_new-ticket.md", registered)
         self.assertNotIn("PLAN/CANONR-0001_new-ticket/attachments/evidence.md", registered)
@@ -253,7 +253,8 @@ class Documents(unittest.TestCase):
 
     def test_local_corpus_skips_ticket_artifacts_whatever_its_config(self):
         # CANONR-0231: a local config written before the evidence and research patterns existed stays green when
-        # a pass writes those files; any other document in a ticket folder still owes a row.
+        # a pass writes those files. CANONR-0492: so does every other file of a ticket folder (a tactical plan, a
+        # plan note, a pass output), active or archived; a document in a PLAN folder that is no ticket still owes a row.
         self.config = self.root / "dev/corpus.json"
         self.config.write_text(json.dumps({"visibility": "local", "registry": "dev/registry.jsonl",
             "map": "dev/map.md", "roots": ["dev", "PLAN"], "ignore": []}))
@@ -283,9 +284,25 @@ class Documents(unittest.TestCase):
         self.assertTrue(DOCS.matches_pattern("PLAN/README.md", "PLAN/**/README.md"))
         self.assertTrue(DOCS.matches_pattern("PLAN/DONE/t.md", "PLAN/DONE/*.md"))
         (ticket / "VENUES.md").write_text("# Venues\n")
-        self.assertFailure("PLAN/CANONR-0001_ticket/VENUES.md: missing registry entry")
-        (archived / "plan.md").write_text("# Archived plan\n")
-        self.assertFailure("PLAN/DONE/CANONR-0002_done/plan.md: missing registry entry")
+        (ticket / "INDEX.md").write_text("# Plan index\n")
+        (ticket / "topics").mkdir()
+        (ticket / "topics/draft.md").write_text("# Topic draft\n")
+        (archived / "plan.md").write_text("# Archived plan — with a dash\n", encoding="utf-8")
+        (archived / "phase-01.md").write_text("# Phase one\n")
+        legacy = self.root / "PLAN/S0003_legacy"
+        legacy.mkdir()
+        (legacy / "PHASE_01__first.md").write_text("# First phase\n")
+        archived_legacy = self.root / "PLAN/DONE/S0004_legacy-done"
+        archived_legacy.mkdir()
+        (archived_legacy / "INDEX.md").write_text("# Archived index\n")
+        self.assertEqual(self.check()[0], [])
+        (self.root / "PLAN/reports").mkdir()
+        (self.root / "PLAN/reports/weekly.md").write_text("# Weekly\n")
+        self.assertFailure("PLAN/reports/weekly.md: missing registry entry")
+        (self.root / "PLAN/reports/weekly.md").unlink()
+        (self.root / "PLAN/DONE/notes").mkdir()
+        (self.root / "PLAN/DONE/notes/kept.md").write_text("# Kept\n")
+        self.assertFailure("PLAN/DONE/notes/kept.md: missing registry entry")
 
 
 if __name__ == "__main__":
