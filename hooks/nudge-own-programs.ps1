@@ -3,9 +3,10 @@ nudge-own-programs.ps1 - Claude Code / Antigravity PreToolUse hook (matcher: Bas
 
 Emits a non-blocking one-line reminder when a Bash command uses a system tool for copying, file listing
 or folder sizes, checksums, deleting or moving, archives, scripted text replacement, sleep-and-poll loops,
-or system/process/drive/device queries, pointing to FileDO (CANONR-0427, CANONR-0447). Never refuses a command.
+or system/process/drive/device queries, pointing to FileDO (CANONR-0427, CANONR-0447), or uses native
+screen/window/UI-Automation patterns, pointing to CyrFlip (CANONR-0486). Never refuses a command.
 
-Canon home: OWN_PROGRAMS_FIRST.md section 6.
+Canon home: OWN_PROGRAMS_FIRST.md section 6. Shared family table: tools/own-programs-families.json.
 
 Contract:
   exit 0, no output              = allow silently (or {"decision":"allow"} in Antigravity)
@@ -119,25 +120,48 @@ try {
 
 if ([string]::IsNullOrWhiteSpace($cmd)) { Allow }
 
+$familiesPath = if (-not [string]::IsNullOrWhiteSpace($env:SZA_OWN_PROGRAMS_FAMILIES)) {
+    $env:SZA_OWN_PROGRAMS_FAMILIES
+} else {
+    Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/own-programs-families.json'
+}
+if (-not [IO.File]::Exists($familiesPath)) { Allow }
+try {
+    $familySpec = [IO.File]::ReadAllText($familiesPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 12
+} catch {
+    Allow
+}
+if ($null -eq $familySpec -or $null -eq $familySpec.families) { Allow }
+
+$leafToProgram = @{}
+if ($null -ne $familySpec.programs) {
+    foreach ($p in $familySpec.programs.PSObject.Properties) {
+        $progId = [string]$p.Name
+        foreach ($lv in @($p.Value.leaves)) {
+            $k = ([string]$lv).ToLowerInvariant()
+            if ($k) { $leafToProgram[$k] = $progId }
+        }
+    }
+}
+
+$uiSkipHeads = @($familySpec.uiSkipHeads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+$families = @($familySpec.families)
+
 $scanned = Remove-HeredocBodies $cmd
 $prefixTokens = @('sudo', 'time', 'nice', 'command', 'env', 'builtin', 'exec', '\')
-$copyHeads = @('cp', 'xcopy', 'robocopy', 'copy-item')
-$hashHeads = @('sha256sum', 'sha1sum', 'sha512sum', 'md5sum', 'cksum', 'get-filehash')
-$archiveHeads = @('tar', 'zip', 'unzip', '7z', '7za', 'compress-archive', 'expand-archive')
-$listHeads = @('du', 'get-childitem', 'gci', 'tree')
-$deleteMoveHeads = @('rm', 'del', 'rmdir', 'erase', 'remove-item', 'mv', 'move', 'move-item', 'ren', 'rename-item')
-$waitHeads = @('sleep', 'start-sleep')
-$sysQueryHeads = @(
-    'get-process', 'gps', 'get-ciminstance', 'get-wmiobject', 'gwmi',
-    'get-psdrive', 'get-volume', 'get-disk', 'get-pnpdevice', 'get-computerinfo',
-    'tasklist', 'wmic', 'systeminfo', 'driverquery',
-    'ps', 'top', 'df', 'uname', 'lscpu', 'free', 'uptime'
-)
 
-$usesFileDo = $false
-$hits = New-Object System.Collections.Generic.List[string]
-function Add-Hit([string]$kind) {
-    if (-not $hits.Contains($kind)) { $hits.Add($kind) }
+$usedPrograms = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$hitsByProgram = [ordered]@{}
+function Add-FamilyHit($fam) {
+    $hint = if ($fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
+    if ([string]::IsNullOrWhiteSpace($hint)) { return }
+    $prog = if ($fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
+    if (-not $hitsByProgram.Contains($prog)) {
+        $hitsByProgram[$prog] = [System.Collections.Generic.List[string]]::new()
+    }
+    if (-not $hitsByProgram[$prog].Contains($hint)) {
+        $hitsByProgram[$prog].Add($hint)
+    }
 }
 
 $units = New-Object System.Collections.Generic.Queue[string]
@@ -172,7 +196,10 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
         if ($head -eq '') { continue }
 
         $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
-        if ($leaf -eq 'filedo') { $usesFileDo = $true; continue }
+        if ($leafToProgram.ContainsKey($leaf)) {
+            [void]$usedPrograms.Add($leafToProgram[$leaf])
+            continue
+        }
 
         if ($leaf -in @('pwsh', 'powershell')) {
             $inner = Extract-PwshCommandBody $s
@@ -182,71 +209,103 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
 
         if ($leaf -eq 'set-content') { $unitWriteHead = $true }
 
-        if ($copyHeads -contains $leaf) {
-            Add-Hit 'copy'
-        }
-        elseif ($hashHeads -contains $leaf) {
-            Add-Hit 'checksum'
-        }
-        elseif ($leaf -eq 'certutil' -and ($s -match '(?i)(^|\s)-hashfile(\s|$)')) {
-            Add-Hit 'checksum'
-        }
-        elseif ($archiveHeads -contains $leaf) {
-            Add-Hit 'archive'
-        }
-        elseif ($listHeads -contains $leaf) {
-            Add-Hit 'list_size'
-        }
-        elseif ($leaf -eq 'ls' -and ($s -match '(^|\s)-[A-Za-z]*[lRSth]')) {
-            Add-Hit 'list_size'
-        }
-        elseif ($leaf -eq 'dir' -and ($s -match '(?i)(^|\s)/s(\s|$)')) {
-            Add-Hit 'list_size'
-        }
-        elseif ($deleteMoveHeads -contains $leaf) {
-            Add-Hit 'delete_move'
-        }
-        elseif ($leaf -eq 'sed' -and ($s -match '(^|\s)-i' -or $s -match '(^|\s)["'']?s[/|#]')) {
-            Add-Hit 'replace_text'
-        }
-        elseif ($leaf -eq 'perl' -and ($s -match '(^|\s)-[A-Za-z]*[ip]')) {
-            Add-Hit 'replace_text'
-        }
-        elseif ($leaf -in @('python', 'python3', 'py') -and ($s -match '(?i)\.replace\(') -and ($s -match '(?i)(write_text|\.write\()')) {
-            Add-Hit 'replace_text'
-        }
-        elseif ($waitHeads -contains $leaf) {
-            Add-Hit 'wait_poll'
-        }
-        elseif ($leaf -eq 'timeout' -and ($s -match '(?i)(^|\s)/t(\s|$)')) {
-            Add-Hit 'wait_poll'
-        }
-        elseif ($sysQueryHeads -contains $leaf) {
-            Add-Hit 'sys_query'
-        }
-        elseif ($leaf -eq 'pnputil' -and ($s -match '(?i)(^|\s)/enum-devices(\s|$)')) {
-            Add-Hit 'sys_query'
+        $unquotedSeg = $null
+        $isAddTypeUser32 = $null
+
+        foreach ($fam in $families) {
+            $hint = if ($fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
+            if ([string]::IsNullOrWhiteSpace($hint)) { continue }
+
+            $matched = $false
+            $heads = @()
+            if ($fam.PSObject.Properties['bypassHeads'] -and $null -ne $fam.bypassHeads) {
+                $heads += @($fam.bypassHeads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            }
+            if ($fam.PSObject.Properties['bypassHeadsRequireArg'] -and $null -ne $fam.bypassHeadsRequireArg) {
+                $heads += @($fam.bypassHeadsRequireArg | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            }
+            if ($heads.Count -gt 0 -and ($heads -contains $leaf)) {
+                $matched = $true
+            }
+
+            if (-not $matched -and $fam.PSObject.Properties['bypassConditional'] -and $null -ne $fam.bypassConditional) {
+                foreach ($cond in @($fam.bypassConditional)) {
+                    $cHeads = @($cond.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                    if ($cHeads -notcontains $leaf) { continue }
+                    if ($cond.PSObject.Properties['regex'] -and $cond.regex) {
+                        if ($s -match [string]$cond.regex) { $matched = $true; break }
+                    }
+                    elseif ($cond.PSObject.Properties['allRegex'] -and $null -ne $cond.allRegex) {
+                        $allOk = $true
+                        foreach ($rx in @($cond.allRegex)) {
+                            if ($s -notmatch [string]$rx) { $allOk = $false; break }
+                        }
+                        if ($allOk) { $matched = $true; break }
+                    }
+                }
+            }
+
+            $skipUi = $fam.PSObject.Properties['hookSkipUiHeads'] -and $fam.hookSkipUiHeads
+            if (-not $matched -and (-not $skipUi -or ($uiSkipHeads -notcontains $leaf))) {
+                if ($fam.PSObject.Properties['bypassPatterns'] -and $null -ne $fam.bypassPatterns) {
+                    if ($null -eq $unquotedSeg) { $unquotedSeg = Remove-QuotedStrings $s }
+                    foreach ($bp in @($fam.bypassPatterns)) {
+                        if ($unquotedSeg -match [string]$bp) { $matched = $true; break }
+                    }
+                }
+                if (-not $matched -and $fam.PSObject.Properties['hookAddTypeUser32Regex'] -and $fam.hookAddTypeUser32Regex) {
+                    if ($null -eq $unquotedSeg) { $unquotedSeg = Remove-QuotedStrings $s }
+                    if ($null -eq $isAddTypeUser32) {
+                        $isAddTypeUser32 = (($leaf -eq 'add-type' -or $unquotedSeg -match '(?i)\bAdd-Type\b') -and ($s -match '(?i)\buser32\b'))
+                    }
+                    if ($isAddTypeUser32 -and ($s -match [string]$fam.hookAddTypeUser32Regex)) {
+                        $matched = $true
+                    }
+                }
+            }
+
+            if ($matched) { Add-FamilyHit $fam }
         }
     }
 
     if ($unitWriteHead -and $unitReplaceExpr) {
-        Add-Hit 'replace_text'
+        foreach ($fam in $families) {
+            if ($fam.PSObject.Properties['hookUnitWriteReplace'] -and $fam.hookUnitWriteReplace) {
+                Add-FamilyHit $fam
+            }
+        }
     }
 }
 
-if ($usesFileDo -or $hits.Count -eq 0) { Allow }
+$activePrograms = [System.Collections.Generic.List[string]]::new()
+foreach ($prog in $hitsByProgram.Keys) {
+    if (-not $usedPrograms.Contains($prog) -and $hitsByProgram[$prog].Count -gt 0) {
+        $activePrograms.Add($prog)
+    }
+}
+if ($activePrograms.Count -eq 0) { Allow }
 
-$hints = New-Object System.Collections.Generic.List[string]
-if ($hits.Contains('copy'))         { $hints.Add("copy: 'filedo copy <src> <dst> [replace] --json'") }
-if ($hits.Contains('list_size'))    { $hints.Add("listing/sizes: 'filedo list <dir> --json' or 'filedo sizes <dir> --json'") }
-if ($hits.Contains('checksum'))     { $hints.Add("checksums: 'filedo hash <path> [--expect <hex>] --json' or 'filedo compare <a> <b> --strict --by-hash --json'") }
-if ($hits.Contains('delete_move'))  { $hints.Add("delete/move: 'filedo delete <target>.. --yes --json' / 'filedo move <src>.. <dst> --yes --json' (Recycle Bin + 'filedo undo')") }
-if ($hits.Contains('archive'))      { $hints.Add("archives/backups: 'filedo backup' / 'filedo restore' / 'filedo secure'") }
-if ($hits.Contains('replace_text')) { $hints.Add("text replacement: 'filedo replace-text <file>.. --old-file <f> --new-file <f> --json' (keeps encoding/EOL; inspect with 'filedo text-info')") }
-if ($hits.Contains('wait_poll'))    { $hints.Add("waiting: 'filedo wait <path> --exists|--absent|--stable|--unlocked|--contains <text> --timeout <dur> --json' or '--pid <N>'") }
-if ($hits.Contains('sys_query'))    { $hints.Add("system/process/drive/device queries: 'filedo query system|cpu|processes|drives|devices --json'") }
+$activeFileDo = $activePrograms.Contains('filedo')
+$activeCyrFlip = $activePrograms.Contains('cyrflip')
+$hints = if ($activeFileDo) { $hitsByProgram['filedo'] } else { @() }
+$cyrHints = if ($activeCyrFlip) { $hitsByProgram['cyrflip'] } else { @() }
 
-$note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; '). Call is allowed; use the fallback only if FileDO lacks the step, refuses, or is unavailable. Log any FileDO error, JSON mismatch, or friction in ~/.claude/memory/own-programs-gaps.md and recommend a FileDO fix (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+if ($activeFileDo -and $activeCyrFlip) {
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; ') and CyrFlip for $($cyrHints -join '; '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Log gaps/wishes in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+}
+elseif ($activeCyrFlip) {
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer CyrFlip for $($cyrHints -join '; '). Call is allowed; use the fallback only if CyrFlip lacks the step, refuses (exit 12 switch-off), or is unavailable, and log a 'Wished command' row in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+}
+elseif ($activeFileDo) {
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; '). Call is allowed; use the fallback only if FileDO lacks the step, refuses, or is unavailable. Log any FileDO error, JSON mismatch, or friction in ~/.claude/memory/own-programs-gaps.md and recommend a FileDO fix (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+}
+else {
+    $parts = foreach ($p in $activePrograms) {
+        $label = if ($null -ne $familySpec.programs -and $null -ne $familySpec.programs.PSObject.Properties[$p] -and $familySpec.programs.$p.label) { [string]$familySpec.programs.$p.label } else { $p }
+        "$label for $($hitsByProgram[$p] -join '; ')"
+    }
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer $($parts -join ' and '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Log gaps/wishes in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+}
 
 if ($script:isAgy) {
     @{ decision = 'allow'; reason = $note } | ConvertTo-Json -Compress -Depth 4

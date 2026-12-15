@@ -347,6 +347,10 @@ Invoke-Case 'sed -i - warns (exit 0)'                 'nudge-own-programs.ps1' (
 Invoke-Case 'sleep - warns (exit 0)'                  'nudge-own-programs.ps1' (Bash-Payload 'sleep 3') 0 -MustContain 'filedo wait'
 Invoke-Case 'tasklist - warns (exit 0)'               'nudge-own-programs.ps1' (Bash-Payload 'tasklist') 0 -MustContain 'filedo query'
 Invoke-Case 'pwsh Get-Process - warns (exit 0)'       'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-Process"') 0 -MustContain 'filedo query'
+Invoke-Case 'CopyFromScreen - warns (exit 0)'         'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "$g.CopyFromScreen(0,0,0,0,$sz)"') 0 -MustContain 'CyrFlip.exe screenshot'
+Invoke-Case 'System.Windows.Automation - warns'       'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "[System.Windows.Automation.AutomationElement]::RootElement"') 0 -MustContain 'CyrFlip.exe window read'
+Invoke-Case 'ffmpeg gdigrab - warns (exit 0)'         'nudge-own-programs.ps1' (Bash-Payload 'ffmpeg -f gdigrab -i desktop out.mp4') 0 -MustContain 'CyrFlip.exe screenshot'
+Invoke-Case 'CyrFlip screenshot - silent'             'nudge-own-programs.ps1' (Bash-Payload 'CyrFlip.exe screenshot window --window-title Demo --out a.png') 0 -MustBeSilent
 Invoke-Case 'filedo copy - silent'                    'nudge-own-programs.ps1' (Bash-Payload 'filedo copy src dst') 0 -MustBeSilent
 Invoke-Case 'filedo query system - silent'            'nudge-own-programs.ps1' (Bash-Payload 'filedo query system --json') 0 -MustBeSilent
 Invoke-Case 'git rm - silent'                         'nudge-own-programs.ps1' (Bash-Payload 'git rm a.txt') 0 -MustBeSilent

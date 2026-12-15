@@ -917,6 +917,14 @@ function Invoke-PqStatus {
     $deviceLeases = @()
     try { $deviceLeases = @((Get-PqDeviceLeases).leases) } catch { $deviceLeases = @() }
 
+    $ownPrograms = $null
+    try {
+        if (Get-Command Read-PqOwnProgramsAdoption -ErrorAction SilentlyContinue) {
+            $ownPrograms = Read-PqOwnProgramsAdoption -Registry $reg
+        }
+    }
+    catch { $ownPrograms = $null }
+
     if ($Json) {
         $res = [ordered]@{
             stop = if ($stopPresent) { @{ present = $true; level = $stopLevel } } else { @{ present = $false } }
@@ -935,6 +943,7 @@ function Invoke-PqStatus {
             inboxDrain = $(if ($null -ne $drain) { $drain } else { @{ present = $false; new = 0; filedWaiting = 0; oldestAge = 'none' } })
             lastBuilds = @($lastBuilds)
             closedUnbuilt = @(Get-PqUnbuiltItems $closedUnbuilt)
+            ownPrograms = $(if ($null -ne $ownPrograms) { $ownPrograms } else { [ordered]@{ present = $false } })
         }
         ConvertTo-Json -InputObject $res -Depth 16
         return 0
@@ -1011,6 +1020,9 @@ function Invoke-PqStatus {
     }
     $unbuiltLine = Format-PqClosedUnbuiltLine $closedUnbuilt
     if ($unbuiltLine) { $unbuiltLine }
+    if ($null -ne $ownPrograms -and $ownPrograms.present -and (Get-Command Format-PqOwnProgramsLines -ErrorAction SilentlyContinue)) {
+        foreach ($line in @(Format-PqOwnProgramsLines $ownPrograms)) { $line }
+    }
     $inboxFragment = if ($drain -and $drain.present) { "; inbox: $($drain.new) new, $($drain.filedWaiting) filed waiting, oldest $($drain.oldestAge)" } else { '' }
     "waiting for you: questions $($waiting.questions), tests $($waiting.tests), outside $($waiting.outside), chain $($waiting.chain), unbuilt $($waiting.unbuilt)$inboxFragment -> pq inbox"
     return 0

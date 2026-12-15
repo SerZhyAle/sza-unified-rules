@@ -11,7 +11,7 @@
     {"file":"INVARIANTS.md","bytes":6333,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"OWN_PROGRAMS_FIRST.md","bytes":11153,"date":"2026-12-14","reason":"CANONR-0463: permit tracked script migration in §1, document finalized FileDO CLI set and traps in §2, and add error/friction fix loop in §4"},
+    {"file":"OWN_PROGRAMS_FIRST.md","bytes":14568,"date":"2026-12-15","reason":"CANONR-0485: cite shared own-programs-families.json in §2 and document extended adoption metrics and dated portfolio snapshot in §6"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":28471,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"PROMOTION.md","bytes":30636,"date":"2026-12-14","reason":"CANONR-0437: update FossHub, MajorGeeks and Softpedia directory rows in §5 with 2026-12-13 live rules"},
     {"file":"README.md","bytes":15100,"date":"2026-12-13","reason":"CANONR-0427: add OWN_PROGRAMS_FIRST.md row to the document index"},

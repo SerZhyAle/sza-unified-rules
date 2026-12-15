@@ -28,6 +28,23 @@ function Agy-Payload([string]$command) {
     return (@{ toolCall = @{ args = @{ CommandLine = $command } } } | ConvertTo-Json -Compress -Depth 5)
 }
 
+$customFamilies = Join-Path ([IO.Path]::GetTempPath()) ('sza-families-' + [guid]::NewGuid().ToString('N') + '.json')
+$customFamiliesJson = @{
+    schema = 1
+    programs = @{ filedo = @{ label = 'FileDO'; leaves = @('filedo') } }
+    uiSkipHeads = @('echo')
+    families = @(
+        @{
+            id = 'custom_copy'
+            program = 'filedo'
+            bypassHeads = @('fake-copy-tool')
+            hookHint = "custom: 'filedo custom-copy'"
+        }
+    )
+} | ConvertTo-Json -Depth 6
+[IO.File]::WriteAllText($customFamilies, $customFamiliesJson, [System.Text.UTF8Encoding]::new($false))
+$missingFamilies = Join-Path ([IO.Path]::GetTempPath()) ('sza-families-missing-' + [guid]::NewGuid().ToString('N') + '.json')
+
 $cases = @(
     @{ name = 'cp -r warns';                  json = (Claude-Payload 'cp -r src dst');                                                    expectWarn = $true;  contain = 'filedo copy';         agy = $false }
     @{ name = 'sha256sum warns';              json = (Claude-Payload 'sha256sum app.zip');                                                expectWarn = $true;  contain = 'filedo hash';         agy = $false }
@@ -56,8 +73,25 @@ $cases = @(
     @{ name = 'pwsh -File silent';            json = (Claude-Payload 'pwsh -NoProfile -File tools/check-rules.ps1');                      expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'agy filedo silent';            json = (Agy-Payload 'filedo list . --json');                                                expectWarn = $false; contain = '';                    agy = $true }
     @{ name = 'opt-out env silent';           json = (Claude-Payload 'cp -r src dst');                                                    expectWarn = $false; contain = '';                    agy = $false; envOff = '1' }
+    @{ name = 'CopyFromScreen warns';         json = (Claude-Payload 'pwsh -NoProfile -Command "$g.CopyFromScreen(0,0,0,0,$sz)"');        expectWarn = $true;  contain = 'CyrFlip.exe screenshot'; agy = $false }
+    @{ name = 'Add-Type user32 PrintWindow';  json = (Claude-Payload 'pwsh -NoProfile -Command "Add-Type -MemberDefinition ''[DllImport(\"user32.dll\")] public static extern bool PrintWindow(IntPtr h, IntPtr d, uint f);'' -Name U -Namespace W"'); expectWarn = $true; contain = 'CyrFlip.exe screenshot'; agy = $false }
+    @{ name = 'Add-Type user32 FindWindow';   json = (Claude-Payload 'pwsh -NoProfile -Command "Add-Type -MemberDefinition ''[DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string c, string t);'' -Name U -Namespace W"'); expectWarn = $true; contain = 'CyrFlip.exe window'; agy = $false }
+    @{ name = 'Add-Type user32 EnumWindows';  json = (Claude-Payload 'pwsh -NoProfile -Command "Add-Type -MemberDefinition ''[DllImport(\"user32.dll\")] public static extern bool EnumWindows(IntPtr cb, IntPtr p);'' -Name U -Namespace W"'); expectWarn = $true; contain = 'CyrFlip.exe window'; agy = $false }
+    @{ name = 'SetForegroundWindow warns';    json = (Claude-Payload 'pwsh -NoProfile -Command "[Win32]::SetForegroundWindow($h)"');      expectWarn = $true;  contain = 'CyrFlip.exe window'; agy = $false }
+    @{ name = 'ShowWindow warns';             json = (Claude-Payload 'pwsh -NoProfile -Command "[Win32]::ShowWindow($h, 9)"');            expectWarn = $true;  contain = 'CyrFlip.exe window'; agy = $false }
+    @{ name = 'MainWindowHandle warns';       json = (Claude-Payload 'pwsh -NoProfile -Command "$p.MainWindowHandle"');                   expectWarn = $true;  contain = 'CyrFlip.exe window'; agy = $false }
+    @{ name = 'System.Windows.Automation';    json = (Claude-Payload 'pwsh -NoProfile -Command "[System.Windows.Automation.AutomationElement]::RootElement"'); expectWarn = $true; contain = 'CyrFlip.exe window read'; agy = $false }
+    @{ name = 'ffmpeg gdigrab warns';         json = (Claude-Payload 'ffmpeg -f gdigrab -i desktop out.mp4');                             expectWarn = $true;  contain = 'CyrFlip.exe screenshot'; agy = $false }
+    @{ name = 'agy CopyFromScreen warns';     json = (Agy-Payload 'pwsh -NoProfile -Command "$g.CopyFromScreen(0,0,0,0,$sz)"');           expectWarn = $true;  contain = 'CyrFlip.exe screenshot'; agy = $true }
+    @{ name = 'CyrFlip screenshot silent';    json = (Claude-Payload 'CyrFlip.exe screenshot window --window-title Demo --out a.png');    expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'CyrFlip window list silent';   json = (Claude-Payload 'CyrFlip.exe window list --json');                                   expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'echo CopyFromScreen silent';   json = (Claude-Payload 'echo "CopyFromScreen"');                                            expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'rg FindWindow silent';         json = (Claude-Payload 'rg FindWindow src/');                                               expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'custom family JSON override';  json = (Claude-Payload 'fake-copy-tool a b');                                               expectWarn = $true;  contain = 'filedo custom-copy';  agy = $false; envFamilies = $customFamilies }
+    @{ name = 'missing family JSON fails open'; json = (Claude-Payload 'cp a b');                                                         expectWarn = $false; contain = '';                    agy = $false; envFamilies = $missingFamilies }
 )
 
+try {
 $results = $cases | ForEach-Object -ThrottleLimit 8 -Parallel {
     $c = $_
     $psi = [Diagnostics.ProcessStartInfo]::new($using:pwshExe)
@@ -74,6 +108,8 @@ $results = $cases | ForEach-Object -ThrottleLimit 8 -Parallel {
     $psi.Environment.Remove('SZA_HOOKS_OFF') | Out-Null
     if ($c.ContainsKey('envOff')) { $psi.Environment['SZA_NO_OWN_PROGRAMS_NUDGE'] = [string]$c.envOff }
     else { $psi.Environment.Remove('SZA_NO_OWN_PROGRAMS_NUDGE') | Out-Null }
+    if ($c.ContainsKey('envFamilies')) { $psi.Environment['SZA_OWN_PROGRAMS_FAMILIES'] = [string]$c.envFamilies }
+    else { $psi.Environment.Remove('SZA_OWN_PROGRAMS_FAMILIES') | Out-Null }
 
     $proc = [Diagnostics.Process]::Start($psi)
     $inBytes = $utf8.GetBytes([string]$c.json)
@@ -141,3 +177,7 @@ if ($failed -gt 0) {
 }
 Write-Host ("nudge-own-programs.tests: OK ({0} cases)" -f $passed) -ForegroundColor Green
 exit 0
+}
+finally {
+    if (Test-Path -LiteralPath $customFamilies) { Remove-Item -LiteralPath $customFamilies -Force -ErrorAction SilentlyContinue }
+}

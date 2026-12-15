@@ -1,0 +1,248 @@
+{
+  "schema": 1,
+  "note": "Single canon source of truth for own-programs-first step families, read by hooks/nudge-own-programs.ps1 and tools/count-own-programs.py (OWN_PROGRAMS_FIRST.md section 2). New owner programs join only through a canon ticket; projects add none.",
+  "programs": {
+    "filedo": {
+      "label": "FileDO",
+      "leaves": ["filedo"]
+    },
+    "cyrflip": {
+      "label": "CyrFlip",
+      "leaves": ["cyrflip"]
+    },
+    "fms_share_manager": {
+      "label": "Fast Media Sorter Share Manager",
+      "leaves": ["fastmediasortercompanion"]
+    }
+  },
+  "uiSkipHeads": [
+    "echo",
+    "printf",
+    "rg",
+    "grep",
+    "egrep",
+    "fgrep",
+    "git",
+    "select-string",
+    "sls",
+    "write-host",
+    "write-output"
+  ],
+  "fallbackReasonPattern": "(?i)(?:\\bno\\s+matching\\s+command\\b|\\bswitch-off\\b|\\bexit\\s*12\\b|нет\\s+подходящей\\s+команд|не\\s+запущен|(?:\\b(?:filedo|cyrflip|fastmediasortercompanion|share\\s*manager|agent-client|own[-\\s]*program|fallback)\\b|сво[ейяю]\\s+программ)[^\\n]{0,140}?(?:no\\s+matching|lacks?|missing|unsupported|not\\s+supported|refused?|switch[-\\s]*off|exit\\s*12|not\\s+running|unavailable|not\\s+installed|not\\s+found|отсутств|не\\s+поддержива|отказ|выключ|не\\s+запущ|недоступ|не\\s+установ))",
+  "throwawayScript": {
+    "extensions": [".ps1", ".py", ".js", ".mjs", ".sh", ".cmd", ".bat"],
+    "pathFragments": ["/scratchpad/", "/temp/", "/tmp/", "/scratch"],
+    "replacePattern": "(?i)(?:-replace\\b|\\.Replace\\s*\\(|\\bre\\.sub\\()",
+    "ioPattern": "(?i)(?:ReadAllText|Get-Content|\\bopen\\(|read_text|Set-Content|WriteAllText|\\bwrite_text\\b|\\.write\\()"
+  },
+  "families": [
+    {
+      "id": "copy",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:copy|cp|fastcopy|synccopy|balanced|maxcopy|smartcopy|safecopy|offload|mirror)\\b",
+      "bypassHeads": ["cp", "xcopy", "robocopy", "copy-item"],
+      "hookHint": "copy: 'filedo copy <src> <dst> [replace] --json'"
+    },
+    {
+      "id": "compare_hash",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:compare|cmp|hash|checksum|rehash|check)\\b",
+      "bypassHeads": ["sha256sum", "sha1sum", "sha512sum", "md5sum", "cksum", "get-filehash"],
+      "bypassConditional": [
+        {
+          "heads": ["certutil"],
+          "regex": "(?i)(?:^|\\s)-hashfile(?:\\s|$)"
+        }
+      ],
+      "hookHint": "checksums: 'filedo hash <path> [--expect <hex>] --json' or 'filedo compare <a> <b> --strict --by-hash --json'"
+    },
+    {
+      "id": "archive_backup",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:backup|restore|archive|secure|unsecure|reveal|fdsec)\\b",
+      "bypassHeads": ["tar", "zip", "unzip", "7z", "7za", "compress-archive", "expand-archive"],
+      "hookHint": "archives/backups: 'filedo backup' / 'filedo restore' / 'filedo secure'"
+    },
+    {
+      "id": "list_size",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:list|ls|sizes|size|du)\\b",
+      "bypassHeads": ["du", "get-childitem", "gci", "tree"],
+      "bypassConditional": [
+        {
+          "heads": ["ls"],
+          "regex": "(?:^|\\s)-[A-Za-z]*[lRSth]"
+        },
+        {
+          "heads": ["dir"],
+          "regex": "(?i)(?:^|\\s)/s(?:\\s|$)"
+        }
+      ],
+      "hookHint": "listing/sizes: 'filedo list <dir> --json' or 'filedo sizes <dir> --json'"
+    },
+    {
+      "id": "delete_move",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:delete|del|rm|move|mv|undo)\\b",
+      "bypassHeads": ["del", "rmdir", "erase", "remove-item", "mv", "move", "move-item", "ren", "rename-item"],
+      "bypassHeadsRequireArg": ["rm"],
+      "hookHint": "delete/move: 'filedo delete <target>.. --yes --json' / 'filedo move <src>.. <dst> --yes --json' (Recycle Bin + 'filedo undo')"
+    },
+    {
+      "id": "text_ops",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:replace-text|text-replace|treplace|text-info|textinfo|tinfo)\\b",
+      "bypassConditional": [
+        {
+          "heads": ["sed"],
+          "regex": "(?:^|\\s)(?:-[a-zA-Z]*i\\b|['\"]?s[/|#])"
+        },
+        {
+          "heads": ["perl"],
+          "regex": "(?:^|\\s)-[A-Za-z]*[ip]"
+        },
+        {
+          "heads": ["python", "python3", "py"],
+          "allRegex": ["(?i)\\.replace\\(", "(?i)(?:write_text|\\.write\\()"]
+        }
+      ],
+      "hookUnitWriteReplace": true,
+      "counterExtraRegex": [
+        "(?i)(?:-replace|\\.replace\\s*\\()[^;\\n]*\\|\\s*set-content\\b",
+        "(?i)\\bset-content\\b[^;\\n]*(?:-replace|\\.replace\\s*\\()",
+        "(?i)\\bwritealltext\\s*\\([^;\\n]*\\.replace\\s*\\("
+      ],
+      "hookHint": "text replacement: 'filedo replace-text <file>.. --old-file <f> --new-file <f> --json' (keeps encoding/EOL; inspect with 'filedo text-info')"
+    },
+    {
+      "id": "wait_poll",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:wait|wait-for|waitfor)\\b",
+      "bypassHeads": ["sleep", "start-sleep"],
+      "bypassConditional": [
+        {
+          "heads": ["timeout"],
+          "regex": "(?i)(?:^|\\s)/t(?:\\s|$)"
+        }
+      ],
+      "hookHint": "waiting: 'filedo wait <path> --exists|--absent|--stable|--unlocked|--contains <text> --timeout <dur> --json' or '--pid <N>'"
+    },
+    {
+      "id": "sys_query",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+query\\b",
+      "bypassHeads": [
+        "get-process",
+        "gps",
+        "get-ciminstance",
+        "get-wmiobject",
+        "gwmi",
+        "get-psdrive",
+        "get-volume",
+        "get-disk",
+        "get-pnpdevice",
+        "get-computerinfo",
+        "tasklist",
+        "wmic",
+        "systeminfo",
+        "driverquery",
+        "ps",
+        "top",
+        "df",
+        "uname",
+        "lscpu",
+        "free",
+        "uptime"
+      ],
+      "bypassConditional": [
+        {
+          "heads": ["pnputil"],
+          "regex": "(?i)(?:^|\\s)/enum-devices(?:\\s|$)"
+        }
+      ],
+      "hookHint": "system/process/drive/device queries: 'filedo query system|cpu|processes|drives|devices --json'"
+    },
+    {
+      "id": "window_find_wait",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+window\\s+(?:list|wait)\\b",
+      "bypassPatterns": ["(?i)\\b(?:MainWindowHandle|FindWindow|EnumWindows)\\b"],
+      "counterExtraRegex": ["(?i)\\bWaitForInputIdle\\b"],
+      "hookAddTypeUser32Regex": "(?i)\\b(?:FindWindow|EnumWindows)\\b",
+      "hookSkipUiHeads": true,
+      "hookHint": "windows: 'CyrFlip.exe window list|wait|read --json | Out-String'"
+    },
+    {
+      "id": "window_read",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+window\\s+read\\b",
+      "bypassPatterns": ["(?i)\\bSystem\\.Windows\\.Automation\\b"],
+      "counterExtraRegex": ["(?i)\\b(?:UIAutomationClient|GetWindowText|GetWindowRect)\\b"],
+      "hookSkipUiHeads": true,
+      "hookHint": "window texts/controls: 'CyrFlip.exe window read|list|wait --json | Out-String'"
+    },
+    {
+      "id": "window_action",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+window\\s+(?:focus|activate|show|hide|minimize|maximize|restore|move|resize|close)\\b",
+      "bypassPatterns": ["(?i)\\b(?:SetForegroundWindow|ShowWindow)\\b"],
+      "counterExtraRegex": ["(?i)\\b(?:MoveWindow|SetWindowPos|PostMessage)\\b"],
+      "hookAddTypeUser32Regex": "(?i)\\b(?:SetForegroundWindow|ShowWindow)\\b",
+      "hookSkipUiHeads": true,
+      "hookHint": "windows: 'CyrFlip.exe window list|wait|read --json | Out-String'"
+    },
+    {
+      "id": "screen_picture",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+screenshot\\b",
+      "bypassPatterns": ["(?i)\\b(?:CopyFromScreen|PrintWindow)\\b"],
+      "counterExtraRegex": ["(?i)(?:\\bscreencap\\b|\\bnircmd(?:\\.exe)?\\s+savescreenshot\\b)"],
+      "hookAddTypeUser32Regex": "(?i)\\bPrintWindow\\b",
+      "hookSkipUiHeads": true,
+      "hookHint": "screen/window picture: 'CyrFlip.exe screenshot window|full --out <file> --json | Out-String'"
+    },
+    {
+      "id": "ui_input",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:layout|text|input|keys|click|type)\\b",
+      "counterExtraRegex": ["(?i)\\b(?:SendKeys|SendInput|mouse_event|keybd_event|SetCursorPos|pyautogui|xdotool)\\b"],
+      "hookSkipUiHeads": true,
+      "hookHint": null
+    },
+    {
+      "id": "screen_recording",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+record\\b",
+      "bypassConditional": [
+        {
+          "heads": ["ffmpeg"],
+          "regex": "(?i)(?:^|\\s)-f\\s+gdigrab(?:\\s|$)"
+        }
+      ],
+      "counterExtraRegex": ["(?i)\\bscreenrecord\\b"],
+      "hookHint": "screen/window capture: 'CyrFlip.exe screenshot window|full --out <file> --json | Out-String' (log video wish in own-programs-gaps.md)"
+    },
+    {
+      "id": "picture_ops",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:image|crop|resize|diff|compare|ocr)\\b",
+      "counterExtraRegex": [
+        "(?i)(?:\\bmagick(?:\\.exe)?\\b|\\bconvert(?:\\.exe)?\\s+[^\\n]*\\.(?:png|jpe?g|bmp|webp)\\b|\\bfrom\\s+PIL\\s+import\\b|\\bPIL\\.Image\\b|\\bSystem\\.Drawing\\.Bitmap\\b)"
+      ],
+      "hookSkipUiHeads": true,
+      "hookHint": null
+    },
+    {
+      "id": "exchange_schedule",
+      "program": "fms_share_manager",
+      "ownPattern": "(?i)(?:\\bfastmediasortercompanion(?:\\.exe)?\\b|\\bagent-client[\\\\/]+cli\\.js\\b)",
+      "hookHint": null
+    },
+    {
+      "id": "file_ops",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:info|clean|wipe|vd|hist|speed|test|fill|cd|probe|recover|from)\\b|\\bfiledo(?:\\.exe)?\\s+\\S+\\s+(?:info|short|wipe|clean|speed|test|fill|cd|probe|recover)\\b",
+      "hookHint": null
+    }
+  ]
+}

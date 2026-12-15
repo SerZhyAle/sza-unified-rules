@@ -7,7 +7,7 @@ of truth; these files are concise pointers, not local copies.
 | --- | --- | --- | --- | --- |
 | `REPO-STAMP` | 0.14, draft | `rule-adoption/` | consumer and schema owner | [REPO-STAMP.md](REPO-STAMP.md) |
 | `HARNESS-PROFILE` | 0.28, draft | `rule-adoption/` | consumer and schema owner | [HARNESS-PROFILE.md](HARNESS-PROFILE.md) |
-| `REPO-LAYOUT` | 0.13, draft | `rule-adoption/` | producer and consumer | [REPO-LAYOUT.md](REPO-LAYOUT.md) |
+| `REPO-LAYOUT` | 0.14, draft | `rule-adoption/` | producer and consumer | [REPO-LAYOUT.md](REPO-LAYOUT.md) |
 | `RULE-DELIVERY` | 0.13, draft | `rule-adoption/` | producer and consumer; installed reader delivery verified | [RULE-DELIVERY.md](RULE-DELIVERY.md) |
 | `RELEASE-LEDGER` | 0.5, draft | `release-ledger/` | owner; the one writer, the probes, `pq releases` and the PQShell tab | [RELEASE-LEDGER.md](RELEASE-LEDGER.md) |
 | `CHECK-VERDICT` | 0.16, draft | `automated-checks/` | scoped test producer | [CHECK-VERDICT.md](CHECK-VERDICT.md) |

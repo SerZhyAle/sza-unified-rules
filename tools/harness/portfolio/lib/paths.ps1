@@ -32,6 +32,7 @@
 #   monitor        monitor\index.html
 #   reports        reports
 #   cmdTimings     cmd-timings.jsonl (CANONR-0429: top-level ticket command self-timings)
+#   ownPrograms    own-programs-adoption.json (CANONR-0485: dated snapshot written by count-own-programs.py)
 
 function ConvertTo-PqFullPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -144,6 +145,7 @@ function Get-PqPath {
         'monitor' { Join-Path 'monitor' 'index.html' }
         'reports' { 'reports' }
         'cmdTimings' { 'cmd-timings.jsonl' }
+        'ownPrograms' { 'own-programs-adoption.json' }
         default { throw "PqPathUnknownKind: $Kind" }
     }
     return (Join-Path $root $rel)

@@ -101,6 +101,10 @@ rule text and again after the cut; `-PluginRoot` points it at another copy of th
 plugin skill listings and eager MCP tool schemas add to the same per-request fixed prompt overhead and
 should be toggled off on demand when unused ([AI_USAGE.md](../../rules/AI_USAGE.md) §3).
 
+**Own-programs adoption** across all seven agent providers is measured by
+[count-own-programs.py](../../tools/count-own-programs.py) (per project, step family, failure rate, median/p90
+elapsed time, throwaway scripts, fallback-reason compliance, placebo split, and `--baseline` comparison).
+
 ## Step 3 - Record a baseline before changing anything
 
 Write the numbers down before the first edit, in the ticket or wherever the work is tracked. At

@@ -287,6 +287,13 @@ try {
         foreach ($pub in 'publishing/winget/app.yaml', 'publishing/msix/AppxManifest.xml', 'publishing/installer/setup.iss') {
             Assert ($paths -notcontains $pub) "buildable manifest '$pub' was falsely flagged by SZA-LAY07"
         }
+
+        # REPO-LAYOUT 0.14: the committed UI kit feed is a build input; anything else under packages/ is not.
+        $dKit = Join-Path $scratch 'r7-uikit'
+        Write-Utf8 (Join-Path $dKit 'packages/uikit/Sza.UiKit.0.10.0.nupkg') 'pkg'
+        Init-GitRepo $dKit @('packages/uikit/Sza.UiKit.0.10.0.nupkg') -NoCommit
+        $resKit = Invoke-Gate $dKit 'SZA-LAY07'
+        Assert ($resKit.code -eq 0 -and $resKit.report.findings.Count -eq 0) "packages/uikit/*.nupkg must pass SZA-LAY07; got $($resKit.report.findings | ConvertTo-Json -Compress)"
     }
 
     Test-Case '8. disk-mode SZA-CTR01 and SZA-CTR03 read pointers from dev/contracts/ without docs/contracts/' {

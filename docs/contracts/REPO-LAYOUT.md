@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `REPO-LAYOUT` |
-| Version | 0.13, draft |
+| Version | 0.14, draft |
 | Home | the shared contracts catalog, domain `rule-adoption/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **producer and consumer**: this repo states the shape in [rules/REPOSITORY_LAYOUT.md](../../rules/REPOSITORY_LAYOUT.md) and its gate is what addresses the names |
 
@@ -21,7 +21,8 @@
   `extension/store/`), and portfolio/harness glue (`.sza-canon.json`, `.sza-profile.json`, `dev/contracts/` or
   `docs/contracts/`, `dev/DOCUMENT_REGISTRY.jsonl` or `docs/DOCUMENT_REGISTRY.jsonl`, `dev/releases/` or
   `docs/releases/`, `r0..rw.*`, `scripts/harness.ps1` or `tools/harness.ps1`) stay local and gitignored;
-  buildable channel manifests (`publishing/winget/`, `publishing/msix/`, `publishing/installer/`) stay tracked.
+  buildable channel manifests (`publishing/winget/`, `publishing/msix/`, `publishing/installer/`) stay tracked, and so
+  does the committed UI kit feed `packages/uikit/*.nupkg` of a `Sza.UiKit` consumer (0.14).
   `tools/check-compliance.ps1` enforces `SZA-LAY07` (tracked local classes) and `SZA-LAY08` (legacy structural folders)
   and reads pointers from `dev/contracts/` or `docs/contracts/` on disk (`tools/tests/public-repo-contents.tests.ps1`).
   `tools/harness/temp/clean-temp.ps1` implements the 7/30/90 `temp/` archive-compress-delete lifecycle (`tools/tests/temp-clean.tests.ps1`).

@@ -1094,6 +1094,8 @@ try {
         $lay07Buckets = [ordered]@{}
         foreach ($f in $tracked) {
             $bucket = $null; $category = $null
+            # REPO-LAYOUT 0.14 rule 8: the committed UI kit feed is a build input, not a build result.
+            if ($f -cmatch '^packages/uikit/[^/]+\.nupkg$') { continue }
             if ($f -cmatch '^(CLAUDE|AGENTS|GEMINI)\.md$') {
                 $bucket = $f; $category = 'agent instructions'
             }

@@ -237,6 +237,16 @@ function Write-PqBriefDailyWatch {
     catch { return }
 }
 
+function Write-PqBriefOwnPrograms($Registry) {
+    try {
+        if (-not (Get-Command Read-PqOwnProgramsAdoption -ErrorAction SilentlyContinue)) { return }
+        $adoption = Read-PqOwnProgramsAdoption -Registry $Registry
+        if ($null -eq $adoption -or -not $adoption.present) { return }
+        foreach ($line in @(Format-PqOwnProgramsLines $adoption)) { $line }
+    }
+    catch { return }
+}
+
 function Invoke-PqBrief {
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     $read = Get-PqRegistryOrFail
@@ -268,6 +278,7 @@ function Invoke-PqBrief {
     Write-PqBriefUnbuilt $registry
     Write-PqBriefPhoneInbox
     Write-PqBriefDailyWatch
+    Write-PqBriefOwnPrograms $registry
     'Collected in {0:F2} s' -f $stopwatch.Elapsed.TotalSeconds
     return 0
 }

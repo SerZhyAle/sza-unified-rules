@@ -85,7 +85,7 @@ try {
         Assert ($j.byKind.copy.own -eq 1 -and $j.byKind.copy.bypass -eq 1) "copy counts wrong"
         Assert ($j.byKind.compare_hash.own -eq 1 -and $j.byKind.compare_hash.bypass -eq 1) "compare_hash counts wrong"
         Assert ($j.byKind.archive_backup.own -eq 0 -and $j.byKind.archive_backup.bypass -eq 1) "archive_backup counts wrong"
-        Assert ($j.byKind.screenshot.own -eq 1 -and $j.byKind.exchange_schedule.own -eq 1) "screenshot/exchange counts wrong"
+        Assert ($j.byKind.screen_picture.own -eq 1 -and $j.byKind.exchange_schedule.own -eq 1) "screen_picture/exchange counts wrong"
         Assert ($j.byAgent.claude.own -eq 1 -and $j.byAgent.claude.bypass -eq 1) "claude agent counts wrong"
         Assert ($j.byAgent.codex.own -eq 1 -and $j.byAgent.codex.bypass -eq 1) "codex agent counts wrong"
         Assert ($j.byAgent.gemini.own -eq 1 -and $j.byAgent.gemini.shellCalls -eq 2) "gemini agent counts wrong"
@@ -157,6 +157,232 @@ try {
         Assert ($j.byKind.text_ops.own -eq 2 -and $j.byKind.text_ops.bypass -eq 1) "text_ops counts wrong"
         Assert ($j.byKind.wait_poll.own -eq 1 -and $j.byKind.wait_poll.bypass -eq 1) "wait_poll counts wrong"
         Assert ($j.byKind.sys_query.own -eq 2 -and $j.byKind.sys_query.bypass -eq 2) "sys_query counts wrong"
+    }
+
+    Test-Case '5. CyrFlip 7 UI families (own CyrFlip.exe verbs beside native patterns)' {
+        $uiHome = Join-Path $scratch 'ui-home'
+        $cmds = @(
+            'CyrFlip.exe window list --json'
+            'CyrFlip.exe window wait --title Demo --json'
+            'CyrFlip.exe window read --window-pid 1234 --json'
+            'CyrFlip.exe window focus --window-pid 1234 --json'
+            'CyrFlip.exe screenshot window --window-pid 1234 --out a.png'
+            'CyrFlip.exe layout current --json'
+            'CyrFlip.exe text convert --json'
+            'CyrFlip.exe record window --out a.mp4'
+            'CyrFlip.exe image crop --in a.png --out b.png'
+            'pwsh -Command "$p.MainWindowHandle"'
+            'pwsh -Command "[System.Windows.Automation.AutomationElement]::RootElement"'
+            'pwsh -Command "[Win32]::SetForegroundWindow($h)"'
+            'pwsh -Command "$g.CopyFromScreen(0,0,0,0,$sz)"'
+            'pwsh -Command "[System.Windows.Forms.SendKeys]::SendWait(''a'')"'
+            'ffmpeg -f gdigrab -i desktop out.mp4'
+            'python -c "from PIL import Image; Image.open(''a.png'')"'
+        )
+        $lines = foreach ($c in $cmds) {
+            @{ timestamp = '2026-12-15T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
+        }
+        Write-Utf8 (Join-Path $uiHome '.claude/projects/demo/ui.jsonl') (($lines -join "`n") + "`n")
+
+        $out = (& python $counter --home $uiHome --since 2026-12-15 --until 2026-12-15 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "ui exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.totalShellCalls -eq 16) "expected 16 UI calls, got $($j.totalShellCalls)"
+        Assert ($j.totals.own -eq 9 -and $j.totals.bypass -eq 7) "expected own=9 bypass=7, got own=$($j.totals.own) bypass=$($j.totals.bypass)"
+        Assert ($j.byKind.window_find_wait.own -eq 2 -and $j.byKind.window_find_wait.bypass -eq 1) "window_find_wait counts wrong"
+        Assert ($j.byKind.window_read.own -eq 1 -and $j.byKind.window_read.bypass -eq 1) "window_read counts wrong"
+        Assert ($j.byKind.window_action.own -eq 1 -and $j.byKind.window_action.bypass -eq 1) "window_action counts wrong"
+        Assert ($j.byKind.screen_picture.own -eq 1 -and $j.byKind.screen_picture.bypass -eq 1) "screen_picture counts wrong"
+        Assert ($j.byKind.ui_input.own -eq 2 -and $j.byKind.ui_input.bypass -eq 1) "ui_input counts wrong"
+        Assert ($j.byKind.screen_recording.own -eq 1 -and $j.byKind.screen_recording.bypass -eq 1) "screen_recording counts wrong"
+        Assert ($j.byKind.picture_ops.own -eq 1 -and $j.byKind.picture_ops.bypass -eq 1) "picture_ops counts wrong"
+    }
+
+    Test-Case '6. per-project split, id deduplication, subagent tier, is_error verdict separation and median/p90 ms' {
+        $mHome = Join-Path $scratch 'metrics-home'
+        # Project Alpha (FileDo): 2 own (1 exit 2 verdict, 1 exit 0) + 1 duplicate + 1 subagent bypass (is_error exit 5)
+        $alphaMain = @(
+            '{"type":"assistant","timestamp":"2026-12-15T10:00:00.000Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"filedo compare a b --strict --by-hash"}}]}}'
+            '{"type":"user","timestamp":"2026-12-15T10:00:00.120Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Exit code 1\nDIFF"}]}}'
+            '{"type":"assistant","timestamp":"2026-12-15T10:00:00.200Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"filedo compare a b --strict --by-hash"}}]}}'
+            '{"type":"assistant","timestamp":"2026-12-15T10:01:00.000Z","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"filedo copy a b"}}]}}'
+            '{"type":"user","timestamp":"2026-12-15T10:01:00.300Z","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":false,"content":"OK"}]}}'
+            '{"type":"assistant","timestamp":"2026-12-15T10:02:00.000Z","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"filedo query invalid"}}]}}'
+            '{"type":"user","timestamp":"2026-12-15T10:02:00.500Z","message":{"content":[{"type":"tool_result","tool_use_id":"t3","is_error":true,"content":"Exit code 10\nbad option"}]}}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $mHome '.claude/projects/P--WINDOWS-FileDo/s1.jsonl') ($alphaMain + "`n")
+
+        $alphaSub = @(
+            '{"type":"assistant","timestamp":"2026-12-15T10:03:00.000Z","message":{"content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"cp x y"}}]}}'
+            '{"type":"user","timestamp":"2026-12-15T10:03:00.400Z","message":{"content":[{"type":"tool_result","tool_use_id":"t4","is_error":true,"content":"Exit code 1\nmissing"}]}}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $mHome '.claude/projects/P--WINDOWS-FileDo/subagents/sub1.jsonl') ($alphaSub + "`n")
+
+        # Project Beta (CyrFlip): 0 own, 1 bypass
+        $betaMain = '{"type":"assistant","timestamp":"2026-12-15T11:00:00.000Z","message":{"content":[{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"sha256sum app.zip"}}]}}'
+        Write-Utf8 (Join-Path $mHome '.claude/projects/P--WINDOWS-CyrFlip/s2.jsonl') ($betaMain + "`n")
+
+        $out = (& python $counter --home $mHome --agents claude --since 2026-12-15 --until 2026-12-15 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "metrics exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.duplicateCallsDropped -eq 1) "expected 1 duplicate dropped, got $($j.duplicateCallsDropped)"
+        Assert ($j.tiers.main -eq 4 -and $j.tiers.subagent -eq 1) "tiers mismatch: main=$($j.tiers.main) sub=$($j.tiers.subagent)"
+        Assert ($j.totals.ways.own.calls -eq 3 -and $j.totals.ways.own.fail -eq 2 -and $j.totals.ways.own.failWithoutVerdict -eq 1) "own fail/verdict mismatch"
+        Assert ($j.totals.ways.own.medianMs -eq 300.0 -and $j.totals.ways.own.p90Ms -eq 500.0) "own timing mismatch: med=$($j.totals.ways.own.medianMs) p90=$($j.totals.ways.own.p90Ms)"
+        Assert ($j.totals.ways.bypass.calls -eq 2 -and $j.totals.ways.bypass.fail -eq 1 -and $j.totals.ways.bypass.medianMs -eq 400.0) "bypass stats mismatch"
+        Assert ($j.byProject.FileDo.own -eq 3 -and $j.byProject.FileDo.bypass -eq 1 -and $j.byProject.FileDo.sharePct -eq 75.0) "FileDo project counts wrong"
+        Assert ($j.byProject.CyrFlip.own -eq 0 -and $j.byProject.CyrFlip.bypass -eq 1 -and $j.byProject.CyrFlip.sharePct -eq 0.0) "CyrFlip project counts wrong"
+    }
+
+    Test-Case '7. throwaway scripts total and text-edit-only subset, ignoring src scripts' {
+        $twHome = Join-Path $scratch 'tw-home'
+        $lines = @(
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'w1'; name = 'Write'; input = @{ file_path = 'P:/WEB/demo/temp/fix.ps1'; content = '(Get-Content a.txt) -replace "x","y" | Set-Content a.txt' } }) } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:01:00Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'w2'; name = 'Write'; input = @{ file_path = 'P:/WEB/demo/scratchpad/probe.py'; content = 'print(1 + 2)' } }) } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:02:00Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'w3'; name = 'Write'; input = @{ file_path = 'P:/WEB/demo/src/app.py'; content = 'x.replace("a","b"); open("f").write(x)' } }) } } | ConvertTo-Json -Compress -Depth 6
+        ) -join "`n"
+        Write-Utf8 (Join-Path $twHome '.claude/projects/P--WEB-demo/tw.jsonl') ($lines + "`n")
+        $out = (& python $counter --home $twHome --agents claude --since 2026-12-15 --until 2026-12-15 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "throwaway exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.totals.throwawayScripts.total -eq 2 -and $j.totals.throwawayScripts.textEditOnly -eq 1) "throwaway totals wrong: $($j.totals.throwawayScripts | ConvertTo-Json -Compress)"
+        Assert ($j.byProject.demo.throwawayScripts.total -eq 2 -and $j.byProject.demo.throwawayScripts.textEditOnly -eq 1) "project throwaway counts wrong"
+    }
+
+    Test-Case '8. fallback-reason compliance (same-msg, pre-turn, post-call, missing, and unrelated prose)' {
+        $fbHome = Join-Path $scratch 'fb-home'
+        $lines = @(
+            # 1) Same assistant message states fallback reason
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:00:00Z'; message = @{ content = @(
+                @{ type = 'text'; text = 'Fallback to robocopy: FileDO lacks no matching command for this UNC flag.' }
+                @{ type = 'tool_use'; id = 'fb1'; name = 'Bash'; input = @{ command = 'robocopy src dst' } }
+            ) } } | ConvertTo-Json -Compress -Depth 6
+            # 2) Preceding assistant text in same turn states reason
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:01:00Z'; message = @{ content = @(@{ type = 'text'; text = 'CyrFlip exit 12 switch-off, falling back to native screenshot.' }) } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:01:05Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'fb2'; name = 'Bash'; input = @{ command = 'pwsh -Command "$g.CopyFromScreen(0,0,0,0,$s)"' } }) } } | ConvertTo-Json -Compress -Depth 6
+            # 3) New user prompt resets turn, call has no reason before, then post-call assistant message supplies reason
+            @{ type = 'user'; timestamp = '2026-12-15T10:02:00Z'; message = @{ content = 'next step' } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:02:10Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'fb3'; name = 'Bash'; input = @{ command = 'tasklist' } }) } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:02:20Z'; message = @{ content = @(@{ type = 'text'; text = 'Used tasklist because FileDO is not running on this runner.' }) } } | ConvertTo-Json -Compress -Depth 6
+            # 4) Missing reason (bare call after user prompt)
+            @{ type = 'user'; timestamp = '2026-12-15T10:03:00Z'; message = @{ content = 'do copy' } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:03:10Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'fb4'; name = 'Bash'; input = @{ command = 'cp a b' } }) } } | ConvertTo-Json -Compress -Depth 6
+            # 5) Unrelated "not found" prose without own-program anchor must count as missing
+            @{ type = 'user'; timestamp = '2026-12-15T10:04:00Z'; message = @{ content = 'check hash' } } | ConvertTo-Json -Compress -Depth 6
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:04:10Z'; message = @{ content = @(
+                @{ type = 'text'; text = 'The config file was not found, checking hash.' }
+                @{ type = 'tool_use'; id = 'fb5'; name = 'Bash'; input = @{ command = 'sha256sum a.zip' } }
+            ) } } | ConvertTo-Json -Compress -Depth 6
+        ) -join "`n"
+        Write-Utf8 (Join-Path $fbHome '.claude/projects/demo/fb.jsonl') ($lines + "`n")
+        $out = (& python $counter --home $fbHome --agents claude --since 2026-12-15 --until 2026-12-15 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "fb exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.totals.bypass -eq 5) "expected 5 bypass calls, got $($j.totals.bypass)"
+        Assert ($j.totals.fallbackReason.present -eq 3 -and $j.totals.fallbackReason.missing -eq 2) "fallback reason counts wrong: $($j.totals.fallbackReason | ConvertTo-Json -Compress)"
+    }
+
+    Test-Case '9. placebo split, --baseline comparison and privacy invariant' {
+        $plHome = Join-Path $scratch 'pl-home'
+        $baseLines = @(
+            '{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","message":{"content":[{"type":"tool_use","id":"p1","name":"Bash","input":{"command":"cp a b # SECRET_MARKER_XYZ"}}]}}'
+            '{"type":"assistant","timestamp":"2026-12-05T10:00:00Z","message":{"content":[{"type":"tool_use","id":"p2","name":"Bash","input":{"command":"filedo copy a b"}}]}}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $plHome '.claude/projects/demo/base.jsonl') ($baseLines + "`n")
+        $baseJson = Join-Path $scratch 'baseline.json'
+        $outB = (& python $counter --home $plHome --agents claude --since 2026-12-01 --until 2026-12-07 --placebo-split 2026-12-04T00:00 --out $baseJson --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "baseline run failed: $outB"
+        Assert ($outB -notmatch 'SECRET_MARKER_XYZ') "privacy leak in baseline JSON"
+        $jb = $outB | ConvertFrom-Json
+        Assert ($jb.placebo.half1.sharePct -eq 0.0 -and $jb.placebo.half2.sharePct -eq 100.0 -and $jb.placebo.driftPoints -eq 100.0) "placebo mismatch"
+
+        $curLines = '{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"filedo copy x y"}}]}}'
+        Write-Utf8 (Join-Path $plHome '.claude/projects/demo/cur.jsonl') ($curLines + "`n")
+        $outC = (& python $counter --home $plHome --agents claude --since 2026-12-15 --until 2026-12-15 --baseline $baseJson --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "compare run failed: $outC"
+        $jc = $outC | ConvertFrom-Json
+        Assert ($jc.baselineComparison.deltaSharePoints -eq 50.0 -and -not $jc.baselineComparison.exceedsPlacebo -and $jc.baselineComparison.isPartialWindow -and $jc.baselineComparison.verdict -eq 'indistinguishable-from-drift') "baselineComparison wrong: $($jc.baselineComparison | ConvertTo-Json -Compress)"
+    }
+
+    Test-Case '10. --families override changes classification and bad inputs exit 2' {
+        $famHome = Join-Path $scratch 'fam-home'
+        $line = '{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"content":[{"type":"tool_use","id":"x1","name":"Bash","input":{"command":"custom-bypass foo"}}]}}'
+        Write-Utf8 (Join-Path $famHome '.claude/projects/demo/x.jsonl') ($line + "`n")
+        $customFam = Join-Path $scratch 'custom-families.json'
+        $famJson = '{"schema":1,"families":[{"id":"custom_step","program":"filedo","ownPattern":"(?i)\\bfiledo\\s+custom\\b","bypassHeads":["custom-bypass"]}]}'
+        Write-Utf8 $customFam $famJson
+
+        $out = (& python $counter --home $famHome --agents claude --since 2026-12-15 --until 2026-12-15 --families $customFam --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "custom families exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.byKind.custom_step.bypass -eq 1 -and $j.totals.bypass -eq 1) "custom family override did not classify"
+
+        $null = & python $counter --home $famHome --families (Join-Path $scratch 'missing-fam.json') 2>&1
+        Assert ($LASTEXITCODE -eq 2) "expected exit 2 on missing --families"
+        $null = & python $counter --home $famHome --baseline (Join-Path $scratch 'missing-base.json') 2>&1
+        Assert ($LASTEXITCODE -eq 2) "expected exit 2 on missing --baseline"
+    }
+
+    Test-Case '11. --write-portfolio feeds pq status and pq brief without scanning transcripts (zero-adoption first)' {
+        $pqRoot = Join-Path $scratch 'pq-root'
+        $repoA = Join-Path $scratch 'repos/RepoAlpha'
+        $repoB = Join-Path $scratch 'repos/RepoBeta'
+        $null = New-Item -ItemType Directory -Path $pqRoot, $repoA, $repoB -Force
+        Write-Utf8 (Join-Path $repoA '.sza-profile.json') '{}'
+        Write-Utf8 (Join-Path $repoB '.sza-profile.json') '{}'
+        $regObj = @{
+            schema = 1
+            maxWorkers = 1
+            repos = @(
+                @{ key = 'alpha'; path = $repoA; enabled = $true; rank = 10; hold = $false; maxWorkers = 1; permissionMode = 'dontAsk' },
+                @{ key = 'beta';  path = $repoB; enabled = $true; rank = 20; hold = $false; maxWorkers = 1; permissionMode = 'dontAsk' }
+            )
+            agents = @()
+        } | ConvertTo-Json -Depth 6
+        Write-Utf8 (Join-Path $pqRoot 'repos.json') $regObj
+
+        $pHome = Join-Path $scratch 'pq-home'
+        $aLines = '{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"content":[{"type":"tool_use","id":"a1","name":"Bash","input":{"command":"filedo copy a b"}}]}}'
+        $bLines = '{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cp a b"}}]}}'
+        Write-Utf8 (Join-Path $pHome '.claude/projects/P--WINDOWS-RepoAlpha/s.jsonl') ($aLines + "`n")
+        Write-Utf8 (Join-Path $pHome '.claude/projects/P--WINDOWS-RepoBeta/s.jsonl') ($bLines + "`n")
+
+        $savedPqRoot = $env:SZA_PORTFOLIO_ROOT
+        try {
+            $env:SZA_PORTFOLIO_ROOT = $pqRoot
+            $pqScript = Join-Path $repoRoot 'tools/harness/portfolio/pq.ps1'
+
+            # Absent snapshot -> fail open, no extra lines, JSON present=false
+            $stAbsent = (& pwsh -NoProfile -File $pqScript status -Json 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "pq status absent snapshot exit $LASTEXITCODE : $stAbsent"
+            $jAbsent = $stAbsent | ConvertFrom-Json
+            Assert ($jAbsent.ownPrograms.present -eq $false) "absent snapshot should report present=false"
+
+            # Write snapshot via counter
+            $wOut = (& python $counter --home $pHome --agents claude --since 2026-12-15 --until 2026-12-15 --write-portfolio --json 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "write-portfolio exit $LASTEXITCODE : $wOut"
+            Assert (Test-Path -LiteralPath (Join-Path $pqRoot 'own-programs-adoption.json')) "snapshot file not written"
+
+            $stText = (& pwsh -NoProfile -File $pqScript status 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "pq status text exit $LASTEXITCODE : $stText"
+            Assert ($stText -match 'Own-programs adoption \(\d{4}-\d{2}-\d{2}, 2026-12-15\.\.2026-12-15\): 50\.0% \(1/2, missing reason 1\)') "pq status missing adoption headline: $stText"
+            Assert ($stText -match 'by project: beta 0(\.0)?% \(0/1\), alpha 100(\.0)?% \(1/1\)') "pq status should list zero-adoption beta first: $stText"
+            Assert ($stText -match '(?m)^waiting for you:.*-> pq inbox\s*$') "pq status must still end with waiting line: $stText"
+
+            $brText = (& pwsh -NoProfile -File $pqScript brief 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "pq brief exit $LASTEXITCODE : $brText"
+            Assert ($brText -match 'Own-programs adoption \(.*50\.0% \(1/2, missing reason 1\)') "pq brief missing adoption headline: $brText"
+
+            # Corrupt snapshot fails open
+            Write-Utf8 (Join-Path $pqRoot 'own-programs-adoption.json') '{not valid json'
+            $stCorrupt = (& pwsh -NoProfile -File $pqScript status -Json 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "pq status corrupt snapshot exit $LASTEXITCODE : $stCorrupt"
+            Assert (($stCorrupt | ConvertFrom-Json).ownPrograms.present -eq $false) "corrupt snapshot should fail open"
+        }
+        finally {
+            if ($null -eq $savedPqRoot) { Remove-Item Env:SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue }
+            else { $env:SZA_PORTFOLIO_ROOT = $savedPqRoot }
+        }
     }
 }
 finally {

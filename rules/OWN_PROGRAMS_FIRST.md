@@ -7,7 +7,12 @@ waiting for the owner's approval.
 ## 1. Order of choice
 
 1. **Owner's program first.** Prefer the installed release CLI of the owner's product over system commands,
-   window automation or one-off scripts. Never run an in-development build for routine work in other projects.
+   window automation or one-off scripts: FileDO for files, disks and system facts; Fast Media Sorter Share Manager
+   for devices, the exchange and schedules; CyrFlip for the screen, windows and pictures - screen and window
+   pictures, the list of windows, waiting for a window, reading a window's texts and controls, keyboard layout
+   and text conversion. Boundary: processes and files stay FileDO's (`filedo query processes`, `filedo wait --pid`,
+   `filedo hash` of a picture file); windows, controls and pixels are CyrFlip's. Never run an in-development build
+   for routine work in other projects.
 2. **Fallback with one-line reason.** When the program has no matching command, refuses, or is not running,
    finish the step with the usual tool and state which of those three applied in one line. Nothing is blocked.
 3. **Owner switches stay off.** Never enable a permission, grant or command switch (`setup allow-commands`,
@@ -41,19 +46,31 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Backup / restore / sealed files / duplicates / read check | `filedo help` | Target-first, `fdsec`, `vd` and `query` families; every operation accepts `--json` (and `--events <file>` streams structured lines) |
 | Backup schedule and journal | `FastMediaSorterCompanion.exe schedule list --json \| Out-String` (`schedule history`) | Pipe through `Out-String` in PowerShell (window executable drops stdout/exit code if unpiped); works with no manager running |
 | Exchange state and clipboard | `FastMediaSorterCompanion.exe exchange status --json \| Out-String` (`clipboard send`) | Same pipe rule; read JSON payload; `clipboard send` requires the owner's switch |
-| Picture of a window or screen | `CyrFlip.exe screenshot window\|full --out <file>` | Exit 0 and file written at `--out` |
+| List, wait for, or read a window | `CyrFlip.exe window list\|wait\|read --json \| Out-String` | Exit 0 and one JSON line (window list, matched window, or texts and controls); run `CyrFlip.exe commands --json \| Out-String` to check `cliVersion` and available verbs |
+| Picture of one window or control | `CyrFlip.exe screenshot window --window-pid <N>\|--window-title <t> [--covered] [--control <id>] --out <file> --json \| Out-String` | Exit 0 and image written at `--out`; `--covered` and `--control` require command set 1.8+ (`cliVersion`) |
+| Full-screen picture | `CyrFlip.exe screenshot full --out <file> [--delay-ms <N>] --json \| Out-String` | Exit 0 and image written at `--out` |
+| Keyboard layout facts | `CyrFlip.exe layout current\|list --json \| Out-String` | Exit 0 and active or installed keyboard layouts in JSON |
+| Layout conversion and case flip | `CyrFlip.exe text convert\|flip-case --json \| Out-String` | Exit 0 and converted text in JSON |
 | Remote devices | `node <agent-client>/cli.js status\|targets\|commands\|run` | Works once enrolled with the owner's pairing code; also available as an MCP server (see §5) |
 
 To see every registered product's commands and operation families across the portfolio, run
 `tools/harness/portfolio/app-commands-list.ps1` (see the [app-commands](../skills/app-commands/SKILL.md) skill).
 
+The shared machine-readable family table [own-programs-families.json](../tools/own-programs-families.json) is the
+single source of truth for step families and the native patterns they replace, read by both
+`hooks/nudge-own-programs.ps1` and `tools/count-own-programs.py`. A new owner program joins only through a canon
+ticket; individual projects add no entries to it.
+
 Finalized FileDO CLI set (`FILEDO-0304`, `FILEDO-0306`..`FILEDO-0333`):
 - Live in installed build `2612141256`: `hash` (single file and recursive folder), `copy`/`fastcopy`/`synccopy`/`balanced`/`maxcopy`/`smartcopy`/`safecopy`, `compare --strict --by-hash`, `list`, `sizes`, `delete`, `move`, `undo`, `replace-text`, `text-info`, `wait`, `query system|cpu|processes|drives|devices|git`, `backup`, `restore`, `commands --json`, `version --json`, `nohist`, `--json`.
 - Shipped in FileDO source (available via `filedo commands --json` once the next FileDO build deploys): extended timing/artifacts/undo/next-step JSON hints, `--turbo`/`--background`/`--verified`, `--dry-run`/`apply`, `--retry` with lock-holder diagnostics, universal `undo` extensions, `--atomic` fail-fast batch, `--on-conflict`, execution guardrails, `--resume` checkpoints, `--receipt`/`receipt`, `archive`, `chain`, `offload`, `select`, `mirror`, `cd` prefer-folder/archive-before-delete, and `vd run`.
 
-Operational traps discovered during script migration:
+Operational traps discovered during script migration and live CLI use:
 - **Probe `nohist` per operation:** run `filedo commands --json` once per process and pass `nohist` only on operations whose `options` list includes `nohist` (`query` and `vd` reject `nohist` with exit 10).
 - **Archive root prefix:** `filedo backup <dir> to <zip>` packs folder contents at the archive root (`root` applies only to drive/share roots); keep a native zip fallback whenever `<dir>/` must be preserved as the top-level prefix inside the archive.
+- **CyrFlip is a window program:** read the exit code through `--result <file>` or `Start-Process -Wait -PassThru` (in PowerShell `& CyrFlip.exe <verb> --json | Out-String` also returns the line). Run `CyrFlip.exe commands --json | Out-String` to see which verbs the installed copy provides (`cliVersion`), just like `filedo commands --json`.
+- **Never run bare `CyrFlip.exe` to probe:** launching it with no arguments starts the program itself (a tray icon on the owner's screen).
+- **CyrFlip exit 12 (`switch-off`) and exit 2:** exit 12 means the owner's switch "let other programs ask CyrFlip .." on the General page is off - treat it as "refused" (§1 item 2), fall back with the one-line reason, and never turn the switch on (§1 item 3). Exit 2 means the running copy is older than the requested command.
 
 ## 3. What stays with other tools
 
@@ -68,6 +85,7 @@ usability friction, record it in the shared gap list (`~/.claude/memory/own-prog
 program: step, count, fallback used, ticket/status):
 
 - Log the exact command, exit code, and output/error, and state a concrete recommended FileDO (or product) fix.
+- **CyrFlip "Wished command" column:** the CyrFlip table in `~/.claude/memory/own-programs-gaps.md` carries an extra column `Wished command` (`Step | Count | Fallback used | Wished command | Ticket / status`). Every fallback for a screen, window, input or picture step names the command the agent would have used; this column is the standing agent survey read by CyrFlip consolidation.
 - First time a missing capability is met: add a row (count 1) or increment an existing row. One missing feature
   met once does not become a ticket.
 - When the same missing capability is met repeatedly (3 or more times): check for an open ticket first; if none
@@ -99,13 +117,17 @@ support MCP can additionally connect the agent-client as a stdio MCP server once
 
 ## 6. Measuring compliance and reminders
 
-- **Reminder hook:** `hooks/nudge-own-programs.ps1` emits a non-blocking one-line reminder on Bash calls
-  that copy files, list folders or measure sizes, compute checksums, delete or move files, handle archives,
-  replace text in place, run sleep-and-poll loops, or query system/process/drive/device facts with system tools.
+- **Reminder hook:** `hooks/nudge-own-programs.ps1` reads [own-programs-families.json](../tools/own-programs-families.json)
+  and emits a non-blocking one-line reminder on Bash calls matching a covered FileDO or CyrFlip family.
   It never refuses a command (escape hatch: `SZA_HOOKS_OFF=1` or `SZA_NO_OWN_PROGRAMS_NUDGE=1`).
-- **Count across agents:** run `python tools/count-own-programs.py --days 7` (or `--since YYYY-MM-DD`,
-  `--json`) to report own-program vs system-tool calls by step kind and by agent across Claude Code, Codex,
-  Gemini/Antigravity, Vibe, Copilot, Cline and ZCode transcripts.
+- **Count across agents and report to portfolio status:** run `python tools/count-own-programs.py --days 7`
+  (or `--since YYYY-MM-DD`, `--placebo-split`, `--baseline <json>`, `--write-portfolio`, `--json`) to report
+  own-program vs native calls across Claude Code, Codex, Gemini/Antigravity, Vibe, Copilot, Cline and ZCode
+  transcripts by step kind, agent and project (including CyrFlip's seven UI families). It tracks hard failure
+  rate (`is_error`, separating FileDO exit 1/2 verdicts), median/p90 elapsed time per way, throwaway scripts,
+  and how often covered native calls omit the one-line fallback reason of §1 item 2. With `--write-portfolio`
+  it writes a dated `own-programs-adoption.json` snapshot in the portfolio root; `pq status` and `pq brief`
+  read that dated snapshot (listing zero-adoption projects first) and never scan transcripts themselves.
 
 ## 7. Phone-ask safety and rollout
 

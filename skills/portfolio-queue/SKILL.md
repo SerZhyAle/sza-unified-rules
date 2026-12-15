@@ -44,8 +44,8 @@ action when they ask for it.
 
 | The owner asks | Run |
 | --- | --- |
-| what is the overall development environment status, what can I do from chat | `pq brief` |
-| what are the robots doing, is anything running | `pq status` (workers, stop files, pause, today's outcomes, the next ticket) |
+| what is the overall development environment status, what can I do from chat | `pq brief` (plus the dated own-programs adoption snapshot when present) |
+| what are the robots doing, is anything running | `pq status` (workers, stop files, pause, today's outcomes, the next ticket, dated own-programs adoption snapshot) |
 | what is the agent of that pass doing right now | `pq tail <key:id>` (Claude passes only; it follows until the pass ends - run it with a time limit or hand the command to the owner) |
 | why does the robot not take ticket X / why is a project idle | `pq dry-run` (the order and the rule behind each pick, what is skipped and why), then `pq trace <key:id>` (every event of that ticket), then the worker's own line: `occupied` (a session of the owner's is live there), `waits for the build resource`, `waits on <key:id>` (a blocker in another repository), a dropped ticket (it did not move; it returns when its status, `updated` or spec changes), `hold` in either file |
 | what did the robots do this week, what went wrong | `pq report -Days 7`, `pq problems` (open findings with the events behind them) |

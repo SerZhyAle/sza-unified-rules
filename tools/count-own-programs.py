@@ -1,15 +1,24 @@
 """Count own-program vs system-tool shell calls across all portfolio agents.
 
 Reads shell/command tool calls from session transcripts of Claude Code, Codex,
-Gemini/Antigravity, Vibe, Copilot, Cline and ZCode over a date window and
-reports own-program share by step kind and by agent (CANONR-0427).
+Gemini/Antigravity, Vibe, Copilot, Cline and ZCode over a date window, loads
+step-family rules from tools/own-programs-families.json, and reports
+own-program adoption by step kind, agent and project, along with hard failure
+rates, elapsed timing (median/p90), throwaway scripts, fallback-reason
+compliance (OWN_PROGRAMS_FIRST.md section 1 item 2), placebo split, and
+optional baseline comparison (CANONR-0427, CANONR-0485, CANONR-0486).
 
 Usage:
     python tools/count-own-programs.py [--days 7] [--since YYYY-MM-DD]
                                        [--until YYYY-MM-DD] [--home <dir>]
-                                       [--agents claude,codex,...] [--json]
+                                       [--agents claude,codex,...]
+                                       [--families <json>]
+                                       [--placebo-split YYYY-MM-DD[THH:MM]]
+                                       [--baseline <adoption.json>]
+                                       [--out <json>] [--write-portfolio]
+                                       [--json]
 
-Exit codes: 0 report written; 2 invalid arguments or missing home directory.
+Exit codes: 0 report written; 2 invalid arguments, missing home, or bad input file.
 """
 import argparse
 import datetime
@@ -19,90 +28,116 @@ import re
 import sys
 
 ALL_AGENTS = ("claude", "codex", "gemini", "vibe", "copilot", "cline", "zcode")
-
-STEP_KINDS = (
-    "copy",
-    "compare_hash",
-    "archive_backup",
-    "list_size",
-    "delete_move",
-    "text_ops",
-    "wait_poll",
-    "sys_query",
-    "screenshot",
-    "exchange_schedule",
-    "file_ops",
-)
-
-OWN_PATTERNS = {
-    "copy": re.compile(
-        r"(?i)\bfiledo(?:\.exe)?\s+(?:copy|cp|fastcopy|synccopy|balanced|maxcopy|smartcopy|safecopy)\b"
-    ),
-    "compare_hash": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:compare|cmp|hash|checksum|rehash|check)\b"),
-    "archive_backup": re.compile(
-        r"(?i)\bfiledo(?:\.exe)?\s+(?:backup|restore|secure|unsecure|reveal|fdsec)\b"
-    ),
-    "list_size": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:list|ls|sizes|size|du)\b"),
-    "delete_move": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:delete|del|rm|move|mv|undo)\b"),
-    "text_ops": re.compile(
-        r"(?i)\bfiledo(?:\.exe)?\s+(?:replace-text|text-replace|treplace|text-info|textinfo|tinfo)\b"
-    ),
-    "wait_poll": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+(?:wait|wait-for|waitfor)\b"),
-    "sys_query": re.compile(r"(?i)\bfiledo(?:\.exe)?\s+query\b"),
-    "screenshot": re.compile(r"(?i)\bcyrflip(?:\.exe)?\s+screenshot\b"),
-    "exchange_schedule": re.compile(
-        r"(?i)(?:\bfastmediasortercompanion(?:\.exe)?\b|\bagent-client[\\/]+cli\.js\b)"
-    ),
-    "file_ops": re.compile(
-        r"(?i)\bfiledo(?:\.exe)?\s+(?:info|clean|wipe|vd|hist|speed|test|fill|cd|probe|recover|from)\b"
-        r"|\bfiledo(?:\.exe)?\s+\S+\s+(?:info|short|wipe|clean|speed|test|fill|cd|probe|recover)\b"
-    ),
-}
-
 _HEAD = r"(?:^|[;&|\n(]\s*|-(?:c|command)\s+['\"]\s*)"
 
-BYPASS_PATTERNS = {
-    "copy": re.compile(rf"(?i){_HEAD}(?:cp|copy-item|robocopy|xcopy)(?:\.exe)?(?:\s|$)"),
-    "compare_hash": re.compile(
-        rf"(?i){_HEAD}(?:get-filehash|sha256sum|sha1sum|sha512sum|md5sum|cksum)(?:\.exe)?(?:\s|$)"
-        r"|\bcertutil(?:\.exe)?\b[^;&|\n]*-hashfile\b"
-    ),
-    "archive_backup": re.compile(
-        rf"(?i){_HEAD}(?:compress-archive|expand-archive|tar|zip|unzip|7z|7za)(?:\.exe)?(?:\s|$)"
-    ),
-    "list_size": re.compile(
-        rf"(?i){_HEAD}(?:du|get-childitem|gci|tree)(?:\.exe)?(?:\s|$)"
-        rf"|{_HEAD}ls\s+-[a-zA-Z]*[lRSth]"
-        rf"|{_HEAD}dir\s+/s\b"
-    ),
-    "delete_move": re.compile(
-        rf"(?i){_HEAD}(?:remove-item|move-item|rename-item|rmdir|del|erase|mv)(?:\.exe)?(?:\s|$)"
-        rf"|{_HEAD}rm(?:\.exe)?\s+"
-    ),
-    "text_ops": re.compile(
-        rf"(?i){_HEAD}sed(?:\.exe)?\s+(?:-[a-zA-Z]*i\b|['\"]?s[/|#])"
-        rf"|{_HEAD}perl(?:\.exe)?\s+-[a-zA-Z]*[ip]"
-        r"|(?:-replace|\.replace\s*\()[^;\n]*\|\s*set-content\b"
-        r"|\bset-content\b[^;\n]*(?:-replace|\.replace\s*\()"
-        r"|\bwritealltext\s*\([^;\n]*\.replace\s*\("
-    ),
-    "wait_poll": re.compile(
-        rf"(?i){_HEAD}(?:sleep|start-sleep)(?:\.exe)?(?:\s|$)|{_HEAD}timeout(?:\.exe)?\s+/t\b"
-    ),
-    "sys_query": re.compile(
-        rf"(?i){_HEAD}(?:get-process|gps|get-ciminstance|get-wmiobject|gwmi|get-psdrive|get-volume|"
-        r"get-disk|get-pnpdevice|get-computerinfo|tasklist|wmic|systeminfo|driverquery|ps|top|df|"
-        r"uname|lscpu|free|uptime)(?:\.exe)?(?:\s|$)"
-    ),
-    "screenshot": re.compile(r"(?i)(?:copyfromscreen|\bscreencap\b|\bnircmd(?:\.exe)?\s+savescreenshot\b)"),
-}
-
 CODEX_CMD_RE = re.compile(r"""cmd\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")
+EXIT_CODE_RE = re.compile(r"(?im)(?:^|\b)(?:exit\s+code|process\s+exited\s+with\s+code)[:\s]+(\d+)\b")
+
+
+def default_families_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "own-programs-families.json")
+
+
+def load_families_config(path):
+    """Load and validate the shared canon family table JSON."""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ValueError(f"cannot load families table '{path}': {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("families"), list):
+        raise ValueError(f"invalid families table '{path}': missing 'families' array")
+
+    step_kinds = []
+    own_patterns = {}
+    bypass_specs = {}
+    for fam in data["families"]:
+        if not isinstance(fam, dict) or not fam.get("id"):
+            raise ValueError(f"invalid family entry in '{path}'")
+        fid = str(fam["id"])
+        step_kinds.append(fid)
+        if fam.get("ownPattern"):
+            own_patterns[fid] = re.compile(fam["ownPattern"])
+
+        head_regexes = []
+        if fam.get("bypassHeads"):
+            alts = "|".join(re.escape(h) for h in fam["bypassHeads"])
+            head_regexes.append(re.compile(rf"(?i){_HEAD}(?:{alts})(?:\.exe)?(?:\s|$)"))
+        if fam.get("bypassHeadsRequireArg"):
+            alts = "|".join(re.escape(h) for h in fam["bypassHeadsRequireArg"])
+            head_regexes.append(re.compile(rf"(?i){_HEAD}(?:{alts})(?:\.exe)?\s+"))
+
+        conditionals = []
+        for cond in fam.get("bypassConditional") or []:
+            c_heads = "|".join(re.escape(h) for h in (cond.get("heads") or []))
+            if not c_heads:
+                continue
+            head_rx = re.compile(rf"(?i){_HEAD}(?:{c_heads})(?:\.exe)?(?=\s|$)([^;&|\n]*)")
+            if cond.get("regex"):
+                cond_rxs = [re.compile(cond["regex"])]
+            elif cond.get("allRegex"):
+                cond_rxs = [re.compile(p) for p in cond["allRegex"]]
+            else:
+                cond_rxs = []
+            conditionals.append((head_rx, cond_rxs))
+
+        extra_regexes = [re.compile(p) for p in (fam.get("bypassPatterns") or [])]
+        extra_regexes.extend(re.compile(p) for p in (fam.get("counterExtraRegex") or []))
+        bypass_specs[fid] = {
+            "program": fam.get("program", "filedo"),
+            "headRegexes": head_regexes,
+            "conditionals": conditionals,
+            "extraRegexes": extra_regexes,
+        }
+
+    reason_pat = data.get("fallbackReasonPattern")
+    fallback_rx = re.compile(reason_pat) if reason_pat else None
+
+    ts_cfg = data.get("throwawayScript") or {}
+    throwaway = {
+        "extensions": tuple(e.lower() for e in (ts_cfg.get("extensions") or ())),
+        "pathFragments": tuple(f.lower() for f in (ts_cfg.get("pathFragments") or ())),
+        "replaceRx": re.compile(ts_cfg["replacePattern"]) if ts_cfg.get("replacePattern") else None,
+        "ioRx": re.compile(ts_cfg["ioPattern"]) if ts_cfg.get("ioPattern") else None,
+    }
+
+    return {
+        "stepKinds": tuple(step_kinds),
+        "ownPatterns": own_patterns,
+        "bypassSpecs": bypass_specs,
+        "fallbackRx": fallback_rx,
+        "throwaway": throwaway,
+    }
 
 
 def parse_date(value):
     try:
         return datetime.datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def parse_datetime_local(value):
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.datetime.strptime(value, fmt)
+            return dt
+        except ValueError:
+            continue
+    return None
+
+
+def parse_iso_timestamp(ts_str):
+    if not ts_str or not isinstance(ts_str, str):
+        return None
+    s = ts_str.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc)
     except ValueError:
         return None
 
@@ -114,6 +149,11 @@ def parse_args(argv):
     p.add_argument("--until", default=None, help="Inclusive YYYY-MM-DD upper bound.")
     p.add_argument("--home", default=None, help="User home directory (default: current user's home).")
     p.add_argument("--agents", default=None, help="Comma-separated agent list to scan.")
+    p.add_argument("--families", default=None, help="Path to own-programs-families.json.")
+    p.add_argument("--placebo-split", default=None, help="Split timestamp YYYY-MM-DD[THH:MM] inside the window.")
+    p.add_argument("--baseline", default=None, help="Earlier JSON report path for baseline comparison.")
+    p.add_argument("--out", default=None, help="Write JSON report atomically to this file.")
+    p.add_argument("--write-portfolio", action="store_true", help="Write dated snapshot to portfolio root.")
     p.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON instead of text tables.")
     return p.parse_args(argv)
 
@@ -164,78 +204,367 @@ def safe_json_loads(text):
         return None
 
 
-def extract_claude(home, since_str, until_str, since_epoch):
+def normalize_project_label(raw):
+    if not raw:
+        return "(unknown)"
+    if raw.lower().startswith("c--users-"):
+        return "(scratch)"
+    m = re.match(r"^[A-Za-z]--(?:(?:WINDOWS|WEB|ANDROID|MIX)-)?(.+)$", raw, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    return raw
+
+
+def project_from_cwd(cwd, fallback):
+    if isinstance(cwd, str) and cwd.strip():
+        clean = cwd.strip().rstrip("\\/")
+        base = os.path.basename(clean)
+        if base:
+            return normalize_project_label(base)
+    return fallback
+
+
+def is_throwaway_script(file_path, body, throwaway_cfg):
+    if not isinstance(file_path, str) or not file_path:
+        return False, False
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext not in throwaway_cfg["extensions"]:
+        return False, False
+    norm = file_path.replace("\\", "/").lower()
+    if not any(frag in norm for frag in throwaway_cfg["pathFragments"]):
+        return False, False
+    text_edit = False
+    if isinstance(body, str) and body:
+        rrx = throwaway_cfg["replaceRx"]
+        irx = throwaway_cfg["ioRx"]
+        if rrx and irx and rrx.search(body) and irx.search(body):
+            text_edit = True
+    return True, text_edit
+
+
+def classify_command(cmd, cfg):
+    """Return (own_kinds, bypass_kinds) sets for one shell command."""
+    own = set()
+    for kind, rx in cfg["ownPatterns"].items():
+        if rx.search(cmd):
+            own.add(kind)
+    bypass = set()
+    if not own:
+        for kind, spec in cfg["bypassSpecs"].items():
+            matched = any(rx.search(cmd) for rx in spec["headRegexes"])
+            if not matched:
+                for head_rx, cond_rxs in spec["conditionals"]:
+                    for m in head_rx.finditer(cmd):
+                        tail = " " + m.group(1)
+                        if all(crx.search(tail) for crx in cond_rxs):
+                            matched = True
+                            break
+                    if matched:
+                        break
+            if not matched:
+                matched = any(rx.search(cmd) for rx in spec["extraRegexes"])
+            if matched:
+                bypass.add(kind)
+    return own, bypass
+
+
+def has_fallback_reason(text, cfg):
+    rx = cfg["fallbackRx"]
+    if not rx or not text:
+        return False
+    return bool(rx.search(text))
+
+
+def content_to_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for x in content:
+            if isinstance(x, dict) and isinstance(x.get("text"), str):
+                parts.append(x["text"])
+        return "\n".join(parts)
+    return ""
+
+
+def parse_exit_code(text, is_err):
+    if text:
+        m = EXIT_CODE_RE.search(text)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                pass
+    return -1 if is_err else 0
+
+
+class Collector:
+    """Aggregates deduplicated shell calls, failures, timings, scripts, and reasons."""
+
+    def __init__(self, cfg, agents):
+        self.cfg = cfg
+        self.seen_ids = set()
+        self.duplicate_calls = 0
+        self.records = []
+        self.throwaway_total = 0
+        self.throwaway_text_edit = 0
+        self.throwaway_by_project = {}
+        self.agent_shell_calls = {a: 0 for a in agents}
+        self.pending = {}
+        self.pending_reason_records = []
+
+    def claim_id(self, call_id):
+        if call_id and isinstance(call_id, str):
+            if call_id in self.seen_ids:
+                self.duplicate_calls += 1
+                return False
+            self.seen_ids.add(call_id)
+        return True
+
+    def record_throwaway(self, project, text_edit):
+        self.throwaway_total += 1
+        if text_edit:
+            self.throwaway_text_edit += 1
+        row = self.throwaway_by_project.setdefault(project, {"total": 0, "textEditOnly": 0})
+        row["total"] += 1
+        if text_edit:
+            row["textEditOnly"] += 1
+
+    def record_shell(self, agent, project, tier, ts_dt, cmd, pre_text, call_id=None):
+        self.agent_shell_calls[agent] += 1
+        own_k, bypass_k = classify_command(cmd, self.cfg)
+        reason_ok = False
+        if bypass_k and not own_k:
+            combined = f"{pre_text}\n{cmd}" if pre_text else cmd
+            reason_ok = has_fallback_reason(combined, self.cfg)
+        rec = {
+            "agent": agent,
+            "project": project,
+            "tier": tier,
+            "ts": ts_dt,
+            "own": tuple(sorted(own_k)),
+            "bypass": tuple(sorted(bypass_k)),
+            "reasonPresent": reason_ok,
+            "isErr": False,
+            "exitCode": 0,
+            "elapsedMs": None,
+        }
+        self.records.append(rec)
+        if call_id:
+            self.pending[(agent, call_id)] = rec
+        if bypass_k and not own_k and not reason_ok:
+            self.pending_reason_records.append(rec)
+
+    def apply_post_text(self, text):
+        if not text or not self.pending_reason_records:
+            return
+        if has_fallback_reason(text, self.cfg):
+            for rec in self.pending_reason_records:
+                rec["reasonPresent"] = True
+            self.pending_reason_records.clear()
+
+    def clear_post_reason_window(self):
+        self.pending_reason_records.clear()
+
+    def resolve_result(self, agent, call_id, ts_dt, is_err, exit_code):
+        if not call_id:
+            return
+        rec = self.pending.pop((agent, call_id), None)
+        if rec is None:
+            return
+        rec["isErr"] = bool(is_err)
+        rec["exitCode"] = exit_code
+        if ts_dt is not None and rec["ts"] is not None:
+            ms = (ts_dt - rec["ts"]).total_seconds() * 1000.0
+            if ms >= 0:
+                rec["elapsedMs"] = ms
+
+
+def scan_claude(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".claude", "projects")
+    if not os.path.isdir(root):
+        return
+    root_trim = root.rstrip("\\/")
     for path in iter_jsonl_files(root, since_epoch):
+        rel = path[len(root_trim):].lstrip("\\/").replace("\\", "/")
+        folder = rel.split("/", 1)[0] if "/" in rel else os.path.basename(root_trim)
+        project = normalize_project_label(folder)
+        tier = "subagent" if "/subagents/" in rel else "main"
+        turn_texts = []
+        collector.clear_post_reason_window()
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if '"tool_use"' not in line:
+                    if '"tool_use"' not in line and '"tool_result"' not in line and '"text"' not in line and '"user"' not in line:
                         continue
                     obj = safe_json_loads(line)
                     if not isinstance(obj, dict):
                         continue
-                    if not in_window(obj.get("timestamp"), since_str, until_str):
+                    ts_str = obj.get("timestamp")
+                    if not in_window(ts_str, since_str, until_str):
                         continue
+                    ts_dt = parse_iso_timestamp(ts_str)
+                    rtype = obj.get("type")
                     msg = obj.get("message")
                     if not isinstance(msg, dict):
                         continue
                     content = msg.get("content")
+                    if rtype == "user" and isinstance(content, str):
+                        turn_texts.clear()
+                        collector.clear_post_reason_window()
+                        continue
                     if not isinstance(content, list):
                         continue
+
+                    if rtype == "user" or any(isinstance(i, dict) and i.get("type") == "tool_result" for i in content):
+                        has_tool_result = False
+                        for item in content:
+                            if not isinstance(item, dict):
+                                continue
+                            if item.get("type") == "tool_result":
+                                has_tool_result = True
+                                tid = item.get("tool_use_id")
+                                is_err = bool(item.get("is_error"))
+                                txt = content_to_text(item.get("content"))
+                                code = parse_exit_code(txt, is_err)
+                                collector.resolve_result("claude", tid, ts_dt, is_err, code)
+                        if not has_tool_result:
+                            turn_texts.clear()
+                            collector.clear_post_reason_window()
+                        continue
+
+                    msg_texts = [
+                        item.get("text", "")
+                        for item in content
+                        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+                    ]
+                    joined_msg_text = "\n".join(msg_texts)
+                    if joined_msg_text:
+                        collector.apply_post_text(joined_msg_text)
+
+                    pre_text = "\n".join(turn_texts[-8:] + msg_texts)
                     for item in content:
                         if not isinstance(item, dict) or item.get("type") != "tool_use":
                             continue
-                        if item.get("name") in ("Bash", "PowerShell"):
+                        name = item.get("name")
+                        call_id = item.get("id")
+                        if name in ("Bash", "PowerShell"):
+                            if not collector.claim_id(call_id):
+                                continue
                             inp = item.get("input") or {}
                             cmd = inp.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                yield cmd
+                                collector.record_shell("claude", project, tier, ts_dt, cmd, pre_text, call_id)
+                        elif name in ("Write", "write_file", "create_file"):
+                            if not collector.claim_id(call_id):
+                                continue
+                            inp = item.get("input") or {}
+                            fp = inp.get("file_path") or inp.get("path")
+                            body = inp.get("content")
+                            is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
+                            if is_ts:
+                                collector.record_throwaway(project, is_te)
+
+                    if msg_texts:
+                        turn_texts.extend(msg_texts)
+                        if len(turn_texts) > 10:
+                            turn_texts = turn_texts[-10:]
         except OSError:
             continue
 
 
-def extract_codex(home, since_str, until_str, since_epoch):
+def scan_codex(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".codex", "sessions")
     for path in iter_jsonl_files(root, since_epoch):
+        project = "(codex)"
+        turn_texts = []
+        collector.clear_post_reason_window()
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "call" not in line:
+                    if "session_meta" not in line and "call" not in line and "message" not in line:
                         continue
                     obj = safe_json_loads(line)
-                    if not isinstance(obj, dict) or obj.get("type") != "response_item":
+                    if not isinstance(obj, dict):
                         continue
-                    if not in_window(obj.get("timestamp"), since_str, until_str):
-                        continue
+                    otype = obj.get("type")
                     payload = obj.get("payload")
-                    if not isinstance(payload, dict):
+                    if otype == "session_meta" and isinstance(payload, dict):
+                        project = project_from_cwd(payload.get("cwd"), project)
                         continue
+                    if otype != "response_item" or not isinstance(payload, dict):
+                        continue
+                    ts_str = obj.get("timestamp")
+                    if not in_window(ts_str, since_str, until_str):
+                        continue
+                    ts_dt = parse_iso_timestamp(ts_str)
                     ptype = payload.get("type")
+                    if ptype == "message":
+                        role = payload.get("role")
+                        txt = content_to_text(payload.get("content"))
+                        if role == "user":
+                            turn_texts.clear()
+                            collector.clear_post_reason_window()
+                        elif role == "assistant" and txt:
+                            collector.apply_post_text(txt)
+                            turn_texts.append(txt)
+                            if len(turn_texts) > 10:
+                                turn_texts = turn_texts[-10:]
+                        continue
+
+                    if ptype in ("function_call_output", "custom_tool_call_output"):
+                        cid = payload.get("call_id")
+                        out_raw = payload.get("output")
+                        out_txt = out_raw if isinstance(out_raw, str) else ""
+                        code = parse_exit_code(out_txt, False)
+                        is_err = code > 0
+                        if isinstance(out_raw, dict):
+                            is_err = bool(out_raw.get("is_error") or (out_raw.get("exit_code") not in (None, 0)))
+                            if out_raw.get("exit_code") is not None:
+                                code = int(out_raw["exit_code"])
+                        collector.resolve_result("codex", cid, ts_dt, is_err, code)
+                        continue
+
                     name = payload.get("name")
+                    cid = payload.get("call_id") or payload.get("id")
+                    pre_text = "\n".join(turn_texts[-8:])
                     if ptype == "function_call" and name in ("exec_command", "shell_command", "shell"):
+                        if not collector.claim_id(cid):
+                            continue
                         args = payload.get("arguments")
                         if isinstance(args, str):
                             args = safe_json_loads(args) or {}
                         if isinstance(args, dict):
                             cmd = args.get("cmd") or args.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                yield cmd
+                                p = project_from_cwd(args.get("workdir"), project)
+                                collector.record_shell("codex", p, "main", ts_dt, cmd, pre_text, cid)
                     elif ptype == "custom_tool_call" and name in ("exec", "exec_command", "shell"):
+                        if not collector.claim_id(cid):
+                            continue
                         raw_in = payload.get("input")
                         if isinstance(raw_in, str) and raw_in.strip():
                             m = CODEX_CMD_RE.search(raw_in)
-                            if m:
-                                cmd = m.group(1) if m.group(1) is not None else m.group(2)
-                                if cmd and cmd.strip():
-                                    yield cmd
-                            else:
-                                yield raw_in
+                            cmd = (m.group(1) if m.group(1) is not None else m.group(2)) if m else raw_in
+                            if cmd and cmd.strip():
+                                collector.record_shell("codex", project, "main", ts_dt, cmd, pre_text, cid)
+                    elif ptype == "function_call" and name in ("write_file", "create_file"):
+                        if not collector.claim_id(cid):
+                            continue
+                        args = payload.get("arguments")
+                        if isinstance(args, str):
+                            args = safe_json_loads(args) or {}
+                        if isinstance(args, dict):
+                            fp = args.get("file_path") or args.get("path")
+                            body = args.get("content")
+                            is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
+                            if is_ts:
+                                collector.record_throwaway(project, is_te)
         except OSError:
             continue
 
 
-def extract_gemini(home, since_str, until_str, since_epoch):
+def scan_gemini(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".gemini", "antigravity-cli", "brain")
     if not os.path.isdir(root):
         return
@@ -253,137 +582,376 @@ def extract_gemini(home, since_str, until_str, since_epoch):
                     continue
             except OSError:
                 continue
+        turn_texts = []
+        collector.clear_post_reason_window()
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "run_command" not in line and "run_shell_command" not in line:
+                    if "run_command" not in line and "run_shell_command" not in line and "write_to_file" not in line and "text" not in line:
                         continue
                     obj = safe_json_loads(line)
                     if not isinstance(obj, dict):
                         continue
-                    if not in_window(obj.get("created_at"), since_str, until_str):
+                    ts_str = obj.get("created_at") or obj.get("timestamp")
+                    if not in_window(ts_str, since_str, until_str):
                         continue
+                    ts_dt = parse_iso_timestamp(ts_str)
+                    txt = obj.get("text") or content_to_text(obj.get("content"))
+                    role = obj.get("role")
+                    if role == "user":
+                        turn_texts.clear()
+                        collector.clear_post_reason_window()
+                    elif txt:
+                        collector.apply_post_text(txt)
+                        turn_texts.append(txt)
+                        if len(turn_texts) > 10:
+                            turn_texts = turn_texts[-10:]
+                    pre_text = "\n".join(turn_texts[-8:])
+                    default_proj = project_from_cwd(obj.get("cwd") or obj.get("workspace"), "gemini")
                     for tc in (obj.get("tool_calls") or []):
                         if not isinstance(tc, dict):
                             continue
-                        if tc.get("name") in ("run_command", "run_shell_command"):
-                            args = tc.get("args") or tc.get("arguments") or {}
-                            if isinstance(args, str):
-                                args = safe_json_loads(args) or {}
-                            if isinstance(args, dict):
-                                cmd = args.get("CommandLine") or args.get("command")
-                                if isinstance(cmd, str) and cmd.strip():
-                                    yield cmd.strip('"')
+                        tname = tc.get("name")
+                        cid = tc.get("id") or tc.get("call_id")
+                        args = tc.get("args") or tc.get("arguments") or {}
+                        if isinstance(args, str):
+                            args = safe_json_loads(args) or {}
+                        if not isinstance(args, dict):
+                            continue
+                        if tname in ("run_command", "run_shell_command"):
+                            if not collector.claim_id(cid):
+                                continue
+                            cmd = args.get("CommandLine") or args.get("command")
+                            if isinstance(cmd, str) and cmd.strip():
+                                proj = project_from_cwd(args.get("Cwd") or args.get("cwd"), default_proj)
+                                collector.record_shell("gemini", proj, "main", ts_dt, cmd.strip('"'), pre_text, cid)
+                                if tc.get("exit_code") is not None or tc.get("is_error") is not None:
+                                    code = int(tc.get("exit_code") or 0)
+                                    is_err = bool(tc.get("is_error") or code != 0)
+                                    collector.resolve_result("gemini", cid, ts_dt, is_err, code)
+                        elif tname in ("write_to_file", "write_file"):
+                            if not collector.claim_id(cid):
+                                continue
+                            fp = args.get("TargetFile") or args.get("file_path") or args.get("path")
+                            body = args.get("CodeContent") or args.get("content")
+                            is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
+                            if is_ts:
+                                collector.record_throwaway(default_proj, is_te)
         except OSError:
             continue
 
 
-def extract_vibe(home, since_str, until_str, since_epoch):
+def scan_vibe(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".vibe", "logs", "session")
     for path in iter_jsonl_files(root, since_epoch, filename_filter="messages.jsonl", max_depth=2):
+        turn_texts = []
+        collector.clear_post_reason_window()
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "tool_calls" not in line:
-                        continue
                     obj = safe_json_loads(line)
                     if not isinstance(obj, dict):
                         continue
-                    if not in_window(obj.get("timestamp"), since_str, until_str):
+                    ts_str = obj.get("timestamp")
+                    if not in_window(ts_str, since_str, until_str):
                         continue
+                    ts_dt = parse_iso_timestamp(ts_str)
+                    role = obj.get("role")
+                    txt = content_to_text(obj.get("content"))
+                    if role == "user":
+                        turn_texts.clear()
+                        collector.clear_post_reason_window()
+                    elif role == "tool":
+                        cid = obj.get("tool_call_id")
+                        is_err = bool(obj.get("is_error"))
+                        code = parse_exit_code(txt, is_err)
+                        collector.resolve_result("vibe", cid, ts_dt, is_err, code)
+                    elif txt:
+                        collector.apply_post_text(txt)
+                        turn_texts.append(txt)
+                        if len(turn_texts) > 10:
+                            turn_texts = turn_texts[-10:]
+                    pre_text = "\n".join(turn_texts[-8:])
+                    proj = project_from_cwd(obj.get("cwd"), "vibe")
                     for tc in (obj.get("tool_calls") or []):
                         if not isinstance(tc, dict):
                             continue
                         fn = tc.get("function") or {}
-                        if fn.get("name") in ("bash", "powershell", "shell"):
-                            args = fn.get("arguments")
-                            if isinstance(args, str):
-                                args = safe_json_loads(args) or {}
-                            if isinstance(args, dict):
-                                cmd = args.get("command")
-                                if isinstance(cmd, str) and cmd.strip():
-                                    yield cmd
+                        fname = fn.get("name")
+                        cid = tc.get("id")
+                        args = fn.get("arguments")
+                        if isinstance(args, str):
+                            args = safe_json_loads(args) or {}
+                        if not isinstance(args, dict):
+                            continue
+                        if fname in ("bash", "powershell", "shell"):
+                            if not collector.claim_id(cid):
+                                continue
+                            cmd = args.get("command")
+                            if isinstance(cmd, str) and cmd.strip():
+                                collector.record_shell("vibe", proj, "main", ts_dt, cmd, pre_text, cid)
+                        elif fname in ("write_file", "create_file"):
+                            if not collector.claim_id(cid):
+                                continue
+                            fp = args.get("file_path") or args.get("path")
+                            body = args.get("content")
+                            is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
+                            if is_ts:
+                                collector.record_throwaway(proj, is_te)
         except OSError:
             continue
 
 
-def extract_copilot(home, since_str, until_str, since_epoch):
+def scan_copilot(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".copilot", "session-state")
     for path in iter_jsonl_files(root, since_epoch, filename_filter="events.jsonl", max_depth=2):
+        project = "copilot"
+        turn_texts = []
+        collector.clear_post_reason_window()
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "tool.execution_start" not in line:
-                        continue
                     obj = safe_json_loads(line)
-                    if not isinstance(obj, dict) or obj.get("type") != "tool.execution_start":
+                    if not isinstance(obj, dict):
                         continue
-                    if not in_window(obj.get("timestamp"), since_str, until_str):
-                        continue
+                    etype = obj.get("type")
                     data = obj.get("data") or {}
-                    if data.get("toolName") in ("powershell", "bash", "run_in_terminal", "shell"):
+                    if etype == "session.start" and isinstance(data, dict):
+                        ctx = data.get("context") or {}
+                        project = project_from_cwd(ctx.get("cwd"), project)
+                        continue
+                    ts_str = obj.get("timestamp")
+                    if not in_window(ts_str, since_str, until_str):
+                        continue
+                    ts_dt = parse_iso_timestamp(ts_str)
+                    if etype == "user.message":
+                        turn_texts.clear()
+                        collector.clear_post_reason_window()
+                    elif etype == "assistant.message" and isinstance(data, dict):
+                        txt = data.get("content") or ""
+                        if isinstance(txt, str) and txt:
+                            collector.apply_post_text(txt)
+                            turn_texts.append(txt)
+                            if len(turn_texts) > 10:
+                                turn_texts = turn_texts[-10:]
+                    elif etype == "tool.execution_complete" and isinstance(data, dict):
+                        cid = data.get("toolCallId")
+                        is_err = data.get("success") is False
+                        res_txt = content_to_text((data.get("result") or {}).get("content")) if isinstance(data.get("result"), dict) else ""
+                        code = parse_exit_code(res_txt, is_err)
+                        collector.resolve_result("copilot", cid, ts_dt, is_err, code)
+                    elif etype == "tool.execution_start" and isinstance(data, dict):
+                        tname = data.get("toolName")
+                        cid = data.get("toolCallId")
                         args = data.get("arguments") or {}
-                        if isinstance(args, dict):
+                        if not isinstance(args, dict):
+                            continue
+                        pre_text = "\n".join(turn_texts[-8:])
+                        if tname in ("powershell", "bash", "run_in_terminal", "shell"):
+                            if not collector.claim_id(cid):
+                                continue
                             cmd = args.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                yield cmd
+                                collector.record_shell("copilot", project, "main", ts_dt, cmd, pre_text, cid)
+                        elif tname in ("create", "write_file", "create_file"):
+                            if not collector.claim_id(cid):
+                                continue
+                            fp = args.get("path") or args.get("file_path")
+                            body = args.get("file_text") or args.get("content")
+                            is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
+                            if is_ts:
+                                collector.record_throwaway(project, is_te)
         except OSError:
             continue
 
 
-def extract_generic_jsonl(root, since_str, until_str, since_epoch):
+def scan_generic_jsonl(agent, root, since_str, until_str, since_epoch, collector):
     shell_names = ("Bash", "PowerShell", "bash", "powershell", "shell", "execute_command", "run_command")
     for path in iter_jsonl_files(root, since_epoch, max_depth=3):
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "command" not in line and "CommandLine" not in line:
+                    if "command" not in line and "CommandLine" not in line and "write_file" not in line:
                         continue
                     obj = safe_json_loads(line)
                     if not isinstance(obj, dict):
                         continue
-                    if not in_window(obj.get("timestamp") or obj.get("created_at"), since_str, until_str):
+                    ts_str = obj.get("timestamp") or obj.get("created_at")
+                    if not in_window(ts_str, since_str, until_str):
                         continue
+                    ts_dt = parse_iso_timestamp(ts_str)
                     name = obj.get("name") or obj.get("tool_name")
+                    cid = obj.get("id") or obj.get("call_id")
+                    inp = obj.get("input") or obj.get("arguments") or {}
+                    if not isinstance(inp, dict):
+                        continue
+                    proj = project_from_cwd(obj.get("cwd") or inp.get("cwd"), agent)
                     if name in shell_names:
-                        inp = obj.get("input") or obj.get("arguments") or {}
-                        if isinstance(inp, dict):
-                            cmd = inp.get("command") or inp.get("CommandLine")
-                            if isinstance(cmd, str) and cmd.strip():
-                                yield cmd
+                        if not collector.claim_id(cid):
+                            continue
+                        cmd = inp.get("command") or inp.get("CommandLine")
+                        if isinstance(cmd, str) and cmd.strip():
+                            collector.record_shell(agent, proj, "main", ts_dt, cmd, "", cid)
+                    elif name in ("Write", "write_file", "write_to_file", "create_file"):
+                        if not collector.claim_id(cid):
+                            continue
+                        fp = inp.get("file_path") or inp.get("path")
+                        body = inp.get("content")
+                        is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
+                        if is_ts:
+                            collector.record_throwaway(proj, is_te)
         except OSError:
             continue
 
 
-EXTRACTORS = {
-    "claude": extract_claude,
-    "codex": extract_codex,
-    "gemini": extract_gemini,
-    "vibe": extract_vibe,
-    "copilot": extract_copilot,
-    "cline": lambda h, s, u, e: extract_generic_jsonl(os.path.join(h, ".cline", "data", "sessions"), s, u, e),
-    "zcode": lambda h, s, u, e: extract_generic_jsonl(os.path.join(h, ".zcode"), s, u, e),
+SCANNERS = {
+    "claude": scan_claude,
+    "codex": scan_codex,
+    "gemini": scan_gemini,
+    "vibe": scan_vibe,
+    "copilot": scan_copilot,
+    "cline": lambda h, s, u, e, c: scan_generic_jsonl("cline", os.path.join(h, ".cline", "data", "sessions"), s, u, e, c),
+    "zcode": lambda h, s, u, e, c: scan_generic_jsonl("zcode", os.path.join(h, ".zcode"), s, u, e, c),
 }
 
 
-def classify_command(cmd):
-    """Return (own_kinds, bypass_kinds) sets for one shell command."""
-    own = set()
-    for kind, rx in OWN_PATTERNS.items():
-        if rx.search(cmd):
-            own.add(kind)
-    bypass = set()
-    if not own:
-        for kind, rx in BYPASS_PATTERNS.items():
-            if rx.search(cmd):
-                bypass.add(kind)
-    return own, bypass
-
-
-def pct(own, total):
+def pct(part, total):
     if total <= 0:
         return 0.0
-    return round((own * 100.0) / total, 1)
+    return round((part * 100.0) / total, 1)
+
+
+def quantile_ms(sorted_vals, q):
+    if not sorted_vals:
+        return None
+    idx = int(round(q * (len(sorted_vals) - 1)))
+    return round(sorted_vals[idx], 1)
+
+
+def summarize_way(recs, is_own):
+    n = len(recs)
+    fail = sum(1 for r in recs if r["isErr"])
+    ms = sorted(r["elapsedMs"] for r in recs if r["elapsedMs"] is not None)
+    out = {
+        "calls": n,
+        "fail": fail,
+        "failPct": pct(fail, n),
+        "timed": len(ms),
+        "medianMs": quantile_ms(ms, 0.5),
+        "p90Ms": quantile_ms(ms, 0.9),
+    }
+    if is_own:
+        fail_nv = sum(1 for r in recs if r["isErr"] and r["exitCode"] not in (1, 2))
+        out["failWithoutVerdict"] = fail_nv
+        out["failWithoutVerdictPct"] = pct(fail_nv, n)
+    return out
+
+
+def compute_placebo(records, since_date, until_date, split_str):
+    start_dt = datetime.datetime(since_date.year, since_date.month, since_date.day, 0, 0, 0, tzinfo=datetime.timezone.utc)
+    end_dt = datetime.datetime(until_date.year, until_date.month, until_date.day, 23, 59, 59, tzinfo=datetime.timezone.utc)
+    if split_str:
+        parsed = parse_datetime_local(split_str)
+        if parsed is None:
+            return None, f"invalid --placebo-split '{split_str}' (expected YYYY-MM-DD[THH:MM])"
+        split_dt = parsed.replace(tzinfo=datetime.timezone.utc)
+        if split_dt < start_dt or split_dt > end_dt:
+            return None, f"--placebo-split '{split_str}' is outside [{since_date}, {until_date}]"
+        split_label = parsed.strftime("%Y-%m-%dT%H:%M")
+    else:
+        split_dt = start_dt + (end_dt - start_dt) / 2
+        split_label = split_dt.strftime("%Y-%m-%dT%H:%M")
+
+    h1_own = h1_byp = h2_own = h2_byp = 0
+    for r in records:
+        if r["ts"] is None:
+            continue
+        is_own = bool(r["own"])
+        is_byp = bool(r["bypass"]) and not is_own
+        if not is_own and not is_byp:
+            continue
+        if r["ts"] < split_dt:
+            if is_own:
+                h1_own += 1
+            else:
+                h1_byp += 1
+        else:
+            if is_own:
+                h2_own += 1
+            else:
+                h2_byp += 1
+
+    h1_tot = h1_own + h1_byp
+    h2_tot = h2_own + h2_byp
+    h1_share = pct(h1_own, h1_tot) if h1_tot > 0 else None
+    h2_share = pct(h2_own, h2_tot) if h2_tot > 0 else None
+    drift = round(abs(h2_share - h1_share), 1) if (h1_share is not None and h2_share is not None) else None
+    return {
+        "splitAt": split_label,
+        "half1": {"own": h1_own, "bypass": h1_byp, "sharePct": h1_share},
+        "half2": {"own": h2_own, "bypass": h2_byp, "sharePct": h2_share},
+        "driftPoints": drift,
+    }, None
+
+
+def build_baseline_comparison(baseline_path, overall_share, total_classified, window_days, current_placebo):
+    try:
+        with open(baseline_path, "r", encoding="utf-8-sig") as fh:
+            base = json.load(fh)
+    except (OSError, ValueError, TypeError) as exc:
+        return None, f"cannot read --baseline '{baseline_path}': {exc}"
+    if not isinstance(base, dict) or not isinstance(base.get("totals"), dict) or "sharePct" not in base["totals"]:
+        return None, f"invalid --baseline '{baseline_path}': missing totals.sharePct"
+
+    base_totals = base["totals"]
+    base_share = float(base_totals["sharePct"])
+    base_classified = int(base_totals.get("own", 0)) + int(base_totals.get("bypass", 0))
+    delta = round(overall_share - base_share, 1)
+
+    base_placebo = base.get("placebo") if isinstance(base.get("placebo"), dict) else {}
+    drift = base_placebo.get("driftPoints")
+    if drift is None:
+        drift = current_placebo.get("driftPoints")
+
+    is_partial = window_days < 14
+    exceeds = (drift is not None) and (abs(delta) > float(drift))
+    if total_classified == 0 or base_classified == 0:
+        verdict = "insufficient-data"
+    elif drift is None:
+        verdict = "partial-window-difference" if is_partial else "no-placebo-baseline"
+    elif not exceeds:
+        verdict = "indistinguishable-from-drift"
+    elif is_partial:
+        verdict = "partial-window-difference"
+    else:
+        verdict = "above-placebo-change"
+
+    return {
+        "baselinePeriod": base.get("period"),
+        "baselineSharePct": base_share,
+        "currentSharePct": overall_share,
+        "deltaSharePoints": delta,
+        "placeboDriftPoints": drift,
+        "exceedsPlacebo": exceeds,
+        "windowDays": window_days,
+        "isPartialWindow": is_partial,
+        "verdict": verdict,
+    }, None
+
+
+def write_json_atomic(path, payload):
+    full = os.path.abspath(path)
+    parent = os.path.dirname(full)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = f"{full}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(payload, indent=2) + "\n")
+    os.replace(tmp, full)
+
+
+def fmt_ms(val):
+    return "-" if val is None else f"{val:.0f}"
 
 
 def main(argv=None):
@@ -391,6 +959,13 @@ def main(argv=None):
     home = os.path.abspath(args.home) if args.home else os.path.expanduser("~")
     if not os.path.isdir(home):
         sys.stderr.write(f"count-own-programs: home directory not found: {home}\n")
+        return 2
+
+    families_path = os.path.abspath(args.families) if args.families else default_families_path()
+    try:
+        cfg = load_families_config(families_path)
+    except ValueError as exc:
+        sys.stderr.write(f"count-own-programs: {exc}\n")
         return 2
 
     today = datetime.date.today()
@@ -410,9 +985,13 @@ def main(argv=None):
     else:
         until_date = today
 
+    if until_date < since_date:
+        sys.stderr.write(f"count-own-programs: --until '{until_date}' precedes --since '{since_date}'\n")
+        return 2
+
     if args.agents:
         agents = [a.strip().lower() for a in args.agents.split(",") if a.strip()]
-        bad = [a for a in agents if a not in EXTRACTORS]
+        bad = [a for a in agents if a not in SCANNERS]
         if bad:
             sys.stderr.write(f"count-own-programs: unknown agent(s): {', '.join(bad)}\n")
             return 2
@@ -423,53 +1002,184 @@ def main(argv=None):
     until_str = until_date.strftime("%Y-%m-%d")
     since_epoch = datetime.datetime(since_date.year, since_date.month, since_date.day).timestamp()
 
-    by_kind = {k: {"own": 0, "bypass": 0} for k in STEP_KINDS}
-    by_agent = {a: {"shellCalls": 0, "own": 0, "bypass": 0} for a in agents}
-    total_shell = 0
-
+    collector = Collector(cfg, agents)
     for agent in agents:
-        fn = EXTRACTORS[agent]
-        for cmd in fn(home, since_str, until_str, since_epoch):
-            total_shell += 1
-            by_agent[agent]["shellCalls"] += 1
-            own_k, bypass_k = classify_command(cmd)
-            if own_k:
-                by_agent[agent]["own"] += 1
-                for k in own_k:
-                    by_kind[k]["own"] += 1
-            elif bypass_k:
-                by_agent[agent]["bypass"] += 1
-                for k in bypass_k:
-                    by_kind[k]["bypass"] += 1
+        SCANNERS[agent](home, since_str, until_str, since_epoch, collector)
 
-    total_own = sum(v["own"] for v in by_agent.values())
-    total_bypass = sum(v["bypass"] for v in by_agent.values())
-    total_classified = total_own + total_bypass
-    overall_share = pct(total_own, total_classified)
+    placebo, p_err = compute_placebo(collector.records, since_date, until_date, args.placebo_split)
+    if p_err:
+        sys.stderr.write(f"count-own-programs: {p_err}\n")
+        return 2
+
+    step_kinds = cfg["stepKinds"]
+    kind_own_recs = {k: [] for k in step_kinds}
+    kind_byp_recs = {k: [] for k in step_kinds}
+    by_agent_recs = {a: {"own": [], "bypass": []} for a in agents}
+    by_project_recs = {}
+    own_recs_all = []
+    byp_recs_all = []
+    tiers = {"main": 0, "subagent": 0}
+
+    for r in collector.records:
+        tiers[r["tier"]] = tiers.get(r["tier"], 0) + 1
+        proj = r["project"]
+        p_bucket = by_project_recs.setdefault(proj, {"shellCalls": 0, "own": [], "bypass": []})
+        p_bucket["shellCalls"] += 1
+
+        if r["own"]:
+            own_recs_all.append(r)
+            by_agent_recs[r["agent"]]["own"].append(r)
+            p_bucket["own"].append(r)
+            for k in r["own"]:
+                if k in kind_own_recs:
+                    kind_own_recs[k].append(r)
+        elif r["bypass"]:
+            byp_recs_all.append(r)
+            by_agent_recs[r["agent"]]["bypass"].append(r)
+            p_bucket["bypass"].append(r)
+            for k in r["bypass"]:
+                if k in kind_byp_recs:
+                    kind_byp_recs[k].append(r)
+
+    total_shell = len(collector.records)
+    total_own = len(own_recs_all)
+    total_bypass = len(byp_recs_all)
+    overall_share = pct(total_own, total_own + total_bypass)
+
+    reason_present = sum(1 for r in byp_recs_all if r["reasonPresent"])
+    reason_missing = total_bypass - reason_present
+
+    by_kind = {}
+    for k in step_kinds:
+        orecs = kind_own_recs[k]
+        brecs = kind_byp_recs[k]
+        o_cnt = len(orecs)
+        b_cnt = len(brecs)
+        rp = sum(1 for r in brecs if r["reasonPresent"])
+        rm = b_cnt - rp
+        by_kind[k] = {
+            "own": o_cnt,
+            "bypass": b_cnt,
+            "total": o_cnt + b_cnt,
+            "sharePct": pct(o_cnt, o_cnt + b_cnt),
+            "ways": {
+                "own": summarize_way(orecs, is_own=True),
+                "bypass": summarize_way(brecs, is_own=False),
+            },
+            "fallbackReasonPresent": rp,
+            "fallbackReasonMissing": rm,
+            "missingReasonPct": pct(rm, b_cnt),
+        }
+
+    by_agent = {}
+    for a in agents:
+        o_cnt = len(by_agent_recs[a]["own"])
+        b_cnt = len(by_agent_recs[a]["bypass"])
+        by_agent[a] = {
+            "shellCalls": collector.agent_shell_calls[a],
+            "own": o_cnt,
+            "bypass": b_cnt,
+            "sharePct": pct(o_cnt, o_cnt + b_cnt),
+        }
+
+    by_project = {}
+    for proj in sorted(by_project_recs.keys()):
+        pb = by_project_recs[proj]
+        orecs = pb["own"]
+        brecs = pb["bypass"]
+        o_cnt = len(orecs)
+        b_cnt = len(brecs)
+        rp = sum(1 for r in brecs if r["reasonPresent"])
+        rm = b_cnt - rp
+        tw = collector.throwaway_by_project.get(proj, {"total": 0, "textEditOnly": 0})
+        by_project[proj] = {
+            "shellCalls": pb["shellCalls"],
+            "own": o_cnt,
+            "bypass": b_cnt,
+            "total": o_cnt + b_cnt,
+            "sharePct": pct(o_cnt, o_cnt + b_cnt),
+            "ways": {
+                "own": summarize_way(orecs, is_own=True),
+                "bypass": summarize_way(brecs, is_own=False),
+            },
+            "fallbackReasonPresent": rp,
+            "fallbackReasonMissing": rm,
+            "missingReasonPct": pct(rm, b_cnt),
+            "throwawayScripts": tw,
+        }
+    for proj, tw in sorted(collector.throwaway_by_project.items()):
+        if proj not in by_project:
+            by_project[proj] = {
+                "shellCalls": 0,
+                "own": 0,
+                "bypass": 0,
+                "total": 0,
+                "sharePct": 0.0,
+                "ways": {"own": summarize_way([], True), "bypass": summarize_way([], False)},
+                "fallbackReasonPresent": 0,
+                "fallbackReasonMissing": 0,
+                "missingReasonPct": 0.0,
+                "throwawayScripts": tw,
+            }
+
+    window_days = (until_date - since_date).days + 1
+    baseline_cmp = None
+    if args.baseline:
+        baseline_cmp, b_err = build_baseline_comparison(
+            args.baseline, overall_share, total_own + total_bypass, window_days, placebo
+        )
+        if b_err:
+            sys.stderr.write(f"count-own-programs: {b_err}\n")
+            return 2
 
     report = {
-        "period": {"since": since_str, "until": until_str},
+        "schema": 2,
+        "generatedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "period": {"since": since_str, "until": until_str, "days": window_days},
         "totalShellCalls": total_shell,
-        "totals": {"own": total_own, "bypass": total_bypass, "sharePct": overall_share},
-        "byKind": {
-            k: {
-                "own": v["own"],
-                "bypass": v["bypass"],
-                "total": v["own"] + v["bypass"],
-                "sharePct": pct(v["own"], v["own"] + v["bypass"]),
-            }
-            for k, v in by_kind.items()
+        "tiers": tiers,
+        "duplicateCallsDropped": collector.duplicate_calls,
+        "totals": {
+            "own": total_own,
+            "bypass": total_bypass,
+            "sharePct": overall_share,
+            "ways": {
+                "own": summarize_way(own_recs_all, is_own=True),
+                "bypass": summarize_way(byp_recs_all, is_own=False),
+            },
+            "fallbackReason": {
+                "present": reason_present,
+                "missing": reason_missing,
+                "missingPct": pct(reason_missing, total_bypass),
+            },
+            "throwawayScripts": {
+                "total": collector.throwaway_total,
+                "textEditOnly": collector.throwaway_text_edit,
+            },
         },
-        "byAgent": {
-            a: {
-                "shellCalls": v["shellCalls"],
-                "own": v["own"],
-                "bypass": v["bypass"],
-                "sharePct": pct(v["own"], v["own"] + v["bypass"]),
-            }
-            for a, v in by_agent.items()
-        },
+        "byKind": by_kind,
+        "byAgent": by_agent,
+        "byProject": by_project,
+        "placebo": placebo,
     }
+    if baseline_cmp is not None:
+        report["baselineComparison"] = baseline_cmp
+
+    if args.out:
+        try:
+            write_json_atomic(args.out, report)
+        except OSError as exc:
+            sys.stderr.write(f"count-own-programs: cannot write --out '{args.out}': {exc}\n")
+            return 2
+
+    if args.write_portfolio:
+        p_root = os.environ.get("SZA_PORTFOLIO_ROOT") or os.path.join(home, ".sza", "portfolio")
+        p_target = os.path.join(os.path.abspath(p_root), "own-programs-adoption.json")
+        try:
+            write_json_atomic(p_target, report)
+        except OSError as exc:
+            sys.stderr.write(f"count-own-programs: cannot write portfolio snapshot '{p_target}': {exc}\n")
+            return 2
 
     if args.as_json:
         print(json.dumps(report, indent=2))
@@ -478,16 +1188,68 @@ def main(argv=None):
     print(f"Own-programs-first report ({since_str} .. {until_str})")
     print("")
     print("By step kind:")
-    print(f"  {'kind':<18} {'own':>6} {'bypass':>8} {'total':>7} {'share':>7}")
-    for k in STEP_KINDS:
+    print(f"  {'kind':<18} {'own':>6} {'bypass':>8} {'total':>7} {'share':>7} {'no-why':>7}")
+    for k in step_kinds:
         row = report["byKind"][k]
-        print(f"  {k:<18} {row['own']:>6} {row['bypass']:>8} {row['total']:>7} {row['sharePct']:>6.1f}%")
+        print(
+            f"  {k:<18} {row['own']:>6} {row['bypass']:>8} {row['total']:>7} "
+            f"{row['sharePct']:>6.1f}% {row['fallbackReasonMissing']:>7}"
+        )
     print("")
     print("By agent:")
     print(f"  {'agent':<10} {'shell':>7} {'own':>6} {'bypass':>8} {'share':>7}")
     for a in agents:
         row = report["byAgent"][a]
         print(f"  {a:<10} {row['shellCalls']:>7} {row['own']:>6} {row['bypass']:>8} {row['sharePct']:>6.1f}%")
+    print("")
+    print("By project:")
+    if by_project:
+        print(f"  {'project':<26} {'shell':>7} {'own':>6} {'bypass':>8} {'share':>7} {'no-why':>7} {'scripts':>7}")
+        proj_order = sorted(
+            by_project.keys(),
+            key=lambda p: (by_project[p]["sharePct"], -by_project[p]["bypass"], p.lower()),
+        )
+        for p in proj_order:
+            row = by_project[p]
+            print(
+                f"  {p:<26} {row['shellCalls']:>7} {row['own']:>6} {row['bypass']:>8} "
+                f"{row['sharePct']:>6.1f}% {row['fallbackReasonMissing']:>7} "
+                f"{row['throwawayScripts']['total']:>7}"
+            )
+    else:
+        print("  (none)")
+    print("")
+    wo = report["totals"]["ways"]["own"]
+    wb = report["totals"]["ways"]["bypass"]
+    print("Ways (hard failure & median/p90 time):")
+    print(
+        f"  own:    calls={wo['calls']} fail={wo['fail']} ({wo['failPct']:.1f}%, "
+        f"no-verdict {wo['failWithoutVerdictPct']:.1f}%) "
+        f"median={fmt_ms(wo['medianMs'])} ms p90={fmt_ms(wo['p90Ms'])} ms"
+    )
+    print(
+        f"  bypass: calls={wb['calls']} fail={wb['fail']} ({wb['failPct']:.1f}%) "
+        f"median={fmt_ms(wb['medianMs'])} ms p90={fmt_ms(wb['p90Ms'])} ms"
+    )
+    print("")
+    print(
+        f"Fallback reasons & throwaway scripts: reason-present={reason_present} "
+        f"reason-missing={reason_missing} ({report['totals']['fallbackReason']['missingPct']:.1f}%); "
+        f"throwaway-scripts={collector.throwaway_total} (text-edit-only={collector.throwaway_text_edit})"
+    )
+    drift_txt = f"{placebo['driftPoints']:.1f} pts" if placebo["driftPoints"] is not None else "n/a"
+    print(
+        f"Placebo split ({placebo['splitAt']}): "
+        f"h1={placebo['half1']['sharePct'] if placebo['half1']['sharePct'] is not None else '-'}% "
+        f"h2={placebo['half2']['sharePct'] if placebo['half2']['sharePct'] is not None else '-'}% "
+        f"drift={drift_txt}"
+    )
+    if baseline_cmp is not None:
+        print(
+            f"Baseline comparison: {baseline_cmp['baselineSharePct']:.1f}% -> "
+            f"{baseline_cmp['currentSharePct']:.1f}% ({baseline_cmp['deltaSharePoints']:+.1f} pts, "
+            f"verdict={baseline_cmp['verdict']})"
+        )
     print("")
     print(
         f"count-own-programs: own={total_own} bypass={total_bypass} "

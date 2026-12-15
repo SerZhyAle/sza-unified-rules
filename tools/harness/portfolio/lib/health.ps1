@@ -35,6 +35,10 @@
 #       unreadable in Other counts as differing.
 #   Format-PqHarnessLine -Own <dir> -Session <dir or ''>
 #       the one `harness` line of pq doctor: PASS for one copy or equal scripts, NOTE otherwise.
+#   Read-PqOwnProgramsAdoption [-Path <file>] [-Registry <registry>]
+#       @{ present = $true|$false; ... } from own-programs-adoption.json (never scans transcripts).
+#   Format-PqOwnProgramsLines <adoption>
+#       text summary lines for pq status and pq brief (empty when snapshot is absent).
 
 $script:PqStaleHoldPattern = '(?i)\bno\s+ticket\s+queue\b'
 
@@ -193,4 +197,125 @@ function ConvertTo-PqTrustKey([string]$Path) {
 
 function Test-PqTrustNeeded([string]$Path) {
     return ([IO.File]::Exists((Join-Path $Path '.claude/settings.json')) -or [IO.Directory]::Exists((Join-Path $Path '.claude/hooks')))
+}
+
+function Read-PqOwnProgramsAdoption {
+    param(
+        [string]$Path,
+        $Registry
+    )
+    if (-not $Path) {
+        if (Get-Command Get-PqPath -ErrorAction SilentlyContinue) { $Path = Get-PqPath -Kind ownPrograms }
+        else { return [ordered]@{ present = $false } }
+    }
+    if (-not [IO.File]::Exists($Path)) { return [ordered]@{ present = $false } }
+    try {
+        $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)) -Depth 16 -DateKind String
+    }
+    catch {
+        return [ordered]@{ present = $false }
+    }
+    if ($null -eq $doc -or $null -eq $doc.PSObject.Properties['totals']) {
+        return [ordered]@{ present = $false }
+    }
+    $totals = $doc.totals
+    if ($null -eq $totals -or $null -eq $totals.PSObject.Properties['own'] -or $null -eq $totals.PSObject.Properties['bypass']) {
+        return [ordered]@{ present = $false }
+    }
+
+    $repoByFolder = @{}
+    if ($null -ne $Registry -and $null -ne $Registry.PSObject.Properties['repos']) {
+        foreach ($r in @($Registry.repos)) {
+            if ($null -eq $r) { continue }
+            $rk = [string]$r.key
+            if ($rk) { $repoByFolder[$rk.ToLowerInvariant()] = $rk }
+            $rp = [string]$r.path
+            if ($rp) {
+                $leaf = [IO.Path]::GetFileName($rp.TrimEnd('\', '/'))
+                if ($leaf) { $repoByFolder[$leaf.ToLowerInvariant()] = $rk }
+            }
+        }
+    }
+
+    $merged = @{}
+    $byProjProp = $doc.PSObject.Properties['byProject']
+    if ($null -ne $byProjProp -and $null -ne $byProjProp.Value) {
+        foreach ($p in $byProjProp.Value.PSObject.Properties) {
+            $rawName = [string]$p.Name
+            $val = $p.Value
+            if ($null -eq $val) { continue }
+            $o = if ($null -ne $val.PSObject.Properties['own']) { [int]$val.own } else { 0 }
+            $b = if ($null -ne $val.PSObject.Properties['bypass']) { [int]$val.bypass } else { 0 }
+            $m = if ($null -ne $val.PSObject.Properties['fallbackReasonMissing']) { [int]$val.fallbackReasonMissing } else { 0 }
+            if (($o + $b) -le 0) { continue }
+            $key = $rawName
+            $lk = $rawName.ToLowerInvariant()
+            if ($repoByFolder.ContainsKey($lk)) { $key = $repoByFolder[$lk] }
+            if (-not $merged.ContainsKey($key)) {
+                $merged[$key] = @{ own = 0; bypass = 0; missingReason = 0 }
+            }
+            $merged[$key].own += $o
+            $merged[$key].bypass += $b
+            $merged[$key].missingReason += $m
+        }
+    }
+
+    $projects = [Collections.Generic.List[object]]::new()
+    foreach ($k in $merged.Keys) {
+        $entry = $merged[$k]
+        $tot = $entry.own + $entry.bypass
+        $share = if ($tot -gt 0) { [Math]::Round(($entry.own * 100.0) / $tot, 1) } else { 0.0 }
+        $projects.Add([ordered]@{
+            project = $k
+            own = $entry.own
+            bypass = $entry.bypass
+            total = $tot
+            sharePct = $share
+            missingReason = $entry.missingReason
+        })
+    }
+    $sortedProjects = @($projects | Sort-Object -Property sharePct, @{ Expression = { -$_.bypass } }, project)
+
+    $genAt = if ($null -ne $doc.PSObject.Properties['generatedAt']) { [string]$doc.generatedAt } else { '' }
+    $date = if ($genAt.Length -ge 10) { $genAt.Substring(0, 10) } else { 'unknown' }
+    $periodObj = if ($null -ne $doc.PSObject.Properties['period']) { $doc.period } else { $null }
+    $since = if ($null -ne $periodObj -and $null -ne $periodObj.PSObject.Properties['since']) { [string]$periodObj.since } else { '' }
+    $until = if ($null -ne $periodObj -and $null -ne $periodObj.PSObject.Properties['until']) { [string]$periodObj.until } else { '' }
+    $missObj = if ($null -ne $totals.PSObject.Properties['fallbackReason']) { $totals.fallbackReason } else { $null }
+    $missTotal = if ($null -ne $missObj -and $null -ne $missObj.PSObject.Properties['missing']) { [int]$missObj.missing } else { 0 }
+    $shareTotal = if ($null -ne $totals.PSObject.Properties['sharePct']) { [double]$totals.sharePct } else { 0.0 }
+
+    return [ordered]@{
+        present = $true
+        path = $Path
+        generatedAt = $genAt
+        date = $date
+        period = [ordered]@{ since = $since; until = $until }
+        totals = [ordered]@{
+            own = [int]$totals.own
+            bypass = [int]$totals.bypass
+            sharePct = $shareTotal
+            missingReason = $missTotal
+        }
+        projects = $sortedProjects
+    }
+}
+
+function Format-PqOwnProgramsLines($Adoption) {
+    if ($null -eq $Adoption -or -not $Adoption.present) { return @() }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $tot = $Adoption.totals.own + $Adoption.totals.bypass
+    $range = if ($Adoption.period.since -and $Adoption.period.until) { ", $($Adoption.period.since)..$($Adoption.period.until)" } else { '' }
+    $shareStr = [string]::Format($inv, '{0:F1}', [double]$Adoption.totals.sharePct)
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add("Own-programs adoption ($($Adoption.date)$range): $shareStr% ($($Adoption.totals.own)/$tot, missing reason $($Adoption.totals.missingReason))")
+    $projs = @($Adoption.projects)
+    if ($projs.Count -gt 0) {
+        $parts = @($projs | ForEach-Object {
+            $ps = [string]::Format($inv, '{0:F1}', [double]$_.sharePct)
+            "$($_.project) $ps% ($($_.own)/$($_.total))"
+        })
+        $lines.Add("  by project: $($parts -join ', ')")
+    }
+    return $lines.ToArray()
 }
