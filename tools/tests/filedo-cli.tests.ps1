@@ -166,6 +166,9 @@ try {
     $fbCopy = Join-Path $scratch 'fb-copy.txt'
     Copy-FileDoItem -Source $f1 -Destination $fbCopy -Replace -Permanent
     Check 'Fallback Copy-FileDoItem copies file' (Test-Path -LiteralPath $fbCopy -PathType Leaf)
+    $fbTreeDst = Join-Path $scratch 'fb-tree-copy'
+    Copy-FileDoItem -Source $srcDir -Destination $fbTreeDst -Replace -Permanent
+    Check 'Fallback Copy-FileDoItem copies dir tree' ((Test-Path -LiteralPath (Join-Path $fbTreeDst 'alpha.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $fbTreeDst 'nested\beta.txt') -PathType Leaf))
     $fbMove = Join-Path $scratch 'fb-moved.txt'
     Move-FileDoItem -Source $fbCopy -Destination $fbMove -Replace -Permanent
     Check 'Fallback Move-FileDoItem moves file' ((Test-Path -LiteralPath $fbMove -PathType Leaf) -and -not (Test-Path -LiteralPath $fbCopy))

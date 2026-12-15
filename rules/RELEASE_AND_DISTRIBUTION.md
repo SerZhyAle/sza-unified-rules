@@ -129,6 +129,13 @@ without crashing; for a non-launcher module such as a watch face, its surface an
 module's primary job). A debug build never substitutes for the minified release artifact, and a failure or an
 unrun walk blocks upload.
 
+**Check Google Play's code requirements before upload *(overlay B, Google Play)*.** Play judges each uploaded
+bundle: more than 10 MB of compiled code (a game: 50 MB) needs at least 25% coverage in each of optimization,
+shrinking and obfuscation, enforced from 2027-02-15; the memory of phone and tablet apps is judged in Android
+vitals. Run `tools/check-play-dex-coverage.ps1` on the exact signed `.aab` files: any non-zero exit (a figure under
+25%, no R8 report above the threshold, figures that cannot be read) blocks upload. The printed lines go into the
+release ledger, and after the release the Android vitals memory figures, or `no data`.
+
 **Reuse unchanged capture and device-walk evidence across builds and releases.** Before repeating a help
 walk, help or store screenshot capture, UI matrix, Wear round walk, or per-module device sweep on a subsequent build or
 release, scope each section (screen, surface, locale, module) against the last **valid** passing walk using

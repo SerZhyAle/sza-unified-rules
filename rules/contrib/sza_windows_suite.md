@@ -1,6 +1,6 @@
 ---
 # Contribution: SZA Windows Suite (Overlay A) -> Unified_Rules
-Source repo: P:\WINDOWS\sza-windows-suite | Date: 2026-11-30
+Source repo: P:\WINDOWS\sza-windows-suite | Date: 2026-12-15
 Read: rules/PLATFORM_OVERLAYS.md, rules/WINDOWS_PACKAGING.md, rules/CHANNEL_MATRIX.md, rules/REPOSITORY_LAYOUT.md; deduped against: contrib/fastmediasorter_lite.md, contrib/cyrflip.md, contrib/filedo.md
 ---
 
@@ -15,13 +15,13 @@ SZA Windows Suite (`win-suite`) is a unified application discovery hub, workflow
 
 The four overlay facts + editions, each with evidence:
 
-- **Source root & release-mechanics.** Source in `src/SzaWindowsSuite/` (C# / .NET 10 WPF), tests in `tests/SzaWindowsSuite.Tests/`. Packaging grouped under the `publishing/` umbrella: `publishing/installer/` (Inno Setup `setup.iss`), `publishing/winget/` (3 manifests), `publishing/msix/` (`AppxManifest.xml`, `build-msix.ps1`), and `publishing/store/` (`listingData.csv`). (evidence: filesystem)
+- **Source root & release-mechanics.** Source in `src/SzaWindowsSuite/` (C# / .NET 10 WPF), tests in `tests/SzaWindowsSuite.Tests/`. Packaging grouped under the `publishing/` umbrella: `publishing/installer/` (Inno Setup `setup.iss`), `publishing/winget/` (3 manifests), `publishing/msix/` (`AppxManifest.xml`, `build-msix.ps1`), and local/gitignored `publishing/store/` (`listingData.csv`, `AppTileIcon-300x300.png`, `runfulltrust-justification.txt`). (evidence: filesystem)
 - **Version shape (+ padding choice).** Monotonic date stamp `YY.MMDD.HHmm` (for example, `26.1115.2300`), tagged as `v<stamp>`, remapped for MSIX as `Major.Minor.Build.0`. (evidence: `CLAUDE.md`, `.sza-canon.json`)
 - **Channels + listing files.** GitHub Releases (`setup.exe` and `.zip`), winget (`publishing/winget/SZA.WindowsSuite.*.yaml`), and Microsoft Store (`publishing/msix/AppxManifest.xml`). (evidence: `publishing/`)
-- **Frozen anchors.** winget `PackageIdentifier: SZA.WindowsSuite`, Inno Setup `AppId: {{B8799C0A-90D1-4E15-992F-437EE8D36622}}`, MSIX Identity Name `SZA.WindowsSuite`, Publisher `CN=Serhii Zhyhunenko`. (evidence: `CLAUDE.md`, `publishing/installer/setup.iss`, `publishing/msix/AppxManifest.xml`)
-- **Editions + parity mechanism.** None - single edition. Produces dual delivery artifacts: online bootstrapper and offline bundle. (evidence: `tools/assemble-suite.ps1`)
-- **Command surface & single-instance activation.** `APP-COMMANDS` 0.3 (`docs/cli-commands.json` compiled verbatim in `CliCommandManifest.cs`, rendered into `docs/CLI.md`) exposes five `safe` base verbs (`commands`, `version`, `status`, `show`, `quit`) at `cliVersion` 1.0 alongside the `install` family; `APP-ACTIVATION` 0.16 uses per-session mutex `Local\SzaWindowsSuiteSingleInstance` (`SingleInstanceLock.cs`), named pipe `\\.\pipe\sza-windows-suite-single-instance` created `CurrentUserOnly` (`ActivationPipe.cs`) with 1000 ms bounded connect and no-vanish fallback, `ForegroundActivation` (`SMTO_ABORTIFHUNG` 50 ms probe), no URI scheme, and no network listener. (evidence: `src/SzaWindowsSuite/Activation/`, `src/SzaWindowsSuite/Cli/CliCommandManifest.cs`, `docs/cli-commands.json`)
-- **Public-vs-local boundary & release ledger.** Root agent rules (`CLAUDE.md`, `AGENTS.md`), `.claude/`, workflow stores (`PLAN/`, `temp/`), and portfolio/harness glue (`.sza-canon.json`, `.sza-profile.json`, `docs/contracts/`, `docs/DOCUMENT_REGISTRY.jsonl`, `docs/releases/`, `r0..rw.ps1`, `tools/harness.ps1`) stay local and gitignored (`REPO-LAYOUT` 0.12 rule 8, `RELEASE-LEDGER` 0.3). Release ledger (`docs/releases/channels.json`) declares `app` across `github`, `winget`, `msstore`, and `installer`, hooked fail-soft via `tools/Invoke-ReleaseLedgerBuild.ps1`. (evidence: `.gitignore`, `docs/releases/channels.json`, `tools/Invoke-ReleaseLedgerBuild.ps1`)
+- **Frozen anchors.** winget `PackageIdentifier: SZA.WindowsSuite`, Inno Setup `AppId: {{B8799C0A-90D1-4E15-992F-437EE8D36622}}`, MSIX Identity Name `SZA.SZAWindowsSuite`, Publisher `CN=F98ACEDB-1E22-4C39-AF63-F9FCFE807DCD`. (evidence: `CLAUDE.md`, `publishing/installer/setup.iss`, `publishing/msix/AppxManifest.xml`)
+- **Editions + parity mechanism.** None - single edition. Produces dual delivery artifacts: online bootstrapper and offline bundle. (evidence: `scripts/assemble-suite.ps1`)
+- **Command surface & single-instance activation.** `APP-COMMANDS` 0.5 (`docs/cli-commands.json` compiled verbatim in `CliCommandManifest.cs`, rendered into `docs/CLI.md`) exposes five `safe` base verbs (`commands`, `version`, `status`, `show`, `quit`) at `cliVersion` 1.0 alongside the `install` family; `APP-ACTIVATION` 0.16 uses per-session mutex `Local\SzaWindowsSuiteSingleInstance` (`SingleInstanceLock.cs`), named pipe `\\.\pipe\sza-windows-suite-single-instance` created `CurrentUserOnly` (`ActivationPipe.cs`) with 1000 ms bounded connect and no-vanish fallback, `ForegroundActivation` (`SMTO_ABORTIFHUNG` 50 ms probe), no URI scheme, and no network listener. (evidence: `src/SzaWindowsSuite/Activation/`, `src/SzaWindowsSuite/Cli/CliCommandManifest.cs`, `docs/cli-commands.json`)
+- **Public-vs-local boundary & release ledger.** Root agent rules (`CLAUDE.md`, `AGENTS.md`), `.claude/`, workflow stores (`PLAN/`, `PLAN/DONE/`, `temp/`), local store files (`publishing/store/`), and portfolio/harness glue (`.sza-canon.json`, `.sza-profile.json`, `dev/contracts/`, `dev/DOCUMENT_REGISTRY.jsonl`, `dev/releases/`, `r0..rw.ps1`, `scripts/harness.ps1`) stay local and gitignored (`REPO-LAYOUT` 0.13 rules 8-11, `RELEASE-LEDGER` 0.5). Automation scripts live under `scripts/`. Release ledger (`dev/releases/channels.json`) declares `app` across `github`, `winget`, `msstore`, and `installer`, hooked fail-soft via `scripts/Invoke-ReleaseLedgerBuild.ps1`. (evidence: `.gitignore`, `.sza-profile.json`, `dev/releases/channels.json`, `scripts/Invoke-ReleaseLedgerBuild.ps1`)
 - **Promotion campaign (`PROMOTION`).** Public product campaign tracked in `WINSUT-0046` (Phase A GitHub metadata applied and local site/identity prep complete; waiting on owner publish/console/demo actions, `WINSUT-0044` SourceForge sitting, `WINSUT-0047` winget PR `#499308`, and `hub` host-root `robots.txt` / card tickets). (evidence: `PLAN/WINSUT-0046_promote-sza-windows-suite.md`)
 
 ## Channel-matrix rows (this project)
@@ -29,7 +29,7 @@ The four overlay facts + editions, each with evidence:
 Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen anchor | Verify live
 - GitHub | git tag v* push | $0 | GITHUB_TOKEN | None | publishing/installer/ | setup.exe, zip | release page
 - winget | release publish | $0 | WINGET_TOKEN | None | publishing/winget/ | SZA.WindowsSuite | winget show SZA.WindowsSuite
-- Store | release publish | $0 | PARTNER_CENTER | Microsoft | publishing/store/ | SZA.WindowsSuite | Store PDP
+- Store | release publish | $0 | PARTNER_CENTER | Microsoft | publishing/store/ | SZA.SZAWindowsSuite | Store PDP
 
 ## Deltas by document
 

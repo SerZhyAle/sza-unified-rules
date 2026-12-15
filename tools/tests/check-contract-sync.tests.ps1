@@ -8,6 +8,10 @@
          exception: PASS, exit 0. A vector copy that differs only in line endings is equal.
       3. The same exception marked closed no longer covers the partial row.
       4. An unregistered folder: exit 2, not a verdict.
+      5. A migrated repository with dev/contracts/ (auto-detected without .sza-profile.json): stale pointer fails
+         with dev/contracts/ path, updated pointer passes.
+      6. A repository declaring paths.contractsDir in .sza-profile.json: stale pointer in the configured directory
+         fails with that path, updated pointer passes.
     Touches a throwaway catalog, portfolio root and Git repository under the system temp folder; the real catalog is
     never read. Takes -KeepScratch to leave the folder for inspection.
 #>
@@ -92,6 +96,26 @@ try {
     Test-Case 'an unregistered folder is not a verdict' {
         $r = Invoke-Check 'unregistered'
         Assert-That ($r.code -eq 2 -and $r.output.Contains('could not verify')) "exit $($r.code): $($r.output)"
+    }
+    Test-Case 'dev/contracts is auto-detected and reports its path' {
+        Write-Registry '| `FIXA` | one | C | 0.3 | - | 2026-10-05 | read |' $partial '9999-12-31'
+        Remove-Item -LiteralPath (Join-Path $scratch 'repo/docs/contracts') -Recurse -Force
+        Write-Text 'repo/dev/contracts/FIXA.md' "# FIXA`n- Version: 0.1`n"
+        $r = Invoke-Check
+        Assert-That ($r.code -eq 1 -and $r.output.Contains('POINTER FIXA: dev/contracts/FIXA.md')) "exit $($r.code): $($r.output)"
+        Write-Text 'repo/dev/contracts/FIXA.md' "# FIXA`n- Version: 0.3`n"
+        $r = Invoke-Check
+        Assert-That ($r.code -eq 0 -and $r.output.Contains('CONTRACT-SYNC: PASS - one')) "exit $($r.code): $($r.output)"
+    }
+    Test-Case 'paths.contractsDir in .sza-profile.json overrides default pointer dir' {
+        Write-Registry '| `FIXA` | one | C | 0.3 | - | 2026-10-05 | read |' $partial '9999-12-31'
+        Write-Text 'repo/.sza-profile.json' (@{ paths = @{ contractsDir = 'custom\contracts/' } } | ConvertTo-Json -Depth 4)
+        Write-Text 'repo/custom/contracts/FIXA.md' "# FIXA`n- Version: 0.1`n"
+        $r = Invoke-Check
+        Assert-That ($r.code -eq 1 -and $r.output.Contains('POINTER FIXA: custom/contracts/FIXA.md')) "exit $($r.code): $($r.output)"
+        Write-Text 'repo/custom/contracts/FIXA.md' "# FIXA`n- Version: 0.3`n"
+        $r = Invoke-Check
+        Assert-That ($r.code -eq 0 -and $r.output.Contains('CONTRACT-SYNC: PASS - one')) "exit $($r.code): $($r.output)"
     }
 }
 finally {

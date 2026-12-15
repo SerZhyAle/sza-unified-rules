@@ -368,7 +368,9 @@ function Copy-FileDoItem {
         if (-not (Test-Path -LiteralPath $dstFull -PathType Container)) {
             [void][IO.Directory]::CreateDirectory($dstFull)
         }
-        Copy-Item -LiteralPath (Join-Path $srcFull '*') -Destination $dstFull -Recurse -Force:$Replace
+        foreach ($child in @(Get-ChildItem -LiteralPath $srcFull -Force)) {
+            Copy-Item -LiteralPath $child.FullName -Destination $dstFull -Recurse -Force:$Replace
+        }
     } else {
         $dstParent = if (Test-Path -LiteralPath $dstFull -PathType Container) { $dstFull } else { Split-Path -Parent $dstFull }
         if ($dstParent -and -not (Test-Path -LiteralPath $dstParent -PathType Container)) {

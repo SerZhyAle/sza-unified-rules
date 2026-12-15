@@ -306,7 +306,9 @@ too, none a product's:
 - **Japan:** a seller into or out of Japan completes the authorization by 2026-12-01, or payments are held globally
   (Payments Center answer 17595997).
 - **Play Age Signals:** the API is open to every developer; it is how a product tailors features and content by age.
-- **App quality:** the new memory and code-optimization thresholds bind from February 2027.
+- **App quality:** the memory and code-optimization requirements bind from 2027-02-15 (Help answer 19029379). Unlike the
+  dates above they are per product: the release checks code coverage before every upload and records the Android vitals
+  memory figures after it ([release](../../release/SKILL.md) Phase 2 and Phase 8).
 
 Permission declarations are per product, not per account: the restricted permissions, their dates and the system alternative
 that comes first are in [SECURITY_AND_PRIVACY.md](../../../rules/SECURITY_AND_PRIVACY.md) section 3, and each product's
@@ -353,7 +355,7 @@ release.
 
 1. **Bind the release.** The owner must have ordered this exact release. Require a written pre-flight PASS for the
    version and each artifact, the frozen application id and upload signer, monotonic version codes, no reach regression,
-   the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any Android bundle, run [check-gson-keep.ps1](../../../tools/check-gson-keep.ps1) (exit 1 stops the upload: Gson below 2.11 with TypeToken and no R8 keep rule). For any module declaring
+   the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any Android bundle, run [check-gson-keep.ps1](../../../tools/check-gson-keep.ps1) (exit 1 stops the upload: Gson below 2.11 with TypeToken and no R8 keep rule). For every signed bundle of the train, Wear and watch-face bundles included, run [check-play-dex-coverage.ps1](../../../tools/check-play-dex-coverage.ps1) with `-Kind app` or `-Kind game` (the Store-settings category): any exit but 0 stops the upload - more than 10 MB of code (a game: 50 MB) with a figure under 25% in optimization, shrinking or obfuscation, no R8 report above the threshold, or figures that cannot be read. For any module declaring
    `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any
    Wear OS bundle (exit 1 stops the upload on WO-V15 violations; for visual frame proof without a full build, use the
    resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), verify each

@@ -225,6 +225,20 @@ fresh, and a debug build never substitutes. A failure or an unrun walk blocks up
 
 Before that walk, run [check-gson-keep.ps1](../../tools/check-gson-keep.ps1) (`pwsh -NoProfile -File <root>/tools/check-gson-keep.ps1 -Root <repo>`) on every Android repo: exit 1 means a module declares Gson below 2.11 (no consumer ProGuard rules), uses `TypeToken` and keeps it in no rules file, so R8 would strip its generic signatures; it blocks upload.
 
+For every Android bundle bound for Google Play, run [check-play-dex-coverage.ps1](../../tools/check-play-dex-coverage.ps1)
+(`pwsh -NoProfile -File <root>/tools/check-play-dex-coverage.ps1 -Bundle <the exact signed .aab files> -Kind app|game`;
+`-Kind` is the product's category in Play Console Store settings, kept in its release doc) before uploading any bundle -
+Wear and watch-face bundles included, because Google applies the code requirement to all form factors
+([RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2). It prints one line per bundle - code size,
+app or game, the threshold (more than 10 MB for an app, 50 MB for a game) and the obfuscation, optimization and shrinking
+coverage - and any exit but 0 blocks upload: 1 is a figure under 25% or no R8 report above the threshold (shrinking off),
+3 is a figure that could not be read ("not checked" stops like a failure), 2 is a bad call. `WARN` lines (code within 20%
+of the threshold, a figure within 10 points of 25%) never stop the release: report them. Put the printed lines into the
+note of the release's first ledger event. The figures come from the bundle's own R8 report and Play may count
+differently: on the first release of a product with this check, compare them with the bundle's DEX figures in Play
+Console (the app bundle explorer) and record the difference. Turning shrinking on is a ticket of the product, never of
+the release.
+
 When the release offers an APK anywhere but Google Play (a GitHub Release asset included), run
 [check-android-registration.ps1](../../tools/check-android-registration.ps1) (`pwsh -NoProfile -File <root>/tools/check-android-registration.ps1 -Apk <files or folder> -Record <the product's Play record>`)
 on the exact signed files **before the tag**. It requires each package name and signing key as a pair read as Verified in
@@ -430,6 +444,14 @@ A release is not done until it is proven live.
   that still keeps a hand-run `RELEASE_STATE.md` records in the ledger as well, and its adoption ticket retires the old
   file. Note every credential with a fixed lifetime and its rotation date in the release doc (the Edge Add-ons API key
   lasts about 72 days; an expired key shows as HTTP 401 at the one-way step, so check it in Phase 2).
+- **Google Play memory *(overlay B, phone and tablet apps)*.** Once the Play release is `live`, read Play Console >
+  Android vitals > Overview > Memory (memory usage and bitmap memory, the daily 90th percentile over seven days, mobile
+  and tablet only) and put what the page shows into the Play channel's ledger event as one line:
+  `release-ledger confirm -Key <play channel> -Version <v> -State live -Url <store page> -Note "memory: <figures>"`.
+  A young or small app shows nothing: the line is `memory: no data`; a Wear-only package is `memory: n/a (watch)`.
+  Read what the page prints, never estimate. The thresholds are those of the Play Console Help page "Preview: Memory
+  Usage Optimization" (answer 18852573), read at each release and not copied here. A figure above its threshold is a
+  ticket of the product (from 2027-02-15 Play may then reduce visibility, limit updates or pause new installs).
 - Reset state: `## [Unreleased]` empty again.
 - **Ship the release package, and ship it before any archive or cleanup sweep.** The release number `<N>` is internal
   release bookkeeping, not versioning, and never derives from or into a version string (`TASK-FLOW` 0.55 rules 14 and

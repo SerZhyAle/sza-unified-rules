@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1214.4",
-      "builtAt": "2026-12-14T23:59:42+01:00",
-      "note": "CANONR-0453, CANONR-0457, CANONR-0458, CANONR-0459, CANONR-0460, CANONR-0461, CANONR-0462, CANONR-0463, CANONR-0465, CANONR-0466, CANONR-0467: Consolidate open canon recommendations and deploy"
+      "version": "2026.1215.1",
+      "builtAt": "2026-12-15T11:18:42+01:00",
+      "note": "CANONR-0464, CANONR-0468, CANONR-0469, CANONR-0470, CANONR-0471, CANONR-0472, CANONR-0473, CANONR-0474, CANONR-0475, CANONR-0476, CANONR-0477, CANONR-0478, CANONR-0479, CANONR-0480, CANONR-0481, CANONR-0482: Track portfolio script migration to FileDO CLI"
     }
   ]
 }

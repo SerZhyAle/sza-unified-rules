@@ -10,8 +10,8 @@
       ROW      an adoption row of this repository is behind its contract by a breaking or an additive entry, is
                pending, ahead or unreadable, or its Product cell does not start with the repository key
       PARTIAL  a row says `partial` and no open row of registry section 3 names that contract for this repository
-      POINTER  docs/contracts/<ID>.md does not name the contract's current version in its first 20 lines, or names
-               a contract this repository has no adoption row for
+      POINTER  <contractsDir>/<ID>.md (paths.contractsDir, dev/contracts, or docs/contracts) does not name the
+               contract's current version in its first 20 lines, or names a contract this repository has no adoption row for
       VECTOR   a file of this repository has the name of a catalog conformance vector and other content (line
                endings are ignored); only names that occur once among the catalog's vectors are compared
 
@@ -120,16 +120,31 @@ try {
     # ---- POINTER ----
     $adopted = @($mine | ForEach-Object contract | Sort-Object -Unique)
     $applies = @($mine | Where-Object state -ne 'n/a' | ForEach-Object contract | Sort-Object -Unique)
-    $pointers = Join-Path $RepoRoot 'docs/contracts'
-    if (Test-Path -LiteralPath $pointers) {
+    $pointersRel = $null
+    $profilePath = Join-Path $RepoRoot '.sza-profile.json'
+    if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+        try {
+            $prof = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+            if ($prof.paths -and $prof.paths.PSObject.Properties['contractsDir'] -and
+                -not [string]::IsNullOrWhiteSpace([string]$prof.paths.contractsDir)) {
+                $normCtr = (([string]$prof.paths.contractsDir).Trim() -replace '\\', '/').Trim('/')
+                if ($normCtr) { $pointersRel = $normCtr }
+            }
+        } catch { }
+    }
+    if (-not $pointersRel) {
+        $pointersRel = if (Test-Path -LiteralPath (Join-Path $RepoRoot 'dev/contracts') -PathType Container) { 'dev/contracts' } else { 'docs/contracts' }
+    }
+    $pointers = Join-Path $RepoRoot $pointersRel
+    if (Test-Path -LiteralPath $pointers -PathType Container) {
         foreach ($file in Get-ChildItem -LiteralPath $pointers -Filter '*.md' -File) {
             $id = $file.BaseName
             if (-not $versions.ContainsKey($id)) { continue }
-            if ($id -notin $adopted) { $findings.Add("POINTER $($id): docs/contracts/$($file.Name) has no adoption row"); continue }
+            if ($id -notin $adopted) { $findings.Add("POINTER $($id): $pointersRel/$($file.Name) has no adoption row"); continue }
             if ($id -notin $applies) { continue }
             $head = (Get-Content -LiteralPath $file.FullName -TotalCount 20) -join "`n"
             if ($head -notmatch "(?<![\d.])$([regex]::Escape($versions[$id]))(?![\d])") {
-                $findings.Add("POINTER $($id): docs/contracts/$($file.Name) does not name the current version $($versions[$id])")
+                $findings.Add("POINTER $($id): $pointersRel/$($file.Name) does not name the current version $($versions[$id])")
             }
         }
     }
