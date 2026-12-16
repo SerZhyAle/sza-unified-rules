@@ -4,9 +4,9 @@
     Static Wear OS store-listing surface parity gate (GOOGLE-PLAY section F).
 
 .DESCRIPTION
-    Compares Wear OS surfaces declared in a watch bundle's AndroidManifest.xml
-    (or the repository's non-test/non-sideload Wear source sets) against every
-    Google Play listing language's full description:
+    Without -Live, compares Wear OS surfaces declared in a watch bundle's
+    AndroidManifest.xml (or the repository's non-test/non-sideload Wear source
+    sets) against every Google Play listing language's full description:
       - tile services (androidx.wear.tiles.action.BIND_TILE_PROVIDER or
         com.google.android.wearable.permission.BIND_TILE_PROVIDER)
       - complication data sources (ACTION_COMPLICATION_UPDATE_REQUEST or
@@ -19,19 +19,27 @@
     (explicit separate watch-face package references and complication modifiers
     such as "watch face complications" are distinguished).
 
-    Without -ListingPath the app listing is the first of these that holds one:
+    Without -ListingPath and without -Live, the app listing is the first of
+    these that holds one:
       play/listing, publishing/play/listing, docs/play/PLAY_LISTING*.md,
       fastlane/metadata/android, meta/listing
     A listing folder has one folder per language with full_description.txt or
     listing.json (its "fullDescription" text), or PLAY_LISTING*.md files.
 
+    With -Live, reads the live store listings from Google Play via the Play
+    Developer API (edits.insert -> edits.listings.list -> edits.delete) under the
+    machine-wide GOOGLE-PLAY 0.5 section 9 per-application lock, using
+    -ServiceAccountKey or SZA_PLAY_SERVICE_ACCOUNT_JSON and resolving the
+    application id from -ApplicationId or channels.json (dev/releases or
+    docs/releases).
+
     Usage:
-      pwsh -NoProfile -File tools/check-wear-listing-surfaces.ps1 [-RepoRoot <path>] [-ManifestPath <path>...] [-ListingPath <path>...] [-Target auto|app|watchface] [-Json] [-Help]
+      pwsh -NoProfile -File tools/check-wear-listing-surfaces.ps1 [-RepoRoot <path>] [-ManifestPath <path>...] [-ListingPath <path>...] [-Target auto|app|watchface] [-Live] [-ApplicationId <id>] [-ServiceAccountKey <path>] [-Json] [-Help]
 
     Exit codes:
       0 = PASS (all Wear OS targets match every listing language, or none exist)
       1 = FAIL (missing surface mention, over-claim, or missing listing)
-      2 = COULD NOT VERIFY (PowerShell < 7, missing path, malformed XML or listing JSON)
+      2 = COULD NOT VERIFY (PowerShell < 7, missing path, malformed XML or listing JSON, missing credential/app id, held Play lock, or API failure)
 #>
 [CmdletBinding()]
 param(
@@ -40,6 +48,9 @@ param(
     [string[]]$ListingPath = @(),
     [ValidateSet('auto', 'app', 'watchface')]
     [string]$Target = 'auto',
+    [switch]$Live,
+    [string]$ApplicationId = '',
+    [string]$ServiceAccountKey = '',
     [switch]$Json,
     [switch]$Help
 )
@@ -652,15 +663,215 @@ function Get-MentionedSurfaces {
     }
 }
 
+function Resolve-PlayApplicationId {
+    param(
+        [string]$RootDir,
+        [Parameter(Mandatory)][ValidateSet('app', 'watchface')][string]$TargetKind,
+        [string]$ExplicitAppId = '',
+        [int]$DistinctKinds = 1,
+        [string]$TargetMode = 'auto'
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitAppId)) {
+        $trimmed = $ExplicitAppId.Trim()
+        if (-not (Test-RlApplicationId $trimmed)) {
+            throw "Invalid ApplicationId '$ExplicitAppId'."
+        }
+        if ($DistinctKinds -gt 1 -and $TargetMode -eq 'auto') {
+            throw "Multiple Wear target kinds (app and watchface) found; pass -Target app or -Target watchface when supplying -ApplicationId."
+        }
+        return $trimmed
+    }
+
+    if ([string]::IsNullOrWhiteSpace($RootDir)) {
+        throw "Cannot resolve Google Play application id without -RepoRoot or -ApplicationId."
+    }
+
+    $channelsPath = ''
+    foreach ($rel in @('dev\releases\channels.json', 'docs\releases\channels.json')) {
+        $candidate = Join-Path $RootDir $rel
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $channelsPath = $candidate
+            break
+        }
+    }
+    if (-not $channelsPath) {
+        throw "No channels.json found under '$RootDir' (checked dev/releases/channels.json and docs/releases/channels.json); pass -ApplicationId."
+    }
+
+    try {
+        $cfg = [IO.File]::ReadAllText($channelsPath) | ConvertFrom-Json
+    }
+    catch {
+        throw "Malformed JSON in '$channelsPath': $($_.Exception.Message)"
+    }
+
+    $playChannels = @()
+    if ($null -ne $cfg -and $cfg.PSObject.Properties['channels'] -and $null -ne $cfg.channels) {
+        $playChannels = @($cfg.channels | Where-Object {
+            $null -ne $_ -and
+            $_.PSObject.Properties['channel'] -and [string]$_.channel -eq 'play' -and
+            $_.PSObject.Properties['id'] -and -not [string]::IsNullOrWhiteSpace([string]$_.id)
+        })
+    }
+
+    $matched = @()
+    if ($TargetKind -eq 'watchface') {
+        $matched = @($playChannels | Where-Object { $_.PSObject.Properties['package'] -and [string]$_.package -eq 'watchface' })
+        if ($matched.Count -eq 0) {
+            $matched = @($playChannels | Where-Object { [string]$_.id -like '*.watchface' })
+        }
+    }
+    else {
+        $matched = @($playChannels | Where-Object { $_.PSObject.Properties['package'] -and [string]$_.package -eq 'wear' })
+        if ($matched.Count -eq 0) {
+            $matched = @($playChannels | Where-Object { $_.PSObject.Properties['package'] -and [string]$_.package -eq 'phone' })
+        }
+        if ($matched.Count -eq 0) {
+            $matched = @($playChannels | Where-Object {
+                ($_.PSObject.Properties['track'] -and [string]$_.track -like 'wear:*') -and
+                (-not $_.PSObject.Properties['package'] -or [string]$_.package -ne 'watchface')
+            })
+        }
+        if ($matched.Count -eq 0) {
+            $matched = @($playChannels | Where-Object { [string]$_.id -notlike '*.watchface' })
+        }
+    }
+
+    $ids = @($matched | ForEach-Object { ([string]$_.id).Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($ids.Count -eq 0) {
+        throw "No Google Play application id found in '$channelsPath' for target kind '$TargetKind'; pass -ApplicationId."
+    }
+    if ($ids.Count -gt 1) {
+        throw "Ambiguous Google Play application ids ($($ids -join ', ')) in '$channelsPath' for target kind '$TargetKind'; pass -ApplicationId."
+    }
+    if (-not (Test-RlApplicationId $ids[0])) {
+        throw "Invalid Google Play application id '$($ids[0])' in '$channelsPath'."
+    }
+    return $ids[0]
+}
+
+function ConvertTo-WearPlayBase64Url {
+    param([Parameter(Mandatory)][byte[]]$Bytes)
+    return [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function Get-WearPlayAccessToken {
+    param([Parameter(Mandatory)][string]$KeyFile)
+    try {
+        $sa = [IO.File]::ReadAllText($KeyFile) | ConvertFrom-Json
+    }
+    catch {
+        throw "Failed to parse Play service account JSON '$KeyFile': $($_.Exception.Message)"
+    }
+    $clientEmail = if ($null -ne $sa -and $sa.PSObject.Properties['client_email']) { [string]$sa.client_email } else { '' }
+    $privateKey = if ($null -ne $sa -and $sa.PSObject.Properties['private_key']) { [string]$sa.private_key } else { '' }
+    if ([string]::IsNullOrWhiteSpace($clientEmail) -or [string]::IsNullOrWhiteSpace($privateKey)) {
+        throw "Play service account JSON '$KeyFile' is missing client_email or private_key."
+    }
+
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $header = ConvertTo-WearPlayBase64Url ([Text.Encoding]::UTF8.GetBytes('{"alg":"RS256","typ":"JWT"}'))
+    $claims = [ordered]@{
+        iss   = $clientEmail
+        scope = 'https://www.googleapis.com/auth/androidpublisher'
+        aud   = 'https://oauth2.googleapis.com/token'
+        iat   = $now
+        exp   = $now + 3600
+    }
+    $payload = ConvertTo-WearPlayBase64Url ([Text.Encoding]::UTF8.GetBytes(($claims | ConvertTo-Json -Compress)))
+    $rsa = [Security.Cryptography.RSA]::Create()
+    try {
+        $rsa.ImportFromPem($privateKey)
+        $sig = $rsa.SignData(
+            [Text.Encoding]::UTF8.GetBytes("$header.$payload"),
+            [Security.Cryptography.HashAlgorithmName]::SHA256,
+            [Security.Cryptography.RSASignaturePadding]::Pkcs1
+        )
+    }
+    finally {
+        $rsa.Dispose()
+    }
+    $jwt = "$header.$payload.$(ConvertTo-WearPlayBase64Url $sig)"
+    $resp = Invoke-RestMethod -Method Post -Uri 'https://oauth2.googleapis.com/token' `
+        -Body @{ grant_type = 'urn:ietf:params:oauth:grant-type:jwt-bearer'; assertion = $jwt } `
+        -TimeoutSec 25
+    $token = if ($null -ne $resp -and $resp.PSObject.Properties['access_token']) { [string]$resp.access_token } else { '' }
+    if ([string]::IsNullOrWhiteSpace($token)) {
+        throw "OAuth token endpoint returned no access_token."
+    }
+    return $token
+}
+
+function Read-PlayLiveListings {
+    param(
+        [Parameter(Mandatory)][string]$AppId,
+        [Parameter(Mandatory)][string]$Token
+    )
+    $lock = Enter-RlPlayAppLock -AppId $AppId -Holder 'check-wear-listing-surfaces'
+    if (-not $lock.held) {
+        $loc = if ($lock.path) { $lock.path } else { $AppId }
+        throw "Play app lock for '$AppId' is held ($loc): $($lock.reason)"
+    }
+    try {
+        $base = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$AppId"
+        $headers = @{ Authorization = "Bearer $Token" }
+        $edit = Invoke-RestMethod -Method Post -Uri "$base/edits" -Headers $headers -ContentType 'application/json' -Body '{}' -TimeoutSec 25
+        $editId = if ($null -ne $edit -and $edit.PSObject.Properties['id']) { [string]$edit.id } else { '' }
+        if ([string]::IsNullOrWhiteSpace($editId)) {
+            throw "Play API edits.insert returned no edit id for '$AppId'."
+        }
+        try {
+            $resp = Invoke-RestMethod -Method Get -Uri "$base/edits/$editId/listings" -Headers $headers -TimeoutSec 25
+            $rawListings = if ($null -ne $resp -and $resp.PSObject.Properties['listings'] -and $null -ne $resp.listings) { @($resp.listings) } else { @() }
+            $entries = [System.Collections.Generic.List[object]]::new()
+            foreach ($item in ($rawListings | Sort-Object { [string]$_.language })) {
+                if ($null -eq $item) { continue }
+                $loc = if ($item.PSObject.Properties['language']) { ([string]$item.language).Trim() } else { '' }
+                if ([string]::IsNullOrWhiteSpace($loc)) { continue }
+                $full = if ($item.PSObject.Properties['fullDescription'] -and $null -ne $item.fullDescription) {
+                    ([string]$item.fullDescription).Trim()
+                } else { '' }
+                $entries.Add([pscustomobject]@{
+                    Locale   = $loc
+                    BaseLang = Get-BaseLang $loc
+                    Text     = $full
+                    File     = "play-live:$AppId/$loc"
+                })
+            }
+            return @($entries)
+        }
+        finally {
+            try {
+                Invoke-RestMethod -Method Delete -Uri "$base/edits/$editId" -Headers $headers -TimeoutSec 25 | Out-Null
+            }
+            catch {
+                Write-Verbose "transient edit '$editId' cleanup failed"
+            }
+        }
+    }
+    finally {
+        Exit-RlPlayAppLock $lock
+    }
+}
+
 function Evaluate-WearTarget {
     param(
         [Parameter(Mandatory)][string]$TargetName,
         [Parameter(Mandatory)][object]$SurfaceInfo,
         [string]$RootDir,
-        [string[]]$ExplicitListingPaths = @()
+        [string[]]$ExplicitListingPaths = @(),
+        [switch]$UsePreloadedListings,
+        [AllowEmptyCollection()][object[]]$PreloadedListings = @(),
+        [string]$Source = 'local',
+        [string]$ResolvedApplicationId = ''
     )
     $violations = [System.Collections.Generic.List[object]]::new()
-    $listings = @(Find-ListingEntries -RootDir $RootDir -TargetKind $SurfaceInfo.TargetKind -ExplicitListingPaths $ExplicitListingPaths)
+    $listings = @(if ($UsePreloadedListings) {
+        $PreloadedListings
+    }
+    else {
+        Find-ListingEntries -RootDir $RootDir -TargetKind $SurfaceInfo.TargetKind -ExplicitListingPaths $ExplicitListingPaths
+    })
 
     if ($SurfaceInfo.DeclaredSurfaces.Count -gt 0 -and $listings.Count -eq 0) {
         $violations.Add([pscustomobject]@{
@@ -745,6 +956,8 @@ function Evaluate-WearTarget {
     return [pscustomobject]@{
         Target           = $TargetName
         TargetKind       = $SurfaceInfo.TargetKind
+        Source           = $Source
+        ApplicationId    = $ResolvedApplicationId
         DeclaredSurfaces = $SurfaceInfo.DeclaredSurfaces
         LocaleCount      = $listings.Count
         Locales          = @($checkedLocales)
@@ -754,6 +967,10 @@ function Evaluate-WearTarget {
 }
 
 try {
+    if ($Live -and $ListingPath.Count -gt 0) {
+        throw "Cannot combine -Live with -ListingPath."
+    }
+
     $resolvedRoot = ''
     if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
         if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
@@ -771,7 +988,7 @@ try {
         }
     }
 
-    $results = [System.Collections.Generic.List[object]]::new()
+    $targets = [System.Collections.Generic.List[object]]::new()
 
     if ($ManifestPath.Count -gt 0) {
         foreach ($mp in $ManifestPath) {
@@ -788,7 +1005,7 @@ try {
             if (-not $info.HasWatchFeature) { continue }
             if ($Target -ne 'auto' -and $info.TargetKind -ne $Target) { continue }
             $label = if ($resolvedRoot) { ([IO.Path]::GetRelativePath($resolvedRoot, (Resolve-Path -LiteralPath $mp).Path) -replace '\\', '/') } else { [System.IO.Path]::GetFileName($mp) }
-            $results.Add((Evaluate-WearTarget -TargetName $label -SurfaceInfo $info -RootDir $resolvedRoot -ExplicitListingPaths $ListingPath))
+            $targets.Add([pscustomobject]@{ Label = $label; Info = $info; AppId = '' })
         }
     }
     else {
@@ -814,7 +1031,45 @@ try {
             if ($Target -ne 'auto' -and $info.TargetKind -ne $Target) { continue }
             $relMod = [IO.Path]::GetRelativePath($resolvedRoot, $modDir) -replace '\\', '/'
             if ($relMod -eq '.') { $relMod = [System.IO.Path]::GetFileName($modDir) }
-            $results.Add((Evaluate-WearTarget -TargetName $relMod -SurfaceInfo $info -RootDir $resolvedRoot -ExplicitListingPaths $ListingPath))
+            $targets.Add([pscustomobject]@{ Label = $relMod; Info = $info; AppId = '' })
+        }
+    }
+
+    $results = [System.Collections.Generic.List[object]]::new()
+    if ($targets.Count -gt 0) {
+        if ($Live) {
+            . (Join-Path $PSScriptRoot 'harness\releases\_play-lock.ps1')
+            if (-not [string]::IsNullOrWhiteSpace($env:SZA_PLAY_LOCK_DIR)) {
+                $script:RlPlayLockDirOverride = $env:SZA_PLAY_LOCK_DIR
+            }
+            $keyPath = if (-not [string]::IsNullOrWhiteSpace($ServiceAccountKey)) {
+                $ServiceAccountKey
+            }
+            else {
+                [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
+            }
+            if ([string]::IsNullOrWhiteSpace($keyPath) -or -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+                throw "Play Developer API service account key not found (pass -ServiceAccountKey or set SZA_PLAY_SERVICE_ACCOUNT_JSON)."
+            }
+
+            $distinctKinds = @($targets | ForEach-Object { $_.Info.TargetKind } | Sort-Object -Unique).Count
+            foreach ($t in $targets) {
+                $t.AppId = Resolve-PlayApplicationId -RootDir $resolvedRoot -TargetKind $t.Info.TargetKind -ExplicitAppId $ApplicationId -DistinctKinds $distinctKinds -TargetMode $Target
+            }
+
+            $token = Get-WearPlayAccessToken -KeyFile $keyPath
+            $liveCache = @{}
+            foreach ($t in $targets) {
+                if (-not $liveCache.ContainsKey($t.AppId)) {
+                    $liveCache[$t.AppId] = @(Read-PlayLiveListings -AppId $t.AppId -Token $token)
+                }
+                $results.Add((Evaluate-WearTarget -TargetName $t.Label -SurfaceInfo $t.Info -UsePreloadedListings -PreloadedListings $liveCache[$t.AppId] -Source 'play-live' -ResolvedApplicationId $t.AppId))
+            }
+        }
+        else {
+            foreach ($t in $targets) {
+                $results.Add((Evaluate-WearTarget -TargetName $t.Label -SurfaceInfo $t.Info -RootDir $resolvedRoot -ExplicitListingPaths $ListingPath -Source 'local'))
+            }
         }
     }
 
@@ -834,7 +1089,8 @@ try {
         else {
             foreach ($r in $results) {
                 $surfList = if ($r.DeclaredSurfaces.Count -gt 0) { $r.DeclaredSurfaces -join ',' } else { 'none' }
-                Write-Output ("{0} [{1}] kind={2} declared=[{3}] locales={4}" -f $r.Status, $r.Target, $r.TargetKind, $surfList, $r.LocaleCount)
+                $srcTail = if ($r.Source -eq 'play-live' -and $r.ApplicationId) { " source=play-live app=$($r.ApplicationId)" } else { '' }
+                Write-Output ("{0} [{1}] kind={2} declared=[{3}] locales={4}{5}" -f $r.Status, $r.Target, $r.TargetKind, $surfList, $r.LocaleCount, $srcTail)
                 foreach ($v in $r.Violations) {
                     Write-Output ("  - [{0}:{1}] {2}" -f $v.Rule, $v.Surface, $v.Message)
                 }

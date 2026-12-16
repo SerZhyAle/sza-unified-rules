@@ -13,7 +13,7 @@ collapse them.
 | --- | --- | --- | --- | --- | --- |
 | GitHub Release | `v*` tag push | `[PAID]` CI minutes | you (`.sha256` sidecar) | none | the tag push; a shipped release is immutable |
 | winget | PR to `microsoft/winget-pkgs` | `[PUBLIC]` | Microsoft re-hosts | `PackageIdentifier` (+ `PackageName` where an installer exists) | the **merge**; the PR itself is closable |
-| Microsoft Store | manual Partner Center upload | `[PUBLIC]` | **the Store re-signs at certification** | MSIX Identity `Name` + `Publisher` | publication; identity is permanent from name reservation |
+| Microsoft Store | Partner Center upload or `Store-Submission.ps1` | `[PUBLIC]` | **the Store re-signs at certification** | MSIX Identity `Name` + `Publisher` | publication; identity is permanent from name reservation |
 | Google Play | console app setup, then a signed AAB to a track (Play Developer API or Play Console) after the first-use checks | `[PUBLIC]` | Play App Signing (the upload key is yours) | `applicationId` + the upload key | **the create-app click binds the id**; a free app never becomes paid; then publication |
 
 **Ordering**: the GitHub Release must exist first - winget is hard-gated on a public release URL and its
@@ -146,15 +146,18 @@ The three rules that decide most outcomes:
 - **The listing CSV is export-then-merge, never hand-authored.** Partner Center `ID` values are
   account-specific; a direct upload is rejected. Take a fresh export every attempt.
 
-**Prepare and publish are separate steps.** A future machine *prepare* may leave a draft in the Store; that is
-not a dry run. *Publish* commits the submission to certification and requires the owner's explicit act naming
-the Store ID and package version. A console-created submission is handled only in Partner Center. The machine
-write path and its proposed contract rules remain pending and `UNVERIFIED`. Before the tag, when configured, run the read-only preflight
-([Store-Preflight.ps1](../../tools/Store-Preflight.ps1)): it refuses with the product and the reason when the
-Store state forbids a run (a pending submission, a channel-created draft, a mandatory update, non-`Free`
-pricing, a version not strictly greater than live, a signed package, no live submission), and it prints one
-manual-path line when the channel is unconfigured or the credential expired - the release then continues as
-without the channel.
+**Prepare and publish are separate steps.** The shared write path
+([Store-Submission.ps1](../../tools/Store-Submission.ps1)) prepares an uncommitted draft in the Store and prints
+its identity and console address; that draft is not a dry run. *Publish* (`-Commit`) commits the submission to
+certification and requires the owner's typed `<StoreId> <PackageVersion>` confirmation (or a recorded
+`WINDOWS-STORE` 0.7 pre-authorization via `-PreAuthorized -PreAuthorizationRef`, never in an unattended pass).
+A console-created submission is handled only in Partner Center. Conformance rung 6 of `WINDOWS-STORE` 0.4/0.7
+stays `UNVERIFIED` until the first real draft goes through. Before the tag, when configured, run the read-only
+preflight ([Store-Preflight.ps1](../../tools/Store-Preflight.ps1)): it refuses with the product and the reason
+when the Store state forbids a run (a pending submission, a channel-created draft, a mandatory update, non-`Free`
+pricing, a version not strictly greater than live, a signed package, no live submission, or Store-managed
+consumables), and it prints one manual-path line (exit 2) when the channel is unconfigured or the credential
+expired - the release then continues as without the channel.
 
 ## Leg 4 - Google Play (Android, overlay B)
 
@@ -185,9 +188,10 @@ The eight rules that decide most outcomes:
   a fresh IARC questionnaire per app, never a copied rating id.
 - **Navigate the console, never guess a path** - an unknown page redirects to Home - and upload one graphic per call: the
   asset panel's file input takes a single file.
-- **Run the Wear OS splash gate before uploading a watch bundle.** For any Android repo with a module declaring
-  `android.hardware.type.watch`, run [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) and stop on exit 1
-  (Wear App Quality requirement WO-V15, "Missing app icon in splash screen").
+- **Run the Wear OS splash and scrollbar gates before uploading a watch bundle.** For any Android repo with a module
+  declaring `android.hardware.type.watch`, run [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) and
+  [check-wear-scrollbar.ps1](../../tools/check-wear-scrollbar.ps1) and stop on exit 1 (Wear App Quality requirement WO-V15
+  splash icon and scroll indicators on every scrolling watch screen or XML layout).
 - **Prove every Wear OS screen and state on both round shapes before upload.** For every Wear OS artifact, first
   verify each target reports `round` (never `hw.lcd.circular=false` / `notround`) via
   [check-wear-round-avd.ps1](../../tools/check-wear-round-avd.ps1) (`dumpsys activity configuration` `round`,
@@ -204,7 +208,11 @@ The eight rules that decide most outcomes:
   [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) against the watch bundle's manifest
   (or merged store-build manifest) and every listing language's full description: every declared tile service
   (`androidx.wear.tiles.action.BIND_TILE_PROVIDER`), complication data source, and watch face must be named in every
-  language, and none claimed that does not ship; a miss blocks sending the batch for review.
+  language, and none claimed that does not ship. Local mode suffices before upload only when the API edit writes those
+  checked listing texts in the same edit as the bundles; before "Send changes for review" on a Play Console submission or
+  any release whose API edit does not write the listing texts, run `check-wear-listing-surfaces.ps1 -Live` (read-only
+  transient edit deleted afterwards under the `GOOGLE-PLAY` section 9 per-application lock) to verify what Google Play
+  actually holds; exit 1 or 2 blocks sending the batch for review.
 
 ---
 
@@ -245,10 +253,11 @@ Distinct from an update and easy to get wrong:
 6. **File a fresh IARC questionnaire** if the content profile differs from an existing product. The portfolio
    rating id does **not** transfer to an app that can open arbitrary third-party or uncurated content -
    a stream player, a web view, a remote-media file opener. Answer honestly.
-7. Use Partner Center for the first publication. For updates, the owner may configure the read-only machine
-   preflight using the [machine channel reference](references/store-machine-channel.md); the Store step is
-   manual by default. For a machine submission, follow WINDOWS-STORE rule 22 and amendment E for the
-   commit switch and owner confirmation.
+7. Use Partner Center for the first publication. For updates, run [Store-Preflight.ps1](../../tools/Store-Preflight.ps1)
+   and [Store-Submission.ps1](../../tools/Store-Submission.ps1) when configured (see the
+   [machine channel reference](references/store-machine-channel.md)); if the channel is unavailable, the Store step
+   continues manually in Partner Center. For a machine commit, follow `WINDOWS-STORE` rule 22 and amendment E for
+   the `-Commit` switch and owner confirmation or pre-authorization.
 
 An Android product takes Leg 4 instead of these seven steps: its frozen anchor is set earlier than a first upload, when
 the Play Console create-app form binds the package name to the account.

@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1216.2",
-      "builtAt": "2026-12-16T12:54:00+01:00",
-      "note": "CANONR-0493, CANONR-0494, CANONR-0495, CANONR-0496: Close cyrflip packages/ LAY07 registry row"
+      "version": "2026.1216.3",
+      "builtAt": "2026-12-16T15:55:59+01:00",
+      "note": "CANONR-0497, CANONR-0498, CANONR-0499, CANONR-0500: Re-verify 23 stale epub2html registry rows"
     }
   ]
 }

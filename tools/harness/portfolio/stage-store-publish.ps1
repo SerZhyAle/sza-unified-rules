@@ -1,15 +1,15 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Stage a Microsoft Store submission (S0048 done criterion 4): build the unsigned MSIX, assert the frozen
     anchors, parse the WACK verdict, name the listing merge - and stop. The Partner Center upload never runs.
 
 .DESCRIPTION
-    The agent-side half of a filed "опубликуй <project> in MS Store" (recognized at ingest, worked by the
-    store-publish skill). Everything an agent can do before the one-way step is staged; the upload itself is
-    the [PUBLIC] manual step of CHANNEL_MATRIX and belongs to the owner: the Partner Center upload stays manual
-    for this individual MSA account (the msstore CLI needs a service principal an individual MSD does not
-    have), and no code path in the canon ever performs it automatically.
+    The staging half of a filed "опубликуй <project> in MS Store" (recognized at ingest, worked by the
+    store-publish skill). Everything before upload is staged locally; no package is uploaded or committed here.
+    When the Store machine channel is configured, tools/Store-Submission.ps1 sends the package and listing
+    metadata as an uncommitted draft (and commits only behind -Commit and owner confirmation/pre-authorization);
+    otherwise the upload stays manual in Partner Center.
 
     Probes, never assumes (skills/store-publish/SKILL.md):
       - msix/build-msix.ps1 or publishing/msix/build-msix.ps1;
@@ -215,8 +215,8 @@ try {
     $report = (@(
         "# Store staging report - $Project $version",
         "",
-        "Produced by stage-store-publish.ps1 (S0048). NOTHING WAS UPLOADED: the Partner Center upload is the",
-        "one-way manual step and belongs to the owner alone; no code path in the canon performs it.",
+        "Produced by stage-store-publish.ps1 (S0048). NOTHING WAS UPLOADED: this staging step never uploads;",
+        "use tools/Store-Submission.ps1 when the machine channel is configured, or Partner Center for manual upload.",
         "",
         "## Frozen anchors",
         "Identity Name: $identityName (read from $(if ($plan.identityFile) { $plan.identityFile } else { '-IdentityName override' }))",

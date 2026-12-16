@@ -207,9 +207,12 @@ from the product's identity file, and decides:
   is past its expiry date: one line says the Store step is manual and the release continues exactly as without
   the channel. A channel failure after the tag never fails the release or stops the other channels.
 
-`-Json` prints a sanitized preflight result without identifiers or raw response fields. The proposed listing
-paths and submission evidence remain `UNVERIFIED` and bind nobody until the contract owner accepts them. The
-preflight does not establish pricing round-trip capability or detect Store-managed consumables.
+`-Json` prints a sanitized result without account identifiers or upload addresses. Once preflight passes, the shared
+write path ([Store-Submission.ps1](../../../tools/Store-Submission.ps1)) prepares an uncommitted draft (package
+upload plus whole-object `BaseListing` update over UTF-8 stdin and read-back verification) and prints its
+identity and console address; committing (`-Commit`) requires the owner's typed `<StoreId> <PackageVersion>`
+confirmation or a recorded `WINDOWS-STORE` 0.7 pre-authorization. Conformance rung 6 stays `UNVERIFIED` until
+the first real draft goes through; the preflight does not establish pricing round-trip capability on its own.
 
 ## Submission click path
 

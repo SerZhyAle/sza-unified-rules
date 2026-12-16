@@ -363,9 +363,10 @@ release.
 1. **Bind the release.** The owner must have ordered this exact release. Require a written pre-flight PASS for the
    version and each artifact, the frozen application id and upload signer, monotonic version codes, no reach regression,
    the current target-API requirements, and the applicable `GOOGLE-PLAY` checks. For any Android bundle, run [check-gson-keep.ps1](../../../tools/check-gson-keep.ps1) (exit 1 stops the upload: Gson below 2.11 with TypeToken and no R8 keep rule). For every signed bundle of the train, Wear and watch-face bundles included, run [check-play-dex-coverage.ps1](../../../tools/check-play-dex-coverage.ps1) with `-Kind app` or `-Kind game` (the Store-settings category): any exit but 0 stops the upload - more than 10 MB of code (a game: 50 MB) with a figure under 25% in optimization, shrinking or obfuscation, no R8 report above the threshold, or figures that cannot be read. For any module declaring
-   `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) before uploading any
-   Wear OS bundle (exit 1 stops the upload on WO-V15 violations; for visual frame proof without a full build, use the
-   resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), verify each
+   `android.hardware.type.watch`, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) and
+   [check-wear-scrollbar.ps1](../../../tools/check-wear-scrollbar.ps1) before uploading any Wear OS bundle (exit 1 stops
+   the upload on WO-V15 splash violations or scrolling screens/layouts lacking a scroll indicator; for visual splash frame
+   proof without a full build, use the resource-only emulator probe recorded in the Android type memory `splash-screen-proof-without-build`), verify each
    Wear target reports `round` (never `hw.lcd.circular=false` / `notround`) via
    [check-wear-round-avd.ps1](../../../tools/check-wear-round-avd.ps1) (`dumpsys activity configuration` `round` and
    `ro.boot.emulator.circular=1`), and pass the blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) round-shape
@@ -380,7 +381,11 @@ release.
    (`pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo>`, or `-ManifestPath <merged store manifest>`)
    to verify that every listing language's full description names each Wear OS surface declared in the watch bundle's
    manifest (tile services with `androidx.wear.tiles.action.BIND_TILE_PROVIDER`, complication data sources, watch faces)
-   and claims none it does not ship; a miss (exit 1) blocks sending the batch for review.
+   and claims none it does not ship. Local mode gates the texts written when the API edit writes the checked listing
+   descriptions in the same edit as the bundles; when the edit does not write listing texts (or as post-edit read-back before
+   sending for review), run `check-wear-listing-surfaces.ps1 -RepoRoot <repo> -Live` (transient `edits.insert` ->
+   `edits.listings.list` -> `edits.delete` under the `GOOGLE-PLAY` section 9 per-application lock) to verify what Play
+   actually holds; a miss or live read failure (exit 1 or 2) blocks sending the batch for review.
    Before uploading any bundle, require a passing per-module device walk on universal APKs built from the signed release AABs
    (update over published build, clean-install first launch, every activity, and main data flows - never debug builds
    alone; see [release](../../release/SKILL.md) Phase 2 and
@@ -460,10 +465,13 @@ phone `production`, `wear:production`, 13 listing languages, new graphics, and t
 20 changes, plus the watch face in its own console app in the same sitting.
 
 Apply the same [release](../../release/SKILL.md) pre-flight and `GOOGLE-PLAY` rules as section 7: bind the exact release
-and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1), pass
-[check-wear-listing-surfaces.ps1](../../../tools/check-wear-listing-surfaces.ps1) (manifest tile, complication, and
-watch-face declarations named in every listing language's full description with no unshipped surface claimed; a miss
-blocks sending the batch for review), verify target round shape (`round`, never `notround`) with
+and artifacts first, run [check-wear-splash.ps1](../../../tools/check-wear-splash.ps1) and
+[check-wear-scrollbar.ps1](../../../tools/check-wear-scrollbar.ps1) before uploading any Wear `.aab`, pass
+[check-wear-listing-surfaces.ps1](../../../tools/check-wear-listing-surfaces.ps1) locally before editing listings and run
+`check-wear-listing-surfaces.ps1 -Live` (read-only transient edit deleted afterwards under the `GOOGLE-PLAY` section 9
+app lock) before clicking "Send changes for review" so Play's stored descriptions - not only repository files - are proven
+to name every declared Wear surface (tile, complication, and watch-face declarations with no unshipped surface claimed;
+exit 1 or 2 blocks sending the batch for review), verify target round shape (`round`, never `notround`) with
 [check-wear-round-avd.ps1](../../../tools/check-wear-round-avd.ps1), and complete the blocking
 `GOOGLE-PLAY` rule 24 ("Watch shapes", `WO-V16`) every-state round-shape walk on `192 dp` and `227 dp` with
 per-state captures and a walked screen-and-state list (scoping unchanged sections from a valid prior `round` walk via

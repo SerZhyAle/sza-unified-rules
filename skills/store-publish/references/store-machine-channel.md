@@ -54,21 +54,46 @@ channel failure and continue the other release channels.
 
 ## Prepare and publish
 
-Prepare the unsigned package and listing, verify both, and use the manual Partner Center flow by default.
-Preparing a machine draft, if later implemented, changes the live Store state; it is not a dry run. Never
-modify a console-created submission through the machine path. The owner handles that submission in Partner
-Center. `WINDOWS-STORE` also says a machine-created submission stays on that path until the owner commits or
-deletes it; that part is marked UNVERIFIED in the contract, and this preflight never modifies a submission.
+Prepare the unsigned package and listing, verify both, and use Partner Center manually when the channel is
+unavailable. When configured, run the shared machine write path ([Store-Submission.ps1](../../../tools/Store-Submission.ps1)):
 
-Publish means committing a submission to certification. It is a separate owner act, requiring the owner's
-explicit typed confirmation naming the Store ID and package version. The shared preflight implements no draft,
-upload, commit, delete or rollout. The first machine write needs the owner's explicit instruction naming the
-product and version and belongs to a real release, not this preflight.
+```powershell
+pwsh -NoProfile -File "<root>/tools/Store-Submission.ps1" `
+    -IdentityFile $identityFile -ProductName $productName -Package $msixPath `
+    -ListingDir $listingDir -EvidencePath $evidenceJsonl
+```
+
+- **Default run (prepare only):** validates the identity file, unsigned MSIX (`<Identity>` read-back, no
+  `AppxSignature.p7x`), and local listing copy caps (rule 9, 21-word search-term limit, rule 15 forbidden terms),
+  checks live eligibility (`Published`, `PriceId` `Free`, no mandatory update or Store-managed consumables,
+  candidate version strictly greater than live), uploads via `msstore publish <msix> -id <StoreId> -nc`, sends
+  the whole submission object with updated `BaseListing` fields over UTF-8 stdin to `msstore submission
+  updateMetadata <StoreId> -s`, reads back to verify version and texts, and stops at an uncommitted draft while
+  printing the draft identity and console address (`https://partner.microsoft.com/dashboard/products/<StoreId>`).
+  Preparing a draft changes live Store state; it is not a dry run.
+- **Listing inputs:** pass `-ListingJson` or `-ListingDir` (`@@Field` decks, `-Fields`, `-ReplaceExisting`
+  required to overwrite non-empty standing copy per rule 12), or `-ListingPath none` for package-only updates.
+  `-ListingPath csv-import` is refused (`mixed-edit`, rules 23(f) and 24).
+- **Resuming a channel-created draft:** pass `-ResumeChannelDraft` (with `-EvidencePath` or
+  `-ChannelSubmissionIds`) to update or commit an existing `PendingCommit` draft created by this channel without
+  running `msstore publish` over it. Never modify a console-created submission through the machine path; the owner
+  handles or clears it in Partner Center.
+- **Publish (`-Commit`):** commits the prepared draft to certification (`msstore submission publish`, optional
+  `-Poll` and status check). Without `-PreAuthorized`, requires the owner's exact typed confirmation
+  `<StoreId> <PackageVersion>` on interactive stdin. With `-PreAuthorized -PreAuthorizationRef <ref>`, uses a
+  recorded `WINDOWS-STORE` 0.7 owner pre-authorization inside an owner-requested release. Unattended robot passes
+  (`SZA_TICKET_SOURCE=robot`) are always refused `-Commit`.
+- **Exit codes:** `0` draft prepared (or committed); `1` refused or `*Failed` status (never retried automatically,
+  rule 26); `2` channel unavailable (CLI missing/unconfigured, token refused, or expired `-CredentialExpiry`) - print
+  one manual-path line and continue the release without failing. Conformance rung 6 stays `UNVERIFIED` until the
+  first real draft passes through the channel.
 
 ## The evidence a release keeps
 
-The preflight's `-Json` output is a sanitized check result: mode, time, a published/non-published
-classification and, when available, pricing and refusal category. It does not print identifiers, arbitrary
-response fields or caller-supplied paths. It is not a submission audit log. A future write channel's evidence
-format is rule 26 of `WINDOWS-STORE` 0.4 (an upload address is never recorded). Rotation of an exposed or expired credential is recorded by date
-only - never the value.
+Both [Store-Preflight.ps1](../../../tools/Store-Preflight.ps1) and
+[Store-Submission.ps1](../../../tools/Store-Submission.ps1) support `-Json` for a sanitized single-line result
+omitting account identifiers, credentials, and upload URLs. For every write run, pass `-EvidencePath <file.jsonl>`
+to append one rule-26 JSON line per run (`time`, `storeId`, `packageVersion`, `submissionId`, `mode`, `listingPath`,
+`statusValues`, optional sanitized `statusDetails`, `refusal`, `preAuthorized`/`preAuthorizationRef`). Account
+identifiers (`sellerId`, `tenantId`, `clientId`), credentials, and SAS upload addresses are never recorded;
+rotation of an exposed or expired credential is recorded by date only.

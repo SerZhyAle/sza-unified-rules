@@ -78,9 +78,17 @@ function New-ShipmentEntry {
     return [pscustomobject]$entry
 }
 
+function Resolve-ShipVersion {
+    param([AllowEmptyString()][string] $Version)
+    $trimmed = if ($null -eq $Version) { '' } else { $Version.Trim() }
+    if ($trimmed -match '^[vV](.+)$') { return $Matches[1] }
+    return $trimmed
+}
+
 function Format-ShipTitle {
     param([Parameter(Mandatory)][string] $Release, [AllowEmptyString()][string] $Version, [Parameter(Mandatory)][string] $Date)
-    if ($Version) { return "## release $Release - v$Version - $Date" }
+    $norm = Resolve-ShipVersion -Version $Version
+    if ($norm) { return "## release $Release - v$norm - $Date" }
     return "## release $Release - $Date"
 }
 

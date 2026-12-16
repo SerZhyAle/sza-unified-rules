@@ -322,10 +322,10 @@ drafted ticket) - the agent then works it with the `store-publish` skill.
 unsigned MSIX through the repo's own `msix/build-msix.ps1` with the reserved identity passed only where that
 script accepts it, the packed `<Identity>` read back and asserted against the frozen anchors
 (`CN=F98ACEDB-...` / `SZA`), the WACK verdict read from a staged report, the listing export-merge step
-named - and then it STOPS: the Partner Center upload is the [PUBLIC] one-way manual step (the `msstore` CLI
-needs a service principal an individual MSA does not have), so the report spells the click path, records
+named - and then it STOPS: no upload runs here (use `tools/Store-Submission.ps1` when the machine
+channel is configured, or Partner Center for the manual [PUBLIC] upload), so the report spells the click path, records
 `uploaded: false` and, with `-SetStatus`, moves the ticket to `BlockExternal` through the project's own
-tooling. No code path in the canon ever performs the store upload automatically.
+tooling. `stage-store-publish.ps1` never performs a store upload itself.
 
 ## Putting a task into a project's queue
 

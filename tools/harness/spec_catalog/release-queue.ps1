@@ -387,6 +387,14 @@ switch ($PSCmdlet.ParameterSetName) {
             Write-Error "-KeepCurrent is retired (TASK-FLOW 0.55): every shipment spends its release number and advances current-next-release by 1" -ErrorAction Continue
             exit 1
         }
+        $shipVersion = ''
+        if (-not [string]::IsNullOrWhiteSpace($Version)) {
+            $shipVersion = Resolve-ShipVersion -Version $Version
+            if ($shipVersion -notmatch '^\d\S*$') {
+                Write-Error "release-queue: -Version '$Version' is not a parsable release version (expected a leading digit, optional single 'v' prefix) - nothing shipped" -ErrorAction Continue
+                exit 1
+            }
+        }
         # S0144: the read of the plan and its rewrite are one critical section under the catalog lock, as in
         # -Reconcile. No child is started in between, so the lock cannot starve one.
         Enter-CatalogLock
@@ -465,12 +473,15 @@ switch ($PSCmdlet.ParameterSetName) {
         if ($DryRun) {
             Exit-CatalogLock
             Write-Output ("release-queue: DRY RUN - would ship {0} ready ticket(s) of release {1}" -f $shipping.Count, $Release)
+            if (-not $shipVersion) {
+                Write-Output 'release-queue: note - no -Version given; shipment records would carry no release version and will not auto-archive'
+            }
             exit 0
         }
 
         # One shipment block of the whole project, so a package shipped twice stays two blocks.
         $block = Get-NextShipBlock -Records (@($records) + @($plan.Archived))
-        $title = Format-ShipTitle -Release $Release -Version $Version -Date (Get-Today)
+        $title = Format-ShipTitle -Release $Release -Version $shipVersion -Date (Get-Today)
         $order = 0
         foreach ($row in $shipping) {
             $order++
@@ -495,6 +506,9 @@ switch ($PSCmdlet.ParameterSetName) {
 
         Write-Output ("release-queue: shipped release {0} - {1} ticket(s) recorded as shipped in the ledger (view: -Show Done)" -f $Release, $shipping.Count)
         Write-Output ("release-queue: current release -> {0}" -f $nextRelease)
+        if (-not $shipVersion) {
+            Write-Output 'release-queue: note - shipped without -Version; shipment records carry no release version and will not auto-archive'
+        }
         exit 0
     }
 

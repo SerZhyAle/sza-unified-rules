@@ -165,10 +165,10 @@ Check every channel credential that has a fixed lifetime against its recorded ro
 
 For a Microsoft Store product, before the tag run the shared read-only preflight when its machine channel is
 configured. Read the Store ID from the product's identity file and pass the product name and candidate MSIX
-version to [Store-Preflight.ps1](../../tools/Store-Preflight.ps1); the invocation and exit codes are in the
-[store machine channel reference](../store-publish/references/store-machine-channel.md). Exit 1 stops the Store
-preflight on a state or data problem; exit 2 means the Store step is manual and the release can continue.
-The submission-channel contract proposal remains pending and unverified.
+version to [Store-Preflight.ps1](../../tools/Store-Preflight.ps1), and use [Store-Submission.ps1](../../tools/Store-Submission.ps1)
+in Phase 7 when configured (see the [store machine channel reference](../store-publish/references/store-machine-channel.md)).
+Exit 1 stops the Store preflight on a state or data problem; exit 2 means the Store step is manual and the release can continue.
+Under `WINDOWS-STORE` 0.4 section D and 0.7, conformance rung 6 stays `UNVERIFIED` until the first real draft passes through the channel.
 
 For an Android product with a Wear OS module declaring `android.hardware.type.watch`, run
 [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-splash.ps1 -RepoRoot <repo>`)
@@ -177,6 +177,12 @@ pre-31 `android:windowBackground` drawing the 48x48 dp launcher icon on black, e
 `android:windowSplashScreenBackground` plus launcher-icon `android:windowSplashScreenAnimatedIcon` (or `Theme.SplashScreen`),
 and `setTheme` / `installSplashScreen` before `super.onCreate`. Exit 1 blocks the release; watchface modules without
 a `LAUNCHER` activity are skipped cleanly.
+
+Also run [check-wear-scrollbar.ps1](../../tools/check-wear-scrollbar.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-scrollbar.ps1 -RepoRoot <repo>`)
+before uploading any Wear OS bundle. It checks statically that every scrolling Compose screen or wrapper
+(`verticalScroll`, `ScalingLazyColumn`, `TransformingLazyColumn`, `LazyColumn`, `LazyVerticalGrid`, or custom state-hoisting
+wrappers) draws a `PositionIndicator` / `ScrollIndicator` or M3 `ScreenScaffold(scrollState=..)` and every scrolling XML
+layout keeps a vertical scrollbar enabled. Exit 1 blocks the upload.
 
 For **every Wear OS artifact** (`android.hardware.type.watch`, watch apps and watch faces alike), also pass the
 blocking `GOOGLE-PLAY` rule 24 ("Watch shapes", Wear App Quality `WO-V16`) round-shape walk before uploading any Wear
@@ -198,10 +204,14 @@ layouts, UI code, or strings changed or were added, carrying the rest forward wi
 
 For **every Wear OS artifact** (`android.hardware.type.watch`, watch apps and watch faces alike), run
 [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo>`, or with `-ManifestPath <merged store manifest>`)
-before uploading any Wear bundle or sending a Play listing/release batch for review. It checks the watch bundle's
+before uploading any Wear bundle or sending a Play listing/release batch for review. Local mode checks the watch bundle's
 manifest (or merged store-build manifest) for tile (`androidx.wear.tiles.action.BIND_TILE_PROVIDER`), complication,
-and watch-face declarations and verifies each declared surface is named in every listing language's full description
-with no unshipped surface claimed. Exit 1 blocks sending the batch for review.
+and watch-face declarations against every repository listing language's full description (with no unshipped surface claimed);
+that local check suffices before upload only when the API release writes those checked listing texts in the same edit as the
+bundles. Before "Send changes for review" on a Play Console submission or any release whose API edit does not write the listing
+texts, also run `pwsh -NoProfile -File <root>/tools/check-wear-listing-surfaces.ps1 -RepoRoot <repo> -Live` (a read-only
+transient edit deleted afterwards under the `GOOGLE-PLAY` section 9 per-application lock) to verify what Google Play actually
+holds; exit 1 or 2 blocks sending the batch for review.
 
 For an Android product (overlay B), **exercise the minified release build on a device or emulator before uploading
 any bundle** ([RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2). Unit tests, a green R8
@@ -404,12 +414,15 @@ Release's asset URL and SHA256:
    validation re-run passes on the PR, re-read its labels and comment on the PR whenever `Needs-Author-Feedback`
    stays. The manifest carrying the asset hash is the one generated file that may be committed after the tag:
    one scripted commit right after the publish, verified against the published `.sha256`.
-3. **Microsoft Store** - build the MSIX unsigned with the real Partner Center identity, then follow the
-   manual Partner Center upload and listing flow by default. For a machine submission, follow
-   WINDOWS-STORE rule 22 and amendment E for the commit switch and owner confirmation.
-   After the tag, a Store channel failure is reported and never fails the release or stops other channels.
-   The preflight's sanitized JSON result omits identifiers and raw responses; the future submission
-   evidence format remains part of the pending proposal (see the machine channel page in `store-publish`).
+3. **Microsoft Store** - build the unsigned MSIX with the real Partner Center identity, then run
+   [Store-Submission.ps1](../../tools/Store-Submission.ps1) when the machine channel is configured (or follow the
+   manual Partner Center upload and listing flow). By default `Store-Submission.ps1` uploads the package and
+   listing texts into an uncommitted draft and prints the draft identity and console address; committing to
+   certification happens only behind `-Commit` and the owner's typed `<StoreId> <PackageVersion>` confirmation
+   (or a recorded `WINDOWS-STORE` 0.7 pre-authorization via `-PreAuthorized -PreAuthorizationRef`, never in a robot pass).
+   When the channel is unavailable (exit 2), print that the Store step is manual and continue without failing the
+   release or stopping other channels. The rule 26 JSONL evidence (`-EvidencePath`) and `-Json` result omit
+   account identifiers, credentials, and upload addresses; conformance rung 6 stays `UNVERIFIED` until the first real draft.
 4. **Any extra channel**: VS Code Marketplace (own semver clock, only if the subtree changed), Chrome/Edge
    (independent reviews), Play tracks, sideload, VR. For Play, follow the
    [API release procedure](../store-publish/references/google-play.md#7-publishing-a-release-through-the-api).
@@ -495,7 +508,9 @@ A release is not done until it is proven live.
       `round` via [check-wear-round-avd.ps1](../../tools/check-wear-round-avd.ps1) with per-state captures and a walked
       screen-and-state list, fresh-vs-carried section diff reasons recorded, plus the
       [check-wear-listing-surfaces.ps1](../../tools/check-wear-listing-surfaces.ps1) full-description parity check across
-      every listing language).
+      every listing language, and [check-wear-scrollbar.ps1](../../tools/check-wear-scrollbar.ps1) before uploading any Wear
+      bundle, plus `check-wear-listing-surfaces.ps1 -Live` before "Send changes for review" whenever the API edit does not
+      write the listing texts).
 - [ ] Every APK offered outside Google Play passed
       [check-android-registration.ps1](../../tools/check-android-registration.ps1): package name and signing key recorded
       as a Verified pair (`n/a` with no such APK).

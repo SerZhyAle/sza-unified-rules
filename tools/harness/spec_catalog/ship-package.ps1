@@ -28,6 +28,15 @@ if ($KeepCurrent) {
     exit 1
 }
 
+$shipVersion = ''
+if (-not [string]::IsNullOrWhiteSpace($Version)) {
+    $shipVersion = Resolve-ShipVersion -Version $Version
+    if ($shipVersion -notmatch '^\d\S*$') {
+        Write-Output "ship-package: -Version '$Version' is not a parsable release version (expected a leading digit, optional single 'v' prefix) - nothing shipped"
+        exit 1
+    }
+}
+
 $pwsh = if ([Environment]::ProcessPath) { [Environment]::ProcessPath } else { 'pwsh' }
 $queueTool = Join-Path $PSScriptRoot 'release-queue.ps1'
 $archiveTool = Join-Path $PSScriptRoot 'archive.ps1'
@@ -81,7 +90,7 @@ if ($leftOut.Count -gt 0) {
 }
 if ($shippingIds.Count -gt 0) {
     $argv = @('-NoProfile', '-File', $queueTool, '-Ship', '-Release', $marker)
-    if ($Version) { $argv += @('-Version', $Version) }
+    if ($shipVersion) { $argv += @('-Version', $shipVersion) }
     if ($Exclude) { $argv += @('-Exclude', $Exclude) }
     if ($DryRun) { $argv += '-DryRun' }
     & $pwsh @argv | ForEach-Object { Write-Output "$_" }
@@ -113,7 +122,7 @@ $sweep = (Read-PlanRecords).Active
 foreach ($record in $sweep) {
     $id = [string]$record.id
     if ([string]$record.status -ne 'Verified' -or $planned.ContainsKey($id)) { continue }
-    $proven = ($null -ne (Get-ShippedArchiveReason -Record $record)) -or ($DryRun -and $Version -and $shippingIds.ContainsKey($id))
+    $proven = ($null -ne (Get-ShippedArchiveReason -Record $record)) -or ($DryRun -and $shipVersion -and $shippingIds.ContainsKey($id))
     if ($proven) { $ids.Add($id) } else { $unproven.Add($id) }
 }
 if ($unproven.Count -gt 0) {

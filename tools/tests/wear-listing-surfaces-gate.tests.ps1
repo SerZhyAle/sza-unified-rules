@@ -20,6 +20,12 @@
 #  15. CANONR-0443: publishing/play/listing/<locale>/listing.json is found without -ListingPath -> exit 0 with every locale;
 #      a tile named only in shortDescription fails that locale alone, discovered or passed with -ListingPath.
 #  16. CANONR-0443: listing.json that does not parse or has no fullDescription -> exit 2 naming the file.
+#  17. CANONR-0498: -Live auto-resolves channels.json for wear + watchface, runs edits.insert -> edits.listings.list -> edits.delete, frees Play app lock, exits 0.
+#  18. CANONR-0498: TOURST-0213 regression - local listing passes while Play live listing omits complication -> -Live exits 1 with missing-surface:complication.
+#  19. CANONR-0498: -Live with empty Play listings -> exits 1 (missing-listing), deletes edit and frees lock.
+#  20. CANONR-0498: -Live when Play app lock is held with FileShare.None -> exits 2 without calling edits.insert.
+#  21. CANONR-0498: -Live when edits.listings.list throws -> exits 2, still calls edits.delete and frees lock.
+#  22. CANONR-0498: -Live guards - missing key file, invalid -ApplicationId, -Live + -ListingPath, ambiguous -ApplicationId across app+watchface -> exit 2.
 #
 # Touches: throwaway repositories under $env:TEMP (removed unless -KeepScratch).
 
@@ -155,13 +161,19 @@ function Invoke-Gate {
         [string]$Root = '',
         [string[]]$ManifestPath = @(),
         [string[]]$ListingPath = @(),
-        [string]$Target = 'auto'
+        [string]$Target = 'auto',
+        [switch]$Live,
+        [string]$ApplicationId = '',
+        [string]$ServiceAccountKey = ''
     )
     $global:LASTEXITCODE = 0
     $params = @{ Target = $Target; Json = $true }
     if ($Root) { $params.RepoRoot = $Root }
     if ($ManifestPath.Count -gt 0) { $params.ManifestPath = $ManifestPath }
     if ($ListingPath.Count -gt 0) { $params.ListingPath = $ListingPath }
+    if ($Live) { $params.Live = $true }
+    if ($ApplicationId) { $params.ApplicationId = $ApplicationId }
+    if ($ServiceAccountKey) { $params.ServiceAccountKey = $ServiceAccountKey }
     $jsonOut = & $gateScript @params 2>$null
     $ec = $LASTEXITCODE
     $parsed = ($jsonOut -join "`n") | ConvertFrom-Json
@@ -385,6 +397,173 @@ Plain Wear OS companion app on your wrist.
     Write-RepoFile $c16b 'publishing/play/listing/uk/listing.json' '{ "title": "Demo" }'
     $r16b = Invoke-Gate -Root $c16b
     Assert-True ($r16a.ExitCode -eq 2 -and $r16a.Data.error -match 'Malformed JSON.*listing\.json' -and $r16b.ExitCode -eq 2 -and $r16b.Data.error -match 'listing\.json.*fullDescription') 'Case 16: malformed or incomplete listing.json gives exit 2 naming the file' "a=$($r16a.ExitCode) b=$($r16b.ExitCode)"
+
+    # --- Live Play API read-back tests (CANONR-0498, stubbed HTTP + ephemeral RSA key) ---
+    $savedPlayKey = $env:SZA_PLAY_SERVICE_ACCOUNT_JSON
+    $savedPlayLockDir = $env:SZA_PLAY_LOCK_DIR
+    $liveLockDir = Join-Path $scratchRoot 'play-locks'
+    [void](New-Item -ItemType Directory -Path $liveLockDir -Force)
+    $saKeyPath = Join-Path $scratchRoot 'sa-key.json'
+    $rsa = [Security.Cryptography.RSA]::Create(2048)
+    try {
+        $pem = $rsa.ExportRSAPrivateKeyPem()
+    }
+    finally {
+        $rsa.Dispose()
+    }
+    $saJson = [ordered]@{
+        client_email = 'play-check@example.iam.gserviceaccount.com'
+        private_key  = $pem
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($saKeyPath, $saJson, [Text.UTF8Encoding]::new($false))
+
+    $global:__WearListingLiveMock = [pscustomobject]@{
+        Calls            = [System.Collections.Generic.List[string]]::new()
+        ListingsByApp    = @{}
+        FailListingsGet  = $false
+        EditCounter      = 0
+    }
+
+    function Invoke-RestMethod {
+        param([string]$Method, [string]$Uri, $Headers, $ContentType, $Body, [int]$TimeoutSec)
+        $m = $global:__WearListingLiveMock
+        if ($Uri -eq 'https://oauth2.googleapis.com/token') {
+            $m.Calls.Add("POST token")
+            return [pscustomobject]@{ access_token = 'mock-access-token' }
+        }
+        if ($Uri -match '^https://androidpublisher\.googleapis\.com/androidpublisher/v3/applications/([^/]+)/edits$') {
+            $appId = $Matches[1]
+            $m.Calls.Add("$Method $appId/edits")
+            $m.EditCounter++
+            return [pscustomobject]@{ id = "edit-$($m.EditCounter)" }
+        }
+        if ($Uri -match '^https://androidpublisher\.googleapis\.com/androidpublisher/v3/applications/([^/]+)/edits/([^/]+)/listings$') {
+            $appId = $Matches[1]
+            $editId = $Matches[2]
+            $m.Calls.Add("$Method $appId/edits/$editId/listings")
+            if ($m.FailListingsGet) {
+                throw 'simulated Play listings GET failure'
+            }
+            $rows = if ($m.ListingsByApp.ContainsKey($appId)) { @($m.ListingsByApp[$appId]) } else { @() }
+            return [pscustomobject]@{ listings = $rows }
+        }
+        if ($Uri -match '^https://androidpublisher\.googleapis\.com/androidpublisher/v3/applications/([^/]+)/edits/([^/]+)$' -and $Method -eq 'Delete') {
+            $appId = $Matches[1]
+            $editId = $Matches[2]
+            $m.Calls.Add("DELETE $appId/edits/$editId")
+            return $null
+        }
+        throw "Unexpected HTTP call in mock: $Method $Uri"
+    }
+
+    try {
+        $env:SZA_PLAY_SERVICE_ACCOUNT_JSON = $saKeyPath
+        $env:SZA_PLAY_LOCK_DIR = $liveLockDir
+        $mock = $global:__WearListingLiveMock
+
+        # 17. -Live auto-resolves channels.json for wear + watchface -> PASS, transient edit deleted, lock freed
+        $c17 = Join-Path $scratchRoot 'case17'
+        Write-RepoFile $c17 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+        Write-RepoFile $c17 'watchface/src/main/AndroidManifest.xml' (New-WearManifestXml -HasLauncher $false -HasWatchFaceFormat $true)
+        Write-RepoFile $c17 'dev/releases/channels.json' (@{
+            channels = @(
+                @{ key = 'play-wear'; channel = 'play'; package = 'wear'; id = 'com.example.wearapp'; track = 'wear:production' }
+                @{ key = 'play-face'; channel = 'play'; package = 'watchface'; id = 'com.example.wearapp.watchface'; track = 'wear:production' }
+            )
+        } | ConvertTo-Json -Depth 4)
+        $mock.Calls.Clear()
+        $mock.FailListingsGet = $false
+        $mock.EditCounter = 0
+        $mock.ListingsByApp = @{
+            'com.example.wearapp' = @(
+                [pscustomobject]@{ language = 'en-US'; fullDescription = 'App with Wear OS tile and complication data.' }
+                [pscustomobject]@{ language = 'ru-RU'; fullDescription = 'Приложение для Wear OS: плитка и усложнения.' }
+            )
+            'com.example.wearapp.watchface' = @(
+                [pscustomobject]@{ language = 'en-US'; fullDescription = 'Standalone Wear OS watch face.' }
+            )
+        }
+        $r17 = Invoke-Gate -Root $c17 -Live
+        $lockFile17 = Join-Path $liveLockDir 'com.example.wearapp.lock'
+        $lockFree17 = $true
+        try {
+            $fs17 = [IO.File]::Open($lockFile17, 'OpenOrCreate', 'ReadWrite', 'None')
+            $fs17.Dispose()
+        }
+        catch { $lockFree17 = $false }
+        $calls17 = $mock.Calls -join '|'
+        $expected17 = 'POST token|Post com.example.wearapp.watchface/edits|Get com.example.wearapp.watchface/edits/edit-1/listings|DELETE com.example.wearapp.watchface/edits/edit-1|Post com.example.wearapp/edits|Get com.example.wearapp/edits/edit-2/listings|DELETE com.example.wearapp/edits/edit-2'
+        Assert-True ($r17.ExitCode -eq 0 -and $r17.Data.targets.Count -eq 2 -and $r17.Data.targets[0].Source -eq 'play-live' -and $lockFree17 -and $calls17 -eq $expected17) 'Case 17: -Live resolves channels.json for wear + watchface, deletes edits, frees lock' "ec=$($r17.ExitCode) lock=$lockFree17 calls=$calls17"
+
+        # 18. TOURST-0213 regression: local listing passes while live Play listing lacks complication -> -Live exits 1
+        $c18 = Join-Path $scratchRoot 'case18'
+        Write-RepoFile $c18 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+        Write-RepoFile $c18 'docs/play/PLAY_LISTING.md' (New-ListingMd -Full 'Wear OS companion app with tile and watch face complications.')
+        Write-RepoFile $c18 'dev/releases/channels.json' (@{
+            channels = @(
+                @{ key = 'play-wear'; channel = 'play'; package = 'wear'; id = 'com.example.stale'; track = 'wear:production' }
+            )
+        } | ConvertTo-Json -Depth 4)
+        $r18Local = Invoke-Gate -Root $c18
+        $mock.Calls.Clear()
+        $mock.ListingsByApp = @{
+            'com.example.stale' = @(
+                [pscustomobject]@{ language = 'en-US'; fullDescription = 'Wear OS companion app with tile support.' }
+                [pscustomobject]@{ language = 'uk'; fullDescription = 'Додаток Wear OS з плиткою.' }
+            )
+        }
+        $r18Live = Invoke-Gate -Root $c18 -Live
+        $v18 = if ($r18Live.Data.PSObject.Properties['targets']) { @($r18Live.Data.targets[0].Violations) } else { @() }
+        Assert-True ($r18Local.ExitCode -eq 0 -and $r18Live.ExitCode -eq 1 -and $v18.Count -eq 2 -and $v18[0].Rule -eq 'missing-surface' -and $v18[0].Surface -eq 'complication' -and $v18[1].Surface -eq 'complication') 'Case 18: local passes while -Live catches stale Play listing omitting complications' "local=$($r18Local.ExitCode) live=$($r18Live.ExitCode) v=$($v18.Count)"
+
+        # 19. -Live with empty Play listings -> exit 1 (missing-listing), edit deleted
+        $mock.Calls.Clear()
+        $mock.ListingsByApp = @{ 'com.example.stale' = @() }
+        $r19 = Invoke-Gate -Root $c18 -Live
+        Assert-True ($r19.ExitCode -eq 1 -and $r19.Data.targets[0].Violations[0].Rule -eq 'missing-listing' -and ($mock.Calls -join '|') -match 'DELETE com\.example\.stale/edits/') 'Case 19: -Live with empty Play listings returns exit 1 missing-listing and cleans up edit' "ec=$($r19.ExitCode)"
+
+        # 20. -Live when Play app lock is held with FileShare.None -> exit 2 without opening edit
+        $mock.Calls.Clear()
+        $lockPath20 = Join-Path $liveLockDir 'com.example.stale.lock'
+        $heldLock = [IO.File]::Open($lockPath20, 'OpenOrCreate', 'ReadWrite', 'None')
+        try {
+            $r20 = Invoke-Gate -Root $c18 -Live
+        }
+        finally {
+            $heldLock.Dispose()
+        }
+        $noEditsOpened = (@($mock.Calls | Where-Object { $_ -like '*edits*' }).Count -eq 0)
+        Assert-True ($r20.ExitCode -eq 2 -and $r20.Data.error -match 'Play app lock.*held' -and $noEditsOpened) 'Case 20: -Live refuses to open edit when Play app lock is held' "ec=$($r20.ExitCode) calls=$($mock.Calls -join '|')"
+
+        # 21. -Live when GET listings throws -> exit 2, DELETE edit still runs and lock is freed
+        $mock.Calls.Clear()
+        $mock.FailListingsGet = $true
+        $r21 = Invoke-Gate -Root $c18 -Live
+        $mock.FailListingsGet = $false
+        $lockFree21 = $true
+        try {
+            $fs21 = [IO.File]::Open($lockPath20, 'OpenOrCreate', 'ReadWrite', 'None')
+            $fs21.Dispose()
+        }
+        catch { $lockFree21 = $false }
+        $deleted21 = (@($mock.Calls | Where-Object { $_ -like 'DELETE com.example.stale/edits/*' }).Count -eq 1)
+        Assert-True ($r21.ExitCode -eq 2 -and $deleted21 -and $lockFree21) 'Case 21: -Live deletes edit and releases lock even when listings GET throws' "ec=$($r21.ExitCode) del=$deleted21 lock=$lockFree21"
+
+        # 22. -Live error guards
+        $env:SZA_PLAY_SERVICE_ACCOUNT_JSON = Join-Path $scratchRoot 'missing-sa.json'
+        $r22a = Invoke-Gate -Root $c18 -Live
+        $env:SZA_PLAY_SERVICE_ACCOUNT_JSON = $saKeyPath
+        $r22b = Invoke-Gate -Root $c18 -Live -ApplicationId '..\bad'
+        $r22c = Invoke-Gate -Root $c18 -Live -ListingPath @((Join-Path $c18 'docs/play/PLAY_LISTING.md'))
+        $r22d = Invoke-Gate -Root $c17 -Live -ApplicationId 'com.example.onlyone'
+        Assert-True ($r22a.ExitCode -eq 2 -and $r22b.ExitCode -eq 2 -and $r22c.ExitCode -eq 2 -and $r22d.ExitCode -eq 2) 'Case 22: -Live rejects missing key, invalid ApplicationId, -ListingPath conflict, and ambiguous multi-target ApplicationId' "a=$($r22a.ExitCode) b=$($r22b.ExitCode) c=$($r22c.ExitCode) d=$($r22d.ExitCode)"
+    }
+    finally {
+        $env:SZA_PLAY_SERVICE_ACCOUNT_JSON = $savedPlayKey
+        $env:SZA_PLAY_LOCK_DIR = $savedPlayLockDir
+        Remove-Variable -Name __WearListingLiveMock -Scope Global -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+    }
 }
 finally {
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratchRoot)) {
