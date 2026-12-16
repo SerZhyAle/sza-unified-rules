@@ -156,7 +156,7 @@ try {
     if (@($candidates).Count -eq 0) { throw 'MsixBuildFailed: the build exited 0 but no fresh .msix was found' }
     $msixLocal = [string]$candidates[0]
     $msixStaged = Join-Path $stageDir (Split-Path -Leaf $msixLocal)
-    [IO.File]::Copy($msixLocal, $msixStaged, $true)
+    Copy-FileDoItem -Source $msixLocal -Destination $msixStaged -Replace -Permanent
     $msixHash = Get-PqFileSha256 $msixStaged
     [IO.File]::WriteAllText("$msixStaged.sha256", "$msixHash  $(Split-Path -Leaf $msixStaged)", [Text.ASCIIEncoding]::new())
     & $stepOk 'msix-stage' $null

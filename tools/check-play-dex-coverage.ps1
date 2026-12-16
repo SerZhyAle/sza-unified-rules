@@ -54,8 +54,7 @@ if ($Bundle.Count -eq 0) {
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
 
 $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $thresholdBytes = if ($kindKey -eq 'game') { 50000000L } else { 10000000L }
@@ -103,25 +102,22 @@ if ($files.Count -eq 0) {
 function Read-Bundle {
     param([string]$Path)
     $r = @{ Ok = $false; Why = ''; Code = 0L; Report = 'missing'; Cov = $null }
-    $zip = $null
+    $report = 'BUNDLE-METADATA/com.android.tools/r8.json'
     try {
-        $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+        $entries = @(Get-FileDoZipEntry -Path $Path)
     }
     catch {
         $r.Why = 'not a readable zip (' + $_.Exception.Message + ')'
         return $r
     }
     try {
-        foreach ($e in $zip.Entries) {
-            if ($e.FullName -imatch '^[^/]+/dex/[^/]+\.dex$') { $r.Code += [int64]$e.Length }
+        foreach ($e in $entries) {
+            if ($e.Name -imatch '^[^/]+/dex/[^/]+\.dex$') { $r.Code += [int64]$e.Length }
         }
         $r.Ok = $true
-        $entry = $zip.GetEntry('BUNDLE-METADATA/com.android.tools/r8.json')
-        if ($null -eq $entry) { return $r }
+        if (-not ($entries | Where-Object { $_.Name -ceq $report })) { return $r }
         $r.Report = 'unreadable'
-        $reader = [IO.StreamReader]::new($entry.Open())
-        try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        $json = $text | ConvertFrom-Json
+        $json = Get-FileDoZipEntryText -Path $Path -Entry $report -Listed $entries | ConvertFrom-Json
         $stats = $json.PSObject.Properties['stats']
         if ($null -eq $stats -or $null -eq $stats.Value) { return $r }
         $cov = [ordered]@{}
@@ -137,9 +133,6 @@ function Read-Bundle {
     }
     catch {
         $r.Report = 'unreadable'
-    }
-    finally {
-        $zip.Dispose()
     }
     return $r
 }

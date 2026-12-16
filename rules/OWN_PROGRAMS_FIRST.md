@@ -46,6 +46,7 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Checksums | `filedo hash <path> [--algo sha1\|md5] [--expect <hex> \| --write <file> \| --check <file>] --json` | Read-only SHA-256/SHA-1/MD5; exit 0 match or written, 1 differs (unlike `rehash`, never modifies files) |
 | File listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] --json`; `filedo sizes <dir> [--depth <N>] --json` | Read-only listing with filters and totals; subfolder sizes sorted largest first |
 | Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
+| Read inside a zip | `filedo archive list <zip> --json`; `filedo archive extract <zip> --entry <path> --out <file> --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
 | Text replacement | `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json>) [--expect <N\|all>] [--dry-run] --json` | Preserves encoding, BOM and line endings; atomic all-or-nothing writes with count, shrink and binary guards |
 | Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
 | Wait instead of sleep | `filedo wait <path> --exists\|--absent\|--stable\|--unlocked\|--contains <text> --timeout <dur> --json`; `filedo wait --pid <N> --timeout <dur> --json` | Mandatory `--timeout`; exit 0 met, 2 timed out with last state |
@@ -77,8 +78,8 @@ ticket; individual projects add no entries to it.
 The installed build's own `commands --json` answer, not this page, is the command set of each program.
 
 Operational traps discovered during script migration and live CLI use:
-- **Probe `nohist` per operation:** run `filedo commands --json` once per process and pass `nohist` only on operations whose `options` list includes `nohist` (`query` and `vd` reject `nohist` with exit 10).
-- **Archive root prefix:** `filedo backup <dir> to <zip>` packs folder contents at the archive root (`root` applies only to drive/share roots); keep a native zip fallback whenever `<dir>/` must be preserved as the top-level prefix inside the archive.
+- **Probe `nohist` per operation:** pass it only where `commands --json` lists it in `options` (older builds exit 10).
+- **Archive root:** `filedo backup <dir> to <zip>` packs the folder's contents at the root; `--include-root` keeps `<dir>/` on top.
 - **CyrFlip is a window program:** read the exit code through `--result <file>` or `Start-Process -Wait -PassThru` (in PowerShell `& CyrFlip.exe <verb> --json | Out-String` also returns the line). Run `CyrFlip.exe commands --json | Out-String` to see which verbs the installed copy provides (`cliVersion`), just like `filedo commands --json`.
 - **Never run bare `CyrFlip.exe` to probe:** launching it with no arguments starts the program itself (a tray icon on the owner's screen).
 - **CyrFlip exit 12 (`switch-off`) and exit 2:** exit 12 means the owner's switch "let other programs ask CyrFlip .." on the General page is off - treat it as "refused" (§1 item 2), fall back with the one-line reason, and never turn the switch on (§1 item 3). Exit 2 means the running copy is older than the requested command.

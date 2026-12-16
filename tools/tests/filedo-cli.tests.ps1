@@ -6,8 +6,9 @@
 .DESCRIPTION
     Verifies capability probing, single-file & directory SHA-256 hashing, copy, move,
     permanent delete, zip creation (plain and -IncludeRoot), text-info, replace-text,
-    process detection, wait helpers, friction/FixHint/JSONL logging, and native fallback
-    under FILEDO_CLI_DISABLE=1 inside an isolated temporary directory.
+    process detection, wait helpers, archive entry listing and reading, non-ASCII names
+    under an OEM console, friction/FixHint/JSONL logging, and native fallback under
+    FILEDO_CLI_DISABLE=1 inside an isolated temporary directory.
 
     Exit codes: 0 all passed; 1 assertion failed; 2 helper missing.
 #>
@@ -121,6 +122,36 @@ try {
     $rootEntries = @($zr.Entries | ForEach-Object { $_.FullName })
     $zr.Dispose()
     Check 'New-FileDoZip -IncludeRoot prefixes src/' (($rootEntries | Where-Object { $_ -like 'src/*' }).Count -ge 2) ($rootEntries -join ', ')
+    Check 'backup declares --include-root' (Test-FileDoCliOption -Operation 'backup' -Option '--include-root')
+
+    # 6b. Archive entries (list, read one, absent, unreadable)
+    $listed = @(Get-FileDoZipEntry -Path $plainZip)
+    $alpha = $listed | Where-Object { $_.Name -ceq 'alpha.txt' }
+    Check 'Get-FileDoZipEntry names and sizes' ($null -ne $alpha -and $alpha.Length -eq (Get-Item -LiteralPath $f1).Length) (($listed | ForEach-Object Name) -join ', ')
+    Check 'Get-FileDoZipEntryText reads an entry' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
+    Check 'Get-FileDoZipEntryText -IgnoreCase matches' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT' -IgnoreCase) -ceq "alpha-v2`n")
+    Check 'Get-FileDoZipEntryText wrong case is absent' ($null -eq (Get-FileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT'))
+    $notZip = Join-Path $scratch 'not-a-zip.bin'
+    [IO.File]::WriteAllText($notZip, 'plain text')
+    $threw = $false
+    try { $null = Get-FileDoZipEntry -Path $notZip } catch { $threw = $true }
+    Check 'Get-FileDoZipEntry throws on a non-archive' $threw
+
+    # 6c. A non-ASCII name survives an OEM console
+    $uniDir = Join-Path $scratch 'uni'
+    [void][IO.Directory]::CreateDirectory($uniDir)
+    $uniName = -join [char[]](0x0444, 0x0430, 0x0439, 0x043B, 0x0451, 0x002E, 0x0074, 0x0078, 0x0074)
+    [IO.File]::WriteAllText((Join-Path $uniDir $uniName), 'u')
+    $savedEncoding = [Console]::OutputEncoding
+    try {
+        [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
+        [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(866)
+        $uniMap = Get-FileDoDirSha256Map -Path $uniDir
+        Check 'Non-ASCII name intact under cp866' ($uniMap.ContainsKey($uniName)) (($uniMap.Keys) -join ', ')
+        Check 'Console encoding restored after a call' ([Console]::OutputEncoding.CodePage -eq 866)
+    } finally {
+        [Console]::OutputEncoding = $savedEncoding
+    }
 
     # 7. text-info & replace-text
     $ti = Get-FileDoTextInfo -Path $f2
@@ -140,6 +171,8 @@ try {
     Check 'Test-FileDoProcessRunning detects pwsh' (Test-FileDoProcessRunning -Name 'pwsh')
     Check 'Test-FileDoProcessRunning absent exe is false' (-not (Test-FileDoProcessRunning -Name 'definitely-not-running-0463.exe'))
     Check 'Wait-FileDoPath --exists on file' (Wait-FileDoPath -Path $f1 -Condition exists -Timeout '2s')
+    # 999999 is no multiple of 4, so Windows never gave it to a process.
+    Check 'Wait-FileDoPid on a gone process is satisfied' (Wait-FileDoPid -ProcessId 999999 -Timeout '2s')
 
     # 9. Delete
     Remove-FileDoItem -Path $movedFile -Permanent
@@ -175,6 +208,10 @@ try {
     $fbZip = Join-Path $scratch 'fb.zip'
     New-FileDoZip -Source $srcDir -Destination $fbZip -IncludeRoot
     Check 'Fallback New-FileDoZip creates zip' (Test-Path -LiteralPath $fbZip -PathType Leaf)
+    Check 'Fallback Get-FileDoZipEntry lists' (@(Get-FileDoZipEntry -Path $plainZip | Where-Object { $_.Name -ceq 'alpha.txt' }).Count -eq 1)
+    Check 'Fallback Get-FileDoZipEntryText reads an entry' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
+    Check 'Fallback Get-FileDoZipEntryText absent is null' ($null -eq (Get-FileDoZipEntryText -Path $plainZip -Entry 'nope.txt'))
+    Check 'Fallback Wait-FileDoPid on a gone process' (Wait-FileDoPid -ProcessId 999999 -Timeout '2s')
     $fbTi = Get-FileDoTextInfo -Path $f2
     Check 'Fallback Get-FileDoTextInfo returns files' (@($fbTi.files).Count -eq 1)
     $null = Invoke-FileDoReplaceText -Path @($f2) -OldFile $newTxt -NewFile $oldTxt -Expect '1'

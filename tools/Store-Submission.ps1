@@ -39,6 +39,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 $script:StoreCliBin = $null
 $script:LastSubmissionResult = $null
 $script:DefaultLocaleMap = [ordered]@{
@@ -208,42 +210,26 @@ function Test-StoreVersionString {
 
 function Read-StorePackageInfo {
     param([Parameter(Mandatory)][string]$PackagePath)
-    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead($PackagePath)
-    try {
-        $signed = $false
-        $manifestEntry = $null
-        foreach ($entry in $zip.Entries) {
-            if ($entry.FullName -ieq 'AppxSignature.p7x') { $signed = $true }
-            if ($entry.FullName -ieq 'AppxManifest.xml') { $manifestEntry = $entry }
-        }
-        if ($signed) {
-            return @{ Ok = $true; Signed = $true }
-        }
-        if ($null -eq $manifestEntry) {
-            return @{ Ok = $false; Error = 'AppxManifest.xml is missing from package archive' }
-        }
-        $stream = $manifestEntry.Open()
-        try {
-            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
-            try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        } finally {
-            $stream.Dispose()
-        }
-        [xml]$xml = $xmlText
-        $idNode = $xml.SelectSingleNode('//*[local-name()="Identity"]')
-        if ($null -eq $idNode) {
-            return @{ Ok = $false; Error = 'AppxManifest.xml contains no <Identity> element' }
-        }
-        return @{
-            Ok        = $true
-            Signed    = $false
-            Name      = [string]$idNode.GetAttribute('Name')
-            Publisher = [string]$idNode.GetAttribute('Publisher')
-            Version   = [string]$idNode.GetAttribute('Version')
-        }
-    } finally {
-        $zip.Dispose()
+    # Both reads throw on a file that is no archive; the caller reports it.
+    $entries = @(Get-FileDoZipEntry -Path $PackagePath)
+    if (@($entries | Where-Object { $_.Name -ieq 'AppxSignature.p7x' }).Count -gt 0) {
+        return @{ Ok = $true; Signed = $true }
+    }
+    $xmlText = Get-FileDoZipEntryText -Path $PackagePath -Entry 'AppxManifest.xml' -IgnoreCase -Listed $entries
+    if ($null -eq $xmlText) {
+        return @{ Ok = $false; Error = 'AppxManifest.xml is missing from package archive' }
+    }
+    [xml]$xml = $xmlText
+    $idNode = $xml.SelectSingleNode('//*[local-name()="Identity"]')
+    if ($null -eq $idNode) {
+        return @{ Ok = $false; Error = 'AppxManifest.xml contains no <Identity> element' }
+    }
+    return @{
+        Ok        = $true
+        Signed    = $false
+        Name      = [string]$idNode.GetAttribute('Name')
+        Publisher = [string]$idNode.GetAttribute('Publisher')
+        Version   = [string]$idNode.GetAttribute('Version')
     }
 }
 

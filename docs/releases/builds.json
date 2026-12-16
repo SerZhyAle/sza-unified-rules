@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1216.4",
-      "builtAt": "2026-12-16T17:00:32+01:00",
-      "note": "CANONR-0503: Own programs rule: Windows settings, exchange, tickets"
+      "version": "2026.1216.5",
+      "builtAt": "2026-12-16T18:40:51+01:00",
+      "note": "CANONR-0502: Second pass moving canon scripts to FileDO"
     }
   ]
 }

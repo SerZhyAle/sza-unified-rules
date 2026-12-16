@@ -288,6 +288,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_android-core.ps1')
 . (Join-Path $PSScriptRoot '_android-ui.ps1')
 . (Join-Path $PSScriptRoot '_android-state.ps1')
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 
 $script:ModuleWasNamed = $PSBoundParameters.ContainsKey('Module')
 $script:FlavorWasNamed = $PSBoundParameters.ContainsKey('Flavor')
@@ -864,9 +865,8 @@ function Invoke-StateRestoreAll {
 
 function Remove-StateJournalFiles {
     param([string]$Path)
-    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
-    $savedRoot = [System.IO.Path]::ChangeExtension($Path, '.datastore')
-    if (Test-Path -LiteralPath $savedRoot) { Remove-Item -LiteralPath $savedRoot -Recurse -Force }
+    Remove-FileDoItem -Path $Path -Permanent
+    Remove-FileDoItem -Path ([System.IO.Path]::ChangeExtension($Path, '.datastore')) -Permanent
 }
 
 function Assert-DeviceNotProtected {

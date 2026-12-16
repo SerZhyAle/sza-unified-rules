@@ -369,7 +369,6 @@ try {
 
     # Stage 2 & Stage 3: Compress archive folders > CompressAfterDays; delete archive zips > DeleteAfterDays.
     if (Test-Path -LiteralPath $archiveRoot -PathType Container) {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
         foreach ($dir in @(Get-ChildItem -LiteralPath $archiveRoot -Directory -Force)) {
             if ($dir.Name -eq $Stamp) { continue }
             $stampDate = Get-StampDate -Name $dir.Name -Fallback $dir.LastWriteTime
@@ -382,13 +381,8 @@ try {
             }
             try {
                 New-FileDoZip -Source $dir.FullName -Destination $zipPath
-                $zipRead = $null
-                try {
-                    $zipRead = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-                    $null = $zipRead.Entries.Count
-                } finally {
-                    if ($null -ne $zipRead) { $zipRead.Dispose() }
-                }
+                # The folder goes only once the archive can be read back; an unreadable one throws here.
+                $null = @(Get-FileDoZipEntry -Path $zipPath)
                 [IO.File]::SetLastWriteTime($zipPath, $stampDate)
                 Remove-FileDoItem -Path $dir.FullName -Permanent
                 $compressedList.Add([ordered]@{ folder = $dir.Name; zip = "$($dir.Name).zip"; stampDate = $stampDate.ToString('s') })

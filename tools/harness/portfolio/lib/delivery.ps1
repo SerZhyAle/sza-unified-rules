@@ -98,6 +98,9 @@
 #                                             the report. -> the record; the report is also written to
 #                                             <OutDir>\STAGE-REPORT.md.
 
+# File hashes, copies and package reads go through FileDO, with a native fallback.
+. (Join-Path $PSScriptRoot '../../lib/filedo-cli.ps1')
+
 $script:PqDeliveryDefaultRoot = 'C:\GD\tc\SZA\_APP'
 $script:PqArtifactExtensions = [string[]]@('.exe', '.apk', '.msix', '.aab', '.msi', '.zip', '.appx', '.appxbundle')
 $script:PqArtifactSkipDirs = [string[]]@('.git', '.vs', 'node_modules', 'packages', 'obj', 'TestResults')
@@ -373,7 +376,7 @@ function Request-PqBuildToken {
 }
 
 function Get-PqFileSha256([string]$Path) {
-    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))).ToLowerInvariant()
+    return Get-FileDoSha256 -Path $Path
 }
 
 function Copy-PqDeliveryArtifacts {
@@ -394,7 +397,7 @@ function Copy-PqDeliveryArtifacts {
         if (-not [IO.File]::Exists($src)) { throw "ArtifactMissing: $src" }
         $name = Split-Path -Leaf $src
         $dest = Join-Path $dir $name
-        [IO.File]::Copy($src, $dest, $true)
+        Copy-FileDoItem -Source $src -Destination $dest -Replace -Permanent
         $hash = Get-PqFileSha256 $dest
         # The GitHub sidecar shape the repos already use: "<hash>  <name>", ascii.
         [IO.File]::WriteAllText("$dest.sha256", "$hash  $name", [Text.ASCIIEncoding]::new())
@@ -594,20 +597,14 @@ function Read-PqMsixIdentity {
     param([Parameter(Mandatory)][string]$MsixPath)
     if (-not [IO.File]::Exists($MsixPath)) { return $null }
     try {
-        $zip = [IO.Compression.ZipFile]::OpenRead($MsixPath)
-        try {
-            $entry = @($zip.Entries | Where-Object { $_.Name -ceq 'AppxManifest.xml' } | Select-Object -First 1)
-            if (@($entry).Count -eq 0) { return $null }
-            $reader = [IO.StreamReader]::new($entry[0].Open(), [Text.Encoding]::UTF8)
-            try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            $tag = [regex]::Match($text, '<Identity\s+[^>]*/>')
-            if (-not $tag.Success) { return $null }
-            $name = [regex]::Match($tag.Value, 'Name\s*=\s*"([^"]+)"')
-            $pub = [regex]::Match($tag.Value, 'Publisher\s*=\s*"([^"]+)"')
-            $ver = [regex]::Match($tag.Value, 'Version\s*=\s*"([^"]+)"')
-            return @{ name = $name.Groups[1].Value; publisher = $pub.Groups[1].Value; version = $ver.Groups[1].Value }
-        }
-        finally { $zip.Dispose() }
+        $text = Get-FileDoZipEntryText -Path $MsixPath -Entry 'AppxManifest.xml'
+        if ($null -eq $text) { return $null }
+        $tag = [regex]::Match($text, '<Identity\s+[^>]*/>')
+        if (-not $tag.Success) { return $null }
+        $name = [regex]::Match($tag.Value, 'Name\s*=\s*"([^"]+)"')
+        $pub = [regex]::Match($tag.Value, 'Publisher\s*=\s*"([^"]+)"')
+        $ver = [regex]::Match($tag.Value, 'Version\s*=\s*"([^"]+)"')
+        return @{ name = $name.Groups[1].Value; publisher = $pub.Groups[1].Value; version = $ver.Groups[1].Value }
     }
     catch { return $null }
 }

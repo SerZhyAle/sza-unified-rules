@@ -37,7 +37,7 @@ $seen = Join-Path $scratch 'seen'
 New-Item -ItemType Directory -Path $portfolio, $profileDir, $project, $fake, $seen | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
 $names = 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_STAGE_SSH', 'SZA_STAGE_SCP',
-    'SZA_STAGE_CONFIG', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN'
+    'SZA_STAGE_CONFIG', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN', 'FILEDO_CLI_DISABLE'
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 
@@ -109,6 +109,8 @@ try {
     $env:STAGE_STUB_FAKE = $fake
     $env:STAGE_STUB_SEEN = $seen
     $env:SZA_STAGE_CONFIG = $null
+    # Local copies use the native fallback, which keeps the suite fast; case 2 goes through FileDO.
+    $env:FILEDO_CLI_DISABLE = '1'
     $env:SZA_STAGE_SSH = Join-Path $scratch 'ssh-stub.ps1'
     $env:SZA_STAGE_SCP = Join-Path $scratch 'scp-stub.ps1'
     [IO.File]::WriteAllText($env:SZA_STAGE_SSH, $sshStub, $utf8)
@@ -128,7 +130,9 @@ try {
 
     Run-Case '2. run pushes the layout, writes the command, pulls the outputs and releases the lease it took' {
         Set-Control
-        $r = Invoke-Tool -Verb run -Arguments $job
+        $env:FILEDO_CLI_DISABLE = $saved['FILEDO_CLI_DISABLE']
+        try { $r = Invoke-Tool -Verb run -Arguments $job }
+        finally { $env:FILEDO_CLI_DISABLE = '1' }
         Assert-That ($r.Code -eq 0) "run: $($r.Code) $($r.Text)"
         $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $seen 'push.zip'))
         try { $entries = @($zip.Entries | ForEach-Object FullName | Sort-Object) } finally { $zip.Dispose() }

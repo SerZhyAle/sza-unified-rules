@@ -9,6 +9,10 @@ $submissionScript = Join-Path $PSScriptRoot '..\Store-Submission.ps1'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('sza-store-submission-' + [guid]::NewGuid().ToString('N'))
 $savedTicketSource = $env:SZA_TICKET_SOURCE
 $savedPath = $env:PATH
+# Package reads use the native fallback, which keeps the suite fast (FileDO would start twice a case); one case
+# below goes through FileDO, the way a release reads a package.
+$savedFileDo = $env:FILEDO_CLI_DISABLE
+$env:FILEDO_CLI_DISABLE = '1'
 
 function Assert-Sub($Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
@@ -277,7 +281,9 @@ try {
 
     $wrongNamePkg = Join-Path $scratch 'wrong-name.msix'
     New-StubMsix -Path $wrongNamePkg -Name 'SZA.Other'
+    $env:FILEDO_CLI_DISABLE = $savedFileDo
     Run-Case 'package IdentityName mismatch' 1 'disagrees with identity file' @{ ProductName = 'Sample'; Package = $wrongNamePkg; IdentityFile = $identityFile } | Out-Null
+    $env:FILEDO_CLI_DISABLE = '1'
 
     $wrongPubPkg = Join-Path $scratch 'wrong-pub.msix'
     New-StubMsix -Path $wrongPubPkg -Publisher 'CN=Other'
@@ -552,6 +558,7 @@ if (`$LASTEXITCODE -ne 2 -or `$mOut.Count -ne 1 -or `$mOut[0] -notmatch 'manual'
 } finally {
     $env:SZA_TICKET_SOURCE = $savedTicketSource
     $env:PATH = $savedPath
+    $env:FILEDO_CLI_DISABLE = $savedFileDo
     Remove-Item Env:SZA_TEST_STUB_MODE -ErrorAction SilentlyContinue
     Remove-Item Env:SZA_TEST_LIVE_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:SZA_TEST_DRAFT_FILE -ErrorAction SilentlyContinue

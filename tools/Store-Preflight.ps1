@@ -25,6 +25,8 @@ param(
 # record without identifiers, arbitrary CLI fields or secrets. No draft, upload, commit or rollout is
 # implemented here; committing a submission is the owner's act.
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 # Keep the executable boundary here: callers cannot pass an arbitrary CLI operation.
 function Invoke-StoreRead {
     param([string[]]$Arguments)
@@ -53,16 +55,7 @@ function Get-SubmissionProp([object]$Object, [string]$Name) {
 
 function Test-SignedStorePackage([string]$PackagePath) {
     # Rule 23(c): the packed archive must not carry a signature - the Store re-signs at certification.
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead($PackagePath)
-    try {
-        foreach ($entry in $zip.Entries) {
-            if ($entry.FullName -ieq 'AppxSignature.p7x') { return $true }
-        }
-    } finally {
-        $zip.Dispose()
-    }
-    return $false
+    return @(Get-FileDoZipEntry -Path $PackagePath | Where-Object { $_.Name -ieq 'AppxSignature.p7x' }).Count -gt 0
 }
 
 function Invoke-StorePreflight {

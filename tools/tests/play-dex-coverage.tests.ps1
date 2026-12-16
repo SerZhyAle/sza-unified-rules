@@ -159,12 +159,17 @@ try {
         N5 = @{ Kind = 'app'; Bundle = @($emptyDir) }
     }
     $results = @{}
+    # The in-process calls read bundles with the native fallback, which keeps the suite fast; the "pwsh -File"
+    # call below reads them through FileDO, the way a release does.
+    $savedFileDo = $env:FILEDO_CLI_DISABLE
+    $env:FILEDO_CLI_DISABLE = '1'
     foreach ($name in $calls.Keys) {
         $p = $calls[$name]
         $global:LASTEXITCODE = $null
         $text = & $gate @p *>&1 | Out-String
         $results[$name] = [pscustomobject]@{ Name = $name; Code = $global:LASTEXITCODE; Out = $text }
     }
+    $env:FILEDO_CLI_DISABLE = $savedFileDo
     $text = & pwsh -NoProfile -File $gate -Kind app -Bundle $f.pass $f.low 2>&1 | Out-String
     $results['G'] = [pscustomobject]@{ Name = 'G'; Code = $LASTEXITCODE; Out = $text }
 

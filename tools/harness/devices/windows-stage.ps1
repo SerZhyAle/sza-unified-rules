@@ -89,6 +89,8 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
+# Local copies and temp removal go through FileDO; the guest scripts below run on the stage and stay native.
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 
 $sshExe = if ($env:SZA_STAGE_SSH) { $env:SZA_STAGE_SSH } else { 'ssh' }
 $scpExe = if ($env:SZA_STAGE_SCP) { $env:SZA_STAGE_SCP } else { 'scp' }
@@ -457,7 +459,7 @@ function Show-StageLog($Job, [string]$LogDir) {
         $path = Join-Path $Job.Results $name
         if (-not (Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) { continue }
         [void](New-Item -ItemType Directory -Force -Path $LogDir)
-        Copy-Item -LiteralPath $path -Destination $LogDir -Force
+        Copy-FileDoItem -Source $path -Destination $LogDir -Replace -Permanent
         Write-Output "--- stage $name (last $Tail lines, full: $(Join-Path $LogDir $name))"
         Get-Content -LiteralPath $path -Encoding utf8 -Tail $Tail
     }
@@ -506,7 +508,7 @@ if ($Verb -eq 'check') {
         Copy-StageFile @($script) "$($stage.Ssh):$toolDir/check.ps1"
         $answer = Get-StageAnswer (Invoke-StageSsh $stage @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$toolDir/check.ps1"))
     }
-    finally { Remove-Item -LiteralPath $localDir -Recurse -Force -ErrorAction SilentlyContinue }
+    finally { Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors }
     $problems = @()
     if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
     if ($answer.width -ne $stage.Width -or $answer.height -ne $stage.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($stage.Width)x$($stage.Height) (run setup)" }
@@ -547,7 +549,7 @@ try {
         }
         else {
             [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target))
-            Copy-Item -LiteralPath $picture -Destination $target -Force
+            Copy-FileDoItem -Source $picture -Destination $target -Replace -Permanent
             Write-Output "windows-stage: shot $target"
         }
     }
@@ -570,8 +572,7 @@ try {
         Assert-StageAnswer $job.Answer
         $pulled = @(Get-ChildItem -LiteralPath (Join-Path $job.Results 'pull') -Force -ErrorAction SilentlyContinue)
         if ($pulled.Count -gt 0) {
-            [void](New-Item -ItemType Directory -Force -Path $outDir)
-            $pulled | Copy-Item -Destination $outDir -Recurse -Force
+            Copy-FileDoItem -Source (Join-Path $job.Results 'pull') -Destination $outDir -Replace -Permanent
         }
         $missing = @($job.Answer.missing | Where-Object { $_ })
         if ($missing.Count -gt 0) { Write-Output "windows-stage: not produced on the stage: $($missing -join ', ')" }
@@ -581,7 +582,7 @@ try {
     }
 }
 finally {
-    Remove-Item -LiteralPath $localDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors
     if ($fresh -and -not $Hold) { [void](Invoke-DeviceLease -Verb Release -Id $stage.Key) }
 }
 exit $code
