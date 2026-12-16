@@ -4,7 +4,8 @@ nudge-own-programs.ps1 - Claude Code / Antigravity PreToolUse hook (matcher: Bas
 Emits a non-blocking one-line reminder when a Bash command uses a system tool for copying, file listing
 or folder sizes, checksums, deleting or moving, archives, scripted text replacement, sleep-and-poll loops,
 or system/process/drive/device queries, pointing to FileDO (CANONR-0427, CANONR-0447), or uses native
-screen/window/UI-Automation patterns, pointing to CyrFlip (CANONR-0486). Never refuses a command.
+screen/window/UI-Automation, input or Windows-settings patterns, pointing to CyrFlip (CANONR-0486,
+CANONR-0503). Never refuses a command.
 
 Canon home: OWN_PROGRAMS_FIRST.md section 6. Shared family table: tools/own-programs-families.json.
 
@@ -291,20 +292,20 @@ $hints = if ($activeFileDo) { $hitsByProgram['filedo'] } else { @() }
 $cyrHints = if ($activeCyrFlip) { $hitsByProgram['cyrflip'] } else { @() }
 
 if ($activeFileDo -and $activeCyrFlip) {
-    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; ') and CyrFlip for $($cyrHints -join '; '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Log gaps/wishes in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; ') and CyrFlip for $($cyrHints -join '; '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Ticket any shortcoming at once and log it in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
 }
 elseif ($activeCyrFlip) {
-    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer CyrFlip for $($cyrHints -join '; '). Call is allowed; use the fallback only if CyrFlip lacks the step, refuses (exit 12 switch-off), or is unavailable, and log a 'Wished command' row in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer CyrFlip for $($cyrHints -join '; '). Call is allowed; use the fallback only if CyrFlip lacks the step, refuses (exit 12 switch-off), or is unavailable, then ticket the shortcoming (not a switch-off) and log a 'Wished command' row in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
 }
 elseif ($activeFileDo) {
-    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; '). Call is allowed; use the fallback only if FileDO lacks the step, refuses, or is unavailable. Log any FileDO error, JSON mismatch, or friction in ~/.claude/memory/own-programs-gaps.md and recommend a FileDO fix (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer FileDO for $($hints -join '; '). Call is allowed; use the fallback only if FileDO lacks the step, refuses, or is unavailable. Ticket any FileDO error, JSON mismatch, or friction at once and log it in ~/.claude/memory/own-programs-gaps.md with a recommended fix (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
 }
 else {
     $parts = foreach ($p in $activePrograms) {
         $label = if ($null -ne $familySpec.programs -and $null -ne $familySpec.programs.PSObject.Properties[$p] -and $familySpec.programs.$p.label) { [string]$familySpec.programs.$p.label } else { $p }
         "$label for $($hitsByProgram[$p] -join '; ')"
     }
-    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer $($parts -join ' and '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Log gaps/wishes in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+    $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer $($parts -join ' and '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Ticket any shortcoming at once and log it in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
 }
 
 if ($script:isAgy) {

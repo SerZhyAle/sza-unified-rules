@@ -544,5 +544,5 @@ A release is not done until it is proven live.
 - Report a contrib-vs-script conflict; never silently pick one.
 - Catch FileDO or own-program errors, exit-code or JSON mismatches, and usability friction during packaging,
   hashing, or verification instead of silently swallowing them; keep native fallbacks where needed, log the exact
-  command and output in `~/.claude/memory/own-programs-gaps.md`, and recommend or file a concrete FileDO fix
+  command and output in `~/.claude/memory/own-programs-gaps.md`, and ticket the program's shortcoming
   per [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4.

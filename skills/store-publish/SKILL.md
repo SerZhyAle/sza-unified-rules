@@ -300,5 +300,5 @@ network and zero telemetry - the zero-data carve-out does not apply to it.
 - Never tick a submission checkbox for a check you did not run.
 - Catch FileDO or own-program errors, exit-code/JSON mismatches, or friction during archive, hash, copy, or
   CSV steps (for example preserving a root folder prefix in Store import zips); keep clean fallbacks, log the
-  exact command and output in `~/.claude/memory/own-programs-gaps.md`, and recommend or file a concrete FileDO
-  fix per [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4.
+  exact command and output in `~/.claude/memory/own-programs-gaps.md`, and ticket the program's shortcoming
+  per [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4.

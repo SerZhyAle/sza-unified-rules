@@ -159,7 +159,7 @@ try {
         Assert ($j.byKind.sys_query.own -eq 2 -and $j.byKind.sys_query.bypass -eq 2) "sys_query counts wrong"
     }
 
-    Test-Case '5. CyrFlip 7 UI families (own CyrFlip.exe verbs beside native patterns)' {
+    Test-Case '5. CyrFlip UI and settings families (own CyrFlip.exe verbs beside native patterns)' {
         $uiHome = Join-Path $scratch 'ui-home'
         $cmds = @(
             'CyrFlip.exe window list --json'
@@ -178,6 +178,8 @@ try {
             'pwsh -Command "[System.Windows.Forms.SendKeys]::SendWait(''a'')"'
             'ffmpeg -f gdigrab -i desktop out.mp4'
             'python -c "from PIL import Image; Image.open(''a.png'')"'
+            'CyrFlip.exe device volume-set --level 20'
+            'pwsh -Command "Set-ItemProperty -Path $p -Name AppsUseLightTheme -Value 0"'
         )
         $lines = foreach ($c in $cmds) {
             @{ timestamp = '2026-12-15T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
@@ -187,8 +189,9 @@ try {
         $out = (& python $counter --home $uiHome --since 2026-12-15 --until 2026-12-15 --json 2>&1) -join "`n"
         Assert ($LASTEXITCODE -eq 0) "ui exit $LASTEXITCODE : $out"
         $j = $out | ConvertFrom-Json
-        Assert ($j.totalShellCalls -eq 16) "expected 16 UI calls, got $($j.totalShellCalls)"
-        Assert ($j.totals.own -eq 9 -and $j.totals.bypass -eq 7) "expected own=9 bypass=7, got own=$($j.totals.own) bypass=$($j.totals.bypass)"
+        Assert ($j.totalShellCalls -eq 18) "expected 18 UI calls, got $($j.totalShellCalls)"
+        Assert ($j.totals.own -eq 10 -and $j.totals.bypass -eq 8) "expected own=10 bypass=8, got own=$($j.totals.own) bypass=$($j.totals.bypass)"
+        Assert ($j.byKind.os_settings.own -eq 1 -and $j.byKind.os_settings.bypass -eq 1) "os_settings counts wrong"
         Assert ($j.byKind.window_find_wait.own -eq 2 -and $j.byKind.window_find_wait.bypass -eq 1) "window_find_wait counts wrong"
         Assert ($j.byKind.window_read.own -eq 1 -and $j.byKind.window_read.bypass -eq 1) "window_read counts wrong"
         Assert ($j.byKind.window_action.own -eq 1 -and $j.byKind.window_action.bypass -eq 1) "window_action counts wrong"

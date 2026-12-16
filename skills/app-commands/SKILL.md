@@ -75,5 +75,5 @@ grants the person set on the target.
 - When calling FileDO or any registered product CLI hits an unexpected exit code, malformed JSON,
   process-vs-JSON `exitCode` mismatch, missing flag, path/quoting trap, or usability friction, log the exact
   command and output to `~/.claude/memory/own-programs-gaps.md`, recommend a concrete fix, and file a ticket
-  after dedup (`spec-draft.ps1 -Project <key> -AwaitApproval` for repeated gaps, or `Draft` for a CLI defect;
-  see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
+  on first sight after dedup (`spec-draft.ps1 -Project <key> -AwaitApproval` for a missing capability, or `Draft`
+  for a CLI defect; see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).

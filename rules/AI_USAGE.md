@@ -85,8 +85,8 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
 - **Push back once, then obey.** If the owner's call looks wrong, argue the case once with evidence;
   if they hold, execute their decision cleanly.
 - **Own programs first.** Prefer the owner's installed CLIs (`filedo`, Share Manager, CyrFlip, agent-client)
-  over system commands or ad-hoc scripts whenever they cover the step; record repeated gaps as approval-gated
-  specifications ([OWN_PROGRAMS_FIRST.md](OWN_PROGRAMS_FIRST.md)).
+  over system commands or ad-hoc scripts whenever they cover the step; ticket a shortcoming at once, work
+  around it natively ([OWN_PROGRAMS_FIRST.md](OWN_PROGRAMS_FIRST.md)).
 - **Phone-ask safety and rollout.** Never use phone-ask (`exchange ask` / `device ask`) for irreversible or
   destructive actions, secrets or passwords, or granting permissions / turning on switches; use it first by
   hand and in interactive sessions only - unattended ticket robots must not call it until after a month of

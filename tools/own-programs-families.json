@@ -184,7 +184,7 @@
     {
       "id": "window_action",
       "program": "cyrflip",
-      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+window\\s+(?:focus|activate|show|hide|minimize|maximize|restore|move|resize|close)\\b",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+window\\s+(?:front|place|focus|activate|show|hide|minimize|maximize|restore|move|resize|close)\\b",
       "bypassPatterns": ["(?i)\\b(?:SetForegroundWindow|ShowWindow)\\b"],
       "counterExtraRegex": ["(?i)\\b(?:MoveWindow|SetWindowPos|PostMessage)\\b"],
       "hookAddTypeUser32Regex": "(?i)\\b(?:SetForegroundWindow|ShowWindow)\\b",
@@ -204,10 +204,11 @@
     {
       "id": "ui_input",
       "program": "cyrflip",
-      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:layout|text|input|keys|click|type)\\b",
-      "counterExtraRegex": ["(?i)\\b(?:SendKeys|SendInput|mouse_event|keybd_event|SetCursorPos|pyautogui|xdotool)\\b"],
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:layout|text|input|control|tray|keys|click|type)\\b",
+      "bypassPatterns": ["(?i)\\b(?:SendKeys|SendInput|mouse_event|keybd_event|SetCursorPos)\\b"],
+      "counterExtraRegex": ["(?i)\\b(?:pyautogui|xdotool)\\b"],
       "hookSkipUiHeads": true,
-      "hookHint": null
+      "hookHint": "input/controls: 'CyrFlip.exe control press|set-text|tick ..' or 'input keys|text|click ..'"
     },
     {
       "id": "screen_recording",
@@ -220,17 +221,31 @@
         }
       ],
       "counterExtraRegex": ["(?i)\\bscreenrecord\\b"],
-      "hookHint": "screen/window capture: 'CyrFlip.exe screenshot window|full --out <file> --json | Out-String' (log video wish in own-programs-gaps.md)"
+      "hookHint": "screen/window video: 'CyrFlip.exe record window|region --seconds <n> ..' (a still: 'CyrFlip.exe screenshot window|full --out <file>')"
     },
     {
       "id": "picture_ops",
       "program": "cyrflip",
-      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:image|crop|resize|diff|compare|ocr)\\b",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:picture|image|crop|resize|diff|compare|ocr)\\b",
       "counterExtraRegex": [
         "(?i)(?:\\bmagick(?:\\.exe)?\\b|\\bconvert(?:\\.exe)?\\s+[^\\n]*\\.(?:png|jpe?g|bmp|webp)\\b|\\bfrom\\s+PIL\\s+import\\b|\\bPIL\\.Image\\b|\\bSystem\\.Drawing\\.Bitmap\\b)"
       ],
       "hookSkipUiHeads": true,
       "hookHint": null
+    },
+    {
+      "id": "os_settings",
+      "program": "cyrflip",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:screen\\s+(?:list|look|restore)|device\\s+(?:volume-get|volume-set|brightness-set|keep-awake|lock|screen-off|sleep|hibernate|restart|shutdown|power-cancel)|cursor\\s+restore|keepawake)\\b",
+      "bypassPatterns": ["(?i)\\b(?:WmiMonitorBrightness(?:Methods)?|SetThreadExecutionState|AppsUseLightTheme|SystemUsesLightTheme)\\b"],
+      "bypassConditional": [
+        {
+          "heads": ["nircmd"],
+          "regex": "(?i)(?:^|\\s)(?:setsysvolume|changesysvolume|mutesysvolume|setbrightness)\\b"
+        }
+      ],
+      "hookSkipUiHeads": true,
+      "hookHint": "Windows settings: 'CyrFlip.exe device volume-set|brightness-set|keep-awake ..' or 'screen look|restore'"
     },
     {
       "id": "exchange_schedule",
