@@ -125,7 +125,7 @@ try {
         Assert ($out -match "\.claude/rules \(1 path-scoped, on demand\)\s+on demand\s+$($scopedText.Length)\b") "missing path-scoped row: $out"
     }
 
-    Test-Case '3. install-agent-rules.ps1 check, dry-run, apply across all 8 agents, strip legacy own-programs block, idempotent' {
+    Test-Case '3. install-agent-rules.ps1 check, dry-run, apply across all 9 agents, strip legacy own-programs block, idempotent' {
         $fakeHome = Join-Path $scratch 'fake-home'
         Write-Utf8 (Join-Path $fakeHome '.codex/AGENTS.md') "# My Codex rules`n`n## Personal preferences`n`nKeep this intact.`n`n## Own programs first (owner order 2026-12-13)`n`n<!-- own-programs-first:start -->`n- old hand-made line`n<!-- own-programs-first:end -->`n"
         Write-Utf8 (Join-Path $fakeHome '.gemini/GEMINI.md') "# Global`n`n## Project rules (every repository)`n`n- outdated bullet`n`n## Trailing notes`n`nKeep trailing intact.`n"
@@ -148,7 +148,8 @@ try {
             '.vibe/AGENTS.md',
             '.copilot/copilot-instructions.md',
             'AppData/Roaming/Code/User/prompts/copilot_instruction.instructions.md',
-            'Documents/Cline/Rules/sza-global-rules.md'
+            'Documents/Cline/Rules/sza-global-rules.md',
+            '.kimi-code/AGENTS.md'
         )
         foreach ($rel in $allRels) {
             $fp = Join-Path $fakeHome $rel

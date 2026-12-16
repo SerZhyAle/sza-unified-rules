@@ -167,7 +167,7 @@ changing publisher or name orphans installs. Reference: `CyrFlip`'s `SerZhyAle.c
 **Google Play (Android)** - upload the signed AAB through the Play Developer API to the right track (internal ->
 closed -> production), with a staged rollout where appropriate. The API publication procedure, credentials,
 edit and review boundaries are in the [store-publish skill's release procedure](../skills/store-publish/references/google-play.md#7-publishing-a-release-through-the-api);
-`GOOGLE-PLAY` binds the artifact and Play boundary. Play has no keyword field, so the description carries the functional phrasing. Foreground-service
+`GOOGLE-PLAY` binds the artifact and Play boundary. Managed publishing is off across portfolio Play apps: approved changes go live automatically with no manual Publish step (no Play API publish method exists), so sending a production release for review is the last owner-controlled point. Play has no keyword field, so the description carries the functional phrasing. Foreground-service
 and permission declarations must match runtime use or Play rejects. `versionCode` must strictly increase. A secondary form-factor artifact (Wear, TV, Auto, XR) has its own store
 guidelines and its own rejections, and its criteria are proven on the store flavor, not by unit tests (see
 [PLATFORM_OVERLAYS.md](PLATFORM_OVERLAYS.md) Overlay B). The console app exists before the first AAB: the moment its

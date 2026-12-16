@@ -86,8 +86,9 @@ several independent one-way ops on their own cadence - decide up front which are
 
 Obtain the owner's go for the named release in the session or its ticket before the one-way step. That
 approval covers the whole release. Run the console commands and handle terminal input yourself without
-per-step confirmation. Ask for approval again only when the version, channel or product changes. Hand off
-UAC elevation, a new sign-in or consent screen, and hardware interaction to the owner.
+per-step confirmation. Ask for approval again only when the version, channel or product changes. Elevate
+yourself where UAC raises no prompt and drive the test devices; hand off to the owner only a UAC prompt that
+does appear, a new sign-in or consent screen, and physical interaction with hardware.
 See [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §1.
 
 ## Before you ship
@@ -398,9 +399,11 @@ Release's asset URL and SHA256:
 1. **GitHub Release** - assets named per the repo's convention, each with a `.sha256`. Verify the body reads
    sensibly; where the repo keeps a CHANGELOG, replace the auto-generated body with the dated section.
 2. **winget** - refresh the committed manifests (every file of every locale), validate and install locally
-   from them, then submit and **rewrite the PR body**. The manifest carrying the asset hash is the one
-   generated file that may be committed after the tag: one scripted commit right after the publish, verified
-   against the published `.sha256`.
+   from them, check open `microsoft/winget-pkgs` PRs for the same `PackageIdentifier`, submit, **close any
+   superseded older open PR** of yours with a link to the new PR, and **rewrite the PR body**. If a later
+   validation re-run passes on the PR, re-read its labels and comment on the PR whenever `Needs-Author-Feedback`
+   stays. The manifest carrying the asset hash is the one generated file that may be committed after the tag:
+   one scripted commit right after the publish, verified against the published `.sha256`.
 3. **Microsoft Store** - build the MSIX unsigned with the real Partner Center identity, then follow the
    manual Partner Center upload and listing flow by default. For a machine submission, follow
    WINDOWS-STORE rule 22 and amendment E for the commit switch and owner confirmation.
@@ -411,7 +414,9 @@ Release's asset URL and SHA256:
    (independent reviews), Play tracks, sideload, VR. For Play, follow the
    [API release procedure](../store-publish/references/google-play.md#7-publishing-a-release-through-the-api).
    One release train is one review submission per application id: phone, Wear and listing changes ship in one edit and
-   one commit, never as several submissions in a row (the procedure's opening section says why).
+   one commit, never as several submissions in a row (the procedure's opening section says why). Managed publishing is off
+   across portfolio Play apps, so sending a production release for review is the last owner-controlled point and approved
+   changes go live with no further Publish click (no Play API publish method exists).
    An APK goes to SourceForge, a forum, another store or a site only after the Phase 2 registration check passed on that
    same file.
 5. **Site publish**, if the repo serves one - see [feature-to-site](../feature-to-site/SKILL.md).
@@ -440,7 +445,9 @@ A release is not done until it is proven live.
   submission> -Url <public page>`, with `pending`, `submitted`, `live`, `blocked`, `rejected`, `withdrawn`, `n/a` -
   `submitted` is not `live`. Then run `probe` and report what it still says `submitted` or `unverified`. Use
   `spec_catalog/check-external-blocks.ps1` to re-check `BlockExternal` tickets waiting on winget PRs, Partner Center,
-  or Google Play and move actionable rejections back to `Partial`. A repository
+  or Google Play and move actionable rejections and approvals (matching Play `PUBLISHED`, or unexpected
+  `APPROVED_NOT_PUBLISHED` if managed publishing was left on) back to `Partial` instead of waiting for a post-approval
+  Publish click. A repository
   that still keeps a hand-run `RELEASE_STATE.md` records in the ledger as well, and its adoption ticket retires the old
   file. Note every credential with a fixed lifetime and its rotation date in the release doc (the Edge Add-ons API key
   lasts about 72 days; an expired key shows as HTTP 401 at the one-way step, so check it in Phase 2).

@@ -345,6 +345,13 @@ watch face. The `release` skill supplies the release spine and pre-flight. Apply
 including the 0.4 amendment (section 8). Use the API for signed AAB transfer after the checks below. Use Play Console
 for app setup, App content declarations and the review or publication actions the release requires.
 
+**Managed publishing is OFF across all nine portfolio Play apps** (switched off across the eight remaining apps on
+2026-12-16; `com.sza.knc` already had it off; proposed in `GOOGLE-PLAY`
+`PROPOSAL-2026-12-16-managed-publishing-off-and-lifecycle-api.md`, pending). No Play Developer API method publishes
+changes held under managed publishing (Android Publisher API v3 discovery revision `20261215`), and approved changes
+publish automatically with no "press Publish" step - **sending a production release for review is the last
+owner-controlled point**.
+
 **One release train, one review submission.** The phone bundle, the Wear bundle and the listing changes of one release go
 together: one edit and one successful commit per application id, so Google opens one review for that batch. Never send a
 second submission for the same application id in the same train - each one restarts the review, and the previous release
@@ -421,7 +428,11 @@ release.
    publishing edit has ended.
 7. **Read back and prove.** After the edit ends, verify each package, exact track, version code, rollout status and notes
    languages. Record any available `applications.tracks.releases.list` summary with its track and observation time. This
-   GET opens no edit and reports a track's release lifecycle. Check Publishing overview for the app-wide batch and review
+   GET opens no edit and returns per-release lifecycle (`IN_REVIEW`, `APPROVED_NOT_PUBLISHED`, `NOT_APPROVED`, `PUBLISHED`)
+   for **track releases only** - not store-listing-only or App content declaration changes, and not app-wide policy
+   verdicts; `HTTP 403 "Listing releases quota exceeded."` is `no data` (`unverified`). With managed publishing off, an
+   approved release moves straight to `PUBLISHED` (`APPROVED_NOT_PUBLISHED` means managed publishing is unexpectedly ON
+   and must be cleared in Play Console Publishing overview). Check Publishing overview for the app-wide batch and review
    verdict and Console Policy status and App content for claims and declarations. Prove public serving on the store page
    and with the served artifact. Verify an update over a real prior install when applicable. Keep each observation with
    the authorized release and its signed artifact.
@@ -503,6 +514,8 @@ console UI instead of guessing URLs, and read typed field values back before sav
 - **Managed publishing off - shape 1 salvo:** every Save queues under Publishing overview (`Changes not yet submitted
   for review`), and one "Send N changes for review" submits the whole salvo (`GOOGLE-PLAY` 0.6 shape 1 / section 10
   item A.1 and section 12D). Read the change count on Publishing overview and record it with the release (rule 16).
+  With managed publishing off across the portfolio, clicking "Send N changes for review" is the last owner-controlled
+  point - Play publishes automatically once approved with no further Publish step (and no Play API publish method exists).
 - **Release-page flags naming R8 symbols:** a release-page warning such as "Restricted foreground service types:
   `BOOT_COMPLETED` receivers" is distinct from the rule 22 commit refusal and does not block Save or "Send changes for
   review" (`GOOGLE-PLAY` section 12A). Resolve the named symbol against the mapping inside the **shipped** AAB

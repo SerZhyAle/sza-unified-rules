@@ -174,9 +174,21 @@ commit with the fork master as parent, then `POST git/refs` for the branch and c
 compare of `master` with the branch must list exactly the package's files; then `gh pr create --repo microsoft/winget-pkgs --head <owner>:<branch>`.
 One commit, never one contents-PUT per file. Measured in four products, 2026-09-20 to 2026-11-19.
 
-**Before any submit, check for an open PR of the package** (`gh pr list --repo microsoft/winget-pkgs --state open
---search "<PackageIdentifier> in:title"`). An open one makes a checklist box false. Never close a stale PR to resubmit
-- it loses its place in the moderation queue - and never remove an old merged version.
+**Before any submit, check for open PRs of the same `PackageIdentifier`** (`gh pr list --repo microsoft/winget-pkgs
+--state open --search "<PackageIdentifier> in:title" --json number,title,url,labels,author --limit 20`), matching the
+exact package identifier (not a prefix-sharing sibling) and checking `author.login` and the version in each title:
+
+- **Same version already open:** do not submit a second PR, and never close it just to resubmit the same version -
+  that loses its place in the moderation queue. Patch the existing PR branch instead.
+- **Older version still open (superseded):** close any older open PR authored by you that is superseded by an already
+  merged version (before submitting) or by the new release PR (right after opening `#<new-pr>` and before finalizing
+  its PR body, so the older PR is never lost if submit fails and the checklist box for no other open PRs holds):
+  `gh pr close <old-pr> --repo microsoft/winget-pkgs --comment "Superseded by #<new-pr> (<new-version>)."`. Re-run
+  `gh pr list` to confirm only the new PR remains open. Measured in `streams_player` (`microsoft/winget-pkgs#491063`,
+  26.1127.1125 remained open after 26.1213.0121 merged as `#504955`, drew `No-Recent-Activity`, and stayed `rejected`
+  in `release-ledger probe` until closed on 2026-12-16).
+- **Newer version or another author's PR:** stop and inspect; never close someone else's PR, and never remove an old
+  merged version from `winget-pkgs`.
 
 **PR body is mandatory, not polish.** `wingetcreate` submits Microsoft's template untouched - empty
 description, every box unticked - which reads as "nothing was verified" and stalls review. **Fetch the live template
@@ -211,7 +223,19 @@ cd winget-pkgs && git sparse-checkout set manifests/s/SerZhyAle/<Pkg>
 (No `git checkout` is needed here: `--branch <pr-branch>` already checks the PR branch out.)
 
 A push to the PR branch is the reliable re-validation trigger; `@wingetbot run` may fail with "Commenter does
-not have sufficient privileges".
+not have sufficient privileges". For a transient validation failure (such as `URL-Validation-Error` on a temporary
+`ServiceUnavailable`), push an empty commit (`git commit --allow-empty -m "Re-trigger validation" && git push`) to
+re-run the pipeline.
+
+**Re-read the PR labels after any re-run passes** (`gh pr view <n> -R microsoft/winget-pkgs --json state,labels`).
+Even after an empty-commit re-run clears `URL-Validation-Error` and adds `Azure-Pipeline-Passed` and
+`Validation-Completed`, the bot leaves `Needs-Author-Feedback` on the PR, so no moderator picks it up (and
+`release-ledger probe` keeps recording it as `rejected`). Whenever `Needs-Author-Feedback` remains on a passing PR,
+**answer on the PR** (`gh pr comment <n> -R microsoft/winget-pkgs --body "Validation re-run passed
+(Azure-Pipeline-Passed, Validation-Completed) after transient URL-Validation-Error; ready for review."`), then
+re-read `gh pr view <n> -R microsoft/winget-pkgs --json state,labels` to confirm `Needs-Author-Feedback` cleared.
+Measured in `streams_player` (`microsoft/winget-pkgs#491063`, 2026-11-27 to 2026-12-16: `Needs-Author-Feedback` stayed
+after the re-run passed until the PR went stale with `No-Recent-Activity`).
 
 **Do not thrash.** After submitting, wait for a result before changing anything - every push or
 `@wingetbot run` cancels the in-flight run and re-queues from scratch. A PR sitting in `REVIEW_REQUIRED` is

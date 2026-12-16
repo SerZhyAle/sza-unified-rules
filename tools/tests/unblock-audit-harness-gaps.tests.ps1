@@ -177,7 +177,7 @@ try {
     Test-Case 'Gap 2: Store approvals, Edge Add-ons probe, and Play APPROVED_NOT_PUBLISHED / listing-only / quota no-data' {
         # Direct evaluator checks
         $playApp = Test-ExtPlayLifecycleAction -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61'; lifecycle = 'APPROVED_NOT_PUBLISHED' })) -AppId 'com.sza.demo' -Track 'production'
-        Assert-That ($playApp.actionRequired -and $playApp.outcome -ceq 'action-required' -and $playApp.state -ceq 'APPROVED_NOT_PUBLISHED' -and $playApp.reason -match 'Publish') 'Play APPROVED_NOT_PUBLISHED must require action'
+        Assert-That ($playApp.actionRequired -and $playApp.outcome -ceq 'action-required' -and $playApp.state -ceq 'APPROVED_NOT_PUBLISHED' -and $playApp.reason -match 'managed publishing is ON' -and $playApp.reason -match 'Publish' -and $playApp.reason -notmatch 'press Publish') 'Play APPROVED_NOT_PUBLISHED must require action and flag managed publishing ON'
 
         $playPub = Test-ExtPlayLifecycleAction -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.2'; lifecycle = 'PUBLISHED' })) -AppId 'com.sza.demo' -Track 'production' -VersionHint '2.61.2'
         Assert-That ($playPub.actionRequired -and $playPub.outcome -ceq 'action-required' -and $playPub.state -ceq 'PUBLISHED') 'Play PUBLISHED matching versionHint must require action'

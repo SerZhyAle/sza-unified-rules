@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1216.1",
-      "builtAt": "2026-12-16T00:44:58+01:00",
-      "note": "CANONR-0487, CANONR-0491, CANONR-0492: Collect CyrFlip CLI wishes survey answers"
+      "version": "2026.1216.2",
+      "builtAt": "2026-12-16T12:54:00+01:00",
+      "note": "CANONR-0493, CANONR-0494, CANONR-0495, CANONR-0496: Close cyrflip packages/ LAY07 registry row"
     }
   ]
 }

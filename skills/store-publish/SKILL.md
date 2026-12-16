@@ -65,8 +65,9 @@ listing copies with the resolution still half-applied.
 
 Use the owner's go in the session or its ticket for the named product, version and channel. It covers every
 step in that release. Run the console commands and handle terminal input yourself without per-step
-confirmation. Ask for approval again only if the version, channel or product changes. The owner handles UAC
-elevation, a new sign-in or consent screen, and hardware interaction.
+confirmation. Ask for approval again only if the version, channel or product changes. Elevate yourself where
+UAC raises no prompt and drive the test devices; the owner handles only a UAC prompt that does appear, a new
+sign-in or consent screen, and physical interaction with hardware.
 See [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §1.
 
 Print a visible verdict; refuse to proceed on red, never merely warn.
@@ -105,10 +106,11 @@ The authoritative asset host and the precondition for winget.
 
 **Load [references/winget.md](references/winget.md)** for the full payload: the manifest set and the fields
 that change per release, the `update`-vs-`submit` branch, the pre-submit verification ladder, the CRLF gate,
-the error-code table, PR-body discipline, and how to read the real error out of the validation logs. It also
-holds the Inno upgrade traps (`AppMutex`, `UsePreviousGroup`) and the `WinGet\Links` symlink trap.
+the error-code table, PR-body discipline, stale/superseded PR cleanup and post-rerun label checks, and how to
+read the real error out of the validation logs. It also holds the Inno upgrade traps (`AppMutex`,
+`UsePreviousGroup`) and the `WinGet\Links` symlink trap.
 
-The three rules that decide most outcomes:
+The four rules that decide most outcomes:
 
 - **Default to the folder form.** `wingetcreate update` rebuilds from the manifest already published in
   winget-pkgs and only bumps version/URL/hash, so your repo's `Description`, `Tags` and `ReleaseNotes` never
@@ -116,9 +118,14 @@ The three rules that decide most outcomes:
   almost every release changes `ReleaseNotes`, that is the exception, not the rule.
 - **`winget install --manifest <dir>` is the only gate that verifies URL + SHA end to end.** `winget validate`
   checks schema only.
-- **Never re-run `wingetcreate submit` to fix a PR** - that opens a second PR. Patch the existing branch.
-  And after submitting, wait: every push or `@wingetbot run` cancels the in-flight run and re-queues from
-  scratch. `REVIEW_REQUIRED` means a human moderator, not an error.
+- **Never re-run `wingetcreate submit` to fix a PR for the same version** - that opens a second PR. Patch the
+  existing branch; after any re-run clears a validation error, re-read the PR labels and comment on the PR if
+  `Needs-Author-Feedback` stayed (otherwise moderators skip it). And after submitting, wait: every push or
+  `@wingetbot run` cancels the in-flight run and re-queues from scratch. `REVIEW_REQUIRED` means a human
+  moderator, not an error.
+- **Close superseded older PRs for the same `PackageIdentifier`.** Check open `winget-pkgs` PRs for the package
+  during the winget leg and close any older open PR authored by you once superseded by the new release PR (or
+  an already merged version), so only the current release PR stays open.
 
 ## Leg 3 - Microsoft Store (MSIX)
 
@@ -161,7 +168,11 @@ for the API upload, track, declarations and review alongside the [release](../re
 through Play Console in the owner's signed-in Chrome. An APK offered outside Google Play takes
 [section 9](references/google-play.md#9-an-apk-offered-outside-google-play---android-developer-verification).
 
-The seven rules that decide most outcomes:
+The eight rules that decide most outcomes:
+
+- **Managed publishing is off across all portfolio Play apps; sending for review is the last owner-controlled point.**
+  Approved changes publish automatically with no "press Publish" wait (no Play Developer API publish method exists,
+  discovery revision `20261215`).
 
 - **The application id freezes at the create-app form, not at the first upload.** The form asks for the package name and
   checks its availability; the id is bound to the account from that click. Decide it in the repository before opening the
@@ -216,7 +227,8 @@ The seven rules that decide most outcomes:
   with the public store page as `-Url`. `release-ledger probe` records open winget PRs carrying
   `Needs-Author-Feedback` or `Validation-*-Failed`/`-Error` as `rejected`; run
   `spec_catalog/check-external-blocks.ps1` to re-check `BlockExternal` store/PR waits (winget PRs, Partner Center
-  `*Failed`, Play `NOT_APPROVED`) and move actionable rejections back to `Partial`. Put the coverage-gate result into the note of the first event.
+  `*Failed`, Play `NOT_APPROVED` / matching `PUBLISHED`, or unexpected `APPROVED_NOT_PUBLISHED` if managed publishing
+  was left on) and move actionable outcomes back to `Partial`. Put the coverage-gate result into the note of the first event.
 
 ## New product - the one-time path
 

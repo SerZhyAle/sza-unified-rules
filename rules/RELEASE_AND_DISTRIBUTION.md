@@ -23,8 +23,9 @@ Three distinct operations - never blur them:
 
 The owner's go in the session or in its ticket covers every step of the named, one-way release. Ask for
 approval again only when the version, channel or product changes. The agent runs the console commands
-and handles terminal input for the approved release. The owner handles UAC elevation, a new sign-in or
-consent screen, and physical interaction with hardware. All release gates still apply.
+and handles terminal input for the approved release, elevates where UAC raises no prompt and drives the test
+devices. The owner handles a UAC prompt where one appears, a new sign-in or consent screen, and physical
+interaction with hardware. All release gates still apply.
 For a Microsoft Store machine submission, WINDOWS-STORE rule 22 and amendment E govern confirmation
 of the separate commit step.
 

@@ -15,6 +15,7 @@
       copilot        -> <HomeDir>/.copilot/copilot-instructions.md
       copilot-vscode -> <AppDataDir>/Code/User/prompts/copilot_instruction.instructions.md
       cline          -> <DocumentsDir>/Cline/Rules/sza-global-rules.md
+      kimi           -> <HomeDir>/.kimi-code/AGENTS.md
 
     Also strips any legacy hand-made <!-- own-programs-first:start/end --> block once superseded by the
     canonical section. All other sections and headings in an existing file are preserved untouched. Opt-in:
@@ -32,8 +33,8 @@ param(
     [string] $HomeDir = $HOME,
     [string] $AppDataDir = '',
     [string] $DocumentsDir = '',
-    [ValidateSet('claude', 'codex', 'gemini', 'zcode', 'vibe', 'copilot', 'copilot-vscode', 'cline')]
-    [string[]] $Targets = @('claude', 'codex', 'gemini', 'zcode', 'vibe', 'copilot', 'copilot-vscode', 'cline'),
+    [ValidateSet('claude', 'codex', 'gemini', 'zcode', 'vibe', 'copilot', 'copilot-vscode', 'cline', 'kimi')]
+    [string[]] $Targets = @('claude', 'codex', 'gemini', 'zcode', 'vibe', 'copilot', 'copilot-vscode', 'cline', 'kimi'),
     [string] $TemplatePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'templates/agent-rules.md')
 )
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,7 @@ $targetPath = [ordered]@{
     copilot          = Join-Path $HomeDir '.copilot/copilot-instructions.md'
     'copilot-vscode' = Join-Path $resolvedAppData 'Code/User/prompts/copilot_instruction.instructions.md'
     cline            = Join-Path $resolvedDocs 'Cline/Rules/sza-global-rules.md'
+    kimi             = Join-Path $HomeDir '.kimi-code/AGENTS.md'
 }
 
 $sectionRe = [regex]::new('(?ms)^## Project rules \(every repository\)[^\n]*\n.*?(?=\n#{1,2} |\z)')

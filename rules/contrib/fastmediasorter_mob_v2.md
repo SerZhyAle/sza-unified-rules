@@ -63,8 +63,11 @@ against the two existing contrib files.
 | Meta Horizon Store / Quest (`vr`) | vr build upload | [PUBLIC] | Meta dev console | Meta / own | Meta listing | `applicationId` (shared base) | Quest store shows build |
 | GitHub Pages site | push (`jekyll-gh-pages.yml`) | site publish | `gh` ambient | n/a | site content | n/a | pages live |
 
-> Play verdicts are **not** API-readable (androidpublisher exposes track/bundle state only) - review status
-> needs a console screenshot from the owner (memory `play-console-api-access`).
+> `applications.tracks.releases.list` (plain GET, read-only service account) returns per-release lifecycle (`IN_REVIEW`,
+> `APPROVED_NOT_PUBLISHED`, `NOT_APPROVED`, `PUBLISHED`) for track releases only - not store-listing or App content
+> declaration changes, and not app-wide policy verdicts; its quota can answer `HTTP 403 "Listing releases quota exceeded."`.
+> App-wide policy verdicts and listing/declaration review states still require Play Console; managed publishing is off
+> on `com.sza.fastmediasorter` and `com.sza.fastmediasorter.watchface` (2026-12-16), so approved releases publish with no further step.
 
 ## Deltas by document
 

@@ -434,7 +434,7 @@ function Test-ExtPlayLifecycleAction {
         $rel = [string](Get-ExtProp $approvedNotPublished[0] 'release')
         return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
                 -State 'APPROVED_NOT_PUBLISHED' `
-                -Reason "Google Play track '$Track' release '$rel' APPROVED_NOT_PUBLISHED (approved under managed publishing; press Publish in Play Console)")
+                -Reason "Google Play track '$Track' release '$rel' APPROVED_NOT_PUBLISHED (managed publishing is ON - no Play API publish method exists; publish or turn off managed publishing in Play Console Publishing overview)")
     }
     $published = @($pool | Where-Object { [string](Get-ExtProp $_ 'lifecycle') -ceq 'PUBLISHED' })
     if ($VersionHint -and $inReview.Count -eq 0 -and $published.Count -gt 0) {

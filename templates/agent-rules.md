@@ -25,7 +25,8 @@ Add this where the repository has `.claude/rules/` files ([AI_USAGE.md](../rules
 
 Canonical section installed into user-level instruction files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
 `~/.gemini/GEMINI.md`, `~/.zcode/AGENTS.md`, `~/.vibe/AGENTS.md`, `~/.copilot/copilot-instructions.md`,
-VS Code Copilot `prompts/copilot_instruction.instructions.md`, and Cline `Rules/sza-global-rules.md`)
+VS Code Copilot `prompts/copilot_instruction.instructions.md`, Cline `Rules/sza-global-rules.md`, and
+`~/.kimi-code/AGENTS.md`)
 by `tools/install-agent-rules.ps1`:
 
 <!-- sza-global-rules:start -->
@@ -34,6 +35,14 @@ by `tools/install-agent-rules.ps1`:
 - The repository's agent contract is its root `CLAUDE.md`. Read it in full before the first change, even when your tool loads only `AGENTS.md` or `GEMINI.md`. When the repository's own `AGENTS.md` or `GEMINI.md` names a different contract for your tool, follow that file.
 - Area rules live in `.claude/rules/*.md`. Only Claude Code loads them by itself. Each file starts with a `paths:` list: before the first edit, review or command in a matching area, read that whole file. The core file's table names them.
 - Keep the always-loaded files small: new detail goes into the area rule file, never into `CLAUDE.md` or `AGENTS.md` (budget 20,000 characters, hard limit 40,000).
+
+### Do not wait for the owner
+
+Owner order 2026-12-16: where you can go on by yourself, go on.
+
+- **Test devices are free to use:** STAGING, emulators, Windows Sandbox and connected phones, watches and tablets. Start, stop, reboot, install on them and re-run as often as needed, at any time (between releases too), without asking. Take the device lease first - it coordinates agents, so a busy target means another target or a later attempt, not a question to the owner. A device that holds the owner's own accounts or data is never wiped, cleared, signed out or uninstalled from without the owner's word.
+- **Elevation is your own step:** UAC raises no prompt on the owner's PC. Run the step with `Start-Process pwsh -Verb RunAs -Wait` and have the elevated script write its result to a file. Needing administrator rights never parks a step and never becomes a command for the owner to run.
+- **Stop for the owner only for:** a decision that is really theirs, a one-way or outward step without their go, spending money, a secret, sign-in or consent screen you cannot complete, or a physical act no command can do. Everything else is yours: do it, do not ask "shall I continue?", do not hand the owner commands. While one item waits, finish everything that does not depend on it.
 
 ### Own programs first
 

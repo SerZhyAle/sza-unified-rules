@@ -150,8 +150,11 @@ criterion that rests on a permission or a notification passes every unit test an
 manifest had removed the permission the ongoing-activity notification needs). Claim such a criterion met only
 after reading the **store flavor's merged manifest** and walking that flavor on the smallest supported screen
 and the oldest supported OS. Run the store's own validator before every upload (Meta VR:
-`ovr-platform-util upload-quest-build --validate`); the first VR upload freezes the package name. Review
-verdicts are not API-readable - the owner's console screenshot is the source.
+`ovr-platform-util upload-quest-build --validate`); the first VR upload freezes the package name.
+`applications.tracks.releases.list` reports per-release lifecycle (`IN_REVIEW`, `APPROVED_NOT_PUBLISHED`, `NOT_APPROVED`,
+`PUBLISHED`) for track releases only (quota can return HTTP 403); listing/declaration review states and app-wide policy
+verdicts still come from Play Console. Managed publishing is off across portfolio Play apps, so sending a production
+release for review is the last owner-controlled point.
 
 ---
 

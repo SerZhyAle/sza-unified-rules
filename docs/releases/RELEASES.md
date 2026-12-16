@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1215.2 | 2026-12-15 | - | [fa4f8da](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1216.1 | 2026-12-16 | - | [dbb0225](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1216.1 | 2026-12-16 00:44:58+01:00 | - |
+| sza | default | release | 2026.1216.2 | 2026-12-16 12:54:00+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1216.1 | 2026-12-16 | 0 |
+| sza | default | 2026.1216.2 | 2026-12-16 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-16 00:45:10+01:00 | sza | marketplace | 2026.1216.1 | live | release | [dbb0225](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0487, CANONR-0491, CANONR-0492 |
 | 2026-12-15 22:33:44+01:00 | sza | marketplace | 2026.1215.2 | live | release | [fa4f8da](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0483, CANONR-0484, CANONR-0485, CANONR-0486, CANONR-0488, CANONR-0489, CANONR-0490 |
 | 2026-12-15 11:18:53+01:00 | sza | marketplace | 2026.1215.1 | live | release | [41bf8c6](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0464, CANONR-0468, CANONR-0469, CANONR-0470, CANONR-0471, CANONR-0472, CANONR-0473, CANONR-0474, CANONR-0475, CANONR-0476, CANONR-0477, CANONR-0478, CANONR-0479, CANONR-0480, CANONR-0481, CANONR-0482 |
 | 2026-12-14 23:59:54+01:00 | sza | marketplace | 2026.1214.4 | live | release | [8d7dbe3](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0453, CANONR-0457, CANONR-0458, CANONR-0459, CANONR-0460, CANONR-0461, CANONR-0462, CANONR-0463, CANONR-0465, CANONR-0466, CANONR-0467 |

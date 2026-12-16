@@ -52,6 +52,10 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   An owner action is not a recommendation: it is shown to the owner, once for every ticket that waits on it.
   An applied recommendation is never written as the owner's answer or words. An overrule is applied as a new
   decision, and work already built on the old one is captured as a new ticket.
+- **Do not wait for the owner where you can go on** (owner order of 2026-12-16). Test devices (STAGING,
+  emulators, connected phones, watches and tablets) are used as often as needed and at any time, and elevation
+  that raises no UAC prompt is the agent's own step. The global section
+  [templates/agent-rules.md](../templates/agent-rules.md) carries the limits.
 - **A real review finding is fixed, not asked about** (owner order of 2026-11-26). A finding of a code review,
   a review agent or an audit that the agent rates a real bug inside the work's scope is fixed in the same pass
   and reported with its evidence. A finding outside that scope is still parked as a ticket

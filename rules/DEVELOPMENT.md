@@ -85,6 +85,8 @@ compile-only -> targeted tests -> minified release variant -> device) lives in
   in-scope fixes are done on the spot.
 - **`BlockNeedUserTest` is for a device or GUI step only the owner can perform after implementation and
   audit**. Write `**Device check:**` with the step and why no project command covers it on the same line.
+  What a test device the agent can drive or an elevation without a UAC prompt covers is not an owner step,
+  before implementation or after it (owner order of 2026-12-16).
   When the only remaining check is a project command deferred by the 5 s limit, set `Implemented` and name
   it on a `**Release gate:** <suite or command>` line. A temporary debug probe may be bound to the owner-test
   status: a probe log line exists in code *iff* the ticket sits in that
