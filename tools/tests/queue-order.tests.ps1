@@ -5,12 +5,12 @@
      1. Test-PqReleaseSlug: release, publish and publication name a release; a gate, walk, check, verify, test or audit
         of one does not.
      2. Test-PqPinnedRowText: '# pin' and '#pin' are the marker; '# pinned', '# spin' and a note that mentions a pin are not.
-     3. Get-PqDependencyOrder: no edges leave the order alone; pinned rows go first; a repository's heavier blocker goes
-        to the top of its own rows and its release rows to the bottom, a waiting row never above its own blocker.
-     4. A blocker of another repository moves to just above the highest row it holds, with its own blockers below that
-        place, heavier first; head rows keep their place. Arranging an arranged order changes nothing: a moved blocker
-        takes the heavier rows of its project along, a release that a row of its own project waits on through another
-        project yields, and 30 seeded random graphs come back unchanged with no violation.
+     3. Get-PqDependencyOrder: no edges leave the order alone; pinned rows go first; the heavier blocker goes first and
+        release rows after their project's ready rows, a waiting row never above its own blocker.
+     4. One list across projects: free blockers first, then ready rows by project order (a head row ends its project),
+        waiting rows (a blocker among the rows, or marked blocked) last; bands per place. Arranging an arranged order
+        changes nothing: releases that hold another project's rows, and 30 seeded random graphs come back unchanged with
+        no violation.
      5. A cycle is reported and its edges ignored; weights count the rows held back directly or through others.
      6. Sort-PqQueueByDependency rewrites only the active part (one package, a blank line between repositories, the
         owner's comment kept, the hold part untouched) and a second run changes nothing.
@@ -91,27 +91,32 @@ Test-Case 'inside a repository the heavier blocker goes first and release rows l
     Assert-That ($r.violations -eq 0) "violations $($r.violations)"
 }
 
-Test-Case 'a blocker of another repository moves above the row it holds, with its own blockers, heavier first' {
+Test-Case 'one list: blockers first, then ready rows by project, waiting rows last and never above their blocker' {
     $rows = New-Rows @('a:1', 'a:2', 'b:1', 'b:2')
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:2') }
-    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:2 a:1 a:2 b:1') "order is $(Get-OrderKeys $rows $r)"
-    # A chain: a:1 waits on b:2, b:2 on c:1; the root comes first, then its waiter, then the row.
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:2 a:2 b:1 a:1') "order is $(Get-OrderKeys $rows $r)"
+    Assert-That ((@($r.bands) -join '') -ceq '1223') "bands are $(@($r.bands) -join '')"
+    # A chain: a:1 waits on b:2, b:2 on c:1; the free root first, the ready row, then the waiting ones in their order.
     $rows = New-Rows @('a:1', 'b:1', 'b:2', 'c:1')
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:2'); 'b:2' = @('c:1') }
-    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:1 b:2 a:1 b:1') "chain order is $(Get-OrderKeys $rows $r)"
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:1 b:1 b:2 a:1') "chain order is $(Get-OrderKeys $rows $r)"
     Assert-That ($r.weights['c:1'] -eq 2 -and $r.weights['b:2'] -eq 1 -and $r.violations -eq 0) 'chain weights or violations'
-    # A head row keeps its place among the rows.
-    $rows = New-Rows @('a', 'a:1', 'b:1')
-    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:1') }
-    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a b:1 a:1') "head order is $(Get-OrderKeys $rows $r)"
+    # The project order decides among ready rows; a row the caller marks blocked waits; a head row ends its project.
+    $rows = @(
+        [pscustomobject]@{ key = 'a:1'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1; blocked = $false }
+        [pscustomobject]@{ key = 'b'; repo = 'b'; kind = 'head'; pinned = $false; release = $false; repoOrder = 0; blocked = $false }
+        [pscustomobject]@{ key = 'a:2'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1; blocked = $true }
+        [pscustomobject]@{ key = 'b:1'; repo = 'b'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 0; blocked = $false })
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{}
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:1 b a:1 a:2') "project order is $(Get-OrderKeys $rows $r)"
     # A pinned row stays first: its own blocker is not moved above it (its wait is the lift's), and is counted.
     $rows = New-Rows @('a:1', 'b:1', 'c:9!')
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'c:9' = @('b:1') }
-    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:9 a:1 b:1') "pinned order is $(Get-OrderKeys $rows $r)"
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:9 b:1 a:1') "pinned order is $(Get-OrderKeys $rows $r)"
     Assert-That ($r.violations -eq 1) "pinned violations $($r.violations)"
 }
 
-Test-Case 'arranging an arranged order changes nothing: a moved blocker takes the heavier rows of its project along' {
+Test-Case 'arranging an arranged order changes nothing; a release that holds another project goes up after its fixes' {
     # a:2 holds b:1 at the top; a:1 is heavier (it holds c:1 and c:2), so it goes up with a:2 and stays above it.
     $rows = New-Rows @('b:1', 'a:1', 'a:2', 'c:1', 'c:2')
     $edges = @{ 'b:1' = @('a:2'); 'c:1' = @('a:1'); 'c:2' = @('a:1') }
@@ -158,8 +163,8 @@ Test-Case 'the file: only the active part is rewritten, the owner''s comment and
     $q = Join-Path $scratch 'PORTFOLIO_QUEUE.md'
     [IO.File]::WriteAllText($q, "# Portfolio queue`n`n1`na:S1_first`na:S2_second`n`nb:S3_third  # owner note`n`nhold`nc:S9_held`n")
     $r = Sort-PqQueueByDependency -Path $q -Edges @{ 'a:S1' = @('b:S3') }
-    Assert-That ($r.ok -and $r.changed -and $r.moved -eq 3) "ok=$($r.ok) changed=$($r.changed) moved=$($r.moved) error=$($r.error)"
-    $want = "# Portfolio queue`n`n1`nb:S3_third  # owner note`n`na:S1_first`na:S2_second`n`nhold`nc:S9_held`n"
+    Assert-That ($r.ok -and $r.changed -and $r.moved -eq 2) "ok=$($r.ok) changed=$($r.changed) moved=$($r.moved) error=$($r.error)"
+    $want = "# Portfolio queue`n`n1`nb:S3_third  # owner note`n`na:S2_second`n`na:S1_first`n`nhold`nc:S9_held`n"
     $got = [IO.File]::ReadAllText($q)
     Assert-That ($got -ceq $want) "file is:`n$got"
     $r = Sort-PqQueueByDependency -Path $q -Edges @{ 'a:S1' = @('b:S3') }
@@ -290,7 +295,7 @@ Test-Case 'the walk names a held or frozen project''s rows and the rows under ho
 
 Test-Case 'the sync''s arrangement loads itself in a process that has only the queue file library (a capture, a status write)' {
     $q = Join-Path $scratch 'SYNC_QUEUE.md'
-    [IO.File]::WriteAllText($q, "1`na:S1_x`nb:S2_y`n")
+    [IO.File]::WriteAllText($q, "1`na:S1_x`n`nb:S2_y`n")
     $child = @'
 param($LibDir, $QueuePath)
 $ErrorActionPreference = 'Stop'
@@ -303,7 +308,7 @@ $r = Invoke-PqSyncArrange -Path $QueuePath -Registry ([pscustomobject]@{ repos =
     [IO.File]::WriteAllText($cf, $child)
     $out = (& pwsh -NoProfile -File $cf $lib $q 2>&1 | Out-String).Trim()
     Assert-That ($LASTEXITCODE -eq 0 -and $out -ceq 'ok=True changed=True unreadable=2 error=') "child said '$out' (exit $LASTEXITCODE)"
-    Assert-That ([IO.File]::ReadAllText($q) -ceq "1`na:S1_x`n`nb:S2_y`n") 'the file was not laid out'
+    Assert-That ([IO.File]::ReadAllText($q) -ceq "1`na:S1_x`nb:S2_y`n") 'the file was not laid out'
 }
 
 if (-not $KeepScratch) { try { [IO.Directory]::Delete($scratch, $true) } catch { } } else { Write-Host "scratch kept: $scratch" }

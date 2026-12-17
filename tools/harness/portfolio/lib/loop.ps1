@@ -108,8 +108,9 @@ function Get-PqNextRank {
 
     # Rule 41 (robotDraftCap): the robot-filed Drafts past today's cap are read from the ledgers at every rank, so no
     # worker has to remember them and `pq next` shows what the loop will do. A named ticket is the owner's word and
-    # is not held back.
-    if (-not $NamedTicket) { $Exclude = [string[]]@(@($Exclude) + @(Get-PqIntakeCapped $Registry)) }
+    # is not held back. Under queueOrder list the cap holds nothing back (TASK-FLOW 0.68 section 44 item G): the owner's
+    # file orders every row, so a project never waits for the day to end.
+    if (-not $NamedTicket -and (Get-PqQueueOrder $Registry) -cne 'list') { $Exclude = [string[]]@(@($Exclude) + @(Get-PqIntakeCapped $Registry)) }
     # TASK-FLOW 0.51 item D: a ticket whose offers of the last 24 hours advanced nothing, read from runs.jsonl at every
     # rank for the same reason. The rank result names them (thrashHeld).
     $thrashHeld = @()
@@ -2770,8 +2771,8 @@ function Start-PqLoop {
                 # (Get-PqRobotFiled). No worker keeps a count, so it is the same after a restart and for every worker, and
                 # a ticket the owner or a desk session filed while the pass ran is never counted. The rows are looked at in
                 # every enabled repository, and a row two passes both saw is announced by the first (CANONR-0197). The ones
-                # past the cap are kept out of every rank until the day ends (Get-PqIntakeCapped in Get-PqNextRank); the
-                # owner is told.
+                # past the cap are kept out of every rank until the day ends under queueOrder rank (Get-PqIntakeCapped in
+                # Get-PqNextRank); the owner is told.
                 $draftCap = [int](Get-PqValue $Registry 'robotDraftCap' 20)
                 $newIds = @(Get-PqNewTicketIds $idsBefore (Get-PqTicketIds $repoPath))
                 $robotDayNow = Get-PqLocalDay
@@ -2781,7 +2782,9 @@ function Start-PqLoop {
                 $robotNew = @($robotNew | Where-Object { $robotFirst -ccontains "$($_.repo)`:$($_.id)" })
                 foreach ($filedRow in $robotNew) {
                     $null = Write-PqEvent -Log $log -Ev 'intake.robotDraft' -Run $runId -Repo $filedRow.repo -Id $filedRow.id -Pass $passId -Worker $slot -D ([ordered]@{ count = $filedRow.count; cap = $draftCap; capped = $filedRow.capped })
-                    if ($filedRow.capped) {
+                    # Under queueOrder list the file is the order of work and a capped row is walked at its place
+                    # (TASK-FLOW 0.68 section 44 item G): counted and told, not skipped.
+                    if ($filedRow.capped -and (Get-PqQueueOrder $Registry) -cne 'list') {
                         $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $filedRow.repo -Id $filedRow.id -Worker $slot -D ([ordered]@{ why = 'intakeCap' })
                     }
                 }

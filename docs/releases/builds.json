@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1217.2",
-      "builtAt": "2026-12-17T12:49:32+01:00",
-      "note": "CANONR-0501, CANONR-0511, CANONR-0512, CANONR-0515, CANONR-0516, CANONR-0517, CANONR-0521: Track the second pass moving scripts to FileDO"
+      "version": "2026.1217.3",
+      "builtAt": "2026-12-17T13:04:26+01:00",
+      "note": "CANONR-0518, CANONR-0519, CANONR-0520"
     }
   ]
 }

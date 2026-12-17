@@ -137,14 +137,16 @@ pq order rank                              # back to the project order; the file
   `<key>` row the project's own next ticket at the place of its last ticket row, and a project the file does not name
   comes after every row. A held, frozen (stopped), disabled or occupied project is passed over with its rows, as before.
   A worker takes the first row it may work whose project has a free worker; the registry's `fill` is not read.
-- **The arrangement.** `pq arrange`, `pq order list`, `pq rank` (which regroups by rank first) and a sync that adds a
-  row arrange the file by dependency: rows marked `# pin` (what `pq pin` writes) first; inside each project the rows
-  that hold others back go to the top, the heaviest first ("frees N"), and release rows to the bottom, never a ticket
-  above one it waits on; a ticket that a row of another project waits on moves just above that row, with its own
-  blockers and the heavier rows of its project. A release that a row of its own project waits on (through another
-  project) goes before that row. Everything else keeps your order, a dependency cycle is left as found and named, and
-  `hold` is not touched; arranging an arranged file changes nothing. The blockers are the `Blocker:` tokens and
-  `**Depends on:**` lines the picker reads, judged by the same release test.
+- **The arrangement - one list, not project blocks.** `pq arrange`, `pq order list`, `pq rank`, **Open Portfolio
+  Queue** and a sync that adds a row sort the file into four bands, a blank line between them: rows marked `# pin`
+  (what `pq pin` writes); blockers that wait on nothing, the heaviest first ("frees N"), from every project; tickets
+  ready to work, by project rank, a project's release rows after its other ready rows; tickets that wait (an unreleased
+  blocker, or `BlockQuestions` / `BlockExternal`), by project rank. Never a ticket above one it waits on; equal rows
+  keep your order, so arranging an arranged file changes nothing; a dependency cycle is left as found and named, and
+  `hold` is not touched. The blockers are the `Blocker:` tokens and `**Depends on:**` lines the picker reads, judged by
+  the same release test.
+- **Robot-filed Drafts are not held to the next day.** Under `list` the daily `robotDraftCap` only counts and tells:
+  a robot-filed Draft past it is walked at its row like any other (under `rank` it still waits for the day to end).
 - **Pins from before 0.68.** A row `pq pin` moved up before the marker existed carries no `# pin` and is arranged like
   any other row: pin it again (`pq pin <key>:<id>`) before `pq order list`.
 - **What you see.** `pq dry-run` prints `order=`; its `-Json` carries `walk` (every row with what became of it) and
