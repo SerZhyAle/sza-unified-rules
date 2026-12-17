@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.8, draft |
+| Version | 0.9, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
@@ -43,6 +43,7 @@ canon's business.
 - 0.6 (2026-12-14, rules 7 and 11): rule 7 adds optional `command` and `verdict` JSON response members (ignored by readers that do not read them), and rule 11 aligns with `CLI-EVENT-STREAM` 0.19 unified container band `20-24`; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (`CANONR-0459`).
 - 0.7 (2026-12-15, section 7 item C paragraphs 4-5, rule 13, rule 16, case C16): clarifies that read-only screen/window looking verbs (`risk: reads-user-data`, password fields never read) qualify as `forward: never` without the rule-13 switch while keeping interactive overlays, mutating verbs/flags, private in-app stores, `leaves-machine`, and remote commands behind rule 13, states privacy disclosure duty, and clarifies direct file-append command logging; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (`CANONR-0489`).
 - 0.8 (2026-12-15, section 12): adds normative rules for commands that send real keyboard or pointer input into another program's window (`risk: writes-user-data`, `coldStart: refuse`, never `forward: never`, rule-13 gated, `target: "focused-window"`, never `remote`, explicit target, per-event foreground proof, cancelable banner and person-wins stop, forbidden targets, privacy-safe logging, and privacy disclosure); `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (`CANONR-0490`).
+- 0.9 (2026-12-17, section 13): adds the optional per-command `fileAction` member (`accepts` required; `input`, `effect`, `output`, `progress`, `meaning`, `title`, `placement`; queueable derived; rules 5, 12 and 13 unchanged); `schemaVersion` stays `1` and this lister ignores the member by rule 18, so it owes no code change; listing `fileAction` entries across products is optional (`CANONR-0515`).
 
 ## Evidence
 

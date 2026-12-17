@@ -29,8 +29,15 @@
                                                    after them, and write ranks 10, 20, 30, ..; bare, list it
     pq arrange                                      line PORTFOLIO_QUEUE.md up in the order of work: one package 1,
                                                    the projects by rank, each project's rows in their own order;
-                                                   hold is not touched, and the order of work does not change
-    pq pin <repo:id>                                put a ticket at the top of the first numbered package
+                                                   hold is not touched, and the order of work does not change;
+                                                   under pq order list: by dependency instead - pinned rows first,
+                                                   blockers above the rows they hold, heavier first, releases last
+    pq order [rank|list]                            how the robots walk the queue: rank (the default) - the projects
+                                                   by rank, the file orders only inside one; list - the rows of
+                                                   PORTFOLIO_QUEUE.md across projects, top to bottom, the first row
+                                                   with a free project slot first; list also arranges the file by
+                                                   dependency at once and after every sync that adds a row; bare, print it
+    pq pin <repo:id>                                put a ticket at the top of the first numbered package, marked # pin
     pq sync [-Path <repository>]                    refresh the portfolio projection, optionally for one repository
     pq hold <repo[:id]>                             move a row under the hold heading
     pq release <repo[:id]>                          remove a row from under hold; a bare key also clears the
@@ -181,6 +188,7 @@ $lib = Join-Path $PSScriptRoot 'lib'
 . (Join-Path $lib 'ledger-watch.ps1')
 . (Join-Path $lib 'xrepo.ps1')
 . (Join-Path $lib 'inbox.ps1')
+. (Join-Path $lib 'queue-order.ps1')
 . (Join-Path $lib 'inbox-spool.ps1')
 . (Join-Path $lib 'inbox-drain.ps1')
 . (Join-Path $lib 'discovery.ps1')
@@ -379,6 +387,18 @@ function Invoke-PqRank {
         if ($r.changed) { Write-PqOwnerAction 'rank' }
         $read = Get-PqRegistryOrFail
         if ($null -eq $read) { return 2 }
+        # TASK-FLOW 0.68 section 44 item D: under list the file is the order of work, so a new project order regroups
+        # it by rank (0.13) and then arranges it by dependency.
+        if ($r.changed -and (Get-PqQueueOrder $read.registry) -ceq 'list') {
+            $qp = Get-PqQueuePath $read.registry
+            if ([IO.File]::Exists($qp)) {
+                $null = Open-PqLog -Writer cli
+                $keys = [string[]]@(Get-PqRepoOrder $read.registry | ForEach-Object { $_.key })
+                $g = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
+                if (-not $g.ok) { Write-PqError $g.error "arrange skipped: $($g.message)" }
+                else { Format-PqDependencyArrange (Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log) 'arranged' }
+            }
+        }
     }
     $i = 0
     foreach ($o in (Get-PqRepoOrder $read.registry)) {
@@ -465,11 +485,52 @@ function Invoke-PqAgents {
     return 0
 }
 
+# One console line for an arrangement by dependency (TASK-FLOW 0.68 section 44 item D), and its error on stderr.
+function Format-PqDependencyArrange($Result, [string]$Word = 'arrange') {
+    if (-not $Result.ok) {
+        Write-PqError $Result.error "$Word by dependency skipped: $(if ($Result.message) { $Result.message } else { $Result.error })"
+        return
+    }
+    $tail = @()
+    if ($Result.ContainsKey('edges')) { $tail += "$($Result.edges) rows wait on another row" }
+    if (@($Result.cycles).Count -gt 0) { $tail += "cycle left as found: $(@($Result.cycles) -join ', ')" }
+    if ([int]$Result.violations -gt 0) { $tail += "$($Result.violations) waits left above their blocker (pinned)" }
+    if ($Result.ContainsKey('unreadable') -and [int]$Result.unreadable -gt 0) { $tail += "$($Result.unreadable) rows unreadable" }
+    $note = if ($tail.Count -gt 0) { '; ' + ($tail -join '; ') } else { '' }
+    if ($Result.changed) { "$Word by dependency - $($Result.moved) rows moved$note" } else { "$Word by dependency - no change$note" }
+}
+
+function Invoke-PqOrder {
+    $read = Get-PqRegistryOrFail
+    if ($null -eq $read) { return 2 }
+    if (-not $Target) { "order=$(Get-PqQueueOrder $read.registry)"; return 0 }
+    if ($Target -cnotin @('rank', 'list')) { Write-PqError 'ArgumentInvalid' "order takes rank or list, not '$Target'"; return 2 }
+    $null = Open-PqLog -Writer cli
+    $r = Set-PqQueueOrder -Order $Target -Log
+    if (-not $r.ok) { Write-PqError $r.error $r.message; return 2 }
+    if ($r.changed) { "order $Target"; Write-PqOwnerAction 'order' } else { "order $Target - no change" }
+    # Section 44 item D: switching to list arranges the file once; switching back leaves it as it stands.
+    if ($Target -ceq 'list') {
+        $read = Get-PqRegistryOrFail
+        if ($null -eq $read) { return 2 }
+        $qp = Get-PqQueuePath $read.registry
+        if ([IO.File]::Exists($qp)) { Format-PqDependencyArrange (Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log) 'arranged' }
+    }
+    return 0
+}
+
 function Invoke-PqArrange {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
     $qp = Get-PqQueuePath $read.registry
     $null = Open-PqLog -Writer cli
+    if ((Get-PqQueueOrder $read.registry) -ceq 'list') {
+        $d = Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log
+        if (-not $d.ok) { Write-PqError $d.error $(if ($d.message) { $d.message } else { $d.error }); return 2 }
+        Format-PqDependencyArrange $d 'arrange'
+        if ($d.changed) { Write-PqOwnerAction 'arrange' }
+        return 0
+    }
     $keys = [string[]]@(Get-PqRepoOrder $read.registry | ForEach-Object { $_.key })
     $r = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
     if (-not $r.ok) {
@@ -506,10 +567,17 @@ function Invoke-PqQueue {
         $s = Sync-PqRegisteredQueues -Path $qp -Registry $registry -Log
         if (-not $s.ok) { Write-PqError $s.error "sync skipped: $($s.message)" }
         elseif ($s.changed) { "synced $qp - $($s.added) added, $($s.updated) updated, $($s.removed) removed" }
-        $keys = [string[]]@(Get-PqRepoOrder $registry | ForEach-Object { $_.key })
-        $a = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
-        if (-not $a.ok) { Write-PqError $a.error "arrange skipped: $($a.message)" }
-        elseif ($a.changed) { "arranged $qp - $($a.moved) rows moved" }
+        if ((Get-PqQueueOrder $registry) -ceq 'list') {
+            # Section 44 item D: under list the file is arranged by dependency, never regrouped by rank.
+            $d = Invoke-PqDependencyArrange -Path $qp -Registry $registry -Log
+            if (-not $d.ok -or $d.changed) { Format-PqDependencyArrange $d 'arranged' }
+        }
+        else {
+            $keys = [string[]]@(Get-PqRepoOrder $registry | ForEach-Object { $_.key })
+            $a = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
+            if (-not $a.ok) { Write-PqError $a.error "arrange skipped: $($a.message)" }
+            elseif ($a.changed) { "arranged $qp - $($a.moved) rows moved" }
+        }
     }
     if ($NoOpen) { $qp; return 0 }
     Open-PqEditor $qp
@@ -544,6 +612,27 @@ function Invoke-PqTickets {
     return 0
 }
 
+# The graph of the walk's ticket rows: @{ weights = @{ "repo:id" -> rows it holds back }; edges = @{ "repo:id" -> blockers };
+# cycles; unreadable }. Read-only; a failure is an empty graph with its message, never a failed dry-run.
+function Get-PqDryRunDependencies($Registry, $Walk) {
+    try {
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $rows = [Collections.Generic.List[object]]::new()
+        foreach ($w in @($Walk)) {
+            if ([string]$w.kind -cne 'ticket' -or -not $w.id) { continue }
+            $k = "$($w.repo):$($w.id)"
+            if (-not $seen.Add($k)) { continue }
+            $rows.Add([pscustomobject]@{ key = $k; repo = [string]$w.repo; kind = 'ticket'; pinned = $false; release = $false })
+        }
+        $g = Get-PqQueueDependencies -Registry $Registry -Keys ([string[]]@($rows | ForEach-Object { $_.key }))
+        $o = Get-PqDependencyOrder -Rows $rows.ToArray() -Edges $g.edges
+        $weights = [ordered]@{}
+        foreach ($k in @($o.weights.Keys | Sort-Object)) { if ([int]$o.weights[$k] -gt 0) { $weights[$k] = [int]$o.weights[$k] } }
+        return [ordered]@{ weights = $weights; edges = $g.edges; cycles = @($o.cycles); unreadable = @($g.unreadable); error = $null }
+    }
+    catch { return [ordered]@{ weights = [ordered]@{}; edges = @{}; cycles = @(); unreadable = @(); error = $_.Exception.Message } }
+}
+
 function Invoke-PqDryRun {
     # Read-only: no log, no root, no registry write, no temp file; the picker runs -NoDrift without its claim switch.
     $read = Get-PqRegistryOrFail
@@ -552,19 +641,21 @@ function Invoke-PqDryRun {
     $enabled = @(@($registry.repos) | Where-Object { $_.enabled -eq $true })
     $n = if ($Slots -ge 0) { $Slots } else { [int]$registry.maxWorkers }
     if ($enabled.Count -eq 0) {
-        if ($Json) { ConvertTo-Json -InputObject ([ordered]@{ candidates = @(); plan = @(); skipped = @(); excluded = [ordered]@{}; fill = $registry.fill }) -Depth 16 }
-        else { "pq dry-run: fill=$($registry.fill) slots=$n enabled=0 candidates=0"; 'no enabled repositories' }
+        if ($Json) { ConvertTo-Json -InputObject ([ordered]@{ candidates = @(); plan = @(); skipped = @(); excluded = [ordered]@{}; fill = $registry.fill; order = (Get-PqQueueOrder $registry); walk = @() }) -Depth 16 }
+        else { "pq dry-run: order=$(Get-PqQueueOrder $registry) fill=$($registry.fill) slots=$n enabled=0 candidates=0"; 'no enabled repositories' }
         return 0
     }
     $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $rank = Get-PqNextRank -Registry $registry -HarnessRoot $harness -Slots $n -FirstHead:(-not $All) -CheckXrepo
     if ($Json) {
+        # TASK-FLOW 0.68 section 44 (CANONR-0521): the whole walk and the graph of the queue's ticket rows, for the panel.
+        $deps = Get-PqDryRunDependencies -Registry $registry -Walk @($rank.walk)
         ConvertTo-Json -InputObject ([ordered]@{ candidates = $rank.candidates; plan = $rank.plan; skipped = $rank.skipped; excluded = $rank.excluded
                 autoSkipReasons = $rank.autoSkipReasons; fill = $rank.fill; heads = $rank.heads; ms = $rank.ms; queueRows = $rank.queueRows; queueBad = $rank.queueBad
-                lifts = @($rank.lifts); thrashHeld = @($rank.thrashHeld) }) -Depth 16
+                lifts = @($rank.lifts); thrashHeld = @($rank.thrashHeld); order = $rank.order; walk = @($rank.walk); deps = $deps }) -Depth 16
         return 0
     }
-    "pq dry-run: fill=$($rank.fill) slots=$n enabled=$($enabled.Count) candidates=$(@($rank.candidates).Count)"
+    "pq dry-run: order=$($rank.order) fill=$($rank.fill) slots=$n enabled=$($enabled.Count) candidates=$(@($rank.candidates).Count)"
     $i = 0
     foreach ($c in @($rank.candidates)) {
         $i++
@@ -1377,7 +1468,7 @@ $verbs = [ordered]@{
     start = { Invoke-PqStart }; stop = { Invoke-PqStop }; status = { Invoke-PqStatus }; inbox = { Invoke-PqInbox }; log = { Invoke-PqLog }
     watch = $null; tail = { Invoke-PqTail }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
-    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; agents = { Invoke-PqAgents }
+    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }

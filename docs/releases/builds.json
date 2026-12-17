@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1217.1",
-      "builtAt": "2026-12-17T02:37:21+01:00",
-      "note": "CANONR-0504, CANONR-0505, CANONR-0506, CANONR-0507, CANONR-0508, CANONR-0510: Update CyrFlip SITE-FAMILY-MAP registry to 1.24"
+      "version": "2026.1217.2",
+      "builtAt": "2026-12-17T12:49:32+01:00",
+      "note": "CANONR-0501, CANONR-0511, CANONR-0512, CANONR-0515, CANONR-0516, CANONR-0517, CANONR-0521: Track the second pass moving scripts to FileDO"
     }
   ]
 }

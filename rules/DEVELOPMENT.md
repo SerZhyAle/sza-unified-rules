@@ -215,6 +215,9 @@ compile-only -> targeted tests -> minified release variant -> device) lives in
   *every* domain of its kind until its owner releases it. Measured after splitting one build lock per
   module: two module checks that used to serialise ran together in 12 s, with no queue wait and no cache
   contention.
+- **An edit lock and a build lock over the same sources are ordered, not independent:** the edit queues
+  behind another session's running build that compiles it, a starting build waits (bounded) for edits
+  already in flight, and a failed build reports the edits made during it - lockless ones included.
 - **Abandoning a queued intent obliges you to withdraw your own ticket.** Nothing else will: the eviction
   sweep judges the owning *session*, that session is alive, and it was the *intent* that died - so the
   ticket sits at the head while every sibling waits behind it. This fires when the operator switches the

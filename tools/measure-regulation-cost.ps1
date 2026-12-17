@@ -76,10 +76,35 @@ if (Test-Path -LiteralPath $rulesDir -PathType Container) {
         }
     }
 }
+# Memory root as memory.ps1 resolves it; the user CLAUDE.md imports the global index into every session, and the
+# session-start hook injects the index of every type whose type.json matches this repository's stamp.
+$memoryRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
+$typeIndexChars = 0
+$stampPath = Join-Path $RepoRoot '.sza-canon.json'
+if ((Test-Path -LiteralPath $stampPath -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $memoryRoot 'types') -PathType Container)) {
+    try {
+        $stamp = Read-Text $stampPath | ConvertFrom-Json
+        $have = @{ overlay = @($stamp.overlay); channels = @($stamp.channels); site = @($stamp.site.kind); role = @($stamp.role) }
+        foreach ($t in (Get-ChildItem -LiteralPath (Join-Path $memoryRoot 'types') -Directory)) {
+            $specText = Read-Text (Join-Path $t.FullName 'type.json')
+            if (-not $specText) { continue }
+            $def = $specText | ConvertFrom-Json
+            $hit = $false
+            foreach ($key in 'overlay', 'channels', 'site', 'role') {
+                $want = @($def.match.$key)
+                if ($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
+            }
+            if ($hit) { $typeIndexChars += (Read-Text (Join-Path $t.FullName 'MEMORY.md')).Length }
+        }
+    }
+    catch { $typeIndexChars = 0 }
+}
 $claudeOnly = [ordered]@{
     'session-start injection (header + INVARIANTS.md)' = $inject
     'repository CLAUDE.md'                             = (Read-Text (Join-Path $RepoRoot 'CLAUDE.md')).Length
     'user CLAUDE.md'                                   = (Read-Text (Join-Path $claudeHome 'CLAUDE.md')).Length
+    'global memory index (imported by user CLAUDE.md)' = (Read-Text (Join-Path $memoryRoot 'MEMORY.md')).Length
+    'type memory indexes (types matching this repo)'   = $typeIndexChars
     'auto-memory index MEMORY.md'                      = (Read-Text (Join-Path $claudeHome ('projects/{0}/memory/MEMORY.md' -f ($RepoRoot -replace '[^A-Za-z0-9]', '-')))).Length
     'skill listing (names + descriptions)'             = $listing
 }

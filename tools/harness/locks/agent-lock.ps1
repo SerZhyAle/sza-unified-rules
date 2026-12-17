@@ -89,6 +89,9 @@ if ($MyInvocation.InvocationName -ne '.') {
 # the store reads its windows from $Script:AgentLockTimings below, which is why it comes after
 # the domains and never stands alone.
 . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
+# CANONR-0516: the order between an edit lock and the build that compiles it - the acquire gate,
+# the bounded drain a starting build runs, and the report a failed build prints.
+. "$PSScriptRoot\agent-lock-build-order.ps1"
 
 function Resolve-AgentLockRepoRoot {
     # Prefer git's common-dir parent so every linked worktree shares ONE temp/BUILD.LOCK and
@@ -174,6 +177,10 @@ function Get-AgentLockPath {
 # a cold configuration phase routinely exceeds 12 and the signal must not fire on those.
 # Lease-shaped records keep 0 alongside their LockStaleMinutes: no lock file, no queue, nothing
 # to stall.
+#
+# CANONR-0516: EditDrainSeconds (Build only) bounds how long a starting build waits for another
+# session's edit over what it compiles (Wait-AgentBuildEditDrain). 120 s sits above the measured
+# 95 s median edit hold; <prefix>_BUILD_EDIT_DRAIN_SECONDS overrides it, 0 = warn only.
 $Script:AgentLockTimings = @{
     Build = [pscustomobject]@{
         LockStaleMinutes    = 60
@@ -181,6 +188,7 @@ $Script:AgentLockTimings = @{
         ReservationMinutes   = 5
         SessionStaleMinutes  = 45
         StallMinutes         = 25
+        EditDrainSeconds     = 120
     }
     'Build.Phone' = [pscustomobject]@{
         LockStaleMinutes    = 60
@@ -188,6 +196,7 @@ $Script:AgentLockTimings = @{
         ReservationMinutes   = 5
         SessionStaleMinutes  = 45
         StallMinutes         = 25
+        EditDrainSeconds     = 120
     }
     'Build.Wear' = [pscustomobject]@{
         LockStaleMinutes    = 60
@@ -195,6 +204,7 @@ $Script:AgentLockTimings = @{
         ReservationMinutes   = 5
         SessionStaleMinutes  = 45
         StallMinutes         = 25
+        EditDrainSeconds     = 120
     }
     Code  = [pscustomobject]@{
         LockStaleMinutes    = 10
@@ -2100,12 +2110,32 @@ function Enter-AgentLock {
     # holder in exactly this silence. Five minutes, not every poll: the verdict can cost a sampling
     # window, and a line repeated every two seconds is noise nobody reads.
     $nextStallNotice = (Get-Date).AddMinutes(5)
+    # CANONR-0516: the code domains of this set, the part a running build of another session may be
+    # compiling. Asked before any domain is taken, so a refusal holds nothing.
+    $codeSet = @($domains | Where-Object { (Get-AgentLockLegacyName -Name $_) -eq 'Code' })
 
     while ($true) {
         $taken = @()
         $failure = $null
 
-        foreach ($domain in $domains) {
+        # A fault here falls back to the pre-CANONR-0516 behaviour (no order against builds) with a
+        # warning - failing closed would refuse every edit in every project on one defect.
+        $compiling = $null
+        if ($codeSet.Count -gt 0) {
+            try { $compiling = Get-AgentLockCompilingBuild -CodeDomains $codeSet }
+            catch { Write-Host "Warning: could not check for a running build over $($codeSet -join ', ') - $($_.Exception.Message)" -ForegroundColor Yellow }
+        }
+        if ($compiling) {
+            # Domain stays a domain of THIS set (the first one the build compiles): callers print
+            # `wait-for-lock-turn -Name <Domain>`, and a code waiter honours the build, while a
+            # Build-domain waiter would park a ticket at the head of the build queue instead.
+            $failure = [pscustomobject]@{
+                Acquired = $false; Status = $compiling.Status; BlockedBy = 'build'; Turn = $null
+                Domain = @($compiling.Covered)[0]; BuildDomain = $compiling.Domain; Covered = $compiling.Covered
+            }
+        }
+
+        foreach ($domain in $(if ($null -eq $failure) { $domains } else { @() })) {
             $domainTicket = if ($Tickets -and $Tickets.ContainsKey($domain)) { $Tickets[$domain] }
                             elseif ($domains.Count -eq 1) { $Ticket }
                             else { $null }
@@ -2130,22 +2160,30 @@ function Enter-AgentLock {
         # them, for as long as it waits for the one it could not.
         foreach ($domain in $taken) { Exit-AgentLockDomain -Name $domain }
 
+        # CANONR-0516: on BlockedBy 'build', Status is the build lock's, BuildDomain the build and
+        # Covered the code domains of this set it compiles; both empty for an ordinary refusal.
+        $coveredByBuild = if ($failure.PSObject.Properties['Covered']) { @($failure.Covered) } else { @() }
+        $blockingBuild = if ($failure.PSObject.Properties['BuildDomain']) { [string]$failure.BuildDomain } else { $null }
+        $failureTurn = if ($failure.PSObject.Properties['Turn']) { $failure.Turn } else { $null }
         if (-not $Wait) {
             return [pscustomobject]@{
                 Acquired = $false; Status = $failure.Status; BlockedBy = $failure.BlockedBy
-                Turn = $failure.Turn; Domain = $failure.Domain; Domains = $domains
+                Turn = $failureTurn; Domain = $failure.Domain; Domains = $domains
+                BuildDomain = $blockingBuild; Covered = $coveredByBuild
             }
         }
         if ((Get-Date) -ge $deadline) {
             return [pscustomobject]@{
                 Acquired = $false; Status = $failure.Status; WaitTimedOut = $true
-                BlockedBy = $failure.BlockedBy; Turn = $failure.Turn; Domain = $failure.Domain
-                Domains = $domains
+                BlockedBy = $failure.BlockedBy; Turn = $failureTurn; Domain = $failure.Domain
+                Domains = $domains; BuildDomain = $blockingBuild; Covered = $coveredByBuild
             }
         }
         if ((Get-Date) -ge $nextStallNotice) {
             $nextStallNotice = (Get-Date).AddMinutes(5)
-            $blockedDomain = if ($failure.Domain) { [string]$failure.Domain } else { [string]$domains[0] }
+            # CANONR-0516: behind a running build the build is what may be stalled, not the free domain.
+            $blockedDomain = if ($blockingBuild) { $blockingBuild }
+                             elseif ($failure.Domain) { [string]$failure.Domain } else { [string]$domains[0] }
             $waitStall = $null
             try { $waitStall = Get-AgentLockStall -Name $blockedDomain } catch { $waitStall = $null }
             if ($waitStall) {
@@ -2172,15 +2210,43 @@ function Exit-AgentLock {
         own. Research artifact 04 makes this the closure facade's contract too: a facade that
         took two domains must give back those two, never the whole code lock, or it hands away a
         third domain some other session is holding.
+
+        CANONR-0516: releasing a build domain this process holds after a non-zero exit prints what
+        changed under the build (Write-AgentBuildEditReport). The exit is -ExitCode when given, else
+        the last native exit code of the process - read first, before anything here runs a command -
+        so a leaf build script that releases in its `finally` gets the report without an edit.
     #>
     param(
         [Parameter(Mandatory)][string]$Name,
-        [string[]]$Domains
+        [string[]]$Domains,
+        [Nullable[int]]$ExitCode = $null
     )
 
+    $observedExit = if ($PSBoundParameters.ContainsKey('ExitCode')) { $ExitCode } else { $global:LASTEXITCODE }
     $resolved = @(if ($Domains) { Sort-AgentLockDomains -Domain $Domains }
 
                 else { Resolve-AgentLockDomains -Name $Name })
+    if ($null -ne $observedExit -and [int]$observedExit -ne 0) {
+        $ownBuilds = @()
+        $buildSince = [int64]0
+        foreach ($domain in @($resolved | Where-Object { (Get-AgentLockLegacyName -Name $_) -eq 'Build' })) {
+            try {
+                $rawBuild = Get-Content -LiteralPath (Get-AgentLockStatus -Name $domain).Path -Raw -ErrorAction Stop |
+                    ConvertFrom-Json -ErrorAction Stop
+                if ([int]$rawBuild.pid -ne $PID) { continue }
+                $ownBuilds += $domain
+                $acquiredMs = [int64]$rawBuild.acquiredAt
+                if ($buildSince -eq 0 -or $acquiredMs -lt $buildSince) { $buildSince = $acquiredMs }
+            }
+            catch { }
+        }
+        if ($ownBuilds.Count -gt 0 -and $buildSince -gt 0) {
+            # The report runs git; the caller's last exit code is its own and must survive it.
+            $callerLastExit = $global:LASTEXITCODE
+            Write-AgentBuildEditReport -BuildDomains $ownBuilds -AcquiredAtMs $buildSince -ExitCode ([int]$observedExit)
+            $global:LASTEXITCODE = $callerLastExit
+        }
+    }
     $heldBefore = @($resolved | Where-Object { (Get-AgentLockStatus -Name $_).Exists })
     foreach ($domain in $resolved) {
         Exit-AgentLockDomain -Name $domain
@@ -2448,8 +2514,9 @@ function Assert-GradleToolchainOrExit {
 function Enter-BuildLockOrExit {
     <#
     .SYNOPSIS
-        Convenience for leaf gradle-invoking scripts: verify the toolchain JVM, warn (never
-        block) on a fresh CODE.LOCK, then queue for BUILD.LOCK and acquire it in turn.
+        Convenience for leaf gradle-invoking scripts: verify the toolchain JVM, queue for
+        BUILD.LOCK and acquire it in turn, then wait - bounded - for other sessions' edits over
+        what the build compiles (CANONR-0516; a fail-fast caller is only warned).
     .DESCRIPTION
         S1432: waiting is the DEFAULT. A busy lock puts this caller in the queue and it starts
         when its turn comes, because a refusal here surfaces to an agent as a completed
@@ -2535,14 +2602,9 @@ function Enter-BuildLockOrExit {
         }
     }
 
-    # A code edit in ANY domain can leave a half-written tree under this build, so the warning
-    # asks about the whole code side rather than one domain of it.
-    foreach ($codeDomain in @(Resolve-AgentLockDomains -Name 'Code')) {
-        $codeStatus = Get-AgentLockStatus -Name $codeDomain
-        if ($codeStatus.Exists -and -not $codeStatus.Stale) {
-            Write-Host "Warning: $($codeDomain.ToUpper()).LOCK present (age $([int]$codeStatus.AgeSeconds)s, reason: '$($codeStatus.Reason)') - a code edit may be in progress elsewhere. This build may reflect a half-written state." -ForegroundColor Yellow
-        }
-    }
+    # CANONR-0516: the pre-acquire warning about live code locks moved behind the acquire, into
+    # Wait-AgentBuildEditDrain below - holding the build lock first is what makes new edits queue
+    # behind this build, so the drain waits only for edits already in flight.
 
     $failFast = $NoWait -or ((Get-SzaEnv 'LOCK_NO_WAIT') -eq '1')
     $enterArgs = @{ Name = $Name; Reason = $Reason; Domains = $buildDomains }
@@ -2612,6 +2674,17 @@ function Enter-BuildLockOrExit {
     }
 
     $waitedSeconds = [int]((Get-Date) - $waitStartedAt).TotalSeconds
+    # CANONR-0516: wait, bounded, for other sessions' edits over what this build compiles; a
+    # fail-fast caller only gets the warning. Never longer than the drain window, so a session that
+    # holds an edit lock and starts a build in a stranger process cannot deadlock against itself.
+    # The build already holds its lock here, so a fault in the drain must cost a warning, not the build.
+    try {
+        $drainSeconds = if ($failFast) { 0 } else { Get-AgentBuildEditDrainSeconds -BuildDomains $buildDomains }
+        [void](Wait-AgentBuildEditDrain -BuildDomains $buildDomains -Seconds $drainSeconds)
+    }
+    catch {
+        Write-Host "Warning: could not check for edits in progress over this build ($($_.Exception.Message)) - building anyway." -ForegroundColor Yellow
+    }
     # Name the domains every time, not only after a wait: the acquisition line is where an operator
     # reads which half of the tree this run serialises against (strategic 5.1 pillar F).
     $queueSuffix = if ($waitedSeconds -ge 3) { " after ${waitedSeconds}s in the queue" } else { '' }

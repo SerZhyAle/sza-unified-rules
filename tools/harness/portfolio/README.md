@@ -90,7 +90,8 @@ the whole edit.
 | the projects in a set order | set the order with `pq rank` (or **▲ / ▼** in PQ Control Panel); the runner follows it at its next rank, `pq arrange` (**Arrange**, also run by **Open Portfolio Queue**) only lines the file up for reading |
 | a project to go before another | move it up with `pq rank` or **▲** |
 | a project paused | move its line under `hold` (`pq hold <key>`); `pq release <key>` takes it out again |
-| one ticket done next in its project | `pq pin <key>:<id>`, or a `<key>:<id>` line at the top of that project's rows; to make it next in the whole portfolio, its project must also be first in the project order |
+| one ticket done next in its project | `pq pin <key>:<id>`, or a `<key>:<id>` line at the top of that project's rows; to make it next in the whole portfolio, its project must also be first in the project order (under `pq order list` the pin alone does it) |
+| one order of work across projects, blockers first | `pq order list` (below) |
 | exactly one ticket of a project and nothing else | put its other ticket rows under `hold` and do not add a bare project row |
 | one ticket never taken | its `<key>:<id>` line under `hold` |
 | the tickets of a project in another order | move that project's `<key>:<id>` lines in `PORTFOLIO_QUEUE.md` (**Open Portfolio Queue**); the robots, `/sn` and the `r1`-`r3` launchers all follow that line order |
@@ -120,6 +121,36 @@ between projects is the `rank`, never the position of a line, and the order insi
 (**Open Portfolio Queue**) arranges the file every time it opens it, and the sync adds a new ticket right after the
 last row of its project, so the file and the project list read the same; after **▲ / ▼** press **Arrange** or open
 the file again.
+
+### One list across projects - `pq order list`
+
+By default (`pq order rank`) the robots walk the projects in `rank` order and the file orders tickets only inside a
+project. `pq order list` (TASK-FLOW 0.68 section 44) makes the file itself the order of work across projects:
+
+```powershell
+pq order                                   # print rank or list
+pq order list                              # the file's rows across projects, top to bottom; arranges the file once
+pq order rank                              # back to the project order; the file stays as it stands
+```
+
+- **The walk.** The robots read the rows above `hold` from the top: a `<key>:<id>` row offers that ticket, a bare
+  `<key>` row the project's own next ticket at the place of its last ticket row, and a project the file does not name
+  comes after every row. A held, frozen (stopped), disabled or occupied project is passed over with its rows, as before.
+  A worker takes the first row it may work whose project has a free worker; the registry's `fill` is not read.
+- **The arrangement.** `pq arrange`, `pq order list`, `pq rank` (which regroups by rank first) and a sync that adds a
+  row arrange the file by dependency: rows marked `# pin` (what `pq pin` writes) first; inside each project the rows
+  that hold others back go to the top, the heaviest first ("frees N"), and release rows to the bottom, never a ticket
+  above one it waits on; a ticket that a row of another project waits on moves just above that row, with its own
+  blockers and the heavier rows of its project. A release that a row of its own project waits on (through another
+  project) goes before that row. Everything else keeps your order, a dependency cycle is left as found and named, and
+  `hold` is not touched; arranging an arranged file changes nothing. The blockers are the `Blocker:` tokens and
+  `**Depends on:**` lines the picker reads, judged by the same release test.
+- **Pins from before 0.68.** A row `pq pin` moved up before the marker existed carries no `# pin` and is arranged like
+  any other row: pin it again (`pq pin <key>:<id>`) before `pq order list`.
+- **What you see.** `pq dry-run` prints `order=`; its `-Json` carries `walk` (every row with what became of it) and
+  `deps` (the blockers and the weights); the **Queue** tab of PQ Control Panel shows that walk.
+
+Switching is your call: no tool switches it by itself.
 
 ## The shortcuts
 
@@ -196,11 +227,11 @@ only its own `ui-state.json` layout state.
 | Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
 | Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by **Refresh (F5)** and every minute when a release ledger changed): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
 | Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>`); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
-| **Queue** tab | the ticket rows of `PORTFOLIO_QUEUE.md` in the order the runner reads them, held rows last |
+| **Queue** tab | the whole queue in the order the robots walk it, from `pq dry-run -All -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): **#**, project, ticket, title, status, **State** (next with its slot, ready, waits on a blocker, idle hold, held, frozen, occupied, ..) and **Frees** (how many rows wait on it); the next rows green, the rows passed over muted, held rows last; until the first reading, the file's rows |
 | **Releases** tab | every project's release ledger from `pq releases -Json` (read on start, when the tab opens after a change, by **Refresh (F5)**, and every minute when a release ledger changed): the **Rel** column beside **Project** (`current-next-release`, `-` when absent), the last build, then one column per channel kind - GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, Other - with the live version and what is in flight, green live, amber in review, red blocked or rejected; the build cell turns amber when a release build is not published anywhere; a double-click opens the project's `RELEASES.md`. Read-only: the ledger is written in each project by `releases/release-ledger.ps1` |
 | Ticket / Project box | `pq pin`, `pq start -Ticket` (**Run now**), `pq hold`, `pq release` on `repo:ticket`, `repo` (for hold/release), or a bare ticket id resolved against the selected project; a click on a project or a double-click on a worker, a pass or a Queue row fills it |
 | double-click on a worker, a pass or a Queue row | also opens that ticket's spec, matching `id` or `formerIds` in the project's ledger and checking `PLAN/DONE` alongside `specArchiveDir`; a row without a ticket opens nothing |
-| Queue top | the first scheduled row of an enabled project nothing holds - the file's own answer; **Dry-Run** prints pq's exact plan |
+| Queue top | the order (projects by rank, or the queue's rows across projects) and the next rows of the last walk reading; before it, the first scheduled row of an enabled project nothing holds; **Dry-Run** prints pq's exact plan |
 | New Spec, Register, Doctor | `spec-draft.ps1` (default `Auto` leaves capture unassessed for `pq`'s rater; also supports word levels, pinned grades `0-9`, `Ctrl+V` screenshot/file paste, and `-AllowClosedDuplicate`), `pq register`, `pq doctor -All` |
 | About | what the panel is, the version of the installed build (from `CANON_VERSION` at publish time), the author, the program page, this guide and the online documentation (`ABOUT-PAGE`); `pq -Help` prints the same version and the author line |
 | Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) |
@@ -417,7 +448,8 @@ empty: wait, see Waiting
   `device` read none, and a lease the dispatcher cannot read is no lease.
 - **`concurrent` and `fill`.** A `concurrent` repository takes at most its `maxWorkers` workers at once. With `fill`
   `breadth` in the registry, a repository that already has a worker waits for the projects that have none; `depth` (the
-  default) lets the project at the top take every worker it may have first.
+  default) lets the project at the top take every worker it may have first. Under `pq order list` `fill` is not read: a
+  worker takes the first row whose project has a free worker.
 - **Robot-filed tickets.** A ticket a pass files carries `source` `robot` on its ledger row. The first
   `robotDraftCap` of them (20, per repository per local day, counted from the ledger rows created that day) are worked
   like any other; each `Draft` beyond is kept out of the rank until the day ends or until you move it off `Draft`, and

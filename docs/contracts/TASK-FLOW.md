@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.67, draft |
+| Version | 0.68, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -33,7 +33,7 @@
   whose dry run decides a joining repository's readiness (rules 42 and 49). Gap G10 (0.7) closed on
   2026-11-23 (CANONR-0172): a dry run of the rendered launcher and of the contract's reference R0 prints the order
   of an empty ledger and exits 0 (rule 27).
-- The registry row is `partial 0.67` (advanced from `partial 0.66` on 2026-12-14, CANONR-0456; earlier advanced from `partial 0.65` on 2026-12-14, CANONR-0454; earlier advanced from `partial 0.64` on 2026-12-14, CANONR-0441; earlier advanced from `partial 0.63` on 2026-12-13, CANONR-0426; earlier advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
+- The registry row is `partial 0.68` (advanced from `partial 0.67` on 2026-12-17, CANONR-0521; earlier advanced from `partial 0.66` on 2026-12-14, CANONR-0456; earlier advanced from `partial 0.65` on 2026-12-14, CANONR-0454; earlier advanced from `partial 0.64` on 2026-12-14, CANONR-0441; earlier advanced from `partial 0.63` on 2026-12-13, CANONR-0426; earlier advanced from `partial 0.44` on 2026-12-13, CANONR-0422, after confirming 0.45-0.63 in `tools/harness/` and closing the superseded 0.45/0.46 exceptions from CANONR-0201 and CANONR-0203; the open Section 3 exception tracks CANONR-0195 G3-G7 release suites, release-tier harness suites, the `PQShell` Release build, and the live real-agent rung). Earlier, the amendments 0.29 to 0.43 and the one code item 0.28 left owed were read
   clause by clause on 2026-11-25 (CANONR-0190, static, nothing above 5 seconds run): 36 differences. Those in code are
   tickets CANONR-0194 (0.32, 0.33), CANONR-0195 (0.37, 0.39), CANONR-0196 (0.35, 0.38, 0.40, 0.41) and CANONR-0197
   (0.29, 0.30, 0.31, 0.42), and each stands as a dated exception in the registry until its ticket closes it. Those in
@@ -157,6 +157,17 @@
   `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
   no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
   `smoke-portfolio-runner`, and the `PQShell` build are release checks.
+- 0.68 (2026-12-17, CANONR-0521, section 44, rules 41, 43, 44, 63, section 16 and `EVENTS.md` section 22): the
+  registry key `queueOrder` (`rank` default, `list`; `QueueOrderInvalid`) in `portfolio/lib/registry.ps1`
+  (`Get-PqQueueOrder`, `Set-PqQueueOrder`, `pq order`); under `list` `Get-PqRank` (`portfolio/lib/rank.ps1`) walks the
+  queue file's rows across repositories, fills the first offerable row with a free worker (`fill` `list`) and returns
+  the whole `walk`; `portfolio/lib/queue-order.ps1` arranges the active part by dependency (pins first, blockers by
+  weight, releases last, the picker's tokens and release test), called by `pq arrange`, `pq order list`, `pq rank` and
+  a sync that adds a row (`Invoke-PqSyncArrange` in `queue-file.ps1`); `pq pin` marks its row `# pin`; `pq dry-run`
+  prints `order=` and its JSON carries `order`, `walk` and `deps`; the PQShell **Queue** tab shows the walk. With
+  `rank` nothing of 0.67 changes. Covered by `queue-order`, `portfolio-blocker-lift`, `picker-eligibility` and
+  `pqshell-state` (fast, run) and a live `pq dry-run` in rank mode; `portfolio-queue`, `pq-rank-cost`,
+  `portfolio-named-start` and the `PQShell` build are release checks.
 - 0.48 (2026-11-26, CANONR-0202, section 24, rules 6 and 8): a new entry into `Verified` needs an executed-check line
   in the `## Last Audit` block and no open `RELEASE` item. `check-audit-recorded.ps1 -NewStatus Verified` applies it
   from `Assert-ClosingGates` (patterns in `_audit-evidence.ps1`), and `list-thin-verified.ps1` reports the rows that

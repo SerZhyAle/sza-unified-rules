@@ -62,6 +62,11 @@
         such as the set's first domain (S2410); when no domain of the set is observably blocking,
         the message names the whole set and no single domain at all.
 
+        CANONR-0516: also returned, queued, while a live build of ANOTHER session compiles a domain
+        of the set (Build.<Name> compiles Code.<Name>). The message names that build and its holder;
+        the waiter it prints does not report a turn until the build releases its lock. A scripts or
+        fixture domain is compiled by nothing and never waits; the caller's own build never blocks.
+
         Also returned, WITHOUT enqueueing anything, when this session holds a domain that
         outranks a domain still missing from the request (S2200) - granting that directly would
         require acquiring out of canonical order, which a symmetric session could deadlock
@@ -126,13 +131,10 @@ if ($domains.Count -eq 0) {
 
 Write-Host "Code domains: $($domains -join ', ')  ($derivedFrom)" -ForegroundColor Cyan
 
-foreach ($buildDomain in @(Resolve-AgentLockDomains -Name 'Build')) {
-    $buildStatus = Get-AgentLockStatus -Name $buildDomain
-    if ($buildStatus.Exists -and -not $buildStatus.Stale) {
-        Write-Host "Notice: $($buildDomain.ToUpper()).LOCK is live (PID $($buildStatus.Pid), age $([int]$buildStatus.AgeSeconds)s, reason: '$($buildStatus.Reason)')." -ForegroundColor Yellow
-        Write-Host "  A gradle build is running elsewhere - it may compile a half-written state if you edit now." -ForegroundColor Yellow
-    }
-}
+# CANONR-0516: a live build used to earn only a printed notice here, and the domains were taken anyway
+# - an unattended runner never reads a notice, and a build compiled the half-written tree it left. The
+# acquire below now refuses a set while another session's build compiles one of its domains, and the
+# refusal takes the queued exit 4 with its own message (the build branch further down).
 
 # S1448/S2200 re-entrancy guard, mirroring the one Enter-BuildLockOrExit applies to BUILD.LOCK. A
 # session that already holds part or all of the requested set must not enqueue behind itself for
@@ -190,6 +192,7 @@ if ($result.Acquired) {
     Write-Host "Code domains acquired: $($domains -join ', ') (reason: '$Reason')." -ForegroundColor Green
     exit 0
 }
+$lastResult = $result
 
 if ($Wait) {
     Write-Host "Code domains unavailable - queued at position $((Test-AgentLockTurnSet -Name 'Code' -Tickets $tickets -Domains $acquireDomains).Position), waiting up to ${WaitTimeoutSeconds}s.." -ForegroundColor DarkGray
@@ -198,6 +201,7 @@ if ($Wait) {
         Write-Host "Code domains acquired: $($domains -join ', ') (reason: '$Reason')." -ForegroundColor Green
         exit 0
     }
+    $lastResult = $waited
     foreach ($d in $acquireDomains) { Remove-Item -LiteralPath $tickets[$d].path -Force -ErrorAction SilentlyContinue }
 }
 
@@ -217,6 +221,29 @@ $blocked = Get-AgentLockBlockingDomain -Domains $acquireDomains -Turn $turn
 # S2697: the changed set rides along, so a queue wait can later be grouped by source subtree. A
 # declared -Domain with no -Files writes an empty array (see Save-AgentLockTicketHandoff).
 $handoffPath = Save-AgentLockTicketHandoff -Tickets $tickets -Reason $Reason -Paths $Files
+
+# CANONR-0516: the set is free, but a running build of another session compiles part of it. This is a
+# queue wait like any other - nothing of the set is held, the ticket keeps its place - and the waiter
+# named below does not report a turn until that build releases its lock.
+if ($lastResult.PSObject.Properties['BlockedBy'] -and [string]$lastResult.BlockedBy -eq 'build') {
+    $buildStatus = $lastResult.Status
+    $buildDomain = if ($lastResult.PSObject.Properties['BuildDomain'] -and $lastResult.BuildDomain) { [string]$lastResult.BuildDomain } else { [string]$buildStatus.Name }
+    $covered = @(if ($lastResult.PSObject.Properties['Covered']) { $lastResult.Covered })
+    if ($covered.Count -eq 0) { $covered = @($acquireDomains[0]) }
+    $buildOwner = Get-AgentLockBuildOwner -Status $buildStatus
+    Write-Error "enter-code-lock: $($covered -join ', ') is being compiled by a running build - $buildDomain is held by another session, so this edit is queued behind it (CANONR-0516)." -ErrorAction Continue
+    Write-Host "  Build: PID $($buildStatus.Pid), session $buildOwner, age $([int]$buildStatus.AgeSeconds)s, reason: '$($buildStatus.Reason)'." -ForegroundColor Yellow
+    Write-Host "  Editing those sources now would let that build compile a half-written tree - do not edit them yet." -ForegroundColor Yellow
+    Write-AgentChatContext -AgentId $buildOwner -Domain $buildDomain
+    [void](Send-AgentChatMessage -Kind wait -Domains $acquireDomains -Note "queued behind the running build of ${buildDomain}: $Reason")
+    Write-Host "  Your ticket: #$($ticket.seq). Wait in the background - the waiter TAKES the lock for you once the build ends:" -ForegroundColor Yellow
+    Write-Host "    $(Get-SzaInvocation 'locks/wait-for-lock-turn.ps1') -Name $($covered[0]) -Reason '$Reason' -Acquire -Handoff `"$handoffPath`"" -ForegroundColor Gray
+    Write-Host "  Its exit means $($covered[0]) is yours. Re-run this acquire with the same handoff to top up the rest of the set" -ForegroundColor Gray
+    Write-Host "  (a re-entrant no-op when nothing is missing), then edit and release as usual:" -ForegroundColor Gray
+    Write-Host "    $(Get-SzaInvocation 'locks/enter-code-lock.ps1') -Reason '$Reason'$(if ($Files) { " -Files '$($Files -join ',')'" }) -Handoff `"$handoffPath`"" -ForegroundColor Gray
+    Write-Host "  Meanwhile do lock-free work: reading, research, specs, catalog, log analysis." -ForegroundColor Gray
+    exit 4
+}
 
 if ($null -eq $blocked) {
     # S2410, the third outcome: the acquire failed, yet no domain of the set carries a live lock

@@ -93,8 +93,18 @@ try {
         Assert-That ($mfVb.Contains('RefreshInboxAsync(force:=True)') -and $mfVb.Contains('RefreshReleasesAsync(force:=True)')) `
             'Startup and manual Refresh (F5) must force fresh inbox and release reads'
         Assert-That ($mfVb.Contains('If passesStamp <> _lastPassesStamp OrElse Not themeSame Then') -and
-                     $mfVb.Contains('If queue.Stamp <> _lastQueueStamp OrElse Not themeSame Then')) `
+                     $mfVb.Contains('If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkNow IsNot _shownWalk Then')) `
             'RefreshAll must skip rebuilding dgvPasses and dgvQueue when unchanged'
+        # CANONR-0521 (TASK-FLOW 0.68 section 44): the Queue tab is the whole walk, read in the background like the inbox.
+        Assert-That ($mfVb.Contains('Dim res = Await PqCli.RunSilentAsync("dry-run", "-All", "-Json")') -and
+                     $mfVb.Contains('If Not force AndAlso _walk IsNot Nothing AndAlso _walk.Ok AndAlso currentStamp = _lastWalkStamp Then Return') -and
+                     $mfVb.Contains('RefreshWalkAsync(force:=True)') -and $mfVb.Contains('RefreshWalkAsync(force:=False)')) `
+            'RefreshWalkAsync must read pq dry-run -All -Json in the background, stamp-gated, forced on load and Refresh'
+        foreach ($c in @('colQNum', 'colQRepo', 'colQTicket', 'colQTitle', 'colQStatus', 'colQState', 'colQFrees')) {
+            Assert-That ($mfVb.Contains("AddTextColumn(dgvQueue, `"$c`"")) "the Queue tab misses column $c"
+        }
+        Assert-That ($psVb.Contains('Public Class WalkSnapshot') -and $psVb.Contains('root.TryGetProperty("walk", walk)') -and
+                     $psVb.Contains('deps.TryGetProperty("weights", w)')) 'WalkSnapshot must read walk and deps.weights'
         foreach ($g in @('dgvRepos', 'dgvWorkers', 'dgvPasses', 'dgvQueue')) {
             Assert-That ($mfVb.Contains("ThemeService.EnableDoubleBuffering($g)")) "MainForm missing EnableDoubleBuffering($g)"
         }

@@ -1,0 +1,313 @@
+<#
+  Fast tests for the dependency order of the portfolio queue file (TASK-FLOW 0.68 section 44 items A, D and F; canon
+  ticket CANONR-0521): tools/harness/portfolio/lib/queue-order.ps1, the '# pin' marker of Add-PqQueuePin and the
+  reader's `pinned` in lib/queue-file.ps1, and the registry switch queueOrder in lib/registry.ps1.
+     1. Test-PqReleaseSlug: release, publish and publication name a release; a gate, walk, check, verify, test or audit
+        of one does not.
+     2. Test-PqPinnedRowText: '# pin' and '#pin' are the marker; '# pinned', '# spin' and a note that mentions a pin are not.
+     3. Get-PqDependencyOrder: no edges leave the order alone; pinned rows go first; a repository's heavier blocker goes
+        to the top of its own rows and its release rows to the bottom, a waiting row never above its own blocker.
+     4. A blocker of another repository moves to just above the highest row it holds, with its own blockers below that
+        place, heavier first; head rows keep their place. Arranging an arranged order changes nothing: a moved blocker
+        takes the heavier rows of its project along, a release that a row of its own project waits on through another
+        project yields, and 30 seeded random graphs come back unchanged with no violation.
+     5. A cycle is reported and its edges ignored; weights count the rows held back directly or through others.
+     6. Sort-PqQueueByDependency rewrites only the active part (one package, a blank line between repositories, the
+        owner's comment kept, the hold part untouched) and a second run changes nothing.
+     7. Add-PqQueuePin marks the row '  # pin' once, and Read-PqQueueFile reads it back as pinned.
+     8. queueOrder: an unknown value is a registry error; Set-PqQueueOrder writes list and rank and reports no change
+        when the value is already set; Get-PqQueueOrder defaults to rank.
+     9. Get-PqQueueDependencies: qualified and local blocker tokens become edges between rows; a released blocker, a
+        blocker with no row and a quoted example do not.
+    10. Get-PqRank under list: the walk follows the file across projects, fill 'list' gives a slot to the first offerable
+        row whose project has a free worker, an alternative in another project is 'laterRow'; rank keeps 0.67.
+    11. Under list a head row stands at its project's last ticket row and a project the file does not name comes last.
+    12. The result's walk names a held or frozen project's rows and the rows under hold; a named start walks as under rank.
+    13. Invoke-PqSyncArrange loads the arrangement in a process that has only paths.ps1 and queue-file.ps1.
+  Throwaway files under the system temp folder (queue files, one registry, two stub repositories with spec files and
+  stub ledger snapshots); a stub picker; no real registry, queue file, ledger or repository is read. Case 13 spawns one
+  pwsh child. #>
+[CmdletBinding()]
+param([switch]$KeepScratch)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$SourceRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent)
+$lib = Join-Path $SourceRoot 'tools/harness/portfolio/lib'
+foreach ($f in 'paths', 'events', 'delivery', 'registry', 'queue-file', 'health', 'picker', 'rank', 'ledger-watch', 'xrepo', 'inbox', 'queue-order') { . (Join-Path $lib "$f.ps1") }
+$run = 0; $passed = 0; $failed = 0
+function Assert-That([bool]$Condition, [string]$Reason) { if (-not $Condition) { throw $Reason } }
+function Test-Case([string]$Name, [scriptblock]$Body) {
+    $script:run++
+    Write-Host -NoNewline "CASE  $Name ... "
+    try { & $Body; $script:passed++; Write-Host 'PASS' -ForegroundColor Green }
+    catch { $script:failed++; Write-Host 'FAIL' -ForegroundColor Red; Write-Host "      $($_.Exception.Message)" -ForegroundColor DarkRed }
+}
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('sza-queue-order-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$null = [IO.Directory]::CreateDirectory($scratch)
+
+# Rows in reader order from short specs: 'a:1' a ticket, 'a' a head, a trailing '!' pinned, a trailing '^' a release row.
+function New-Rows([string[]]$Specs) {
+    return @(foreach ($s in $Specs) {
+            $pinned = $s.EndsWith('!'); $release = $s.EndsWith('^')
+            $k = $s.TrimEnd('!', '^')
+            $repo = ($k -split ':', 2)[0]
+            $kind = if ($k.Contains(':')) { 'ticket' } else { 'head' }
+            [pscustomobject]@{ key = $k; repo = $repo; kind = $kind; pinned = $pinned; release = $release }
+        })
+}
+function Get-OrderKeys($Rows, $Result) { return (@($Result.order | ForEach-Object { $Rows[$_].key }) -join ' ') }
+
+Test-Case 'release slugs: release, publish and publication name one; a gate, walk, check or test of one does not' {
+    foreach ($s in 'release-2026-12', 'publish-store-listing', 'store_publication', 'v3-releases') { Assert-That (Test-PqReleaseSlug $s) "'$s' is not read as a release" }
+    foreach ($s in 'release-gate', 'walk-release', 'verify-publish', 'release-check-fix', 'refactor-loop', 'releasenotes', '') { Assert-That (-not (Test-PqReleaseSlug $s)) "'$s' is read as a release" }
+}
+
+Test-Case 'the pin marker: # pin and #pin, not # pinned, # spin or a note about a pin' {
+    foreach ($t in 'canon:S1_x  # pin', 'canon:S1 #pin', 'canon:S1  # pin  # owner note') { Assert-That (Test-PqPinnedRowText $t) "'$t' is not read as pinned" }
+    foreach ($t in 'canon:S1 # pinned', 'canon:S1 # spin', 'canon:S1 # note: pin later', 'canon:S1_pin', '') { Assert-That (-not (Test-PqPinnedRowText $t)) "'$t' is read as pinned" }
+}
+
+Test-Case 'no edges leave the order alone; pinned rows go first' {
+    $rows = New-Rows @('a:1', 'a:2', 'b:1')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{}
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:1 a:2 b:1') "order is $(Get-OrderKeys $rows $r)"
+    Assert-That ($r.violations -eq 0 -and @($r.cycles).Count -eq 0) 'violations or cycles reported'
+    $rows = New-Rows @('a:1', 'b:1', 'b:2!')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{}
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:2 a:1 b:1') "order is $(Get-OrderKeys $rows $r)"
+}
+
+Test-Case 'inside a repository the heavier blocker goes first and release rows last, never above their own blocker' {
+    $rows = New-Rows @('a:1', 'a:2', 'a:3')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('a:3'); 'a:2' = @('a:3') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:3 a:1 a:2') "order is $(Get-OrderKeys $rows $r)"
+    Assert-That ($r.weights['a:3'] -eq 2 -and $r.weights['a:1'] -eq 0) "weights $($r.weights['a:3']) $($r.weights['a:1'])"
+    $rows = New-Rows @('a:R^', 'a:2', 'a:3')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{}
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:2 a:3 a:R') "release order is $(Get-OrderKeys $rows $r)"
+    # A release row that holds another row stays above it.
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:2' = @('a:R') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:3 a:R a:2') "held release order is $(Get-OrderKeys $rows $r)"
+    Assert-That ($r.violations -eq 0) "violations $($r.violations)"
+}
+
+Test-Case 'a blocker of another repository moves above the row it holds, with its own blockers, heavier first' {
+    $rows = New-Rows @('a:1', 'a:2', 'b:1', 'b:2')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:2') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:2 a:1 a:2 b:1') "order is $(Get-OrderKeys $rows $r)"
+    # A chain: a:1 waits on b:2, b:2 on c:1; the root comes first, then its waiter, then the row.
+    $rows = New-Rows @('a:1', 'b:1', 'b:2', 'c:1')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:2'); 'b:2' = @('c:1') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:1 b:2 a:1 b:1') "chain order is $(Get-OrderKeys $rows $r)"
+    Assert-That ($r.weights['c:1'] -eq 2 -and $r.weights['b:2'] -eq 1 -and $r.violations -eq 0) 'chain weights or violations'
+    # A head row keeps its place among the rows.
+    $rows = New-Rows @('a', 'a:1', 'b:1')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:1') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a b:1 a:1') "head order is $(Get-OrderKeys $rows $r)"
+    # A pinned row stays first: its own blocker is not moved above it (its wait is the lift's), and is counted.
+    $rows = New-Rows @('a:1', 'b:1', 'c:9!')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'c:9' = @('b:1') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:9 a:1 b:1') "pinned order is $(Get-OrderKeys $rows $r)"
+    Assert-That ($r.violations -eq 1) "pinned violations $($r.violations)"
+}
+
+Test-Case 'arranging an arranged order changes nothing: a moved blocker takes the heavier rows of its project along' {
+    # a:2 holds b:1 at the top; a:1 is heavier (it holds c:1 and c:2), so it goes up with a:2 and stays above it.
+    $rows = New-Rows @('b:1', 'a:1', 'a:2', 'c:1', 'c:2')
+    $edges = @{ 'b:1' = @('a:2'); 'c:1' = @('a:1'); 'c:2' = @('a:1') }
+    $r = Get-PqDependencyOrder -Rows $rows -Edges $edges
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:1 a:2 b:1 c:1 c:2') "order is $(Get-OrderKeys $rows $r)"
+    # A row of a project waits on a row of its own project through another project: the order of (2) already says so.
+    $rows = New-Rows @('a:1', 'a:2', 'b:1')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:1'); 'b:1' = @('a:2') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:2 b:1 a:1' -and $r.violations -eq 0) "through-order is $(Get-OrderKeys $rows $r)"
+    # Each project's release holds a row of the other project, which its own release waits on: both releases yield.
+    $rows = New-Rows @('a:11', 'a:1^', 'd:5', 'd:0^')
+    $edges = @{ 'a:11' = @('d:0'); 'd:5' = @('a:1') }
+    $r = Get-PqDependencyOrder -Rows $rows -Edges $edges
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:1 d:0 a:11 d:5' -and $r.violations -eq 0) "release-yield order is $(Get-OrderKeys $rows $r)"
+    $again = @($r.order | ForEach-Object { $rows[$_] })
+    Assert-That ((Get-OrderKeys $again (Get-PqDependencyOrder -Rows $again -Edges $edges)) -ceq 'a:1 d:0 a:11 d:5') 'release-yield order moved again'
+    # Seeded random graphs without cycles: the result has no violation and is its own result.
+    $rnd = [Random]::new(521)
+    for ($t = 0; $t -lt 30; $t++) {
+        $specs = @(for ($i = 0; $i -lt 10; $i++) { "$([char](97 + $rnd.Next(3))):$i$(if ($rnd.Next(8) -eq 0) { '^' })" })
+        $keys = @($specs | ForEach-Object { $_.TrimEnd('^') })
+        $edges = @{}
+        for ($i = 0; $i -lt 10; $i++) { for ($j = $i + 1; $j -lt 10; $j++) { if ($rnd.Next(6) -eq 0) { $edges[$keys[$j]] = @(@($edges[$keys[$j]]) + $keys[$i] | Where-Object { $_ }) } } }
+        $shuffled = @($specs | Sort-Object { $rnd.Next() })
+        $rows = New-Rows $shuffled
+        $r = Get-PqDependencyOrder -Rows $rows -Edges $edges
+        $again = @($r.order | ForEach-Object { $rows[$_] })
+        $r2 = Get-PqDependencyOrder -Rows $again -Edges $edges
+        $first = Get-OrderKeys $rows $r; $second = Get-OrderKeys $again $r2
+        Assert-That ($r.violations -eq 0) "graph $t has $($r.violations) violations: $first"
+        Assert-That ($first -ceq $second) "graph $t moved again:`n  $first`n  $second"
+    }
+}
+
+Test-Case 'a cycle is reported and its edges are ignored' {
+    $rows = New-Rows @('a:1', 'b:1', 'c:1')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:1' = @('b:1'); 'b:1' = @('a:1'); 'c:1' = @('c:1') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:1 b:1 c:1') "order is $(Get-OrderKeys $rows $r)"
+    Assert-That ((@($r.cycles) -join ' ') -ceq 'a:1 b:1') "cycles are $(@($r.cycles) -join ' ')"
+    Assert-That ($r.violations -eq 0 -and $r.weights['a:1'] -eq 0) 'violations or weights inside a cycle'
+}
+
+Test-Case 'the file: only the active part is rewritten, the owner''s comment and the hold part kept, a rerun changes nothing' {
+    $q = Join-Path $scratch 'PORTFOLIO_QUEUE.md'
+    [IO.File]::WriteAllText($q, "# Portfolio queue`n`n1`na:S1_first`na:S2_second`n`nb:S3_third  # owner note`n`nhold`nc:S9_held`n")
+    $r = Sort-PqQueueByDependency -Path $q -Edges @{ 'a:S1' = @('b:S3') }
+    Assert-That ($r.ok -and $r.changed -and $r.moved -eq 3) "ok=$($r.ok) changed=$($r.changed) moved=$($r.moved) error=$($r.error)"
+    $want = "# Portfolio queue`n`n1`nb:S3_third  # owner note`n`na:S1_first`na:S2_second`n`nhold`nc:S9_held`n"
+    $got = [IO.File]::ReadAllText($q)
+    Assert-That ($got -ceq $want) "file is:`n$got"
+    $r = Sort-PqQueueByDependency -Path $q -Edges @{ 'a:S1' = @('b:S3') }
+    Assert-That ($r.ok -and -not $r.changed -and $r.moved -eq 0) "rerun changed=$($r.changed) moved=$($r.moved)"
+}
+
+Test-Case 'pq pin marks the row once and the reader reads it back as pinned' {
+    $q = Join-Path $scratch 'PIN_QUEUE.md'
+    [IO.File]::WriteAllText($q, "1`na:S1_x`na:S2_y`n")
+    $r = Add-PqQueuePin -Path $q -Ticket 'a:S2'
+    Assert-That ($r.ok -and $r.changed) "pin ok=$($r.ok) error=$($r.error)"
+    $null = Add-PqQueuePin -Path $q -Ticket 'a:S2'
+    $lines = [IO.File]::ReadAllLines($q)
+    Assert-That ($lines[1] -ceq 'a:S2_y  # pin') "the pinned line is '$($lines[1])'"
+    $read = Read-PqQueueFile -Path $q
+    Assert-That ($read.rows[0].id -ceq 'S2' -and $read.rows[0].pinned -and -not $read.rows[1].pinned) 'the reader does not read the pin'
+}
+
+Test-Case 'queueOrder: an unknown value is refused, Set-PqQueueOrder writes it, rank is the default' {
+    $bad = Test-PqRegistry -Registry ([pscustomobject][ordered]@{ schemaVersion = '1.0'; repos = @(); queueOrder = 'fast' })
+    Assert-That (@($bad.errors | Where-Object { $_.name -ceq 'QueueOrderInvalid' }).Count -eq 1) 'no QueueOrderInvalid error'
+    $reg = Join-Path $scratch 'repos.json'
+    [IO.File]::WriteAllText($reg, '{ "schemaVersion": "1.0", "repos": [] }')
+    Assert-That ((Get-PqQueueOrder (Read-PqRegistry -Path $reg).document) -ceq 'rank') 'the default is not rank'
+    $r = Set-PqQueueOrder -Order list -RegistryPath $reg
+    Assert-That ($r.ok -and $r.changed) "set list ok=$($r.ok) error=$($r.error) $($r.message)"
+    $read = Read-PqRegistry -Path $reg
+    Assert-That ($read.ok -and (Get-PqQueueOrder $read.document) -ceq 'list') 'list was not written'
+    $r = Set-PqQueueOrder -Order list -RegistryPath $reg
+    Assert-That ($r.ok -and -not $r.changed) 'setting list again changed the registry'
+    $r = Set-PqQueueOrder -Order rank -RegistryPath $reg
+    Assert-That ($r.ok -and $r.changed -and (Get-PqQueueOrder (Read-PqRegistry -Path $reg).document) -ceq 'rank') 'rank was not written back'
+}
+
+Test-Case 'the graph: qualified and local tokens make edges; released, unlisted and quoted blockers do not' {
+    $ra = Join-Path $scratch 'repo-a'; $rb = Join-Path $scratch 'repo-b'
+    foreach ($d in $ra, $rb) { $null = [IO.Directory]::CreateDirectory((Join-Path $d 'PLAN')) }
+    $spec = @{
+        # A local token counts in section 10 or the statusNote (the picker's reading, S0083); a qualified one anywhere.
+        "$ra|T0001" = "# T0001`nBlocker: b:T0005`n`n## 10. Links`n`nBlocker: T0002`n"
+        "$ra|T0002" = "# T0002`nBlocker: b:T0006`n"
+        "$ra|T0003" = "# T0003`nan example: ``Blocker: b:T0005```nBlocker: b:T0007`n"
+        "$rb|T0005" = "# T0005`n"
+        "$rb|T0006" = "# T0006`n"
+        "$rb|T0007" = "# T0007`n"
+    }
+    foreach ($k in $spec.Keys) { $root, $id = $k -split '\|', 2; [IO.File]::WriteAllText((Join-Path $root "PLAN/${id}_x.md"), $spec[$k]) }
+    $snapOf = {
+        param($root, [hashtable]$statuses)
+        $t = @{}; foreach ($id in $statuses.Keys) { $t[$id] = [pscustomobject]@{ status = $statuses[$id]; file = "PLAN/${id}_x.md" } }
+        [pscustomobject]@{ complete = $true; root = $root; tickets = $t; statusNotes = @{} }
+    }
+    $snaps = @{
+        a = & $snapOf $ra @{ T0001 = 'Draft'; T0002 = 'Approved'; T0003 = 'Draft' }
+        b = & $snapOf $rb @{ T0005 = 'Draft'; T0006 = 'Archived'; T0007 = 'Draft' }
+        'frag|a' = 'T\d{4}'; 'frag|b' = 'T\d{4}'
+    }
+    $registry = [pscustomobject]@{ repos = @([pscustomobject]@{ key = 'a'; path = $ra }, [pscustomobject]@{ key = 'b'; path = $rb }) }
+    # b:T0007 has no row: T0003's only real blocker is outside the queue.
+    $deps = Get-PqQueueDependencies -Registry $registry -Keys @('a:T0001', 'a:T0002', 'a:T0003', 'b:T0005', 'b:T0006') -Snapshots $snaps
+    $edges = $deps.edges
+    $one = if ($edges.ContainsKey('a:T0001')) { (@($edges['a:T0001']) | Sort-Object) -join ' ' } else { '' }
+    Assert-That ($one -ceq 'a:T0002 b:T0005') "a:T0001 waits on '$one'"
+    Assert-That (-not $edges.ContainsKey('a:T0002')) 'a released blocker made an edge'
+    Assert-That (-not $edges.ContainsKey('a:T0003')) 'a quoted example or a blocker with no row made an edge'
+    Assert-That (@($deps.unreadable).Count -eq 0) "unreadable: $(@($deps.unreadable) -join ' ')"
+}
+
+# The walk of Get-PqRank (section 44 items B and C): a stub registry and queue, a provider that offers every named ticket and,
+# for a head row, the first id of $Heads[repo] not excluded.
+function New-WalkRegistry([string]$Order, [hashtable]$Flags = @{}) {
+    $repos = foreach ($k in 'a', 'b', 'c') {
+        $r = [ordered]@{ key = $k; path = "C:\none\$k"; enabled = $true; hold = $false; rank = (10 * ([int][char]$k - 96)) }
+        if ($Flags.ContainsKey($k)) { foreach ($p in $Flags[$k].Keys) { $r[$p] = $Flags[$k][$p] } }
+        [pscustomobject]$r
+    }
+    return [pscustomobject]@{ repos = @($repos); maxWorkers = 5; fill = 'depth'; queueOrder = $Order }
+}
+function New-WalkQueue([string[]]$Rows, [string[]]$Held = @()) {
+    $mk = { param($r) $script:wn++; $k, $i = $r -split ':', 2; [pscustomobject]@{ repo = $k; kind = $(if ($i) { 'ticket' } else { 'head' }); id = $(if ($i) { $i } else { $null }); line = $script:wn; package = $null; text = $r } }
+    $script:wn = 0
+    $list = @(foreach ($r in $Rows) { & $mk $r })
+    # Not $held: names are case-blind, and the [string[]] parameter $Held would turn the rows back into strings.
+    $heldList = @(foreach ($r in $Held) { & $mk $r })
+    return [pscustomobject]@{ rows = $list; held = $heldList; bad = @() }
+}
+function New-WalkProvider([hashtable]$Heads = @{}) {
+    return {
+        param($Repo, $Ids, $ForceId)
+        if ($ForceId) { return @{ ok = $true; head = @{ id = $ForceId; status = 'Draft'; priority = 50; title = "t $ForceId" }; payload = $null; why = $null } }
+        $k = [string]$Repo.key
+        if ($Heads.ContainsKey($k)) { foreach ($id in $Heads[$k]) { if (@($Ids) -notcontains $id) { return @{ ok = $true; head = @{ id = $id; status = 'Draft'; priority = 50; title = "t $id" }; payload = $null; why = $null } } } }
+        return @{ ok = $true; head = $null; payload = $null; why = 'none' }
+    }.GetNewClosure()
+}
+function Get-WalkKeys($Result) { return (@($Result.walk | ForEach-Object { if ($_.id) { "$($_.repo):$($_.id)" } else { $_.repo } }) -join ' ') }
+
+Test-Case 'the list walk follows the file across projects; rank keeps the project order; fill list takes the first row with a slot' {
+    $q = New-WalkQueue @('b:B1', 'a:A1', 'b:B2')
+    $r = Get-PqRank -Registry (New-WalkRegistry 'list') -Queue $q -HeadProvider (New-WalkProvider) -Slots 3
+    Assert-That ((@($r.candidates | ForEach-Object { "$($_.repo):$($_.id)" }) -join ' ') -ceq 'b:B1 a:A1 b:B2') "list candidates $(@($r.candidates | ForEach-Object { "$($_.repo):$($_.id)" }) -join ' ')"
+    Assert-That ($r.order -ceq 'list' -and $r.fill -ceq 'list') "order=$($r.order) fill=$($r.fill)"
+    Assert-That ((@($r.plan | ForEach-Object { "$($_.repo):$($_.id)" }) -join ' ') -ceq 'b:B1 a:A1') "plan $(@($r.plan | ForEach-Object { "$($_.repo):$($_.id)" }) -join ' ')"
+    Assert-That ((@($r.walk | ForEach-Object { $_.state }) -join ' ') -ceq 'planned planned offered notOffered') "walk states $(@($r.walk | ForEach-Object { $_.state }) -join ' ')"
+    Assert-That ($r.candidates[0].alt[0].why -ceq 'laterRow') "alt why $($r.candidates[0].alt[0].why)"
+    $r = Get-PqRank -Registry (New-WalkRegistry 'rank') -Queue $q -HeadProvider (New-WalkProvider) -Slots 3
+    Assert-That ((@($r.candidates | ForEach-Object { "$($_.repo):$($_.id)" }) -join ' ') -ceq 'a:A1 b:B1 b:B2') "rank candidates $(@($r.candidates | ForEach-Object { "$($_.repo):$($_.id)" }) -join ' ')"
+    Assert-That ($r.order -ceq 'rank' -and $r.fill -ceq 'depth') "rank order=$($r.order) fill=$($r.fill)"
+    $rr = Get-PqRank -Registry (New-WalkRegistry 'rank') -Queue $q -HeadProvider (New-WalkProvider) -Slots 3 -Order list
+    Assert-That ($rr.order -ceq 'list') '-Order list did not override the registry'
+}
+
+Test-Case 'under list a head row stands at its project''s last ticket row; an unnamed project comes after every row' {
+    $q = New-WalkQueue @('a', 'b:B1', 'a:A1')
+    $r = Get-PqRank -Registry (New-WalkRegistry 'list') -Queue $q -HeadProvider (New-WalkProvider @{ a = @('A5'); c = @('C1') }) -Slots 0
+    Assert-That ((Get-WalkKeys $r) -ceq 'b:B1 a:A1 a:A5 c:C1') "walk $(Get-WalkKeys $r)"
+    Assert-That ($r.walk[3].source -ceq 'repoOrder') "unnamed project source $($r.walk[3].source)"
+}
+
+Test-Case 'the walk names a held or frozen project''s rows and the rows under hold; a named start walks as under rank' {
+    $q = New-WalkQueue @('a:A1', 'b:B1', 'c:C1') @('c:C9')
+    $r = Get-PqRank -Registry (New-WalkRegistry 'list' @{ b = @{ hold = $true } }) -Queue $q -HeadProvider (New-WalkProvider) -Slots 5 -Stopped @('c')
+    $tail = @($r.walk | Select-Object -Skip 1 | ForEach-Object { "$($_.repo):$($_.id)=$($_.state)/$($_.why)" }) -join ' '
+    Assert-That ($tail -ceq 'b:B1=skipped/hold c:C1=skipped/stopped c:C9=held/holdRow') "walk tail $tail"
+    $r = Get-PqRank -Registry (New-WalkRegistry 'list') -Queue $q -HeadProvider (New-WalkProvider) -Slots 1 -NamedTicket 'b:B1'
+    Assert-That ($r.order -ceq 'rank' -and $r.fill -ceq 'depth' -and $r.candidates[0].id -ceq 'B1') "named order=$($r.order) fill=$($r.fill)"
+}
+
+Test-Case 'the sync''s arrangement loads itself in a process that has only the queue file library (a capture, a status write)' {
+    $q = Join-Path $scratch 'SYNC_QUEUE.md'
+    [IO.File]::WriteAllText($q, "1`na:S1_x`nb:S2_y`n")
+    $child = @'
+param($LibDir, $QueuePath)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $LibDir 'paths.ps1'); . (Join-Path $LibDir 'queue-file.ps1')
+if (Get-Command Invoke-PqDependencyArrange -ErrorAction Ignore) { 'preloaded'; exit 1 }
+$r = Invoke-PqSyncArrange -Path $QueuePath -Registry ([pscustomobject]@{ repos = @() })
+"ok=$($r.ok) changed=$($r.changed) unreadable=$($r.unreadable) error=$($r.error) $($r.message)"
+'@
+    $cf = Join-Path $scratch 'child.ps1'
+    [IO.File]::WriteAllText($cf, $child)
+    $out = (& pwsh -NoProfile -File $cf $lib $q 2>&1 | Out-String).Trim()
+    Assert-That ($LASTEXITCODE -eq 0 -and $out -ceq 'ok=True changed=True unreadable=2 error=') "child said '$out' (exit $LASTEXITCODE)"
+    Assert-That ([IO.File]::ReadAllText($q) -ceq "1`na:S1_x`n`nb:S2_y`n") 'the file was not laid out'
+}
+
+if (-not $KeepScratch) { try { [IO.Directory]::Delete($scratch, $true) } catch { } } else { Write-Host "scratch kept: $scratch" }
+Write-Host ''
+Write-Host "queue-order: $passed of $run passed, $failed failed"
+if ($failed -gt 0) { exit 1 }
+exit 0

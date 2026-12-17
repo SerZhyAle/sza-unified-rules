@@ -7,15 +7,16 @@
 #   Read-PqQueueFile -Path <file> [-KnownRepos <string[]>] [-TicketLookup <sb param($repo,$id)>]
 #       @{ rows; held; bad; hash; bom; eol; present }. Never writes, locks or touches the file (FileShare.ReadWrite,
 #       FileAccess.Read). rows are the active rows in effective order, held the rows under a hold heading (file
-#       order), each @{ package; packageText; repo; id; kind; line; text }: kind 'ticket' for <repo>:<id>, 'head'
+#       order), each @{ package; packageText; repo; id; kind; line; text; pinned }: kind 'ticket' for <repo>:<id>, 'head'
 #       for <repo> and <repo>:* (id $null); package -1 for the implicit package before the first heading, the
 #       integer value of a numbered heading, [long]::MaxValue for '--'; packageText $null, the digits as written,
-#       '--' or 'hold'. bad entries are @{ kind; line; text; package; packageText; repo; id; rowKind; held }, kind unknownRepo,
+#       '--' or 'hold'; pinned $true when a ticket row carries the '# pin' comment. bad entries are @{ kind; line; text; package; packageText; repo; id; rowKind; held }, kind unknownRepo,
 #       unknownTicket, closed, duplicate or unparsable, text cut to 80 characters (the queue.row payload).
 #       -KnownRepos absent: every key is known. -TicketLookup absent: every ticket exists and is open; it returns
 #       @{ exists; closed } (closed: Verified or Archived). An absent file is an empty queue with present $false.
 #
 #   Add-PqQueuePin -Path -Ticket <repo:id> [-KnownRepos] [-Log] [-BeforeRename <sb>]
+#       moves the row to the top of the first numbered package and marks it '  # pin' (TASK-FLOW 0.68 section 44 item F).
 #   Set-PqQueueHold -Path -Target <repo|repo:*|repo:id> [-KnownRepos] [-Log] [-BeforeRename <sb>]
 #   Remove-PqQueueHold -Path -Target [-Log] [-BeforeRename <sb>]
 #       @{ ok; changed; error; message; hash }. Named errors: QueueFileMissing (only -Init creates the file),
@@ -63,7 +64,9 @@
 #       Register-PqTicketFiles for the enabled repositories (or -Key), each result recorded as ticket.created
 #       (source import) or queue.row (kind unregistered), then Repair-PqTicketFileRefs for the same repositories, each
 #       rewrite recorded as ticket.relinked or queue.row (kind unrelinked), then Sync-PqQueueFile from
-#       Get-PqQueueSources under the machine-wide sync lock; the result carries registered and relinked.
+#       Get-PqQueueSources under the machine-wide sync lock; the result carries registered and relinked. Under the
+#       registry's queueOrder list a sync that added a row then arranges the file by dependency (TASK-FLOW 0.68 section 44
+#       item D, Invoke-PqSyncArrange) and the result carries arranged.
 #   Sync-PqQueueFile -Path -Sources <IDictionary> [-Log] [-BeforeRename <sb>]
 #       keeps the file the way a repository's plan tool keeps its RELEASE_QUEUE.md: a <repo>:<id> row whose ticket is
 #       still in its repository's queue gets that ticket's slug, changed time ('yy-MM-dd HH:mm' whatever shape the source
@@ -188,7 +191,9 @@ function Read-PqQueueFile {
             $bad.Add([ordered]@{ kind = 'unparsable'; line = $lineNo; text = $text; package = $package; packageText = $pkgText; repo = $null; id = $null; rowKind = $null; held = $inHold })
             continue
         }
-        $row = [ordered]@{ package = $package; packageText = $pkgText; repo = $p.repo; id = $p.id; kind = $p.kind; line = $lineNo; text = $text }
+        # pinned: the row carries the '# pin' comment of pq pin (TASK-FLOW 0.68 section 44 item F), read from the whole line.
+        $row = [ordered]@{ package = $package; packageText = $pkgText; repo = $p.repo; id = $p.id; kind = $p.kind; line = $lineNo; text = $text
+            pinned = ($null -ne $p.id -and $line -match '(?:^|\s)#\s*pin\b') }
         $badKind = $null
         if ($null -ne $known -and -not $known.Contains($p.repo)) { $badKind = 'unknownRepo' }
         elseif ($null -ne $p.id -and $TicketLookup) {
@@ -341,6 +346,9 @@ function Add-PqQueuePin {
                     break
                 }
             }
+            # TASK-FLOW 0.68 section 44 item F: the pinned row carries '# pin', which the dependency arrangement keeps first
+            # and the sync keeps as an owner's comment.
+            if ($rowText -notmatch '(?:^|\s)#\s*pin\b') { $rowText = "$rowText  # pin" }
             $best = -1; $bestValue = [long]::MaxValue
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 $p = Get-PqQueueLine $lines[$i]
@@ -951,6 +959,19 @@ function Get-PqQueueSources($Registry) {
     return $sources
 }
 
+# TASK-FLOW 0.68 section 44 item D: under queueOrder list, a sync that adds a row arranges the file by dependency. A process
+# that has not loaded the arrangement (a capture, a status write) loads it here, in this call's scope only. Never throws:
+# @{ ok; changed; moved; error; message } as Invoke-PqDependencyArrange returns it, or ArrangeFailed.
+function Invoke-PqSyncArrange([string]$Path, $Registry, [switch]$Log) {
+    try {
+        if (-not (Get-Command Invoke-PqDependencyArrange -ErrorAction Ignore)) {
+            foreach ($f in 'inbox', 'xrepo', 'queue-order') { . (Join-Path $PSScriptRoot "$f.ps1") }
+        }
+        return (Invoke-PqDependencyArrange -Path $Path -Registry $Registry -Log:$Log)
+    }
+    catch { return @{ ok = $false; changed = $false; moved = 0; error = 'ArrangeFailed'; message = $_.Exception.Message; hash = $null } }
+}
+
 # Serialize source reads and projection writes across catalog writers and portfolio workers. Otherwise a
 # worker could read an old local queue, wait for a newer status to be published, then overwrite it.
 function Sync-PqRegisteredQueues {
@@ -999,6 +1020,9 @@ function Sync-PqRegisteredQueues {
             $result.unreadable = $unreadable
             $result.registered = $registered.ToArray()
             $result.relinked = $relinked.ToArray()
+            if ($result.ok -and [int]$result.added -gt 0 -and [string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list') {
+                $result.arranged = Invoke-PqSyncArrange -Path $Path -Registry $Registry -Log:$Log
+            }
             if ($result.ok -or $result.error -cne 'QueueChangedOnDisk') { return $result }
         }
         return $result

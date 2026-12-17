@@ -290,6 +290,137 @@ Public Class InboxSnapshot
     End Function
 End Class
 
+' One row of the whole queue in the order the robots walk it, from 'pq dry-run -All -Json' (TASK-FLOW 0.68 section 44;
+' canon ticket CANONR-0521): what became of the row - next (a slot), ready, not offered and why, not reached, or passed
+' over with its project (held, frozen, disabled, occupied) - and how many rows it holds back.
+Public Class WalkRow
+    Public Property N As Integer
+    Public Property Repo As String = ""
+    ' "" for a project row that offered nothing.
+    Public Property Id As String = ""
+    Public Property Kind As String = ""
+    Public Property State As String = ""
+    Public Property Why As String = ""
+    Public Property Title As String = ""
+    Public Property Status As String = ""
+    Public Property Slots As String = ""
+    Public Property LiftedFor As String = ""
+    ' The rows of the queue it holds back, directly or through others (deps.weights).
+    Public Property Frees As Integer
+
+    Public ReadOnly Property Target As String
+        Get
+            Return If(Id = "", Repo, $"{Repo}:{Id}")
+        End Get
+    End Property
+
+    ' A row the robots pass over now: shown muted.
+    Public ReadOnly Property Muted As Boolean
+        Get
+            Return State = "skipped" OrElse State = "held" OrElse State = "notOffered" OrElse State = "notWalked"
+        End Get
+    End Property
+
+    ' The owner's word for the state; the JSON keeps pq's names (Get-PqSkipWord for the skips).
+    Public ReadOnly Property StateText As String
+        Get
+            Dim t As String
+            Select Case State
+                Case "planned" : t = If(Slots <> "", $"next (slot {Slots})", "next")
+                Case "offered" : t = "ready"
+                Case "notWalked" : t = "not reached"
+                Case "held" : t = "held (row)"
+                Case "skipped"
+                    Select Case Why
+                        Case "hold", "heldByQueue" : t = "held"
+                        Case "stopped" : t = "frozen"
+                        Case "disabled" : t = "disabled"
+                        Case "occupied" : t = "occupied"
+                        Case Else : t = If(Why <> "", Why, "passed over")
+                    End Select
+                Case "notOffered"
+                    Select Case Why
+                        Case "xrepo", "blocker-not-verified", "blocked" : t = "waits on a blocker"
+                        Case "notRanked" : t = "not offered"
+                        Case "idle-hold" : t = "idle hold"
+                        Case "owner-gate" : t = "owner gate"
+                        Case "leased" : t = "in work elsewhere"
+                        Case "excluded" : t = "excluded this run"
+                        Case "none" : t = "nothing to offer"
+                        Case "pickerFailed" : t = "picker failed"
+                        Case Else : t = If(Why <> "", $"not offered ({Why})", "not offered")
+                    End Select
+                Case Else : t = State
+            End Select
+            If LiftedFor <> "" Then t &= $" - root for {LiftedFor}"
+            Return t
+        End Get
+    End Property
+End Class
+
+Public Class WalkSnapshot
+    Public Property Ok As Boolean
+    Public Property ErrorText As String = ""
+    Public Property ReadAt As DateTime = DateTime.Now
+    ' rank or list: how the robots walk the queue (pq order).
+    Public Property Order As String = ""
+    Public Property Fill As String = ""
+    Public Property Rows As New List(Of WalkRow)()
+
+    Public Shared Function Failed(message As String) As WalkSnapshot
+        Return New WalkSnapshot With {.Ok = False, .ErrorText = message}
+    End Function
+
+    Public Shared Function Parse(json As String) As WalkSnapshot
+        Dim snap As New WalkSnapshot With {.Ok = True}
+        Using doc = JsonDocument.Parse(json)
+            Dim root = doc.RootElement
+            snap.Order = Text(root, "order")
+            snap.Fill = Text(root, "fill")
+            Dim weights As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+            Dim deps As JsonElement
+            Dim w As JsonElement
+            If root.TryGetProperty("deps", deps) AndAlso deps.ValueKind = JsonValueKind.Object AndAlso
+               deps.TryGetProperty("weights", w) AndAlso w.ValueKind = JsonValueKind.Object Then
+                For Each p In w.EnumerateObject()
+                    Dim n As Integer
+                    If p.Value.ValueKind = JsonValueKind.Number AndAlso p.Value.TryGetInt32(n) Then weights(p.Name) = n
+                Next
+            End If
+            Dim walk As JsonElement
+            If Not root.TryGetProperty("walk", walk) OrElse walk.ValueKind <> JsonValueKind.Array Then
+                Return Failed("pq dry-run -Json gave no 'walk' (the harness is older than TASK-FLOW 0.68)")
+            End If
+            For Each e In walk.EnumerateArray()
+                Dim row As New WalkRow With {
+                    .Repo = Text(e, "repo"), .Id = Text(e, "id"), .Kind = Text(e, "kind"), .State = Text(e, "state"),
+                    .Why = Text(e, "why"), .Title = Text(e, "title"), .Status = Text(e, "status"), .LiftedFor = Text(e, "liftedFor")}
+                Dim nEl As JsonElement
+                Dim nv As Integer
+                If e.TryGetProperty("n", nEl) AndAlso nEl.ValueKind = JsonValueKind.Number AndAlso nEl.TryGetInt32(nv) Then row.N = nv
+                Dim slotsEl As JsonElement
+                If e.TryGetProperty("slots", slotsEl) AndAlso slotsEl.ValueKind = JsonValueKind.Array Then
+                    row.Slots = String.Join(",", slotsEl.EnumerateArray().Select(Function(s) Text(s, "slot")).Where(Function(s) s <> ""))
+                End If
+                Dim frees As Integer
+                If row.Id <> "" AndAlso weights.TryGetValue(row.Target, frees) Then row.Frees = frees
+                snap.Rows.Add(row)
+            Next
+        End Using
+        Return snap
+    End Function
+
+    Private Shared Function Text(e As JsonElement, name As String) As String
+        Dim v As JsonElement
+        If e.ValueKind <> JsonValueKind.Object OrElse Not e.TryGetProperty(name, v) Then Return ""
+        Select Case v.ValueKind
+            Case JsonValueKind.String : Return v.GetString()
+            Case JsonValueKind.Null, JsonValueKind.Undefined : Return ""
+            Case Else : Return v.GetRawText()
+        End Select
+    End Function
+End Class
+
 ' Read-only views of the portfolio root. Every read shares the file for writing and deletion: the runner appends to
 ' runs.jsonl and replaces worker-*.json and PORTFOLIO_QUEUE.md by rename, and a reader that locks them out would
 ' make the runner's own write fail.

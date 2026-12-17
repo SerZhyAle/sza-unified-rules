@@ -43,6 +43,9 @@
     the handovers where the winner was already polling took 9-16 s. Chaining the acquire onto the
     poll costs no tokens and closes that gap to one poll interval.
 
+    CANONR-0516: for a code domain, a live build of another session that compiles it counts as a
+    held lock - neither the plain wait nor -Acquire reports a turn until that build ends.
+
     Refused, with a warning and a fall back to a plain wait, in the two cases where the lock
     would outlive the process that owns it: a Build domain, whose staleness is judged by the
     acquiring PID (this process exits immediately, so the lock would read as dead on arrival),
@@ -177,6 +180,8 @@ if (-not $initial.IsMyTurn) {
 
 $deadline = $startedAt.AddSeconds($WaitTimeoutSeconds)
 $lastPosition = $initial.Position
+$codeDomains = @($domains | Where-Object { (Get-AgentLockLegacyName -Name $_) -eq 'Code' })
+$buildWaitAnnounced = $false
 
 while ($true) {
     foreach ($domain in $domains) {
@@ -199,6 +204,20 @@ while ($true) {
     foreach ($domain in $domains) {
         $lock = Get-AgentLockStatus -Name $domain
         if ($lock.Exists -and -not $lock.Stale) { $lockBusy = $true; $busyDomain = $domain; break }
+    }
+    # CANONR-0516: a live build of another session that compiles one of these code domains holds
+    # them as surely as a lock would - a turn granted now would be an edit under that build.
+    if (-not $lockBusy -and $codeDomains.Count -gt 0) {
+        $compiling = $null
+        try { $compiling = Get-AgentLockCompilingBuild -CodeDomains $codeDomains } catch { $compiling = $null }
+        if ($compiling) {
+            $lockBusy = $true
+            $busyDomain = $compiling.Domain
+            if (-not $buildWaitAnnounced) {
+                Write-Host "$Name queue: $($compiling.Covered -join ', ') is being compiled by the running build of $($compiling.Domain) - waiting for it to end." -ForegroundColor DarkGray
+                $buildWaitAnnounced = $true
+            }
+        }
     }
 
     if ($turn.IsMyTurn -and -not $lockBusy) {

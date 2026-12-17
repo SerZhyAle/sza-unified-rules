@@ -6,7 +6,8 @@
 #
 #   Get-PqRank -Registry <obj> [-Queue <Read-PqQueueFile result>] -HeadProvider <sb param($Repo,$Exclude,$ForceId)>
 #              [-Exclude <repo:id[]>] [-SkipRepos <key[]>] [-Slots <int>] [-Busy <hashtable key->int>]
-#              [-Occupied <key[]>] [-Stopped <key[]>]#              [-Fill depth|breadth] [-StopAfter <int>] [-NamedTicket <key:id>] [-OnlyRepo <key>] [-FirstHead]
+#              [-Occupied <key[]>] [-Stopped <key[]>] [-Fill depth|breadth] [-StopAfter <int>] [-NamedTicket <key:id>]
+#              [-OnlyRepo <key>] [-FirstHead] [-HeadFilter <sb>] [-HeadLift <sb>] [-Order rank|list]
 #
 #   -NamedTicket key:id (S0027, `pq start -Ticket`): only that repository is active and its single entry is exactly that
 #   ticket, whatever its rank; the queue file's rows are ignored and so are its hold lines for that repository (the whole-
@@ -39,14 +40,24 @@
 #   the reader's order (a head row asks for the repository's own head, a ticket row for exactly that ticket); a
 #   repository the file does not mention offers its own head at its place. A row whose ticket is not offered is
 #   recorded as an alternative 'notOffered:<why>' and the walk goes on.
+#   -Order list, or the registry's queueOrder list (TASK-FLOW 0.68 section 44 items B and C): the rows of the file in the
+#   reader's order across repositories are the walk - a head row of a repository that has ticket rows at the place of
+#   its last ticket row, a repository the file does not name after every row in rank order - and the fill is breadth's
+#   round by round, reported 'list'; an alternative in another repository is 'laterRow'. Every gate is the same.
 #
-#   Returns @{ candidates; plan; skipped; excluded; autoSkipReasons; fill; heads; ms; queueRows; queueBad; events }:
+#   Returns @{ candidates; plan; skipped; excluded; autoSkipReasons; fill; heads; ms; queueRows; queueBad; events;
+#   headRefused; lifts; order; walk }:
 #     candidates  distinct first picks in global order, @{ repo; id; rule; source; score; package; row; priority;
 #                 status; title; alt }, alt the top three rejected picks @{ repo; id; why }
 #     plan        @{ slot; repo; id; rule; source; score; priority; status; title } for -Slots under the fill policy
 #     skipped     @{ repo; why } (disabled, hold, heldByQueue, stopped, occupied, exhausted, allLeased, noCandidate,
 #                 pickerFailed); stopped counts under excluded.held
 #     events      @{ ev; d } for every queue.row and the one rank.result
+#     order       'list' or 'rank', the walk that ran
+#     walk        every entry in walk order, @{ n; repo; kind; id; state; why; source; rule; package; row; slots; title;
+#                 status; priority; [liftedFor] }, state planned (slots @{ slot; id }), offered, notOffered (why) or
+#                 notWalked; then the queue rows of a repository that offers nothing (state skipped, why the skip's) and
+#                 the rows under hold (state held)
 
 function Get-PqRankValue($Object, [string]$Name, $Default = $null) {
     if ($null -eq $Object) { return $Default }
@@ -175,7 +186,10 @@ function Get-PqRank {
         [scriptblock]$HeadFilter = $null,
         # Asked after every refusal of the filter: param($RepoKey, $Id, $Refusal) -> $null, or @{ repo; id; status; why }
         # naming the root of the refused ticket's blocker chain, which the walk then offers in its place (see the header).
-        [scriptblock]$HeadLift = $null
+        [scriptblock]$HeadLift = $null,
+        # TASK-FLOW 0.68 section 44: rank (rule 63) or list (the file's rows across repositories); '' reads the registry's
+        # queueOrder. A named start always walks as under rank.
+        [ValidateSet('', 'rank', 'list')][string]$Order = ''
     )
     $headRefused = [Collections.Generic.List[object]]::new()
     $lifts = [Collections.Generic.List[object]]::new()
@@ -201,6 +215,10 @@ function Get-PqRank {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     if (-not $Fill) { $Fill = [string](Get-PqRankValue $Registry 'fill' 'depth') }
     if ($Slots -lt 0) { $Slots = [int](Get-PqRankValue $Registry 'maxWorkers' 5) }
+    if (-not $Order) { $Order = if ([string](Get-PqRankValue $Registry 'queueOrder' 'rank') -ceq 'list') { 'list' } else { 'rank' } }
+    # Section 44 items B and C: under list the file's rows are the walk and fill is not read (reported 'list').
+    $listMode = ($Order -ceq 'list' -and -not $namedMode)
+    $fillOut = if ($listMode) { 'list' } else { $Fill }
     # Eight counts (TASK-FLOW, EVENTS.md sections 10 and 11): the five that had no writer are gone, and so is the count
     # of the release wait that rule 67 withdrew in 0.43.
     $excluded = [ordered]@{ blocked = 0; leased = 0; held = 0; gated = 0; malformed = 0; idleHold = 0
@@ -309,6 +327,7 @@ function Get-PqRank {
     $entries = [Collections.Generic.List[object]]::new()
     $mentioned = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $rowsOf = @{}
+    $listRows = [Collections.Generic.List[object]]::new()
     $ordinal = 0
     foreach ($row in $queueRows) {
         $ordinal++
@@ -320,10 +339,44 @@ function Get-PqRank {
         $null = $mentioned.Add($row.repo)
         if (-not $active.Contains($row.repo)) { continue }
         if (-not $rowsOf.ContainsKey($row.repo)) { $rowsOf[$row.repo] = [Collections.Generic.List[object]]::new() }
-        $rowsOf[$row.repo].Add(@{ repo = $row.repo; kind = $row.kind; id = $row.id; source = 'queueFile'; rule = 'queueFile'; score = $ordinal
-                package = $row.package; row = $row.line })
+        $x = @{ repo = $row.repo; kind = $row.kind; id = $row.id; source = 'queueFile'; rule = 'queueFile'; score = $ordinal
+            package = $row.package; row = $row.line }
+        $rowsOf[$row.repo].Add($x)
+        $listRows.Add($x)
     }
-    foreach ($k in @($active.Keys | Sort-Object -Stable -Property @{ Expression = { $repos[$_].rank } }, @{ Expression = { $repos[$_].index } })) {
+    $rankOrder = @($active.Keys | Sort-Object -Stable -Property @{ Expression = { $repos[$_].rank } }, @{ Expression = { $repos[$_].index } })
+    if ($listMode) {
+        # Section 44 item B: the rows in the reader's order across repositories; a head row of a repository that has ticket
+        # rows stands at the place of its last ticket row (0.35), and a repository the file does not name offers its own
+        # head after every row, in rank order.
+        $ticketRowsLeft = @{}
+        foreach ($x in $listRows) {
+            if ($x.kind -cne 'ticket') { continue }
+            if ($ticketRowsLeft.ContainsKey($x.repo)) { $ticketRowsLeft[$x.repo]++ } else { $ticketRowsLeft[$x.repo] = 1 }
+        }
+        $waitingHeads = @{}
+        foreach ($x in $listRows) {
+            if ($x.kind -ceq 'ticket') {
+                $entries.Add($x)
+                $ticketRowsLeft[$x.repo]--
+                if ($ticketRowsLeft[$x.repo] -eq 0 -and $waitingHeads.ContainsKey($x.repo)) {
+                    foreach ($h in $waitingHeads[$x.repo]) { $entries.Add($h) }
+                    $waitingHeads.Remove($x.repo)
+                }
+            }
+            elseif ($ticketRowsLeft.ContainsKey($x.repo) -and $ticketRowsLeft[$x.repo] -gt 0) {
+                if (-not $waitingHeads.ContainsKey($x.repo)) { $waitingHeads[$x.repo] = [Collections.Generic.List[object]]::new() }
+                $waitingHeads[$x.repo].Add($x)
+            }
+            else { $entries.Add($x) }
+        }
+        foreach ($k in $rankOrder) {
+            if ($mentioned.Contains($k)) { continue }
+            $entries.Add(@{ repo = $k; kind = 'head'; id = $null; source = 'repoOrder'; rule = 'repoRank'; score = $repos[$k].rank
+                    package = $null; row = $null; unlisted = $true })
+        }
+    }
+    foreach ($k in $(if ($listMode) { @() } else { $rankOrder })) {
         if ($namedMode) {
             # One entry: the named ticket itself; the queue file's rows of the repository are not consulted. source and
             # rule carry the existing enum value 'queueFile' (EVENTS.md lists no other for heads[].source and
@@ -387,6 +440,8 @@ function Get-PqRank {
     # A box, not a plain variable: the lift below adds to the walk from inside a script block, whose assignment to a
     # plain counter would land in its own scope.
     $walkFound = @{ n = 0 }
+    # The entries step 3 asked, by reference, for the walk of the result (a head entry that offered nothing included).
+    $walkedSet = [Collections.Generic.HashSet[object]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
 
     # The lift (TASK-FLOW 0.38 section 16): the root of a refused ticket's blocker chain is offered in the refused ticket's
     # place, through the same pick of a queue row, so every gate of a row applies to it. Called at each refusal of the head
@@ -449,6 +504,7 @@ function Get-PqRank {
         if ($StopAfter -gt 0 -and $walkFound.n -ge $StopAfter) { break }
         if ($FirstHead -and $reposWithHead.Contains($e.repo)) { continue }
         $p = & $pickOne $e $false
+        $null = $walkedSet.Add($e)
         # Measured 2026-11-13: three hub tickets waiting on other projects cost a full walk each (about a minute per walk,
         # the higher-ranked repositories asked again every time) before the robot reached work. Refuse them here, inside
         # the walk; the next ask of the entry carries the grown exclusion, so only this repository's picker runs again.
@@ -493,9 +549,12 @@ function Get-PqRank {
 
     # 4. Fill (R66).
     $plan = [Collections.Generic.List[object]]::new()
+    $slotsOf = [Collections.Generic.Dictionary[object, object]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
     $addPlan = {
         param($Entry, $Head)
         $id = [string](Get-PqRankValue $Head 'id')
+        if (-not $slotsOf.ContainsKey($Entry)) { $slotsOf[$Entry] = [Collections.Generic.List[object]]::new() }
+        $slotsOf[$Entry].Add([ordered]@{ slot = $plan.Count + 1; id = $id })
         $active[$Entry.repo].planned.Add($id)
         $active[$Entry.repo].used++
         $active[$Entry.repo].picks++
@@ -503,7 +562,8 @@ function Get-PqRank {
                 score = $Entry.score
                 priority = Get-PqRankValue $Head 'priority'; status = Get-PqRankValue $Head 'status'; title = Get-PqRankTitle $Head })
     }
-    if ($Fill -ceq 'depth') {
+    # Under list (item C) the round-by-round fill of breadth: the first offerable row whose repository has a free worker.
+    if ($Fill -ceq 'depth' -and -not $listMode) {
         foreach ($e in $fillEntries) {
             $st = $active[$e.repo]
             while ($plan.Count -lt $Slots -and $st.used -lt $st.cap) {
@@ -555,7 +615,7 @@ function Get-PqRank {
                 $notPlanned = -not $planned.Contains("$($oe.repo):$($o.id)")
                 if ($notPlanned -and $active[$oe.repo].used -ge $active[$oe.repo].cap) { $why = 'fillCap' }
                 elseif ($notPlanned -and $plan.Count -ge $Slots) { $why = 'slotsFull' }
-                elseif ($e.repo -cne $oe.repo) { $why = 'laterRepoRank' }
+                elseif ($e.repo -cne $oe.repo) { $why = if ($listMode) { 'laterRow' } else { 'laterRepoRank' } }
                 else { $why = if ($oe.package -ne $e.package) { 'lowerPackage' } else { 'laterRow' } }
             }
             $alt.Add([ordered]@{ repo = $o.entry.repo; id = $o.id; why = $why })
@@ -574,17 +634,59 @@ function Get-PqRank {
         elseif ($null -ne $st.none) { $skipped.Add([ordered]@{ repo = $k; why = $st.none }) }
         elseif (-not $mentioned.Contains($k) -or $st.cap -le 0) { $skipped.Add([ordered]@{ repo = $k; why = 'noCandidate' }) }
     }
+
+    # 6. The walk as the panel shows it (section 44, criterion 5 of CANONR-0521): every entry in walk order with what became
+    # of it - planned (slots), offered, notOffered (why), notWalked (-StopAfter or -FirstHead ended the walk first) - then
+    # the queue rows of the repositories that offer nothing (skipped, with the skip's why) and the rows under hold.
+    $recOf = [Collections.Generic.Dictionary[object, object]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
+    foreach ($w in $walk) { if (-not $recOf.ContainsKey($w.entry)) { $recOf[$w.entry] = $w } }
+    $walkOut = [Collections.Generic.List[object]]::new()
+    foreach ($e in $fillEntries) {
+        $rec = $null
+        $null = $recOf.TryGetValue($e, [ref]$rec)
+        $state = 'notWalked'; $why = ''; $id = $e.id; $head = $null
+        $taken = $null
+        $null = $slotsOf.TryGetValue($e, [ref]$taken)
+        if ($null -ne $rec) {
+            $id = $rec.id; $head = $rec.head
+            if ($null -ne $head) { $state = 'offered' } else { $state = 'notOffered'; $why = ([string]$rec.why) -replace '^notOffered:', '' }
+        }
+        elseif ($walkedSet.Contains($e)) { $state = 'notOffered'; $why = 'none' }
+        if ($null -ne $taken -and $taken.Count -gt 0) { $state = 'planned' }
+        $wr = [ordered]@{ n = $walkOut.Count + 1; repo = $e.repo; kind = $e.kind; id = $id; state = $state; why = $why
+            source = $e.source; rule = $e.rule; package = $e.package; row = $e.row
+            slots = @(if ($null -ne $taken) { $taken.ToArray() })
+            title = $(if ($null -ne $head) { Get-PqRankTitle $head } else { '' })
+            status = $(if ($null -ne $head) { [string](Get-PqRankValue $head 'status' '') } else { '' })
+            priority = $(if ($null -ne $head) { Get-PqRankValue $head 'priority' } else { $null }) }
+        if ($e.ContainsKey('liftedFor')) { $wr.liftedFor = [string]$e.liftedFor }
+        $walkOut.Add($wr)
+    }
+    $skipWhy = @{}
+    foreach ($sk in $skipped) { if (-not $skipWhy.ContainsKey([string]$sk.repo)) { $skipWhy[[string]$sk.repo] = [string]$sk.why } }
+    foreach ($row in $queueRows) {
+        if (-not $repos.Contains($row.repo) -or $active.Contains($row.repo)) { continue }
+        $why = if ($skipWhy.ContainsKey($row.repo)) { $skipWhy[$row.repo] } else { 'notActive' }
+        $walkOut.Add([ordered]@{ n = $walkOut.Count + 1; repo = $row.repo; kind = $row.kind; id = $row.id; state = 'skipped'; why = $why
+                source = 'queueFile'; rule = 'queueFile'; package = $row.package; row = $row.line; slots = @(); title = ''; status = ''; priority = $null })
+    }
+    foreach ($h in $heldRows) {
+        $walkOut.Add([ordered]@{ n = $walkOut.Count + 1; repo = $h.repo; kind = $h.kind; id = $h.id; state = 'held'; why = 'holdRow'
+                source = 'queueFile'; rule = 'queueFile'; package = $null; row = $h.line; slots = @(); title = ''; status = ''; priority = $null })
+    }
+
     $sw.Stop()
     $heads = @($candidates | ForEach-Object { [ordered]@{ repo = $_.repo; id = $_.id; source = $_.source; score = $_.score } })
-    $resultD = [ordered]@{ heads = $heads; excluded = $excluded; autoSkipReasons = $autoSkip; fill = $Fill
+    $resultD = [ordered]@{ heads = $heads; excluded = $excluded; autoSkipReasons = $autoSkip; fill = $fillOut
         ms = [int]$sw.ElapsedMilliseconds; queueRows = $queueRows.Count; queueBad = $queueBad }
     if ($namedMode) { $resultD.named = "$namedRepo`:$namedId"; $resultD.heldBypassed = $heldBypassed }
     $events.Add(@{ ev = 'rank.result'; d = $resultD })
     $result = @{
         candidates = $candidates.ToArray(); plan = $plan.ToArray(); skipped = $skipped.ToArray(); excluded = $excluded
-        autoSkipReasons = $autoSkip; fill = $Fill; heads = $heads; ms = [int]$sw.ElapsedMilliseconds
+        autoSkipReasons = $autoSkip; fill = $fillOut; heads = $heads; ms = [int]$sw.ElapsedMilliseconds
         queueRows = $queueRows.Count; queueBad = $queueBad; events = $events.ToArray()
         headRefused = $headRefused.ToArray(); lifts = $lifts.ToArray()
+        order = $(if ($listMode) { 'list' } else { 'rank' }); walk = $walkOut.ToArray()
     }
     if ($namedMode) {
         $result.named = @{ repo = $namedRepo; id = $namedId; offered = $namedOffered; why = $namedWhy; heldBypassed = $heldBypassed }

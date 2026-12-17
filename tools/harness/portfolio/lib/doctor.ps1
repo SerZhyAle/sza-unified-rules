@@ -264,6 +264,26 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
         }
     }
     catch { & $add 'WARN' 'complexity' "ledger unreadable - $($_.Exception.Message)" }
+    # CANONR-0514: a project agent definition that names no model, or `model: inherit`, runs on whatever tier the
+    # main session has (AI_USAGE.md section 3: route a subagent to a tier deliberately). Read-only frontmatter scan.
+    try {
+        $agentsDir = Join-Path $p '.claude\agents'
+        if ([IO.Directory]::Exists($agentsDir)) {
+            $unpinned = [Collections.Generic.List[string]]::new()
+            foreach ($af in @(Get-ChildItem -LiteralPath $agentsDir -Filter '*.md' -File -ErrorAction Stop)) {
+                $txt = [IO.File]::ReadAllText($af.FullName)
+                $fm = [regex]::Match($txt, '(?s)\A\uFEFF?---\r?\n(.*?)\r?\n---')
+                if (-not $fm.Success) { continue }
+                $mm = [regex]::Match($fm.Groups[1].Value, '(?m)^model:\s*(\S+)')
+                if (-not $mm.Success) { $unpinned.Add("$($af.BaseName) (no model:)") }
+                elseif ($mm.Groups[1].Value -ceq 'inherit') { $unpinned.Add("$($af.BaseName) (inherit)") }
+            }
+            if ($unpinned.Count -gt 0) {
+                & $add 'WARN' 'agent-model' "agent definition(s) not pinned to a tier: $(@($unpinned | Sort-Object) -join ', ') - name a model deliberately"
+            }
+        }
+    }
+    catch { & $add 'WARN' 'agent-model' "agent definitions unreadable - $($_.Exception.Message)" }
     # The same three shapes check-compliance.ps1 accepts as a launcher (SZA-FLOW03): the rendered r0.ps1, an
     # r0.cmd, or a root a.ps1 that declares an r0 target - the text is matched, never run. A repository whose
     # launcher is the third shape was reported as having none.

@@ -173,6 +173,11 @@ function Test-PqRegistry {
         $v = $Registry.fill
         if ($v -isnot [string] -or $v -cnotin @('depth', 'breadth')) { & $add 'FillInvalid' 'fill' "fill '$v' is not depth or breadth" }
     }
+    # TASK-FLOW 0.68 section 44 item A: the walk follows the registry rank (rank) or the queue file's rows (list).
+    if (Test-PqHasKey $Registry 'queueOrder') {
+        $v = $Registry.queueOrder
+        if ($v -isnot [string] -or $v -cnotin @('rank', 'list')) { & $add 'QueueOrderInvalid' 'queueOrder' "queueOrder '$v' is not rank or list" }
+    }
     if (Test-PqHasKey $Registry 'occupiedMinutes') {
         $v = $Registry.occupiedMinutes
         if (-not (Test-PqIntValue $v) -or $v -lt 1) { & $add 'OccupiedMinutesRange' 'occupiedMinutes' "occupiedMinutes '$v' is not an integer of at least 1" }
@@ -496,6 +501,7 @@ function Get-PqRegistryWithDefaults($Document) {
     Add-PqDefault $r 'pollSeconds' 60
     Add-PqDefault $r 'robotDraftCap' 20
     Add-PqDefault $r 'fill' 'depth'
+    Add-PqDefault $r 'queueOrder' 'rank'
     Add-PqDefault $r 'occupiedMinutes' 10
     if (-not (Test-PqHasKey $r 'resources')) { Add-PqDefault $r 'resources' ([pscustomobject][ordered]@{ build = 3; emulator = 1 }) }
     else {
@@ -695,6 +701,34 @@ function Set-PqRepoHold {
     if ((Get-PqValue $repo 'hold' $false) -eq $Hold) { return @{ ok = $true; changed = $false; error = $null; message = $null; hash = $cur.hash } }
     if (Test-PqHasKey $repo 'hold') { $repo.hold = $Hold } else { $repo | Add-Member -NotePropertyName hold -NotePropertyValue $Hold }
     $w = Write-PqRegistry -Registry $cur.document -Path $RegistryPath -ExpectedHash $cur.hash
+    if (-not $w.ok) { return @{ ok = $false; changed = $false; error = $w.error; message = $w.message; hash = $w.hash } }
+    if ($Log) { $null = Write-PqLibEvent 'registry.changed' ([ordered]@{ by = $By; added = @(); removed = @(); hash = $w.hash }) }
+    return @{ ok = $true; changed = $true; error = $null; message = $null; hash = $w.hash }
+}
+
+# The order the walk follows (TASK-FLOW 0.68 section 44): 'list' when the registry says so, else 'rank'.
+function Get-PqQueueOrder($Registry) {
+    $v = [string](Get-PqValue $Registry 'queueOrder' 'rank')
+    if ($v -ceq 'list') { return 'list' }
+    return 'rank'
+}
+
+# pq order rank|list - the owner's switch of section 44 item A. @{ ok; changed; error; message; hash }.
+function Set-PqQueueOrder {
+    param(
+        [Parameter(Mandatory)][ValidateSet('rank', 'list')][string]$Order,
+        [ValidateSet('cli', 'discovery', 'edit')][string]$By = 'cli',
+        [switch]$Log,
+        [string]$RegistryPath
+    )
+    if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
+    if (-not [IO.File]::Exists($RegistryPath)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
+    $cur = Read-PqRegistryForWrite $RegistryPath
+    if (-not $cur.ok) { return @{ ok = $false; changed = $false; error = $cur.error; message = $cur.message; hash = (Get-PqRegistryHash -Path $RegistryPath) } }
+    $doc = $cur.document
+    if ((Get-PqQueueOrder $doc) -ceq $Order -and (Test-PqHasKey $doc 'queueOrder')) { return @{ ok = $true; changed = $false; error = $null; message = $null; hash = $cur.hash } }
+    if (Test-PqHasKey $doc 'queueOrder') { $doc.queueOrder = $Order } else { $doc | Add-Member -NotePropertyName queueOrder -NotePropertyValue $Order }
+    $w = Write-PqRegistry -Registry $doc -Path $RegistryPath -ExpectedHash $cur.hash
     if (-not $w.ok) { return @{ ok = $false; changed = $false; error = $w.error; message = $w.message; hash = $w.hash } }
     if ($Log) { $null = Write-PqLibEvent 'registry.changed' ([ordered]@{ by = $By; added = @(); removed = @(); hash = $w.hash }) }
     return @{ ok = $true; changed = $true; error = $null; message = $null; hash = $w.hash }

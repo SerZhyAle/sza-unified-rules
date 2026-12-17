@@ -43,6 +43,12 @@ Partial Class MainForm
     Private _inbox As InboxSnapshot = Nothing
     Private _isInboxBusy As Boolean = False
     Private _lastInboxStamp As String = ""
+    ' The whole queue in walk order ('pq dry-run -All -Json', TASK-FLOW 0.68 section 44): read like the inbox - on load,
+    ' by Refresh and with the inbox ticks when a source changed, in the background, never twice at once.
+    Private _walk As WalkSnapshot = Nothing
+    Private _isWalkBusy As Boolean = False
+    Private _lastWalkStamp As String = ""
+    Private _shownWalk As WalkSnapshot = Nothing
     Private _lastQueueStamp As String = ""
     Private _lastPassesStamp As String = ""
     Private _lastGridThemeDark As Boolean? = Nothing
@@ -102,6 +108,7 @@ Partial Class MainForm
         RefreshAll()
         RefreshInboxAsync(force:=True)
         RefreshReleasesAsync(force:=True)
+        RefreshWalkAsync(force:=True)
 
         tmrRefresh.Interval = 4000
         tmrRefresh.Enabled = chkAutoRefresh.Checked
@@ -183,11 +190,13 @@ Partial Class MainForm
         AddTextColumn(dgvPasses, "colExit", "Exit", 38)
 
         dgvQueue.Columns.Clear()
-        AddTextColumn(dgvQueue, "colQPackage", "Pkg", 45)
+        AddTextColumn(dgvQueue, "colQNum", "#", 36)
         AddTextColumn(dgvQueue, "colQRepo", "Project", 115)
-        AddTextColumn(dgvQueue, "colQTicket", "Ticket", 80)
-        AddTextColumn(dgvQueue, "colQStatus", "Status", 130)
-        AddTextColumn(dgvQueue, "colQHeld", "Held", 50)
+        AddTextColumn(dgvQueue, "colQTicket", "Ticket", 95)
+        AddTextColumn(dgvQueue, "colQTitle", "Title", 220)
+        AddTextColumn(dgvQueue, "colQStatus", "Status", 110)
+        AddTextColumn(dgvQueue, "colQState", "State", 150)
+        AddTextColumn(dgvQueue, "colQFrees", "Frees", 48)
     End Sub
 
     Private Shared Sub AddTextColumn(grid As DataGridView, name As String, header As String, width As Integer)
@@ -280,6 +289,7 @@ Partial Class MainForm
                                             If IsDisposed Then Return
                                             RefreshInboxAsync(force:=True)
                                             RefreshReleasesAsync(force:=True)
+                                            RefreshWalkAsync(force:=True)
                                         End Sub
         AddHandler chkAutoRefresh.CheckedChanged, Sub() tmrRefresh.Enabled = chkAutoRefresh.Checked
         AddHandler tmrRefresh.Tick, Sub()
@@ -287,6 +297,7 @@ Partial Class MainForm
                                         _ticks += 1
                                         If _ticks Mod InboxEveryTicks = 0 Then
                                             RefreshInboxAsync(force:=False)
+                                            RefreshWalkAsync(force:=False)
                                             If tabLeft.SelectedTab Is _tabReleases OrElse PortfolioState.GetReleasesSourceStamp() <> _lastReleasesStamp Then
                                                 RefreshReleasesAsync(force:=False)
                                             End If
@@ -457,6 +468,13 @@ Partial Class MainForm
             ' 2. Queue top
             If Not queue.Present Then
                 lblNextCandidate.Text = "No PORTFOLIO_QUEUE.md - Open Queue writes one ('pq queue -Init')"
+            ElseIf _walk IsNot Nothing AndAlso _walk.Ok Then
+                ' The walk the robots take, from the last reading: the rows that get a slot first.
+                Dim nextRows = _walk.Rows.Where(Function(w) w.State = "planned").Take(3).Select(Function(w) w.Target).ToList()
+                Dim orderText = If(_walk.Order = "list", "the queue's rows across projects", "projects by rank")
+                lblNextCandidate.Text = If(nextRows.Count = 0,
+                    $"Order: {orderText} - nothing dispatchable (read {_walk.ReadAt:HH:mm})",
+                    $"Order: {orderText} - next: {String.Join(", ", nextRows)} (read {_walk.ReadAt:HH:mm})")
             Else
                 Dim top = PortfolioState.GetQueueTop(queue, repos)
                 lblNextCandidate.Text = If(top Is Nothing,
@@ -512,19 +530,40 @@ Partial Class MainForm
                 RestoreGridState(dgvPasses, passesState, "colTime", "colPassTicket")
             End If
 
-            ' 4b. The queue file's ticket rows - rebuilt only when PORTFOLIO_QUEUE.md or theme changed
-            If queue.Stamp <> _lastQueueStamp OrElse Not themeSame Then
+            ' 4b. The whole queue in the order the robots walk it (TASK-FLOW 0.68 section 44) - rebuilt only when
+            ' PORTFOLIO_QUEUE.md, the walk reading or the theme changed. Until the first reading, the file's rows in file
+            ' order.
+            Dim walkNow = If(_walk IsNot Nothing AndAlso _walk.Ok, _walk, Nothing)
+            If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkNow IsNot _shownWalk Then
                 _lastQueueStamp = queue.Stamp
+                _shownWalk = walkNow
                 Dim queueState = SaveGridState(dgvQueue, "colQRepo", "colQTicket")
                 dgvQueue.Rows.Clear()
-                For Each q In queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(queue.Held.Select(Function(r) (Row:=r, Held:=True)))
-                    Dim pkg = If(q.Row.Package = PortfolioState.Unscheduled, "--", If(q.Row.Package < 0, "", CStr(q.Row.Package)))
-                    Dim idx = dgvQueue.Rows.Add(pkg, q.Row.Repo, If(q.Row.Id, ""), q.Row.Status, If(q.Held, "held", ""))
-                    If q.Row.Id Is Nothing Then
-                        dgvQueue.Rows(idx).Cells("colQTicket").ToolTipText = "a project row: every ticket of the project, in its own order - no single spec to open"
-                    End If
-                    If q.Held Then dgvQueue.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
-                Next
+                If walkNow IsNot Nothing Then
+                    For Each w In walkNow.Rows
+                        Dim idx = dgvQueue.Rows.Add(w.N, w.Repo, w.Id, w.Title, w.Status, w.StateText, If(w.Frees > 0, CStr(w.Frees), ""))
+                        Dim qRow = dgvQueue.Rows(idx)
+                        If w.Kind <> "ticket" Then
+                            qRow.Cells("colQTicket").ToolTipText = "a project row: the project's own next ticket - no single spec to open"
+                        End If
+                        If w.Frees > 0 Then qRow.Cells("colQFrees").ToolTipText = $"{w.Frees} row(s) of the queue wait on it, directly or through others"
+                        If w.State = "planned" Then
+                            qRow.DefaultCellStyle.ForeColor = p.StatusSuccess
+                        ElseIf w.Muted Then
+                            qRow.DefaultCellStyle.ForeColor = p.TextMuted
+                        End If
+                    Next
+                Else
+                    Dim n = 0
+                    For Each q In queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(queue.Held.Select(Function(r) (Row:=r, Held:=True)))
+                        n += 1
+                        Dim idx = dgvQueue.Rows.Add(n, q.Row.Repo, If(q.Row.Id, ""), "", q.Row.Status, If(q.Held, "held (row)", "walk not read yet"), "")
+                        If q.Row.Id Is Nothing Then
+                            dgvQueue.Rows(idx).Cells("colQTicket").ToolTipText = "a project row: every ticket of the project, in its own order - no single spec to open"
+                        End If
+                        If q.Held Then dgvQueue.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
+                    Next
+                End If
                 RestoreGridState(dgvQueue, queueState, "colQRepo", "colQTicket")
             End If
 
@@ -671,6 +710,40 @@ Partial Class MainForm
             _inbox = snap
         Finally
             _isInboxBusy = False
+        End Try
+        If Not IsDisposed Then RefreshAll()
+    End Sub
+
+    ' The walk takes a few seconds (every picker, the ledgers, the dependency graph): stamp-gated like the inbox.
+    Private Async Sub RefreshWalkAsync(Optional force As Boolean = False)
+        If _isWalkBusy Then Return
+        Dim currentStamp = PortfolioState.GetInboxSourceStamp()
+        If Not force AndAlso _walk IsNot Nothing AndAlso _walk.Ok AndAlso currentStamp = _lastWalkStamp Then Return
+
+        _isWalkBusy = True
+        Try
+            Dim res = Await PqCli.RunSilentAsync("dry-run", "-All", "-Json")
+            If IsDisposed Then Return
+            Dim snap As WalkSnapshot
+            If res.Success Then
+                Try
+                    snap = WalkSnapshot.Parse(res.Output)
+                Catch ex As JsonException
+                    snap = WalkSnapshot.Failed($"pq dry-run -All -Json gave unreadable JSON ({ex.Message})")
+                End Try
+            Else
+                snap = WalkSnapshot.Failed($"pq dry-run -All -Json failed (exit {res.ExitCode}): {LastLines(res.Message, 2)}")
+            End If
+            ' A failure is logged once when it starts; the grid keeps the last good walk meanwhile.
+            If Not snap.Ok Then
+                If _walk Is Nothing OrElse _walk.Ok Then LogConsole(snap.ErrorText)
+                If _walk Is Nothing Then _walk = snap
+            Else
+                _lastWalkStamp = currentStamp
+                _walk = snap
+            End If
+        Finally
+            _isWalkBusy = False
         End Try
         If Not IsDisposed Then RefreshAll()
     End Sub

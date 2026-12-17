@@ -5,7 +5,7 @@
     {"file":"AUTHOR.md","bytes":6476,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"CHANNEL_MATRIX.md","bytes":22860,"date":"2026-12-16","reason":"CANONR-0496: managed publishing off across portfolio Play apps and no Play API publish method"},
     {"file":"CONTRACTS.md","bytes":18894,"date":"2026-12-14","reason":"CANONR-0452: local gitignored dev/contracts pointers in public repos (REPO-LAYOUT 0.13)"},
-    {"file":"DEVELOPMENT.md","bytes":39771,"date":"2026-12-16","reason":"owner order 2026-12-16: agents do not wait for the owner where they can go on (test devices, silent elevation)"},
+    {"file":"DEVELOPMENT.md","bytes":40076,"date":"2026-12-17","reason":"CANONR-0516: section 10 bullet - an edit lock and a build lock over the same sources are ordered"},
     {"file":"DOCUMENTATION_CONCEPT.md","bytes":23513,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"GITHUB_INTERACTION.md","bytes":11873,"date":"2026-12-11","reason":"CANONR-0390: the long-heredoc refusal is 93% of guard-bash blocks (cat > file and python - heredocs); name the working form"},
     {"file":"INVARIANTS.md","bytes":6398,"date":"2026-12-16","reason":"CANONR-0505: align between-releases working stance with scheduled nightly unattended runs"},
