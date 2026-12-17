@@ -98,6 +98,10 @@ compile-only -> targeted tests -> minified release variant -> device) lives in
   the ticket in `BlockQuestions` with `DO: <action>` in `statusNote`, where `/sq` (`spec-quiz`) shows the `DO:`
   line and takes the result as the owner input. A question only the owner can answer parks the ticket in
   `BlockQuestions` too, with a literal `Q: ..?` token in `statusNote`.
+- **A deferred lockstep deploy step is an owned open item, never only a note.** A step that must happen
+  together with a push (a Pages source switch, a migration, a server setting) and is not executed with it
+  becomes its own ticket, or a `DO:` line that keeps this one open. A "deploy note, not executed" inside a
+  ticket that gets closed is owned by nobody.
 - **Cross-repository waits inside the portfolio use `BlockByOtherTask`, never `BlockExternal`.** When a ticket
   waits on work in another registered repository (the canon included), file the needed ticket there with
   `spec-draft.ps1 -Project <key>`, write `Blocker: <key>:<id>` in `statusNote` (or bare on a line of its own

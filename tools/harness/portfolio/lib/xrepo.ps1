@@ -25,9 +25,9 @@ $script:PqStatusSets = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\..\
     Export-ModuleMember -Function Test-BlockerReleased
 }
 
-# The lookbehind is the closing gate's (spec_catalog/_blocker-links.ps1): a token right after a backtick or an angle
-# bracket is an example in prose, not a claim, so the dispatcher and the gate read the same tokens (rule 52, S0082).
-$script:PqXrepoTokenPattern = '(?i)(?<![`<])(?:Blocker|Блокер)\s*:\s*\**\s*([a-z](?:[a-z-][a-z0-9-]*)?):([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)'
+# The token reader is the closing gate's (spec_catalog/_blocker-links.ps1), so the dispatcher and the gate read the
+# same tokens and the same id lists (rules 9 and 52, S0082, CANONR-0525).
+. (Join-Path $PSScriptRoot '..\..\spec_catalog\_blocker-links.ps1')
 
 function Get-PqXrepoBlockers([string]$SpecText, [string]$StatusNote = '') {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -36,8 +36,9 @@ function Get-PqXrepoBlockers([string]$SpecText, [string]$StatusNote = '') {
         if (-not $src) { continue }
         if ($src.IndexOf('blocker', [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
             $src.IndexOf('блокер', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
-        foreach ($m in [regex]::Matches($src, $script:PqXrepoTokenPattern)) {
-            $pair = $m.Groups[1].Value.ToLowerInvariant() + ':' + $m.Groups[2].Value
+        foreach ($item in @(Get-BlockerTokenItems $src)) {
+            if (-not $item.Key) { continue }
+            $pair = $item.Key + ':' + $item.Id
             if ($seen.Add($pair)) { $pairs.Add($pair) }
         }
     }

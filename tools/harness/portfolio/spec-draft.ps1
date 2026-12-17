@@ -284,6 +284,28 @@ function ConvertTo-SlugFromText([string] $Text, [string[]] $ProjectKeys = @()) {
 }
 
 # The whole-project rows under the queue file's hold heading; none when the file is absent or unreadable.
+# A project's own capture-draft may take only the level words, not a grade (TASK-FLOW rule 51, amended in 0.32).
+# Its refusal (exit 2 naming -Complexity, nothing created) is answered by one rerun with the grade's band; the grade
+# stays in the reason.
+function Invoke-OwnCapture([string[]] $CaptureArgs) {
+    $out = & $pwshExe @CaptureArgs 2>&1
+    $code = $LASTEXITCODE
+    $at = [Array]::IndexOf($CaptureArgs, '-Complexity')
+    if ($code -eq 2 -and $at -ge 0 -and ($out | Out-String) -match '-Complexity\b' -and
+        $CaptureArgs[$at + 1] -match '^\s*([0-9])(\s+pinned)?\s+-\s+(\S.*?)\s*$') {
+        $grade = [int]$Matches[1]
+        $note = "grade $grade$(if ($Matches[2]) { ' pinned' })"
+        $reason = $Matches[3]
+        . (Join-Path $harness 'spec_catalog/lib/complexity-grade.ps1')
+        $retry = [string[]]$CaptureArgs.Clone()
+        $retry[$at + 1] = "$(Get-SzaComplexityBand $grade) - $reason ($note)"
+        Write-Host "spec-draft: the project's own capture-draft takes no grade - passing '$($retry[$at + 1])'"
+        $out = & $pwshExe @retry 2>&1
+        $code = $LASTEXITCODE
+    }
+    return [pscustomobject]@{ out = $out; code = $code }
+}
+
 function Get-DraftQueueHeldKeys($Registry) {
     try {
         $path = Get-PqPath -Kind queue -Override ([string](Get-Prop (Get-Prop $Registry 'paths') 'portfolioQueue' ''))
@@ -573,8 +595,9 @@ if ($isBatch) {
                             [IO.File]::WriteAllText($tmpTxt, [string]$itemObj.text, [Text.UTF8Encoding]::new($false))
                             $cArgs = @('-NoProfile', '-File', $ownCap, '-Slug', $itemObj.slug, '-TextFile', $tmpTxt, '-Priority', "$($itemObj.priority)")
                             if ($itemObj.Contains('complexity')) { $cArgs += @('-Complexity', $itemObj.complexity) }
-                            $out = & $pwshExe @cArgs 2>&1
-                            if ($LASTEXITCODE -ne 0) { Stop-Draft 1 "batch capture failed in $($grp.label): $($out | Out-String)" }
+                            $ownItem = Invoke-OwnCapture $cArgs
+                            $out = $ownItem.out
+                            if ($ownItem.code -ne 0) { Stop-Draft 1 "batch capture failed in $($grp.label): $($out | Out-String)" }
                             $foundId = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match $tIdPattern }) | Select-Object -Last 1
                             $idsOut.Add($foundId)
                         } finally {
@@ -1006,8 +1029,9 @@ try {
         if ($ApprovalSummary) { $capture += @('-ApprovalSummary', $ApprovalSummary) }
         if ($attachmentPaths.Count -and -not $attachAfter) { $capture += @('-Attach', ($attachmentPaths -join ';')) }
         if ($WhatIfPreference) { $capture += '-WhatIf' }
-        $out = & $pwshExe @capture 2>&1
-        $captureCode = $LASTEXITCODE
+        $ownRun = Invoke-OwnCapture $capture
+        $out = $ownRun.out
+        $captureCode = $ownRun.code
     }
     else {
         $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $captureScript @captureHash *>&1 }

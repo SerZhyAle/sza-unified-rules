@@ -1352,10 +1352,14 @@ Partial Class MainForm
         End If
     End Sub
 
-    Private Sub OpenProjectVsCode(r As RepoInfo)
-        LogConsole($"Opening folder in VS Code: {r.Path}")
-        Dim err = PqCli.OpenVsCode(r.Path)
-        If err IsNot Nothing Then LogConsole($"Cannot open VS Code for {r.Path}: {err}")
+    ' The start is watched for a few seconds (a failed Code.exe exits at once with a code and shows nothing), so the
+    ' wait runs off the UI thread and the verdict comes back to the console.
+    Private Async Sub OpenProjectVsCode(r As RepoInfo)
+        Dim folder = r.Path
+        LogConsole($"Opening folder in VS Code: {folder}")
+        Dim err = Await Task.Run(Function() PqCli.OpenVsCode(folder))
+        If IsDisposed Then Return
+        If err IsNot Nothing Then LogConsole($"Cannot open VS Code for {folder}: {err}")
     End Sub
 
     Private Sub OpenProjectClaudeSession(r As RepoInfo)

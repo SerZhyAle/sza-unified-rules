@@ -22,6 +22,10 @@ Public Class FormProviders
         Public Property Held As Boolean
         Public Property HoldKind As String = ""
         Public Property HoldUntil As String = ""
+        ' TASK-FLOW 0.70: the weekly reserve kept for the owner stops the robots on this provider until the week resets.
+        Public Property ReserveBlocked As Boolean
+        Public Property ReservePercent As Integer
+        Public Property ReserveUntil As String = ""
 
         Public Overrides Function ToString() As String
             Dim state As String = ""
@@ -34,6 +38,13 @@ Public Class FormProviders
                     whenText = parsed.LocalDateTime.ToString("yyyy-MM-dd HH:mm")
                 End If
                 state = If(HoldKind = "resets", $"usage limit spent, back at {whenText}", $"usage limit spent, probed again at {whenText}")
+            ElseIf ReserveBlocked Then
+                Dim parsedReserve As DateTimeOffset
+                Dim reserveWhen As String = ReserveUntil
+                If DateTimeOffset.TryParse(ReserveUntil, CultureInfo.InvariantCulture, DateTimeStyles.None, parsedReserve) Then
+                    reserveWhen = parsedReserve.LocalDateTime.ToString("yyyy-MM-dd HH:mm")
+                End If
+                state = $"weekly reserve {ReservePercent}% kept for you, robots stopped until {reserveWhen}"
             End If
             Return If(state = "", Label, $"{Label}  -  {state}")
         End Function
@@ -231,6 +242,9 @@ Public Class FormProviders
         Try
             Using doc = JsonDocument.Parse(res.Output.Trim())
                 For Each item In doc.RootElement.EnumerateArray()
+                    ' The reserve object is null for every provider but the subscription's own.
+                    Dim reserveEl As JsonElement
+                    Dim hasReserve = item.TryGetProperty("reserve", reserveEl) AndAlso reserveEl.ValueKind = JsonValueKind.Object
                     rows.Add(New ProviderRow With {
                         .Id = GetStr(item, "id"),
                         .Label = GetStr(item, "label"),
@@ -239,7 +253,10 @@ Public Class FormProviders
                         .Position = GetInt(item, "position"),
                         .Held = GetBool(item, "held"),
                         .HoldKind = GetStr(item, "holdKind"),
-                        .HoldUntil = GetStr(item, "holdUntil")
+                        .HoldUntil = GetStr(item, "holdUntil"),
+                        .ReserveBlocked = hasReserve AndAlso GetBool(reserveEl, "blocked"),
+                        .ReservePercent = If(hasReserve, GetInt(reserveEl, "percent"), 0),
+                        .ReserveUntil = If(hasReserve, GetStr(reserveEl, "until"), "")
                     })
                 Next
             End Using

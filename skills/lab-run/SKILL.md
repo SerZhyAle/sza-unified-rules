@@ -82,7 +82,10 @@ for every JSON shape.
 Run `steps` in order, then any applicable `failures` cases across the scenario's `worlds`:
 
 - **`via: novice` / `remote`:** drive through the inner exchange layer (`REMOTE-CONTROL` verbs or `device *` verbs) or
-  the outer UI driver (`adb`, UI Automation, Chrome DevTools), counting actions, screens, and questions asked.
+  the outer UI driver (`adb`, UI Automation, Chrome DevTools), counting actions, screens, and questions asked. A
+  `remote` step asks the verb with `fms-agent run <node> "<verb>" --args <json> --json` (or the Share Manager's own
+  `--device` verbs), never `ssh` into the node; a refused, missing or truncated verb is a finding filed under the
+  error loop of `OWN_PROGRAMS_FIRST.md` §8 (fms-lite / fms-web ticket or contract proposal), not worked around.
 - **`via: outer` / `observer`:** inspect logs, server state, Drive folders, or metrics without altering the novice path.
 - **Write `step-NN.json` the moment the step completes**, before starting the next step, so an interrupted or aborted run
   keeps all prior evidence intact.

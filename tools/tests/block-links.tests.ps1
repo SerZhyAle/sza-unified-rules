@@ -136,6 +136,17 @@ try {
         Assert-That ($r.output -match 'Approved was refused') "the fallback was not reported: $($r.output)"
     }
 
+    Run-Case 'one token with an id list gives every id, local and qualified (rules 9 and 52)' {
+        $probe = @'
+. (Join-Path $env:H '_profile.ps1'); . (Join-Path $env:H 'spec_catalog\_blocker-links.ps1')
+$n = "Blocker: S0001, S0002 and S0003 S0004,`nS0005. S0006 is unrelated. Blocker: rb:S0007, S0008; rc:S0009"
+(@(Get-BlockerLinks -StatusNote $n) -join ',') + '|' + (@(Get-QualifiedBlockerLinks -StatusNote $n) -join ',')
+'@
+        $env:H = $harness; $env:SZA_PROJECT_ROOT = $repoA
+        $o = (& pwsh -NoProfile -Command $probe 2>&1 | Out-String).Trim()
+        Assert-That ($o -ceq 'S0001,S0002,S0003,S0004,S0005,S0008|rb:S0007,rc:S0009') "read: $o"
+    }
+
     Run-Case 'the Depends on reader stops at the end of its line' {
         $probe = @'
 . (Join-Path $env:H '_profile.ps1'); . (Join-Path $env:H 'spec_catalog\_blocker-links.ps1')

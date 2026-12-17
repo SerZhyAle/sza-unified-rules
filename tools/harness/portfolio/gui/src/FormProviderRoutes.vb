@@ -16,12 +16,19 @@ Public Class FormProviderRoutes
     Private dgvRoutes As DataGridView
     Private dgvRaters As DataGridView
     Private numEscalate As NumericUpDown
+    Private numReserve As NumericUpDown
+    Private chkNoOpus As CheckBox
+    Private lblWeekly As Label
     Private btnApply As Button
     Private btnClose As Button
     Private lblMsg As Label
     Private _agents As New List(Of String)
     Private _escalateWasSet As Boolean
     Private _escalateLoaded As Integer = 2
+    ' TASK-FLOW 0.70: the weekly reserve and noOpus of the record 'claude'; written only when the owner changed them.
+    Private _hasClaude As Boolean
+    Private _reserveLoaded As Integer
+    Private _noOpusLoaded As Boolean
 
     ' What pq printed, for the main window's console.
     Public Property ResultText As String = ""
@@ -34,7 +41,7 @@ Public Class FormProviderRoutes
         Me.Text = "Grade Routes"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(760, 600)
+        Me.ClientSize = New Size(760, 686)
         Me.FormBorderStyle = FormBorderStyle.FixedDialog
         Me.MaximizeBox = False
         Me.MinimizeBox = False
@@ -104,15 +111,42 @@ Public Class FormProviderRoutes
             .AccessibleName = "Escalate by"
         }
 
+        Dim lblReserve As New Label With {
+            .Text = "Keep for me, % of the weekly Claude limit (0 = off):",
+            .Location = New Point(20, 526),
+            .Size = New Size(450, 24)
+        }
+        numReserve = New NumericUpDown With {
+            .Name = "numReserve",
+            .Location = New Point(480, 524),
+            .Size = New Size(70, 24),
+            .Minimum = 0,
+            .Maximum = 95,
+            .Value = 0,
+            .AccessibleName = "Keep for me, percent of the weekly Claude limit"
+        }
+        chkNoOpus = New CheckBox With {
+            .Name = "chkNoOpus",
+            .Text = "No opus for robots on the subscription (hard tickets go to the other providers)",
+            .Location = New Point(20, 554),
+            .Size = New Size(720, 24),
+            .AccessibleName = "No opus for robots on the subscription"
+        }
+        lblWeekly = New Label With {
+            .Name = "lblWeekly",
+            .Location = New Point(20, 582),
+            .Size = New Size(720, 24)
+        }
+
         lblMsg = New Label With {
-            .Location = New Point(20, 524),
+            .Location = New Point(20, 610),
             .Size = New Size(720, 26)
         }
 
         btnApply = New Button With {
             .Name = "btnRoutesApply",
             .Text = "&Apply",
-            .Location = New Point(525, 554),
+            .Location = New Point(525, 640),
             .Size = New Size(110, 34),
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .AccessibleName = "Apply routes, raters and escalate by",
@@ -123,14 +157,14 @@ Public Class FormProviderRoutes
         btnClose = New Button With {
             .Name = "btnRoutesClose",
             .Text = "Close",
-            .Location = New Point(645, 554),
+            .Location = New Point(645, 640),
             .Size = New Size(95, 34),
             .AccessibleName = "Close",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnClose.Click, Sub() Me.DialogResult = DialogResult.Cancel
 
-        Me.Controls.AddRange({lblRoutes, dgvRoutes, lblRaters, dgvRaters, lblEscalate, numEscalate, lblMsg, btnApply, btnClose})
+        Me.Controls.AddRange({lblRoutes, dgvRoutes, lblRaters, dgvRaters, lblEscalate, numEscalate, lblReserve, numReserve, chkNoOpus, lblWeekly, lblMsg, btnApply, btnClose})
         Me.CancelButton = btnClose
         ThemeService.EnableDoubleBuffering(dgvRoutes)
         ThemeService.EnableDoubleBuffering(dgvRaters)
@@ -138,8 +172,10 @@ Public Class FormProviderRoutes
         dgvRoutes.TabIndex = 0
         dgvRaters.TabIndex = 1
         numEscalate.TabIndex = 2
-        btnApply.TabIndex = 3
-        btnClose.TabIndex = 4
+        numReserve.TabIndex = 3
+        chkNoOpus.TabIndex = 4
+        btnApply.TabIndex = 5
+        btnClose.TabIndex = 6
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)
@@ -217,6 +253,16 @@ Public Class FormProviderRoutes
                 Dim setV As JsonElement
                 _escalateWasSet = root.TryGetProperty("escalateBySet", setV) AndAlso setV.ValueKind = JsonValueKind.True
                 numEscalate.Value = Math.Max(0, Math.Min(9, _escalateLoaded))
+                ' The weekly reserve and noOpus belong to the record 'claude'; without one there is no subscription to keep a share of.
+                Dim claude = agents.FirstOrDefault(Function(a) GetStr(a, "name") = "claude")
+                _hasClaude = claude.ValueKind = JsonValueKind.Object
+                _reserveLoaded = If(_hasClaude, Math.Max(0, Math.Min(95, GetInt(claude, "reservePercent", 0))), 0)
+                Dim noOpusEl As JsonElement
+                _noOpusLoaded = _hasClaude AndAlso claude.TryGetProperty("noOpus", noOpusEl) AndAlso noOpusEl.ValueKind = JsonValueKind.True
+                numReserve.Value = _reserveLoaded
+                chkNoOpus.Checked = _noOpusLoaded
+                numReserve.Enabled = _hasClaude
+                chkNoOpus.Enabled = _hasClaude
             End Using
         Catch ex As Exception
             lblMsg.ForeColor = ThemeService.Palette.StatusDanger
@@ -225,6 +271,40 @@ Public Class FormProviderRoutes
         End Try
         lblMsg.Text = ""
         btnApply.Enabled = True
+        If _hasClaude Then LoadWeekly()
+    End Sub
+
+    ' The weekly figure Claude Code reports (pq reserve -Json reads it, at most one probe in five minutes); shown beside the
+    ' setting so the owner sees what the mark is set against. Never blocks Apply and never reports an error as a figure.
+    Private Async Sub LoadWeekly()
+        lblWeekly.ForeColor = ThemeService.Palette.Accent
+        lblWeekly.Text = "Reading this week's figure.."
+        Dim res = Await PqCli.RunSilentAsync("reserve", "-Json")
+        If IsDisposed Then Return
+        If Not res.Success Then
+            lblWeekly.Text = ""
+            Return
+        End If
+        Try
+            Using doc = JsonDocument.Parse(res.Output.Trim())
+                Dim root = doc.RootElement
+                Dim unreadEl As JsonElement
+                If root.TryGetProperty("unread", unreadEl) AndAlso unreadEl.ValueKind = JsonValueKind.True Then
+                    lblWeekly.Text = $"This week: not read ({GetStr(root, "why")}); the robots are not stopped."
+                    Return
+                End If
+                Dim used = GetStr(root, "used")
+                Dim untilText = GetStr(root, "until")
+                Dim resets As DateTimeOffset
+                Dim resetsText = If(DateTimeOffset.TryParse(untilText, CultureInfo.InvariantCulture, DateTimeStyles.None, resets),
+                    resets.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), untilText)
+                Dim blockedEl As JsonElement
+                Dim blocked = root.TryGetProperty("blocked", blockedEl) AndAlso blockedEl.ValueKind = JsonValueKind.True
+                lblWeekly.Text = $"This week: {used}% used, resets {resetsText}." & If(blocked, " The robots are stopped on the subscription until then.", "")
+            End Using
+        Catch
+            lblWeekly.Text = ""
+        End Try
     End Sub
 
     Private Shared Function CellText(row As DataGridViewRow, column As String) As String
@@ -280,6 +360,16 @@ Public Class FormProviderRoutes
                 ' An unset escalateBy left at its default stays unset.
                 Dim esc = CInt(numEscalate.Value)
                 If _escalateWasSet OrElse esc <> _escalateLoaded Then w.WriteNumber("escalateBy", esc)
+                ' TASK-FLOW 0.70: only a change of the reserve or of noOpus is written, so a registry with no record 'claude'
+                ' (the dialog disables both) is never refused for them.
+                If _hasClaude AndAlso (CInt(numReserve.Value) <> _reserveLoaded OrElse chkNoOpus.Checked <> _noOpusLoaded) Then
+                    w.WriteStartObject("reserve")
+                    w.WriteStartObject("claude")
+                    w.WriteNumber("percent", CInt(numReserve.Value))
+                    w.WriteBoolean("noOpus", chkNoOpus.Checked)
+                    w.WriteEndObject()
+                    w.WriteEndObject()
+                End If
                 w.WriteEndObject()
             End Using
             Return Encoding.UTF8.GetString(ms.ToArray())

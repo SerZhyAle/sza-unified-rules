@@ -2657,7 +2657,7 @@ function Start-PqLoop {
                 # Outcome and runs.jsonl row
                 $namedPassRan = $true
                 if ($null -ne $named) {
-                    $null = Clear-PqQuarantine -Key "$repoKey`:$ticketId" -Root $root -Now $passBegan.LocalDateTime -Force
+                    $null = Clear-PqQuarantine -Key "$repoKey`:$ticketId" -Root $root -Now $passBegan -Force
                 }
                 $outcomeRes = Read-PqPassOutcome -RepoPath $repoPath -Instance "pq$slot" -TicketId $ticketId -StatusBefore $statusBefore -ChildExitCode $childRes.code -HarnessRoot $harness -JournalOffset $journalOffset
                 if ($childRes.killed) { $outcomeRes.outcome = $(if ($childRes.halted) { 'halted' } else { 'killed' }) }

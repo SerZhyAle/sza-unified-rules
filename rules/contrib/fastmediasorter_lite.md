@@ -179,6 +179,17 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   `docs/specifications/done/SPECIFICATION_SHARE_SERVER_OPTIN_INSTALL.md`). Generalizes §3 to: **a feature
   that opens a network port or needs elevation ships OFF and is enabled only by an explicit, gated,
   auditable user action.**
+- EXCEPTION (recorded 2026-12-17, canon ticket CANONR-0538; scoped to SECURITY_AND_PRIVACY §7 rule 4, "born off, dies
+  with its session"): the optional **scheduled-operations Windows service** (contract `SCHEDULED-OPERATIONS` 0.2 group J,
+  design `cyrflip:CYRFLP-0259`, build `FMSWIN-0930`) is born off and the person turns it on with one UAC step, but it outlives
+  the session by design: a due list runs with nobody signed in. The exception covers that service only, and only in a
+  non-Store, x64 copy (the Store copy has no service). It is not the Server edition's SFTP worker, which never hosts
+  operations. Every other part of rule 4 and of the §7 inventory holds: it opens no listening port and makes no
+  connection of its own, runs only as the person's own account (never LocalSystem, LocalService, NetworkService, a
+  virtual account or an S4U logon), follows the Share Manager's own on/off switch for scheduled operations (turning it
+  off stops the service), and the person removes it with no UAC. The network-surface inventory carries one row for it:
+  off by default; turned on by the person with one UAC step; lives until removed; what leaves is the operation's own
+  transfers (evidence: `cyrflip:CYRFLP-0259` design.md sections 5, 6 and 8).
 
 ### REPOSITORY_LAYOUT.md
 - CORRECT/refine (**a vendored sidecar may be COMMITTED, not only gitignored**): the "Built binaries"

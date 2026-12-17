@@ -228,6 +228,9 @@ Assert-Case 'FindWindow user32 P/Invoke'      $ownPat (Json 'pwsh -Command "Add-
 Assert-Case 'MainWindowHandle query'          $ownPat (Json 'pwsh -Command "$p.MainWindowHandle"') 'match'
 Assert-Case 'System.Windows.Automation'       $ownPat (Json 'pwsh -Command "[System.Windows.Automation.AutomationElement]::RootElement"') 'match'
 Assert-Case 'ffmpeg gdigrab capture'          $ownPat (Json 'ffmpeg -f gdigrab -i desktop out.mp4') 'match'
+Assert-Case 'ssh to another PC'               $ownPat (Json 'ssh SZAMEDIA type a.log') 'match'
+Assert-Case 'scp from another PC'             $ownPat (Json 'scp SZAMEDIA:a.log temp/') 'match'
+Assert-Case 'Invoke-Command remote session'   $ownPat (Json 'pwsh -Command "Invoke-Command -ComputerName SZAMEDIA {1}"') 'match'
 
 Write-Host '--- nudge-own-programs pre-filter (must SKIP: ordinary commands) ---'
 Assert-Case 'git status'                      $ownPat (Json 'git status') 'nomatch'
@@ -236,6 +239,7 @@ Assert-Case 'filedo copy'                     $ownPat (Json 'filedo copy src dst
 Assert-Case 'filedo query system'             $ownPat (Json 'filedo query system --json') 'nomatch'
 Assert-Case 'CyrFlip screenshot window'       $ownPat (Json 'CyrFlip.exe screenshot window --window-title Demo --out a.png') 'nomatch'
 Assert-Case 'pwsh check-rules script'         $ownPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
+Assert-Case 'fms-agent run'                   $ownPat (Json 'fms-agent run SZAMEDIA device status --json') 'nomatch'
 
 Write-Host ''
 if ($failures -gt 0) {

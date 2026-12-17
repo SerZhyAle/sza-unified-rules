@@ -29,6 +29,10 @@ function Write-PqBriefProviders($Registry) {
             $event = if ($provider.holdKind -ceq 'resets') { 'reset' } else { 'next probe' }
             "limit reached ($event $at)"
         }
+        elseif ($null -ne $provider.reserve -and $provider.reserve.blocked) {
+            # TASK-FLOW 0.70: the owner's weekly reserve keeps the robots off the subscription until the week resets.
+            "weekly reserve $($provider.reserve.percent)% kept for the owner (robots stopped until $(([DateTimeOffset]$provider.reserve.until).ToString('yyyy-MM-dd HH:mm zzz')))"
+        }
         elseif (-not $provider.position) { 'off' }
         elseif ($provider.cliFound) { 'ready' }
         else { 'CLI unavailable' }

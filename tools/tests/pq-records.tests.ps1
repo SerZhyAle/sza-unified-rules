@@ -337,6 +337,27 @@ try {
     finally {
         $script:PqOfferTailBytes = $savedTail
     }
+
+    # ---- 10. a named pass reaches its outcome (CANONR-0533) ----
+    # The named-pass block of the loop took .LocalDateTime from a plain [DateTime] ($passBegan = [DateTime]::Now). The property
+    # exists on [DateTimeOffset] only, so under strict mode the turn threw before Read-PqPassOutcome and the ticket was dropped.
+    # The loop is not run here: its syntax tree is read, and the call the loop makes is made with a plain [DateTime].
+    $loopAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $pqLib 'loop.ps1'), [ref]$tokens, [ref]$errors)
+    Assert-Equal @($errors).Count 0 'named pass: loop.ps1 parses'
+    $plainDate = '^(\[(?:System\.)?DateTime\]::(?:Now|Today|UtcNow)\b|Get-Date\b)'
+    $misuse = [Collections.Generic.List[string]]::new()
+    foreach ($m in $loopAst.FindAll({ param($n) $n -is [Management.Automation.Language.MemberExpressionAst] -and $n.Member -is [Management.Automation.Language.StringConstantExpressionAst] -and $n.Member.Value -ceq 'LocalDateTime' -and $n.Expression -is [Management.Automation.Language.VariableExpressionAst] }, $true)) {
+        $scope = $m.Parent
+        while ($null -ne $scope -and $scope -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $scope = $scope.Parent }
+        if ($null -eq $scope) { $scope = $loopAst }
+        $name = $m.Expression.VariablePath.UserPath
+        $plain = @($scope.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -ceq $name -and $n.Right.Extent.Text -match $plainDate }, $true))
+        if ($plain.Count -gt 0) { $misuse.Add("`$$name.LocalDateTime at line $($m.Extent.StartLineNumber)") }
+    }
+    Assert-Equal ($misuse -join '; ') '' 'named pass: loop.ps1 takes no LocalDateTime from a variable holding a plain [DateTime]'
+    $passBegan = [DateTime]::Now
+    $namedClear = Clear-PqQuarantine -Key 'demo:S0033' -Root $portfolio -Now $passBegan -Force
+    Assert-Equal ($null -ne $namedClear) $true 'named pass: Clear-PqQuarantine takes the pass start as the plain [DateTime] the loop holds'
 }
 catch {
     $script:failed++

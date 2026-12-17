@@ -82,6 +82,10 @@ folder being parsed as YAML.
 5. Line endings: `git ls-files --eol -- manifests/<letter>/<Publisher>/<Pkg>/<ver>/*`.
    Bad is `i/mixed w/mixed attr/text=auto`; good is `i/mixed w/crlf attr/text=auto`.
 6. Grep every substituted `ReleaseNotes` value for `': '` before validating - see the colon-space trap below.
+7. Live URLs: `pwsh -NoProfile -File <root>/tools/Winget-Preflight.ps1 -ManifestDir <yaml-only dir> [-PagesRepo <owner/site>]`.
+   Every `*Url` (homepage, privacy, support, license, release notes, installer) must answer 200, and a site
+   published by an Actions workflow must have Pages `build_type` `workflow`. Exit 1 stops the submission:
+   winget-pkgs URL validation rejects a dead landing (CyrFlip PR#508866, three `privacy.html` pages at 404).
 
 For an Inno shape, additionally run
 `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER` and confirm exit 0 plus an ARP entry

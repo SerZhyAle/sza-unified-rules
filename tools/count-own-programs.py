@@ -88,6 +88,7 @@ def load_families_config(path):
             "headRegexes": head_regexes,
             "conditionals": conditionals,
             "extraRegexes": extra_regexes,
+            "excludeRx": re.compile(fam["bypassExcludeRegex"]) if fam.get("bypassExcludeRegex") else None,
         }
 
     reason_pat = data.get("fallbackReasonPattern")
@@ -263,6 +264,8 @@ def classify_command(cmd, cfg):
                         break
             if not matched:
                 matched = any(rx.search(cmd) for rx in spec["extraRegexes"])
+            if matched and spec.get("excludeRx") is not None and spec["excludeRx"].search(cmd):
+                matched = False
             if matched:
                 bypass.add(kind)
     return own, bypass

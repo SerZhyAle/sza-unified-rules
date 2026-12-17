@@ -296,6 +296,7 @@ param(
 . (Join-Path $PSScriptRoot '_context-handoff.ps1')
 . (Join-Path $PSScriptRoot '_idle-stall.ps1')
 . (Join-Path $PSScriptRoot '_instance-settings.ps1')
+. (Join-Path $PSScriptRoot '_lean-plugins.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\lib\complexity-grade.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
 # The portfolio dispatcher sets this in the pass's environment rather than passing the switch, so a runner stand-in
@@ -308,6 +309,11 @@ if ($env:SZA_PQ_EXIT_ON_LIMIT -ceq '1') { $ExitOnLimit = $true }
 # tools whose instructions bloat every session start, and FORCE_PROMPT_CACHING_5M=1 in the child's
 # environment alone. Off, or a CLI that names none of them, no trial controls are added.
 $trialContext = ($env:SZA_PQ_TRIAL_CONTEXT -ceq '1')
+# CANONR-0536's lean plugin set, off by default and independent of the trial above: the same kind of switch, set in
+# the environment the runner itself runs in. On it, a child started through the Claude Code CLI launches with a
+# settings overlay (--settings <file>, written beside its run log) that turns off every installed plugin but the
+# canon's, the account's synced skills and the chart skill - the owner's own sessions never read the overlay.
+$leanPlugins = ($env:SZA_PQ_LEAN_PLUGINS -ceq '1')
 
 if ($Help) {
     Show-SzaHelp $PSCommandPath
@@ -1392,6 +1398,9 @@ Write-Host ("  limit hold     : {0}" -f $limitHoldPath)
 if ($trialContext) {
     Write-Host '  trial context  : ON (S0041) - Claude only: strict MCP plus the repository .mcp.json, no Workflow/ScheduleWakeup/ReportFindings, 5-minute caching; flags require CLI support' -ForegroundColor Magenta
 }
+if ($leanPlugins) {
+    Write-Host '  lean plugins   : ON (CANONR-0536) - Claude Code CLI children: every plugin but the canon''s, the synced account skills and the chart skill are off; needs --settings in the CLI' -ForegroundColor Magenta
+}
 Write-Host ''
 
 if ($DryRun) {
@@ -1746,6 +1755,39 @@ while ($true) {
             if (Test-ChildHelpLists '--disallowedTools') {
                 $denied = if ($Parallel) { @('ScheduleWakeup', 'ReportFindings') } else { @('Workflow', 'ScheduleWakeup', 'ReportFindings') }
                 $childArgs += @('--disallowedTools') + $denied
+            }
+        }
+
+        # CANONR-0536: the lean plugin set. Every Claude Code CLI child (the provider is not asked: claude, claude-api
+        # and zai all re-read the same plugin list on each request) starts with an overlay that turns the owner's
+        # other plugins and skills off. Added only on the CLI's own say-so (--help lists --settings), never beside a
+        # --settings the template already names (the CLI takes the flag once, and the template's owner wins), and
+        # fail-soft: no overlay, no change to the launch. The overlay is a file in the run folder, named by ticket, so
+        # a pass's log folder shows exactly what the child was told.
+        if ($leanPlugins -and $isClaudeCli) {
+            $leanTemplateHasSettings = ([array]::IndexOf($childArgs, '--settings') -ge 0) -or (@($childArgs -cmatch '^--settings=').Count -gt 0)
+            if ($leanTemplateHasSettings) {
+                Write-Host "  lean plugins   : the argument template already names --settings; the child keeps the owner's plugins" -ForegroundColor Yellow
+            }
+            elseif (-not (Test-ChildHelpLists '--settings')) {
+                Write-Host "  lean plugins   : the CLI's --help does not list --settings; the child keeps the owner's plugins" -ForegroundColor Yellow
+            }
+            else {
+                $lean = New-LeanPassSettings -ClaudePath $claude -WorkingDirectory $RepoRoot
+                if ($null -eq $lean) {
+                    Write-Host "  lean plugins   : the CLI listed no plugin to turn off (or could not list them); the child keeps the owner's plugins" -ForegroundColor Yellow
+                }
+                else {
+                    try {
+                        [void][System.IO.Directory]::CreateDirectory($runDir)
+                        $leanFile = Join-Path $runDir ("{0}.lean-settings.json" -f $id)
+                        [System.IO.File]::WriteAllText($leanFile, [string]$lean.json, [System.Text.UTF8Encoding]::new($false))
+                        $childArgs += @('--settings', $leanFile)
+                        Write-Host ("  lean plugins   : {0} plugin(s) and {1} skill(s) off for {2} -> {3}" -f $lean.plugins, $lean.skills, $id, $leanFile) -ForegroundColor DarkGray
+                    } catch {
+                        Write-Host ("  lean plugins   : the overlay could not be written ({0}); the child keeps the owner's plugins" -f $_.Exception.Message) -ForegroundColor Yellow
+                    }
+                }
             }
         }
 

@@ -65,7 +65,7 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Picture work | `CyrFlip.exe picture compare\|info\|crop\|shrink\|sheet\|find-text\|annotate` | Reads or writes picture files |
 | Windows settings | `CyrFlip.exe device volume-get\|volume-set\|brightness-set\|keep-awake`, `screen list\|look\|restore`, `cursor restore` | `screen look` is temporary (1-240 min); `device lock\|sleep\|restart\|shutdown` are power actions (§1) |
 | Send to another device | `FastMediaSorterCompanion.exe exchange devices`, `file send --device <name> --file <path> [--wait]`, `clipboard send\|get` | Same pipe rule as the other Share Manager rows; sending needs the owner's switch |
-| Remote devices | `node <agent-client>/cli.js status\|targets\|commands\|run` | Works once enrolled with the owner's pairing code; also available as an MCP server (see §5) |
+| Remote devices | `fms-agent status\|devices\|commands [<device>]\|run <device> "<verb>" --args <json> [--out <file>] --json` (`node <agent-client>/cli.js ..`) | Works once enrolled with the owner's pairing code; also an MCP server (§5); recipes in §8 |
 
 To see every registered product's commands and operation families across the portfolio, run
 `tools/harness/portfolio/app-commands-list.ps1` (see the [app-commands](../skills/app-commands/SKILL.md) skill).
@@ -96,7 +96,7 @@ an unexpected exit code, malformed JSON, a process-vs-JSON `exitCode` mismatch, 
 path/quoting trap, usability friction. Finish the step natively first or right after; never wait for the fix.
 
 - Look for an open ticket in that product's queue (`filedo`, `cyrflip`, `fms-lite` for the Share Manager and the
-  exchange client) before filing. One exists: raise the count in the gap list and file nothing.
+  exchange client, `fms-web` for the agent client and the server) before filing. One exists: raise the count in the gap list and file nothing.
 - A **defect** (regression, JSON or exit-code bug, such as `nohist` rejected) is a `Draft` bugfix ticket
   (`spec-draft.ps1 -Project <key>`) with the exact command, observed output and recommended fix.
 - A **missing capability** is a descriptive specification parked for owner approval
@@ -122,9 +122,9 @@ support MCP can additionally connect the agent-client as a stdio MCP server once
 ```json
 {
   "mcpServers": {
-    "sza-agent-client": {
-      "command": "node",
-      "args": ["<path-to-agent-client>/mcp-server.js"]
+    "fms-agent": {
+      "command": "fms-agent",
+      "args": ["mcp"]
     }
   }
 }
@@ -133,7 +133,8 @@ support MCP can additionally connect the agent-client as a stdio MCP server once
 ## 6. Measuring compliance and reminders
 
 - **Reminder hook:** `hooks/nudge-own-programs.ps1` reads [own-programs-families.json](../tools/own-programs-families.json)
-  and emits a non-blocking one-line reminder on Bash calls matching a covered FileDO or CyrFlip family.
+  and emits a non-blocking one-line reminder on Bash calls matching a covered FileDO or CyrFlip family, or
+  reaching another machine by `ssh`, `scp` or a PowerShell remote session (stage, lab and git hosts stay quiet).
   It never refuses a command (escape hatch: `SZA_HOOKS_OFF=1` or `SZA_NO_OWN_PROGRAMS_NUDGE=1`).
 - **Count across agents and report to portfolio status:** run `python tools/count-own-programs.py --days 7`
   (or `--since YYYY-MM-DD`, `--placebo-split`, `--baseline <json>`, `--write-portfolio`, `--json`) to report
@@ -164,3 +165,34 @@ answering from a locked screen stays off unless the owner enables it), two bound
    - Unattended ticket robots (`pq` and headless queue passes) must not call phone-ask until after a month of
      real-world experience and an explicit owner go; unattended passes continue to park owner-only choices in
      `BlockQuestions` for `/spec-quiz`.
+
+## 8. Another of the owner's devices
+
+A step on another PC or phone of the owner (by its exchange name, such as `SZAMEDIA`) goes through the exchange
+server, never `ssh`, a remote shell or an ad-hoc copy script; test tooling for the stage machine and lab nodes stays.
+The installed builds' `commands --json` (and `fms-agent commands <device>` for what a device accepts remotely) are
+the command set; what exists today:
+
+- **Share Manager** (`FastMediaSorterCompanion.exe .. --json | Out-String`): `exchange status|devices|ask|ask-cancel`,
+  `file send|queue|cancel`, `share add|list|remove`, `clipboard send|get`, `schedule list|add|remove|run|history`
+  and `schedule remote-places|remote-list|remote-save|remote-delete|remote-run|remote-history --device <name>`,
+  `device status|volume-get|volume-set|media-control|lock|screen-off|keep-awake|brightness-set|notify|ring|screenshot|sleep|hibernate|power-cancel|restart|shutdown|exec`, `setup status`.
+- **Viewer** (`FastMediaSorter_LITE.exe`, no window needed): `picture info|crop|resize|sheet|compare`,
+  `resource list`, `page status|open`, `screenshot window`, the same `device` set above.
+- **Agent client** (`fms-agent`, or its MCP server): `run <device> "<verb>" --args <json> [--out <file>]` asks a verb
+  of the remote copy under the grants the owner set there; `devices` shows who is reachable and what is allowed.
+
+Two recipes:
+
+1. **Fetch a file (a program log) from `SZAMEDIA`.** `fms-agent devices --json`, then
+   `fms-agent run SZAMEDIA "device exec" --args '{"command":"FastMediaSorterCompanion.exe file send --device <this PC> --file <path> --wait --json"}' --json`
+   so the far side sends the file here end to end sealed; for a short text,
+   `--args '{"command":"type <path>"}' --out <file>` answers it directly. `device exec` needs the owner's `runs-code`
+   grant on that PC; its answer is cut at 65,536 bytes (`truncated: true`).
+2. **Share a folder (`mp3`) on `SZAMEDIA` for all devices.** `fms-agent run SZAMEDIA "share add" --args '{"folder":"D:\\mp3"}' --json`;
+   the PC asks its person once (remote confirm `device`), then `share list` there shows it published.
+
+Errors and missing verbs follow §4, with two more destinations: a gap in a shared wire shape or verb set
+(`APP-COMMANDS`, `REMOTE-CONTROL`, `DEVICE-EXCHANGE`) is also a contract proposal through the catalog, and a refusal
+because a grant is missing is reported to the owner, never granted (§1 item 3). Known gaps: no direct remote
+file-pull verb (`file send` acts only on local files) and the `device exec` answer cap. Phone-ask keeps §7.

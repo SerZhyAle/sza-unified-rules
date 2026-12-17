@@ -109,6 +109,7 @@ The self-audit is a separate static pass against the spec's contract. Keep the s
 - **`Verified` requires an executed check (`TASK-FLOW` 0.48):** at least one `exit 0` line under `### Checks run` and zero open `RELEASE` items; otherwise set `Implemented` (`Implemented (unrun checks: <n>)`).
 - **No open `MANUAL` item under `Verified`:** wait in `BlockNeedUserTest` (with `**Device check:**` naming the owner-only step) or `Partial` until human closure and re-audit.
 - **Entry precondition:** headline user-visible behaviour must work end to end before `Implemented` / `BlockNeedUserTest`.
+- **No ownerless lockstep step:** an unexecuted step that must happen together with a push is a ticket or a `DO:` line, never a deploy note in a closing ticket ([DEVELOPMENT.md](../../rules/DEVELOPMENT.md)).
 - **Relocation (`TASK-FLOW` rule 70):** closing moves relocate the spec into `PLAN/DONE` or `PLAN/archive`; finish all spec edits before calling `update.ps1`, then resolve paths from the ledger row.
 - **Probe-invariant sweep:** grep and delete every ticket-id probe line idempotently whenever leaving `BlockNeedUserTest` (including cancel/archive).
 

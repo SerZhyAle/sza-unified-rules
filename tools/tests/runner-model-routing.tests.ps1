@@ -16,6 +16,10 @@
          disabled, it adds nothing.
       5. pq doctor lists the workable tickets with no recognised level and excludes closed, blocked
          and declared tickets, without changing any ticket.
+      6. CANONR-0536, the lean plugin set (SZA_PQ_LEAN_PLUGINS=1): a child started through the Claude Code
+         CLI carries `--settings <overlay>` that turns the other plugins, the synced account skills and
+         the chart skill off and names neither the canon plugin nor a built-in one; off, or beside a
+         template that names its own --settings, no overlay; independent of the context trial.
 
     Scratch projects are built with the scaffold, the runner is launched against a fake CLI whose
     --help lists the flags the real one does, and every assertion reads the run journal or the args
@@ -61,11 +65,23 @@ if "%~1"=="--help" (
   echo   --strict-mcp-config                 Only use MCP servers from --mcp-config
   echo   --disallowedTools, --disallowed-tools ^<tools...^>
   echo   --append-system-prompt ^<prompt^>     Append a system prompt
+  echo   --settings ^<file-or-json^>           Settings file or JSON string to load more settings from
+  exit /b 0
+)
+if "%~1"=="plugin" (
+  type "%~dp0plugins.json"
   exit /b 0
 )
 pwsh -NoProfile -File "%~dp0fake-child.ps1" %*
 exit /b %ERRORLEVEL%
 '@
+
+$fakePlugins = @(
+    @{ id = 'sza@sza-unified-rules'; enabled = $true },
+    @{ id = 'engineering@synced'; enabled = $true },
+    @{ id = 'productivity@synced'; enabled = $true },
+    @{ id = 'cc-plugin-privacy@builtin'; enabled = $true }
+) | ConvertTo-Json -Compress
 
 # The fake child records the vector and the trial environment, then exits. It moves nothing: the
 # routing assertions read the journal row, not the ticket's progress.
@@ -98,6 +114,8 @@ function New-TestProject([string]$Name, [switch]$WithMcp) {
     } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $root '.sza-canon.json') -Encoding utf8
     $fakeChild.Replace('__ROOT__', $root) | Set-Content (Join-Path $root 'fake-child.ps1') -Encoding utf8
     $fakeCli | Set-Content (Join-Path $root 'claude.cmd') -Encoding ascii
+    # What `claude plugin list --json` answers: the canon's plugin, the owner's other plugins, a built-in one.
+    $fakePlugins | Set-Content (Join-Path $root 'plugins.json') -Encoding utf8
     if ($WithMcp) {
         # The repository's own MCP declaration - the one configuration the trial must keep usable.
         @{ mcpServers = @{ maestro = @{ type = 'stdio'; command = 'cmd'; args = @('/c', 'maestro.bat', 'mcp') } } } |
@@ -362,6 +380,88 @@ try {
         Assert-That ($a.args -notmatch '--strict-mcp-config|--disallowedTools|--mcp-config') "trial flags reached another provider: $($a.args)"
         Assert-That ($a.caching -eq '') 'trial caching reached another provider'
         Assert-That ($a.args -match '--effort low') "the provider's effort changed: $($a.args)"
+    }
+
+    # =============================================================================================
+    # D2. CANONR-0536, the lean plugin set: on, a Claude Code CLI child carries a settings overlay that
+    #     turns the owner's other plugins and synced skills off; off, or beside a template that names
+    #     its own --settings, it carries none. The switch is independent of the context trial.
+    # =============================================================================================
+    function New-LeanConfigDir([string]$Name) {
+        $cfg = Join-Path $scratch $Name
+        New-Item -ItemType Directory -Force -Path (Join-Path $cfg 'skills/synced/bucket/docx') | Out-Null
+        Set-Content -LiteralPath (Join-Path $cfg 'skills/synced/bucket/docx/SKILL.md') -Value "---`nname: docx`n---`n" -Encoding utf8
+        return $cfg
+    }
+    function Get-LeanOverlay([string]$ArgsText) {
+        $m = [regex]::Match($ArgsText, '--settings (\S+\.lean-settings\.json)')
+        Assert-That $m.Success "no --settings overlay in the vector: $ArgsText"
+        $file = $m.Groups[1].Value
+        Assert-That (Test-Path -LiteralPath $file -PathType Leaf) "the overlay file is not on disk: $file"
+        return (Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable)
+    }
+
+    Test-Case 'lean on: the child carries an overlay that turns the other plugins and synced skills off, the canon stays' {
+        $p = New-TestProject 'p-lean-on'
+        $id = Add-Ticket $p 'task-lean-on'
+        Remove-ComplexityLine $p $id
+        $cfg = New-LeanConfigDir 'cfg-lean-on'
+        $r = Invoke-Runner $p @($id) @('-ModelPolicy', 'shape') @{ SZA_PQ_LEAN_PLUGINS = '1'; CLAUDE_CONFIG_DIR = $cfg }
+        Assert-That ($r.code -eq 0) "the runner exited $($r.code): $($r.output)"
+        $a = Get-ChildArgs $p $id
+        $doc = Get-LeanOverlay $a.args
+        Assert-That ($doc.enabledPlugins['engineering@synced'] -eq $false -and $doc.enabledPlugins['productivity@synced'] -eq $false) "the other plugins are not off: $($doc.enabledPlugins.Keys -join ', ')"
+        Assert-That (-not $doc.enabledPlugins.ContainsKey('sza@sza-unified-rules')) 'the canon plugin was turned off'
+        Assert-That (-not $doc.enabledPlugins.ContainsKey('cc-plugin-privacy@builtin')) 'a built-in plugin was named'
+        Assert-That ($doc.skillOverrides['anthropic-skills:docx'] -ceq 'off' -and $doc.skillOverrides['dataviz'] -ceq 'off') "the skills are not off: $($doc.skillOverrides.Keys -join ', ')"
+        Assert-That ($a.args -match '--model sonnet --effort xhigh') "the routing changed with the switch: $($a.args)"
+        Assert-That ($a.args -notmatch '--strict-mcp-config|--disallowedTools') 'the context trial flags came in without the trial'
+        Assert-That ($a.caching -eq '') "the caching variable reached the child without the trial: '$($a.caching)'"
+    }
+
+    Test-Case 'lean off (the default): the launch carries no overlay' {
+        $p = New-TestProject 'p-lean-off'
+        $id = Add-Ticket $p 'task-lean-off'
+        Remove-ComplexityLine $p $id
+        $r = Invoke-Runner $p @($id) @('-ModelPolicy', 'shape')
+        Assert-That ($r.code -eq 0) "the runner exited $($r.code): $($r.output)"
+        $a = Get-ChildArgs $p $id
+        Assert-That ($a.args -notmatch '--settings') "an overlay appeared with the switch off: $($a.args)"
+        Assert-That (@(Get-ChildItem -LiteralPath (Join-Path $p 'temp/spec-queue') -Filter '*.lean-settings.json' -ErrorAction SilentlyContinue).Count -eq 0) 'an overlay file was written with the switch off'
+    }
+
+    Test-Case 'lean on beside the trial and another Claude Code provider: both apply, and each stays independent' {
+        $p = New-TestProject 'p-lean-provider' -WithMcp
+        $id = Add-Ticket $p 'task-lean-provider'
+        $record = [ordered]@{ name = 'zai'; command = (Join-Path $p 'claude.cmd'); argsTemplate = $defaultTemplate; effort = 'low' }
+        $r = Invoke-Runner $p @($id) @('-ModelPolicy', 'fixed', '-Model', 'sonnet', '-AgentJson', ($record | ConvertTo-Json -Compress -Depth 8)) @{ SZA_PQ_LEAN_PLUGINS = '1'; CLAUDE_CONFIG_DIR = (New-LeanConfigDir 'cfg-lean-provider') }
+        Assert-That ($r.code -eq 0) "the runner exited $($r.code): $($r.output)"
+        $a = Get-ChildArgs $p $id
+        $doc = Get-LeanOverlay $a.args
+        Assert-That ($doc.enabledPlugins['engineering@synced'] -eq $false) 'the lean overlay did not reach a provider that goes through the Claude Code CLI'
+        Assert-That ($a.args -notmatch '--strict-mcp-config|--disallowedTools|--mcp-config') "the context trial reached another provider: $($a.args)"
+        Assert-That ($a.args -match '--effort low') "the provider's effort changed: $($a.args)"
+
+        $p2 = New-TestProject 'p-lean-trial' -WithMcp
+        $id2 = Add-Ticket $p2 'task-lean-trial'
+        Remove-ComplexityLine $p2 $id2
+        $r = Invoke-Runner $p2 @($id2) @('-ModelPolicy', 'shape') @{ SZA_PQ_LEAN_PLUGINS = '1'; SZA_PQ_TRIAL_CONTEXT = '1'; CLAUDE_CONFIG_DIR = (New-LeanConfigDir 'cfg-lean-trial') }
+        Assert-That ($r.code -eq 0) "the runner exited $($r.code): $($r.output)"
+        $b = Get-ChildArgs $p2 $id2
+        [void](Get-LeanOverlay $b.args)
+        Assert-That ($b.args -match '--strict-mcp-config' -and $b.args -match '--disallowedTools') "the trial flags are missing beside the lean overlay: $($b.args)"
+        Assert-That ($b.caching -eq '1') 'the trial caching variable is missing beside the lean overlay'
+    }
+
+    Test-Case 'lean on: a template that names its own --settings keeps it and gets no overlay' {
+        $p = New-TestProject 'p-lean-own-settings'
+        $id = Add-Ticket $p 'task-lean-own'
+        $record = [ordered]@{ name = 'claude'; command = (Join-Path $p 'claude.cmd'); argsTemplate = ($defaultTemplate + @('--settings', 'own.json')); effort = 'low' }
+        $r = Invoke-Runner $p @($id) @('-ModelPolicy', 'fixed', '-Model', 'sonnet', '-AgentJson', ($record | ConvertTo-Json -Compress -Depth 8)) @{ SZA_PQ_LEAN_PLUGINS = '1' }
+        Assert-That ($r.code -eq 0) "the runner exited $($r.code): $($r.output)"
+        $a = Get-ChildArgs $p $id
+        Assert-That ($a.args -match '--settings own\.json') "the template's own --settings is gone: $($a.args)"
+        Assert-That ($a.args -notmatch 'lean-settings') "an overlay was added beside the template's own --settings: $($a.args)"
     }
 
     Test-Case 'the default and tiered policies keep their meanings' {

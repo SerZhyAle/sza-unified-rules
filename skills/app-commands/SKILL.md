@@ -1,6 +1,6 @@
 ---
 name: app-commands
-description: 'Discover and run a product CLI before driving windows or scripting. Triggers: list commands, «какие команды есть у программы», «не кликай по окнам».'
+description: 'Discover and run a product CLI, also on another of the owner''s devices via the exchange server. Triggers: list commands, «какие команды есть у программы», «достань файл с SZAMEDIA», «расшарь папку».'
 ---
 
 # Use a product's commands
@@ -60,6 +60,21 @@ Android app): the lister shows its verbs, but there is no `docs/CLI.md` to read 
 machine. Another device of the account asks those verbs through `REMOTE-CONTROL` (rules 6 to 11), under the
 grants the person set on the target.
 
+## On another of the owner's devices
+
+A request about another PC or phone of the owner (by its exchange name, such as `SZAMEDIA`) - fetch a log from
+it, share a folder there, read its state - goes through the exchange server, not `ssh`, a remote shell or a copy
+script ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §8 lists the commands and both recipes).
+
+1. `fms-agent devices --json` - is the device online, and which command classes did its owner allow this agent.
+2. `fms-agent commands <device> --json` - the verbs that copy accepts remotely; the device's answer wins over any
+   manifest in a repository.
+3. `fms-agent run <device> "<verb>" --args <json> [--out <file>] --json` - one verb; long or picture answers go to
+   `--out`. A file comes back by asking the far side to `file send` it here (`"device exec"`, needs the `runs-code`
+   grant); a folder is shared by `"share add"`, which the far PC confirms once.
+4. Read the verdict: `not-permitted`, `declined`, `unavailable` and `unsupported` are reported to the owner with
+   the setting the client names; never change grants or switches yourself, and never retry through `ssh`.
+
 ## Execute
 
 - The running product wins when it disagrees with the repository manifest. `commands --json` reports
@@ -76,4 +91,7 @@ grants the person set on the target.
   process-vs-JSON `exitCode` mismatch, missing flag, path/quoting trap, or usability friction, log the exact
   command and output to `~/.claude/memory/own-programs-gaps.md`, recommend a concrete fix, and file a ticket
   on first sight after dedup (`spec-draft.ps1 -Project <key> -AwaitApproval` for a missing capability, or `Draft`
-  for a CLI defect; see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
+  for a CLI defect; see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4). Exchange commands go to
+  the `fms-lite` queue (Share Manager, viewer) or `fms-web` (agent client, server); a missing remote verb or a
+  limit of the shared wire shape (today: no direct remote file pull, the `device exec` answer cap) is also a
+  contract proposal for `APP-COMMANDS`, `REMOTE-CONTROL` or `DEVICE-EXCHANGE`. Never work around it silently.

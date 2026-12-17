@@ -12,7 +12,7 @@
     },
     "fms_share_manager": {
       "label": "Fast Media Sorter Share Manager",
-      "leaves": ["fastmediasortercompanion"]
+      "leaves": ["fastmediasortercompanion", "fms-agent", "fms-agent.cmd"]
     }
   },
   "uiSkipHeads": [
@@ -250,8 +250,20 @@
     {
       "id": "exchange_schedule",
       "program": "fms_share_manager",
-      "ownPattern": "(?i)(?:\\bfastmediasortercompanion(?:\\.exe)?\\b|\\bagent-client[\\\\/]+cli\\.js\\b)",
-      "hookHint": null
+      "ownPattern": "(?i)(?:\\bfastmediasortercompanion(?:\\.exe)?\\b|\\bagent-client[\\\\/]+cli\\.js\\b|\\bfms-agent(?:\\.cmd)?\\s)",
+      "bypassHeads": ["ssh", "scp", "sftp", "enter-pssession", "new-pssession"],
+      "bypassConditional": [
+        {
+          "heads": ["invoke-command", "icm"],
+          "regex": "(?i)(?:^|\\s)-(?:computername|cn|session|hostname|vmname)\\b"
+        },
+        {
+          "heads": ["copy-item", "cpi"],
+          "regex": "(?i)(?:^|\\s)-(?:tosession|fromsession)\\b"
+        }
+      ],
+      "bypassExcludeRegex": "(?i)(?:\\bstag(?:e|ing)\\b|\\blab(?:\\b|-)|\\bgit@|github\\.com|gitlab\\.com|\\blocalhost\\b|\\b127\\.0\\.0\\.1\\b|(?:^|\\s)-(?:V|-help)(?:\\s|$))",
+      "hookHint": "another of the owner's devices: 'fms-agent run <device> \"<verb>\" --args <json> --json' (agent-client) or 'FastMediaSorterCompanion.exe exchange devices|file send|share add .. --json | Out-String'"
     },
     {
       "id": "file_ops",

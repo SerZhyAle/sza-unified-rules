@@ -57,6 +57,14 @@
                                                    (agent -> rows, [] removes), raters ([] removes) and escalateBy
                                                    (null removes): only the keys it names, the rest of every record
                                                    kept, refused whole when the registry check fails
+    pq reserve [<percent>] [-NoOpus on|off] [-Json]
+                                                   the share of the weekly Claude limit kept for the owner (TASK-FLOW 0.70):
+                                                   bare, print the setting, the weekly figure Claude Code reports and whether
+                                                   the robots are stopped on the subscription; <percent> (0-95, 0 = off)
+                                                   sets it - the robots stop taking new passes on the subscription once
+                                                   the week is 100 minus <percent> used, and return at its reset; -NoOpus on
+                                                   keeps the opus routes away from the subscription's robots. Both are off
+                                                   by default; the other providers are never touched
     pq doctor [-All]                                check the enabled repositories (all with -All); writes nothing
     pq start [-Drain] [-MaxTickets <n>] [-Until <time>] [-Ticket <key:id> | -Repo <key>]
                                                    run one worker; wait when empty, or exit with -Drain; -Until
@@ -158,6 +166,7 @@ param(
     [string]$Release,
     [switch]$Settings,
     [string]$Apply,
+    [string]$NoOpus,
     [ValidateSet('', 'drain', 'pass', 'halt', 'kill')][string]$Level = '',
     [ValidateRange(0, [int]::MaxValue)][int]$Worker = 0,
     [string]$Agent,
@@ -410,6 +419,40 @@ function Invoke-PqRank {
     return 0
 }
 
+# TASK-FLOW 0.70 (CANONR-0535): the share of the weekly Claude limit kept for the owner, and no opus on the subscription.
+# Reads or writes the two keys of the agent record `claude` through Set-PqAgentSettings, then prints the setting, the weekly
+# figure Claude Code reports and whether the robots are stopped on the subscription.
+function Invoke-PqReserve {
+    $read = Get-PqRegistryOrFail
+    if ($null -eq $read) { return 2 }
+    $parsed = ConvertTo-PqReserveEdit -Percent $Target -NoOpus $NoOpus -NoOpusGiven ($script:PqBound -contains 'NoOpus')
+    if (-not $parsed.ok) { Write-PqError $parsed.error $parsed.message; return 2 }
+    $edit = $parsed.edit
+    $written = $false
+    if ($edit.Count -gt 0) {
+        $has = @(@(Get-PqValue $read.registry 'agents' @()) | Where-Object { [string](Get-PqValue $_ 'name' '') -ceq 'claude' }).Count
+        if ($has -eq 0) { Write-PqError 'UnknownAgent' "no agent record 'claude' in the registry: put the Anthropic provider in the order first (pq agents -Order ..)"; return 2 }
+        $r = Set-PqAgentSettings -Settings @{ reserve = @{ claude = $edit } } -Log
+        if (-not $r.ok) { Write-PqError $r.error $r.message; return 2 }
+        if ($r.changed) { Write-PqOwnerAction 'agents' }
+        $written = [bool]$r.changed
+        $read = Get-PqRegistryOrFail
+        if ($null -eq $read) { return 2 }
+    }
+    $rec = @(@(Get-PqValue $read.registry 'agents' @()) | Where-Object { [string](Get-PqValue $_ 'name' '') -ceq 'claude' }) | Select-Object -First 1
+    if ($null -eq $rec) { Write-PqError 'UnknownAgent' "no agent record 'claude' in the registry: there is no subscription to keep a share of"; return 2 }
+    $status = Get-PqReserveStatus -Agent $rec
+    if ($Json) { $status.changed = $written; ConvertTo-Json -InputObject $status -Depth 4; return 0 }
+    if ($written) { 'reserve - settings written; a running worker uses them from its next ticket' }
+    elseif ($edit.Count -gt 0) { 'reserve - no change' }
+    $resetText = if ($null -ne $status.until) { ([DateTimeOffset]::Parse([string]$status.until)).LocalDateTime.ToString('yyyy-MM-dd HH:mm') } else { '' }
+    '{0,-9}: {1}' -f 'reserve', $(if ($status.percent -le 0) { 'off - the robots may use the whole week' } else { "$($status.percent)% kept for the owner - the robots stop on the subscription at $($status.mark)% of the week" })
+    '{0,-9}: {1}' -f 'week', $(if ($status.unread) { "not read ($($status.why))" } else { "$($status.used)% used, resets $resetText" })
+    '{0,-9}: {1}' -f 'robots', $(if ($status.blocked) { "stopped on the subscription until $resetText; the other providers keep working" } elseif ($status.unread -and $status.percent -gt 0) { 'not stopped - the figure is unread, so the subscription is used as usual' } else { 'take the subscription as usual' })
+    '{0,-9}: {1}' -f 'no opus', $(if ($status.noOpus) { 'on - the subscription takes no opus route' } else { 'off' })
+    return 0
+}
+
 function Invoke-PqAgents {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
@@ -479,6 +522,11 @@ function Invoke-PqAgents {
         if ($row.held) {
             $at = ([DateTimeOffset]::Parse([string]$row.holdUntil)).LocalDateTime.ToString('yyyy-MM-dd HH:mm')
             $state += $(if ($row.holdKind -ceq 'resets') { "usage limit spent, back at $at" } else { "usage limit spent, probed again at $at" })
+        }
+        elseif ($null -ne $row.reserve -and $row.reserve.blocked) {
+            # TASK-FLOW 0.70: the owner's weekly reserve, one line with the reset time.
+            $at = ([DateTimeOffset]::Parse([string]$row.reserve.until)).LocalDateTime.ToString('yyyy-MM-dd HH:mm')
+            $state += "weekly reserve $($row.reserve.percent)% kept for the owner, robots stopped until $at"
         }
         '{0} {1,-9} {2,-20} {3}' -f $pos, $row.id, $row.label, ($state -join '; ')
     }
@@ -1468,7 +1516,7 @@ $verbs = [ordered]@{
     start = { Invoke-PqStart }; stop = { Invoke-PqStop }; status = { Invoke-PqStatus }; inbox = { Invoke-PqInbox }; log = { Invoke-PqLog }
     watch = $null; tail = { Invoke-PqTail }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
-    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }
+    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }

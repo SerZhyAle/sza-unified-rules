@@ -165,6 +165,16 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   keylogger-scrutiny instance (see CHANNEL_MATRIX) and the explicit "no keystroke logging, no network, no
   telemetry, no data" promise stated in the listing, the `runFullTrust` justification, and `site/privacy.html`
   (evidence: `STORE_PUBLISHING.md:104-106,150-186`).
+- EXCEPTION (recorded 2026-12-17, canon ticket CANONR-0538; scoped to SECURITY_AND_PRIVACY §7 rule 4, "born off, dies
+  with its session"): the optional **scheduled-operations Windows service** (contract `SCHEDULED-OPERATIONS` 0.2 group J,
+  design `CYRFLP-0259`, build `CYRFLP-0263`) is born off and the person turns it on with one UAC step on the
+  scheduled-operations page, but it outlives the session by design: a due list runs with nobody signed in. The exception
+  covers that service only, and only in a non-Store, x64 copy (the Store copy has no service). Every other part of rule 4
+  and of the §7 inventory holds: it opens no listening port and makes no connection of its own, runs only as the
+  person's own account (never LocalSystem, LocalService, NetworkService, a virtual account or an S4U logon), follows the
+  program's own on/off switch (turning the component off stops it), and the person removes it with no UAC. The
+  network-surface inventory carries one row for it: off by default; turned on by the person with one UAC step; lives
+  until removed; what leaves is the operation's own transfers (evidence: `CYRFLP-0259` design.md sections 5, 6 and 8).
 
 ### LOCALIZATION.md
 - CONFIRM (uniform EN/RU/UK across **every** surface): app UI (`AppConfig.UiLanguage` ru/uk/en), README

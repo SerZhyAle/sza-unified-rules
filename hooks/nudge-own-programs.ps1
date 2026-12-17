@@ -5,7 +5,9 @@ Emits a non-blocking one-line reminder when a Bash command uses a system tool fo
 or folder sizes, checksums, deleting or moving, archives, scripted text replacement, sleep-and-poll loops,
 or system/process/drive/device queries, pointing to FileDO (CANONR-0427, CANONR-0447), or uses native
 screen/window/UI-Automation, input or Windows-settings patterns, pointing to CyrFlip (CANONR-0486,
-CANONR-0503). Never refuses a command.
+CANONR-0503), or reaches another machine by ssh, scp or a PowerShell remote session, pointing to the exchange
+server's commands (CANONR-0523; a family's bypassExcludeRegex keeps stage, lab and git hosts quiet).
+Never refuses a command.
 
 Canon home: OWN_PROGRAMS_FIRST.md section 6. Shared family table: tools/own-programs-families.json.
 
@@ -265,6 +267,10 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 }
             }
 
+            if ($matched -and $fam.PSObject.Properties['bypassExcludeRegex'] -and $fam.bypassExcludeRegex) {
+                if ($s -match [string]$fam.bypassExcludeRegex) { $matched = $false }
+            }
+
             if ($matched) { Add-FamilyHit $fam }
         }
     }
@@ -288,6 +294,20 @@ if ($activePrograms.Count -eq 0) { Allow }
 
 $activeFileDo = $activePrograms.Contains('filedo')
 $activeCyrFlip = $activePrograms.Contains('cyrflip')
+$exchangeNote = ''
+if ($activePrograms.Contains('fms_share_manager')) {
+    $exchangeNote = " For $($hitsByProgram['fms_share_manager'] -join '; ') (OWN_PROGRAMS_FIRST.md section 8; test tooling such as the stage machine's or a lab node's ssh stays). A failing or missing exchange verb gets an fms-lite or fms-web ticket and a gap row."
+    [void]$activePrograms.Remove('fms_share_manager')
+    if ($activePrograms.Count -eq 0) {
+        $note = "sza own-programs-first:$exchangeNote Call is allowed; log the shortcoming in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
+        if ($script:isAgy) {
+            @{ decision = 'allow'; reason = $note } | ConvertTo-Json -Compress -Depth 4
+        } else {
+            @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; additionalContext = $note } } | ConvertTo-Json -Compress -Depth 4
+        }
+        exit 0
+    }
+}
 $hints = if ($activeFileDo) { $hitsByProgram['filedo'] } else { @() }
 $cyrHints = if ($activeCyrFlip) { $hitsByProgram['cyrflip'] } else { @() }
 
@@ -307,6 +327,8 @@ else {
     }
     $note = "sza own-programs-first (OWN_PROGRAMS_FIRST.md): prefer $($parts -join ' and '). Call is allowed; use the fallback only if the program lacks the step, refuses, or is unavailable. Ticket any shortcoming at once and log it in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."
 }
+
+$note += $exchangeNote
 
 if ($script:isAgy) {
     @{ decision = 'allow'; reason = $note } | ConvertTo-Json -Compress -Depth 4

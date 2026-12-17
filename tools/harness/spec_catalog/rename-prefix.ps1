@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Give this repository its own ticket prefix, once: new ids become <PREFIX>-####, and every open ticket is renamed.
 .DESCRIPTION
@@ -67,6 +67,7 @@ trap {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+. (Join-Path $PSScriptRoot '_blocker-links.ps1')
 
 function Stop-Rename([string] $Message) {
     Write-Host "rename-prefix: $Message" -ForegroundColor Red
@@ -315,9 +316,9 @@ function Convert-RpIdsInTokenLines([string] $Text, [string] $Qualifier) {
     # `Blocks:`, with or without a space (readers take `\s*`). An id later on the same line is prose, a mention,
     # and stays as written (TASK-FLOW 0.37 B(3); CANONR-0195 G8).
     $q = if ($Qualifier) { [regex]::Escape($Qualifier) + ':' } else { '' }
-    $one = $q + [regex]::Escape($old.prefix) + '\d{' + $old.width + '}(?![A-Za-z0-9])'
-    $tokenLine = [regex]::new('(?i)(?<![A-Za-z])(?:Blocker|Блокер|Carrier|Blocks)\s*:\s*\**\s*' + $one + '(?:\s*(?:,|;|\+|&|and)\s*' + $one + ')*')
-    $idRe = [regex]::new($q + '(?<id>' + [regex]::Escape($old.prefix) + '\d{' + $old.width + '})(?![A-Za-z0-9])', 'IgnoreCase')
+    $tokenLine = [regex]::new('(?i)(?<![A-Za-z])(?:Blocker|Блокер|Carrier|Blocks)\s*:\s*\**\s*' + (Get-BlockerListPattern))
+    $lead = if ($q) { '(?<![A-Za-z0-9_-])' } else { '(?<![A-Za-z0-9_:-])' }
+    $idRe = [regex]::new($lead + $q + '(?<id>' + [regex]::Escape($old.prefix) + '\d{' + $old.width + '})(?![A-Za-z0-9])', 'IgnoreCase')
     return $tokenLine.Replace($Text, {
             param($line)
             $idRe.Replace($line.Value, {

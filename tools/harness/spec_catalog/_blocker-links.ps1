@@ -37,6 +37,29 @@ function Get-DependsOnValue {
     return ''
 }
 
+function Get-BlockerListPattern {
+    # The id list that may follow one token (TASK-FLOW rule 9): ids, bare or `<repoKey>:<id>`, separated by a comma,
+    # `;`, `+`, `&`, `and` or blanks; only a comma-like separator may wrap to the next line. Any other word or sign
+    # ends the list. Until CANONR-0525 one token gave one id, so `Blocker: A, B` released the ticket on A alone.
+    $item = '(?:[A-Za-z][A-Za-z0-9-]*:)?[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*'
+    $sep = '\**(?:[ \t]*(?:[,;+&]|\band\b)[ \t]*(?:\r?\n[ \t]*)?|[ \t]+)\**'
+    return $item + '(?:' + $sep + $item + ')*'
+}
+
+function Get-BlockerTokenItems {
+    # Every id of every `Blocker:` / `Блокер:` token in the text, as @{ Key; Id } (Key is '' for a local id). A token
+    # right after a backtick or an angle bracket is an example in prose, never a claim.
+    param([string] $Text)
+    if (-not $Text) { return }
+    $token = '(?i)(?<![`<])(?:Blocker|Блокер)\s*:\s*\**\s*(?<list>' + (Get-BlockerListPattern) + ')'
+    $one = '(?<![A-Za-z0-9_:-])(?:(?<k>[A-Za-z][A-Za-z0-9-]*):)?(?<i>[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)'
+    foreach ($m in [regex]::Matches($Text, $token)) {
+        foreach ($i in [regex]::Matches($m.Groups['list'].Value, $one)) {
+            @{ Key = $i.Groups['k'].Value.ToLowerInvariant(); Id = $i.Groups['i'].Value }
+        }
+    }
+}
+
 function Get-BlockerLinks {
     # Resolve the ids this spec is BLOCKED BY. Only sources whose FORM states the direction,
     # because "related to" is not "blocked by" (S1482). Two of them, read together: a
@@ -89,10 +112,8 @@ function Get-BlockerLinks {
     $tokenText = $note
     $sec10Match = [regex]::Match($text, '(?ms)^##\s+10\.[^\n]*\n(.+?)(?:\r?\n##\s|\z)')
     if ($sec10Match.Success) { $tokenText = $sec10Match.Groups[1].Value + "`n" + $tokenText }
-    # Same lookbehind as Get-QualifiedBlockerLinks: a token right after a backtick or an angle bracket is an example
-    # in prose, never a claim; the trailing guard refuses partial ids such as `S0002suffix` (CANONR-0243).
-    $ids += @([regex]::Matches($tokenText, ('(?i)(?<![`<])(?:Blocker|Блокер)\s*:\s*\**\s*(' + $fragment + ')(?![A-Za-z0-9_-])')) |
-        ForEach-Object { $_.Groups[1].Value })
+    $ids += @(Get-BlockerTokenItems $tokenText | Where-Object { -not $_.Key -and $_.Id -match ('^' + $fragment + '$') } |
+        ForEach-Object { $_.Id })
 
     $ids = @($ids | Sort-Object -Unique)
     if ($SelfId) { $ids = @($ids | Where-Object { $_ -ne $SelfId }) }
@@ -112,13 +133,12 @@ function Get-QualifiedBlockerLinks {
     $text = if ($null -ne $SpecText) { [string]$SpecText } else { '' }
     $note = if ($null -ne $StatusNote) { [string]$StatusNote } else { '' }
 
-    $pattern = '(?i)(?<![`<])(?:Blocker|Блокер)\s*:\s*\**\s*([a-z](?:[a-z-][a-z0-9-]*)?):([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)'
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $pairs = [System.Collections.Generic.List[string]]::new()
     foreach ($source in @($text, $note)) {
-        if (-not $source) { continue }
-        foreach ($m in [regex]::Matches($source, $pattern)) {
-            $pair = $m.Groups[1].Value.ToLowerInvariant() + ':' + $m.Groups[2].Value
+        foreach ($item in @(Get-BlockerTokenItems $source)) {
+            if (-not $item.Key) { continue }
+            $pair = $item.Key + ':' + $item.Id
             if ($seen.Add($pair)) { [void]$pairs.Add($pair) }
         }
     }

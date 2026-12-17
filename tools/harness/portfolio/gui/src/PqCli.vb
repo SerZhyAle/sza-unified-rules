@@ -348,26 +348,50 @@ Public Class PqCli
         Return Nothing
     End Function
 
+    ' How long a fresh VS Code start is watched for an early failure. A healthy first start stays alive as the main
+    ' process, and a hand-over to a window that is already open exits 0, so only a failed start ends early with a code.
+    Private Const VsCodeStartCheckMs As Integer = 3000
+
+    ' The editor starts in a clean environment. A panel started from an Electron host (a VS Code or ZCode terminal,
+    ' an agent session) inherits ELECTRON_RUN_AS_NODE=1, and Code.exe then runs as plain Node: it exits at once with
+    ' a code, opens no window, writes no log, and Process.Start raises nothing. The host's own VSCODE_* variables
+    ' point at the host's instance and must not steer the new one either.
+    Private Shared Sub ScrubEditorEnvironment(psi As ProcessStartInfo)
+        Dim doomed As New List(Of String)
+        For Each key In psi.Environment.Keys
+            If key.Equals("ELECTRON_RUN_AS_NODE", StringComparison.OrdinalIgnoreCase) OrElse key.StartsWith("VSCODE_", StringComparison.OrdinalIgnoreCase) Then doomed.Add(key)
+        Next
+        For Each key In doomed
+            psi.Environment.Remove(key)
+        Next
+    End Sub
+
+    ' Opens the folder in VS Code, watching the first seconds: returns an error message when the editor refused to
+    ' start (an early non-zero exit), Nothing when it is up or handed the folder to a window that was already open.
+    ' It waits up to VsCodeStartCheckMs, so call it off the UI thread.
     Public Shared Function OpenVsCode(path As String) As String
         If Not Directory.Exists(path) Then Return $"not found: {path}"
         Dim exe = ResolveVsCodeExe()
+        Dim psi As New ProcessStartInfo With {.UseShellExecute = False, .CreateNoWindow = True}
+        If Not String.IsNullOrEmpty(exe) AndAlso File.Exists(exe) AndAlso Not exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) Then
+            psi.FileName = exe
+            psi.ArgumentList.Add(path)
+        Else
+            ' code.cmd, or no install found and `code` left to the PATH: through cmd.exe, because the environment of a
+            ' child can only be cleaned when the shell is not the one starting it. /s keeps the outer quotes intact.
+            Dim launcher = If(String.IsNullOrEmpty(exe) OrElse Not File.Exists(exe), "code", exe)
+            Dim q = """"
+            psi.FileName = "cmd.exe"
+            psi.Arguments = $"/s /c {q}{q}{launcher}{q} {q}{path}{q}{q}"
+        End If
+        ScrubEditorEnvironment(psi)
         Try
-            Dim psi As ProcessStartInfo
-            If Not String.IsNullOrEmpty(exe) AndAlso File.Exists(exe) Then
-                psi = New ProcessStartInfo With {
-                    .FileName = exe,
-                    .UseShellExecute = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase),
-                    .CreateNoWindow = True
-                }
-                psi.ArgumentList.Add(path)
-            Else
-                psi = New ProcessStartInfo With {
-                    .FileName = "code",
-                    .UseShellExecute = True
-                }
-                psi.ArgumentList.Add(path)
-            End If
-            Process.Start(psi)?.Dispose()
+            Using proc = Process.Start(psi)
+                If proc Is Nothing Then Return "VS Code was not started"
+                If proc.WaitForExit(VsCodeStartCheckMs) AndAlso proc.ExitCode <> 0 Then
+                    Return $"{System.IO.Path.GetFileName(psi.FileName)} exited at once with code {proc.ExitCode}: no window was opened"
+                End If
+            End Using
             Return Nothing
         Catch ex As Exception
             Return ex.Message

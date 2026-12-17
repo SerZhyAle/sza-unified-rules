@@ -682,6 +682,38 @@ met by a pass, and Mistral gives no reset time, so a spent budget is retried aft
 through `~/.vibe/trusted_folders.toml`; a pass in an untrusted repository still ran its tools in the check, and the harness
 does not edit that file.
 
+### A share of the weekly Claude limit for you - `pq reserve`
+
+The robots and your own sessions draw on one weekly limit of the Claude subscription. The subscription is last in the
+provider order, so the robots reach it whenever the other providers are held, and nothing stops them from spending the
+rest of the week. `pq reserve` keeps a share of it for you (TASK-FLOW 0.70; both settings are off by default):
+
+```powershell
+pq reserve                        # the setting, this week's figure and whether the robots are stopped
+pq reserve 30                     # keep 30%: the robots stop taking new passes on the subscription at 70% used
+pq reserve 0                      # off (also: pq reserve off)
+pq reserve -NoOpus on             # the subscription's robots take no opus route: hard tickets go to the other providers
+```
+
+The same two settings are in the Routes dialog of PQShell (Model Providers), with this week's figure beside them.
+
+- **What stops.** Only new passes on the subscription (the agent `claude`): a pass already running finishes, the other
+  providers are never touched. The worker's no-provider line and `pq agents` / `pq brief` say `weekly reserve 30% kept for
+  the owner` with the reset time. At the reset time the cached figure is read again and the robots return by themselves.
+- **Where the figure comes from.** Claude Code's own report: a one-turn headless run (`claude -p` with `--output-format
+  stream-json`, haiku, no tools, about $0.0007 and 2 s) prints a `rate_limit_event` whose `seven_day` window holds the used
+  share and the reset time - the figure of the usage screen. The robots' own passes run plain `-p` text and never see it, so
+  `pq` takes one reading and keeps it five minutes in `run\claude-weekly.json` of the portfolio root, one process
+  probing at a time. The probe runs with no API key or provider endpoint in its environment, so it reads the subscription.
+- **An unreadable figure never stops a pass.** No `claude` on the PATH, no event, a timeout: the verdict is "not stopped,
+  figure unread", `pq reserve` prints why, and the subscription is used as before.
+- **No opus.** `-NoOpus on` takes the routes whose model names opus off the `claude` record: a grade above the last
+  other route is passed over as above its ceiling (`claude: grade 7 above its ceiling 5 (no opus)`); a record with no
+  routes refuses the level `hard`.
+- **Where it is kept.** Two optional keys of the `claude` record in `repos.json`: `weeklyReservePercent` (0-95) and
+  `noOpus`; `pq agents -Settings -Json` shows them (`reservePercent`, `noOpus`) and `-Apply` takes
+  `{"reserve":{"claude":{"percent":30,"noOpus":true}}}`. The registry check refuses anything else.
+
 ## Other agents
 
 `agentOrder` in `repos.json` is the spend order (Model providers above): for each pass the worker takes the first agent that

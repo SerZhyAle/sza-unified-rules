@@ -76,6 +76,10 @@ Print a visible verdict; refuse to proceed on red, never merely warn.
 2. **Coverage regression** vs the last shipped build - countries, age rating, minimum OS, architecture.
    A stricter age rating is itself a coverage regression and therefore a release-blocker.
 3. **Version** stamped mechanically, shape-validated and parsed as a real date.
+4. **Store-facing URLs** answer 200 at submission time, on every channel: privacy policy, support, homepage, as
+   the listing or console holds them -
+   `pwsh -NoProfile -File <root>/tools/Store-Url-Preflight.ps1 <url>.. [-PagesRepo <owner/site>]`
+   ([Store-Url-Preflight.ps1](../../tools/Store-Url-Preflight.ps1); winget: `Winget-Preflight.ps1`, Leg 2).
 
 ---
 

@@ -240,6 +240,25 @@ exit 0
         Assert-That ($r.last -match '^drafted repo-own:S0001 ') "result: $($r.last)"
     }
 
+    Run-Case '7b a project script that takes only level words gets the band of a grade' {
+        $repoWords = New-Repo 'repo-words'
+        $utils = Join-Path $repoWords 'scripts\utils'
+        New-Item -ItemType Directory -Path $utils -Force | Out-Null
+        $stub = @'
+param([string]$Slug, [string]$TextFile, [int]$Priority = -1, [string]$Complexity = '')
+if ($Complexity -notmatch '^(light|medium|hard) - ') { Write-Host "capture-draft: -Complexity '$Complexity' is not '<light|medium|hard> - <reason>'"; exit 2 }
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'stub-called.txt'), $Complexity)
+Write-Host "S0001 $Slug - Draft."
+exit 0
+'@
+        [IO.File]::WriteAllText((Join-Path $utils 'capture-draft.ps1'), $stub)
+        $f = Write-Text 'owner9b.txt' 'Graded capture.'
+        $r = Invoke-Draft @('-Project', $repoWords, '-Slug', 'graded', '-TextFile', $f, '-Complexity', '7 pinned - three gates')
+        Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
+        $called = [IO.File]::ReadAllText((Join-Path $utils 'stub-called.txt'))
+        Assert-That ($called -ceq 'hard - three gates (grade 7 pinned)') "stub saw: $called"
+    }
+
     Run-Case '8 refusals exit 2 and create nothing; -WhatIf creates nothing' {
         $ledger = Get-LedgerCount $repoFree
         $good = Write-Text 'owner10.txt' 'Some text.'

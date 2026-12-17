@@ -115,6 +115,13 @@ build without it (§1 safety levers). The writer refuses a dirty tree and writes
 requires the version to match the tag, the judged commit to be HEAD or an ancestor of the tag, and nothing
 outside `release-verdicts/` to have changed since, so any later edit voids the verdict.
 
+**Probe the store-facing URLs live before every submission, per channel.** The privacy policy, support and
+homepage links, and any other URL the listing or console shows users or reviewers, are read from the listing
+source or console of that channel and requested at submission time: anything but HTTP 200 after redirects
+stops the submission. A green site workflow or an earlier release's check proves nothing about today's page.
+Command: `tools/Store-Url-Preflight.ps1 <url>.. [-PagesRepo <owner/site>]`; a winget manifest folder takes
+`tools/Winget-Preflight.ps1`.
+
 **Exercise minified release builds on a device before upload *(overlay B)*.** Green unit tests, a passing R8
 build, and a working debug APK do not prove the shipped Android binary: R8 can strip reflection or
 serialization metadata (such as generic `TypeToken` signatures when a dependency ships no consumer keep rules),

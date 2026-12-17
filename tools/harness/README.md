@@ -161,6 +161,15 @@ owner's own work; the class is inherited by everything the child starts. `SZA_PA
 that keeps build scratch on a volume the antivirus scans asynchronously (a Windows Dev Drive). Both are read from the
 runner's environment first, then from the owner's user variables, so a worker started earlier still honours them.
 
+`SZA_PQ_LEAN_PLUGINS=1`, set in the environment the runner starts from (off when unset), starts every child that goes
+through the Claude Code CLI (providers `claude`, `claude-api`, `zai`) with `--settings <runs folder>/<ticket>.lean-settings.json`.
+The overlay turns off every installed plugin but the canon's (the CLI's built-in ones are left alone), the skills the CLI
+syncs from the owner's account except the browser tools' usage rules, and the chart skill, so the child does not re-read
+their skill and tool lists on each request; measured 2026-12-17, that is about 7,000 tokens of a 65,000-token start. The
+owner's own sessions never read the overlay, and the switch is independent of `SZA_PQ_TRIAL_CONTEXT`. A CLI whose `--help`
+does not list `--settings`, a template that names its own `--settings`, or a CLI that cannot list its plugins leaves the
+child as it was. Workers read the variable when they start.
+
 The operator steers two plain text files: `PORTFOLIO_QUEUE.md` in the portfolio root orders the projects
 (`pq queue` opens it), and each repository's own `PLAN/RELEASE_QUEUE.md` orders its tickets
 (`pq tickets <key>` opens it). The operator's instruction is [portfolio/README.md](portfolio/README.md).

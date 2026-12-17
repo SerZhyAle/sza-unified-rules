@@ -163,6 +163,12 @@ check beside a heavy build (such as Gradle).
 
 Check every channel credential that has a fixed lifetime against its recorded rotation date (Phase 8).
 
+For **every channel this release submits to**, probe its store-facing URLs live - privacy policy, support,
+homepage, as that channel's listing or console holds them - with
+[Store-Url-Preflight.ps1](../../tools/Store-Url-Preflight.ps1) (`pwsh -NoProfile -File <root>/tools/Store-Url-Preflight.ps1 <url>.. [-PagesRepo <owner/site>]`;
+a winget manifest folder takes `Winget-Preflight.ps1`). Exit 1 blocks that submission. Repeat it in Phase 7 when
+a push or a site publish happened after this run.
+
 For a Microsoft Store product, before the tag run the shared read-only preflight when its machine channel is
 configured. Read the Store ID from the product's identity file and pass the product name and candidate MSIX
 version to [Store-Preflight.ps1](../../tools/Store-Preflight.ps1), and use [Store-Submission.ps1](../../tools/Store-Submission.ps1)

@@ -66,6 +66,8 @@ $script:PqFastFailureSeconds = 120
 . (Join-Path $PSScriptRoot '..\..\batch\_limit-tail.ps1')
 # Longest-waiter-first provider slot queue (TASK-FLOW 0.65; CANONR-0441).
 . (Join-Path $PSScriptRoot 'slot-wait.ps1')
+# The weekly limit of the subscription and the reserve kept for the owner on it (TASK-FLOW 0.70; CANONR-0535).
+. (Join-Path $PSScriptRoot 'claude-weekly.ps1')
 function Get-PqTicketLevelInfo {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
     $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; score = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
@@ -443,7 +445,7 @@ function Get-PqSelectScore([int]$Score, [string]$Level) {
 function Get-PqAgentRoute($Agent, [int]$Score) {
     $none = @{ ok = $true; max = 9; model = ''; effort = ''; parallel = ''; routed = $false }
     if ($null -eq $Agent -or -not (Test-PqHasKey $Agent 'routes')) { return $none }
-    foreach ($row in @($Agent.routes)) {
+    foreach ($row in @(Get-PqAgentRouteRows $Agent)) {
         $max = [int](Get-PqValue $row 'max' -1)
         if ($Score -le $max) {
             return @{ ok = $true; max = $max; model = [string](Get-PqValue $row 'model' ''); effort = [string](Get-PqValue $row 'effort' '')
@@ -453,11 +455,22 @@ function Get-PqAgentRoute($Agent, [int]$Score) {
     return @{ ok = $false; max = -1; model = ''; effort = ''; parallel = ''; routed = $true }
 }
 
-# The ceiling of an agent: the last row's max, 9 without routes.
+# The routes an agent is tested through: its own rows, less the rows that name opus when its noOpus is true
+# (TASK-FLOW 0.70 item C), so a grade above the last remaining row is above the ceiling.
+function Get-PqAgentRouteRows($Agent) {
+    $rows = @($Agent.routes)
+    if (Test-PqAgentNoOpus $Agent) { $rows = @($rows | Where-Object { [string](Get-PqValue $_ 'model' '') -notmatch '(?i)opus' }) }
+    return $rows
+}
+
+# The ceiling of an agent: the last row's max, 9 without routes. With noOpus the rows that name opus are not counted; a
+# record whose every row names opus then has none to take (-1).
 function Get-PqAgentCeiling($Agent) {
     if ($null -eq $Agent -or -not (Test-PqHasKey $Agent 'routes')) { return 9 }
-    $rows = @($Agent.routes)
-    if ($rows.Count -eq 0) { return 9 }
+    $all = @($Agent.routes)
+    if ($all.Count -eq 0) { return 9 }
+    $rows = @(Get-PqAgentRouteRows $Agent)
+    if ($rows.Count -eq 0) { return -1 }
     return [int](Get-PqValue $rows[-1] 'max' 9)
 }
 
@@ -486,7 +499,15 @@ function Select-PqAgent {
         if ($null -eq $a) { continue }
         if (@($Skip) -ccontains [string]$name) { $fallbacks.Add(@{ from = $name; why = 'stopped' }); continue }
         if (Test-PqAgentHeld (Get-PqAgentHold $name) $a) { $fallbacks.Add(@{ from = $name; why = 'limit' }); continue }
+        # TASK-FLOW 0.70 item B: the share of the weekly limit the owner keeps. Not an agent.fallback reason (the owner's
+        # standing order, as a stop is), so it is passed over here and nowhere recorded per ranking.
+        $reserve = Get-PqWeeklyReserveVerdict -Agent $a
+        if ($reserve.blocked) {
+            $fallbacks.Add(@{ from = $name; why = 'weeklyReserve'; until = ([DateTimeOffset]$reserve.until).ToString('o'); used = $reserve.used; reserve = $reserve.reserve; mark = $reserve.mark }); continue
+        }
         $levels = @(Get-PqValue $a 'levels' @('light', 'medium', 'hard'))
+        # TASK-FLOW 0.70 item C: a record with no routes takes opus for the level `hard`, so noOpus refuses that level.
+        if ((Test-PqAgentNoOpus $a) -and -not (Test-PqHasKey $a 'routes')) { $levels = @($levels | Where-Object { $_ -cne 'hard' }) }
         if ($levels -cnotcontains $Level) { $fallbacks.Add(@{ from = $name; why = 'levelNotAllowed' }); continue }
         $route = Get-PqAgentRoute $a $score
         if (-not $route.ok) { $fallbacks.Add(@{ from = $name; why = 'aboveCeiling' }); continue }
@@ -614,6 +635,18 @@ function Get-PqHoldRelease($Hold, $Agent) {
     catch { return $null }
 }
 
+# The one line that says a provider is kept back by the owner's weekly reserve, with the reset time (TASK-FLOW 0.70).
+# -Entry is a pass-over of Select-PqAgent (from, until, used, reserve, mark) or a verdict of Get-PqWeeklyReserveVerdict.
+function Format-PqWeeklyReserveLine($Entry) {
+    $who = [string](Get-PqValue $Entry 'from' $script:PqWeeklyAgent)
+    $until = Get-PqValue $Entry 'until'
+    $back = ''
+    if ($until) {
+        try { $back = ", back at $(([DateTimeOffset]::Parse([string]$until, [Globalization.CultureInfo]::InvariantCulture)).LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } catch { $back = '' }
+    }
+    return "$who`: weekly reserve kept for the owner ($(Get-PqValue $Entry 'reserve' 0)% - $(Get-PqValue $Entry 'used' '?')% of the week used, the robots stop at $(Get-PqValue $Entry 'mark' 100)%)$back"
+}
+
 # Why no provider of the order may take a ticket now, for the one line the worker prints: each passed-over provider
 # with the time its limit lifts, or the other reason (maxParallel, levelNotAllowed, noPipelineForm).
 function Get-PqNoAgentSummary {
@@ -625,7 +658,11 @@ function Get-PqNoAgentSummary {
             $rel = Get-PqHoldRelease (Get-PqAgentHold $fb.from) $byName[[string]$fb.from]
             if ($rel) { "$($fb.from): usage limit, back at $($rel.LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "$($fb.from): usage limit" }
         }
-        elseif ($fb.why -ceq 'aboveCeiling') { "$($fb.from): grade $($Pick.score) above its ceiling $(Get-PqAgentCeiling $byName[[string]$fb.from])" }
+        elseif ($fb.why -ceq 'weeklyReserve') { Format-PqWeeklyReserveLine $fb }
+        elseif ($fb.why -ceq 'aboveCeiling') {
+            $ca = $byName[[string]$fb.from]
+            "$($fb.from): grade $($Pick.score) above its ceiling $(Get-PqAgentCeiling $ca)$(if (Test-PqAgentNoOpus $ca) { ' (no opus)' })"
+        }
         elseif ($fb.why -ceq 'spilloverRefused') { "$($fb.from): no spillover while $(@(Get-PqValue $fb 'behind' @()) -join ', ') at maxParallel" }
         else { "$($fb.from): $($fb.why)" }
     }
@@ -661,6 +698,17 @@ function Get-PqNoAgentHold {
         }
         elseif ($why -ceq 'limit') {
             $rel = Get-PqHoldRelease (Get-PqAgentHold $name) $a
+            if ($null -ne $rel -and $rel -gt $Now) {
+                if ($null -eq $earliestRelease -or $rel -lt $earliestRelease) { $earliestRelease = $rel }
+            }
+            else {
+                $hasShortWait = $true
+            }
+        }
+        elseif ($why -ceq 'weeklyReserve') {
+            # Waits as a limit with a known reset does: until the window's reset time (TASK-FLOW 0.70 item B).
+            $rel = $null
+            try { $rel = [DateTimeOffset]::Parse([string](Get-PqValue $fb 'until' ''), [Globalization.CultureInfo]::InvariantCulture) } catch { $rel = $null }
             if ($null -ne $rel -and $rel -gt $Now) {
                 if ($null -eq $earliestRelease -or $rel -lt $earliestRelease) { $earliestRelease = $rel }
             }
@@ -1224,6 +1272,17 @@ function Get-PqProviderStatus {
             if ($null -eq $first -or ($null -ne $mRel -and ($null -eq $first.rel -or $mRel -lt $first.rel))) { $first = @{ rel = $mRel; hold = $mHold } }
         }
         $rel = $(if ($held -and $first) { $first.rel } else { $null })
+        # TASK-FLOW 0.70: the weekly reserve of the subscription's own record, $null for every other provider. Reading the
+        # figure may start the five-minute probe, so only a record that asks for the reserve pays for it.
+        $reserveRow = $null
+        if ($null -ne $rec -and [string]$p.agent -ceq $script:PqWeeklyAgent -and [string](Get-PqValue $rec 'name' '') -ceq $script:PqWeeklyAgent) {
+            $verdict = Get-PqWeeklyReserveVerdict -Agent $rec
+            $reserveRow = [ordered]@{
+                percent = [int](Get-PqValue $rec 'weeklyReservePercent' 0); noOpus = (Test-PqAgentNoOpus $rec)
+                mark = $verdict.mark; used = $verdict.used; blocked = [bool]$verdict.blocked; unread = [bool]$verdict.unread; why = [string]$verdict.why
+                until = $(if ($null -ne $verdict.until) { ([DateTimeOffset]$verdict.until).ToString('o') } else { $null })
+            }
+        }
         [ordered]@{
             id = $p.id; agent = $p.agent; label = $p.label
             position = ($providerOrder.IndexOf([string]$p.id) + 1)
@@ -1232,6 +1291,7 @@ function Get-PqProviderStatus {
             held = [bool]$held
             holdUntil = $(if ($held -and $rel) { $rel.ToString('o') } else { $null })
             holdKind = $(if (-not $held) { $null } elseif (Get-PqValue $first.hold 'until') { 'resets' } else { 'probe' })
+            reserve = $reserveRow
         }
     }
 }
@@ -1310,6 +1370,8 @@ function Get-PqAgentSettings {
             position = ([array]::IndexOf($order, $name) + 1)
             model = [string](Get-PqValue $a 'model' ''); effort = [string](Get-PqValue $a 'effort' '')
             ceiling = (Get-PqAgentCeiling $a); routes = $rows
+            # TASK-FLOW 0.70: the weekly reserve of the agent `claude` and its noOpus (0 and false when the keys are absent).
+            reservePercent = [int](Get-PqValue $a 'weeklyReservePercent' 0); noOpus = ((Get-PqValue $a 'noOpus' $false) -eq $true)
         }
     }
     $raters = @(foreach ($r in @(Get-PqValue $Registry 'raters' @())) {
@@ -1362,6 +1424,29 @@ function Set-PqAgentSettings {
             }
             if ($rows.Count -eq 0) { if (Test-PqHasKey $a 'routes') { $a.PSObject.Properties.Remove('routes') } }
             else { $a | Add-Member -NotePropertyName routes -NotePropertyValue @($rows) -Force }
+        }
+    }
+    # TASK-FLOW 0.70 (CANONR-0535): `reserve` is an object, agent name -> { percent, noOpus }. A percent of 0 or null removes
+    # weeklyReservePercent, a noOpus that is not true removes noOpus; a key the object leaves out is not touched.
+    if (Test-PqHasKey $Settings 'reserve') {
+        $reserveMap = $Settings.reserve
+        $reservePairs = if ($reserveMap -is [Collections.IDictionary]) { @($reserveMap.Keys | ForEach-Object { [pscustomobject]@{ Name = [string]$_; Value = $reserveMap[$_] } }) }
+        else { @($reserveMap.PSObject.Properties | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Value = $_.Value } }) }
+        foreach ($prop in $reservePairs) {
+            $name = [string]$prop.Name
+            $a = $byName[$name]
+            if ($null -eq $a) { return @{ ok = $false; changed = $false; error = 'UnknownAgent'; message = "no agent record '$name' in the registry" } }
+            if (Test-PqHasKey $prop.Value 'percent') {
+                $p = Get-PqValue $prop.Value 'percent'
+                $p = if ($p -is [string] -and $p.Trim() -match '^\d+$') { [int]$p.Trim() } else { $p }
+                if ($null -eq $p -or ($p -is [int] -and $p -eq 0) -or ($p -is [long] -and $p -eq 0)) { if (Test-PqHasKey $a 'weeklyReservePercent') { $a.PSObject.Properties.Remove('weeklyReservePercent') } }
+                else { $a | Add-Member -NotePropertyName weeklyReservePercent -NotePropertyValue $p -Force }
+            }
+            if (Test-PqHasKey $prop.Value 'noOpus') {
+                $o = Get-PqValue $prop.Value 'noOpus'
+                if ($null -eq $o -or $o -eq $false) { if (Test-PqHasKey $a 'noOpus') { $a.PSObject.Properties.Remove('noOpus') } }
+                else { $a | Add-Member -NotePropertyName noOpus -NotePropertyValue $o -Force }
+            }
         }
     }
     if (Test-PqHasKey $Settings 'raters') {

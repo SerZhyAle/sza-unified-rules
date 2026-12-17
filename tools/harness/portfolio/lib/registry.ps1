@@ -304,6 +304,15 @@ function Test-PqRegistry {
                 $v = $a.spilloverFromMaxParallel
                 if ($v -isnot [bool]) { & $add 'AgentSpilloverInvalid' "$w.spilloverFromMaxParallel" "spilloverFromMaxParallel '$v' is not true or false" }
             }
+            # TASK-FLOW 0.70 items A to C (CANONR-0535): the share of the weekly limit kept for the owner, and no opus.
+            if (Test-PqHasKey $a 'weeklyReservePercent') {
+                $v = $a.weeklyReservePercent
+                if (-not (Test-PqIntValue $v) -or $v -lt 0 -or $v -gt 95) { & $add 'AgentWeeklyReserveInvalid' "$w.weeklyReservePercent" "weeklyReservePercent '$v' is not an integer 0-95" }
+            }
+            if (Test-PqHasKey $a 'noOpus') {
+                $v = $a.noOpus
+                if ($v -isnot [bool]) { & $add 'AgentNoOpusInvalid' "$w.noOpus" "noOpus '$v' is not true or false" }
+            }
             # TASK-FLOW 0.32 item B (S0139): rows { max, model?, effort? }, max 0-9 strictly rising; the last max is the ceiling.
             if (Test-PqHasKey $a 'routes') {
                 $rows = $a.routes
