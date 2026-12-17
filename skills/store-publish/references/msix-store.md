@@ -80,6 +80,20 @@ Run it against the (self-signed, local) package before every Partner Center uplo
 - WACK can force manifest changes (for example `PerMonitorV2` DPI awareness in every exe's embedded manifest);
   a fix belongs in the product's build, then WACK is re-run.
 
+**A copy-deployed kit** (a stage VM without the SDK installer) reports false FAILs unless all four are present; check
+them before reading a FAIL as a product defect:
+
+1. TAEF under `Windows Kits\10\Testing\Runtimes\TAEF`.
+2. `KitsRoot10` under `Installed Roots` in both registry views, plus the version subkeys.
+3. `Windows Kits\10\References\<highest version>` - the platform metadata tests (53-58) read it, not `UnionMetadata`;
+   without it: "platform metadata directory '' does not exist".
+4. `regsvr32` of the kit's `binaryinfo.dll`, `compresslib.dll`, `filetrace.dll`, `certcom.dll`,
+   `appprelaunchlib.dll`, `appxman.dll`, `prchauto.dll`. Without BinaryInfo the DPI test (92) ends in
+   `General_ErrorOccurred` and reports "not DPI aware" for a correctly `PerMonitorV2`-aware exe.
+
+The optional test 88 "Blocked executables" fails for any app that starts processes (a winget front-end, for one). It is
+an advisory: keep it visible; `OVERALL_RESULT` stays PASS.
+
 ## Container virtualization - static pre-checks before packaging
 
 MSIX runs the desktop app in a light container with file and registry virtualization. The same exe ships
@@ -174,10 +188,13 @@ Three more, measured on two products:
 - **Never probe a failing import by blanking other languages' cells.** A probe with twelve languages blanked emptied
   their Description, ShortDescription, Features and ReleaseNotes in the draft. Recover by re-importing the last export
   unchanged; bisect with complete files - the last accepted re-export with only some fields or languages replaced.
-- **Screenshots from the repository go through the folder import.** The flat CSV refuses a file name (rule 4) and with it
-  every language in the file; importing a folder (or zip) that holds the CSV and the images beside it resolves the names
-  and attaches the assets. After each import, export again and adopt that file as the listing source - an accepted file
-  comes back byte-identical.
+- **Screenshots for every language: upload once, merge the asset URLs.** Upload `DesktopScreenshot1..N` on **one**
+  language's listing page and Save, take a fresh export, copy that language's asset URLs
+  (`https://developer.microsoft.com/<..>/listings/<listingId>/listingassets/<assetId>`) into every other language
+  column, and import the flat CSV. Partner Center accepted it in 13/13 languages, and the re-export shows the same
+  `assetId` under each language's own `<listingId>`. Do not rely on the folder import (CSV plus PNGs, file names in the
+  cells): driven through CDP it failed with "We couldn't process this .csv file" while the same text imported flat.
+  After each import, export again and adopt that file as the listing source - an accepted file comes back byte-identical.
 
 `ReleaseNotes` is left alone by the CSV flow and filled per submission in the UI.
 
@@ -213,6 +230,21 @@ upload plus whole-object `BaseListing` update over UTF-8 stdin and read-back ver
 identity and console address; committing (`-Commit`) requires the owner's typed `<StoreId> <PackageVersion>`
 confirmation or a recorded `WINDOWS-STORE` 0.7 pre-authorization. Conformance rung 6 stays `UNVERIFIED` until
 the first real draft goes through; the preflight does not establish pricing round-trip capability on its own.
+
+## Uploading files into Partner Center
+
+The Claude in Chrome `file_upload` tool stops at 10 MB per call. The agent uploads the MSIX, the CSV and the PNGs
+itself through the owner's Chrome remote debugging (`127.0.0.1:9222`): attach to the page target, `DOM.querySelector`
+the `input[type=file]`, then `DOM.setFileInputFiles` with the absolute path. An upload is therefore not an owner act;
+only a sign-in or consent screen Chrome does not already hold is.
+
+- **Attach to your own tab.** The owner may have the same Partner Center URL open (CDP once attached to theirs).
+  Navigate your tab to a unique marker (`<..>/overview?agenttab=1`) and match on it; a navigation drops the marker.
+- **Tag the input before selecting it.** The listing page has several inputs with one id (`image-upload-input`), and
+  after the first screenshot lands the first one means "replace slot 1". Set a `data-` attribute on the right element
+  from page JS, then select by that.
+- **Guard every package upload** with `Get-AuthenticodeSignature` returning `NotSigned`. A self-signed MSIX uploaded
+  by mistake took the version's file name in Partner Center and forced a new version stamp.
 
 ## Submission click path
 

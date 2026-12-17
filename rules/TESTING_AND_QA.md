@@ -75,7 +75,7 @@ private vocabulary beside them.
 Don't over-test a typo or under-test a migration. Pick the rung the change actually needs; a rung that takes
 more than 5 seconds - the target build, a slow compile or test, the release-variant proof, the device pass -
 is a release rung, recorded between releases as a `RELEASE` item and run at the release (the line and its
-one exception are stated under the list):
+exceptions are stated under the list):
 
 - **Docs / text**: grep for the content.
 - **Script**: run it, exit 0.
@@ -135,6 +135,14 @@ cross-device or multi-program scenarios (for example, an exchange lab run driven
 only on the owner's word, never from a schedule, hook, push, or ordinary ticket edit; (2) it stays on the build side of
 the billable wall (no release, `v*` tag, store upload, or winget change); and (3) ordinary edits and unattended passes
 between releases keep the 5 s line unchanged.
+
+**Scheduled nightly unattended build and test runs (owner decision, 2026-12-16).** A scheduled nightly unattended run on
+the owner's computer (outside working hours) is exempt from the 5 s between-release line: it may run full builds and
+release-tier test suites between releases and file a `Draft` ticket when red. Four boundaries hold without exception:
+(1) interactive/attended sessions, hooks, push CI, and ordinary ticket edits remain under the 5 s between-releases
+ceiling; (2) the S0040 unattended single `compileCheck` exception stays unchanged; (3) nightly runs stay strictly on the
+build side of the billable wall (no tagging, releasing, or publishing); and (4) nightly runs execute in an isolated
+clean clone/copy or under advisory locks so they never collide with robots editing a shared working tree.
 
 ## 3. Test tiers
 

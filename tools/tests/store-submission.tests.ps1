@@ -91,6 +91,7 @@ try {
             [switch]$NoPrice,
             [string]$ExistingNotes = '',
             [string]$StatusDetails = '',
+            [object[]]$Packages = $null,
             [switch]$Wrap80
         )
         $obj = [ordered]@{
@@ -131,9 +132,13 @@ try {
             UnknownRootField = @{ PreserveMe = $true }
         }
         if (-not $NoPrice) { $obj['Pricing'] = @{ PriceId = $Price; IsAdvancedPricingModel = $true } }
-        $pkgObj = @{ Version = $PkgVersion; FileName = 'Sample.msix' }
-        if ($Mandatory) { $pkgObj['MandatoryUpdate'] = $true }
-        $obj['ApplicationPackages'] = @($pkgObj)
+        if ($null -ne $Packages) {
+            $obj['ApplicationPackages'] = @($Packages)
+        } else {
+            $pkgObj = @{ Version = $PkgVersion; FileName = 'Sample.msix' }
+            if ($Mandatory) { $pkgObj['MandatoryUpdate'] = $true }
+            $obj['ApplicationPackages'] = @($pkgObj)
+        }
         if ($Consumables) { $obj['HasStoreManagedConsumables'] = $true }
         if ($StatusDetails) { $obj['StatusDetails'] = $StatusDetails }
         $json = ConvertTo-Json -InputObject $obj -Depth 12 -Compress
@@ -180,6 +185,8 @@ try {
             ExistingNotes        = $ExistingNotes
             CorruptReadbackVer   = $false
             CorruptReadbackNotes = $false
+            PubDraftId           = '22222222-3333-4444-5555-666666666666'
+            PubDraftPackages     = $null
         }
         $body = New-SubmissionJson -Status $LiveStatus -Id $LiveId -Price $Price -PkgVersion $LiveVersion `
             -Mandatory:$Mandatory -Consumables:$Consumables -NoPrice:$NoPrice -ExistingNotes $ExistingNotes -Wrap80
@@ -212,7 +219,7 @@ try {
         if ($args.Count -ge 5 -and $args[0] -ceq 'publish' -and $args[4] -ceq '-nc') {
             $global:LASTEXITCODE = $script:storeState.PublishExit
             if ($script:storeState.PublishExit -eq 0) {
-                $script:storeState.DraftJson = New-SubmissionJson -Status 'PendingCommit' -Id '22222222-3333-4444-5555-666666666666' -PkgVersion '2.0.0.0' -ExistingNotes $script:storeState.ExistingNotes
+                $script:storeState.DraftJson = New-SubmissionJson -Status 'PendingCommit' -Id $script:storeState.PubDraftId -PkgVersion '2.0.0.0' -ExistingNotes $script:storeState.ExistingNotes -Packages $script:storeState.PubDraftPackages
             }
             return $script:storeState.PublishText
         }
@@ -424,6 +431,70 @@ try {
         ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; ReplaceExisting = $true; EvidencePath = $evPath; ResumeChannelDraft = $true
     } | Out-Null
     Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'resumed channel draft must not re-run publish -nc'
+
+    # --- 5b. CANONR-0506: PendingUpload draft acceptance & post-draft evidence recording ---
+    $pendingPkgs = @(
+        @{ Version = '1.0.0.0'; FileName = 'Sample_1.0.0.0_x64.msix'; FileStatus = 'PendingDelete' },
+        @{ Version = ''; FileName = 'Sample_2.0.0.0_x64.msix'; FileStatus = 'PendingUpload' }
+    )
+    $evPending = Join-Path $scratch 'evidence-pending.jsonl'
+    Reset-MockStore -ExistingNotes 'Old standing notes'
+    $script:storeState.PubDraftId = '1152921505702738677'
+    $script:storeState.PubDraftPackages = $pendingPkgs
+    Run-Case 'PendingUpload draft with empty Version accepted across publish and updateMetadata read-back' 0 'Store draft prepared \(submission 1152921505702738677' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; ReplaceExisting = $true; EvidencePath = $evPending
+    } | Out-Null
+    Assert-Sub (([IO.File]::ReadAllText($evPending)) -match '"submissionId":"1152921505702738677"') 'PendingUpload draft submissionId missing from evidence'
+
+    # Resume PendingUpload draft from evidence file
+    $pendingDraftBody = New-SubmissionJson -Status 'PendingCommit' -Id '1152921505702738677' -Packages $pendingPkgs -Wrap80
+    Reset-MockStore
+    $script:storeState.GetResponse = "Found a Pending Submission`n$pendingDraftBody"
+    Run-Case 'resume PendingUpload channel draft from evidence' 0 'Store draft prepared \(submission 1152921505702738677' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; ReplaceExisting = $true; EvidencePath = $evPending; ResumeChannelDraft = $true
+    } | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'resumed PendingUpload draft must not re-run publish -nc'
+
+    # Negative: PendingUpload with wrong FileName refused AND submissionId recorded in evidence
+    $evRefuse = Join-Path $scratch 'evidence-refuse.jsonl'
+    Reset-MockStore
+    $script:storeState.PubDraftId = '9999999999999999991'
+    $script:storeState.PubDraftPackages = @(@{ Version = ''; FileName = 'Other_2.0.0.0_x64.msix'; FileStatus = 'PendingUpload' })
+    Run-Case 'PendingUpload wrong FileName refused and recorded' 1 'created draft 9999999999999999991 does not contain uploaded package version 2\.0\.0\.0' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingPath = 'none'; EvidencePath = $evRefuse
+    } | Out-Null
+    $evRefuseText = [IO.File]::ReadAllText($evRefuse)
+    Assert-Sub ($evRefuseText -match '"submissionId":"9999999999999999991"' -and $evRefuseText -match '"refusal":"readback-package"') 'readback-package refusal must record submissionId in evidence'
+
+    # Negative: PendingUpload with non-empty wrong Version refused
+    Reset-MockStore
+    $script:storeState.PubDraftPackages = @(@{ Version = '1.9.0.0'; FileName = 'Sample_2.0.0.0_x64.msix'; FileStatus = 'PendingUpload' })
+    Run-Case 'PendingUpload non-empty wrong Version refused' 1 'does not contain uploaded package version 2\.0\.0\.0' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingPath = 'none'
+    } | Out-Null
+
+    # Negative: PendingDelete entry with matching Version ignored
+    Reset-MockStore
+    $script:storeState.PubDraftPackages = @(@{ Version = '2.0.0.0'; FileName = 'Sample_2.0.0.0_x64.msix'; FileStatus = 'PendingDelete' })
+    Run-Case 'PendingDelete matching Version refused' 1 'does not contain uploaded package version 2\.0\.0\.0' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingPath = 'none'
+    } | Out-Null
+
+    # Post-draft replace-not-authorized records submissionId so -ResumeChannelDraft -ReplaceExisting recovers
+    $evRecover = Join-Path $scratch 'evidence-recover.jsonl'
+    Reset-MockStore -ExistingNotes 'Old standing notes'
+    $script:storeState.PubDraftId = '9999999999999999992'
+    $script:storeState.PubDraftPackages = $pendingPkgs
+    Run-Case 'post-draft replace-not-authorized records submissionId' 1 'without -ReplaceExisting' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; EvidencePath = $evRecover
+    } | Out-Null
+    $evRecoverText = [IO.File]::ReadAllText($evRecover)
+    Assert-Sub ($evRecoverText -match '"submissionId":"9999999999999999992"' -and $evRecoverText -match '"refusal":"replace-not-authorized"') 'replace-not-authorized refusal must record submissionId in evidence'
+    $script:calls.Clear()
+    Run-Case 'recover refused draft via -ResumeChannelDraft -ReplaceExisting' 0 'Store draft prepared \(submission 9999999999999999992' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; ReplaceExisting = $true; EvidencePath = $evRecover; ResumeChannelDraft = $true
+    } | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'recovery via -ResumeChannelDraft must not re-run publish -nc'
 
     # --- 6. Rule 22, 0.7 item E, and Rule 26 ---
     Reset-MockStore

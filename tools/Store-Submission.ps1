@@ -516,6 +516,31 @@ function Test-StoreLiveEligibility {
     return @{ Ok = $true }
 }
 
+function Test-StoreDraftPackage {
+    param(
+        [object]$Submission,
+        [string]$PackageVersion,
+        [string]$PackageFileName
+    )
+    $draftStatus = [string](Get-StoreObjProp $Submission 'Status')
+    $expectedLeaf = if ($PackageFileName) { [System.IO.Path]::GetFileName($PackageFileName.Replace('\', '/')) } else { '' }
+    foreach ($p in @(Get-StoreObjProp $Submission 'ApplicationPackages')) {
+        if ($null -eq $p) { continue }
+        $fileStatus = [string](Get-StoreObjProp $p 'FileStatus')
+        if ($fileStatus -ieq 'PendingDelete' -or $fileStatus -ieq 'Deleted') { continue }
+        $ver = [string](Get-StoreObjProp $p 'Version')
+        if ($ver -ceq $PackageVersion) { return $true }
+        if ($draftStatus -ceq 'PendingCommit' -and $fileStatus -ieq 'PendingUpload' -and [string]::IsNullOrWhiteSpace($ver)) {
+            $pFile = [string](Get-StoreObjProp $p 'FileName')
+            if (-not [string]::IsNullOrWhiteSpace($pFile) -and $expectedLeaf) {
+                $pLeaf = [System.IO.Path]::GetFileName($pFile.Replace('\', '/'))
+                if ($pLeaf -ieq $expectedLeaf) { return $true }
+            }
+        }
+    }
+    return $false
+}
+
 function Invoke-StoreSubmission {
     param(
         [string]$StoreId,
@@ -624,6 +649,7 @@ function Invoke-StoreSubmission {
         return 1
     }
     $resolvedPkg = (Resolve-Path -LiteralPath $Package).Path
+    $pkgLeafName = Split-Path -Leaf $resolvedPkg
     try {
         $pkgInfo = Read-StorePackageInfo -PackagePath $resolvedPkg
     } catch {
@@ -787,16 +813,17 @@ function Invoke-StoreSubmission {
         $eligResume = Test-StoreLiveEligibility -Submission $draft -Product $ProductName -CandidateVersion $candidateVer -CandidateText $PackageVersion
         if (-not $eligResume.Ok) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = $eligResume.Refusal }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal $eligResume.Refusal
             Write-Output $eligResume.Message
             return 1
         }
-        $hasPkg = $false
-        foreach ($p in @(Get-StoreObjProp $draft 'ApplicationPackages')) {
-            if ($p -and ([string](Get-StoreObjProp $p 'Version') -ceq $PackageVersion)) { $hasPkg = $true }
-        }
+        $hasPkg = Test-StoreDraftPackage -Submission $draft -PackageVersion $PackageVersion -PackageFileName $pkgLeafName
         if (-not $hasPkg) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'package-version-mismatch' }
-            Write-Output "$($ProductName): channel draft does not hold candidate version $PackageVersion (rule 23(f))."
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'package-version-mismatch'
+            Write-Output "$($ProductName): channel draft $submissionId does not hold candidate version $PackageVersion (rule 23(f))."
             return 1
         }
     } else {
@@ -844,18 +871,19 @@ function Invoke-StoreSubmission {
         }
         Set-SubmissionResult @{ submissionId = $submissionId; submissionName = $friendlyName; status = $status; statusValues = @($statusValues) }
 
-        $pkgFound = $false
-        foreach ($p in @(Get-StoreObjProp $draft 'ApplicationPackages')) {
-            if ($p -and ([string](Get-StoreObjProp $p 'Version') -ceq $PackageVersion)) { $pkgFound = $true }
-        }
+        $pkgFound = Test-StoreDraftPackage -Submission $draft -PackageVersion $PackageVersion -PackageFileName $pkgLeafName
         if (-not $pkgFound) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'readback-package' }
-            Write-Output "$($ProductName): created draft does not contain uploaded package version $PackageVersion; nothing was committed."
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'readback-package'
+            Write-Output "$($ProductName): created draft $submissionId does not contain uploaded package version $PackageVersion; nothing was committed."
             return 1
         }
         $eligDraft = Test-StoreLiveEligibility -Submission $draft -Product $ProductName -CandidateVersion $candidateVer -CandidateText $PackageVersion
         if (-not $eligDraft.Ok) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = $eligDraft.Refusal }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal $eligDraft.Refusal
             Write-Output $eligDraft.Message
             return 1
         }
@@ -868,6 +896,8 @@ function Invoke-StoreSubmission {
         $draftListings = Get-StoreObjProp $draft 'Listings'
         if ($null -eq $draftListings) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-listing-language' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'missing-listing-language'
             Write-Output "$($ProductName): draft contains no Listings object; nothing was written."
             return 1
         }
@@ -880,11 +910,15 @@ function Invoke-StoreSubmission {
         }
         if ($missingLocales.Count -gt 0) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-listing-language' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'missing-listing-language'
             Write-Output "$($ProductName): draft has no listing column for: $($missingLocales -join ', '); add languages in Partner Center first (rules 7, 24)."
             return 1
         }
         if ($missingBase.Count -gt 0) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-listing-language' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'missing-listing-language'
             Write-Output "$($ProductName): draft listing has no BaseListing object for: $($missingBase -join ', ')."
             return 1
         }
@@ -931,6 +965,8 @@ function Invoke-StoreSubmission {
         }
         if ($replaceRefusals.Count -gt 0) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'replace-not-authorized' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'replace-not-authorized'
             Write-Output "$($ProductName): existing non-empty listing copy would be replaced without -ReplaceExisting: $($replaceRefusals -join ', ') (rule 12)."
             return 1
         }
@@ -959,6 +995,8 @@ function Invoke-StoreSubmission {
         $proofRes = Invoke-StoreCli -Arguments @('submission', 'get', $StoreId)
         if ($proofRes.ExitCode -ne 0) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'store-refused' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'store-refused'
             Write-Output "$($ProductName): msstore submission get failed on post-update read-back (exit $($proofRes.ExitCode))."
             foreach ($d in @(Format-StoreDiagnostics $proofRes.Text)) { Write-Output $d }
             return 1
@@ -966,14 +1004,13 @@ function Invoke-StoreSubmission {
         $parsedProof = ConvertFrom-StoreCliJson -Text $proofRes.Text -What 'post-update draft'
         if (-not $parsedProof.Ok) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'readback-mismatch' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'readback-mismatch'
             Write-Output "$($ProductName): post-update draft did not parse; nothing was committed."
             return 1
         }
         $proof = $parsedProof.Data
-        $proofPkgOk = $false
-        foreach ($p in @(Get-StoreObjProp $proof 'ApplicationPackages')) {
-            if ($p -and ([string](Get-StoreObjProp $p 'Version') -ceq $PackageVersion)) { $proofPkgOk = $true }
-        }
+        $proofPkgOk = Test-StoreDraftPackage -Submission $proof -PackageVersion $PackageVersion -PackageFileName $pkgLeafName
         $mismatches = [System.Collections.Generic.List[string]]::new()
         if (-not $proofPkgOk) { $mismatches.Add("package version $PackageVersion missing") }
         $proofListings = Get-StoreObjProp $proof 'Listings'

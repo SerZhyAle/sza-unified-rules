@@ -134,7 +134,7 @@ version remap rules, the container-virtualization pre-checks, the WACK pre-submi
 Center click path, and the export-then-merge listing CSV flow with its eight measured rules. For the read-only
 machine preflight and owner setup, also load [references/store-machine-channel.md](references/store-machine-channel.md).
 
-The three rules that decide most outcomes:
+The rules that decide most outcomes:
 
 - **Never invoke `build-msix.ps1` bare.** Two repos in this portfolio default to a self-sign placeholder
   Publisher (`CN=SerZhyAle`), so a plain build produces a Store-invalid package. Always pass all three
@@ -144,7 +144,11 @@ The three rules that decide most outcomes:
   and none is needed. `-SelfSign` exists only for local sideload testing and produces a package that must
   never be uploaded.
 - **The listing CSV is export-then-merge, never hand-authored.** Partner Center `ID` values are
-  account-specific; a direct upload is rejected. Take a fresh export every attempt.
+  account-specific; a direct upload is rejected. Take a fresh export every attempt. Screenshots reach all languages
+  by uploading them in one language and merging its asset URLs into the other columns.
+- **Partner Center uploads are the agent's step**, over Chrome remote debugging when a file exceeds the browser
+  tool's 10 MB limit; upload a package only after `Get-AuthenticodeSignature` returns `NotSigned`. The WACK
+  copy-deployed-kit prerequisites are in the reference.
 
 **Prepare and publish are separate steps.** The shared write path
 ([Store-Submission.ps1](../../tools/Store-Submission.ps1)) prepares an uncommitted draft in the Store and prints

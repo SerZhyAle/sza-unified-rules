@@ -59,7 +59,8 @@ Ordered by cost of violation. The pointer after each line is the doc that expand
 - **Between releases, no full build and no test longer than 5 seconds.** A technical piece, a point fix or a
   small improvement is checked by static inspection, the tests and gates that take 5 s or less, and a direct
   call of what changed. Report what ran with its exit code; anything not named was not run. The full build and every
-  slower test run only before or during a release, or when the owner names that run.
+  slower test run only before or during a release, when the owner names that run, or in a scheduled nightly unattended
+  run on the owner's computer.
   ([TESTING_AND_QA](TESTING_AND_QA.md) §2)
 
 These sit here rather than in the list because they cost nothing irreversible - they cost every session a

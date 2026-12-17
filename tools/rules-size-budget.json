@@ -8,7 +8,7 @@
     {"file":"DEVELOPMENT.md","bytes":39771,"date":"2026-12-16","reason":"owner order 2026-12-16: agents do not wait for the owner where they can go on (test devices, silent elevation)"},
     {"file":"DOCUMENTATION_CONCEPT.md","bytes":23513,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"GITHUB_INTERACTION.md","bytes":11873,"date":"2026-12-11","reason":"CANONR-0390: the long-heredoc refusal is 93% of guard-bash blocks (cat > file and python - heredocs); name the working form"},
-    {"file":"INVARIANTS.md","bytes":6333,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
+    {"file":"INVARIANTS.md","bytes":6398,"date":"2026-12-16","reason":"CANONR-0505: align between-releases working stance with scheduled nightly unattended runs"},
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"OWN_PROGRAMS_FIRST.md","bytes":15468,"date":"2026-12-16","reason":"CANONR-0503, owner request: Windows settings go to CyrFlip, links go through the exchange server, a ticket on first sight"},
@@ -21,7 +21,7 @@
     {"file":"SITE_CONFIGURATION.md","bytes":8324,"date":"2026-12-14","reason":"CANONR-0452: canonical site/ hosting via GitHub Pages workflow (REPO-LAYOUT 0.13)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7726,"date":"2026-12-13","reason":"CANONR-0425: the daily report and the limits of an unattended console reader in §6"},
-    {"file":"TESTING_AND_QA.md","bytes":34963,"date":"2026-12-16","reason":"owner order 2026-12-16: agents do not wait for the owner where they can go on (test devices, silent elevation)"},
+    {"file":"TESTING_AND_QA.md","bytes":35775,"date":"2026-12-16","reason":"CANONR-0505: add scheduled nightly unattended build and test runs exception in §2"},
     {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}
   ]
