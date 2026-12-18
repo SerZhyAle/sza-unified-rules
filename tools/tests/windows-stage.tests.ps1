@@ -11,7 +11,9 @@
     exit 1; 4 a lease held by another session is exit 3 with no call to the stage; 5 -Hold keeps the lease and release
     gives it back; 6 an unreachable stage is exit 2 and leaves no lease; 7 nobody signed in and the time limit are
     exit 2; 8 check is ready at the configured screen and not ready at another; 9 a -Pull outside the work folder is
-    refused.
+    refused; 10 setup -Scale reboots only when the applied scale differs, check is not ready at a left-over scale and
+    setup puts it back; 11 with `vm` in the config a stage that is off is started and a guest at the sign-in screen is
+    rebooted (SZA_STAGE_HYPERV stubs Hyper-V).
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -37,7 +39,7 @@ $seen = Join-Path $scratch 'seen'
 New-Item -ItemType Directory -Path $portfolio, $profileDir, $project, $fake, $seen | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
 $names = 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_STAGE_SSH', 'SZA_STAGE_SCP',
-    'SZA_STAGE_CONFIG', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN', 'FILEDO_CLI_DISABLE'
+    'SZA_STAGE_CONFIG', 'SZA_STAGE_HYPERV', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN', 'FILEDO_CLI_DISABLE'
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 
@@ -46,13 +48,21 @@ $sshStub = @'
 $fake = $env:STAGE_STUB_FAKE; $seen = $env:STAGE_STUB_SEEN
 Add-Content -LiteralPath (Join-Path $seen 'calls.txt') -Value ($args -join ' ')
 $control = Get-Content -LiteralPath (Join-Path $seen 'control.json') -Raw | ConvertFrom-Json
-if ($control.unreachable) { 'ssh: connect to host stub: Connection timed out'; exit 255 }
+if ($control.unreachable -and -not (Test-Path -LiteralPath (Join-Path $seen 'started'))) { 'ssh: connect to host stub: Connection timed out'; exit 255 }
 $line = $args -join ' '
+# A reboot applies the DPI the setup job asked for and signs the user in.
+if ($line -match 'shutdown /r') {
+    $command = Join-Path $seen 'command.ps1'
+    if ((Test-Path -LiteralPath $command) -and (Get-Content -LiteralPath $command -Raw) -match '-Dpi (\d+)') { $control.dpi = [int]$Matches[1] }
+    $control.boot++; $control.session = 1
+    Set-Content -LiteralPath (Join-Path $seen 'control.json') -Value ($control | ConvertTo-Json -Compress)
+    exit 0
+}
 function ConvertTo-Fake([string]$Path) { $Path.Replace('C:/SzaStage', $fake) }
 if ($line -match 'New-Item .* -Path (\S+)') { $null = New-Item -ItemType Directory -Force -Path (ConvertTo-Fake $Matches[1]); exit 0 }
 if ($line -match 'Remove-Item .* -LiteralPath (\S+)') { Remove-Item -LiteralPath (ConvertTo-Fake $Matches[1]) -Recurse -Force; exit 0 }
 if ($line -match '-File (\S+)/check\.ps1') {
-    'SZA-STAGE-RESULT {"computer":"STUB","session":1,"width":' + $control.width + ',"height":1080,"pwsh":true,"freeGB":10}'
+    'SZA-STAGE-RESULT {"computer":"STUB","session":' + $control.session + ',"width":' + $control.width + ',"height":1080,"dpi":' + $control.dpi + ',"boot":"' + $control.boot + '","pwsh":true,"freeGB":10}'
     exit 0
 }
 if ($line -match '-File (\S+)/driver\.ps1') {
@@ -84,11 +94,12 @@ for ($i = 0; $i -lt $paths.Count - 1; $i++) { Copy-Item -LiteralPath $paths[$i] 
 exit 0
 '@
 
-function Set-Control([string]$State = 'done', [int]$Exit = 0, [bool]$Missing = $false, [bool]$Unreachable = $false, [int]$Width = 1920) {
-    $control = [ordered]@{ state = $State; exit = $Exit; missing = $Missing; unreachable = $Unreachable; width = $Width }
+function Set-Control([string]$State = 'done', [int]$Exit = 0, [bool]$Missing = $false, [bool]$Unreachable = $false, [int]$Width = 1920, [int]$Session = 1) {
+    $control = [ordered]@{ state = $State; exit = $Exit; missing = $Missing; unreachable = $Unreachable; width = $Width; session = $Session; dpi = 96; boot = 1 }
     [IO.File]::WriteAllText((Join-Path $seen 'control.json'), ($control | ConvertTo-Json -Compress), $utf8)
-    Remove-Item -LiteralPath (Join-Path $seen 'calls.txt') -ErrorAction SilentlyContinue
+    foreach ($name in 'calls.txt', 'command.ps1', 'vm.txt', 'started') { Remove-Item -LiteralPath (Join-Path $seen $name) -ErrorAction SilentlyContinue }
 }
+function Get-RebootCount { return @(Get-Content -LiteralPath (Join-Path $seen 'calls.txt') | Where-Object { $_ -match 'shutdown /r' }).Count }
 # Runs the tool in this process; its refusals go to Console.Error, captured so a green run stays quiet.
 function Invoke-Tool([hashtable]$Arguments, [string]$Verb) {
     $errors = [IO.StringWriter]::new()
@@ -199,6 +210,31 @@ try {
         Set-Control
         $r = Invoke-Tool -Verb run -Arguments @{ Base = $project; Command = '1'; Pull = '..\secret' }
         Assert-That ($r.Code -eq 2 -and (Get-CallCount) -eq 0) "outside pull: $($r.Code) $($r.Text)"
+    }
+    Run-Case '10. setup -Scale reboots only on a change, check flags a left-over scale, setup puts it back' {
+        Set-Control
+        $r = Invoke-Tool -Verb setup -Arguments @{ Scale = 150 }
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*scale 150%*' -and (Get-RebootCount) -eq 1) "scale up: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb setup -Arguments @{ Scale = 150 }
+        Assert-That ($r.Code -eq 0 -and (Get-RebootCount) -eq 1) "same scale must not reboot: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb check -Arguments @{}
+        Assert-That ($r.Code -eq 1 -and $r.Text -like '*scale is 150%*') "left-over scale: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb setup -Arguments @{}
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*scale 100%*' -and (Get-RebootCount) -eq 2) "scale back: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $leaseFile)) 'a one-shot setup leaves no lease'
+    }
+    Run-Case '11. a configured VM is started when the stage is off, a sign-in screen is rebooted' {
+        $env:SZA_STAGE_HYPERV = Join-Path $scratch 'hyperv-stub.ps1'
+        [IO.File]::WriteAllText($env:SZA_STAGE_HYPERV, "Add-Content -LiteralPath (Join-Path `$env:STAGE_STUB_SEEN 'vm.txt') -Value (`$args -join ' ')`nSet-Content -LiteralPath (Join-Path `$env:STAGE_STUB_SEEN 'started') -Value 1", $utf8)
+        [IO.File]::WriteAllText((Join-Path $portfolio 'stage.json'), '{"ssh":"stub","leaseKey":"node:stub","root":"C:/SzaStage","width":1920,"height":1080,"vm":"STUBVM"}', $utf8)
+        Set-Control -Unreachable $true
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 0) "run against a stage that is off: $($r.Code) $($r.Text)"
+        Assert-That ((Get-Content -LiteralPath (Join-Path $seen 'vm.txt')) -ceq 'STUBVM start') 'the machine is started once'
+        Set-Control -Session 0
+        $r = Invoke-Tool -Verb up -Arguments @{}
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*session 1*' -and (Get-RebootCount) -eq 1) "sign-in screen: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $seen 'vm.txt'))) 'a running machine is not powered'
     }
 }
 finally {

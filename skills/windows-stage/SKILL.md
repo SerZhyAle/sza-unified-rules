@@ -1,6 +1,6 @@
 ---
 name: windows-stage
-description: 'Check Windows app windows, UI behaviour and screenshots on the stage VM, not on the owner''s desktop. Triggers: «проверь окно», «сними скриншоты», «прогони UI на стенде».'
+description: 'Check Windows app windows, UI, screenshots and display scaling on the stage VM, not on the owner''s desktop. Triggers: «проверь окно», «сними скриншоты», «проверь масштаб», «прогони UI на стенде».'
 ---
 
 # Windows stage - visual work runs off the owner's desktop
@@ -9,8 +9,10 @@ The rule is [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) section 4: anythi
 takes a screenshot of a Windows app runs on the stage machine. This skill is the procedure.
 
 **Stays on the development PC:** builds, unit tests, offscreen rendering - whatever shows no window and injects no input.
-**The owner's desktop is used only** when the check needs what the stage cannot give (a real GPU, several monitors or
-mixed DPI, Defender or SmartScreen, a specific peripheral, the owner's own acceptance) - say which before starting.
+**The stage is yours to run:** start it, claim and release its lease, and inside it use administrator rights
+(`-Elevated`, or its SSH shell), change settings, install and reboot - ask the owner for none of it.
+**What it cannot give** (a real GPU, several monitors or mixed DPI between them, Defender or SmartScreen, a specific
+peripheral) is recorded as not run; the owner's desktop is used only on the owner's word for that check.
 **An unreachable or busy stage defers the check**; it is never moved to the owner's desktop.
 
 ## Step 0 - Resolve the plugin root
@@ -18,18 +20,26 @@ mixed DPI, Defender or SmartScreen, a specific peripheral, the owner's own accep
 The same resolution as [spec-all](../spec-all/SKILL.md) Step 0: print the resolved path and paste it literally.
 
 ```powershell
-pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" <check|setup|run|shot|release> <arguments>
+pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" <check|up|setup|run|shot|release> <arguments>
 ```
 
 `-Help` prints every parameter. The machine is named by `<portfolio root>\stage.json`.
 
 ## Step 1 - Check
 
-`check` is read-only and takes no lease. Exit 0 is ready; 1 names what `setup` must fix; 2 means the stage cannot be
-reached or nobody is signed in - record the check as not run and go on with other work.
+`check` is read-only and takes no lease. Exit 0 is ready; 1 names what `setup` must fix; 2 means the stage does not
+answer - run `up`, which starts its VM (`vm` in `stage.json`) and reboots a guest left at the sign-in screen. `run`
+and `setup` start a stage that is off by themselves. Only when `up` fails too is the check recorded as not run.
 
-`setup` sets the screen size and installs PowerShell 7; add a runtime the product needs with `-Package <winget id>`
-(for example `Microsoft.DotNet.DesktopRuntime.10`). It is safe to repeat.
+`setup` sets the screen size and the scale and installs PowerShell 7; add a runtime the product needs with
+`-Package <winget id>` (for example `Microsoft.DotNet.DesktopRuntime.10`). It is safe to repeat.
+
+## Display scaling
+
+`setup -Scale 125|150|175|200 -Hold` sets the scale, reboots the stage and waits for the session (a few minutes at
+most), so every program starts at that system DPI. Run and shoot, then put it back with `setup` (no `-Scale` is 100)
+before `release`. The reboot closes whatever was left running. A script that clicks or captures declares itself
+DPI-aware, or its coordinates are virtualised above 100 percent.
 
 ## Step 2 - Run
 
@@ -63,7 +73,7 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" shot -Pro
 
 ## What a stage result proves
 
-One display at the configured size and 100 percent, a virtual GPU, and the stage image's own Windows: it says nothing
-about other scales, a real GPU, Defender or SmartScreen, or a clean install. The equipment and its limits are
+One display at the configured size and the scale the run used (name it), a virtual GPU, and the stage image's own
+Windows: it says nothing about mixed DPI, a real GPU, Defender or SmartScreen, or a clean install. The equipment and its limits are
 `TEST-LAB-WINDOWS`; name the stage in the result. A full-screen picture can carry the Windows activation watermark, so a
 store or help picture is taken per window.

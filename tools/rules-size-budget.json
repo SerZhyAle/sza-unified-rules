@@ -21,7 +21,7 @@
     {"file":"SITE_CONFIGURATION.md","bytes":8324,"date":"2026-12-14","reason":"CANONR-0452: canonical site/ hosting via GitHub Pages workflow (REPO-LAYOUT 0.13)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7726,"date":"2026-12-13","reason":"CANONR-0425: the daily report and the limits of an unattended console reader in §6"},
-    {"file":"TESTING_AND_QA.md","bytes":35775,"date":"2026-12-16","reason":"CANONR-0505: add scheduled nightly unattended build and test runs exception in §2"},
+    {"file":"TESTING_AND_QA.md","bytes":36010,"date":"2026-12-18","reason":"owner order: every Windows visual and scaling check runs on the stage, and the stage is the agent's to run (§4)"},
     {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}
   ]

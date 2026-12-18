@@ -11,14 +11,18 @@
 
     The stage machine is named by <portfolio root>\stage.json (or -Config, or SZA_STAGE_CONFIG):
 
-        {"ssh":"<alias>","leaseKey":"node:<id>","root":"C:/SzaStage","width":1920,"height":1080}
+        {"ssh":"<alias>","leaseKey":"node:<id>","root":"C:/SzaStage","width":1920,"height":1080,"vm":"<name>"}
 
     `ssh` is a host alias of the SSH client configuration with key authentication; `root` is a folder on the stage
-    without spaces. The stage needs a signed-in console session of the SSH user.
+    without spaces. The stage needs a signed-in console session of the SSH user. `vm` is optional: the Hyper-V machine
+    on this PC that is the stage. With it the tool starts a stage that is off (administrator rights, taken itself).
+    Inside the stage an agent does what it needs with administrator rights and asks nobody.
 
 .PARAMETER Verb
     check   - read-only: reachable, signed-in session, screen size, PowerShell 7, free disk, lease holder.
-    setup   - set the screen size and install PowerShell 7 and every -Package (winget id) that is missing.
+    up      - make the stage answer with a signed-in session: start its VM, reboot a guest left at the sign-in screen.
+    setup   - set the screen size and the display scale (-Scale, default 100) and install PowerShell 7 and every
+              -Package (winget id) that is missing. A changed scale reboots the stage and waits for the session.
     run     - push -Push (relative to -Base, layout kept), run -Command in the desktop session with the work folder as
               the current directory, copy -Pull back under -Out. A program the command starts keeps running.
     shot    - a PNG of the whole stage screen, or of the main window of -Process.
@@ -52,6 +56,9 @@
 .PARAMETER Elevated
     run: with administrator rights, for an installer; default the signed-in user's ordinary rights.
 
+.PARAMETER Scale
+    setup: the display scale in percent, default 100. setup without it puts the stage back after a scale check.
+
 .PARAMETER Package
     setup: winget ids of the runtimes a product needs. -Push, -Pull and -Package also take one comma or semicolon list.
 
@@ -65,7 +72,7 @@
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
     [Parameter(Position = 0, Mandatory, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')]
-    [ValidateSet('check', 'setup', 'run', 'shot', 'release')][string]$Verb,
+    [ValidateSet('check', 'up', 'setup', 'run', 'shot', 'release')][string]$Verb,
     [string]$Command = '',
     [string]$Base = '',
     [string[]]$Push = @(),
@@ -76,6 +83,7 @@ param(
     [switch]$Elevated,
     [switch]$Hold,
     [string]$Process = '',
+    [ValidateSet(100, 125, 150, 175, 200)][int]$Scale = 100,
     [string[]]$Package = @(),
     [ValidateRange(10, 7200)][int]$TimeoutSeconds = 900,
     [int]$Tail = 60,
@@ -95,6 +103,8 @@ $ErrorActionPreference = 'Stop'
 $sshExe = if ($env:SZA_STAGE_SSH) { $env:SZA_STAGE_SSH } else { 'ssh' }
 $scpExe = if ($env:SZA_STAGE_SCP) { $env:SZA_STAGE_SCP } else { 'scp' }
 $sshOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15')
+# How long a started or rebooted stage may take to answer with a signed-in session.
+$bootSeconds = 240
 
 # ---- guest scripts: Windows PowerShell 5.1 compatible, copied to the stage and run by path ----
 
@@ -260,7 +270,7 @@ $bitmap.Dispose()
 '@
 
 $setupScript = @'
-param([int]$Width, [int]$Height, [string]$Packages = '')
+param([int]$Width, [int]$Height, [int]$Dpi = 96, [string]$Packages = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
@@ -289,6 +299,16 @@ else {
     $result = [SzaDisplay]::ChangeDisplaySettingsEx([NullString]::Value, [ref]$mode, [IntPtr]::Zero, 1, [IntPtr]::Zero)
     if ($result -eq 0) { "display: set ${Width}x$Height" } else { "display: ${Width}x$Height refused ($result)"; $failed = $true }
 }
+# The scale applies at the next sign-in: the host reboots the stage when the applied DPI differs.
+$desktop = 'HKCU:\Control Panel\Desktop'
+if ($Dpi -eq 96) {
+    Set-ItemProperty -LiteralPath $desktop -Name Win8DpiScaling -Value 0 -Type DWord
+    Remove-ItemProperty -LiteralPath $desktop -Name LogPixels -ErrorAction SilentlyContinue
+}
+else {
+    Set-ItemProperty -LiteralPath $desktop -Name LogPixels -Value $Dpi -Type DWord
+    Set-ItemProperty -LiteralPath $desktop -Name Win8DpiScaling -Value 1 -Type DWord
+}
 $ids = @('Microsoft.PowerShell') + @($Packages -split ',' | Where-Object { $_ })
 foreach ($id in $ids) {
     if ($id -eq 'Microsoft.PowerShell' -and (Get-Command -Name pwsh.exe -CommandType Application -ErrorAction SilentlyContinue)) { "${id}: present"; continue }
@@ -307,7 +327,10 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $session = Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -gt 0 } | Select-Object -First 1
 $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizontalResolution } | Select-Object -First 1
+$applied = (Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop\WindowMetrics' -ErrorAction SilentlyContinue).AppliedDPI
 $answer = @{
+    dpi      = if ($applied) { [int]$applied } else { 96 }
+    boot     = [string](Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks
     computer = $env:COMPUTERNAME
     session  = if ($session) { $session.SessionId } else { 0 }
     width    = [int]$video.CurrentHorizontalResolution
@@ -334,7 +357,10 @@ function Get-StageConfig {
     if (([string]$cfg.ssh) -notmatch '^[A-Za-z0-9][A-Za-z0-9_.@-]*$') { Stop-Stage 2 "${path}: 'ssh' must be a plain SSH host alias" }
     if (-not (Test-DeviceLeaseId ([string]$cfg.leaseKey))) { Stop-Stage 2 "${path}: 'leaseKey' must be a lease key such as node:<id>" }
     if ($root -notmatch '^[A-Za-z]:/[A-Za-z0-9_./-]+$') { Stop-Stage 2 "${path}: 'root' must be an absolute Windows folder without spaces" }
+    $vm = if ($cfg.PSObject.Properties['vm']) { [string]$cfg.vm } else { '' }
+    if ($vm -and $vm -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { Stop-Stage 2 "${path}: 'vm' must be a plain Hyper-V machine name" }
     return [pscustomobject]@{
+        Vm     = $vm
         Ssh    = [string]$cfg.ssh
         Key    = [string]$cfg.leaseKey
         Root   = $root
@@ -360,8 +386,97 @@ function Get-StageAnswer($Result) {
 }
 
 function New-StageDirectory($Stage, [string]$Remote) {
-    $result = Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-Command', "New-Item -ItemType Directory -Force -Path $Remote")
+    $make = @('powershell', '-NoProfile', '-Command', "New-Item -ItemType Directory -Force -Path $Remote")
+    $result = Invoke-StageSsh $Stage $make
+    # A screenshot holds no lease, so it never powers the stage.
+    if ($result.Code -ne 0 -and $Stage.Vm -and $Verb -ne 'shot') {
+        [void](Start-Stage $Stage)
+        $result = Invoke-StageSsh $Stage $make
+    }
     if ($result.Code -ne 0) { Stop-Stage 2 "the stage is unreachable (ssh exit $($result.Code)): $(($result.Lines | Select-Object -Last 3) -join ' | ')" }
+}
+
+# The read-only look at the stage; $null when it does not answer.
+function Read-StageProbe($Stage) {
+    $toolDir = "$($Stage.Root)/tools"
+    $made = Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-Command', "New-Item -ItemType Directory -Force -Path $toolDir")
+    if ($made.Code -ne 0) { return $null }
+    [void](New-Item -ItemType Directory -Force -Path $localDir)
+    $script = Join-Path $localDir 'check.ps1'
+    [IO.File]::WriteAllText($script, $checkScript, [Text.UTF8Encoding]::new($true))
+    $null = & $scpExe -q -o BatchMode=yes -o ConnectTimeout=8 $script "$($Stage.Ssh):$toolDir/check.ps1" 2>&1
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $result = Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$toolDir/check.ps1")
+    $line = $result.Lines | Where-Object { $_.StartsWith('SZA-STAGE-RESULT ') } | Select-Object -Last 1
+    if (-not $line) { return $null }
+    return ($line.Substring('SZA-STAGE-RESULT '.Length) | ConvertFrom-Json)
+}
+
+# Polls until the stage answers with a signed-in session, from a boot other than $OldBoot. At the time limit the
+# last answer of such a boot is returned, or $null.
+function Wait-Stage($Stage, [string]$OldBoot) {
+    $deadline = (Get-Date).AddSeconds($bootSeconds)
+    $last = $null
+    while ($true) {
+        $probe = Read-StageProbe $Stage
+        if ($probe -and [string]$probe.boot -ne $OldBoot) {
+            $last = $probe
+            if ($probe.session -gt 0) { return $probe }
+        }
+        if ((Get-Date) -ge $deadline) { return $last }
+        Start-Sleep -Seconds 5
+    }
+}
+
+function Restart-StageGuest($Stage, [string]$OldBoot) {
+    $result = Invoke-StageSsh $Stage @('shutdown', '/r', '/t', '3')
+    if ($result.Code -ne 0) { Stop-Stage 2 "the stage refused to reboot (ssh exit $($result.Code)): $(($result.Lines | Select-Object -Last 3) -join ' | ')" }
+    $probe = Wait-Stage $Stage $OldBoot
+    if (-not $probe) { Stop-Stage 2 "the stage did not come back within $bootSeconds s after the reboot" }
+    return $probe
+}
+
+# Starts or hard-restarts the stage's Hyper-V machine on this PC. Hyper-V needs administrator rights, taken here.
+function Set-StageVm($Stage, [string]$Action) {
+    if ($env:SZA_STAGE_HYPERV) { $null = & $env:SZA_STAGE_HYPERV $Stage.Vm $Action; return }
+    [void](New-Item -ItemType Directory -Force -Path $localDir)
+    $script = Join-Path $localDir 'vm.ps1'
+    $result = Join-Path $localDir 'vm.txt'
+    $quoted = $result.Replace("'", "''")
+    Set-Content -LiteralPath $script -Encoding utf8BOM -Value @"
+`$ErrorActionPreference = 'Stop'
+try {
+    `$vm = Get-VM -Name '$($Stage.Vm)'
+    if ('$Action' -eq 'restart') { Restart-VM -VM `$vm -Force }
+    elseif (`$vm.State -eq 'Paused') { Resume-VM -VM `$vm }
+    elseif (`$vm.State -ne 'Running') { Start-VM -VM `$vm }
+    Set-Content -LiteralPath '$quoted' -Value 'ok'
+}
+catch { Set-Content -LiteralPath '$quoted' -Value "`$_" }
+"@
+    try { Start-Process -FilePath pwsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "`"$script`"" }
+    catch { Stop-Stage 2 "no administrator rights to $Action VM $($Stage.Vm): $($_.Exception.Message)" }
+    $answer = if (Test-Path -LiteralPath $result) { (Get-Content -LiteralPath $result -Raw).Trim() } else { 'no answer' }
+    Remove-Item -LiteralPath $result -ErrorAction SilentlyContinue
+    if ($answer -ne 'ok') { Stop-Stage 2 "Hyper-V could not $Action VM $($Stage.Vm): $answer" }
+}
+
+# The stage answering with a signed-in session: starts its machine, reboots a guest left at the sign-in screen.
+function Start-Stage($Stage) {
+    $probe = Read-StageProbe $Stage
+    if (-not $probe) {
+        if (-not $Stage.Vm) { Stop-Stage 2 "the stage is unreachable and stage.json names no 'vm' to start" }
+        Set-StageVm $Stage 'start'
+        $probe = Wait-Stage $Stage ''
+        if (-not $probe) {
+            Set-StageVm $Stage 'restart'
+            $probe = Wait-Stage $Stage ''
+        }
+        if (-not $probe) { Stop-Stage 2 "the stage is unreachable after a start and a restart of VM $($Stage.Vm)" }
+    }
+    if ($probe.session -le 0) { $probe = Restart-StageGuest $Stage ([string]$probe.boot) }
+    if ($probe.session -le 0) { Stop-Stage 2 'nobody is signed in at the stage console after a reboot' }
+    return $probe
 }
 
 # Zips the push items with their path under $BaseDir; returns the relative roots the stage clears before unpacking.
@@ -499,22 +614,20 @@ if ($Verb -eq 'release') {
 }
 
 if ($Verb -eq 'check') {
-    $toolDir = "$($stage.Root)/tools"
-    [void](New-Item -ItemType Directory -Force -Path $localDir)
-    try {
-        $script = Join-Path $localDir 'check.ps1'
-        [IO.File]::WriteAllText($script, $checkScript, [Text.UTF8Encoding]::new($true))
-        New-StageDirectory $stage $toolDir
-        Copy-StageFile @($script) "$($stage.Ssh):$toolDir/check.ps1"
-        $answer = Get-StageAnswer (Invoke-StageSsh $stage @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$toolDir/check.ps1"))
-    }
+    try { $answer = Read-StageProbe $stage }
     finally { Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors }
+    if (-not $answer) {
+        $hint = if ($stage.Vm) { ': run up' } else { '' }
+        Stop-Stage 2 "the stage is unreachable$hint"
+    }
     $problems = @()
     if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
     if ($answer.width -ne $stage.Width -or $answer.height -ne $stage.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($stage.Width)x$($stage.Height) (run setup)" }
     if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
+    $percent = [int]([int]$answer.dpi * 100 / 96)
+    if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
     $holder = Invoke-DeviceLease -Verb Status -Id $stage.Key
-    Write-Output "windows-stage: $($answer.computer) screen $($answer.width)x$($answer.height), session $($answer.session), free $($answer.freeGB) GB"
+    Write-Output "windows-stage: $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB"
     Write-Output $holder.Text
     if ($problems.Count -gt 0) { Stop-Stage 1 ('not ready: ' + ($problems -join '; ')) }
     Stop-Stage 0 'windows-stage: ready'
@@ -553,15 +666,26 @@ try {
             Write-Output "windows-stage: shot $target"
         }
     }
+    elseif ($Verb -eq 'up') {
+        $probe = Start-Stage $stage
+        Write-Output "windows-stage: up, $($probe.computer) session $($probe.session)"
+    }
     elseif ($Verb -eq 'setup') {
         foreach ($id in $Package) { if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9_.+-]*$') { Stop-Stage 2 "-Package '$id' is not a winget id" } }
-        $line = "& (Join-Path `$SzaStageJob 'setup.ps1') -Width $($stage.Width) -Height $($stage.Height) -Packages '$($Package -join ',')'"
+        $probe = Start-Stage $stage
+        $dpi = [int](96 * $Scale / 100)
+        $line = "& (Join-Path `$SzaStageJob 'setup.ps1') -Width $($stage.Width) -Height $($stage.Height) -Dpi $dpi -Packages '$($Package -join ',')'"
         $job = Invoke-StageJob -Stage $stage -JobId $jobId -Line $line -BaseDir $baseDir -PushItems @() -PullItems @() `
             -WorkName '' -ShellName 'powershell' -RunElevated $true -Keep $false -Extra @{ 'setup.ps1' = $setupScript }
         Show-StageLog $job (Join-Path $stageTemp $jobId)
         Assert-StageAnswer $job.Answer
         $code = if ($job.Answer.exit -eq 0) { 0 } else { 1 }
         Write-Output "windows-stage: setup exit $($job.Answer.exit)"
+        if ([int]$probe.dpi -ne $dpi) {
+            $probe = Restart-StageGuest $stage ([string]$probe.boot)
+            if ([int]$probe.dpi -ne $dpi) { Stop-Stage 1 "the stage came back at DPI $($probe.dpi), not $dpi ($Scale%)" }
+            Write-Output "windows-stage: rebooted, scale $Scale%"
+        }
     }
     else {
         $logDir = Join-Path $stageTemp $jobId

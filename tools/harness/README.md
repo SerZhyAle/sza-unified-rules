@@ -243,7 +243,9 @@ machine, so they never take the owner's desktop (`CANONR-0491`, [TESTING_AND_QA.
 skill `windows-stage`). The machine is named outside every repository, in `<portfolio root>\stage.json`. It pushes
 files over SSH as files (never an encoded command line), starts the command in the signed-in console session through a
 scheduled task, pulls the outputs back and takes the stage lease from `devices/device-lease.ps1` for the call. Verbs:
-`check`, `setup`, `run`, `shot`, `release`; `-Help` carries the parameters and exit codes. Fast stubbed suite:
+`check`, `up`, `setup`, `run`, `shot`, `release`; `-Help` carries the parameters and exit codes. `setup -Scale` sets
+the display scale (the stage reboots), and with `vm` in `stage.json` a stage that is off is started by the tool.
+Fast stubbed suite:
 `pwsh -NoProfile -File tools/tests/windows-stage.tests.ps1`.
 
 ## Temp lifecycle
