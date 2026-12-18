@@ -5,7 +5,7 @@
 #
 #   catalog (PLAN/spec-catalog.jsonl)  owns  status, priority, dates - and, for finished work, its package, its place
 #                                            and the history of what shipped
-#   queue   (PLAN/RELEASE_QUEUE.md)    owns  release assignment + order of unfinished work
+#   queue   (PLAN/RELEASE_QUEUE.md)    owns  release assignment + local fallback order of unfinished work
 #
 # The finished content and the shipment history are views rendered from the ledger (-Show Ready | Done). The files an
 # older tool kept them in are read once into the ledger and never written again.
@@ -27,7 +27,8 @@
 #                         Before a queue mutator, copy the file; after it, diff membership against the copy (PLAN/ is
 #                         often outside git). It ends with a `note` line when ready ledger rows are on neither side and
 #                         record no shipment - not drift, and no exit code: they shipped before the plan recorded it,
-#                         or the ledger was never seeded (-Seed).
+#                         or the ledger was never seeded (-Seed). For registered projects it also warns about
+#                         obsolete work-order headers and ordering comments; these are advisory (no exit-code change).
 #   -Show Ready | Done    Print a view rendered from the ledger: the finished content by package, or what shipped,
 #                         newest block first. Writes nothing.
 #   -Seed -Release N [-Since "<yyyy-MM-dd HH:mm>"] [-Apply]
@@ -225,8 +226,9 @@ switch ($PSCmdlet.ParameterSetName) {
         $byId = @{}
         foreach ($r in $records) { $byId[$r.id] = $r }
 
+        $queueLines = Read-ReleaseQueue
         $tickets = @()
-        $tickets += Get-QueueTickets -Lines (Read-ReleaseQueue)
+        $tickets += Get-QueueTickets -Lines $queueLines
         $readyIds = @{}
         foreach ($t in @(Get-QueueTickets -Lines (Read-ReleaseReady))) { $tickets += $t; $readyIds[$t.Id] = $true }
         $problems = New-Object System.Collections.Generic.List[string]
@@ -266,6 +268,31 @@ switch ($PSCmdlet.ParameterSetName) {
             }
             if (-not $seen.ContainsKey($r.id)) {
                 $problems.Add("missing from the queue: $(Get-TicketBaseName -File $r.file) [$($r.status)]")
+            }
+        }
+
+        # The local file's prose can promise an order that the portfolio ignores for its named tickets.
+        # Inspect the same snapshot as the drift check, and look up registration only when a warning is needed.
+        $header = [Collections.Generic.List[string]]::new()
+        $orderComments = [Collections.Generic.List[string]]::new()
+        $inHeader = $true
+        for ($i = 0; $i -lt $queueLines.Count; $i++) {
+            $line = $queueLines[$i]
+            if ($line.Kind -eq 'ticket') { $inHeader = $false; continue }
+            if ($null -ne (Get-ReleaseSectionHeading -Text $line.Text)) { $inHeader = $false }
+            if ($inHeader) { $header.Add($line.Text) }
+            if ($line.Text -match '^\s*#+\s*(?:\d+(?:[.)](?=\s|$)|\s*[-:])|(?:first|next|last|then|before|after)(?=\s|[:,.]|$)|.*\b(?:before|after|then)\b|.*\b(?:first|last|next)\s*(?:[,;:.!]|$))') {
+                $orderComments.Add("line $($i + 1): $($line.Text.Trim())")
+            }
+        }
+        $legacyHeader = ($header -join ' ') -match '\bthe\s+owner\s+orders\s+the\s+work\s+here\s+and\s+only\s+here\b|\bwithin\s+a\s+package,?\s+the\s+runner\s+takes\s+rows\s+in\s+line\s+order\b'
+        if ($legacyHeader -or $orderComments.Count -gt 0) {
+            . (Join-Path $PSScriptRoot '_portfolio-order.ps1')
+            $portfolio = Get-PortfolioQueueOrder -ProjectRoot (Get-SzaProjectRoot)
+            if ($portfolio.key) {
+                Write-Output "release-queue: warning - registered project '$($portfolio.key)': PORTFOLIO_QUEUE.md orders its named tickets; local line order applies only to tickets that file does not name. Use Blocker: <id> for prerequisites (or Blocker: <repoKey>:<id> across projects)."
+                if ($legacyHeader) { Write-Output '  obsolete work-order header: update it to describe the portfolio queue and local fallback.' }
+                foreach ($comment in $orderComments) { Write-Output "  possible work-order comment at $comment" }
             }
         }
 

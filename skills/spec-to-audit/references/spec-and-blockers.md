@@ -53,14 +53,23 @@ In the canon repository (stamp role `canon-home`), the contracts catalog is in s
 - An amendment not yet approved parks once in `BlockQuestions` with its `Q:`; a question an answered block already settles is never asked again.
 - A product repository's pass still writes no contract.
 
+## Split boundaries that preserve the fast gate
+
+Apply this procedure to planned batch splits and splits after `ceiling-hit`:
+
+1. Discover the affected shared fast-gate steps through the skill's run-time slots. Inventory their inputs and the outputs or assets each input requires. Record the starting verdict of the affected fast checks where eligible under Stage 4, including existing red steps.
+2. Keep the smallest complete set of coupled changes in one landing ticket: a help-map row, localized help strings, generated pages and required pictures belong together. Choose batches of complete sets. If screenshots or other prerequisites need their own tickets, order those tickets first with `Blocker:` dependencies. They prepare durable assets without publishing inputs that make the gate demand missing outputs. The landing ticket consumes the assets and lands the full set together.
+3. If a parent already exposed incomplete inputs, complete the affected set or withdraw only its own incomplete changes before parking it on the children. Preserve completed sets and other writers' changes. Carry withdrawn work in the landing ticket so it can land with its prerequisites.
+4. At each split boundary, including before a parent moves to `BlockByOtherTask`, run the affected eligible fast checks in the foreground and record their actual step verdicts. A step that was green before the ticket's changes must stay green while prerequisites wait. Fix a regression caused by the split before parking. Follow the Stage 4 five-second budget and record unrun checks and pre-existing failures explicitly.
+
 ## Mega-ticket split after `ceiling-hit`
 
 When a ticket in `In Progress` or `Partial` stops at `runner.passCeiling` (`ceiling-hit` - wall time or USD, `TASK-FLOW` 0.56) without reaching `Implemented` or a `Block*` status, the runner does not relaunch it in the same pass. When a later unattended pass resumes that ticket:
 
 1. Inspect the working tree and spec to separate what is already implemented and verified from the unfinished slices.
 2. If the remaining work still spans multiple independent phases, filesets, or workstreams that risk another ceiling hit, do **not** retry the full monolith in one pass.
-3. File each remaining unfinished slice as its own focused `Draft` ticket via `spec-draft.ps1` (carrying exact scope, done criteria, and any `Blocker:` ordering between slices).
-4. Record the child ticket ids in the parent spec (under Scope / Approach and `### 3.3 Owner inputs (Approval gate)` with `Blocker: <id>` lines for every child that must land before the parent closes) and move the parent to `BlockByOtherTask` via `update.ps1` with a reason note listing the child blockers.
+3. Apply the [fast-gate-preserving split procedure](#split-boundaries-that-preserve-the-fast-gate), then file each remaining unfinished slice as its own focused `Draft` ticket via `spec-draft.ps1` (carrying exact scope, done criteria, and any `Blocker:` ordering between slices).
+4. Record the child ticket ids in the parent spec (under Scope / Approach and `### 3.3 Owner inputs (Approval gate)` with `Blocker: <id>` lines for every child that must land before the parent closes) and move the parent to `BlockByOtherTask` via `update.ps1`. The `-StatusNote` of that move must carry **every** such child id as a token (`Blocker: <id1>, <id2>, <id3>`): a local `Blocker:` token is read only from the status note and the `## 10.` section (and `**Depends on:**`), so a list in any other spec section blocks nothing and the parent is released as soon as the ids in the note land.
 5. If every unfinished slice is independently tracked and the parent's own scope is already complete, run the self-audit and close the parent honestly instead of looping.
 
 ## Context handoff threshold mechanics

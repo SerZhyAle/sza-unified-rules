@@ -9,6 +9,13 @@
     when the file exists and passed over in silence when it does not, because a clone does not carry an ignored
     file. A local record is never published, and an id is unique across both registries.
 
+    A record is read in one of two shapes, told apart by _record.ps1. A record with an `id` is judged by the rules
+    below. A record without one that carries `path` or `file` is judged by DOC-INTERNAL-QUALITY rule 1: topic, area,
+    at least one trigger, a role of `source` or `render`, a file that exists, one record per path. A row that holds
+    only `ignore` or `root` with its `reason` is not a record. A path-shaped render that does not name both
+    `generator` and `check` is counted in one advisory, not refused, because item W lets the product's gate name them
+    in its own config; -Strict refuses each.
+
     DOC-INTERNAL-QUALITY item W: a record with generated true names its generator and its drift check in two
     fields, `generator` and `check`, each a command line; a `check` of `none`, optionally followed by its reason,
     says that no drift check exists yet and is printed as an advisory. A field that is present is always judged:
@@ -28,7 +35,18 @@ param(
     [switch] $Strict
 )
 
+# -RepoRoot names the repository to check, so that repository's own profile supplies paths.documentRegistry (see query.ps1).
+# Set for this process only; the profile is read once.
+if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
+    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+        Write-Error "-RepoRoot is not a folder: $RepoRoot" -ErrorAction Continue
+        exit 2
+    }
+    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $env:SZA_PROJECT_ROOT = $RepoRoot
+}
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '_record.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
 
 $ErrorActionPreference = 'Stop'
@@ -85,10 +103,23 @@ function Read-Registry {
         $lineNumber++
         if (-not $line.Trim()) { continue }
         try {
-            $records.Add([pscustomobject]@{ Record = ($line | ConvertFrom-Json); Label = $Label })
+            $parsed = $line | ConvertFrom-Json
         } catch {
             $Errors.Add("${Label}L${lineNumber}: invalid JSON")
+            continue
         }
+        # A line that parses to something other than an object (null, an array, a bare value) has no fields to judge.
+        # It is named here, so that no record check below meets a $null record.
+        if ($parsed -isnot [pscustomobject]) {
+            $Errors.Add("${Label}L${lineNumber}: not a JSON object")
+            continue
+        }
+        $shape = Get-SzaRegistryShape $parsed
+        if ($shape -eq 'policy') {
+            if (-not ([string]$parsed.reason).Trim()) { $Errors.Add("${Label}L${lineNumber}: an ignore or root row needs a reason") }
+            continue
+        }
+        $records.Add([pscustomobject]@{ Record = $parsed; Label = $Label; Line = $lineNumber; Shape = $shape })
     }
     return $records
 }
@@ -160,6 +191,57 @@ function Test-RenderFields {
     }
 }
 
+function Test-PathRecord {
+    <#
+        The path shape. `generator` and `check` are judged when present. A render that lacks one of them is not a
+        proven defect - the gate may name it elsewhere - so it goes to $Uncommanded, or is refused under -Strict.
+    #>
+    param([object] $Record, [string] $Label, [int] $Line, [hashtable] $Seen, $Errors, $Advisories, $Uncommanded)
+    $location = Get-SzaRegistryLocation $Record
+    if ($location -isnot [string] -or [string]::IsNullOrWhiteSpace($location)) {
+        $Errors.Add("${Label}L${Line}: 'path' is not a file path")
+        return
+    }
+    $location = $location.Replace('\', '/')
+    $name = "$Label$location"
+    foreach ($field in 'topic', 'area', 'role') {
+        if (-not ([string]$Record.$field).Trim()) { $Errors.Add("${name}: missing $field") }
+    }
+    if (@(Get-SzaRegistryTriggers $Record).Count -eq 0) { $Errors.Add("${name}: missing triggers (triggers or update_triggers)") }
+    $role = [string]$Record.role
+    if ($role.Trim() -and $role -notin 'source', 'render') { $Errors.Add("${name}: role '$role' is neither source nor render") }
+    if ($Seen.ContainsKey($location)) { $Errors.Add("${name}: duplicate record") } else { $Seen[$location] = $true }
+
+    if ($location -match '(^|/)\.\.($|/)' -or [IO.Path]::IsPathRooted($location)) {
+        $Errors.Add("${name}: path escapes repo")
+    } elseif ($location -match '[*?]') {
+        if ((Get-Matches -Pattern $location).Count -eq 0) { $Errors.Add("${name}: no file matches") }
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $location) -PathType Leaf)) {
+        $Errors.Add("${name}: file does not exist")
+    }
+
+    $names = @($Record.PSObject.Properties.Name)
+    $isRender = $role -eq 'render'
+    if ($names -contains 'generator') {
+        if (-not $isRender) {
+            $Errors.Add("${name}: carries 'generator' but its role is not render")
+        } elseif (-not (Test-CommandField -Record $Record -Field 'generator' -Name $name -Errors $Errors)) {
+            $Errors.Add("${name}: 'generator' cannot be none - a render without a generator is recorded as a source")
+        }
+    }
+    if ($names -contains 'check') {
+        $isCommand = Test-CommandField -Record $Record -Field 'check' -Name $name -Errors $Errors
+        if (-not $isCommand -and $isRender) { $Advisories.Add("${name}: render has no drift check (check = none)") }
+    }
+    if ($isRender -and -not ($names -contains 'generator' -and $names -contains 'check')) {
+        if ($Strict) {
+            $Errors.Add("${name}: render record does not name both 'generator' and 'check' (DOC-INTERNAL-QUALITY item W)")
+        } else {
+            $Uncommanded.Add($name)
+        }
+    }
+}
+
 try {
     $registryPath = (Join-Path $RepoRoot (Get-SzaPath 'documentRegistry' -Relative))
     if (-not (Test-Path -LiteralPath $registryPath)) { throw "Registry not found: $registryPath" }
@@ -176,21 +258,31 @@ try {
     }
     $required = @('id', 'title', 'category', 'audience', 'paths', 'published', 'indexable', 'product_areas', 'update_triggers', 'generated')
     $seen = @{}
+    $seenPaths = @{}
+    $uncommanded = [System.Collections.Generic.List[string]]::new()
     foreach ($entry in $entries) {
         $record = $entry.Record
-        $name = "$($entry.Label)$($record.id)"
+        if ($entry.Shape -eq 'path') {
+            Test-PathRecord -Record $record -Label $entry.Label -Line $entry.Line -Seen $seenPaths -Errors $errors `
+                -Advisories $advisories -Uncommanded $uncommanded
+            continue
+        }
+        $name = if ($record.id) { "$($entry.Label)$($record.id)" } else { "$($entry.Label)L$($entry.Line)" }
         foreach ($field in $required) {
             if (-not ($record.PSObject.Properties.Name -contains $field)) { $errors.Add("${name}: missing $field") }
         }
         if ($record.id -notmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$') { $errors.Add("${name}: invalid id") }
-        if ($seen.ContainsKey($record.id)) { $errors.Add("${name}: duplicate id") } else { $seen[$record.id] = $true }
+        # A record without an id has no key to look up; the required-field check above already names it.
+        if ($record.id) {
+            if ($seen.ContainsKey($record.id)) { $errors.Add("${name}: duplicate id") } else { $seen[$record.id] = $true }
+        }
         if ($entry.Label -and ($record.published -or $record.indexable)) {
             # The amendment of 2026-10-17 to DOC-INTERNAL-QUALITY: no index of files a reader cannot open.
             $errors.Add("${name}: a local registry record is never published - set published and indexable false")
         }
         if ($record.indexable -and (-not $record.published -or -not $record.url)) { $errors.Add("${name}: indexable record needs published=true and url") }
         Test-RenderFields -Record $record -Name $name -Errors $errors -Advisories $advisories
-        foreach ($relativePath in @($record.paths)) {
+        foreach ($relativePath in @($record.paths | Where-Object { $_ })) {
             if ($relativePath -match '(^|/|\\)\.\.($|/|\\)' -or [IO.Path]::IsPathRooted($relativePath)) {
                 $errors.Add("${name}: path escapes repo: $relativePath")
                 continue
@@ -220,7 +312,7 @@ try {
         # Expanded addresses are exempt by construction - they are read off the page they belong to.
         if ($record.published -and $record.indexable) {
             $pages = @{}
-            foreach ($relativePath in @($record.paths)) {
+            foreach ($relativePath in @($record.paths | Where-Object { $_ })) {
                 foreach ($file in (Get-Matches -Pattern $relativePath)) {
                     $permalink = Get-PagePermalink -Path $file.FullName
                     if ($permalink) { $pages[$permalink] = $file.FullName }
@@ -240,7 +332,7 @@ try {
             # source of an address the record itself declares. Anything else is a page nobody decided
             # about, which is how an internal note reaches a search engine.
             $recordAddresses = @(Get-DeclaredAddresses -Record $record)
-            foreach ($relativePath in @($record.paths)) {
+            foreach ($relativePath in @($record.paths | Where-Object { $_ })) {
                 foreach ($file in (Get-Matches -Pattern $relativePath)) {
                     $relative = $file.FullName.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
                     if ($excludedPaths -contains $relative) { continue }
@@ -260,6 +352,10 @@ try {
                 }
             }
         }
+    }
+    if ($uncommanded.Count -gt 0) {
+        $advisories.Add("$($uncommanded.Count) render record(s) do not name both 'generator' and 'check' - allowed " +
+            "when the gate's own config names them (DOC-INTERNAL-QUALITY item W); -Strict names each")
     }
     $counts = "$trackedCount record(s)"
     if ($localRead) { $counts += ", $($entries.Count - $trackedCount) local record(s)" }

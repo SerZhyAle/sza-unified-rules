@@ -83,6 +83,10 @@ and the `r1`-`r3` launchers all take that project's `<key>:<id>` lines of `PORTF
 order here decides only among tickets that file does not name. In a project that is not registered, moving a line here is
 the whole edit.
 
+For a registered project, `release-queue.ps1 -Validate` warns when it finds the old work-order header or section
+comments suggesting an order. Use the portfolio queue for the order of its named tickets and `Blocker:` tokens for
+prerequisites. These warnings do not change the drift verdict or edit the plan.
+
 ### What to do with the two files
 
 | You want | Edit |

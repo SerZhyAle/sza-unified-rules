@@ -12,6 +12,16 @@ param(
     [string] $RepoRoot = ''
 )
 
+# -RepoRoot names the repository to read and write, so its profile supplies paths.documentRegistry.
+# Pin it for this process before loading the profile, matching query.ps1 and validate.ps1.
+if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
+    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+        Write-Error "-RepoRoot is not a folder: $RepoRoot" -ErrorAction Continue
+        exit 2
+    }
+    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $env:SZA_PROJECT_ROOT = $RepoRoot
+}
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
 

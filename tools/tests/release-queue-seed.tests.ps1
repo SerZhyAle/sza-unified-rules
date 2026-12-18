@@ -24,6 +24,8 @@
                       with their group comments and package 3 with S0005, S0006, S0009 in id order; S0007 is left out;
                       the queue file keeps its comments and gains S0008 at package 3
     validate after  - -Validate exits 0 and counts the one row left out
+    order warning   - stale headers and sequencing comments warn only for registered projects; warnings do not alter
+                      drift, exit codes or file contents; the current scaffold header and ordinary groups are quiet
     second apply    - without -Since, with a tenth ready row and an eleventh the ledger reopened while its row still
                       carries a package: S0007 and S0010 land at the end of the existing package 3 run (one heading),
                       S0011 goes back to the queue, nothing else moves, and the output says no -Since was given
@@ -64,7 +66,7 @@ function Write-Utf8([string] $Path, [string] $Text) {
 function New-Row([string] $Id, [string] $Slug, [string] $Status, [string] $Updated) {
     return ([ordered]@{ id = $Id; name = $Slug; status = $Status; priority = 50; file = "PLAN/${Id}_$Slug.md"; created = '2026-11-01'; updated = $Updated } | ConvertTo-Json -Compress)
 }
-function Start-Tool([string] $Root, [string[]] $Arguments) {
+function Start-Tool([string] $Root, [string[]] $Arguments, [string] $PortfolioRoot = (Join-Path $scratch 'unregistered-portfolio')) {
     $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe)
     foreach ($a in (@('-NoProfile', '-File', $Tool) + $Arguments)) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
@@ -72,6 +74,7 @@ function Start-Tool([string] $Root, [string[]] $Arguments) {
     $psi.RedirectStandardError = $true
     $psi.WorkingDirectory = $Root
     $psi.Environment['SZA_PROJECT_ROOT'] = $Root
+    $psi.Environment['SZA_PORTFOLIO_ROOT'] = $PortfolioRoot
     # The projection is a `pq sync` child; this repository is not registered, so it would do nothing but cost time.
     $psi.Environment['SZA_PQ_IN_SYNC'] = '1'
     foreach ($n in 'SZA_PROFILE_PATH', 'SZA_SPEC_CATALOG_DIR', 'SZA_SKIP_RELEASE_QUEUE') { [void]$psi.Environment.Remove($n) }
@@ -121,6 +124,8 @@ try {
         'current-next-release: 3'
         ''
         'A bare number opens a package.'
+        'The owner orders the work here and'
+        'only here. Within a package the runner takes rows in line order.'
         ''
         'ticket                                                         changed         status'
         '1'
@@ -135,12 +140,36 @@ try {
     ) -join "`r`n"
     Write-Utf8 $queuePath ($queueText + "`r`n")
 
-    # Phase one: the four calls that must write nothing - -Validate, the dry run and the two refused ones - run side by
+    $portfolioRoot = Join-Path $scratch 'portfolio'
+    $registeredRepo = Join-Path $scratch 'registered'
+    $currentRepo = Join-Path $scratch 'current'
+    $missingRepo = Join-Path $scratch 'missing'
+    $registry = @{ repos = @(
+        @{ key = 'seed'; path = $repo },
+        @{ key = 'registered'; path = $registeredRepo },
+        @{ key = 'current'; path = $currentRepo }
+    ) }
+    Write-Utf8 (Join-Path $portfolioRoot 'repos.json') ($registry | ConvertTo-Json -Depth 4)
+    $registeredLedger = $rows[0] + "`n"
+    $staleQueue = "# Release queue`nThe owner orders the work here and`nonly here.`n1`n# 1. Red checks - first`n# Finish windows before captures`n# Media tools`nS0001_one 26-11-12 10:00 Draft`n"
+    $currentQueue = "# Release queue`nOnce the project is registered with the portfolio queue`n(pq), the order of work is the line order of its rows in PORTFOLIO_QUEUE.md: move lines there, and the`nline order here decides only among tickets that file does not name. Until then the runner takes the rows`nof a package in line order, and putting the work in the order you want is moving lines here.`n1`n# Media tools`nS0001_one 26-11-12 10:00 Draft`n"
+    foreach ($fixture in @($registeredRepo, $currentRepo, $missingRepo)) {
+        Write-Utf8 (Join-Path $fixture '.sza-profile.json') '{}'
+        Write-Utf8 (Join-Path $fixture 'PLAN/spec-catalog.jsonl') $registeredLedger
+    }
+    Write-Utf8 (Join-Path $registeredRepo 'PLAN/RELEASE_QUEUE.md') $staleQueue
+    Write-Utf8 (Join-Path $currentRepo 'PLAN/RELEASE_QUEUE.md') $currentQueue
+
+    # Phase one: the calls that must write nothing - -Validate, the dry run and the two refused ones - run side by
     # side, because each costs about half a second and the suite is held to the 5 s line. They share one fixture state.
     $queueBefore = [IO.File]::ReadAllText($queuePath)
     $ledgerBefore = [IO.File]::ReadAllText($ledgerPath)
     $handles = [ordered]@{
-        validate   = (Start-Tool $repo @('-Validate'))
+        validate   = (Start-Tool $repo @('-Validate') $portfolioRoot)
+        registered = (Start-Tool $registeredRepo @('-Validate') $portfolioRoot)
+        current    = (Start-Tool $currentRepo @('-Validate') $portfolioRoot)
+        unregistered = (Start-Tool $registeredRepo @('-Validate'))
+        missing    = (Start-Tool $missingRepo @('-Validate'))
         dry        = (Start-Tool $repo @('-Seed', '-Release', '3', '-Since', '2026-11-13 01:30'))
         badRelease = (Start-Tool $repo @('-Seed', '-Release', 'next', '-Apply'))
         badSince   = (Start-Tool $repo @('-Seed', '-Release', '3', '-Since', 'last friday', '-Apply'))
@@ -160,6 +189,27 @@ try {
         Assert-That ($r.out -match 'missing from the queue: S0008_eight') "S0008 is not named as missing: $($r.out)"
         Assert-That ($r.out -match 'note - 4 ready ledger row\(s\) are on neither side of the plan') "the count of unlisted ready rows is missing or wrong: $($r.out)"
         Assert-That ($r.out -match '-Seed -Release') "the note does not name the seed: $($r.out)"
+        Assert-That ($r.out -match 'obsolete work-order header') "the warning was lost when drift was present: $($r.out)"
+    }
+
+    Run-Case 'registered ordering warnings are advisory, actionable and read-only' {
+        $r = $phaseOne['registered']
+        Assert-Equal $r.code 0 $r.out
+        Assert-That ($r.out -match 'obsolete work-order header' -and $r.out -match 'PORTFOLIO_QUEUE\.md' -and $r.out -match 'Blocker: <id>') $r.out
+        Assert-That ($r.out -match 'possible work-order comment at line 5: # 1\. Red checks - first') $r.out
+        Assert-That ($r.out -match 'possible work-order comment at line 6: # Finish windows before captures') $r.out
+        Assert-That ($r.out -notmatch 'possible work-order comment.*Media tools' -and $r.out -match 'OK - 1 ticket\(s\), no drift') $r.out
+        Assert-Equal ([IO.File]::ReadAllText((Join-Path $registeredRepo 'PLAN/RELEASE_QUEUE.md'))) $staleQueue 'queue unchanged'
+        Assert-Equal ([IO.File]::ReadAllText((Join-Path $registeredRepo 'PLAN/spec-catalog.jsonl'))) $registeredLedger 'ledger unchanged'
+    }
+
+    Run-Case 'current and unregistered queues are quiet; missing queues are still refused' {
+        foreach ($name in 'current', 'unregistered') {
+            $r = $phaseOne[$name]
+            Assert-Equal $r.code 0 $r.out
+            Assert-That ($r.out -notmatch 'release-queue: warning' -and $r.out -match 'no drift') $r.out
+        }
+        Assert-Equal $phaseOne['missing'].code 2 $phaseOne['missing'].out
     }
 
     Run-Case 'dry run: -Seed without -Apply writes nothing and names every row' {

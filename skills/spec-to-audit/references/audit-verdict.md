@@ -5,13 +5,13 @@ consistently is what makes "done" mean the same thing in every repo.
 
 ## The audit is static by construction
 
-It re-derives its verdict from the spec's own contract using greps and file checks. **It does not re-run the
-build.** That is what keeps it cheap enough to actually run every time, and it is how the strongest existing
-implementation in the portfolio works.
+It re-derives its verdict from the spec's own contract using greps and file checks. It does not re-run the
+build. An umbrella whose verdict depends on the release gate must also perform the fast-gate and open-ticket
+sweep below. The evidence budget still applies.
 
-Static does not mean nothing ran. **`Verified` rests on a check this ticket executed** - the evidence Stage 4
-produced, recorded in the block with its command and exit code. An audit that only read files ends at
-`Implemented`.
+Static does not mean nothing ran. **`Verified` rests on a check this ticket executed** - the evidence from
+Stage 4 or the umbrella fast-gate run, recorded in the block with its command and exit code. An audit that
+only read files ends at `Implemented`.
 
 Extract the verification contract from two places:
 
@@ -19,6 +19,38 @@ Extract the verification contract from two places:
 - **the plan** - per-phase Files Touched, step verifications, done criteria.
 
 Then run each check and record exactly one outcome.
+
+## Umbrella audit - collect all release-gate blockers in one pass
+
+When the verdict of an umbrella ticket (an aggregate ticket waiting for several work items) names the release
+gate as a condition, complete both inventories before deciding its status, even on a re-audit:
+
+1. Discover the project's fast gate using the skill's run-time slots. Run it in the foreground and read each
+   step's actual verdict, including known-red steps. If the gate stops at its first failure, run the remaining
+   independently exposed fast steps within the Stage 4 budget. List each observed red step with command, exit
+   code, expected/actual result and carrier ticket. Record any unrun checks as such. If there is no eligible
+   fast gate, record that fact and any deferred `RELEASE` command, then continue with the ticket search. The
+   full build and release-tier checks still obey the Stage 4 limit.
+2. Search the current project's entire open-ticket ledger, including tickets outside the umbrella's package,
+   its current dependencies and the steps the fast run reached. Read ticket bodies and status notes using
+   several symptom searches (for example test failures, failed self-test rows, gate/build steps, and the actual
+   step, suite or assertion names). The harness `spec_catalog/search.ps1 -Query <term> -Body` can find bodies;
+   inspect the ledger's status notes too. Include unresolved red release-tier tests and steps hidden by an
+   earlier failure. Confirm each candidate against its latest evidence and the same release gate. Mere keyword
+   hits, an unrun test with no known failure, and already resolved defects do not establish a blocker.
+3. Reuse an existing open carrier for each confirmed failure. For red steps with no carrier, dedupe by symptom
+   (see [ticket-lifecycle-traps.md](ticket-lifecycle-traps.md#dedup-by-symptom)) and file a focused Draft via
+   `spec-draft` with the evidence. Deduplicate carrier ids, retain still-open existing blockers and exclude the
+   umbrella itself. If a carrier is already released by the blocker-readiness rule but the failure persists,
+   find or file a current open defect carrier. Record the full step/symptom-to-carrier inventory in the audit
+   or its evidence log, including matches from the ledger that the fast gate did not execute.
+4. When the inventory has outstanding carriers, record the audit findings and apply the
+   [blocker rules](spec-and-blockers.md#blocking-statuses-and-cross-repository-waits) before the ordinary
+   scoring auto-chain. Set `BlockByOtherTask` via one status-tool call, with every id in the same
+   `-StatusNote` (`Blocker: <id1>, <id2>, <id3>`). Verify the write and let the blocker back-link mechanism
+   release the umbrella when all collected blockers are ready. A red gate with an uncovered failure has not
+   completed this inventory. If there are no outstanding carriers, apply the ordinary audit scoring below;
+   a deferred check remains `RELEASE`.
 
 ## Seven outcomes
 

@@ -77,7 +77,8 @@ value; only the MSIX identity is remapped.
 **Distribution channels.** GitHub Release (authoritative asset `<App>-<version>-<platform>-setup.exe`,
 `...-<platform>.zip`, each with `.sha256`); winget (from `publishing/winget/` - the winget artifact may be a
 `setup.exe`, or a **portable-in-zip** (`InstallerType: zip` / `NestedInstallerType: portable`, one
-`PortableCommandAlias` per exe) so the release zip doubles as the winget artifact for a multi-exe CLI);
+`PortableCommandAlias` per exe) so the release zip doubles as the winget artifact for a multi-exe CLI; a
+[carried FileDO](#carried-filedo---the-file-engine-of-a-windows-product) is the exception);
 Microsoft Store (MSIX, Store re-signs on certification so no cert in-repo). Discoverability surfaces: Store `SearchTerm1..N` /
 `Feature1..N`, winget `Tags`/`Moniker`/`ShortDescription`, plus the GitHub Pages site.
 
@@ -326,6 +327,39 @@ trigger**. Name them so they are not mistaken for editions or flavors:
   `FastMediaSorter_Lite` **Share Manager** companion (its own `.vbproj`, own mutex, tray host, a *second*
   `<Application>` in the one MSIX package); FileDO's VB.NET GUI co-shipped beside its Go CLI. A store package
   may carry it as an extra `<Application>` in one manifest; an installer as a selectable component.
+
+### Carried FileDO - the file engine of a Windows product
+
+Owner order 2026-12-17 (`canon:CANONR-0548`): a Windows product that does any operation `filedo.exe` offers carries
+`filedo.exe` in every package, without asking at setup, and does those operations through it.
+
+- **What goes through it.** Every operation on the person's files, and every one the person asked for - batch, scheduled
+  and per-keystroke (copy, move, delete, compare, checksum, listing, archive). The program's own bookkeeping stays in
+  process: atomic writes of its settings and journals, temp cleanup, caches, hashing and crypto of data in memory.
+- **What travels.** `filedo.exe` with its `LICENSE` and `THIRD-PARTY-NOTICES.txt` from the same release, folded into the
+  product's notices - it links third-party modules ([RELEASE_AND_DISTRIBUTION](RELEASE_AND_DISTRIBUTION.md) §5). The
+  FileDO window programs are linked, never carried. A user who cleared a FileDO setup component gets it on update.
+- **x64 only.** FileDO needs 64-bit Windows 10 or later. An x86 or Windows 7/8.1 build keeps its own code, and the
+  carried exe never raises a package's minimum OS or drops an architecture ([INVARIANTS](INVARIANTS.md) item 2).
+- **Private copy** (`SIBLING-INVOCATION` rule 7; FileDO honours it from `filedo:FILEDO-0573`). `filedo.carried` beside
+  the exe; no PATH entry, alias, `<Application>` entry, shell registration or install record. The program runs its own
+  copy by absolute path from its real folder (a winget link is followed first). In winget the carried exe is not listed
+  in `NestedInstallerFiles`: a listed one gets a `filedo` command link that collides with `SerZhyAle.FileDO`. State
+  goes to the product's data folder (`FILEDO_STATE_DIR`), with `nohist` where `commands --json` lists it; virtual
+  disks, which the user's FileDO is meant to see, stay in the shared state.
+- **The boundary is a contract** (`APP-COMMANDS`, `CLI-EVENT-STREAM`; the product's registry row says consumer).
+  Arguments go as an array, paths absolute, with `--json`; exit code and `reason` are read and FileDO's text is never
+  shown - the product words the outcome in its own locales. Its own confirmations and safety checks stay, and `--yes`
+  is passed only after them (item 9). A long run can be stopped (`--stop-file`), does not outlive the program and does
+  not block its update.
+- **Never depend on it to work.** Missing, quarantined, blocked (Controlled Folder Access), too old for a verb or
+  failing to start: the program does the operation itself and logs why. The x86 build uses the same in-process code.
+- **Staging.** The build takes the exe from the current stable FileDO release, verifies its sha256, records its version
+  and fails when `commands --json` lacks a verb or option the program calls. It costs about 19 MB per package; portable
+  winget zips near 100 MB have aborted installs ([winget.md](../skills/store-publish/references/winget.md)).
+- **Surfaces.** The trust page (`INSTALL-TRUST`) and the security posture inventory
+  ([SECURITY_AND_PRIVACY](SECURITY_AND_PRIVACY.md) §7) name the carried `filedo.exe`. A release does not wait for
+  signed builds to carry it.
 
 ## Companion editor / IDE extension - a thin helper on its own channel
 
