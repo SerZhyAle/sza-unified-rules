@@ -54,6 +54,19 @@ From a local clone, for development:
 /plugin marketplace add P:/WEB/sza-unified-rules
 ```
 
+**Muse Code** reads its own manifest, [`.muse-plugin/plugin.json`](.muse-plugin/plugin.json): the same skills, the
+hard invariants and the global memory at session start, and the guards that apply there. Install it from Git, never
+from a working folder - Muse copies the whole folder, ignored files included:
+
+```
+muse plugins marketplace add sza-unified-rules https://github.com/SerZhyAle/sza-unified-rules
+muse plugins install sza@sza-unified-rules
+muse plugins approve sza
+```
+
+Skills work without approval; the hooks run only after `approve`. `deploy.ps1` then keeps that copy current - run
+`muse plugins approve sza` again after a release that adds a hook.
+
 Then adopt it in a project - once per repo:
 
 ```

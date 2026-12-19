@@ -19,6 +19,8 @@
          and the call site after the Claude one.
       9. A ZCode run: the script goes before the verbs, the environment variable holds during both calls and is
          restored, also after a throw; the messages name ZCode.
+     10. Muse with no record, a record without the plugin, or the pushed version: nothing runs.
+     11. Muse behind: the refresh then the update; stale, a throw, -Skip, another branch and no binary.
 #>
 [CmdletBinding()]
 param([switch] $KeepScratch)
@@ -71,6 +73,36 @@ function Invoke-Update([string] $Cached, [string] $Branch = 'main', [string] $Mo
     $script:cache = $cache; $script:calls = @(); $script:mode = $Mode
     $all = @(Update-PluginCache -Root $root -Branch $Branch -CacheRoot $cache -Cli $Cli -Skip:$Skip 6>&1)
     $result = @($all | Where-Object { $_ -is [string] -and $_ -ne 'stub output' }) | Select-Object -Last 1
+    $text = (@($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { [string]$_.MessageData }) -join "`n")
+    return [pscustomobject]@{ result = $result; text = $text; calls = @($script:calls) }
+}
+
+$fnMuse = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-MusePlugin' }, $true))
+if ($fnMuse.Count -eq 1) { . ([scriptblock]::Create($fnMuse[0].Extent.Text)) }
+
+# The Muse stub: `plugins update` rewrites the record only when the case says it should. Held $null = no record file,
+# '' = a record that does not hold sza.
+$script:record = ''
+function fake-muse {
+    $script:calls += ($args -join ' ')
+    if ($script:mode -eq 'throws') { throw 'boom' }
+    if ($script:mode -eq 'creates' -and $args[1] -eq 'update') { [IO.File]::WriteAllText($script:record, "{ `"plugins`": { `"sza`": { `"version`": `"$pushed`" } } }") }
+}
+function Invoke-Muse($Held, [string] $Branch = 'main', [string] $Mode = 'creates', [switch] $Skip, [string] $Cli = 'fake-muse') {
+    $root = Join-Path $scratch ([guid]::NewGuid().ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path (Join-Path $root '.claude-plugin') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $root '.claude-plugin\plugin.json'), "{ `"name`": `"sza`", `"version`": `"$pushed`" }")
+    $data = Join-Path $root 'data'
+    $script:record = Join-Path $data 'muse\plugins\installed.json'
+    if ($null -ne $Held) {
+        New-Item -ItemType Directory -Path (Split-Path $script:record) -Force | Out-Null
+        $body = if ($Held) { "{ `"plugins`": { `"sza`": { `"version`": `"$Held`" } } }" } else { '{ "plugins": {} }' }
+        [IO.File]::WriteAllText($script:record, $body)
+    }
+    $script:calls = @(); $script:mode = $Mode
+    # An empty -Cli makes the function look under AppRoot, which holds no .muse-version here.
+    $all = @(Update-MusePlugin -Root $root -Branch $Branch -DataRoot $data -AppRoot (Join-Path $root 'app') -Cli $Cli -Skip:$Skip 6>&1)
+    $result = @($all | Where-Object { $_ -is [string] }) | Select-Object -Last 1
     $text = (@($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { [string]$_.MessageData }) -join "`n")
     return [pscustomobject]@{ result = $result; text = $text; calls = @($script:calls) }
 }
@@ -159,6 +191,31 @@ try {
             Assert-That ($env:SZA_TEST_RUNTIME -eq 'before') "not restored after a throw: $($env:SZA_TEST_RUNTIME)"
         }
         finally { $env:SZA_TEST_RUNTIME = $null }
+    }
+    Run-Case '10 Muse: nothing installed, or current' {
+        Assert-That ($fnMuse.Count -eq 1) 'Update-MusePlugin is not defined exactly once'
+        $none = Invoke-Muse -Held $null
+        Assert-That ($none.result -eq 'not-installed' -and $none.calls.Count -eq 0) "no record: $($none.result)"
+        $other = Invoke-Muse -Held ''
+        Assert-That ($other.result -eq 'not-installed' -and $other.calls.Count -eq 0) "record without sza: $($other.result)"
+        $same = Invoke-Muse -Held $pushed
+        Assert-That ($same.result -eq 'current' -and $same.calls.Count -eq 0) "current: $($same.result)"
+        Assert-That ($ast.Extent.Text.Contains('$null = Update-MusePlugin -Root $root -Branch $branch -Skip:$NoPluginUpdate')) 'the Muse update is never called'
+    }
+    Run-Case '11 Muse: behind' {
+        $r = Invoke-Muse -Held $old
+        Assert-That ($r.result -eq 'updated') "result: $($r.result) / $($r.text)"
+        Assert-That (($r.calls -join ' | ') -eq 'plugins marketplace update sza-unified-rules | plugins update sza') "calls: $($r.calls -join ' | ')"
+        $stale = Invoke-Muse -Held $old -Mode 'nothing'
+        Assert-That ($stale.result -eq 'stale' -and $stale.text.Contains("still at $old")) "stale: $($stale.result) / $($stale.text)"
+        $threw = Invoke-Muse -Held $old -Mode 'throws'
+        Assert-That ($threw.result -eq 'stale' -and $threw.text.Contains('the Muse plugin update failed')) "throws: $($threw.result)"
+        $skip = Invoke-Muse -Held $old -Skip
+        Assert-That ($skip.result -eq 'skipped' -and $skip.calls.Count -eq 0) "skip: $($skip.result)"
+        $branch = Invoke-Muse -Held $old -Branch 'feature/x'
+        Assert-That ($branch.result -eq 'not-main' -and $branch.calls.Count -eq 0) "branch: $($branch.result)"
+        $nocli = Invoke-Muse -Held $old -Cli ''
+        Assert-That ($nocli.result -eq 'no-cli' -and $nocli.text.Contains('was not found')) "no binary: $($nocli.result) / $($nocli.text)"
     }
 }
 finally {

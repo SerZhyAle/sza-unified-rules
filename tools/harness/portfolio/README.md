@@ -541,7 +541,7 @@ nothing is written into it: run `task-flow-init` there, which ends in `pq regist
 
 ## Model providers
 
-You choose who spends tokens, and in what order. Five providers are known:
+You choose who spends tokens, and in what order. Six providers are known:
 
 | Provider | Agent record | Needs |
 | --- | --- | --- |
@@ -550,6 +550,8 @@ You choose who spends tokens, and in what order. Five providers are known:
 | `gemini` (also `antigravity`, `agy`) | `gemini-claude`, `gemini` | Antigravity CLI `agy` (`irm https://antigravity.google/cli/install.ps1 \| iex`), signed in with Google; it reuses the Antigravity sign-in. The Gemini CLI no longer serves personal Google sign-ins (closed 2026-06-18) |
 | `zai` | `zai` | Claude Code and the user environment variable `ZAI_API_KEY` (a key from z.ai/manage-apikey); the pass is Claude Code pointed at z.ai's Anthropic-compatible endpoint |
 | `mistral` | `mistral` | the **Mistral Vibe** extension in VS Code, signed in (the subscription at admin.mistral.ai/subscription); the pass is `vibe-acp-pass.ps1` driving the extension's `vibe-acp.exe` |
+| `meta` (also `muse`) | `muse` | **Muse Code** (`irm https://dev.meta.ai/install.ps1 \| iex`), signed in with `muse login` on a Muse Code subscription; the pass is `muse-exec-pass.ps1` driving `muse exec` |
+| `gemini-plan` (also `opencode`) | `gemini-plan` | **OpenCode 2** (`npm install -g @opencode/cli`), signed in once with `opencode auth login google-ai-plan` on a Google AI Ultra plan; Google asks to sign in again every 7 days |
 
 ```powershell
 pq agents                                  # the providers, with their place in the order, CLI and limit hold
@@ -685,6 +687,27 @@ The limit detector is `unproven`: it was built from the 402 answers in `~/.vibe/
 met by a pass, and Mistral gives no reset time, so a spent budget is retried after `limitPollMinutes`. Vibe trusts a folder
 through `~/.vibe/trusted_folders.toml`; a pass in an untrusted repository still ran its tools in the check, and the harness
 does not edit that file.
+
+Muse Code is Meta's own agent CLI. [muse-exec-pass.ps1](muse-exec-pass.ps1) runs the installed binary's `exec --json`
+with `--yolo` (no approvals, no sandbox, as the other records run) and `--contributor-mode off`, so the pass is not used to
+train Meta's models. It takes `META_API_KEY` off the pass: that key has priority over the account sign-in and bills the
+Model API by the token, while the subscription is a fixed monthly price. A key stored with `muse auth set` would do the
+same, so store none. The record runs `muse-spark-1.3` and stops at grade 5, a `medium` ticket (`medium` effort to 2,
+`high` to 5). Each run reports the used share of the subscription's short window and week with their reset
+times: a failed run with a spent window ends on `[muse] LIMIT reached:` and `Resets in ..`, which times the hold. The
+detector is `unproven` until a pass meets a spent allowance. Muse Code updates itself only when you run `muse`, never
+inside a pass. A pass gets the canon's skills, session-start rules and guards only where the plugin is installed and
+approved in Muse ([README.md](../../../README.md), "Install").
+
+`gemini-plan` runs `opencode run --standalone --auto --model google-ai-plan/<model>#<effort>` on the pilot Google opened to
+listed third-party agents (aistudio.google.com/docs/google-ai-plan-in-other-apps, announced to run through 2027-01-09). The
+plan's monthly allowance for such agents is separate from Antigravity (`gemini`) and the Gemini app; Google publishes no size.
+Know before you order it: the requests follow the Gemini API terms for unpaid services (prompts, code and answers are logged
+and may be read by people), those terms do not say whether unattended runs are allowed, and Antigravity's sign-in must never
+be reused here. Grades 0-2 run Gemini 4 Hydrogen, 3-7 Neon, 8-9 Carbon; one pass at a time, because of a one-minute burst
+limit that OpenCode retries by itself. A spent allowance names its reset, which times the hold; a sign-in that expired, a plan
+no longer eligible and a signed-out OpenCode hold the provider with no reset time (retried every six hours) instead of failing
+tickets - sign in again, then `pq agents -Release gemini-plan`. The detector is `unproven` until a pass meets one of them.
 
 ### A share of the weekly Claude limit for you - `pq reserve`
 

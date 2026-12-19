@@ -44,8 +44,8 @@
                                                     registry hold of that repository (TASK-FLOW rule 41), and a
                                                     <repo:id> target also lifts persistent thrash quarantine (0.59)
     pq agents [-Order <p1,p2,..>] [-Release <p>] [-Json]
-                                                   the model providers (openai, anthropic, anthropic-api, gemini, zai, mistral) and the
-                                                   order in which they spend tokens; bare, list them with their
+                                                   the model providers (openai, anthropic, anthropic-api, gemini, zai, mistral,
+                                                   meta, gemini-plan) and the order they spend tokens in; bare, list them with their
                                                    position, CLI and usage-limit hold; with -Order choose the
                                                    providers and their order (the first works until its limit is
                                                    spent, the next takes over only then) - a provider without a

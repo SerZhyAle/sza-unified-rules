@@ -211,6 +211,26 @@ try {
         Assert-That (-not $playUnv.actionRequired -and $playUnv.outcome -ceq 'unverified') 'Play failed probe must be unverified'
     }
 
+    Test-Case 'a Chrome Web Store wait never targets msstore, and Store needs the named version (CANONR-0551)' {
+        $note = 'Waiting for Chrome Web Store review and Edge Add-ons certification of 26.1216.1321; both public probes still serve 26.1212.215.'
+        $ch = @([pscustomobject]@{ kind = 'msstore'; spec = [pscustomobject]@{ storeId = '9NBLGGH4NNS1' } })
+        $t = @(Get-ExtBlockTargets -StatusNote $note -Channels $ch)
+        Assert-That ($t.Count -eq 1 -and $t[0].kind -ceq 'chrome') 'expected only the unresolved chrome target'
+        $newer = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1217.13.0' -State 'live')) -StoreId '9NBLGGH4NNS1' -VersionHint '26.1216.1321'
+        Assert-That (-not $newer.actionRequired -and $newer.outcome -ceq 'waiting') 'a different Store version must not count as passed'
+        $repo = New-ThrowawayRepo -Name 'twowaits' -Prefix 'TWOWAI' -ChannelsJson '{"schema":"1","packages":[{"id":"ext"}],"channels":[{"key":"edge","channel":"edge","package":"ext","id":"abcdefghijklmnopabcdefghijklmnop"},{"key":"chrome","channel":"chrome","package":"ext","id":"ponmlkjihgfedcbaponmlkjihgfedcba"}]}'
+        [void](Add-ThrowawayTicket -Root $repo -Id 'TWOWAI-0001' -Slug 'two-stores' -Status 'BlockExternal' -Note $note)
+        $env:SZA_PROJECT_ROOT = $repo; $env:SZA_PROFILE_PATH = $null; $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'no-portfolio'
+        $env:SZA_EXT_BLOCKS_STUB = Join-Path $scratch 'twowaits-stub.json'
+        foreach ($pair in @(@('26.1212.215', 'waiting'), @('26.1216.1321', 'would-move'))) {
+            $stub = @{ 'edge:abcdefghijklmnopabcdefghijklmnop' = @{ version = '26.1216.1321' }; 'chrome:ponmlkjihgfedcbaponmlkjihgfedcba' = @{ version = $pair[0] } } | ConvertTo-Json
+            [IO.File]::WriteAllText($env:SZA_EXT_BLOCKS_STUB, $stub)
+            $res = Invoke-HarnessCli -ScriptPath $checkExt -Switches @('DryRun', 'Json')
+            $row = @($res.text | ConvertFrom-Json)[0]
+            Assert-That ($row.action -ceq $pair[1]) "chrome $($pair[0]): expected $($pair[1]), got $($row.action): $($row.reason)"
+        }
+    }
+
     Test-Case 'check-external-blocks.ps1 dry-run is read-only and apply moves only actionable BlockExternal tickets to Partial' {
         $channelsJson = '{"schema":"1","packages":[{"id":"app"}],"channels":[{"key":"msstore","channel":"msstore","storeId":"9NBLGGH4NNS1"},{"key":"play","channel":"play","id":"com.example.app","track":"production"}]}'
         $repo = New-ThrowawayRepo -Name 'repo1' -Prefix 'WINSUT' -ChannelsJson $channelsJson

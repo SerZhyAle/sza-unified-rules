@@ -23,6 +23,10 @@
          read planner text, tool calls and non-zero command exits from `transcript_full.jsonl`.
       7. `Test-PqPassLogHasLimit`: matches a limit message in the last 40 lines of `<ticket>.<agent>.log` and ignores
          matches outside the tail.
+      8. The meta provider builds the `muse` record, and an order with it adds that record alone.
+      9. The muse pass script exits 3 on a limit reason and keeps muse's own code otherwise.
+     10. The gemini-plan provider builds the OpenCode record; its detector reads the allowance, sign-in and plan texts, not a
+         burst retry and not its own source.
 #>
 $ErrorActionPreference = 'Stop'
 $harness = Join-Path (Split-Path $PSScriptRoot -Parent) 'harness'
@@ -181,6 +185,72 @@ try {
     $tail45 = (1..45 | ForEach-Object { "ok line $_" }) -join "`n"
     [IO.File]::WriteAllText($logFile, "Individual quota reached.`n$tail45`n")
     Check (-not (Test-PqPassLogHasLimit -RepoPath $runsRepo -TicketId 'CANONR-0999' -Record $built['gemini'])) 'limit outside last 40 lines should not match'
+    Write-Host ' PASS' -ForegroundColor Green
+
+    Case 'the meta provider builds the muse record, and an order with it adds that record alone'
+    foreach ($alias in 'meta', 'muse', 'Muse Code') {
+        $r = Resolve-PqProvider $alias
+        Check ($null -ne $r -and $r.id -ceq 'meta') "alias '$alias' does not resolve to the meta provider"
+    }
+    $muse = (New-PqProviderRecord 'meta').record
+    Check ($muse.name -ceq 'muse' -and $muse.model -ceq 'muse-spark-1.3' -and $muse.costTier -ceq 'subscription') "record is $($muse.name) $($muse.model) $($muse.costTier)"
+    Check ((@($muse.argsTemplate) -join ' ') -ceq '-NoProfile -File {harnessRoot}\portfolio\muse-exec-pass.ps1 -Model {model} -Effort {effort} -Prompt {prompt}') "argsTemplate is '$(@($muse.argsTemplate) -join ' ')'"
+    Check ((Get-PqAgentCeiling $muse) -eq 5) "ceiling is $(Get-PqAgentCeiling $muse)"
+    Check ('[muse] LIMIT reached: usage limit' -match $muse.limitDetector.pattern) 'the detector misses the pass script''s limit line'
+    [IO.File]::WriteAllText($regPath, (([ordered]@{ schemaVersion = '1.0'; repos = @(); agents = @($claude); agentOrder = @('claude') }) | ConvertTo-Json -Depth 20))
+    $res = Set-PqAgentOrder -Names @('meta', 'anthropic') -RegistryPath $regPath
+    Check $res.ok "Set-PqAgentOrder failed: $($res.error) $($res.message)"
+    $after = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($regPath))
+    Check ((@($after.agentOrder) -join ',') -ceq 'muse,claude') "agentOrder is '$(@($after.agentOrder) -join ',')'"
+    Write-Host ' PASS' -ForegroundColor Green
+
+    Case 'the muse pass script answers 3 on a limit reason and keeps muse''s own code otherwise'
+    $passScript = Join-Path $harness 'portfolio/muse-exec-pass.ps1'
+    $stub = Join-Path $scratch 'muse-stub.ps1'
+    foreach ($row in @(@{ reason = 'usage limit reached'; code = 3 }, @{ reason = 'tool crashed'; code = 1 })) {
+        [IO.File]::WriteAllText($stub, @"
+'{"payload_type":"run.output.delta","payload":{"text":"notes on the rate limit"}}'
+'{"payload_type":"run.terminal.failed","payload":{"terminal":"failed","reason":"$($row.reason)"}}'
+exit 1
+"@)
+        $out = @(& pwsh -NoProfile -File $passScript -Exe $stub -Prompt 'x') -join "`n"
+        Check ($LASTEXITCODE -eq $row.code) "reason '$($row.reason)' exits $LASTEXITCODE, expected $($row.code): $out"
+        Check (($out -match '\[muse\] LIMIT reached') -eq ($row.code -eq 3)) "limit line for '$($row.reason)': $out"
+    }
+    # A spent window of the usage event is a limit whatever the reason says, and names its reset to the hold reader.
+    $resetAt = [DateTimeOffset]::UtcNow.AddHours(2).ToUnixTimeMilliseconds()
+    [IO.File]::WriteAllText($stub, @"
+'{"payload_type":"tool.result","payload":{"text":"{\"command\":\"git status\",\"exit_code\":1}","correlation_facts":{"tool_name":"powershell","outcome":"success"}}}'
+'{"payload_type":"run.usage","payload":{"models":[],"allowance":{"window":{"used_percent":100,"resets_at_ms":$resetAt},"weekly":{"used_percent":3,"resets_at_ms":$resetAt}}}}'
+'{"payload_type":"run.terminal.failed","payload":{"terminal":"failed","reason":"stream closed"}}'
+exit 1
+"@)
+    $out = @(& pwsh -NoProfile -File $passScript -Exe $stub -Prompt 'x') -join "`n"
+    Check ($LASTEXITCODE -eq 3) "a spent window exits $LASTEXITCODE`: $out"
+    Check ($out -match '(?m)^\. powershell git status$' -and $out -match '(?m)^! exit code 1$') "tool lines: $out"
+    $until = ConvertFrom-LimitRetryText $out
+    Check ($null -ne $until -and [Math]::Abs($until - $resetAt / 1000) -le 60) "the hold reader reads '$until' from: $out"
+    Write-Host ' PASS' -ForegroundColor Green
+
+    Case 'the gemini-plan provider builds the OpenCode record, and its detector reads the texts that must hold it'
+    foreach ($alias in 'gemini-plan', 'opencode') {
+        $r = Resolve-PqProvider $alias
+        Check ($null -ne $r -and $r.id -ceq 'gemini-plan') "alias '$alias' does not resolve to the gemini-plan provider"
+    }
+    $plan = (New-PqProviderRecord 'gemini-plan').record
+    Check ($plan.name -ceq 'gemini-plan' -and $plan.maxParallel -eq 1 -and $plan.env.OPENCODE_DISABLE_AUTOUPDATE -ceq '1') "record is $($plan.name) x$($plan.maxParallel)"
+    Check ((@($plan.argsTemplate) -join ' ') -ceq 'run --standalone --archived --auto --title pq-pass --model google-ai-plan/{model}#{effort} {prompt}') "argsTemplate is '$(@($plan.argsTemplate) -join ' ')'"
+    Check ((Get-PqAgentRoute $plan 2).model -ceq 'gemini-4-hydrogen' -and (Get-PqAgentRoute $plan 7).model -ceq 'gemini-4-neon' -and (Get-PqAgentRoute $plan 9).model -ceq 'gemini-4-carbon') 'the grade routes moved'
+    foreach ($held in "You've reached your monthly Google AI Ultra allowance in third-party apps. It resets in 5d 3h.",
+        'Your Google AI Ultra sign-in expired. Run /connect to sign in with Google again.',
+        'Sign in again to keep using your Google AI Ultra plan', "Your Google account doesn't have an eligible Google AI Ultra plan.",
+        'Error: Model unavailable: google-ai-plan/gemini-4-neon') {
+        Check ($held -match $plan.limitDetector.pattern) "the detector misses: $held"
+    }
+    Check (-not ('Google is limiting requests right now. Retrying shortly.' -match $plan.limitDetector.pattern)) 'a burst retry must not hold the provider'
+    Check (-not ($plan.limitDetector.pattern -match $plan.limitDetector.pattern)) 'the detector matches its own source'
+    $span = Get-PqSpanLimitTime -Text 'allowance in third-party apps. It resets in 5d 3h.' -Now ([DateTimeOffset]::Parse('2026-12-20T00:00:00Z'))
+    Check ($null -ne $span -and $span.UtcDateTime.ToString('yyyy-MM-dd HH:mm') -ceq '2026-12-25 03:00') "reset read as '$span'"
     Write-Host ' PASS' -ForegroundColor Green
 
     Write-Host ''

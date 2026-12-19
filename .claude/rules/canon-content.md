@@ -3,6 +3,7 @@ paths:
   - "rules/**"
   - "skills/**"
   - ".claude-plugin/**"
+  - ".muse-plugin/**"
   - "memory/**"
   - "AGENTS.md"
 ---
@@ -29,6 +30,9 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
 
 - `.claude-plugin/` holds **both** `marketplace.json` and `plugin.json` - the repo is its own marketplace,
   with the plugin at `source: "./"`.
+- `.muse-plugin/plugin.json` is the Muse Code package of the same payload. Muse discovers nothing from the folders:
+  **a new or renamed skill is listed there too**, and `check-rules.ps1` (check 8) refuses a list that differs from
+  `skills/`. Its version is written by `tools/bump-canon-version.ps1`, not by hand.
 - `.claude/rules/` in this repository applies only to sessions working inside this checkout: Claude Code's
   plugin loader discovers `commands/`, `agents/`, `skills/`, `hooks/`, `.mcp.json`, and `.lsp.json` only, so
   although `.claude/rules/` travels in the plugin clone and cache, consumer sessions ignore it (`claude plugin

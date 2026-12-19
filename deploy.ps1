@@ -43,7 +43,7 @@ note of the release-ledger build row, and the body names the plugin version the 
 version pair, docs/releases/).
 
 A NEW untracked path ships only when it lies inside a top-level folder that already holds tracked files
-(rules, skills, hooks, tools, templates, docs ..). A new file or folder at the repo root stops the deploy
+(rules, skills, hooks, tools, templates, docs ..), or inside .muse-plugin/. Any other new root path stops the deploy
 before anything is written: staging is `git add -A`, so a stray root file - another tool's history dump,
 a scratch script - used to ride into the plugin payload of every consumer. Add it to .gitignore, or pass
 -AllowNew when it is meant to ship. Modified tracked files and new files inside those folders stage as before.
@@ -55,7 +55,8 @@ run by hand; it never changes the exit code, because the commit is already on th
 sessions keep what they loaded - restart them.
 
 The same step then runs for ZCode when the plugin is installed there (its own cache under .zcode), with
-ZCode's own CLI under ZCode's runtime; the same rules apply, and -NoPluginUpdate skips both.
+ZCode's own CLI under ZCode's runtime, and for Muse Code when the plugin is installed there, with the binary
+.muse-version names; the same rules apply, and -NoPluginUpdate skips all three.
 
 When the version was raised and this machine's plugin reached it, the deploy also ships the canon's own release
 package: tools/harness/spec_catalog/ship-package.ps1 records the finished rows of the plan as a shipment on their
@@ -230,8 +231,9 @@ function Get-StrayNewPath {
     }
 }
 # The folders of the last commit, not of the index: one staged file under a brand-new root folder must not make
-# that folder a payload root. An unborn branch has none, which fences everything.
-$trackedRoots = @(git -C $root ls-tree -d --name-only HEAD 2>$null | ForEach-Object { "$_".Trim('"') } | Where-Object { $_ })
+# that folder a payload root. An unborn branch has none. .muse-plugin is named outright: it is the Muse Code
+# manifest, part of the payload from its first commit.
+$trackedRoots = @(git -C $root ls-tree -d --name-only HEAD 2>$null | ForEach-Object { "$_".Trim('"') } | Where-Object { $_ }) + '.muse-plugin'
 $strayNew = @(Get-StrayNewPath -Lines $pending -TrackedRoots $trackedRoots)
 if ($strayNew.Count -gt 0 -and -not $AllowNew) {
     Fail "new path(s) outside the payload folders: $($strayNew -join ', ') - add each to .gitignore, or pass -AllowNew if it is meant to ship. Nothing was staged or bumped." 1
@@ -604,6 +606,67 @@ if ($bumpedVersion -and $cacheState -in @('updated', 'current')) {
 }
 $zcode = Get-ZCodeUpdateArgs
 $null = Update-PluginCache -Root $root -Branch $branch -Skip:$NoPluginUpdate @zcode
+
+# Muse Code keeps its own copy, of the package .muse-plugin/plugin.json describes, and records what it holds in
+# installed.json; a machine where the plugin was never installed into Muse has no record, and the step is silent
+# there. The binary is the one .muse-version names, never the `muse` shim: the shim updates Muse itself.
+function Update-MusePlugin {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Branch,
+        [string]$DataRoot = $(if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.local\share' }),
+        [string]$AppRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\muse'),
+        [string]$Cli,
+        [switch]$Skip
+    )
+    $record = Join-Path $DataRoot 'muse\plugins\installed.json'
+    $installed = {
+        try { "$((Get-Content -LiteralPath $record -Raw | ConvertFrom-Json).plugins.sza.version)" }
+        catch { '' }
+    }
+    if (-not (Test-Path -LiteralPath $record)) { return 'not-installed' }
+    $held = & $installed
+    if (-not $held) { return 'not-installed' }
+    $pluginText = Get-Content -LiteralPath (Join-Path $Root '.claude-plugin/plugin.json') -Raw
+    if ($pluginText -match '"version"\s*:\s*"([^"]+)"') { $pushed = $Matches[1] } else { return 'no-version' }
+    if ($held -eq $pushed) { return 'current' }
+
+    $manual = 'muse plugins marketplace update sza-unified-rules; muse plugins update sza'
+    Write-Host ''
+    Write-Host "deploy: the Muse plugin copy on this machine is at $held, the canon is now at $pushed" -ForegroundColor Yellow
+    if ($Skip) {
+        Write-Host "deploy: -NoPluginUpdate - run: $manual" -ForegroundColor Yellow
+        return 'skipped'
+    }
+    if ($Branch -ne 'main') {
+        Write-Host "deploy: this was pushed from '$Branch' and the marketplace follows main - fast-forward main and push it, then run: $manual" -ForegroundColor Yellow
+        return 'not-main'
+    }
+    if (-not $Cli) {
+        $state = Join-Path $AppRoot '.muse-version'
+        if (Test-Path -LiteralPath $state) { $Cli = Join-Path $AppRoot "muse-bin-$((Get-Content -LiteralPath $state -Raw).Trim()).exe" }
+    }
+    if (-not $Cli -or -not (Get-Command $Cli -ErrorAction SilentlyContinue)) {
+        Write-Host "deploy: the Muse binary was not found - run: $manual" -ForegroundColor Yellow
+        return 'no-cli'
+    }
+
+    Write-Host 'deploy: updating the Muse plugin on this machine' -ForegroundColor Cyan
+    try {
+        & $Cli plugins marketplace update sza-unified-rules | Out-Host
+        & $Cli plugins update sza | Out-Host
+    }
+    catch { Write-Host "deploy: the Muse plugin update failed - $($_.Exception.Message)" -ForegroundColor Yellow }
+
+    $held = & $installed
+    if ($held -eq $pushed) {
+        Write-Host "deploy: this machine now has plugin $pushed in Muse - a hook this version added runs only after: muse plugins approve sza" -ForegroundColor Green
+        return 'updated'
+    }
+    Write-Host "deploy: the Muse copy is still at $held, the canon is at $pushed - run: $manual" -ForegroundColor Yellow
+    return 'stale'
+}
+$null = Update-MusePlugin -Root $root -Branch $branch -Skip:$NoPluginUpdate
 
 # Antigravity loads sza through junctions under ~/.gemini/config/plugins/sza; keep its manifest and CANON_VERSION in step.
 function Sync-AgyPluginManifest {

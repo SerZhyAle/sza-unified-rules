@@ -1,11 +1,12 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Tests for the duplicate-note refusal of memory.ps1 (check, index) and for the empty-adopter list of its audit.
+    Tests for the duplicate-note refusal of memory.ps1 (check, index), the empty-adopter list of its audit and the
+    type match of memory.ps1 and hooks/session-start.ps1.
 
 .DESCRIPTION
     Runs exclusively against a temporary scratch claude home (never reads or writes ~/.claude). memory.ps1 is
-    called in-process, so the suite starts no child shell.
+    called in-process; only the type-match case starts a child shell, for the hook.
     Exit codes: 0 all passed; 1 assertion failed.
 #>
 $ErrorActionPreference = 'Stop'
@@ -124,6 +125,21 @@ try {
         $found = @(($r.Out | ConvertFrom-Json).EmptyAdopters)
         Assert ($found.Count -eq 1) "expected one repo, got: $($found | ConvertTo-Json -Compress)"
         Assert ($found[0].Repo -match 'busy$' -and $found[0].Sessions -eq 6) ($found[0] | ConvertTo-Json -Compress)
+    }
+
+    Test-Case '6. a key absent from type.json or from the stamp matches no type, in memory.ps1 and the hook' {
+        Write-Utf8 (Join-Path $typeDir 'MEMORY.md') "- DESK-MARKER`n"
+        $hook = Join-Path $repoRoot 'hooks/session-start.ps1'
+        foreach ($row in @(@{ Name = 'bare'; Stamp = '{"overlay":[]}'; Hit = $false }, @{ Name = 'desk'; Stamp = '{"overlay":["A"]}'; Hit = $true })) {
+            $repo = Join-Path $scratch "match/$($row.Name)"
+            Write-Utf8 (Join-Path $repo '.sza-canon.json') $row.Stamp
+            $r = Invoke-Memory 'types' @{ Cwd = $repo }
+            Assert (($r.Out -match 'desk - Desk') -eq $row.Hit) "types, $($row.Name) stamp: $($r.Out)"
+            # The hook writes bytes to the standard output stream, so only a child process can read them.
+            $out = (@{ cwd = $repo } | ConvertTo-Json -Compress) | & pwsh -NoProfile -File $hook
+            $context = ($out -join '' | ConvertFrom-Json).hookSpecificOutput.additionalContext
+            Assert ($context.Contains('DESK-MARKER') -eq $row.Hit) "hook, $($row.Name) stamp: type memory present = $(-not $row.Hit)"
+        }
     }
 }
 finally {

@@ -117,6 +117,11 @@ try {
     $isoTwice = "fixture.ps1:86: Your limit will reset at 2026-11-11 00:34:51`nUsage limit reached for 5 hour. Your limit will reset at 2026-11-17 18:00:00"
     $isoLast = ConvertFrom-PqLimitText -Text $isoTwice -Offset "+00:00" -Now $datedNow
     if ($isoLast -ne '2026-11-17T18:01:00.000Z') { throw "Expected the ISO time that ends the log (2026-11-17T18:01:00.000Z), got '$isoLast'" }
+    # A time that names its own zone keeps it over the provider's offset: Muse Code writes its reset in UTC.
+    $zSuffix = ConvertFrom-PqLimitText -Text "Subscription quota exhausted. Your usage window resets at 2026-11-17T18:00:00Z. (rate_limit_error)" -Offset "+08:00" -Now $datedNow
+    if ($zSuffix -ne '2026-11-17T18:01:00.000Z') { throw "Expected 2026-11-17T18:01:00.000Z for a time marked Z, got '$zSuffix'" }
+    $numSuffix = ConvertFrom-PqLimitText -Text "Your limit will reset at 2026-11-17T18:00:00+02:00" -Offset "+08:00" -Now $datedNow
+    if ($numSuffix -ne '2026-11-17T16:01:00.000Z') { throw "Expected 2026-11-17T16:01:00.000Z for a time marked +02:00, got '$numSuffix'" }
     $clockTwice = "tests.ps1:68: Try again at 2:38 AM.`nERROR: You've hit your usage limit. Try again at 11:35 PM."
     $clockLast = ConvertFrom-PqLimitText -Text $clockTwice -Offset "+00:00" -Now $datedNow
     if ($clockLast -ne '2026-11-17T23:36:00.000Z') { throw "Expected the clock time that ends the log (2026-11-17T23:36:00.000Z), got '$clockLast'" }
@@ -346,7 +351,7 @@ try {
     # 6d: the loop keeps no count of its own, and every rank excludes the held tickets.
     $loopSrc = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
     if ($loopSrc.Contains('$robotDrafts')) { throw 'loop.ps1 still keeps the robot-filed count in process memory' }
-    if (-not $loopSrc.Contains('if (-not $NamedTicket) { $Exclude = [string[]]@(@($Exclude) + @(Get-PqIntakeCapped $Registry)) }')) { throw 'Get-PqNextRank does not exclude the robot-filed tickets past the cap' }
+    if (-not $loopSrc.Contains('if (-not $NamedTicket -and (Get-PqQueueOrder $Registry) -cne ''list'') { $Exclude = [string[]]@(@($Exclude) + @(Get-PqIntakeCapped $Registry)) }')) { throw 'Get-PqNextRank does not exclude the robot-filed tickets past the cap' }
     Write-Host " PASS" -ForegroundColor Green
 
     # -----------------------------------------------------------------------------------------

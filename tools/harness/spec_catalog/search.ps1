@@ -40,9 +40,10 @@ try {
     $records = Read-Catalog -IncludeArchived:$IncludeArchived
 
     if ($Query) {
+        $likePattern = '*{0}*' -f [WildcardPattern]::Escape($Query)
         $records = $records | Where-Object {
-            if ($_.name -ilike "*$Query*" -or
-                ($_.PSObject.Properties.Name -contains 'title' -and $_.title -ilike "*$Query*")) { return $true }
+            if ($_.name -ilike $likePattern -or
+                ($_.PSObject.Properties.Name -contains 'title' -and $_.title -ilike $likePattern)) { return $true }
             if (-not $Body -or -not ($_.PSObject.Properties.Name -contains 'file') -or -not $_.file) { return $false }
             $specFile = Resolve-SpecPath -PathRef ([string]$_.file)
             if (-not (Test-Path -LiteralPath $specFile -PathType Leaf)) { return $false }

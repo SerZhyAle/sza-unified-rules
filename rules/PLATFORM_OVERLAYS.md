@@ -355,7 +355,9 @@ Owner order 2026-12-17 (`canon:CANONR-0548`): a Windows product that does any op
 - **Never depend on it to work.** Missing, quarantined, blocked (Controlled Folder Access), too old for a verb or
   failing to start: the program does the operation itself and logs why. The x86 build uses the same in-process code.
 - **Staging.** The build takes the exe from the current stable FileDO release, verifies its sha256, records its version
-  and fails when `commands --json` lacks a verb or option the program calls. It costs about 19 MB per package; portable
+  and fails when `commands --json` lacks a verb or option the program calls - the file verbs live in
+  `families[].operations[]` (each with `options`); `commands[]` holds only the application commands. It costs about
+  19 MB per package; portable
   winget zips near 100 MB have aborted installs ([winget.md](../skills/store-publish/references/winget.md)).
 - **Surfaces.** The trust page (`INSTALL-TRUST`) and the security posture inventory
   ([SECURITY_AND_PRIVACY](SECURITY_AND_PRIVACY.md) §7) name the carried `filedo.exe`. A release does not wait for

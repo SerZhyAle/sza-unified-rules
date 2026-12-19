@@ -91,8 +91,8 @@ if ((Test-Path -LiteralPath $stampPath -PathType Leaf) -and (Test-Path -LiteralP
             $def = $specText | ConvertFrom-Json
             $hit = $false
             foreach ($key in 'overlay', 'channels', 'site', 'role') {
-                $want = @($def.match.$key)
-                if ($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
+                $want = @($def.match.$key | Where-Object { $_ })
+                if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
             }
             if ($hit) { $typeIndexChars += (Read-Text (Join-Path $t.FullName 'MEMORY.md')).Length }
         }

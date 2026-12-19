@@ -339,8 +339,9 @@ function Get-MatchingTypes([string]$stampFile) {
         $def = Get-Content -LiteralPath $spec -Raw | ConvertFrom-Json
         $hit = $false
         foreach ($key in 'overlay', 'channels', 'site', 'role') {
-            $want = @($def.match.$key)
-            if ($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
+            # An absent key reads as $null on both sides, and @($null) contains $null.
+            $want = @($def.match.$key | Where-Object { $_ })
+            if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
         }
         if ($hit) { [pscustomobject]@{ Tag = $t.Name; Title = $def.title; Dir = $t.FullName } }
     }

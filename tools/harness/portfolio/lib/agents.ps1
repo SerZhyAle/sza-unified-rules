@@ -823,7 +823,8 @@ function ConvertFrom-PqLimitTextSource {
     # The caller hands over the end of a pass log, and a log quotes limit texts (source lines, test fixtures): the real
     # message ends it, so within one form the LAST match counts, never the first. Across forms the order stands
     # as it was - ISO time, dated time, clock time, span - and the span form reads its last match too.
-    $isoAll = [regex]::Matches($Text, '(?i)reset(?:s)?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)')
+    # A time that names its own zone (`2026-12-19T04:13:19Z`, `+08:00`) is read in that zone, whatever -Offset says.
+    $isoAll = [regex]::Matches($Text, '(?i)reset(?:s)?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(?:(?:\.\d+)?(Z\b|\s?UTC\b|[+-]\d{2}:?\d{2}\b))?')
     # `You will regain access on 2026-12-01 at 00:00 UTC.` (a workspace's monthly spend limit): a clock time in UTC.
     $regainAll = [regex]::Matches($Text, '(?i)regain access on\s+(\d{4}-\d{2}-\d{2})\s+at\s+(\d{1,2}:\d{2})(?::\d{2})?\s*UTC')
     if ($regainAll.Count -gt 0) {
@@ -838,8 +839,11 @@ function ConvertFrom-PqLimitTextSource {
         $stamp = "$($m.Groups[1].Value)T$($m.Groups[2].Value)"
         $parsed = [datetime]::MinValue
         if ([datetime]::TryParse($stamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
-            $zone = ConvertTo-PqLimitZone $Offset
-            $at = if ($null -ne $zone) { [DateTimeOffset]::new($parsed, $zone) } else { [DateTimeOffset]::new($parsed) }
+            $named = $m.Groups[3].Value.Trim()
+            $zone = if ($named -match '^(?i)(Z|UTC)$') { [TimeSpan]::Zero }
+                    elseif ($named) { ConvertTo-PqLimitZone ($named -replace '^([+-]\d{2}):?(\d{2})$', '$1:$2') }
+                    else { ConvertTo-PqLimitZone $Offset }
+            $at =if ($null -ne $zone) { [DateTimeOffset]::new($parsed, $zone) } else { [DateTimeOffset]::new($parsed) }
         }
     }
     elseif ($null -ne ($datedAt = Get-PqDatedLimitTime -Text $Text -Offset $Offset -Now $Now)) {
@@ -982,6 +986,13 @@ $script:PqProviders = @(
     # Mistral's own subscription (admin.mistral.ai/subscription), used through the Mistral Vibe VS Code extension: the same
     # GLM-5.3 as z.ai, hosted by Mistral, with its own "Vibe budget".
     @{ id = 'mistral'; agent = 'mistral'; label = 'Mistral (Vibe, GLM)'; aliases = @('mistral', 'vibe', 'mistralvibe') }
+    # Meta's Muse Code CLI on the owner's Muse Code subscription. Never the Model API key: META_API_KEY takes priority over
+    # the account sign-in and bills by the token, so the pass script takes it off its child.
+    @{ id = 'meta'; agent = 'muse'; label = 'Meta (Muse Code)'; aliases = @('meta', 'muse', 'musecode') }
+    # OpenCode on the owner's Google AI Ultra plan (Google's third-party coding agent pilot): a monthly allowance of its own,
+    # separate from Antigravity and the Gemini app. Its own sign-in: Antigravity's credentials must never be used in another
+    # program (Antigravity Additional Terms). The requests follow Google's unpaid-services data terms.
+    @{ id = 'gemini-plan'; agent = 'gemini-plan'; label = 'Google AI Ultra plan (OpenCode)'; aliases = @('geminiplan', 'googleplan', 'ultraplan', 'opencode') }
 )
 
 function Resolve-PqProvider([string]$Name) {
@@ -1089,6 +1100,27 @@ function Find-PqProviderCli([string]$Id) {
             if (-not $acp) { return @{ found = $false; command = $null; prefix = @(); note = 'Mistral Vibe not found (install the "Mistral Vibe" extension in VS Code)' } }
             if (-not ((& cmdkey.exe /list:ai.mistral.vibe 2>$null) -match 'ai\.mistral\.vibe')) { return @{ found = $false; command = $null; prefix = @(); note = 'Mistral Vibe is not signed in: open the extension in VS Code and sign in' } }
             return @{ found = $true; command = $pwsh; prefix = @(); note = '' }
+        }
+        'meta' {
+            # muse-exec-pass.ps1 runs the versioned binary the installer's state file names: the muse.cmd shim goes through
+            # cmd.exe and Windows PowerShell, which break the quoting of a prompt.
+            $pwsh = Find-PqApplication 'pwsh'
+            if (-not $pwsh) { return @{ found = $false; command = $null; prefix = @(); note = 'pwsh is not on PATH (the Muse client is a PowerShell script)' } }
+            $home_ = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\muse' } else { '' }
+            if (-not ($home_ -and [IO.File]::Exists((Join-Path $home_ '.muse-version')))) { return @{ found = $false; command = $null; prefix = @(); note = 'Muse Code not found (irm https://dev.meta.ai/install.ps1 | iex)' } }
+            $configHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME '.config' }
+            if (-not [IO.File]::Exists((Join-Path $configHome 'muse\auth.json'))) { return @{ found = $false; command = $null; prefix = @(); note = 'Muse Code is not signed in: run "muse login"' } }
+            return @{ found = $true; command = $pwsh; prefix = @(); note = '' }
+        }
+        'gemini-plan' {
+            # OpenCode 2 ships as @opencode/cli; the older opencode-ai package has no Google AI Ultra sign-in. The package's
+            # bin is the native binary itself. The database exists once OpenCode has run; a missing or expired sign-in shows
+            # on the pass as a text the record's detector holds the provider on.
+            $exe = Find-PqNpmBin '@opencode/cli' 'opencode'
+            if (-not $exe) { return @{ found = $false; command = $null; prefix = @(); note = 'OpenCode 2 not found (npm install -g @opencode/cli)' } }
+            $dataHome = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local\share' }
+            if (-not [IO.File]::Exists((Join-Path $dataHome 'opencode\opencode.db'))) { return @{ found = $false; command = $null; prefix = @(); note = 'OpenCode is not signed in: run "opencode auth login google-ai-plan"' } }
+            return @{ found = $true; command = $exe; prefix = @(); note = '' }
         }
     }
     return @{ found = $false; command = $null; prefix = @(); note = "no provider '$Id'" }
@@ -1231,6 +1263,48 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 model = 'glm-5-3'; effort = 'high'; maxParallel = 2; contractFile = 'AGENTS.md'
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[vibe\] limit reached'; status = 'unproven' }
                 routes = @([ordered]@{ max = 5 })
+            }
+        }
+        'meta' {
+            # The script prints a `[muse] LIMIT reached:` line when the run ends on an allowance or rate limit. The wording
+            # of a spent allowance has not been seen on a real pass, so the detector is unproven. The ceiling is 5, a
+            # `medium` ticket: heavier work goes to the next provider.
+            $rec = [ordered]@{
+                name = 'muse'; command = $cli.command
+                argsTemplate = @('-NoProfile', '-File', '{harnessRoot}\portfolio\muse-exec-pass.ps1', '-Model', '{model}', '-Effort', '{effort}', '-Prompt', '{prompt}')
+                headlessMatch = '(?i)muse-exec-pass\.ps1'; promptForm = 'file'
+                model = 'muse-spark-1.3'; effort = 'high'; maxParallel = 1; contractFile = 'AGENTS.md'; costTier = 'subscription'
+                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[muse\] limit reached'; status = 'unproven' }
+                routes = @(
+                    [ordered]@{ max = 2; effort = 'medium' }
+                    [ordered]@{ max = 5; effort = 'high' }
+                )
+            }
+        }
+        'gemini-plan' {
+            # --standalone: a private server per pass, so no background service outlives it. The plan allowance is one monthly
+            # pool for all models and larger ones drain it faster, hence Carbon only at 8-9. One pass at a time: Google has a
+            # one-minute burst limit, which OpenCode retries by itself. Held, not failed, on: the spent allowance ("It resets
+            # in 5d 3h"), the sign-in that Google expires every 7 days, a plan that is not eligible (the pilot ends on
+            # 2027-01-09 unless Google extends it) and a model the signed-out program does not list. The bracketed spaces keep
+            # the pattern from matching its own source line in a pass log.
+            $rec = [ordered]@{
+                name = 'gemini-plan'; command = $cli.command
+                argsTemplate = @('run', '--standalone', '--archived', '--auto', '--title', 'pq-pass', '--model', 'google-ai-plan/{model}#{effort}', '{prompt}')
+                headlessMatch = '(?i)opencode(\.exe)?"?\s.*\brun\b'; promptForm = 'file'
+                env = [ordered]@{ OPENCODE_DISABLE_AUTOUPDATE = '1' }
+                model = 'gemini-4-neon'; effort = 'high'; maxParallel = 1; contractFile = 'AGENTS.md'; costTier = 'subscription'
+                limitPollMinutes = 360
+                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)reached[ ]your[ ]monthly[\w -]{0,40}allowance|sign-in[ ]expired[.][ ]Run|sign[ ]in[ ]again[ ]to[ ]keep[ ]using|doesn''t[ ]have[ ]an[ ]eligible[ ]Google|Model[ ]unavailable:[ ]google-ai-plan/'; status = 'unproven' }
+                routes = @(
+                    [ordered]@{ max = 0; model = 'gemini-4-hydrogen'; effort = 'low' }
+                    [ordered]@{ max = 1; model = 'gemini-4-hydrogen'; effort = 'medium' }
+                    [ordered]@{ max = 2; model = 'gemini-4-hydrogen'; effort = 'high' }
+                    [ordered]@{ max = 3; model = 'gemini-4-neon'; effort = 'low' }
+                    [ordered]@{ max = 4; model = 'gemini-4-neon'; effort = 'medium' }
+                    [ordered]@{ max = 7; model = 'gemini-4-neon'; effort = 'high' }
+                    [ordered]@{ max = 9; model = 'gemini-4-carbon'; effort = 'high' }
+                )
             }
         }
     }

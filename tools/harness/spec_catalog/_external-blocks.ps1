@@ -37,7 +37,8 @@ function New-ExtProbeVerdict {
         [string[]]$AllLabels = @(),
         [string]$Url = '',
         [string]$Title = '',
-        [string]$Reason = ''
+        [string]$Reason = '',
+        [bool]$Passed = $false
     )
     return [pscustomobject]@{
         ok             = $Ok
@@ -50,6 +51,7 @@ function New-ExtProbeVerdict {
         url            = $Url
         title          = $Title
         reason         = $Reason
+        passed         = $Passed
     }
 }
 
@@ -172,7 +174,7 @@ function Get-ExtBlockTargets {
     # 2. Microsoft Store / Partner Center submissions (exclude un-uploaded owner staging waits)
     $isStagingWait = ($note -match '(?i)awaiting the owner''?s manual')
     $storeUrlMatches = [regex]::Matches($note, '(?i)apps\.microsoft\.com/detail/(?<id>[A-Za-z0-9]{12})')
-    $hasStoreHint = ($storeUrlMatches.Count -gt 0) -or ($note -match '(?i)\b(?:microsoft\s+store|partner\s+center|msstore|store\s+(?:review|certification|submission|publish|publication)|msix\s+(?:review|certification|submission))\b')
+    $hasStoreHint = ($storeUrlMatches.Count -gt 0) -or ($note -match '(?i)\b(?:microsoft\s+store|partner\s+center|msstore|(?<!\b(?:web|chrome|edge|play|add-?ons?)[\s-]+)store\s+(?:review|certification|submission|publish|publication)|msix\s+(?:review|certification|submission))\b')
     if (-not $isStagingWait -and $hasStoreHint) {
         $seenStore = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($m in $storeUrlMatches) {
@@ -317,6 +319,36 @@ function Get-ExtBlockTargets {
         }
     }
 
+    # 5. Chrome Web Store submissions. A named Chrome wait always yields a target, so it holds the release.
+    $chromeUrlMatches = [regex]::Matches($note, '(?i)(?:chromewebstore\.google\.com|chrome\.google\.com/webstore)/detail/(?:[^/\s]+/)?(?<id>[a-p]{32})')
+    $hasChromeHint = ($chromeUrlMatches.Count -gt 0) -or ($note -match '(?i)\b(?:chrome\s+web\s*store|chrome\s+(?:store|extension)\s+(?:review|submission|certification|publish|publication)|CWS\s+(?:review|submission))\b')
+    if (($chromeUrlMatches.Count -gt 0) -or (-not $isStagingWait -and $hasChromeHint)) {
+        $chromeIds = @($chromeUrlMatches | ForEach-Object { $_.Groups['id'].Value })
+        if ($chromeIds.Count -eq 0) {
+            $chromeIds = @(foreach ($ch in @($Channels)) {
+                    if ($null -eq $ch -or [string](Get-ExtProp $ch 'kind') -cne 'chrome') { continue }
+                    $cid = [string](Get-ExtProp (Get-ExtProp $ch 'spec') 'id')
+                    if (-not $cid) { $cid = [string](Get-ExtProp $ch 'id') }
+                    $cid
+                })
+        }
+        $chromeIds = @($chromeIds | ForEach-Object { $_.ToLowerInvariant() } | Where-Object { $_ -cmatch '^[a-p]{32}$' } | Select-Object -Unique)
+        if ($chromeIds.Count -eq 0) { $chromeIds = @('') }
+        foreach ($cid in $chromeIds) {
+            $tk = "chrome:$cid"
+            $cvh = $vh
+            if (-not $cvh -and $null -ne $InFlightVersions -and $InFlightVersions.ContainsKey($tk)) { $cvh = [string]$InFlightVersions[$tk] }
+            $targets.Add([pscustomobject]@{
+                    kind            = 'chrome'
+                    key             = $tk
+                    chromeId        = $cid
+                    ref             = $tk
+                    versionHint     = $cvh
+                    baselineVersion = if ($null -ne $LiveVersions -and $LiveVersions.ContainsKey($tk)) { [string]$LiveVersions[$tk] } else { '' }
+                })
+        }
+    }
+
     return [object[]]$targets.ToArray()
 }
 
@@ -355,14 +387,14 @@ function Test-ExtStoreSubmissionAction {
         $obsUrl = [string](Get-ExtProp $obs 'url')
         if ($VersionHint -and $obsVer) {
             $cmp = Compare-ExtVersion $obsVer $VersionHint
-            if (($null -ne $cmp -and $cmp -lt 0) -or ($null -eq $cmp -and -not (Test-RlVersionMatch $VersionHint $obsVer))) {
+            if ($cmp -ne 0 -and -not (Test-RlVersionMatch $VersionHint $obsVer)) {
                 return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
                         -State $obsNote -Url $obsUrl `
                         -Reason "published Store version $obsVer does not match note version $VersionHint")
             }
         }
         return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
-                -State $obsNote -Url $obsUrl `
+                -State $obsNote -Url $obsUrl -Passed $true `
                 -Reason "Partner Center submission published ($obsNote, version $obsVer; review passed)")
     }
     $state = ''
@@ -448,7 +480,7 @@ function Test-ExtPlayLifecycleAction {
         if ($matchedPub.Count -gt 0) {
             $rel = [string](Get-ExtProp $matchedPub[0] 'release')
             return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
-                    -State 'PUBLISHED' `
+                    -State 'PUBLISHED' -Passed $true `
                     -Reason "Google Play track '$Track' release '$rel' PUBLISHED (review passed; verify/close ticket)")
         }
     }
@@ -462,7 +494,9 @@ function Test-ExtEdgeSubmissionAction {
         [Parameter(Mandatory)]$ProbeResult,
         [Parameter(Mandatory)][string]$EdgeId,
         [string]$VersionHint = '',
-        [string]$BaselineVersion = ''
+        [string]$BaselineVersion = '',
+        [string]$Label = 'Edge Add-ons',
+        [string]$Kind = 'edge'
     )
     if (-not [bool](Get-ExtProp $ProbeResult 'ok')) {
         return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
@@ -472,37 +506,41 @@ function Test-ExtEdgeSubmissionAction {
     $live = @($obsList | Where-Object { [string](Get-ExtProp $_ 'state') -ceq 'live' })
     if ($live.Count -eq 0) {
         return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
-                -State 'NO_DATA' -Reason "edge:$EdgeId returned no live version")
+                -State 'NO_DATA' -Reason "${Kind}:$EdgeId returned no live version")
     }
     $obs = $live[0]
     $obsVer = [string](Get-ExtProp $obs 'version')
     $obsUrl = [string](Get-ExtProp $obs 'url')
-    if (-not $obsUrl) { $obsUrl = "https://microsoftedge.microsoft.com/addons/detail/$EdgeId" }
+    if (-not $obsUrl -and $Kind -ceq 'edge') { $obsUrl = "https://microsoftedge.microsoft.com/addons/detail/$EdgeId" }
+    if ($Kind -ceq 'chrome' -and -not $VersionHint -and -not $BaselineVersion) {
+        return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                -State 'NO_DATA' -Url $obsUrl -Reason "no data - no version to compare with the Chrome Web Store live version $obsVer")
+    }
     if ($VersionHint) {
         $cmp = Compare-ExtVersion $obsVer $VersionHint
         if ((Test-RlVersionMatch $VersionHint $obsVer) -or ($null -ne $cmp -and $cmp -ge 0)) {
             return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
-                    -State "Published $obsVer" -Url $obsUrl `
-                    -Reason "Edge Add-ons listing live at version $obsVer (matches/exceeds $VersionHint; review passed)")
+                    -State "Published $obsVer" -Url $obsUrl -Passed $true `
+                    -Reason "$Label listing live at version $obsVer (matches/exceeds $VersionHint; review passed)")
         }
         return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
                 -State "live $obsVer" -Url $obsUrl `
-                -Reason "Edge Add-ons live version $obsVer is older than note version $VersionHint")
+                -Reason "$Label live version $obsVer is older than note version $VersionHint")
     }
     if ($BaselineVersion) {
         $cmp = Compare-ExtVersion $obsVer $BaselineVersion
         if ($null -ne $cmp -and $cmp -gt 0) {
             return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
-                    -State "Published $obsVer" -Url $obsUrl `
-                    -Reason "Edge Add-ons listing advanced to live version $obsVer (was $BaselineVersion; review passed)")
+                    -State "Published $obsVer" -Url $obsUrl -Passed $true `
+                    -Reason "$Label listing advanced to live version $obsVer (was $BaselineVersion; review passed)")
         }
         return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `
                 -State "live $obsVer" -Url $obsUrl `
-                -Reason "Edge Add-ons live version $obsVer unchanged from recorded live version $BaselineVersion")
+                -Reason "$Label live version $obsVer unchanged from recorded live version $BaselineVersion")
     }
     return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
-            -State "Published $obsVer" -Url $obsUrl `
-            -Reason "Edge Add-ons listing live at version $obsVer (review passed; verify/close ticket)")
+            -State "Published $obsVer" -Url $obsUrl -Passed $true `
+            -Reason "$Label listing live at version $obsVer (review passed; verify/close ticket)")
 }
 
 function Invoke-ExtBlockProbe {
@@ -573,6 +611,12 @@ function Invoke-ExtBlockProbe {
                 }
                 return (Test-ExtEdgeSubmissionAction -ProbeResult $pr -EdgeId ([string]$Target.edgeId) -VersionHint ([string]$Target.versionHint) -BaselineVersion ([string](Get-ExtProp $Target 'baselineVersion')))
             }
+            'chrome' {
+                $v = [string](Get-ExtProp $stub 'version')
+                $obs = if ($v) { @(New-RlObservation -Version $v -State 'live' -Url "https://chromewebstore.google.com/detail/$($Target.chromeId)") } else { @() }
+                $pr = New-RlProbeResult -Ok $true -Observed $obs
+                return (Test-ExtEdgeSubmissionAction -ProbeResult $pr -EdgeId ([string]$Target.chromeId) -VersionHint ([string]$Target.versionHint) -BaselineVersion ([string]$Target.baselineVersion) -Label 'Chrome Web Store' -Kind 'chrome')
+            }
             default {
                 return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
                         -Reason "unknown target kind '$($Target.kind)'")
@@ -595,6 +639,10 @@ function Invoke-ExtBlockProbe {
         'edge' {
             $pr = Invoke-RlProbeEdge -Spec ([pscustomobject]@{ id = [string]$Target.edgeId })
             return (Test-ExtEdgeSubmissionAction -ProbeResult $pr -EdgeId ([string]$Target.edgeId) -VersionHint ([string]$Target.versionHint) -BaselineVersion ([string](Get-ExtProp $Target 'baselineVersion')))
+        }
+        'chrome' {
+            $pr = Invoke-RlProbeChrome -Spec ([pscustomobject]@{ id = [string]$Target.chromeId })
+            return (Test-ExtEdgeSubmissionAction -ProbeResult $pr -EdgeId ([string]$Target.chromeId) -VersionHint ([string]$Target.versionHint) -BaselineVersion ([string]$Target.baselineVersion) -Label 'Chrome Web Store' -Kind 'chrome')
         }
         default {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `

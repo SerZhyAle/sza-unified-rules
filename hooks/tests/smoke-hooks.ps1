@@ -225,8 +225,8 @@ function Invoke-SessionStartCase {
             $text = (New-Object System.Text.UTF8Encoding $false, $true).GetString($raw)
             $parsed = $text | ConvertFrom-Json
             if (-not $parsed.hookSpecificOutput.additionalContext) { $why = 'parsed, but additionalContext is empty' }
-            elseif ($MustContain -and $parsed.hookSpecificOutput.additionalContext -notlike "*$MustContain*") {
-                $why = "additionalContext does not name '$MustContain'"
+            elseif ($MustContain -and -not $parsed.hookSpecificOutput.additionalContext.Contains($MustContain)) {
+                $why = 'additionalContext does not contain the expected text'
             }
         }
         catch { $why = 'output is not UTF-8 JSON the reader can parse: ' + $_.Exception.Message }
@@ -248,7 +248,9 @@ try {
     # The stranger gets a .git marker so the walk stops there instead of climbing into a real adopter
     # above the temp directory.
     New-Item -ItemType Directory -Path (Join-Path $stranger '.git') -Force | Out-Null
-    Invoke-SessionStartCase 'adopter - UTF-8 JSON lists app-commands' $adopter -MustContain 'app-commands'
+    # The whole page, read from the file: one marker word goes stale when the page is reworded.
+    $page = Get-Content -LiteralPath (Join-Path $repoRoot 'rules/INVARIANTS.md') -Raw -Encoding utf8
+    Invoke-SessionStartCase 'adopter - UTF-8 JSON carries the invariants' $adopter -MustContain $page
     Invoke-SessionStartCase 'non-adopter - stays silent' $stranger -MustBeSilent
 }
 finally {

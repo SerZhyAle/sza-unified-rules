@@ -5,6 +5,7 @@ Two files carry the same number in two spellings: CANON_VERSION as `yyyy.MM.dd.N
 .claude-plugin/plugin.json `version` as `yyyy.<month without a leading zero><day>.N`, because semver
 forbids a leading zero in a numeric identifier. They must move together - a drift between them is what
 delivers a canon change to nobody - so nothing else writes either file. deploy.ps1 calls this.
+.muse-plugin/plugin.json, the Muse Code package, mirrors the plugin version and is written here too.
 
 The plugin version is what actually delivers the canon: `claude plugin update` compares that number and
 nothing else, and the consumer's cache is a directory named for it, so content pushed under an
@@ -41,6 +42,7 @@ if (-not (Test-Path -LiteralPath $Root)) { Fail "root not found: $Root" 2 }
 
 $canonFile  = Join-Path $Root 'CANON_VERSION'
 $pluginFile = Join-Path $Root '.claude-plugin/plugin.json'
+$museFile   = Join-Path $Root '.muse-plugin/plugin.json'
 if (-not (Test-Path -LiteralPath $canonFile))  { Fail 'CANON_VERSION is missing - cannot verify' 2 }
 if (-not (Test-Path -LiteralPath $pluginFile)) { Fail '.claude-plugin/plugin.json is missing - cannot verify' 2 }
 
@@ -88,6 +90,7 @@ $nextPlugin = Get-PluginVersion $parts[0] $parts[1] $parts[2] $nextSerial
 if ($DryRun) {
     Write-Host "bump-canon-version: DRY RUN - would write CANON_VERSION $canonText -> $nextCanon" -ForegroundColor Yellow
     Write-Host "bump-canon-version: DRY RUN - would write plugin.json  $pluginCurrent -> $nextPlugin" -ForegroundColor Yellow
+    if (Test-Path -LiteralPath $museFile) { Write-Host "bump-canon-version: DRY RUN - would write the Muse manifest -> $nextPlugin" -ForegroundColor Yellow }
     exit 0
 }
 
@@ -108,6 +111,19 @@ try {
     [System.IO.File]::WriteAllText($pluginFile, $updated, $utf8NoBom)
 } catch {
     Fail "could not write plugin.json: $($_.Exception.Message)" 1
+}
+
+# The Muse Code manifest mirrors the plugin version; check-rules.ps1 refuses a pair that drifted apart. A tree
+# without that manifest has nothing to mirror.
+if (Test-Path -LiteralPath $museFile) {
+    $museText = [System.IO.File]::ReadAllText($museFile)
+    $museUpdated = [regex]::Replace($museText, '("version"\s*:\s*")[^"]+(")', "`${1}$nextPlugin`${2}", 1)
+    if ($museUpdated -eq $museText) { Fail 'the .muse-plugin/plugin.json version line did not change - refusing to report a bump that did not happen' 1 }
+    try {
+        [System.IO.File]::WriteAllText($museFile, $museUpdated, $utf8NoBom)
+    } catch {
+        Fail "could not write .muse-plugin/plugin.json: $($_.Exception.Message)" 1
+    }
 }
 
 Write-Host "bump-canon-version: CANON_VERSION $canonText -> $nextCanon" -ForegroundColor Green

@@ -13,6 +13,8 @@ Checks (core docs = rules/*.md; contrib/ and contrib/history/ get link-check onl
   6. The canon-controlled SessionStart stdout fits its UTF-8 byte budget.
   7. Every core doc fits its line in tools/rules-size-budget.json, every doc has a line and every line a doc,
      and each line carries a date and a reason. A tree without that file is not judged, and the verdict says so.
+  8. .muse-plugin/plugin.json lists exactly the skills on disk, names only hook scripts that exist, and carries the
+     name and version of .claude-plugin/plugin.json. A tree without it is not judged, and the verdict says so.
 
 Exit codes: 0 = clean; 1 = violations found; 2 = internal error.
 Usage: pwsh -File tools/check-rules.ps1
@@ -127,6 +129,31 @@ function Test-SkillFrontmatter {
     }
     if ($values.ContainsKey('description') -and $values['description'].Length -gt $maxDescription) {
         "$($lineOf['description']): the description is $($values['description'].Length) characters, the limit is $maxDescription (canon skill listing budget)"
+    }
+}
+
+# The Muse Code manifest lists its skills and hook scripts by hand: Muse discovers nothing from the folders, so a
+# skill missing from the list is silently absent from every Muse pass. Emits one string per problem.
+function Test-MusePlugin {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $muse = Get-Content -LiteralPath (Join-Path $RepoRoot '.muse-plugin/plugin.json') -Raw | ConvertFrom-Json
+    $claude = Get-Content -LiteralPath (Join-Path $RepoRoot '.claude-plugin/plugin.json') -Raw | ConvertFrom-Json
+    if ($muse.version -cne $claude.version) { "version $($muse.version) differs from .claude-plugin/plugin.json $($claude.version)" }
+    if ($muse.name -cne $claude.name) { "name '$($muse.name)' differs from .claude-plugin/plugin.json '$($claude.name)'" }
+
+    $onDisk = @(Get-ChildItem -Path (Join-Path $RepoRoot 'skills' '*' 'SKILL.md') -File -ErrorAction SilentlyContinue |
+        ForEach-Object { "skills/$($_.Directory.Name)/SKILL.md" })
+    $listed = @($muse.capabilities.skills | ForEach-Object { "$($_.path)" })
+    foreach ($path in $onDisk) { if ($listed -cnotcontains $path) { "the skill $path is not listed" } }
+    foreach ($path in $listed) { if ($onDisk -cnotcontains $path) { "the listed skill $path does not exist" } }
+
+    foreach ($hook in @($muse.capabilities.hooks)) {
+        foreach ($arg in @($hook.command)) {
+            if ($arg -match '\.ps1$' -and -not (Test-Path -LiteralPath (Join-Path $RepoRoot $arg) -PathType Leaf)) {
+                "hook '$($hook.id)' names the missing script $arg"
+            }
+        }
     }
 }
 
@@ -305,12 +332,19 @@ try {
         $budgetNote = "$($budgets.Count) size budgets kept"
     }
 
+    # Check 8: the Muse Code package lists what is on disk and carries the version of the Claude one.
+    $museNote = 'no Muse manifest (.muse-plugin/plugin.json is absent)'
+    if (Test-Path -LiteralPath (Join-Path $repoRoot '.muse-plugin/plugin.json') -PathType Leaf) {
+        foreach ($problem in @(Test-MusePlugin -RepoRoot $repoRoot)) { $violations.Add(".muse-plugin/plugin.json: $problem") }
+        $museNote = 'Muse manifest in step'
+    }
+
     if ($violations.Count -gt 0) {
         $violations | ForEach-Object { Write-Host "FAIL $_" }
         Write-Error "check-rules: $($violations.Count) violation(s)" -ErrorAction Continue
         exit 1
     }
-    Write-Host "check-rules: OK ($($coreDocs.Count) core docs, $($contribDocs.Count) contrib docs, $($historyDocs.Count) history docs, $($skillDocs.Count) skills; SessionStart $sessionStartBytes/$maxSessionStartBytes UTF-8 bytes; $budgetNote)"
+    Write-Host "check-rules: OK ($($coreDocs.Count) core docs, $($contribDocs.Count) contrib docs, $($historyDocs.Count) history docs, $($skillDocs.Count) skills; SessionStart $sessionStartBytes/$maxSessionStartBytes UTF-8 bytes; $budgetNote; $museNote)"
     exit 0
 }
 catch {

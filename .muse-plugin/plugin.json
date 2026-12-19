@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "name": "sza",
+  "displayName": "SZA canon",
+  "version": "2026.1219.1",
+  "description": "The SZA portfolio canon for Muse Code: the working skills, the hard invariants at session start, and the tool-call guards that apply there. Muse selects this manifest over .claude-plugin/plugin.json.",
+  "compat": { "source": "native", "manifestDir": ".muse-plugin" },
+  "capabilities": {
+    "skills": [
+      { "id": "adopt-canon", "path": "skills/adopt-canon/SKILL.md", "enabledDefault": true },
+      { "id": "agent-cost", "path": "skills/agent-cost/SKILL.md", "enabledDefault": true },
+      { "id": "android-device", "path": "skills/android-device/SKILL.md", "enabledDefault": true },
+      { "id": "app-commands", "path": "skills/app-commands/SKILL.md", "enabledDefault": true },
+      { "id": "caveman", "path": "skills/caveman/SKILL.md", "enabledDefault": true },
+      { "id": "consolidate", "path": "skills/consolidate/SKILL.md", "enabledDefault": true },
+      { "id": "contract-sync", "path": "skills/contract-sync/SKILL.md", "enabledDefault": true },
+      { "id": "device-lease", "path": "skills/device-lease/SKILL.md", "enabledDefault": true },
+      { "id": "feature-to-site", "path": "skills/feature-to-site/SKILL.md", "enabledDefault": true },
+      { "id": "lab-run", "path": "skills/lab-run/SKILL.md", "enabledDefault": true },
+      { "id": "portfolio-queue", "path": "skills/portfolio-queue/SKILL.md", "enabledDefault": true },
+      { "id": "promote", "path": "skills/promote/SKILL.md", "enabledDefault": true },
+      { "id": "release", "path": "skills/release/SKILL.md", "enabledDefault": true },
+      { "id": "site-audit", "path": "skills/site-audit/SKILL.md", "enabledDefault": true },
+      { "id": "spec-all", "path": "skills/spec-all/SKILL.md", "enabledDefault": true },
+      { "id": "spec-draft", "path": "skills/spec-draft/SKILL.md", "enabledDefault": true },
+      { "id": "spec-next", "path": "skills/spec-next/SKILL.md", "enabledDefault": true },
+      { "id": "spec-quiz", "path": "skills/spec-quiz/SKILL.md", "enabledDefault": true },
+      { "id": "spec-to-audit", "path": "skills/spec-to-audit/SKILL.md", "enabledDefault": true },
+      { "id": "sq", "path": "skills/sq/SKILL.md", "enabledDefault": true },
+      { "id": "store-publish", "path": "skills/store-publish/SKILL.md", "enabledDefault": true },
+      { "id": "task-flow-init", "path": "skills/task-flow-init/SKILL.md", "enabledDefault": true },
+      { "id": "windows-stage", "path": "skills/windows-stage/SKILL.md", "enabledDefault": true }
+    ],
+    "commands": [],
+    "hooks": [
+      { "id": "session-start", "event": "SessionStart", "command": ["pwsh", "-NoProfile", "-File", "hooks/session-start.ps1"], "timeoutMs": 10000 },
+      { "id": "global-memory", "event": "SessionStart", "command": ["pwsh", "-NoProfile", "-File", "hooks/muse-global-memory.ps1"], "timeoutMs": 10000 },
+      { "id": "user-prompt", "event": "UserPromptSubmit", "command": ["pwsh", "-NoProfile", "-File", "hooks/on-user-prompt.ps1"], "timeoutMs": 10000 },
+      { "id": "tool-call", "event": "PreToolUse", "command": ["pwsh", "-NoProfile", "-File", "hooks/muse-tool-call.ps1"], "timeoutMs": 10000 }
+    ],
+    "mcpServers": [],
+    "reminders": []
+  }
+}

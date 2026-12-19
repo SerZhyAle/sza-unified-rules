@@ -12,7 +12,7 @@
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"OWN_PROGRAMS_FIRST.md","bytes":18238,"date":"2026-12-17","reason":"CANONR-0523, owner request: section 8 - another of the owner's devices through the exchange server (command inventory, fetch-a-file and share-a-folder recipes, error loop); CANONR-0524: real device verb names in section 8 (+10 bytes)"},
-    {"file":"PLATFORM_OVERLAYS.md","bytes":31986,"date":"2026-12-18","reason":"CANONR-0548, owner order 2026-12-17: the carried filedo.exe rule for Windows products"},
+    {"file":"PLATFORM_OVERLAYS.md","bytes":32113,"date":"2026-12-19","reason":"CANONR-0555: name families[].operations[] in the carried-FileDO staging rule"},
     {"file":"PROMOTION.md","bytes":30636,"date":"2026-12-14","reason":"CANONR-0437: update FossHub, MajorGeeks and Softpedia directory rows in §5 with 2026-12-13 live rules"},
     {"file":"README.md","bytes":15100,"date":"2026-12-13","reason":"CANONR-0427: add OWN_PROGRAMS_FIRST.md row to the document index"},
     {"file":"RELEASE_AND_DISTRIBUTION.md","bytes":40465,"date":"2026-12-17","reason":"CANONR-0527: section 2 - live probe of the store-facing URLs before every submission"},

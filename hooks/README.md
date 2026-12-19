@@ -25,7 +25,9 @@ name, so a repo may keep its inventory wherever it documents hooks.
 
 | Hook | Event | Verdict | What it does | Canon home |
 | --- | --- | --- | --- | --- |
-| [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache | [INVARIANTS.md](../rules/INVARIANTS.md) |
+| [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache; under Muse Code also the global memory index | [INVARIANTS.md](../rules/INVARIANTS.md) |
+| [`muse-global-memory.ps1`](muse-global-memory.ps1) | `SessionStart` (Muse Code) | injects | the global memory index, in every repository - what the `@` import of the user's `CLAUDE.md` gives a Claude Code session; cut at a line under the host's output ceiling | [tools/memory/README.md](../tools/memory/README.md) |
+| [`muse-tool-call.ps1`](muse-tool-call.ps1) | `PreToolUse` (Muse Code, every tool) | refuses, warns | hands a Muse edit, write or PowerShell call to `guard-rules-budget` or `nudge-own-programs` in the shape they read; registered in [`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json), never in `hooks.json` | the two rows below |
 | [`guard-bash.ps1`](guard-bash.ps1) | `PreToolUse` (Bash) | refuses | five things that cannot work in Bash on Windows, one argument that corrupts silently, and a heredoc body over 15 lines; a `find` with a relative or in-repository start path passes without `-maxdepth` | [GITHUB_INTERACTION.md](../rules/GITHUB_INTERACTION.md) section 6 |
 | [`guard-fire-and-forget.ps1`](guard-fire-and-forget.ps1) | `PreToolUse` (Bash) | refuses | backgrounding a gate, a closure facade or a catalog mutator | [AI_USAGE.md](../rules/AI_USAGE.md) section 1 |
 | [`nudge-own-programs.ps1`](nudge-own-programs.ps1) | `PreToolUse` (Bash) | warns | non-blocking one-line reminder to prefer FileDO on system copy, listing/sizes, checksum, delete/move, archive, text-replacement, sleep/wait and system/process query commands, and CyrFlip on native screen/window/UI-Automation patterns | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 6 |
@@ -180,11 +182,29 @@ canon's own "batch the fast gates into one process"
 ([DEVELOPMENT.md](../rules/DEVELOPMENT.md) section 15) applied to its own hooks -
 `on-user-prompt.ps1` carries **both** prompt-submit advisories for the identical reason.
 
+## Muse Code
+
+Muse Code cannot run `hooks.json`: its Windows host does not run a command through Git Bash, so
+`${CLAUDE_PLUGIN_ROOT}` stays unexpanded and every hook fails (verified 2026-12-19, Muse Code 1.5.1). It reads
+[`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json) instead, which it prefers over the Claude manifest:
+
+- a hook command is an argument vector with a path relative to the plugin root; no shell is involved;
+- there is no `matcher`, so `muse-tool-call.ps1` is the only tool-call hook and filters by tool name itself;
+- the hook input looks like Claude's, with Muse's tool names and field names (`edit_file {path, find, replace}`);
+- `guard-uncapped-read`, `guard-bash` and `guard-fire-and-forget` are not registered: `read_file` windows a read
+  by itself, and there is no Git Bash tool;
+- a hook's stdout above 16384 bytes is discarded whole, so the global memory index has a hook of its own and
+  `session-start.ps1` names the type memory folder instead of quoting it when the output would pass the ceiling;
+- the installed hooks run only after the owner approves them: `muse plugins approve sza`. A changed script keeps
+  its approval; a hook an update **adds** waits for a new one;
+- `session.jsonl` records no `UserPromptSubmit` run: judge that hook by what reached the model.
+
 ## Testing them
 
 ```powershell
 pwsh -NoProfile -File hooks/tests/smoke-hooks.ps1        # 76 cases, exit 0 required
 pwsh -NoProfile -File hooks/tests/smoke-prefilters.ps1   # 33 cases, exit 0 required
+pwsh -NoProfile -File tools/tests/muse-plugin.tests.ps1   # the Muse Code package, exit 0 required
 ```
 
 Every refusal is smoked **from both sides** - payloads it must refuse and payloads it must allow -

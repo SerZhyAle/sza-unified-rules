@@ -9,6 +9,9 @@ It also appends the type memory of the session's user (tools/memory/memory.ps1):
 <memory root>/types/<tag>/ whose type.json matches this stamp's overlay, channels, site kind or role. The memory
 root is SZA_MEMORY_ROOT, else <claude home>/memory; no folder there means nothing is appended.
 
+Under Muse Code (MUSE_PLUGIN_ROOT set) an output near that host's 16384-byte ceiling names the type memory folder
+instead of quoting the indexes, so the invariants are never lost with it.
+
 When the plugin runs from a cache folder named by its version and a higher version folder sits beside it, one
 line asks for a session restart.
 
@@ -104,8 +107,9 @@ try {
                     $def = Get-Content -LiteralPath $spec -Raw | ConvertFrom-Json
                     $hit = $false
                     foreach ($key in 'overlay', 'channels', 'site', 'role') {
-                        $want = @($def.match.$key)
-                        if ($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
+                        # An absent key reads as $null on both sides, and @($null) contains $null.
+                        $want = @($def.match.$key | Where-Object { $_ })
+                        if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
                     }
                     if (-not $hit) { continue }
                     $lines = (Get-Content -LiteralPath $index -Raw -Encoding utf8).TrimEnd()
@@ -140,25 +144,34 @@ The lines below are the hard invariants; everything else lives in the reference 
     }
     catch { }
 
-    $payload = if ($isAgy) {
-        [pscustomobject]@{
-            injectSteps = @(
-                [pscustomobject]@{
-                    systemMessage = [pscustomobject]@{
-                        systemMessage = $header + $text + $typeMemory
+    function ConvertTo-HookJson([string]$context) {
+        $payload = if ($isAgy) {
+            [pscustomobject]@{
+                injectSteps = @(
+                    [pscustomobject]@{
+                        systemMessage = [pscustomobject]@{
+                            systemMessage = $context
+                        }
                     }
+                )
+            }
+        } else {
+            [pscustomobject]@{
+                hookSpecificOutput = [pscustomobject]@{
+                    hookEventName     = 'SessionStart'
+                    additionalContext = $context
                 }
-            )
-        }
-    } else {
-        [pscustomobject]@{
-            hookSpecificOutput = [pscustomobject]@{
-                hookEventName     = 'SessionStart'
-                additionalContext = $header + $text + $typeMemory
             }
         }
+        $payload | ConvertTo-Json -Depth 5 -Compress
     }
-    $json = $payload | ConvertTo-Json -Depth 5 -Compress
+    $json = ConvertTo-HookJson ($header + $text + $typeMemory)
+
+    # Muse Code discards the whole output of a hook whose stdout passes 16384 bytes, invariants included
+    # (verified 2026-12-19, Muse Code 1.5.1). The optional part gives way first: the type memory is named, not quoted.
+    if ($env:MUSE_PLUGIN_ROOT -and $typeMemory -and [Text.Encoding]::UTF8.GetByteCount($json) -gt 16000) {
+        $json = ConvertTo-HookJson ($header + $text + "`nType memory is over this host's limit: read the MEMORY.md of the folders under ``$typesDir`` that match this repository.`n")
+    }
 
     # Write the BYTES, not the string: a redirected stdout inherits the console code page, and on a
     # Cyrillic Windows console (866 where this was measured) that maps the canon's own section sign and

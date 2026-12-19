@@ -7,7 +7,7 @@
 .DESCRIPTION
     Scans BlockExternal tickets in the repository (or all registered portfolio repositories with
     -AllRepos), inspects referenced winget-pkgs PRs (via gh pr view --json state,labels,url,title),
-    Microsoft Store submissions (via msstore submission get), Google Play track lifecycles
+    Microsoft Store submissions (via msstore submission get), Chrome Web Store live versions, Google Play track lifecycles
     (via edit-free GET tracks/<track>/releases), and Edge Add-ons public product details, and moves
     any ticket whose external party now requires author action (Needs-Author-Feedback,
     Validation-*-Failed/-Error, CLOSED unmerged PR, Partner Center *Failed or Published, Play
@@ -16,7 +16,7 @@
     lifecycle, or listing-only submissions report as unverified (no data) rather than waiting.
 
     Set SZA_EXT_BLOCKS_STUB to a JSON file mapping target keys ("winget:<n>", "msstore:<id>",
-    "play:<appId>/<track>", "edge:<crxId>") to stub responses for offline testing.
+    "play:<appId>/<track>", "edge:<crxId>", "chrome:<itemId>") to stub responses for offline testing.
 
     Exit codes: 0 = done (including nothing actionable or unverified targets); 1 = at least one
     ticket update was refused or failed; 2 = bad invocation or unknown ticket id.
@@ -150,14 +150,14 @@ try {
                     $refText = [string](Get-ExtProp $f 'ref')
                     if ($refText -match '^PR#(\d+)$') { $inFlightWingetPrs[$Matches[1]] = $f }
                 }
-            } elseif ($ck -in @('edge', 'msstore')) {
+            } elseif ($ck -in @('edge', 'chrome', 'msstore')) {
                 $chDef = $channelByKey[[string](Get-ExtProp $c 'key')]
                 $spec = if ($null -ne $chDef) { Get-ExtProp $chDef 'spec' } else { $null }
                 $targetKey = ''
-                if ($ck -ceq 'edge') {
+                if ($ck -in @('edge', 'chrome')) {
                     $eid = [string](Get-ExtProp $spec 'id')
                     if (-not $eid -and $null -ne $chDef) { $eid = [string](Get-ExtProp $chDef 'id') }
-                    if ($eid) { $targetKey = "edge:$($eid.ToLowerInvariant())" }
+                    if ($eid) { $targetKey = "${ck}:$($eid.ToLowerInvariant())" }
                 } else {
                     $sid = [string](Get-ExtProp $spec 'storeId')
                     if (-not $sid -and $null -ne $chDef) { $sid = [string](Get-ExtProp $chDef 'storeId') }
@@ -259,6 +259,7 @@ foreach ($rec in $recordsToCheck) {
             actionLabels   = [string[]]@($v.actionLabels)
             url            = $v.url
             reason         = $v.reason
+            passed         = [bool](Get-ExtProp $v 'passed')
         }
         $probeRows.Add($row)
         if ($v.actionRequired) { $actionItems.Add($row) }
@@ -267,7 +268,14 @@ foreach ($rec in $recordsToCheck) {
         else { $waitingItems.Add($row) }
     }
 
-    if ($actionItems.Count -gt 0) {
+    # A note naming several waits is not released on approvals until every named store or PR confirms.
+    # A failure that needs the author still releases at once.
+    $unconfirmed = @($probeRows | ForEach-Object { $_.kind } | Select-Object -Unique | Where-Object {
+            $k = $_
+            -not @($probeRows | Where-Object { $_.kind -ceq $k -and ($_.passed -or $_.merged) })
+        })
+    $onlyPasses = @($actionItems | Where-Object { -not $_.passed }).Count -eq 0
+    if ($actionItems.Count -gt 0 -and -not ($onlyPasses -and $unconfirmed.Count -gt 0)) {
         $reasons = @($actionItems | ForEach-Object { $_.reason } | Where-Object { $_ })
         $combinedReason = $reasons -join '; '
         $sources = @($actionItems | ForEach-Object { if ($_.url) { "$($_.ref) ($($_.url))" } else { $_.ref } }) -join '; '
