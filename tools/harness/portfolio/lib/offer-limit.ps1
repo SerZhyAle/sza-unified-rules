@@ -9,6 +9,7 @@
 #   Get-PqStuckOffers -Rows <one ticket's run rows> [-Min 3]
 #       @{ passes; statuses; newest } when some run of the newest -Min or more counted rows made no net advance, else
 #       $null. passes = the counted rows, statuses = the status each ended in, newest = the finishedAt of the last one.
+#       A row with progressed true is an advance here and in the quarantine triggers (TASK-FLOW 0.71 section 47 item E).
 #   Get-PqThrashHeld -Registry <registry> [-Now <local datetime>] [-Root <portfolio root>]
 #       the held and quarantined tickets of the enabled repositories, each @{ key = '<repo>:<id>'; repo; id; passes;
 #       statuses; newest; quarantined; reason; unmovedMinutes; noProgressStreak; thrashCount }.
@@ -119,7 +120,13 @@ function Get-PqStuckOffers {
             if ($after) { $after } else { [string](Get-PqValue $_ 'statusBefore' '') }
         })
     $last = [string]$ends[$offers.Count - 1]
-    for ($i = $offers.Count - $Min; $i -ge 0; $i--) {
+    # A progressed row (TASK-FLOW 0.71 section 47 item E) advanced the ticket without moving its status, so a run that
+    # holds one made a net advance: only runs that start after the newest one can be stuck.
+    $floor = -1
+    for ($i = $offers.Count - 1; $i -ge 0; $i--) {
+        if ((Get-PqValue $offers[$i] 'progressed' $false) -eq $true) { $floor = $i; break }
+    }
+    for ($i = $offers.Count - $Min; $i -gt $floor; $i--) {
         if ([string](Get-PqValue $offers[$i] 'statusBefore' '') -ceq $last) {
             return @{ passes = $offers.Count; statuses = [string[]]$ends; newest = [string](Get-PqValue $offers[$offers.Count - 1] 'finishedAt' '') }
         }
@@ -199,9 +206,11 @@ function Get-PqQuarantineEval {
         $pMin = $props['minutes']; $minVal = 0.0
         if ($null -ne $pMin -and $null -ne $pMin.Value) { try { $minVal = [double]$pMin.Value } catch { $minVal = 0.0 } }
         $pHash = $props['specHash']; $hashStr = if ($null -ne $pHash -and $null -ne $pHash.Value) { [string]$pHash.Value } else { '' }
+        $pPrg = $props['progressed']
         $rawList.Add([pscustomobject]@{
             time = $finDt; finStr = $finStr; oc = $oc; sb = $sb
             end = $(if ($sa) { $sa } else { $sb }); minutes = $minVal; specHash = $hashStr
+            progressed = ($null -ne $pPrg -and $pPrg.Value -eq $true)
         })
     }
     $n = $rawList.Count
@@ -233,8 +242,10 @@ function Get-PqQuarantineEval {
         if (($end - $sliceStart + 1) -ge $minOffers) {
             $lastEndStatus = $offers[$end].end
             $stuckHit = $false
-            for ($k = $end - $minOffers + 1; $k -ge $sliceStart; $k--) {
-                if ($offers[$k].sb -ceq $lastEndStatus) { $stuckHit = $true; break }
+            # A run that holds a progressed row advanced, whatever its statuses say.
+            for ($k = $end; $k -ge $sliceStart; $k--) {
+                if ($offers[$k].progressed) { break }
+                if ($k -le ($end - $minOffers + 1) -and $offers[$k].sb -ceq $lastEndStatus) { $stuckHit = $true; break }
             }
             if ($stuckHit) {
                 $thrashCount++
@@ -248,7 +259,7 @@ function Get-PqQuarantineEval {
     $noProgressStreak = 0
     for ($i = $n - 1; $i -ge 0; $i--) {
         $o = $offers[$i]
-        if (($o.oc -ceq 'no-progress' -or $o.oc -ceq 'no-progress-or-claim-lost') -and ($o.end -ceq $o.sb -or -not $o.sb)) {
+        if (-not $o.progressed -and ($o.oc -ceq 'no-progress' -or $o.oc -ceq 'no-progress-or-claim-lost') -and ($o.end -ceq $o.sb -or -not $o.sb)) {
             $noProgressStreak++
         }
         else { break }
@@ -260,14 +271,14 @@ function Get-PqQuarantineEval {
     for ($i = 0; $i -lt $n; $i++) {
         $o = $offers[$i]
         $ends[$i] = $o.end
-        if ($o.end -ceq $o.sb -or -not $o.sb) {
+        if (-not $o.progressed -and ($o.end -ceq $o.sb -or -not $o.sb)) {
             if ($o.minutes -gt 0) { $unmovedMinutes += $o.minutes }
         }
     }
     $lastIdx = $n - 1
     $lastBefore = $offers[$lastIdx].sb
     $lastEnd = $ends[$lastIdx]
-    $newestAdvanced = $false
+    $newestAdvanced = [bool]$offers[$lastIdx].progressed
     if ($lastBefore -and $lastEnd -cne $lastBefore) {
         $seenBefore = $false
         for ($i = 0; $i -lt $lastIdx; $i++) {

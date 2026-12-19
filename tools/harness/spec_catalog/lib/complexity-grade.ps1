@@ -5,18 +5,28 @@
 # file reads the same with or without a byte-order mark.
 #
 #   ConvertFrom-SzaComplexityValue -Value <text after the label>
-#       @{ recognised; level; score; numeric; pinned; reason }. A grade is one digit 0-9 at the start, optionally
-#       followed by the word `pinned`, and then the end of the value or ` - <reason>`; a word is light/medium/hard or
-#       its Russian spelling. The level is the band of the grade (0-3 light, 4-6 medium, 7-9 hard); a word reads as
-#       the grade 1, 5 or 8. Anything else (`5pinned`, `7-9`, `0/10`, `3 files`) is not recognised: level '' and
-#       score -1, never a guess.
-#   Get-SzaComplexityBand -Score <0-9>       the level word of a grade
-#   Get-SzaComplexityWordScore -Level <word> the grade a level word reads as (1, 5, 8), or -1
+#       @{ recognised; level; score; grade; numeric; pinned; reason }. A grade is one to three digits at the start,
+#       optionally followed by the word `pinned`, and then the end of the value or ` - <reason>`; two or three digits
+#       are the grade 0-100 (above 100 is not recognised), one digit d reads as d*10+5. A word is light/medium/hard or
+#       its Russian spelling. The level is the band of the grade (0-39 light, 40-69 medium, 70-100 hard); a word reads
+#       as the grade 15, 50 or 80. The score is floor(grade/10), at most 9, so legacy input keeps its score.
+#       Anything else (`5pinned`, `7-9`, `0/10`, `3 files`, `101`) is not recognised: level '', score -1 and
+#       grade -1, never a guess.
+#   Get-SzaGradeBand -Grade <0-100>          the level word of a grade
+#   Get-SzaComplexityBand -Score <0-9>       the level word of a legacy 0-9 score (kept for callers that pass a score)
+#   Get-SzaComplexityWordScore -Level <word> the score a level word reads as (1, 5, 8), or -1
 #   Find-SzaComplexityLine -Lines <string[]> @{ index; value } of the line within the first 40 lines, index -1 if none
 #   Format-SzaComplexityLine -Score -Reason [-Pinned]   the whole header line
 #   Get-SzaParallelFlag -Lines <string[]>    @{ flagged; reason } of the `**Parallel:**` line (S0140)
 
 $script:SzaComplexityHeaderWindow = 40
+
+function Get-SzaGradeBand([int]$Grade) {
+    if ($Grade -lt 0 -or $Grade -gt 100) { return '' }
+    if ($Grade -le 39) { return 'light' }
+    if ($Grade -le 69) { return 'medium' }
+    return 'hard'
+}
 
 function Get-SzaComplexityBand([int]$Score) {
     if ($Score -lt 0 -or $Score -gt 9) { return '' }
@@ -35,31 +45,42 @@ function Get-SzaComplexityWordScore([string]$Level) {
 }
 
 function ConvertFrom-SzaComplexityValue([string]$Value) {
-    $r = [pscustomobject]@{ recognised = $false; level = ''; score = -1; numeric = $false; pinned = $false; reason = '' }
+    $r = [pscustomobject]@{ recognised = $false; level = ''; score = -1; grade = -1; numeric = $false; pinned = $false; reason = '' }
     if ([string]::IsNullOrWhiteSpace($Value)) { return $r }
     $v = $Value.Trim()
-    # A grade: one digit, an optional `pinned`, then nothing or ` - <reason>`. Anything glued to either is no grade.
-    $m = [regex]::Match($v, '^(?<n>[0-9])(?:\s+(?<pin>pinned))?(?<rest>\s+-(?:\s.*)?)?$', 'IgnoreCase')
+    # A grade: one to three digits, an optional `pinned`, then nothing or ` - <reason>`. Anything glued to either
+    # is no grade. Two or three digits are the grade 0-100; one digit d reads as d*10+5.
+    $m = [regex]::Match($v, '^(?<n>[0-9]{1,3})(?:\s+(?<pin>pinned))?(?<rest>\s+-(?:\s.*)?)?$', 'IgnoreCase')
     if ($m.Success) {
+        $digits = $m.Groups['n'].Value
+        if ($digits.Length -gt 1) {
+            $grade = [int]$digits
+            if ($grade -gt 100) { return $r }
+        }
+        else {
+            $grade = [int]$digits * 10 + 5
+        }
         $r.recognised = $true
         $r.numeric = $true
-        $r.score = [int]$m.Groups['n'].Value
-        $r.level = Get-SzaComplexityBand $r.score
+        $r.grade = $grade
+        $r.score = [Math]::Min(9, [Math]::Floor($grade / 10))
+        $r.level = Get-SzaGradeBand $grade
         $r.pinned = $m.Groups['pin'].Success
         $r.reason = ($m.Groups['rest'].Value -replace '^\s*-\s*', '').Trim()
         return $r
     }
     $words = @(
-        @{ level = 'light'; pattern = '^(light|\u043B\u0451\u0433\u043A\u0438\u0439|\u043B\u0435\u0433\u043A\u0438\u0439)\b' },
-        @{ level = 'medium'; pattern = '^(medium|\u0441\u0440\u0435\u0434\u043D\u0438\u0439)\b' },
-        @{ level = 'hard'; pattern = '^(hard|\u0441\u043B\u043E\u0436\u043D\u044B\u0439)\b' }
+        @{ level = 'light'; grade = 15; pattern = '^(light|\u043B\u0451\u0433\u043A\u0438\u0439|\u043B\u0435\u0433\u043A\u0438\u0439)\b' },
+        @{ level = 'medium'; grade = 50; pattern = '^(medium|\u0441\u0440\u0435\u0434\u043D\u0438\u0439)\b' },
+        @{ level = 'hard'; grade = 80; pattern = '^(hard|\u0441\u043B\u043E\u0436\u043D\u044B\u0439)\b' }
     )
     foreach ($w in $words) {
         $wm = [regex]::Match($v, $w.pattern + '(?<rest>.*)$', 'IgnoreCase')
         if ($wm.Success) {
             $r.recognised = $true
             $r.level = $w.level
-            $r.score = Get-SzaComplexityWordScore $w.level
+            $r.grade = [int]$w.grade
+            $r.score = [Math]::Min(9, [Math]::Floor($r.grade / 10))
             $r.reason = ($wm.Groups['rest'].Value -replace '^\s*-\s*', '').Trim()
             return $r
         }

@@ -1,19 +1,19 @@
 ﻿#requires -Version 7.0
-# Tests for canon ticket S0139 (TASK-FLOW 0.32): the grade 0-9 of the `**Complexity:**` line, the agent routes and
+# Tests for canon ticket S0139 (TASK-FLOW 0.32, moved to 0-100 in 0.71): the grade 0-100 of the `**Complexity:**` line, the agent routes and
 # the ceiling, the registry checks of routes/raters/escalateBy, the rater's answer and its run, the header rewrite,
 # and the escalation. Fast: no model is called - the rater runs are `cmd /c` stubs. Touches only a throwaway folder
 # under the system temp directory (SZA_PORTFOLIO_ROOT points there while it runs).
 #
 # Cases:
 #   1  parser: grades, pinned, words, Russian words, refusals
-#   2  capture regex of capture-draft.ps1 and spec-draft.ps1 accepts a grade and refuses 10
+#   2  capture regex of capture-draft.ps1 and spec-draft.ps1 accepts a 1-3 digit grade and refuses 4 digits
 #   3  routes: the row for a grade, the ceiling, no routes
 #   4  Select-PqAgent: aboveCeiling, the order among the capable, the launch model and effort, claude arguments
 #   5  registry: routes, raters and escalateBy problems; a clean registry stays clean
 #   6  rater answer: valid, low confidence, invalid, out of range, empty
 #   7  rater run: a stub answers, a stub times out, a missing command
 #   8  header rewrite: replace (CRLF + BOM kept), insert, pinned untouched
-#   9  escalation: raised on a failure, not on a word, a pinned line or a success; capped at 9
+#   9  escalation: raised on a failure, not on a word, a pinned line or a success; capped at 100
 #  10  parallel (S0140): the spec flag, the route key on a build pass only, registry refusals, the runner's opt-in
 #  11  settings write (S0141): pq agents -Apply's Set-PqAgentSettings - merge, unknown keys kept, refusal writes
 #      nothing, empty removes, read back; the GUI dialog still calls -Settings and -Apply
@@ -60,7 +60,17 @@ try {
         Assert-Eq (ConvertFrom-SzaComplexityValue 'Light').score 1 'Light'
         Assert-Eq (ConvertFrom-SzaComplexityValue 'medium - not assessed at capture').score 5 'capture default'
         Assert-Eq (ConvertFrom-SzaComplexityValue ([regex]::Unescape('сложный'))).level 'hard' 'Russian hard'
-        foreach ($bad in @('10 - x', '7.5 - x', 'Complex (spec)', '', 'lightweight', '5x - a', '7-9 - range', '3 files change', '0/10', '5pinned - o', '5 (medium) - x', '4 pinned: x')) {
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue '7 pinned - the owner').grade)" '75' '7 grade'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue '05').grade)/$((ConvertFrom-SzaComplexityValue '05').score)/$((ConvertFrom-SzaComplexityValue '05').level)" '5/0/light' '05'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue '55').grade)/$((ConvertFrom-SzaComplexityValue '55').score)/$((ConvertFrom-SzaComplexityValue '55').level)" '55/5/medium' '55'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue '100 - x').grade)/$((ConvertFrom-SzaComplexityValue '100 - x').score)/$((ConvertFrom-SzaComplexityValue '100 - x').level)" '100/9/hard' '100'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue '5').grade)/$((ConvertFrom-SzaComplexityValue '5').score)/$((ConvertFrom-SzaComplexityValue '5').level)" '55/5/medium' '5 reads as 55'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue '5 pinned - x').grade)/$((ConvertFrom-SzaComplexityValue '5 pinned - x').score)/$((ConvertFrom-SzaComplexityValue '5 pinned - x').pinned)" '55/5/True' '5 pinned'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue 'light').grade)/$((ConvertFrom-SzaComplexityValue 'light').score)" '15/1' 'light grade'
+        Assert-Eq "$((ConvertFrom-SzaComplexityValue 'medium - x').grade)/$((ConvertFrom-SzaComplexityValue 'hard - x').grade)" '50/80' 'word grades'
+        Assert-Eq "$((Get-SzaGradeBand 0))/$(Get-SzaGradeBand 39)/$(Get-SzaGradeBand 40)/$(Get-SzaGradeBand 69)/$(Get-SzaGradeBand 70)/$(Get-SzaGradeBand 100)" 'light/light/medium/medium/hard/hard' 'grade bands'
+        Assert-Eq "$(Get-SzaGradeBand -Grade 101)$(Get-SzaGradeBand -Grade -1)" '' 'grade band range'
+        foreach ($bad in @('101', '101 - x', '7-9', '7.5 - x', 'Complex (spec)', '', 'lightweight', '5x - a', '7-9 - range', '3 files change', '0/10', '5pinned - o', '5 (medium) - x', '4 pinned: x', '1000 - x')) {
             if ((ConvertFrom-SzaComplexityValue $bad).recognised) { throw "'$bad' was recognised" }
         }
         Assert-Eq "$((ConvertFrom-SzaComplexityValue '5 pinned').pinned)/$((ConvertFrom-SzaComplexityValue '5 -').score)/$((ConvertFrom-SzaComplexityValue '6 - a - b').reason)" 'True/5/a - b' 'bare forms'
@@ -102,13 +112,13 @@ Write-Output 'PS51 complexity reader: PASS'
     }
 
     Test-Case '2 capture regex' {
+        $rx = '^\s*(light|medium|hard|[0-9]{1,3}(?:\s+pinned)?)\s+-\s+(\S.*?)\s*$'
         foreach ($f in @('spec_catalog/capture-draft.ps1', 'portfolio/spec-draft.ps1')) {
             $src = [IO.File]::ReadAllText((Join-Path $harness $f))
-            if ($src -notmatch [regex]::Escape("'^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+(\S.*?)\s*$'")) { throw "$f does not carry the grade regex" }
+            if ($src -notmatch [regex]::Escape("'$rx'")) { throw "$f does not carry the grade regex" }
         }
-        $rx = '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+(\S.*?)\s*$'
-        foreach ($ok in @('7 - x', '7 pinned - x', 'hard - x')) { if ($ok -notmatch $rx) { throw "refused '$ok'" } }
-        foreach ($no in @('10 - x', '7', 'x - y')) { if ($no -match $rx) { throw "accepted '$no'" } }
+        foreach ($ok in @('7 - x', '75 - x', '100 pinned - x', 'hard - x')) { if ($ok -notmatch $rx) { throw "refused '$ok'" } }
+        foreach ($no in @('1000 - x', '7', 'x - y')) { if ($no -match $rx) { throw "accepted '$no'" } }
     }
 
     $zai = [pscustomobject]@{ name = 'zai'; command = 'claude'; model = 'glm'; effort = 'default'; maxParallel = 2; routes = @([pscustomobject]@{ max = 4 }) }
@@ -123,11 +133,11 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (Get-PqAgentRoute $zai 5).ok $false 'zai 5'
         Assert-Eq (Get-PqAgentRoute $codex 2).effort 'medium' 'codex 2 effort'
         Assert-Eq (Get-PqAgentRoute $codex 5).max 6 'codex 5 row'
-        Assert-Eq (Get-PqAgentRoute $plain 9).ok $true 'no routes takes 9'
+        Assert-Eq (Get-PqAgentRoute $plain 100).ok $true 'no routes takes 100'
         Assert-Eq (Get-PqAgentCeiling $codex) 6 'codex ceiling'
-        Assert-Eq (Get-PqAgentCeiling $plain) 9 'plain ceiling'
-        Assert-Eq (Get-PqSelectScore -1 'hard') 8 'word score'
-        Assert-Eq (Get-PqSelectScore -1 '') 5 'no declaration'
+        Assert-Eq (Get-PqAgentCeiling $plain) 100 'plain ceiling'
+        Assert-Eq (Get-PqSelectScore -1 'hard') 80 'word score'
+        Assert-Eq (Get-PqSelectScore -1 '') 50 'no declaration'
     }
 
     Test-Case '4 Select-PqAgent' {
@@ -284,7 +294,7 @@ Write-Output 'PS51 complexity reader: PASS'
         $c = $doc.agents | Where-Object name -eq 'claude'
         Assert-Eq "$(Test-PqHasKey $c 'routes')/$(Test-PqHasKey $doc 'raters')/$(Test-PqHasKey $doc 'escalateBy')" 'False/False/False' 'empty removes the keys'
         $s = Get-PqAgentSettings -Registry $doc
-        Assert-Eq "$($s.escalateBy)/$($s.escalateBySet)/$(@($s.agents).Count)/$(($s.agents | Where-Object name -eq 'zai').ceiling)" '2/False/2/6' 'settings read back'
+        Assert-Eq "$($s.escalateBy)/$($s.escalateBySet)/$(@($s.agents).Count)/$(($s.agents | Where-Object name -eq 'zai').ceiling)" '20/False/2/6' 'settings read back'
         # The PQShell dialog calls these two verbs; keep them in pq.ps1.
         $pq = [IO.File]::ReadAllText((Join-Path $harness 'portfolio/pq.ps1'))
         foreach ($need in @('[switch]$Settings', '[string]$Apply', 'Set-PqAgentSettings -Settings $edit -Log')) { if (-not $pq.Contains($need)) { throw "pq.ps1 lost '$need'" } }
@@ -293,36 +303,37 @@ Write-Output 'PS51 complexity reader: PASS'
     }
 
     Test-Case '6 rater answer' {
-        $a = ConvertFrom-PqRaterAnswer "thinking..`n{`"score`": 6, `"reason`": `"two layers`", `"confidence`": `"high`"}"
-        Assert-Eq "$($a.ok)/$($a.score)/$($a.confidence)/$($a.reason)" 'True/6/high/two layers' 'valid'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 3, "reason": "x", "confidence": "low"}').score 3 'low 3 stays 3'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 4, "reason": "x", "confidence": "low"}').score 4 'low 4 stays 4'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 5, "reason": "x", "confidence": "low"}').score 5 'low 5 stays 5'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 6, "reason": "x", "confidence": "low"}').score 5 'low 6 capped at 5'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 7, "reason": "x", "confidence": "low"}').score 5 'low 7 capped at 5'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 9, "reason": "x", "confidence": "low"}').score 5 'low 9 capped at 5'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 1} then {"score": 7, "reason": "last wins"}').score 7 'last object'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 12, "reason": "x"}').why 'invalid' 'range'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 4, "confidence": "sure"}').why 'invalid' 'confidence'
+        $a = ConvertFrom-PqRaterAnswer "thinking..`n{`"score`": 65, `"reason`": `"two layers`", `"confidence`": `"high`"}"
+        Assert-Eq "$($a.ok)/$($a.score)/$($a.confidence)/$($a.reason)" 'True/65/high/two layers' 'valid'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 30, "reason": "x", "confidence": "low"}').score 30 'low 30 stays 30'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 40, "reason": "x", "confidence": "low"}').score 40 'low 40 stays 40'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 50, "reason": "x", "confidence": "low"}').score 50 'low 50 stays 50'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 60, "reason": "x", "confidence": "low"}').score 50 'low 60 capped at 50'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 70, "reason": "x", "confidence": "low"}').score 50 'low 70 capped at 50'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 90, "reason": "x", "confidence": "low"}').score 50 'low 90 capped at 50'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 15} then {"score": 75, "reason": "last wins"}').score 75 'last object'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 101, "reason": "x"}').why 'invalid' 'range'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": "85", "reason": "x"}').score 85 'string score'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score": 40, "confidence": "sure"}').why 'invalid' 'confidence'
         Assert-Eq (ConvertFrom-PqRaterAnswer 'no json here').why 'invalid' 'no json'
         Assert-Eq (ConvertFrom-PqRaterAnswer '').why 'noAnswer' 'empty'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":7,"reason":"touches the {id} template","confidence":"high"}').score 7 'brace in the reason'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":2,"reason":"draft"} then {"score":7,"reason":"fix {x}"}').score 7 'last object with a brace'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":5,"reason":"a \"}\" mark"} and a { stray').score 5 'escaped quote and stray brace'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":6,"detail":{"score":1}}').score 6 'the outer object'
-        Assert-Eq (ConvertFrom-PqRaterAnswer '{"result":{"score":3}}').score 3 'a wrapped object'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":75,"reason":"touches the {id} template","confidence":"high"}').score 75 'brace in the reason'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":25,"reason":"draft"} then {"score":75,"reason":"fix {x}"}').score 75 'last object with a brace'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":55,"reason":"a \"}\" mark"} and a { stray').score 55 'escaped quote and stray brace'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"score":65,"detail":{"score":15}}').score 65 'the outer object'
+        Assert-Eq (ConvertFrom-PqRaterAnswer '{"result":{"score":35}}').score 35 'a wrapped object'
         $promptText = [IO.File]::ReadAllText((Join-Path $harness 'portfolio/rater/RATER_PROMPT.md'), [Text.Encoding]::UTF8)
         if ($promptText -match 'In doubt between two values, take the higher') { throw 'RATER_PROMPT.md still rounds ambiguity upward' }
-        if ($promptText -notmatch 'caps the starting grade at 5') { throw 'RATER_PROMPT.md missing low-confidence cap at 5' }
+        if ($promptText -notmatch 'caps the starting grade at 50') { throw 'RATER_PROMPT.md missing low-confidence cap at 50' }
         if ($promptText -notmatch '(?m)^Calibration examples') { throw 'RATER_PROMPT.md missing calibration examples' }
         if ($promptText.TrimEnd() -notmatch 'The ticket:$') { throw 'RATER_PROMPT.md lost closing The ticket: anchor' }
     }
 
     Test-Case '7 rater run' {
         $ans = Join-Path $scratch 'answer.txt'
-        [IO.File]::WriteAllText($ans, '{"score": 2, "reason": "one file", "confidence": "high"}')
+        [IO.File]::WriteAllText($ans, '{"score": 25, "reason": "one file", "confidence": "high"}')
         $ok = Invoke-PqRaterRecord -Rater ([pscustomobject]@{ name = 'stub'; command = 'cmd'; model = 'm'; argsTemplate = @('/c', 'type', $ans) }) -Prompt 'ignored'
-        if (-not $ok.ok -or (ConvertFrom-PqRaterAnswer $ok.text).score -ne 2) { throw "stub answer: $($ok.why) [$($ok.text)]" }
+        if (-not $ok.ok -or (ConvertFrom-PqRaterAnswer $ok.text).score -ne 25) { throw "stub answer: $($ok.why) [$($ok.text)]" }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         # ping never reads its input, and the prompt is far larger than a pipe buffer: the write itself must time out.
         $slow = Invoke-PqRaterRecord -Rater ([pscustomobject]@{ name = 'slow'; command = 'cmd'; model = 'm'; timeoutSeconds = 1; argsTemplate = @('/c', 'ping', '-n', '5', '127.0.0.1') }) -Prompt ('x' * 300000)
@@ -366,23 +377,23 @@ Write-Output 'PS51 complexity reader: PASS'
     }
 
     Test-Case '9 escalation' {
-        $num = [pscustomobject]@{ numeric = $true; pinned = $false; score = 4; level = 'medium'; spec = '' }
-        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2) 6 'unmoved child-failed +2'
-        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2 $false) 6 'explicit unmoved child-failed +2'
-        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 2 $true) -1 'moved child-failed skips escalation'
-        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'Implemented' 2 $true) -1 'moved child-failed Implemented skips escalation'
-        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'Broken' 2 $true) 6 'moved child-failed Broken still escalates'
-        Assert-Eq (Get-PqEscalatedScore $num 'ok' 'Broken' 2) 6 'Broken +2'
-        Assert-Eq (Get-PqEscalatedScore $num 'ok' 'Implemented' 2) -1 'success'
+        $num = [pscustomobject]@{ numeric = $true; pinned = $false; score = 40; level = 'medium'; spec = '' }
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 20) 60 'unmoved child-failed +20'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 20 $false) 60 'explicit unmoved child-failed +20'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'In Progress' 20 $true) -1 'moved child-failed skips escalation'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'Implemented' 20 $true) -1 'moved child-failed Implemented skips escalation'
+        Assert-Eq (Get-PqEscalatedScore $num 'child-failed' 'Broken' 20 $true) 60 'moved child-failed Broken still escalates'
+        Assert-Eq (Get-PqEscalatedScore $num 'ok' 'Broken' 20) 60 'Broken +20'
+        Assert-Eq (Get-PqEscalatedScore $num 'ok' 'Implemented' 20) -1 'success'
         Assert-Eq (Get-PqEscalatedScore $num 'timeout' '' 0) -1 'escalateBy 0'
-        $num.score = 8
-        Assert-Eq (Get-PqEscalatedScore $num 'no-progress' '' 2) 9 'cap'
-        $num.score = 9
-        Assert-Eq (Get-PqEscalatedScore $num 'no-progress' '' 2) -1 'already 9'
-        Assert-Eq (Get-PqEscalatedScore ([pscustomobject]@{ numeric = $false; pinned = $false; score = 5 }) 'child-failed' '' 2) -1 'word grade'
-        Assert-Eq (Get-PqEscalatedScore ([pscustomobject]@{ numeric = $true; pinned = $true; score = 5 }) 'child-failed' '' 2) -1 'pinned'
-        $num.score = 3
-        Assert-Eq (Get-PqEscalatedScore $num 'no-progress-or-claim-lost' 'In Progress' 2) 5 'a quick unmoved pass'
+        $num.score = 85
+        Assert-Eq (Get-PqEscalatedScore $num 'no-progress' '' 20) 100 'cap'
+        $num.score = 100
+        Assert-Eq (Get-PqEscalatedScore $num 'no-progress' '' 20) -1 'already 100'
+        Assert-Eq (Get-PqEscalatedScore ([pscustomobject]@{ numeric = $false; pinned = $false; score = 50 }) 'child-failed' '' 20) -1 'word grade'
+        Assert-Eq (Get-PqEscalatedScore ([pscustomobject]@{ numeric = $true; pinned = $true; score = 50 }) 'child-failed' '' 20) -1 'pinned'
+        $num.score = 30
+        Assert-Eq (Get-PqEscalatedScore $num 'no-progress-or-claim-lost' 'In Progress' 20) 50 'a quick unmoved pass'
         Assert-Eq (ConvertTo-PqEscalationOutcome 'no-progress-or-claim-lost') 'no-progress' 'the spelling written'
         foreach ($neutral in @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted')) {
             Assert-Eq (Get-PqEscalatedScore $num $neutral 'Broken' 2) -1 "neutral $neutral on a Broken ticket"
@@ -393,12 +404,12 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (Test-PqGradeRewritten ([pscustomobject]@{ numeric = $false; score = 5 }) ([pscustomobject]@{ numeric = $true; score = 5 })) $true 'a word made a grade'
         $loopSrc9 = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
         if (-not $loopSrc9.Contains('if (-not (Test-PqGradeRewritten $levelInfo $afterInfo))')) { throw 'the worker does not ask whether the pass rewrote the grade' }
-        if (-not $loopSrc9.Contains('-Moved ([bool]$outcomeRes.moved)')) { throw 'the worker does not pass -Moved to Invoke-PqTicketEscalation' }
+        if (-not $loopSrc9.Contains('-Moved $advanced')) { throw 'the worker does not pass -Moved to Invoke-PqTicketEscalation' }
     }
 
     Test-Case '12 one rating per ticket' {
         $ans = Join-Path $scratch 'answer12.txt'
-        [IO.File]::WriteAllText($ans, '{"score": 2, "reason": "one file", "confidence": "high"}')
+        [IO.File]::WriteAllText($ans, '{"score": 25, "reason": "one file", "confidence": "high"}')
         $regR = [pscustomobject]@{ raters = @([pscustomobject]@{ name = 'stub'; command = 'cmd'; model = 'm'; argsTemplate = @('/c', 'type', $ans) }) }
         $spec = Join-Path $scratch 'S0012_rate.md'
         $capture = "# S0012`n**Complexity:** medium - not assessed at capture`n"
@@ -418,7 +429,7 @@ Write-Output 'PS51 complexity reader: PASS'
         }
         finally { $other.Dispose(); $ready.Dispose() }
         Assert-Eq ([IO.File]::ReadAllText($spec)) $capture 'the one that waited asked nothing'
-        Assert-Eq (Invoke-PqTicketRating -Registry $regR -Info $info -RepoKey 'k' -TicketId 'S0012').score 2 'a free worker rates'
+        Assert-Eq (Invoke-PqTicketRating -Registry $regR -Info $info -RepoKey 'k' -TicketId 'S0012').score 25 'a free worker rates'
     }
 }
 finally {

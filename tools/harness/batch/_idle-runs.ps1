@@ -5,7 +5,8 @@
 #
 # WHY IT IS DERIVED AND NOT STORED. A stored counter would have to be zeroed on a status move,
 # which means catching that event in every catalog mutator; the run journals already record both
-# the outcome and whether the status moved. Walk back to the first move other than a repeat park:
+# the outcome and whether the status moved. Walk back to the first move - or progressed row, which
+# reads as moved (TASK-FLOW 0.71 section 47 item E) - other than a repeat park:
 # entering the same parked status seen on either side of any of the preceding three rows for
 # this ticket counts, regardless of outcome (TASK-FLOW 0.46 rule 24). The walk spans instances because every
 # runs-*.jsonl is read - which is the half a per-process $processed list can never cover. The
@@ -254,6 +255,12 @@ function Get-IdleRunMap {
             $record = $ordered[$i]
             $moved = $false
             try { $moved = [bool] $record.moved } catch { $moved = $false }
+            if (-not $moved) {
+                # A progressed run advanced the ticket without moving its status (TASK-FLOW 0.71
+                # section 47 item E): the walk ends the series here exactly as on a move. Rows
+                # written before the key read as before.
+                try { if ([bool] $record.progressed) { $moved = $true } } catch { $moved = $false }
+            }
             $repeatPark = $false
             if ($moved) {
                 $after = $record.PSObject.Properties['statusAfter']

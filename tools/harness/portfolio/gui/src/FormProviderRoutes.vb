@@ -9,6 +9,8 @@ Imports System.Linq
 ''' model, effort and parallel axis, the raters that grade an ungraded ticket, and escalateBy. It reads
 ''' 'pq agents -Settings -Json' and writes through 'pq agents -Apply &lt;file&gt;', so the registry check, the merge that keeps
 ''' every other key of a record and the registry.changed event are pq's, never this dialog's.
+''' Grades are 0-100 (TASK-FLOW 0.71): pq shows a registry without gradeScale converted, and Apply writes gradeScale 100
+''' with the values shown (canon ticket CANONR-0568).
 ''' </summary>
 Public Class FormProviderRoutes
     Inherits Form
@@ -24,7 +26,7 @@ Public Class FormProviderRoutes
     Private lblMsg As Label
     Private _agents As New List(Of String)
     Private _escalateWasSet As Boolean
-    Private _escalateLoaded As Integer = 2
+    Private _escalateLoaded As Integer = 20
     ' TASK-FLOW 0.70: the weekly reserve and noOpus of the record 'claude'; written only when the owner changed them.
     Private _hasClaude As Boolean
     Private _reserveLoaded As Integer
@@ -49,7 +51,7 @@ Public Class FormProviderRoutes
         Me.Font = New Font("Segoe UI", 9.0F)
 
         Dim lblRoutes As New Label With {
-            .Text = "Routes: a ticket's grade (0-9) goes to the first row of an agent whose Max is at or above it, with that row's model, effort and parallel axis; the agent's last Max is its ceiling, and a ticket above it goes to the next provider. An agent with no rows takes every grade as before. Parallel (ultracode) is read for claude only, on a ticket whose spec carries the Parallel flag.",
+            .Text = "Routes: a ticket's grade (0-100) goes to the first row of an agent whose Max is at or above it, with that row's model, effort and parallel axis; the agent's last Max is its ceiling, and a ticket above it goes to the next provider. An agent with no rows takes every grade as before. Parallel (ultracode) is read for claude only, on a ticket whose spec carries the Parallel flag.",
             .Location = New Point(20, 12),
             .Size = New Size(720, 62)
         }
@@ -106,8 +108,8 @@ Public Class FormProviderRoutes
             .Location = New Point(480, 494),
             .Size = New Size(70, 24),
             .Minimum = 0,
-            .Maximum = 9,
-            .Value = 2,
+            .Maximum = 100,
+            .Value = 20,
             .AccessibleName = "Escalate by"
         }
 
@@ -249,10 +251,10 @@ Public Class FormProviderRoutes
                         dgvRaters.Rows.Add(GetStr(r, "name"), GetStr(r, "command"), GetStr(r, "model"), GetStr(r, "timeoutSeconds"))
                     Next
                 End If
-                _escalateLoaded = GetInt(root, "escalateBy", 2)
+                _escalateLoaded = GetInt(root, "escalateBy", 20)
                 Dim setV As JsonElement
                 _escalateWasSet = root.TryGetProperty("escalateBySet", setV) AndAlso setV.ValueKind = JsonValueKind.True
-                numEscalate.Value = Math.Max(0, Math.Min(9, _escalateLoaded))
+                numEscalate.Value = Math.Max(0, Math.Min(100, _escalateLoaded))
                 ' The weekly reserve and noOpus belong to the record 'claude'; without one there is no subscription to keep a share of.
                 Dim claude = agents.FirstOrDefault(Function(a) GetStr(a, "name") = "claude")
                 _hasClaude = claude.ValueKind = JsonValueKind.Object
@@ -327,6 +329,8 @@ Public Class FormProviderRoutes
         Using ms As New MemoryStream()
             Using w As New Utf8JsonWriter(ms, New JsonWriterOptions With {.Indented = True})
                 w.WriteStartObject()
+                ' Every number in this dialog is on the 0-100 scale, so the registry it writes says so.
+                w.WriteNumber("gradeScale", 100)
                 w.WriteStartObject("routes")
                 For Each agentName In _agents
                     w.WriteStartArray(agentName)

@@ -11,12 +11,15 @@
          and scroll/selection state preservation across all grids
       2  PAUSE and targeted STOP-* file grammar parity between PortfolioState.vb and lib/stop.ps1
       3  FormNewSpec complexity mapping: default Auto leaves capture unassessed (rater-eligible), explicit medium
-         is marked chosen, grades 0..9 map to pinned numeric grades, plus Ctrl+V paste and -AllowClosedDuplicate
+         is marked chosen, an exact grade 0-100 maps to a pinned grade of two digits at least (TASK-FLOW 0.71),
+         plus Ctrl+V paste and -AllowClosedDuplicate
       4  form lifecycle and theme contrast: every ThemeChanged subscription uses a named handler removed in
          OnFormClosed, every UI Await checks IsDisposed, and Light palette StatusWarning meets WCAG AA (>= 4.5:1)
       5  layout, keyboard, pass outcomes, provider compaction, inbox unaccepted/stalled, formerIds, shared
          bare-ticket steering, FormDoctor line tokens, and project/worker context menus
       6  SZA_DELIVERY_ROOT portability in gui/build.ps1 and gui/install-gui-shortcut.ps1 (-DryRun)
+      7  FormProviderRoutes edits the 0-100 scale: escalate by ranges 0-100 (default 20), Apply writes gradeScale 100,
+         and no text of the two forms still names the 0-9 scale
 #>
 [CmdletBinding()]
 param(
@@ -159,10 +162,10 @@ try {
         Assert-That (($cliPairs -join ';') -ceq ($vbPairs -join ';')) "VB stop patterns ($($vbPairs -join ';')) disagreed with lib/stop.ps1 ($($cliPairs -join ';'))"
     }
 
-    Run-Case '3. FormNewSpec complexity mapping preserves pq auto-rating and supports pinned grades 0..9' {
+    Run-Case '3. FormNewSpec complexity mapping preserves pq auto-rating and supports pinned grades 0-100' {
         . (Join-Path $harnessRoot 'spec_catalog\lib\complexity-grade.ps1')
         $specDraftText = Get-Content -LiteralPath (Join-Path $harnessRoot 'portfolio\spec-draft.ps1') -Raw
-        Assert-That ($specDraftText.Contains('^(light|medium|hard|[0-9](?: pinned)?)$')) 'spec-draft.ps1 complexity regex unexpectedly changed'
+        Assert-That ($specDraftText.Contains('^(light|medium|hard|[0-9]{1,3}(?: pinned)?)$')) 'spec-draft.ps1 complexity regex unexpectedly changed'
 
         Assert-That ($nsVb.Contains('"Auto (not assessed at capture - rated by pq)"')) 'FormNewSpec default item must be Auto'
         Assert-That ($nsVb.Contains('Public Shared Function MapComplexitySelection')) 'FormNewSpec must define MapComplexitySelection'
@@ -171,7 +174,7 @@ try {
         # Replay FormNewSpec.MapComplexitySelection -> spec-draft.ps1 -> ConvertFrom-SzaComplexityValue + rater captureDefault check
         function Expand-SpecDraftComplexity([string]$Token) {
             if ([string]::IsNullOrWhiteSpace($Token)) { return 'medium - not assessed at capture' }
-            if ($Token -cmatch '^(light|medium|hard|[0-9](?: pinned)?)$') {
+            if ($Token -cmatch '^(light|medium|hard|[0-9]{1,3}(?: pinned)?)$') {
                 return "$Token - " + $(if ($Token -ceq 'medium') { 'not assessed at capture' } else { 'level picked by the owner at capture' })
             }
             return $Token
@@ -187,11 +190,14 @@ try {
         $medCaptureDefault = (-not $medParsed.numeric -and $medParsed.level -ceq 'medium' -and $explicitMed -imatch 'not assessed at capture')
         Assert-That ($medParsed.recognised -and -not $medCaptureDefault) 'Explicit medium selection must not look unassessed'
 
-        foreach ($d in 0..9) {
-            Assert-That ($nsVb.Contains("`"$d - ")) "FormNewSpec dropdown missing grade $d"
-            $gLine = Expand-SpecDraftComplexity "$d pinned"
+        Assert-That ($nsVb.Contains('"exact grade - ') -and $nsVb.Contains('.Maximum = 100,') -and $nsVb.Contains('MapComplexitySelection(comp, CInt(numGrade.Value))')) `
+            'FormNewSpec must offer an exact grade from 0 to 100 and pass it to MapComplexitySelection'
+        # Two digits at least: the form pads with "00", because the reader takes one digit d as d*10+5.
+        Assert-That ($nsVb.Contains('.ToString("00", CultureInfo.InvariantCulture) & " pinned"')) 'FormNewSpec must write an exact grade with two digits at least'
+        foreach ($g in 0, 7, 9, 39, 40, 69, 70, 100) {
+            $gLine = Expand-SpecDraftComplexity "$($g.ToString('00')) pinned"
             $gParsed = ConvertFrom-SzaComplexityValue $gLine
-            Assert-That ($gParsed.recognised -and $gParsed.numeric -and $gParsed.pinned -and $gParsed.score -eq $d) "Grade $d pinned failed round-trip"
+            Assert-That ($gParsed.recognised -and $gParsed.numeric -and $gParsed.pinned -and $gParsed.grade -eq $g) "Grade $g pinned failed round-trip: read as $($gParsed.grade)"
         }
 
         Assert-That ($nsVb.Contains('Keys.V') -and $nsVb.Contains('chkAllowClosedDup') -and $cliVb.Contains('-AllowClosedDuplicate')) `
@@ -285,6 +291,18 @@ try {
         Assert-That ($code -eq 0) "install-gui-shortcut.ps1 -DryRun exited $code ($($out -join ' '))"
         $expectedTarget = [IO.Path]::GetFullPath($fakeExe)
         Assert-That (($out -join "`n").Contains("-> $expectedTarget")) "Expected dry-run shortcut target '$expectedTarget', got: $($out -join ' | ')"
+    }
+
+    Run-Case '7. FormProviderRoutes edits the 0-100 scale and saves gradeScale 100' {
+        $prVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProviderRoutes.vb') -Raw
+        Assert-That ($prVb.Contains('.Maximum = 100,') -and $prVb.Contains('Math.Max(0, Math.Min(100, _escalateLoaded))') -and
+                     $prVb.Contains('GetInt(root, "escalateBy", 20)')) `
+            'FormProviderRoutes escalate by must range over 0-100 with the default 20'
+        Assert-That ($prVb.Contains('w.WriteNumber("gradeScale", 100)')) 'FormProviderRoutes Apply must write gradeScale 100 with the converted values'
+        Assert-That ($prVb.Contains("a ticket's grade (0-100)")) 'FormProviderRoutes must name the 0-100 scale'
+        foreach ($pair in @(@('FormProviderRoutes.vb', $prVb), @('FormNewSpec.vb', $nsVb))) {
+            Assert-That ($pair[1] -cnotmatch '0-9\)|grade 0\.\.9|numeric 0\.\.9') "$($pair[0]) still names the 0-9 scale"
+        }
     }
 }
 finally {

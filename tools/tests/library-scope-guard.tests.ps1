@@ -16,6 +16,8 @@
                 PORTFOLIO_QUEUE.md
       guards  - run in-process by a script that already holds events.ps1 and picker.ps1: queue-file.ps1 and
                 registry.ps1 bring events.ps1 into the running script's scope, resources.ps1 brings picker.ps1
+      repeat  - Invoke-PortfolioProjectionChild called twice in one process (CANONR-0574): the second call still finds
+                Sync-PqRegisteredQueues and events.ps1 functions after the first child & { ... } scope exits
     Exit 0 when every case passed, 1 on any failure.
 
     Run:  pwsh -NoProfile -File tools/tests/library-scope-guard.tests.ps1 [-KeepScratch]
@@ -170,6 +172,38 @@ foreach ($library in 'queue-file', 'registry', 'resources') {
         Assert-Equal $got['registry'].value 'key=True' 'the registry state is not in the running script''s scope'
         Assert-Equal $got['resources'].code '0' "resources.ps1 ($($got['resources'].value))"
         Assert-That ($got['resources'].value -match '^why=(?!error\b)' -and $got['resources'].value -notmatch 'cannot be retrieved') "picker.ps1 was read from the holder's scope ($($got['resources'].value))"
+    }
+
+    Run-Case 'repeat: Invoke-PortfolioProjectionChild reloads functions on a second call' {
+        $savedPq = $env:SZA_PORTFOLIO_ROOT; $savedProj = $env:SZA_PROJECT_ROOT
+        $savedDefer = $env:SZA_DEFER_OVERVIEW; $savedDeferLocal = $env:SZA_DEFER_LOCAL_QUEUE
+        try {
+            $env:SZA_PORTFOLIO_ROOT = $pqRoot
+            $env:SZA_PROJECT_ROOT = $repo
+            Remove-Item Env:SZA_DEFER_OVERVIEW, Env:SZA_DEFER_LOCAL_QUEUE -ErrorAction SilentlyContinue
+            $repeatScript = Join-Path $scratch 'repeat-projection.ps1'
+            Write-Utf8 $repeatScript @'
+param([Parameter(Mandatory)][string] $Harness, [Parameter(Mandatory)][string] $Repo)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Harness 'spec_catalog\_lib.ps1')
+$script:RepoRoot = $Repo
+$pqSync = Join-Path $Harness 'portfolio\sync-project.ps1'
+$r1 = Invoke-PortfolioProjectionChild -ToolPath $pqSync
+$r2 = Invoke-PortfolioProjectionChild -ToolPath $pqSync
+"r1=$($r1.code)|$($r1.out)"
+"r2=$($r2.code)|$($r2.out)"
+'@
+            $r = Complete-HarnessChild (Start-HarnessChild -ScriptPath $repeatScript -Arguments @('-Harness', $Harness, '-Repo', $repo) -WorkDir $repo -Env $childEnv) 'repeat-projection.ps1'
+            Assert-Equal $r.Code 0 "repeat-projection.ps1 exit ($($r.Out))"
+            Assert-That ($r.Out -notmatch 'not recognized') "second call lost functions: $($r.Out)"
+            Assert-That ($r.Out -match '(?m)^r1=0\|\r?$' -and $r.Out -match '(?m)^r2=0\|\r?$') "unexpected projection result: $($r.Out)"
+        } finally {
+            if ($null -eq $savedPq) { Remove-Item Env:SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PORTFOLIO_ROOT = $savedPq }
+            if ($null -eq $savedProj) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PROJECT_ROOT = $savedProj }
+            if ($null -eq $savedDefer) { Remove-Item Env:SZA_DEFER_OVERVIEW -ErrorAction SilentlyContinue } else { $env:SZA_DEFER_OVERVIEW = $savedDefer }
+            if ($null -eq $savedDeferLocal) { Remove-Item Env:SZA_DEFER_LOCAL_QUEUE -ErrorAction SilentlyContinue } else { $env:SZA_DEFER_LOCAL_QUEUE = $savedDeferLocal }
+        }
     }
 }
 finally {

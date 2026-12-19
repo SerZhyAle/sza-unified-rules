@@ -307,7 +307,7 @@ function Show-Snapshot {
             Write-Host ("  instance '{0}' - {1} ticket(s) recorded" -f $i.instance, $i.recorded) -ForegroundColor Cyan
             if ($i.recorded -eq 0) { continue }
             foreach ($r in @($i.rows)) {
-                $colour = if ($r.moved) { 'Green' } elseif ($r.outcome -eq 'limit-hit') { 'Magenta' } elseif ($r.outcome -ne 'ok') { 'Red' } else { 'Yellow' }
+                $colour = if ($r.moved -or $r.progressed) { 'Green' } elseif ($r.outcome -eq 'limit-hit') { 'Magenta' } elseif ($r.outcome -ne 'ok') { 'Red' } else { 'Yellow' }
                 Write-Host ("    {0,-6} {1,-14} -> {2,-18} {3,-26} {4,3} min  {5}" -f `
                         $r.id, $r.statusBefore, $r.statusAfter, $r.outcome, $r.minutes, $r.model) -ForegroundColor $colour
             }

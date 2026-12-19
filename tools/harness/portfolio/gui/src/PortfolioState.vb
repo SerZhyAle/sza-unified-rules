@@ -1146,8 +1146,11 @@ Public Class PortfolioState
                                     runs = New List(Of IdleRun)()
                                     byId(id) = runs
                                 End If
+                                ' A progressed run advanced the ticket without moving its status and reads as moved here
+                                ' (TASK-FLOW 0.71 section 47 item E), as in _idle-runs.ps1.
+                                Dim advanced = Bool(doc.RootElement, "moved", False) OrElse Bool(doc.RootElement, "progressed", False)
                                 runs.Add(New IdleRun With {
-                                    .At = at, .Moved = Bool(doc.RootElement, "moved", False), .Outcome = Str(doc.RootElement, "outcome"),
+                                    .At = at, .Moved = advanced, .Outcome = Str(doc.RootElement, "outcome"),
                                     .StatusBefore = Str(doc.RootElement, "statusBefore"), .StatusAfter = Str(doc.RootElement, "statusAfter")
                                 })
                             End Using

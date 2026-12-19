@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1219.2",
-      "builtAt": "2026-12-19T21:18:54+01:00",
-      "note": "CANONR-0559, CANONR-0560, CANONR-0561: Decide DEVICE-EXCHANGE replaced control stream proposal"
+      "version": "2026.1219.3",
+      "builtAt": "2026-12-19T23:29:04+01:00",
+      "note": "CANONR-0563..0575: 0-100 ticket grade, checked plan steps, small tickets"
     }
   ]
 }

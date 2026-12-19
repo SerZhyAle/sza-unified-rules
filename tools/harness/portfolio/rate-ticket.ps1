@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Grade one ticket 0-9 with a rater model, or a list of tickets against expected grades (TASK-FLOW 0.32, rule 71;
+    Grade one ticket 0-100 with a rater model, or a list of tickets against expected grades (TASK-FLOW 0.71, rule 71;
     canon ticket S0139).
 
 .DESCRIPTION
@@ -9,7 +9,7 @@
     portfolio/rater/RATER_PROMPT.md), run by hand. Without -Write nothing is changed: the grade is printed. With
     -Write the spec's `**Complexity:**` line is rewritten as the dispatcher would (never a pinned line).
 
-    -Anchors runs the rater over a JSON array of { "project": "<key>", "id": "<id>", "expected": <0-9> } and prints,
+    -Anchors runs the rater over a JSON array of { "project": "<key>", "id": "<id>", "expected": <0-100> } and prints,
     per ticket, the expected grade, the rater's grade and whether they agree within +-1, then the agreement count.
     That is the report the rater of record is chosen from (Haiku against Sonnet). Every row is a model call: it is a
     release-tier run, made when the owner names it.

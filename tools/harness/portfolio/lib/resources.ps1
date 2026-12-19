@@ -111,8 +111,9 @@ function Get-PqDeviceLeases {
         if (-not [IO.File]::Exists($tool)) { return @{ ok = $false; why = 'tool-missing'; leases = @() } }
         # The picker's child runner starts the tool with the agent session variables removed (rule 29), so the reader never
         # speaks as the session that started the dispatcher and never refreshes that session's own leases by reading.
-        # By the state, not the function (CANONR-0442): picker.ps1 keeps $script: state in the script scope that loads it.
-        if ($null -eq (Get-Variable -Name PqAgentSessionEnvPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'picker.ps1') }
+        # By both function and state (CANONR-0442, CANONR-0574): picker.ps1 keeps $script: state in the script scope
+        # that loads it and its functions only in the loading scope.
+        if (-not (Get-Command Invoke-PqRepoChild -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqAgentSessionEnvPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'picker.ps1') }
         $child = Invoke-PqRepoChild -RepoPath (Get-PqHarnessRoot '') -Script $tool -Arguments @('-Verb', 'Status', '-Json') -TimeoutSeconds $TimeoutSeconds
         if ($child.timedOut) { return @{ ok = $false; why = 'timeout'; leases = @() } }
         if ($child.code -ne 0) { return @{ ok = $false; why = "exit-$($child.code)"; leases = @() } }

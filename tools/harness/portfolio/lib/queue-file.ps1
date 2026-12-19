@@ -82,9 +82,9 @@
 # 'ticket  changed  status' is skipped.
 
 # paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
-# scope that loads it (CANONR-0442): a function found through the caller of this script reads state this script never set.
+# scope that loads it (CANONR-0442) and its functions only in the loading scope (CANONR-0574): require both.
 if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
-if ($null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
+if (-not (Get-Command Get-PqNow -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 
 $script:PqQueueRowPattern = '^(?<repo>[a-z][a-z0-9-]*)(?::(?<id>\*|[^\s:#_]+)(?:_[^\s#]*)?)?$'
 # The ticket id shapes every repository's queue rows share; a repository's own grammar.ticketIdPattern joins them as

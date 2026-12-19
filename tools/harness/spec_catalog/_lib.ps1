@@ -1028,11 +1028,12 @@ function Invoke-PortfolioProjectionChild {
         $syncResult = & {
             Set-StrictMode -Version Latest
             $ErrorActionPreference = 'Stop'
-            # Decided by the state, not by the function (CANONR-0442): a dot-sourced library keeps its state in $script:
-            # variables of the script that loaded it, while its functions stay visible to every script that script runs
-            # in-process (spec-draft.ps1 runs the capture here). paths.ps1 keeps no state, so its function is enough.
+            # Decided by both function and state (CANONR-0442, CANONR-0574): a dot-sourced library keeps its state in
+            # $script: variables of the script that loaded it (which outlive a child & { ... } scope), while its
+            # functions stay in the loading scope (discarded when & { ... } exits, or inherited from an outer caller).
+            # paths.ps1 keeps no state, so its function is enough.
             if (-not (Get-Command Find-PqRegisteredRepo -ErrorAction Ignore)) { . $pathsLib }
-            if ($null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . $qfLib }
+            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . $qfLib }
             $lookup = Find-PqRegisteredRepo -ProjectRoot $script:RepoRoot
             if (-not $lookup.ok) { return @{ code = 2; out = $lookup.error } }
             if (-not $lookup.found) { return @{ code = 0; out = '' } }

@@ -1,7 +1,7 @@
 Option Explicit On
 Option Strict On
 
-Imports System.Text.RegularExpressions
+Imports System.Globalization
 
 ''' <summary>
 ''' Specification draft capture dialog per APP-BEHAVIOUR, BUTTONS, and APP-STYLE.
@@ -15,6 +15,8 @@ Public Class FormNewSpec
     Private rdoHotfix As RadioButton
     Private txtSlug As TextBox
     Private cmbComplexity As ComboBox
+    Private lblGrade As Label
+    Private numGrade As NumericUpDown
     Private chkPin As CheckBox
     Private chkAllowClosedDup As CheckBox
     Private txtDescription As TextBox
@@ -133,19 +135,19 @@ Public Class FormNewSpec
             .AutoSizeMode = AutoSizeMode.GrowAndShrink,
             .Padding = New Padding(20, 16, 20, 6),
             .ColumnCount = 2,
-            .RowCount = 6
+            .RowCount = 7
         }
         tblTop.SuspendLayout()
 
         tblTop.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
         tblTop.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
 
-        For i = 0 To 5
+        For i = 0 To 6
             tblTop.RowStyles.Add(New RowStyle(SizeType.AutoSize))
         Next
 
         ' An editor fills the editor column up to this width and stays left-aligned beyond it; the longest
-        ' complexity item is about 200 px, so nothing in a dropdown is cut.
+        ' complexity item is about 300 px, so nothing in a dropdown is cut.
         Dim editorMax As New Size(360, 0)
 
         ' Row 0: Target Project
@@ -188,25 +190,41 @@ Public Class FormNewSpec
             "light - simple fix or small chore",
             "medium - level picked by the owner at capture",
             "hard - complex task or deep defect",
-            "0 - trivial typo or config tweak",
-            "1 - single-spot minor fix",
-            "2 - small self-contained change",
-            "3 - multi-spot light task",
-            "4 - standard feature or bugfix",
-            "5 - multi-file moderate task",
-            "6 - multi-component coordinated change",
-            "7 - cross-cutting or tricky subsystem work",
-            "8 - deep architectural or multi-phase work",
-            "9 - highest complexity / critical redesign"
+            "exact grade - 0-39 light, 40-69 medium, 70-100 hard"
         })
         cmbComplexity.SelectedIndex = 0
+        AddHandler cmbComplexity.SelectedIndexChanged, AddressOf CmbComplexity_SelectedIndexChanged
+
+        ' Row 2: the owner's own grade, live only while the exact-grade item is selected.
+        lblGrade = New Label With {
+            .Name = "lblGrade",
+            .Text = "Gra&de:",
+            .AutoSize = True,
+            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+            .Anchor = AnchorStyles.Left,
+            .Margin = New Padding(0, 0, 16, 8),
+            .Enabled = False
+        }
+        numGrade = New NumericUpDown With {
+            .Name = "numGrade",
+            .Minimum = 0,
+            .Maximum = 100,
+            .Value = 50,
+            .Width = 70,
+            .Anchor = AnchorStyles.Left,
+            .Margin = New Padding(0, 0, 0, 8),
+            .Enabled = False,
+            .AccessibleName = "Grade from 0 to 100"
+        }
 
         tblTop.Controls.Add(lblProj, 0, 0)
         tblTop.Controls.Add(cmbProject, 1, 0)
         tblTop.Controls.Add(lblComp, 0, 1)
         tblTop.Controls.Add(cmbComplexity, 1, 1)
+        tblTop.Controls.Add(lblGrade, 0, 2)
+        tblTop.Controls.Add(numGrade, 1, 2)
 
-        ' Row 2: Type / prefix. The three radio buttons stay on one line (WrapContents off); a wrapped third
+        ' Row 3: Type / prefix. The three radio buttons stay on one line (WrapContents off); a wrapped third
         ' button dropped under the caption column and read as a separate field.
         Dim lblType As New Label With {
             .Name = "lblType",
@@ -251,10 +269,10 @@ Public Class FormNewSpec
         AddHandler rdoHotfix.CheckedChanged, AddressOf RdoType_CheckedChanged
 
         pnlType.Controls.AddRange({rdoFeature, rdoBug, rdoHotfix})
-        tblTop.Controls.Add(lblType, 0, 2)
-        tblTop.Controls.Add(pnlType, 1, 2)
+        tblTop.Controls.Add(lblType, 0, 3)
+        tblTop.Controls.Add(pnlType, 1, 3)
 
-        ' Row 3: Ticket Slug
+        ' Row 4: Ticket Slug
         Dim lblSlug As New Label With {
             .Name = "lblSlug",
             .Text = "Ticket &Slug (optional):",
@@ -271,10 +289,10 @@ Public Class FormNewSpec
             .Margin = New Padding(0, 0, 0, 8),
             .AccessibleName = "Ticket Slug Input"
         }
-        tblTop.Controls.Add(lblSlug, 0, 3)
-        tblTop.Controls.Add(txtSlug, 1, 3)
+        tblTop.Controls.Add(lblSlug, 0, 4)
+        tblTop.Controls.Add(txtSlug, 1, 4)
 
-        ' Row 4: Pin, under the slug it belongs to
+        ' Row 5: Pin, under the slug it belongs to
         chkPin = New CheckBox With {
             .Name = "chkPin",
             .Text = "Pin to &top of queue (-Pin)",
@@ -283,9 +301,9 @@ Public Class FormNewSpec
             .Margin = New Padding(0, 0, 0, 8),
             .AccessibleName = "Pin to top checkbox"
         }
-        tblTop.Controls.Add(chkPin, 1, 4)
+        tblTop.Controls.Add(chkPin, 1, 5)
 
-        ' Row 5: Description header
+        ' Row 6: Description header
         Dim lblDesc As New Label With {
             .Name = "lblDesc",
             .Text = "&Task or Problem Description (in your own words; spec-draft will turn this into an aligned spec):",
@@ -293,7 +311,7 @@ Public Class FormNewSpec
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .Margin = New Padding(0, 4, 0, 4)
         }
-        tblTop.Controls.Add(lblDesc, 0, 5)
+        tblTop.Controls.Add(lblDesc, 0, 6)
         tblTop.SetColumnSpan(lblDesc, 2)
 
         tblTop.ResumeLayout(False)
@@ -411,15 +429,17 @@ Public Class FormNewSpec
         cmbProject.TabIndex = 1
         lblComp.TabIndex = 2
         cmbComplexity.TabIndex = 3
-        lblType.TabIndex = 4
-        pnlType.TabIndex = 5
+        lblGrade.TabIndex = 4
+        numGrade.TabIndex = 5
+        lblType.TabIndex = 6
+        pnlType.TabIndex = 7
         rdoFeature.TabIndex = 0
         rdoBug.TabIndex = 1
         rdoHotfix.TabIndex = 2
-        lblSlug.TabIndex = 6
-        txtSlug.TabIndex = 7
-        chkPin.TabIndex = 8
-        lblDesc.TabIndex = 9
+        lblSlug.TabIndex = 8
+        txtSlug.TabIndex = 9
+        chkPin.TabIndex = 10
+        lblDesc.TabIndex = 11
         pnlContent.TabIndex = 1
         txtDescription.TabIndex = 0
         pnlAttach.TabIndex = 2
@@ -473,17 +493,24 @@ Public Class FormNewSpec
         End If
     End Sub
 
+    Private Sub CmbComplexity_SelectedIndexChanged(sender As Object, e As EventArgs)
+        Dim exact = If(cmbComplexity.SelectedItem?.ToString(), "").StartsWith("exact grade", StringComparison.OrdinalIgnoreCase)
+        lblGrade.Enabled = exact
+        numGrade.Enabled = exact
+    End Sub
+
     ' Maps the dropdown selection to spec-draft.ps1's -Complexity parameter: Auto returns "" so capture-draft writes
-    ' 'medium - not assessed at capture' (eligible for pq's rater); numeric 0..9 returns '<d> pinned' (TASK-FLOW 0.32).
-    Public Shared Function MapComplexitySelection(selected As String) As String
+    ' 'medium - not assessed at capture' (eligible for pq's rater); an exact grade 0-100 returns '<nn> pinned' with two
+    ' digits at least, because a single digit d is read as d*10+5 (TASK-FLOW 0.71 section 47).
+    Public Shared Function MapComplexitySelection(selected As String, grade As Integer) As String
         If String.IsNullOrWhiteSpace(selected) Then Return ""
         Dim trimmed = selected.Trim()
         If trimmed.StartsWith("Auto", StringComparison.OrdinalIgnoreCase) OrElse
            trimmed.IndexOf("not assessed at capture", StringComparison.OrdinalIgnoreCase) >= 0 Then
             Return ""
         End If
-        If Regex.IsMatch(trimmed, "^[0-9]\b", RegexOptions.CultureInvariant) Then
-            Return trimmed.Substring(0, 1) & " pinned"
+        If trimmed.StartsWith("exact grade", StringComparison.OrdinalIgnoreCase) Then
+            Return Math.Max(0, Math.Min(100, grade)).ToString("00", CultureInfo.InvariantCulture) & " pinned"
         End If
         If trimmed.StartsWith("light", StringComparison.OrdinalIgnoreCase) Then Return "light"
         If trimmed.StartsWith("hard", StringComparison.OrdinalIgnoreCase) Then Return "hard"
@@ -568,7 +595,7 @@ Public Class FormNewSpec
             Return
         End If
 
-        Dim compToken = MapComplexitySelection(comp)
+        Dim compToken = MapComplexitySelection(comp, CInt(numGrade.Value))
 
         btnDraft.Enabled = False
         btnCancel.Enabled = False

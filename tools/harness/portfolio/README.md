@@ -238,9 +238,9 @@ only its own `ui-state.json` layout state.
 | Ticket / Project box | `pq pin`, `pq start -Ticket` (**Run now**), `pq hold`, `pq release` on `repo:ticket`, `repo` (for hold/release), or a bare ticket id resolved against the selected project; a click on a project or a double-click on a worker, a pass or a Queue row fills it |
 | double-click on a worker, a pass or a Queue row | also opens that ticket's spec, matching `id` or `formerIds` in the project's ledger and checking `PLAN/DONE` alongside `specArchiveDir`; a row without a ticket opens nothing |
 | Queue top | the order (projects by rank, or the queue's rows across projects) and the next rows of the last walk reading; before it, the first scheduled row of an enabled project nothing holds; **Dry-Run** prints pq's exact plan |
-| New Spec, Register, Doctor | `spec-draft.ps1` (default `Auto` leaves capture unassessed for `pq`'s rater; also supports word levels, pinned grades `0-9`, `Ctrl+V` screenshot/file paste, and `-AllowClosedDuplicate`), `pq register`, `pq doctor -All` |
+| New Spec, Register, Doctor | `spec-draft.ps1` (default `Auto` leaves capture unassessed for `pq`'s rater; also supports word levels, an exact pinned grade `0-100`, `Ctrl+V` screenshot/file paste, and `-AllowClosedDuplicate`), `pq register`, `pq doctor -All` |
 | About | what the panel is, the version of the installed build (from `CANON_VERSION` at publish time), the author, the program page, this guide and the online documentation (`ABOUT-PAGE`); `pq -Help` prints the same version and the author line |
-| Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) |
+| Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) on the `0-100` scale; its **Apply** writes `gradeScale: 100`, converting a registry still on `0-9` |
 
 ```powershell
 pwsh -NoProfile -File tools/harness/portfolio/gui/build.ps1 publish -Configuration Release   # build and copy the exe (SZA_DELIVERY_ROOT overrides C:\GD\tc\SZA\_APP)
@@ -274,7 +274,7 @@ gives the same records to the GUI. `quiz-list.ps1 -Status <name[,name]>` lists a
 reader (default `BlockQuestions`). `pq status` ends with the same five counts and points at `pq inbox`.
 Under the five kinds `pq inbox` prints one more line, not one of the five counts or part of the total:
 `stalled` lists the active rows of `PORTFOLIO_QUEUE.md` that carry the picker's `[idle N, <last outcome>]` marker -
-tickets in a working status that automatic ranking passes over, because N passes in a row did not move them
+tickets in a working status that automatic ranking passes over, because N passes in a row did not advance them
 (`pq start -Ticket <key>:<id>` does not pass that hold, so the line names `/sa <key>:<id>`; `-Json` carries it as
 `stalled`).
 
@@ -423,7 +423,7 @@ loop:  stop files? -> end (see Stopping); paused? -> wait; end time (-Until) rea
        agent       -> first of agentOrder that may take it
        the build / emulator resource the ticket's Verify: level needs is taken?  -> skip it for a minute, rank again
        repository lock -> worker slot -> run-spec-queue.ps1 -Ids <id> -MaxTickets 1 -Instance pq<k>   (waits for it)
-       read the outcome -> runs.jsonl + events -> drop the ticket if its status did not move
+       read the outcome -> runs.jsonl + events -> drop the ticket if the pass did not advance it
 empty: wait, see Waiting
 ```
 
@@ -468,8 +468,10 @@ empty: wait, see Waiting
 - For Claude the model is not chosen by `pq`. The runner reads the ticket's `**Complexity:** <light|medium|hard> - <why>`
   line at every launch: `light` is haiku, `medium` sonnet, `hard` opus. A spec without the line keeps the runner's earlier
   routing. Every other agent always runs its own fixed model and effort (see Other agents).
-- A pass that ends with the ticket's status unchanged, or in failure, drops that ticket, so the loop never spins on one
-  ticket. The drop remembers the ticket's status, its `updated` time and its spec file's time as they were when the pass
+- A pass that ends with the ticket's status unchanged and no plan step ticked, or in failure, drops that ticket, so the
+  loop never spins on one ticket. A pass that ticked steps of its tactical plan while the status stayed is `progressed`
+  on its row (TASK-FLOW 0.71): it counts as moved for this drop, the drain, the idle hold, the three-offer bound below,
+  the quarantine and the escalation, and its outcome is `ok`, never `no-progress`. The drop remembers the ticket's status, its `updated` time and its spec file's time as they were when the pass
   ended; when any of the three changes - you tested it and set `Broken`, answered its questions, edited its spec - the next
   turn offers it again (`ticket <key>:<id> changed (status) - offered again`). The pass's own writes never lift its drop.
   A worker that starts again after a change of its own code (exit 75) keeps the drops of the run it continues: it reads
@@ -497,7 +499,8 @@ empty: wait, see Waiting
   its spec lifts the idle hold; a `BlockExternal` root moves when the outside party does), so the line is also the list of
   what only you can unblock. The preview and the loop share the walk, so the dry-run shows the lift that will happen.
 - A ticket gets at most three offers in 24 hours that advance nothing. When some run of its newest three or more offers of
-  that day brought it back to where they found it - unmoved, or there and back - it is held from every rank
+  that day brought it back to where they found it - unmoved, or there and back, with no progressed pass among them -
+  it is held from every rank
   (`ticket.thrash`, once; `held` in `pq dry-run`, `thrash` in the waiting line) until those offers are older than 24
   hours or you edit its spec file; a pass after the edit that again advances nothing holds it again. A usage limit, a
   failed launch, a provider error and a pass you halted or killed are no offers. `pq start -Ticket` still runs it.
@@ -572,11 +575,11 @@ cell), and every key the dialog does not show - a record's `env`, a rater's `arg
 ```powershell
 pq agents -Settings                        # every agent record's routes, the raters, escalateBy
 pq agents -Settings -Json                  # the same, as the dialog reads it
-pq agents -Apply edit.json                 # {"routes":{"zai":[{"max":4}]},"raters":[..],"escalateBy":2}
+pq agents -Apply edit.json                 # {"routes":{"zai":[{"max":49}]},"raters":[..],"escalateBy":20}
 ```
 
 `-Apply` touches only the keys the file names: an agent named with `[]` loses its `routes` (it takes every grade again),
-`"raters": []` turns the rater off, `"escalateBy": null` returns to the default 2.
+`"raters": []` turns the rater off, `"escalateBy": null` returns to the default 20.
 
 The first provider of the order works until its usage limit is spent. Only then does the next one take the ticket - the
 limit is read from the provider's own output (Claude: its transcript; the others: the record's `limitDetector.pattern`
@@ -605,8 +608,8 @@ key would fall back to the subscription and spend it under the credits' name. Ne
 in the user environment as `ANTHROPIC_API_KEY`: it overrides the subscription sign-in of every session, and those sessions are not
 covered. The key is made in the Console in the workspace `pq-robots` (monthly spend limit $150 of the one shared $200 balance),
 set to never expire, and moved into the variable from the clipboard, never printed. Start the workers from a terminal or
-PQShell, not from an IDE-extension session. Routes follow the ladder of `claude` up to the ceiling 9 (`sonnet` to grade 5, `opus`
-above, effort by grade); the ceiling was 5 first, and a provider standing first in the order then passed every hard ticket to
+PQShell, not from an IDE-extension session. Routes follow the ladder of `claude` up to the ceiling 100 (`sonnet` to grade 59, `opus`
+above, effort by grade); the ceiling was 55 first, and a provider standing first in the order then passed every hard ticket to
 the next one (owner, 2026-11-23: codex took them), so the workspace's spend limit is what bounds the spend and a route row
 is how to hold a grade back. The owner's
 order of 2026-11-23 puts it first, so the credits that expire are spent first. That run showed what the spend limit is: the
@@ -633,17 +636,17 @@ the GLM model itself (`glm-5.3`) and pins Claude Code's `opus`, `sonnet` and `ha
 `ANTHROPIC_DEFAULT_*_MODEL`, because z.ai echoes whatever name it was asked for: left to its own mapping of `opus`,
 the console, the events log and the transcript all say `opus` and nothing shows which GLM model ran. `GET
 https://api.z.ai/api/anthropic/v1/models` lists the names the account accepts; `model` in the record switches it.
-Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order, with the Claude pool spent first: `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-5` to `claude-sonnet-5-5-*` and `6-9` to `claude-opus-5-5-*` and stands ahead of `gemini`; `gemini` (default `gemini-4-neon-high`) routes grades `0-2` to `gemini-helium-medium/high` (Helium replaced Hydrogen on 2026-12-19; 0-1 `medium`, 2 `high`), `3-5` to `gemini-4-neon-low/medium/high`, `6-8` to `gemini-pro-orchestrator-neon`, and `9` to `gemini-pro-orchestrator`, and takes grades above `gemini-claude`'s ceiling or tickets once the Claude pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 4 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. Any moved `child-failed` pass whose `statusAfter` is not `Broken` skips `escalateBy` (TASK-FLOW 0.58) so teardown or quota exits after forward progress never inflate a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
+Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order, with the Claude pool spent first: `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-59` to `claude-sonnet-5-5-*` and `60-100` to `claude-opus-5-5-*` and stands ahead of `gemini`; `gemini` (default `gemini-4-neon-high`) routes grades `0-29` to `gemini-helium-medium/high` (Helium replaced Hydrogen on 2026-12-19; 0-19 `medium`, 20-29 `high`), `30-59` to `gemini-4-neon-low/medium/high`, `60-89` to `gemini-pro-orchestrator-neon`, and `90-100` to `gemini-pro-orchestrator`, and takes grades above `gemini-claude`'s ceiling or tickets once the Claude pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 40 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. Any moved `child-failed` pass whose `statusAfter` is not `Broken` skips `escalateBy` (TASK-FLOW 0.58) so teardown or quota exits after forward progress never inflate a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
 
 **Models the runners use (the owner's rules of 2026-11-19, 2026-11-27 and 2026-11-30).** Each provider contributes its models across the light, medium and hard bands so every pool of the subscription is spent at its grade tier and cascades on quota holds.
 
-| Provider (plan) | Light (grades 0-3) | Medium (grades 4-6) | Hard (grades 7-9) | Not used |
+| Provider (plan) | Light (grades 0-39) | Medium (grades 40-69) | Hard (grades 70-100) | Not used |
 |---|---|---|---|---|
 | Codex (ChatGPT Plus) | `gpt-6-luna` - fast and affordable, for easier tasks | `gpt-6.1-terra` - efficient, the record's model | `gpt-6.2-sol`; `gpt-6.1-sol` until the CLI is newer than 0.165 | `gpt-6.2-astra`, `gpt-6-astra` |
-| Gemini (Google AI Ultra) | `gemini-helium-medium/high` (`gemini`, 0-2), `gemini-4-neon-low` (`gemini`, 3), `claude-sonnet-5-5-*` (`gemini-claude`, 0-3) | `gemini-4-neon-medium/high` (`gemini`, 4-5), `gemini-pro-orchestrator-neon` (`gemini`, 6), `claude-sonnet-5-5-*` (`gemini-claude`, 4-5), `claude-opus-5-5-low` (`gemini-claude`, 6) | `gemini-pro-orchestrator-neon` (`gemini`, 7-8), `gemini-pro-orchestrator` (`gemini`, 9), `claude-opus-5-5-*` (`gemini-claude`, 7-9) | `gemini-4-argon-*`, `gpt-oss-120b-medium` |
+| Gemini (Google AI Ultra) | `gemini-helium-medium/high` (`gemini`, 0-29), `gemini-4-neon-low` (`gemini`, 30-39), `claude-sonnet-5-5-*` (`gemini-claude`, 0-39) | `gemini-4-neon-medium/high` (`gemini`, 40-59), `gemini-pro-orchestrator-neon` (`gemini`, 60-69), `claude-sonnet-5-5-*` (`gemini-claude`, 40-59), `claude-opus-5-5-low` (`gemini-claude`, 60-69) | `gemini-pro-orchestrator-neon` (`gemini`, 70-89), `gemini-pro-orchestrator` (`gemini`, 90-100), `claude-opus-5-5-*` (`gemini-claude`, 70-100) | `gemini-4-argon-*`, `gpt-oss-120b-medium` |
 | z.ai (GLM Coding plan) | `glm-5.3-flash` - weaker, nearly free to the owner | `glm-5.3` - the record's model | - | `glm-5.4` - withdrawn by the owner on 2026-11-27: one or two requests spent the plan's 5-hour window |
 
-z.ai takes the light grades only (ceiling 4): `glm-5.3-flash` at 0-1 (`low`, `high`), `glm-5.3` at 2-4 (`medium`, `high`,
+z.ai takes the light grades only (ceiling 49): `glm-5.3-flash` at 0-19 (`low`, `high`), `glm-5.3` at 20-49 (`medium`, `high`,
 `max`).
 The `zai` record passes `--effort`, which z.ai's Anthropic endpoint takes as GLM's reasoning depth - `glm-5.3` and
 `glm-5.3-flash` accepted `low` and `max` on 2026-11-20 - so its own `effort` is a real value (`high`), never
@@ -660,8 +663,8 @@ supported when using Codex with a ChatGPT account` (checked 2026-11-19), so the 
 `claude-sonnet-5-5-*` and `gpt-oss-120b-medium` for this account; one-word probes answered on `gemini-4-neon-low`,
 `gemini-4-hydrogen-low` and `gemini-pro-orchestrator-neon`. `agy` 1.6.1 also lists
 `gemini-helium-low/medium/high/xhigh` (checked 2026-12-19). The owner's registry gives each grade
-its own step - the model and its effort rise inside a band, so 7 is Opus at `medium` and 9 is Opus at `max` with the
-`ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 6: the Hard
+its own step - the model and its effort rise inside a band, so 75 is Opus at `medium` and 95 is Opus at `max` with the
+`ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 69: the Hard
 row stays out of them.
 
 The z.ai pattern follows z.ai's error code list (1308, 1310, 1316-1321 `Usage limit reached` / `Limit Exhausted`, 1113
@@ -693,8 +696,8 @@ Muse Code is Meta's own agent CLI. [muse-exec-pass.ps1](muse-exec-pass.ps1) runs
 with `--yolo` (no approvals, no sandbox, as the other records run) and `--contributor-mode off`, so the pass is not used to
 train Meta's models. It takes `META_API_KEY` off the pass: that key has priority over the account sign-in and bills the
 Model API by the token, while the subscription is a fixed monthly price. A key stored with `muse auth set` would do the
-same, so store none. The record runs `muse-spark-1.3` and stops at grade 5, a `medium` ticket (`medium` effort to 2,
-`high` to 5). Each run reports the used share of the subscription's short window and week with their reset
+same, so store none. The record runs `muse-spark-1.3` and stops at grade 59, a `medium` ticket (`medium` effort to 29,
+`high` to 59). Each run reports the used share of the subscription's short window and week with their reset
 times: a failed run with a spent window ends on `[muse] LIMIT reached:` and `Resets in ..`, which times the hold. The
 detector is `unproven` until a pass meets a spent allowance. Muse Code updates itself only when you run `muse`, never
 inside a pass. A pass gets the canon's skills, session-start rules and guards only where the plugin is installed and
@@ -705,7 +708,7 @@ listed third-party agents (aistudio.google.com/docs/google-ai-plan-in-other-apps
 plan's monthly allowance for such agents is separate from Antigravity (`gemini`) and the Gemini app; Google publishes no size.
 Know before you order it: the requests follow the Gemini API terms for unpaid services (prompts, code and answers are logged
 and may be read by people), those terms do not say whether unattended runs are allowed, and Antigravity's sign-in must never
-be reused here. Grades 0-2 run Gemini 4 Hydrogen (OpenCode 2.6.4 did not yet list Helium for the plan on 2026-12-19), 3-7 Neon, 8-9 Carbon; one pass at a time, because of a one-minute burst
+be reused here. Grades 0-29 run Gemini 4 Hydrogen (OpenCode 2.6.4 did not yet list Helium for the plan on 2026-12-19), 30-79 Neon, 80-100 Carbon; one pass at a time, because of a one-minute burst
 limit that OpenCode retries by itself. A spent allowance names its reset, which times the hold; a sign-in that expired, a plan
 no longer eligible and a signed-out OpenCode hold the provider with no reset time (retried every six hours) instead of failing
 tickets - sign in again, then `pq agents -Release gemini-plan`. The detector is `unproven` until a pass meets one of them.
@@ -736,7 +739,7 @@ The same two settings are in the Routes dialog of PQShell (Model Providers), wit
 - **An unreadable figure never stops a pass.** No `claude` on the PATH, no event, a timeout: the verdict is "not stopped,
   figure unread", `pq reserve` prints why, and the subscription is used as before.
 - **No opus.** `-NoOpus on` takes the routes whose model names opus off the `claude` record: a grade above the last
-  other route is passed over as above its ceiling (`claude: grade 7 above its ceiling 5 (no opus)`); a record with no
+  other route is passed over as above its ceiling (`claude: grade 75 above its ceiling 59 (no opus)`); a record with no
   routes refuses the level `hard`.
 - **Where it is kept.** Two optional keys of the `claude` record in `repos.json`: `weeklyReservePercent` (0-95) and
   `noOpus`; `pq agents -Settings -Json` shows them (`reservePercent`, `noOpus`) and `-Apply` takes
@@ -797,8 +800,8 @@ still falls through to the next one at once.
 
 ### Grades, routes and the rater
 
-A spec's `**Complexity:**` line may carry a grade from 0 to 9 (TASK-FLOW 0.32): 0-3 is `light`, 4-6 `medium`, 7-9 `hard`,
-and a line that still names a word reads as 1, 5 or 8. `7 pinned - <reason>` is the owner's own grade, which no tool
+A spec's `**Complexity:**` line may carry a grade from 0 to 100 (TASK-FLOW 0.32, moved to 0-100 in 0.71): 0-39 is `light`, 40-69 `medium`, 70-100 `hard`,
+a legacy single digit `d` reads as `d*10+5`, and a line that still names a word reads as 15, 50 or 80. `75 pinned - <reason>` is the owner's own grade, which no tool
 rewrites. An agent record may carry `routes`, rows of `{ max, model?, effort? }` with `max` rising: the first row whose
 `max` is at or above the ticket's grade serves it, with that row's model and effort when it names them, and the last row's
 `max` is the agent's ceiling. The worker passes over an agent with no row for the grade (`agent.fallback` why
@@ -806,39 +809,39 @@ rewrites. An agent record may carry `routes`, rows of `{ max, model?, effort? }`
 every grade and launches as before. A `claude` pass on an `Implemented` or `BlockNeedUserTest` ticket is an audit: it
 takes neither the row's model nor its effort, and the log and the console name none for it.
 
-A grade is written `<digit>[ pinned] - <reason>`; anything else (`5pinned`, `7-9`, `5 (medium)`) is no declaration.
+A grade is written `<0-100>[ pinned] - <reason>`; anything else (`5pinned`, `7-9`, `5 (medium)`, `101`) is no declaration.
 
 ```json
 "agentOrder": ["zai", "gemini", "codex", "claude"],
 "agents": [
-  { "name": "zai", "routes": [ { "max": 4 } ], ".." : ".." },
-  { "name": "gemini", "routes": [ { "max": 6 } ], ".." : ".." },
-  { "name": "codex", "routes": [ { "max": 3, "effort": "medium" }, { "max": 6 } ], ".." : ".." },
-  { "name": "claude", "routes": [ { "max": 2, "model": "haiku" }, { "max": 5, "model": "sonnet" }, { "max": 9, "model": "opus" } ], ".." : ".." }
+  { "name": "zai", "routes": [ { "max": 49 } ], ".." : ".." },
+  { "name": "gemini", "routes": [ { "max": 69 } ], ".." : ".." },
+  { "name": "codex", "routes": [ { "max": 39, "effort": "medium" }, { "max": 69 } ], ".." : ".." },
+  { "name": "claude", "routes": [ { "max": 29, "model": "haiku" }, { "max": 59, "model": "sonnet" }, { "max": 100, "model": "opus" } ], ".." : ".." }
 ],
 "raters": [
   { "name": "haiku", "command": "claude", "model": "claude-haiku-5-5" }
 ],
-"escalateBy": 2
+"escalateBy": 20
 ```
 
 With `raters` present, a ticket whose line is absent, unrecognised or the capture default is graded once before its pass
 (one worker at a time per ticket; a second one waits and asks nothing):
-the first rater record that answers in time with a valid JSON grade wins (`confidence: low` caps the starting grade at 5
-so a thin ticket starts below `hard` without being pushed down to 4; TASK-FLOW 0.66), the line becomes
+the first rater record that answers in time with a valid JSON grade wins (`confidence: low` caps the starting grade at 50
+so a thin ticket starts below `hard`; TASK-FLOW 0.66, 0.71), the line becomes
 `**Complexity:** <n> - rated by <model> (<confidence>): <reason>`, and `ticket.complexity` (by `rater`) records it. The
 prompt is `rater/RATER_PROMPT.md` beside this guide plus the start of the spec; before the ticket it carries the ladder
-of what each grade launches now - for each grade 0-9 the first agent of `agentOrder` whose route takes it, with its model,
+of what each grade launches now - for contiguous ranges across grades 0-100, the first agent of `agentOrder` whose route takes it, with its model,
 effort and parallel axis - so the rater sees what a grade one step too high costs. Limit holds do not enter that ladder:
 the grade is written into the spec for good and must not follow a quota that resets in hours. A record without `argsTemplate` runs
 `claude -p --model <model> --tools "" --strict-mcp-config --no-session-persistence` in a temporary folder, the prompt on
 the standard input, so the rater gets no tools and never reads the project. `timeoutSeconds` covers sending the prompt and
 receiving the answer. No valid answer
-from any record leaves the line alone and the ticket runs at the grade 5 (`rater.fail`). The write keeps the file's
+from any record leaves the line alone and the ticket runs at the grade 50 (`rater.fail`). The write keeps the file's
 byte-order mark and every line end, and a file that is not UTF-8 is left untouched. A pass that ends `child-failed`
 (unless it moved the ticket to a status other than `Broken`, TASK-FLOW 0.58),
 `no-progress` (spelled `no-progress-or-claim-lost` in rows written before TASK-FLOW 0.51) or `timeout`, or leaves the ticket `Broken`, raises a numeric,
-unpinned grade by `escalateBy` (default 2, at most 9; 0 turns it off), so the next pass goes to an agent that takes the
+unpinned grade by `escalateBy` (default 20, at most 100; 0 turns it off), so the next pass goes to an agent that takes the
 higher grade. Nothing is raised when the pass changed the grade itself, ended `ceiling-hit` (TASK-FLOW 0.56), or ended neutrally: `limit-hit`, `launch-failed`,
 `claim-lost-before-launch`, `provider-error`, or the owner's halt or kill.
 
@@ -858,7 +861,7 @@ runs the pass single and says so. The request to grade an ungraded ticket travel
 `parallel` the worker asked for. Read the first such pass's cost in `runs.jsonl` before turning it on widely.
 
 ```json
-{ "name": "claude", "routes": [ { "max": 2, "model": "haiku" }, { "max": 5, "model": "sonnet" }, { "max": 9, "model": "opus", "parallel": "ultracode" } ] }
+{ "name": "claude", "routes": [ { "max": 29, "model": "haiku" }, { "max": 59, "model": "sonnet" }, { "max": 100, "model": "opus", "parallel": "ultracode" } ] }
 ```
 
 ## Waiting

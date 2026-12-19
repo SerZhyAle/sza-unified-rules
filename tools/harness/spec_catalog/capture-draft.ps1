@@ -61,10 +61,11 @@
     created, so the caller can read the hits and decide.
 
 .PARAMETER Complexity
-    `<level> - <one-line reason>`, written to the spec's `**Complexity:**` line. The level is a grade 0-9
-    (`7 pinned` for the owner's own, TASK-FLOW 0.32) or light, medium or hard; it is case-insensitive and
-    written lower-case. Omitted: `medium - not assessed at capture`. Another level, a missing reason or a
-    reason over more than one line is refused with exit 2 before anything is created.
+    `<level> - <one-line reason>`, written to the spec's `**Complexity:**` line. The level is a grade 0-100
+    (`75 pinned` for the owner's own, TASK-FLOW 0.32; a single digit `d` is accepted and written as `d*10+5`) or
+    light, medium or hard; it is case-insensitive and written lower-case. Omitted:
+    `medium - not assessed at capture`. Another level, a missing reason or a reason over more than one line is
+    refused with exit 2 before anything is created.
 
 .PARAMETER AllowClosedDuplicate
     Capture anyway after a closed hit - the old defect really did come back, and the new ticket is a
@@ -151,14 +152,23 @@ function Stop-BadInvocation([string] $Reason) {
 
 function Normalize-CaptureComplexity([string] $Raw) {
     if ($Raw -match '[\r\n]') {
-        Stop-BadInvocation "invalid -Complexity - the reason is one line; expected '<0-9|light|medium|hard> - <one-line reason>'"
+        Stop-BadInvocation "invalid -Complexity - the reason is one line; expected '<0-100|light|medium|hard> - <one-line reason>'"
     }
     if ($Raw) {
-        $cx = [regex]::Match($Raw, '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+(\S.*?)\s*$', 'IgnoreCase')
+        $cx = [regex]::Match($Raw, '^\s*(light|medium|hard|[0-9]{1,3}(?:\s+pinned)?)\s+-\s+(\S.*?)\s*$', 'IgnoreCase')
         if (-not $cx.Success) {
-            Stop-BadInvocation "invalid -Complexity '$Raw' - expected '<level> - <one-line reason>' with level 0-9 (optionally '<n> pinned'), light, medium or hard"
+            Stop-BadInvocation "invalid -Complexity '$Raw' - expected '<level> - <one-line reason>' with level 0-100 (optionally '<n> pinned'), light, medium or hard"
         }
-        return ('{0} - {1}' -f ($cx.Groups[1].Value.ToLowerInvariant() -replace '\s+', ' '), $cx.Groups[2].Value)
+        $level = $cx.Groups[1].Value.ToLowerInvariant() -replace '\s+', ' '
+        if ($level -match '^(?<n>[0-9]{1,3})(?<pin>\s+pinned)?$') {
+            $digits = $Matches['n']
+            if ($digits.Length -eq 1) {
+                $level = "$([int]$digits * 10 + 5)$($Matches['pin'])"
+            } elseif ([int]$digits -gt 100) {
+                Stop-BadInvocation "invalid -Complexity '$Raw' - grade '$digits' is above 100; expected 0-100"
+            }
+        }
+        return ('{0} - {1}' -f $level, $cx.Groups[2].Value)
     }
     return 'medium - not assessed at capture'
 }

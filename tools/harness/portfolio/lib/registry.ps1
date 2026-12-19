@@ -55,9 +55,9 @@
 #                                   skipped.
 
 # paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
-# scope that loads it (CANONR-0442): a function found through the caller of this script reads state this script never set.
+# scope that loads it (CANONR-0442) and its functions only in the loading scope (CANONR-0574): require both.
 if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
-if ($null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
+if (-not (Get-Command Get-PqNow -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 . (Join-Path $PSScriptRoot '..\..\..\lib\schema-carrier.ps1')
 
 $script:PqPermissionModes = @('acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')
@@ -158,6 +158,19 @@ function Test-PqRegistry {
     }
     try { Assert-SzaSchemaCarrier $Registry 'schemaVersion' 'TASK-FLOW registry' }
     catch { & $add 'RegistryVersionUnsupported' 'schemaVersion' $_.Exception.Message }
+
+    # TASK-FLOW 0.71 item C (CANONR-0565): the registry scale. Only 100 is valid; without it the old
+    # ranges hold and the loader converts in memory (routes max*10+9 with 9 as 100, escalateBy*10).
+    $grade100 = $false
+    if (Test-PqHasKey $Registry 'gradeScale') {
+        $gs = Get-PqValue $Registry 'gradeScale'
+        if (-not (Test-PqIntValue $gs) -or [int]$gs -ne 100) { & $add 'GradeScaleInvalid' 'gradeScale' "gradeScale '$gs' is not 100" }
+        else { $grade100 = $true }
+    }
+    $routeMax = if ($grade100) { 100 } else { 9 }
+    $routeRange = if ($grade100) { '0-100' } else { '0-9' }
+    $escalateMax = if ($grade100) { 100 } else { 9 }
+    $escalateRange = if ($grade100) { '0-100' } else { '0-9' }
 
     $top = 5
     if (Test-PqHasKey $Registry 'maxWorkers') {
@@ -313,7 +326,8 @@ function Test-PqRegistry {
                 $v = $a.noOpus
                 if ($v -isnot [bool]) { & $add 'AgentNoOpusInvalid' "$w.noOpus" "noOpus '$v' is not true or false" }
             }
-            # TASK-FLOW 0.32 item B (S0139): rows { max, model?, effort? }, max 0-9 strictly rising; the last max is the ceiling.
+            # TASK-FLOW 0.32 item B (S0139), 0.71 item C (CANONR-0565): rows { max, model?, effort? },
+            # max 0-100 with gradeScale 100 else 0-9, strictly rising; the last max is the ceiling.
             if (Test-PqHasKey $a 'routes') {
                 $rows = $a.routes
                 if ($rows -isnot [array] -or @($rows).Count -eq 0) { & $add 'AgentRoutesInvalid' "$w.routes" 'routes is not a non-empty array' }
@@ -325,7 +339,7 @@ function Test-PqRegistry {
                         $j++
                         if (-not (Test-PqObjectValue $row)) { & $add 'AgentRoutesInvalid' $rw 'a route is not an object'; continue }
                         $max = Get-PqValue $row 'max'
-                        if (-not (Test-PqIntValue $max) -or $max -lt 0 -or $max -gt 9) { & $add 'AgentRoutesInvalid' "$rw.max" "max '$max' is not an integer 0-9" }
+                        if (-not (Test-PqIntValue $max) -or $max -lt 0 -or $max -gt $routeMax) { & $add 'AgentRoutesInvalid' "$rw.max" "max '$max' is not an integer $routeRange" }
                         elseif ($max -le $prev) { & $add 'AgentRoutesInvalid' "$rw.max" "max '$max' does not rise above the row before ($prev)" }
                         else { $prev = [int]$max }
                         foreach ($n in @('model', 'effort')) {
@@ -385,7 +399,7 @@ function Test-PqRegistry {
     }
     if (Test-PqHasKey $Registry 'escalateBy') {
         $v = $Registry.escalateBy
-        if (-not (Test-PqIntValue $v) -or $v -lt 0 -or $v -gt 9) { & $add 'EscalateByRange' 'escalateBy' "escalateBy '$v' is not an integer 0-9" }
+        if (-not (Test-PqIntValue $v) -or $v -lt 0 -or $v -gt $escalateMax) { & $add 'EscalateByRange' 'escalateBy' "escalateBy '$v' is not an integer $escalateRange" }
     }
 
     # Repositories (rules 41 and 60).
@@ -501,6 +515,31 @@ function New-PqConsoleDefault {
     return [pscustomobject]$console
 }
 
+# TASK-FLOW 0.71 item C: the values of a registry without gradeScale, moved to the 0-100 scale in place (routes
+# max*10+9 with 9 as 100, escalateBy*10). The key gradeScale itself is the caller's: the loader converts a copy, a
+# writer that sets gradeScale converts the document first (CANONR-0568).
+function Convert-PqRegistryToGrade100($Registry) {
+    foreach ($a in @(Get-PqValue $Registry 'agents' @())) {
+        if (-not (Test-PqObjectValue $a)) { continue }
+        if (-not (Test-PqHasKey $a 'routes')) { continue }
+        foreach ($row in @($a.routes)) {
+            if (-not (Test-PqObjectValue $row)) { continue }
+            if (-not (Test-PqHasKey $row 'max')) { continue }
+            $m = Get-PqValue $row 'max'
+            if ((Test-PqIntValue $m) -and $m -ge 0 -and $m -le 9) {
+                $nm = if ([int]$m -eq 9) { 100 } else { [int]$m * 10 + 9 }
+                $row | Add-Member -NotePropertyName max -NotePropertyValue $nm -Force
+            }
+        }
+    }
+    if (Test-PqHasKey $Registry 'escalateBy') {
+        $e = Get-PqValue $Registry 'escalateBy'
+        if ((Test-PqIntValue $e) -and $e -ge 0 -and $e -le 9) {
+            $Registry | Add-Member -NotePropertyName escalateBy -NotePropertyValue ([int]$e * 10) -Force
+        }
+    }
+}
+
 # The registry with the defaults of rules 41 and 42 applied, as a copy; the document itself is never changed.
 function Get-PqRegistryWithDefaults($Document) {
     $r = Copy-PqJson $Document
@@ -530,6 +569,10 @@ function Get-PqRegistryWithDefaults($Document) {
         Add-PqDefault $r 'agents' @($claude)
     }
     if (-not (Test-PqHasKey $r 'agentOrder')) { Add-PqDefault $r 'agentOrder' @(@($r.agents) | ForEach-Object { $_.name }) }
+    # TASK-FLOW 0.71 item C (CANONR-0565): a registry without gradeScale holds the old scale. The in-memory
+    # copy converts it; the document itself is never changed, so a writer that does not set gradeScale never
+    # writes converted values into the registry.
+    if (-not (Test-PqHasKey $r 'gradeScale')) { Convert-PqRegistryToGrade100 $r }
     if (-not (Test-PqHasKey $r 'repos') -or $null -eq $r.repos) { $r | Add-Member -NotePropertyName repos -NotePropertyValue @() -Force }
     foreach ($repo in @($r.repos)) {
         if (-not (Test-PqObjectValue $repo)) { continue }

@@ -8,6 +8,11 @@
     2026-08-05..11 that was 1 437 of 2 358 plan-file edits - about 61%, one turn each. This
     script moves an explicit list of steps in one operation.
 
+    A step block may hold one line starting `**Check:**` with one command in backticks.
+    On -State Done, every listed step's check is run from the project root via
+    `pwsh -NoProfile -Command` with a 5-second ceiling before any write. A non-zero exit
+    or timeout writes nothing and exits 1.
+
     THERE IS NO WHOLE-PHASE FORM, and that is a safety property, not an omission. The cost of
     marking one unfinished step done exceeds the cost of the edits a short form would save, and
     the explicit list is also the execution trace: a process audit reads the transcript, and an
@@ -72,7 +77,7 @@
 
 .EXIT CODES
     0 - every listed step was rewritten.
-    1 - a listed step was not found, or a file could not be written.
+    1 - a listed step was not found, a step's **Check:** failed or timed out, or a file could not be written.
     2 - usage error, or neither layout holds the requested phase.
     3 - INDEX.md and the phase file disagreed before the write; nothing was written at all.
     4 - a -Checkbox fragment matched no bullet, or matched more than one.
@@ -376,6 +381,7 @@ $lines = $surface.Lines
 # marker after the heading and before the next heading. Scanning once keeps the rewrite
 # independent of how much prose a step carries.
 $markerIndexByStep = @{}
+$checkByStep = @{}
 $currentStep = $null
 for ($i = $blockStart; $i -lt $blockEnd; $i++) {
     $line = $lines[$i]
@@ -387,12 +393,62 @@ for ($i = $blockStart; $i -lt $blockEnd; $i++) {
     if ($currentStep -and $line -match '^\*\*Status:\*\*' -and -not $markerIndexByStep.ContainsKey($currentStep)) {
         $markerIndexByStep[$currentStep] = $i
     }
+    if ($currentStep -and $line -match '^\*\*Check:\*\*\s*`([^`]+)`' -and -not $checkByStep.ContainsKey($currentStep)) {
+        $checkByStep[$currentStep] = $Matches[1].Trim()
+    }
 }
 
 $missing = @($requested | Where-Object { -not $markerIndexByStep.ContainsKey($_) })
 if ($missing.Count -gt 0) {
     Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName - nothing was written." -ErrorAction Continue
     exit 1
+}
+
+if ($State -eq 'Done') {
+    foreach ($stepId in $requested) {
+        if (-not $checkByStep.ContainsKey($stepId)) { continue }
+        $cmd = $checkByStep[$stepId]
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = 'pwsh'
+        $psi.ArgumentList.Add('-NoProfile')
+        $psi.ArgumentList.Add('-Command')
+        $psi.ArgumentList.Add($cmd)
+        $psi.WorkingDirectory = $root
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        $finished = $proc.WaitForExit(5000)
+
+        if (-not $finished) {
+            try { $proc.Kill($true) } catch { try { $proc.Kill() } catch {} }
+            $proc.WaitForExit(1000) | Out-Null
+            $outText = if ($stdoutTask.IsCompleted) { $stdoutTask.Result } else { '' }
+            $errText = if ($stderrTask.IsCompleted) { $stderrTask.Result } else { '' }
+            $combined = (($outText, $errText) -join "`n").Trim()
+            $tailLines = if ($combined) { @($combined -split '\r?\n' | Where-Object { $_ -ne '' }) } else { @() }
+            if ($tailLines.Count -gt 5) { $tailLines = $tailLines[($tailLines.Count - 5)..($tailLines.Count - 1)] }
+            $tailText = if ($tailLines.Count -gt 0) { $tailLines -join "`n" } else { '(no output)' }
+            Write-Error "plan-tick: check for step $stepId timed out after 5s: ``$cmd```n$tailText`nNothing was written." -ErrorAction Continue
+            exit 1
+        }
+
+        $proc.WaitForExit()
+        $outText = $stdoutTask.GetAwaiter().GetResult()
+        $errText = $stderrTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0) {
+            $combined = (($outText, $errText) -join "`n").Trim()
+            $tailLines = if ($combined) { @($combined -split '\r?\n' | Where-Object { $_ -ne '' }) } else { @() }
+            if ($tailLines.Count -gt 5) { $tailLines = $tailLines[($tailLines.Count - 5)..($tailLines.Count - 1)] }
+            $tailText = if ($tailLines.Count -gt 0) { $tailLines -join "`n" } else { '(no output)' }
+            Write-Error "plan-tick: check for step $stepId failed (exit $($proc.ExitCode)): ``$cmd```n$tailText`nNothing was written." -ErrorAction Continue
+            exit 1
+        }
+    }
 }
 
 function Measure-DoneMarkers {

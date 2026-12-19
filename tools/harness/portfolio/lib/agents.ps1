@@ -5,7 +5,7 @@
 # no preference and prints nothing.
 #
 #   Get-PqTicketLevel -RepoPath <dir> -TicketId <id>
-#       light, medium or hard from the spec's `**Complexity:**` line (rule 51, the runner's reader; a grade 0-9
+#       light, medium or hard from the spec's `**Complexity:**` line (rule 51, the runner's reader; a grade 0-100
 #       answers its band), or '' for none.
 #   Get-PqTicketLevelInfo -RepoPath <dir> -TicketId <id>
 #       the same one reading of the line, with the answer named: level, why (declared, noLine, noFile or
@@ -58,8 +58,9 @@ $script:PqFastFailureSeconds = 120
 # 'medium - not assessed at capture': a recognised level under rule 51 that is still not an assessment,
 # which S0041 reports separately rather than redefining the recognition.
 #
-# TASK-FLOW 0.32 (S0139): the value is read by the one parser of the line (spec_catalog/lib/complexity-grade.ps1), so
-# a grade 0-9 is recognised too; score is the grade (a word reads as 1, 5 or 8; -1 for none), numeric says the line
+# TASK-FLOW 0.32 (S0139), 0.71 item C (CANONR-0565): the value is read by the one parser of the line
+# (spec_catalog/lib/complexity-grade.ps1), so a grade 0-100 is recognised too; score is floor(grade/10) for old
+# consumers (a word reads as 1, 5 or 8; -1 for none), grade is 0-100 (-1 for none), numeric says the line
 # carries a digit, pinned that the owner marked it, spec the spec file's full path ('' when there is none).
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\lib\complexity-grade.ps1')
 # Get-LimitLogTail: the lines of a pass log a limit and its reset time are read from (TASK-FLOW 0.50).
@@ -70,7 +71,7 @@ $script:PqFastFailureSeconds = 120
 . (Join-Path $PSScriptRoot 'claude-weekly.ps1')
 function Get-PqTicketLevelInfo {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
-    $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; score = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
+    $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; score = -1; grade = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
     try {
         $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
         # An old id (formerIds) or the owner's short number names the same ticket (TASK-FLOW 0.37).
@@ -96,6 +97,7 @@ function Get-PqTicketLevelInfo {
         $info.level = $g.level
         $info.why = 'declared'
         $info.score = $g.score
+        $info.grade = $g.grade
         $info.numeric = $g.numeric
         $info.pinned = $g.pinned
         if (-not $g.numeric -and $g.level -ceq 'medium' -and $raw -imatch 'not assessed at capture') { $info.captureDefault = $true }
@@ -431,19 +433,24 @@ function Get-PqRankingFallbacks($Pick) {
     })
 }
 
-# The grade a ticket is chosen at (TASK-FLOW 0.32 item C): its own grade, else the grade of its level word, else 5.
+# The grade a ticket is chosen at (TASK-FLOW 0.32 item C, 0.71 item C): its own grade 0-100, else the
+# grade of its level word (light 15, medium 50, hard 80), else 50.
 function Get-PqSelectScore([int]$Score, [string]$Level) {
-    if ($Score -ge 0 -and $Score -le 9) { return $Score }
-    $w = Get-SzaComplexityWordScore $Level
-    if ($w -ge 0) { return $w }
-    return 5
+    if ($Score -ge 0 -and $Score -le 100) { return $Score }
+    switch ($Level) {
+        'light' { return 15 }
+        'medium' { return 50 }
+        'hard' { return 80 }
+    }
+    return 50
 }
 
-# The route of an agent for a grade (TASK-FLOW 0.32 item B): the first row of `routes` whose max is at or above the
-# grade, as @{ ok; max; model; effort } (model and effort '' when the row names none). A record without routes has
-# the ceiling 9 and a row that changes nothing; a grade above the last row's max answers ok $false (aboveCeiling).
+# The route of an agent for a grade (TASK-FLOW 0.32 item B, 0.71 item C): the first row of `routes` whose max is
+# at or above the grade, as @{ ok; max; model; effort } (model and effort '' when the row names none). A record
+# without routes has the ceiling 100 and a row that changes nothing; a grade above the last row's max answers
+# ok $false (aboveCeiling).
 function Get-PqAgentRoute($Agent, [int]$Score) {
-    $none = @{ ok = $true; max = 9; model = ''; effort = ''; parallel = ''; routed = $false }
+    $none = @{ ok = $true; max = 100; model = ''; effort = ''; parallel = ''; routed = $false }
     if ($null -eq $Agent -or -not (Test-PqHasKey $Agent 'routes')) { return $none }
     foreach ($row in @(Get-PqAgentRouteRows $Agent)) {
         $max = [int](Get-PqValue $row 'max' -1)
@@ -463,15 +470,15 @@ function Get-PqAgentRouteRows($Agent) {
     return $rows
 }
 
-# The ceiling of an agent: the last row's max, 9 without routes. With noOpus the rows that name opus are not counted; a
-# record whose every row names opus then has none to take (-1).
+# The ceiling of an agent (TASK-FLOW 0.71 item C): the last row's max, 100 without routes. With noOpus the rows
+# that name opus are not counted; a record whose every row names opus then has none to take (-1).
 function Get-PqAgentCeiling($Agent) {
-    if ($null -eq $Agent -or -not (Test-PqHasKey $Agent 'routes')) { return 9 }
+    if ($null -eq $Agent -or -not (Test-PqHasKey $Agent 'routes')) { return 100 }
     $all = @($Agent.routes)
-    if ($all.Count -eq 0) { return 9 }
+    if ($all.Count -eq 0) { return 100 }
     $rows = @(Get-PqAgentRouteRows $Agent)
     if ($rows.Count -eq 0) { return -1 }
-    return [int](Get-PqValue $rows[-1] 'max' 9)
+    return [int](Get-PqValue $rows[-1] 'max' 100)
 }
 
 # `agent.resume` data for a hold that just ended (rule 48): heldFor is the whole seconds since the hold was last
@@ -486,8 +493,9 @@ function Get-PqHoldResume($Hold, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
 
 function Select-PqAgent {
     # -Skip names agents the owner's `STOP-agent__<name>` keeps out of new work while a pass of it is still running (rule 47).
-    # -Score is the ticket's grade (TASK-FLOW 0.32); -1 (the default) tests the grade of -Level's word, 5 without one.
-    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Level, [string[]]$Skip = @(), [int]$Score = -1)
+    # -Score (-Grade) is the ticket's grade 0-100 (TASK-FLOW 0.32, 0.71 item C); -1 (the default) tests the grade of
+    # -Level's word (light 15, medium 50, hard 80), 50 without one.
+    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Level, [string[]]$Skip = @(), [Alias('Grade')][int]$Score = -1)
     $score = Get-PqSelectScore $Score $Level
     $byName = @{}
     foreach ($a in @($Registry.agents)) { $byName[[string]$a.name] = $a }
@@ -520,17 +528,17 @@ function Select-PqAgent {
         if (-not $prompt.ok) { $fallbacks.Add(@{ from = $name; why = $prompt.why }); continue }
         $max = [int](Get-PqValue $a 'maxParallel' 1)
         if ((Get-PqAgentLiveCount $name) -ge $max) { $fallbacks.Add(@{ from = $name; why = 'maxParallel' }); $busy.Add([string]$name); continue }
-        return @{ agent = [string]$name; record = $a; template = $prompt.template; fallbacks = $fallbacks; route = $route; score = $score }
+        return @{ agent = [string]$name; record = $a; template = $prompt.template; fallbacks = $fallbacks; route = $route; score = $score; grade = $score }
     }
-    return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score }
+    return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score; grade = $score }
 }
 
 # The model and effort a pick launches with (TASK-FLOW 0.32 item B): the route's, else the record's fixed ones (for
 # claude the record names none, so '' - the runner then chooses by the level, as before). @{ model; effort }.
 # -Status: a claude pass on an audit status takes neither (Get-PqClaudePassArgs), so both are '' whatever the route.
 # For agy records (gemini, gemini-claude), an audit status caps the route grade at PqAgyAuditMaxScore so audits do
-# not spend Orchestrator, Carbon or Opus.
-$script:PqAgyAuditMaxScore = 4
+# not spend Orchestrator, Carbon or Opus (TASK-FLOW 0.71 item C: 40, the 0-100 move of the old cap 4).
+$script:PqAgyAuditMaxScore = 40
 $script:PqAgyAgents = @('gemini', 'gemini-claude')
 function Get-PqPickLaunch($Pick, [string]$Status = '') {
     $model = ''; $effort = ''
@@ -1149,8 +1157,8 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             # environment or ~/.claude/settings.json, where the key would override the subscription sign-in of every session
             # (and interactive Claude Code is not covered by the credits). A named model, not modelByComplexity, because the
             # record is not the subscription's `claude` (rule 42); the routes follow the owner's ladder of `claude` (Sonnet
-            # to grade 5, Opus above, effort by grade) up to the ceiling 9 - a ceiling of 5 sent every hard ticket past this
-            # provider to the next one of the order even when it stood first (owner, 2026-11-23). The workspace's monthly
+            # to grade 59, Opus above, effort by grade) up to the ceiling 100 - a ceiling of 5 sent every hard ticket past
+            # this provider to the next one of the order even when it stood first (owner, 2026-11-23). The workspace's monthly
             # spend limit is what bounds the spend, not the ceiling. Credits do not roll over, so a balance that ends is
             # polled every six hours instead of every thirty minutes: the next credit arrives with the plan's billing date.
             # The limit texts: Anthropic's documented "credit balance is too low", and the one seen live on 2026-11-23 when the
@@ -1166,13 +1174,13 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 limitPollMinutes = 360
                 limitDetector = [ordered]@{ kind = 'transcript'; pattern = '(?i)credit balance (is )?too low|insufficient (credit|balance)|reached your specified workspace API usage limits?'; status = 'unproven' }
                 routes = @(
-                    [ordered]@{ max = 2; model = 'sonnet'; effort = 'low' }
-                    [ordered]@{ max = 4; model = 'sonnet'; effort = 'medium' }
-                    [ordered]@{ max = 5; model = 'sonnet'; effort = 'high' }
-                    [ordered]@{ max = 6; model = 'opus'; effort = 'low' }
-                    [ordered]@{ max = 7; model = 'opus'; effort = 'medium' }
-                    [ordered]@{ max = 8; model = 'opus'; effort = 'xhigh' }
-                    [ordered]@{ max = 9; model = 'opus'; effort = 'max' }
+                    [ordered]@{ max = 29; model = 'sonnet'; effort = 'low' }
+                    [ordered]@{ max = 49; model = 'sonnet'; effort = 'medium' }
+                    [ordered]@{ max = 59; model = 'sonnet'; effort = 'high' }
+                    [ordered]@{ max = 69; model = 'opus'; effort = 'low' }
+                    [ordered]@{ max = 79; model = 'opus'; effort = 'medium' }
+                    [ordered]@{ max = 89; model = 'opus'; effort = 'xhigh' }
+                    [ordered]@{ max = 100; model = 'opus'; effort = 'max' }
                 )
             }
         }
@@ -1188,31 +1196,31 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
         }
         'gemini' {
             # One agy sign-in, two quota pools (Antigravity "Models & Usage", confirmed on 2026-11-28):
-            #   1. `gemini-claude` - the separate Claude and GPT pool (Claude Sonnet 5.5 on 0-5, Opus 5.5 on 6-9), spent first.
+            #   1. `gemini-claude` - the separate Claude and GPT pool (Claude Sonnet 5.5 to 59, Opus 5.5 above), spent first.
             #   2. `gemini` - Google Gemini models (shared quota across Helium, Neon, Argon, Carbon, Orchestrator).
-            #      Routes map 0-2 to Helium (from medium effort up), 3-5 to Neon, 6-8 to Orchestrator (Neon), and 9 to
-            #      Orchestrator (Carbon). Helium replaced Hydrogen on 2026-12-19.
+            #      Routes map 0-29 to Helium (from medium effort up), 30-59 to Neon, 60-89 to Orchestrator (Neon), and
+            #      90-100 to Orchestrator (Carbon). Helium replaced Hydrogen on 2026-12-19.
             $isClaudePool = ($Agent -ceq 'gemini-claude')
             $recName = if ($isClaudePool) { 'gemini-claude' } else { 'gemini' }
             $model = if ($isClaudePool) { 'claude-sonnet-5-5-high' } else { 'gemini-4-neon-high' }
             $routes = if ($isClaudePool) {
                 @(
-                    [ordered]@{ max = 2; model = 'claude-sonnet-5-5-low' }
-                    [ordered]@{ max = 4; model = 'claude-sonnet-5-5-medium' }
-                    [ordered]@{ max = 5; model = 'claude-sonnet-5-5-high' }
-                    [ordered]@{ max = 6; model = 'claude-opus-5-5-low' }
-                    [ordered]@{ max = 7; model = 'claude-opus-5-5-medium' }
-                    [ordered]@{ max = 9; model = 'claude-opus-5-5-high' }
+                    [ordered]@{ max = 29; model = 'claude-sonnet-5-5-low' }
+                    [ordered]@{ max = 49; model = 'claude-sonnet-5-5-medium' }
+                    [ordered]@{ max = 59; model = 'claude-sonnet-5-5-high' }
+                    [ordered]@{ max = 69; model = 'claude-opus-5-5-low' }
+                    [ordered]@{ max = 79; model = 'claude-opus-5-5-medium' }
+                    [ordered]@{ max = 100; model = 'claude-opus-5-5-high' }
                 )
             } else {
                 @(
-                    [ordered]@{ max = 1; model = 'gemini-helium-medium' }
-                    [ordered]@{ max = 2; model = 'gemini-helium-high' }
-                    [ordered]@{ max = 3; model = 'gemini-4-neon-low' }
-                    [ordered]@{ max = 4; model = 'gemini-4-neon-medium' }
-                    [ordered]@{ max = 5; model = 'gemini-4-neon-high' }
-                    [ordered]@{ max = 8; model = 'gemini-pro-orchestrator-neon' }
-                    [ordered]@{ max = 9; model = 'gemini-pro-orchestrator' }
+                    [ordered]@{ max = 19; model = 'gemini-helium-medium' }
+                    [ordered]@{ max = 29; model = 'gemini-helium-high' }
+                    [ordered]@{ max = 39; model = 'gemini-4-neon-low' }
+                    [ordered]@{ max = 49; model = 'gemini-4-neon-medium' }
+                    [ordered]@{ max = 59; model = 'gemini-4-neon-high' }
+                    [ordered]@{ max = 89; model = 'gemini-pro-orchestrator-neon' }
+                    [ordered]@{ max = 100; model = 'gemini-pro-orchestrator' }
                 )
             }
             $rec = [ordered]@{
@@ -1262,12 +1270,12 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 headlessMatch = '(?i)vibe-acp-pass\.ps1'; promptForm = 'file'
                 model = 'glm-5-3'; effort = 'high'; maxParallel = 2; contractFile = 'AGENTS.md'
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[vibe\] limit reached'; status = 'unproven' }
-                routes = @([ordered]@{ max = 5 })
+                routes = @([ordered]@{ max = 59 })
             }
         }
         'meta' {
             # The script prints a `[muse] LIMIT reached:` line when the run ends on an allowance or rate limit. The wording
-            # of a spent allowance has not been seen on a real pass, so the detector is unproven. The ceiling is 5, a
+            # of a spent allowance has not been seen on a real pass, so the detector is unproven. The ceiling is 59, a
             # `medium` ticket: heavier work goes to the next provider.
             $rec = [ordered]@{
                 name = 'muse'; command = $cli.command
@@ -1276,14 +1284,14 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 model = 'muse-spark-1.3'; effort = 'high'; maxParallel = 1; contractFile = 'AGENTS.md'; costTier = 'subscription'
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[muse\] limit reached'; status = 'unproven' }
                 routes = @(
-                    [ordered]@{ max = 2; effort = 'medium' }
-                    [ordered]@{ max = 5; effort = 'high' }
+                    [ordered]@{ max = 29; effort = 'medium' }
+                    [ordered]@{ max = 59; effort = 'high' }
                 )
             }
         }
         'gemini-plan' {
             # --standalone: a private server per pass, so no background service outlives it. The plan allowance is one monthly
-            # pool for all models and larger ones drain it faster, hence Carbon only at 8-9. One pass at a time: Google has a
+            # pool for all models and larger ones drain it faster, hence Carbon only at 90-100. One pass at a time: Google has a
             # one-minute burst limit, which OpenCode retries by itself. Held, not failed, on: the spent allowance ("It resets
             # in 5d 3h"), the sign-in that Google expires every 7 days, a plan that is not eligible (the pilot ends on
             # 2027-01-09 unless Google extends it) and a model the signed-out program does not list. The bracketed spaces keep
@@ -1297,13 +1305,13 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 limitPollMinutes = 360
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)reached[ ]your[ ]monthly[\w -]{0,40}allowance|sign-in[ ]expired[.][ ]Run|sign[ ]in[ ]again[ ]to[ ]keep[ ]using|doesn''t[ ]have[ ]an[ ]eligible[ ]Google|Model[ ]unavailable:[ ]google-ai-plan/'; status = 'unproven' }
                 routes = @(
-                    [ordered]@{ max = 0; model = 'gemini-4-hydrogen'; effort = 'low' }
-                    [ordered]@{ max = 1; model = 'gemini-4-hydrogen'; effort = 'medium' }
-                    [ordered]@{ max = 2; model = 'gemini-4-hydrogen'; effort = 'high' }
-                    [ordered]@{ max = 3; model = 'gemini-4-neon'; effort = 'low' }
-                    [ordered]@{ max = 4; model = 'gemini-4-neon'; effort = 'medium' }
-                    [ordered]@{ max = 7; model = 'gemini-4-neon'; effort = 'high' }
-                    [ordered]@{ max = 9; model = 'gemini-4-carbon'; effort = 'high' }
+                    [ordered]@{ max = 9; model = 'gemini-4-hydrogen'; effort = 'low' }
+                    [ordered]@{ max = 19; model = 'gemini-4-hydrogen'; effort = 'medium' }
+                    [ordered]@{ max = 29; model = 'gemini-4-hydrogen'; effort = 'high' }
+                    [ordered]@{ max = 39; model = 'gemini-4-neon'; effort = 'low' }
+                    [ordered]@{ max = 49; model = 'gemini-4-neon'; effort = 'medium' }
+                    [ordered]@{ max = 79; model = 'gemini-4-neon'; effort = 'high' }
+                    [ordered]@{ max = 100; model = 'gemini-4-carbon'; effort = 'high' }
                 )
             }
         }
@@ -1393,11 +1401,25 @@ function Set-PqAgentOrder {
         if ($claude.ok) { $records.Add($claude.record) }
     }
     $have = @($records | ForEach-Object { [string](Get-PqValue $_ 'name') })
+    $isGrade100 = Test-PqHasKey $doc 'gradeScale'
     foreach ($p in $picked) {
         foreach ($agentName in @(Get-PqProviderAgents $p)) {
             if ($have -contains $agentName) { continue }
             $new = New-PqProviderRecord $p.id $(if ($agentName -cne $p.agent) { $agentName } else { '' })
             if (-not $new.ok) { return @{ ok = $false; changed = $false; error = 'ProviderUnavailable'; message = "$($p.label): $($new.why)" } }
+            # TASK-FLOW 0.71 item C (CANONR-0565): never write 0-100 route values into a legacy registry without gradeScale.
+            if (-not $isGrade100 -and (Test-PqHasKey $new.record 'routes')) {
+                foreach ($row in @($new.record.routes)) {
+                    if ((Test-PqObjectValue $row) -and (Test-PqHasKey $row 'max')) {
+                        $m = Get-PqValue $row 'max'
+                        if (Test-PqIntValue $m) {
+                            $legacyMax = [Math]::Min(9, [int][Math]::Floor([int]$m / 10))
+                            if ($row -is [Collections.IDictionary]) { $row['max'] = $legacyMax }
+                            else { $row | Add-Member -NotePropertyName max -NotePropertyValue $legacyMax -Force }
+                        }
+                    }
+                }
+            }
             $records.Add($new.record)
             $have += $agentName
         }
@@ -1457,13 +1479,14 @@ function Get-PqAgentSettings {
         })
     return [ordered]@{
         agents = @($agents); raters = $raters
-        escalateBy = [int](Get-PqValue $Registry 'escalateBy' 2); escalateBySet = (Test-PqHasKey $Registry 'escalateBy')
+        escalateBy = [int](Get-PqValue $Registry 'escalateBy' 20); escalateBySet = (Test-PqHasKey $Registry 'escalateBy')
     }
 }
 
 # Apply edited settings. $Settings may carry `routes` (an object: agent name -> array of rows; an empty array removes
 # the agent's `routes`, so it takes every grade as before), `raters` (an array; empty removes the key, so nothing is
-# rated) and `escalateBy` (an integer, or null to remove the key and keep the default 2). A key left out is not touched.
+# rated), `escalateBy` (an integer, or null to remove the key and keep the default 20) and `gradeScale` (100: a registry
+# without it is moved to the 0-100 scale first). A key left out is not touched.
 # A route row that keeps the max of an old row keeps that row's other keys; a rater keeps the keys of the old record of
 # its name (argsTemplate, env). The result passes Test-PqRegistry or nothing is written. @{ ok; changed; error; message }.
 function Set-PqAgentSettings {
@@ -1473,6 +1496,12 @@ function Set-PqAgentSettings {
     if (-not $cur.ok) { return @{ ok = $false; changed = $false; error = $cur.error; message = $cur.message } }
     $doc = $cur.document
     $before = ConvertTo-Json -InputObject $doc -Depth 12 -Compress
+    # CANONR-0568: the caller that sets gradeScale 100 sends values it read converted, so the document moves to the
+    # same scale first: a route row still matches the old row (its other keys are kept) and no legacy max is left to
+    # read as 0-100.
+    if ((Test-PqHasKey $Settings 'gradeScale') -and "$($Settings.gradeScale)" -ceq '100' -and -not (Test-PqHasKey $doc 'gradeScale')) {
+        Convert-PqRegistryToGrade100 $doc
+    }
     $byName = @{}
     foreach ($a in @(Get-PqValue $doc 'agents' @())) { $byName[[string](Get-PqValue $a 'name' '')] = $a }
     $known = @('max', 'model', 'effort', 'parallel')
@@ -1543,6 +1572,11 @@ function Set-PqAgentSettings {
         $e = $Settings.escalateBy
         if ($null -eq $e) { if (Test-PqHasKey $doc 'escalateBy') { $doc.PSObject.Properties.Remove('escalateBy') } }
         else { $doc | Add-Member -NotePropertyName escalateBy -NotePropertyValue $(if ("$e" -match '^\d+$') { [int]"$e" } else { $e }) -Force }
+    }
+    if (Test-PqHasKey $Settings 'gradeScale') {
+        $gs = $Settings.gradeScale
+        if ($null -eq $gs) { if (Test-PqHasKey $doc 'gradeScale') { $doc.PSObject.Properties.Remove('gradeScale') } }
+        else { $doc | Add-Member -NotePropertyName gradeScale -NotePropertyValue $(if ("$gs" -match '^\d+$') { [int]"$gs" } else { $gs }) -Force }
     }
     $check = Test-PqRegistry -Registry $doc
     if (-not $check.ok) {

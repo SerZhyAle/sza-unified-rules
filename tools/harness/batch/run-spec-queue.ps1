@@ -892,8 +892,8 @@ function Get-NextQueuedTicket {
 function Get-TicketComplexity {
     <#
         The level a spec declares for itself: light, medium or hard, or '' when the spec carries no
-        `**Complexity:**` line or the line names nothing this function recognises. A grade 0-9 (TASK-FLOW
-        0.32, S0139) answers its band, so every map keyed by level reads it unchanged.
+        `**Complexity:**` line or the line names nothing this function recognises. A grade 0-100 (TASK-FLOW
+        0.32, 0.71, S0139) answers its band, so every map keyed by level reads it unchanged.
 
         Read from the spec's own header rather than from the catalog or the preflight payload. The
         preflight's `frontmatter` carries only Status, Priority, Tier and Date, and an explicit -Ids
@@ -924,7 +924,7 @@ function Get-TicketComplexity {
     if (-not $raw) { return '' }
 
     # One parser for every reader of the line (spec_catalog/lib/complexity-grade.ps1): the words, the
-    # Russian words and the grade 0-9, whose band is the level.
+    # Russian words and the grade 0-100, whose band is the level.
     return [string](ConvertFrom-SzaComplexityValue $raw).level
 }
 
@@ -1032,10 +1032,12 @@ function Select-ModelFor {
 function Get-TicketStepMarkCount {
     <#
         How many steps of this ticket's tactical plan are ticked done, or $null when it has no
-        tactical folder at all. $null and 0 must stay distinguishable: "no plan" means this ticket
+        plan at all. $null and 0 must stay distinguishable: "no plan" means this ticket
         can never produce the signal and keeps the flat deadline, while "a plan with nothing done
         yet" is a child that may still earn an extension.
 
+        Both plan layouts count (TASK-FLOW 0.71 section 47 item E): the tactical folder's
+        PHASE_*__*.md files, or the compact strategic spec file itself when there is no folder.
         The tick shape is spec_catalog/plan-tick.ps1's own - one writer, one reader, so a change to
         the marker cannot silently stop being observed here.
     #>
@@ -1045,10 +1047,19 @@ function Get-TicketStepMarkCount {
         if ($null -eq $record -or [string]::IsNullOrWhiteSpace([string] $record.file)) { return $null }
         $specFile = Join-Path $RepoRoot ([string] $record.file)
         $folder = $specFile -replace '\.md$', ''
-        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { return $null }
+        $surfaces = @()
+        if (Test-Path -LiteralPath $folder -PathType Container) {
+            $surfaces = @(Get-ChildItem -LiteralPath $folder -Filter '*.md' -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.FullName })
+        } elseif (Test-Path -LiteralPath $specFile -PathType Leaf) {
+            # Compact layout: the steps live inline in the strategic spec file itself.
+            $surfaces = @($specFile)
+        } else {
+            return $null
+        }
         $done = 0
-        foreach ($file in (Get-ChildItem -LiteralPath $folder -Filter '*.md' -ErrorAction SilentlyContinue)) {
-            foreach ($line in @(Get-Content -LiteralPath $file.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        foreach ($surface in $surfaces) {
+            foreach ($line in @(Get-Content -LiteralPath $surface -Encoding UTF8 -ErrorAction SilentlyContinue)) {
                 if ($line -match '^\*\*Status:\*\*\s*`\[x\]`') { $done++ }
             }
         }
@@ -1190,7 +1201,8 @@ function Add-RunRecord {
         [int] $Minutes,
         [string] $Complexity = '',
         $Usage = $null,
-        [string] $SpecHash = ''
+        [string] $SpecHash = '',
+        [bool] $Progressed = $false
     )
     $record = [pscustomobject][ordered]@{
         id           = $Id
@@ -1221,6 +1233,10 @@ function Add-RunRecord {
     }
     if (-not [string]::IsNullOrWhiteSpace($SpecHash)) {
         Add-Member -InputObject $record -NotePropertyName 'specHash' -NotePropertyValue $SpecHash
+    }
+    if ($Progressed) {
+        # Written true only (TASK-FLOW 0.71 section 47 item E): rows without the key read as before.
+        Add-Member -InputObject $record -NotePropertyName 'progressed' -NotePropertyValue $true
     }
     $results.Add($record)
     # A row that cannot be written must not end the loop. This runs after the child is gone, so the
@@ -1281,6 +1297,9 @@ function Resolve-RunOutcome {
         A pass that moved the ticket and then met the limit is not a limit hit (TASK-FLOW 0.50): the
         provider served the pass that moved it, the next launch meets the wall and holds it, and the
         move still ends the idle series of that ticket.
+
+        A progressed pass (TASK-FLOW 0.71 section 47 item E) ticked more counted steps than the launch
+        found, with the status unchanged: its outcome stays 'ok', never 'no-progress'.
     #>
     param(
         [string] $Outcome,
@@ -1289,7 +1308,8 @@ function Resolve-RunOutcome {
         [string] $StatusAfter,
         [int] $ElapsedSeconds,
         [switch] $LimitHit,
-        [switch] $ProviderErrorHit
+        [switch] $ProviderErrorHit,
+        [switch] $Progressed
     )
 
     # Moved is decided first: a pass that moved the ticket is never a limit hit (TASK-FLOW 0.50).
@@ -1320,7 +1340,7 @@ function Resolve-RunOutcome {
             if ($LimitHit -or -not ($moved -and $StatusAfter -in @('Implemented', 'Verified'))) {
                 $resolved = 'child-failed'
             }
-        } elseif ($StatusBefore -eq $StatusAfter -and $ElapsedSeconds -lt 120) {
+        } elseif ($StatusBefore -eq $StatusAfter -and $ElapsedSeconds -lt 120 -and -not $Progressed) {
             $resolved = 'no-progress'
         }
     }
@@ -1797,7 +1817,7 @@ while ($true) {
         # (proof run 2026-11-18, canon:S0140 section 3.5).
         $optIn = if ($Parallel -and $isClaudeChild) { Get-ParallelOptIn $Parallel } else { '' }
         $gradeAsk = if ($isClaudeChild -and $ModelPolicy -eq 'shape' -and -not $childComplexity) {
-            'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-9 (0-3 light, 4-6 medium, 7-9 hard) with the reason for your assessment.'
+            'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
         $finalAsk = 'Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
         $tailAsk = @($gradeAsk, $splitAsk, $finalAsk).Where({ $_ }) -join ' '
@@ -2429,14 +2449,27 @@ while ($true) {
     # journal row, the summary colour and the idle series cannot disagree - see Resolve-RunOutcome
     # for the rules and the measurements behind each of them (S2873).
     #
+    # A progressed pass (TASK-FLOW 0.71 section 47 item E): the child exited 0, the status is readable
+    # and unchanged, and the counted steps after the pass are above the count at launch. Decided here,
+    # once, from a fresh count - the in-watch $stepMarks may predate the child's last tick.
+    $progressed = $false
+    if ($null -ne $exitCode -and [int]$exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($statusAfter) `
+            -and $statusAfter -eq $statusBefore) {
+        $stepMarksAfter = Get-TicketStepMarkCount -Id $id
+        if ($null -ne $stepMarksAfter) { $stepMarks = $stepMarksAfter }
+        $progressed = ($null -ne $stepMarksAtStart -and $null -ne $stepMarks -and $stepMarks -gt $stepMarksAtStart)
+    }
+    #
     # A ticket handed back with the status it started with has no autonomous next step; it goes into
     # $processed, so the re-ranking below never offers it again this run. A ticket that moved - whatever
     # way the child ended - is left out of it and ranked again, because it advanced (TASK-FLOW rule 24).
+    # A progressed run advanced the ticket without moving its status and reads as moved here too.
     # A context handoff under the cap is relaunched: the child stopped on purpose with work left.
     $verdict = Resolve-RunOutcome -Outcome $outcome -ExitCode $exitCode `
             -StatusBefore $statusBefore -StatusAfter $statusAfter -ElapsedSeconds $elapsedSeconds `
             -LimitHit:($null -ne $limitSignal) `
-            -ProviderErrorHit:($null -ne $providerErrorSignal)
+            -ProviderErrorHit:($null -ne $providerErrorSignal) `
+            -Progressed:$progressed
     $outcome = $verdict.Outcome
     $moved = $verdict.Moved
     $ranAny = $true
@@ -2494,7 +2527,7 @@ while ($true) {
         $handled++
         # A reached ceiling drops the ticket for the rest of the run even when it moved (TASK-FLOW 0.56 item C):
         # ranked again, it would start the same scope from nothing - the relaunch the ceiling exists to stop.
-        if (-not $moved -or $outcome -in @('context-handoff', 'ceiling-hit')) { $processed.Add($id) }
+        if ((-not $moved -and -not $progressed) -or $outcome -in @('context-handoff', 'ceiling-hit')) { $processed.Add($id) }
     }
 
     $specHashAfter = ''
@@ -2503,7 +2536,8 @@ while ($true) {
     }
     $runRecord = Add-RunRecord -Id $id -ChildModel $childModel -StatusBefore $statusBefore `
             -StatusAfter $statusAfter -Moved $moved -Outcome $outcome -ExitCode $exitCode `
-            -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage -SpecHash $specHashAfter
+            -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage -SpecHash $specHashAfter `
+            -Progressed $progressed
 
     # Read AFTER the row is written, and forced fresh, so the series includes the run that just
     # ended. The count is attached to the in-memory record only - the journal is the input to this
@@ -2511,7 +2545,7 @@ while ($true) {
     $series = Get-IdleRunSeries -Id $id -Refresh
     Add-Member -InputObject $runRecord -NotePropertyName 'idle' -NotePropertyValue $series.Count -Force
 
-    $colour = if ($moved) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
+    $colour = if ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
     Write-Host ''
     Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
     if ($null -ne $handoffRejected) {
@@ -2537,6 +2571,8 @@ while ($true) {
     } elseif ($outcome -eq 'idle-stall') {
         $stallDetail = if ($null -ne $idleStallVerdict) { '{0} quiet for {1:N1} min' -f $idleStallVerdict.MatchedLine, $idleStallVerdict.QuietMinutes } else { 'idle background-task stall' }
         Write-Host ("  {0} ended on an agy idle background-task stall ({1}) - terminated early; not counted toward idle hold, thrash quarantine, or complexity escalation." -f $id, $stallDetail) -ForegroundColor DarkYellow
+    } elseif ($progressed) {
+        Write-Host ("  {0} progressed - ranked again." -f $id) -ForegroundColor Green
     } elseif (-not $moved) {
         Write-Host ("  {0} did not move - dropped for the rest of this run." -f $id) -ForegroundColor DarkYellow
     }

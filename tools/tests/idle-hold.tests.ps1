@@ -11,7 +11,9 @@
     7 the panel's walk applies the same lift (read as text); 8 this repository's R0 and the scaffold leave Implemented
     out (read as text); 9 repeat parks count and a forward move resets; 10 the three-row window
     accepts a prior statusBefore and ignores the fourth preceding row; 11 ceiling-hit counts by default and wherever a
-    set names timeout.
+    set names timeout; 12 robot self-writes do not lift idle hold, real owner edits do, and rater/update preserve
+    mtime (TASK-FLOW 0.59); 13 two progressed rows read as moved and do not hold, while two unmoved rows
+    still do (TASK-FLOW 0.71 section 47 item E).
 #>
 [CmdletBinding()]
 param()
@@ -99,6 +101,7 @@ try {
         Assert-That ($vb.Contains('If count = 0 Then newest = run.At')) 'the panel does not keep the newest counted run'
         Assert-That ($vb.Contains('If Not IsIdleLifted(repoPath, specFile, kv.Value) Then result.Add(kv.Key)')) 'the panel does not apply the lift'
         Assert-That ($vb.Contains('File.GetLastWriteTime(full) > finished.AddSeconds(IdleLiftGraceSeconds)')) 'the panel does not compare the spec file time'
+        Assert-That ($vb.Contains('OrElse Bool(doc.RootElement, "progressed", False)')) 'the panel does not read a progressed run as moved'
     }
     Run-Case '8. R0, which has no idle hold, ranks no Implemented ticket: this repository''s launcher and the scaffold' {
         $r0 = Get-Content -LiteralPath (Join-Path $root '..\..\r0.ps1') -Raw
@@ -199,6 +202,16 @@ try {
         $updText = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\update.ps1') -Raw
         $libText = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\_lib.ps1') -Raw
         Assert-That ($updText -match '-PreserveMtime:\(-not \$statusChanged\)' -and $libText -match '\[switch\] \$PreserveMtime') 'update.ps1 and _lib.ps1 must preserve mtime when status is unchanged'
+    }
+    Run-Case '13. two progressed rows read as moved and do not hold; two unmoved rows still do' {
+        [IO.File]::AppendAllLines($journal, [string[]]@(
+            '{"id":"P1","statusBefore":"In Progress","statusAfter":"In Progress","moved":false,"outcome":"ok","progressed":true,"finishedAt":"2026-11-12T10:00:00"}',
+            '{"id":"P1","statusBefore":"In Progress","statusAfter":"In Progress","moved":false,"outcome":"ok","progressed":true,"finishedAt":"2026-11-12T11:00:00"}',
+            (Row 'P2' '2026-11-12T10:00:00' 'ok' $false 'In Progress' 'In Progress'),
+            (Row 'P2' '2026-11-12T11:00:00' 'no-progress' $false 'In Progress' 'In Progress')
+        ), $utf8)
+        Assert-That ((Get-IdleRunSeries -Id 'P1' -Refresh).Count -eq 0 -and -not (Test-IdleRunHeld -Id 'P1')) 'two progressed rows must end the series and not hold'
+        Assert-That ((Get-IdleRunSeries -Id 'P2').Count -eq 2 -and (Test-IdleRunHeld -Id 'P2')) 'two unmoved rows must still hold'
     }
 }
 finally {

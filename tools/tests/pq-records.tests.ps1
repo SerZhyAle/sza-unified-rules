@@ -358,6 +358,57 @@ try {
     $passBegan = [DateTime]::Now
     $namedClear = Clear-PqQuarantine -Key 'demo:S0033' -Root $portfolio -Now $passBegan -Force
     Assert-Equal ($null -ne $namedClear) $true 'named pass: Clear-PqQuarantine takes the pass start as the plain [DateTime] the loop holds'
+
+    # ---- 11. a progressed pass reads as moved (CANONR-0571, TASK-FLOW 0.71 section 47 item E) ----
+    # The ticket stays Draft; only the repository journal says whether plan steps were ticked.
+    function Get-PqTicketRecord { param($RepoPath, $Id, $HarnessRoot) return [pscustomobject]@{ id = $Id; status = 'Draft' } }
+    function Read-Pass([string] $Instance, [object[]] $Launches, [string] $Before = 'Draft', [int] $ChildExit = 0) {
+        $journal = Join-Path $repo "temp/spec-queue/runs-$Instance.jsonl"
+        [IO.File]::WriteAllText($journal, ((@($Launches | ForEach-Object { $_ | ConvertTo-Json -Compress }) -join "`n") + "`n"), $utf8)
+        return Read-PqPassOutcome -RepoPath $repo -Instance $Instance -TicketId 'S0041' -StatusBefore $Before -ChildExitCode $ChildExit
+    }
+    function Get-Reading($Pass) { return "$($Pass.outcome)/$($Pass.moved)/$($Pass.progressed)" }
+    $ticked = @{ id = 'S0041'; outcome = 'ok'; exitCode = 0; progressed = $true }
+    $handoff = @{ id = 'S0041'; outcome = 'context-handoff'; exitCode = 0; progressed = $true }
+    $idle = @{ id = 'S0041'; outcome = 'no-progress'; exitCode = 0 }
+    $broke = @{ id = 'S0041'; outcome = 'child-failed'; exitCode = 1 }
+    Assert-Equal (Get-Reading (Read-Pass 'p1' @($ticked))) 'ok/False/True' 'progressed: a ticked pass is ok, not moved, progressed'
+    Assert-Equal (Get-Reading (Read-Pass 'p2' @($handoff, $idle))) 'ok/False/True' 'progressed: an earlier launch of a chain ticked'
+    Assert-Equal (Get-Reading (Read-Pass 'p3' @($handoff, $broke))) 'child-failed/False/False' 'progressed: a chain that ends failed did not progress'
+    Assert-Equal (Get-Reading (Read-Pass 'p4' @($ticked) 'Approved')) 'ok/True/False' 'progressed: a status move is moved only'
+    Assert-Equal (Get-Reading (Read-Pass 'p5' @($idle))) 'no-progress/False/False' 'progressed: a row without the key is judged as before'
+    Assert-Equal (Get-Reading (Read-Pass 'p6' @($ticked) 'Draft' 1)) 'child-failed/False/False' 'progressed: a failed runner did not progress'
+
+    $graded = [pscustomobject]@{ numeric = $true; pinned = $false; score = 40 }
+    $ok = (Read-Pass 'p7' @($ticked)).outcome
+    Assert-Equal "$(Get-PqEscalatedScore -Info $graded -Outcome $ok -StatusAfter 'Draft' -By 20 -Moved $true)/$(Get-PqEscalatedScore -Info $graded -Outcome 'no-progress' -StatusAfter 'Draft' -By 20)" '-1/60' 'progressed: no escalation after a progressed pass; an unmoved one still raises'
+
+    function New-Ticked([double] $HoursAgo, [bool] $Progressed, [double] $Minutes = 5, [string] $Outcome = 'ok') {
+        $row = [ordered]@{ repo = 'demo'; id = 'S0041'; statusBefore = 'Draft'; statusAfter = 'Draft'; outcome = $Outcome; minutes = $Minutes; finishedAt = [datetime]::Now.AddHours(-$HoursAgo).ToString($clockFormat) }
+        if ($Progressed) { $row.progressed = $true }
+        return [pscustomobject]$row
+    }
+    Assert-Equal (Test-Stuck @((New-Ticked 3 $false), (New-Ticked 2 $false), (New-Ticked 1 $true))) $false 'progressed walk: a progressed newest offer frees the ticket'
+    Assert-Equal (Test-Stuck @((New-Ticked 4 $false), (New-Ticked 3 $false), (New-Ticked 2 $true), (New-Ticked 1 $false))) $false 'progressed walk: a run that holds progress is an advance'
+    Assert-Equal (Test-Stuck @((New-Ticked 4 $true), (New-Ticked 3 $false), (New-Ticked 2 $false), (New-Ticked 1 $false))) $true 'progressed walk: three standstills after progress still hold'
+    Assert-Equal (Test-Stuck @((New-Ticked 3 $true), (New-Ticked 2 $true), (New-Ticked 1 $true))) $false 'progressed walk: three progressed offers never hold'
+
+    function Get-Eval($Rows) { $e = Get-PqQuarantineEval -Rows $Rows; return "$($e.quarantined)/$($e.reason)/$($e.unmovedMinutes)" }
+    $twoEpisodes = @(
+        (New-Ticked 120 $true), (New-Ticked 119 $true), (New-Ticked 118 $true)
+        (New-Ticked 48 $true), (New-Ticked 47 $true), (New-Ticked 46 $true)
+    )
+    Assert-Equal (Get-Eval $twoEpisodes) 'False//0' 'progressed quarantine: two days of progressed passes are no thrash'
+    Assert-Equal (Get-Eval @((New-Ticked 3 $true 60), (New-Ticked 1 $true 60))) 'False//0' 'progressed quarantine: progressed minutes are not unmoved minutes'
+    Assert-Equal (Get-Eval @((New-Ticked 3 $false 60), (New-Ticked 1 $false 60))) 'True/unmoved-minutes/120' 'progressed quarantine: the same minutes without progress hold'
+    Assert-Equal (Get-Eval @((New-Ticked 5 $false 50 'ceiling-hit'), (New-Ticked 3 $false 50 'ceiling-hit'), (New-Ticked 1 $true 5))) 'False//100' 'progressed quarantine: a progressed newest offer is a fresh advance'
+    Assert-Equal (Get-Eval @((New-Ticked 3 $false 1 'no-progress'), (New-Ticked 2 $false 1 'no-progress'), (New-Ticked 1 $true 1))) 'False//2' 'progressed quarantine: progress ends the no-progress streak'
+
+    # The loop is not run here: the places that ask whether a pass advanced are read as text.
+    $loopText = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
+    foreach ($site in @('$runRow.progressed = $true', '-Moved $advanced', '(-not $advanced -or', 'Test-PqDrainCarry $sNow $advanced')) {
+        Assert-Equal $loopText.Contains($site) $true "progressed loop: $site"
+    }
 }
 catch {
     $script:failed++

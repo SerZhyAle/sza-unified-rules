@@ -62,9 +62,10 @@
     0..100. Default by slug prefix, see above.
 
 .PARAMETER Complexity
-    `<level> - <one-line reason>`, the level a grade 0-9 (`7 pinned` for the owner's own, TASK-FLOW 0.32) or light,
-    medium or hard. Omitted: `medium - not assessed at capture`. A bare level (what the New Specification dialog
-    sends) is completed with a reason saying the level was picked at capture.
+    `<level> - <one-line reason>`, the level a grade 0-100 (`75 pinned` for the owner's own, TASK-FLOW 0.32; a
+    single digit `d` is accepted and written as `d*10+5`) or light, medium or hard. Omitted:
+    `medium - not assessed at capture`. A bare level (what the New Specification dialog sends) is completed with
+    a reason saying the level was picked at capture.
 
 .PARAMETER DedupQuery
     A symptom searched in the catalog first. A hit on a closed ticket stops the capture with exit 3.
@@ -292,16 +293,19 @@ function Invoke-OwnCapture([string[]] $CaptureArgs) {
     $code = $LASTEXITCODE
     $at = [Array]::IndexOf($CaptureArgs, '-Complexity')
     if ($code -eq 2 -and $at -ge 0 -and ($out | Out-String) -match '-Complexity\b' -and
-        $CaptureArgs[$at + 1] -match '^\s*([0-9])(\s+pinned)?\s+-\s+(\S.*?)\s*$') {
-        $grade = [int]$Matches[1]
-        $note = "grade $grade$(if ($Matches[2]) { ' pinned' })"
-        $reason = $Matches[3]
-        . (Join-Path $harness 'spec_catalog/lib/complexity-grade.ps1')
-        $retry = [string[]]$CaptureArgs.Clone()
-        $retry[$at + 1] = "$(Get-SzaComplexityBand $grade) - $reason ($note)"
-        Write-Host "spec-draft: the project's own capture-draft takes no grade - passing '$($retry[$at + 1])'"
-        $out = & $pwshExe @retry 2>&1
-        $code = $LASTEXITCODE
+        $CaptureArgs[$at + 1] -match '^\s*([0-9]{1,3})(\s+pinned)?\s+-\s+(\S.*?)\s*$') {
+        $digits = $Matches[1]
+        $grade = if ($digits.Length -gt 1) { [int]$digits } else { [int]$digits * 10 + 5 }
+        if ($grade -le 100) {
+            $note = "grade $grade$(if ($Matches[2]) { ' pinned' })"
+            $reason = $Matches[3]
+            . (Join-Path $harness 'spec_catalog/lib/complexity-grade.ps1')
+            $retry = [string[]]$CaptureArgs.Clone()
+            $retry[$at + 1] = "$(Get-SzaGradeBand $grade) - $reason ($note)"
+            Write-Host "spec-draft: the project's own capture-draft takes no grade - passing '$($retry[$at + 1])'"
+            $out = & $pwshExe @retry 2>&1
+            $code = $LASTEXITCODE
+        }
     }
     return [pscustomobject]@{ out = $out; code = $code }
 }
@@ -522,11 +526,11 @@ if ($isBatch) {
         if ($pPri -lt 0 -or $pPri -gt 100) { Stop-Draft 2 "batch item [$bi]: priority '$pPri' out of range 0..100" }
 
         $pCx = if ($it.PSObject.Properties['complexity']) { [string]$it.complexity } else { $Complexity }
-        if ($pCx -cmatch '^(light|medium|hard|[0-9](?: pinned)?)$') {
+        if ($pCx -cmatch '^(light|medium|hard|[0-9]{1,3}(?: pinned)?)$') {
             $pCx = "$pCx - " + $(if ($pCx -ceq 'medium') { 'not assessed at capture' } else { 'level picked by the owner at capture' })
         }
         if ($pCx -match '[\r\n]') { Stop-Draft 2 "batch item [$bi]: invalid complexity (multiline)" }
-        if ($pCx -and $pCx -notmatch '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+\S') {
+        if ($pCx -and $pCx -notmatch '^\s*(light|medium|hard|[0-9]{1,3}(?:\s+pinned)?)\s+-\s+\S') {
             Stop-Draft 2 "batch item [$bi]: invalid complexity '$pCx'"
         }
 
@@ -630,7 +634,7 @@ if ($isBatch) {
             $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
             if ($sync.timedOut -or $sync.code -ne 0) { Write-Host "pq: sync after batch reported a problem: $($sync.text.Trim())" }
         } else {
-            if ($null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
+            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
             $qp = Get-PqQueuePath $registry
             if ([IO.File]::Exists($qp)) {
                 foreach ($rt in ($registeredTargets | Sort-Object key -Unique)) {
@@ -682,7 +686,7 @@ if ($Pin -and $NoPin) { Stop-Draft 2 '-Pin and -NoPin contradict each other' }
 if ($AwaitApproval -and $PSBoundParameters.ContainsKey('Pin')) { Stop-Draft 2 '-Pin cannot be used with -AwaitApproval (a parked approval specification is not dispatched until approved)' }
 if ($Slug -like 'hotfix-*' -and -not $NoPin -and -not $AwaitApproval) { $Pin = $true }
 # A bare level is what the New Specification dialog sends; the capture scripts want '<level> - <reason>'.
-if ($Complexity -cmatch '^(light|medium|hard|[0-9](?: pinned)?)$') {
+if ($Complexity -cmatch '^(light|medium|hard|[0-9]{1,3}(?: pinned)?)$') {
     $Complexity = "$Complexity - " + $(if ($Complexity -ceq 'medium') { 'not assessed at capture' } else { 'level picked by the owner at capture' })
 }
 
@@ -871,12 +875,21 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     $planRel = [string]$script:PqRepoDefaults.paths.specsDir
     $planDir = Join-Path $root $planRel
 
-    if ($Complexity -match '[\r\n]') { Stop-Draft 2 "invalid -Complexity - the reason is one line; expected '<0-9|light|medium|hard> - <one-line reason>'" }
+    if ($Complexity -match '[\r\n]') { Stop-Draft 2 "invalid -Complexity - the reason is one line; expected '<0-100|light|medium|hard> - <one-line reason>'" }
     if ($Complexity) {
-        # A level word, or a grade 0-9 with an optional `pinned` (TASK-FLOW 0.32, S0139) - the same shape capture-draft.ps1 takes.
-        $cx = [regex]::Match($Complexity, '^\s*(light|medium|hard|[0-9](?:\s+pinned)?)\s+-\s+(\S.*?)\s*$', 'IgnoreCase')
-        if (-not $cx.Success) { Stop-Draft 2 "invalid -Complexity '$Complexity' - expected '<level> - <one-line reason>' with level 0-9 (optionally '<n> pinned'), light, medium or hard" }
-        $Complexity = '{0} - {1}' -f ($cx.Groups[1].Value.ToLowerInvariant() -replace '\s+', ' '), $cx.Groups[2].Value
+        # A level word, or a grade 0-100 (one digit d becomes d*10+5) with an optional `pinned` (TASK-FLOW 0.32, S0139) - the same shape capture-draft.ps1 takes.
+        $cx = [regex]::Match($Complexity, '^\s*(light|medium|hard|[0-9]{1,3}(?:\s+pinned)?)\s+-\s+(\S.*?)\s*$', 'IgnoreCase')
+        if (-not $cx.Success) { Stop-Draft 2 "invalid -Complexity '$Complexity' - expected '<level> - <one-line reason>' with level 0-100 (optionally '<n> pinned'), light, medium or hard" }
+        $level = $cx.Groups[1].Value.ToLowerInvariant() -replace '\s+', ' '
+        if ($level -match '^(?<n>[0-9]{1,3})(?<pin>\s+pinned)?$') {
+            $digits = $Matches['n']
+            if ($digits.Length -eq 1) {
+                $level = "$([int]$digits * 10 + 5)$($Matches['pin'])"
+            } elseif ([int]$digits -gt 100) {
+                Stop-Draft 2 "invalid -Complexity '$Complexity' - grade '$digits' is above 100; expected 0-100"
+            }
+        }
+        $Complexity = '{0} - {1}' -f $level, $cx.Groups[2].Value
     }
     else { $Complexity = 'medium - not assessed at capture' }
 

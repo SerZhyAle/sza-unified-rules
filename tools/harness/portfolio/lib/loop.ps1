@@ -1074,21 +1074,32 @@ function Read-PqPassOutcome {
     $outcome = [string](Get-PqValue $journalRow 'outcome' '')
     $agentExit = if ($null -ne $journalRow -and $null -ne $journalRow.PSObject.Properties['exitCode']) { $journalRow.exitCode } else { $null }
     $limits = @($rows | Where-Object { $_.outcome -ceq 'limit-hit' }).Count
+    # TASK-FLOW 0.71 section 47 item E: a pass that ticked plan steps without moving the status progressed. The runner
+    # writes one row per launch, and a later launch of a handoff chain need not have ticked one, so any row says so while
+    # the last launch must still have ended well.
+    $progressed = $false
+    if (-not $moved -and $ChildExitCode -eq 0 -and $null -ne $journalRow) {
+        $ticked = @($rows | Where-Object { (Get-PqValue $_ 'progressed' $false) -eq $true }).Count -gt 0
+        $lastEnded = (Get-PqValue $journalRow 'progressed' $false) -eq $true -or [string]$agentExit -ceq '0'
+        $progressed = $ticked -and $lastEnded
+    }
     # Exit 5: the runner found the provider's usage limit already in force and launched nothing (-ExitOnLimit).
     if ($ChildExitCode -eq 5) { $outcome = 'limit-hit'; $limits = [Math]::Max(1, $limits) }
     # A runner whose claim was lost to a sibling launched nothing and exits 3 (rule 27); its row says so (rule 46).
     elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'ceiling-hit', 'idle-stall', 'launch-failed', 'claim-lost', 'claim-lost-before-launch')) {
         $outcome = 'child-failed'
     }
-    elseif (-not $outcome -or $outcome -ceq 'ok') { $outcome = if ($moved) { 'ok' } else { 'no-progress' } }
-    # A runner older than TASK-FLOW 0.51 spells an unmoved run the old way; a new portfolio row says no-progress.
-    elseif ($outcome -ceq 'no-progress-or-claim-lost') { $outcome = 'no-progress' }
+    elseif (-not $outcome -or $outcome -ceq 'ok') { $outcome = if ($moved -or $progressed) { 'ok' } else { 'no-progress' } }
+    # A progressed pass is never no-progress. A runner older than TASK-FLOW 0.51 spells an unmoved run the old way; a
+    # new portfolio row says no-progress.
+    elseif ($outcome -cin @('no-progress', 'no-progress-or-claim-lost')) { $outcome = if ($progressed) { 'ok' } else { 'no-progress' } }
     $fold = Merge-PqPassUsage -Rows $rows
     return [ordered]@{
         model = [string](Get-PqValue $journalRow 'model' '')
         complexity = [string](Get-PqValue $journalRow 'complexity' '')
         statusAfter = $statusAfter
         moved = $moved
+        progressed = $progressed
         outcome = $outcome
         exitCode = $agentExit
         launches = $rows.Count
@@ -2574,6 +2585,7 @@ function Start-PqLoop {
                         statusBefore = $statusBefore
                         cxSource = $passCx.cxSource
                         score = $pickScore
+                        scale = 100
                         profileHash = $profileHash
                         pid = $childPid
                         heads = @(Get-PqValue $rank 'heads' @()).Count
@@ -2662,6 +2674,10 @@ function Start-PqLoop {
                 $outcomeRes = Read-PqPassOutcome -RepoPath $repoPath -Instance "pq$slot" -TicketId $ticketId -StatusBefore $statusBefore -ChildExitCode $childRes.code -HarnessRoot $harness -JournalOffset $journalOffset
                 if ($childRes.killed) { $outcomeRes.outcome = $(if ($childRes.halted) { 'halted' } else { 'killed' }) }
                 elseif ($childRes.failed) { $outcomeRes.outcome = 'launch-failed' }
+                if ($childRes.killed -or $childRes.failed) { $outcomeRes.progressed = $false }
+                # Whether the pass advanced the ticket: the status moved, or plan steps were ticked (TASK-FLOW 0.71
+                # section 47 item E). `moved` alone stays "the status changed".
+                $advanced = [bool]$outcomeRes.moved -or [bool]$outcomeRes.progressed
                 $rowSpecHash = ''
                 try {
                     $rowMark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
@@ -2697,6 +2713,7 @@ function Start-PqLoop {
                 if ($null -ne $outcomeRes.usage) { $runRow.usage = $outcomeRes.usage }
                 if ($null -ne $outcomeRes.costUsd) { $runRow.costUsd = $outcomeRes.costUsd }
                 if ($rowSpecHash) { $runRow.specHash = $rowSpecHash }
+                if ($outcomeRes.progressed) { $runRow.progressed = $true }
                 $runsJsonl = Join-Path $root 'runs.jsonl'
                 Invoke-PqStateLock {
                     [IO.File]::AppendAllText($runsJsonl, (($runRow | ConvertTo-Json -Compress) + "`n"), [Text.Encoding]::UTF8)
@@ -2730,7 +2747,7 @@ function Start-PqLoop {
                 # not Broken) does not escalate.
                 if (-not (Test-PqGradeRewritten $levelInfo $afterInfo)) {
                     try {
-                        $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName -Moved ([bool]$outcomeRes.moved)
+                        $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName -Moved $advanced
                     } catch { }
                 }
                 # Rule 59 (S0082): the pass's own moves are written now, with its id as viaPass, not at the next idle poll.
@@ -2880,8 +2897,8 @@ function Start-PqLoop {
                     $launchFailRetries.Remove($passKey)
                 }
 
-                # V5: A ticket that did not move (or failed, except on limit-hit, provider-error, or bounded launch-failed retry)
-                if (-not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error') -and (-not $outcomeRes.moved -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
+                # V5: A ticket that did not advance (or failed, except on limit-hit, provider-error, or bounded launch-failed retry)
+                if (-not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error') -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
                     $exclude.Add("$repoKey`:$ticketId")
                     $mark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
                     if ($null -ne $mark) { $drops["$repoKey`:$ticketId"] = @{ repo = $repoKey; id = $ticketId; mark = $mark } }
@@ -2914,12 +2931,12 @@ function Start-PqLoop {
                     $currentRepoLock = $null
                 }
                 # A drain (rule 47) goes on with the ticket of the pass that was in flight when it was read, while the pass
-                # moves it - under a drain of any target (S0082); the worker state names the carry so another worker
+                # advances it - under a drain of any target (S0082); the worker state names the carry so another worker
                 # leaves the stop over it alone.
                 $drainCarry = $null
                 $drainCarryAgent = ''
                 $sNow = Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot -Repo $repoKey -Agent $agentName -Ticket "$repoKey`:$ticketId"
-                if (Test-PqDrainCarry $sNow ([bool]$outcomeRes.moved) ([bool]$childRes.killed)) { $drainCarry = "$repoKey`:$ticketId"; $drainCarryAgent = [string]$agentName }
+                if (Test-PqDrainCarry $sNow $advanced ([bool]$childRes.killed)) { $drainCarry = "$repoKey`:$ticketId"; $drainCarryAgent = [string]$agentName }
                 Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null -Carry $drainCarry -CarryAgent $drainCarryAgent
                 $slotWaitSince = ''
                 $slotWaitAgents = @()

@@ -357,6 +357,8 @@ function Get-DevMonitorInstances {
                 statusBefore = [string](Get-DevMonitorProp $r 'statusBefore' '')
                 statusAfter  = [string](Get-DevMonitorProp $r 'statusAfter' '')
                 moved        = [bool](Get-DevMonitorProp $r 'moved' $false)
+                # Plan steps ticked with the status unchanged (TASK-FLOW 0.71 section 47 item E): not an idle run.
+                progressed   = [bool](Get-DevMonitorProp $r 'progressed' $false)
                 outcome      = [string](Get-DevMonitorProp $r 'outcome' '')
                 exitCode     = Get-DevMonitorProp $r 'exitCode'
                 minutes      = Get-DevMonitorProp $r 'minutes'
@@ -371,8 +373,8 @@ function Get-DevMonitorInstances {
             stayed   = ($lines.Count - $moved)
             # A run that ended on the usage limit is not an idle one: the queue was waiting, not
             # empty, and the two must not read alike (S4265). It is counted on its own line below.
-            idleToday = @($rows | Where-Object { -not $_.moved -and $_.outcome -ne 'limit-hit' }).Count
-            idleMinutesToday = [math]::Round((@($rows | Where-Object { -not $_.moved -and $_.outcome -ne 'limit-hit' } | Measure-Object -Property minutes -Sum).Sum), 1)
+            idleToday = @($rows | Where-Object { -not $_.moved -and -not $_.progressed -and $_.outcome -ne 'limit-hit' }).Count
+            idleMinutesToday = [math]::Round((@($rows | Where-Object { -not $_.moved -and -not $_.progressed -and $_.outcome -ne 'limit-hit' } | Measure-Object -Property minutes -Sum).Sum), 1)
             timeoutsToday = @($rows | Where-Object { $_.outcome -eq 'timeout' }).Count
             limitHitsToday = @($rows | Where-Object { $_.outcome -eq 'limit-hit' }).Count
             cheapModelShare = if ($rows.Count -gt 0) {

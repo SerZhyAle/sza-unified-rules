@@ -55,7 +55,7 @@ In the canon repository (stamp role `canon-home`), the contracts catalog is in s
 
 ## Split boundaries that preserve the fast gate
 
-Apply this procedure to planned batch splits and splits after `ceiling-hit`:
+Apply this procedure to the grade split ([SKILL.md](../SKILL.md) Stage 1), to planned batch splits and to splits after `ceiling-hit`:
 
 1. Discover the affected shared fast-gate steps through the skill's run-time slots. Inventory their inputs and the outputs or assets each input requires. Record the starting verdict of the affected fast checks where eligible under Stage 4, including existing red steps.
 2. Keep the smallest complete set of coupled changes in one landing ticket: a help-map row, localized help strings, generated pages and required pictures belong together. Choose batches of complete sets. If screenshots or other prerequisites need their own tickets, order those tickets first with `Blocker:` dependencies. They prepare durable assets without publishing inputs that make the gate demand missing outputs. The landing ticket consumes the assets and lands the full set together.
@@ -74,7 +74,7 @@ When a ticket in `In Progress` or `Partial` stops at `runner.passCeiling` (`ceil
 
 ## Context handoff threshold mechanics
 
-The one reason to end an in-progress pass early is a genuinely large context - a figure you can read of at least `150000` tokens:
+The one reason to ask for a relaunch is a genuinely large context - a figure you can read of at least `150000` tokens:
 - Write `<tempDir>/<id>/context-handoff.json` with `id`, `tokens` (plain number `>= 150000`), and `boundary` (what is done and the exact next step), then stop. The runner relaunches with a fresh context up to `handoffCap` (shipped default `2`, `TASK-FLOW` 0.56), tracking cumulative wall time and USD against `passCeiling`.
 - A marker whose `tokens` is missing, zero, or under `150000` is ignored as no handoff (counted as an idle/unmoved pass).
-- A phase boundary alone is never a reason to stop; plan research, surface inventory, and plan self-review happen inside one pass. A child that cannot read its own token count never writes a handoff marker.
+- A phase boundary alone is never a reason to write the marker (a pass that ticked new steps may end there without one, [SKILL.md](../SKILL.md) Stage 3); plan research, surface inventory, and plan self-review happen inside one pass. A child that cannot read its own token count never writes a handoff marker.

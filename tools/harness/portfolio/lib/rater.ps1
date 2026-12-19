@@ -10,11 +10,11 @@
 #       the shipped prompt (rater/RATER_PROMPT.md) followed by the start of the spec file; with a registry, the ladder of
 #       what each grade launches (Get-PqGradeLadderLines) sits before the prompt's closing "The ticket:" line.
 #   Get-PqGradeLadderLines -Registry
-#       one line per grade 0-9: the first agent of agentOrder whose route takes it, its model, effort and parallel axis.
+#       one line per contiguous range of grades 0-100: the first agent of agentOrder whose route takes it, its model, effort and parallel axis.
 #   ConvertFrom-PqRaterAnswer -Text
 #       @{ ok; score; reason; confidence; why } from the LAST JSON object of the output that names a score (braces
-#       inside its strings included): score an integer 0-9, confidence high/medium/low (absent reads medium), low caps
-#       the score at 5 (TASK-FLOW 0.66 rule 71 item D).
+#       inside its strings included): score an integer 0-100, confidence high/medium/low (absent reads medium), low caps
+#       the score at 50 (TASK-FLOW 0.66, 0.71 rule 71 item D).
 #   Invoke-PqRaterRecord -Rater -Prompt [-WorkingDirectory]
 #       one rater record run: @{ ok; text; why } (why timeout, launchFailed, noAnswer), the prompt on the standard input
 #       unless argsTemplate carries {prompt}. timeoutSeconds covers the writing of the prompt and the answer together.
@@ -76,11 +76,11 @@ function Get-PqRaterPrompt([string]$SpecPath, [int]$MaxChars = 16000, $Registry 
     return ($head + "`n`n" + $spec)
 }
 
-# What each grade launches under the registry (rule 71 helper, owner's request 2026-11-20): one line per grade 0-9 naming
-# the first agent of agentOrder whose route takes it, with the route's model and effort (the record's when the row names
-# none; Claude's empty model is its level map) and the parallel axis a row names. Limit holds are ignored on purpose: the
-# grade is written into the spec for good and must not follow a quota that resets in hours. An empty array without a
-# registry, an order or any agent.
+# What each grade launches under the registry (rule 71 helper, owner's request 2026-11-20; 0-100 scale in TASK-FLOW 0.71):
+# one line per contiguous range of grades 0-100 sharing the same launch outcome, naming the first agent of agentOrder
+# whose route takes it, with the route's model and effort (the record's when the row names none; Claude's empty model is
+# its level map) and the parallel axis a row names. Limit holds are ignored on purpose: the grade is written into the spec
+# for good and must not follow a quota that resets in hours. An empty array without a registry, an order or any agent.
 function Get-PqGradeLadderLines($Registry) {
     if ($null -eq $Registry -or -not (Test-PqHasKey $Registry 'agents')) { return @() }
     $byName = @{}
@@ -88,7 +88,9 @@ function Get-PqGradeLadderLines($Registry) {
     $order = @(@(Get-PqValue $Registry 'agentOrder' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ -and $byName.ContainsKey($_) })
     if ($order.Count -eq 0) { return @() }
     $lines = [Collections.Generic.List[string]]::new()
-    for ($g = 0; $g -le 9; $g++) {
+    $start = 0
+    $prevText = $null
+    for ($g = 0; $g -le 100; $g++) {
         $text = 'no provider takes it'
         foreach ($name in $order) {
             $a = $byName[$name]
@@ -103,7 +105,17 @@ function Get-PqGradeLadderLines($Registry) {
             if ($route.parallel) { $text += " + parallel ($($route.parallel)) when the spec carries the Parallel flag" }
             break
         }
-        $lines.Add("- $g - $text")
+        if ($null -eq $prevText) { $start = $g; $prevText = $text }
+        elseif ($text -cne $prevText) {
+            $range = if ($start -eq ($g - 1)) { "$start" } else { "$start-$($g - 1)" }
+            $lines.Add("- $range - $prevText")
+            $start = $g
+            $prevText = $text
+        }
+    }
+    if ($null -ne $prevText) {
+        $range = if ($start -eq 100) { '100' } else { "$start-100" }
+        $lines.Add("- $range - $prevText")
     }
     return $lines.ToArray()
 }
@@ -154,13 +166,13 @@ function ConvertFrom-PqRaterAnswer([string]$Text) {
     $s = $obj.score
     $n = -1
     if ($s -is [int] -or $s -is [long]) { $n = [int]$s }
-    elseif ($s -is [string] -and $s -match '^\s*[0-9]\s*$') { $n = [int]$s.Trim() }
-    if ($n -lt 0 -or $n -gt 9) { $res.why = 'invalid'; return $res }
+    elseif ($s -is [string] -and $s -match '^\s*\d+\s*$') { $n = [int]$s.Trim() }
+    if ($n -lt 0 -or $n -gt 100) { $res.why = 'invalid'; return $res }
     $conf = if ($obj.PSObject.Properties['confidence'] -and $obj.confidence) { ([string]$obj.confidence).Trim().ToLowerInvariant() } else { 'medium' }
     if ($conf -cnotin @('high', 'medium', 'low')) { $res.why = 'invalid'; return $res }
     $reason = if ($obj.PSObject.Properties['reason'] -and $obj.reason) { ([string]$obj.reason -replace '[\r\n\t]+', ' ').Trim() } else { '' }
     if ($reason.Length -gt 160) { $reason = $reason.Substring(0, 157) + '..' }
-    if ($conf -ceq 'low' -and $n -gt 5) { $n = 5 }
+    if ($conf -ceq 'low' -and $n -gt 50) { $n = 50 }
     return @{ ok = $true; score = $n; reason = $reason; confidence = $conf; why = '' }
 }
 
@@ -356,6 +368,7 @@ function Invoke-PqRaterChain($Registry, $Info, [string]$RepoKey, [string]$Ticket
             $d.reason = ConvertTo-PqCut $reason 60
             $d.score = $ans.score
             if ($Info.numeric) { $d.fromScore = [int]$Info.score }
+            $d.scale = 100
             $d.rater = "$rname/$model"
             $d.confidence = $ans.confidence
             $null = Write-PqEvent -Log $Log -Ev 'ticket.complexity' -Run $Run -Repo $RepoKey -Id $TicketId -Worker $Worker -Cx $d.to -D $d
@@ -387,13 +400,13 @@ function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [in
     if ($Outcome -ceq 'child-failed' -and $Moved -and $StatusAfter -cne 'Broken') { return -1 }
     $failed = ($script:PqRaterFailureOutcomes -ccontains $Outcome) -or ($StatusAfter -ceq 'Broken')
     if (-not $failed) { return -1 }
-    $to = [Math]::Min(9, [int]$Info.score + $By)
+    $to = [Math]::Min(100, [int]$Info.score + $By)
     if ($to -le [int]$Info.score) { return -1 }
     return $to
 }
 
 function Invoke-PqTicketEscalation($Registry, $Info, [string]$Outcome, [string]$StatusAfter, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, [string]$Pass, $Worker, [string]$Agent, [bool]$Moved = $false) {
-    $by = [int](Get-PqValue $Registry 'escalateBy' 2)
+    $by = [int](Get-PqValue $Registry 'escalateBy' 20)
     $Outcome = ConvertTo-PqEscalationOutcome $Outcome
     $to = Get-PqEscalatedScore -Info $Info -Outcome $Outcome -StatusAfter $StatusAfter -By $by -Moved $Moved
     if ($to -lt 0 -or -not $Info.spec) { return -1 }
@@ -405,7 +418,7 @@ function Invoke-PqTicketEscalation($Registry, $Info, [string]$Outcome, [string]$
     $wrote = $false
     try { $wrote = Set-PqSpecComplexity -SpecPath $Info.spec -Line $line } catch { $wrote = $false }
     if (-not $wrote) { return -1 }
-    $d = [ordered]@{ from = [string]$Info.level; to = (Get-SzaComplexityBand $to); by = 'escalation'; direction = 'raise'; score = $to; fromScore = [int]$Info.score; outcome = $why }
+    $d = [ordered]@{ from = [string]$Info.level; to = (Get-SzaComplexityBand $to); by = 'escalation'; direction = 'raise'; score = $to; fromScore = [int]$Info.score; scale = 100; outcome = $why }
     $null = Write-PqEvent -Log $Log -Ev 'ticket.complexity' -Run $Run -Repo $RepoKey -Id $TicketId -Pass $Pass -Worker $Worker -Agent $Agent -Cx $d.to -D $d
     return $to
 }
