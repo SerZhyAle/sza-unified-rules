@@ -8,7 +8,7 @@ description: 'Check Windows app windows, UI, screenshots and display scaling on 
 The rule is [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) section 4: anything that opens a window, injects input or
 takes a screenshot of a Windows app runs on the stage machine. This skill is the procedure.
 
-**Stays on the development PC:** builds, unit tests, offscreen rendering - whatever shows no window and injects no input.
+**Stays on the development PC:** builds, unit tests, offscreen rendering, and I/O or performance measurements - whatever shows no window, injects no input, or measures real-host I/O (the stage is for visualization and processes as such, never I/O benchmarks).
 **The stage is yours to run:** start it, claim and release its lease, and inside it use administrator rights
 (`-Elevated`, or its SSH shell), change settings, install and reboot - ask the owner for none of it.
 **What it cannot give** (a real GPU, several monitors or mixed DPI between them, Defender or SmartScreen, a specific
@@ -74,6 +74,6 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" shot -Pro
 ## What a stage result proves
 
 One display at the configured size and the scale the run used (name it), a virtual GPU, and the stage image's own
-Windows: it says nothing about mixed DPI, a real GPU, Defender or SmartScreen, or a clean install. The equipment and its limits are
+Windows: it says nothing about mixed DPI, a real GPU, Defender or SmartScreen, real-host I/O or performance, or a clean install. The equipment and its limits are
 `TEST-LAB-WINDOWS`; name the stage in the result. A full-screen picture can carry the Windows activation watermark, so a
 store or help picture is taken per window.

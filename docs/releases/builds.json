@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1219.1",
-      "builtAt": "2026-12-19T14:01:29+01:00",
-      "note": "CANONR-0549, CANONR-0550, CANONR-0551, CANONR-0552, CANONR-0553, CANONR-0554, CANONR-0555, CANONR-0556, CANONR-0557, CANONR-0558"
+      "version": "2026.1219.2",
+      "builtAt": "2026-12-19T21:18:54+01:00",
+      "note": "CANONR-0559, CANONR-0560, CANONR-0561: Decide DEVICE-EXCHANGE replaced control stream proposal"
     }
   ]
 }

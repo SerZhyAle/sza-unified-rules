@@ -1189,8 +1189,9 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
         'gemini' {
             # One agy sign-in, two quota pools (Antigravity "Models & Usage", confirmed on 2026-11-28):
             #   1. `gemini-claude` - the separate Claude and GPT pool (Claude Sonnet 5.5 on 0-5, Opus 5.5 on 6-9), spent first.
-            #   2. `gemini` - Google Gemini models (shared quota across Hydrogen, Neon, Argon, Carbon, Orchestrator).
-            #      Routes map 0-2 to Hydrogen, 3-5 to Neon, 6-8 to Orchestrator (Neon), and 9 to Orchestrator (Carbon).
+            #   2. `gemini` - Google Gemini models (shared quota across Helium, Neon, Argon, Carbon, Orchestrator).
+            #      Routes map 0-2 to Helium (from medium effort up), 3-5 to Neon, 6-8 to Orchestrator (Neon), and 9 to
+            #      Orchestrator (Carbon). Helium replaced Hydrogen on 2026-12-19.
             $isClaudePool = ($Agent -ceq 'gemini-claude')
             $recName = if ($isClaudePool) { 'gemini-claude' } else { 'gemini' }
             $model = if ($isClaudePool) { 'claude-sonnet-5-5-high' } else { 'gemini-4-neon-high' }
@@ -1205,9 +1206,8 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 )
             } else {
                 @(
-                    [ordered]@{ max = 0; model = 'gemini-4-hydrogen-low' }
-                    [ordered]@{ max = 1; model = 'gemini-4-hydrogen-medium' }
-                    [ordered]@{ max = 2; model = 'gemini-4-hydrogen-high' }
+                    [ordered]@{ max = 1; model = 'gemini-helium-medium' }
+                    [ordered]@{ max = 2; model = 'gemini-helium-high' }
                     [ordered]@{ max = 3; model = 'gemini-4-neon-low' }
                     [ordered]@{ max = 4; model = 'gemini-4-neon-medium' }
                     [ordered]@{ max = 5; model = 'gemini-4-neon-high' }

@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1218.2 | 2026-12-18 | - | [08fb046](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1219.1 | 2026-12-19 | - | [b3d6f45](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1219.1 | 2026-12-19 14:01:29+01:00 | - |
+| sza | default | release | 2026.1219.2 | 2026-12-19 21:18:54+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1219.1 | 2026-12-19 | 0 |
+| sza | default | 2026.1219.2 | 2026-12-19 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-19 14:01:38+01:00 | sza | marketplace | 2026.1219.1 | live | release | [b3d6f45](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0549, CANONR-0550, CANONR-0551, CANONR-0552, CANONR-0553, CANONR-0554, CANONR-0555, CANONR-0556, CANONR-0557, CANONR-0558 |
 | 2026-12-18 19:15:23+01:00 | sza | marketplace | 2026.1218.2 | live | release | [08fb046](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | - |
 | 2026-12-18 18:30:40+01:00 | sza | marketplace | 2026.1218.1 | live | release | [f350bae](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0514, CANONR-0540, CANONR-0541, CANONR-0542, CANONR-0543, CANONR-0544, CANONR-0545, CANONR-0546, CANONR-0547, CANONR-0548 |
 | 2026-12-17 23:56:51+01:00 | sza | marketplace | 2026.1217.4 | live | release | [ba3260a](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0501, CANONR-0509, CANONR-0520, CANONR-0522, CANONR-0523, CANONR-0524, CANONR-0525, CANONR-0526, CANONR-0527, CANONR-0528, CANONR-0530, CANONR-0531, CANONR-0532, CANONR-0533, CANONR-0534, CANONR-0535, CANONR-0536, CANONR-0537, CANONR-0538 |

@@ -65,6 +65,7 @@ try {
     Check ((Get-PassModelRates $snap 'gpt-6-luna').input -eq 0.10) 'Codex gpt-6-luna lookup'
     Check ((Get-PassModelRates $snap 'gemini-4-neon-high').output -eq 15) 'Gemini neon prefix lookup'
     Check ((Get-PassModelRates $snap 'gemini-4-hydrogen-low').input -eq 1.50) 'Gemini hydrogen prefix lookup'
+    Check ((Get-PassModelRates $snap 'gemini-helium-high').output -eq 7.50) 'Gemini helium prefix lookup'
     Check ((Get-PassModelRates $snap 'gemini-4-carbon-high').input -eq 4) 'Gemini carbon prefix lookup'
     Check ((Get-PassModelRates $snap 'glm-5.3-flash').input -eq 0.15) 'GLM-5.3-flash longest prefix beats glm-5.3'
     Check ((Get-PassModelRates $snap 'glm-5.3').input -eq 1.40) 'GLM-5.3 lookup'

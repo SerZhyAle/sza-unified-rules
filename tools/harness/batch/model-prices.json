@@ -28,6 +28,7 @@
     "gpt-6.2-sol":        { "input": 2.00, "cacheRead": 0.10,  "output": 10.00 },
     "gpt-6.1-terra":      { "input": 1.00, "cacheRead": 0.05,  "output": 5.00 },
     "gpt-6-luna":         { "input": 0.10, "cacheRead": 0.01,  "output": 0.50 },
+    "gemini-helium":      { "input": 1.50, "cacheRead": 0.075, "output": 7.50 },
     "gemini-4-hydrogen":  { "input": 1.50, "cacheRead": 0.075, "output": 7.50 },
     "gemini-4-neon":      { "input": 3.00, "cacheRead": 0.15,  "output": 15.00 },
     "gemini-4-carbon":    { "input": 4.00, "cacheRead": 0.20,  "output": 20.00 },

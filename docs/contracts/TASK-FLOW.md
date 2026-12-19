@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.70, draft |
+| Version | 0.71, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -157,6 +157,10 @@
   `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
   no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
   `smoke-portfolio-runner`, and the `PQShell` build are release checks.
+- 0.71 (2026-12-19, CANONR-0562, section 47, rules 20, 23, 24, 42, 46, 51, 71 and `EVENTS.md` section 23): the grade
+  0-100 with one digit read as the old scale, the registry key `gradeScale`, a plan step's `**Check:**` line and the
+  run-row field `progressed`. **Not implemented**: the child tickets of CANONR-0562 carry it, readers first and the
+  migration last (section 47 item F).
 - 0.70 (2026-12-17, CANONR-0535, section 46, rule 42): the agent record keys `weeklyReservePercent` and `noOpus`
   (`AgentWeeklyReserveInvalid`, `AgentNoOpusInvalid`) in `portfolio/lib/registry.ps1`; the reader and verdict in
   `portfolio/lib/claude-weekly.ps1`, the reserve test and the opus cut in `Select-PqAgent`

@@ -224,7 +224,10 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
   behaviour check, a UI Automation walk, help, guide or store capture, a display-scaling check, a look at a layout
   while building it - runs in the stage machine's console session through the harness's `devices/windows-stage.ps1`
   ([windows-stage skill](../skills/windows-stage/SKILL.md)). The build stays on the development PC and is pushed;
-  unit tests and offscreen rendering, which show no window, stay there too. **The stage is the agent's to run:** it
+  unit tests and offscreen rendering, which show no window, stay there too. **I/O and performance measurements run on
+  the real host (this development machine) only, never on the stage VM** (owner, 2026-12-19): the stage is for testing
+  visualization and processes as such, whereas virtualized storage and hypervisor overhead distort real I/O numbers.
+  **The stage is the agent's to run:** it
   starts the machine, claims and releases the lease, and inside it uses administrator rights, changes settings,
   installs and reboots without asking. What the stage cannot give (a real GPU, several monitors or mixed DPI between
   them, Defender or SmartScreen, a specific peripheral) is recorded as not run; the owner's desktop is used only on

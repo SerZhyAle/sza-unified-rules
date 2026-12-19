@@ -86,7 +86,8 @@ try {
         Check ($built[$n].maxParallel -eq 2) "$n maxParallel is $($built[$n].maxParallel)"
         Check ($null -ne $built[$n].PSObject.Properties['routes']) "$n ships no grade routes"
     }
-    Check ((Get-PqAgentRoute $built['gemini'] 2).model -ceq 'gemini-4-hydrogen-high') 'grade 2 should route to hydrogen-high'
+    Check ((Get-PqAgentRoute $built['gemini'] 0).model -ceq 'gemini-helium-medium') 'grade 0 should route to helium-medium'
+    Check ((Get-PqAgentRoute $built['gemini'] 2).model -ceq 'gemini-helium-high') 'grade 2 should route to helium-high'
     Check ((Get-PqAgentRoute $built['gemini'] 5).model -ceq 'gemini-4-neon-high') 'grade 5 should route to neon-high'
     Check ((Get-PqAgentRoute $built['gemini'] 8).model -ceq 'gemini-pro-orchestrator-neon') 'grade 8 should route to orchestrator-neon'
     Check ((Get-PqAgentRoute $built['gemini'] 9).model -ceq 'gemini-pro-orchestrator') 'grade 9 should route to orchestrator-carbon'
@@ -139,7 +140,7 @@ try {
         Check ($passArgs[$passArgs.IndexOf('-Model') + 1] -ceq 'gemini-4-neon-medium') "$auditStatus passArgs -Model is not capped"
     }
     $pick2 = @{ agent = 'gemini'; record = $built['gemini']; route = (Get-PqAgentRoute $built['gemini'] 2); score = 2; template = $null }
-    Check ((Get-PqPickLaunch $pick2 'Implemented').model -ceq 'gemini-4-hydrogen-high') 'grade 2 audit should stay hydrogen-high'
+    Check ((Get-PqPickLaunch $pick2 'Implemented').model -ceq 'gemini-helium-high') 'grade 2 audit should stay helium-high'
     $pickClaude9 = @{ agent = 'gemini-claude'; record = $built['gemini-claude']; route = (Get-PqAgentRoute $built['gemini-claude'] 9); score = 9; template = $null }
     Check ((Get-PqPickLaunch $pickClaude9 'Implemented').model -ceq 'claude-sonnet-5-5-medium') 'gemini-claude audit should cap at sonnet-medium'
     Check ((Get-PqPickLaunch $pickClaude9 'Approved').model -ceq 'claude-opus-5-5-high') 'gemini-claude Approved should stay opus-high'

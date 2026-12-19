@@ -165,6 +165,7 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   keylogger-scrutiny instance (see CHANNEL_MATRIX) and the explicit "no keystroke logging, no network, no
   telemetry, no data" promise stated in the listing, the `runFullTrust` justification, and `site/privacy.html`
   (evidence: `STORE_PUBLISHING.md:104-106,150-186`).
+- CARRIED FILE ENGINE (§7 security posture inventory, `CYRFLP-0262`, canon "Carried FileDO"): x64 packages (GitHub ZIP / winget and Store MSIX; never `net48` x86) carry a private `filedo\filedo.exe` with `filedo.carried` (`SIBLING-INVOCATION` 0.3 rule 7; no PATH, no winget alias, no MSIX `<Application>` or execution alias, `FILEDO_STATE_DIR` isolated to CyrFlip's data folder, FileDO `LICENSE` + `THIRD-PARTY-NOTICES.txt` folded into the package notices). Local-only file helper (zero network client), used for support-bundle archiving/export/prune, data-folder migration, settings backup/snapshot copy and prune, and optional scheduled operations, with automatic in-process fallback. Named on all 13 `site/**/trust.html` pages.
 - EXCEPTION (recorded 2026-12-17, canon ticket CANONR-0538; scoped to SECURITY_AND_PRIVACY §7 rule 4, "born off, dies
   with its session"): the optional **scheduled-operations Windows service** (contract `SCHEDULED-OPERATIONS` 0.2 group J,
   design `CYRFLP-0259`, build `CYRFLP-0263`) is born off and the person turns it on with one UAC step on the
