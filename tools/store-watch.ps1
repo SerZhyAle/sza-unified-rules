@@ -25,6 +25,12 @@
 .PARAMETER StatePath
     Path to the persisted JSON state snapshot (default: store-watch-state.json in current directory).
 
+ .PARAMETER OutreachRegistryPath
+    Optional unified outreach registry path. Defaults to <portfolioRoot>/outreach-registry.json when available.
+
+.PARAMETER OutreachSourcesPath
+    Optional outreach source declaration JSON path used to validate registry records.
+
 .PARAMETER ChromeSnapshotPath
     Optional JSON file of signed-in Chrome observations for gated consoles (Partner Center, Edge Add-ons).
 
@@ -52,6 +58,8 @@ param(
     [string[]] $ChannelsJsonPath = @(),
     [string] $StatePath = (Join-Path (Get-Location).Path 'store-watch-state.json'),
     [string] $ChromeSnapshotPath = '',
+    [string] $OutreachRegistryPath = '',
+    [string] $OutreachSourcesPath = '',
     [int] $TimeoutSec = 15,
     [switch] $Offline,
     [switch] $DryRun,
@@ -115,6 +123,68 @@ function ConvertTo-SwSnippet {
     return ($flat.Substring(0, $MaxLen - 2).TrimEnd() + '..')
 }
 
+function ConvertTo-SwOutreachRecords {
+    param([Parameter(Mandatory)][object[]] $Items, [string] $ObservedAt)
+
+    $records = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in $Items) {
+        $state = [string](Get-SwProp $item 'state' '')
+        if ($state -in @('offline', 'needs-chrome', 'unverified')) { continue }
+        $recordState = 'discovered'
+        if ($state -eq 'error') {
+            $detail = [string](Get-SwProp $item 'detail' '')
+            $recordState = if ($detail -match '(?i)\b(401|403|unauthori[sz]ed|forbidden|access denied)\b') { 'access-restricted' } else { 'unavailable' }
+        }
+        $channelId = [string](Get-SwProp $item 'id' '')
+        if (-not $channelId) { continue }
+        $records.Add([ordered]@{
+            schema = '1'
+            kind = 'review'
+            sourceId = [ordered]@{ platform = [string](Get-SwProp $item 'kind' 'store'); kind = 'review'; externalId = $channelId }
+            product = [string](Get-SwProp $item 'package' (Get-SwProp $item 'repo' 'portfolio'))
+            state = $recordState
+            observedAt = $ObservedAt
+            updatedAt = $ObservedAt
+            provenance = [ordered]@{ method = 'store-watch'; actor = 'store-watch.ps1' }
+            rating = [ordered]@{ average = (Get-SwProp $item 'averageRating' $null); count = [int](Get-SwProp $item 'ratingCount' 0) }
+            reviewCount = [int](Get-SwProp $item 'reviewCount' 0)
+            unrepliedCount = [int](Get-SwProp $item 'unrepliedCount' 0)
+            note = [string](Get-SwProp $item 'detail' '')
+        })
+    }
+    return $records.ToArray()
+}
+
+function Sync-SwOutreachRegistry {
+    param([object[]] $Records = @(), [string] $RegistryPath = '', [string] $SourcesPath = '', [switch] $DryRun)
+    if (-not $RegistryPath) { return [ordered]@{ enabled = $false; merged = 0; rejected = 0; error = '' } }
+    $storageLib = Join-Path $script:SwToolsDir 'harness/outreach/_storage.ps1'
+    if (-not [IO.File]::Exists($storageLib)) { return [ordered]@{ enabled = $true; merged = 0; rejected = 0; error = 'Outreach storage library not found' } }
+    try {
+        . $storageLib
+        $sources = $null
+        if ($SourcesPath) {
+            if (-not [IO.File]::Exists($SourcesPath)) { throw "Sources file not found: $SourcesPath" }
+            $sourceDoc = Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 16
+            $sources = if ($sourceDoc -is [array]) { @($sourceDoc) } elseif ($null -ne $sourceDoc.sources) { @($sourceDoc.sources) } else { @($sourceDoc) }
+        }
+        $store = Read-OutreachStore -Path $RegistryPath
+        $merged = 0; $rejected = 0
+        foreach ($record in $Records) {
+            if ($null -ne $sources) {
+                $sid = $record.sourceId
+                $allowed = @($sources | Where-Object { $_.platform -ieq $sid.platform -and ($_.kind -ieq $sid.kind -or @($_.kinds) -icontains $sid.kind) })
+                if ($allowed.Count -eq 0) { $rejected++; continue }
+            }
+            $result = Merge-OutreachRegistryRecord -Store $store -Record $record
+            if ($result.ok) { $merged++ } else { $rejected++ }
+        }
+        if (-not $DryRun) { Write-OutreachStore -Store $store -Path $RegistryPath }
+        return [ordered]@{ enabled = $true; merged = $merged; rejected = $rejected; error = '' }
+    } catch {
+        return [ordered]@{ enabled = $true; merged = 0; rejected = 0; error = $_.Exception.Message }
+    }
+}
 function Get-SwChannelTargetId {
     param(
         [Parameter(Mandatory)][string] $Kind,
@@ -859,7 +929,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $curSnapJson = ($curSnap | ConvertTo-Json -Depth 10 -Compress)
         $changed = ($curSnapJson -cne $prevSnapJson)
         $alerts = @(Get-SwAlerts -CurrentItems $items -PreviousItems $prevItems)
-        $checkedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK', [Globalization.CultureInfo]::InvariantCulture)
+        $checkedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
         $errorCount = @($items | Where-Object { $_.state -eq 'error' }).Count
         $unrepliedTotal = 0
         $crashIssuesTotal = 0
@@ -867,6 +937,14 @@ if ($MyInvocation.InvocationName -ne '.') {
             $unrepliedTotal += [int]$it.unrepliedCount
             $crashIssuesTotal += [int]$it.errorIssueCount
         }
+
+        $effectiveRegistryPath = $OutreachRegistryPath
+        if (-not $effectiveRegistryPath) {
+            try { . $script:SwPortfolioPaths; $effectiveRegistryPath = Join-Path (Get-PqRoot) 'outreach-registry.json' } catch { $effectiveRegistryPath = '' }
+        }
+        $outreachRecords = @(ConvertTo-SwOutreachRecords -Items $items -ObservedAt $checkedAt)
+        $outreachResult = Sync-SwOutreachRegistry -Records $outreachRecords -RegistryPath $effectiveRegistryPath -SourcesPath $OutreachSourcesPath -DryRun:$DryRun
+        if ($outreachResult.error -or $outreachResult.rejected -gt 0) { $errorCount++ }
 
         $stateSaved = $false
         if ($changed -and -not $DryRun) {
@@ -897,6 +975,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             unrepliedTotal   = $unrepliedTotal
             errorIssuesTotal = $crashIssuesTotal
             alertCount       = $alerts.Count
+            outreachRegistry = $outreachResult
             alerts           = $alerts
             items            = $items
         }

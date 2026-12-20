@@ -16,6 +16,7 @@
 {"path": "docs/contracts/DOC-EXTERNAL-QUALITY.md", "topic": "DOC-EXTERNAL-QUALITY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/DOC-INTERNAL-QUALITY.md", "topic": "DOC-INTERNAL-QUALITY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/HARNESS-PROFILE.md", "topic": "HARNESS-PROFILE - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "docs/contracts/OUTREACH-REGISTRY.md", "topic": "OUTREACH-REGISTRY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/README.md", "topic": "Contract pointers", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/RELEASE-LEDGER.md", "topic": "RELEASE-LEDGER - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/REPO-LAYOUT.md", "topic": "REPO-LAYOUT - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
@@ -73,10 +74,10 @@
 {"path": "skills/consolidate/SKILL.md", "topic": "Consolidate - fast canon consolidation round", "area": "skills", "update_triggers": ["Changes to consolidate-prep.ps1, consolidate-close.ps1, or the consolidation round workflow"], "role": "source"}
 {"path": "skills/contract-sync/SKILL.md", "topic": "Contract sync - align this repo with the shared catalog", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/device-lease/SKILL.md", "topic": "Device lease - one target, one session, the whole machine", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
-{"path": "skills/windows-stage/SKILL.md", "topic": "Windows stage - visual work runs off the owner's desktop", "area": "skills", "update_triggers": ["Changes to tools/harness/devices/windows-stage.ps1 verbs, TESTING_AND_QA section 4, or the stage machine"], "role": "source"}
 {"path": "skills/feature-to-site/SKILL.md", "topic": "Feature to site - the ship-together fan-out", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/lab-run/SKILL.md", "topic": "Lab run - execute one cross-device scenario, measure, and file findings", "area": "skills", "update_triggers": ["Changes to lab-run step persistence, node-map leasing, novice-lexicon scoring, or finding-ticket filing"], "role": "source"}
 {"path": "skills/lab-run/references/record-shapes.md", "topic": "Lab run record shapes and ticket template", "area": "skills", "update_triggers": ["Changes to lab-run meta/step/lexicon/verdict/findings JSON schemas or finding ticket template"], "role": "source"}
+{"path": "skills/outreach-daily/SKILL.md", "topic": "Outreach Daily - portfolio monitoring, triage, and routed actions", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/portfolio-queue/SKILL.md", "topic": "Portfolio queue - the robots over all projects", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/promote/SKILL.md", "topic": "Promote - make a finished product findable without spending money", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/promote/references/4pda-threads.md", "topic": "4PDA product threads - creation and update procedure", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
@@ -113,6 +114,7 @@
 {"path": "skills/store-publish/references/store-machine-channel.md", "topic": "Microsoft Store machine channel", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/store-publish/references/winget.md", "topic": "winget - the full payload", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "skills/task-flow-init/SKILL.md", "topic": "Task flow init - day 0 of a project's tickets and its R0 runner", "area": "skills", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "skills/windows-stage/SKILL.md", "topic": "Windows stage - visual work runs off the owner's desktop", "area": "skills", "update_triggers": ["Changes to tools/harness/devices/windows-stage.ps1 verbs, TESTING_AND_QA section 4, or the stage machine"], "role": "source"}
 {"path": "templates/README.md", "topic": "templates", "area": "templates", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "templates/agent-rules.md", "topic": "Agent-rules snippets", "area": "templates", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "tools/harness/README.md", "topic": "SZA harness - the development-process layer, shipped", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

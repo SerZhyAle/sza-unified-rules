@@ -8,6 +8,8 @@ function Get-PqRepoSpecHomeFindings {
     $closedFiles = [Collections.Generic.List[string]]::new()
     $closedFolders = [Collections.Generic.List[string]]::new()
     $missingRows = [Collections.Generic.List[string]]::new()
+    $relinkableRows = [Collections.Generic.List[string]]::new()
+    $archivedMissingRows = [Collections.Generic.List[string]]::new()
     $relinkableCount = 0
 
     $paths = Get-PqRepoPaths -RepoPath $RepoPath
@@ -64,7 +66,17 @@ function Get-PqRepoSpecHomeFindings {
                         $relinkableCount++
                     }
                 }
-                $missingRows.Add(("{0} [{1}]{2}" -f $id, $st, $(if ($relinkable) { ' (relinkable)' } else { '' })))
+                $entry = "{0} [{1}]{2}" -f $id, $st, $(if ($relinkable) { ' (relinkable)' } else { '' })
+                if ($relinkable) {
+                    $relinkableRows.Add($entry)
+                }
+                elseif ($st -ceq 'Archived') {
+                    # CANONR-0583: non-relinkable Archived rows have no heal; report as NOTE instead of WARN.
+                    $archivedMissingRows.Add($entry)
+                }
+                else {
+                    $missingRows.Add($entry)
+                }
             }
             elseif ($isClosedHome -and $distinctHomes) {
                 $parent = ([IO.Path]::GetDirectoryName($fileAbs)).TrimEnd('\', '/')
@@ -126,10 +138,12 @@ function Get-PqRepoSpecHomeFindings {
     }
 
     return [pscustomobject]@{
-        closedFiles     = @($closedFiles)
-        closedFolders   = @($closedFolders)
-        missingRows     = @($missingRows)
-        relinkableCount = $relinkableCount
+        closedFiles         = @($closedFiles)
+        closedFolders       = @($closedFolders)
+        missingRows         = @($missingRows)
+        relinkableRows      = @($relinkableRows)
+        archivedMissingRows = @($archivedMissingRows)
+        relinkableCount     = $relinkableCount
     }
 }
 
@@ -237,10 +251,11 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
                 }
             }
 
-            # CANONR-0451: read-only report of closed files/folders still in specsDir and rows with missing files.
+            # CANONR-0451 / CANONR-0583: read-only report of closed files/folders still in specsDir and rows with missing files.
+            # Name reconcile-spec-homes.ps1 -Apply only for findings it can heal; non-relinkable Archived rows are NOTE.
             try {
                 $homeFindings = Get-PqRepoSpecHomeFindings -RepoPath $p -Snapshot $snap
-                $parts = [Collections.Generic.List[string]]::new()
+                $healParts = [Collections.Generic.List[string]]::new()
                 $fmtSample = {
                     param([string[]]$Items, [string]$Label)
                     if (@($Items).Count -eq 0) { return $null }
@@ -251,13 +266,21 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
                 foreach ($pair in @(
                     @($homeFindings.closedFiles, 'closed file(s) in specsDir'),
                     @($homeFindings.closedFolders, 'closed folder(s) in specsDir'),
-                    @($homeFindings.missingRows, 'missing file row(s)')
+                    @($homeFindings.relinkableRows, 'missing file row(s)')
                 )) {
                     $formatted = & $fmtSample $pair[0] $pair[1]
-                    if ($formatted) { $parts.Add($formatted) }
+                    if ($formatted) { $healParts.Add($formatted) }
                 }
-                if ($parts.Count -gt 0) {
-                    & $add 'WARN' 'spec-homes' (($parts -join '; ') + ' - heal with spec_catalog/reconcile-spec-homes.ps1 -Apply')
+                if ($healParts.Count -gt 0) {
+                    & $add 'WARN' 'spec-homes' (($healParts -join '; ') + ' - heal with spec_catalog/reconcile-spec-homes.ps1 -Apply')
+                }
+                $unhealable = & $fmtSample $homeFindings.missingRows 'missing file row(s)'
+                if ($unhealable) {
+                    & $add 'WARN' 'spec-homes' $unhealable
+                }
+                $archivedNote = & $fmtSample $homeFindings.archivedMissingRows 'archived missing file row(s)'
+                if ($archivedNote) {
+                    & $add 'NOTE' 'spec-homes' $archivedNote
                 }
             }
             catch { & $add 'WARN' 'spec-homes' "spec homes unreadable - $($_.Exception.Message)" }

@@ -516,3 +516,404 @@ function Find-DcTickets {
     }
     return [object[]]@()
 }
+
+# ---- Outreach registry adapters (OUTREACH-REGISTRY 0.1) ----
+
+function ConvertTo-DcUtcTimestamp {
+    # OUTREACH-REGISTRY rule 3 requires UTC ISO-8601 (trailing Z or explicit offset).
+    param([AllowNull()][string] $Value = '', [datetime] $Fallback = [datetime]::UtcNow)
+    if ($Value) {
+        $text = $Value.Trim()
+        $dto = [DateTimeOffset]::MinValue
+        if ($text -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$' -and
+            [DateTimeOffset]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$dto)) {
+            return $dto.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+        }
+        $dt = [datetime]::MinValue
+        if ([datetime]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeLocal, [ref]$dt)) {
+            return $dt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+        }
+    }
+    return $Fallback.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-DcOutreachDegradedState {
+    param([AllowNull()][string] $Reason = '')
+    if ($Reason -match '(?i)(signed\s*out|sign-?in|login|401|403|407|429|forbidden|unauthori[sz]ed|captcha|anti-?bot|rate\s*limit|browser\s*check|js\s*challenge|access[\s-]*restricted|access\s*denied)') {
+        return 'access-restricted'
+    }
+    return 'unavailable'
+}
+
+function ConvertFrom-DcReleasesJsonToOutreach {
+    param([AllowNull()] $ReleasesData, [Parameter(Mandatory)][string] $ObservedAt)
+    $records = [System.Collections.Generic.List[object]]::new()
+    if ($null -eq $ReleasesData) { return @() }
+    $utcObs = ConvertTo-DcUtcTimestamp -Value $ObservedAt
+    foreach ($repo in @(Get-DcProp $ReleasesData 'repos' @() | Where-Object { $null -ne $_ })) {
+        $repoKey = [string](Get-DcProp $repo 'key' 'portfolio')
+        if (-not $repoKey) { $repoKey = 'portfolio' }
+        foreach ($ch in @(Get-DcProp $repo 'channels' @() | Where-Object { $null -ne $_ })) {
+            $chKey = [string](Get-DcProp $ch 'key' '')
+            $chKind = [string](Get-DcProp $ch 'kind' 'release')
+            if (-not $chKey) { $chKey = $chKind }
+            $flights = @(Get-DcProp $ch 'inFlight' @() | Where-Object { $null -ne $_ })
+            foreach ($fl in $flights) {
+                $ver = [string](Get-DcProp $fl 'version' 'unknown')
+                $flState = [string](Get-DcProp $fl 'state' 'in-flight')
+                $flUrl = [string](Get-DcProp $fl 'url' '')
+                $sid = [ordered]@{ platform = $chKind; kind = 'release-post'; externalId = "${repoKey}:${chKey}:${ver}" }
+                if ($flUrl) { $sid['url'] = $flUrl }
+                $records.Add([ordered]@{
+                    schema       = '1'
+                    kind         = 'release-post'
+                    sourceId     = $sid
+                    product      = $repoKey
+                    state        = 'discovered'
+                    observedAt   = $utcObs
+                    updatedAt    = $utcObs
+                    provenance   = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                    releaseState = $flState
+                    version      = $ver
+                    note         = [string](Get-DcProp $fl 'note' '')
+                })
+            }
+        }
+        foreach ($th in @(Get-DcProp $repo 'threads' @() | Where-Object { $null -ne $_ })) {
+            $url = [string](Get-DcProp $th 'url' '')
+            if (-not $url) { continue }
+            $venueKey = [string](Get-DcProp $th 'key' 'forum')
+            if (-not $venueKey) { $venueKey = 'forum' }
+            $platform = if ($venueKey -match '^forum-') { $venueKey } else { "forum-$venueKey" }
+            $records.Add([ordered]@{
+                schema     = '1'
+                kind       = 'forum-thread'
+                sourceId   = [ordered]@{ platform = $platform; kind = 'forum-thread'; externalId = "${repoKey}:${venueKey}"; url = $url }
+                product    = $repoKey
+                state      = 'discovered'
+                observedAt = $utcObs
+                updatedAt  = $utcObs
+                provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                posted     = [string](Get-DcProp $th 'posted' '')
+                url        = $url
+            })
+        }
+    }
+    return @($records.ToArray())
+}
+
+function ConvertFrom-DcPromoReportToOutreach {
+    param([AllowEmptyString()][AllowEmptyCollection()][string[]] $Lines = @(), [Parameter(Mandatory)][string] $ObservedAt)
+    $records = [System.Collections.Generic.List[object]]::new()
+    $utcObs = ConvertTo-DcUtcTimestamp -Value $ObservedAt
+    $inSection = $false
+    foreach ($line in @($Lines)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -match '^##\s+3\.\s+Published Topics and Verifiable Links\b') { $inSection = $true; continue }
+        if ($inSection -and $line -match '^##\s+(?!3\.)') { break }
+        if (-not $inSection) { continue }
+        $trimmed = $line.Trim()
+        if (-not $trimmed.StartsWith('|')) { continue }
+        $parts = @($trimmed.Trim('|') -split '\|')
+        if ($parts.Count -lt 4) { continue }
+        $colDate = $parts[0].Trim()
+        $colProd = $parts[1].Trim()
+        $colVenue = $parts[2].Trim()
+        $colUrl = $parts[3].Trim()
+        if ($colDate -eq 'Date' -or $colDate -match '^-{3,}$') { continue }
+        $url = ''
+        if ($colUrl -match '\[[^\]]*\]\((https?://[^)\s]+)\)') { $url = $Matches[1] }
+        elseif ($colUrl -match '(https?://[^\s>]+)') { $url = $Matches[1] }
+        else { continue }
+        $venueSlug = ($colVenue.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+        if (-not $venueSlug) { $venueSlug = 'forum' }
+        $prodSlug = ($colProd.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+        if (-not $prodSlug) { $prodSlug = 'portfolio' }
+        $records.Add([ordered]@{
+            schema       = '1'
+            kind         = 'promotion'
+            sourceId     = [ordered]@{ platform = $venueSlug; kind = 'promotion'; externalId = "${prodSlug}:${url}"; url = $url }
+            product      = $colProd
+            state        = 'discovered'
+            observedAt   = $utcObs
+            updatedAt    = $utcObs
+            provenance   = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+            reportedDate = $colDate
+            url          = $url
+        })
+    }
+    return @($records.ToArray())
+}
+
+function ConvertFrom-DcChannelsJsonToOutreach {
+    param([AllowNull()] $ChannelsData, [Parameter(Mandatory)][string] $ObservedAt)
+    $records = [System.Collections.Generic.List[object]]::new()
+    if ($null -eq $ChannelsData) { return @() }
+    $utcObs = ConvertTo-DcUtcTimestamp -Value $ObservedAt
+    foreach ($ch in @(Get-DcProp $ChannelsData 'channels' @() | Where-Object { $null -ne $_ })) {
+        $key = [string](Get-DcProp $ch 'key' '')
+        if (-not $key) { continue }
+        $pkg = [string](Get-DcProp $ch 'package' 'portfolio')
+        if (-not $pkg) { $pkg = 'portfolio' }
+        $url = [string](Get-DcProp $ch 'url' '')
+        if ($key -match '^forum-') {
+            if (-not $url) { continue }
+            $records.Add([ordered]@{
+                schema     = '1'
+                kind       = 'forum-thread'
+                sourceId   = [ordered]@{ platform = $key; kind = 'forum-thread'; externalId = "${pkg}:${key}"; url = $url }
+                product    = $pkg
+                state      = 'discovered'
+                observedAt = $utcObs
+                updatedAt  = $utcObs
+                provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                url        = $url
+            })
+        } else {
+            $chKind = [string](Get-DcProp $ch 'channel' '')
+            if (-not $chKind) { $chKind = [string](Get-DcProp $ch 'kind' 'store') }
+            $sid = [ordered]@{ platform = $chKind; kind = 'review'; externalId = "${pkg}:${key}" }
+            if ($url) { $sid['url'] = $url }
+            $records.Add([ordered]@{
+                schema     = '1'
+                kind       = 'review'
+                sourceId   = $sid
+                product    = $pkg
+                state      = 'discovered'
+                observedAt = $utcObs
+                updatedAt  = $utcObs
+                provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                channelKey = $key
+            })
+        }
+    }
+    return @($records.ToArray())
+}
+
+function ConvertTo-DcOutreachRecords {
+    param(
+        [AllowNull()] $Groups,
+        [AllowNull()] $Targets = $null,
+        [AllowNull()] $ReleasesData = $null,
+        [AllowEmptyString()][AllowEmptyCollection()][string[]] $PromoLines = @(),
+        [object[]] $ChannelsDataList = @(),
+        [string] $ObservedAt = ''
+    )
+    $utcNow = ConvertTo-DcUtcTimestamp -Value $ObservedAt
+    $records = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($r in @(ConvertFrom-DcReleasesJsonToOutreach -ReleasesData $ReleasesData -ObservedAt $utcNow)) { $records.Add($r) }
+    if (@($PromoLines).Count -gt 0) {
+        foreach ($r in @(ConvertFrom-DcPromoReportToOutreach -Lines $PromoLines -ObservedAt $utcNow)) { $records.Add($r) }
+    }
+    foreach ($cd in @($ChannelsDataList | Where-Object { $null -ne $_ })) {
+        foreach ($r in @(ConvertFrom-DcChannelsJsonToOutreach -ChannelsData $cd -ObservedAt $utcNow)) { $records.Add($r) }
+    }
+
+    if ($null -ne $Groups) {
+        $edgeIds = @(@(Get-DcProp (Get-DcProp $Targets 'microsoft') 'edge' @()) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.id })
+        foreach ($gName in $script:DcGroupNames) {
+            $grp = Get-DcProp $Groups $gName $null
+            if ($null -eq $grp) { continue }
+            $gStatus = [string](Get-DcProp $grp 'status' '')
+            $gReason = [string](Get-DcProp $grp 'reason' '')
+            $gAt = ConvertTo-DcUtcTimestamp -Value ([string](Get-DcProp $grp 'at' $utcNow))
+            $gData = Get-DcProp $grp 'data' $null
+
+            if ($gStatus -cin @('failed', 'not-run')) {
+                $dKind = if ($gName -cin @('forums', 'mail')) { 'forum-thread' } else { 'review' }
+                $dState = Get-DcOutreachDegradedState -Reason $gReason
+                $records.Add([ordered]@{
+                    schema     = '1'
+                    kind       = $dKind
+                    sourceId   = [ordered]@{ platform = $gName; kind = $dKind; externalId = "console-group:${gName}" }
+                    product    = 'portfolio'
+                    state      = $dState
+                    observedAt = $gAt
+                    updatedAt  = $gAt
+                    provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                    note       = if ($gReason) { $gReason } else { "group $gStatus" }
+                })
+                continue
+            }
+            if ($null -eq $gData) { continue }
+
+            $dataAt = ConvertTo-DcUtcTimestamp -Value ([string](Get-DcProp $grp 'dataAt' $gAt))
+            switch ($gName) {
+                'play' {
+                    foreach ($app in @(Get-DcProp $gData 'apps' @() | Where-Object { $null -ne $_ })) {
+                        $pkg = [string](Get-DcProp $app 'package' '')
+                        if (-not $pkg) { continue }
+                        if (-not [bool](Get-DcProp $app 'loaded' $false)) {
+                            $records.Add([ordered]@{
+                                schema     = '1'
+                                kind       = 'review'
+                                sourceId   = [ordered]@{ platform = 'play'; kind = 'review'; externalId = "${pkg}:console" }
+                                product    = $pkg
+                                state      = 'unavailable'
+                                observedAt = $dataAt
+                                updatedAt  = $dataAt
+                                provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                                note       = 'Play publishing page did not load'
+                            })
+                        }
+                    }
+                    foreach ($rev in @(Get-DcProp $gData 'openReviews' @() | Where-Object { $null -ne $_ })) {
+                        $rid = [string](Get-DcProp $rev 'reviewId' '')
+                        if (-not $rid) { continue }
+                        $ans = [string](Get-DcProp $rev 'answered' 'unknown')
+                        $rState = if ($ans -ceq 'unknown') { 'unavailable' } else { 'discovered' }
+                        $records.Add([ordered]@{
+                            schema     = '1'
+                            kind       = 'review'
+                            sourceId   = [ordered]@{ platform = 'play'; kind = 'review'; externalId = "review:${rid}" }
+                            product    = 'portfolio'
+                            state      = $rState
+                            observedAt = $dataAt
+                            updatedAt  = $dataAt
+                            provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                            answered   = $ans
+                        })
+                    }
+                }
+                'microsoft' {
+                    foreach ($prod in @(Get-DcProp $gData 'products' @() | Where-Object { $null -ne $_ })) {
+                        $pidVal = [string](Get-DcProp $prod 'id' '')
+                        if (-not $pidVal) { continue }
+                        $plat = if ($edgeIds -ccontains $pidVal) { 'edge' } else { 'msstore' }
+                        $loadedOk = ([bool](Get-DcProp $prod 'statusLoaded' $false) -and [bool](Get-DcProp $prod 'reviewsLoaded' $false))
+                        if (-not $loadedOk) {
+                            $records.Add([ordered]@{
+                                schema     = '1'
+                                kind       = 'review'
+                                sourceId   = [ordered]@{ platform = $plat; kind = 'review'; externalId = "${pidVal}:console" }
+                                product    = $pidVal
+                                state      = 'unavailable'
+                                observedAt = $dataAt
+                                updatedAt  = $dataAt
+                                provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                                note       = 'Partner Center page did not load'
+                            })
+                        }
+                        foreach ($rev in @(Get-DcProp $prod 'reviews' @() | Where-Object { $null -ne $_ })) {
+                            $author = [string](Get-DcProp $rev 'author' 'unknown')
+                            $rDate = [string](Get-DcProp $rev 'date' '')
+                            $records.Add([ordered]@{
+                                schema     = '1'
+                                kind       = 'review'
+                                sourceId   = [ordered]@{ platform = $plat; kind = 'review'; externalId = "${pidVal}:${author}@${rDate}" }
+                                product    = $pidVal
+                                state      = 'discovered'
+                                observedAt = $dataAt
+                                updatedAt  = $dataAt
+                                provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                                title      = $author
+                                text       = [string](Get-DcProp $rev 'text' '')
+                            })
+                        }
+                    }
+                }
+                'forums' {
+                    foreach ($th in @(Get-DcProp $gData 'threads' @() | Where-Object { $null -ne $_ })) {
+                        $tid = [string](Get-DcProp $th 'id' '')
+                        if (-not $tid) { continue }
+                        $tState = [string](Get-DcProp $th 'state' 'not-loaded')
+                        $regState = switch ($tState) {
+                            'login-required' { 'access-restricted'; break }
+                            'not-loaded' { 'unavailable'; break }
+                            'removed' { 'archived'; break }
+                            default { 'discovered' }
+                        }
+                        $records.Add([ordered]@{
+                            schema           = '1'
+                            kind             = 'forum-thread'
+                            sourceId         = [ordered]@{ platform = 'forum-console'; kind = 'forum-thread'; externalId = $tid }
+                            product          = 'portfolio'
+                            state            = $regState
+                            observedAt       = $dataAt
+                            updatedAt        = $dataAt
+                            provenance       = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                            lastPostAuthor   = [string](Get-DcProp $th 'lastPostAuthor' '')
+                            lastPostAt       = [string](Get-DcProp $th 'lastPostAt' '')
+                            waitingForAnswer = [bool](Get-DcProp $th 'waitingForAnswer' $false)
+                            ambiguous        = [bool](Get-DcProp $th 'ambiguous' $false)
+                            question         = [string](Get-DcProp $th 'question' '')
+                            note             = if ($regState -in @('unavailable', 'access-restricted')) { "forum topic $tState" } else { '' }
+                        })
+                    }
+                }
+                'mail' {
+                    foreach ($lt in @(Get-DcProp $gData 'letters' @() | Where-Object { $null -ne $_ })) {
+                        $subj = [string](Get-DcProp $lt 'subject' '')
+                        $dt = [string](Get-DcProp $lt 'date' '')
+                        if (-not $subj -and -not $dt) { continue }
+                        $records.Add([ordered]@{
+                            schema     = '1'
+                            kind       = 'forum-thread'
+                            sourceId   = [ordered]@{ platform = 'reddit-mail'; kind = 'forum-thread'; externalId = "${subj}@${dt}" }
+                            product    = 'portfolio'
+                            state      = 'discovered'
+                            observedAt = $dataAt
+                            updatedAt  = $dataAt
+                            provenance = [ordered]@{ method = 'daily-console-pass'; actor = 'daily-console-pass.ps1' }
+                            title      = $subj
+                            text       = [string](Get-DcProp $lt 'text' '')
+                        })
+                    }
+                }
+            }
+        }
+    }
+    return @($records.ToArray())
+}
+
+function Sync-DcOutreachRegistry {
+    param(
+        [array] $Records = @(),
+        [string] $RegistryPath = '',
+        [string] $SourcesPath = '',
+        [switch] $DryRun
+    )
+    if (-not $RegistryPath) {
+        return [ordered]@{ enabled = $false; path = ''; dryRun = [bool]$DryRun; total = 0; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = '' }
+    }
+    $storageLib = Join-Path $PSScriptRoot 'harness/outreach/_storage.ps1'
+    if (-not [IO.File]::Exists($storageLib)) {
+        return [ordered]@{ enabled = $true; path = $RegistryPath; dryRun = [bool]$DryRun; total = $Records.Count; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = "Missing outreach storage library: $storageLib" }
+    }
+    try {
+        . $storageLib
+        $sources = $null
+        if ($SourcesPath) {
+            if (-not [IO.File]::Exists($SourcesPath)) {
+                return [ordered]@{ enabled = $true; path = $RegistryPath; dryRun = [bool]$DryRun; total = $Records.Count; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = "Sources file not found: $SourcesPath" }
+            }
+            $sourcesRaw = Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 16
+            if ($sourcesRaw -is [System.Array]) { $sources = @($sourcesRaw) }
+            elseif ($null -ne (Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources')) { $sources = @(Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources') }
+            else { $sources = @($sourcesRaw) }
+        }
+        $store = Read-OutreachStore -Path $RegistryPath
+        $merged = 0; $rejected = 0
+        foreach ($rec in $Records) {
+            $res = Merge-OutreachRegistryRecord -Store $store -Record $rec -Sources $sources
+            if ($res.ok) { $merged++ } else { $rejected++ }
+        }
+        if (-not $DryRun) { Write-OutreachStore -Store $store -Path $RegistryPath }
+        $sum = Get-OutreachStoreSummary -Store $store
+        return [ordered]@{
+            enabled              = $true
+            path                 = $RegistryPath
+            dryRun               = [bool]$DryRun
+            total                = $sum.totalRecords
+            merged               = $merged
+            rejected             = $rejected
+            unavailable          = $sum.unavailableCount
+            accessRestricted     = $sum.accessRestrictedCount
+            hasUnverifiedSources = $sum.hasUnverifiedSources
+            error                = ''
+        }
+    } catch {
+        return [ordered]@{ enabled = $true; path = $RegistryPath; dryRun = [bool]$DryRun; total = 0; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = $_.Exception.Message }
+    }
+}

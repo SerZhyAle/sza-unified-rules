@@ -14,7 +14,13 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1219.3 | 2026-12-19 23:29:04+01:00 | - |
+| sza | default | release | 2026.1220.1 | 2026-12-20 15:25:07+01:00 | - |
+
+## Built, not published
+
+| Package | Flavor | Version | Built | Days |
+| --- | --- | --- | --- | --- |
+| sza | default | 2026.1220.1 | 2026-12-20 | 0 |
 
 ## History
 

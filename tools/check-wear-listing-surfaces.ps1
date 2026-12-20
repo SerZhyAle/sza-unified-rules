@@ -453,26 +453,34 @@ function Read-ListingText {
 function Resolve-ListingsFromDir {
     param(
         [Parameter(Mandatory)][string]$DirPath,
-        [Parameter(Mandatory)][string]$RootDir
+        [Parameter(Mandatory)][string]$RootDir,
+        [ValidateSet('all', 'app', 'watchface')][string]$MdMode = 'all'
     )
     $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($sub in ([System.IO.Directory]::EnumerateDirectories($DirPath) | Sort-Object)) {
-        $fp = Join-Path $sub 'full_description.txt'
-        if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { $fp = Join-Path $sub 'listing.json' }
-        if (Test-Path -LiteralPath $fp -PathType Leaf) {
-            $loc = [System.IO.Path]::GetFileName($sub)
-            $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $fp) -replace '\\', '/') } else { $fp }
-            $entries.Add([pscustomobject]@{
-                Locale   = $loc
-                BaseLang = Get-BaseLang $loc
-                Text     = Read-ListingText -FilePath $fp
-                File     = $rel
-            })
+    if ($MdMode -ne 'watchface') {
+        foreach ($sub in ([System.IO.Directory]::EnumerateDirectories($DirPath) | Sort-Object)) {
+            $fp = Join-Path $sub 'full_description.txt'
+            if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { $fp = Join-Path $sub 'listing.json' }
+            if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                $loc = [System.IO.Path]::GetFileName($sub)
+                $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $fp) -replace '\\', '/') } else { $fp }
+                $entries.Add([pscustomobject]@{
+                    Locale   = $loc
+                    BaseLang = Get-BaseLang $loc
+                    Text     = Read-ListingText -FilePath $fp
+                    File     = $rel
+                })
+            }
         }
+        if ($entries.Count -gt 0) { return @($entries) }
     }
-    if ($entries.Count -gt 0) { return @($entries) }
 
-    foreach ($mf in ([System.IO.Directory]::EnumerateFiles($DirPath, 'PLAY_LISTING*.md') | Sort-Object)) {
+    $pattern = if ($MdMode -eq 'watchface') { 'PLAY_LISTING_WATCHFACE*.md' } else { 'PLAY_LISTING*.md' }
+    $mdFiles = @([System.IO.Directory]::EnumerateFiles($DirPath, $pattern) | Sort-Object)
+    if ($MdMode -eq 'app') {
+        $mdFiles = @($mdFiles | Where-Object { [System.IO.Path]::GetFileName($_) -notmatch '^PLAY_LISTING_WATCHFACE' })
+    }
+    foreach ($mf in $mdFiles) {
         foreach ($e in (Parse-ListingMarkdown -FilePath $mf -RootDir $RootDir)) {
             $entries.Add($e)
         }
@@ -528,14 +536,12 @@ function Find-ListingEntries {
                 if ($found.Count -gt 0) { return $found }
             }
         }
-        $docsPlay = Join-Path $RootDir 'docs\play'
-        if (Test-Path -LiteralPath $docsPlay -PathType Container) {
-            foreach ($mf in ([System.IO.Directory]::EnumerateFiles($docsPlay, 'PLAY_LISTING_WATCHFACE*.md') | Sort-Object)) {
-                foreach ($e in (Parse-ListingMarkdown -FilePath $mf -RootDir $RootDir)) {
-                    $entries.Add($e)
-                }
+        foreach ($relDir in @('play\listing', 'publishing\play\listing', 'docs\play')) {
+            $dir = Join-Path $RootDir $relDir
+            if (Test-Path -LiteralPath $dir -PathType Container) {
+                $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir -MdMode 'watchface')
+                if ($found.Count -gt 0) { return $found }
             }
-            if ($entries.Count -gt 0) { return @($entries) }
         }
         return @()
     }
@@ -544,7 +550,7 @@ function Find-ListingEntries {
     foreach ($relDir in @('play\listing', 'publishing\play\listing')) {
         $dir = Join-Path $RootDir $relDir
         if (Test-Path -LiteralPath $dir -PathType Container) {
-            $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir)
+            $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir -MdMode 'app')
             if ($found.Count -gt 0) { return $found }
         }
     }
@@ -565,7 +571,7 @@ function Find-ListingEntries {
     foreach ($relDir in @('fastlane\metadata\android', 'meta\listing')) {
         $dir = Join-Path $RootDir $relDir
         if (Test-Path -LiteralPath $dir -PathType Container) {
-            $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir)
+            $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir -MdMode 'app')
             if ($found.Count -gt 0) { return $found }
         }
     }

@@ -29,6 +29,12 @@
 .PARAMETER StatePath
     Path to the persisted JSON state snapshot (default: forum-threads-state.json in current directory).
 
+.PARAMETER ChannelsJsonPath
+    One or more channels.json files; forum-* channel URLs are added to the thread inventory.
+
+.PARAMETER OutreachRegistryPath
+    Optional unified outreach registry path. Defaults to <portfolioRoot>/outreach-registry.json when available.
+
 .PARAMETER ChromeSnapshotPath
     Optional JSON file of attended signed-in Chrome observations for gated venues (Ru-Board, 4PDA).
 
@@ -65,7 +71,9 @@ param(
     [string[]] $LedgerPath = @(),
     [string] $ReleasesJsonPath = '',
     [switch] $UsePqReleases,
+    [string[]] $ChannelsJsonPath = @(),
     [string] $StatePath = (Join-Path (Get-Location).Path 'forum-threads-state.json'),
+    [string] $OutreachRegistryPath = '',
     [string] $ChromeSnapshotPath = '',
     [switch] $CheckGmail,
     [int] $GmailLookbackDays = 7,
@@ -363,6 +371,7 @@ function Merge-ForumThreadInventory {
                 repo         = [string](Get-OptionalPropValue $rec 'repo' '')
                 product      = [string](Get-OptionalPropValue $rec 'product' '')
                 venue        = [string](Get-OptionalPropValue $rec 'venue' '')
+                channelKey   = [string](Get-OptionalPropValue $rec 'channelKey' '')
                 posted       = [string](Get-OptionalPropValue $rec 'posted' '')
                 public       = [string](Get-OptionalPropValue $rec 'public' '')
                 sources      = [System.Collections.Generic.List[string]]::new()
@@ -381,6 +390,8 @@ function Merge-ForumThreadInventory {
             $entry.product = $rProd
         }
         if ($rVenue -and (-not $entry.venue -or $entry.venue -like 'forum-*')) { $entry.venue = $rVenue }
+        $rChannelKey = [string](Get-OptionalPropValue $rec 'channelKey' '')
+        if ($rChannelKey -and -not $entry.channelKey) { $entry.channelKey = $rChannelKey }
         if (-not $entry.posted -and $rPosted) { $entry.posted = $rPosted }
         if (-not $entry.public -and $rPublic) { $entry.public = $rPublic }
     }
@@ -396,12 +407,100 @@ function Merge-ForumThreadInventory {
             repo        = $v.repo
             product     = $v.product
             venue       = $v.venue
+            channelKey  = $v.channelKey
             posted      = $v.posted
             public      = $v.public
             sources     = @($v.sources.ToArray())
         }
     }
     return @($out)
+}
+
+function Read-ForumThreadsFromChannelsJson {
+    param([Parameter(Mandatory)][string] $JsonText)
+
+    $parsed = $JsonText | ConvertFrom-Json -Depth 16
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($channel in @(Get-OptionalPropValue -Obj $parsed -Name 'channels' -Default @())) {
+        $key = [string](Get-OptionalPropValue -Obj $channel -Name 'key' -Default '')
+        if ($key -notmatch '^forum-') { continue }
+        $url = [string](Get-OptionalPropValue -Obj $channel -Name 'url' -Default '')
+        if ([string]::IsNullOrWhiteSpace($url)) { continue }
+        $package = [string](Get-OptionalPropValue -Obj $channel -Name 'package' -Default '')
+        $rows.Add([pscustomobject]@{
+            source = 'channels-json'
+            repo = ''
+            product = $package
+            venue = $key
+            channelKey = $key
+            url = $url
+            posted = ''
+            postedAt = ''
+            public = ''
+        })
+    }
+    return @($rows.ToArray())
+}
+
+function ConvertTo-FtwOutreachRecords {
+    param([Parameter(Mandatory)][object[]] $Items, [Parameter(Mandatory)][string] $ObservedAt)
+
+    $records = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in $Items) {
+        $probeState = [string](Get-OptionalPropValue -Obj $item -Name 'state' -Default '')
+        $detail = [string](Get-OptionalPropValue -Obj $item -Name 'detail' -Default '')
+        $recordState = switch ($probeState) {
+            'error' { if ($detail -match '(?i)\b(401|403|407|429|unauthori[sz]ed|forbidden|access denied|rate limit|browser check|js challenge)\b') { 'access-restricted' } else { 'unavailable' }; break }
+            { $_ -in @('offline', 'needs-chrome', 'not-checked', 'bot-gate-anon') } { 'access-restricted'; break }
+            default { 'discovered' }
+        }
+        $platform = [string](Get-OptionalPropValue -Obj $item -Name 'channelKey' -Default '')
+        if (-not $platform) {
+            $venue = [string](Get-OptionalPropValue -Obj $item -Name 'venue' -Default '')
+            $platform = if ($venue -match '^forum-') { $venue } else { 'forum-' + [string](Get-OptionalPropValue -Obj $item -Name 'venueKind' -Default 'unknown') }
+        }
+        $externalId = [string](Get-OptionalPropValue -Obj $item -Name 'id' -Default '')
+        if (-not $externalId) { continue }
+        $records.Add([ordered]@{
+            schema = '1'
+            kind = 'forum-thread'
+            sourceId = [ordered]@{ platform = $platform; kind = 'forum-thread'; externalId = $externalId }
+            product = [string](Get-OptionalPropValue -Obj $item -Name 'product' 'portfolio')
+            state = $recordState
+            observedAt = $ObservedAt
+            updatedAt = $ObservedAt
+            provenance = [ordered]@{ method = 'forum-thread-watcher'; actor = 'forum-thread-watcher.ps1' }
+            url = [string](Get-OptionalPropValue -Obj $item -Name 'url' '')
+            commentCount = Get-OptionalPropValue -Obj $item -Name 'commentCount' $null
+            lastCommentId = [string](Get-OptionalPropValue -Obj $item -Name 'lastCommentId' '')
+            lastCommentAuthor = [string](Get-OptionalPropValue -Obj $item -Name 'lastCommentAuthor' '')
+            lastCommentAt = [string](Get-OptionalPropValue -Obj $item -Name 'lastCommentAt' '')
+            moderationNote = [string](Get-OptionalPropValue -Obj $item -Name 'moderationNote' '')
+            note = $detail
+        })
+    }
+    return @($records.ToArray())
+}
+
+function Sync-FtwOutreachRegistry {
+    param([object[]] $Records = @(), [string] $RegistryPath = '', [switch] $DryRun)
+
+    if (-not $RegistryPath) { return [ordered]@{ enabled = $false; path = ''; total = $Records.Count; merged = 0; rejected = 0; error = '' } }
+    $storageLib = Join-Path $PSScriptRoot 'harness/outreach/_storage.ps1'
+    if (-not [IO.File]::Exists($storageLib)) { return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = 'Outreach storage library not found' } }
+    try {
+        . $storageLib
+        $store = Read-OutreachStore -Path $RegistryPath
+        $merged = 0; $rejected = 0
+        foreach ($record in $Records) {
+            $result = Merge-OutreachRegistryRecord -Store $store -Record $record
+            if ($result.ok) { $merged++ } else { $rejected++ }
+        }
+        if (-not $DryRun) { Write-OutreachStore -Store $store -Path $RegistryPath }
+        return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = $merged; rejected = $rejected; error = '' }
+    } catch {
+        return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = $_.Exception.Message }
+    }
 }
 
 function Get-LatestDevToCommentNode {
@@ -1033,7 +1132,9 @@ function Invoke-ForumThreadWatcher {
         [string[]] $LedgerPath = @(),
         [string] $ReleasesJsonPath = '',
         [switch] $UsePqReleases,
+        [string[]] $ChannelsJsonPath = @(),
         [string] $StatePath = (Join-Path (Get-Location).Path 'forum-threads-state.json'),
+        [string] $OutreachRegistryPath = '',
         [string] $ChromeSnapshotPath = '',
         [switch] $CheckGmail,
         [int] $GmailLookbackDays = 7,
@@ -1075,6 +1176,16 @@ function Invoke-ForumThreadWatcher {
         }
         $ledLines = [System.IO.File]::ReadAllText($lp, [System.Text.UTF8Encoding]::new($false)) -split '\r?\n'
         foreach ($r in @(Read-ForumThreadsFromLedger -Lines $ledLines)) { $rawRecords.Add($r) }
+    }
+
+    foreach ($cp in @($ChannelsJsonPath)) {
+        if ([string]::IsNullOrWhiteSpace($cp)) { continue }
+        if (-not (Test-Path -LiteralPath $cp -PathType Leaf)) {
+            Write-Error "Channels file not found: $cp" -ErrorAction Continue
+            return [pscustomobject]@{ exitCode = 2; error = "Channels file not found: $cp" }
+        }
+        $channelsRaw = [System.IO.File]::ReadAllText($cp, [System.Text.UTF8Encoding]::new($false))
+        foreach ($r in @(Read-ForumThreadsFromChannelsJson -JsonText $channelsRaw)) { $rawRecords.Add($r) }
     }
 
     if ($ReleasesJsonPath) {
@@ -1208,6 +1319,17 @@ function Invoke-ForumThreadWatcher {
         [pscustomobject]@{ status = 'skipped'; reason = ''; alerts = @() }
     }
 
+    $checkedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+    $outreachRegistryPath = $OutreachRegistryPath
+    if (-not $outreachRegistryPath -and ($UsePqReleases -or @($ChannelsJsonPath).Count -gt 0)) {
+        try {
+            . (Join-Path $PSScriptRoot 'harness/portfolio/lib/paths.ps1')
+            $outreachRegistryPath = Join-Path (Get-PqRoot) 'outreach-registry.json'
+        } catch { $outreachRegistryPath = '' }
+    }
+    $outreachRecords = @(ConvertTo-FtwOutreachRecords -Items @($observed.ToArray()) -ObservedAt $checkedAt)
+    $outreachResult = Sync-FtwOutreachRegistry -Records $outreachRecords -RegistryPath $outreachRegistryPath -DryRun:$DryRun
+
     $previous = $null
     if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
         try {
@@ -1241,6 +1363,7 @@ function Invoke-ForumThreadWatcher {
     }
 
     $errorCount = @($obsArray | Where-Object { $_.state -eq 'error' }).Count
+    if ($outreachResult.error -or $outreachResult.rejected -gt 0) { $errorCount++ }
     $exitCode = if ($errorCount -gt 0) { 1 } else { 0 }
 
     return [pscustomobject]@{
@@ -1251,6 +1374,7 @@ function Invoke-ForumThreadWatcher {
         threadCount    = $obsArray.Count
         errorCount     = $errorCount
         gmail          = $gmailResult
+        outreachRegistry = $outreachResult
         changes        = @($cmp.changes)
         newGmailAlerts = @($cmp.newGmailAlerts)
         draftFiles     = @($draftFiles.ToArray())
@@ -1275,6 +1399,7 @@ function Format-ForumThreadWatcherOutput {
             threadCount    = $Result.threadCount
             errorCount     = $Result.errorCount
             gmail          = $Result.gmail
+            outreachRegistry = $Result.outreachRegistry
             changes        = $Result.changes
             newGmailAlerts = $Result.newGmailAlerts
             draftFiles     = $Result.draftFiles
@@ -1314,7 +1439,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         -LedgerPath $LedgerPath `
         -ReleasesJsonPath $ReleasesJsonPath `
         -UsePqReleases:$UsePqReleases `
+        -ChannelsJsonPath $ChannelsJsonPath `
         -StatePath $StatePath `
+        -OutreachRegistryPath $OutreachRegistryPath `
         -ChromeSnapshotPath $ChromeSnapshotPath `
         -CheckGmail:$CheckGmail `
         -GmailLookbackDays $GmailLookbackDays `

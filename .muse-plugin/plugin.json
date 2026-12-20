@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "sza",
   "displayName": "SZA canon",
-  "version": "2026.1219.3",
+  "version": "2026.1220.1",
   "description": "The SZA portfolio canon for Muse Code: the working skills, the hard invariants at session start, and the tool-call guards that apply there. Muse selects this manifest over .claude-plugin/plugin.json.",
   "compat": { "source": "native", "manifestDir": ".muse-plugin" },
   "capabilities": {
@@ -17,6 +17,7 @@
       { "id": "device-lease", "path": "skills/device-lease/SKILL.md", "enabledDefault": true },
       { "id": "feature-to-site", "path": "skills/feature-to-site/SKILL.md", "enabledDefault": true },
       { "id": "lab-run", "path": "skills/lab-run/SKILL.md", "enabledDefault": true },
+      { "id": "outreach-daily", "path": "skills/outreach-daily/SKILL.md", "enabledDefault": true },
       { "id": "portfolio-queue", "path": "skills/portfolio-queue/SKILL.md", "enabledDefault": true },
       { "id": "promote", "path": "skills/promote/SKILL.md", "enabledDefault": true },
       { "id": "release", "path": "skills/release/SKILL.md", "enabledDefault": true },

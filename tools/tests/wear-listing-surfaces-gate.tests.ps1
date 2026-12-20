@@ -26,6 +26,7 @@
 #  20. CANONR-0498: -Live when Play app lock is held with FileShare.None -> exits 2 without calling edits.insert.
 #  21. CANONR-0498: -Live when edits.listings.list throws -> exits 2, still calls edits.delete and frees lock.
 #  22. CANONR-0498: -Live guards - missing key file, invalid -ApplicationId, -Live + -ListingPath, ambiguous -ApplicationId across app+watchface -> exit 2.
+#  23. CANONR-0576: auto-discovery separates PLAY_LISTING_WATCHFACE*.md from PLAY_LISTING{,-*}.md inside publishing/play/listing and play/listing (locales=3 each -> exit 0).
 #
 # Touches: throwaway repositories under $env:TEMP (removed unless -KeepScratch).
 
@@ -557,6 +558,29 @@ Plain Wear OS companion app on your wrist.
         $r22c = Invoke-Gate -Root $c18 -Live -ListingPath @((Join-Path $c18 'docs/play/PLAY_LISTING.md'))
         $r22d = Invoke-Gate -Root $c17 -Live -ApplicationId 'com.example.onlyone'
         Assert-True ($r22a.ExitCode -eq 2 -and $r22b.ExitCode -eq 2 -and $r22c.ExitCode -eq 2 -and $r22d.ExitCode -eq 2) 'Case 22: -Live rejects missing key, invalid ApplicationId, -ListingPath conflict, and ambiguous multi-target ApplicationId' "a=$($r22a.ExitCode) b=$($r22b.ExitCode) c=$($r22c.ExitCode) d=$($r22d.ExitCode)"
+
+        # 23. CANONR-0576: publishing/play/listing and play/listing separate PLAY_LISTING_WATCHFACE*.md from PLAY_LISTING{,-*}.md
+        $c23 = Join-Path $scratchRoot 'case23'
+        Write-RepoFile $c23 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true -HasComplication $true)
+        Write-RepoFile $c23 'watchface/src/main/AndroidManifest.xml' (New-WearManifestXml -HasWatchFaceFormat $true -HasLauncher $false)
+        Write-RepoFile $c23 'publishing/play/listing/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nWear OS tile and complications.")
+        Write-RepoFile $c23 'publishing/play/listing/PLAY_LISTING-ru.md' (New-ListingMd -Full "На часах`nПлитка и усложнения Wear OS.")
+        Write-RepoFile $c23 'publishing/play/listing/PLAY_LISTING-uk.md' (New-ListingMd -Full "На годиннику`nПлитка та ускладнення Wear OS.")
+        Write-RepoFile $c23 'publishing/play/listing/PLAY_LISTING_WATCHFACE.md' (New-ListingMd -Full "Standalone digital watch face for Wear OS.")
+        Write-RepoFile $c23 'publishing/play/listing/PLAY_LISTING_WATCHFACE-ru.md' (New-ListingMd -Full "Отдельный цифровой циферблат для Wear OS.")
+        Write-RepoFile $c23 'publishing/play/listing/PLAY_LISTING_WATCHFACE-uk.md' (New-ListingMd -Full "Окремий цифровий циферблат для Wear OS.")
+        $r23 = Invoke-Gate -Root $c23
+        $t23App = @($r23.Data.targets | Where-Object { $_.TargetKind -eq 'app' })
+        $t23Wf = @($r23.Data.targets | Where-Object { $_.TargetKind -eq 'watchface' })
+        $c23b = Join-Path $scratchRoot 'case23b'
+        Write-RepoFile $c23b 'wear/src/main/AndroidManifest.xml' (New-WearManifestXml -HasTile $true)
+        Write-RepoFile $c23b 'watchface/src/main/AndroidManifest.xml' (New-WearManifestXml -HasWatchFaceFormat $true -HasLauncher $false)
+        Write-RepoFile $c23b 'play/listing/PLAY_LISTING.md' (New-ListingMd -Full "On your watch`nWear OS tile.")
+        Write-RepoFile $c23b 'play/listing/PLAY_LISTING_WATCHFACE.md' (New-ListingMd -Full "Standalone digital watch face for Wear OS.")
+        $r23b = Invoke-Gate -Root $c23b
+        $t23bApp = @($r23b.Data.targets | Where-Object { $_.TargetKind -eq 'app' })
+        $t23bWf = @($r23b.Data.targets | Where-Object { $_.TargetKind -eq 'watchface' })
+        Assert-True ($r23.ExitCode -eq 0 -and $t23App.Count -eq 1 -and $t23App[0].LocaleCount -eq 3 -and $t23Wf.Count -eq 1 -and $t23Wf[0].LocaleCount -eq 3 -and $r23b.ExitCode -eq 0 -and $t23bApp[0].LocaleCount -eq 1 -and $t23bWf[0].LocaleCount -eq 1) 'Case 23: auto-discovery separates PLAY_LISTING_WATCHFACE*.md in publishing/play/listing and play/listing' "a=$($r23.ExitCode)/app=$($t23App[0].LocaleCount)/wf=$($t23Wf[0].LocaleCount) b=$($r23b.ExitCode)"
     }
     finally {
         $env:SZA_PLAY_SERVICE_ACCOUNT_JSON = $savedPlayKey

@@ -79,6 +79,12 @@
 .PARAMETER RunRecordPath
     Optional path of the run record (default: daily-watch-run.json beside -PortfolioSummaryPath, else in the portfolio root).
 
+.PARAMETER OutreachRegistryPath
+    Optional path to the unified outreach registry JSON (OUTREACH-REGISTRY 0.1). Defaults to `<portfolioRoot>/outreach-registry.json` when available.
+
+.PARAMETER OutreachSourcesPath
+    Optional path to the portfolio outreach source declarations JSON.
+
 .PARAMETER SkipStoreWatch
     Skip the store reviews/ratings/crashes step.
 
@@ -131,6 +137,8 @@ param(
     [string] $ReportPath = '',
     [string] $PortfolioSummaryPath = '',
     [string] $RunRecordPath = '',
+    [string] $OutreachRegistryPath = '',
+    [string] $OutreachSourcesPath = '',
     [switch] $SkipStoreWatch,
     [switch] $SkipForumWatch,
     [switch] $SkipReleaseProbe,
@@ -507,6 +515,170 @@ $findings = @(Get-DwFindings -Console $console -Targets $targets -StoreItems $st
 $gaps = @(Get-DwGaps -Console $console -StoreItems $storeItems -ForumItems $forumItems -Probe $probe -StepErrors $stepErrors.ToArray())
 $behind = @(Get-DwBehind -Console $console -Targets $targets -Probe $probe -Flights $flights -Now $started)
 $changeLines = @($changeLines | Select-Object -Unique)
+
+function ConvertTo-DwOutreachRecords {
+    param(
+        [array] $StoreItems = @(),
+        [array] $ForumItems = @(),
+        [array] $Gaps = @(),
+        [string] $CheckedAt = ''
+    )
+    $obsAt = if ($CheckedAt -and $CheckedAt -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}') { $CheckedAt } else { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    $records = New-Object 'System.Collections.Generic.List[object]'
+
+    foreach ($item in @($StoreItems | Where-Object { $null -ne $_ })) {
+        $ch = [string](Get-DcProp $item 'channel' 'store')
+        if (-not $ch) { $ch = 'store' }
+        $prod = [string](Get-DcProp $item 'package' '')
+        if (-not $prod) { $prod = [string](Get-DcProp $item 'repo' 'portfolio') }
+        if (-not $prod) { $prod = 'portfolio' }
+        $itemStatus = [string](Get-DcProp $item 'status' 'ok')
+        $recState = if ($itemStatus -match 'access|401|403|denied|login') { 'access-restricted' } elseif ($itemStatus -match 'error|fail|unavailable|timeout') { 'unavailable' } else { 'discovered' }
+
+        $reviews = @(Get-DcProp $item 'unrepliedReviews' @())
+        if ($reviews.Count -gt 0) {
+            foreach ($rev in $reviews) {
+                $rid = [string](Get-DcProp $rev 'reviewId' '')
+                if (-not $rid) { $rid = [string](Get-DcProp $rev 'id' '') }
+                if (-not $rid) { $rid = [string](Get-DcProp $rev 'author' 'unknown') }
+                $records.Add([ordered]@{
+                    schema     = '1'
+                    kind       = 'review'
+                    sourceId   = [ordered]@{ platform = $ch; kind = 'review'; externalId = "${prod}:${rid}" }
+                    product    = $prod
+                    state      = $recState
+                    observedAt = $obsAt
+                    updatedAt  = $obsAt
+                    provenance = [ordered]@{ method = 'daily-watch'; actor = 'daily-watch.ps1' }
+                    title      = [string](Get-DcProp $rev 'author' 'Store review')
+                    text       = [string](Get-DcProp $rev 'text' '')
+                })
+            }
+        } elseif ($recState -in @('unavailable', 'access-restricted')) {
+            $records.Add([ordered]@{
+                schema     = '1'
+                kind       = 'review'
+                sourceId   = [ordered]@{ platform = $ch; kind = 'review'; externalId = "${prod}:store-watch" }
+                product    = $prod
+                state      = $recState
+                observedAt = $obsAt
+                updatedAt  = $obsAt
+                provenance = [ordered]@{ method = 'daily-watch'; actor = 'daily-watch.ps1' }
+                note       = [string](Get-DcProp $item 'error' $itemStatus)
+            })
+        }
+    }
+
+    foreach ($fi in @($ForumItems | Where-Object { $null -ne $_ })) {
+        $fid = [string](Get-DcProp $fi 'id' '')
+        if (-not $fid) { continue }
+        $fch = [string](Get-DcProp $fi 'platform' '')
+        if (-not $fch) { $fch = [string](Get-DcProp $fi 'channel' 'forum') }
+        $fprod = [string](Get-DcProp $fi 'product' '')
+        if (-not $fprod) { $fprod = [string](Get-DcProp $fi 'repo' 'portfolio') }
+        if (-not $fprod) { $fprod = 'portfolio' }
+        $fstatus = [string](Get-DcProp $fi 'status' 'ok')
+        $fstate = if ($fstatus -match 'access|401|403|denied|login') { 'access-restricted' } elseif ($fstatus -match 'error|fail|unavailable|timeout') { 'unavailable' } else { 'discovered' }
+        $records.Add([ordered]@{
+            schema     = '1'
+            kind       = 'forum-thread'
+            sourceId   = [ordered]@{ platform = $fch; kind = 'forum-thread'; externalId = $fid }
+            product    = $fprod
+            state      = $fstate
+            observedAt = $obsAt
+            updatedAt  = $obsAt
+            provenance = [ordered]@{ method = 'daily-watch'; actor = 'daily-watch.ps1' }
+            title      = [string](Get-DcProp $fi 'title' $fid)
+            url        = [string](Get-DcProp $fi 'url' '')
+        })
+    }
+
+    $gapIdx = 0
+    foreach ($g in @($Gaps | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })) {
+        $gapIdx++
+        $gText = [string]$g
+        $gState = if ($gText -match 'access|401|403|denied|login|sign-in') { 'access-restricted' } else { 'unavailable' }
+        $slug = ($gText.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+        if ($slug.Length -gt 48) { $slug = $slug.Substring(0, 48).Trim('-') }
+        if (-not $slug) { $slug = "gap-$gapIdx" }
+        $records.Add([ordered]@{
+            schema     = '1'
+            kind       = 'forum-thread'
+            sourceId   = [ordered]@{ platform = 'daily-watch'; kind = 'forum-thread'; externalId = "gap:${slug}" }
+            product    = 'portfolio'
+            state      = $gState
+            observedAt = $obsAt
+            updatedAt  = $obsAt
+            provenance = [ordered]@{ method = 'daily-watch'; actor = 'daily-watch.ps1' }
+            note       = $gText
+        })
+    }
+
+    return @($records.ToArray())
+}
+
+function Sync-DwOutreachRegistry {
+    param(
+        [array] $Records = @(),
+        [string] $RegistryPath = '',
+        [string] $SourcesPath = '',
+        [switch] $DryRun
+    )
+    if (-not $RegistryPath) {
+        return [ordered]@{ enabled = $false; path = ''; total = 0; merged = 0; rejected = 0; error = '' }
+    }
+    $storageLib = Join-Path $PSScriptRoot 'harness/outreach/_storage.ps1'
+    if (-not [IO.File]::Exists($storageLib)) {
+        return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = "Missing outreach storage library: $storageLib" }
+    }
+    try {
+        . $storageLib
+        $sources = $null
+        if ($SourcesPath) {
+            if (-not [IO.File]::Exists($SourcesPath)) {
+                return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = "Sources file not found: $SourcesPath" }
+            }
+            $sourcesRaw = Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 16
+            if ($sourcesRaw -is [System.Array]) { $sources = @($sourcesRaw) }
+            elseif ($null -ne (Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources')) { $sources = @(Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources') }
+            else { $sources = @($sourcesRaw) }
+        }
+
+        $store = Read-OutreachStore -Path $RegistryPath
+        $merged = 0
+        $rejected = 0
+        foreach ($rec in $Records) {
+            $res = Merge-OutreachRegistryRecord -Store $store -Record $rec -Sources $sources
+            if ($res.ok) { $merged++ } else { $rejected++ }
+        }
+        if (-not $DryRun) {
+            Write-OutreachStore -Store $store -Path $RegistryPath
+        }
+        $regSummary = Get-OutreachStoreSummary -Store $store
+        return [ordered]@{
+            enabled           = $true
+            path              = $RegistryPath
+            dryRun            = [bool]$DryRun
+            total             = $regSummary.totalRecords
+            merged            = $merged
+            rejected          = $rejected
+            unavailable       = $regSummary.unavailableCount
+            accessRestricted  = $regSummary.accessRestrictedCount
+            error             = ''
+        }
+    } catch {
+        return [ordered]@{ enabled = $true; path = $RegistryPath; total = 0; merged = 0; rejected = 0; error = $_.Exception.Message }
+    }
+}
+
+$effectiveRegistryPath = $OutreachRegistryPath
+if (-not $effectiveRegistryPath -and $pqRoot) { $effectiveRegistryPath = Join-Path $pqRoot 'outreach-registry.json' }
+$outreachRecords = @(ConvertTo-DwOutreachRecords -StoreItems $storeItems -ForumItems $forumItems -Gaps $gaps -CheckedAt $checkedAt)
+$outreachRegistryResult = Sync-DwOutreachRegistry -Records $outreachRecords -RegistryPath $effectiveRegistryPath -SourcesPath $OutreachSourcesPath -DryRun:$DryRun
+if ($outreachRegistryResult.error) {
+    $errorCount++
+    $stepErrors.Add("Outreach registry: $($outreachRegistryResult.error)")
+}
 $exitCode = if ($errorCount -gt 0) { 1 } else { 0 }
 $finished = Get-Date
 
@@ -562,6 +734,7 @@ $output = [pscustomobject]@{
     findings         = $findings
     notRead          = $gaps
     ledgerBehind     = $behind
+    outreachRegistry = $outreachRegistryResult
 }
 
 if ($Json) {

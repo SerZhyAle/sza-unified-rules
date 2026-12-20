@@ -47,6 +47,21 @@
 .PARAMETER ForumSnapshotPath
     Optional output: the snapshot file for tools/forum-thread-watcher.ps1.
 
+.PARAMETER ReleasesJsonPath
+    Optional pq releases -Json file ingested into the outreach registry.
+
+.PARAMETER PromoReportPath
+    Optional promo-weekly.md report (section 3 published topics) ingested into the outreach registry.
+
+.PARAMETER ChannelsJsonPath
+    Optional one or more RELEASE-LEDGER channels.json files ingested into the outreach registry.
+
+.PARAMETER OutreachRegistryPath
+    Optional output path for the unified OUTREACH-REGISTRY 0.1 JSON store.
+
+.PARAMETER OutreachSourcesPath
+    Optional JSON file with declared product outreach sources used to validate merged records.
+
 .PARAMETER Group
     Groups to read: play, microsoft, forums, mail (default: all).
 
@@ -79,6 +94,11 @@ param(
     [string] $ForumStatePath = '',
     [string] $StoreSnapshotPath = '',
     [string] $ForumSnapshotPath = '',
+    [string] $ReleasesJsonPath = '',
+    [string] $PromoReportPath = '',
+    [string[]] $ChannelsJsonPath = @(),
+    [string] $OutreachRegistryPath = '',
+    [string] $OutreachSourcesPath = '',
     [ValidateSet('play', 'microsoft', 'forums', 'mail')][string[]] $Group = @('play', 'microsoft', 'forums', 'mail'),
     [switch] $OnlyMissing,
     [string] $Model = 'sonnet',
@@ -153,14 +173,39 @@ foreach ($g in $script:DcGroupNames) {
     }
     Write-DcJson -Path $StatePath -Value ([ordered]@{ schema = 1; checkedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK', [Globalization.CultureInfo]::InvariantCulture); groups = $all })
 }
-if ($DryRun) { exit 0 }
+if ($DryRun) {
+    if ($OutreachRegistryPath) {
+        $releasesDry = if ($ReleasesJsonPath) { Read-DcJson $ReleasesJsonPath } else { $null }
+        $promoDry = if ($PromoReportPath -and (Test-Path -LiteralPath $PromoReportPath -PathType Leaf)) { @(Get-Content -LiteralPath $PromoReportPath -Encoding UTF8) } else { @() }
+        $channelsDry = @($ChannelsJsonPath | Where-Object { $_ } | ForEach-Object { Read-DcJson $_ } | Where-Object { $null -ne $_ })
+        $dryRecs = @(ConvertTo-DcOutreachRecords -Groups $null -Targets $targets -ReleasesData $releasesDry -PromoLines $promoDry -ChannelsDataList $channelsDry -ObservedAt $now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture))
+        $dryRes = Sync-DcOutreachRegistry -Records $dryRecs -RegistryPath $OutreachRegistryPath -SourcesPath $OutreachSourcesPath -DryRun
+        if ($Json) { ([ordered]@{ dryRun = $true; outreachRegistry = $dryRes }) | ConvertTo-Json -Depth 6 }
+        else { Write-Output ("outreach   dry-run  merged={0} rejected={1} total={2}" -f $dryRes.merged, $dryRes.rejected, $dryRes.total) }
+    }
+    exit 0
+}
 if ($StoreSnapshotPath) { Write-DcJson -Path $StoreSnapshotPath -Value (ConvertTo-DcStoreSnapshot -Groups $groups -Targets $targets) }
 if ($ForumSnapshotPath) { Write-DcJson -Path $ForumSnapshotPath -Value (ConvertTo-DcForumSnapshot -Groups $groups) }
 
+$outreachResult = $null
+if ($OutreachRegistryPath) {
+    $releasesData = if ($ReleasesJsonPath) { Read-DcJson $ReleasesJsonPath } else { $null }
+    $promoLines = if ($PromoReportPath -and (Test-Path -LiteralPath $PromoReportPath -PathType Leaf)) { @(Get-Content -LiteralPath $PromoReportPath -Encoding UTF8) } else { @() }
+    $channelsDataList = @($ChannelsJsonPath | Where-Object { $_ } | ForEach-Object { Read-DcJson $_ } | Where-Object { $null -ne $_ })
+    $outreachRecs = @(ConvertTo-DcOutreachRecords -Groups $groups -Targets $targets -ReleasesData $releasesData -PromoLines $promoLines -ChannelsDataList $channelsDataList -ObservedAt (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture))
+    $outreachResult = Sync-DcOutreachRegistry -Records $outreachRecs -RegistryPath $OutreachRegistryPath -SourcesPath $OutreachSourcesPath
+}
+
 $bad = @($groups.Keys | Where-Object { $Group -ccontains $_ -and [string]$groups[$_].status -cne 'ok' })
+$outreachFailed = ($null -ne $outreachResult -and ($outreachResult.error -or $outreachResult.rejected -gt 0))
 $summary = [ordered]@{ checkedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK', [Globalization.CultureInfo]::InvariantCulture); groups = [ordered]@{} }
 foreach ($k in $groups.Keys) { $x = $groups[$k]; $summary.groups[$k] = [ordered]@{ status = $x.status; reason = $x.reason; seconds = $x.seconds; costUsd = $x.costUsd; dataAt = $x.dataAt } }
+if ($null -ne $outreachResult) { $summary['outreachRegistry'] = $outreachResult }
 if ($Json) { $summary | ConvertTo-Json -Depth 6 }
-else { foreach ($k in $groups.Keys) { $x = $groups[$k]; Write-Output ("{0,-10} {1,-8} {2,4} s  {3:0.00} USD  {4}" -f $k, $x.status, $x.seconds, [double]$x.costUsd, $x.reason) } }
-if ($bad.Count -gt 0) { exit 1 }
+else {
+    foreach ($k in $groups.Keys) { $x = $groups[$k]; Write-Output ("{0,-10} {1,-8} {2,4} s  {3:0.00} USD  {4}" -f $k, $x.status, $x.seconds, [double]$x.costUsd, $x.reason) }
+    if ($null -ne $outreachResult) { Write-Output ("outreach   {0,-8} merged={1} rejected={2} total={3} {4}" -f $(if ($outreachFailed) { 'failed' } else { 'ok' }), $outreachResult.merged, $outreachResult.rejected, $outreachResult.total, $outreachResult.error) }
+}
+if ($bad.Count -gt 0 -or $outreachFailed) { exit 1 }
 exit 0

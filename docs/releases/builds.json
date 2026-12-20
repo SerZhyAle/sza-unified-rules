@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1219.3",
-      "builtAt": "2026-12-19T23:29:04+01:00",
-      "note": "CANONR-0563..0575: 0-100 ticket grade, checked plan steps, small tickets"
+      "version": "2026.1220.1",
+      "builtAt": "2026-12-20T15:25:07+01:00",
+      "note": "CANONR-0562, CANONR-0573, CANONR-0576, CANONR-0577, CANONR-0578, CANONR-0579, CANONR-0580, CANONR-0581, CANONR-0582, CANONR-0583, CANONR-0584, CANONR-0585, CANONR-0586, CANONR-0587, CANONR-0588, CANONR-0589, CANONR-0590, CANONR-0591, CANONR-0592, CANONR-0593, CANONR-0594, CANONR-0595, CANONR-0596, CANONR-0597, CANONR-0598, CANONR-0599: 100-point complexity scale and incremental tactical steps"
     }
   ]
 }

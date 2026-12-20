@@ -642,7 +642,7 @@ Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and 
 
 | Provider (plan) | Light (grades 0-39) | Medium (grades 40-69) | Hard (grades 70-100) | Not used |
 |---|---|---|---|---|
-| Codex (ChatGPT Plus) | `gpt-6-luna` - fast and affordable, for easier tasks | `gpt-6.1-terra` - efficient, the record's model | `gpt-6.2-sol`; `gpt-6.1-sol` until the CLI is newer than 0.165 | `gpt-6.2-astra`, `gpt-6-astra` |
+| Codex (ChatGPT Plus) | `gpt-6-luna` (0-24), `gpt-6.1-terra` (25-39) | `gpt-6.1-terra` (40-49) - efficient, the record's model | - | `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6-astra` - the owner's order of 2026-12-20: they burn the plan's window unpredictably |
 | Gemini (Google AI Ultra) | `gemini-helium-medium/high` (`gemini`, 0-29), `gemini-4-neon-low` (`gemini`, 30-39), `claude-sonnet-5-5-*` (`gemini-claude`, 0-39) | `gemini-4-neon-medium/high` (`gemini`, 40-59), `gemini-pro-orchestrator-neon` (`gemini`, 60-69), `claude-sonnet-5-5-*` (`gemini-claude`, 40-59), `claude-opus-5-5-low` (`gemini-claude`, 60-69) | `gemini-pro-orchestrator-neon` (`gemini`, 70-89), `gemini-pro-orchestrator` (`gemini`, 90-100), `claude-opus-5-5-*` (`gemini-claude`, 70-100) | `gemini-4-argon-*`, `gpt-oss-120b-medium` |
 | z.ai (GLM Coding plan) | `glm-5.3-flash` - weaker, nearly free to the owner | `glm-5.3` - the record's model | - | `glm-5.4` - withdrawn by the owner on 2026-11-27: one or two requests spent the plan's 5-hour window |
 
@@ -657,15 +657,14 @@ default level and maps `xhigh`, `max` and `ultra` to it (docs.z.ai/devpack/lates
 Codex answers `codex debug models` with the catalog of its own client version: 0.165 lists `gpt-6.1-terra`, `gpt-6.1-sol`,
 `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and the `gpt-5.6-*` family, while the VS Code extension's 0.169 also lists
 `gpt-6.2-sol` and `gpt-6.2-astra`. A pass with `--model gpt-6.2-sol` on 0.165 ends with `The 'gpt-6.2-sol' model is not
-supported when using Codex with a ChatGPT account` (checked 2026-11-19), so the Hard row stays on `gpt-6.1-sol` until
-`npm install -g @openai/codex` brings the CLI to 0.169 or later. `agy models` lists `gemini-4-neon-*`, `gemini-4-argon-*`,
+supported when using Codex with a ChatGPT account` (checked 2026-11-19). `agy models` lists `gemini-4-neon-*`, `gemini-4-argon-*`,
 `gemini-4-hydrogen-*`, `gemini-4-carbon-*`, `gemini-pro-orchestrator*`, `gemini-3.8-flash-*`, `claude-opus-5-5-*`,
 `claude-sonnet-5-5-*` and `gpt-oss-120b-medium` for this account; one-word probes answered on `gemini-4-neon-low`,
 `gemini-4-hydrogen-low` and `gemini-pro-orchestrator-neon`. `agy` 1.6.1 also lists
 `gemini-helium-low/medium/high/xhigh` (checked 2026-12-19). The owner's registry gives each grade
 its own step - the model and its effort rise inside a band, so 75 is Opus at `medium` and 95 is Opus at `max` with the
-`ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 69: the Hard
-row stays out of them.
+`ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 49: it takes
+no hard grade.
 
 The z.ai pattern follows z.ai's error code list (1308, 1310, 1316-1321 `Usage limit reached` / `Limit Exhausted`, 1113
 `Insufficient balance`, 1302 `Rate limit reached`); its observed limit message and reset time are recognized with the

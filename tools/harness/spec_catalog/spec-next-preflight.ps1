@@ -523,8 +523,13 @@ foreach ($cand in $rankedLive) {
 if ($selected -and -not $RankProjection) {
     # status mismatch (file frontmatter vs catalog) - skill resolves via update.ps1
     $fileStatus = $null
-    if ($selected.frontmatter -and ($selected.frontmatter.PSObject.Properties.Name -contains 'Status')) {
-        $fileStatus = $selected.frontmatter.Status
+    if ($selected.frontmatter) {
+        if ($selected.frontmatter -is [System.Collections.IDictionary]) {
+            if ($selected.frontmatter.Contains('Status')) { $fileStatus = $selected.frontmatter['Status'] }
+        } else {
+            $statusProp = $selected.frontmatter.PSObject.Properties['Status']
+            if ($statusProp) { $fileStatus = $statusProp.Value }
+        }
     }
     $mismatch = $null
     if ($fileStatus -and $fileStatus -ne $selected.status) {

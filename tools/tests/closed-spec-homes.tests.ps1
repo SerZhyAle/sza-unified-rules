@@ -306,8 +306,11 @@ try {
 
         Test-PqDoctorRepo $repoEntry $docOut $canonInfo $null $fakeVal
         $homeWarn = @($docOut | Where-Object { $_ -cmatch '^WARN r5 spec-homes - ' })
+        $homeNote = @($docOut | Where-Object { $_ -cmatch '^NOTE r5 spec-homes - ' })
         Assert-Equal $homeWarn.Count 1 "expected single spec-homes WARN: $($docOut -join ' | ')"
-        Assert-That ($homeWarn[0] -match 'TEST-0041' -and $homeWarn[0] -match 'TEST-0043_arch-stray' -and $homeWarn[0] -match 'TEST-0042.*relinkable' -and $homeWarn[0] -match 'TEST-0044.*relinkable' -and $homeWarn[0] -match 'TEST-0045' -and $homeWarn[0] -match 'reconcile-spec-homes\.ps1 -Apply') "unexpected WARN text: $($homeWarn[0])"
+        Assert-That ($homeWarn[0] -match 'TEST-0041' -and $homeWarn[0] -match 'TEST-0043_arch-stray' -and $homeWarn[0] -match 'TEST-0042.*relinkable' -and $homeWarn[0] -match 'TEST-0044.*relinkable' -and $homeWarn[0] -notmatch 'TEST-0045' -and $homeWarn[0] -match 'reconcile-spec-homes\.ps1 -Apply') "unexpected WARN text: $($homeWarn[0])"
+        Assert-Equal $homeNote.Count 1 "expected single spec-homes NOTE for archived missing row: $($docOut -join ' | ')"
+        Assert-That ($homeNote[0] -match 'TEST-0045' -and $homeNote[0] -notmatch 'reconcile-spec-homes') "unexpected NOTE text: $($homeNote[0])"
         Assert-That (Test-Rel $r5 'PLAN/TEST-0041_impl-root.md') 'pq doctor modified disk'
         Assert-That (Test-Rel $r5 'PLAN/TEST-0043_arch-stray') 'pq doctor moved folder'
 
@@ -322,16 +325,32 @@ try {
         Assert-That (-not (Test-Rel $r5 'PLAN/TEST-0044_arch-relink') -and (Test-Rel $r5 'PLAN/DONE/TEST-0044_arch-relink')) 'TEST-0044 folder not moved'
         Assert-That ((Test-Rel $r5 'PLAN/TEST-0046_collide.md') -and ([IO.File]::ReadAllText((Join-Path $r5 'PLAN\DONE\TEST-0046_collide\keep.txt')) -ceq 'existing')) 'collision corrupted destination'
 
-        # Verify zero spec-homes warnings once remaining blockers (missing TEST-0045, collision TEST-0046) are resolved
-        New-TestSpec $r5 'PLAN/DONE/TEST-0045_arch-missing.md' 'TEST-0045' 'Archived' @()
+        # Verify only archived missing TEST-0045 -> 0 WARN and 1 NOTE (CANONR-0583)
         Move-Item -LiteralPath (Join-Path $r5 'PLAN\TEST-0046_collide.md') -Destination (Join-Path $r5 'PLAN\DONE\TEST-0046_collide.md') -Force
         Remove-Item -LiteralPath (Join-Path $r5 'PLAN\TEST-0046_collide') -Recurse -Force
         $rowsClean = ([IO.File]::ReadAllText((Join-Path $r5 'PLAN\spec-catalog.jsonl'))).Replace('PLAN/TEST-0046_collide.md', 'PLAN/DONE/TEST-0046_collide.md')
         Write-Utf8 (Join-Path $r5 'PLAN\spec-catalog.jsonl') $rowsClean
 
+        $docArchOnly = [Collections.Generic.List[string]]::new()
+        Test-PqDoctorRepo $repoEntry $docArchOnly $canonInfo $null $fakeVal
+        Assert-Equal (@($docArchOnly | Where-Object { $_ -cmatch '^WARN r5 spec-homes - ' }).Count) 0 "spec-homes WARN remained for archived missing row only: $($docArchOnly -join ' | ')"
+        Assert-Equal (@($docArchOnly | Where-Object { $_ -cmatch '^NOTE r5 spec-homes - ' -and $_ -match 'TEST-0045' }).Count) 1 "expected NOTE for archived missing TEST-0045: $($docArchOnly -join ' | ')"
+
+        # Verify non-Archived non-relinkable missing row stays WARN without reconcile heal (CANONR-0583)
+        Write-Utf8 (Join-Path $r5 'PLAN\spec-catalog.jsonl') ($rowsClean + (New-RowJson -Id 'TEST-0047' -Name 'open-missing' -Status 'Draft' -File 'PLAN/TEST-0047_open-missing.md') + "`n")
+        $docOpenMiss = [Collections.Generic.List[string]]::new()
+        Test-PqDoctorRepo $repoEntry $docOpenMiss $canonInfo $null $fakeVal
+        $openMissWarn = @($docOpenMiss | Where-Object { $_ -cmatch '^WARN r5 spec-homes - ' })
+        Assert-Equal $openMissWarn.Count 1 "expected single WARN for non-archived missing row: $($docOpenMiss -join ' | ')"
+        Assert-That ($openMissWarn[0] -match 'TEST-0047' -and $openMissWarn[0] -notmatch 'reconcile-spec-homes') "unexpected WARN for non-relinkable missing row: $($openMissWarn[0])"
+
+        # Restore clean state and verify zero spec-homes warnings and zero notes once TEST-0045 exists
+        Write-Utf8 (Join-Path $r5 'PLAN\spec-catalog.jsonl') $rowsClean
+        New-TestSpec $r5 'PLAN/DONE/TEST-0045_arch-missing.md' 'TEST-0045' 'Archived' @()
         $docAfter = [Collections.Generic.List[string]]::new()
         Test-PqDoctorRepo $repoEntry $docAfter $canonInfo $null $fakeVal
         Assert-Equal (@($docAfter | Where-Object { $_ -cmatch '^WARN r5 spec-homes - ' }).Count) 0 "spec-homes WARN remained after healing: $($docAfter -join ' | ')"
+        Assert-Equal (@($docAfter | Where-Object { $_ -cmatch '^NOTE r5 spec-homes - ' }).Count) 0 "spec-homes NOTE remained after healing: $($docAfter -join ' | ')"
     }
 }
 finally {
