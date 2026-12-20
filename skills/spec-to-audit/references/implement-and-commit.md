@@ -17,7 +17,7 @@ Whichever pass enters `BlockQuestions` writes the fixed question block into the 
 
 Rules for the block:
 - Heading uses the date written: `### Questions (v1, <yyyy-MM-dd>)`.
-- One `- Q: <question>?` line per owner decision, followed by 2 to 4 option lines indented two spaces (`  - <option> - <one-line consequence>`), the first option suffixed ` (recommended)`.
+- One `- Q: <question>?` line per genuine owner decision, followed by 2 to 4 genuinely defensible option lines indented two spaces (`  - <option> - <one-line consequence>`), the strongest option suffixed ` (recommended)`. Never invent weak or filler options just to reach 2 choices: if one researched reversible option clearly dominates (and no `AI_USAGE.md` §1 hard stop applies), delete the `Q:` and take it silently under `### Assumed` instead.
 - One `- DO: <action>` line per pre-implementation owner action, with no option lines; also list `- **DO:** <action>` under `### 3.3 Owner inputs (Approval gate)` and `DO: <action>` in `statusNote`.
 - The block-note gate refuses a `BlockQuestions` `statusNote` carrying neither a literal `Q: ..?` nor `DO: <action>`.
 - Append a newer block rather than replacing an older one, and leave unrecognised lines inside an existing block untouched.

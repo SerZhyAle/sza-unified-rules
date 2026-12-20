@@ -20,27 +20,32 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
 - **Don't ask what the architecture already answers.** If a convention, flavor hierarchy, or contract
   decides the question, research it and recommend - don't kick it back to the owner. Reserve questions
   for the owner-owned decisions listed in the next bullet.
-- **Every pass takes the recommended answer instead of asking** - attended or unattended (S0039 for the
-  queue, S0153 for every session). A choice that is reversible inside the ticket is researched and then
-  taken: first the repository (its rules file, code, docs, tickets), then the canon and the contracts
-  catalog, then official documentation online; the most obvious answer that research supports is the
-  recommendation. The agent then proves its own work on the cheapest rung that matches the risk, inside the
-  5 s line ([TESTING_AND_QA.md](TESTING_AND_QA.md) §2), and goes on. Each assumption is recorded in the
-  ticket under `### Assumed (unattended, <date>)` or `### Assumed (attended, <date>)` with the alternative
+- **Every pass takes the optimal recommended answer silently instead of asking** - attended or unattended
+  (S0039 for the queue, S0153 for every session, owner order 2026-12-20). A choice that is reversible inside
+  the ticket is researched and then taken: first the repository (its rules file, code, docs, tickets), then
+  the canon and the contracts catalog, then official documentation online; the most obvious answer that
+  research supports is the optimal choice. When one option clearly dominates, take it silently - never park
+  the ticket in `BlockQuestions`, never ask for confirmation, and never offer weak or filler alternatives to
+  pad a menu. Routine engineering choices (matching the requested OS `minSdk`, reusing an existing
+  configuration, variant or flavor shape, defaults, flags, placement following repo conventions) are **not**
+  owner-only scope questions. The agent then proves its own work on the cheapest rung that matches the risk,
+  inside the 5 s line ([TESTING_AND_QA.md](TESTING_AND_QA.md) §2), and goes on. Each assumption is recorded in
+  the ticket under `### Assumed (unattended, <date>)` or `### Assumed (attended, <date>)` with the alternative
   it was weighed against and "owner may overrule", and named in one line of the final report, so the owner
   comes back for the rare exception instead of answering the common case (measured in S0039: 21% of
   unattended passes ended in `BlockQuestions`, and in 38 quiz sittings the owner took the first option in
   89% of the answers). In a pass only these stay questions: one-way and outward steps (publish, release, store
-  submit), contract changes, scope, money, facts only the owner knows, and owner actions that must happen
-  before implementation; which Block status fits a wait and what its note carries is
-  [DEVELOPMENT.md](DEVELOPMENT.md) §8. A slow run is never asked about either: it is a release item, not a
-  question.
-- **Where there is a recommendation, apply it and say so** (owner order of 2026-11-26). This covers the
-  sittings that collect decisions - a quiz of waiting tickets, a contract consolidation round
-  ([CONTRACTS.md](CONTRACTS.md) §4). A question or proposal with a recommended answer is not asked: the answer
-  is applied, written into its record and listed in the report as **applied by recommendation**, with the
-  alternative and "owner may overrule". Asked are the questions with no recommendation, and those whose
-  recommended answer would:
+  submit), unapproved contract changes, product scope (adding or removing whole user-facing features or
+  reversing an explicit product decision), money, secrets or facts only the owner knows, genuine trade-offs
+  with no clearly dominant option, and owner actions that must happen before implementation; which Block status
+  fits a wait and what its note carries is [DEVELOPMENT.md](DEVELOPMENT.md) §8. A slow run is never asked about
+  either: it is a release item, not a question.
+- **Where there is a clear optimal recommendation, apply it silently** (owner orders of 2026-11-26 and
+  2026-12-20). This covers the sittings that collect decisions - a quiz of waiting tickets, a contract
+  consolidation round ([CONTRACTS.md](CONTRACTS.md) §4). A question or proposal with an optimal recommended
+  answer is not asked and gets no confirmation prompt or filler alternatives: the answer is applied, written
+  into its record and listed in the report as **applied by recommendation**, with the alternative and "owner
+  may overrule". Asked are only genuine forks with no dominant option, and those whose recommended answer would:
   - take a one-way or outward step (publish, release, tag, store submit, sending or deleting something outside
     the repository's own work);
   - spend money;

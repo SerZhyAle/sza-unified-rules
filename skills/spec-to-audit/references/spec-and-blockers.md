@@ -11,11 +11,12 @@ Reference for the [spec-to-audit](../SKILL.md) skill (Stage 1 and Unattended pas
 
 ## Researched recommendations (`### Assumed`)
 
-In every pass, attended or unattended (S0153), resolve every user-facing placement, visibility, or fallback decision by research rather than guessing or asking:
-- Search the repository, the canon, the contracts catalog, and official documentation online; take the most obvious answer they support.
+In every pass, attended or unattended (S0153, owner order 2026-12-20), resolve every reversible engineering, placement, visibility, or fallback decision confidently by research rather than guessing or asking:
+- Search the repository, the canon, the contracts catalog, and official documentation online; when one option is clearly optimal, take it silently and proceed.
+- Never pad a decision with weak or filler alternatives, and never punt routine engineering choices (matching the requested OS `minSdk`, reusing an existing configuration, variant or flavor shape, defaults, flags) to `BlockQuestions` as "scope".
 - Record each reversible choice inside the ticket under `### Assumed (unattended, <date>)` or `### Assumed (attended, <date>)` naming the alternative it was weighed against and "owner may overrule".
 - Name each assumption in one line of the final report and continue.
-- Reserve owner decisions (`BlockQuestions`) for one-way and outward steps (publish, release, store submit), contract changes, scope, money, facts only the owner knows, and pre-implementation owner actions on a device, at the desk, or in an outside console account.
+- Reserve owner decisions (`BlockQuestions`) for one-way and outward steps (publish, release, store submit), unapproved contract changes, product scope (adding/removing whole user-facing features or reversing an explicit product decision), money, secrets or facts only the owner knows, genuine trade-offs with no dominant option, and pre-implementation owner actions on a device, at the desk, or in an outside console account.
 
 ## Blocking statuses and cross-repository waits
 

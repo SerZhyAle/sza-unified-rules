@@ -184,6 +184,6 @@ owns it, and the next step if there is one. A ticket left at `Implemented` with 
 - Take a second ticket: when this one ends, it stops. The next one is `/spec-next` or `pq`. A bare project key is one
   ticket too, never the project's queue.
 - Fall back to a same-numbered ticket of the current project when a `<key>:<id>` lookup fails or is ambiguous.
-- Answer an owner question itself - a ticket that needs the owner's call goes to `BlockQuestions` and stops.
+- Answer a genuine owner-only question itself (one-way/outward step, money, secret/owner-only fact, hard invariant, unapproved contract change, or non-obvious trade-off) - those go to `BlockQuestions` and stop; when one researched reversible option clearly dominates, take it silently under `### Assumed` and continue.
 - Tag, publish, release, commit or push unless the project's own rules and the owner's request say to commit.
 - Edit `spec-catalog.jsonl` or the queue files by hand.

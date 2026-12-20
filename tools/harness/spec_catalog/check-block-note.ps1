@@ -149,11 +149,12 @@ if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q
     Write-Output ("  update.ps1 -Id {0} -Status BlockQuestions -StatusNote 'DO: <pre-implementation owner action>'" -f $Id)
     Write-Output ("  update.ps1 -Id {0} -Status BlockQuestions -StatusNote 'APPROVE: <proposed specification summary>'" -f $Id)
     Write-Output ""
-    Write-Output "A question the pass could answer itself with a researched, reversible recommendation"
-    Write-Output "was not for the owner at all: take the recommendation and record it under"
-    Write-Output "'### Assumed (unattended, <date>)' in the ticket, with the alternative and 'owner may"
-    Write-Output "overrule' (S0039). Questions stay for one-way and outward steps, contract changes,"
-    Write-Output "scope, money, and facts only the owner knows."
+    Write-Output "A question with a clearly optimal researched, reversible option was not for the owner:"
+    Write-Output "take it silently and record it under '### Assumed (unattended, <date>)' in the ticket,"
+    Write-Output "with the alternative and 'owner may overrule' (S0039). Never emit filler alternatives"
+    Write-Output "or park routine engineering choices (minSdk, variant shape, defaults, existing config)"
+    Write-Output "in BlockQuestions. Reserve Q: for one-way/outward steps, unapproved contract changes,"
+    Write-Output "product scope, money, secrets/owner-only facts, or genuine trade-offs with no dominant option."
     exit 1
 }
 

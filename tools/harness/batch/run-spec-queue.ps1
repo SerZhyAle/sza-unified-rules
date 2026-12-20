@@ -1819,7 +1819,7 @@ while ($true) {
         $gradeAsk = if ($isClaudeChild -and $ModelPolicy -eq 'shape' -and -not $childComplexity) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
-        $finalAsk = 'Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
+        $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
         $tailAsk = @($gradeAsk, $splitAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($optIn -or $tailAsk) {
             # A template that names the flag says the CLI takes it; otherwise the CLI's own --help does.

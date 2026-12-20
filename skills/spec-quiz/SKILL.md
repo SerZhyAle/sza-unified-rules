@@ -147,21 +147,13 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   `### Assumed (unattended, <date>)` and `### Assumed (attended, <date>)` blocks and its earlier
   `applied by recommendation` decision lines read out of the spec file and printed: date, decision, what was taken,
   the alternative (Quiz mode step 2). Without the flag they are not raised.
-- **Apply the recommendation first.** Every question that has a recommended answer is applied, not asked, unless
-  [AI_USAGE.md](../../rules/AI_USAGE.md) section 1 keeps it a question: a one-way or outward step, money, a fact
-  only the owner has, a break of a hard invariant or of a recorded owner decision (the project's `CLAUDE.md`
-  "Owner decisions" included), or a shared-contract amendment outside a consolidation round. Print one table before
-  the first status move, headed **applied by recommendation**: `<key>:<id>`, question, applied answer, alternative,
-  consequence. No confirmation is asked about it. `DO:` actions and `APPROVE:` proposals are never closed by recommendation.
+- **Apply the optimal recommendation silently.** Every question that has a clearly optimal recommended answer is applied silently, not asked and never confirmed, unless [AI_USAGE.md](../../rules/AI_USAGE.md) section 1 keeps it a question: a one-way or outward step, money, a secret or fact only the owner has, a break of a hard invariant or of a recorded owner decision (the project's `CLAUDE.md` "Owner decisions" included), or a shared-contract amendment outside a consolidation round. Never ask a rubber-stamp confirmation or offer weak filler options around an obvious choice. Print one compact table before the first status move, headed **applied by recommendation**: `<key>:<id>`, question, applied answer, alternative, consequence. No confirmation is asked about it. `DO:` actions and `APPROVE:` proposals are never closed by recommendation.
 - **Overrule.** The owner may overrule an applied or assumed entry at any time - in the sitting, in chat later, or
   through `--assumed`: the entry is marked `overruled <date>: <the owner's answer in quotes>` in place, the owner's
   value is written into the owner input or research item it settled, and where a pass already built on it - the
   ticket at `Implemented` or beyond - the rework is captured with the project's capture tool and reported as
   `parked: <id>`. Unoverruled entries stay as they are.
-- **Ask what is left with `AskUserQuestion`, in Russian** (chat language): a question with no recommendation, one
-  that section 1 keeps a question, every `DO:` action, and every `APPROVE:` proposal. A `header` of at most 12 characters, a specific question
-  ending in `?`, 2-4 options, one line of consequence in each option's description, and a recommendation, where
-  there is one, **first** with `(Рекомендуется)` appended. For a pre-implementation `- **DO:** <action>` line
+- **Ask only genuine remaining forks with `AskUserQuestion`, in Russian** (chat language): a question with no clearly optimal recommendation, one that section 1 keeps a question, every `DO:` action, and every `APPROVE:` proposal. A `header` of at most 12 characters, a specific question ending in `?`, 2-4 genuinely defensible options (no weak or filler foils), one line of consequence in each option's description, and a recommendation, where there is one, **first** with `(Рекомендуется)` appended. For a pre-implementation `- **DO:** <action>` line
   (device, desk, or outside console account action that precedes implementation, S0042), show the `DO:` line to the
   owner and take the result (done + observed value/output, or fallback/skip) as the owner input. For an `APPROVE:`
   proposal (`TASK-FLOW` 0.64), print a compact 4-line card (what it is, who benefits, rough cost/risk, open choices)

@@ -31,17 +31,20 @@ any project and carries the mechanics; the procedure below is its authority.
    ticket. A block that is missing, stale, of another version, malformed or already answered is not read:
    research exactly as below and leave the old block where it stands. Whatever the architecture, the code, a contract or a decision
    already recorded settles is **not asked**: fill it in and list it in the report as *resolved without
-   asking*, with what settled it ([AI_USAGE.md](../../../rules/AI_USAGE.md) §1). Only a genuine decision -
-   scope, product intent, priority, wording, platform reach, build versus buy - or a pre-implementation
-   owner `DO:` action (device, desk, or outside console account step) or a pending specification approval (`APPROVE:`) goes on to step 4. In the
-   reference sitting this settled 5 of 20 decision points without a word to the owner. Nothing left to
-   decide -> write the fills and go to step 6.
-4. **Apply the recommendation; ask the rest (and present `DO:` and `APPROVE:` items).** A question with a recommended answer
-   is applied, not asked, and listed as **applied by recommendation** with the alternative, which the owner may
-   overrule at any time. [AI_USAGE.md](../../../rules/AI_USAGE.md) §1 names what stays a question although a
-   recommendation exists; a recommendation that collides with the owner's own standing rules is one of them. What
-   is asked is multiple choice: each question specific, 2-4 options, each with its one-line consequence, a
-   recommendation, where there is one, **listed first** and marked recommended. For a `- **DO:** <action>` item,
+   asking*, with what settled it ([AI_USAGE.md](../../../rules/AI_USAGE.md) §1). Routine engineering
+   choices (`minSdk` matching the requested OS, reusing existing config, variant shape, defaults) are not
+   owner questions either: take the optimal researched option silently. Only a genuine product decision
+   with no dominant option - product scope, product intent, priority, wording, platform reach, build versus
+   buy - or a pre-implementation owner `DO:` action (device, desk, or outside console account step) or a
+   pending specification approval (`APPROVE:`) goes on to step 4. In the reference sitting this settled 5 of
+   20 decision points without a word to the owner. Nothing left to decide -> write the fills and go to step 6.
+4. **Apply the optimal recommendation silently; ask only real forks (and present `DO:` and `APPROVE:` items).** A question with a clearly optimal recommended answer
+   is applied silently, never asked and never confirmed, and listed as **applied by recommendation** with the
+   alternative, which the owner may overrule at any time. [AI_USAGE.md](../../../rules/AI_USAGE.md) §1 names
+   what stays a question although a recommendation exists; a recommendation that collides with the owner's own
+   standing rules is one of them. What is asked is multiple choice: each question specific, 2-4 genuinely
+   defensible options (never weak or filler alternatives to pad the menu), each with its one-line consequence,
+   a recommendation, where there is one, **listed first** and marked recommended. For a `- **DO:** <action>` item,
    show the exact action line to the owner and take the result (completed with the observed output/value,
    or an alternative/skip decision) as the owner input (S0042); no recommendation closes it. When a `DO:` is settled
    as "the agent does it" (browser, console, desk, or device work), execute it in the same sitting before marking
