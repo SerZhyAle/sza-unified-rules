@@ -33,6 +33,7 @@
 #   reports        reports
 #   cmdTimings     cmd-timings.jsonl (CANONR-0429: top-level ticket command self-timings)
 #   ownPrograms    own-programs-adoption.json (CANONR-0485: dated snapshot written by count-own-programs.py)
+#   crossAudit     run\cross-audit.json (TASK-FLOW 0.74 section 50 item A: cross-model audit state store)
 
 function ConvertTo-PqFullPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -146,6 +147,7 @@ function Get-PqPath {
         'reports' { 'reports' }
         'cmdTimings' { 'cmd-timings.jsonl' }
         'ownPrograms' { 'own-programs-adoption.json' }
+        'crossAudit' { Join-Path 'run' 'cross-audit.json' }
         default { throw "PqPathUnknownKind: $Kind" }
     }
     return (Join-Path $root $rel)

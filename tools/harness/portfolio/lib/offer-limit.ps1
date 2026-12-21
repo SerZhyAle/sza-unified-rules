@@ -25,8 +25,8 @@ $script:PqQuarantineNoProgressCount = 3
 $script:PqQuarantineUnmovedMinutes = 90
 # The grace of rule 24's lift: finishedAt is cut to whole seconds.
 $script:PqOfferLiftGraceSeconds = 60
-# A row of one of these says nothing about the ticket: no child worked it to an end, the CLI hung on a zombie background task (TASK-FLOW 0.67), or the owner ended the pass.
-$script:PqNotAnOffer = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'provider-error', 'halted', 'killed', 'idle-stall')
+# A row of one of these says nothing about the ticket: no child worked it to an end, the CLI hung on a zombie background task (TASK-FLOW 0.67), the agent honestly self-yielded out of lane (TASK-FLOW 0.73), an independent cross-model audit ended in pass/bounce (TASK-FLOW 0.74), or the owner ended the pass.
+$script:PqNotAnOffer = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'provider-error', 'halted', 'killed', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce')
 $script:PqQuarantineClosedStatuses = @('Implemented', 'Verified', 'Archived')
 # Initial tail read size; Read-PqRecentRuns expands backward automatically when a 7-day window spans further back.
 $script:PqOfferTailBytes = 1MB

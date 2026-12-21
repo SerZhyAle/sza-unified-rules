@@ -92,6 +92,7 @@ function New-FixtureSpec([string] $Id) {
 # ${Id}_t
 
 **Status:** Draft
+**Complexity:** 20 - fixture
 
 ## 1. Problem
 

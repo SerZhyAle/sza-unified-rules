@@ -8,9 +8,10 @@ Platform specifics marked *(overlay)*.
 ## 1. The flagship rule
 
 **No completion claim without fresh evidence.** Before saying done / fixed / passing, run the command
-that proves it, read its exit code and output, and cite them. A prior run, an assumption, or a
-subagent's "it passed" is not evidence. Red-flag words - "should", "probably", "seems", "looks fixed" -
-mean: stop and run the check first. Record `expected: X | actual: Y` and the exit code.
+that proves it, read its exit code and output, and cite them. A prior run, an assumption, a subagent's
+"it passed", or evidence cited from another ticket without a fresh check executed for this ticket is not
+evidence. Red-flag words - "should", "probably", "seems", "looks fixed" - mean: stop and run the check
+first. Record `expected: X | actual: Y` and the exit code.
 
 **A check only a human can run has not happened yet.** A closing audit that finds no failures but leaves
 an unobserved manual line does not score "verified" - it scores "needs a human test", because nothing is
@@ -90,7 +91,9 @@ exceptions are stated under the list):
 point fix or a small improvement is being made, no agent runs a full build, a full test suite, or any single
 test, suite or gate that takes longer than 5 seconds, and no branch CI, hook or edit-time script runs them on
 push, pull request or save - unless the owner names that run. What remains is static inspection, the tests
-and gates that finish in 5 s or less, and a direct call of the changed script or function. The full build,
+and gates that finish in 5 s or less, and a direct call of the changed script or function. The 5 s ceiling
+defers only rungs above 5 s - never cite it to skip fast static checks (`<= 5 s`) or the repository's
+configured `commands.compileCheck`. The full build,
 every test above 5 s, the release-variant proof and the device pass belong to the release: they run before
 or during it, against the exact candidate it names (§5), so the release workflow builds and tests the tag's
 own tree instead of relying on a branch-CI green that no longer covers them. The test devices themselves are

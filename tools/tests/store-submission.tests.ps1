@@ -80,6 +80,37 @@ try {
         return $script:confirmReply
     }
 
+    # CANONR-0606: the msstore CLI pretty-prints the JSON and wraps each logical line at the
+    # 80-column console width - a separator space that fits inside the width stays at the end of
+    # the line, one that would fall past it is consumed by the break, and a whitespace-free run
+    # longer than 80 columns (escaped non-Latin text, a SAS upload URL) is folded at column 80.
+    function Wrap-Cli80 {
+        param([Parameter(Mandatory)][AllowEmptyString()][string]$Line)
+        if ($Line.Length -le 80) { return @($Line) }
+        $out = [System.Collections.Generic.List[string]]::new()
+        $buf = ''
+        foreach ($word in ($Line -split ' ')) {
+            if (-not $buf) { $buf = $word; continue }
+            if ($buf.Length + 1 + $word.Length -le 80) { $buf = "$buf $word"; continue }
+            if ($word.Length -gt 80) {
+                if ($buf.Length + 1 -le 80) { $buf = "$buf " }
+                $out.Add($buf)
+                $rest = $word
+                while ($rest.Length -gt 80) { $out.Add($rest.Substring(0, 80)); $rest = $rest.Substring(80) }
+                $buf = $rest
+                continue
+            }
+            if ($buf.Length + 1 -le 80) { $buf = "$buf " }
+            $out.Add($buf)
+            $buf = $word
+        }
+        if ($buf) {
+            while ($buf.Length -gt 80) { $out.Add($buf.Substring(0, 80)); $buf = $buf.Substring(80) }
+            $out.Add($buf)
+        }
+        return @($out)
+    }
+
     function New-SubmissionJson {
         param(
             [string]$Status = 'Published',
@@ -142,12 +173,12 @@ try {
         }
         if ($Consumables) { $obj['HasStoreManagedConsumables'] = $true }
         if ($StatusDetails) { $obj['StatusDetails'] = $StatusDetails }
-        $json = ConvertTo-Json -InputObject $obj -Depth 12 -Compress
         if ($Wrap80) {
-            $lines = for ($i = 0; $i -lt $json.Length; $i += 80) { $json.Substring($i, [Math]::Min(80, $json.Length - $i)) }
-            return ($lines -join "`n")
+            $json = ConvertTo-Json -InputObject $obj -Depth 12
+            $physical = foreach ($logical in ($json -split "`r?`n")) { Wrap-Cli80 -Line $logical }
+            return (@($physical) -join "`n")
         }
-        return $json
+        return (ConvertTo-Json -InputObject $obj -Depth 12 -Compress)
     }
 
     function Reset-MockStore {
@@ -350,11 +381,35 @@ try {
     Run-Case 'channel draft without -ResumeChannelDraft (23f)' 1 'pending channel-created submission' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ChannelSubmissionIds = @('CHAN-ID-1') } | Out-Null
 
     Reset-MockStore
-    $wrapSpaceName = ('X' * 78) + ' shared text'
-    $wrapJson = ConvertTo-Json -InputObject ([ordered]@{ FriendlyName = $wrapSpaceName; Escaped = "first`r`nsecond" }) -Compress
-    $wrapped = for ($i = 0; $i -lt $wrapJson.Length; $i += 80) { $wrapJson.Substring($i, [Math]::Min(80, $wrapJson.Length - $i)) }
-    $wrapParsed = ConvertFrom-StoreCliJson -Text ($wrapped -join "`n") -What 'wrap-space regression'
-    Assert-Sub ($wrapParsed.Ok -and $wrapParsed.Data.FriendlyName -ceq $wrapSpaceName -and $wrapParsed.Data.Escaped -ceq "first`r`nsecond") 'wrapped JSON must preserve boundary spaces and escaped string line breaks'
+    # CANONR-0606: a separator space that falls past column 80 is consumed by the wrap and a
+    # space kept at a line end stays - the unwrap must restore the first and keep the second,
+    # with escaped line breaks inside the string untouched.
+    $consumedValue = ('A' * 68) + ' first second' + "`r`n" + 'third line'
+    $consumedJson = ConvertTo-Json -InputObject ([ordered]@{ v = $consumedValue }) -Compress
+    $consumedWrapped = (Wrap-Cli80 -Line $consumedJson) -join "`n"
+    $consumedLine = (Wrap-Cli80 -Line $consumedJson)[0]
+    Assert-Sub ($consumedLine.Length -eq 80 -and $consumedLine[-1] -cne ' ') 'consumed-space fixture must end its first line at column 80 on a word'
+    $consumedParsed = ConvertFrom-StoreCliJson -Text $consumedWrapped -What 'consumed-space regression'
+    Assert-Sub ($consumedParsed.Ok -and $consumedParsed.Data.v -ceq $consumedValue) 'wrapped JSON must restore a space consumed at a wrap column and preserve escaped string line breaks'
+
+    # CANONR-0606: a whitespace-free run longer than 80 columns is folded at column 80, even
+    # inside a JSON escape sequence - the unwrap must rejoin the fold with no space.
+    $foldEscaped = '{"v":"' + ('\u0440' * 20) + '"}'
+    $foldEscLines = for ($i = 0; $i -lt $foldEscaped.Length; $i += 80) { $foldEscaped.Substring($i, [Math]::Min(80, $foldEscaped.Length - $i)) }
+    $foldEscTail = $foldEscLines[0]
+    Assert-Sub ($foldEscLines.Count -ge 2 -and $foldEscTail -cmatch '\\u[0-9a-fA-F]{0,3}$') 'escape-fold fixture must split a \uXXXX escape at column 80'
+    $foldEscParsed = ConvertFrom-StoreCliJson -Text ($foldEscLines -join "`n") -What 'escape-fold regression'
+    $rrr = ([string][char]0x440) * 20
+    Assert-Sub ($foldEscParsed.Ok -and $foldEscParsed.Data.v -ceq $rrr) 'folded \uXXXX run must rejoin with no inserted space'
+
+    # CANONR-0606: an SAS upload URL longer than 160 columns folds across several 80-column
+    # lines - the unwrap must reassemble it without any inserted space.
+    $foldUrlValue = 'https://blob.core.windows.net/upload/pkg.zip?sv=2026&sig=' + ('Zb3TxG' * 30)
+    $foldUrlJson = ConvertTo-Json -InputObject ([ordered]@{ fileUploadUrl = $foldUrlValue }) -Compress
+    $foldUrlLines = for ($i = 0; $i -lt $foldUrlJson.Length; $i += 80) { $foldUrlJson.Substring($i, [Math]::Min(80, $foldUrlJson.Length - $i)) }
+    Assert-Sub ($foldUrlLines.Count -ge 4) 'URL-fold fixture must span at least four 80-column lines'
+    $foldUrlParsed = ConvertFrom-StoreCliJson -Text ($foldUrlLines -join "`n") -What 'url-fold regression'
+    Assert-Sub ($foldUrlParsed.Ok -and $foldUrlParsed.Data.fileUploadUrl -ceq $foldUrlValue) 'folded upload URL must reassemble with no inserted space'
 
     Reset-MockStore
     $script:storeState.GetResponse = "Found pending submission`n" + (New-SubmissionJson -Status 'Published' -Wrap80)

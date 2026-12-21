@@ -221,7 +221,7 @@ try {
     Run-Case 'rule 8: owner-test entry needs a device check, but reaffirmation does not' {
         Write-Utf8 (Join-Path $gateRoot '.sza-profile.json') '{"probes":{"enabled":false}}'
         $specPath = Join-Path $gateRoot 'PLAN\S0001_gate.md'
-        $body = "# S0001_gate`n`n**Status:** Draft`n`n## Last Audit`n`nImplementation checked.`n"
+        $body = "# S0001_gate`n`n**Status:** Draft`n`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``pwsh -NoProfile -File tools/check-rules.ps1`` - exit 0`n"
         $update = Join-Path $Harness 'spec_catalog\update.ps1'
         $ledger = Join-Path $gateRoot 'PLAN\spec-catalog.jsonl'
         $argsForStatus = @('-Id', 'S0001', '-Status', 'BlockNeedUserTest', '-StatusNote', 'Confirm touch feedback on the device.')

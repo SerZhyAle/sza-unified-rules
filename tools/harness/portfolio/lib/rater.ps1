@@ -37,8 +37,8 @@
 
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
 $script:PqRaterFailureOutcomes = @('child-failed', 'no-progress', 'timeout')
-# Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67): no escalation, whatever status they leave.
-$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall')
+# Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67, 0.73, 0.74): no escalation, whatever status they leave.
+$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce')
 # The arguments of a rater record that names none: Claude Code in print mode with no built-in tool, no MCP server and no
 # saved session, the prompt on the standard input (rule 71: the rater is given no tools).
 $script:PqRaterDefaultArgs = @('-p', '--model', '{model}', '--tools', '', '--strict-mcp-config', '--no-session-persistence')
@@ -313,6 +313,20 @@ function Get-PqRatingLockName([string]$RepoKey, [string]$TicketId) {
     return 'sza-pq-rate-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($key)))
 }
 
+# The 0-100 grade carried by a level-info object (TASK-FLOW 0.71): reads `grade` when present (Get-PqTicketLevelInfo
+# keeps legacy 0-9 `score` alongside 0-100 `grade`), falling back to `score` for callers/mocks that supply only `score`.
+function Get-PqInfoGrade($Info) {
+    if ($null -eq $Info) { return -1 }
+    if ($Info -is [Collections.IDictionary]) {
+        if ($Info.Contains('grade')) { return [int]$Info['grade'] }
+        if ($Info.Contains('score')) { return [int]$Info['score'] }
+        return -1
+    }
+    if ($null -ne $Info.PSObject.Properties['grade']) { return [int]$Info.grade }
+    if ($null -ne $Info.PSObject.Properties['score']) { return [int]$Info.score }
+    return -1
+}
+
 function Invoke-PqTicketRating($Registry, $Info, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, $Worker) {
     $nothing = @{ ok = $false; score = -1; rater = '' }
     # Longer than the whole chain of raters may take in the worker that holds the lock.
@@ -360,14 +374,15 @@ function Invoke-PqRaterChain($Registry, $Info, [string]$RepoKey, [string]$Ticket
             $wrote = $false
             try { $wrote = Set-PqSpecComplexity -SpecPath $Info.spec -Line $line } catch { $wrote = $false }
             if (-not $wrote) { $lastWhy = 'invalid'; break }
+            $fromGrade = Get-PqInfoGrade $Info
             $d = [ordered]@{}
             if ($Info.level) { $d.from = [string]$Info.level }
-            $d.to = Get-SzaComplexityBand $ans.score
+            $d.to = Get-SzaGradeBand $ans.score
             $d.by = 'rater'
-            $d.direction = Get-PqComplexityDirection $(if ($Info.numeric) { [int]$Info.score } else { -1 }) $ans.score
+            $d.direction = Get-PqComplexityDirection $(if ($Info.numeric) { $fromGrade } else { -1 }) $ans.score
             $d.reason = ConvertTo-PqCut $reason 60
             $d.score = $ans.score
-            if ($Info.numeric) { $d.fromScore = [int]$Info.score }
+            if ($Info.numeric) { $d.fromScore = $fromGrade }
             $d.scale = 100
             $d.rater = "$rname/$model"
             $d.confidence = $ans.confidence
@@ -389,7 +404,7 @@ function ConvertTo-PqEscalationOutcome([string]$Outcome) {
 
 function Test-PqGradeRewritten($Before, $After) {
     if ($null -eq $Before -or $null -eq $After) { return $false }
-    return ([int]$Before.score -ne [int]$After.score) -or ([bool]$Before.numeric -ne [bool]$After.numeric)
+    return ((Get-PqInfoGrade $Before) -ne (Get-PqInfoGrade $After)) -or ([bool]$Before.numeric -ne [bool]$After.numeric)
 }
 
 function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [int]$By, [bool]$Moved = $false) {
@@ -400,8 +415,10 @@ function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [in
     if ($Outcome -ceq 'child-failed' -and $Moved -and $StatusAfter -cne 'Broken') { return -1 }
     $failed = ($script:PqRaterFailureOutcomes -ccontains $Outcome) -or ($StatusAfter -ceq 'Broken')
     if (-not $failed) { return -1 }
-    $to = [Math]::Min(100, [int]$Info.score + $By)
-    if ($to -le [int]$Info.score) { return -1 }
+    $cur = Get-PqInfoGrade $Info
+    if ($cur -lt 0) { return -1 }
+    $to = [Math]::Min(100, $cur + $By)
+    if ($to -le $cur) { return -1 }
     return $to
 }
 
@@ -410,15 +427,16 @@ function Invoke-PqTicketEscalation($Registry, $Info, [string]$Outcome, [string]$
     $Outcome = ConvertTo-PqEscalationOutcome $Outcome
     $to = Get-PqEscalatedScore -Info $Info -Outcome $Outcome -StatusAfter $StatusAfter -By $by -Moved $Moved
     if ($to -lt 0 -or -not $Info.spec) { return -1 }
+    $cur = Get-PqInfoGrade $Info
     $hit = Find-SzaComplexityLine ([string[]][IO.File]::ReadAllLines($Info.spec, [Text.Encoding]::UTF8))
     $oldReason = if ($hit.index -ge 0) { [string](ConvertFrom-SzaComplexityValue $hit.value).reason } else { '' }
     $oldReason = $oldReason -replace '^escalated from \d+ after a failed pass \([^)]*\):\s*', ''
     $why = if ($StatusAfter -ceq 'Broken' -and ($script:PqRaterFailureOutcomes -cnotcontains $Outcome)) { 'Broken' } else { $Outcome }
-    $line = Format-SzaComplexityLine -Score $to -Reason ("escalated from {0} after a failed pass ({1}): {2}" -f $Info.score, $why, $oldReason)
+    $line = Format-SzaComplexityLine -Score $to -Reason ("escalated from {0} after a failed pass ({1}): {2}" -f $cur, $why, $oldReason)
     $wrote = $false
     try { $wrote = Set-PqSpecComplexity -SpecPath $Info.spec -Line $line } catch { $wrote = $false }
     if (-not $wrote) { return -1 }
-    $d = [ordered]@{ from = [string]$Info.level; to = (Get-SzaComplexityBand $to); by = 'escalation'; direction = 'raise'; score = $to; fromScore = [int]$Info.score; scale = 100; outcome = $why }
+    $d = [ordered]@{ from = [string]$Info.level; to = (Get-SzaGradeBand $to); by = 'escalation'; direction = 'raise'; score = $to; fromScore = $cur; scale = 100; outcome = $why }
     $null = Write-PqEvent -Log $Log -Ev 'ticket.complexity' -Run $Run -Repo $RepoKey -Id $TicketId -Pass $Pass -Worker $Worker -Agent $Agent -Cx $d.to -D $d
     return $to
 }

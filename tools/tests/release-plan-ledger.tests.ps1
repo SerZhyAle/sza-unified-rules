@@ -55,8 +55,8 @@ function Write-Utf8([string] $Path, [string] $Text) {
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
 }
-function Add-Ticket([System.Collections.Generic.List[string]] $To, [string] $Id, [string] $Slug, [string] $Status, [string] $Dir = 'PLAN') {
-    Write-Utf8 (Join-Path $repo "$Dir\${Id}_$Slug.md") "# ${Id}_$Slug`n`n**Status:** $Status`n"
+function Add-Ticket([System.Collections.Generic.List[string]] $To, [string] $Id, [string] $Slug, [string] $Status, [string] $Dir = 'PLAN', [string] $Extra = '') {
+    Write-Utf8 (Join-Path $repo "$Dir\${Id}_$Slug.md") "# ${Id}_$Slug`n`n**Status:** $Status`n$Extra"
     $To.Add(([ordered]@{ id = $Id; name = $Slug; status = $Status; priority = 50; file = "$Dir/${Id}_$Slug.md"; created = '2026-10-01'; updated = '2026-11-01 10:00' } | ConvertTo-Json -Compress))
 }
 function Invoke-Script([string] $Name, [hashtable] $Parameters) {
@@ -94,7 +94,7 @@ try {
     $active = [System.Collections.Generic.List[string]]::new()
     $archive = [System.Collections.Generic.List[string]]::new()
     Add-Ticket $active 'S0001' 'one' 'Draft'
-    Add-Ticket $active 'S0002' 'two' 'Implemented'
+    Add-Ticket $active 'S0002' 'two' 'Implemented' 'PLAN' "`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``pwsh -NoProfile -File tools/check-rules.ps1`` - exit 0`n"
     Add-Ticket $active 'S0003' 'three' 'Verified'
     Add-Ticket $active 'S0004' 'four' 'BlockNeedUserTest'
     Add-Ticket $active 'S0005' 'five' 'Verified'

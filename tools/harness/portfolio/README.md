@@ -863,6 +863,37 @@ runs the pass single and says so. The request to grade an ungraded ticket travel
 { "name": "claude", "routes": [ { "max": 29, "model": "haiku" }, { "max": 59, "model": "sonnet" }, { "max": 100, "model": "opus", "parallel": "ultracode" } ] }
 ```
 
+### Independent cross-model audit - `pq cross-audit`
+
+Opt-in, grade-triggered review by a second model before closing work stays trusted (TASK-FLOW 0.74 section 50,
+`EVENTS.md` section 25). It is **off by default** (`enabled: false`):
+
+```powershell
+pq cross-audit                  # settings, counts, and pending/skipped/capped lists (-Json supported)
+pq cross-audit on               # enable crossModelAudit.enabled in repos.json (off disables it)
+pq cross-audit <repo:id>        # manually queue/re-queue a closed ticket (bounces reset to 0)
+```
+
+- **Registry defaults (`crossModelAudit` in `repos.json`):** `enabled: false`, `minGrade: 50`,
+  `auditCheckFreeImplemented: true`, `allowSameProviderStronger: true`, `allowMetered: false`, `maxBounces: 2`.
+  Pending and terminal entries live in `run\cross-audit.json` (terminal history pruned to the newest 500);
+  `pq status` and `pq brief` show a one-line summary.
+- **Trigger & read-only pass:** an `ok` implementation pass moving an active ticket to `Implemented`, `Verified`
+  or `BlockNeedUserTest` queues a review when `grade >= minGrade`, or when it closes to `Implemented` with zero
+  qualifying executed checks (while `auditCheckFreeImplemented` is true). The reviewer runs read-only with
+  `SZA_PQ_CROSS_AUDIT=1` (resource level `edit`, no build/emulator token contention) and bypasses cheap-audit
+  model caps. Clean sign-offs stamp `**Cross-audit:** PASS` (`cross-audit-pass`); contract, functional, or
+  missing-proof findings bounce to `Partial`/`Broken` (`cross-audit-bounce`), capped at `maxBounces` (`capped`).
+  Both outcomes are neutral (no idle hold, thrash/quarantine, escalation, or `ticket.dropped`).
+- **Quota impact:** low-grade verified tickets stay single-pass (no reviewer run unless check-free `Implemented`
+  triggers it), and agents with `costTier: "metered"` are excluded by default (`allowMetered: false`).
+- **Fallback behavior:** the selector prefers a distinct non-metered provider in `agentOrder`, then a strictly
+  stronger route row on `implementerAgent` when `allowSameProviderStronger` is true. If a structurally eligible
+  reviewer is only temporarily unavailable (limit hold, weekly reserve, `maxParallel`, `spilloverRefused`, or
+  stopped), the entry stays `pending` (deferred). If no second provider or stronger tier exists, the entry is
+  marked `skipped` with `skipReason: noQualifyingReviewer` (`auditFailed` after failed retry exhaustion or
+  `readOnlyViolation`; `reopened` if the ticket moved back to an active status).
+
 ## Waiting
 
 When nothing is offerable the worker does not rank again every minute. The wait costs no agent and no picker: once per
@@ -1007,6 +1038,7 @@ The portfolio root is `SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`.
 | `log\events-<UTC day>.<writer>.jsonl` | every step as an event, for the newest 14 days |
 | `log\archive\events-<UTC day>.zip` | the older days, one zip per day; every `pq` reader reads them too |
 | `run\xrepo-said.json`, `run\thrash-said.json`, `run\quarantine.json` | what the log last said of a blocked or a held ticket, and persistent thrash quarantine state + release cutoffs (TASK-FLOW 0.59) |
+| `run\cross-audit.json` | pending and recent terminal entries for independent cross-model audits (TASK-FLOW 0.74) |
 
 File two is `PLAN/RELEASE_QUEUE.md` inside each repository. The repository's own runner keeps its rows for these passes as
 instance `pq<k>` (`runs-pq<k>.jsonl`), so they show up in the repository's monitor as one more instance.
@@ -1023,7 +1055,7 @@ minute). The events a loop writes: `run.start`, `run.end`, `rank.result`, `pass.
 `ticket.blocked`, `ticket.unblocked`, `xrepo.resolve`, `xrepo.cycle`, `agent.fallback`, `agent.hold`,
 `agent.resume`, `agent.probe`, `dispatch.skip`, `repo.discovered`, `repo.notready`, `repo.skipped` (a worktree of a registered repository), `repo.ready`, `repo.enabled`, `repo.occupied`,
 `repo.free`, `resource.acquire`, `resource.release`, `resource.wait`, `poll.change`, `poll.summary`, `ticket.thrash`,
-`intake.robotDraft`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
+`intake.robotDraft`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass), and `crossAudit.queued` / `crossAudit.done` (independent cross-model audit lifecycle). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
 with `cxSource` on the launch. No line carries prompt text,
 environment values or keys.
 

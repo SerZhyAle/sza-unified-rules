@@ -19,6 +19,7 @@ Pick the cheapest rung that matches the risk:
 ## The 5-second rule between releases (TESTING_AND_QA §2)
 
 - Never run a full build, full suite, or any test/gate whose recorded wall time is above 5 s (or unmeasured) between releases unless the owner explicitly names that run or this is the release itself.
+- **Never use the 5-second rule to skip fast or compile checks:** the 5 s ceiling defers only rungs above 5 s. Fast static checks (`<= 5 s`), direct script/gate runs, and the configured `commands.compileCheck` (for compiled-source edits in unattended passes) remain mandatory - never cite "between releases" or the 5-second limit as a blanket excuse to run nothing.
 - Record each skipped slower rung in the audit as a `RELEASE` item naming the exact command the release will run.
 - Report what actually ran with its exit code; anything not named was not run.
 - A repository whose build or test command has no fast form gets that fact recorded in its rules file, not a slow run.
@@ -33,8 +34,9 @@ Pick the cheapest rung that matches the risk:
 
 ## Stage 5 hand-over details
 
-Full scoring rules, seven outcomes, grep rules, `## Last Audit` template, 40 KB `evidence/log.md` layout, and the 17-item self-audit checklist live in [audit-verdict.md](audit-verdict.md). Keep these operational hand-over rules in mind before calling `update.ps1`:
+Full scoring rules, seven outcomes, grep rules, `## Last Audit` template, 40 KB `evidence/log.md` layout, and the 18-item self-audit checklist live in [audit-verdict.md](audit-verdict.md). Keep these operational hand-over rules in mind before calling `update.ps1`:
 
+- **No borrowed-ticket evidence:** checks or verdicts cited from another ticket (or a prior run) are invalid unless re-verified in the current pass or explicitly tied to a fresh check executed for this ticket.
 - **Spec relocation on closing moves (`TASK-FLOW` rule 70, S0076):** moving a ticket to `Implemented`, `Verified`, or `BlockNeedUserTest` through the status tool moves the spec file and its folder into the archive directory (`PLAN/DONE` or `PLAN/archive`); reopening moves them back. Complete every spec edit (`## Last Audit`, `### Assumed`, `**Release gate:**`, `**Device check:**`) **before** calling `update.ps1`, and resolve any post-move path from the ledger row's `file` field rather than the path originally handed to the pass.
 - **Unattended compile-gate note wording (S0040):**
   - If compiled source changed and `commands.compileCheck` ran and passed (with tests deferred to release), write `compiled, not tested` in the note and keep the owed `RELEASE` items.

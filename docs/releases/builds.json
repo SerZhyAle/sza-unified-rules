@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1221.1",
-      "builtAt": "2026-12-21T01:55:58+01:00",
-      "note": "CANONR-0602, CANONR-0603, CANONR-0604, CANONR-0605, CANONR-0606: Require STAGING visual checks in Windows releases"
+      "version": "2026.1221.2",
+      "builtAt": "2026-12-21T05:51:53+01:00",
+      "note": "CANONR-0546, CANONR-0596, CANONR-0597, CANONR-0603, CANONR-0606, CANONR-0609, CANONR-0611, CANONR-0612, CANONR-0615, CANONR-0616, CANONR-0617, CANONR-0618, CANONR-0619, CANONR-0620, CANONR-0621, CANONR-0622, CANONR-0623, CANONR-0624, CANONR-0625: Pin Target Repository Profile"
     }
   ]
 }

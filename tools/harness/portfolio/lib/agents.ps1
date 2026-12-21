@@ -533,24 +533,32 @@ function Select-PqAgent {
     return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score; grade = $score }
 }
 
-# The model and effort a pick launches with (TASK-FLOW 0.32 item B): the route's, else the record's fixed ones (for
-# claude the record names none, so '' - the runner then chooses by the level, as before). @{ model; effort }.
-# -Status: a claude pass on an audit status takes neither (Get-PqClaudePassArgs), so both are '' whatever the route.
+# The model, effort, and active routeMax a pick launches with (TASK-FLOW 0.32 item B, 0.73 section 49 item A): the
+# route's, else the record's fixed ones (for claude the record names none, so '' - the runner then chooses by the level,
+# as before). @{ model; effort; routeMax }.
+# -Status: a claude pass on an audit status takes neither model nor effort (Get-PqClaudePassArgs), so both are '' whatever
+# the route, while routeMax falls back to the agent ceiling or 100.
 # For agy records (gemini, gemini-claude), an audit status caps the route grade at PqAgyAuditMaxScore so audits do
 # not spend Orchestrator, Carbon or Opus (TASK-FLOW 0.71 item C: 40, the 0-100 move of the old cap 4).
+# -CrossAudit bypasses both cheap-audit caps (TASK-FLOW 0.74 section 50 item C).
 $script:PqAgyAuditMaxScore = 40
 $script:PqAgyAgents = @('gemini', 'gemini-claude')
-function Get-PqPickLaunch($Pick, [string]$Status = '') {
+function Get-PqPickLaunch($Pick, [string]$Status = '', [switch]$CrossAudit) {
     $model = ''; $effort = ''
-    if ($null -ne $Pick -and [string]$Pick.agent -ceq 'claude' -and $Status -and $script:PqClaudeShapeStatuses -ccontains $Status) {
-        return @{ model = $model; effort = $effort }
+    $fallbackCeiling = if ($null -ne $Pick -and $null -ne $Pick.record) {
+        $c = [int](Get-PqAgentCeiling $Pick.record)
+        if ($c -ge 0 -and $c -le 100) { $c } else { 100 }
+    } else { 100 }
+    $routeMax = $fallbackCeiling
+    if (-not $CrossAudit -and $null -ne $Pick -and [string]$Pick.agent -ceq 'claude' -and $Status -and $script:PqClaudeShapeStatuses -ccontains $Status) {
+        return @{ model = $model; effort = $effort; routeMax = $routeMax }
     }
     if ($null -ne $Pick -and $null -ne $Pick.record) {
         $model = [string](Get-PqValue $Pick.record 'model' '')
         $effort = [string](Get-PqValue $Pick.record 'effort' '')
         if ([string]$Pick.agent -ceq 'claude') { $model = ''; $effort = '' }
         $route = $Pick.route
-        if ($Status -and ($script:PqClaudeShapeStatuses -ccontains $Status) -and ($script:PqAgyAgents -ccontains [string]$Pick.agent) -and (Test-PqHasKey $Pick.record 'routes')) {
+        if (-not $CrossAudit -and $Status -and ($script:PqClaudeShapeStatuses -ccontains $Status) -and ($script:PqAgyAgents -ccontains [string]$Pick.agent) -and (Test-PqHasKey $Pick.record 'routes')) {
             $rawScore = [int](Get-PqValue $Pick 'score' -1)
             $auditScore = if ($rawScore -ge 0) { [Math]::Min($rawScore, $script:PqAgyAuditMaxScore) } else { $script:PqAgyAuditMaxScore }
             $auditRoute = Get-PqAgentRoute $Pick.record $auditScore
@@ -559,9 +567,11 @@ function Get-PqPickLaunch($Pick, [string]$Status = '') {
         if ($null -ne $route) {
             if ($route.model) { $model = [string]$route.model }
             if ($route.effort) { $effort = [string]$route.effort }
+            $rMax = [int](Get-PqValue $route 'max' -1)
+            if ($rMax -ge 0 -and $rMax -le 100) { $routeMax = $rMax }
         }
     }
-    return @{ model = $model; effort = $effort }
+    return @{ model = $model; effort = $effort; routeMax = $routeMax }
 }
 
 # The runner's arguments for a pass of claude (TASK-FLOW 0.32 item B). A route that names neither model nor effort (or
@@ -589,7 +599,7 @@ function Get-PqClaudeParallel($Pick, [string]$Status = '', [bool]$Flagged = $fal
     return $p
 }
 
-function Get-PqClaudePassArgs($Pick, [string]$Status = '', [bool]$Flagged = $false) {
+function Get-PqClaudePassArgs($Pick, [string]$Status = '', [bool]$Flagged = $false, [switch]$CrossAudit) {
     $route = if ($null -ne $Pick) { $Pick.route } else { $null }
     $parallel = Get-PqClaudeParallel $Pick $Status $Flagged
     if ($parallel -and ($null -eq $route -or (-not $route.model -and -not $route.effort))) {
@@ -598,7 +608,7 @@ function Get-PqClaudePassArgs($Pick, [string]$Status = '', [bool]$Flagged = $fal
         return [string[]]$args_
     }
     if ($null -eq $route -or (-not $route.model -and -not $route.effort)) { return [string[]]@() }
-    if ($Status -and $script:PqClaudeShapeStatuses -ccontains $Status) { return [string[]]@() }
+    if (-not $CrossAudit -and $Status -and $script:PqClaudeShapeStatuses -ccontains $Status) { return [string[]]@() }
     $args_ = @()
     if ($parallel) { $args_ += @('-Parallel', $parallel) }
     if ($route.effort) {
@@ -615,10 +625,10 @@ function Get-PqClaudePassArgs($Pick, [string]$Status = '', [bool]$Flagged = $fal
 # The name scopes the runner's own limit hold to this provider, the detector's pattern is how the runner recognises
 # this provider's limit in the pass's output (so the output is captured: -Quiet), and env is how a provider reached
 # through another CLI's environment (z.ai) is told where to go; a value may name a variable as %NAME%.
-function Get-PqAgentPassArgs($Pick, [string]$Status = '') {
+function Get-PqAgentPassArgs($Pick, [string]$Status = '', [switch]$CrossAudit) {
     $a = $Pick.record
     # The route of the pick may name another model and a lower effort for this grade (TASK-FLOW 0.32 item B).
-    $launch = Get-PqPickLaunch $Pick $Status
+    $launch = Get-PqPickLaunch $Pick $Status -CrossAudit:$CrossAudit
     $rec = [ordered]@{ name = [string]$a.name; command = [string]$a.command; argsTemplate = @($a.argsTemplate); effort = $launch.effort }
     if (Test-PqHasKey $a 'headlessMatch') { $rec.headlessMatch = [string]$a.headlessMatch }
     $pattern = [string](Get-PqValue (Get-PqValue $a 'limitDetector') 'pattern' '')

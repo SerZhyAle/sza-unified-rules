@@ -181,7 +181,7 @@ foreach ($k in $steps.Keys) { Write-Output ('{0}={1}' -f $k, $steps[$k]) }
         $queuePath = Join-Path $repo 'PLAN\RELEASE_QUEUE.md'
         Write-Utf8 (Join-Path $repo 'PLAN\spec-catalog.jsonl') `
             ((New-Row 'S0004' 'ready-file' 'PLAN/S0004_ready-file.md') + "`n")
-        Write-Utf8 (Join-Path $repo 'PLAN\S0004_ready-file.md') "# S0004_ready-file`n`n**Status:** Draft`n"
+        Write-Utf8 (Join-Path $repo 'PLAN\S0004_ready-file.md') "# S0004_ready-file`n`n**Status:** Draft`n**Complexity:** 20 - fixture`n`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``fixture check`` - exit 0`n"
         Write-Utf8 $queuePath "# Release queue`r`n`r`ncurrent-next-release: 1`r`n`r`n1`r`nS0004_ready-file   26-11-18 12:00  Draft`r`n"
         if (Test-Path -LiteralPath $readyPath) { Remove-Item -LiteralPath $readyPath -Force }
 

@@ -79,7 +79,7 @@ try {
     Write-Utf8 (Join-Path $repo '.sza-profile.json') '{"probes":{"enabled":false}}'
     $rows = foreach ($f in $fixtures) {
         $file = "PLAN/$($f.id)_t.md"
-        Write-Utf8 (Join-Path $repo $file) "# $($f.id)_t`n`n**Status:** $($f.status)`n`n**Device check:** Look at the window; no command observes it.`n`n## Last Audit`n`n$($f.audit)`n"
+        Write-Utf8 (Join-Path $repo $file) "# $($f.id)_t`n`n**Status:** $($f.status)`n**Complexity:** 20 - fixture`n`n**Device check:** Look at the window; no command observes it.`n`n## Last Audit`n`n$($f.audit)`n"
         [ordered]@{ id = $f.id; name = 't'; status = $f.status; priority = 50; file = $file; created = '2026-11-26'; updated = '2026-11-26 00:00' } | ConvertTo-Json -Compress
     }
     $ledger = Join-Path $repo 'PLAN\spec-catalog.jsonl'
@@ -117,11 +117,11 @@ try {
             Assert-Equal (Get-RowStatus $id) 'Verified' "$id : $said"
         }
     }
-    Run-Case 'kept: a bare audit passes the BlockNeedUserTest gate, a Verified row reaffirms its status' {
+    Run-Case 'kept: bare BlockNeedUserTest is refused under 0.72, empty is refused, and a Verified row reaffirms its status' {
         # The checker itself, in this process: an accepted transition costs a child process for its chat post.
         $gate = Join-Path $Catalog 'check-audit-recorded.ps1'
         $said = & $gate -Id 'S0007' -NewStatus 'BlockNeedUserTest' *>&1 | Out-String
-        Assert-Equal $LASTEXITCODE 0 "owner test: $said"
+        Assert-Equal $LASTEXITCODE 1 "bare audit refused for BlockNeedUserTest under 0.72: $said"
         $said = & $gate -Id 'S0009' -NewStatus 'BlockNeedUserTest' *>&1 | Out-String
         Assert-Equal $LASTEXITCODE 1 "an empty audit is still refused: $said"
         $said = Move-Status 'S0008' 'Verified'

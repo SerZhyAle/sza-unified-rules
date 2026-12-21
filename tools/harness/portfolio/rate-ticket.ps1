@@ -132,7 +132,7 @@ $res = Invoke-RateOne $Project $Id $record
 if ($PromptOnly -and $res.ok) { Write-Output $res.prompt; exit 0 }
 if (-not $res.ok) { Stop-Rate $res.code $res.why }
 $a = $res.answer
-Write-Host ("{0}:{1} grade {2} ({3}, band {4}) by {5}: {6}" -f $Project, $res.info.id,$a.score, $a.confidence, (Get-SzaComplexityBand $a.score), $raterName, $a.reason)
+Write-Host ("{0}:{1} grade {2} ({3}, band {4}) by {5}: {6}" -f $Project, $res.info.id,$a.score, $a.confidence, (Get-SzaGradeBand $a.score), $raterName, $a.reason)
 if ($Write) {
     $line = Format-SzaComplexityLine -Score $a.score -Reason ("rated by {0} ({1}): {2}" -f ([string](Get-PqValue $record 'model')), $a.confidence, $(if ($a.reason) { $a.reason } else { 'no reason given' }))
     $wrote = Set-PqSpecComplexity -SpecPath $res.info.spec -Line $line

@@ -314,6 +314,15 @@ $trialContext = ($env:SZA_PQ_TRIAL_CONTEXT -ceq '1')
 # settings overlay (--settings <file>, written beside its run log) that turns off every installed plugin but the
 # canon's, the account's synced skills and the chart skill - the owner's own sessions never read the overlay.
 $leanPlugins = ($env:SZA_PQ_LEAN_PLUGINS -ceq '1')
+# CANONR-0623 (TASK-FLOW 0.74 section 50 items D-E): read-only independent cross-model audit pass mode, off by default.
+$crossAudit = ($env:SZA_PQ_CROSS_AUDIT -ceq '1')
+$crossAuditImplAgent = if ($crossAudit -and -not [string]::IsNullOrWhiteSpace($env:SZA_PQ_IMPL_AGENT)) { $env:SZA_PQ_IMPL_AGENT.Trim() } else { '' }
+$crossAuditImplModel = if ($crossAudit -and -not [string]::IsNullOrWhiteSpace($env:SZA_PQ_IMPL_MODEL)) { $env:SZA_PQ_IMPL_MODEL.Trim() } else { '' }
+$crossAuditTrigger = if ($crossAudit -and -not [string]::IsNullOrWhiteSpace($env:SZA_PQ_CROSS_AUDIT_TRIGGER)) { $env:SZA_PQ_CROSS_AUDIT_TRIGGER.Trim() } else { '' }
+$parsedCrossAuditBounce = 0
+$crossAuditBounce = if ($crossAudit -and $env:SZA_PQ_CROSS_AUDIT_BOUNCE -and [int]::TryParse($env:SZA_PQ_CROSS_AUDIT_BOUNCE, [ref]$parsedCrossAuditBounce) -and $parsedCrossAuditBounce -ge 0) {
+    $parsedCrossAuditBounce
+} else { 0 }
 
 if ($Help) {
     Show-SzaHelp $PSCommandPath
@@ -928,6 +937,141 @@ function Get-TicketComplexity {
     return [string](ConvertFrom-SzaComplexityValue $raw).level
 }
 
+function Get-TicketComplexityGrade {
+    param($Ticket)
+
+    if ($null -eq $Ticket) { return -1 }
+    $fileProp = $Ticket.PSObject.Properties['file']
+    if ($null -eq $fileProp -or [string]::IsNullOrWhiteSpace([string]$fileProp.Value)) { return -1 }
+
+    $specPath = Join-Path $RepoRoot ([string]$fileProp.Value)
+    if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { return -1 }
+
+    $raw = ''
+    try {
+        foreach ($line in (Get-Content -LiteralPath $specPath -TotalCount 40 -Encoding UTF8)) {
+            if ($line -match '^\*\*Complexity:\*\*\s*(.+?)\s*$') { $raw = $Matches[1]; break }
+        }
+    } catch {
+        return -1
+    }
+    if (-not $raw) { return -1 }
+
+    $parsed = ConvertFrom-SzaComplexityValue $raw
+    if (-not $parsed.recognised) { return -1 }
+    return [int]$parsed.grade
+}
+
+function Get-TicketComplexityInfo {
+    param($Ticket)
+
+    $empty = [pscustomobject]@{ Recognised = $false; Numeric = $false; Pinned = $false; Grade = -1; Level = ''; UnpinnedNumeric = $false }
+    if ($null -eq $Ticket) { return $empty }
+    $fileProp = $Ticket.PSObject.Properties['file']
+    if ($null -eq $fileProp -or [string]::IsNullOrWhiteSpace([string]$fileProp.Value)) { return $empty }
+
+    $specPath = Join-Path $RepoRoot ([string]$fileProp.Value)
+    if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { return $empty }
+
+    try {
+        $lines = [string[]][IO.File]::ReadAllLines($specPath, [Text.Encoding]::UTF8)
+    } catch {
+        return $empty
+    }
+    $hit = Find-SzaComplexityLine -Lines $lines
+    if ($hit.index -lt 0) { return $empty }
+
+    $parsed = ConvertFrom-SzaComplexityValue $hit.value
+    if (-not $parsed.recognised) { return $empty }
+    return [pscustomobject]@{
+        Recognised      = $true
+        Numeric         = [bool]$parsed.numeric
+        Pinned          = [bool]$parsed.pinned
+        Grade           = [int]$parsed.grade
+        Level           = [string]$parsed.level
+        UnpinnedNumeric = ([bool]$parsed.numeric -and -not [bool]$parsed.pinned -and $parsed.grade -ge 0 -and $parsed.grade -le 100)
+    }
+}
+
+function Test-TicketLastAuditNonEmpty {
+    param($Ticket)
+
+    if ($null -eq $Ticket) { return $false }
+    $fileProp = $Ticket.PSObject.Properties['file']
+    if ($null -eq $fileProp -or [string]::IsNullOrWhiteSpace([string]$fileProp.Value)) { return $false }
+
+    $specPath = Join-Path $RepoRoot ([string]$fileProp.Value)
+    if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { return $false }
+
+    try {
+        $lines = [string[]][IO.File]::ReadAllLines($specPath, [Text.Encoding]::UTF8)
+    } catch {
+        return $false
+    }
+
+    $inSection = $false
+    $sectionLevel = 0
+    foreach ($line in $lines) {
+        if ($line -match '^(#{1,6})\s+(.+)$') {
+            $level = $Matches[1].Length
+            if ($inSection) {
+                if ($level -le $sectionLevel) { break }
+                continue
+            } elseif ($level -ge 2 -and $Matches[2] -match '(?i)\bLast\s+Audit\b') {
+                $inSection = $true
+                $sectionLevel = $level
+            }
+            continue
+        }
+        if ($inSection) {
+            $trimmed = $line.Trim()
+            if ($trimmed -and $trimmed -notmatch '^([-*_])\1{2,}$') { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-SelfYieldEligible {
+    param(
+        $ExitCode,
+        [string] $StatusAfter,
+        $GradeBefore,
+        $GradeAfter,
+        [bool] $LastAuditPresent
+    )
+
+    if ($null -eq $ExitCode -or [int]$ExitCode -ne 0) { return $false }
+    if ($StatusAfter -notin @('Partial', 'Broken')) { return $false }
+    if (-not $LastAuditPresent) { return $false }
+    if ($null -eq $GradeBefore -or $null -eq $GradeAfter) { return $false }
+    if (-not $GradeBefore.UnpinnedNumeric -or -not $GradeAfter.UnpinnedNumeric) { return $false }
+    if ($GradeAfter.Grade -le $GradeBefore.Grade) { return $false }
+    return ($GradeAfter.Grade -ge [Math]::Min(100, $GradeBefore.Grade + 20))
+}
+
+function Get-IsConcurrentRepo {
+    param([string] $Root)
+    if ($env:SZA_PQ_CONCURRENT -ceq '1') { return $true }
+    if ($env:SZA_PQ_CONCURRENT -ceq '0') { return $false }
+    try {
+        $pqRoot = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PORTFOLIO_ROOT)) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza/portfolio' }
+        $regPath = Join-Path $pqRoot 'repos.json'
+        if (-not [IO.File]::Exists($regPath)) { return $false }
+        $reg = [IO.File]::ReadAllText($regPath, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+        $normRoot = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+        foreach ($r in @($reg.repos)) {
+            if ($null -eq $r -or -not $r.PSObject.Properties['path'] -or [string]::IsNullOrWhiteSpace([string]$r.path)) { continue }
+            try {
+                $normRepo = [IO.Path]::GetFullPath([string]$r.path).TrimEnd('\', '/')
+                if ([string]::Equals($normRepo, $normRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                    return ($r.PSObject.Properties['concurrent'] -and $r.concurrent -eq $true)
+                }
+            } catch { continue }
+        }
+    } catch { }
+    return $false
+}
+
 function Select-ModelFor {
     <#
         The whole decision, in one place. It reads the catalog's status and tier, and - only under
@@ -1300,6 +1444,10 @@ function Resolve-RunOutcome {
 
         A progressed pass (TASK-FLOW 0.71 section 47 item E) ticked more counted steps than the launch
         found, with the status unchanged: its outcome stays 'ok', never 'no-progress'.
+
+        An honest out-of-lane yield (-SelfYield, TASK-FLOW 0.73 section 49 item C) classifies as
+        'self-yield' when the child exited 0, no higher-precedence outcome applies, and StatusAfter
+        is Partial or Broken - before the short unmoved no-progress guess.
     #>
     param(
         [string] $Outcome,
@@ -1309,7 +1457,12 @@ function Resolve-RunOutcome {
         [int] $ElapsedSeconds,
         [switch] $LimitHit,
         [switch] $ProviderErrorHit,
-        [switch] $Progressed
+        [switch] $Progressed,
+        [switch] $SelfYield,
+        [switch] $CrossAudit,
+        [bool] $CrossAuditPass = $false,
+        [bool] $CrossAuditBounce = $false,
+        [bool] $CrossAuditReadOnlyViolation = $false
     )
 
     # Moved is decided first: a pass that moved the ticket is never a limit hit (TASK-FLOW 0.50).
@@ -1336,10 +1489,28 @@ function Resolve-RunOutcome {
         $resolved = 'provider-error'
     }
     if ($resolved -eq 'ok') {
-        if ($null -ne $ExitCode -and [int]$ExitCode -ne 0) {
+        if ($CrossAudit) {
+            if ($CrossAuditReadOnlyViolation) {
+                $resolved = 'readOnlyViolation'
+            } elseif ($null -ne $ExitCode -and [int]$ExitCode -ne 0) {
+                $resolved = 'child-failed'
+            } elseif ($null -ne $ExitCode -and [int]$ExitCode -eq 0) {
+                if ($CrossAuditBounce -and $moved -and $StatusAfter -in @('Partial', 'Broken')) {
+                    $resolved = 'cross-audit-bounce'
+                } elseif (($CrossAuditPass -or ($StatusBefore -eq 'Implemented' -and $StatusAfter -eq 'Verified')) -and $StatusAfter -in @('Implemented', 'Verified', 'BlockNeedUserTest')) {
+                    $resolved = 'cross-audit-pass'
+                } else {
+                    $resolved = 'no-progress'
+                }
+            } else {
+                $resolved = 'no-progress'
+            }
+        } elseif ($null -ne $ExitCode -and [int]$ExitCode -ne 0) {
             if ($LimitHit -or -not ($moved -and $StatusAfter -in @('Implemented', 'Verified'))) {
                 $resolved = 'child-failed'
             }
+        } elseif ($SelfYield -and $null -ne $ExitCode -and [int]$ExitCode -eq 0 -and $StatusAfter -in @('Partial', 'Broken')) {
+            $resolved = 'self-yield'
         } elseif ($StatusBefore -eq $StatusAfter -and $ElapsedSeconds -lt 120 -and -not $Progressed) {
             $resolved = 'no-progress'
         }
@@ -1420,6 +1591,13 @@ if ($trialContext) {
 }
 if ($leanPlugins) {
     Write-Host '  lean plugins   : ON (CANONR-0536) - Claude Code CLI children: every plugin but the canon''s, the synced account skills and the chart skill are off; needs --settings in the CLI' -ForegroundColor Magenta
+}
+if ($crossAudit) {
+    Write-Host ("  cross-audit    : ON (CANONR-0623) - read-only review pass (author {0}/{1}, trigger {2}, bounce {3})" -f `
+            $(if ($crossAuditImplAgent) { $crossAuditImplAgent } else { 'unknown' }),
+            $(if ($crossAuditImplModel) { $crossAuditImplModel } else { 'unknown' }),
+            $(if ($crossAuditTrigger) { $crossAuditTrigger } else { 'grade' }),
+            $crossAuditBounce) -ForegroundColor Cyan
 }
 Write-Host ''
 
@@ -1630,6 +1808,7 @@ while ($true) {
     $titleSuffix = if ($ticketTitle) { " - $ticketTitle" } else { '' }
     $childModel = Select-ModelFor -Ticket $ticket
     $childComplexity = Get-TicketComplexity -Ticket $ticket
+    $gradeInfoBefore = Get-TicketComplexityInfo -Ticket $ticket
 
     # --- is it still free? ----------------------------------------------------------------
     # Only asked when the pick reserved nothing. A reservation IS the answer, and asking anyway
@@ -1689,6 +1868,11 @@ while ($true) {
     $ceilingBoundary = $null
     $idleStallVerdict = $null
     $cliBudget = $null
+    $crossAuditConcurrent = $false
+    $crossAuditGitBefore = @()
+    $crossAuditReadOnlyCheck = $null
+    $crossAuditRoViolation = $false
+    $crossAuditRoDetail = ''
     # The ceiling of this ticket's level, and what its handoff chain spent before this launch (HARNESS-PROFILE rule 17).
     $launchCeiling = Resolve-PassCeiling -Ceiling $passCeiling -Level $childComplexity
     $chainSpent = if ($chainSpend.ContainsKey($id)) { $chainSpend[$id] } else { $null }
@@ -1722,6 +1906,35 @@ while ($true) {
         $splitLine = Get-CeilingSplitLine -TicketId $id -PreviousOutcome (Get-PreviousRunOutcome -Id $id)
         $prompt = Add-CeilingSplitPrompt -Prompt $prompt -Line $splitLine
         $splitAsk = if ($splitLine -and -not (Test-CeilingSplitInPrompt $prompt)) { $splitLine } else { '' }
+        # CANONR-0619 (TASK-FLOW 0.73 section 49 item A): active launch lane context and brief honest-yield line.
+        $parsedLaneInt = 0
+        $laneRouteMax = if ($env:SZA_PQ_ROUTE_MAX -and [int]::TryParse($env:SZA_PQ_ROUTE_MAX, [ref]$parsedLaneInt) -and $parsedLaneInt -ge 0 -and $parsedLaneInt -le 100) {
+            $parsedLaneInt
+        } else {
+            switch ($childComplexity) {
+                'light'  { 39 }
+                'medium' { 69 }
+                default  { 100 }
+            }
+        }
+        $laneAgentCeiling = if ($env:SZA_PQ_AGENT_CEILING -and [int]::TryParse($env:SZA_PQ_AGENT_CEILING, [ref]$parsedLaneInt) -and $parsedLaneInt -ge 0 -and $parsedLaneInt -le 100) {
+            $parsedLaneInt
+        } else { -1 }
+        $laneTicketGrade = if ($env:SZA_PQ_TICKET_GRADE -and [int]::TryParse($env:SZA_PQ_TICKET_GRADE, [ref]$parsedLaneInt) -and $parsedLaneInt -ge 0 -and $parsedLaneInt -le 100) {
+            $parsedLaneInt
+        } else {
+            $specGrade = Get-TicketComplexityGrade -Ticket $ticket
+            if ($specGrade -ge 0 -and $specGrade -le 100) { $specGrade } else { 50 }
+        }
+        $laneLine = Get-PassLaneLine -Provider $providerLabel -Model $childModel -RouteMax $laneRouteMax -TicketGrade $laneTicketGrade -AgentCeiling $laneAgentCeiling
+        $prompt = Add-PassLanePrompt -Prompt $prompt -Line $laneLine
+        $laneAsk = if ($laneLine -and -not (Test-CeilingSplitInPrompt $prompt)) { $laneLine } else { '' }
+        # CANONR-0623 (TASK-FLOW 0.74 section 50 item D): read-only cross-model audit prompt injection.
+        $crossAuditLine = if ($crossAudit) {
+            Get-CrossAuditLine -TicketId $id -ImplAgent $crossAuditImplAgent -ImplModel $crossAuditImplModel -Trigger $crossAuditTrigger -Bounce $crossAuditBounce
+        } else { '' }
+        $prompt = Add-CrossAuditPrompt -Prompt $prompt -Line $crossAuditLine
+        $crossAuditAsk = if ($crossAuditLine -and -not (Test-CeilingSplitInPrompt $prompt)) { $crossAuditLine } else { '' }
         $childArgs = @(Expand-ChildArgs -Template $runnerArgsTemplate -Prompt $prompt `
                 -Mode $PermissionMode -Model $childModel -Effort (Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel))
 
@@ -1820,7 +2033,8 @@ while ($true) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
         $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
-        $tailAsk = @($gradeAsk, $splitAsk, $finalAsk).Where({ $_ }) -join ' '
+        $tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk).Where({ $_ }) -join ' '
+        if ($crossAuditAsk) { $tailAsk = @($crossAuditAsk, $tailAsk).Where({ $_ }) -join ' ' }
         if ($optIn -or $tailAsk) {
             # A template that names the flag says the CLI takes it; otherwise the CLI's own --help does.
             if (@($childArgs -cmatch '^--append-system-prompt(=|$)').Count -gt 0 -or (Test-ChildHelpLists '--append-system-prompt')) {
@@ -1830,6 +2044,8 @@ while ($true) {
                 if ($optIn) { Write-Host "  parallel       : $Parallel asked, but the CLI's --help does not list --append-system-prompt; the pass runs single" -ForegroundColor Yellow }
                 if ($gradeAsk) { Write-Host "  complexity     : no grade declared, and the CLI's --help does not list --append-system-prompt; the pass is not asked for one" -ForegroundColor Yellow }
                 if ($splitAsk) { Write-Host "  ceiling split  : the previous pass hit the ceiling, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not told to split" -ForegroundColor Yellow }
+                if ($laneAsk) { Write-Host "  active lane    : lane ceiling is $laneRouteMax, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not told its lane" -ForegroundColor Yellow }
+                if ($crossAuditAsk) { Write-Host "  cross-audit    : read-only cross-audit asked, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not given the cross-audit directive" -ForegroundColor Yellow }
                 Write-Host "  final message  : not asked, and the CLI's --help does not list --append-system-prompt; the pass runs with the CLI's default length"
             }
         }
@@ -1910,6 +2126,10 @@ while ($true) {
             Write-Host ("  output -> {0}" -f $logFile) -ForegroundColor DarkGray
         }
 
+        if ($crossAudit) {
+            $crossAuditConcurrent = Get-IsConcurrentRepo -Root $RepoRoot
+            if (-not $crossAuditConcurrent) { $crossAuditGitBefore = @(Get-GitDirtyPaths -RepoRoot $RepoRoot) }
+        }
         $proc = [System.Diagnostics.Process]::Start($psi)
         <# The pass runs below normal priority, so its builds and tests never take the desk from the owner's own work.
            A process created by a BelowNormal one inherits that class, so the CLI's tools, Gradle and test runners follow.
@@ -2347,12 +2567,34 @@ while ($true) {
                 }
             }
         }
+        if ($crossAudit) {
+            $caResultPath = if ($pass) { Join-Path $RepoRoot $pass.result } else { '' }
+            $caGitAfter = if (-not $crossAuditConcurrent) { @(Get-GitDirtyPaths -RepoRoot $RepoRoot) } else { @() }
+            $caAllowed = @()
+            foreach ($pk in @('journal', 'journalArchive', 'burnedIds', 'releaseQueue', 'releaseReady', 'releaseQueueDone')) {
+                try {
+                    $pv = Get-SzaPath $pk -Relative
+                    if (-not [string]::IsNullOrWhiteSpace($pv)) { $caAllowed += $pv }
+                } catch { }
+            }
+            $caSpecsDir = try { Get-SzaPath 'specsDir' -Relative } catch { '' }
+            $caSpecArchiveDir = try { Get-SzaPath 'specArchiveDir' -Relative } catch { '' }
+            $caSpecRef = if ($specPath) { $specPath } elseif ($null -ne $recAfter -and $recAfter.file) { [string]$recAfter.file } else { '' }
+            $crossAuditReadOnlyCheck = Test-CrossAuditReadOnlyClean -ResultPath $caResultPath `
+                    -GitDirtyBefore $crossAuditGitBefore -GitDirtyAfter $caGitAfter `
+                    -Concurrent $crossAuditConcurrent -SpecFile $caSpecRef `
+                    -SpecsDir $caSpecsDir -SpecArchiveDir $caSpecArchiveDir -AllowedFiles $caAllowed
+            if (-not $crossAuditReadOnlyCheck.Clean) {
+                $crossAuditRoViolation = $true
+                $crossAuditRoDetail = [string]$crossAuditReadOnlyCheck.Reason
+            }
+        }
         if ($pass -and $statusAfter) {
             $resultPath = Join-Path $RepoRoot $pass.result
             $closed = Complete-PassBookkeeping -Id $id -StatusBefore $statusBefore -Record $recAfter -ResultPath $resultPath
             if ($closed -ne 0) {
                 Write-Warning "run-spec-queue: post-status bookkeeping failed for $id (exit $closed). Result path: $resultPath"
-            } elseif ($outcome -eq 'ok' -and $exitCode -eq 0) {
+            } elseif ($outcome -eq 'ok' -and $exitCode -eq 0 -and -not $crossAuditRoViolation) {
                 Clear-PassBookkeeping -Root $RepoRoot -Pass $pass
             }
         }
@@ -2460,6 +2702,32 @@ while ($true) {
         $progressed = ($null -ne $stepMarksAtStart -and $null -ne $stepMarks -and $stepMarks -gt $stepMarksAtStart)
     }
     #
+    # An honest out-of-lane yield (TASK-FLOW 0.73 section 49 item C): exit 0, Partial/Broken, unpinned
+    # numeric grade strictly raised by >= +20 (or to 100), and a non-empty ## Last Audit block.
+    $gradeInfoAfter = $null
+    $selfYield = $false
+    if (-not $crossAudit -and $null -ne $exitCode -and [int]$exitCode -eq 0 `
+            -and $statusAfter -in @('Partial', 'Broken') `
+            -and $null -ne $gradeInfoBefore -and $gradeInfoBefore.UnpinnedNumeric) {
+        $gradeInfoAfter = Get-TicketComplexityInfo -Ticket $recAfter
+        $lastAuditPresent = Test-TicketLastAuditNonEmpty -Ticket $recAfter
+        $selfYield = Test-SelfYieldEligible -ExitCode $exitCode -StatusAfter $statusAfter `
+                -GradeBefore $gradeInfoBefore -GradeAfter $gradeInfoAfter -LastAuditPresent $lastAuditPresent
+    }
+    $crossAuditPass = $false
+    $crossAuditBounce = $false
+    if ($crossAudit -and -not $crossAuditRoViolation -and $null -ne $exitCode -and [int]$exitCode -eq 0) {
+        if ($statusAfter -in @('Partial', 'Broken') -and $statusBefore -ne $statusAfter) {
+            $crossAuditBounce = (Test-TicketLastAuditNonEmpty -Ticket $recAfter)
+        } elseif ($statusAfter -in @('Implemented', 'Verified', 'BlockNeedUserTest')) {
+            $specPathAfter = if ($null -ne $recAfter -and -not [string]::IsNullOrWhiteSpace([string]$recAfter.file)) { Join-Path $RepoRoot ([string]$recAfter.file) } else { '' }
+            $stampOk = if ($specPathAfter) {
+                Test-CrossAuditPassStamp -SpecPath $specPathAfter -ImplAgent $crossAuditImplAgent -ImplModel $crossAuditImplModel -ReviewerAgent $providerLabel
+            } else { $false }
+            $crossAuditPass = ($stampOk -or ($statusBefore -eq 'Implemented' -and $statusAfter -eq 'Verified'))
+        }
+    }
+    #
     # A ticket handed back with the status it started with has no autonomous next step; it goes into
     # $processed, so the re-ranking below never offers it again this run. A ticket that moved - whatever
     # way the child ended - is left out of it and ranked again, because it advanced (TASK-FLOW rule 24).
@@ -2469,7 +2737,12 @@ while ($true) {
             -StatusBefore $statusBefore -StatusAfter $statusAfter -ElapsedSeconds $elapsedSeconds `
             -LimitHit:($null -ne $limitSignal) `
             -ProviderErrorHit:($null -ne $providerErrorSignal) `
-            -Progressed:$progressed
+            -Progressed:$progressed `
+            -SelfYield:$selfYield `
+            -CrossAudit:$crossAudit `
+            -CrossAuditPass:$crossAuditPass `
+            -CrossAuditBounce:$crossAuditBounce `
+            -CrossAuditReadOnlyViolation:$crossAuditRoViolation
     $outcome = $verdict.Outcome
     $moved = $verdict.Moved
     $ranAny = $true
@@ -2527,7 +2800,8 @@ while ($true) {
         $handled++
         # A reached ceiling drops the ticket for the rest of the run even when it moved (TASK-FLOW 0.56 item C):
         # ranked again, it would start the same scope from nothing - the relaunch the ceiling exists to stop.
-        if ((-not $moved -and -not $progressed) -or $outcome -in @('context-handoff', 'ceiling-hit')) { $processed.Add($id) }
+        # A self-yield ticket stays out of $processed so it can re-rank cleanly at its raised grade (TASK-FLOW 0.73).
+        if ($outcome -ne 'self-yield' -and $outcome -notin @('cross-audit-pass', 'cross-audit-bounce') -and ((-not $moved -and -not $progressed) -or $outcome -in @('context-handoff', 'ceiling-hit'))) { $processed.Add($id) }
     }
 
     $specHashAfter = ''
@@ -2545,7 +2819,7 @@ while ($true) {
     $series = Get-IdleRunSeries -Id $id -Refresh
     Add-Member -InputObject $runRecord -NotePropertyName 'idle' -NotePropertyValue $series.Count -Force
 
-    $colour = if ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
+    $colour = if ($outcome -in @('self-yield', 'cross-audit-pass', 'cross-audit-bounce')) { 'Cyan' } elseif ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
     Write-Host ''
     Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
     if ($null -ne $handoffRejected) {
@@ -2571,6 +2845,15 @@ while ($true) {
     } elseif ($outcome -eq 'idle-stall') {
         $stallDetail = if ($null -ne $idleStallVerdict) { '{0} quiet for {1:N1} min' -f $idleStallVerdict.MatchedLine, $idleStallVerdict.QuietMinutes } else { 'idle background-task stall' }
         Write-Host ("  {0} ended on an agy idle background-task stall ({1}) - terminated early; not counted toward idle hold, thrash quarantine, or complexity escalation." -f $id, $stallDetail) -ForegroundColor DarkYellow
+    } elseif ($outcome -eq 'self-yield') {
+        $gradeDetail = if ($null -ne $gradeInfoBefore -and $null -ne $gradeInfoAfter) { '{0} -> {1}' -f $gradeInfoBefore.Grade, $gradeInfoAfter.Grade } else { 'raised' }
+        Write-Host ("  {0} self-yielded (grade {1}, status {2}) - not dropped; ranked again at its raised grade, neutral for idle/thrash/escalation." -f $id, $gradeDetail, $statusAfter) -ForegroundColor Cyan
+    } elseif ($outcome -eq 'cross-audit-pass') {
+        Write-Host ("  {0} passed read-only cross-model audit ({1} -> {2}) - neutral for idle/thrash/escalation." -f $id, $statusBefore, $statusAfter) -ForegroundColor Cyan
+    } elseif ($outcome -eq 'cross-audit-bounce') {
+        Write-Host ("  {0} bounced back from cross-model audit ({1} -> {2}) - neutral for idle/thrash/escalation." -f $id, $statusBefore, $statusAfter) -ForegroundColor Cyan
+    } elseif ($outcome -eq 'readOnlyViolation') {
+        Write-Host ("  {0} failed cross-model audit read-only guard ({1})." -f $id, $crossAuditRoDetail) -ForegroundColor Red
     } elseif ($progressed) {
         Write-Host ("  {0} progressed - ranked again." -f $id) -ForegroundColor Green
     } elseif (-not $moved) {

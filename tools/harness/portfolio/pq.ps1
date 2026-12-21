@@ -65,6 +65,11 @@
                                                    the week is 100 minus <percent> used, and return at its reset; -NoOpus on
                                                    keeps the opus routes away from the subscription's robots. Both are off
                                                    by default; the other providers are never touched
+    pq cross-audit [on|off|<repo:id>] [-Json]      independent cross-model audit (TASK-FLOW 0.74 section 50): bare, print
+                                                   enabled state, thresholds, counts and pending/skipped/capped entries;
+                                                   on|off toggles crossModelAudit.enabled in repos.json; <repo:id> manually
+                                                   queues or re-queues a closed ticket (Implemented, Verified or
+                                                   BlockNeedUserTest) and resets bounces to 0
     pq doctor [-All]                                check the enabled repositories (all with -All); writes nothing
     pq start [-Drain] [-MaxTickets <n>] [-Until <time>] [-Ticket <key:id> | -Repo <key>]
                                                    run one worker; wait when empty, or exit with -Drain; -Until
@@ -450,6 +455,120 @@ function Invoke-PqReserve {
     '{0,-9}: {1}' -f 'week', $(if ($status.unread) { "not read ($($status.why))" } else { "$($status.used)% used, resets $resetText" })
     '{0,-9}: {1}' -f 'robots', $(if ($status.blocked) { "stopped on the subscription until $resetText; the other providers keep working" } elseif ($status.unread -and $status.percent -gt 0) { 'not stopped - the figure is unread, so the subscription is used as usual' } else { 'take the subscription as usual' })
     '{0,-9}: {1}' -f 'no opus', $(if ($status.noOpus) { 'on - the subscription takes no opus route' } else { 'off' })
+    return 0
+}
+
+# TASK-FLOW 0.74 section 50 item A: independent cross-model audit state, on/off toggle, and manual queue/re-queue.
+function Invoke-PqCrossAudit {
+    $read = Get-PqRegistryOrFail
+    if ($null -eq $read) { return 2 }
+    if (-not $Target) {
+        $cfg = Get-PqCrossAuditConfig -Registry $read.registry
+        $sum = Get-PqCrossAuditSummary
+        $payload = [ordered]@{
+            enabled                   = [bool]$cfg.enabled
+            minGrade                  = [int]$cfg.minGrade
+            auditCheckFreeImplemented = [bool]$cfg.auditCheckFreeImplemented
+            allowSameProviderStronger = [bool]$cfg.allowSameProviderStronger
+            allowMetered              = [bool]$cfg.allowMetered
+            maxBounces                = [int]$cfg.maxBounces
+            counts                    = [ordered]@{
+                pending           = [int]$sum.pending
+                skipped           = [int]$sum.skipped
+                skippedNoReviewer = [int]$sum.skippedNoReviewer
+                skippedFailed     = [int]$sum.skippedFailed
+                skippedReopened   = [int]$sum.skippedReopened
+                capped            = [int]$sum.capped
+                passed            = [int]$sum.passed
+                bounced           = [int]$sum.bounced
+            }
+            pending = @($sum.pendingItems)
+            skipped = @($sum.skippedItems)
+            capped  = @($sum.cappedItems)
+        }
+        if ($Json) { ConvertTo-Json -InputObject $payload -Depth 8; return 0 }
+        "cross-audit: $(if ($cfg.enabled) { 'on' } else { 'off' })  minGrade=$($cfg.minGrade)  checkFreeImplemented=$($cfg.auditCheckFreeImplemented.ToString().ToLowerInvariant())  sameProviderStronger=$($cfg.allowSameProviderStronger.ToString().ToLowerInvariant())  allowMetered=$($cfg.allowMetered.ToString().ToLowerInvariant())  maxBounces=$($cfg.maxBounces)"
+        "counts: pending $($sum.pending), skipped $($sum.skipped) (noQualifyingReviewer $($sum.skippedNoReviewer), auditFailed $($sum.skippedFailed), reopened $($sum.skippedReopened)), capped $($sum.capped), passed $($sum.passed), bounced $($sum.bounced)"
+        foreach ($e in @($sum.pendingItems)) {
+            "  pending  $($e.repo):$($e.id)  trigger=$($e.trigger)  grade=$($e.grade)  bounces=$($e.bounces)  attempts=$($e.auditAttempts)  impl=$($e.implementerAgent)/$($e.implementerModel)"
+        }
+        foreach ($e in @($sum.skippedItems)) {
+            $why = [string](Get-PqValue $e 'skipReason' '')
+            "  skipped  $($e.repo):$($e.id)  why=$why  bounces=$($e.bounces)  attempts=$($e.auditAttempts)  impl=$($e.implementerAgent)/$($e.implementerModel)"
+        }
+        foreach ($e in @($sum.cappedItems)) {
+            "  capped   $($e.repo):$($e.id)  bounces=$($e.bounces)  trigger=$($e.trigger)  impl=$($e.implementerAgent)/$($e.implementerModel)"
+        }
+        return 0
+    }
+    if ($Target -cin @('on', 'off')) {
+        $want = ($Target -ceq 'on')
+        $doc = $read.document
+        $alreadySet = (Test-PqHasKey $doc 'crossModelAudit') -and (Test-PqObjectValue $doc.crossModelAudit) -and (Test-PqHasKey $doc.crossModelAudit 'enabled') -and ($doc.crossModelAudit.enabled -is [bool]) -and ($doc.crossModelAudit.enabled -eq $want)
+        if ($alreadySet) {
+            if ($Json) { ConvertTo-Json -InputObject ([ordered]@{ enabled = $want; changed = $false }) -Depth 4; return 0 }
+            "cross-audit $Target - no change"
+            return 0
+        }
+        if (-not (Test-PqHasKey $doc 'crossModelAudit') -or -not (Test-PqObjectValue $doc.crossModelAudit)) {
+            $doc | Add-Member -NotePropertyName crossModelAudit -NotePropertyValue ([pscustomobject][ordered]@{ enabled = $want }) -Force
+        }
+        else {
+            $doc.crossModelAudit | Add-Member -NotePropertyName enabled -NotePropertyValue $want -Force
+        }
+        $w = Write-PqRegistry -Registry $doc -Path $read.path -ExpectedHash $read.hash
+        if (-not $w.ok) { Write-PqError $w.error $w.message; return 2 }
+        Write-PqOwnerAction 'crossAudit'
+        if ($Json) { ConvertTo-Json -InputObject ([ordered]@{ enabled = $want; changed = $true }) -Depth 4; return 0 }
+        "cross-audit $Target"
+        return 0
+    }
+    $tq = ConvertTo-PqQueueTarget $Target
+    if ($null -eq $tq -or -not $tq.id) { Write-PqError 'ArgumentInvalid' "cross-audit takes on, off, or <repo:id>, not '$Target'"; return 2 }
+    $repoRec = @($read.registry.repos | Where-Object { [string]$_.key -ceq $tq.repo }) | Select-Object -First 1
+    if ($null -eq $repoRec) { Write-PqError 'UnknownRepoKey' "no repository '$($tq.repo)' in the registry"; return 2 }
+    $ticketId = $tq.id
+    $curId = Resolve-PqCurrentTicketId -Registry $read.registry -Repo $tq.repo -Id $ticketId
+    if ($curId) { $ticketId = $curId }
+    $repoPath = [string]$repoRec.path
+    $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $rec = Get-PqTicketRecord -RepoPath $repoPath -Id $ticketId -HarnessRoot $harness
+    if ($null -eq $rec) { Write-PqError 'TicketNotFound' "ticket '$($tq.repo):$ticketId' not found"; return 2 }
+    $curStatus = [string](Get-PqValue $rec 'status' '')
+    if ($curStatus -cnotin @('Implemented', 'Verified', 'BlockNeedUserTest')) {
+        Write-PqError 'TicketNotClosed' "ticket '$($tq.repo):$ticketId' is $curStatus; cross-audit requires Implemented, Verified, or BlockNeedUserTest"
+        return 2
+    }
+    $caKey = Get-PqCrossAuditKey -Repo $tq.repo -Id $ticketId
+    $caState = Read-PqCrossAuditState
+    $existing = if ($caState.entries.Contains($caKey)) { $caState.entries[$caKey] } else { $null }
+    $implAgent = if ($null -ne $existing) { [string](Get-PqValue $existing 'implementerAgent' '') } else { '' }
+    $implModel = if ($null -ne $existing) { [string](Get-PqValue $existing 'implementerModel' '') } else { '' }
+    $implRouteMax = if ($null -ne $existing) { [int](Get-PqValue $existing 'implementerRouteMax' 100) } else { 100 }
+    $implPass = if ($null -ne $existing) { [string](Get-PqValue $existing 'implementerPass' '') } else { '' }
+    $grade = 50
+    try {
+        $info = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
+        $g = Get-PqInfoGrade $info
+        if ($g -ge 0 -and $g -le 100) { $grade = $g }
+    }
+    catch { $grade = 50 }
+    $entry = Set-PqCrossAuditEntry -Repo $tq.repo -Id $ticketId -Status 'pending' -Trigger 'manual' -Grade $grade -StatusAtClose $curStatus `
+        -ImplementerAgent $implAgent -ImplementerModel $implModel -ImplementerRouteMax $implRouteMax -ImplementerPass $implPass `
+        -ReviewerAgent '' -ReviewerModel '' -Bounces 0 -AuditAttempts 0
+    try {
+        $opened = $false
+        $cliLog = $null
+        if ($null -eq $script:PqDefaultLog) { $cliLog = Open-PqLog -Writer cli; $opened = $true }
+        $null = Write-PqEvent -Ev 'crossAudit.queued' -Repo $tq.repo -Id $ticketId -D ([ordered]@{
+            repo = $tq.repo; id = $ticketId; trigger = 'manual'; grade = $grade; statusAtClose = $curStatus; implAgent = $implAgent; implModel = $implModel; bounces = 0
+        })
+        if ($opened -and $null -ne $cliLog) { $null = Close-PqLog -Log $cliLog }
+    }
+    catch { }
+    Write-PqOwnerAction 'crossAudit'
+    if ($Json) { ConvertTo-Json -InputObject $entry -Depth 6; return 0 }
+    "queued $($tq.repo):$ticketId for cross-audit (bounces reset to 0)"
     return 0
 }
 
@@ -1064,6 +1183,18 @@ function Invoke-PqStatus {
     }
     catch { $ownPrograms = $null }
 
+    $caEnabled = $false
+    $caSum = [ordered]@{ present = $false; pending = 0; skipped = 0; skippedNoReviewer = 0; skippedFailed = 0; skippedReopened = 0; capped = 0 }
+    try {
+        if (Get-Command Get-PqCrossAuditConfig -ErrorAction SilentlyContinue) {
+            $caEnabled = [bool](Get-PqCrossAuditConfig -Registry $reg).enabled
+        }
+        if (Get-Command Get-PqCrossAuditSummary -ErrorAction SilentlyContinue) {
+            $caSum = Get-PqCrossAuditSummary
+        }
+    }
+    catch { }
+
     if ($Json) {
         $res = [ordered]@{
             stop = if ($stopPresent) { @{ present = $true; level = $stopLevel } } else { @{ present = $false } }
@@ -1083,6 +1214,15 @@ function Invoke-PqStatus {
             lastBuilds = @($lastBuilds)
             closedUnbuilt = @(Get-PqUnbuiltItems $closedUnbuilt)
             ownPrograms = $(if ($null -ne $ownPrograms) { $ownPrograms } else { [ordered]@{ present = $false } })
+            crossAudit = [ordered]@{
+                enabled           = $caEnabled
+                pending           = [int]$caSum.pending
+                skipped           = [int]$caSum.skipped
+                skippedNoReviewer = [int]$caSum.skippedNoReviewer
+                skippedFailed     = [int]$caSum.skippedFailed
+                skippedReopened   = [int]$caSum.skippedReopened
+                capped            = [int]$caSum.capped
+            }
         }
         ConvertTo-Json -InputObject $res -Depth 16
         return 0
@@ -1161,6 +1301,9 @@ function Invoke-PqStatus {
     if ($unbuiltLine) { $unbuiltLine }
     if ($null -ne $ownPrograms -and $ownPrograms.present -and (Get-Command Format-PqOwnProgramsLines -ErrorAction SilentlyContinue)) {
         foreach ($line in @(Format-PqOwnProgramsLines $ownPrograms)) { $line }
+    }
+    if ($caEnabled -or [int]$caSum.pending -gt 0 -or [int]$caSum.skipped -gt 0 -or [int]$caSum.capped -gt 0) {
+        "Cross-audit: $(if ($caEnabled) { 'on' } else { 'off' }) | pending $($caSum.pending), skipped $($caSum.skipped) (noQualifyingReviewer $($caSum.skippedNoReviewer), auditFailed $($caSum.skippedFailed)), capped $($caSum.capped)"
     }
     $inboxFragment = if ($drain -and $drain.present) { "; inbox: $($drain.new) new, $($drain.filedWaiting) filed waiting, oldest $($drain.oldestAge)" } else { '' }
     "waiting for you: questions $($waiting.questions), tests $($waiting.tests), outside $($waiting.outside), chain $($waiting.chain), unbuilt $($waiting.unbuilt)$inboxFragment -> pq inbox"
@@ -1516,7 +1659,7 @@ $verbs = [ordered]@{
     start = { Invoke-PqStart }; stop = { Invoke-PqStop }; status = { Invoke-PqStatus }; inbox = { Invoke-PqInbox }; log = { Invoke-PqLog }
     watch = $null; tail = { Invoke-PqTail }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
-    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }
+    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }

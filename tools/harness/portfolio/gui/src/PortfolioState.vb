@@ -1053,15 +1053,16 @@ Public Class PortfolioState
 
     ' ---- idle-run series (the walk of batch/_idle-runs.ps1 Get-IdleRunMap) ----
 
-    ' Outcomes that count as idle when the repository's profile (runner.idleOutcomes) does not say, and the three that
-    ' are neutral: a run that ended on the account's usage limit, a claim lost before the launch and a failed launch say
-    ' nothing about the ticket, so the walk steps over them (TASK-FLOW rule 24).
+    ' Outcomes that count as idle when the repository's profile (runner.idleOutcomes) does not say, and the outcomes that
+    ' are neutral: a run that ended on the account's usage limit, a claim lost before the launch, a failed launch, an
+    ' agy.exe idle background-task stall, an honest self-yield handoff, or an independent cross-model audit pass/bounce
+    ' say nothing about the ticket, so the walk steps over them (TASK-FLOW rule 24, 0.67, 0.73, 0.74).
     Private Shared ReadOnly IdleDefaultOutcomes As String() = {"ok", "timeout", "ceiling-hit", "claim-lost", "no-progress", "no-progress-or-claim-lost"}
     ' One outcome under two spellings (TASK-FLOW 0.51): a set that names either counts both.
     Private Shared ReadOnly IdleUnmovedSpellings As String() = {"no-progress", "no-progress-or-claim-lost"}
     ' A runner's stop of a child that worked the ticket (TASK-FLOW 0.56 item F): a set that names timeout counts ceiling-hit.
     Private Shared ReadOnly IdleCeilingKin As String() = {"timeout", "ceiling-hit"}
-    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall"}
+    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "cross-audit-pass", "cross-audit-bounce"}
     Private Shared ReadOnly IdleParkedStatuses As String() = {"BlockQuestions", "BlockExternal", "BlockByOtherTask"}
     ' The lift (_idle-runs.ps1 Test-IdleRunLifted): a spec file written more than this long after the newest counted run
     ' ended was edited since, and its ticket is not held.
@@ -1384,6 +1385,9 @@ Public Class PortfolioState
     End Function
 
     Public Shared Function ClassifyPassOutcome(outcome As String, moved As Boolean) As String
+        If String.Equals(outcome, "self-yield", StringComparison.OrdinalIgnoreCase) OrElse
+           String.Equals(outcome, "cross-audit-pass", StringComparison.OrdinalIgnoreCase) OrElse
+           String.Equals(outcome, "cross-audit-bounce", StringComparison.OrdinalIgnoreCase) Then Return "neutral"
         If moved OrElse String.Equals(outcome, "ok", StringComparison.OrdinalIgnoreCase) Then Return "success"
         Select Case If(outcome, "").ToLowerInvariant()
             Case "limit-hit", "claim-lost-before-launch", "launch-failed"

@@ -79,6 +79,318 @@ function Add-CeilingSplitPrompt([string]$Prompt, [string]$Line) {
     return "$Prompt $Line"
 }
 
+# TASK-FLOW 0.73 section 49 item A (CANONR-0619): brief active launch lane line (<= 320 chars) naming the active
+# provider, model, ticket grade, route grade ceiling, and the honest-yield triggers and escalation action.
+function Get-PassLaneLine {
+    param(
+        [string]$Provider = '',
+        [string]$Model = '',
+        [int]$RouteMax = 100,
+        [int]$TicketGrade = 50,
+        [int]$AgentCeiling = -1
+    )
+    $prov = if ([string]::IsNullOrWhiteSpace($Provider)) { 'default' } else { $Provider.Trim() }
+    $mod = if ([string]::IsNullOrWhiteSpace($Model)) { 'CLI default' } else { $Model.Trim() }
+    $max = [Math]::Min(100, [Math]::Max(0, $RouteMax))
+    $grade = [Math]::Min(100, [Math]::Max(0, $TicketGrade))
+    $raiseRule = if ($max -lt 100) {
+        "raise **Complexity:** by >=20 and >$max (max 100, never lower)"
+    } else {
+        "raise **Complexity:** by >=20 (max 100, never lower)"
+    }
+    return "Active lane: $prov/$mod (grade $grade, ceiling $max). If scope exceeds ceiling, 2 repair attempts fail, or a core criterion is unprovable: $raiseRule, set Partial/Broken with reason in ## Last Audit, and stop."
+}
+
+function Add-PassLanePrompt([string]$Prompt, [string]$Line) {
+    if ([string]::IsNullOrWhiteSpace($Line) -or -not (Test-CeilingSplitInPrompt $Prompt)) { return $Prompt }
+    if ([string]::IsNullOrWhiteSpace($Prompt)) { return $Line }
+    return "$Prompt $Line"
+}
+
+# TASK-FLOW 0.74 section 50 item D (CANONR-0623): read-only cross-model audit prompt line, stamp verifier, and
+# read-only guard. Follows the CANONR-0390 / CANONR-0619 prompt-form safety pattern (plain/file prompts append the
+# line; slash prompts keep arguments untouched and carry the line via --append-system-prompt).
+function Get-CrossAuditLine {
+    param(
+        [string]$TicketId = '',
+        [string]$ImplAgent = '',
+        [string]$ImplModel = '',
+        [string]$Trigger = '',
+        [int]$Bounce = 0
+    )
+    $idText = if ([string]::IsNullOrWhiteSpace($TicketId)) { 'this ticket' } else { $TicketId.Trim() }
+    $ia = if ([string]::IsNullOrWhiteSpace($ImplAgent)) { 'unknown' } else { $ImplAgent.Trim() }
+    $im = if ([string]::IsNullOrWhiteSpace($ImplModel)) { 'unknown' } else { $ImplModel.Trim() }
+    $trig = if ([string]::IsNullOrWhiteSpace($Trigger)) { 'grade' } else { $Trigger.Trim() }
+    $b = [Math]::Max(0, $Bounce)
+    return ("CROSS-MODEL AUDIT (read-only) for $idText (author: $ia/$im, trigger: $trig, bounce: $b). " +
+        'Inspect the spec, changed files, and ## Last Audit adversarially; edit ONLY the spec file (## Last Audit and optional **Complexity:** raise) and call update.ps1 (no source, test, or config edits). ' +
+        'Clean sign-off: add "**Cross-audit:** PASS | reviewer: <agent>/<model> | author: ' + "$ia/$im" + ' | date: <yy-MM-dd>" inside ## Last Audit, and advance Implemented -> Verified via update.ps1 when zero open RELEASE items and qualifying executed checks exist (otherwise leave current status stamped). ' +
+        'Defect bounce-back (contract, functional defect, or missing-proof findings only, never style nitpicks): add findings under "### Cross-model audit (<agent>/<model>, <yy-MM-dd>)" in ## Last Audit and run update.ps1 -Id ' + $idText + ' -Status Partial|Broken -StatusNote "Cross-audit defect: <reason>".')
+}
+
+function Add-CrossAuditPrompt([string]$Prompt, [string]$Line) {
+    if ([string]::IsNullOrWhiteSpace($Line) -or -not (Test-CeilingSplitInPrompt $Prompt)) { return $Prompt }
+    if ([string]::IsNullOrWhiteSpace($Prompt)) { return $Line }
+    return "$Prompt $Line"
+}
+
+function Get-CrossAuditLastAuditLines {
+    param(
+        [string]$SpecPath = '',
+        [AllowEmptyCollection()][AllowEmptyString()][string[]]$SpecLines
+    )
+    $lines = @()
+    if ($PSBoundParameters.ContainsKey('SpecLines')) {
+        $lines = @($SpecLines)
+    } elseif ($SpecPath) {
+        if (-not [IO.File]::Exists($SpecPath)) { return [string[]]@() }
+        try {
+            $text = [IO.File]::ReadAllText($SpecPath, [Text.Encoding]::UTF8)
+            if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+            $lines = @($text -split "`r?`n")
+        } catch {
+            return [string[]]@()
+        }
+    } else {
+        return [string[]]@()
+    }
+
+    $inSection = $false
+    $sectionLevel = 0
+    $fenceChar = ''
+    $fenceLen = 0
+    $collected = [Collections.Generic.List[string]]::new()
+    foreach ($line in $lines) {
+        if ($fenceChar) {
+            if ($line -match "^\s*$([regex]::Escape($fenceChar)){$fenceLen,}\s*$") {
+                $fenceChar = ''
+                $fenceLen = 0
+            }
+            continue
+        }
+        if ($line -match '^\s*(`{3,}|~{3,})') {
+            $fenceChar = $Matches[1].Substring(0, 1)
+            $fenceLen = $Matches[1].Length
+            continue
+        }
+        if (-not $inSection) {
+            if ($line -match '^\s*(#{2,6})\s+(?:\d+(?:\.\d+)*\.?\s+)?Last\s+Audit\b') {
+                $inSection = $true
+                $sectionLevel = $Matches[1].Length
+            }
+            continue
+        }
+        if ($line -match '^\s*(#{1,6})\s+') {
+            if ($Matches[1].Length -le $sectionLevel) { break }
+        }
+        $collected.Add([string]$line)
+    }
+    return [string[]]$collected.ToArray()
+}
+
+function Test-CrossAuditPassStamp {
+    param(
+        [string]$SpecPath = '',
+        [AllowEmptyCollection()][AllowEmptyString()][string[]]$SpecLines,
+        [string]$ImplAgent = '',
+        [string]$ImplModel = '',
+        [string]$ReviewerAgent = '',
+        [string]$ReviewerModel = ''
+    )
+    $sectionArgs = @{}
+    if ($PSBoundParameters.ContainsKey('SpecLines')) { $sectionArgs['SpecLines'] = $SpecLines }
+    else { $sectionArgs['SpecPath'] = $SpecPath }
+    $lines = @(Get-CrossAuditLastAuditLines @sectionArgs)
+    if ($lines.Count -eq 0) { return $false }
+
+    $pattern = '^\s*(?:[-*]\s+)?\*\*Cross-audit:\*\*\s*PASS\s*\|\s*reviewer:\s*(?<reviewerAgent>[^/|\s][^/|]*?)/(?<reviewerModel>[^|]+?)\s*\|\s*author:\s*(?<authorAgent>[^/|\s][^/|]*?)/(?<authorModel>[^|]+?)\s*\|\s*date:\s*(?<date>\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\s*$'
+    $wantIA = if ($null -ne $ImplAgent) { $ImplAgent.Trim() } else { '' }
+    $wantIM = if ($null -ne $ImplModel) { $ImplModel.Trim() } else { '' }
+    $wantRA = if ($null -ne $ReviewerAgent) { $ReviewerAgent.Trim() } else { '' }
+    $wantRM = if ($null -ne $ReviewerModel) { $ReviewerModel.Trim() } else { '' }
+
+    foreach ($line in $lines) {
+        if ($line -notmatch $pattern) { continue }
+        $rAgent = $Matches['reviewerAgent'].Trim()
+        $rModel = $Matches['reviewerModel'].Trim()
+        $aAgent = $Matches['authorAgent'].Trim()
+        $aModel = $Matches['authorModel'].Trim()
+        if (-not $rAgent -or -not $rModel -or -not $aAgent -or -not $aModel) { continue }
+        if ([string]::Equals($rAgent, $aAgent, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($rModel, $aModel, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($wantIA -and -not [string]::Equals($aAgent, $wantIA, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($wantIM -and -not [string]::Equals($aModel, $wantIM, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($wantRA -and -not [string]::Equals($rAgent, $wantRA, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($wantRM -and -not [string]::Equals($rModel, $wantRM, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        return $true
+    }
+    return $false
+}
+
+function ConvertTo-CrossAuditRelPath([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $norm = $Path.Trim().Replace('\', '/')
+    while ($norm.StartsWith('./', [StringComparison]::Ordinal)) { $norm = $norm.Substring(2) }
+    return $norm.TrimEnd('/')
+}
+
+function Get-GitDirtyPaths([string]$RepoRoot) {
+    if ([string]::IsNullOrWhiteSpace($RepoRoot) -or -not [IO.Directory]::Exists($RepoRoot)) { return [string[]]@() }
+    $proc = $null
+    try {
+        $psi = [Diagnostics.ProcessStartInfo]::new('git')
+        foreach ($arg in @('-C', $RepoRoot, 'status', '--porcelain=v1', '-z', '--untracked-files=all')) {
+            $psi.ArgumentList.Add($arg)
+        }
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+        $proc = [Diagnostics.Process]::Start($psi)
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit(15000)) {
+            & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null
+            return [string[]]@()
+        }
+        [void]$errTask.Result
+        if ($proc.ExitCode -ne 0) { return [string[]]@() }
+        $raw = [string]$outTask.Result
+        if ([string]::IsNullOrEmpty($raw)) { return [string[]]@() }
+
+        $entries = $raw.Split([char]0)
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $paths = [Collections.Generic.List[string]]::new()
+        for ($i = 0; $i -lt $entries.Length; $i++) {
+            $e = $entries[$i]
+            if ($e.Length -lt 4) { continue }
+            $code = $e.Substring(0, 2)
+            $rel = ConvertTo-CrossAuditRelPath ($e.Substring(3))
+            if ($rel -and $seen.Add($rel)) { $paths.Add($rel) }
+            if ($code -match '[RC]' -and ($i + 1) -lt $entries.Length) {
+                $i++
+                $orig = ConvertTo-CrossAuditRelPath $entries[$i]
+                if ($orig -and $seen.Add($orig)) { $paths.Add($orig) }
+            }
+        }
+        return [string[]]$paths.ToArray()
+    } catch {
+        return [string[]]@()
+    } finally {
+        if ($null -ne $proc) { try { $proc.Dispose() } catch { } }
+    }
+}
+
+function Test-CrossAuditPathUnderDir([string]$RelPath, [string]$DirPath) {
+    if (-not $RelPath -or -not $DirPath) { return $false }
+    return ([string]::Equals($RelPath, $DirPath, [StringComparison]::OrdinalIgnoreCase) -or
+        $RelPath.StartsWith("$DirPath/", [StringComparison]::OrdinalIgnoreCase))
+}
+
+function Test-CrossAuditReadOnlyClean {
+    param(
+        [string]$ResultPath = '',
+        [AllowEmptyCollection()][AllowEmptyString()][string[]]$ResultFiles,
+        [AllowEmptyCollection()][AllowEmptyString()][string[]]$GitDirtyBefore = @(),
+        [AllowEmptyCollection()][AllowEmptyString()][string[]]$GitDirtyAfter = @(),
+        [bool]$Concurrent = $false,
+        [string]$SpecFile = '',
+        [string]$SpecsDir = '',
+        [string]$SpecArchiveDir = '',
+        [string[]]$AllowedFiles = @()
+    )
+    $specsNorm = ConvertTo-CrossAuditRelPath $SpecsDir
+    $archNorm = ConvertTo-CrossAuditRelPath $SpecArchiveDir
+    $specNorm = ConvertTo-CrossAuditRelPath $SpecFile
+    $specLeaf = if ($specNorm) { [IO.Path]::GetFileName($specNorm) } else { '' }
+    $allowedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($af in @($AllowedFiles)) {
+        $n = ConvertTo-CrossAuditRelPath ([string]$af)
+        if ($n) { [void]$allowedSet.Add($n) }
+    }
+
+    $violations = [Collections.Generic.List[string]]::new()
+    $seenViolations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $addViolation = {
+        param([string]$Entry)
+        if ($Entry -and $seenViolations.Add($Entry)) { $violations.Add($Entry) }
+    }
+
+    $hasBadRelPath = {
+        param([string]$Raw)
+        return ([string]::IsNullOrWhiteSpace($Raw) -or
+            $Raw -match '[\x00-\x1f:]' -or
+            $Raw -match '^[\\/]|(^|[\\/])\.\.([\\/]|$)')
+    }
+
+    $filesToCheck = $null
+    if ($PSBoundParameters.ContainsKey('ResultFiles')) {
+        $filesToCheck = @($ResultFiles)
+    } elseif ($ResultPath -and [IO.File]::Exists($ResultPath)) {
+        try {
+            $parsed = [IO.File]::ReadAllText($ResultPath, [Text.Encoding]::UTF8) | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+            if ($parsed -isnot [Collections.IDictionary] -or -not $parsed.Contains('files') -or $parsed['files'] -isnot [array]) {
+                & $addViolation 'result.json:<invalid>'
+            } else {
+                $filesToCheck = @($parsed['files'])
+            }
+        } catch {
+            & $addViolation 'result.json:<invalid>'
+        }
+    }
+
+    if ($null -ne $filesToCheck) {
+        foreach ($item in $filesToCheck) {
+            if ($item -isnot [string] -or (& $hasBadRelPath $item)) {
+                & $addViolation "result.json:$([string]$item)"
+                continue
+            }
+            $rel = ConvertTo-CrossAuditRelPath $item
+            if (-not $rel) {
+                & $addViolation "result.json:$item"
+                continue
+            }
+            $ok = $allowedSet.Contains($rel)
+            if (-not $ok) {
+                if ($specNorm) {
+                    $ok = ([string]::Equals($rel, $specNorm, [StringComparison]::OrdinalIgnoreCase) -or
+                        ([string]::Equals([IO.Path]::GetFileName($rel), $specLeaf, [StringComparison]::OrdinalIgnoreCase) -and
+                            ((Test-CrossAuditPathUnderDir $rel $specsNorm) -or (Test-CrossAuditPathUnderDir $rel $archNorm))))
+                } else {
+                    $ok = (((Test-CrossAuditPathUnderDir $rel $specsNorm) -or (Test-CrossAuditPathUnderDir $rel $archNorm)) -and
+                        $rel.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
+                }
+            }
+            if (-not $ok) { & $addViolation "result.json:$rel" }
+        }
+    }
+
+    if (-not $Concurrent) {
+        $beforeSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($b in @($GitDirtyBefore)) {
+            $nb = ConvertTo-CrossAuditRelPath ([string]$b)
+            if ($nb) { [void]$beforeSet.Add($nb) }
+        }
+        foreach ($a in @($GitDirtyAfter)) {
+            $na = ConvertTo-CrossAuditRelPath ([string]$a)
+            if (-not $na -or $beforeSet.Contains($na)) { continue }
+            $ok = ($allowedSet.Contains($na) -or
+                (Test-CrossAuditPathUnderDir $na $specsNorm) -or
+                (Test-CrossAuditPathUnderDir $na $archNorm))
+            if (-not $ok) { & $addViolation "git:$na" }
+        }
+    }
+
+    $vArr = [string[]]$violations.ToArray()
+    return [pscustomobject]@{
+        Clean      = ($vArr.Length -eq 0)
+        Violations = $vArr
+        Reason     = $(if ($vArr.Length -eq 0) { '' } else { 'readOnlyViolation: ' + ($vArr -join ', ') })
+    }
+}
+
 function Clear-PassBookkeeping([string]$Root, $Pass) {
     try {
         $preamble = Join-Path $Root $Pass.preamble

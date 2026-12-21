@@ -285,6 +285,11 @@ try {
             '## 4. Evidence',
             '',
             'Plain: docs/specifications/S0600_t/attachments/a.txt and link [att](docs/specifications/S0600_t/attachments/a.txt).',
+            '',
+            '## Last Audit',
+            '',
+            '**Counts:** PASS 1 | FAIL 0 | RELEASE 0',
+            '- `pwsh -NoProfile -File tools/check-rules.ps1` - exit 0',
             ''
         ) -join "`n"
         Write-Utf8NoBom 'docs/specifications/S0600_t.md' $s600Body

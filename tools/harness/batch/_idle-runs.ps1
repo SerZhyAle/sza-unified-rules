@@ -35,15 +35,16 @@ $script:IdleRunSpellings = @('no-progress', 'no-progress-or-claim-lost')
 $script:IdleRunCeilingKin = 'timeout'
 $script:IdleRunCeilingOutcome = 'ceiling-hit'
 
-# The third class (S4265, CANONR-0456). A run is one of: one that COUNTS (an idle outcome), one that ENDS the
+# The third class (S4265, CANONR-0456, CANONR-0620, CANONR-0623). A run is one of: one that COUNTS (an idle outcome), one that ENDS the
 # series (any other outcome, or a status move), and one that is NEUTRAL - it says nothing about the
-# ticket, so the walk steps over it and neither grows nor cuts the series. Four members: a run that
+# ticket, so the walk steps over it and neither grows nor cuts the series. Seven members: a run that
 # ended on the account's usage limit, the two outcomes written when no child worked the ticket at
 # all - a sibling took the claim before the launch, or the launch itself failed (TASK-FLOW rule 24) -
-# and an agy.exe idle background-task stall (TASK-FLOW 0.67).
+# an agy.exe idle background-task stall (TASK-FLOW 0.67), an honest out-of-lane self-yield
+# handoff (TASK-FLOW 0.73), and independent cross-model audit pass/bounce verdicts (TASK-FLOW 0.74).
 # Not configurable on purpose: the walk tests this list BEFORE the project's own, so a profile that
 # still names one of them in runner.idleOutcomes cannot change what the word means.
-$script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'idle-stall')
+$script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce')
 
 # The lift (TASK-FLOW rule 24). A held ticket whose spec file was written after its newest counted
 # run ended has been edited since, and is offered once more. finishedAt is cut to whole seconds, so

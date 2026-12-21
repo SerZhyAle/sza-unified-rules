@@ -92,6 +92,7 @@ Three passes, then self-review:
 - **Probes:** ticket-id debug probes exist in code iff the ticket sits in `BlockNeedUserTest`, added last before build and deleted on any exit.
 - **Mandatory per-phase gate:** audit each finished phase before starting the next; fix P0/P1 and in-scope real bugs now with evidence, never ask the owner ([AI_USAGE.md](../../rules/AI_USAGE.md) §1).
 - **FileDO / own-program friction:** detect unexpected FileDO exit codes, malformed JSON or process-vs-JSON `exitCode` mismatches, quoting/path traps, or missing flags; log exact command and output to `~/.claude/memory/own-programs-gaps.md`, ticket it on first sight after looking for an open one (`spec-draft.ps1 -Project <key>`; a missing capability with `-AwaitApproval`), and finish the step natively ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
+- **Honest yield & self-escalation (`TASK-FLOW` 0.73):** when real scope exceeds the active route ceiling, two repair attempts fail to reach a clean check, or a core criterion cannot be verified at the current tier, do not thrash or bluff; follow [Honest yield and self-escalation](#honest-yield-and-self-escalation) under Unattended pass.
 
 ## Stage 4 - Evidence
 
@@ -99,7 +100,7 @@ Three passes, then self-review:
 
 **Ladder:** `grep < run-script < compile < targeted test < full build < run-and-observe`. Pick the cheapest rung that proves the risk.
 
-- **Between releases, nothing above 5 seconds runs** ([TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §2): no full build, full suite, or unmeasured/>5 s check unless the owner names it or this is the release. Record skipped slower rungs as `RELEASE` items naming the exact release command, report what ran with exit codes, and set `Implemented` with `**Release gate:** <command>` if only deferred release checks remain.
+- **Between releases, nothing above 5 seconds runs** ([TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §2): no full build, full suite, or unmeasured/>5 s check unless the owner names it or this is the release. Record skipped slower rungs as `RELEASE` items naming the exact release command, report what ran with exit codes, and set `Implemented` with `**Release gate:** <command>` if only deferred release checks remain. The 5-second limit defers only rungs above 5 s - never cite it to skip fast static checks (`<= 5 s`), direct script/gate runs, or the configured `commands.compileCheck`.
 - **S0040 unattended compile-check exception:** a pass editing compiled source runs `.sza-profile.json` `commands.compileCheck` once in the foreground before `Implemented` / `BlockNeedUserTest` (if absent/empty, note `no compile command`; if it passed without tests, note `compiled, not tested`). Authorizes no other >5 s run.
 - **Avoid the three traps:** no hedge words ("should", "probably", "seems"); read the real operation's verdict line rather than a wrapper exit code; track known-red explicitly.
 
@@ -107,19 +108,22 @@ Three passes, then self-review:
 
 ## Stage 5 - Self-audit
 
-**Load [references/audit-verdict.md](references/audit-verdict.md)** for the seven outcomes, scoring table, grep rules, `## Last Audit` template, 40 KB `evidence/log.md` layout, and the 17-item self-audit checklist (plus [references/evidence-and-gates.md](references/evidence-and-gates.md#stage-5-hand-over-details) for relocation and note wording).
+**Load [references/audit-verdict.md](references/audit-verdict.md)** for the adversarial audit procedure, seven outcomes, scoring table, grep rules, `## Last Audit` template, 40 KB `evidence/log.md` layout, and the 18-item self-audit checklist (plus [references/evidence-and-gates.md](references/evidence-and-gates.md#stage-5-hand-over-details) for relocation and note wording).
 
-The self-audit is a separate static pass against the spec's contract. When an umbrella verdict names the release
+The self-audit is a separate **adversarial** static pass against the spec's contract: try to falsify your own verdict ("how could this change still be broken?") before entering `Implemented`, `BlockNeedUserTest`, or `Verified`. Map every acceptance criterion to a concrete change (`file:line`) and check or reason (`### Criteria coverage`), and record 1-2 concrete risks or untested edge cases grounded in the diff (`### Risks / untested edge cases`; trivial `primitive` / grade `< 25` fixes with no behavioural boundary touched may use a one-line criteria summary and omit the risks list). Never use the 5-second between-release rule to skip fast static checks or the configured `commands.compileCheck`, and treat evidence cited from other tickets as invalid unless re-verified or explicitly tied to a fresh check executed for this ticket. When an umbrella verdict names the release
 gate, first complete the [umbrella gate-blocker sweep](references/audit-verdict.md#umbrella-audit---collect-all-release-gate-blockers-in-one-pass),
 including the fast gate and the entire open-ticket search. If there are outstanding carriers, park once on all of them. Keep the spec short: owner text once in section 0, logs and prior audits in `<id>_<slug>/evidence/log.md` linked by `Evidence:`, `## Last Audit` at ~40 lines max (status tool refuses >40 KB specs without `Evidence:`, `TASK-FLOW` 0.53).
 
 **Refusal gates:**
-- **`Verified` requires an executed check (`TASK-FLOW` 0.48):** at least one `exit 0` line under `### Checks run` and zero open `RELEASE` items; otherwise set `Implemented` (`Implemented (unrun checks: <n>)`).
+- **`Implemented`, `BlockNeedUserTest`, and `Verified` require a qualifying `## Last Audit` block (`TASK-FLOW` 0.48 / 0.72):** `Implemented` and `BlockNeedUserTest` require at least one qualifying executed-check line (`exit 0`) under `### Checks run` and no `PASS 0` tally unless the block carries a concrete, non-placeholder `No fast check applies: <reason>` line (5-second excuses are rejected when `commands.compileCheck` is configured). `Verified` admits no `No fast check applies:` exemption, requires zero open `RELEASE` items (otherwise set `Implemented (unrun checks: <n>)`), and ignores bare path-existence probes and borrowed-ticket citations on all three statuses.
+- **High-grade `Draft` leap refusal (`TASK-FLOW` 0.72):** direct `Draft -> Implemented` or `Draft -> Verified` on a ticket graded `>= 40` (missing or unrecognised complexity reads as `50`) requires a recorded plan folder or inline plan / file-level verification contract outside `## Last Audit`.
 - **No open `MANUAL` item under `Verified`:** wait in `BlockNeedUserTest` (with `**Device check:**` naming the owner-only step) or `Partial` until human closure and re-audit.
 - **Entry precondition:** headline user-visible behaviour must work end to end before `Implemented` / `BlockNeedUserTest`.
 - **No ownerless lockstep step:** an unexecuted step that must happen together with a push is a ticket or a `DO:` line, never a deploy note in a closing ticket ([DEVELOPMENT.md](../../rules/DEVELOPMENT.md)).
 - **Relocation (`TASK-FLOW` rule 70):** closing moves relocate the spec into `PLAN/DONE` or `PLAN/archive`; finish all spec edits before calling `update.ps1`, then resolve paths from the ledger row.
 - **Probe-invariant sweep:** grep and delete every ticket-id probe line idempotently whenever leaving `BlockNeedUserTest` (including cancel/archive).
+- **No gaming on yields (`TASK-FLOW` 0.73):** never lower `**Complexity:**` or push incomplete/unverified work into `Implemented`, `BlockNeedUserTest`, or `Verified` via empty `RELEASE`/`MANUAL` counts; use the [honest-yield procedure](#honest-yield-and-self-escalation) instead.
+- **Cross-model audit mode (`TASK-FLOW` 0.74):** when `SZA_PQ_CROSS_AUDIT=1` is set, follow the read-only rules under [Cross-model audit pass](#cross-model-audit-pass-read-only) and record the stamp or defect block defined in [audit-verdict.md](references/audit-verdict.md).
 
 ## Stage 6 - Documentation
 
@@ -167,6 +171,26 @@ An unattended pass runs without human interaction in a headless queue session.
 - **Verify every status write before reporting (`TASK-FLOW` 0.59):** never emit `Blocked (<Block*>)` or claim a status transition unless the status tool actually ran in the same turn, exited `0`, and the post-write ledger status matches. On non-zero exit, satisfy the refused gate and re-run until exit `0`, or honestly report the refusal and unchanged status.
 - **Mega-ticket split after `ceiling-hit`:** if an `In Progress` or `Partial` ticket stopped at `passCeiling` (`ceiling-hit`) without reaching `Implemented` or a `Block*` status, the resuming pass must **not** retry the full monolith. Split remaining unfinished slices into focused `Draft` tickets via `spec-draft`, preserve the shared fast gate at the split boundary, record the child ids with `Blocker:` tokens in the parent spec, and move the parent to `BlockByOtherTask` with every child id in the `-StatusNote` (`Blocker: <id1>, <id2>`; a list in a free spec section blocks nothing) ([spec-and-blockers.md](references/spec-and-blockers.md#mega-ticket-split-after-ceiling-hit)).
 - **Context handoff:** ask for a relaunch only when your readable context is `>= 150000` tokens, by writing `<tempDir>/<id>/context-handoff.json` (`id`, `tokens`, `boundary`); the runner relaunches up to `handoffCap` (default `2`) under cumulative `passCeiling` ([spec-and-blockers.md](references/spec-and-blockers.md#context-handoff-threshold-mechanics)). Never hand off at a mere phase boundary or without a real token reading.
+
+### Honest yield and self-escalation
+
+When an unattended pass hits any of three concrete triggers - (1) real scope exceeds the active route grade ceiling named at launch (`SZA_PQ_ROUTE_MAX` / lane line), (2) two repair attempts fail to reach a clean check, or (3) a core acceptance criterion cannot be verified at the current tier - yield honestly instead of thrashing or bluffing (`TASK-FLOW` 0.73, section 49 item B):
+
+1. **Raise `**Complexity:**` honestly** on the `0-100` scale by **at least `+20`** (`newGrade >= min(100, currentGrade + 20)`) and, when yielding for lane overflow below `100`, above the active route ceiling (`newGrade > routeMax`, capped at `100`). Jump straight to an honest higher estimate (such as `55` or `70`) when warranted rather than stepping by `+20` alone. If `**Complexity:**` is `pinned` by the owner, leave the pinned grade untouched and record the recommended higher grade in `## Last Audit`.
+2. **Set `Partial` or `Broken`** via the status tool: `Partial` when clean, verifiable partial work remains on disk; `Broken` when checks are red or core behavior is incomplete.
+3. **Record the exact trigger and reason** in `## Last Audit` using `**Self-yield:**` or `**Escalation:**` (see [audit-verdict.md](references/audit-verdict.md#the-output-block)), and **stop cleanly (exit `0`)**.
+
+- **Prohibited gaming:** never lower `**Complexity:**` on a yield or to hide inability to finish work, and never push incomplete or unverified work into `Implemented`, `BlockNeedUserTest`, or `Verified` via empty `RELEASE` / `MANUAL` counts.
+- **Neutral `self-yield` classification:** verified honest yields (exit `0`, `statusAfter` in `Partial`/`Broken`, unpinned numeric grade raised by at least `+20` or to `100`, non-empty `## Last Audit`) are recorded as neutral `self-yield` handoffs (`selfYield` in `pass.end`, `by: 'selfYield'` in `ticket.complexity`) - never penalized as idle holds, thrash/quarantine, rater double-escalation, or `okShare` failure denominators - and immediately re-route to a stronger tier.
+
+### Cross-model audit pass (read-only)
+
+When the dispatcher launches an independent review pass with `SZA_PQ_CROSS_AUDIT=1` (with `SZA_PQ_IMPL_AGENT`, `SZA_PQ_IMPL_MODEL`, `SZA_PQ_CROSS_AUDIT_TRIGGER`, and `SZA_PQ_CROSS_AUDIT_BOUNCE`; `TASK-FLOW` 0.74 section 50), the pass is a pure verdict on existing code:
+
+- **Read-only rule:** inspect the spec, changed files, and `## Last Audit` adversarially, but edit **only** the spec file (`## Last Audit` and an optional `**Complexity:**` raise) and call `update.ps1`. Never modify source, test, or config files; any dirty-tree violation outside the spec fails the pass as `readOnlyViolation`.
+- **Clean sign-off:** add the `**Cross-audit:** PASS` stamp (full syntax in [audit-verdict.md](references/audit-verdict.md#the-output-block)) inside `## Last Audit`. Advance `Implemented -> Verified` via `update.ps1` only when zero open `RELEASE` items and qualifying executed checks exist; otherwise leave the current closing status stamped.
+- **Defect bounce-back:** bounce only for contract, functional defect, or missing-proof findings (never style nitpicks). Record findings under `### Cross-model audit (<agent>/<model>, <yy-MM-dd>)` inside `## Last Audit` and run `update.ps1 -Id <id> -Status Partial|Broken -StatusNote "Cross-audit defect: <reason>"`.
+- **Bounce cap & neutral outcomes:** bounces are capped at `maxBounces` (default `2`), after which further qualifying closes are marked `capped` instead of re-queueing. Verified pass and bounce outcomes record as neutral `cross-audit-pass` / `cross-audit-bounce` (no idle hold, no thrash/quarantine, no escalation, no `ticket.dropped`).
 
 ## Composition with the repo's own skills
 

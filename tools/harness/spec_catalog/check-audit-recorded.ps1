@@ -117,29 +117,64 @@ if ($section.Count -eq 0 -or $content.Count -eq 0) {
     Write-Output "     ticket out of BlockNeedUserTest and delete the probes the device test needs."
     Write-Output "  3. if the re-read shows the work does not cover the task, that is Partial or"
     Write-Output "     Broken with the gap written into the spec - not a handover."
-    Write-Output "Implemented is not gated - use it when the code is done but no audit has run yet."
+    Write-Output "Implemented, BlockNeedUserTest, and Verified all require a qualifying '## Last Audit' block (TASK-FLOW 0.72)."
+    if (-not [string]::IsNullOrWhiteSpace([string](Get-SzaProfileValue 'commands.compileCheck'))) {
+        Write-Output ("This repo configures commands.compileCheck: {0}" -f (Get-SzaProfileValue 'commands.compileCheck'))
+    }
     Write-Output ""
-    Write-Output "Why this gate exists, measured twice for the two transitions it guards:"
-    Write-Output "  Verified (S2298) - 2026-09-01, 7 of 129 live Verified specs carried no block"
-    Write-Output "  at all, and they had closed through three different paths, which is why the"
-    Write-Output "  check sits in Assert-ClosingGates rather than in any one command."
-    Write-Output "  BlockNeedUserTest (S2367) - 2026-09-02, 72 of the 158 tickets in that status"
-    Write-Output "  carried none either. That was instruction, not forgetfulness: /spec-check may"
-    Write-Output "  not run before parking, so the parking command writes the block itself."
     exit 1
 }
 
-if ($NewStatus -eq 'Verified') {
-    $evidence = Get-AuditEvidence -Lines @($section | ForEach-Object { $_.Text })
+if ($NewStatus -in @('Implemented', 'BlockNeedUserTest', 'Verified')) {
+    $formerIds = @()
+    if ($record.PSObject.Properties['formerIds'] -and $record.formerIds) {
+        $formerIds = @($record.formerIds | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    $ticketIdPattern = Get-SzaTicketIdFragment
+    $compileCheck = [string](Get-SzaProfileValue 'commands.compileCheck')
+    $hasCompileCheck = -not [string]::IsNullOrWhiteSpace($compileCheck)
+
+    $evidenceArgs = @{
+        Lines           = @($section | ForEach-Object { $_.Text })
+        TicketId        = [string]$record.id
+        TicketIdPattern = $ticketIdPattern
+        TargetStatus    = $NewStatus
+        HasCompileCheck = $hasCompileCheck
+    }
+    if ($formerIds.Count -gt 0) { $evidenceArgs.FormerIds = $formerIds }
+    $evidence = Get-AuditEvidence @evidenceArgs
+
     if ($evidence.Missing.Count -gt 0) {
         Write-Output "FAIL $Id"
         foreach ($m in $evidence.Missing) { Write-Output ("- {0}: {1}." -f $rel, $m) }
+        if ($evidence.IgnoredBareExistence -gt 0 -or $evidence.IgnoredBorrowed -gt 0) {
+            foreach ($item in $section) {
+                if ($item.Text -cmatch $script:SzaExecutedCheckPattern) {
+                    $cmd = $Matches[1]
+                    if (Test-AuditBareExistenceCommand -Command $cmd) {
+                        Write-Output ("  ignored (bare existence): {0}" -f $item.Text.Trim())
+                    }
+                    elseif (Test-AuditBorrowedTicketLine -Line $item.Text -TicketId ([string]$record.id) -FormerIds $formerIds -TicketIdPattern $ticketIdPattern) {
+                        Write-Output ("  ignored (borrowed ticket): {0}" -f $item.Text.Trim())
+                    }
+                }
+            }
+        }
         Write-Output ""
-        Write-Output "Verified says a check ran and none is left to run (TASK-FLOW 0.48)."
-        Write-Output ("Set the ticket to Implemented and report it as 'Implemented (unrun checks: {0})'." -f $evidence.Unrun)
-        Write-Output "Verified is entered after the audit block records each executed check on its own line,"
-        Write-Output "for example:  - ``<command>`` - exit 0"
-        Write-Output "and its Counts line reads RELEASE 0. Never write a line for a command that did not run."
+        if ($NewStatus -eq 'Verified') {
+            Write-Output "Verified says a check ran and none is left to run (TASK-FLOW 0.48 / 0.72)."
+            Write-Output ("Set the ticket to Implemented and report it as 'Implemented (unrun checks: {0})'." -f $evidence.Unrun)
+            Write-Output "Verified is entered after the audit block records each executed check on its own line,"
+            Write-Output "for example:  - ``<command>`` - exit 0"
+            Write-Output "and its Counts line reads RELEASE 0. Never write a line for a command that did not run."
+        }
+        else {
+            Write-Output ("{0} requires at least one executed check (PASS >= 1) or a concrete 'No fast check applies: <reason>' line (TASK-FLOW 0.72)." -f $NewStatus)
+            Write-Output "Record the check on its own line, for example:  - ``<command>`` - exit 0"
+            if ($hasCompileCheck) {
+                Write-Output ("This repo configures commands.compileCheck: {0} (5-second excuses are not accepted)." -f $compileCheck)
+            }
+        }
         exit 1
     }
 }

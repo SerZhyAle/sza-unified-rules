@@ -194,10 +194,10 @@ try {
     # S0084: S1600 cites a scratch file, so the closing path below runs relocation, the gate and the move end to end.
     New-Item -ItemType Directory -Path (Join-Path $repo 'temp/S1600') -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $repo 'temp/S1600/note.txt'), 'scratch evidence')
-    [IO.File]::AppendAllText((Join-Path $repo 'PLAN/S1600_t.md'), "`n## 4. Evidence`n`nVerdict: temp/S1600/note.txt`n")
+    [IO.File]::AppendAllText((Join-Path $repo 'PLAN/S1600_t.md'), "`n## 4. Evidence`n`nVerdict: temp/S1600/note.txt`n`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``fixture check`` - exit 0`n")
 
     Run-Case 'update.ps1 -Status Implemented moves the file, writes `file` and keeps the status' {
-        # Implemented is the one ready status no audit gate guards, so the real update.ps1 reaches the move with a bare spec.
+        # TASK-FLOW 0.72 requires a qualifying ## Last Audit block for Implemented; S1600 carries one above.
         $env:SZA_PROJECT_ROOT = $repo
         $out = & pwsh -NoProfile -File $update -Id S1600 -Status Implemented 2>&1 | Out-String
         $code = $LASTEXITCODE

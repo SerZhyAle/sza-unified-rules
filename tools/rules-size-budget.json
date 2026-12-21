@@ -21,7 +21,7 @@
     {"file":"SITE_CONFIGURATION.md","bytes":8324,"date":"2026-12-14","reason":"CANONR-0452: canonical site/ hosting via GitHub Pages workflow (REPO-LAYOUT 0.13)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7726,"date":"2026-12-13","reason":"CANONR-0425: the daily report and the limits of an unattended console reader in §6"},
-    {"file":"TESTING_AND_QA.md","bytes":37662,"date":"2026-12-20","reason":"CANONR-0602: owner order 2026-12-20 - run Windows desktop/GUI visual and UI checks on STAGING via windows-stage.ps1 as a blocking pre-tag release gate"},
+    {"file":"TESTING_AND_QA.md","bytes":37899,"date":"2026-12-21","reason":"CANONR-0609: mark borrowed-ticket citations invalid in §1 and forbid using the 5 s ceiling to skip fast static checks or configured compileCheck in §2"},
     {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}
   ]

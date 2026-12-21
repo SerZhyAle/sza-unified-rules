@@ -2480,16 +2480,21 @@ function Assert-TransitionChecks {
         # the baseline why no executable path exists to carry one.
         $checkers.Add('check-probe-present.ps1')
 
-        # S2367 - and it must carry a verdict as well as a probe. This is the moment work is
-        # handed to the owner, and until now nothing asked whether anyone had compared the
-        # result against the task: measured 2026-09-02, 72 of the 158 tickets sitting in this
-        # status carried no audit block at all. That is not forgetfulness - /spec-code step 4
-        # forbids running /spec-check before parking, because it would flip the ticket out of
-        # the status and delete the probes the pending device test needs. The parking command
-        # therefore writes the block itself (mode pre-handoff), which touches neither.
+        # S2367 / TASK-FLOW 0.72 section 48 item A - BlockNeedUserTest must carry a qualifying
+        # audit block as well as a probe.
         $checkers.Add('check-audit-recorded.ps1')
+        $checkerArgs['check-audit-recorded.ps1'] = @{ NewStatus = $NewStatus }
     }
     else {
+        # CANONR-0617 / TASK-FLOW 0.72 section 48 item C - block direct Draft -> Implemented/Verified
+        # leaps on tickets graded 40 or above without a recorded plan or verification contract.
+        # Runs before relocate-temp-evidence.ps1 so a refused Draft leap leaves files untouched.
+        if ($OldStatus -eq 'Draft' -and $NewStatus -in @('Implemented', 'Verified')) {
+            Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers @('check-plan-contract.ps1') -CheckerArgs @{
+                'check-plan-contract.ps1' = @{ NewStatus = $NewStatus }
+            }
+        }
+
         # S3515 - before the evidence gate reads the spec, copy every cited scratch file it could
         # move by itself into the spec's attachments/ and rewrite the citation. What is left - an
         # oversized, missing or directory citation - is a human choice, and the gate still refuses it.
@@ -2502,14 +2507,9 @@ function Assert-TransitionChecks {
         $checkers.Add('check-evidence-durable.ps1')
         $checkers.Add('check-open-items-carried.ps1')
 
-        # S2298 - Verified only, and the asymmetry is the point: Verified asserts that an audit
-        # passed, and the audit's verdict exists in exactly one place, the spec's `## Last Audit`
-        # block. Implemented asserts only that the code is done, which is true before any audit
-        # has run, so demanding the block there would require a verdict ahead of the run that
-        # produces it. Kept a separate list rather than a flag inside the loop so "which statuses
-        # this checker guards" stays a property of the list a checker is in.
-        # TASK-FLOW 0.48: and the block records an executed check with no release item open.
-        if ($NewStatus -eq 'Verified') {
+        # S2298 / TASK-FLOW 0.48 / TASK-FLOW 0.72 section 48 items A & B - Implemented and Verified
+        # both require a qualifying `## Last Audit` block (reaffirmations and Archived stay ungated).
+        if ($NewStatus -in @('Implemented', 'Verified')) {
             $checkers.Add('check-audit-recorded.ps1')
             $checkerArgs['check-audit-recorded.ps1'] = @{ NewStatus = $NewStatus }
         }

@@ -77,7 +77,7 @@ try {
     $text = Get-Content -LiteralPath (Join-Path $harness 'batch/run-spec-queue.ps1') -Raw
     Assert-Equal ($text.Contains('Get-CeilingSplitLine -TicketId $id -PreviousOutcome (Get-PreviousRunOutcome -Id $id)')) $true 'runner reads the previous outcome of the ticket'
     Assert-Equal ($text.Contains('Add-CeilingSplitPrompt -Prompt $prompt -Line $splitLine')) $true 'runner adds the line to a plain prompt'
-    Assert-Equal ($text.Contains('@($gradeAsk, $splitAsk, $finalAsk)')) $true 'runner sends the line to the system prompt of a slash pass'
+    Assert-Equal ($text.Contains('@($gradeAsk, $splitAsk, $laneAsk, $finalAsk)')) $true 'runner sends the line to the system prompt of a slash pass'
 }
 finally {
     $env:SZA_PROJECT_ROOT = $priorProject

@@ -3,20 +3,33 @@
 Reference for the `spec-to-audit` skill, Stage 5. This is the portfolio's verdict language; using it
 consistently is what makes "done" mean the same thing in every repo.
 
-## The audit is static by construction
+## The audit is static and adversarial by construction
 
-It re-derives its verdict from the spec's own contract using greps and file checks. It does not re-run the
-build. An umbrella whose verdict depends on the release gate must also perform the fast-gate and open-ticket
-sweep below. The evidence budget still applies.
+It re-derives its verdict from the spec's own contract using greps, diff review, and file checks, trying to
+**falsify** its own conclusion ("how could this change still be broken, incomplete, or miss an edge case?")
+rather than rubber-stamping it. It does not re-run a slow full build. An umbrella whose verdict depends on the
+release gate must also perform the fast-gate and open-ticket sweep below. The evidence budget still applies.
 
 Static does not mean nothing ran. **`Verified` rests on a check this ticket executed** - the evidence from
 Stage 4 or the umbrella fast-gate run, recorded in the block with its command and exit code. An audit that
 only read files ends at `Implemented`.
 
-Extract the verification contract from two places:
+Before entering `Implemented`, `BlockNeedUserTest`, or `Verified`:
 
-- **the spec** - goals, constraints, research items, acceptance criteria;
-- **the plan** - per-phase Files Touched, step verifications, done criteria.
+1. **Map every acceptance criterion to the diff:** extract the verification contract from the spec (goals,
+   constraints, research items, acceptance criteria) and the plan (Files Touched, step verifications, done
+   criteria). Tie every criterion in `### Criteria coverage` to a concrete changed location (`file:line`) and
+   an executed check or explicit reason (`EXEMPT`, `RELEASE`, `MANUAL`). An unmapped criterion is `FAIL`.
+2. **Name 1-2 real risks or untested edge cases from the diff:** under `### Risks / untested edge cases`,
+   record concrete behaviours, inputs, state transitions, or boundaries touched by the diff that were not
+   exercised. Mechanical boilerplate ("edge cases may exist") does not count - name the exact path or boundary.
+   *Trivial-fix exemption:* a `primitive`-rung or grade `< 25` ticket that touches no behavioural boundary may
+   compress `### Criteria coverage` into one summary bullet and omit `### Risks / untested edge cases`.
+3. **Never hide behind the 5-second rule:** the 5-second between-release ceiling (`TESTING_AND_QA` §2) defers
+   only slow rungs above 5 s as `RELEASE` items; it **never** excuses skipping fast static checks (`<= 5 s`),
+   direct script/gate calls, or the repository's configured `commands.compileCheck`.
+4. **Reject borrowed-ticket evidence:** checks, logs, or verdicts cited from another ticket (or a prior run)
+   are invalid unless re-verified in this pass or explicitly tied to a fresh check executed for this ticket.
 
 Then run each check and record exactly one outcome.
 
@@ -112,22 +125,63 @@ about to be overwritten goes to the [evidence log](#the-spec-stays-short) first,
 **Date:** <YY-MM-DD HH:mm> | **Mode:** <static|re-audit|sweep> | **Outcome:** <Verified|Implemented|Partial|Broken>
 **Counts:** PASS <n> | WARN <n> | FAIL <n> | MANUAL <n> | UNCHECKABLE <n> | EXEMPT <n> | RELEASE <n>
 
+### Criteria coverage
+- <PASS|WARN|FAIL|MANUAL|UNCHECKABLE|EXEMPT|RELEASE>: <criterion> -> <file:line> | <check or reason>
+
 ### Checks run
 - `<command>` - exit <code> - expected: <..> | actual: <..>
 
+### Risks / untested edge cases
+- <concrete behaviour or boundary touched by the diff that was not exercised>
+
 ### Action items
 1. <finding> - <file:line> - <what must change>
-2. ..
 
 ### Manual / on-target
 - [ ] <the check a human must run, and what would count as passing>
 ```
 
+Keep `## Last Audit` as one compact bullet-list section (no Markdown table) under ~40 lines: omit empty
+`### Action items` or `### Manual / on-target` headings, and move overflow logs to `<id>_<slug>/evidence/log.md`.
+On trivial fixes (`primitive` rung or grade `< 25`) with no behavioural boundary touched, `### Criteria coverage`
+may be one compact line and `### Risks / untested edge cases` is optional.
+
+When exiting via an honest yield (`TASK-FLOW` 0.73), add one optional line directly under `**Counts:**`
+(keeping `## Last Audit` within ~40 lines): `**Self-yield:** <trigger> - <reason>` (or
+`**Escalation:** <trigger> - <reason>; recommended grade <N> (pinned)` when `**Complexity:**` is pinned).
+Omit it on ordinary audits. Verified honest yields classify as neutral `self-yield` handoffs rather than
+thrash or idle stalls (see [honest-yield procedure](../SKILL.md#honest-yield-and-self-escalation)); never push
+incomplete or unverified work into `Implemented`, `BlockNeedUserTest`, or `Verified` via empty `RELEASE` or
+`MANUAL` counts.
+
+For an independent cross-model audit pass (`SZA_PQ_CROSS_AUDIT=1`, `TASK-FLOW` 0.74 section 50), record one of
+two forms inside `## Last Audit` (outside fenced code blocks), keeping the whole section within the ~40-line
+guideline (move overflow logs to `<id>_<slug>/evidence/log.md`):
+
+- **Clean sign-off stamp** (optional leading `- ` or `* ` bullet accepted; `reviewer` and `author` must differ
+  on agent or model, validated by `Test-CrossAuditPassStamp`):
+  `**Cross-audit:** PASS | reviewer: <agent>/<model> | author: <implAgent>/<implModel> | date: <yy-MM-dd>`
+- **Defect bounce-back block** (contract, functional defect, or missing-proof findings only, never style
+  nitpicks; paired with `update.ps1 -Id <id> -Status Partial|Broken -StatusNote "Cross-audit defect: <reason>"`):
+  `### Cross-model audit (<agent>/<model>, <yy-MM-dd>)` followed by compact defect bullets naming `file:line`
+  and the broken contract or missing proof.
+
 **Every executed check is one line under `### Checks run`**: the command between backticks, then `exit <code>`. The
-status tool refuses `Verified` unless the block holds at least one such line with `exit 0`, its `RELEASE` count is 0
-and no line of it starts with the word `RELEASE` (TASK-FLOW 0.48; the patterns are in
-`tools/harness/spec_catalog/_audit-evidence.ps1`). Never write the line for a command that did not run in this
-ticket, and with nothing executed write no line at all.
+status tool refuses `Implemented`, `BlockNeedUserTest`, and `Verified` unless the block holds at least one qualifying
+such line with `exit 0` and its `**Counts:**` line does not report `PASS 0` (`TASK-FLOW` 0.48 / 0.72; the patterns are
+in `tools/harness/spec_catalog/_audit-evidence.ps1`). For `Implemented` and `BlockNeedUserTest` only, a concrete,
+non-placeholder `No fast check applies: <reason>` (or `No check applies: <reason>`) line exempts the executed-check
+and `PASS 0` requirement; placeholders, short text under 10 non-space characters, and 5-second or between-release
+excuses when `commands.compileCheck` is configured are rejected. `Verified` never accepts that exemption and
+additionally requires `RELEASE 0` in `**Counts:**` with no line starting with the word `RELEASE`. Bare path-existence
+or directory-listing probes (`Test-Path`, `Get-Item`, `Get-ChildItem`, `ls`, `dir`, `stat`, `test -f`, etc. without a
+semantic pipe stage) and borrowed-ticket citations (prose outside backticks attributing execution to another ticket id
+outside this ticket's id and `formerIds`) are ignored and do not count as executed checks. Direct `Draft -> Implemented`
+or `Draft -> Verified` transitions at complexity grade `>= 40` (missing or unrecognised complexity reads as `50`) are
+refused by `check-plan-contract.ps1` unless a non-empty plan folder (`PHASE_*.md` or `INDEX.md`) or an inline plan /
+file-level verification contract exists outside `## Last Audit`. Never write the line for a command that did not run in
+this ticket, never copy a check line from another ticket without re-running it here, and with nothing executed write no
+line at all.
 
 **Write the `**Counts:**` line in exactly that shape** - all seven words and a number after each, on one line, as the
 first such line of the block - so that a script can read the tally. The canon's harness reads its `RELEASE` figure at
@@ -203,11 +257,15 @@ Two audit lessons worth generalizing:
 
 Each question has a mechanical answer.
 
-1. **Contract coverage** - does every goal, constraint and acceptance criterion map to a check I ran, or to an
-   explicit `out-of-scope: <reason>`? An unmapped line is FAIL, not a rounding error.
-2. **Freshness** - was every check run *in this run*? Name the command, its exit code, expected|actual.
-3. **Rung match** - is the evidence the cheapest rung that actually proves *this* change, and did I climb high
-   enough?
+1. **Contract coverage and diff traceability** - does every goal, constraint, and acceptance criterion map to
+   a concrete change (`file:line`) and a fresh check (or explicit `EXEMPT` / `RELEASE` / `MANUAL` reason) under
+   `### Criteria coverage`? An unmapped line is `FAIL`, not a rounding error.
+2. **Freshness and no borrowed evidence** - was every cited check actually run *in this ticket and pass*?
+   Evidence cited from another ticket or prior run is invalid unless re-verified or tied to a current executed
+   check. Name the command, its exit code, and `expected: X | actual: Y`.
+3. **Rung match and no 5-second excuse** - did I run every applicable fast static check (`<= 5 s`) and the
+   configured `commands.compileCheck` (for compiled-source edits) instead of citing the 5-second rule to run
+   nothing? Slow rungs above 5 s are recorded as `RELEASE` items naming the exact command.
 4. **Green integrity** - did I read the verdict line of the operation that matters, not a wrapper's exit code?
    Was every known-red named so it cannot mask my regression?
 5. **Entry precondition** - does the headline behaviour work end to end? If not, the status is In Progress.
@@ -233,3 +291,6 @@ Each question has a mechanical answer.
     copy at that version. Code ahead of its contract is FAIL, whatever the tests say.
 17. **Claim audit** - re-read my own final message and delete every "should / probably / seems / looks fixed".
     Each is either replaced with a cited result or the claim is withdrawn.
+18. **Adversarial falsification** - did I actively look for how this diff could still fail and record 1-2
+    concrete unverified risks or untested edge cases grounded in changed behaviour or boundaries under
+    `### Risks / untested edge cases` (unless exempt as a trivial `primitive` / grade `< 25` fix)?

@@ -926,7 +926,18 @@ function Invoke-PqPassChild {
         [ValidateSet('', 'claude', 'codex', 'agy')][string]$Follow = '',
         # The agent record that took the pass (claude, claude-api, zai, codex, ..). The runner prints it in its banner:
         # a plain claude pass carries no -AgentJson, so without this the runner cannot tell which provider it works for.
-        [string]$Agent = ''
+        [string]$Agent = '',
+        # TASK-FLOW 0.73 section 49 item A: active launch lane context for the runner's brief prompt injection.
+        [int]$RouteMax = -1,
+        [int]$AgentCeiling = -1,
+        [int]$TicketGrade = -1,
+        # TASK-FLOW 0.74 section 50 item D: read-only cross-model audit pass metadata.
+        [switch]$CrossAudit,
+        [string]$ImplAgent = '',
+        [string]$ImplModel = '',
+        [string]$CrossAuditTrigger = '',
+        [int]$CrossAuditBounce = -1,
+        [int]$Concurrent = -1
     )
     # A registry record may spell the drive letter in lower case; the agent CLI would then see an untrusted workspace.
     $RepoPath = ConvertTo-PqFullPath $RepoPath
@@ -946,6 +957,24 @@ function Invoke-PqPassChild {
     # Which provider this pass works for, for the runner's banner only. An environment variable, not a runner parameter, so
     # a runner script that does not know it still starts; one left over from the worker's own environment is dropped.
     if ($Agent) { $psi.Environment['SZA_PQ_AGENT'] = $Agent } else { [void]$psi.Environment.Remove('SZA_PQ_AGENT') }
+    if ($RouteMax -ge 0 -and $RouteMax -le 100) { $psi.Environment['SZA_PQ_ROUTE_MAX'] = [string]$RouteMax } else { [void]$psi.Environment.Remove('SZA_PQ_ROUTE_MAX') }
+    if ($AgentCeiling -ge 0 -and $AgentCeiling -le 100) { $psi.Environment['SZA_PQ_AGENT_CEILING'] = [string]$AgentCeiling } else { [void]$psi.Environment.Remove('SZA_PQ_AGENT_CEILING') }
+    if ($TicketGrade -ge 0 -and $TicketGrade -le 100) { $psi.Environment['SZA_PQ_TICKET_GRADE'] = [string]$TicketGrade } else { [void]$psi.Environment.Remove('SZA_PQ_TICKET_GRADE') }
+    if ($CrossAudit) {
+        $psi.Environment['SZA_PQ_CROSS_AUDIT'] = '1'
+        if ($ImplAgent) { $psi.Environment['SZA_PQ_IMPL_AGENT'] = $ImplAgent } else { [void]$psi.Environment.Remove('SZA_PQ_IMPL_AGENT') }
+        if ($ImplModel) { $psi.Environment['SZA_PQ_IMPL_MODEL'] = $ImplModel } else { [void]$psi.Environment.Remove('SZA_PQ_IMPL_MODEL') }
+        if ($CrossAuditTrigger) { $psi.Environment['SZA_PQ_CROSS_AUDIT_TRIGGER'] = $CrossAuditTrigger } else { [void]$psi.Environment.Remove('SZA_PQ_CROSS_AUDIT_TRIGGER') }
+        if ($CrossAuditBounce -ge 0) { $psi.Environment['SZA_PQ_CROSS_AUDIT_BOUNCE'] = [string]$CrossAuditBounce } else { [void]$psi.Environment.Remove('SZA_PQ_CROSS_AUDIT_BOUNCE') }
+    }
+    else {
+        foreach ($caVar in @('SZA_PQ_CROSS_AUDIT', 'SZA_PQ_IMPL_AGENT', 'SZA_PQ_IMPL_MODEL', 'SZA_PQ_CROSS_AUDIT_TRIGGER', 'SZA_PQ_CROSS_AUDIT_BOUNCE')) {
+            [void]$psi.Environment.Remove($caVar)
+        }
+    }
+    if ($Concurrent -eq 1) { $psi.Environment['SZA_PQ_CONCURRENT'] = '1' }
+    elseif ($Concurrent -eq 0) { $psi.Environment['SZA_PQ_CONCURRENT'] = '0' }
+    else { [void]$psi.Environment.Remove('SZA_PQ_CONCURRENT') }
     # One harness copy per pass (S0134): a repository's forwarder reads SZA_HARNESS_ROOT before the plugin cache, so
     # the agent's own ledger and lease calls run the copy this worker and its runner run. Set for the pass child only,
     # never in the user environment: a folder without a profile would then resolve this tree as its project root.
@@ -1086,9 +1115,13 @@ function Read-PqPassOutcome {
     # Exit 5: the runner found the provider's usage limit already in force and launched nothing (-ExitOnLimit).
     if ($ChildExitCode -eq 5) { $outcome = 'limit-hit'; $limits = [Math]::Max(1, $limits) }
     # A runner whose claim was lost to a sibling launched nothing and exits 3 (rule 27); its row says so (rule 46).
-    elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'ceiling-hit', 'idle-stall', 'launch-failed', 'claim-lost', 'claim-lost-before-launch')) {
+    elseif ($ChildExitCode -ne 0 -and $outcome -cnotin @('limit-hit', 'provider-error', 'killed', 'halted', 'timeout', 'ceiling-hit', 'idle-stall', 'launch-failed', 'claim-lost', 'claim-lost-before-launch', 'readOnlyViolation')) {
         $outcome = 'child-failed'
     }
+    elseif ($outcome -ceq 'self-yield') { $outcome = 'self-yield' }
+    elseif ($outcome -ceq 'cross-audit-pass') { $outcome = 'cross-audit-pass' }
+    elseif ($outcome -ceq 'cross-audit-bounce') { $outcome = 'cross-audit-bounce' }
+    elseif ($outcome -ceq 'readOnlyViolation') { $outcome = 'readOnlyViolation' }
     elseif (-not $outcome -or $outcome -ceq 'ok') { $outcome = if ($moved -or $progressed) { 'ok' } else { 'no-progress' } }
     # A progressed pass is never no-progress. A runner older than TASK-FLOW 0.51 spells an unmoved run the old way; a
     # new portfolio row says no-progress.
@@ -1310,9 +1343,23 @@ function Get-PqArgvHash([string[]]$Argv) {
     return (Get-PqFileHash ([Text.Encoding]::UTF8.GetBytes((@($Argv) | ForEach-Object { [string]$_ }) -join "`n")))
 }
 
-# ticket.complexity of a pass (EVENTS 3.5): the `**Complexity:**` level read before the launch and after the pass; $null
-# when it did not change. A pass that started at Tactical or later is the plan pass, an earlier one the spec pass.
-function Get-PqComplexityChange([string]$From, [string]$To, [string]$StatusBefore) {
+# ticket.complexity of a pass (EVENTS 3.5, section 24): the `**Complexity:**` level read before the launch and after
+# the pass; $null when it did not change (except on a `self-yield` pass that raised the numeric grade even inside the
+# same band, TASK-FLOW 0.73). A pass that started at Tactical or later is the plan pass, an earlier one the spec pass.
+function Get-PqComplexityChange([string]$From, [string]$To, [string]$StatusBefore, [string]$Outcome = '', [int]$FromScore = -1, [int]$ToScore = -1) {
+    if ($Outcome -ceq 'self-yield' -and $FromScore -ge 0 -and $ToScore -gt $FromScore -and $ToScore -le 100) {
+        $fromBand = if ($From) { $From } else { Get-SzaGradeBand $FromScore }
+        $toBand = if ($To) { $To } else { Get-SzaGradeBand $ToScore }
+        $d = [ordered]@{}
+        if ($fromBand) { $d.from = $fromBand }
+        $d.to = $toBand
+        $d.by = 'selfYield'
+        $d.direction = 'raise'
+        $d.score = $ToScore
+        $d.fromScore = $FromScore
+        $d.scale = 100
+        return $d
+    }
     if (-not $To -or $From -ceq $To) { return $null }
     $rank = @{ light = 0; medium = 1; hard = 2 }
     $direction = if (-not $From) { 'set' } elseif ($rank[$To] -gt $rank[$From]) { 'raise' } else { 'lower' }
@@ -1505,8 +1552,231 @@ function ConvertTo-PqPassEndOutcome([string]$Outcome) {
         'context-handoff' { 'ok' }
         'ceiling-hit' { 'ceilingHit' }
         'idle-stall' { 'idleStall' }
+        'self-yield' { 'selfYield' }
+        'cross-audit-pass' { 'crossAuditPass' }
+        'cross-audit-bounce' { 'crossAuditBounce' }
+        'readOnlyViolation' { 'readOnlyViolation' }
         default { if ($Outcome) { $Outcome } else { 'unknown' } }
     }
+}
+
+# TASK-FLOW 0.74 section 50 items B-E: select the oldest eligible pending cross-audit entry (clearing stale
+# reopened/archived entries, capping auditAttempts >= 2, deferring temporarily unavailable reviewers, and skipping
+# permanently unreviewable entries with noQualifyingReviewer).
+function Select-PqPendingCrossAuditCandidate {
+    param(
+        [Parameter(Mandatory)]$Registry,
+        [string]$HarnessRoot = '',
+        [string[]]$Occupied = @(),
+        [string[]]$StoppedRepos = @(),
+        [string[]]$QueueHeldRepos = @(),
+        [string[]]$StopRepos = @(),
+        [string[]]$StopAgents = @(),
+        [string[]]$StopTickets = @(),
+        [string[]]$CapRepos = @(),
+        [string[]]$Exclude = @(),
+        [string]$OnlyRepo = '',
+        $Log = $null,
+        [string]$RunId = '',
+        [int]$Slot = 0,
+        [string]$StatePath = '',
+        [switch]$SkipOccupancy
+    )
+    $cfg = Get-PqCrossAuditConfig -Registry $Registry
+    if (-not $cfg.enabled) { return $null }
+    if (-not $HarnessRoot) { $HarnessRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')) }
+    $byKey = @{}
+    foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
+    $pending = @(Get-PqPendingCrossAudits -Path $StatePath -Repo $OnlyRepo)
+    foreach ($entry in $pending) {
+        $rKey = [string](Get-PqValue $entry 'repo' '')
+        $tId = [string](Get-PqValue $entry 'id' '')
+        if (-not $rKey -or -not $tId) { continue }
+        $pair = "${rKey}:$tId"
+        if (-not $byKey.ContainsKey($rKey)) { continue }
+        $repoRec = $byKey[$rKey]
+        if ((Get-PqValue $repoRec 'enabled' $false) -ne $true) { continue }
+        if ((Get-PqValue $repoRec 'hold' $false) -eq $true) { continue }
+        if ($QueueHeldRepos -ccontains $rKey) { continue }
+        if ($StoppedRepos -ccontains $rKey) { continue }
+        if ($Occupied -ccontains $rKey) { continue }
+        if ($StopRepos -ccontains $rKey) { continue }
+        if ($CapRepos -ccontains $rKey) { continue }
+        if ($StopTickets -ccontains $pair) { continue }
+        if ($Exclude -ccontains $pair) { continue }
+        $repoPath = [string]$repoRec.path
+        $implAgent = [string](Get-PqValue $entry 'implementerAgent' '')
+        $implModel = [string](Get-PqValue $entry 'implementerModel' '')
+        $prevBounces = [int](Get-PqValue $entry 'bounces' 0)
+        $attempts = [int](Get-PqValue $entry 'auditAttempts' 0)
+
+        $rec = Get-PqTicketRecord -RepoPath $repoPath -Id $tId -HarnessRoot $HarnessRoot
+        $curStatus = if ($null -ne $rec) { [string](Get-PqValue $rec 'status' '') } else { '' }
+        if ($null -eq $rec -or $curStatus -cnotin @('Implemented', 'Verified', 'BlockNeedUserTest')) {
+            $null = Set-PqCrossAuditEntry -Repo $rKey -Id $tId -Status 'skipped' -SkipReason 'reopened' -Path $StatePath
+            if ($null -ne $Log) {
+                $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $rKey -Id $tId -Worker $Slot -D ([ordered]@{
+                    repo = $rKey; id = $tId; verdict = 'skipped'; implAgent = $implAgent; implModel = $implModel; bounces = $prevBounces; why = 'reopened'
+                })
+            }
+            continue
+        }
+        if ($attempts -ge 2) {
+            $null = Set-PqCrossAuditEntry -Repo $rKey -Id $tId -Status 'skipped' -SkipReason 'auditFailed' -Path $StatePath
+            if ($null -ne $Log) {
+                $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $rKey -Id $tId -Worker $Slot -D ([ordered]@{
+                    repo = $rKey; id = $tId; verdict = 'skipped'; implAgent = $implAgent; implModel = $implModel; bounces = $prevBounces; why = 'auditFailed'
+                })
+            }
+            continue
+        }
+        if (-not $SkipOccupancy) {
+            $namedRepo = [bool]$OnlyRepo -and $rKey -ieq $OnlyRepo
+            $occ = Get-PqRepoOccupancy -Repo $repoRec -Registry $Registry -HarnessRoot $HarnessRoot -SkipTranscript:$namedRepo -TicketId $tId
+            if ($occ.occupied) { continue }
+        }
+        $caGrade = [int](Get-PqValue $entry 'grade' 50)
+        if ($caGrade -lt 0 -or $caGrade -gt 100) { $caGrade = 50 }
+        $implRouteMax = [int](Get-PqValue $entry 'implementerRouteMax' 100)
+        $caPick = Select-PqCrossAuditAgent -Registry $Registry -RepoPath $repoPath -Score $caGrade -ImplementerAgent $implAgent -ImplementerModel $implModel -ImplementerRouteMax $implRouteMax -Skip $StopAgents -Status $curStatus
+        if ($null -ne $caPick.agent) {
+            return @{ entry = $entry; repo = $repoRec; record = $rec; pick = $caPick }
+        }
+        if ([bool](Get-PqValue $caPick 'defer' $false)) {
+            continue
+        }
+        $null = Set-PqCrossAuditEntry -Repo $rKey -Id $tId -Status 'skipped' -SkipReason 'noQualifyingReviewer' -Path $StatePath
+        if ($null -ne $Log) {
+            $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $rKey -Id $tId -Worker $Slot -D ([ordered]@{
+                repo = $rKey; id = $tId; verdict = 'skipped'; implAgent = $implAgent; implModel = $implModel; bounces = $prevBounces; why = 'noQualifyingReviewer'
+            })
+        }
+    }
+    return $null
+}
+
+# TASK-FLOW 0.74 section 50 items B and E: update run\cross-audit.json and emit crossAudit.queued / crossAudit.done
+# after either a cross-audit pass or an implementation pass finishes.
+function Invoke-PqPostPassCrossAudit {
+    param(
+        [Parameter(Mandatory)]$Registry,
+        $Log = $null,
+        [string]$RunId = '',
+        [int]$Slot = 0,
+        [Parameter(Mandatory)][string]$RepoKey,
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$TicketId,
+        [string]$PassId = '',
+        [string]$AgentName = '',
+        [string]$Model = '',
+        [int]$RouteMax = 100,
+        [string]$StatusBefore = '',
+        [string]$StatusAfter = '',
+        [string]$Outcome = '',
+        [switch]$IsCrossAudit,
+        $CrossAuditEntry = $null,
+        [string]$StatePath = '',
+        [string]$HarnessRoot = ''
+    )
+    if (-not $HarnessRoot) { $HarnessRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')) }
+    $caKey = Get-PqCrossAuditKey -Repo $RepoKey -Id $TicketId
+    $state = Read-PqCrossAuditState -Path $StatePath
+    $existing = if ($state.entries.Contains($caKey)) { $state.entries[$caKey] } elseif ($null -ne $CrossAuditEntry) { $CrossAuditEntry } else { $null }
+
+    if ($IsCrossAudit) {
+        $prevBounces = if ($null -ne $existing) { [int](Get-PqValue $existing 'bounces' 0) } else { 0 }
+        $prevAttempts = if ($null -ne $existing) { [int](Get-PqValue $existing 'auditAttempts' 0) } else { 0 }
+        $implAgent = if ($null -ne $CrossAuditEntry) { [string](Get-PqValue $CrossAuditEntry 'implementerAgent' '') } elseif ($null -ne $existing) { [string](Get-PqValue $existing 'implementerAgent' '') } else { '' }
+        $implModel = if ($null -ne $CrossAuditEntry) { [string](Get-PqValue $CrossAuditEntry 'implementerModel' '') } elseif ($null -ne $existing) { [string](Get-PqValue $existing 'implementerModel' '') } else { '' }
+
+        if ($Outcome -ceq 'cross-audit-pass') {
+            $newAttempts = $prevAttempts + 1
+            $null = Set-PqCrossAuditEntry -Repo $RepoKey -Id $TicketId -Status 'passed' -ReviewerAgent $AgentName -ReviewerModel $Model -AuditAttempts $newAttempts -SkipReason '' -Path $StatePath
+            if ($null -ne $Log) {
+                $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $RepoKey -Id $TicketId -Pass $PassId -Worker $Slot -Agent $AgentName -Model $Model -D ([ordered]@{
+                    repo = $RepoKey; id = $TicketId; verdict = 'pass'; implAgent = $implAgent; implModel = $implModel; bounces = $prevBounces; reviewerAgent = $AgentName; reviewerModel = $Model
+                })
+            }
+            return @{ action = 'passed'; verdict = 'pass'; bounces = $prevBounces; auditAttempts = $newAttempts }
+        }
+        if ($Outcome -ceq 'cross-audit-bounce') {
+            $newBounces = $prevBounces + 1
+            $newAttempts = $prevAttempts + 1
+            $null = Set-PqCrossAuditEntry -Repo $RepoKey -Id $TicketId -Status 'bounced' -ReviewerAgent $AgentName -ReviewerModel $Model -Bounces $newBounces -AuditAttempts $newAttempts -SkipReason '' -Path $StatePath
+            if ($null -ne $Log) {
+                $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $RepoKey -Id $TicketId -Pass $PassId -Worker $Slot -Agent $AgentName -Model $Model -D ([ordered]@{
+                    repo = $RepoKey; id = $TicketId; verdict = 'bounce'; implAgent = $implAgent; implModel = $implModel; bounces = $newBounces; reviewerAgent = $AgentName; reviewerModel = $Model
+                })
+            }
+            return @{ action = 'bounced'; verdict = 'bounce'; bounces = $newBounces; auditAttempts = $newAttempts }
+        }
+        if ($Outcome -cin @('limit-hit', 'provider-error', 'killed', 'halted')) {
+            return @{ action = 'deferred'; verdict = ''; bounces = $prevBounces; auditAttempts = $prevAttempts }
+        }
+        $newAttempts = $prevAttempts + 1
+        if ($newAttempts -ge 2) {
+            $doneWhy = if ($Outcome -ceq 'readOnlyViolation') { 'readOnlyViolation' } else { 'auditFailed' }
+            $null = Set-PqCrossAuditEntry -Repo $RepoKey -Id $TicketId -Status 'skipped' -ReviewerAgent $AgentName -ReviewerModel $Model -AuditAttempts $newAttempts -SkipReason 'auditFailed' -Path $StatePath
+            if ($null -ne $Log) {
+                $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $RepoKey -Id $TicketId -Pass $PassId -Worker $Slot -Agent $AgentName -Model $Model -D ([ordered]@{
+                    repo = $RepoKey; id = $TicketId; verdict = 'skipped'; implAgent = $implAgent; implModel = $implModel; bounces = $prevBounces; reviewerAgent = $AgentName; reviewerModel = $Model; why = $doneWhy
+                })
+            }
+            return @{ action = 'skipped'; verdict = 'skipped'; why = $doneWhy; bounces = $prevBounces; auditAttempts = $newAttempts }
+        }
+        $null = Set-PqCrossAuditEntry -Repo $RepoKey -Id $TicketId -Status 'pending' -ReviewerAgent $AgentName -ReviewerModel $Model -AuditAttempts $newAttempts -Path $StatePath
+        return @{ action = 'retry'; verdict = ''; bounces = $prevBounces; auditAttempts = $newAttempts }
+    }
+
+    $cfg = Get-PqCrossAuditConfig -Registry $Registry
+    if (-not $cfg.enabled) { return @{ action = 'none'; why = 'disabled' } }
+    if ($Outcome -cne 'ok') { return @{ action = 'none'; why = 'outcomeNotOk' } }
+    if ($StatusAfter -cnotin @('Implemented', 'Verified', 'BlockNeedUserTest')) { return @{ action = 'none'; why = 'statusAfterNotClosing' } }
+
+    $prevBounces = if ($null -ne $existing) { [int](Get-PqValue $existing 'bounces' 0) } else { 0 }
+    $info = Get-PqTicketLevelInfo -RepoPath $RepoPath -TicketId $TicketId
+    $grade = Get-PqInfoGrade $info
+    if ($grade -lt 0 -or $grade -gt 100) { $grade = 50 }
+    $rec = Get-PqTicketRecord -RepoPath $RepoPath -Id $TicketId -HarnessRoot $HarnessRoot
+    $specPath = [string](Get-PqValue $info 'spec' '')
+    if (-not $specPath -and $null -ne $rec) {
+        $relFile = [string](Get-PqValue $rec 'file' '')
+        if ($relFile) {
+            try { $specPath = Resolve-PqRepoPathValue $RepoPath $relFile } catch { $specPath = '' }
+        }
+    }
+    $formerIds = [string[]]@(if ($null -ne $rec) { @(Get-PqValue $rec 'formerIds' @()) } else { @() })
+    $hasCompileCheck = $false
+    try {
+        $profilePath = Join-Path $RepoPath '.sza-profile.json'
+        if ([IO.File]::Exists($profilePath)) {
+            $prof = Read-PqState $profilePath
+            $cc = [string](Get-PqValue (Get-PqValue $prof 'commands' $null) 'compileCheck' '')
+            $hasCompileCheck = (-not [string]::IsNullOrWhiteSpace($cc))
+        }
+    }
+    catch { $hasCompileCheck = $false }
+
+    $qual = Test-PqCrossAuditQualifies -Registry $Registry -StatusBefore $StatusBefore -StatusAfter $StatusAfter -Outcome $Outcome -Grade $grade -Bounces $prevBounces -SpecPath $specPath -TicketId $TicketId -FormerIds $formerIds -HasCompileCheck:$hasCompileCheck
+    if ($qual.qualifies) {
+        $null = Set-PqCrossAuditEntry -Repo $RepoKey -Id $TicketId -Status 'pending' -Trigger $qual.trigger -Grade $qual.grade -StatusAtClose $StatusAfter -ImplementerAgent $AgentName -ImplementerModel $Model -ImplementerRouteMax $RouteMax -ImplementerPass $PassId -ReviewerAgent '' -ReviewerModel '' -Bounces $prevBounces -AuditAttempts 0 -Path $StatePath
+        if ($null -ne $Log) {
+            $null = Write-PqEvent -Log $Log -Ev 'crossAudit.queued' -Run $RunId -Repo $RepoKey -Id $TicketId -Pass $PassId -Worker $Slot -Agent $AgentName -Model $Model -D ([ordered]@{
+                repo = $RepoKey; id = $TicketId; trigger = $qual.trigger; grade = $qual.grade; statusAtClose = $StatusAfter; implAgent = $AgentName; implModel = $Model; bounces = $prevBounces
+            })
+        }
+        return @{ action = 'queued'; trigger = $qual.trigger; grade = $qual.grade; bounces = $prevBounces }
+    }
+    if ($qual.capped) {
+        $null = Set-PqCrossAuditEntry -Repo $RepoKey -Id $TicketId -Status 'capped' -Trigger $qual.trigger -Grade $qual.grade -StatusAtClose $StatusAfter -ImplementerAgent $AgentName -ImplementerModel $Model -ImplementerRouteMax $RouteMax -ImplementerPass $PassId -Bounces $prevBounces -SkipReason 'maxBounces' -Path $StatePath
+        if ($null -ne $Log) {
+            $null = Write-PqEvent -Log $Log -Ev 'crossAudit.done' -Run $RunId -Repo $RepoKey -Id $TicketId -Pass $PassId -Worker $Slot -Agent $AgentName -Model $Model -D ([ordered]@{
+                repo = $RepoKey; id = $TicketId; verdict = 'capped'; implAgent = $AgentName; implModel = $Model; bounces = $prevBounces; why = 'maxBounces'
+            })
+        }
+        return @{ action = 'capped'; trigger = $qual.trigger; grade = $qual.grade; bounces = $prevBounces; why = 'maxBounces' }
+    }
+    return @{ action = 'none'; why = $qual.why }
 }
 
 # The exit code of a worker that ends because its own code changed (run.codeChanged). It is not 0 on purpose: the supervisor
@@ -1697,6 +1967,7 @@ function Start-PqLoop {
     $stopNoticeState = @{}
     $transient = @{}
     $transientSaid = @{}
+    $caBackoff = @{}
     $resourceWaitState = @{}
     $launchFailRetries = @{}
     # Tickets the raters were asked about in this worker run (TASK-FLOW rule 71): asked once, answered or not.
@@ -1763,6 +2034,9 @@ function Start-PqLoop {
             $turnRepo = $null
             $turnId = $null
             $turnPath = $null
+            $isCrossAuditPass = $false
+            $crossAuditEntry = $null
+            $caCand = $null
             try {
                 # 1. Stops (rule 47). The whole-portfolio STOP and this worker's own end the loop between passes, honoured
                 # here; a stop of a repository, an agent or a ticket with nothing running under it any more is honoured
@@ -1971,15 +2245,47 @@ function Start-PqLoop {
                     }
                 }
 
-                # 4. Rank. The loop reads only the first candidate, so the walk ends at the first head found: one picker run
-                # per queue row costs minutes on a queue of a hundred rows.
+                # 4. Pending cross-audit check (TASK-FLOW 0.74 section 50 item C), then normal Rank.
+                # Outside -NamedTicket and $carryOn, an eligible pending cross-audit runs before new queue work.
                 $wasSkipRerank = $rerankAfterSkip
                 $rerankAfterSkip = $false
-                if (-not $waiting -and -not $noAgentSaid -and -not $wasSkipRerank) { Write-Host 'ranking the queue' }
                 $rankExclude = @($exclude) + @($transient.Keys) + @($stopTickets)
                 $rankOccupied = @($occupied) + @($occupiedMarks.Keys) + @($stopRepos) + @($capRepos)
                 $rank = $null
-                if ($null -ne $named) {
+                foreach ($cbk in @($caBackoff.Keys)) { if ($caBackoff[$cbk] -le $nowUtc) { $caBackoff.Remove($cbk) } }
+                if ($null -eq $named -and -not $carryOn) {
+                    $queueHeldRepos = @()
+                    try {
+                        $qpCa = Get-PqQueuePath $Registry
+                        if ([IO.File]::Exists($qpCa) -and (Get-Command Get-PqQueueHeldRepos -ErrorAction Ignore)) {
+                            $queueHeldRepos = @(Get-PqQueueHeldRepos (Read-PqQueueFile -Path $qpCa))
+                        }
+                    }
+                    catch { $queueHeldRepos = @() }
+                    $stoppedCaRepos = @()
+                    try { $stoppedCaRepos = @(Get-PqStoppedRepos $Registry) } catch { $stoppedCaRepos = @() }
+                    $caExclude = [string[]]@(@($stopTickets) + @($caBackoff.Keys))
+                    $caCand = Select-PqPendingCrossAuditCandidate -Registry $Registry -HarnessRoot $harness -Occupied $rankOccupied -StoppedRepos $stoppedCaRepos -QueueHeldRepos $queueHeldRepos -StopRepos $stopRepos -StopAgents $stopAgents -StopTickets $stopTickets -CapRepos $capRepos -Exclude $caExclude -OnlyRepo $OnlyRepo -Log $log -RunId $runId -Slot $slot
+                    if ($null -ne $caCand) {
+                        $isCrossAuditPass = $true
+                        $crossAuditEntry = $caCand.entry
+                        $caTitle = if ($caCand.record.PSObject.Properties['name'] -and $caCand.record.name) { [string]$caCand.record.name } elseif ($caCand.record.PSObject.Properties['title'] -and $caCand.record.title) { [string]$caCand.record.title } else { '' }
+                        $rank = @{
+                            events = @(); skipped = @(); autoSkipReasons = $null; heads = @(); lifts = @(); thrashHeld = @()
+                            candidates = @([ordered]@{
+                                repo = [string]$caCand.entry.repo
+                                id = [string]$caCand.entry.id
+                                status = [string]$caCand.record.status
+                                title = $caTitle
+                                priority = (Get-PqValue $caCand.record 'priority' 50)
+                                rule = 'crossAudit'
+                            })
+                        }
+                    }
+                }
+                if (-not $isCrossAuditPass -and -not $waiting -and -not $noAgentSaid -and -not $wasSkipRerank) { Write-Host 'ranking the queue' }
+                if ($isCrossAuditPass) { }
+                elseif ($null -ne $named) {
                     # A named start asks the rank for that one ticket only: no drain carry, no breadth fill.
                     $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots 1 -StopAfter 1 -NamedTicket $OnlyTicket
                 }
@@ -2275,24 +2581,26 @@ function Start-PqLoop {
                 $isConcurrent = (Get-PqValue $repoRec 'concurrent' $false) -eq $true
 
                 # Rule 52: a blocker in another repository that is not released keeps the ticket out; rank again at once.
-                $xb = Get-PqXrepoBlock -Registry $Registry -RepoKey $repoKey -TicketId $ticketId
-                if ($null -ne $xb) {
-                    $xbKey = "$repoKey`:$ticketId"
-                    $exclude.Add($xbKey)
-                    $xblocked[$xbKey] = @{ repo = $repoKey; id = $ticketId; blocker = $xb.blocker }
-                    $xd = [ordered]@{ blocked = $xbKey; blocker = $xb.blocker; state = $xb.state; blockerStatus = $xb.status }
-                    # This look knows no chain root, so a result already said with one is no news.
-                    if (Request-PqSay 'xrepo-said' $xbKey (Get-PqXrepoSignature $xd -Head) -Prefix) {
-                        $null = Write-PqEvent -Log $log -Ev 'xrepo.resolve' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D $xd
-                        if ($xb.state -ceq 'cycle') { $null = Write-PqEvent -Log $log -Ev 'xrepo.cycle' -Run $runId -Worker $slot -D ([ordered]@{ members = @($xbKey, $xb.blocker) }) }
-                        $null = Write-PqEvent -Log $log -Ev 'ticket.blocked' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ status = [string]$cand.status; why = (ConvertTo-PqCut $xb.why 80); blocker = $xb.blocker })
+                if (-not $isCrossAuditPass) {
+                    $xb = Get-PqXrepoBlock -Registry $Registry -RepoKey $repoKey -TicketId $ticketId
+                    if ($null -ne $xb) {
+                        $xbKey = "$repoKey`:$ticketId"
+                        $exclude.Add($xbKey)
+                        $xblocked[$xbKey] = @{ repo = $repoKey; id = $ticketId; blocker = $xb.blocker }
+                        $xd = [ordered]@{ blocked = $xbKey; blocker = $xb.blocker; state = $xb.state; blockerStatus = $xb.status }
+                        # This look knows no chain root, so a result already said with one is no news.
+                        if (Request-PqSay 'xrepo-said' $xbKey (Get-PqXrepoSignature $xd -Head) -Prefix) {
+                            $null = Write-PqEvent -Log $log -Ev 'xrepo.resolve' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D $xd
+                            if ($xb.state -ceq 'cycle') { $null = Write-PqEvent -Log $log -Ev 'xrepo.cycle' -Run $runId -Worker $slot -D ([ordered]@{ members = @($xbKey, $xb.blocker) }) }
+                            $null = Write-PqEvent -Log $log -Ev 'ticket.blocked' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ status = [string]$cand.status; why = (ConvertTo-PqCut $xb.why 80); blocker = $xb.blocker })
+                        }
+                        Write-Host "ticket $xbKey waits on $($xb.blocker) ($($xb.state): $($xb.why))"
+                        $rerankAfterSkip = $true
+                        continue
                     }
-                    Write-Host "ticket $xbKey waits on $($xb.blocker) ($($xb.state): $($xb.why))"
-                    $rerankAfterSkip = $true
-                    continue
+                    # A ticket the log last called blocked is offered now: its release is written, whoever held it before.
+                    $null = Write-PqUnblocked -Log $log -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot
                 }
-                # A ticket the log last called blocked is offered now: its release is written, whoever held it before.
-                $null = Write-PqUnblocked -Log $log -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot
 
                 # Rule 61: the robot yields to the owner. A live manual session (a transcript written within
                 # occupiedMinutes, a live lease no pass holds) means no pass is launched; the repository is looked
@@ -2351,16 +2659,23 @@ function Start-PqLoop {
                 # (aboveCeiling), and an ungraded ticket is graded once by the registry's raters first (rule 71).
                 $levelInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
                 $ticketRated = $false
-                if (Test-PqRaterDue -Registry $Registry -Info $levelInfo -Key "$repoKey`:$ticketId" -Tried $raterTried) {
-                    $rateRes = Invoke-PqTicketRating -Registry $Registry -Info $levelInfo -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Worker $slot
-                    $raterTried["$repoKey`:$ticketId"] = $true
-                    if ($rateRes.ok) { $ticketRated = $true }
-                    # Read again whatever the answer: another worker may have graded the ticket meanwhile.
-                    $levelInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
+                if ($isCrossAuditPass) {
+                    $ticketLevel = [string]$levelInfo.level
+                    $ticketScore = [int]$caCand.pick.score
+                    $pick = $caCand.pick
                 }
-                $ticketLevel = [string]$levelInfo.level
-                $ticketScore = [int]$levelInfo.score
-                $pick = Select-PqAgent -Registry $Registry -RepoPath $repoPath -Level $(if ($ticketLevel) { $ticketLevel } else { 'medium' }) -Skip $stopAgents -Score $ticketScore
+                else {
+                    if (Test-PqRaterDue -Registry $Registry -Info $levelInfo -Key "$repoKey`:$ticketId" -Tried $raterTried) {
+                        $rateRes = Invoke-PqTicketRating -Registry $Registry -Info $levelInfo -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Worker $slot
+                        $raterTried["$repoKey`:$ticketId"] = $true
+                        if ($rateRes.ok) { $ticketRated = $true }
+                        # Read again whatever the answer: another worker may have graded the ticket meanwhile.
+                        $levelInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
+                    }
+                    $ticketLevel = [string]$levelInfo.level
+                    $ticketScore = Get-PqInfoGrade $levelInfo
+                    $pick = Select-PqAgent -Registry $Registry -RepoPath $repoPath -Level $(if ($ticketLevel) { $ticketLevel } else { 'medium' }) -Skip $stopAgents -Score $ticketScore
+                }
                 # A pass-over is one event per ranking for every reason but a limit, which is written when its hold starts
                 # and ends (TASK-FLOW 0.50).
                 foreach ($fb in @(Get-PqRankingFallbacks $pick)) {
@@ -2454,7 +2769,7 @@ function Start-PqLoop {
 
                 # S0035: When the first provider's reset is less than 15 minutes away, wait for it instead of handing
                 # a half-done (In Progress) ticket to the next provider.
-                $primaryWait = Get-PqPrimaryResetWait -Registry $Registry -TicketStatus $ticketStatus -PickedAgent $pick.agent
+                $primaryWait = if ($isCrossAuditPass) { $null } else { Get-PqPrimaryResetWait -Registry $Registry -TicketStatus $ticketStatus -PickedAgent $pick.agent }
                 if ($null -ne $primaryWait) {
                     $tk = "$repoKey`:$ticketId"
                     $transient[$tk] = @{ until = $primaryWait.Until; why = 'limitResetNear' }
@@ -2473,13 +2788,16 @@ function Start-PqLoop {
                 $noAgentSaid = ''
                 $agentName = [string]$pick.agent
                 $ticketParallelFlag = [bool](Get-PqValue $levelInfo 'parallel' $false)
-                $agentArgs = if ($agentName -ceq 'claude') { @(Get-PqClaudePassArgs $pick ([string]$cand.status) $ticketParallelFlag) } else { Get-PqAgentPassArgs $pick ([string]$cand.status) }
+                $agentArgs = if ($agentName -ceq 'claude') { @(Get-PqClaudePassArgs $pick ([string]$cand.status) $ticketParallelFlag -CrossAudit:$isCrossAuditPass) } else { Get-PqAgentPassArgs $pick ([string]$cand.status) -CrossAudit:$isCrossAuditPass }
                 # S0140: the parallel axis this pass launches with ('' for none), for pass.launch.
-                $pickParallel = if ($agentName -ceq 'claude') { Get-PqClaudeParallel $pick ([string]$cand.status) $ticketParallelFlag } else { '' }
+                $pickParallel = if ($isCrossAuditPass) { '' } elseif ($agentName -ceq 'claude') { Get-PqClaudeParallel $pick ([string]$cand.status) $ticketParallelFlag } else { '' }
                 $passCx = Get-PqPassCx $ticketLevel $agentName -Rated:$ticketRated
-                # With the status: an audit pass of claude takes no route model or effort, so the log names none.
-                $pickModel = Get-PqPickModel $pick ([string]$cand.status)
-                $pickEffort = [string](Get-PqPickLaunch $pick ([string]$cand.status)).effort
+                # With the status: an audit pass of claude takes no route model or effort, so the log names none; cross-audit bypasses that cap.
+                $pickLaunch = Get-PqPickLaunch $pick ([string]$cand.status) -CrossAudit:$isCrossAuditPass
+                $pickModel = if ($isCrossAuditPass -and (Get-PqValue $pick 'model' '')) { [string](Get-PqValue $pick 'model' '') } elseif ($isCrossAuditPass -and $pickLaunch.model) { [string]$pickLaunch.model } else { Get-PqPickModel $pick ([string]$cand.status) }
+                $pickEffort = [string]$pickLaunch.effort
+                $pickRouteMax = [int](Get-PqValue $pickLaunch 'routeMax' 100)
+                $pickAgentCeiling = [int](Get-PqAgentCeiling $pick.record)
                 $pickScore = [int]$pick.score
 
                 # Rule 48 (S0082): past a poll hold's limitPollMinutes the pass is its probe, and the assignment's agent cap of
@@ -2517,7 +2835,8 @@ function Start-PqLoop {
 
                 # Rule 62: the machine-wide tokens the ticket's own **Verify:** level takes (build, emulator); a ticket that
                 # cannot get them is passed over for a minute and the next candidate is taken; a device ticket takes none (0.21).
-                $verify = Get-PqTicketVerify -RepoPath $repoPath -TicketId $ticketId
+                # Read-only cross-audit passes take 'edit' (no build/emulator token contention).
+                $verify = if ($isCrossAuditPass) { 'edit' } else { Get-PqTicketVerify -RepoPath $repoPath -TicketId $ticketId }
                 $passIdNext = "$runId.$($passCount + 1)"
                 $resReq = Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify $verify -PassId $passIdNext
                 foreach ($sk in @($resReq.stale)) { $null = Write-PqEvent -Log $log -Ev 'resource.release' -Run $runId -Worker $slot -D (Get-PqResourceEventData $resReq ($sk -split '/')[0] $verify $sk) }
@@ -2592,6 +2911,13 @@ function Start-PqLoop {
                     }
                     if ($pickEffort) { $launchD.effort = $pickEffort }
                     if ($pickParallel) { $launchD.parallel = $pickParallel }
+                    if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
+                        $launchD.passKind = 'crossAudit'
+                        $launchD.implAgent = [string](Get-PqValue $crossAuditEntry 'implementerAgent' '')
+                        $launchD.implModel = [string](Get-PqValue $crossAuditEntry 'implementerModel' '')
+                        $launchD.trigger = [string](Get-PqValue $crossAuditEntry 'trigger' '')
+                        $launchD.bounce = [int](Get-PqValue $crossAuditEntry 'bounces' 0)
+                    }
                     $null = Write-PqEvent -Log $log -Ev 'pass.launch' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Model $pickModel -Cx $passCx.cx -D $launchD
                     if ($currentRepoLock) { Set-PqRepoLockPass -LockFile $currentRepoLock -PassPid $childPid }
                     Set-PqWorkerPass -Slot $slot -Run $runId -Pass $passId -StatusBefore $statusBefore -Model ([string]$pickModel)
@@ -2646,7 +2972,8 @@ function Start-PqLoop {
                     Update-PqWorkerSeen -Slot $slot
                 }
 
-                Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart - started"
+                $caBanner = if ($isCrossAuditPass) { ' [cross-audit]' } else { '' }
+                Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart$caBanner - started"
                 # The live view follows a Claude-CLI pass (claude, z.ai), a Codex pass, and an agy pass (gemini, gemini-claude);
                 # SZA_PQ_FOLLOW=0 turns it off.
                 $followCmdName = [IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $pick.record 'command' ''))
@@ -2655,7 +2982,17 @@ function Start-PqLoop {
                     elseif ($followCmdName -ieq 'agy') { 'agy' }
                     elseif ($followCmdName -ieq 'claude') { 'claude' }
                     else { '' }
-                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -Agent $agentName
+                $caChildArgs = if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
+                    @{
+                        CrossAudit        = $true
+                        ImplAgent         = [string](Get-PqValue $crossAuditEntry 'implementerAgent' '')
+                        ImplModel         = [string](Get-PqValue $crossAuditEntry 'implementerModel' '')
+                        CrossAuditTrigger = [string](Get-PqValue $crossAuditEntry 'trigger' '')
+                        CrossAuditBounce  = [int](Get-PqValue $crossAuditEntry 'bounces' 0)
+                        Concurrent        = $(if ($isConcurrent) { 1 } else { 0 })
+                    }
+                } else { @{} }
+                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -Agent $agentName -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
                 $passSw.Stop()
                 $elapsedSec = [Math]::Round($passSw.ElapsedMilliseconds / 1000, 1)
                 Add-PqPassSessions -Ids @($pqPassSessions)
@@ -2714,6 +3051,20 @@ function Start-PqLoop {
                 if ($null -ne $outcomeRes.costUsd) { $runRow.costUsd = $outcomeRes.costUsd }
                 if ($rowSpecHash) { $runRow.specHash = $rowSpecHash }
                 if ($outcomeRes.progressed) { $runRow.progressed = $true }
+                if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
+                    $runRow.passKind = 'cross-audit'
+                    $caVerdict = switch ([string]$outcomeRes.outcome) {
+                        'cross-audit-pass' { 'pass' }
+                        'cross-audit-bounce' { 'bounce' }
+                        default { [string]$outcomeRes.outcome }
+                    }
+                    $runRow.crossAudit = [ordered]@{
+                        verdict = $caVerdict
+                        implAgent = [string](Get-PqValue $crossAuditEntry 'implementerAgent' '')
+                        implModel = [string](Get-PqValue $crossAuditEntry 'implementerModel' '')
+                        trigger = [string](Get-PqValue $crossAuditEntry 'trigger' '')
+                    }
+                }
                 $runsJsonl = Join-Path $root 'runs.jsonl'
                 Invoke-PqStateLock {
                     [IO.File]::AppendAllText($runsJsonl, (($runRow | ConvertTo-Json -Compress) + "`n"), [Text.Encoding]::UTF8)
@@ -2732,12 +3083,14 @@ function Start-PqLoop {
                     moved = [bool]$outcomeRes.moved
                     elapsed = $elapsedSec
                 }
+                if ($isCrossAuditPass) { $endD.passKind = 'crossAudit' }
                 $launchErr = [string](Get-PqValue $childRes 'error' '')
                 if ($launchErr) { $endD.error = ConvertTo-PqCut $launchErr 300 }
                 $null = Write-PqEvent -Log $log -Ev 'pass.end' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Model $endModel -Cx $endCx -D $endD
-                # Rule 51 (S0082): a pass that rewrote the ticket's `**Complexity:**` line leaves ticket.complexity.
+                # Rule 51 (S0082) & TASK-FLOW 0.73 section 49 item C: a pass that rewrote the ticket's `**Complexity:**` line
+                # leaves ticket.complexity; on self-yield, emit by 'selfYield' with score/fromScore/scale 100 even in the same band.
                 $afterInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
-                $cxChange = Get-PqComplexityChange $ticketLevel ([string]$afterInfo.level) $statusBefore
+                $cxChange = Get-PqComplexityChange $ticketLevel ([string]$afterInfo.level) $statusBefore -Outcome ([string]$outcomeRes.outcome) -FromScore $ticketScore -ToScore (Get-PqInfoGrade $afterInfo)
                 if ($null -ne $cxChange) {
                     $null = Write-PqEvent -Log $log -Ev 'ticket.complexity' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Cx $cxChange.to -D $cxChange
                 }
@@ -2753,6 +3106,20 @@ function Start-PqLoop {
                 # Rule 59 (S0082): the pass's own moves are written now, with its id as viaPass, not at the next idle poll.
                 $endedPass = @{ repo = $repoKey; id = $ticketId; pass = $passId; startedAt = [DateTimeOffset]$passBegan; endedAt = [DateTimeOffset]::UtcNow }
                 $null = Invoke-PqLedgerWatch -Registry $Registry -Log $log -Run $runId -Worker $slot -Repos @($repoKey) -LivePasses @($endedPass) -PathsCache $pathsCache
+                # TASK-FLOW 0.74 section 50 items B and E: record cross-audit pass outcomes or queue qualifying closures.
+                $caPost = $null
+                try {
+                    $caPost = Invoke-PqPostPassCrossAudit -Registry $Registry -Log $log -RunId $runId -Slot $slot -RepoKey $repoKey -RepoPath $repoPath -TicketId $ticketId -PassId $passId -AgentName $agentName -Model $endModel -RouteMax $pickRouteMax -StatusBefore $statusBefore -StatusAfter ([string]$outcomeRes.statusAfter) -Outcome ([string]$outcomeRes.outcome) -IsCrossAudit:$isCrossAuditPass -CrossAuditEntry $crossAuditEntry -HarnessRoot $harness
+                    if ($null -ne $caPost -and [string]$caPost.action -ceq 'queued') {
+                        Write-Host "cross-audit queued for $repoKey`:$ticketId (trigger $($caPost.trigger), grade $($caPost.grade))"
+                    }
+                    elseif ($null -ne $caPost -and [string]$caPost.action -ceq 'capped') {
+                        Write-Host "cross-audit capped for $repoKey`:$ticketId (bounces $($caPost.bounces), maxBounces)"
+                    }
+                }
+                catch {
+                    Write-Host "cross-audit bookkeeping failed for $repoKey`:$ticketId`: $($_.Exception.Message)" -ForegroundColor DarkYellow
+                }
 
                 # Rule 47: halt and kill clean up and never decide a status. The lease the pass held is released (done in
                 # Invoke-PqPassChild), the resources above; the locks dead processes left are cleared, the ledger is
@@ -2897,8 +3264,11 @@ function Start-PqLoop {
                     $launchFailRetries.Remove($passKey)
                 }
 
-                # V5: A ticket that did not advance (or failed, except on limit-hit, provider-error, or bounded launch-failed retry)
-                if (-not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error') -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
+                # V5: A ticket that did not advance (or failed, except on limit-hit, provider-error, self-yield, cross-audit outcomes, or bounded launch-failed retry)
+                if ($isCrossAuditPass -and $null -ne $caPost -and [string]$caPost.action -ceq 'deferred' -and -not $Drain -and -not $agentHeldNow) {
+                    $caBackoff["$repoKey`:$ticketId"] = [DateTime]::UtcNow.AddSeconds(60)
+                }
+                if (-not $isCrossAuditPass -and -not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error', 'self-yield') -and $outcomeRes.outcome -cnotin @('cross-audit-pass', 'cross-audit-bounce') -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
                     $exclude.Add("$repoKey`:$ticketId")
                     $mark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
                     if ($null -ne $mark) { $drops["$repoKey`:$ticketId"] = @{ repo = $repoKey; id = $ticketId; mark = $mark } }
@@ -2936,7 +3306,7 @@ function Start-PqLoop {
                 $drainCarry = $null
                 $drainCarryAgent = ''
                 $sNow = Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot -Repo $repoKey -Agent $agentName -Ticket "$repoKey`:$ticketId"
-                if (Test-PqDrainCarry $sNow $advanced ([bool]$childRes.killed)) { $drainCarry = "$repoKey`:$ticketId"; $drainCarryAgent = [string]$agentName }
+                if (-not $isCrossAuditPass -and (Test-PqDrainCarry $sNow $advanced ([bool]$childRes.killed))) { $drainCarry = "$repoKey`:$ticketId"; $drainCarryAgent = [string]$agentName }
                 Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null -Carry $drainCarry -CarryAgent $drainCarryAgent
                 $slotWaitSince = ''
                 $slotWaitAgents = @()
@@ -3048,4 +3418,11 @@ function Start-PqLoop {
         Write-Host "pq stopped: passes=$passCount exit=$exitCode"
     }
     return $exitCode
+}
+
+# Independent cross-model audit state store, qualification predicate, and reviewer selector (TASK-FLOW 0.74).
+# Loaded after Invoke-PqStateLock and $script:PqMoveRetryDelaysMs exist; guard avoids recursion when cross-audit.ps1 loads first.
+$pqCaLoadingVar = Get-Variable -Name PqCrossAuditLoading -Scope Script -ErrorAction Ignore
+if (-not ($null -ne $pqCaLoadingVar -and [bool]$pqCaLoadingVar.Value) -and (-not (Get-Command Test-PqCrossAuditQualifies -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqCrossAuditTerminalLimit -Scope Script -ErrorAction Ignore))) {
+    . (Join-Path $PSScriptRoot 'cross-audit.ps1')
 }

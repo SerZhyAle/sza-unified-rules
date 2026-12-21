@@ -53,6 +53,10 @@
 #                                   there is no built-in default, so a threshold nobody names is $null. An unknown name
 #                                   is ignored, as the registry ignores it (rule 10); a value that is not a number is
 #                                   skipped.
+#   Get-PqCrossAuditConfig [-Registry <doc>]
+#                                   the crossModelAudit block with TASK-FLOW 0.74 section 50 item A defaults applied
+#                                   (enabled false, minGrade 50, auditCheckFreeImplemented true,
+#                                   allowSameProviderStronger true, allowMetered false, maxBounces 2).
 
 # paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
 # scope that loads it (CANONR-0442) and its functions only in the loading scope (CANONR-0574): require both.
@@ -69,6 +73,16 @@ $script:PqKeyPattern = '^[a-z][a-z0-9-]*$'
 # both read it. graceSeconds is the registry's alone - the profile may override only the two below it (rule 10).
 $script:PqConsoleDefaults = [ordered]@{ quietMinutes = 5; stallMinutes = 15; graceSeconds = 30 }
 $script:PqProfileConsoleNames = @('quietMinutes', 'stallMinutes')
+# Cross-model audit defaults (TASK-FLOW 0.74 section 50 item A), the one copy: Get-PqRegistryWithDefaults and
+# Get-PqCrossAuditConfig both read it.
+$script:PqCrossAuditDefaults = [ordered]@{
+    enabled = $false
+    minGrade = 50
+    auditCheckFreeImplemented = $true
+    allowSameProviderStronger = $true
+    allowMetered = $false
+    maxBounces = 2
+}
 
 function Test-PqIntValue($Value) {
     return ($Value -is [int] -or $Value -is [long]) -and $Value -isnot [bool]
@@ -198,6 +212,29 @@ function Test-PqRegistry {
     if (Test-PqHasKey $Registry 'pollSeconds') {
         $v = $Registry.pollSeconds
         if (-not (Test-PqIntValue $v) -or $v -lt 1) { & $add 'PollSecondsRange' 'pollSeconds' "pollSeconds '$v' is not an integer of at least 1" }
+    }
+    # TASK-FLOW 0.74 section 50 item A: optional top-level crossModelAudit policy object.
+    if (Test-PqHasKey $Registry 'crossModelAudit') {
+        $cma = Get-PqValue $Registry 'crossModelAudit'
+        if (-not (Test-PqObjectValue $cma)) {
+            & $add 'CrossModelAuditInvalid' 'crossModelAudit' 'crossModelAudit is not an object'
+        }
+        else {
+            foreach ($n in @('enabled', 'auditCheckFreeImplemented', 'allowSameProviderStronger', 'allowMetered')) {
+                if (Test-PqHasKey $cma $n) {
+                    $v = Get-PqValue $cma $n
+                    if ($v -isnot [bool]) { & $add 'CrossModelAuditInvalid' "crossModelAudit.$n" "crossModelAudit.$n '$v' is not true or false" }
+                }
+            }
+            if (Test-PqHasKey $cma 'minGrade') {
+                $v = Get-PqValue $cma 'minGrade'
+                if (-not (Test-PqIntValue $v) -or $v -lt 0 -or $v -gt 100) { & $add 'CrossModelAuditInvalid' 'crossModelAudit.minGrade' "crossModelAudit.minGrade '$v' is not an integer 0-100" }
+            }
+            if (Test-PqHasKey $cma 'maxBounces') {
+                $v = Get-PqValue $cma 'maxBounces'
+                if (-not (Test-PqIntValue $v) -or $v -lt 1 -or $v -gt 5) { & $add 'CrossModelAuditInvalid' 'crossModelAudit.maxBounces' "crossModelAudit.maxBounces '$v' is not an integer 1-5" }
+            }
+        }
     }
     if (Test-PqHasKey $Registry 'resources') {
         $res = $Registry.resources
@@ -500,6 +537,30 @@ function Resolve-PqAnalysisThreshold {
     return $null
 }
 
+function Get-PqCrossAuditConfig {
+    param($Registry = $null)
+    $cfg = [ordered]@{}
+    foreach ($name in $script:PqCrossAuditDefaults.Keys) { $cfg[$name] = $script:PqCrossAuditDefaults[$name] }
+    $raw = Get-PqValue $Registry 'crossModelAudit'
+    if (Test-PqObjectValue $raw) {
+        foreach ($n in @('enabled', 'auditCheckFreeImplemented', 'allowSameProviderStronger', 'allowMetered')) {
+            if (Test-PqHasKey $raw $n) {
+                $v = Get-PqValue $raw $n
+                if ($v -is [bool]) { $cfg[$n] = $v }
+            }
+        }
+        if (Test-PqHasKey $raw 'minGrade') {
+            $v = Get-PqValue $raw 'minGrade'
+            if ((Test-PqIntValue $v) -and [int]$v -ge 0 -and [int]$v -le 100) { $cfg['minGrade'] = [int]$v }
+        }
+        if (Test-PqHasKey $raw 'maxBounces') {
+            $v = Get-PqValue $raw 'maxBounces'
+            if ((Test-PqIntValue $v) -and [int]$v -ge 1 -and [int]$v -le 5) { $cfg['maxBounces'] = [int]$v }
+        }
+    }
+    return [pscustomobject]$cfg
+}
+
 function Copy-PqJson($Value) {
     return (ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $Value -Depth 64) -DateKind String)
 }
@@ -513,6 +574,13 @@ function New-PqConsoleDefault {
     $console = [ordered]@{}
     foreach ($name in $script:PqConsoleDefaults.Keys) { $console[$name] = $script:PqConsoleDefaults[$name] }
     return [pscustomobject]$console
+}
+
+# A fresh object of the built-in crossModelAudit values (TASK-FLOW 0.74 section 50 item A).
+function New-PqCrossAuditDefault {
+    $cfg = [ordered]@{}
+    foreach ($name in $script:PqCrossAuditDefaults.Keys) { $cfg[$name] = $script:PqCrossAuditDefaults[$name] }
+    return [pscustomobject]$cfg
 }
 
 # TASK-FLOW 0.71 item C: the values of a registry without gradeScale, moved to the 0-100 scale in place (routes
@@ -557,6 +625,10 @@ function Get-PqRegistryWithDefaults($Document) {
         Add-PqDefault $r.resources 'emulator' 1
     }
     if (-not (Test-PqHasKey $r 'console')) { Add-PqDefault $r 'console' (New-PqConsoleDefault) }
+    if (-not (Test-PqHasKey $r 'crossModelAudit')) { Add-PqDefault $r 'crossModelAudit' (New-PqCrossAuditDefault) }
+    elseif (Test-PqObjectValue $r.crossModelAudit) {
+        foreach ($name in $script:PqCrossAuditDefaults.Keys) { Add-PqDefault $r.crossModelAudit $name $script:PqCrossAuditDefaults[$name] }
+    }
     if (-not (Test-PqHasKey $r 'agents')) {
         $claude = [pscustomobject][ordered]@{
             name = 'claude'; command = 'claude'

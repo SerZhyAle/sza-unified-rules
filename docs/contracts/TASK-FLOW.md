@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.71, draft |
+| Version | 0.74, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -157,6 +157,42 @@
   `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
   no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
   `smoke-portfolio-runner`, and the `PQShell` build are release checks.
+- 0.74 (2026-12-21, CANONR-0610, section 50, rules 6, 8, 23-25, 41-43, 46, 48, 51, 53-59, 66, 70-71 and `EVENTS.md`
+  section 25): opt-in and grade-triggered independent cross-model audit (`crossModelAudit` registry block defaulting to
+  `enabled: false`, `minGrade: 50`, `auditCheckFreeImplemented: true`, `allowSameProviderStronger: true`,
+  `allowMetered: false`, `maxBounces: 2`; `run/cross-audit.json` state store; `pq cross-audit [on|off|<repo:id>]`);
+  distinct non-metered provider first with same-provider stronger-tier fallback (bypassing cheap-audit model caps) and
+  quota-safe defer/skip; read-only reviewer pass (`SZA_PQ_CROSS_AUDIT=1`) stamping `**Cross-audit:** PASS` or bouncing
+  contract/defect findings to `Partial`/`Broken`; neutral `cross-audit-pass` / `cross-audit-bounce` outcomes
+  (`crossAuditPass` / `crossAuditBounce` in `pass.end`) and `crossAudit.queued` / `crossAudit.done` events.
+  Implemented in `portfolio/lib/cross-audit.ps1`, `portfolio/lib/registry.ps1`, `portfolio/lib/paths.ps1`,
+  `portfolio/lib/agents.ps1` (`-CrossAudit`), `portfolio/lib/loop.ps1`, `portfolio/lib/offer-limit.ps1`,
+  `portfolio/lib/rater.ps1`, `portfolio/pq.ps1` (`pq cross-audit`, `pq status`, `pq brief`),
+  `batch/_pass-bookkeeping.ps1`, `batch/_idle-runs.ps1`, `batch/run-spec-queue.ps1`, and
+  `portfolio/gui/src/PortfolioState.vb`, and documented in `skills/spec-to-audit/` (`SKILL.md`,
+  `references/audit-verdict.md`) and `tools/harness/portfolio/README.md`. Covered by fast suites
+  `cross-model-audit-routing`, `cross-model-audit-runner`, and `cross-model-audit-loop`; deferred release-tier checks
+  are `batch-runner`, `portfolio-queue`, `portfolio-events`, `smoke-portfolio-runner`, and the `PQShell` Release
+  build (`tools/harness/portfolio/gui/build.ps1`).
+- 0.73 (2026-12-21, CANONR-0608, section 49, rules 6, 8, 23-25, 42-43, 46, 51, 66, 71 and `EVENTS.md` section 24):
+  unattended passes receive active provider, model, ticket grade, and route ceiling via additive env vars
+  (`SZA_PQ_ROUTE_MAX`, `SZA_PQ_AGENT_CEILING`, `SZA_PQ_TICKET_GRADE`) and a brief prompt or `--append-system-prompt`
+  lane line; the workflow defines honest-yield triggers, `>= +20` (up to an honest estimate, capped at `100`,
+  respecting `pinned`) grade escalation, `Partial`/`Broken` handoff, and prohibition on grade/status gaming; runner,
+  dispatcher, idle walk, thrash/quarantine, rater, PQShell, and analytics classify verified honest yields as neutral
+  `self-yield` (`selfYield` in `pass.end`, `by: 'selfYield'` in `ticket.complexity`). Covered by `self-escalation-lane`
+  and `self-yield-outcome` (fast, run) and documented in `skills/spec-to-audit/` (`SKILL.md` and
+  `references/audit-verdict.md`); `batch-runner`, `portfolio-queue`, `portfolio-events`, `smoke-portfolio-runner`,
+  and the `PQShell` Release build (`tools/harness/portfolio/gui/build.ps1`) are release checks.
+- 0.72 (2026-12-21, CANONR-0607, section 48, rules 6, 8 and 51): new transitions into `Implemented` and
+  `BlockNeedUserTest` require a non-empty `## Last Audit` with a qualifying executed-check line and no `PASS 0`
+  (unless an explicit non-placeholder `No fast check applies: <reason>` exemption holds); qualifying executed checks
+  ignore bare path-existence commands and evidence attributed to other tickets; direct `Draft -> Implemented`/`Verified`
+  leaps at grade `>= 40` require a recorded plan or file-level verification contract. Implemented in
+  `tools/harness/spec_catalog/` (`_audit-evidence.ps1`, `check-audit-recorded.ps1`, `_plan-contract.ps1`,
+  `check-plan-contract.ps1`, and `Assert-ClosingGates` in `_lib.ps1`) and documented in `skills/spec-to-audit/` and
+  `SCHEMA.md`. Covered by `closing-evidence-gates` (fast, run); `spec-home-move`, `catalog-lock-order`,
+  `batch-runner`, and `ledger-rules` are release checks (updated for 0.72 conformance).
 - 0.71 (2026-12-19, CANONR-0562, section 47, rules 20, 23, 24, 42, 46, 51, 71 and `EVENTS.md` section 23): the grade
   0-100 with one digit read as the old scale, the registry key `gradeScale`, a plan step's `**Check:**` line and the
   run-row field `progressed`. **Not implemented**: the child tickets of CANONR-0562 carry it, readers first and the

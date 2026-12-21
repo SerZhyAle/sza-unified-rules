@@ -105,6 +105,21 @@ function Move-Ticket([string]$Project, [string]$Id, [string]$Status, [string]$No
     if ($Note) { $a += @('-StatusNote', $Note) }
     Assert-Tool $Project 'spec_catalog/update.ps1' $a | Out-Null
 }
+function Add-FixtureAudit([string]$Project, [string]$Id, [switch]$Light) {
+    $spec = Join-Path $Project (Get-Row $Project $Id).file
+    $text = [IO.File]::ReadAllText($spec)
+    if ($Light) {
+        if ($text -match '(?m)^\*\*Complexity:\*\*') {
+            $text = $text -replace '(?m)^\*\*Complexity:\*\*[^\r\n]*', '**Complexity:** 20 - fixture'
+        } else {
+            $text = $text -replace '(?m)^(\*\*Status:\*\*[^\r\n]*)', "`$1`n**Complexity:** 20 - fixture"
+        }
+    }
+    if ($text -notmatch '(?m)^##\s+(?:\d+\.\s*)?Last Audit\b') {
+        $text = $text.TrimEnd() + "`n`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``fixture check`` - exit 0`n"
+    }
+    [IO.File]::WriteAllText($spec, $text, [Text.UTF8Encoding]::new($false))
+}
 
 try {
     if (-not $IsWindows) { throw 'Windows only: the runner cases use taskkill and CIM process listing' }
@@ -211,6 +226,7 @@ try {
 
     Test-Case 'rule 4: every status change writes the ledger and the spec header together' {
         $p = New-Project 'a-header' @('twin')
+        Add-FixtureAudit $p 'S0001'
         foreach ($status in 'Approved', 'Tactical', 'In Progress', 'Implemented') {
             Move-Ticket $p 'S0001' $status
             Assert-That ((Get-Row $p 'S0001').status -eq $status) "the ledger says $((Get-Row $p 'S0001').status), not $status"
@@ -275,11 +291,11 @@ try {
             S0002 = @('Approved'); S0003 = @('Tactical'); S0004 = @('In Progress'); S0005 = @('Implemented')
             S0006 = @('Partial'); S0007 = @('Broken')
         }
+        Add-FixtureAudit $p 'S0005' -Light
         foreach ($id in $walk.Keys) { Move-Ticket $p $id $walk[$id][0] }
         Move-Ticket $p 'S0008' 'BlockQuestions' 'Q: which owner decision is this waiting for?'
         Move-Ticket $p 'S0009' 'BlockExternal' 'waiting for a vendor'
-        $spec = Join-Path $p (Get-Row $p 'S0010').file
-        Add-Content $spec "`n## Last Audit`n`nChecked by hand for the fixture: the result covers the task.`n`n- ``fixture check`` - exit 0`n"
+        Add-FixtureAudit $p 'S0010' -Light
         Move-Ticket $p 'S0010' 'Verified'
         $reached = @()
         foreach ($row in (Get-Ledger $p)) {
@@ -298,6 +314,7 @@ try {
         Move-Ticket $p 'S0001' 'BlockExternal' 'waiting for a vendor'
         Assert-That ((Get-Row $p 'S0001').statusNote -eq 'waiting for a vendor') 'the note was not kept'
         Assert-That ((Get-SpecText $p 'S0001') -match '(?m)^\*\*Status note:\*\*\s*waiting for a vendor') 'the note is not mirrored under the status line'
+        Add-FixtureAudit $p 'S0001'
         $r = Invoke-Tool $p 'spec_catalog/update.ps1' @('-Id', 'S0001', '-Status', 'Implemented')
         Assert-That ($r.code -eq 0) "update refused leaving Block* to Implemented: $($r.output)"
         Assert-That (-not (Get-Row $p 'S0001').PSObject.Properties.Name.Contains('statusNote') -or -not (Get-Row $p 'S0001').statusNote) 'the note outlived the Block* status'
@@ -311,6 +328,7 @@ try {
         $r = Invoke-Tool $p 'spec_catalog/update.ps1' @('-Id', 'S0001', '-Status', 'In Progress')
         Assert-That ($r.code -eq 0) "a re-run of the same status was refused: $($r.output)"
         Assert-That ((Get-Row $p 'S0001').statusNote -eq 'working the second criterion') 'a re-run of the same status dropped the note'
+        Add-FixtureAudit $p 'S0001'
         $r = Invoke-Tool $p 'spec_catalog/update.ps1' @('-Id', 'S0001', '-Status', 'Implemented')
         Assert-That ($r.code -eq 0) "update refused In Progress to Implemented: $($r.output)"
         $row = Get-Row $p 'S0001'
@@ -504,6 +522,7 @@ try {
     Test-Case 'rule 16: crossing into Implemented moves the row to the finished side and reopening moves it back' {
         $p = New-Project 'b-ready' @('one', 'two')
         $queue = Join-Path $p 'PLAN/RELEASE_QUEUE.md'
+        Add-FixtureAudit $p 'S0001' -Light
         Move-Ticket $p 'S0001' 'Implemented'
         Assert-That ((Get-PlanView $p 'Ready') -match '(?m)^S0001_\S+\s+.*Implemented') 'the row did not reach the finished side'
         Assert-That ((Get-Content $queue -Raw) -notmatch 'S0001_') 'the row stayed in the queue file'
@@ -516,6 +535,7 @@ try {
 
     Test-Case 'rule 16: the ship step records the finished block as a shipment, advances the marker and reports unfinished rows without moving them; the archive sweep comes last' {
         $p = New-Project 'b-ship' @('one', 'two')
+        Add-FixtureAudit $p 'S0001' -Light
         Move-Ticket $p 'S0001' 'Implemented'
         $queue = Join-Path $p 'PLAN/RELEASE_QUEUE.md'
         $r = Assert-Tool $p 'spec_catalog/release-queue.ps1' @('-Ship', '-Release', '1', '-Version', '1.0.0')
@@ -532,7 +552,9 @@ try {
     Test-Case 'rule 16: ship-package ships every numbered ready block up to the marker, moves the marker on and archives only the shipped Verified rows' {
         $p = New-Project 'b-shippkg' @('one', 'two', 'three')
         $queue = Join-Path $p 'PLAN/RELEASE_QUEUE.md'
-        Add-Content (Join-Path $p (Get-Row $p 'S0001').file) "`n## Last Audit`n`nChecked by hand for the fixture: the result covers the task.`n`n- ``fixture check`` - exit 0`n"
+        Add-FixtureAudit $p 'S0001' -Light
+        Add-FixtureAudit $p 'S0002' -Light
+        Add-FixtureAudit $p 'S0003' -Light
         Move-Ticket $p 'S0001' 'Verified'
         Move-Ticket $p 'S0002' 'Implemented'
         $dry = Assert-Tool $p 'spec_catalog/ship-package.ps1' @('-Version', '1.0.0', '-DryRun')
@@ -578,6 +600,8 @@ try {
         [System.IO.File]::WriteAllBytes((Join-Path $p 'temp/S0002/big.log'), (New-Object byte[] (70 * 1024)))
         Add-Content (Join-Path $p (Get-Row $p 'S0001').file) "`n## Evidence`n`nThe verdict is in temp/S0001/result.txt.`n"
         Add-Content (Join-Path $p (Get-Row $p 'S0002').file) "`n## Evidence`n`nThe log is temp/S0002/big.log.`n"
+        Add-FixtureAudit $p 'S0001' -Light
+        Add-FixtureAudit $p 'S0002' -Light
         Move-Ticket $p 'S0001' 'Implemented'
         $text = Get-SpecText $p 'S0001'
         Assert-That ($text -notmatch 'temp/S0001/result\.txt') 'the closed ticket still cites temp/'
@@ -850,6 +874,10 @@ exit /b %ERRORLEVEL%
         # Only Approved is judged: the checkpoint immediately follows that transition.
         foreach ($status in 'Tactical', 'In Progress', 'Implemented') {
             $id = (Assert-Tool $p 'spec_catalog/capture-draft.ps1' @('-Slug', ('later-' + ($status -replace ' ', '-').ToLowerInvariant()), '-Text', 'words')).output -split "`r?`n" | Select-Object -Last 1
+            if ($status -eq 'Implemented') {
+                Move-Ticket $p $id.Trim() 'In Progress'
+                Add-FixtureAudit $p $id.Trim()
+            }
             Move-Ticket $p $id.Trim() $status
             Assert-That ((Get-SpecText $p $id.Trim()) -match "(?m)^\*\*Complexity:\*\*\s+$notAssessed\s*$") "(6) the $status fixture $id does not carry the default line"
         }

@@ -64,15 +64,80 @@ fans out all channels from one `v*` tag.
   tag). It is also not a *flavor* (not one codebase, build-time variants). This is a third co-shipping
   shape the vocabulary does not name yet (evidence: `build.ps1:88-112`, `release.yml:138-148`,
   `msix/AppxManifest.xml:51-83` ships both `filedo.exe` + `filedo_win.exe` in one package).
-- **Sibling-app folder-context support (`SIBLING-INVOCATION` 0.4, section 2 rule 8).** FileDO Commander
-  reliably supports CLI/terminal assistants (e.g., `claude`, `codex`, `gemini`, `opencode`) and desktop
-  editors/assistants (e.g., VS Code, Cursor, Windsurf) that accept a folder path via working directory or a
-  documented CLI argument, discovered strictly read-only via `SIBLING-INVOCATION` section 2 rule 2 (pinned
-  path, `HKCU\Software\SZA\Programs\<ProductId>`, `Applications\<exe>\shell\open\command`, PATH / WinGet
-  Links), skipping `.carried` copies (rule 7). When an app is **unknown or absent** (or a pinned path is
-  stale), the consumer must apply `SIBLING-INVOCATION` section 2 rules 3 and 8: hide the action or show one
-  "get it" link, fall back down rule 2 or report the stale state clearly, never elevate or start background
-  services, and never guess undocumented CLI arguments for an unknown app.
+- **Sibling-app folder-context support (`SIBLING-INVOCATION` 0.6, section 2 rules 3, 5, 7, 8; section 7 items B-C; section 8 items A-B).**
+  - *Implemented and wired today (`filedo_commander/ProgramFinder.vb:338-398, 419-425, 500-568`; `cmd/filedo/sibling_record_windows.go`,
+    `FILEDO-0567`/`FILEDO-0573`):* Commander's `ProgramFinder` discovers **only the 7 SZA portfolio programs** (`fms`, `sharemanager`,
+    `cyrflip`, `doc2html`, `oneclickrunner`, `streams`, `ipmanager`) via pinned path,
+    `HKCU\Software\SZA\Programs\<ProductId>`, `Applications\<exe>\shell\open\command`, running copy, `PATH`,
+    `App Paths`, Store/MSIX (`AppModel\Repository\Packages` + `WindowsApps` alias), `Uninstall` (`HKCU`, `HKLM64`, `HKLM32`),
+    and suite/Scoop folders, probing `commands --json` with per-exe+mtime caching. `ProgramFinder.vb` itself does **not**
+    check `.carried`; `cmd/filedo/sibling_record_windows.go` checks `.carried` for `filedo.exe`'s first-start install record.
+  - *Implemented as unwired library primitives (`filedo_commander/AssistantCatalog.vb`, `filedo:FILEDO-0738`;
+    `filedo_commander/AssistantLaunch.vb`, `filedo:FILEDO-0740`):* `AssistantCatalog.vb` adds read-only discovery with
+    `.carried` exclusion (`IsCarried`), shim awareness (`.cmd`/`.bat`/`.ps1`), `WinGet\Links`, `App Paths`, `Uninstall`,
+    Store execution aliases and `StoreAumid`, no `commands --json` probe, and authoritative stale pin (`StalePin = True`,
+    `InUse = Nothing`). `AssistantLaunch.vb` adds `Terminal`, `GuiPathArg`, and `GuiClipboard` launch-before-copy
+    primitives without folder enumeration, shell interpolation, or keystroke injection; however, it still targets
+    `SIBLING-INVOCATION` 0.5 (no `12 x 15 ms` clipboard retry loop, and clipboard exceptions return `RefusedStartFailed`
+    instead of distinguishing launch failure from post-launch clipboard failure with manual-path display per
+    `SIBLING-INVOCATION` 0.6 section 8 item A.5). **No folder-context AI assistant command is wired into Commander menus
+    or the Explorer `File DO..` submenu yet** (tracked in `filedo:FILEDO-0680`, status `Approved`; Explorer work in
+    `filedo:FILEDO-0734`, keeping `packaging/wix/FileDO.wxs`, `cmd/filedo/fdsec_register*.go`, and
+    `shellext/FileDOShell.cpp` synchronized).
+  - *Prospective assistant support matrix (2026-12-21 read-only Windows probe + primary documentation review;
+    not yet end-to-end verified in Commander/Explorer until `filedo:FILEDO-0680` and `filedo:FILEDO-0734` ship):*
+    - **CLI / terminal assistants** (`Terminal` mode: launch with normalized absolute folder as working directory;
+      `AssistantLaunch.vb` passes no folder CLI flag):
+      **Claude Code** (`claude`, verified on `PATH` as `%USERPROFILE%\.local\bin\claude.exe`, `FileVersion 2.1.353.0`;
+      official `code.claude.com` CLI reference documents cwd default, `--add-dir <path>` with most UNC/network paths
+      unsupported, and `--desktop` to open Claude Desktop in cwd - not invoked in this probe);
+      **Codex CLI** (`codex`, verified on `PATH` as npm shims `%APPDATA%\npm\codex.ps1`/`.cmd`, requires shim-aware
+      discovery beyond `.exe`-only lookup; OpenAI Codex CLI docs confirm cwd default plus `-C`/`--cd <PATH>` and `--add-dir`);
+      **OpenCode** (`opencode`, verified on `PATH` as npm shims `%APPDATA%\npm\opencode.ps1`/`.cmd`, requires shim-aware
+      discovery; `opencode.ai` docs confirm positional `<path>` and cwd);
+      **GitHub Copilot CLI** (`copilot`, `docs.github.com` confirms cwd default and repeatable `--add-dir <path>`;
+      **limitation:** on the 2026-12-21 probe PC, `PATH` resolves only VS Code's launcher shims under `VS Code Insiders` /
+      `VS Code` `bin\copilot-shim\copilot.exe` (`ProductName: Visual Studio Code`, `FileVersion 0.1.3`), so standalone
+      Copilot CLI installation and runtime invocation are unverified locally);
+      **Gemini CLI** (`gemini`, **absent / unverified locally** on the 2026-12-21 probe PC - Windows install path and shim
+      shape unconfirmed; `google-gemini/gemini-cli` docs confirm cwd default and `--include-directories <comma-separated paths>`
+      plus `/directory add <path>`).
+    - **Desktop editors with a documented folder-path CLI argument** (`GuiPathArg` mode: direct launch with quoted
+      normalized absolute folder path, no shell interpolation):
+      **VS Code / VS Code Insiders** (`code`, `code-insiders`, verified via
+      `HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\code.exe` / `code-insiders.exe`,
+      `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` `1.151.1`/`1.152.0`, `AppxPackages`, and `PATH`
+      `code.cmd` / `code-insiders.cmd`;
+      `code.visualstudio.com/docs` confirms positional `<path>`, `-n`, `-r`, `--add`);
+      **Cursor** (`cursor`, **absent / unverified locally** on the 2026-12-21 probe PC - Windows `App Paths`/`Uninstall`
+      keys unconfirmed; `cursor.com` docs confirm `cursor <path>` after enabling "Install 'cursor' command in PATH");
+      **Windsurf** (`windsurf`, **unverified** - absent on the 2026-12-21 probe PC, and primary `docs.windsurf.com` search
+      returned only a third-party reference for `windsurf <path>`; do not claim supported until confirmed against primary
+      docs and an installed Windows copy).
+    - **Desktop GUI assistants without a documented folder-path CLI argument** (`GuiClipboard` mode: direct launch first,
+      then copy only the normalized absolute folder path string to `CF_UNICODETEXT` for **manual paste** per
+      `SIBLING-INVOCATION` 0.6 section 8 item A and `CLIPBOARD-GUARD` section 7 items B/E and section 8 items Q/R, owner
+      decision in `filedo:FILEDO-0680`. **This fallback does not open the folder in the assistant, does not inject
+      keystrokes, does not read or send folder contents, and does not imply automatic receipt or consumption**):
+      **Claude Desktop** (`claude-desktop`, verified MSIX `Claude` / `Claude_pzs8sxrjxfjjc` `19.39161.4.0`, `AppxManifest.xml`
+      `AppId` `Claude`, execution alias `%LOCALAPPDATA%\Microsoft\WindowsApps\claude-desktop.exe`; no documented direct CLI
+      folder-path argument on `Claude.exe`/`claude-desktop.exe` - `claude --desktop` is a separate Claude Code CLI bridge);
+      **Google Gemini desktop app** (`gemini-desktop`, verified `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Gemini`,
+      `DisplayVersion 1.29.2`, `InstallLocation` `%LOCALAPPDATA%\Google\Gemini`, `Gemini.exe` `FileVersion 1.0.0.0`;
+      consumer desktop app documents no CLI folder-path argument);
+      **Microsoft Copilot** (`copilot-desktop`, **absent / unverified locally** on the 2026-12-21 probe PC - no `AppxPackage`,
+      `Uninstall`, `App Paths`, `PATH`, or `WindowsApps` alias found; Microsoft Learn/Support docs document no CLI or
+      `ms-copilot://` folder-path argument; the catalog's `Microsoft.Copilot`/`Copilot`/`Copilot.exe` identifiers remain
+      prospective and unverified until checked on a machine with Copilot installed).
+  - *Consumer fallback and non-`APP-COMMANDS` rules (`SIBLING-INVOCATION` 0.6 section 2 rules 3, 5, 7, 8; section 7 item C;
+    section 8 items A-B):* skip `.carried` copies (rule 7) and keep discovery strictly read-only (rule 5, never touching the
+    clipboard, elevating, installing, or starting background services). Never require `commands --json` or spawn undocumented
+    `--version`/`--help` probes for non-`APP-COMMANDS` assistants; use passive metadata and source precedence (section 8
+    item B). Hide absent known apps (or show one "get it" link / clear next step when zero assistants are installed). On a
+    stale pinned path, keep the no-silent-fallback rule (`ProgramFinder.vb:419-425`, `AssistantCatalog.vb:181-192`) or report
+    the stale state clearly without running an unverified relative path. For an unknown app, never auto-probe arbitrary
+    executables or guess undocumented CLI arguments; require explicit user registration naming both the executable and its
+    handoff mode (working directory, argument template, or direct launch + manual-paste clipboard copy).
 
 ## Channel-matrix rows (this project)
 Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen anchor | Verify live

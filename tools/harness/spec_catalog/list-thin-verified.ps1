@@ -43,9 +43,20 @@ try {
         exit 2
     }
 
+    $ticketIdPattern = Get-SzaTicketIdFragment
     $thin = @(foreach ($row in $rows) {
         $section = @(Get-SpecSectionLines -Path $row.file -HeadingPattern (Get-AuditSectionHeadingPattern))
-        $evidence = Get-AuditEvidence -Lines @($section | ForEach-Object { $_.Text })
+        $formerIds = @()
+        if ($row.PSObject.Properties['formerIds'] -and $row.formerIds) {
+            $formerIds = @($row.formerIds | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        }
+        $evidenceArgs = @{
+            Lines           = @($section | ForEach-Object { $_.Text })
+            TicketId        = [string]$row.id
+            TicketIdPattern = $ticketIdPattern
+        }
+        if ($formerIds.Count -gt 0) { $evidenceArgs.FormerIds = $formerIds }
+        $evidence = Get-AuditEvidence @evidenceArgs
         if ($evidence.Missing.Count -gt 0) {
             [pscustomobject]@{
                 id = [string]$row.id; executed = $evidence.Executed; unrun = $evidence.Unrun; missing = $evidence.Missing

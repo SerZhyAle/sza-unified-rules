@@ -402,9 +402,20 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (Test-PqGradeRewritten $g6 ([pscustomobject]@{ numeric = $true; score = 4 })) $true 'lowered inside the band'
         Assert-Eq (Test-PqGradeRewritten $g6 ([pscustomobject]@{ numeric = $true; score = 6 })) $false 'same grade'
         Assert-Eq (Test-PqGradeRewritten ([pscustomobject]@{ numeric = $false; score = 5 }) ([pscustomobject]@{ numeric = $true; score = 5 })) $true 'a word made a grade'
+        $dual = [pscustomobject]@{ numeric = $true; pinned = $false; score = 4; grade = 45; level = 'medium'; spec = '' }
+        Assert-Eq (Get-PqInfoGrade $dual) 45 'dual-field info reads 0-100 grade'
+        Assert-Eq (Get-PqEscalatedScore $dual 'no-progress' 'Draft' 20) 65 'dual-field escalation uses 0-100 grade'
+        Assert-Eq (Test-PqGradeRewritten ([pscustomobject]@{ numeric = $true; score = 4; grade = 42 }) ([pscustomobject]@{ numeric = $true; score = 4; grade = 48 })) $true 'intra-decade grade change'
+        Assert-Eq (Test-PqGradeRewritten ([pscustomobject]@{ numeric = $true; score = 4; grade = 42 }) ([pscustomobject]@{ numeric = $true; score = 4; grade = 42 })) $false 'same dual-field grade'
         $loopSrc9 = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
         if (-not $loopSrc9.Contains('if (-not (Test-PqGradeRewritten $levelInfo $afterInfo))')) { throw 'the worker does not ask whether the pass rewrote the grade' }
         if (-not $loopSrc9.Contains('-Moved $advanced')) { throw 'the worker does not pass -Moved to Invoke-PqTicketEscalation' }
+        if (-not $loopSrc9.Contains('$ticketScore = Get-PqInfoGrade $levelInfo')) { throw 'loop.ps1 must read 0-100 grade via Get-PqInfoGrade' }
+        if ($loopSrc9.Contains('$levelInfo.score')) { throw 'loop.ps1 must not read legacy $levelInfo.score' }
+        $raterSrc9 = [IO.File]::ReadAllText((Join-Path $pqLib 'rater.ps1'))
+        $rateTicketSrc9 = [IO.File]::ReadAllText((Join-Path $harness 'portfolio/rate-ticket.ps1'))
+        if ($raterSrc9.Contains('Get-SzaComplexityBand')) { throw 'rater.ps1 must not call legacy Get-SzaComplexityBand' }
+        if ($rateTicketSrc9.Contains('Get-SzaComplexityBand')) { throw 'rate-ticket.ps1 must not call legacy Get-SzaComplexityBand' }
     }
 
     Test-Case '12 one rating per ticket' {

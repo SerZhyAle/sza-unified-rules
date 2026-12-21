@@ -251,6 +251,17 @@ function Write-PqBriefOwnPrograms($Registry) {
     catch { return }
 }
 
+function Write-PqBriefCrossAudit($Registry) {
+    try {
+        if (-not (Get-Command Get-PqCrossAuditConfig -ErrorAction SilentlyContinue) -or -not (Get-Command Get-PqCrossAuditSummary -ErrorAction SilentlyContinue)) { return }
+        $enabled = [bool](Get-PqCrossAuditConfig -Registry $Registry).enabled
+        $sum = Get-PqCrossAuditSummary
+        if (-not $enabled -and [int]$sum.pending -eq 0 -and [int]$sum.skipped -eq 0 -and [int]$sum.capped -eq 0) { return }
+        "Cross-audit: $(if ($enabled) { 'on' } else { 'off' }) | pending $($sum.pending), skipped $($sum.skipped) (noQualifyingReviewer $($sum.skippedNoReviewer), auditFailed $($sum.skippedFailed)), capped $($sum.capped)"
+    }
+    catch { return }
+}
+
 function Invoke-PqBrief {
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     $read = Get-PqRegistryOrFail
@@ -283,6 +294,7 @@ function Invoke-PqBrief {
     Write-PqBriefPhoneInbox
     Write-PqBriefDailyWatch
     Write-PqBriefOwnPrograms $registry
+    Write-PqBriefCrossAudit $registry
     'Collected in {0:F2} s' -f $stopwatch.Elapsed.TotalSeconds
     return 0
 }

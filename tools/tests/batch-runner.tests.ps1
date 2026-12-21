@@ -132,7 +132,16 @@ if (-not (Test-Path $snap)) {
     } | ConvertTo-Json -Compress) | Set-Content $snap
 }
 function Step([string]$to) { & pwsh -NoProfile -File '__HARNESS__/spec_catalog/update.ps1' -Id $id -Status $to | Out-Null }
-function Advance { switch ($st) { 'Draft' { Step 'In Progress' } 'In Progress' { Step 'Implemented' } } }
+function Add-FixtureAudit {
+    $rec = Get-Content $ledger | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object id -eq $id | Select-Object -First 1
+    if (-not $rec) { return }
+    $spec = Join-Path $root $rec.file
+    $text = if (Test-Path -LiteralPath $spec) { [IO.File]::ReadAllText($spec) } else { '' }
+    if ($text -notmatch '(?m)^##\s+(?:\d+\.\s*)?Last Audit\b') {
+        [IO.File]::AppendAllText($spec, "`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``fixture check`` - exit 0`n", [Text.UTF8Encoding]::new($false))
+    }
+}
+function Advance { switch ($st) { 'Draft' { Step 'In Progress' } 'In Progress' { Add-FixtureAudit; Step 'Implemented' } } }
 switch ($act) {
     'advance'      { Advance }
     'advance-fail' { Advance; exit 1 }

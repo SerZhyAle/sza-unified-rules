@@ -14,7 +14,7 @@
 #   Read-PqWindowEvents -Root -Since    @{ events; bad; unsupported; gaps } merged over the UTC days the window touches, the
 #                                       events from Since on.
 #   Get-PqPercentile -Values -P         the p-th percentile (nearest rank) of numbers, or $null.
-#   Get-PqRunStats -Runs                n, moved, ok, minutes p50 and p90 for a group of run rows.
+#   Get-PqRunStats -Runs                n, moved, ok, selfYield, crossAuditPass, crossAuditBounce, okShare (self-yield and cross-audit excluded), minutes p50 and p90.
 #   Get-PqUsageFigures -Runs            tokens and list-price estimate (TASK-FLOW 0.20) summed by repository, model and outcome;
 #                                       passes without usage, incomplete usage and unpriced passes are counted, never zero.
 #   Get-PqReport -Root -Days [-Standalone <Sources>] [-Thresholds <registry analysis.thresholds>]
@@ -125,11 +125,21 @@ function Get-PqRunStats($Runs) {
     $rows = @($Runs)
     $moved = @($rows | Where-Object { (Get-PqValue $_ 'moved' $false) -eq $true }).Count
     $ok = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'ok' }).Count
+    $selfYield = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'self-yield' }).Count
+    $crossAuditPass = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'cross-audit-pass' }).Count
+    $crossAuditBounce = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'cross-audit-bounce' }).Count
+    $neutral = @($rows | Where-Object {
+        $o = [string](Get-PqValue $_ 'outcome' '')
+        $pk = [string](Get-PqValue $_ 'passKind' '')
+        ($o -ceq 'self-yield') -or ($o -cin @('cross-audit-pass', 'cross-audit-bounce')) -or ($pk -ceq 'cross-audit')
+    }).Count
+    $judged = $rows.Count - $neutral
     $mins = @($rows | ForEach-Object { [double](Get-PqValue $_ 'minutes' 0) })
     return [ordered]@{
-        n = $rows.Count; moved = $moved; ok = $ok
+        n = $rows.Count; moved = $moved; ok = $ok; selfYield = $selfYield
+        crossAuditPass = $crossAuditPass; crossAuditBounce = $crossAuditBounce
         movedShare = $(if ($rows.Count) { [Math]::Round(100.0 * $moved / $rows.Count, 1) } else { $null })
-        okShare = $(if ($rows.Count) { [Math]::Round(100.0 * $ok / $rows.Count, 1) } else { $null })
+        okShare = $(if ($judged -gt 0) { [Math]::Round(100.0 * $ok / $judged, 1) } else { $null })
         minutesP50 = (Get-PqPercentile $mins 50); minutesP90 = (Get-PqPercentile $mins 90)
     }
 }
@@ -331,9 +341,9 @@ function Get-PqFindings {
         if ($share -gt $costMax) { & $add 'PQ-COST02' 'medium' 'canon' "$share % of light tickets needed 3+ passes ($many of $($light.Count)): the level is set too low" $share $costMax @() }
     }
 
-    # PQ-ADOPT01: a repository whose ok share is 25 points under the portfolio median (n >= 20 in it).
+    # PQ-ADOPT01: a repository whose ok share is 25 points under the portfolio median (n >= 20 in it; self-yield-only repos skipped).
     $byRepo = Group-PqRunsBy $runs 'repo'
-    $shares = @($byRepo.Keys | Where-Object { $byRepo[$_].Count -ge 20 } | ForEach-Object { @{ repo = $_; share = (Get-PqRunStats $byRepo[$_]).okShare } })
+    $shares = @($byRepo.Keys | Where-Object { $byRepo[$_].Count -ge 20 } | ForEach-Object { @{ repo = $_; share = (Get-PqRunStats $byRepo[$_]).okShare } } | Where-Object { $null -ne $_.share })
     if ($shares.Count -ge 2) {
         $median = Get-PqPercentile @($shares | ForEach-Object { [double]$_.share }) 50
         $adoptGap = Get-PqThreshold $Thresholds 'PQ-ADOPT01' 25
@@ -492,8 +502,13 @@ function Compare-PqRuns {
         $a = $rows[$rows.Count - 2]
         $b = $rows[$rows.Count - 1]
         if ($a.n -ge $script:PqMinSample -and $b.n -ge $script:PqMinSample) {
-            $diff = [double]$b.okShare - [double]$a.okShare
-            $verdict = if ($diff -ge 15) { 'better' } elseif ($diff -le -15) { 'worse' } else { 'no evidence' }
+            if ($null -eq $a.okShare -or $null -eq $b.okShare) {
+                $verdict = 'no evidence'
+            }
+            else {
+                $diff = [double]$b.okShare - [double]$a.okShare
+                $verdict = if ($diff -ge 15) { 'better' } elseif ($diff -le -15) { 'worse' } else { 'no evidence' }
+            }
         }
         else { $verdict = "no evidence (n under $($script:PqMinSample))" }
     }

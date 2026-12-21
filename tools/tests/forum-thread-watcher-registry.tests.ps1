@@ -81,22 +81,23 @@ try {
     }
 
     Run-Case 'manual records survive automated offline observations' {
-        $registryPath = Join-Path $scratch 'outreach-registry.json'
+        $registryPath = Join-Path $scratch 'manual-registry.json'
         $store = Read-OutreachStore -Path $registryPath
+        $manualAt = [DateTimeOffset]::UtcNow.AddSeconds(-5).ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
         $manual = [ordered]@{
             schema = '1'; kind = 'forum-thread'
             sourceId = [ordered]@{ platform = 'forum-4pda'; kind = 'forum-thread'; externalId = '4pda:1120883' }
-            product = 'Beta'; state = 'published'; observedAt = '2026-12-20T08:00:00Z'; updatedAt = '2026-12-20T08:00:00Z'
+            product = 'Beta'; state = 'published'; observedAt = $manualAt; updatedAt = $manualAt
             provenance = [ordered]@{ method = 'manual'; actor = 'owner' }; note = 'Owner verified publication'
         }
         $merge = Merge-OutreachRegistryRecord -Store $store -Record $manual
-        Assert-That ($merge.ok) "Could not add manual fixture: $($merge.errors -join '; ')"
+        Assert-That ($merge.ok -and $merge.action -eq 'inserted') "Could not insert manual fixture (action=$($merge.action)): $($merge.errors -join '; ')"
         Write-OutreachStore -Store $store -Path $registryPath
         $null = Invoke-ForumThreadWatcher -ChannelsJsonPath @($channelsPath) -LedgerPath @($ledgerPath) `
             -OutreachRegistryPath $registryPath -StatePath (Join-Path $scratch 'manual-state.json') -Offline
         $after = Read-OutreachStore -Path $registryPath
         $record = @($after.records | Where-Object { $_.sourceId.externalId -eq '4pda:1120883' })[0]
-        Assert-That ($record.state -eq 'published' -and $record.note -eq 'Owner verified publication') 'Automated observation overwrote manual fields'
+        Assert-That ($record.state -eq 'published' -and $record.note -eq 'Owner verified publication' -and $record.provenance.method -eq 'manual' -and $record.url -eq 'https://4pda.to/forum/index.php?showtopic=1120883') 'Automated observation overwrote manual fields or did not enrich missing url'
     }
 
     Run-Case 'HTTP gates are restricted and transport errors are unavailable' {

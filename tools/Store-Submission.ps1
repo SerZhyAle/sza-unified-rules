@@ -117,6 +117,43 @@ function Test-StoreChannelUnavailable {
     return ($Text -match '(?i)(sellerid is not set|not configured|unauthorized|forbidden|authentication|\btoken\b|\bcredential\b|\b401\b|\b403\b|input directory does not exist|unrecognized command or argument|required argument missing|we could not find a project publisher|option .+ is not recognized)')
 }
 
+function Join-StoreCliJsonLines {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$RawJson)
+    if ($RawJson -notmatch '[\r\n]') { return $RawJson }
+    $lines = @($RawJson -split '\r?\n')
+    if ($lines.Count -eq 1) { return $lines[0] }
+    # CANONR-0606: the msstore CLI renders the pretty-printed JSON through a console writer that
+    # wraps each logical line at the 80-column width forced onto redirected stdout. Word wrap keeps
+    # the separator space at the end of a line while it fits inside the 80 columns, consumes it
+    # once the line is already exactly 80 columns wide, and folds a whitespace-free run longer
+    # than 80 columns (escaped non-Latin text, the SAS upload URL) at exactly column 80. Rejoining
+    # therefore takes back nothing on pretty-print breaks and on breaks that kept their space, and
+    # one space on an exactly-80-column break between two non-space characters - unless that break
+    # is a fold: a split JSON escape sequence, an unbroken URL in the line, or a whitespace-free
+    # fragment line that follows a fold. A multi-space separator that fell past column 80 comes
+    # back as one space.
+    $consumed = [bool[]]::new($lines.Count - 1)
+    $folded = [bool[]]::new($lines.Count - 1)
+    for ($i = 0; $i -lt $consumed.Count; $i++) {
+        $cur = $lines[$i]
+        $nxt = $lines[$i + 1]
+        if ($cur.Length -ne 80 -or $cur[$cur.Length - 1] -cmatch '\s' -or $nxt.Length -eq 0 -or $nxt[0] -cmatch '\s') { continue }
+        $consumed[$i] = $true
+        if ($cur -cmatch '(?i)https?://\S+$') { $folded[$i] = $true; continue }
+        if ($cur -cmatch '(\\+)(u[0-9a-fA-F]{0,3})?$' -and ($Matches[1].Length % 2) -eq 1) { $folded[$i] = $true }
+    }
+    for ($i = 0; $i -lt $consumed.Count; $i++) {
+        if (-not $consumed[$i] -or $folded[$i]) { continue }
+        if ($i -gt 0 -and $folded[$i - 1] -and $lines[$i] -notmatch '\s') { $folded[$i] = $true }
+    }
+    $span = [System.Text.StringBuilder]::new()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($i -gt 0 -and $consumed[$i - 1] -and -not $folded[$i - 1]) { [void]$span.Append(' ') }
+        [void]$span.Append($lines[$i])
+    }
+    return $span.ToString()
+}
+
 function ConvertFrom-StoreCliJson {
     param([AllowEmptyString()][string]$Text, [string]$What = 'submission')
     if ([string]::IsNullOrWhiteSpace($Text)) {
@@ -127,10 +164,7 @@ function ConvertFrom-StoreCliJson {
     if ($start -lt 0 -or $end -lt $start) {
         return @{ Ok = $false; Error = "no JSON resource in $What" }
     }
-    # CLI output wraps at 80 columns. Physical line breaks are formatting (JSON string
-    # line breaks are escaped), so remove them while retaining spaces at wrap columns.
-    $rawJson = $Text.Substring($start, $end - $start + 1)
-    $span = $rawJson -replace '[\r\n]', ''
+    $span = Join-StoreCliJsonLines -RawJson ($Text.Substring($start, $end - $start + 1))
     try {
         $parsed = $span | ConvertFrom-Json -ErrorAction Stop
         return @{ Ok = $true; Data = $parsed; Preamble = $Text.Substring(0, $start) }
