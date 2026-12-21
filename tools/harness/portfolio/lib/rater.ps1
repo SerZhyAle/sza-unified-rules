@@ -180,6 +180,17 @@ function Expand-PqRaterValue([string]$Value) {
     return [regex]::Replace($Value, '%([A-Za-z_][A-Za-z0-9_]*)%', { param($m) [Environment]::GetEnvironmentVariable($m.Groups[1].Value) })
 }
 
+function Test-PqBrokenPipeException([Exception]$Exception) {
+    $ex = $Exception
+    while ($ex -is [Management.Automation.MethodInvocationException] -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+    if ($ex -is [IO.IOException]) { return $true }
+    if ($ex -is [AggregateException]) {
+        $inners = $ex.Flatten().InnerExceptions
+        return ($inners.Count -gt 0 -and @($inners | Where-Object { $_ -isnot [IO.IOException] }).Count -eq 0)
+    }
+    return $false
+}
+
 function Invoke-PqRaterRecord($Rater, [string]$Prompt, [string]$WorkingDirectory = '') {
     $command = [string](Get-PqValue $Rater 'command' '')
     $model = [string](Get-PqValue $Rater 'model' '')
@@ -219,15 +230,24 @@ function Invoke-PqRaterRecord($Rater, [string]$Prompt, [string]$WorkingDirectory
         $inTime = $true
         if (-not $viaArg) {
             $bytes = [Text.Encoding]::UTF8.GetBytes($Prompt)
-            $write = $proc.StandardInput.BaseStream.WriteAsync($bytes, 0, $bytes.Length)
-            $inTime = $write.Wait((& $left))
-            if ($inTime) {
-                $write = $proc.StandardInput.BaseStream.FlushAsync()
+            try {
+                $write = $proc.StandardInput.BaseStream.WriteAsync($bytes, 0, $bytes.Length)
                 $inTime = $write.Wait((& $left))
+                if ($inTime) {
+                    $write = $proc.StandardInput.BaseStream.FlushAsync()
+                    $inTime = $write.Wait((& $left))
+                }
+            }
+            catch {
+                # A child that exits before reading stdin closes the pipe; wait and read its output instead of reporting launchFailed.
+                if (-not (Test-PqBrokenPipeException $_.Exception)) { throw }
             }
         }
         if ($inTime) {
-            $proc.StandardInput.Close()
+            try { $proc.StandardInput.Close() }
+            catch {
+                if (-not (Test-PqBrokenPipeException $_.Exception)) { throw }
+            }
             $inTime = $proc.WaitForExit((& $left))
         }
         if (-not $inTime) {

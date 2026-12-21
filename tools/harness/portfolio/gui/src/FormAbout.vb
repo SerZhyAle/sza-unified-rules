@@ -58,7 +58,7 @@ Public Class FormAbout
         lnkPage.Margin = New Padding(0, 10, 0, 3)
         ' No row that leads nowhere (rule 2): the local guide is offered only where the file is.
         Dim guide = PqCli.GetGuidePath()
-        If File.Exists(guide) Then AddLink("lnkGuide", "Help: operator guide", Function() PqCli.OpenFileWithDefaultApp(guide))
+        If File.Exists(guide) Then AddLink("lnkGuide", "Help: operator guide", Function() PqCli.OpenGuide(guide))
         AddLink("lnkDocumentation", "Documentation", Function() PqCli.OpenUrl(DocumentationUrl))
 
         btnClose = New Button With {

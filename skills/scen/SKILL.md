@@ -5,7 +5,7 @@ description: 'Run an owner-dictated scenario live on device/stage/web, visually 
 
 # Scenario walk (`/scen`) - live UX evaluation and ticket capture
 
-Execute an owner-dictated free-form scenario live on a real device, emulator, `STAGING` VM, or web app. Capture and
+Execute an owner-dictated free-form scenario live on a real device, emulator, stage VM pool (`STAGING` / `STAGING2`), or web app. Capture and
 visually read **every** distinct screen as a first-time novice user, prove the final outcome with concrete runtime
 signals, release every lease, deduplicate against existing tickets, and file net-new defects as `Draft` bugfixes and
 UX ideas as `-AwaitApproval` proposals.
@@ -23,7 +23,7 @@ scoring, use [lab-run](../lab-run/SKILL.md) instead. Canon: [TESTING_AND_QA.md](
 - **Protect personal devices and accounts.** Check per-device permissions (for example `DEVICE_FLEET.md` when the repo
   has one) before touching a phone, tablet, or watch. Never run destructive verbs (`wipe-data`, `uninstall`, clear) on a
   personal device or wipe the owner's data/accounts.
-- **Windows UI stays off the owner's desktop.** Any Windows window, input injection, or screenshot runs on `STAGING`
+- **Windows UI stays off the owner's desktop.** Any Windows window, input injection, or screenshot runs on the stage VM pool (`STAGING` / `STAGING2`)
   via [windows-stage](../windows-stage/SKILL.md); only the owner's explicit word allows using their desktop.
 - **Always release leases.** Release every claimed lease on both success and failure paths before replying.
 - **Scrub credentials from scratch dumps.** Never write passwords or tokens into logs or tickets. Before finishing, scan
@@ -36,7 +36,7 @@ literally into later commands).
 
 Parse the owner's dictated scenario:
 1. **Goal & steps:** what the user wants to accomplish end to end.
-2. **Target & form factor:** Android phone/tablet/watch, Windows on `STAGING`, or web; orientation and resolution.
+2. **Target & form factor:** Android phone/tablet/watch, Windows on stage VM pool (`STAGING` / `STAGING2`), or web; orientation and resolution.
 3. **App & build:** package id and observed version (debug vs release/store).
 4. **End state:** leave the final scenario state actively running (for example slideshow + music) or restore prior state.
 5. **Comparison run?** If repeating an earlier `/scen` on another form factor or newer build, list the prior ticket ids
@@ -99,7 +99,7 @@ Never claim "should work", "probably fixed", or "looks good". Collect hard evide
 pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Release -All
 ```
 
-(On `STAGING`, finish with `windows-stage.ps1 release`.)
+(On `STAGING` / `STAGING2`, finish with `windows-stage.ps1 release`.)
 
 ## Step 5 - Deduplicate and file net-new tickets
 

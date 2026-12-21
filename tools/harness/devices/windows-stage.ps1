@@ -9,14 +9,19 @@
     over SSH, starts the command in the signed-in user's console session through a scheduled task (SSH alone has no
     desktop), waits for it and copies the outputs back. Build on this PC and push the built program with the scripts.
 
-    The stage machine is named by <portfolio root>\stage.json (or -Config, or SZA_STAGE_CONFIG):
+    The stage machine is named by <portfolio root>\stage.json (or -Config, or SZA_STAGE_CONFIG). It holds either one
+    stage object or a pool of stages:
 
         {"ssh":"<alias>","leaseKey":"node:<id>","root":"C:/SzaStage","width":1920,"height":1080,"vm":"<name>"}
+        {"stages":[{"name":"<id>","ssh":"<alias>","leaseKey":"node:<id>","vm":"<name>"}, ...],"root":"C:/SzaStage","width":1920,"height":1080}
 
-    `ssh` is a host alias of the SSH client configuration with key authentication; `root` is a folder on the stage
-    without spaces. The stage needs a signed-in console session of the SSH user. `vm` is optional: the Hyper-V machine
-    on this PC that is the stage. With it the tool starts a stage that is off (administrator rights, taken itself).
-    Inside the stage an agent does what it needs with administrator rights and asks nobody.
+    A bare JSON array of stage objects is also accepted. Pool entries inherit top-level `root`, `width` and `height`
+    when omitted. `name` defaults to `ssh`. Without -Stage, a pool reuses the stage this session already holds, or
+    claims the first free stage atomically (`-Any`). `ssh` is a host alias of the SSH client configuration with key
+    authentication; `root` is a folder on the stage without spaces. Each stage needs a signed-in console session of
+    the SSH user. `vm` is optional: the Hyper-V machine on this PC that is the stage. With it the tool starts a stage
+    that is off (administrator rights, taken itself). Inside the stage an agent does what it needs with administrator
+    rights and asks nobody.
 
 .PARAMETER Verb
     check   - read-only: reachable, signed-in session, screen size, PowerShell 7, free disk, lease holder.
@@ -65,6 +70,16 @@
 .PARAMETER TimeoutSeconds
     The command is stopped after this long (default 900) and the call answers 2.
 
+.PARAMETER Reason
+    Free text kept in the lease and shown by device-lease Status; name the scenario or the ticket.
+
+.PARAMETER Stage
+    Pick one stage from a configured pool (matches `name`, `ssh`, `vm`, or `leaseKey`, case-insensitive). When omitted,
+    a pool reuses the stage this session already holds or claims the first free one.
+
+.PARAMETER Config
+    Override the path to stage.json (same as SZA_STAGE_CONFIG).
+
 .NOTES
     Exit codes: 0 done (run: the command exited 0 and every -Pull item came back); 1 the command or the check failed;
     2 could not verify - not configured, unreachable, nobody signed in, time limit; 3 another session holds the lease.
@@ -88,6 +103,7 @@ param(
     [ValidateRange(10, 7200)][int]$TimeoutSeconds = 900,
     [int]$Tail = 60,
     [string]$Reason = 'windows-stage',
+    [string]$Stage = '',
     [string]$Config = '',
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
@@ -348,25 +364,86 @@ function Stop-Stage([int]$Code, [string]$Message) {
     exit $Code
 }
 
-function Get-StageConfig {
+function ConvertTo-StageEntry($Cfg, [string]$Path, $Defaults) {
+    $rawRoot = if ($Cfg.PSObject.Properties['root'] -and [string]$Cfg.root) { [string]$Cfg.root } elseif ($Defaults.Root) { [string]$Defaults.Root } else { '' }
+    $root = $rawRoot.Replace('\', '/').TrimEnd('/')
+    $ssh = if ($Cfg.PSObject.Properties['ssh']) { [string]$Cfg.ssh } else { '' }
+    $leaseKey = if ($Cfg.PSObject.Properties['leaseKey']) { [string]$Cfg.leaseKey } else { '' }
+    if ($ssh -notmatch '^[A-Za-z0-9][A-Za-z0-9_.@-]*$') { Stop-Stage 2 "${Path}: 'ssh' must be a plain SSH host alias" }
+    if (-not (Test-DeviceLeaseId $leaseKey)) { Stop-Stage 2 "${Path}: 'leaseKey' must be a lease key such as node:<id>" }
+    if ($root -notmatch '^[A-Za-z]:/[A-Za-z0-9_./-]+$') { Stop-Stage 2 "${Path}: 'root' must be an absolute Windows folder without spaces" }
+    $vm = if ($Cfg.PSObject.Properties['vm'] -and $null -ne $Cfg.vm) { [string]$Cfg.vm } else { '' }
+    if ($vm -and $vm -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { Stop-Stage 2 "${Path}: 'vm' must be a plain Hyper-V machine name" }
+    $name = if ($Cfg.PSObject.Properties['name'] -and [string]$Cfg.name) { [string]$Cfg.name } else { $ssh }
+    if ($name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { Stop-Stage 2 "${Path}: 'name' must be a plain stage name" }
+    $width = if ($Cfg.PSObject.Properties['width'] -and $Cfg.width) { [int]$Cfg.width } elseif ($Defaults.Width) { [int]$Defaults.Width } else { 1920 }
+    $height = if ($Cfg.PSObject.Properties['height'] -and $Cfg.height) { [int]$Cfg.height } elseif ($Defaults.Height) { [int]$Defaults.Height } else { 1080 }
+    return [pscustomobject]@{
+        Name   = $name
+        Vm     = $vm
+        Ssh    = $ssh
+        Key    = $leaseKey
+        Root   = $root
+        Width  = $width
+        Height = $height
+    }
+}
+
+function Get-StagePool {
     $path = if ($Config) { $Config } elseif ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
     if (-not (Test-Path -LiteralPath $path)) { Stop-Stage 2 "no stage machine configured: write $path (see -Help)" }
-    try { $cfg = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+    try { $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
     catch { Stop-Stage 2 "$path is not valid JSON: $($_.Exception.Message)" }
-    $root = ([string]$cfg.root).Replace('\', '/').TrimEnd('/')
-    if (([string]$cfg.ssh) -notmatch '^[A-Za-z0-9][A-Za-z0-9_.@-]*$') { Stop-Stage 2 "${path}: 'ssh' must be a plain SSH host alias" }
-    if (-not (Test-DeviceLeaseId ([string]$cfg.leaseKey))) { Stop-Stage 2 "${path}: 'leaseKey' must be a lease key such as node:<id>" }
-    if ($root -notmatch '^[A-Za-z]:/[A-Za-z0-9_./-]+$') { Stop-Stage 2 "${path}: 'root' must be an absolute Windows folder without spaces" }
-    $vm = if ($cfg.PSObject.Properties['vm']) { [string]$cfg.vm } else { '' }
-    if ($vm -and $vm -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { Stop-Stage 2 "${path}: 'vm' must be a plain Hyper-V machine name" }
-    return [pscustomobject]@{
-        Vm     = $vm
-        Ssh    = [string]$cfg.ssh
-        Key    = [string]$cfg.leaseKey
-        Root   = $root
-        Width  = if ($cfg.width) { [int]$cfg.width } else { 1920 }
-        Height = if ($cfg.height) { [int]$cfg.height } else { 1080 }
+    $defaults = @{ Root = ''; Width = 0; Height = 0 }
+    $entries = @()
+    if ($raw -is [array]) {
+        $entries = @($raw)
+        if ($entries.Count -eq 0) { Stop-Stage 2 "${path}: stage array must not be empty" }
     }
+    elseif ($raw -and $raw.PSObject.Properties['stages']) {
+        if ($raw.PSObject.Properties['root'] -and [string]$raw.root) { $defaults.Root = [string]$raw.root }
+        if ($raw.PSObject.Properties['width'] -and $raw.width) { $defaults.Width = [int]$raw.width }
+        if ($raw.PSObject.Properties['height'] -and $raw.height) { $defaults.Height = [int]$raw.height }
+        $entries = @($raw.stages)
+        if ($entries.Count -eq 0) { Stop-Stage 2 "${path}: 'stages' must be a non-empty array" }
+    }
+    else {
+        $entries = @($raw)
+    }
+    $pool = [Collections.Generic.List[object]]::new()
+    $seenNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $seenKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $entries) {
+        if ($null -eq $item) { Stop-Stage 2 "${path}: stage entry must be an object" }
+        $entry = ConvertTo-StageEntry $item $path $defaults
+        if (-not $seenNames.Add($entry.Name)) { Stop-Stage 2 "${path}: duplicate stage name '$($entry.Name)'" }
+        if (-not $seenKeys.Add($entry.Key)) { Stop-Stage 2 "${path}: duplicate stage leaseKey '$($entry.Key)'" }
+        $pool.Add($entry)
+    }
+    return $pool.ToArray()
+}
+
+function Resolve-StageCandidates([object[]]$Pool, [string]$RequestedName) {
+    if ([string]::IsNullOrWhiteSpace($RequestedName)) { return @($Pool) }
+    $match = @($Pool | Where-Object {
+            $_.Name -ieq $RequestedName -or $_.Ssh -ieq $RequestedName -or
+            ($_.Vm -and $_.Vm -ieq $RequestedName) -or $_.Key -ieq $RequestedName
+        })
+    if ($match.Count -eq 0) {
+        Stop-Stage 2 "unknown stage '$RequestedName' (configured: $(($Pool | ForEach-Object Name) -join ', '))"
+    }
+    return @($match[0])
+}
+
+function Find-OwnHeldStages([object[]]$Candidates) {
+    $keys = @($Candidates | ForEach-Object Key)
+    $st = Invoke-DeviceLease -Verb Status -Id $keys
+    if ($st.Exit -ne 0 -or $null -eq $st.Data) { return @() }
+    $mine = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($lease in @($st.Data)) {
+        if ($lease.mine) { [void]$mine.Add([string]$lease.id) }
+    }
+    return @($Candidates | Where-Object { $mine.Contains($_.Key) })
 }
 
 function Invoke-StageSsh($Stage, [string[]]$Remote) {
@@ -592,7 +669,8 @@ function Assert-StageAnswer($Answer) {
     }
 }
 
-$stage = Get-StageConfig
+$pool = @(Get-StagePool)
+$candidates = @(Resolve-StageCandidates $pool $Stage)
 $baseDir = if ($Base) { [IO.Path]::GetFullPath($Base, (Get-Location).ProviderPath) } else { (Get-Location).ProviderPath }
 $jobId = '{0:yyyyMMdd-HHmmss}-{1}' -f (Get-Date), ([guid]::NewGuid().ToString('N').Substring(0, 6))
 $stageTemp = Join-Path (Join-Path $baseDir 'temp') 'stage'
@@ -608,37 +686,110 @@ foreach ($item in $Pull) {
 }
 
 if ($Verb -eq 'release') {
-    $released = Invoke-DeviceLease -Verb Release -Id $stage.Key
+    if ($Stage -or $candidates.Count -eq 1) {
+        $released = Invoke-DeviceLease -Verb Release -Id $candidates[0].Key
+    }
+    else {
+        $owned = @(Find-OwnHeldStages $candidates)
+        if ($owned.Count -eq 0) {
+            Write-Output 'device-lease: this session holds no stage lease.'
+            exit 0
+        }
+        $released = Invoke-DeviceLease -Verb Release -Id @($owned | ForEach-Object Key)
+    }
     Write-Output $released.Text
     exit $released.Exit
 }
 
 if ($Verb -eq 'check') {
-    try { $answer = Read-StageProbe $stage }
-    finally { Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors }
-    if (-not $answer) {
-        $hint = if ($stage.Vm) { ': run up' } else { '' }
-        Stop-Stage 2 "the stage is unreachable$hint"
+    $results = [Collections.Generic.List[object]]::new()
+    try {
+        foreach ($entry in $candidates) {
+            $results.Add([pscustomobject]@{ Entry = $entry; Answer = (Read-StageProbe $entry) })
+        }
     }
-    $problems = @()
-    if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
-    if ($answer.width -ne $stage.Width -or $answer.height -ne $stage.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($stage.Width)x$($stage.Height) (run setup)" }
-    if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
-    $percent = [int]([int]$answer.dpi * 100 / 96)
-    if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
-    $holder = Invoke-DeviceLease -Verb Status -Id $stage.Key
-    Write-Output "windows-stage: $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB"
-    Write-Output $holder.Text
-    if ($problems.Count -gt 0) { Stop-Stage 1 ('not ready: ' + ($problems -join '; ')) }
-    Stop-Stage 0 'windows-stage: ready'
+    finally { Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors }
+
+    if ($candidates.Count -eq 1) {
+        $entry = $results[0].Entry
+        $answer = $results[0].Answer
+        if (-not $answer) {
+            $hint = if ($entry.Vm) { ': run up' } else { '' }
+            Stop-Stage 2 "[$($entry.Name)] the stage is unreachable$hint"
+        }
+        $problems = @()
+        if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
+        if ($answer.width -ne $entry.Width -or $answer.height -ne $entry.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($entry.Width)x$($entry.Height) (run setup)" }
+        if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
+        $percent = [int]([int]$answer.dpi * 100 / 96)
+        if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
+        $holder = Invoke-DeviceLease -Verb Status -Id $entry.Key
+        Write-Output "windows-stage: [$($entry.Name)] $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB"
+        Write-Output $holder.Text
+        if ($problems.Count -gt 0) { Stop-Stage 1 ('not ready: ' + ($problems -join '; ')) }
+        Stop-Stage 0 'windows-stage: ready'
+    }
+
+    $readyNames = [Collections.Generic.List[string]]::new()
+    $reachable = 0
+    foreach ($item in $results) {
+        $entry = $item.Entry
+        $answer = $item.Answer
+        $holder = Invoke-DeviceLease -Verb Status -Id $entry.Key
+        if (-not $answer) {
+            Write-Output "windows-stage: [$($entry.Name)] unreachable"
+            Write-Output $holder.Text
+            continue
+        }
+        $reachable++
+        $problems = @()
+        if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
+        if ($answer.width -ne $entry.Width -or $answer.height -ne $entry.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($entry.Width)x$($entry.Height) (run setup)" }
+        if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
+        $percent = [int]([int]$answer.dpi * 100 / 96)
+        if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
+        $stateText = if ($problems.Count -eq 0) { 'ready' } else { 'not ready: ' + ($problems -join '; ') }
+        Write-Output "windows-stage: [$($entry.Name)] $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB ($stateText)"
+        Write-Output $holder.Text
+        if ($problems.Count -eq 0) { $readyNames.Add($entry.Name) }
+    }
+    if ($readyNames.Count -gt 0) {
+        Stop-Stage 0 "windows-stage: ready ($($readyNames.Count)/$($candidates.Count): $($readyNames -join ', '))"
+    }
+    if ($reachable -gt 0) { Stop-Stage 1 'no stage is ready (run setup)' }
+    Stop-Stage 2 'no stage is reachable: run up'
 }
 
 if ($Verb -eq 'run' -and -not $Command) { Stop-Stage 2 'run needs -Command' }
 
-# A screenshot only reads the stage, so it takes no lease.
+# A screenshot only reads the stage, so it takes no lease; prefer the stage this session already holds.
 $fresh = $false
-if ($Verb -ne 'shot') {
-    $claim = Invoke-DeviceLease -Verb Claim -Id $stage.Key -Reason $Reason
+$selected = $null
+if ($Verb -eq 'shot') {
+    if ($candidates.Count -eq 1) { $selected = $candidates[0] }
+    else {
+        $owned = @(Find-OwnHeldStages $candidates)
+        $selected = if ($owned.Count -gt 0) { $owned[0] } else { $candidates[0] }
+    }
+}
+else {
+    if ($candidates.Count -eq 1) {
+        $selected = $candidates[0]
+        $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason
+    }
+    else {
+        $owned = @(Find-OwnHeldStages $candidates)
+        if ($owned.Count -gt 0) {
+            $selected = $owned[0]
+            $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason
+        }
+        else {
+            $claim = Invoke-DeviceLease -Verb Claim -Id @($candidates | ForEach-Object Key) -Any -Reason $Reason
+            if ($claim.Exit -eq 0) {
+                $selected = $candidates | Where-Object { $_.Key -ieq $claim.Data.id } | Select-Object -First 1
+            }
+        }
+    }
     if ($claim.Exit -eq 3) { Stop-Stage 3 $claim.Text }
     if ($claim.Exit -ne 0) { Stop-Stage 2 $claim.Text }
     $fresh = ($claim.Outcome -eq 'claimed')
@@ -652,7 +803,7 @@ try {
         if ($Process -and $Process -notmatch '^[A-Za-z0-9_.-]+$') { Stop-Stage 2 "-Process '$Process' must be a plain process name" }
         $line = '& (Join-Path $SzaStageJob ''shot.ps1'') -Out shot.png'
         if ($Process) { $line += " -Process '$($Process -replace '\.exe$', '')'" }
-        $job = Invoke-StageJob -Stage $stage -JobId $jobId -Line $line -BaseDir $baseDir -PushItems @() -PullItems @('shot.png') `
+        $job = Invoke-StageJob -Stage $selected -JobId $jobId -Line $line -BaseDir $baseDir -PushItems @() -PullItems @('shot.png') `
             -WorkName '' -ShellName 'powershell' -RunElevated $false -Keep $false -Extra @{ 'shot.ps1' = $shotScript }
         Assert-StageAnswer $job.Answer
         $picture = Join-Path (Join-Path $job.Results 'pull') 'shot.png'
@@ -663,34 +814,34 @@ try {
         else {
             [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target))
             Copy-FileDoItem -Source $picture -Destination $target -Replace -Permanent
-            Write-Output "windows-stage: shot $target"
+            Write-Output "windows-stage: [$($selected.Name)] shot $target"
         }
     }
     elseif ($Verb -eq 'up') {
-        $probe = Start-Stage $stage
-        Write-Output "windows-stage: up, $($probe.computer) session $($probe.session)"
+        $probe = Start-Stage $selected
+        Write-Output "windows-stage: [$($selected.Name)] up, $($probe.computer) session $($probe.session)"
     }
     elseif ($Verb -eq 'setup') {
         foreach ($id in $Package) { if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9_.+-]*$') { Stop-Stage 2 "-Package '$id' is not a winget id" } }
-        $probe = Start-Stage $stage
+        $probe = Start-Stage $selected
         $dpi = [int](96 * $Scale / 100)
-        $line = "& (Join-Path `$SzaStageJob 'setup.ps1') -Width $($stage.Width) -Height $($stage.Height) -Dpi $dpi -Packages '$($Package -join ',')'"
-        $job = Invoke-StageJob -Stage $stage -JobId $jobId -Line $line -BaseDir $baseDir -PushItems @() -PullItems @() `
+        $line = "& (Join-Path `$SzaStageJob 'setup.ps1') -Width $($selected.Width) -Height $($selected.Height) -Dpi $dpi -Packages '$($Package -join ',')'"
+        $job = Invoke-StageJob -Stage $selected -JobId $jobId -Line $line -BaseDir $baseDir -PushItems @() -PullItems @() `
             -WorkName '' -ShellName 'powershell' -RunElevated $true -Keep $false -Extra @{ 'setup.ps1' = $setupScript }
         Show-StageLog $job (Join-Path $stageTemp $jobId)
         Assert-StageAnswer $job.Answer
         $code = if ($job.Answer.exit -eq 0) { 0 } else { 1 }
-        Write-Output "windows-stage: setup exit $($job.Answer.exit)"
+        Write-Output "windows-stage: [$($selected.Name)] setup exit $($job.Answer.exit)"
         if ([int]$probe.dpi -ne $dpi) {
-            $probe = Restart-StageGuest $stage ([string]$probe.boot)
-            if ([int]$probe.dpi -ne $dpi) { Stop-Stage 1 "the stage came back at DPI $($probe.dpi), not $dpi ($Scale%)" }
-            Write-Output "windows-stage: rebooted, scale $Scale%"
+            $probe = Restart-StageGuest $selected ([string]$probe.boot)
+            if ([int]$probe.dpi -ne $dpi) { Stop-Stage 1 "[$($selected.Name)] the stage came back at DPI $($probe.dpi), not $dpi ($Scale%)" }
+            Write-Output "windows-stage: [$($selected.Name)] rebooted, scale $Scale%"
         }
     }
     else {
         $logDir = Join-Path $stageTemp $jobId
         $outDir = if ($Out) { [IO.Path]::GetFullPath($Out, (Get-Location).ProviderPath) } else { $logDir }
-        $job = Invoke-StageJob -Stage $stage -JobId $jobId -Line $Command -BaseDir $baseDir -PushItems $Push -PullItems $Pull `
+        $job = Invoke-StageJob -Stage $selected -JobId $jobId -Line $Command -BaseDir $baseDir -PushItems $Push -PullItems $Pull `
             -WorkName $Work -ShellName $Shell -RunElevated $Elevated.IsPresent -Keep $Hold.IsPresent
         Show-StageLog $job $logDir
         Assert-StageAnswer $job.Answer
@@ -699,14 +850,14 @@ try {
             Copy-FileDoItem -Source (Join-Path $job.Results 'pull') -Destination $outDir -Replace -Permanent
         }
         $missing = @($job.Answer.missing | Where-Object { $_ })
-        if ($missing.Count -gt 0) { Write-Output "windows-stage: not produced on the stage: $($missing -join ', ')" }
+        if ($missing.Count -gt 0) { Write-Output "windows-stage: [$($selected.Name)] not produced on the stage: $($missing -join ', ')" }
         if ($job.Answer.exit -ne 0 -or $missing.Count -gt 0) { $code = 1 }
         $where = if ($pulled.Count -gt 0) { "; pulled into $outDir" } else { '' }
-        Write-Output "windows-stage: command exit $($job.Answer.exit)$where"
+        Write-Output "windows-stage: [$($selected.Name)] command exit $($job.Answer.exit)$where"
     }
 }
 finally {
     Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors
-    if ($fresh -and -not $Hold) { [void](Invoke-DeviceLease -Verb Release -Id $stage.Key) }
+    if ($fresh -and -not $Hold -and $null -ne $selected) { [void](Invoke-DeviceLease -Verb Release -Id $selected.Key) }
 }
 exit $code

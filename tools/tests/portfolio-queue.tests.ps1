@@ -1918,8 +1918,8 @@ Start-Sleep -Seconds 120
         $r = Invoke-Pq @('dry-run')
         Assert-That ($r.code -eq 0) "dry-run exited $($r.code): $($r.output)"
         $lines = @($r.stdout -split '\r?\n' | Where-Object { $_ })
-        $want = @('pq dry-run: fill=depth slots=5 enabled=2 candidates=2', ' 1. a:S0002  rule=queueFile  pri=80  Draft  task-two', '      alt b:S0001 - laterRepoRank',
-            ' 2. b:S0001  rule=queueFile  pri=90  Draft  task-one', 'slot 1: a:S0002', 'slot 2: b:S0001')
+        $want = @('pq dry-run: project rank order, top project first | slots 5 | enabled 2 | candidates 2', ' 1. a:S0002  pri 80  Draft  (from queue file)  task-two', '      next up: b:S0001 - waiting behind a higher-ranked project',
+            ' 2. b:S0001  pri 90  Draft  (from queue file)  task-one', 'slot 1: a:S0002', 'slot 2: b:S0001')
         Assert-That (($lines -join "`n") -ceq ($want -join "`n")) "dry-run printed:`n$($lines -join "`n")"
     }
 
@@ -1939,7 +1939,7 @@ Start-Sleep -Seconds 120
         Assert-That ($r.code -eq 0) "dry-run exited $($r.code): $($r.output)"
         $slots = @($r.stdout -split '\r?\n' | Where-Object { $_ -match '^slot ' })
         Assert-That (($slots -join '|') -ceq 'slot 1: big:S0001|slot 2: big:S0002|slot 3: big:S0003|slot 4: rx:S0001|slot 5: ry:S0001') "slots: $($slots -join '|')"
-        Assert-That ($r.stdout -match '(?m)^pq dry-run: fill=depth slots=5 enabled=3 ') 'the first line does not say fill=depth slots=5 enabled=3'
+        Assert-That ($r.stdout -match '(?m)^pq dry-run: project rank order, top project first \| slots 5 \| enabled 3 ') 'the first line does not say project rank order, top project first | slots 5 | enabled 3'
     }
 
     Test-Case 'dry-run: -Json prints the rank object with candidates, plan, skipped, excluded and fill' {

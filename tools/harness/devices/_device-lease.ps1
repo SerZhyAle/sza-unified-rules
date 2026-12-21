@@ -24,17 +24,25 @@
 #   Get-DeviceLeaseDir                   <portfolio root>\devices (never creates it)
 #   Test-DeviceLeaseId <key>             a plain name: letters, digits, . _ : -, at most 96, first character alphanumeric
 #   Split-DeviceLeaseIds <string[]>      each element split on , and ;, trimmed, de-duplicated, order kept
-#   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>]
+#   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>] [-OwnerSessionId <id>]
 #       -> @{ Exit; Outcome; Text; Data }   Exit 0 done, 1 error, 3 claim lost, 4 release refused.
 #          Claim takes every key or none; with -Any it takes the first key that is free. Release is owner-checked;
-#          with -All it releases every lease of this session. List is the keys of the live leases; Status is who holds
-#          what (both filter to -Id/-Node when passed); Sweep drops the stale ones (every other verb sweeps first).
+#          with -All it releases every lease of this session, or with -OwnerSessionId every lease of that finished
+#          session with no liveness check (the queue runner's finally block, after the child exited). List is the
+#          keys of the live leases; Status is who holds what (both filter to -Id/-Node when passed); Sweep drops
+#          the stale ones (every other verb sweeps first), including leases whose owner process is gone once the
+#          dead-owner grace below passes.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
 . (Get-SzaHarnessScript 'portfolio/lib/paths.ps1')
 
 $script:DeviceLeaseIdPattern = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$'
+
+# Backstop for leases whose owner process is gone (CANONR-0643): such a lease is dropped once nothing fresh
+# has been seen for this long, instead of riding the full Device SessionStaleMinutes clock. Ten minutes is
+# well under that 45-minute clock and above a slow claim-then-work gap.
+$script:DeviceDeadOwnerGraceMinutes = 10
 
 function Get-DeviceLeaseDir { return (Join-Path (Get-PqRoot) 'devices') }
 
@@ -102,6 +110,47 @@ function Format-DeviceLeaseHolder($Lease) {
     return ("session {0} of {1} on {2}, {3}, reason '{4}'" -f $session, $project, $Lease.host, $when, $Lease.reason)
 }
 
+# True when the lease names a numeric owner pid that is no longer that owner: no such process runs, or a
+# recycled pid took its place (a process that started after the lease was written cannot be the process that
+# wrote it, the S2577 bound). False when the lease names no pid or the owner process is still that owner;
+# every doubt keeps the lease, so this signal alone never removes one.
+function Test-DeviceLeaseOwnerProcessGone($Lease) {
+    $ticketPid = 0
+    try { $ticketPid = [int]$Lease.pid } catch { $ticketPid = 0 }
+    if ($ticketPid -le 0) { return $false }
+    $process = Get-Process -Id $ticketPid -ErrorAction SilentlyContinue
+    if (-not $process) { return $true }
+    if ($Lease.claimedAt) {
+        try {
+            $written = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Lease.claimedAt).LocalDateTime
+            $started = $null
+            try { $started = $process.StartTime } catch { $started = $null }
+            if ($null -ne $started -and $started -gt $written.AddMinutes(1)) { return $true }
+        }
+        catch { }
+    }
+    return $false
+}
+
+# Forced release of every lease one finished session owns, with no liveness check. The queue runner calls
+# this after the child process exited or was stopped: the owner is gone by construction, so judging it live
+# by its last heartbeat would orphan the target until the wall clock. Never call it for a live session.
+function Remove-DeviceLeasesForSession([string]$SessionId) {
+    $released = [Collections.Generic.List[string]]::new()
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return @() }
+    $dir = Get-DeviceLeaseDir
+    if (-not [IO.Directory]::Exists($dir)) { return @() }
+    foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        $lease = Read-DeviceLease $file.FullName
+        if ($null -eq $lease) { continue }
+        if ([string]$lease.sessionId -ceq $SessionId) {
+            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            $released.Add([string]$lease.id)
+        }
+    }
+    return @($released)
+}
+
 # Drops a lease whose session went quiet, or that passed the absolute ceiling whatever its liveness (a transcript that
 # keeps growing while the target was abandoned). 'undetermined' is skipped: it means THIS caller has no identity, so mine
 # and theirs cannot be told apart and a removal would be a guess.
@@ -125,6 +174,16 @@ function Invoke-DeviceLeaseSweep {
         if ($liveness -eq 'foreign-stale' -or (Get-DeviceLeaseAgeMinutes $lease) -gt $timings.TicketCeilingMinutes) {
             Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
             $removed.Add([string]$lease.id)
+        }
+        elseif ($liveness -eq 'foreign-live' -and (Test-DeviceLeaseOwnerProcessGone $lease)) {
+            # The owner process is gone but its last heartbeat is still fresh, so liveness alone keeps the
+            # lease for the full clock. Drop it once nothing fresh has been seen for the dead-owner grace.
+            $quiet = Get-AgentOwnerQuietMinutes -SessionId ([string]$lease.sessionId) `
+                -TranscriptPath ([string]$lease.transcriptPath) -LastSeenAt $lease.lastSeenAt
+            if ($null -ne $quiet -and $quiet -gt $script:DeviceDeadOwnerGraceMinutes) {
+                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+                $removed.Add([string]$lease.id)
+            }
         }
     }
     return @($removed)
@@ -314,8 +373,14 @@ function Invoke-DeviceLease {
         [string[]]$Node = @(),
         [switch]$Any,
         [switch]$All,
-        [string]$Reason = 'device-lease'
+        [string]$Reason = 'device-lease',
+        # Named OwnerSessionId, not SessionId: PowerShell variables are case-insensitive and $sessionId
+        # below is the caller, so a -SessionId parameter would be overwritten by the caller's own id.
+        [string]$OwnerSessionId = ''
     )
+    if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId) -and ($Verb -ne 'Release' -or -not $All)) {
+        return (New-DeviceLeaseResult 1 'bad-session' 'device-lease: -OwnerSessionId needs -Verb Release -All.' $null)
+    }
     $resolvedNodes = Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node
     if (-not $resolvedNodes.ok) {
         return (New-DeviceLeaseResult 1 $resolvedNodes.outcome $resolvedNodes.message $null)
@@ -370,6 +435,13 @@ function Invoke-DeviceLease {
             return (New-DeviceLeaseResult 3 'claim-lost' $text ([pscustomobject]@{ outcome = 'claim-lost'; id = $first.id; ids = @($lost | ForEach-Object { $_.id }); heldBy = $heldBy; project = $heldProject }))
         }
         'Release' {
+            if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId)) {
+                $released = @(Remove-DeviceLeasesForSession -SessionId $OwnerSessionId)
+                $forced = if ($released.Count -gt 0) { 'released' } else { 'absent' }
+                $data = [pscustomobject]@{ outcome = $forced; released = $released; refused = @(); absent = @() }
+                $text = if ($released.Count -gt 0) { 'device-lease: released ' + ($released -join ', ') + ' of the finished session.' } else { 'device-lease: the finished session holds no lease.' }
+                return (New-DeviceLeaseResult 0 $forced $text $data)
+            }
             if ($All) {
                 $mine = @(Get-DeviceLeases | Where-Object { $_.mine } | ForEach-Object { $_.id })
                 $ids = @($ids + $mine)

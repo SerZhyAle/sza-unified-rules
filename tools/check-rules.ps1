@@ -19,6 +19,13 @@ Checks (core docs = rules/*.md; contrib/ and contrib/history/ get link-check onl
 Exit codes: 0 = clean; 1 = violations found; 2 = internal error.
 Usage: pwsh -File tools/check-rules.ps1
 #>
+[CmdletBinding()]
+param(
+    [switch]$Help
+)
+
+if ($Help) { . (Join-Path $PSScriptRoot 'harness/_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
+
 $ErrorActionPreference = 'Stop'
 
 # One skill's frontmatter, judged as the host's YAML reader would judge it: a block that does not parse loads as

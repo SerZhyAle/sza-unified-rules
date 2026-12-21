@@ -42,6 +42,10 @@
 .PARAMETER All
     Release only. Give back every lease this session holds.
 
+.PARAMETER OwnerSessionId
+    Release only, with -All. Give back every lease of the finished session with no liveness check.
+    The queue runner uses this in its finally block after the child process exited; never pass a live session.
+
 .PARAMETER Reason
     Free text kept in the lease and shown by Status; name the scenario or the ticket.
 
@@ -78,6 +82,7 @@ param(
     [switch]$Any,
     [switch]$All,
     [Parameter(Position = 2)][string]$Reason = 'device-lease',
+    [string]$OwnerSessionId = '',
     [switch]$Json,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
@@ -89,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
 
 try {
-    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason
+    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId
 }
 catch {
     [Console]::Error.WriteLine("device-lease: $($_.Exception.Message)")

@@ -408,12 +408,33 @@ function Remove-PqQueueHold {
     return (Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
             param($lines)
             $inHold = $false
+            $holdAt = -1
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 $p = Get-PqQueueLine $lines[$i]
                 switch ($p.type) {
-                    'heading' { $inHold = $false }
-                    'hold' { $inHold = $true }
-                    'row' { if ($inHold -and (Test-PqQueueMatch $p $t)) { $lines.RemoveAt($i); return $true } }
+                    'heading' { $inHold = $false; $holdAt = -1 }
+                    'hold' { $inHold = $true; $holdAt = $i }
+                    'row' {
+                        if ($inHold -and (Test-PqQueueMatch $p $t)) {
+                            $lines.RemoveAt($i)
+                            if ($holdAt -ge 0) {
+                                $hasContent = $false
+                                $sectionEnd = $lines.Count
+                                for ($j = $holdAt + 1; $j -lt $lines.Count; $j++) {
+                                    $jp = Get-PqQueueLine $lines[$j]
+                                    if ($jp.type -eq 'heading' -or $jp.type -eq 'hold') { $sectionEnd = $j; break }
+                                    if ($lines[$j].Trim().Length -gt 0) { $hasContent = $true; break }
+                                }
+                                if (-not $hasContent) {
+                                    $lines.RemoveAt($holdAt)
+                                    if ($holdAt -eq $lines.Count -and $holdAt -gt 0 -and $lines[$holdAt - 1].Trim().Length -eq 0) {
+                                        $lines.RemoveAt($holdAt - 1)
+                                    }
+                                }
+                            }
+                            return $true
+                        }
+                    }
                 }
             }
             return 'NotHeld'
@@ -425,6 +446,9 @@ function Sort-PqQueueByRank {
     $order = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
     foreach ($k in $ProjectOrder) { if (-not $order.ContainsKey($k)) { $order[$k] = $order.Count } }
     $script:PqArrangeMoved = 0
+    $script:PqArrangeMovedTickets = 0
+    $script:PqArrangeMovedProjects = 0
+    $script:PqArrangeProjectRows = 0
     $r = Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
         param($lines)
         # The active part: from the first heading or row to the hold heading (or the end).
@@ -438,6 +462,7 @@ function Sort-PqQueueByRank {
         $rows = [Collections.Generic.List[object]]::new()
         $others = [Collections.Generic.List[string]]::new()
         $package = [long]-1
+        $projectRows = 0
         for ($i = $start; $i -lt $end; $i++) {
             $p = Get-PqQueueLine $lines[$i]
             if ($p.type -eq 'heading') { $package = $p.package; continue }
@@ -445,7 +470,8 @@ function Sort-PqQueueByRank {
                 # An unknown key goes after every known one, unknown keys among themselves in the order they first appear.
                 if (-not $order.ContainsKey($p.repo)) { $order[$p.repo] = $order.Count }
                 $rank = $order[$p.repo]
-                $rows.Add([pscustomobject]@{ text = $lines[$i]; repo = $p.repo; rank = $rank; package = $package; pos = $rows.Count })
+                if ($p.kind -ceq 'head') { $projectRows++ }
+                $rows.Add([pscustomobject]@{ text = $lines[$i]; repo = $p.repo; kind = $p.kind; rank = $rank; package = $package; pos = $rows.Count })
                 continue
             }
             # A comment-only or unparsable line follows the rows; a blank line is written anew.
@@ -457,22 +483,33 @@ function Sort-PqQueueByRank {
         $body.Add('1')
         $prev = $null
         $moved = 0
+        $movedTickets = 0
+        $movedProjects = 0
         for ($k = 0; $k -lt $sorted.Count; $k++) {
             if ($null -ne $prev -and $sorted[$k].repo -cne $prev) { $body.Add('') }
             $body.Add($sorted[$k].text)
             $prev = $sorted[$k].repo
-            if ($sorted[$k].pos -ne $k) { $moved++ }
+            if ($sorted[$k].pos -ne $k) {
+                $moved++
+                if ($sorted[$k].kind -ceq 'head') { $movedProjects++ } else { $movedTickets++ }
+            }
         }
         if ($others.Count -gt 0) { $body.Add(''); $body.AddRange($others) }
         if ($end -lt $lines.Count) { $body.Add('') }
+        $script:PqArrangeProjectRows = $projectRows
         $old = $lines.GetRange($start, $end - $start)
         if (($old -join "`n") -ceq ($body -join "`n")) { return $false }
         $lines.RemoveRange($start, $end - $start)
         $lines.InsertRange($start, [string[]]$body.ToArray())
         $script:PqArrangeMoved = $moved
+        $script:PqArrangeMovedTickets = $movedTickets
+        $script:PqArrangeMovedProjects = $movedProjects
         return $true
     }
     $r.moved = $script:PqArrangeMoved
+    $r.movedTickets = $script:PqArrangeMovedTickets
+    $r.movedProjects = $script:PqArrangeMovedProjects
+    $r.projectRows = $script:PqArrangeProjectRows
     return $r
 }
 
@@ -490,6 +527,7 @@ function Initialize-PqQueueFile {
     $lines.Add('# PORTFOLIO_QUEUE.md - the owner orders the work here.')
     $lines.Add('# The order of the projects is their rank in the registry (pq rank); the order of the lines is the order of work inside a project.')
     $lines.Add("# Written once by 'pq queue -Init'. Edit it by hand; the sync adds new tickets to their project, pq arrange (and pq queue) lines it up in the order of work.")
+    $lines.Add("# A project name under 'hold' pauses all of its tickets; individual ticket lines stay above as saved order.")
     $lines.Add('')
     $lines.Add('1')
     foreach ($r in @($repos | Sort-Object -Stable -Property rank, index)) { $lines.Add("$($r.key)  # role: $($r.role)") }
@@ -636,7 +674,8 @@ function Read-PqTicketQueueRows {
     $hasCurrent = $false
     $hasSection = $false
     $hasUnsupported = $false
-    $rowPattern = '^(?<token>(?<id>(?:' + (Get-PqTicketIdShapes $RepoPath) + '))(?:_\S*)?)(?:\s+(?<tail>.*))?$'
+    $idShapes = Get-PqTicketIdShapes $RepoPath
+    $rowPattern = '^(?<token>(?<id>(?:' + $idShapes + '))(?:_\S*)?)(?:\s+(?<tail>.*))?$'
 
     foreach ($line in $split.lines) {
         $t = $line.Trim()
@@ -698,11 +737,11 @@ function Read-PqTicketQueueRows {
                 $link = $mLink.Groups['link'].Value
                 if ($link -match '(?i)(done|archive)/') { continue }
                 $token = [IO.Path]::GetFileNameWithoutExtension($link)
-                $mId = [regex]::Match($token, '^(?<id>(?:S\d{4,}|T\d{4,}|[A-Z][A-Z0-9]*-\d+|\d{2,}))')
+                $mId = [regex]::Match($token, "^(?<id>(?:$idShapes|\d{2,}))")
                 if ($mId.Success) { $id = $mId.Groups['id'].Value }
                 else { $id = $mLink.Groups['label'].Value.Trim() }
             } else {
-                $mId = [regex]::Match($t, '\b(?<id>(?:SP-\d+|TASK-\d+|S\d{4,}|T\d{4,}))\b')
+                $mId = [regex]::Match($t, "\b(?<id>(?:$idShapes))\b")
                 if ($mId.Success) {
                     $id = $mId.Groups['id'].Value
                     $token = $id
@@ -762,7 +801,7 @@ function Read-PqTicketQueueRows {
             if (-not [IO.File]::Exists($specPath)) { continue }
 
             $token = [IO.Path]::GetFileNameWithoutExtension($link)
-            $id = if ($token -match '^(?<id>(?:S\d{4,}|T\d{4,}|[A-Z][A-Z0-9]*-\d+|\d{2,}))') { $Matches['id'] } else { $token }
+            $id = if ($token -match "^(?<id>(?:$idShapes|\d{2,}))") { $Matches['id'] } else { $token }
 
             $status = 'Draft'
             $firstLines = [IO.File]::ReadAllLines($specPath) | Select-Object -First 20
@@ -797,7 +836,7 @@ function Read-PqTicketQueueRows {
         })
         foreach ($cf in $candFiles) {
             $fn = [IO.Path]::GetFileNameWithoutExtension($cf.Name)
-            $mId = [regex]::Match($fn, '^(?<id>(?:S\d{4,}|T\d{4,}|SP-\d+|TASK-\d+|\d+))(?:[_-]|\b)')
+            $mId = [regex]::Match($fn, "^(?<id>(?:$idShapes|\d+))(?:[_-]|\b)")
             $cid = if ($mId.Success) { $mId.Groups['id'].Value } else { $fn }
             if ($seenIds.Contains($cid)) { continue }
 

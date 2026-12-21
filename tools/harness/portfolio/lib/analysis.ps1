@@ -301,7 +301,8 @@ function Get-PqFindings {
     $thrashMin = [int](Get-PqThreshold $Thresholds 'PQ-THRASH01' $script:PqOfferLimit)
     $stuck = @($byTicket.Keys | Where-Object { $null -ne (Get-PqStuckOffers -Rows $byTicket[$_] -Min $thrashMin) } | Sort-Object)
     if ($thr.Count -gt 0 -or $stuck.Count -gt 0) {
-        & $add 'PQ-THRASH01' 'medium' 'skill' "$($stuck.Count) ticket(s) offered $thrashMin+ times with no net advance ($($stuck -join ', ')); $($thr.Count) held back by the loop" ($stuck.Count + $thr.Count) $thrashMin @($thr | ForEach-Object { Get-PqEventRef $_ })
+        $stuckList = if ($stuck.Count -gt 0) { " ($($stuck -join ', '))" } else { '' }
+        & $add 'PQ-THRASH01' 'medium' 'skill' "$($stuck.Count) ticket(s) offered $thrashMin+ times with no net advance$stuckList; $($thr.Count) held back by the loop" ($stuck.Count + $thr.Count) $thrashMin @($thr | ForEach-Object { Get-PqEventRef $_ })
     }
 
     # PQ-RES03: a ticket that waited for a resource token for half an hour or more.

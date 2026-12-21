@@ -444,6 +444,7 @@ Public Class PortfolioState
         Public Property Stamp As String = ""
         Public Property PortfolioQueueOverride As String = ""
         Public Property DefaultPermissionMode As String = ""
+        Public Property QueueOrder As String = "rank"
         Public Property Repos As New List(Of RawRepoEntry)()
         Public Property AgentOrder As New List(Of String)()
         Public Property AgentPollMinutes As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
@@ -514,6 +515,8 @@ Public Class PortfolioState
                 If doc IsNot Nothing AndAlso doc.RootElement.ValueKind = JsonValueKind.Object Then
                     Dim root = doc.RootElement
                     snap.DefaultPermissionMode = Str(root, "permissionMode")
+                    Dim qo = Str(root, "queueOrder")
+                    snap.QueueOrder = If(String.Equals(qo, "list", StringComparison.Ordinal), "list", "rank")
                     Dim paths As JsonElement
                     If root.TryGetProperty("paths", paths) AndAlso paths.ValueKind = JsonValueKind.Object Then
                         snap.PortfolioQueueOverride = Str(paths, "portfolioQueue")
@@ -660,6 +663,11 @@ Public Class PortfolioState
             Return If(Path.IsPathFullyQualified(over), over, Path.GetFullPath(Path.Combine(PortfolioRoot, over)))
         End If
         Return Path.Combine(PortfolioRoot, "PORTFOLIO_QUEUE.md")
+    End Function
+
+    ' queueOrder in repos.json ("list" or default "rank"), matching lib/registry.ps1 Get-PqQueueOrder.
+    Public Shared Function GetQueueOrder() As String
+        Return GetCachedRegistry().QueueOrder
     End Function
 
     ''' <summary>
@@ -1385,20 +1393,62 @@ Public Class PortfolioState
     End Function
 
     Public Shared Function ClassifyPassOutcome(outcome As String, moved As Boolean) As String
-        If String.Equals(outcome, "self-yield", StringComparison.OrdinalIgnoreCase) OrElse
-           String.Equals(outcome, "cross-audit-pass", StringComparison.OrdinalIgnoreCase) OrElse
-           String.Equals(outcome, "cross-audit-bounce", StringComparison.OrdinalIgnoreCase) Then Return "neutral"
-        If moved OrElse String.Equals(outcome, "ok", StringComparison.OrdinalIgnoreCase) Then Return "success"
-        Select Case If(outcome, "").ToLowerInvariant()
-            Case "limit-hit", "claim-lost-before-launch", "launch-failed"
-                Return "neutral"
-            Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "ceiling-hit", "claim-lost", "halted"
-                Return "warning"
-            Case "idle-stall"
-                Return "warning"
-            Case Else
-                Return "danger"
+        Dim s = If(outcome, "").ToLowerInvariant()
+        If s = "self-yield" OrElse s = "cross-audit-pass" OrElse s = "cross-audit-bounce" Then Return "neutral"
+        Select Case s
+        Case "limit-hit", "claim-lost-before-launch", "launch-failed" : Return "neutral"
+        Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "ceiling-hit", "claim-lost", "halted" : Return "warning"
+        Case "idle-stall" : Return "warning"
         End Select
+        If moved OrElse s = "ok" Then Return "success"
+        Return "danger"
+    End Function
+
+    Public Shared Function FormatPassOutcomeLabel(outcome As String, moved As Boolean) As String
+        Dim s = If(outcome, "").Trim().ToLowerInvariant()
+        Select Case s
+            Case "ok" : Return "Done"
+            Case "ceiling-hit" : Return "Pass limit"
+            Case "no-progress", "no-progress-or-claim-lost" : Return "No change"
+            Case "unmoved" : Return "Unchanged"
+            Case "timeout" : Return "Timed out"
+            Case "claim-lost" : Return "Lease lost"
+            Case "claim-lost-before-launch" : Return "Busy"
+            Case "limit-hit" : Return "Rate limit"
+            Case "launch-failed" : Return "Start failed"
+            Case "halted" : Return "Stopped"
+            Case "idle-stall" : Return "Stalled"
+            Case "self-yield" : Return "Escalated"
+            Case "cross-audit-pass" : Return "Audit passed"
+            Case "cross-audit-bounce" : Return "Audit findings"
+            Case "error", "failed" : Return "Failed"
+            Case Else : Return If(String.IsNullOrWhiteSpace(outcome), If(moved, "Done", "Unknown"), outcome)
+        End Select
+    End Function
+
+    Public Shared Function FormatPassOutcomeTooltip(outcome As String, moved As Boolean) As String
+        Dim raw = If(String.IsNullOrWhiteSpace(outcome), If(moved, "moved", "unknown"), outcome.Trim())
+        Dim s = If(outcome, "").Trim().ToLowerInvariant()
+        Dim description As String
+        Select Case s
+            Case "ok" : description = "The pass finished normally."
+            Case "ceiling-hit" : description = "Stopped because the worker reached its per-pass ceiling or time budget."
+            Case "no-progress", "no-progress-or-claim-lost" : description = "The pass ended without moving the ticket forward."
+            Case "unmoved" : description = "The pass finished without changing the ticket status."
+            Case "timeout" : description = "The pass exceeded its maximum allowed time."
+            Case "claim-lost" : description = "Another session took or released the ticket lease during the pass."
+            Case "claim-lost-before-launch" : description = "The ticket was claimed elsewhere before the worker started."
+            Case "limit-hit" : description = "The AI provider reached a usage or rate limit."
+            Case "launch-failed" : description = "The worker could not start the agent process."
+            Case "halted" : description = "The pass was stopped by an operator stop signal."
+            Case "idle-stall" : description = "The agent process became idle without producing output."
+            Case "self-yield" : description = "The worker yielded the ticket for a stronger model tier."
+            Case "cross-audit-pass" : description = "An independent cross-model audit approved the change."
+            Case "cross-audit-bounce" : description = "An independent cross-model audit returned findings to fix."
+            Case "error", "failed" : description = "The pass ended with an error."
+            Case Else : description = If(moved, "The pass moved the ticket status.", "Worker pass result.")
+        End Select
+        Return $"{description} (raw: {raw})"
     End Function
 
     Public Shared Function GetRecentPasses(Optional count As Integer = 30) As List(Of PassInfo)

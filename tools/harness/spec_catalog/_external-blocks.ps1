@@ -63,6 +63,22 @@ function Get-ExtVersionHint {
     return ''
 }
 
+function Get-ExtVersionCodes {
+    param([AllowNull()][AllowEmptyString()][string]$StatusNote = '')
+    if ([string]::IsNullOrWhiteSpace($StatusNote)) { return [string[]]@() }
+    $out = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $pattern = '(?i)\b(?:version[\s_]*codes?\s*(?:[:=]\s*|\s+)|codes\s*[:=]\s*)\(?\s*(?<list>(?<![\w.-])\d+(?![\w.-])(?:\s*(?:[/,&+;]|\band\b)\s*(?<![\w.-])\d+(?![\w.-]))*)'
+    foreach ($m in [regex]::Matches($StatusNote, $pattern)) {
+        $list = $m.Groups['list'].Value
+        foreach ($nm in [regex]::Matches($list, '(?<![\w.-])\d+(?![\w.-])')) {
+            $code = $nm.Value
+            if ($seen.Add($code)) { $out.Add($code) }
+        }
+    }
+    return [string[]]$out.ToArray()
+}
+
 function ConvertFrom-ExtPlayReleaseVersion {
     param([AllowNull()][AllowEmptyString()][string]$Release = '')
     if ([string]::IsNullOrWhiteSpace($Release)) { return '' }
@@ -72,6 +88,24 @@ function ConvertFrom-ExtPlayReleaseVersion {
         return $Matches[1].Trim()
     }
     return $t
+}
+
+function Get-ExtPlayDiagVersionCodes {
+    param([AllowNull()]$Diag)
+    if ($null -eq $Diag) { return [string[]]@() }
+    $out = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($vc in @(Get-ExtProp $Diag 'versionCodes')) {
+        $s = ([string]$vc).Trim()
+        if ($s -match '^\d+$' -and $seen.Add($s)) { $out.Add($s) }
+    }
+    $rel = ([string](Get-ExtProp $Diag 'release')).Trim()
+    if ($rel -match '^(\d+)$') {
+        if ($seen.Add($Matches[1])) { $out.Add($Matches[1]) }
+    } elseif ($rel -match '^(\d+)\s*\(\s*[^)]+?\s*\)\s*$') {
+        if ($seen.Add($Matches[1])) { $out.Add($Matches[1]) }
+    }
+    return [string[]]$out.ToArray()
 }
 
 function Compare-ExtVersion {
@@ -107,7 +141,7 @@ function Test-ExtPlayListingOnlyNote {
     if ([string]::IsNullOrWhiteSpace($StatusNote)) { return $false }
     $hasListingCue = ($StatusNote -match '(?i)\b(?:listing\s+(?:text|update|metadata|change|review|localization|screenshot|graphic)|store\s+listing|metadata\s+(?:update|change|review)|data\s+safety|app\s+content|content\s+rating|age\s+rating|privacy\s+policy\s+declaration|declarations?)\b')
     if (-not $hasListingCue) { return $false }
-    $hasBinaryCue = ($StatusNote -match '(?i)\b(?:aab|apk|versionCode|release\s+v?\d|resubmitted\s+release|production\s+\d{6,}|wear:production)\b')
+    $hasBinaryCue = ($StatusNote -match '(?i)\b(?:aab|apk|versionCodes?|release\s+v?\d|resubmitted\s+release|production\s+\d{6,}|wear:production)\b')
     return (-not $hasBinaryCue)
 }
 
@@ -133,6 +167,7 @@ function Get-ExtBlockTargets {
     if ([string]::IsNullOrWhiteSpace($note)) { return [object[]]@() }
 
     $vh = Get-ExtVersionHint -StatusNote $note
+    $vcs = @(Get-ExtVersionCodes -StatusNote $note)
     $targets = [System.Collections.Generic.List[object]]::new()
 
     # 1. winget-pkgs pull requests
@@ -240,13 +275,14 @@ function Get-ExtBlockTargets {
                 $pk = "$appId/$tr"
                 if ($seenPlay.Add($pk)) {
                     $targets.Add([pscustomobject]@{
-                            kind        = 'play'
-                            key         = "play:$pk"
-                            appId       = $appId
-                            track       = $tr
-                            ref         = "play:$appId ($tr)"
-                            versionHint = $vh
-                            listingOnly = $playListingOnly
+                            kind         = 'play'
+                            key          = "play:$pk"
+                            appId        = $appId
+                            track        = $tr
+                            ref          = "play:$appId ($tr)"
+                            versionHint  = $vh
+                            versionCodes = [string[]]$vcs
+                            listingOnly  = $playListingOnly
                         })
                 }
             }
@@ -266,13 +302,14 @@ function Get-ExtBlockTargets {
                 $pk = "$appId/$tr"
                 if ($seenPlay.Add($pk)) {
                     $targets.Add([pscustomobject]@{
-                            kind        = 'play'
-                            key         = "play:$pk"
-                            appId       = $appId
-                            track       = $tr
-                            ref         = "play:$appId ($tr)"
-                            versionHint = $vh
-                            listingOnly = $playListingOnly
+                            kind         = 'play'
+                            key          = "play:$pk"
+                            appId        = $appId
+                            track        = $tr
+                            ref          = "play:$appId ($tr)"
+                            versionHint  = $vh
+                            versionCodes = [string[]]$vcs
+                            listingOnly  = $playListingOnly
                         })
                 }
             }
@@ -416,7 +453,8 @@ function Test-ExtPlayLifecycleAction {
         [Parameter(Mandatory)][string]$AppId,
         [string]$Track = 'production',
         [string]$VersionHint = '',
-        [bool]$ListingOnly = $false
+        [bool]$ListingOnly = $false,
+        [AllowNull()][AllowEmptyCollection()][string[]]$VersionCodes = @()
     )
     if (-not [bool](Get-ExtProp $ProbeResult 'ok')) {
         $rawReason = [string](Get-ExtProp $ProbeResult 'reason')
@@ -445,11 +483,24 @@ function Test-ExtPlayLifecycleAction {
                 -State 'NO_DATA' `
                 -Reason "no data - listing-only Google Play submissions do not appear in track '$Track' lifecycle; check Play Console Publishing overview")
     }
+    $codeSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($vc in @($VersionCodes)) {
+        $s = ([string]$vc).Trim()
+        if ($s -match '^\d+$') { [void]$codeSet.Add($s) }
+    }
+    $matchesCode = {
+        param($Diag)
+        if ($codeSet.Count -eq 0) { return $false }
+        foreach ($dc in (Get-ExtPlayDiagVersionCodes -Diag $Diag)) {
+            if ($codeSet.Contains($dc)) { return $true }
+        }
+        return $false
+    }
     $pool = $diags
-    if ($VersionHint -and $diags.Count -gt 0) {
+    if (($VersionHint -or $codeSet.Count -gt 0) -and $diags.Count -gt 0) {
         $matched = @($diags | Where-Object {
                 $relVer = ConvertFrom-ExtPlayReleaseVersion ([string](Get-ExtProp $_ 'release'))
-                $relVer -and (Test-RlVersionMatch $VersionHint $relVer)
+                ($VersionHint -and $relVer -and (Test-RlVersionMatch $VersionHint $relVer)) -or (& $matchesCode $_)
             })
         if ($matched.Count -gt 0) { $pool = $matched }
     }
@@ -469,8 +520,10 @@ function Test-ExtPlayLifecycleAction {
                 -Reason "Google Play track '$Track' release '$rel' APPROVED_NOT_PUBLISHED (managed publishing is ON - no Play API publish method exists; publish or turn off managed publishing in Play Console Publishing overview)")
     }
     $published = @($pool | Where-Object { [string](Get-ExtProp $_ 'lifecycle') -ceq 'PUBLISHED' })
-    if ($VersionHint -and $inReview.Count -eq 0 -and $published.Count -gt 0) {
+    if (($VersionHint -or $codeSet.Count -gt 0) -and $inReview.Count -eq 0 -and $published.Count -gt 0) {
         $matchedPub = @($published | Where-Object {
+                if (& $matchesCode $_) { return $true }
+                if (-not $VersionHint) { return $false }
                 $relVer = ConvertFrom-ExtPlayReleaseVersion ([string](Get-ExtProp $_ 'release'))
                 if (-not $relVer) { return $false }
                 if (Test-RlVersionMatch $VersionHint $relVer) { return $true }
@@ -479,6 +532,7 @@ function Test-ExtPlayLifecycleAction {
             })
         if ($matchedPub.Count -gt 0) {
             $rel = [string](Get-ExtProp $matchedPub[0] 'release')
+            if (-not $rel) { $rel = (Get-ExtPlayDiagVersionCodes -Diag $matchedPub[0]) -join ',' }
             return (New-ExtProbeVerdict -Ok $true -ActionRequired $true -Merged $false -Outcome 'action-required' `
                     -State 'PUBLISHED' -Passed $true `
                     -Reason "Google Play track '$Track' release '$rel' PUBLISHED (review passed; verify/close ticket)")
@@ -589,7 +643,8 @@ function Invoke-ExtBlockProbe {
                     $diags = @(@(Get-ExtProp $stub 'diagnostics') | Where-Object { $null -ne $_ })
                     $pr = New-RlProbeResult -Ok $okVal -Reason ([string](Get-ExtProp $stub 'reason')) -Diagnostics $diags
                 }
-                return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint) -ListingOnly ([bool](Get-ExtProp $Target 'listingOnly')))
+                $targetCodes = [string[]]@(@(Get-ExtProp $Target 'versionCodes') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+                return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint) -ListingOnly ([bool](Get-ExtProp $Target 'listingOnly')) -VersionCodes $targetCodes)
             }
             'edge' {
                 if (Test-RlHasProp $stub 'raw') {
@@ -634,7 +689,8 @@ function Invoke-ExtBlockProbe {
         }
         'play' {
             $pr = Invoke-RlProbePlayLifecycle -Spec ([pscustomobject]@{ id = [string]$Target.appId; track = [string]$Target.track })
-            return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint) -ListingOnly ([bool](Get-ExtProp $Target 'listingOnly')))
+            $targetCodes = [string[]]@(@(Get-ExtProp $Target 'versionCodes') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+            return (Test-ExtPlayLifecycleAction -ProbeResult $pr -AppId ([string]$Target.appId) -Track ([string]$Target.track) -VersionHint ([string]$Target.versionHint) -ListingOnly ([bool](Get-ExtProp $Target 'listingOnly')) -VersionCodes $targetCodes)
         }
         'edge' {
             $pr = Invoke-RlProbeEdge -Spec ([pscustomobject]@{ id = [string]$Target.edgeId })

@@ -2,6 +2,7 @@ Option Explicit On
 Option Strict On
 
 Imports System.Diagnostics
+Imports System.Runtime.InteropServices
 Imports System.Text.RegularExpressions
 
 Public Class CliResult
@@ -109,8 +110,61 @@ Public Class PqCli
         Return "pwsh.exe"
     End Function
 
+    Private Const AssocStrExecutable As Integer = 2
+    Private Const AssocFlagNone As UInteger = 0UI
+
+    <DllImport("shlwapi.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
+    Private Shared Function AssocQueryStringW(flags As UInteger, str As Integer, pszAssoc As String, pszExtra As String, pszOut As StringBuilder, ByRef pcchOut As UInteger) As Integer
+    End Function
+
     Public Shared Function GetGuidePath() As String
         Return Path.Combine(PortfolioDir, "README.md")
+    End Function
+
+    ' Returns True only when Windows maps the extension to a real handler executable (never OpenWith / rundll32).
+    Public Shared Function HasFileAssociation(extension As String) As Boolean
+        If String.IsNullOrWhiteSpace(extension) Then Return False
+        Try
+            Dim length As UInteger = 0UI
+            Dim hr = AssocQueryStringW(AssocFlagNone, AssocStrExecutable, extension, Nothing, Nothing, length)
+            If (hr <> 0 AndAlso hr <> 1) OrElse length <= 1UI Then Return False
+
+            Dim sb As New StringBuilder(CInt(length))
+            hr = AssocQueryStringW(AssocFlagNone, AssocStrExecutable, extension, Nothing, sb, length)
+            If hr <> 0 Then Return False
+
+            Dim exe = sb.ToString().Trim()
+            If String.IsNullOrWhiteSpace(exe) Then Return False
+
+            Dim exeName = Path.GetFileName(exe)
+            If String.Equals(exeName, "OpenWith.exe", StringComparison.OrdinalIgnoreCase) OrElse
+               String.Equals(exeName, "rundll32.exe", StringComparison.OrdinalIgnoreCase) Then
+                Return False
+            End If
+            Return True
+        Catch
+            Return False
+        End Try
+    End Function
+
+    Public Shared Function HasMarkdownAssociation() As Boolean
+        Return HasFileAssociation(".md")
+    End Function
+
+    ' Opens the operator guide in the associated Markdown viewer, or renders standalone HTML for the default browser.
+    Public Shared Function OpenGuide(guidePath As String) As String
+        If Not File.Exists(guidePath) Then Return $"not found: {guidePath}"
+        If HasMarkdownAssociation() Then
+            Dim directErr = OpenFileWithDefaultApp(guidePath)
+            If directErr Is Nothing Then Return Nothing
+        End If
+
+        Dim renderErr As String = Nothing
+        Dim htmlPath = GuideRenderer.RenderGuideHtmlFile(guidePath, renderErr)
+        If String.IsNullOrEmpty(htmlPath) Then
+            Return If(renderErr, "cannot render operator guide to HTML")
+        End If
+        Return OpenFileWithDefaultApp(htmlPath)
     End Function
 
     ' A visible terminal that stays open, for the verbs the owner watches (start) or that open an editor.
@@ -138,12 +192,21 @@ Public Class PqCli
         End Try
     End Function
 
-    ' The script runs inside -EncodedCommand so its console output can be switched to UTF-8 first: a redirected
-    ' pwsh writes in the OEM code page (cp866 here), which turns every non-ASCII path and title into garbage.
+    ' Matches ECMA-48 ANSI escape sequences: CSI (ESC [ ...), OSC (ESC ] ... BEL/ST), and 2-byte ESC sequences.
+    Private Shared ReadOnly AnsiEscapeRegex As New Regex("\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\^_])", RegexOptions.Compiled)
+
+    Public Shared Function StripAnsi(text As String) As String
+        If String.IsNullOrEmpty(text) Then Return If(text, "")
+        If text.IndexOf(ChrW(27)) < 0 Then Return text
+        Return AnsiEscapeRegex.Replace(text, "")
+    End Function
+
+    ' The script runs inside -EncodedCommand so its console output can be switched to UTF-8 and PlainText first: a
+    ' redirected pwsh writes in the OEM code page (cp866 here) and emits ANSI colour escapes on formatted errors.
     ' A bare -Name argument stays a parameter name; every other argument goes in single quotes, verbatim.
     Public Shared Function BuildEncodedCommand(scriptPath As String, arguments As IEnumerable(Of String)) As String
         Dim sb As New StringBuilder()
-        sb.Append("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); & ")
+        sb.Append("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); if (Get-Variable -Name PSStyle -ErrorAction Ignore) { $PSStyle.OutputRendering = 'PlainText' }; & ")
         sb.Append(Quote(scriptPath))
         For Each a In arguments
             sb.Append(" "c)
@@ -176,6 +239,7 @@ Public Class PqCli
             .StandardOutputEncoding = New UTF8Encoding(False),
             .StandardErrorEncoding = New UTF8Encoding(False)
         }
+        psi.Environment("NO_COLOR") = "1"
         ' -OutputFormat Text: with -EncodedCommand and a redirected stderr pwsh otherwise wraps every error and every
         ' Write-Host line in CLIXML, and the status line shows only its "#< CLIXML" header.
         For Each a In {"-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", BuildEncodedCommand(scriptPath, arguments)}
@@ -196,8 +260,8 @@ Public Class PqCli
                 Await proc.WaitForExitAsync()
 
                 res.ExitCode = proc.ExitCode
-                res.Output = Await outTask
-                res.ErrorOutput = Await errTask
+                res.Output = StripAnsi(Await outTask)
+                res.ErrorOutput = StripAnsi(Await errTask)
             End Using
         Catch ex As Exception
             res.ExitCode = -1

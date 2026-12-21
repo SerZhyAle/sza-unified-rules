@@ -178,12 +178,12 @@ Partial Class MainForm
             .RowHeadersVisible = False
         }
         ThemeService.EnableDoubleBuffering(_dgvReleases)
-        AddTextColumn(_dgvReleases, "colRelRepo", "Project", 115)
-        AddTextColumn(_dgvReleases, "colRelNum", "Rel", 44)
-        AddTextColumn(_dgvReleases, "colRelBuild", "Last build", 150)
-        AddTextColumn(_dgvReleases, "colRelBuilt", "Built", 80)
+        AddTextColumn(_dgvReleases, "colRelRepo", "Project", 115, "Registered project key")
+        AddTextColumn(_dgvReleases, "colRelNum", "Release", 58, "Target release number currently in preparation")
+        AddTextColumn(_dgvReleases, "colRelBuild", "Last build", 138, "Latest recorded build version and kind")
+        AddTextColumn(_dgvReleases, "colRelBuilt", "Built", 84, "Date when the latest build was produced")
         For Each c In ReleasesSnapshot.Columns
-            AddTextColumn(_dgvReleases, c.Column, c.Header, 120)
+            AddTextColumn(_dgvReleases, c.Column, c.Header, 100, $"Live and in-flight version on {c.Header}")
         Next
         _tabReleases = New TabPage With {
             .Name = "tabReleases",
@@ -256,15 +256,18 @@ Partial Class MainForm
         Dim buildCell = row.Cells("colLastBuild")
         Dim ghCell = row.Cells("colGithub")
         If _releases Is Nothing OrElse Not _releases.Ok Then
-            Dim reason = If(_releases Is Nothing,
-                "not read yet - the release ledgers ('pq releases') are read a few seconds after the panel opens",
-                $"the release ledgers could not be read: {_releases.ErrorText}")
-            buildCell.Value = "?"
+            Dim isLoading = (_releases Is Nothing)
+            Dim placeholder = If(isLoading, "..", "!")
+            Dim reason = If(isLoading,
+                "Loading release information..",
+                $"Could not load release information: {_releases.ErrorText}")
+            Dim color = If(isLoading, p.TextMuted, p.StatusWarning)
+            buildCell.Value = placeholder
             buildCell.ToolTipText = reason
-            buildCell.Style.ForeColor = p.TextMuted
-            ghCell.Value = "?"
+            buildCell.Style.ForeColor = color
+            ghCell.Value = placeholder
             ghCell.ToolTipText = reason
-            ghCell.Style.ForeColor = p.TextMuted
+            ghCell.Style.ForeColor = color
             Return
         End If
 

@@ -311,6 +311,72 @@ $r = Invoke-PqSyncArrange -Path $QueuePath -Registry ([pscustomobject]@{ repos =
     Assert-That ([IO.File]::ReadAllText($q) -ceq "1`na:S1_x`nb:S2_y`n") 'the file was not laid out'
 }
 
+Test-Case 'CANONR-0656: directory-scan fallback extracts bare modern and profile IDs and sync preserves # pin and hold' {
+    $repoDir = Join-Path $scratch 'modern-repo'
+    $planDir = Join-Path $repoDir 'PLAN'
+    $null = New-Item -ItemType Directory -Path $planDir -Force
+    [IO.File]::WriteAllText((Join-Path $repoDir '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"^ALPHA-\\d{4}$"}}')
+    $rq = Join-Path $planDir 'RELEASE_QUEUE.md'
+    [IO.File]::WriteAllText($rq, "# Release queue`n`nNo numbered sections yet.`n")
+    [IO.File]::WriteAllText((Join-Path $planDir 'ALPHA-0001_initial-alpha-task.md'), "# ALPHA-0001`n`n**Status:** Draft`n")
+    [IO.File]::WriteAllText((Join-Path $planDir 'ALPHA-0002_second-alpha-task.md'), "# ALPHA-0002`n`n**Status:** Approved`n")
+
+    $rows = Read-PqTicketQueueRows -Path $rq -RepoPath $repoDir
+    $ids = @($rows | ForEach-Object { $_.id }) -join ','
+    Assert-That ($ids -ceq 'ALPHA-0001,ALPHA-0002') "expected bare IDs ALPHA-0001,ALPHA-0002, got '$ids'"
+
+    $customDir = Join-Path $scratch 'custom-repo'
+    $customPlan = Join-Path $customDir 'PLAN'
+    $null = New-Item -ItemType Directory -Path $customPlan -Force
+    [IO.File]::WriteAllText((Join-Path $customDir '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"^L\\d{4}$"}}')
+    $crq = Join-Path $customPlan 'RELEASE_QUEUE.md'
+    [IO.File]::WriteAllText($crq, "# Release queue`n")
+    [IO.File]::WriteAllText((Join-Path $customPlan 'L0042_custom-task.md'), "# L0042`n`n**Status:** Draft`n")
+    $cRows = Read-PqTicketQueueRows -Path $crq -RepoPath $customDir
+    Assert-That ($cRows.Count -eq 1 -and $cRows[0].id -ceq 'L0042') "expected custom ID L0042, got '$(@($cRows | ForEach-Object { $_.id }) -join ',')'"
+
+    $pqFile = Join-Path $scratch 'MODERN_PORTFOLIO_QUEUE.md'
+    [IO.File]::WriteAllText($pqFile, "1`nalpha-app:ALPHA-0001_initial-alpha-task  26-12-21 10:00  Draft  # pin`n`nhold`nalpha-app:ALPHA-0002_second-alpha-task  26-12-21 10:00  Approved`n")
+    $sync1 = Sync-PqQueueFile -Path $pqFile -Sources ([ordered]@{ 'alpha-app' = $rows })
+    Assert-That ($sync1.ok -and $sync1.added -eq 0 -and $sync1.removed -eq 0) "sync1 added=$($sync1.added) removed=$($sync1.removed)"
+    $sync2 = Sync-PqQueueFile -Path $pqFile -Sources ([ordered]@{ 'alpha-app' = $rows })
+    Assert-That ($sync2.ok -and $sync2.added -eq 0 -and $sync2.updated -eq 0 -and $sync2.removed -eq 0) "sync2 added=$($sync2.added) updated=$($sync2.updated) removed=$($sync2.removed)"
+    $parsed = Read-PqQueueFile -Path $pqFile -KnownRepos @('alpha-app')
+    Assert-That ($parsed.rows.Count -eq 1 -and $parsed.rows[0].id -ceq 'ALPHA-0001' -and $parsed.rows[0].pinned -eq $true) 'pin on ALPHA-0001 was lost'
+    Assert-That ($parsed.held.Count -eq 1 -and $parsed.held[0].id -ceq 'ALPHA-0002') 'hold on ALPHA-0002 was lost'
+}
+
+Test-Case 'CANONR-0656: walk enriches skipped/held ticket rows from TicketSnapshots and suppresses duplicate heldByQueue head row' {
+    $q = New-WalkQueue @('a:A1', 'b:B1', 'b:B2') @('b', 'a:A2', 'c')
+    $snaps = @{
+        a = [pscustomobject]@{
+            tickets = [ordered]@{
+                A1 = [pscustomobject]@{ id = 'A1'; title = 'Alpha one'; name = 'a1'; status = 'Draft'; priority = 10 }
+                A2 = [pscustomobject]@{ id = 'A2'; title = 'Alpha held'; name = 'a2'; status = 'Approved'; priority = 20 }
+            }
+            aliases = @{}
+        }
+        b = [pscustomobject]@{
+            tickets = [ordered]@{
+                B1 = [pscustomobject]@{ id = 'B1'; title = 'Beta one'; name = 'b1'; status = 'Draft'; priority = 30 }
+                B2 = [pscustomobject]@{ id = 'B2'; title = ''; name = 'Beta two fallback'; status = 'In Progress'; priority = 40 }
+            }
+            aliases = @{}
+        }
+    }
+    $r = Get-PqRank -Registry (New-WalkRegistry 'list') -Queue $q -HeadProvider (New-WalkProvider) -Slots 3 -TicketSnapshots $snaps
+    $keys = Get-WalkKeys $r
+    Assert-That ($keys -ceq 'a:A1 b:B1 b:B2 a:A2 c') "expected no duplicate held head 'b', got '$keys'"
+    $wb1 = $r.walk | Where-Object { $_.repo -ceq 'b' -and $_.id -ceq 'B1' } | Select-Object -First 1
+    $wb2 = $r.walk | Where-Object { $_.repo -ceq 'b' -and $_.id -ceq 'B2' } | Select-Object -First 1
+    $wa2 = $r.walk | Where-Object { $_.repo -ceq 'a' -and $_.id -ceq 'A2' } | Select-Object -First 1
+    $wc  = $r.walk | Where-Object { $_.repo -ceq 'c' -and -not $_.id } | Select-Object -First 1
+    Assert-That ($wb1.state -ceq 'skipped' -and $wb1.why -ceq 'heldByQueue' -and $wb1.title -ceq 'Beta one' -and $wb1.status -ceq 'Draft') "wb1=$($wb1 | ConvertTo-Json -Compress)"
+    Assert-That ($wb2.state -ceq 'skipped' -and $wb2.why -ceq 'heldByQueue' -and $wb2.title -ceq 'Beta two fallback' -and $wb2.status -ceq 'In Progress') "wb2=$($wb2 | ConvertTo-Json -Compress)"
+    Assert-That ($wa2.state -ceq 'held' -and $wa2.why -ceq 'holdRow' -and $wa2.title -ceq 'Alpha held' -and $wa2.status -ceq 'Approved') "wa2=$($wa2 | ConvertTo-Json -Compress)"
+    Assert-That ($null -ne $wc -and $wc.state -ceq 'held' -and $wc.why -ceq 'holdRow') "head-only held repo 'c' missing"
+}
+
 if (-not $KeepScratch) { try { [IO.Directory]::Delete($scratch, $true) } catch { } } else { Write-Host "scratch kept: $scratch" }
 Write-Host ''
 Write-Host "queue-order: $passed of $run passed, $failed failed"

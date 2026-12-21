@@ -146,7 +146,7 @@ try {
     Run-Case '1 pq inbox text' {
         $r = Invoke-Pq 'inbox'
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.stderr)"
-        Assert-That (@($r.lines | Where-Object { $_ -match '^questions\s+2\s+oldest \d+[dhm]\s+clear: /spec-quiz <key>:<id>$' }).Count -eq 1) "questions line: $($r.text)"
+        Assert-That (@($r.lines | Where-Object { $_ -match '^questions\s+2\s+oldest \d+[dhm]\s+clear: /spec-quiz <key>:<id> \(type in assistant chat, not PowerShell\)$' }).Count -eq 1) "questions line: $($r.text)"
         Assert-That (@($r.lines | Where-Object { $_ -match '^tests\s+1\s+oldest ' }).Count -eq 1) 'tests line'
         Assert-That (@($r.lines | Where-Object { $_ -match '^outside\s+1\s+oldest ' }).Count -eq 1) 'outside line'
         Assert-That (@($r.lines | Where-Object { $_ -match '^chain\s+4\s+oldest ' }).Count -eq 1) 'chain line'
@@ -155,7 +155,7 @@ try {
         Assert-That (@($r.lines | Where-Object { $_ -match '^  gamma:S0053 \(being worked\) frees 1$' }).Count -eq 1) 'local-blocker root line'
         Assert-That (@($r.lines | Where-Object { $_ -match '^  gamma:S0051\s+p40\s+age \d+[dhm]\s+stale: blocker released$' }).Count -eq 1) 'released-blocker ticket prints as a ticket'
         Assert-That (@($r.lines | Where-Object { $_ -match '^  alpha:S0031\s+p80\s+age \d+[dhm]\s+owner call: name and remote$' }).Count -eq 1) 'question ticket with age and note'
-        Assert-That (@($r.lines | Where-Object { $_ -match '^stalled\s+1\s+oldest \d+[dhm]\s+clear: /sa <key>:<id> in a session ' }).Count -eq 1) "stalled line: $($r.text)"
+        Assert-That (@($r.lines | Where-Object { $_ -match '^stalled\s+1\s+oldest \d+[dhm]\s+clear: /sa <key>:<id> \(type in assistant chat, not PowerShell;' }).Count -eq 1) "stalled line: $($r.text)"
         Assert-That (@($r.lines | Where-Object { $_ -match '^  gamma:S0053\s+idle 2, ok\s+age \d+[dhm]$' }).Count -eq 1) 'stalled ticket line'
         Assert-That ($r.last -eq 'pq inbox: 9 waiting across 3 project(s)') "total line: $($r.last)"
     }

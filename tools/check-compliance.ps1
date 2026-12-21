@@ -15,8 +15,7 @@ Groups:
          consistency (REL02, advisory, TASK-FLOW 0.55 rule 14)
   HOOK   the enforcement layer: every registered hook is in the inventory table
   LAY    layout, ledger, public-vs-local contents boundary (LAY07) and canonical skeleton (LAY08, REPO-LAYOUT 0.13)
-  FLOW   the task flow stands: profile, ledger, launcher (FLOW01-FLOW03, advisory, off unless -CheckTaskFlow;
-         Phase 09 of S0015 turns it on)
+  FLOW   the task flow stands: profile, ledger, launcher (FLOW01-FLOW03, advisory, opt-in via -CheckTaskFlow)
   CTR    shared contracts: pointers not copies, the catalog path, and agent discovery of product commands
   SEC    secrets and committed artifacts (SEC05, advisory: a source file hidden by a name glob)
   VER    version shape and channel manifests
@@ -33,13 +32,16 @@ Usage:
   pwsh -File tools/check-compliance.ps1 -Json | ConvertFrom-Json
   pwsh -File tools/check-compliance.ps1 -Only SZA-CANON03,SZA-CTR04   # run just these checks (comma list)
   pwsh -File tools/check-compliance.ps1 -Skip SZA-STYLE01             # run all but these (comma list)
+  pwsh -File tools/check-compliance.ps1 -ListChecks          # list all valid check ids (supports -Json)
   pwsh -File tools/check-compliance.ps1 -PrintDigest         # canon core digest, for a stamp
   pwsh -File tools/check-compliance.ps1 -IncludeUntracked    # also judge untracked, non-ignored files
   pwsh -File tools/check-compliance.ps1 -CheckTaskFlow       # also run group FLOW (off by default)
 
 The git-scoped checks judge tracked files. A repo with no commit yet (adoption runs before the first one)
 is judged on its tracked and untracked, non-ignored files instead - what the first commit would hold - and
-the run says so; -IncludeUntracked asks for that set on any repo. Local-file mode (REPO-LAYOUT 0.12 rule 8):
+the run says so; -IncludeUntracked asks for that set on any repo. A -RepoRoot that is not itself a git
+repository root is judged with git-scoped checks skipped, and the run says that too (`fileSet` names the
+non-git state). Local-file mode (REPO-LAYOUT 0.12 rule 8):
 root agent-rules files (CLAUDE.md, AGENTS.md, GEMINI.md), .claude/rules/*.md, agent memory indexes
 (memory/MEMORY.md, .claude/agent-memory/*/MEMORY.md) and docs/contracts/*.md are read from disk whether
 tracked or gitignored, while SZA-LAY07 flags any tracked local-only file in public repositories.
@@ -56,6 +58,7 @@ param(
     [string[]]$Only,
     [string[]]$Skip,
     [switch]$Json,
+    [switch]$ListChecks,
     [switch]$PrintDigest,
     [switch]$IncludeUntracked,
     [switch]$CheckTaskFlow,
@@ -65,6 +68,26 @@ param(
 if ($Help) { . (Join-Path $PSScriptRoot 'harness/_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
 $ErrorActionPreference = 'Stop'
+
+if ($ListChecks) {
+    $knownCheckIds = @([regex]::Matches([IO.File]::ReadAllText($PSCommandPath), "'(SZA-[A-Z]+\d+)'") |
+                       ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    if ($Json) {
+        [pscustomobject]@{ checks = @($knownCheckIds) } | ConvertTo-Json -Depth 3
+        exit 0
+    }
+    $grouped = [ordered]@{}
+    foreach ($id in $knownCheckIds) {
+        $grp = if ($id -match '^SZA-([A-Z]+)\d+$') { $Matches[1] } else { 'OTHER' }
+        if (-not $grouped.Contains($grp)) { $grouped[$grp] = New-Object System.Collections.Generic.List[string] }
+        $grouped[$grp].Add($id)
+    }
+    foreach ($grp in $grouped.Keys) {
+        $suffix = if ($grp -eq 'FLOW') { ' (opt-in via -CheckTaskFlow)' } else { '' }
+        Write-Host ("{0,-6} {1}{2}" -f $grp, ($grouped[$grp] -join ', '), $suffix)
+    }
+    exit 0
+}
 
 # -Only / -Skip take a comma list. Through `pwsh -File`, the form the header documents, `-Only A,B` binds as ONE
 # element 'A,B', which matches no check id: every finding was filtered out and the run printed a clean
@@ -77,7 +100,9 @@ if (-not $PrintDigest -and ($Only.Count -gt 0 -or $Skip.Count -gt 0)) {
                        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
     $unknownCheckIds = @(@($Only) + @($Skip) | Where-Object { $knownCheckIds -notcontains $_ } | Sort-Object -Unique)
     if ($unknownCheckIds.Count -gt 0) {
-        Write-Host "check-compliance: unknown check id in -Only/-Skip: $($unknownCheckIds -join ', ') - nothing was verified. Ids look like SZA-CANON03; separate several with commas."
+        Write-Host "check-compliance: unknown check id in -Only/-Skip: $($unknownCheckIds -join ', ') - nothing was verified."
+        Write-Host "Valid check ids: $($knownCheckIds -join ', ')"
+        Write-Host "Tip: run with -ListChecks to list ids by group; separate several with commas."
         exit 2
     }
     # Group FLOW runs only behind -CheckTaskFlow: asking for nothing but FLOW ids without it would again be a
@@ -188,9 +213,21 @@ try {
     function Join-RepoPath { param([string]$Relative) Join-Path $RepoRoot $Relative }
     function Test-RepoPath { param([string]$Relative) Test-Path -LiteralPath (Join-RepoPath $Relative) }
 
-    # Tracked files, when this is a git repo. Everything git-scoped degrades to N/A otherwise.
+    # Tracked files, when -RepoRoot is itself a git repository root. A plain directory nested
+    # inside another repository (a new folder before git init, or a gitignored temp folder) is NOT
+    # judged through the enclosing index: rev-parse --show-toplevel names that enclosing root, which
+    # never equals the resolved -RepoRoot. Everything git-scoped stays skipped off-git, and the run
+    # says so in fileSet instead of reporting "tracked" over zero files.
     $isGit = Test-Path -LiteralPath (Join-Path $RepoRoot '.git')
+    if (-not $isGit) {
+        $gitTop = & git -C $RepoRoot rev-parse --show-toplevel 2>$null
+        if ($LASTEXITCODE -eq 0 -and $gitTop) {
+            $topPath = $gitTop.Trim().Replace('/', '\').TrimEnd('\')
+            $isGit = ($topPath -ieq $RepoRoot.TrimEnd('\'))
+        }
+    }
     $tracked = @()
+    $unborn = $false
     $fileSet = 'tracked'
     if ($isGit) {
         # A repo with no commit has an empty index until its first `git add`, so judging tracked files
@@ -205,6 +242,9 @@ try {
             $tracked = @(& git -C $RepoRoot ls-files 2>$null)
         }
         if ($LASTEXITCODE -ne 0) { $tracked = @() }
+    }
+    else {
+        $fileSet = 'non-git directory (git-scoped checks skipped)'
     }
 
     # ------------------------------------------------------- group CANON
@@ -1147,20 +1187,45 @@ try {
             }
         }
 
+        $lay07Cached = $null
+        if (($IncludeUntracked -or $unborn) -and $lay07Buckets.Count -gt 0) {
+            $lay07Cached = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($cf in @(& git -C $RepoRoot ls-files --cached 2>$null)) {
+                if ($cf) { [void]$lay07Cached.Add([string]$cf) }
+            }
+        }
+
         foreach ($bucket in $lay07Buckets.Keys) {
             $entry = $lay07Buckets[$bucket]
             $count = $entry.files.Count
+            $hasCached = $true
+            if ($null -ne $lay07Cached) {
+                $hasCached = $false
+                foreach ($bf in $entry.files) {
+                    if ($lay07Cached.Contains($bf)) { $hasCached = $true; break }
+                }
+            }
+            $stateWord = if ($hasCached) { 'tracked' } else { 'non-ignored' }
             if ($bucket.EndsWith('/')) {
                 $sample = ($entry.files | Select-Object -First 3 | ForEach-Object { Split-Path $_ -Leaf }) -join ', '
                 $more = if ($count -gt 3) { " (+$($count - 3) more)" } else { '' }
-                $msg = "$count tracked $($entry.category) file(s) under '$bucket': $sample$more (REPO-LAYOUT 0.13 rule 8)"
+                $msg = "$count $stateWord $($entry.category) file(s) under '$bucket': $sample$more (REPO-LAYOUT 0.13 rule 8)"
             }
             else {
-                $msg = "tracked $($entry.category) file '$bucket' must stay local/gitignored in public repositories (REPO-LAYOUT 0.13 rule 8)"
+                $msg = "$stateWord $($entry.category) file '$bucket' must stay local/gitignored in public repositories (REPO-LAYOUT 0.13 rule 8)"
+            }
+            $fixHint = if ($hasCached) {
+                'Untrack with `git rm --cached` and add to .gitignore without rewriting history (REPO-LAYOUT 0.13 rule 8), or record a dated SZA-LAY07 exemption in .sza-canon.json and _meta/REGISTRY.md.'
+            }
+            elseif ($unborn) {
+                'Add to .gitignore before the first commit (REPO-LAYOUT 0.13 rule 8), or record a dated SZA-LAY07 exemption in .sza-canon.json and _meta/REGISTRY.md.'
+            }
+            else {
+                'Add to .gitignore (REPO-LAYOUT 0.13 rule 8), or record a dated SZA-LAY07 exemption in .sza-canon.json and _meta/REGISTRY.md.'
             }
             Add-Finding -Id 'SZA-LAY07' -Severity 'error' -Path $bucket `
                 -Message $msg `
-                -Fix 'Untrack with `git rm --cached` and add to .gitignore without rewriting history (REPO-LAYOUT 0.13 rule 8), or record a dated SZA-LAY07 exemption in .sza-canon.json and _meta/REGISTRY.md.'
+                -Fix $fixHint
         }
     }
 
@@ -1824,7 +1889,6 @@ try {
     Write-Host "check-compliance: $(Split-Path $RepoRoot -Leaf) - $($errors.Count) error(s), $($warns.Count) warning(s) (overlay $overlayText, canon $canonVersion$filterText)"
 
     if ($errors.Count -gt 0) {
-        Write-Error "check-compliance: $($errors.Count) error(s)" -ErrorAction Continue
         exit 1
     }
     exit 0

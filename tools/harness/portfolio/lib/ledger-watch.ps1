@@ -304,9 +304,12 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
         $type = if ($null -eq $vType -or $vType -is [array] -or $vType -is [Collections.IList] -or $vType -is [Collections.IDictionary] -or $vType -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vType }
         $pName = $props['name']; $vName = if ($null -ne $pName) { $pName.Value } else { $null }
         $name = if ($null -eq $vName -or $vName -is [array] -or $vName -is [Collections.IList] -or $vName -is [Collections.IDictionary] -or $vName -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vName }
+        $pTitle = $props['title']; $vTitle = if ($null -ne $pTitle) { $pTitle.Value } else { $null }
+        $title = if ($null -eq $vTitle -or $vTitle -is [array] -or $vTitle -is [Collections.IList] -or $vTitle -is [Collections.IDictionary] -or $vTitle -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vTitle }
         $Snap.tickets[$id] = [pscustomobject][ordered]@{
             id       = $id
             name     = $name
+            title    = $title
             status   = $(if ($IsArchive) { 'Archived' } else { $status })
             updated  = $updated
             created  = $created

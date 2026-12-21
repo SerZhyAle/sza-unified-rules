@@ -3,6 +3,7 @@ Option Strict On
 
 Imports System.Globalization
 Imports System.Linq
+Imports System.Text.RegularExpressions
 
 ''' <summary>
 ''' Grade routes dialog (TASK-FLOW 0.32/0.33, canon ticket S0141): which grades each agent record takes and with which
@@ -31,6 +32,11 @@ Public Class FormProviderRoutes
     Private _hasClaude As Boolean
     Private _reserveLoaded As Integer
     Private _noOpusLoaded As Boolean
+    Private _weeklyTone As String = "muted"
+
+    Private Const ParallelDisplayOn As String = "On"
+    Private Const ParallelWireValue As String = "ultracode"
+    Private Shared ReadOnly RaterNamePattern As New Regex("^[a-z][a-z0-9-]*$", RegexOptions.CultureInvariant)
 
     ' What pq printed, for the main window's console.
     Public Property ResultText As String = ""
@@ -43,7 +49,7 @@ Public Class FormProviderRoutes
         Me.Text = "Grade Routes"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(760, 686)
+        Me.ClientSize = New Size(760, 694)
         Me.FormBorderStyle = FormBorderStyle.FixedDialog
         Me.MaximizeBox = False
         Me.MinimizeBox = False
@@ -51,7 +57,7 @@ Public Class FormProviderRoutes
         Me.Font = New Font("Segoe UI", 9.0F)
 
         Dim lblRoutes As New Label With {
-            .Text = "Routes: a ticket's grade (0-100) goes to the first row of an agent whose Max is at or above it, with that row's model, effort and parallel axis; the agent's last Max is its ceiling, and a ticket above it goes to the next provider. An agent with no rows takes every grade as before. Parallel (ultracode) is read for claude only, on a ticket whose spec carries the Parallel flag.",
+            .Text = "Routes: a ticket's grade (0-100) goes to the first row of an agent whose Max grade is at or above it, using that row's model and effort. The agent's last Max grade is its ceiling; harder tickets go to the next provider, and an agent with no rows takes every grade. Parallel lets Claude run independent phases at once when a ticket allows it.",
             .Location = New Point(20, 12),
             .Size = New Size(720, 62)
         }
@@ -72,12 +78,12 @@ Public Class FormProviderRoutes
         dgvRoutes.Columns.Add(New DataGridViewTextBoxColumn With {.Name = "colModel", .HeaderText = "Model (empty = the record's)", .FillWeight = 28})
         dgvRoutes.Columns.Add(New DataGridViewTextBoxColumn With {.Name = "colEffort", .HeaderText = "Effort", .FillWeight = 14})
         Dim colParallel As New DataGridViewComboBoxColumn With {.Name = "colParallel", .HeaderText = "Parallel", .FillWeight = 14, .FlatStyle = FlatStyle.Flat}
-        colParallel.Items.AddRange("", "ultracode")
+        colParallel.Items.AddRange("", ParallelDisplayOn)
         dgvRoutes.Columns.Add(colParallel)
         AddHandler dgvRoutes.DataError, Sub(s, ev) ev.ThrowException = False
 
         Dim lblRaters As New Label With {
-            .Text = "Raters: before its pass an ungraded ticket is graded once by the first rater that answers (no rows: nothing is rated). Keys this table does not show (argsTemplate, env) are kept.",
+            .Text = "Raters: before a pass, an ungraded ticket is graded once by the first rater that answers (empty = no auto-rating). Extra command and environment settings are kept.",
             .Location = New Point(20, 338),
             .Size = New Size(720, 34)
         }
@@ -142,13 +148,13 @@ Public Class FormProviderRoutes
 
         lblMsg = New Label With {
             .Location = New Point(20, 610),
-            .Size = New Size(720, 26)
+            .Size = New Size(720, 34)
         }
 
         btnApply = New Button With {
             .Name = "btnRoutesApply",
             .Text = "&Apply",
-            .Location = New Point(525, 640),
+            .Location = New Point(525, 648),
             .Size = New Size(110, 34),
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .AccessibleName = "Apply routes, raters and escalate by",
@@ -159,7 +165,7 @@ Public Class FormProviderRoutes
         btnClose = New Button With {
             .Name = "btnRoutesClose",
             .Text = "Close",
-            .Location = New Point(645, 640),
+            .Location = New Point(645, 648),
             .Size = New Size(95, 34),
             .AccessibleName = "Close",
             .AccessibleRole = AccessibleRole.PushButton
@@ -183,6 +189,7 @@ Public Class FormProviderRoutes
     Protected Overrides Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         ThemeService.ApplyTheme(Me)
+        ApplyWeeklyColor()
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         LoadSettings()
     End Sub
@@ -193,8 +200,43 @@ Public Class FormProviderRoutes
     End Sub
 
     Private Sub OnThemeChanged(sender As Object, e As EventArgs)
-        If Not IsDisposed Then ThemeService.ApplyTheme(Me)
+        If Not IsDisposed Then
+            ThemeService.ApplyTheme(Me)
+            ApplyWeeklyColor()
+        End If
     End Sub
+
+    Private Sub ApplyWeeklyColor()
+        Select Case _weeklyTone
+            Case "warning"
+                lblWeekly.ForeColor = ThemeService.Palette.StatusWarning
+            Case "primary"
+                lblWeekly.ForeColor = ThemeService.Palette.TextPrimary
+            Case Else
+                lblWeekly.ForeColor = ThemeService.Palette.TextMuted
+        End Select
+    End Sub
+
+    Public Shared Function FormatWeeklyUnreadReason(why As String) As String
+        Select Case If(why, "").Trim()
+            Case "noEvent"
+                Return "no recent Claude usage recorded yet"
+            Case "noWeeklyWindow"
+                Return "no weekly limit window reported by Claude"
+            Case "unreadable"
+                Return "could not read Claude's weekly usage response"
+            Case "noCli"
+                Return "Claude CLI is not installed"
+            Case "timeout"
+                Return "Claude took too long to respond"
+            Case "launchFailed"
+                Return "could not start the Claude CLI"
+            Case "probing"
+                Return "another usage check is already running"
+            Case Else
+                Return "weekly usage could not be read right now"
+        End Select
+    End Function
 
     Private Shared Function GetStr(e As JsonElement, name As String) As String
         Dim v As JsonElement
@@ -236,12 +278,18 @@ Public Class FormProviderRoutes
                     colAgent.Items.Add(n)
                 Next
                 dgvRoutes.Rows.Clear()
+                Dim colParallel = DirectCast(dgvRoutes.Columns("colParallel"), DataGridViewComboBoxColumn)
                 For Each a In ordered
                     Dim name = GetStr(a, "name")
                     Dim routes As JsonElement
                     If Not a.TryGetProperty("routes", routes) OrElse routes.ValueKind <> JsonValueKind.Array Then Continue For
                     For Each r In routes.EnumerateArray()
-                        dgvRoutes.Rows.Add(name, GetStr(r, "max"), GetStr(r, "model"), GetStr(r, "effort"), GetStr(r, "parallel"))
+                        Dim parallelWire = GetStr(r, "parallel")
+                        Dim parallelDisplay = If(String.Equals(parallelWire, ParallelWireValue, StringComparison.Ordinal), ParallelDisplayOn, parallelWire)
+                        If parallelDisplay <> "" AndAlso Not colParallel.Items.Contains(parallelDisplay) Then
+                            colParallel.Items.Add(parallelDisplay)
+                        End If
+                        dgvRoutes.Rows.Add(name, GetStr(r, "max"), GetStr(r, "model"), GetStr(r, "effort"), parallelDisplay)
                     Next
                 Next
                 dgvRaters.Rows.Clear()
@@ -279,8 +327,9 @@ Public Class FormProviderRoutes
     ' The weekly figure Claude Code reports (pq reserve -Json reads it, at most one probe in five minutes); shown beside the
     ' setting so the owner sees what the mark is set against. Never blocks Apply and never reports an error as a figure.
     Private Async Sub LoadWeekly()
-        lblWeekly.ForeColor = ThemeService.Palette.Accent
-        lblWeekly.Text = "Reading this week's figure.."
+        _weeklyTone = "muted"
+        ApplyWeeklyColor()
+        lblWeekly.Text = "Reading this week's Claude usage.."
         Dim res = Await PqCli.RunSilentAsync("reserve", "-Json")
         If IsDisposed Then Return
         If Not res.Success Then
@@ -292,7 +341,9 @@ Public Class FormProviderRoutes
                 Dim root = doc.RootElement
                 Dim unreadEl As JsonElement
                 If root.TryGetProperty("unread", unreadEl) AndAlso unreadEl.ValueKind = JsonValueKind.True Then
-                    lblWeekly.Text = $"This week: not read ({GetStr(root, "why")}); the robots are not stopped."
+                    _weeklyTone = "muted"
+                    ApplyWeeklyColor()
+                    lblWeekly.Text = $"This week: {FormatWeeklyUnreadReason(GetStr(root, "why"))}; the robots are not stopped."
                     Return
                 End If
                 Dim used = GetStr(root, "used")
@@ -302,6 +353,8 @@ Public Class FormProviderRoutes
                     resets.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), untilText)
                 Dim blockedEl As JsonElement
                 Dim blocked = root.TryGetProperty("blocked", blockedEl) AndAlso blockedEl.ValueKind = JsonValueKind.True
+                _weeklyTone = If(blocked, "warning", "primary")
+                ApplyWeeklyColor()
                 lblWeekly.Text = $"This week: {used}% used, resets {resetsText}." & If(blocked, " The robots are stopped on the subscription until then.", "")
             End Using
         Catch
@@ -339,10 +392,15 @@ Public Class FormProviderRoutes
                         If CellText(row, "colAgent") <> agentName Then Continue For
                         w.WriteStartObject()
                         WriteNumberOrText(w, "max", CellText(row, "colMax"))
-                        For Each pair In {("model", "colModel"), ("effort", "colEffort"), ("parallel", "colParallel")}
+                        For Each pair In {("model", "colModel"), ("effort", "colEffort")}
                             Dim t = CellText(row, pair.Item2)
                             If t <> "" Then w.WriteString(pair.Item1, t)
                         Next
+                        Dim parallelText = CellText(row, "colParallel")
+                        If parallelText <> "" Then
+                            Dim wireParallel = If(String.Equals(parallelText, ParallelDisplayOn, StringComparison.Ordinal), ParallelWireValue, parallelText)
+                            w.WriteString("parallel", wireParallel)
+                        End If
                         w.WriteEndObject()
                     Next
                     w.WriteEndArray()
@@ -380,11 +438,76 @@ Public Class FormProviderRoutes
         End Using
     End Function
 
+    Private Function ValidateTables() As String
+        Dim prevMaxByAgent As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+        For Each row As DataGridViewRow In dgvRoutes.Rows
+            If row.IsNewRow Then Continue For
+            Dim rowNum = row.Index + 1
+            Dim agent = CellText(row, "colAgent")
+            If agent = "" OrElse Not _agents.Contains(agent) Then
+                Return $"Row {rowNum}, Agent: choose a provider."
+            End If
+            Dim maxText = CellText(row, "colMax")
+            Dim maxVal As Integer
+            If Not Integer.TryParse(maxText, NumberStyles.Integer, CultureInfo.InvariantCulture, maxVal) OrElse maxVal < 0 OrElse maxVal > 100 Then
+                Return $"Row {rowNum} ({agent}), Max grade: enter a whole number from 0 to 100."
+            End If
+            If prevMaxByAgent.ContainsKey(agent) AndAlso maxVal <= prevMaxByAgent(agent) Then
+                Return $"Row {rowNum} ({agent}), Max grade: enter a number higher than the previous row for {agent} ({prevMaxByAgent(agent)})."
+            End If
+            prevMaxByAgent(agent) = maxVal
+            Dim parallelText = CellText(row, "colParallel")
+            If parallelText <> "" Then
+                If Not String.Equals(parallelText, ParallelDisplayOn, StringComparison.Ordinal) AndAlso Not String.Equals(parallelText, ParallelWireValue, StringComparison.Ordinal) Then
+                    Return $"Row {rowNum} ({agent}), Parallel: leave empty or choose {ParallelDisplayOn}."
+                End If
+                If Not String.Equals(agent, "claude", StringComparison.Ordinal) Then
+                    Return $"Row {rowNum} ({agent}), Parallel: parallel mode is available for claude only."
+                End If
+            End If
+        Next
+
+        Dim seenRaterNames As New HashSet(Of String)(StringComparer.Ordinal)
+        For Each row As DataGridViewRow In dgvRaters.Rows
+            If row.IsNewRow Then Continue For
+            Dim rName = CellText(row, "colRName")
+            Dim rCmd = CellText(row, "colRCommand")
+            Dim rModel = CellText(row, "colRModel")
+            Dim rTimeout = CellText(row, "colRTimeout")
+            If rName = "" AndAlso rCmd = "" AndAlso rModel = "" AndAlso rTimeout = "" Then Continue For
+            Dim rowNum = row.Index + 1
+            If rName = "" Then
+                Return $"Raters row {rowNum}, Name: enter a name."
+            End If
+            If Not RaterNamePattern.IsMatch(rName) OrElse (rName.Length > 1 AndAlso Char.IsDigit(rName(1))) Then
+                Return $"Raters row {rowNum} ({rName}), Name: use lowercase letters, digits, or hyphens (start with a letter; second character cannot be a digit)."
+            End If
+            If Not seenRaterNames.Add(rName) Then
+                Return $"Raters row {rowNum} ({rName}), Name: already used in another row."
+            End If
+            If rCmd = "" Then
+                Return $"Raters row {rowNum} ({rName}), Command: enter a command."
+            End If
+            If rModel = "" Then
+                Return $"Raters row {rowNum} ({rName}), Model: enter a model name."
+            End If
+            If rTimeout <> "" Then
+                Dim tVal As Integer
+                If Not Integer.TryParse(rTimeout, NumberStyles.Integer, CultureInfo.InvariantCulture, tVal) OrElse tVal < 10 OrElse tVal > 600 Then
+                    Return $"Raters row {rowNum} ({rName}), Timeout, s: enter a whole number from 10 to 600."
+                End If
+            End If
+        Next
+        Return ""
+    End Function
+
     Private Async Sub BtnApply_Click(sender As Object, e As EventArgs)
-        Dim orphan = dgvRoutes.Rows.Cast(Of DataGridViewRow)().FirstOrDefault(Function(r) Not r.IsNewRow AndAlso Not _agents.Contains(CellText(r, "colAgent")))
-        If orphan IsNot Nothing Then
+        dgvRoutes.EndEdit()
+        dgvRaters.EndEdit()
+        Dim validationError = ValidateTables()
+        If validationError <> "" Then
             lblMsg.ForeColor = ThemeService.Palette.StatusDanger
-            lblMsg.Text = $"Row {orphan.Index + 1}: choose its agent."
+            lblMsg.Text = validationError
             Return
         End If
         Dim file = Path.Combine(Path.GetTempPath(), $"pq-agent-settings-{Guid.NewGuid():N}.json")

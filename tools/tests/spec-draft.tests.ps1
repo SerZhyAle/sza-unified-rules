@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Cases for tools/harness/portfolio/spec-draft.ps1 - the capture-and-report half of the spec-draft skill.
@@ -155,7 +155,7 @@ try {
         $f = Write-Text 'owner1.txt' $tricky
         $r = Invoke-Draft @('-Project', 'repo-a', '-Slug', 'bugfix-grid-crash', '-TextFile', $f, '-Complexity', 'light - one crash site')
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
-        Assert-That ($r.last -ceq 'drafted repo-a:S0001 file=PLAN/S0001_bugfix-grid-crash.md priority=90 pq=dispatchable position=0/0') "result line: $($r.last)"
+        Assert-That ($r.last -ceq 'drafted repo-a:S0001 file=PLAN/S0001_bugfix-grid-crash.md priority=90 pq=dispatchable') "result line: $($r.last)"
         $spec = [IO.File]::ReadAllText((Join-Path $repoA 'PLAN\S0001_bugfix-grid-crash.md'))
         Assert-That ($spec.Contains($tricky)) 'the owner text is not in the spec byte for byte'
         Assert-That ($spec -match '(?m)^\*\*Complexity:\*\* light - one crash site\r?$') 'the Complexity line is missing'
@@ -168,10 +168,10 @@ try {
     Run-Case '2 later tickets land behind it; a hotfix is pinned first by itself; no queue check runs' {
         $f = Write-Text 'owner2.txt' 'Add CSV export to the list screen.'
         $r = Invoke-Draft @('-Project', 'repo-a', '-Slug', 'add-csv-export', '-TextFile', $f)
-        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted repo-a:S0002 file=PLAN/S0002_add-csv-export.md priority=50 pq=dispatchable position=0/0') "second: $($r.last) | $($r.output)"
+        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted repo-a:S0002 file=PLAN/S0002_add-csv-export.md priority=50 pq=dispatchable') "second: $($r.last) | $($r.output)"
         $f = Write-Text 'owner3.txt' 'Boot loop on cold start.'
         $r = Invoke-Draft @('-Project', 'repo-a', '-Slug', 'hotfix-boot-loop', '-TextFile', $f)
-        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted repo-a:S0003 file=PLAN/S0003_hotfix-boot-loop.md priority=95 pq=dispatchable position=0/0') "hotfix: $($r.last) | $($r.output)"
+        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted repo-a:S0003 file=PLAN/S0003_hotfix-boot-loop.md priority=95 pq=dispatchable') "hotfix: $($r.last) | $($r.output)"
         Assert-That ($r.stdout -match 'pq: pinned - repo-a:S0003') "a hotfix was not pinned by itself: $($r.stdout)"
         Assert-That ((Get-Content $queueFile -Raw) -match '(?m)^repo-a:S0003(?:_|\s|$)') 'no pin row for the hotfix in PORTFOLIO_QUEUE.md'
     }
@@ -206,7 +206,7 @@ try {
         $before = Get-FileHashOf $regFile
         $f = Write-Text 'owner7.txt' 'Task for an unregistered project.'
         $r = Invoke-Draft @('-Project', $repoFree, '-Slug', 'first-task', '-TextFile', $f)
-        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted repo-free:S0001 file=PLAN/S0001_first-task.md priority=50 pq=unregistered position=0/0') "result: $($r.last) | $($r.output)"
+        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted repo-free:S0001 file=PLAN/S0001_first-task.md priority=50 pq=unregistered') "result: $($r.last) | $($r.output)"
         Assert-That ($r.stdout -match 'NOT registered' -and $r.stdout -match 'register -Path') "no registration advice: $($r.stdout)"
         Assert-That ((Get-FileHashOf $regFile) -ceq $before) 'the registry was written'
     }
@@ -305,7 +305,7 @@ exit 0
 
         $r = Invoke-Draft @('-Project', $plainRepo, '-Slug', 'hotfix-plain-one', '-TextFile', $f, '-Complexity', 'medium')
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
-        Assert-That ($r.last -ceq 'drafted plain:SP-0014 file=PLAN/SP-0014_hotfix-plain-one.md priority=- pq=no-task-flow position=0/0') "result line: $($r.last)"
+        Assert-That ($r.last -ceq 'drafted plain:SP-0014 file=PLAN/SP-0014_hotfix-plain-one.md priority=- pq=no-task-flow') "result line: $($r.last)"
         $spec = [IO.File]::ReadAllText((Join-Path $plan 'SP-0014_hotfix-plain-one.md'))
         Assert-That ($spec.Contains($tricky)) 'the owner text is not in the spec byte for byte'
         Assert-That ($spec -match '(?m)^\*\*Status:\*\* Draft\r?$' -and $spec -match '(?m)^\*\*Complexity:\*\* medium - not assessed at capture\r?$') 'the header is wrong'
@@ -326,7 +326,7 @@ exit 0
 
         $empty = Join-Path $scratch 'plain-empty'; New-Item -ItemType Directory -Path $empty | Out-Null
         $r = Invoke-Draft @('-Project', $empty, '-Slug', 'first-ever', '-TextFile', $f)
-        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted plain-empty:S0001 file=PLAN/S0001_first-ever.md priority=- pq=no-task-flow position=0/0') "empty project: $($r.last) | $($r.output)"
+        Assert-That ($r.code -eq 0 -and $r.last -ceq 'drafted plain-empty:S0001 file=PLAN/S0001_first-ever.md priority=- pq=no-task-flow') "empty project: $($r.last) | $($r.output)"
     }
 
     Run-Case '15 a profiled project with no ticket template is captured from the canon form (S0098); a present form still wins' {
@@ -336,7 +336,7 @@ exit 0
         $r = Invoke-Draft @('-Project', $repoNoTpl, '-Slug', 'no-template', '-TextFile', $f)
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
         Assert-That ($r.output -match 'no ticket template at' -and $r.output -match 'canon scaffold template') "no fallback notice: $($r.output)"
-        Assert-That ($r.last -ceq 'drafted repo-no-template:S0001 file=PLAN/S0001_no-template.md priority=50 pq=unregistered position=0/0') "result: $($r.last)"
+        Assert-That ($r.last -ceq 'drafted repo-no-template:S0001 file=PLAN/S0001_no-template.md priority=50 pq=unregistered') "result: $($r.last)"
         $spec = [IO.File]::ReadAllText((Join-Path $repoNoTpl 'PLAN\S0001_no-template.md'))
         Assert-That ($spec.Contains($tricky)) 'the owner text is not in the spec byte for byte'
         Assert-That ($spec.Contains('## 0. Owner request (verbatim)') -and $spec.Contains('## 3.3 Owner inputs (Approval gate)')) 'the canon form did not shape the spec'
@@ -554,7 +554,7 @@ exit 0
         $r = Invoke-Draft @('-Projects', 'camp-one,CAMP-TWO', '-Slug', 'campaign-item', '-TextFile', $f, '-Parent', 'camp-parent:S0001') $scratch @{ SZA_PQ_SCRIPT = $countPq }
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
         foreach ($k in 'camp-one', 'camp-two') {
-            Assert-That ($r.stdout -match "(?m)^drafted ${k}:S0001 file=PLAN/S0001_campaign-item\.md priority=50 pq=dispatchable position=0/0\r?$") "no drafted line for ${k}: $($r.stdout)"
+            Assert-That ($r.stdout -match "(?m)^drafted ${k}:S0001 file=PLAN/S0001_campaign-item\.md priority=50 pq=dispatchable\r?$") "no drafted line for ${k}: $($r.stdout)"
             Assert-That ((Get-Content $queueFile -Raw) -match "${k}:S0001_campaign-item") "no portfolio row for $k"
         }
         Assert-That ($r.last -ceq 'campaign campaign-item: 2 drafted, 0 failed, parent camp-parent:S0001') "last line: $($r.last)"

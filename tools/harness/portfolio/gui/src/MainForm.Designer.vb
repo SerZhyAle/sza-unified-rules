@@ -30,19 +30,22 @@ Partial Class MainForm
     Friend btnTheme As Button
 
     Friend splitMain As SplitContainer
-    Friend pnlLeftHeader As Panel
+    Friend pnlLeftHeader As FlowLayoutPanel
     Friend btnOpenQueue As Button
     Friend btnDryRun As Button
     Friend btnArrange As Button
     Friend btnUp As Button
     Friend btnDown As Button
-    Friend pnlSteer As Panel
+    Friend pnlSteer As FlowLayoutPanel
     Friend lblSteer As Label
     Friend txtSteer As TextBox
     Friend btnPin As Button
     Friend btnRunNow As Button
     Friend btnHold As Button
     Friend btnRelease As Button
+    Friend pnlPinNotice As TableLayoutPanel
+    Friend lblPinNotice As Label
+    Friend btnDismissPinNotice As Button
     Friend dgvRepos As DataGridView
     Friend tabLeft As TabControl
     Friend tabProjects As TabPage
@@ -108,19 +111,22 @@ Partial Class MainForm
         Me.lblNextCandidate = New Label()
 
         Me.splitMain = New SplitContainer()
-        Me.pnlLeftHeader = New Panel()
+        Me.pnlLeftHeader = New FlowLayoutPanel()
         Me.btnOpenQueue = New Button()
         Me.btnDryRun = New Button()
         Me.btnArrange = New Button()
         Me.btnUp = New Button()
         Me.btnDown = New Button()
-        Me.pnlSteer = New Panel()
+        Me.pnlSteer = New FlowLayoutPanel()
         Me.lblSteer = New Label()
         Me.txtSteer = New TextBox()
         Me.btnPin = New Button()
         Me.btnRunNow = New Button()
         Me.btnHold = New Button()
         Me.btnRelease = New Button()
+        Me.pnlPinNotice = New TableLayoutPanel()
+        Me.lblPinNotice = New Label()
+        Me.btnDismissPinNotice = New Button()
         Me.dgvRepos = New DataGridView()
         Me.tabLeft = New TabControl()
         Me.tabProjects = New TabPage()
@@ -231,14 +237,14 @@ Partial Class MainForm
         Me.btnReport.Size = New Size(90, 36)
         Me.btnReport.AccessibleName = "Report of the last day"
         Me.btnReport.AccessibleRole = AccessibleRole.PushButton
-        Me.tipMain.SetToolTip(Me.btnReport, "The last day in numbers - passes, outcomes, waiting, stops, findings - in the console ('pq report -Days 1')")
+        Me.tipMain.SetToolTip(Me.btnReport, "Opens the daily activity report window (passes, outcomes, cost estimate, and findings)")
 
         Me.btnProblems.Name = "btnProblems"
         Me.btnProblems.Text = "⚠ Problems"
         Me.btnProblems.Size = New Size(100, 36)
         Me.btnProblems.AccessibleName = "Open findings"
         Me.btnProblems.AccessibleRole = AccessibleRole.PushButton
-        Me.tipMain.SetToolTip(Me.btnProblems, "The open findings of the last seven days, severity first, with their evidence, in the console ('pq problems')")
+        Me.tipMain.SetToolTip(Me.btnProblems, "Opens the open problems window with plain-language explanations and next steps")
 
         Me.btnAnswer.Name = "btnAnswer"
         Me.btnAnswer.Text = "❓ Answer questions"
@@ -250,7 +256,7 @@ Partial Class MainForm
 
         ' Parameterized command with ellipsis per BUTTONS
         Me.btnNewSpec.Name = "btnNewSpec"
-        Me.btnNewSpec.Text = "📝 &New Spec..."
+        Me.btnNewSpec.Text = "📝 &New Spec.."
         Me.btnNewSpec.Size = New Size(130, 36)
         Me.btnNewSpec.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         Me.btnNewSpec.AccessibleName = "New Ticket Specification"
@@ -269,11 +275,11 @@ Partial Class MainForm
         Me.btnGuide.Size = New Size(105, 36)
         Me.btnGuide.AccessibleName = "Open Operator Guide"
         Me.btnGuide.AccessibleRole = AccessibleRole.PushButton
-        Me.tipMain.SetToolTip(Me.btnGuide, "Opens the canonical portfolio operator guide in default markdown reader (F1)")
+        Me.tipMain.SetToolTip(Me.btnGuide, "Opens the operator guide (opens in your Markdown viewer, or as a web page in your browser if none is installed) (F1)")
 
         ' Parameterized command with ellipsis
         Me.btnRegister.Name = "btnRegister"
-        Me.btnRegister.Text = "➕ &Register..."
+        Me.btnRegister.Text = "➕ &Register.."
         Me.btnRegister.Size = New Size(120, 36)
         Me.btnRegister.AccessibleName = "Register Repository"
         Me.btnRegister.AccessibleRole = AccessibleRole.PushButton
@@ -281,7 +287,7 @@ Partial Class MainForm
 
         ' Parameterized command with ellipsis: which model providers spend tokens, and in what order
         Me.btnProviders.Name = "btnProviders"
-        Me.btnProviders.Text = "🔀 Pro&viders..."
+        Me.btnProviders.Text = "🔀 Pro&viders.."
         Me.btnProviders.Size = New Size(125, 36)
         Me.btnProviders.AccessibleName = "Model Providers"
         Me.btnProviders.AccessibleRole = AccessibleRole.PushButton
@@ -305,29 +311,36 @@ Partial Class MainForm
         Me.lblStatus.Name = "lblStatus"
         Me.lblStatus.Dock = DockStyle.Left
         Me.lblStatus.AutoSize = False
-        Me.lblStatus.Width = 380
+        Me.lblStatus.Width = 430
+        Me.lblStatus.AutoEllipsis = True
         Me.lblStatus.TextAlign = ContentAlignment.MiddleLeft
         Me.lblStatus.Font = New Font("Segoe UI", 9.75F, FontStyle.Bold)
         Me.lblStatus.ForeColor = Color.White
-        Me.lblStatus.Text = "● READY (No active workers)"
+        Me.lblStatus.Text = "⚪ READY - no workers running"
 
         Me.btnTheme.Name = "btnTheme"
         Me.btnTheme.Dock = DockStyle.Right
-        Me.btnTheme.Width = 100
-        Me.btnTheme.Text = "🎨 Theme"
+        Me.btnTheme.AutoSize = True
+        Me.btnTheme.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnTheme.MinimumSize = New Size(136, 0)
+        Me.btnTheme.Width = 148
+        Me.btnTheme.Padding = New Padding(8, 0, 8, 0)
+        Me.btnTheme.Text = "Theme: System"
         Me.btnTheme.FlatStyle = FlatStyle.Flat
-        Me.btnTheme.FlatAppearance.BorderSize = 0
-        Me.btnTheme.ForeColor = Color.FromArgb(200, 225, 255)
+        Me.btnTheme.FlatAppearance.BorderSize = 1
+        Me.btnTheme.BackColor = Color.Transparent
+        Me.btnTheme.ForeColor = Color.FromArgb(225, 238, 255)
         Me.btnTheme.Font = New Font("Segoe UI", 8.5F)
         Me.btnTheme.AccessibleName = "Toggle Theme"
         Me.tipMain.SetToolTip(Me.btnTheme, "Toggles between System, Dark, and Light themes per APP-STYLE")
 
         Me.lblNextCandidate.Name = "lblNextCandidate"
         Me.lblNextCandidate.Dock = DockStyle.Fill
+        Me.lblNextCandidate.Padding = New Padding(0, 0, 10, 0)
         Me.lblNextCandidate.TextAlign = ContentAlignment.MiddleRight
         Me.lblNextCandidate.Font = New Font("Segoe UI", 9.0F)
         Me.lblNextCandidate.ForeColor = Color.FromArgb(200, 225, 255)
-        Me.lblNextCandidate.Text = "Next: ..."
+        Me.lblNextCandidate.Text = "Next: loading.."
 
         Me.pnlBanner.Controls.Add(Me.lblNextCandidate)
         Me.pnlBanner.Controls.Add(Me.btnTheme)
@@ -336,108 +349,152 @@ Partial Class MainForm
         ' --- splitMain ---
         Me.splitMain.Name = "splitMain"
         Me.splitMain.Dock = DockStyle.Fill
-        Me.splitMain.SplitterDistance = 660
+        Me.splitMain.Size = New Size(1600, 560)
+        Me.splitMain.SplitterDistance = 896
         Me.splitMain.SplitterWidth = 5
 
         ' --- Left: Projects & Queues ---
         Me.pnlLeftHeader.Name = "pnlLeftHeader"
         Me.pnlLeftHeader.Dock = DockStyle.Top
-        Me.pnlLeftHeader.Height = 44
-        Me.pnlLeftHeader.Padding = New Padding(8, 6, 8, 6)
+        Me.pnlLeftHeader.AutoSize = True
+        Me.pnlLeftHeader.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.pnlLeftHeader.WrapContents = True
+        Me.pnlLeftHeader.Padding = New Padding(8, 4, 8, 4)
 
         Dim lblLeftTitle As New Label With {
             .Name = "lblLeftTitle",
             .Text = "Projects & Queues",
             .UseMnemonic = False,
             .Font = New Font("Segoe UI", 10.0F, FontStyle.Bold),
-            .Dock = DockStyle.Left,
-            .Width = 160,
+            .AutoSize = True,
+            .Margin = New Padding(0, 7, 12, 5),
             .TextAlign = ContentAlignment.MiddleLeft
         }
 
-        Me.btnOpenQueue.Name = "btnOpenQueue"
-        Me.btnOpenQueue.Text = "📝 &Open Portfolio Queue"
-        Me.btnOpenQueue.Size = New Size(210, 32)
-        Me.btnOpenQueue.Dock = DockStyle.Right
-        Me.btnOpenQueue.AccessibleName = "Open Portfolio Queue"
-        Me.tipMain.SetToolTip(Me.btnOpenQueue, "Syncs and opens PORTFOLIO_QUEUE.md in system default editor ('pq queue')")
+        Me.btnArrange.Name = "btnArrange"
+        Me.btnArrange.Text = "⇅ &Sort Queue"
+        Me.btnArrange.AutoSize = True
+        Me.btnArrange.MinimumSize = New Size(96, 32)
+        Me.btnArrange.Margin = New Padding(0, 2, 4, 2)
+        Me.btnArrange.AccessibleName = "Sort Queue File"
+        Me.tipMain.SetToolTip(Me.btnArrange, "Sorts the portfolio queue file to match project priority order and dependencies ('pq arrange')")
 
         Me.btnDryRun.Name = "btnDryRun"
-        Me.btnDryRun.Text = "🔍 &Dry-Run"
-        Me.btnDryRun.Size = New Size(100, 32)
-        Me.btnDryRun.Dock = DockStyle.Right
-        Me.btnDryRun.AccessibleName = "Preview dry-run ranking"
-        Me.tipMain.SetToolTip(Me.btnDryRun, "Ranks all projects and previews next dispatched tickets ('pq dry-run')")
+        Me.btnDryRun.Text = "🔍 &Preview Plan"
+        Me.btnDryRun.AutoSize = True
+        Me.btnDryRun.MinimumSize = New Size(96, 32)
+        Me.btnDryRun.Margin = New Padding(0, 2, 4, 2)
+        Me.btnDryRun.AccessibleName = "Preview execution plan"
+        Me.tipMain.SetToolTip(Me.btnDryRun, "Opens a readable preview window showing which tickets workers will pick next without starting any work ('pq dry-run')")
 
-        Me.btnArrange.Name = "btnArrange"
-        Me.btnArrange.Text = "⇅ &Arrange"
-        Me.btnArrange.Size = New Size(100, 32)
-        Me.btnArrange.Dock = DockStyle.Right
-        Me.btnArrange.AccessibleName = "Arrange Queue File"
-        Me.tipMain.SetToolTip(Me.btnArrange, "Lines PORTFOLIO_QUEUE.md up in the order of work: projects as in this list, each project's rows together ('pq arrange')")
+        Me.btnOpenQueue.Name = "btnOpenQueue"
+        Me.btnOpenQueue.Text = "📝 &Open Portfolio Queue"
+        Me.btnOpenQueue.AutoSize = True
+        Me.btnOpenQueue.MinimumSize = New Size(195, 32)
+        Me.btnOpenQueue.Margin = New Padding(0, 2, 0, 2)
+        Me.btnOpenQueue.AccessibleName = "Open Portfolio Queue"
+        Me.tipMain.SetToolTip(Me.btnOpenQueue, "Syncs and opens PORTFOLIO_QUEUE.md in system default editor ('pq queue')")
 
         Me.pnlLeftHeader.Controls.AddRange({lblLeftTitle, Me.btnArrange, Me.btnDryRun, Me.btnOpenQueue})
 
         ' Steer Toolbar
         Me.pnlSteer.Name = "pnlSteer"
         Me.pnlSteer.Dock = DockStyle.Top
-        Me.pnlSteer.Height = 44
-        Me.pnlSteer.Padding = New Padding(8, 6, 8, 6)
+        Me.pnlSteer.AutoSize = True
+        Me.pnlSteer.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.pnlSteer.WrapContents = True
+        Me.pnlSteer.Padding = New Padding(8, 4, 8, 4)
 
         Me.lblSteer.Name = "lblSteer"
         Me.lblSteer.Text = "Ticket / Project:"
         Me.lblSteer.AutoSize = True
-        Me.lblSteer.Location = New Point(8, 14)
+        Me.lblSteer.Margin = New Padding(0, 9, 6, 4)
 
         Me.txtSteer.Name = "txtSteer"
-        Me.txtSteer.Location = New Point(115, 9)
-        Me.txtSteer.Size = New Size(150, 26)
+        Me.txtSteer.Size = New Size(220, 26)
+        Me.txtSteer.Margin = New Padding(0, 5, 6, 4)
         Me.txtSteer.AccessibleName = "Steer Target Input"
         Me.tipMain.SetToolTip(Me.txtSteer, "Enter project key (e.g. 'fms-web') or ticket token (e.g. 'fms-web:S0028')")
 
         Me.btnPin.Name = "btnPin"
         Me.btnPin.Text = "&Pin Top"
-        Me.btnPin.Location = New Point(272, 6)
-        Me.btnPin.Size = New Size(70, 32)
+        Me.btnPin.AutoSize = True
+        Me.btnPin.MinimumSize = New Size(68, 32)
+        Me.btnPin.Margin = New Padding(0, 2, 4, 2)
         Me.btnPin.AccessibleName = "Pin ticket to top"
-        Me.tipMain.SetToolTip(Me.btnPin, "Pins ticket to top of PORTFOLIO_QUEUE.md ('pq pin <target>')")
+        Me.tipMain.SetToolTip(Me.btnPin, "Pins ticket to the top of its project in PORTFOLIO_QUEUE.md (or top of the whole queue in list order; 'pq pin <target>')")
 
         Me.btnRunNow.Name = "btnRunNow"
         Me.btnRunNow.Text = "R&un now"
-        Me.btnRunNow.Location = New Point(346, 6)
-        Me.btnRunNow.Size = New Size(78, 32)
+        Me.btnRunNow.AutoSize = True
+        Me.btnRunNow.MinimumSize = New Size(76, 32)
+        Me.btnRunNow.Margin = New Padding(0, 2, 4, 2)
         Me.btnRunNow.AccessibleName = "Run named ticket now"
         Me.tipMain.SetToolTip(Me.btnRunNow, "Runs exactly this ticket now, whatever its rank, one pass, then stops ('pq start -Ticket <repo:ticket>'). Needs 'repo:ticket', or a ticket id with a project selected. A hold line in PORTFOLIO_QUEUE.md does not stop it; occupancy, locks, limits and STOP still do.")
 
         Me.btnHold.Name = "btnHold"
         Me.btnHold.Text = "&Hold"
-        Me.btnHold.Location = New Point(428, 6)
-        Me.btnHold.Size = New Size(58, 32)
+        Me.btnHold.AutoSize = True
+        Me.btnHold.MinimumSize = New Size(56, 32)
+        Me.btnHold.Margin = New Padding(0, 2, 4, 2)
         Me.btnHold.AccessibleName = "Hold ticket or project"
         Me.tipMain.SetToolTip(Me.btnHold, "Marks ticket or project as held ('pq hold <target>')")
 
         Me.btnRelease.Name = "btnRelease"
         Me.btnRelease.Text = "Re&lease"
-        Me.btnRelease.Location = New Point(490, 6)
-        Me.btnRelease.Size = New Size(70, 32)
+        Me.btnRelease.AutoSize = True
+        Me.btnRelease.MinimumSize = New Size(68, 32)
+        Me.btnRelease.Margin = New Padding(0, 2, 4, 2)
         Me.btnRelease.AccessibleName = "Release held ticket or project"
         Me.tipMain.SetToolTip(Me.btnRelease, "Removes hold from ticket or project ('pq release <target>')")
 
         Me.btnUp.Name = "btnUp"
         Me.btnUp.Text = "▲"
-        Me.btnUp.Location = New Point(566, 6)
         Me.btnUp.Size = New Size(34, 32)
+        Me.btnUp.Margin = New Padding(0, 2, 4, 2)
         Me.btnUp.AccessibleName = "Move project up in rank"
         Me.tipMain.SetToolTip(Me.btnUp, "Moves selected project higher in rank order")
 
         Me.btnDown.Name = "btnDown"
         Me.btnDown.Text = "▼"
-        Me.btnDown.Location = New Point(604, 6)
         Me.btnDown.Size = New Size(34, 32)
+        Me.btnDown.Margin = New Padding(0, 2, 0, 2)
         Me.btnDown.AccessibleName = "Move project down in rank"
         Me.tipMain.SetToolTip(Me.btnDown, "Moves selected project lower in rank order")
 
         Me.pnlSteer.Controls.AddRange({Me.lblSteer, Me.txtSteer, Me.btnPin, Me.btnRunNow, Me.btnHold, Me.btnRelease, Me.btnUp, Me.btnDown})
+
+        ' Inline notice shown when Pin Top targets a lower-ranked project under project-rank order
+        Me.pnlPinNotice.Name = "pnlPinNotice"
+        Me.pnlPinNotice.Dock = DockStyle.Top
+        Me.pnlPinNotice.AutoSize = True
+        Me.pnlPinNotice.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.pnlPinNotice.ColumnCount = 2
+        Me.pnlPinNotice.RowCount = 1
+        Me.pnlPinNotice.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        Me.pnlPinNotice.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        Me.pnlPinNotice.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        Me.pnlPinNotice.Padding = New Padding(8, 5, 8, 5)
+        Me.pnlPinNotice.Visible = False
+
+        Me.lblPinNotice.Name = "lblPinNotice"
+        Me.lblPinNotice.Dock = DockStyle.Fill
+        Me.lblPinNotice.AutoSize = True
+        Me.lblPinNotice.UseMnemonic = False
+        Me.lblPinNotice.Margin = New Padding(0, 3, 8, 3)
+
+        Me.btnDismissPinNotice.Name = "btnDismissPinNotice"
+        Me.btnDismissPinNotice.Text = "Dismiss"
+        Me.btnDismissPinNotice.AutoSize = True
+        Me.btnDismissPinNotice.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnDismissPinNotice.MinimumSize = New Size(68, 26)
+        Me.btnDismissPinNotice.Anchor = AnchorStyles.Top Or AnchorStyles.Right
+        Me.btnDismissPinNotice.Margin = Padding.Empty
+        Me.btnDismissPinNotice.AccessibleName = "Dismiss pin order notice"
+        Me.tipMain.SetToolTip(Me.btnDismissPinNotice, "Hides this notice")
+
+        Me.pnlPinNotice.Controls.Add(Me.lblPinNotice, 0, 0)
+        Me.pnlPinNotice.Controls.Add(Me.btnDismissPinNotice, 1, 0)
 
         ' DataGridView Repos
         Me.dgvRepos.Name = "dgvRepos"
@@ -472,6 +529,7 @@ Partial Class MainForm
         Me.tabLeft.TabPages.AddRange({Me.tabProjects, Me.tabQueue})
 
         Me.splitMain.Panel1.Controls.Add(Me.tabLeft)
+        Me.splitMain.Panel1.Controls.Add(Me.pnlPinNotice)
         Me.splitMain.Panel1.Controls.Add(Me.pnlSteer)
         Me.splitMain.Panel1.Controls.Add(Me.pnlLeftHeader)
 
@@ -479,7 +537,8 @@ Partial Class MainForm
         Me.splitRightMonitor.Name = "splitRightMonitor"
         Me.splitRightMonitor.Dock = DockStyle.Fill
         Me.splitRightMonitor.Orientation = Orientation.Horizontal
-        Me.splitRightMonitor.SplitterDistance = 180
+        Me.splitRightMonitor.Size = New Size(699, 560)
+        Me.splitRightMonitor.SplitterDistance = 160
         Me.splitRightMonitor.SplitterWidth = 5
 
         ' Upper Right: Workers
@@ -488,10 +547,11 @@ Partial Class MainForm
         Me.pnlWorkersHeader.Height = 32
         Me.pnlWorkersHeader.Padding = New Padding(8, 4, 8, 4)
         Me.lblWorkers.Name = "lblWorkers"
-        Me.lblWorkers.Text = "Active Workers (run/worker-*.json)"
+        Me.lblWorkers.Text = "Active Workers"
         Me.lblWorkers.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         Me.lblWorkers.Dock = DockStyle.Fill
         Me.lblWorkers.TextAlign = ContentAlignment.MiddleLeft
+        Me.tipMain.SetToolTip(Me.lblWorkers, "Live robot workers currently running passes (source: run/worker-*.json)")
         Me.pnlWorkersHeader.Controls.Add(Me.lblWorkers)
 
         Me.dgvWorkers.Name = "dgvWorkers"
@@ -511,10 +571,11 @@ Partial Class MainForm
         Me.pnlPassesHeader.Height = 32
         Me.pnlPassesHeader.Padding = New Padding(8, 4, 8, 4)
         Me.lblPasses.Name = "lblPasses"
-        Me.lblPasses.Text = "Recent Passes (runs.jsonl)"
+        Me.lblPasses.Text = "Recent Passes"
         Me.lblPasses.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         Me.lblPasses.Dock = DockStyle.Fill
         Me.lblPasses.TextAlign = ContentAlignment.MiddleLeft
+        Me.tipMain.SetToolTip(Me.lblPasses, "Most recent finished worker passes (source: runs.jsonl)")
         Me.pnlPassesHeader.Controls.Add(Me.lblPasses)
 
         Me.dgvPasses.Name = "dgvPasses"
@@ -586,7 +647,8 @@ Partial Class MainForm
         Me.lblPqPath.Name = "lblPqPath"
         Me.lblPqPath.Location = New Point(500, 9)
         Me.lblPqPath.AutoSize = True
-        Me.lblPqPath.Text = "Script: ..."
+        Me.lblPqPath.Text = "Portfolio paths (hover)"
+        Me.tipMain.SetToolTip(Me.lblPqPath, "Hover to view the PQ script and portfolio root paths")
 
         Me.pnlBottomBar.Controls.AddRange({Me.btnToggleConsole, Me.chkAutoRefresh, Me.btnRefreshNow, Me.btnClearConsole, Me.btnCopyConsole, Me.lblPqPath})
 
@@ -605,7 +667,7 @@ Partial Class MainForm
         ' Form Setup
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(1260, 740)
+        Me.ClientSize = New Size(1600, 860)
         Me.MinimumSize = New Size(1000, 600)
         Me.Text = "PQ Control Panel - Portfolio Queue Shell"
         Me.Font = New Font("Segoe UI", 9.0F)

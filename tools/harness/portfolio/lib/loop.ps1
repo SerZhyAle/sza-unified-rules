@@ -120,7 +120,7 @@ function Get-PqNextRank {
     }
 
     $n = if ($Slots -ge 0) { $Slots } else { [int](Get-PqValue $Registry 'maxWorkers' 1) }
-    $rankArgs = @{ Registry = $Registry; Queue = $queue; HeadProvider = $provider; Slots = $n; Exclude = $Exclude; Occupied = $Occupied; Stopped = (Get-PqStoppedRepos $Registry); StopAfter = $StopAfter }
+    $rankArgs = @{ Registry = $Registry; Queue = $queue; HeadProvider = $provider; Slots = $n; Exclude = $Exclude; Occupied = $Occupied; Stopped = (Get-PqStoppedRepos $Registry); StopAfter = $StopAfter; TicketSnapshots = $RankSnapshots }
     if ($NamedTicket) { $rankArgs.NamedTicket = $NamedTicket }
     if ($OnlyRepo) { $rankArgs.OnlyRepo = $OnlyRepo }
     if ($FirstHead) { $rankArgs.FirstHead = $true }
@@ -130,11 +130,13 @@ function Get-PqNextRank {
         # The preview applies rule 52 inside the one walk, as the loop does, so that the lift of the blocker chain's root
         # shows in `pq dry-run` exactly as it will happen; Get-PqXrepoFilteredRank still re-ranks for what the walk's
         # filter cannot see (a second head of a concurrent repository in the fill).
+        # Dynamic scoping (no .GetNewClosure()): a dynamic module loses dot-sourced script-scope functions when pq.ps1
+        # is invoked via `&` inside `-EncodedCommand` rather than `-File` (CANONR-0647).
         $previewSnaps = $RankSnapshots
         $previewMemo = @{}
-        $rankArgs.HeadFilter = { param($k, $i) Get-PqXrepoBlock -Registry $Registry -RepoKey $k -TicketId $i -Snapshots $previewSnaps }.GetNewClosure()
+        $rankArgs.HeadFilter = { param($k, $i) Get-PqXrepoBlock -Registry $Registry -RepoKey $k -TicketId $i -Snapshots $previewSnaps }
         if ($null -eq $HeadLift -and $null -ne (Get-Command Get-PqLiftTarget -ErrorAction Ignore)) {
-            $rankArgs.HeadLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $Registry -Refusal $refusal -Memo $previewMemo -Snapshots $previewSnaps }.GetNewClosure()
+            $rankArgs.HeadLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $Registry -Refusal $refusal -Memo $previewMemo -Snapshots $previewSnaps }
         }
     }
     if ($null -ne (Get-Command Get-PqPreflightModule -ErrorAction Ignore)) {
@@ -2323,14 +2325,14 @@ function Start-PqLoop {
                     # goes on, instead of one whole rank per such head (step 6 below keeps its check as the backstop).
                     $regForFilter = $Registry
                     $xrepoSnaps = @{}
-                    $xrepoFilter = { param($k, $i) Get-PqXrepoBlock -Registry $regForFilter -RepoKey $k -TicketId $i -Snapshots $xrepoSnaps }.GetNewClosure()
+                    $xrepoFilter = { param($k, $i) Get-PqXrepoBlock -Registry $regForFilter -RepoKey $k -TicketId $i -Snapshots $xrepoSnaps }
                     # TASK-FLOW 0.38 section 16: the root of a refused ticket's blocker chain is offered in its place. One
                     # memo per rank, so many tickets behind one blocker cost one chain walk. Without the inbox library (a
                     # test that loads the loop alone) there is no lift and the walk is the one of 0.37.
                     $xrepoLift = $null
                     if ($null -ne (Get-Command Get-PqLiftTarget -ErrorAction Ignore)) {
                         $liftMemo = @{}
-                        $xrepoLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regForFilter -Refusal $refusal -Memo $liftMemo -Snapshots $xrepoSnaps }.GetNewClosure()
+                        $xrepoLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regForFilter -Refusal $refusal -Memo $liftMemo -Snapshots $xrepoSnaps }
                     }
                     if ((Get-PqValue $Registry 'fill' 'depth') -ceq 'breadth' -and $busyRepos.Count -gt 0) {
                         $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @repoOnly

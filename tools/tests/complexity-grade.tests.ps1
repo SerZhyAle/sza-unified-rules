@@ -257,7 +257,7 @@ Write-Output 'PS51 complexity reader: PASS'
         Assert-Eq (@(Add-ChildSystemPrompt -ChildArgs @('-p', 'x')) -join '|') '-p|x' 'nothing to add'
         $src = [IO.File]::ReadAllText($runner)
         if (-not $src.Contains('Add-ChildSystemPrompt -ChildArgs $childArgs -Lead $optIn -Tail $tailAsk')) { throw 'the runner does not append the opt-in' }
-        if (-not $src.Contains('$tailAsk = @($gradeAsk, $splitAsk, $finalAsk)')) { throw 'the final-message request does not reach the system prompt' }
+        if (-not $src.Contains('$tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk)')) { throw 'the final-message request does not reach the system prompt' }
         if ($src -match '\$prompt \+=') { throw 'the runner still adds words after the prompt' }
     }
 
@@ -334,6 +334,9 @@ Write-Output 'PS51 complexity reader: PASS'
         [IO.File]::WriteAllText($ans, '{"score": 25, "reason": "one file", "confidence": "high"}')
         $ok = Invoke-PqRaterRecord -Rater ([pscustomobject]@{ name = 'stub'; command = 'cmd'; model = 'm'; argsTemplate = @('/c', 'type', $ans) }) -Prompt 'ignored'
         if (-not $ok.ok -or (ConvertFrom-PqRaterAnswer $ok.text).score -ne 25) { throw "stub answer: $($ok.why) [$($ok.text)]" }
+        # A 300 KB prompt hits a broken stdin pipe when the child exits without reading; output must still be returned.
+        $bp = Invoke-PqRaterRecord -Rater ([pscustomobject]@{ name = 'bp'; command = 'cmd'; model = 'm'; argsTemplate = @('/c', 'type', $ans) }) -Prompt ('x' * 300000)
+        if (-not $bp.ok -or (ConvertFrom-PqRaterAnswer $bp.text).score -ne 25) { throw "broken-pipe answer: $($bp.why) [$($bp.text)]" }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         # ping never reads its input, and the prompt is far larger than a pipe buffer: the write itself must time out.
         $slow = Invoke-PqRaterRecord -Rater ([pscustomobject]@{ name = 'slow'; command = 'cmd'; model = 'm'; timeoutSeconds = 1; argsTemplate = @('/c', 'ping', '-n', '5', '127.0.0.1') }) -Prompt ('x' * 300000)

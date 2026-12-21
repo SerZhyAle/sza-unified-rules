@@ -217,6 +217,8 @@ $lib = Join-Path $PSScriptRoot 'lib'
 . (Join-Path $lib 'releases.ps1')
 
 function Write-PqError([string]$Name, [string]$Message) {
+    # CANONR-0641: a thrown message carries its own '<Name>: ' prefix - strip it, the line already names the error once.
+    if ($Message.StartsWith("${Name}: ", [StringComparison]::Ordinal)) { $Message = $Message.Substring($Name.Length + 2) }
     [Console]::Error.WriteLine("pq: $Name - $Message")
 }
 
@@ -376,7 +378,16 @@ function Invoke-PqQueueWriter([string]$Which) {
         return 2
     }
     if ($r.error -ceq 'NotHeld') { "$Target is not held" }
-    elseif ($r.changed) { "$Which $Target" }
+    elseif ($r.changed) {
+        if ($Which -ceq 'hold' -and $null -ne $tq -and $null -eq $tq.id) {
+            "$Which $Target (pauses all tickets of $Target; individual ticket lines stay in PORTFOLIO_QUEUE.md as saved order)"
+        }
+        elseif ($Which -ceq 'release' -and $null -ne $tq -and $null -eq $tq.id) {
+            "$Which $Target"
+            "note: $Target is now unlisted in PORTFOLIO_QUEUE.md (it still runs by project rank; run 'pq sync' or 'pq queue' to list it again)"
+        }
+        else { "$Which $Target" }
+    }
     else { "$Which $Target - no change" }
     Write-PqOwnerAction $Which
     return 0
@@ -652,6 +663,19 @@ function Invoke-PqAgents {
     return 0
 }
 
+function Format-PqMovedCount($Result) {
+    $total = [int]$Result.moved
+    $hasSplit = ($Result -is [Collections.IDictionary]) -and $Result.Contains('movedTickets') -and $Result.Contains('movedProjects')
+    if (-not $hasSplit) { return "$total rows moved" }
+    $t = [int]$Result.movedTickets
+    $p = [int]$Result.movedProjects
+    $parts = @()
+    if ($t -gt 0) { $parts += "$t ticket" }
+    if ($p -gt 0) { $parts += "$p project" }
+    if ($parts.Count -gt 0) { return "$total rows moved ($($parts -join ', '))" }
+    return "$total rows moved"
+}
+
 # One console line for an arrangement by dependency (TASK-FLOW 0.68 section 44 item D), and its error on stderr.
 function Format-PqDependencyArrange($Result, [string]$Word = 'arrange') {
     if (-not $Result.ok) {
@@ -664,7 +688,7 @@ function Format-PqDependencyArrange($Result, [string]$Word = 'arrange') {
     if ([int]$Result.violations -gt 0) { $tail += "$($Result.violations) waits left above their blocker (pinned)" }
     if ($Result.ContainsKey('unreadable') -and [int]$Result.unreadable -gt 0) { $tail += "$($Result.unreadable) rows unreadable" }
     $note = if ($tail.Count -gt 0) { '; ' + ($tail -join '; ') } else { '' }
-    if ($Result.changed) { "$Word by dependency - $($Result.moved) rows moved$note" } else { "$Word by dependency - no change$note" }
+    if ($Result.changed) { "$Word by dependency - $(Format-PqMovedCount $Result)$note" } else { "$Word by dependency - no change$note" }
 }
 
 function Invoke-PqOrder {
@@ -681,7 +705,13 @@ function Invoke-PqOrder {
         $read = Get-PqRegistryOrFail
         if ($null -eq $read) { return 2 }
         $qp = Get-PqQueuePath $read.registry
-        if ([IO.File]::Exists($qp)) { Format-PqDependencyArrange (Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log) 'arranged' }
+        if ([IO.File]::Exists($qp)) {
+            $d = Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log
+            Format-PqDependencyArrange $d 'arranged'
+            if ($d.ok -and $d.Contains('projectRows') -and [int]$d.projectRows -gt 0) {
+                'note: bare project rows stay below their ticket lines as placeholders for new tickets of each project'
+            }
+        }
     }
     return 0
 }
@@ -705,7 +735,7 @@ function Invoke-PqArrange {
         Write-PqError $r.error $message
         return 2
     }
-    if ($r.changed) { "arrange - $($r.moved) rows moved"; Write-PqOwnerAction 'arrange' }
+    if ($r.changed) { "arrange - $(Format-PqMovedCount $r)"; Write-PqOwnerAction 'arrange' }
     else { 'arrange - no change' }
     return 0
 }
@@ -743,7 +773,7 @@ function Invoke-PqQueue {
             $keys = [string[]]@(Get-PqRepoOrder $registry | ForEach-Object { $_.key })
             $a = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
             if (-not $a.ok) { Write-PqError $a.error "arrange skipped: $($a.message)" }
-            elseif ($a.changed) { "arranged $qp - $($a.moved) rows moved" }
+            elseif ($a.changed) { "arranged $qp - $(Format-PqMovedCount $a)" }
         }
     }
     if ($NoOpen) { $qp; return 0 }
@@ -800,6 +830,57 @@ function Get-PqDryRunDependencies($Registry, $Walk) {
     catch { return [ordered]@{ weights = [ordered]@{}; edges = @{}; cycles = @(); unreadable = @(); error = $_.Exception.Message } }
 }
 
+function Format-PqDryRunOrder([string]$Order) {
+    switch ($Order) {
+        'rank' { return 'project rank order' }
+        'list' { return 'queue list order' }
+        default { return $Order }
+    }
+}
+
+function Format-PqDryRunFill([string]$Fill) {
+    switch ($Fill) {
+        'depth'   { return 'top project first' }
+        'breadth' { return 'spread across projects' }
+        default   { return $Fill }
+    }
+}
+
+function Format-PqDryRunRule([string]$Rule) {
+    switch ($Rule) {
+        'queueFile'   { return 'from queue file' }
+        'repoRank'    { return 'by project rank' }
+        'blockerLift' { return 'lifted blocker' }
+        default       { return $Rule }
+    }
+}
+
+function Format-PqDryRunWhy([string]$Why) {
+    if ($Why -cmatch '^notOffered:(.+)$') { return "not ready ($($Matches[1]))" }
+    switch ($Why) {
+        'laterRepoRank' { return 'waiting behind a higher-ranked project' }
+        'laterRow'      { return 'lower in the queue list' }
+        'lowerPackage'  { return 'in a later package' }
+        'lowerPriority' { return 'lower ticket priority' }
+        'fillCap'       { return 'project worker cap reached' }
+        'slotsFull'     { return 'all worker slots full' }
+        default         { return $Why }
+    }
+}
+
+function Format-PqDryRunSkip([string]$Why) {
+    switch ($Why) {
+        'disabled'     { return 'disabled in registry' }
+        'hold'         { return 'on hold in registry' }
+        'heldByQueue'  { return "paused under 'hold' in PORTFOLIO_QUEUE.md" }
+        'stopped'      { return 'stopped by queue stop file' }
+        'occupied'     { return 'worker already running' }
+        'noCandidate'  { return 'no ready tickets' }
+        'pickerFailed' { return 'could not read project queue' }
+        default        { return $Why }
+    }
+}
+
 function Invoke-PqDryRun {
     # Read-only: no log, no root, no registry write, no temp file; the picker runs -NoDrift without its claim switch.
     $read = Get-PqRegistryOrFail
@@ -809,7 +890,7 @@ function Invoke-PqDryRun {
     $n = if ($Slots -ge 0) { $Slots } else { [int]$registry.maxWorkers }
     if ($enabled.Count -eq 0) {
         if ($Json) { ConvertTo-Json -InputObject ([ordered]@{ candidates = @(); plan = @(); skipped = @(); excluded = [ordered]@{}; fill = $registry.fill; order = (Get-PqQueueOrder $registry); walk = @() }) -Depth 16 }
-        else { "pq dry-run: order=$(Get-PqQueueOrder $registry) fill=$($registry.fill) slots=$n enabled=0 candidates=0"; 'no enabled repositories' }
+        else { "pq dry-run: $(Format-PqDryRunOrder (Get-PqQueueOrder $registry)), $(Format-PqDryRunFill ([string]$registry.fill)) | slots $n | enabled 0 | candidates 0"; 'no enabled repositories' }
         return 0
     }
     $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -822,16 +903,16 @@ function Invoke-PqDryRun {
                 lifts = @($rank.lifts); thrashHeld = @($rank.thrashHeld); order = $rank.order; walk = @($rank.walk); deps = $deps }) -Depth 16
         return 0
     }
-    "pq dry-run: order=$($rank.order) fill=$($rank.fill) slots=$n enabled=$($enabled.Count) candidates=$(@($rank.candidates).Count)"
+    "pq dry-run: $(Format-PqDryRunOrder ([string]$rank.order)), $(Format-PqDryRunFill ([string]$rank.fill)) | slots $n | enabled $($enabled.Count) | candidates $(@($rank.candidates).Count)"
     $i = 0
     foreach ($c in @($rank.candidates)) {
         $i++
-        '{0,2}. {1}:{2}  rule={3}  pri={4}  {5}  {6}' -f $i, $c.repo, $c.id, $c.rule, $c.priority, $c.status, (ConvertTo-PqCut ([string]$c.title) 80)
+        '{0,2}. {1}:{2}  pri {3}  {4}  ({5})  {6}' -f $i, $c.repo, $c.id, $c.priority, $c.status, (Format-PqDryRunRule ([string]$c.rule)), (ConvertTo-PqCut ([string]$c.title) 80)
         if ($c.Contains('liftedFor')) { "      root of the chain behind $($c.liftedFor) - worked first (rule 52, the lift)" }
-        if ($i -le 3) { foreach ($a in @($c.alt)) { "      alt $($a.repo):$($a.id) - $($a.why)" } }
+        if ($i -le 3) { foreach ($a in @($c.alt)) { "      next up: $($a.repo):$($a.id) - $(Format-PqDryRunWhy ([string]$a.why))" } }
     }
     foreach ($p in @($rank.plan)) { "slot $($p.slot): $($p.repo):$($p.id)" }
-    foreach ($s in @($rank.skipped)) { "skip $($s.repo) - $($s.why)" }
+    foreach ($s in @($rank.skipped)) { "skip $($s.repo) - $(Format-PqDryRunSkip ([string]$s.why))" }
     foreach ($th in @($rank.thrashHeld)) { "held $($th.key) - $($th.passes) offers of the last $($script:PqOfferHours) h advanced nothing (ticket.thrash); an edit of its spec lifts it" }
     foreach ($l in @($rank.lifts)) {
         "lift $($l.blocked) -> root $($l.root) ($($l.status)): " + $(if ($l.offered) { 'offered in its place' } else { "not worked ($($l.why))" })
@@ -1114,8 +1195,8 @@ function Invoke-PqStatus {
             $snapsNext = @{}
             $liftMemoNext = @{}
             # The lift of the root of a blocker chain (TASK-FLOW 0.38 section 16) shows here as it will happen in the loop.
-            $liftNext = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regNext -Refusal $refusal -Memo $liftMemoNext -Snapshots $snapsNext }.GetNewClosure()
-            $rank = Get-PqNextRank -Registry $reg -HarnessRoot $harness -Slots 1 -StopAfter 1 -HeadLift $liftNext -HeadFilter ({ param($k, $i) Get-PqXrepoBlock -Registry $regNext -RepoKey $k -TicketId $i -Snapshots $snapsNext }.GetNewClosure()) -RankSnapshots $snapsNext
+            $liftNext = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regNext -Refusal $refusal -Memo $liftMemoNext -Snapshots $snapsNext }
+            $rank = Get-PqNextRank -Registry $reg -HarnessRoot $harness -Slots 1 -StopAfter 1 -HeadLift $liftNext -HeadFilter { param($k, $i) Get-PqXrepoBlock -Registry $regNext -RepoKey $k -TicketId $i -Snapshots $snapsNext } -RankSnapshots $snapsNext
             if (@($rank.candidates).Count -gt 0) {
                 $nextCandidate = [ordered]@{
                     repo = [string]$rank.candidates[0].repo
@@ -1305,8 +1386,21 @@ function Invoke-PqStatus {
     if ($caEnabled -or [int]$caSum.pending -gt 0 -or [int]$caSum.skipped -gt 0 -or [int]$caSum.capped -gt 0) {
         "Cross-audit: $(if ($caEnabled) { 'on' } else { 'off' }) | pending $($caSum.pending), skipped $($caSum.skipped) (noQualifyingReviewer $($caSum.skippedNoReviewer), auditFailed $($caSum.skippedFailed)), capped $($caSum.capped)"
     }
-    $inboxFragment = if ($drain -and $drain.present) { "; inbox: $($drain.new) new, $($drain.filedWaiting) filed waiting, oldest $($drain.oldestAge)" } else { '' }
-    "waiting for you: questions $($waiting.questions), tests $($waiting.tests), outside $($waiting.outside), chain $($waiting.chain), unbuilt $($waiting.unbuilt)$inboxFragment -> pq inbox"
+    # CANONR-0641: the machine-wide phone spool (S0047). Only the machine's own portfolio shows it - against an
+    # overridden SZA_PORTFOLIO_ROOT the default spool belongs to the real portfolio, not the one on screen -
+    # while a caller-set SZA_INBOX_ROOT (tests, drain tooling) is part of the inspected world and stays visible.
+    # The '-> pq inbox' pointer stays on the portfolio counts: pq inbox never lists phone-spool tickets.
+    $spoolIsCallers = -not [string]::IsNullOrWhiteSpace($env:SZA_INBOX_ROOT)
+    $portfolioIsMachinesOwn = [string]::IsNullOrWhiteSpace($env:SZA_PORTFOLIO_ROOT)
+    $inboxFragment = if ($drain -and $drain.present -and ($spoolIsCallers -or $portfolioIsMachinesOwn)) {
+        "; phone inbox: $($drain.new) new, $($drain.filedWaiting) filed waiting, oldest $($drain.oldestAge)"
+    } else { '' }
+    $qApprovals = if ($waiting.Contains('approvals')) { [int]$waiting.approvals } else { 0 }
+    $qPart = if ($qApprovals -gt 0) {
+        $aw = if ($qApprovals -eq 1) { 'pending approval' } else { 'pending approvals' }
+        "questions $($waiting.questions) (incl. $qApprovals $aw)"
+    } else { "questions $($waiting.questions)" }
+    "waiting for you: $qPart, tests $($waiting.tests), outside $($waiting.outside), chain $($waiting.chain), unbuilt $($waiting.unbuilt) -> pq inbox$inboxFragment"
     return 0
 }
 
@@ -1321,7 +1415,12 @@ function Invoke-PqInbox {
     }
     foreach ($label in $inbox.kinds.Keys) {
         $k = $inbox.kinds[$label]
-        '{0,-8} {1,4}  oldest {2,-6}  clear: {3}' -f $label, $k['count'], $k.oldestAge, $k.clear
+        $apprPart = ''
+        if ($label -ceq 'questions' -and $k.Contains('approvals') -and [int]$k['approvals'] -gt 0) {
+            $aw = if ([int]$k['approvals'] -eq 1) { 'pending approval' } else { 'pending approvals' }
+            $apprPart = "  (incl. $($k['approvals']) $aw)"
+        }
+        '{0,-10} {1,4}  oldest {2,-6}{3}  clear: {4}' -f $label, $k['count'], $k.oldestAge, $apprPart, $k.clear
         if ($label -ceq 'chain') {
             foreach ($r in @($k.roots)) {
                 $parts = @()
@@ -1337,7 +1436,7 @@ function Invoke-PqInbox {
         }
     }
     $st = $inbox['stalled']
-    '{0,-8} {1,4}  oldest {2,-6}  clear: {3}' -f 'stalled', $st['count'], $st['oldestAge'], $st['clear']
+    '{0,-10} {1,4}  oldest {2,-6}  clear: {3}' -f 'stalled', $st['count'], $st['oldestAge'], $st['clear']
     foreach ($t in @($st['tickets'])) { '  {0}:{1}  idle {2}, {3}  age {4}' -f $t.repo, $t.id, $t.idle, $t.outcome, $t.age }
     foreach ($s in @($inbox.skipped)) { [Console]::Error.WriteLine("pq inbox: skipped $s") }
     "pq inbox: {0} waiting across {1} project(s)" -f $inbox.total, $inbox.projects
@@ -1401,12 +1500,12 @@ function Invoke-PqLog {
 
 function Format-PqShare($Stats) {
     if ($Stats.Contains('note')) { return "n=$($Stats.n) - $($Stats.note)" }
-    return ('n={0} moved {1}% ok {2}% minutes p50 {3} p90 {4}' -f $Stats.n, $Stats.movedShare, $Stats.okShare, $Stats.minutesP50, $Stats.minutesP90)
+    return [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'n={0} moved {1}% ok {2}% minutes p50 {3} p90 {4}', [object[]]@($Stats.n, $Stats.movedShare, $Stats.okShare, $Stats.minutesP50, $Stats.minutesP90))
 }
 
 function Format-PqFinding($F) {
     $ev = if (@($F.evidence).Count -gt 0) { '  evidence: ' + (@($F.evidence) -join ' ') } else { '' }
-    return ('{0} [{1}] -> {2}: {3} (value {4}, threshold {5}){6}' -f $F.fid, $F.severity, $F.target, $F.text, $F.value, $F.threshold, $ev)
+    return [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0} [{1}] -> {2}: {3} (value {4}, threshold {5}){6}', [object[]]@($F.fid, $F.severity, $F.target, $F.text, $F.value, $F.threshold, $ev))
 }
 
 function Invoke-PqReport {
@@ -1469,8 +1568,8 @@ function Invoke-PqReport {
         # Nothing recorded and nothing priced print as unknown, never as a zero.
         $fmtUsage = { param($t)
             if ($t.withUsage -eq 0) { return "usage unknown (no usage recorded)" }
-            $cost = if ($t.priced -gt 0) { "list-price estimate `${0} over {1} priced pass(es)" -f $t.costUsd, $t.priced } else { 'list-price estimate unknown' }
-            "tokens in {0} out {1} cache read {2} write {3}  {4}; no usage {5}, incomplete {6}, unpriced {7}" -f $t.input, $t.output, $t.cacheRead, $t.cacheWrite, $cost, ($t.passes - $t.withUsage), $t.incomplete, $t.unpriced }
+            $cost = if ($t.priced -gt 0) { [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'list-price estimate ${0:0.00} over {1} priced pass(es)', [object[]]@($t.costUsd, $t.priced)) } else { 'list-price estimate unknown' }
+            [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'tokens in {0} out {1} cache read {2} write {3}  {4}; no usage {5}, incomplete {6}, unpriced {7}', [object[]]@($t.input, $t.output, $t.cacheRead, $t.cacheWrite, $cost, ($t.passes - $t.withUsage), $t.incomplete, $t.unpriced)) }
         'usage (an estimate at list price, not an invoice): ' + (& $fmtUsage $ut)
         foreach ($split in @(@('repository', $r.usage.byRepo), @('model', $r.usage.byModel), @('outcome', $r.usage.byOutcome))) {
             "  by $($split[0]):"
@@ -1503,7 +1602,7 @@ function Invoke-PqReport {
         $slowest = @($ct.slowest)
         "ticket commands: $($ct.totalCalls) call(s), slowest $($slowest.Count):"
         foreach ($s in $slowest) {
-            "  {0,-22} avg {1} ms  p90 {2} ms  (n={3}, total {4} s)" -f $s.cmd, $s.avgMs, $s.p90Ms, $s.count, $s.totalSec
+            [string]::Format([Globalization.CultureInfo]::InvariantCulture, '  {0,-22} avg {1} ms  p90 {2} ms  (n={3}, total {4} s)', [object[]]@($s.cmd, $s.avgMs, $s.p90Ms, $s.count, $s.totalSec))
         }
     }
     if (@($r.findings).Count -eq 0) { 'findings: none' }

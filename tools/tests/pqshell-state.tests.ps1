@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Regression cases for PQShell efficiency, caching, lifecycle, and operability contracts (CANONR-0260).
@@ -17,9 +17,24 @@
          OnFormClosed, every UI Await checks IsDisposed, and Light palette StatusWarning meets WCAG AA (>= 4.5:1)
       5  layout, keyboard, pass outcomes, provider compaction, inbox unaccepted/stalled, formerIds, shared
          bare-ticket steering, FormDoctor line tokens, and project/worker context menus
-      6  SZA_DELIVERY_ROOT portability in gui/build.ps1 and gui/install-gui-shortcut.ps1 (-DryRun)
+      6  SZA_DELIVERY_ROOT portability in gui/build.ps1 and gui/install-gui-shortcut.ps1 (-DryRun in-process)
       7  FormProviderRoutes edits the 0-100 scale: escalate by ranges 0-100 (default 20), Apply writes gradeScale 100,
          and no text of the two forms still names the 0-9 scale
+      8  FormProviders keeps full lblInfo height without clipping or overlap and clears stale lblMsg on valid check
+         or reorder (CANONR-0639)
+      9  FormProviderRoutes and FormProviders novice copy, plain weekly reasons and neutral styling, row/column
+         validation, selectable/copyable missing-CLI install hint, and two-dot Providers.. button (CANONR-0640)
+      10 zero GetNewClosure() on Get-PqXrepoBlock/Get-PqLiftTarget in loop.ps1/pq.ps1, and PqCli/MainForm ANSI suppression and stripping (CANONR-0647; live -EncodedCommand subprocess check lives in pqshell-cli-e2e.tests.ps1)
+      11 MainForm initial splitter sizes and proportional first-launch defaults, wrapping FlowLayoutPanel toolbars
+         for pnlLeftHeader and pnlSteer, SurfaceSunken header theme, and unclipped primary column widths (CANONR-0648)
+      12 Dark TextDisabled contrast, owner-drawn TabControl, btnTheme banner styling/sizing, and ClassifyPassOutcome precedence
+      13 Main window novice copy, consistent two-dot ellipses, calm loading cues, InvariantCulture passes, and F1 HTML guide fallback (CANONR-0650)
+      14 FormRegister stale error clearing with in-flight guard, expanded multi-line lblMsg bounds, and ThemeService bordered ComboBox hook (CANONR-0651)
+      15 FormDoctor pre-sized docked bottom bar keeping Close visible, separate calm copy confirmation label preserving verdict badge across copy and theme switches, and WCAG AA dark-console line colors (CANONR-0653)
+      16 FormRegister novice copy, permission descriptions with default warning, plain error guidance, and stacked layout (CANONR-0652)
+      17 FormDoctor plain title/summary/two-dot waiting cues, FormReportView dedicated readable dialog with severity colors and plain-language finding guidance, and MainForm Report/Problems wiring + Pause/Ready banner copy (CANONR-0655)
+      18 MainForm Queue single-click steering, forced walk refresh after steering actions with in-flight coalescing, widened txtSteer, default-width column visibility with Actions placement and WorkingArea clamp, and Projects selection + Hold/Release target clarity (CANONR-0657)
+      19 PQShell Pin Top project-rank notice, DryRunPreview dialog scrolled to top, project Actions menu separator/terminal wording/two-dot punctuation, Held unselected/selected WCAG AA amber highlight, and calm post-release sync message (CANONR-0658)
 #>
 [CmdletBinding()]
 param(
@@ -122,7 +137,6 @@ try {
         $env:SZA_PORTFOLIO_ROOT = $pqScratch
 
         . (Join-Path $pqLib 'paths.ps1')
-        . (Join-Path $pqLib 'registry.ps1')
         . (Join-Path $pqLib 'loop.ps1')
         . (Join-Path $pqLib 'stop.ps1')
 
@@ -205,7 +219,7 @@ try {
     }
 
     Run-Case '4. ThemeChanged unsubscription, IsDisposed async guards, and Light StatusWarning WCAG AA contrast' {
-        $formFiles = @('MainForm.vb', 'FormAbout.vb', 'FormDoctor.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb')
+        $formFiles = @('MainForm.vb', 'FormAbout.vb', 'FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb')
         foreach ($fn in $formFiles) {
             $content = Get-Content -LiteralPath (Join-Path $guiSrc $fn) -Raw
             Assert-That ($content -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') "$fn still subscribes an anonymous lambda to ThemeService.ThemeChanged"
@@ -214,7 +228,7 @@ try {
             Assert-That ($adds -eq 1 -and $rems -eq 1) "$fn must have 1 AddHandler and 1 RemoveHandler for ThemeChanged (found add=$adds remove=$rems)"
         }
 
-        foreach ($asyncForm in @('FormDoctor.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'MainForm.vb', 'MainForm.Releases.vb')) {
+        foreach ($asyncForm in @('FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'MainForm.vb', 'MainForm.Releases.vb')) {
             $lines = Get-Content -LiteralPath (Join-Path $guiSrc $asyncForm)
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -match 'Await\s+PqCli\.') {
@@ -266,11 +280,11 @@ try {
                      $psVb.Contains('ReleaseMarkerCache') -and
                      $psVb.Contains('r.CurrentRelease = GetCurrentRelease(r.Path)')) `
             'PortfolioState must cache and populate RepoInfo.CurrentRelease from current-next-release'
-        Assert-That ($mfVb.Contains('AddTextColumn(dgvRepos, "colRelease", "Rel"') -and
+        Assert-That ($mfVb.Contains('AddTextColumn(dgvRepos, "colRelease", "Release"') -and
                      $mfVb.Contains('row.Cells("colRelease")') -and
-                     $mrVb.Contains('AddTextColumn(_dgvReleases, "colRelNum", "Rel"') -and
+                     $mrVb.Contains('AddTextColumn(_dgvReleases, "colRelNum", "Release"') -and
                      $mrVb.Contains('row.Cells("colRelNum")')) `
-            'MainForm and MainForm.Releases must display the Rel column beside Project'
+            'MainForm and MainForm.Releases must display the Release column beside Project'
     }
 
     Run-Case '6. gui/build.ps1 and install-gui-shortcut.ps1 honour SZA_DELIVERY_ROOT' {
@@ -286,8 +300,9 @@ try {
         [IO.File]::WriteAllBytes($fakeExe, [byte[]](0x4D, 0x5A))
 
         $env:SZA_DELIVERY_ROOT = $customDeploy
-        $out = @(& pwsh -NoProfile -File $shortcutPs1Path -DryRun 2>&1 | ForEach-Object { "$_" })
-        $code = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        $out = @(& $shortcutPs1Path -DryRun *>&1 | ForEach-Object { "$_" })
+        $code = if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }
         Assert-That ($code -eq 0) "install-gui-shortcut.ps1 -DryRun exited $code ($($out -join ' '))"
         $expectedTarget = [IO.Path]::GetFullPath($fakeExe)
         Assert-That (($out -join "`n").Contains("-> $expectedTarget")) "Expected dry-run shortcut target '$expectedTarget', got: $($out -join ' | ')"
@@ -303,6 +318,812 @@ try {
         foreach ($pair in @(@('FormProviderRoutes.vb', $prVb), @('FormNewSpec.vb', $nsVb))) {
             Assert-That ($pair[1] -cnotmatch '0-9\)|grade 0\.\.9|numeric 0\.\.9') "$($pair[0]) still names the 0-9 scale"
         }
+    }
+
+    Run-Case '8. FormProviders fits 3-line lblInfo without overlap and clears stale lblMsg on check or reorder' {
+        $pvVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProviders.vb') -Raw
+        $mClient = [regex]::Match($pvVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
+        $mInfo = [regex]::Match($pvVb, 'Dim lblInfo As New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mList = [regex]::Match($pvVb, 'lstProviders = New CheckedListBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mUp = [regex]::Match($pvVb, 'btnUp = New Button With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)')
+        $mMsg = [regex]::Match($pvVb, 'lblMsg = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mClose = [regex]::Match($pvVb, 'btnClose = New Button With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        Assert-That ($mClient.Success -and $mInfo.Success -and $mList.Success -and $mUp.Success -and $mMsg.Success -and $mClose.Success) `
+            'Could not parse FormProviders layout bounds'
+        $clientH = [int]$mClient.Groups[2].Value
+        $infoY = [int]$mInfo.Groups[1].Value; $infoH = [int]$mInfo.Groups[2].Value
+        $listY = [int]$mList.Groups[1].Value; $listH = [int]$mList.Groups[2].Value
+        $upY = [int]$mUp.Groups[1].Value
+        $msgY = [int]$mMsg.Groups[1].Value; $msgH = [int]$mMsg.Groups[2].Value
+        $closeY = [int]$mClose.Groups[1].Value; $closeH = [int]$mClose.Groups[2].Value
+        Assert-That ($infoH -ge 60) "FormProviders lblInfo height $infoH is too short for 3 lines plus headroom (expected >= 60)"
+        Assert-That ($listY -ge ($infoY + $infoH + 8) -and $upY -ge ($infoY + $infoH + 8)) 'lstProviders/btnUp overlap or crowd lblInfo'
+        Assert-That ($msgY -ge ($listY + $listH + 8) -and $closeY -ge ($msgY + $msgH + 4) -and ($closeY + $closeH) -le $clientH) `
+            'FormProviders vertical layout overlaps or overflows ClientSize'
+        $mItemCheck = [regex]::Match($pvVb, 'Private Sub LstProviders_ItemCheck[\s\S]*?End Sub')
+        $mMove = [regex]::Match($pvVb, 'Private Sub MoveSelected[\s\S]*?End Sub')
+        Assert-That ($mItemCheck.Success -and $mMove.Success) 'Could not locate LstProviders_ItemCheck or MoveSelected'
+        Assert-That ($mItemCheck.Value -match 'ElseIf row IsNot Nothing AndAlso e\.NewValue = CheckState\.Checked Then\s+lblMsg\.Text = ""') `
+            'LstProviders_ItemCheck must clear lblMsg.Text when checking a valid provider'
+        Assert-That ($mMove.Value -match '_loading = False\s+lblMsg\.Text = ""') `
+            'MoveSelected must clear lblMsg.Text after reordering'
+    }
+
+    Run-Case '9. FormProviderRoutes and FormProviders novice copy, validation, copyable install hint, and Providers.. ellipsis' {
+        $prVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProviderRoutes.vb') -Raw
+        $pvVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProviders.vb') -Raw
+
+        # Weekly Claude limit: plain reason mapping and neutral styling (never Accent blue)
+        Assert-That ($prVb.Contains('Function FormatWeeklyUnreadReason(')) 'FormProviderRoutes must define FormatWeeklyUnreadReason'
+        foreach ($code in @('noEvent', 'noWeeklyWindow', 'unreadable', 'noCli', 'timeout', 'launchFailed', 'probing')) {
+            Assert-That ($prVb.Contains("Case `"$code`"")) "FormatWeeklyUnreadReason missing case for '$code'"
+        }
+        Assert-That (-not $prVb.Contains('lblWeekly.ForeColor = ThemeService.Palette.Accent')) 'lblWeekly must not use link-like Accent color'
+        Assert-That (-not $prVb.Contains('not read ({GetStr(root, "why")})')) 'lblWeekly must not display raw internal reason codes'
+        Assert-That ($prVb.Contains('ApplyWeeklyColor()') -and $prVb.Contains('ThemeService.Palette.TextMuted')) 'lblWeekly must apply neutral status styling'
+
+        # Client-side row/provider/column validation before Apply
+        Assert-That ($prVb.Contains('Private Function ValidateTables() As String') -and
+                     $prVb.Contains('dgvRoutes.EndEdit()') -and $prVb.Contains('dgvRaters.EndEdit()') -and
+                     $prVb.Contains('Row {rowNum} ({agent}), Max grade: enter a whole number from 0 to 100.')) `
+            'FormProviderRoutes must validate tables client-side with visible row, provider, and column names'
+
+        # Helper labels free of raw config keys and unexplained ultracode; wire format preserved
+        $mLblRoutes = [regex]::Match($prVb, 'Dim lblRoutes As New Label With \{[\s\S]*?\.Text = "([^"]+)"')
+        $mLblRaters = [regex]::Match($prVb, 'Dim lblRaters As New Label With \{[\s\S]*?\.Text = "([^"]+)"')
+        Assert-That ($mLblRoutes.Success -and $mLblRaters.Success) 'Could not parse lblRoutes/lblRaters text'
+        Assert-That ($mLblRoutes.Groups[1].Value -notmatch 'ultracode') 'lblRoutes must not expose unexplained internal mode name ultracode'
+        Assert-That ($mLblRaters.Groups[1].Value -notmatch 'argsTemplate|\benv\b') 'lblRaters must not expose raw config keys argsTemplate or env'
+        Assert-That ($prVb.Contains('Private Const ParallelWireValue As String = "ultracode"')) 'FormProviderRoutes must preserve ultracode wire value'
+
+        # Model Providers: selectable/copyable install hint area without overlap
+        Assert-That ($pvVb.Contains('txtInstallHint = New TextBox With {') -and
+                     $pvVb.Contains('.ReadOnly = True,') -and $pvVb.Contains('.Multiline = True,') -and
+                     $pvVb.Contains('btnCopyInstall = New Button With {') -and
+                     $pvVb.Contains('Clipboard.SetText(text)') -and
+                     $pvVb.Contains('Function ExtractInstallHint(') -and
+                     $pvVb.Contains('AddHandler lstProviders.SelectedIndexChanged')) `
+            'FormProviders must provide a selectable/copyable install hint box and Copy button synced with selection'
+        $mList = [regex]::Match($pvVb, 'lstProviders = New CheckedListBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mInstLbl = [regex]::Match($pvVb, 'lblInstallHint = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mInstTxt = [regex]::Match($pvVb, 'txtInstallHint = New TextBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mMsg = [regex]::Match($pvVb, 'lblMsg = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)')
+        Assert-That ($mList.Success -and $mInstLbl.Success -and $mInstTxt.Success -and $mMsg.Success) 'Could not parse FormProviders install hint bounds'
+        $listBottom = [int]$mList.Groups[1].Value + [int]$mList.Groups[2].Value
+        $instLblY = [int]$mInstLbl.Groups[1].Value; $instLblBottom = $instLblY + [int]$mInstLbl.Groups[2].Value
+        $instTxtY = [int]$mInstTxt.Groups[1].Value; $instTxtBottom = $instTxtY + [int]$mInstTxt.Groups[2].Value
+        $msgY = [int]$mMsg.Groups[1].Value
+        Assert-That ($instLblY -ge ($listBottom + 6) -and $instTxtY -ge $instLblBottom -and $msgY -ge ($instTxtBottom + 6)) `
+            'FormProviders install hint area overlaps lstProviders or lblMsg'
+
+        # MainForm toolbar button two-dot ellipsis alignment
+        Assert-That ($mdVb.Contains('Me.btnProviders.Text = "🔀 Pro&viders.."') -and -not $mdVb.Contains('Pro&viders...')) `
+            'MainForm.Designer.vb btnProviders must use two-dot ellipsis (Pro&viders..)'
+    }
+
+    Run-Case '10. pq dry-run -All -Json via -EncodedCommand + & and PQShell ANSI suppression/stripping' {
+        $loopPs = Get-Content -LiteralPath (Join-Path $pqLib 'loop.ps1') -Raw
+        $pqPs = Get-Content -LiteralPath (Join-Path $harnessRoot 'portfolio\pq.ps1') -Raw
+        Assert-That ($loopPs -notmatch 'Get-Pq(?:XrepoBlock|LiftTarget)[^\r\n]*GetNewClosure') 'loop.ps1 must not wrap Get-PqXrepoBlock/Get-PqLiftTarget in GetNewClosure()'
+        Assert-That ($pqPs -notmatch 'Get-Pq(?:XrepoBlock|LiftTarget)[^\r\n]*GetNewClosure') 'pq.ps1 must not wrap Get-PqXrepoBlock/Get-PqLiftTarget in GetNewClosure()'
+
+        # PqCli.vb & MainForm.vb ANSI suppression and stripping
+        Assert-That ($cliVb.Contains("`$PSStyle.OutputRendering = 'PlainText'")) 'PqCli.BuildEncodedCommand must set $PSStyle.OutputRendering = PlainText'
+        Assert-That ($cliVb.Contains('psi.Environment("NO_COLOR") = "1"')) 'PqCli.RunScriptSilentAsync must set NO_COLOR=1'
+        Assert-That ($cliVb.Contains('Public Shared Function StripAnsi(text As String) As String') -and
+                     $cliVb.Contains('res.Output = StripAnsi(Await outTask)') -and
+                     $cliVb.Contains('res.ErrorOutput = StripAnsi(Await errTask)')) `
+            'PqCli must define StripAnsi and apply it to Output and ErrorOutput'
+        Assert-That ($mfVb.Contains('Dim clean = PqCli.StripAnsi(msg)')) 'MainForm.LogConsole must strip ANSI before writing to txtConsole'
+
+        $mRegex = [regex]::Match($cliVb, 'Private Shared ReadOnly AnsiEscapeRegex As New Regex\("([^"]+)", RegexOptions\.Compiled\)')
+        Assert-That $mRegex.Success 'Could not extract AnsiEscapeRegex pattern from PqCli.vb'
+        $ansiPat = $mRegex.Groups[1].Value
+        $sample = "$([char]27)[36;1m$([char]27)[31;1mpq: Failed$([char]27)[0m $([char]27)]0;win$([char]7)plain"
+        $stripped = [regex]::Replace($sample, $ansiPat, '')
+        Assert-That ($stripped -ceq 'pq: Failed plain') "StripAnsi pattern left unexpected text: '$stripped'"
+
+        # End-to-end -EncodedCommand + & pq.ps1 dry-run -All -Json subprocess check lives in tools/tests/pqshell-cli-e2e.tests.ps1.
+    }
+
+    Run-Case '11. MainForm first-launch splitter ratios, wrapping left toolbars, header theme, and readable column widths' {
+        # Designer: explicit SplitContainer sizes before EndInit and wrapping FlowLayoutPanel toolbars
+        Assert-That ($mdVb -match 'Me\.splitMain\.Size\s*=\s*New Size\(1600,\s*560\)' -and
+                     $mdVb -match 'Me\.splitMain\.SplitterDistance\s*=\s*896') `
+            'MainForm.Designer.vb must set splitMain.Size before EndInit and SplitterDistance >= 660'
+        Assert-That ($mdVb -match 'Me\.splitRightMonitor\.Size\s*=\s*New Size\(699,\s*560\)' -and
+                     $mdVb -match 'Me\.splitRightMonitor\.SplitterDistance\s*=\s*160') `
+            'MainForm.Designer.vb must set splitRightMonitor.Size before EndInit and SplitterDistance <= 180'
+        Assert-That ($mdVb.Contains('Friend pnlLeftHeader As FlowLayoutPanel') -and
+                     $mdVb.Contains('Me.pnlLeftHeader = New FlowLayoutPanel()') -and
+                     $mdVb.Contains('Me.pnlLeftHeader.AutoSize = True') -and
+                     $mdVb.Contains('Me.pnlLeftHeader.WrapContents = True')) `
+            'pnlLeftHeader must be a wrapping AutoSize FlowLayoutPanel'
+        Assert-That ($mdVb.Contains('Friend pnlSteer As FlowLayoutPanel') -and
+                     $mdVb.Contains('Me.pnlSteer = New FlowLayoutPanel()') -and
+                     $mdVb.Contains('Me.pnlSteer.AutoSize = True') -and
+                     $mdVb.Contains('Me.pnlSteer.WrapContents = True')) `
+            'pnlSteer must be a wrapping AutoSize FlowLayoutPanel'
+        foreach ($btn in @('btnArrange', 'btnDryRun', 'btnOpenQueue')) {
+            Assert-That (-not $mdVb.Contains("Me.$btn.Dock = DockStyle.Right")) "Me.$btn must not use DockStyle.Right inside FlowLayoutPanel"
+        }
+        foreach ($ctrl in @('lblSteer', 'txtSteer', 'btnPin', 'btnRunNow', 'btnHold', 'btnRelease', 'btnUp', 'btnDown')) {
+            Assert-That ($mdVb -notmatch "Me\.$ctrl\.Location\s*=\s*New Point\(") "Me.$ctrl must not use fixed pixel Location inside FlowLayoutPanel"
+        }
+
+        # MainForm.vb: proportional first-launch defaults when ui-state.json has no saved distances
+        $mMainRatio = [regex]::Match($mfVb, 'Private Const DefaultMainSplitterRatio As Double = ([0-9.]+)')
+        $mMonRatio = [regex]::Match($mfVb, 'Private Const DefaultMonitorSplitterRatio As Double = ([0-9.]+)')
+        Assert-That ($mMainRatio.Success -and $mMonRatio.Success) 'MainForm.vb must define DefaultMainSplitterRatio and DefaultMonitorSplitterRatio'
+        $mainRatio = [double]$mMainRatio.Groups[1].Value
+        $monRatio = [double]$mMonRatio.Groups[1].Value
+        Assert-That ($mainRatio -ge 0.52 -and $mainRatio -le 0.65) "DefaultMainSplitterRatio $mainRatio must be in [0.52, 0.65]"
+        Assert-That ($monRatio -ge 0.25 -and $monRatio -le 0.45) "DefaultMonitorSplitterRatio $monRatio must be in [0.25, 0.45]"
+        Assert-That ($mfVb.Contains('Dim defaultMain = CInt(Math.Round(splitMain.Width * DefaultMainSplitterRatio))') -and
+                     $mfVb.Contains('state.MainSplitterDistance.Value, defaultMain)') -and
+                     $mfVb.Contains('Dim defaultMon = CInt(Math.Round(splitRightMonitor.Height * DefaultMonitorSplitterRatio))') -and
+                     $mfVb.Contains('state.MonitorSplitterDistance.Value, defaultMon)')) `
+            'ApplySplitterConstraintsAndState must use proportional first-launch defaults instead of early splitMain/splitRightMonitor distances'
+
+        # ThemeService.vb: pnlLeftHeader FlowLayoutPanel retains SurfaceSunken
+        Assert-That ($tsVb -match 'ElseIf TypeOf ctrl Is FlowLayoutPanel Then[\s\S]{0,400}ctrl\.Name\.StartsWith\("pnlLeftHeader"\)[\s\S]{0,120}ctrl\.BackColor = p\.SurfaceSunken') `
+            'ThemeService must style FlowLayoutPanel pnlLeftHeader with SurfaceSunken'
+
+        # Primary grid column widths avoid mid-word clipping at default window size
+        $mTicketW = [regex]::Match($mfVb, 'AddTextColumn\(dgvPasses,\s*"colPassTicket",\s*"Ticket",\s*(\d+)(?:\s*,|\))')
+        $mStatusW = [regex]::Match($mfVb, 'AddTextColumn\(dgvPasses,\s*"colStatusMove",\s*"Status",\s*(\d+)(?:\s*,|\))')
+        $mModelW = [regex]::Match($mfVb, 'AddTextColumn\(dgvPasses,\s*"colModel",\s*"Model",\s*(\d+)(?:\s*,|\))')
+        Assert-That ($mTicketW.Success -and [int]$mTicketW.Groups[1].Value -ge 90) 'dgvPasses colPassTicket width must be >= 90'
+        Assert-That ($mStatusW.Success -and [int]$mStatusW.Groups[1].Value -ge 170) 'dgvPasses colStatusMove width must be >= 170'
+        Assert-That ($mModelW.Success -and [int]$mModelW.Groups[1].Value -ge 150) 'dgvPasses colModel width must be >= 150'
+        $mExtW = [regex]::Match($mfVb, '"colOutside",\s*"External",\s*"outside",\s*(\d+)')
+        $mVerW = [regex]::Match($mfVb, '"colUnbuilt",\s*"To Verify",\s*"unbuilt",\s*(\d+)')
+        Assert-That ($mExtW.Success -and [int]$mExtW.Groups[1].Value -ge 64 -and
+                     $mVerW.Success -and [int]$mVerW.Groups[1].Value -ge 70) `
+            'dgvRepos InboxColumns must size External (>= 64) and To Verify (>= 70) to fit headers without clipping'
+        $mRelBuildW = [regex]::Match($mrVb, 'AddTextColumn\(_dgvReleases,\s*"colRelBuild",\s*"Last build",\s*(\d+)(?:\s*,|\))')
+        $mRelChanW = [regex]::Match($mrVb, 'AddTextColumn\(_dgvReleases,\s*c\.Column,\s*c\.Header,\s*(\d+)(?:\s*,|\))')
+        Assert-That ($mRelBuildW.Success -and $mRelChanW.Success -and [int]$mRelChanW.Groups[1].Value -le 110) `
+            'MainForm.Releases channel column widths must allow GitHub and winget to display cleanly at default split'
+    }
+
+    Run-Case '12. Dark TextDisabled contrast, owner-drawn TabControl, btnTheme banner styling/sizing, and ClassifyPassOutcome precedence' {
+        # 1. Dark TextDisabled WCAG AA contrast >= 4.5:1 on ControlFace and SurfaceSunken, plus disabled button paint handler
+        $darkSection = $tsVb.Substring($tsVb.IndexOf('_darkPalette = New ThemePalette', [StringComparison]::Ordinal))
+        $mDarkDis = [regex]::Match($darkSection, '\.TextDisabled\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
+        $mDarkFace = [regex]::Match($darkSection, '\.ControlFace\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
+        $mDarkSunk = [regex]::Match($darkSection, '\.SurfaceSunken\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
+        Assert-That ($mDarkDis.Success -and $mDarkFace.Success -and $mDarkSunk.Success) 'Could not parse Dark TextDisabled/ControlFace/SurfaceSunken in ThemeService.vb'
+        $lumDis = Get-RelativeLuminance ([int]$mDarkDis.Groups[1].Value) ([int]$mDarkDis.Groups[2].Value) ([int]$mDarkDis.Groups[3].Value)
+        $lumFace = Get-RelativeLuminance ([int]$mDarkFace.Groups[1].Value) ([int]$mDarkFace.Groups[2].Value) ([int]$mDarkFace.Groups[3].Value)
+        $lumSunk = Get-RelativeLuminance ([int]$mDarkSunk.Groups[1].Value) ([int]$mDarkSunk.Groups[2].Value) ([int]$mDarkSunk.Groups[3].Value)
+        $ratioFace = ([Math]::Max($lumDis, $lumFace) + 0.05) / ([Math]::Min($lumDis, $lumFace) + 0.05)
+        $ratioSunk = ([Math]::Max($lumDis, $lumSunk) + 0.05) / ([Math]::Min($lumDis, $lumSunk) + 0.05)
+        Assert-That ($ratioFace -ge 4.5 -and $ratioSunk -ge 4.5) ("Dark TextDisabled contrast is {0:N2}:1 on ControlFace / {1:N2}:1 on SurfaceSunken (< 4.5:1)" -f $ratioFace, $ratioSunk)
+        Assert-That ($tsVb.Contains('AddHandler btn.Paint, AddressOf OnButtonPaint') -and
+                     $tsVb.Contains('RemoveHandler btn.Paint, AddressOf OnButtonPaint') -and
+                     $tsVb.Contains('Private Shared Sub OnButtonPaint(')) `
+            'ThemeService must wire idempotent OnButtonPaint to render disabled buttons with TextDisabled'
+
+        # 2. TabControl owner-draw theming
+        Assert-That ($tsVb.Contains('If TypeOf ctrl Is TabControl Then') -and
+                     $tsVb.Contains('ApplyTabControlTheme(tab, p)') -and
+                     $tsVb.Contains('tab.DrawMode = TabDrawMode.OwnerDrawFixed') -and
+                     $tsVb.Contains('AddHandler tab.DrawItem, AddressOf OnTabControlDrawItem')) `
+            'ThemeService must owner-draw TabControl headers so Dark mode active tab matches the palette'
+
+        # 3. btnTheme harmonizes with dark pnlBanner, uses plain text without emoji, and auto-sizes without clipping
+        Assert-That ($tsVb -match 'ElseIf btn\.Name = "btnTheme" Then[\s\S]{0,260}btn\.BackColor = Color\.Transparent') `
+            'ApplyButtonRank must give btnTheme a transparent banner-harmonized style'
+        Assert-That ($mdVb.Contains('Me.btnTheme.AutoSize = True') -and
+                     $mdVb.Contains('Me.btnTheme.Text = "Theme: System"') -and
+                     -not $mdVb.Contains([char]0xD83C) -and
+                     $mfVb.Contains('btnTheme.Text = $"Theme: {modeText}"')) `
+            'btnTheme must auto-size and use plain text label without broken palette emoji'
+
+        # 4. ClassifyPassOutcome evaluates warning/neutral outcomes before moved/ok fallback
+        $fnStart = $psVb.IndexOf('Public Shared Function ClassifyPassOutcome', [StringComparison]::Ordinal)
+        Assert-That ($fnStart -ge 0) 'ClassifyPassOutcome missing from PortfolioState.vb'
+        $fnEnd = $psVb.IndexOf('End Function', $fnStart, [StringComparison]::Ordinal)
+        $fnBody = $psVb.Substring($fnStart, $fnEnd - $fnStart)
+        $ceilingPos = $fnBody.IndexOf('"ceiling-hit"', [StringComparison]::Ordinal)
+        $movedPos = $fnBody.IndexOf('If moved OrElse', [StringComparison]::Ordinal)
+        Assert-That ($ceilingPos -ge 0 -and $movedPos -gt $ceilingPos) `
+            'ClassifyPassOutcome must evaluate warning/failure outcomes (ceiling-hit, timeout, halted, claim-lost) before If moved OrElse'
+    }
+
+    Run-Case '13. Main window novice copy, two-dot ellipses, calm loading cues, InvariantCulture passes, and HTML guide fallback (CANONR-0650)' {
+        $grPath = Join-Path $guiSrc 'GuideRenderer.vb'
+        Assert-That (Test-Path -LiteralPath $grPath) 'GuideRenderer.vb is missing'
+        $grVb = Get-Content -LiteralPath $grPath -Raw
+        $abVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormAbout.vb') -Raw
+
+        # 1. Plain section headings and bottom status strip with raw filenames/paths in tooltips
+        Assert-That ($mdVb.Contains('Me.lblWorkers.Text = "Active Workers"') -and
+                     -not $mdVb.Contains('Active Workers (run/worker-*.json)') -and
+                     $mdVb.Contains('Me.lblPasses.Text = "Recent Passes"') -and
+                     -not $mdVb.Contains('Recent Passes (runs.jsonl)') -and
+                     $mdVb.Contains('Me.lblPqPath.Text = "Portfolio paths (hover)"')) `
+            'MainForm.Designer.vb must show plain Active Workers, Recent Passes, and Portfolio paths (hover) labels'
+        Assert-That ($mdVb.Contains('run/worker-*.json') -and $mdVb.Contains('runs.jsonl') -and
+                     $mfVb.Contains('tipMain.SetToolTip(lblPqPath,') -and
+                     -not $mfVb.Contains('lblPqPath.Text = $"Script: {PqCli.PqScriptPath}')) `
+            'Raw filenames and full paths must live in tooltips, not visible heading or status-strip text'
+
+        # 2. Consistent two-dot ellipses across toolbar buttons and context menu
+        Assert-That ($mdVb.Contains('Me.btnNewSpec.Text = "📝 &New Spec.."') -and
+                     $mdVb.Contains('Me.btnRegister.Text = "➕ &Register.."') -and
+                     $mdVb.Contains('Me.btnProviders.Text = "🔀 Pro&viders.."') -and
+                     $mfVb.Contains('New ToolStripMenuItem("New spec..")')) `
+            'Toolbar buttons and context menu must use consistent two-dot ellipses (..)'
+        Assert-That ($mdVb -notmatch '\.Text\s*=\s*"[^"]*\.\.\.') `
+            'MainForm.Designer.vb must not contain three-dot ellipses (...) in button or label text'
+
+        # 3. Everyday column headers, tooltips, Sort Queue / Preview Plan buttons, and Next up banner
+        foreach ($pair in @(
+            @('colAsk', 'Questions'), @('colTest', 'Manual Test'), @('colOutside', 'External'),
+            @('colChain', 'Blocked'), @('colUnbuilt', 'To Verify')
+        )) {
+            Assert-That ($mfVb.Contains("`"$($pair[0])`", `"$($pair[1])`"")) "InboxColumns missing $($pair[0]) -> $($pair[1])"
+        }
+        Assert-That ($mfVb.Contains('AddTextColumn(dgvPasses, "colDur", "Duration (s)"') -and
+                     $mfVb.Contains('AddTextColumn(dgvPasses, "colExit", "Exit Code"') -and
+                     $mfVb.Contains('AddTextColumn(dgvQueue, "colQFrees", "Unblocks"') -and
+                     $mfVb.Contains('If headerTip <> "" Then col.ToolTipText = headerTip')) `
+            'MainForm grids must use everyday Duration (s), Exit Code, and Unblocks headers with header tooltips'
+        Assert-That ($mdVb.Contains('Me.btnArrange.Text = "⇅ &Sort Queue"') -and
+                     $mdVb.Contains('Me.btnDryRun.Text = "🔍 &Preview Plan"') -and
+                     $mfVb.Contains('Next up: {top.Target}') -and
+                     $mfVb.Contains('click Preview Plan for full order') -and
+                     -not $mfVb.Contains('Queue top:') -and
+                     -not $mfVb.Contains("Dry-Run for pq's exact plan")) `
+            'Buttons and banner must use Sort Queue, Preview Plan, and Next up copy'
+
+        # 4. Human-readable pass outcome labels and tooltips while keeping raw outcome for colors
+        Assert-That ($psVb.Contains('Public Shared Function FormatPassOutcomeLabel(') -and
+                     $psVb.Contains('Public Shared Function FormatPassOutcomeTooltip(')) `
+            'PortfolioState must define FormatPassOutcomeLabel and FormatPassOutcomeTooltip'
+        foreach ($rawOutcome in @('ok', 'ceiling-hit', 'no-progress', 'timeout', 'limit-hit', 'idle-stall', 'self-yield')) {
+            Assert-That ($psVb.Contains("Case `"$rawOutcome`"") -or $psVb.Contains("`"$rawOutcome`",")) "FormatPassOutcome* missing mapping for '$rawOutcome'"
+        }
+        Assert-That ($mfVb.Contains('Dim outcomeLabel = PortfolioState.FormatPassOutcomeLabel(pass.Outcome, pass.Moved)') -and
+                     $mfVb.Contains('PassOutcomeColor(pass.Outcome, pass.Moved, p)') -and
+                     $mfVb.Contains('FormatPassOutcomeTooltip(pass.Outcome, pass.Moved)')) `
+            'dgvPasses must show FormatPassOutcomeLabel with tooltip while coloring by raw pass.Outcome'
+
+        # 5. Consistent InvariantCulture decimal formatting for cost and duration in Recent Passes
+        Assert-That ($mfVb.Contains('Math.Round(pass.Seconds, 1).ToString("0.0", CultureInfo.InvariantCulture)') -and
+                     $mfVb.Contains('pass.CostUsd.Value.ToString("0.00", CultureInfo.InvariantCulture)') -and
+                     $mfVb.Contains('pass.ExitCode.ToString(CultureInfo.InvariantCulture)') -and
+                     -not $mfVb.Contains('costText, Math.Round(pass.Seconds, 1), pass.ExitCode')) `
+            'dgvPasses must format CostUsd, Seconds, and ExitCode with CultureInfo.InvariantCulture'
+
+        # 6. Calm loading indicators (..) and error cues (!) instead of ?
+        Assert-That ($mfVb.Contains('Answer questions (..)') -and
+                     $mfVb.Contains('Answer questions (!)') -and
+                     $mfVb.Contains('placeholder = ".."') -and
+                     $mfVb.Contains('placeholder = "!"') -and
+                     $mrVb.Contains('Dim placeholder = If(isLoading, "..", "!")') -and
+                     -not $mfVb.Contains('Answer questions (?)') -and
+                     -not $mfVb.Contains('cell.Value = "?"') -and
+                     -not $mrVb.Contains('buildCell.Value = "?"') -and
+                     -not $mrVb.Contains('ghCell.Value = "?"')) `
+            'Toolbar and grids must use .. for loading and ! for errors instead of ?'
+
+        # 7. F1 / About Guide association detection and standalone HTML fallback
+        Assert-That ($cliVb.Contains('AssocQueryStringW') -and
+                     $cliVb.Contains('shlwapi.dll') -and
+                     $cliVb.Contains('OpenWith.exe') -and
+                     $cliVb.Contains('Public Shared Function HasFileAssociation(') -and
+                     $cliVb.Contains('Public Shared Function HasMarkdownAssociation(') -and
+                     $cliVb.Contains('Public Shared Function OpenGuide(') -and
+                     $cliVb.Contains('GuideRenderer.RenderGuideHtmlFile(')) `
+            'PqCli.vb must check .md association (excluding OpenWith.exe) and fall back to GuideRenderer HTML'
+        Assert-That ($grVb.Contains('Public Shared Function RenderMarkdownToHtml(') -and
+                     $grVb.Contains('Public Shared Function RenderGuideHtmlFile(') -and
+                     $grVb.Contains('WebUtility.HtmlEncode') -and
+                     $grVb.Contains('prefers-color-scheme: dark') -and
+                     $grVb.Contains('<table>') -and
+                     $grVb.Contains('<pre><code>')) `
+            'GuideRenderer.vb must render encoded HTML with tables, code blocks, and dark mode CSS'
+        Assert-That ($mfVb.Contains('PqCli.OpenGuide(guide)') -and $abVb.Contains('PqCli.OpenGuide(guide)')) `
+            'Both MainForm.BtnGuide_Click and FormAbout must call PqCli.OpenGuide'
+    }
+
+    Run-Case '14. FormRegister stale error clearing, in-flight guard, lblMsg multi-line headroom, and ThemeService bordered ComboBox (CANONR-0651)' {
+        $rgVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormRegister.vb') -Raw
+
+        # 1. All four input controls clear stale lblMsg via ClearStaleMessage with in-flight guard
+        foreach ($wire in @(
+            'AddHandler txtPath.TextChanged, AddressOf ClearStaleMessage',
+            'AddHandler txtKey.TextChanged, AddressOf ClearStaleMessage',
+            'AddHandler cmbPermission.SelectedIndexChanged, AddressOf ClearStaleMessage',
+            'AddHandler chkEnable.CheckedChanged, AddressOf ClearStaleMessage'
+        )) {
+            Assert-That ($rgVb.Contains($wire)) "FormRegister.vb missing input handler: $wire"
+        }
+        $mClear = [regex]::Match($rgVb, 'Private Sub ClearStaleMessage[\s\S]*?End Sub')
+        Assert-That $mClear.Success 'FormRegister.vb missing ClearStaleMessage'
+        Assert-That ($mClear.Value.Contains('_submitting') -and $mClear.Value.Contains('Not btnRegister.Enabled')) `
+            'ClearStaleMessage must guard against clearing in-flight status while submitting / btnRegister disabled'
+        Assert-That ($rgVb.Contains('ApplyMessageColor()') -and
+                     $rgVb -match 'Private Sub OnThemeChanged[\s\S]{0,160}ApplyMessageColor\(\)') `
+            'FormRegister.OnThemeChanged must preserve semantic message color across theme switches'
+
+        # 2. lblMsg vertical bounds, non-overlap, and GDI+ wrapping for long unbroken Windows paths
+        $mClient = [regex]::Match($rgVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
+        $mChk = [regex]::Match($rgVb, 'chkEnable = New CheckBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)')
+        $mMsg = [regex]::Match($rgVb, 'lblMsg = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        $mBtn = [regex]::Match($rgVb, 'btnRegister = New Button With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
+        Assert-That ($mClient.Success -and $mChk.Success -and $mMsg.Success -and $mBtn.Success) 'Could not parse FormRegister layout bounds'
+        $clientH = [int]$mClient.Groups[2].Value
+        $chkY = [int]$mChk.Groups[1].Value
+        $msgY = [int]$mMsg.Groups[1].Value; $msgH = [int]$mMsg.Groups[2].Value
+        $btnY = [int]$mBtn.Groups[1].Value; $btnH = [int]$mBtn.Groups[2].Value
+        Assert-That ($msgH -ge 80) "FormRegister lblMsg height $msgH is too short for 3-line Windows paths at >100% DPI (expected >= 80)"
+        Assert-That ($msgY -ge ($chkY + 24) -and $btnY -ge ($msgY + $msgH + 10) -and ($btnY + $btnH) -le $clientH) `
+            "FormRegister vertical bounds overlap or overflow ClientSize (chkY=$chkY msgY=$msgY msgH=$msgH btnY=$btnY btnH=$btnH clientH=$clientH)"
+        Assert-That ($rgVb -match 'lblMsg = New Label With \{[\s\S]{0,240}\.UseCompatibleTextRendering\s*=\s*True') `
+            'FormRegister lblMsg must enable UseCompatibleTextRendering for unbroken Windows path wrapping'
+
+        # 3. ThemeService bordered ComboBox theming across Light and Dark themes with leak-free disposal
+        Assert-That ($tsVb.Contains('ApplyComboBoxTheme(cmb, p)') -and
+                     $tsVb.Contains('ConditionalWeakTable(Of ComboBox, ComboBoxThemeHook)') -and
+                     $tsVb.Contains('Public Shared Function GetComboBorderColor(') -and
+                     $tsVb.Contains('Private Shared Sub PaintComboBoxChrome(') -and
+                     $tsVb.Contains('Private Class ComboBoxThemeHook') -and
+                     $tsVb.Contains('Inherits NativeWindow') -and
+                     $tsVb.Contains('Private Const WM_PAINT As Integer = &HF') -and
+                     $tsVb.Contains('Private Const WM_PRINTCLIENT As Integer = &H318') -and
+                     $tsVb.Contains('ReleaseHandle()') -and
+                     $tsVb.Contains('RemoveHandler _cmb.Disposed, AddressOf OnDisposed')) `
+            'ThemeService must attach a leak-free NativeWindow ComboBoxThemeHook painting themed borders in Light and Dark modes'
+    }
+
+    Run-Case '15. FormDoctor docked bottom bar, separate copy confirmation preserving badge, and WCAG AA dark-console colors (CANONR-0653)' {
+        # 1. Pre-sized Dock layout keeping btnClose visible at default, minimum, and scaled widths
+        $pnlBottomIdx = $drVb.IndexOf('pnlBottom = New Panel With {', [StringComparison]::Ordinal)
+        $pnlAddIdx = $drVb.IndexOf('pnlBottom.Controls.AddRange({lblCopyStatus, pnlLeftButtons, btnClose})', [StringComparison]::Ordinal)
+        Assert-That ($pnlBottomIdx -ge 0 -and $pnlAddIdx -gt $pnlBottomIdx) `
+            'FormDoctor must construct pnlBottom and add {lblCopyStatus, pnlLeftButtons, btnClose} in Dock priority order'
+        $pnlBottomDef = $drVb.Substring($pnlBottomIdx, $pnlAddIdx - $pnlBottomIdx)
+        Assert-That ($pnlBottomDef.Contains('.Name = "pnlBottom"') -and
+                     $pnlBottomDef.Contains('.Dock = DockStyle.Bottom') -and
+                     $pnlBottomDef.Contains('.Size = New Size(Me.ClientSize.Width, 48)')) `
+            'FormDoctor pnlBottom must set Name, Dock.Bottom, and Size(ClientSize.Width, 48) before adding children'
+        $mClose = [regex]::Match($drVb, 'btnClose = New Button With \{[\s\S]*?\}')
+        Assert-That ($mClose.Success -and $mClose.Value.Contains('.Dock = DockStyle.Right')) `
+            'FormDoctor btnClose must use DockStyle.Right'
+        Assert-That (-not $drVb.Contains('Me.ClientSize.Width - 112') -and
+                     -not $drVb.Contains('Anchor = AnchorStyles.Right Or AnchorStyles.Top')) `
+            'FormDoctor must not position btnClose with Anchor against an un-sized panel'
+        Assert-That ($drVb.Contains('.Name = "pnlButtons"') -and
+                     $drVb.Contains('.Dock = DockStyle.Left') -and
+                     $drVb.Contains('pnlLeftButtons.Controls.AddRange({btnRerun, btnCopy})')) `
+            'FormDoctor must group btnRerun and btnCopy in a left-docked pnlButtons FlowLayoutPanel'
+
+        # 2. Separate calm copy confirmation label preserving verdict badge across copy, re-run, and theme switches
+        $mCopy = [regex]::Match($drVb, 'Private Sub BtnCopy_Click[\s\S]*?End Sub')
+        $mRun = [regex]::Match($drVb, 'Private Async Function RunDoctorAsync[\s\S]*?End Function')
+        $mTheme = [regex]::Match($drVb, 'Private Sub OnThemeChanged[\s\S]*?End Sub')
+        $mColors = [regex]::Match($drVb, 'Private Sub ApplyStatusColors[\s\S]*?End Sub')
+        Assert-That ($mCopy.Success -and $mRun.Success -and $mTheme.Success -and $mColors.Success) `
+            'FormDoctor missing BtnCopy_Click, RunDoctorAsync, OnThemeChanged, or ApplyStatusColors'
+        Assert-That (-not $mCopy.Value.Contains('lblStatusBadge') -and
+                     $mCopy.Value.Contains('lblCopyStatus.Text = "✓ Report copied to clipboard"') -and
+                     $mCopy.Value.Contains('lblCopyStatus.ForeColor = ThemeService.Palette.TextMuted')) `
+            'BtnCopy_Click must leave lblStatusBadge untouched and show calm TextMuted confirmation in lblCopyStatus'
+        Assert-That ($mRun.Value.Contains('lblCopyStatus.Text = ""') -and
+                     ([regex]::Matches($mRun.Value, 'ApplyStatusColors\(\)')).Count -ge 2) `
+            'RunDoctorAsync must clear lblCopyStatus and re-apply status colors on start and completion'
+        Assert-That ($mTheme.Value.Contains('ApplyStatusColors()') -and
+                     $mColors.Value.Contains('Select Case _outcomeKind') -and
+                     $mColors.Value.Contains('lblCopyStatus.ForeColor = p.TextMuted')) `
+            'OnThemeChanged must restore lblStatusBadge and lblCopyStatus colors via ApplyStatusColors'
+
+        # 3. Dark-console line colors meet WCAG AA (>= 4.5:1) on both Light and Dark ConsoleBackground, and TextMuted meets AA on SurfaceRaised
+        Assert-That ($drVb.Contains('Public Shared Function GetConsoleLineColor(') -and
+                     $mRun.Value.Contains('txtOutput.SelectionColor = GetConsoleLineColor("info", ThemeService.Palette)') -and
+                     $drVb.Contains('txtOutput.SelectionColor = GetConsoleLineColor(ClassifyDoctorLine(line), p)') -and
+                     $drVb -notmatch 'txtOutput\.SelectionColor\s*=\s*p\.Status') `
+            'FormDoctor must color all output pane lines through GetConsoleLineColor'
+
+        $lightSection = $tsVb.Substring(0, $tsVb.IndexOf('_darkPalette = New ThemePalette', [StringComparison]::Ordinal))
+        $darkSection = $tsVb.Substring($tsVb.IndexOf('_darkPalette = New ThemePalette', [StringComparison]::Ordinal))
+        $parseRgb = {
+            param([string]$Text, [string]$Field)
+            $m = [regex]::Match($Text, "\b$Field\s*(?:As Color)?\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            if (-not $m.Success) { throw "Could not parse RGB for $Field" }
+            @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value)
+        }
+        $bgLight = & $parseRgb $lightSection 'ConsoleBackground'
+        $bgDark = & $parseRgb $darkSection 'ConsoleBackground'
+        $lumBgLight = Get-RelativeLuminance $bgLight[0] $bgLight[1] $bgLight[2]
+        $lumBgDark = Get-RelativeLuminance $bgDark[0] $bgDark[1] $bgDark[2]
+        foreach ($field in @('ConsoleFailColor', 'ConsoleWarnColor', 'ConsolePassColor', 'ConsoleInfoColor')) {
+            $fg = & $parseRgb $drVb $field
+            $lumFg = Get-RelativeLuminance $fg[0] $fg[1] $fg[2]
+            $crLight = ([Math]::Max($lumFg, $lumBgLight) + 0.05) / ([Math]::Min($lumFg, $lumBgLight) + 0.05)
+            $crDark = ([Math]::Max($lumFg, $lumBgDark) + 0.05) / ([Math]::Min($lumFg, $lumBgDark) + 0.05)
+            Assert-That ($crLight -ge 4.5 -and $crDark -ge 4.5) ("$field contrast is {0:N2}:1 on Light console / {1:N2}:1 on Dark console (< 4.5:1)" -f $crLight, $crDark)
+        }
+        foreach ($pair in @(@('Light', $lightSection), @('Dark', $darkSection))) {
+            $surf = & $parseRgb $pair[1] 'SurfaceRaised'
+            $muted = & $parseRgb $pair[1] 'TextMuted'
+            $lumSurf = Get-RelativeLuminance $surf[0] $surf[1] $surf[2]
+            $lumMuted = Get-RelativeLuminance $muted[0] $muted[1] $muted[2]
+            $crMuted = ([Math]::Max($lumSurf, $lumMuted) + 0.05) / ([Math]::Min($lumSurf, $lumMuted) + 0.05)
+            Assert-That ($crMuted -ge 4.5) ("$($pair[0]) TextMuted contrast on SurfaceRaised is {0:N2}:1 (< 4.5:1)" -f $crMuted)
+        }
+    }
+
+    Run-Case '16. FormRegister novice copy, permission descriptions with default warning, plain error guidance, and stacked layout (CANONR-0652)' {
+        $rgVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormRegister.vb') -Raw
+        $regText = Get-Content -LiteralPath (Join-Path $pqLib 'registry.ps1') -Raw
+        $mModes = [regex]::Match($regText, '\$script:PqPermissionModes\s*=\s*@\(([^)]+)\)')
+        Assert-That $mModes.Success 'Could not read $script:PqPermissionModes from lib/registry.ps1'
+        $expectedModes = @([regex]::Matches($mModes.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        Assert-That ($expectedModes.Count -eq 6) "Expected 6 permission modes in registry.ps1, found $($expectedModes.Count)"
+
+        # 1. Intro label, two-dot punctuation / zero '...', key placeholder, plain browse description, and checkbox note
+        Assert-That ($rgVb.Contains('.Name = "lblSubIntro"') -and
+                     $rgVb.Contains('Me.Controls.AddRange({lblSubIntro,')) `
+            'FormRegister must declare lblSubIntro and add it to Me.Controls'
+        Assert-That ($rgVb.Contains('.Text = "&Browse.."') -and $rgVb -notmatch '\.\.\.') `
+            'FormRegister must use &Browse.. and contain no three-dot ellipsis (...) anywhere'
+        $mPlaceholder = [regex]::Match($rgVb, '\.PlaceholderText\s*=\s*"([^"]+)"')
+        Assert-That ($mPlaceholder.Success -and
+                     $mPlaceholder.Groups[1].Value -ceq 'optional short name; auto-generated from folder name' -and
+                     $mPlaceholder.Groups[1].Value -notmatch '\bpq\b') `
+            'FormRegister txtKey PlaceholderText must use plain language with no internal pq jargon'
+        $mBrowseDesc = [regex]::Match($rgVb, 'dlg\.Description\s*=\s*"([^"]+)"')
+        Assert-That ($mBrowseDesc.Success -and $mBrowseDesc.Groups[1].Value -notmatch '\.sza-canon\.json') `
+            'FolderBrowserDialog description must not mention .sza-canon.json'
+        $mChkText = [regex]::Match($rgVb, 'chkEnable = New CheckBox With \{[\s\S]*?\.Text = "([^"]+)"')
+        Assert-That ($mChkText.Success -and $mChkText.Groups[1].Value -notmatch '-Enable' -and
+                     $rgVb -match 'chkEnable = New CheckBox With \{[\s\S]*?\.Checked = False' -and
+                     $rgVb.Contains('.Name = "lblSubEnableNote"') -and
+                     $rgVb.Contains('health checks can inspect the project before automatic runs begin')) `
+            'chkEnable must omit -Enable, default unchecked, and pair with muted lblSubEnableNote explaining health checks'
+
+        # 2. All 6 PermissionModeOption entries match registry.ps1 with bypassPermissions default & warning styling
+        Assert-That ($rgVb.Contains('Public Class PermissionModeOption') -and
+                     $rgVb.Contains('Public Shared Function GetPermissionModeOptions()') -and
+                     $rgVb.Contains('Public Function SelectedPermissionModeWireValue() As String') -and
+                     $rgVb.Contains('Private Sub UpdatePermissionHint(') -and
+                     $rgVb.Contains('Private Sub ApplyPermissionHintColor(') -and
+                     $rgVb.Contains('cmbPermission.Items.AddRange(GetPermissionModeOptions())') -and
+                     $rgVb.Contains('AddHandler cmbPermission.SelectedIndexChanged, AddressOf UpdatePermissionHint') -and
+                     $rgVb.Contains('Dim permMode = SelectedPermissionModeWireValue()')) `
+            'FormRegister must populate PermissionModeOption entries, show dynamic hint, and pass wire value to CLI'
+        $mOptsBlock = [regex]::Match($rgVb, 'Public Shared Function GetPermissionModeOptions\(\)[\s\S]*?End Function')
+        Assert-That $mOptsBlock.Success 'Could not parse GetPermissionModeOptions'
+        $optMatches = [regex]::Matches($mOptsBlock.Value, 'New PermissionModeOption\(\s*"([^"]+)"')
+        $actualModes = @($optMatches | ForEach-Object { $_.Groups[1].Value })
+        Assert-That ($actualModes.Count -eq 6 -and $actualModes[0] -ceq 'bypassPermissions') `
+            "Expected 6 PermissionModeOption entries with bypassPermissions first, got: $($actualModes -join ', ')"
+        Assert-That ((($actualModes | Sort-Object) -join ',') -ceq (($expectedModes | Sort-Object) -join ',')) `
+            "PermissionModeOption wire values ($($actualModes -join ',')) disagree with registry.ps1 ($($expectedModes -join ','))"
+        Assert-That ($mOptsBlock.Value -match '"bypassPermissions"[\s\S]{0,300}isMostPermissive:=True' -and
+                     ([regex]::Matches($mOptsBlock.Value, 'isMostPermissive:=True')).Count -eq 1) `
+            'Only bypassPermissions must set isMostPermissive:=True'
+        Assert-That ($rgVb -match 'Protected Overrides Sub OnShown[\s\S]{0,200}ApplyPermissionHintColor\(\)' -and
+                     $rgVb -match 'Private Sub OnThemeChanged[\s\S]{0,200}ApplyPermissionHintColor\(\)' -and
+                     $rgVb.Contains('If(opt IsNot Nothing AndAlso opt.IsMostPermissive, p.StatusWarning, p.TextMuted)')) `
+            'FormRegister must apply StatusWarning for default bypassPermissions and TextMuted otherwise on load and theme switches'
+
+        # 3. FormatRegistrationError plain-English mappings and StampMissing hygiene
+        $mFmt = [regex]::Match($rgVb, 'Public Shared Function FormatRegistrationError[\s\S]*?End Function')
+        Assert-That ($mFmt.Success -and $rgVb.Contains('SetMessage(FormatRegistrationError(res.Message), isError:=True)')) `
+            'FormRegister must define FormatRegistrationError and call it in BtnRegister_Click'
+        foreach ($code in @('StampMissing', 'RepoKeyInvalid', 'RepoKeyTaken', 'RepoPathNotAbsolute')) {
+            Assert-That ($mFmt.Value.Contains("Case `"$code`"")) "FormatRegistrationError missing case for '$code'"
+        }
+        $mStampCase = [regex]::Match($mFmt.Value, 'Case "StampMissing"\s+Return "([^"]+)"')
+        Assert-That ($mStampCase.Success -and
+                     $mStampCase.Groups[1].Value -notmatch 'StampMissing|\.sza-canon\.json' -and
+                     $mStampCase.Groups[1].Value -match '/adopt-canon') `
+            'StampMissing plain-English message must omit StampMissing and .sza-canon.json and guide the user to adopt rules'
+
+        # 4. Stacked vertical bounds non-overlap inside 600x472 ClientSize
+        $mClient = [regex]::Match($rgVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
+        Assert-That ($mClient.Success -and [int]$mClient.Groups[1].Value -eq 600 -and [int]$mClient.Groups[2].Value -eq 472) `
+            'FormRegister ClientSize must be 600x472'
+        $clientH = [int]$mClient.Groups[2].Value
+        $getRect = {
+            param([string]$Pattern, [string]$Label)
+            $m = [regex]::Match($rgVb, $Pattern)
+            if (-not $m.Success) { throw "Could not parse bounds for $Label" }
+            @{ y = [int]$m.Groups[1].Value; h = [int]$m.Groups[2].Value }
+        }
+        $rIntro = & $getRect 'lblSubIntro = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblSubIntro'
+        $rPath = & $getRect 'txtPath = New TextBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'txtPath'
+        $rBrowse = & $getRect 'btnBrowse = New Button With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'btnBrowse'
+        $rKey = & $getRect 'txtKey = New TextBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'txtKey'
+        $rPerm = & $getRect 'cmbPermission = New ComboBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'cmbPermission'
+        $rHint = & $getRect 'lblPermHint = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblPermHint'
+        $mChkY = [regex]::Match($rgVb, 'chkEnable = New CheckBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)')
+        Assert-That $mChkY.Success 'Could not parse chkEnable Y'
+        $rChk = @{ y = [int]$mChkY.Groups[1].Value; h = 20 }
+        $rNote = & $getRect 'lblSubEnableNote = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblSubEnableNote'
+        $rMsg = & $getRect 'lblMsg = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblMsg'
+        $rBtn = & $getRect 'btnRegister = New Button With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'btnRegister'
+        $rCancel = & $getRect 'btnCancel = New Button With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'btnCancel'
+
+        Assert-That ($rPath.y -ge ($rIntro.y + $rIntro.h)) 'txtPath overlaps lblSubIntro'
+        Assert-That ($rBrowse.y -ge ($rIntro.y + $rIntro.h)) 'btnBrowse overlaps lblSubIntro'
+        Assert-That ($rKey.y -ge ($rPath.y + $rPath.h) -and $rKey.y -ge ($rBrowse.y + $rBrowse.h)) 'txtKey overlaps path/browse row'
+        Assert-That ($rPerm.y -ge ($rKey.y + $rKey.h)) 'cmbPermission overlaps txtKey'
+        Assert-That ($rHint.y -ge ($rPerm.y + $rPerm.h)) 'lblPermHint overlaps cmbPermission'
+        Assert-That ($rChk.y -ge ($rHint.y + $rHint.h)) 'chkEnable overlaps lblPermHint'
+        Assert-That ($rNote.y -ge ($rChk.y + $rChk.h)) 'lblSubEnableNote overlaps chkEnable'
+        Assert-That ($rMsg.y -ge ($rNote.y + $rNote.h) -and $rMsg.h -ge 88) 'lblMsg overlaps lblSubEnableNote or height < 88'
+        Assert-That ($rBtn.y -ge ($rMsg.y + $rMsg.h + 10) -and ($rBtn.y + $rBtn.h) -le $clientH -and ($rCancel.y + $rCancel.h) -le $clientH) `
+            'btnRegister/btnCancel overlap lblMsg or overflow ClientSize'
+    }
+
+    Run-Case '17. FormDoctor clarity, FormReportView severity colors & finding explanations, and MainForm Report/Problems/banner copy (CANONR-0655)' {
+        $rvPath = Join-Path $guiSrc 'FormReportView.vb'
+        Assert-That (Test-Path -LiteralPath $rvPath) 'FormReportView.vb is missing'
+        $rvVb = Get-Content -LiteralPath $rvPath -Raw
+        $analysisPs = Get-Content -LiteralPath (Join-Path $pqLib 'analysis.ps1') -Raw
+
+        # 1. FormDoctor plain title, summary panel, BuildDoctorSummary stamp hint, two-dot waiting cues, zero '...'
+        Assert-That ($drVb.Contains('.Text = "Repository Health Check"') -and
+                     -not $drVb.Contains('(pq doctor -All)')) `
+            'FormDoctor must show plain title Repository Health Check without raw (pq doctor -All) flag'
+        Assert-That ($drVb.Contains('.Name = "pnlSummary"') -and
+                     $drVb.Contains('.Name = "lblSummary"') -and
+                     $drVb.Contains('.Name = "lblSubNextStep"') -and
+                     $drVb.Contains('Public Shared Function BuildDoctorSummary(') -and
+                     $drVb.Contains('/adopt-canon')) `
+            'FormDoctor must provide pnlSummary/lblSummary/lblSubNextStep and BuildDoctorSummary with /adopt-canon stamp hint'
+        Assert-That ($drVb.Contains('⏳ Running health checks..') -and
+                     $drVb.Contains('Running repository health checks in the background.. Please wait.') -and
+                     $drVb -notmatch '\.\.\.') `
+            'FormDoctor must use two-dot .. waiting cues and contain zero three-dot ellipses (...)'
+
+        # 2. FormReportView structure, bottom bar, badge separation, WM_SETREDRAW, Accept/Cancel, zero '...'
+        Assert-That ($rvVb.Contains('Public Enum ReportViewKind') -and
+                     $rvVb.Contains('DailyReport') -and
+                     $rvVb.Contains('OpenProblems') -and
+                     $rvVb.Contains('Public Shared Function DescribeFinding(') -and
+                     $rvVb.Contains('Public Shared Function ParseFindingLine(') -and
+                     $rvVb.Contains('WM_SETREDRAW') -and
+                     $rvVb.Contains('Me.CancelButton = btnClose') -and
+                     $rvVb.Contains('Me.AcceptButton = btnClose')) `
+            'FormReportView must define ReportViewKind, DescribeFinding, ParseFindingLine, WM_SETREDRAW, and Accept/Cancel buttons'
+        $rvPnlIdx = $rvVb.IndexOf('pnlBottom = New Panel With {', [StringComparison]::Ordinal)
+        $rvAddIdx = $rvVb.IndexOf('pnlBottom.Controls.AddRange({lblCopyStatus, pnlLeftButtons, btnClose})', [StringComparison]::Ordinal)
+        Assert-That ($rvPnlIdx -ge 0 -and $rvAddIdx -gt $rvPnlIdx) 'FormReportView must build pre-sized pnlBottom with Dock priority order'
+        $rvPnlDef = $rvVb.Substring($rvPnlIdx, $rvAddIdx - $rvPnlIdx)
+        Assert-That ($rvPnlDef.Contains('.Size = New Size(Me.ClientSize.Width, 48)') -and
+                     $rvPnlDef.Contains('.Dock = DockStyle.Right')) `
+            'FormReportView pnlBottom must pre-size to ClientSize.Width and dock btnClose to Right'
+        $mRvCopy = [regex]::Match($rvVb, 'Private Sub BtnCopy_Click[\s\S]*?End Sub')
+        Assert-That ($mRvCopy.Success -and
+                     -not $mRvCopy.Value.Contains('lblStatusBadge') -and
+                     $mRvCopy.Value.Contains('lblCopyStatus.Text =')) `
+            'FormReportView BtnCopy_Click must leave lblStatusBadge untouched and confirm copy in lblCopyStatus'
+        Assert-That ($rvVb -notmatch '\.\.\.') 'FormReportView.vb must not contain three-dot ellipses (...)'
+
+        # Dynamic parity: every PQ-* finding id emitted by analysis.ps1 has a Case in DescribeFinding, plus STALE HOLD / PHONE INBOX
+        $analysisFids = @([regex]::Matches($analysisPs, "& \`$add\s+'(PQ-[A-Z0-9]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        Assert-That ($analysisFids.Count -ge 9) "Expected >= 9 PQ-* finding IDs in analysis.ps1, found $($analysisFids.Count)"
+        $mDescFn = [regex]::Match($rvVb, 'Public Shared Function DescribeFinding\([\s\S]*?End Function')
+        Assert-That $mDescFn.Success 'Could not parse FormReportView.DescribeFinding'
+        foreach ($fid in ($analysisFids + @('STALE HOLD', 'PHONE INBOX'))) {
+            Assert-That ($mDescFn.Value.Contains("Case `"$fid`"")) "FormReportView.DescribeFinding missing Case for '$fid'"
+        }
+
+        # WCAG AA (>= 4.5:1) contrast for all 6 FormReportView console colors on both Light #1E1E1E and Dark #0D1117
+        $lightSection = $tsVb.Substring(0, $tsVb.IndexOf('_darkPalette = New ThemePalette', [StringComparison]::Ordinal))
+        $darkSection = $tsVb.Substring($tsVb.IndexOf('_darkPalette = New ThemePalette', [StringComparison]::Ordinal))
+        $parseRgb = {
+            param([string]$Text, [string]$Field)
+            $m = [regex]::Match($Text, "\b$Field\s*(?:As Color)?\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            if (-not $m.Success) { throw "Could not parse RGB for $Field" }
+            @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value)
+        }
+        $bgLight = & $parseRgb $lightSection 'ConsoleBackground'
+        $bgDark = & $parseRgb $darkSection 'ConsoleBackground'
+        $lumBgLight = Get-RelativeLuminance $bgLight[0] $bgLight[1] $bgLight[2]
+        $lumBgDark = Get-RelativeLuminance $bgDark[0] $bgDark[1] $bgDark[2]
+        foreach ($field in @('ConsoleHighColor', 'ConsoleWarnColor', 'ConsolePassColor', 'ConsoleSectionColor', 'ConsoleHintColor', 'ConsoleMutedColor')) {
+            $fg = & $parseRgb $rvVb $field
+            $lumFg = Get-RelativeLuminance $fg[0] $fg[1] $fg[2]
+            $crLight = ([Math]::Max($lumFg, $lumBgLight) + 0.05) / ([Math]::Min($lumFg, $lumBgLight) + 0.05)
+            $crDark = ([Math]::Max($lumFg, $lumBgDark) + 0.05) / ([Math]::Min($lumFg, $lumBgDark) + 0.05)
+            Assert-That ($crLight -ge 4.5 -and $crDark -ge 4.5) ("FormReportView $field contrast is {0:N2}:1 on Light console / {1:N2}:1 on Dark console (< 4.5:1)" -f $crLight, $crDark)
+        }
+
+        # 3. MainForm Report/Problems wiring, tooltips, and Pause/Ready banner wording
+        Assert-That ($mfVb.Contains('New FormReportView(ReportViewKind.DailyReport)') -and
+                     $mfVb.Contains('New FormReportView(ReportViewKind.OpenProblems)')) `
+            'MainForm must open FormReportView for both Report and Problems buttons'
+        $mRepTip = [regex]::Match($mdVb, 'Me\.tipMain\.SetToolTip\(Me\.btnReport,\s*"([^"]+)"\)')
+        $mProbTip = [regex]::Match($mdVb, 'Me\.tipMain\.SetToolTip\(Me\.btnProblems,\s*"([^"]+)"\)')
+        Assert-That ($mRepTip.Success -and $mProbTip.Success -and
+                     $mRepTip.Groups[1].Value -notmatch 'in the console' -and
+                     $mProbTip.Groups[1].Value -notmatch 'in the console') `
+            'btnReport and btnProblems tooltips must describe the dedicated window rather than the console'
+        Assert-That ($mfVb.Contains('click Resume to continue') -and
+                     -not $mfVb.Contains("'pq resume' continues") -and
+                     $mfVb.Contains('⚪ READY - no workers running') -and
+                     -not $mfVb.Contains('IDLE - no worker running') -and
+                     $mdVb.Contains('Me.lblStatus.Text = "⚪ READY - no workers running"') -and
+                     $mdVb.Contains('Me.lblStatus.AutoEllipsis = True')) `
+            'MainForm banner must point to Resume when paused and show READY - no workers running instead of IDLE'
+    }
+
+    Run-Case '18. Queue single-click steering, post-steer forced walk refresh, widened txtSteer, default column visibility, and Hold/Release target clarity (CANONR-0657)' {
+        # 1. Single-click and selection on dgvQueue populate txtSteer without opening spec; double-click still opens spec
+        Assert-That ($mfVb.Contains('AddHandler dgvQueue.CellClick, Sub(s, e) SteerFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")') -and
+                     $mfVb.Contains('AddHandler dgvQueue.SelectionChanged, AddressOf DgvQueue_SelectionChanged') -and
+                     $mfVb.Contains('AddHandler dgvQueue.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")')) `
+            'MainForm must wire dgvQueue.CellClick and SelectionChanged to SteerFromRow while keeping CellDoubleClick on SteerAndOpenFromRow'
+        $mQueueSel = [regex]::Match($mfVb, 'Private Sub DgvQueue_SelectionChanged[\s\S]*?End Sub')
+        Assert-That ($mQueueSel.Success -and
+                     $mQueueSel.Value.Contains('If _isRefreshing OrElse tabLeft.SelectedTab IsNot tabQueue Then Return') -and
+                     $mQueueSel.Value.Contains('SteerFromRow(dgvQueue, dgvQueue.SelectedRows(0).Index, "colQRepo", "colQTicket")')) `
+            'DgvQueue_SelectionChanged must guard _isRefreshing/tabQueue and delegate to SteerFromRow'
+
+        # 2. All four steering actions trigger RefreshWalkAsync(force:=True) after success, and RefreshWalkAsync coalesces in-flight forced calls
+        foreach ($fnName in @('MoveProjectAsync', 'BtnArrange_Click', 'SteerAsync', 'SteerRepoDirectAsync')) {
+            $mFn = [regex]::Match($mfVb, "Private Async Sub $fnName[\s\S]*?End Sub")
+            Assert-That ($mFn.Success -and $mFn.Value.Contains('RefreshWalkAsync(force:=True)')) `
+                "$fnName must trigger RefreshWalkAsync(force:=True) after a successful steering edit"
+        }
+        $mWalkFn = [regex]::Match($mfVb, 'Private Async Sub RefreshWalkAsync[\s\S]*?End Sub')
+        Assert-That ($mWalkFn.Success -and
+                     $mfVb.Contains('Private _walkPendingForce As Boolean = False') -and
+                     $mWalkFn.Value.Contains('If force Then _walkPendingForce = True') -and
+                     $mWalkFn.Value.Contains('If _walkPendingForce Then')) `
+            'RefreshWalkAsync must coalesce forced refresh requests while a walk is already in flight'
+
+        # 3. txtSteer widened to display repo:PREFIX-0001 tokens without clipping
+        $mSteerSize = [regex]::Match($mdVb, 'Me\.txtSteer\.Size\s*=\s*New Size\((\d+),\s*(\d+)\)')
+        Assert-That ($mSteerSize.Success -and [int]$mSteerSize.Groups[1].Value -ge 210) `
+            "txtSteer width must be >= 210 px to avoid clipping repo:PREFIX-0001 tokens (found $($mSteerSize.Groups[1].Value))"
+
+        # 4. Default window size + WorkingArea clamp, colActions discoverability, and default-pane column fit
+        $mClient = [regex]::Match($mdVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
+        Assert-That ($mClient.Success -and [int]$mClient.Groups[1].Value -ge 1560 -and [int]$mClient.Groups[2].Value -ge 840) `
+            'MainForm default ClientSize must be >= 1560x840 so default grids show key columns without horizontal scroll'
+        Assert-That ($uiVb.Contains('ElseIf Screen.PrimaryScreen IsNot Nothing Then') -and
+                     $uiVb.Contains('Screen.PrimaryScreen.WorkingArea') -and
+                     $uiVb.Contains('Math.Min(targetForm.Width, wa.Width)')) `
+            'UiState.ApplyBoundsSafely must clamp first-launch bounds to Screen.PrimaryScreen.WorkingArea'
+
+        $mCfg = [regex]::Match($mfVb, 'Private Sub ConfigureGrids\(\)[\s\S]*?End Sub')
+        Assert-That $mCfg.Success 'Could not parse ConfigureGrids'
+        $cfgBody = $mCfg.Value
+        $idxStatus = $cfgBody.IndexOf('"colStatus"', [StringComparison]::Ordinal)
+        $idxActions = $cfgBody.IndexOf('"colActions"', [StringComparison]::Ordinal)
+        $idxQueued = $cfgBody.IndexOf('"colQueued"', [StringComparison]::Ordinal)
+        Assert-That ($idxStatus -ge 0 -and $idxActions -gt $idxStatus -and $idxActions -lt $idxQueued) `
+            'dgvRepos must place colActions right after colStatus so Actions ▾ stays visible even when narrowed'
+
+        $inboxWidths = @([regex]::Matches($mfVb, '\("col(?:Ask|Test|Outside|Chain|Unbuilt)",\s*"[^"]+",\s*"[^"]+",\s*(\d+),') | ForEach-Object { [int]$_.Groups[1].Value })
+        Assert-That ($inboxWidths.Count -eq 5) "Expected 5 InboxColumns widths, found $($inboxWidths.Count)"
+        $repoFixedSum = (@([regex]::Matches($cfgBody, 'Add(?:Text|Button)Column\(dgvRepos,[^\r\n]+?,\s*(\d+),') | ForEach-Object { [int]$_.Groups[1].Value }) | Measure-Object -Sum).Sum
+        $repoTotal = $repoFixedSum + (($inboxWidths | Measure-Object -Sum).Sum)
+        $queueTotal = (@([regex]::Matches($cfgBody, 'AddTextColumn\(dgvQueue,[^\r\n]+?,\s*(\d+),') | ForEach-Object { [int]$_.Groups[1].Value }) | Measure-Object -Sum).Sum
+        $workersTotal = (@([regex]::Matches($cfgBody, 'AddTextColumn\(dgvWorkers,[^\r\n]+?,\s*(\d+),') | ForEach-Object { [int]$_.Groups[1].Value }) | Measure-Object -Sum).Sum
+        Assert-That ($repoTotal -le 880) "dgvRepos total width $repoTotal px exceeds default left pane budget (<= 880)"
+        Assert-That ($queueTotal -le 820) "dgvQueue total width $queueTotal px exceeds default left pane budget (<= 820)"
+        Assert-That ($workersTotal -le 680) "dgvWorkers total width $workersTotal px exceeds default right pane budget (<= 680)"
+
+        # 5. Projects click/selection resets txtSteer to project key, Hold/Release show project vs ticket target, and New spec.. uses two dots
+        $mRepoSel = [regex]::Match($mfVb, 'Private Sub DgvRepos_SelectionChanged[\s\S]*?End Sub')
+        $mRepoClick = [regex]::Match($mfVb, 'Private Sub DgvRepos_CellClick[\s\S]*?End Sub')
+        Assert-That ($mRepoSel.Success -and -not $mRepoSel.Value.Contains('StartsWith(key & ":"') -and
+                     $mRepoSel.Value.Contains('tabLeft.SelectedTab IsNot tabProjects') -and
+                     $mRepoClick.Success -and $mRepoClick.Value.Contains('txtSteer.Text = r.Key')) `
+            'Projects click/selection must set txtSteer.Text to the selected project key instead of keeping a stale repo:ticket'
+        Assert-That ($mfVb.Contains('AddHandler txtSteer.TextChanged, Sub() UpdateSteerTargetButtons()') -and
+                     $mfVb.Contains('Private Sub UpdateSteerTargetButtons()') -and
+                     $mfVb.Contains('btnHold.Text = "&Hold project"') -and
+                     $mfVb.Contains('btnRelease.Text = "Re&lease project"') -and
+                     $mfVb.Contains('btnHold.Text = "&Hold ticket"') -and
+                     $mfVb.Contains('btnRelease.Text = "Re&lease ticket"') -and
+                     $mfVb.Contains('New ToolStripMenuItem("New spec..")')) `
+            'MainForm must update Hold/Release labels for project vs ticket targets and keep two-dot New spec..'
+    }
+
+    Run-Case '19. Pin Top rank notice, DryRunPreview dialog at top, Actions menu safety, Held selected contrast, and calm post-release sync (CANONR-0658)' {
+        $rvVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormReportView.vb') -Raw
+
+        # 1. QueueOrder cache in PortfolioState + non-blocking inline Pin Top rank notice in MainForm
+        Assert-That ($psVb.Contains('Public Property QueueOrder As String = "rank"') -and
+                     $psVb.Contains('Dim qo = Str(root, "queueOrder")') -and
+                     $psVb.Contains('Public Shared Function GetQueueOrder() As String')) `
+            'PortfolioState must cache queueOrder (rank/list) and expose GetQueueOrder()'
+        Assert-That ($mdVb.Contains('Friend pnlPinNotice As TableLayoutPanel') -and
+                     $mdVb.Contains('Friend lblPinNotice As Label') -and
+                     $mdVb.Contains('Friend btnDismissPinNotice As Button') -and
+                     $mdVb.Contains('Me.pnlPinNotice.Visible = False') -and
+                     $mdVb.Contains('Me.splitMain.Panel1.Controls.Add(Me.pnlPinNotice)')) `
+            'MainForm.Designer.vb must define hidden-by-default pnlPinNotice with lblPinNotice and btnDismissPinNotice'
+        $idxTab = $mdVb.IndexOf('Me.splitMain.Panel1.Controls.Add(Me.tabLeft)', [StringComparison]::Ordinal)
+        $idxPin = $mdVb.IndexOf('Me.splitMain.Panel1.Controls.Add(Me.pnlPinNotice)', [StringComparison]::Ordinal)
+        $idxSteer = $mdVb.IndexOf('Me.splitMain.Panel1.Controls.Add(Me.pnlSteer)', [StringComparison]::Ordinal)
+        Assert-That ($idxTab -ge 0 -and $idxPin -gt $idxTab -and $idxSteer -gt $idxPin) `
+            'pnlPinNotice must dock between pnlSteer and tabLeft inside splitMain.Panel1'
+        Assert-That ($mfVb.Contains('Public Shared Function BuildPinRankNotice(') -and
+                     $mfVb.Contains('Private Sub ShowPinNotice(') -and
+                     $mfVb.Contains('Private Sub ApplyPinNoticeTheme(') -and
+                     $mfVb.Contains('AddHandler btnDismissPinNotice.Click, Sub() pnlPinNotice.Visible = False') -and
+                     $mfVb.Contains('PortfolioState.GetQueueOrder()') -and
+                     $mfVb.Contains('BuildPinRankNotice(target, orderMode, higherRepos)')) `
+            'MainForm must build, theme, show, and dismiss the Pin Top project-rank notice'
+
+        # 2. Dry-Run opens FormReportView(DryRunPreview) scrolled to the top with header summary and styled lines
+        Assert-That ($rvVb.Contains('DryRunPreview = 2') -and
+                     $rvVb.Contains('"Execution Plan Preview"') -and
+                     $rvVb.Contains('New String() {"dry-run"}') -and
+                     $rvVb.Contains('Private Sub UpdateDryRunHeaderAndSummary(') -and
+                     $rvVb.Contains('If _kind = ReportViewKind.DryRunPreview Then') -and
+                     $rvVb.Contains('txtOutput.SelectionStart = 0') -and
+                     $rvVb.Contains('txtOutput.ScrollToCaret()') -and
+                     $rvVb -notmatch '\.\.\.') `
+            'FormReportView must support ReportViewKind.DryRunPreview scrolled to the top with zero three-dot ellipses'
+        $mDryClick = [regex]::Match($mfVb, 'Private Sub BtnDryRun_Click[\s\S]*?End Sub')
+        Assert-That ($mDryClick.Success -and
+                     $mDryClick.Value.Contains('New FormReportView(ReportViewKind.DryRunPreview)') -and
+                     -not $mDryClick.Value.Contains('RunLoggedAsync')) `
+            'MainForm BtnDryRun_Click must open FormReportView(ReportViewKind.DryRunPreview) instead of dumping to console'
+        $mDryTip = [regex]::Match($mdVb, 'Me\.tipMain\.SetToolTip\(Me\.btnDryRun,\s*"([^"]+)"\)')
+        Assert-That ($mDryTip.Success -and $mDryTip.Groups[1].Value -match 'preview window') `
+            'btnDryRun tooltip must describe the preview window'
+
+        # 3. Project row Actions menu: separator before Start continuous worker, terminal side-effect hints, two-dot punctuation
+        $mMenu = [regex]::Match($mfVb, 'Private Sub ShowRepoActionsMenu[\s\S]*?End Sub')
+        Assert-That $mMenu.Success 'Could not parse ShowRepoActionsMenu in MainForm.vb'
+        Assert-That ($mMenu.Value.Contains('New ToolStripMenuItem("Answer questions in terminal (Quiz)")') -and
+                     $mMenu.Value.Contains('New ToolStripMenuItem("New spec..")') -and
+                     $mMenu.Value.Contains('New ToolStripMenuItem("Open Claude terminal here")') -and
+                     $mMenu.Value.Contains('New ToolStripMenuItem("Start continuous worker here..")') -and
+                     $mMenu.Value.Contains('New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart') -and
+                     $mMenu.Value -notmatch '\.\.\.') `
+            'ShowRepoActionsMenu must separate Start continuous worker here.., hint external terminals, and use two-dot punctuation'
+
+        # 4. Held project row unmistakable amber highlight (unselected & selected) meeting WCAG AA >= 4.5:1 in Light & Dark
+        Assert-That ($mfVb.Contains('ApplyHeldStatusCellStyle(statusCell, isDarkNow)') -and
+                     $mfVb.Contains('Private Sub ApplyHeldStatusCellStyle(') -and
+                     $mfVb.Contains('statusCell.Style.SelectionBackColor =') -and
+                     $mfVb.Contains('statusCell.Style.SelectionForeColor =')) `
+            'MainForm must style Held status cells with explicit unselected and selected amber colors'
+        $parseMainRgb = {
+            param([string]$Field)
+            $m = [regex]::Match($mfVb, "\b$Field\s+As Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            if (-not $m.Success) { throw "Could not parse RGB for $Field in MainForm.vb" }
+            @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value)
+        }
+        foreach ($pair in @(
+            @('HeldLight', 'HeldLightFore', 'HeldLightBack'),
+            @('HeldLightSelected', 'HeldLightSelFore', 'HeldLightSelBack'),
+            @('HeldDark', 'HeldDarkFore', 'HeldDarkBack'),
+            @('HeldDarkSelected', 'HeldDarkSelFore', 'HeldDarkSelBack')
+        )) {
+            $fg = & $parseMainRgb $pair[1]
+            $bg = & $parseMainRgb $pair[2]
+            $lumFg = Get-RelativeLuminance $fg[0] $fg[1] $fg[2]
+            $lumBg = Get-RelativeLuminance $bg[0] $bg[1] $bg[2]
+            $cr = ([Math]::Max($lumFg, $lumBg) + 0.05) / ([Math]::Min($lumFg, $lumBg) + 0.05)
+            Assert-That ($cr -ge 4.5) ("$($pair[0]) contrast is {0:N2}:1 (< 4.5:1 WCAG AA)" -f $cr)
+        }
+
+        # 5. Calm post-release sync inside PQShell without confusing "unlisted" warning
+        $mFmtSteer = [regex]::Match($mfVb, 'Public Shared Function FormatSteerConsoleOutput[\s\S]*?End Function')
+        $mRunSteer = [regex]::Match($mfVb, 'Private Async Function RunSteerCommandAsync[\s\S]*?End Function')
+        Assert-That ($mFmtSteer.Success -and $mRunSteer.Success) 'MainForm missing FormatSteerConsoleOutput or RunSteerCommandAsync'
+        Assert-That ($mFmtSteer.Value.Contains('Released hold on project') -and
+                     $mFmtSteer.Value -notmatch 'unlisted' -and
+                     $mRunSteer.Value.Contains('Await PqCli.RunSilentAsync("sync")') -and
+                     $mfVb.Contains('Await RunSteerCommandAsync(verb, target)') -and
+                     $mfVb.Contains('Await RunSteerCommandAsync(verb, repoKey)')) `
+            'MainForm must auto-sync after releasing a project hold and log a calm message without unlisted wording'
     }
 }
 finally {

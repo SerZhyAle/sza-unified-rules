@@ -41,7 +41,7 @@
     it first (-NoPin leaves it in its place); the newest hotfix is the first of them.
 
     The last line printed is the machine-readable result:
-        drafted <key>:<id> file=<path> priority=<n> pq=<verdict> position=<p>/<total>
+        drafted <key>:<id> file=<path> priority=<n> pq=<verdict>
     verdict: dispatchable, held-by-queue, held, disabled, unregistered or no-task-flow. position is always 0/0.
 
 .PARAMETER Project
@@ -625,8 +625,8 @@ if ($isBatch) {
             }
         }
     } finally {
-        if ($null -eq $savedRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PROJECT_ROOT = $savedRoot }
-        if ($null -eq $savedNoProj) { Remove-Item Env:SZA_PQ_NO_PROJECTION -ErrorAction SilentlyContinue } else { $env:SZA_PQ_NO_PROJECTION = $savedNoProj }
+        if ($null -eq $savedRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue -WhatIf:$false } else { $env:SZA_PROJECT_ROOT = $savedRoot }
+        if ($null -eq $savedNoProj) { Remove-Item Env:SZA_PQ_NO_PROJECTION -ErrorAction SilentlyContinue -WhatIf:$false } else { $env:SZA_PQ_NO_PROJECTION = $savedNoProj }
     }
 
     if (-not $NoQueueReport -and $registeredTargets.Count -gt 0 -and ($multiGroup -or $env:SZA_PQ_SCRIPT)) {
@@ -650,7 +650,7 @@ if ($isBatch) {
         $tid = $gr.ids[$ob.groupIdx]
         $fRel = $gr.specTemplate -f $tid, $ob.slug
         $v = if ($NoQueueReport) { 'deferred' } elseif ($null -eq $gr.rec) { 'unregistered' } else { Get-DraftVerdict $gr.rec $heldKeys }
-        Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4} position=0/0" -f $gr.label, $tid, $fRel, $ob.priority, $v)
+        Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4}" -f $gr.label, $tid, $fRel, $ob.priority, $v)
     }
     Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
     exit 0
@@ -775,7 +775,7 @@ else {
             $code = $LASTEXITCODE
             $hit = $null
             foreach ($l in @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })) {
-                $m = [regex]::Match($l, '^drafted\s+\S+?:(?<id>\S+)\s+file=(?<file>\S+)\s+priority=(?<pri>\S+)\s+pq=(?<pq>\S+)\s+position=\S+$')
+                $m = [regex]::Match($l, '^drafted\s+\S+?:(?<id>\S+)\s+file=(?<file>\S+)\s+priority=(?<pri>\S+)\s+pq=(?<pq>\S+)(?:\s+position=\S+)?$')
                 if ($m.Success) { $hit = $m } else { Write-Host "[$k] $l" }
             }
             if ($isTrackingSpec) {
@@ -823,7 +823,7 @@ else {
             catch { $failed.Add("parent $($parentRef.pair) ($($_.Exception.Message))") }
         }
     }
-    foreach ($r in $rows) { Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4} position=0/0" -f $r.key, $r.id, $r.file, $r.pri, $r.pq) }
+    foreach ($r in $rows) { Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4}" -f $r.key, $r.id, $r.file, $r.pri, $r.pq) }
     if ($Slug -like 'hotfix-*') { Write-Host 'pq: a campaign is not pinned - pq pin <key>:<id> puts one ticket first' }
     if ($failed.Count) {
         $retry = if ($trackingRef) { "file the missing children separately and record them in $($trackingRef.pair)" }
@@ -982,12 +982,10 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     }
     finally { $lock.ReleaseMutex(); $lock.Dispose() }
 
-    $capturedStatus = if ($AwaitApproval) { 'BlockQuestions (APPROVE)' } else { 'Draft' }
-    Write-Host "spec-draft: captured ${label}:${id} ($fileRel), $capturedStatus - a plain file, no ledger; $($state.numbering)"
     Write-Host "pq: NOT dispatched - $label has no task flow (no .sza-profile.json, so no ledger), pq never sees this ticket and it is a plain file for the project's own process. Setting the flow up (task-flow-init) is the owner's call"
     if ($Pin) { Write-Host "pq: pin refused - pq will not dispatch $label (no-task-flow)" }
     if ($Priority -ge 0) { Write-Host "spec-draft: -Priority $Priority is not recorded - there is no ledger to hold it" }
-    Write-Host ("drafted {0}:{1} file={2} priority=- pq=no-task-flow position=0/0" -f $label, $id, $fileRel)
+    Write-Host ("drafted {0}:{1} file={2} priority=- pq=no-task-flow" -f $label, $id, $fileRel)
     exit 0
 }
 $profile = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profileFile)) -DateKind String
@@ -1053,16 +1051,17 @@ try {
 }
 finally {
     Pop-Location
-    if ($null -eq $savedProjectRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue }
+    if ($null -eq $savedProjectRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue -WhatIf:$false }
     else { $env:SZA_PROJECT_ROOT = $savedProjectRoot }
 }
 $lines = @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })
-foreach ($l in $lines) { Write-Host $l }
 if ($captureCode -ne 0) {
+    foreach ($l in $lines) { Write-Host $l }
     Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $captureCode
     exit $captureCode
 }
 if ($WhatIfPreference) {
+    foreach ($l in $lines) { Write-Host $l }
     Write-Host "spec-draft: -WhatIf - $(if ($ownScript) { 'the project''s own' } else { 'the canon''s' }) capture ran its dedup report only; nothing was created"
     Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
     exit 0
@@ -1076,17 +1075,24 @@ for ($i = $lines.Count - 1; $i -ge 0; $i--) {
 if (-not $id) { Stop-Draft 1 "the capture exited 0 but printed no ticket id matching $idPattern" }
 $fileRel = $specTemplate -f $id, $Slug
 $fileShown = if (Test-Path -LiteralPath (Join-Path $root $fileRel) -PathType Leaf) { $fileRel } else { '?' }
+# Keep warnings or dedup hits from the capture script, but drop its redundant file/complexity/bare-id echoes.
+foreach ($l in $lines) {
+    $t = $l.Trim()
+    if ($t -ceq $id) { continue }
+    if ($t -ceq "capture-draft: $fileRel") { continue }
+    if ($t -cmatch '^Complexity:\s+') { continue }
+    Write-Host $l
+}
 if ($attachAfter) {
     try { Add-DraftAttachmentLinks -Paths $attachmentPaths -SpecPath (Join-Path $root $fileRel) -RequestText ([IO.File]::ReadAllText($textFull, [Text.Encoding]::UTF8)) }
     catch { Stop-Draft 1 "ticket ${id} ($fileRel) was captured but its attachments were not linked: $($_.Exception.Message); copy the files into $([IO.Path]::GetFileNameWithoutExtension($fileRel))/attachments/ beside the spec and link them in section 0 by hand" }
 }
 
-$capturedStatus = if ($AwaitApproval) { 'BlockQuestions (APPROVE)' } else { 'Draft' }
 if ($NoQueueReport) {
     # The campaign form syncs once for all its targets; this child only captures.
     $label = if ($rec) { [string]$rec.key } else { Split-Path -Leaf $root }
-    Write-Host "spec-draft: captured ${label}:${id} ($fileShown), $capturedStatus, priority $Priority"
-    Write-Host ("drafted {0}:{1} file={2} priority={3} pq=deferred position=0/0" -f $label, $id, $fileShown, $Priority)
+    if ($AwaitApproval) { Write-Host 'status: BlockQuestions (APPROVE) - pending owner approval (clear with /sq in assistant chat)' }
+    Write-Host ("drafted {0}:{1} file={2} priority={3} pq=deferred" -f $label, $id, $fileShown, $Priority)
     Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
     exit 0
 }
@@ -1150,8 +1156,8 @@ else {
     }
 }
 
-Write-Host "spec-draft: captured ${label}:${id} ($fileShown), $capturedStatus, priority $Priority"
+if ($AwaitApproval) { Write-Host 'status: BlockQuestions (APPROVE) - pending owner approval (clear with /sq in assistant chat)' }
 foreach ($n in $notes) { Write-Host $n }
-Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4} position=0/0" -f $label, $id, $fileShown, $Priority, $verdict)
+Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4}" -f $label, $id, $fileShown, $Priority, $verdict)
 Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 exit 0

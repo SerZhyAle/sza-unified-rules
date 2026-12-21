@@ -2617,6 +2617,24 @@ while ($true) {
         if ($canRelease -and ($reservation -or ($proc -and $outcome -ne 'claim-lost'))) {
             Release-PassLease -Id $id -LeaseScript $leaseScript -Reservation $reservation
         }
+        # CANONR-0643: the child is gone here (exited on its own, or stopped above with a successful wait),
+        # so every device lease its session still holds would otherwise orphan until the Device wall clock.
+        # Skipped exactly when the child may still run ($canRelease is false) or never started ($proc is null).
+        $deviceOwnerSession = if (-not [string]::IsNullOrWhiteSpace($identitySessionId)) { $identitySessionId } elseif (-not [string]::IsNullOrWhiteSpace($sessionId)) { $sessionId } else { '' }
+        if ($canRelease -and $proc -and -not [string]::IsNullOrWhiteSpace($deviceOwnerSession)) {
+            try {
+                $deviceLeaseScript = Get-SzaHarnessScript 'devices/device-lease.ps1'
+                if (Test-Path -LiteralPath $deviceLeaseScript) {
+                    $deviceReleased = @(& pwsh -NoProfile -File $deviceLeaseScript -Verb Release -All -OwnerSessionId $deviceOwnerSession -Reason ("run-spec-queue {0}" -f $id) 2>&1)
+                    if ($LASTEXITCODE -eq 0 -and ($deviceReleased -join '') -match 'released .+ of the finished session') {
+                        Write-Host ("  run-spec-queue: {0} device lease(s) of the finished session released" -f $id) -ForegroundColor DarkGray
+                    }
+                }
+            }
+            catch {
+                Write-Host ("  run-spec-queue: {0} device leases of the finished session were not released - {1}" -f $id, $_.Exception.Message) -ForegroundColor DarkYellow
+            }
+        }
     }
     $elapsedSeconds = [int]((Get-Date) - $started).TotalSeconds
     $elapsed = [int]((Get-Date) - $started).TotalMinutes

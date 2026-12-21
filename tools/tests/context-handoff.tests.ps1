@@ -69,7 +69,7 @@ Run-Case '3. the runner loads the library, judges the marker before the outcome 
 }
 Run-Case '4. the spec-to-audit skill names the same minimum' {
     $skill = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\skills\spec-to-audit\SKILL.md') -Raw
-    Assert-That ($skill -match "(?s)Context handoff for in-progress work.*?$min tokens") "the skill does not state $min tokens"
+    Assert-That ($skill -match ('(?m)\*\*Context handoff:\*\*[^\r\n]*>=\s*' + $min + '`?\s+tokens')) "the skill does not state $min tokens"
     Assert-That ($skill -notmatch 'upon approaching turn or context limits') 'the skill still lets a pass hand off at a turn limit'
 }
 Write-Host ''

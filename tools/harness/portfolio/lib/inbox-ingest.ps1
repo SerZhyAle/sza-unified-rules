@@ -481,12 +481,12 @@ function Invoke-InboxCapture {
     finally { $proc.Dispose() }
 }
 
-# The `drafted <key>:<id> file=.. priority=.. pq=.. position=p/total` line, parsed bottom-up.
+# The `drafted <key>:<id> file=.. priority=.. pq=..` line (with optional legacy `position=p/total`), parsed bottom-up.
 function Resolve-InboxDraftedPair {
     param([Parameter(Mandatory)]$Lines)
     $lines = @($Lines)
     for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-        $m = [regex]::Match([string]$lines[$i], '^drafted\s+(?<pair>[A-Za-z0-9_.\-]+:[A-Za-z0-9_\-]+)\s+file=\S+\s+priority=\S+\s+pq=(?<pq>\S+)\s+position=\S+\s*$')
+        $m = [regex]::Match([string]$lines[$i], '^drafted\s+(?<pair>[A-Za-z0-9_.\-]+:[A-Za-z0-9_\-]+)\s+file=\S+\s+priority=\S+\s+pq=(?<pq>\S+)(?:\s+position=\S+)?\s*$')
         if ($m.Success) { return @{ pair = $m.Groups['pair'].Value; pq = $m.Groups['pq'].Value } }
     }
     return $null

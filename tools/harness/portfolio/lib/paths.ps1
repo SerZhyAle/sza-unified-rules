@@ -67,7 +67,7 @@ function Get-PqRoot {
     if (-not [IO.Path]::IsPathFullyQualified($value)) { throw "PortfolioRootNotAbsolute: $value" }
     $root = ConvertTo-PqFullPath $value
     $repo = Find-PqGitAncestor $root
-    if ($null -ne $repo) { throw "PortfolioRootInsideRepository: $root (working tree at $repo)" }
+    if ($null -ne $repo) { throw "PortfolioRootInsideRepository: $root (working tree at $repo) - set SZA_PORTFOLIO_ROOT to a folder outside any Git working tree, or unset it to use %USERPROFILE%\.sza\portfolio" }
     return $root
 }
 

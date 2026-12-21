@@ -29,15 +29,18 @@
 . (Join-Path $PSScriptRoot 'registry.ps1')
 . (Join-Path $PSScriptRoot 'ledger-watch.ps1')
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\_blocker-links.ps1')
+if (-not (Get-Command Get-OpenQuizItemSources -ErrorAction Ignore)) {
+    . (Join-Path $PSScriptRoot '..\..\spec_catalog\_quiz-questions.ps1')
+}
 
 
 # The five kinds of what waits for the owner, in the order they print. `clear` is the command that clears the kind.
 $script:PqInboxKinds = [ordered]@{
-    questions = @{ status = 'BlockQuestions';    clear = '/spec-quiz <key>:<id>' }
-    tests     = @{ status = 'BlockNeedUserTest'; clear = '/spec-to-audit <key>:<id> (Sweep mode - run the recorded manual check)' }
+    questions = @{ status = 'BlockQuestions';    clear = '/spec-quiz <key>:<id> (type in assistant chat, not PowerShell)' }
+    tests     = @{ status = 'BlockNeedUserTest'; clear = '/spec-to-audit <key>:<id> (type in assistant chat - Sweep mode, run the recorded manual check)' }
     outside   = @{ status = 'BlockExternal';     clear = 'the outside party named in the note (re-check store/PR waits with spec_catalog/check-external-blocks.ps1 -AllRepos)' }
     chain     = @{ status = 'BlockByOtherTask';  clear = 'pq release <root>, or the root''s own status moves' }
-    unbuilt   = @{ status = 'Implemented';       clear = '/spec-to-audit <key>:<id> (audit to Verified)' }
+    unbuilt   = @{ status = 'Implemented';       clear = '/spec-to-audit <key>:<id> (type in assistant chat - audit to Verified)' }
 }
 
 # Null-safe property read: ledger rows leave most keys out, and StrictMode throws on a missing one.
@@ -128,15 +131,40 @@ function ConvertTo-PqInboxTicket($Row) {
     }
 }
 
-# The five counts, as the status line of pq status prints them.
+# Whether a BlockQuestions row carries an open APPROVE: item (matching brief.ps1's Pending approvals count).
+function Test-PqRowHasOpenApproval($Row) {
+    if ($null -eq $Row -or [string]$Row.status -cne 'BlockQuestions') { return $false }
+    $note = [string](Get-PqRowProp $Row 'note' '')
+    $updated = [string](Get-PqRowProp $Row 'updated' '')
+    $lines = @()
+    $root = [string](Get-PqRowProp $Row 'root' '')
+    $fileRel = [string](Get-PqRowProp $Row 'file' '')
+    if ($root -and $fileRel) {
+        try {
+            $full = Resolve-PqRepoPathValue $root $fileRel
+            if ($full -and [IO.File]::Exists($full)) { $lines = [IO.File]::ReadAllLines($full) }
+        }
+        catch { }
+    }
+    $src = Get-OpenQuizItemSources -Note $note -Updated $updated -Lines $lines -IncludeCurrentBlock
+    return ((@($src.noteApprovals).Count + @($src.ownerApprovals).Count + @($src.blockApprovals).Count) -gt 0)
+}
+
+# The five counts, as the status line of pq status prints them, plus approvals (a subset of questions).
 function Get-PqInboxCounts($Rows) {
     $counts = [ordered]@{}
     foreach ($label in $script:PqInboxKinds.Keys) { $counts[$label] = 0 }
+    $approvals = 0
     foreach ($row in @($Rows)) {
         foreach ($label in $script:PqInboxKinds.Keys) {
-            if ($row.status -ceq $script:PqInboxKinds[$label].status) { $counts[$label]++; break }
+            if ($row.status -ceq $script:PqInboxKinds[$label].status) {
+                $counts[$label]++
+                if ($label -ceq 'questions' -and (Test-PqRowHasOpenApproval $row)) { $approvals++ }
+                break
+            }
         }
     }
+    $counts['approvals'] = $approvals
     return $counts
 }
 
@@ -341,10 +369,13 @@ function Get-PqInbox {
 
     $counts = Get-PqInboxCounts $rows
     $kinds['chain']['count'] = $counts.chain
+    $kinds['questions']['approvals'] = [int]$counts.approvals
+    $total = 0
+    foreach ($label in $script:PqInboxKinds.Keys) { $total += [int]$counts[$label] }
     $projects = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($row in $rows) { $null = $projects.Add($row.repo) }
     return [ordered]@{
-        total = $counts.Values | Measure-Object -Sum | ForEach-Object { $_.Sum }
+        total = $total
         projects = $projects.Count
         skipped = $gathered.skipped
         counts = $counts
@@ -382,7 +413,7 @@ function Get-PqInboxReport($Registry, [string]$QueuePath, [switch]$Compact) {
     $inbox['stalled'] = [ordered]@{
         label = 'stalled'; count = $tickets.Count; oldestSeconds = $oldest
         oldestAge = $(if ($null -eq $oldest) { 'none' } else { ConvertTo-PqInboxAgeText $oldest })
-        clear = '/sa <key>:<id> in a session (pq start -Ticket does not pass the idle-run hold)'
+        clear = '/sa <key>:<id> (type in assistant chat, not PowerShell; pq start -Ticket does not pass the idle-run hold)'
         tickets = $tickets
     }
     return $inbox

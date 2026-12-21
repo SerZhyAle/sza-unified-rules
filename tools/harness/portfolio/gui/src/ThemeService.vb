@@ -1,7 +1,10 @@
 Option Explicit On
 Option Strict On
 
+Imports System.Drawing.Drawing2D
 Imports System.Reflection
+Imports System.Runtime.CompilerServices
+Imports System.Runtime.InteropServices
 Imports Microsoft.Win32
 
 Public Enum AppThemeMode
@@ -49,6 +52,7 @@ Public Class ThemeService
     Private Shared _lightPalette As ThemePalette
     Private Shared _darkPalette As ThemePalette
     Private Shared _isSubscribed As Boolean = False
+    Private Shared ReadOnly _comboHooks As New ConditionalWeakTable(Of ComboBox, ComboBoxThemeHook)()
 
     Public Shared Event ThemeChanged(sender As Object, e As EventArgs)
 
@@ -130,8 +134,8 @@ Public Class ThemeService
             .ControlPressed = Color.FromArgb(64, 72, 82),
             .Border = Color.FromArgb(48, 54, 61),
             .TextPrimary = Color.FromArgb(240, 246, 252),
-            .TextMuted = Color.FromArgb(139, 148, 158),
-            .TextDisabled = Color.FromArgb(72, 79, 88),
+            .TextMuted = Color.FromArgb(155, 164, 174),
+            .TextDisabled = Color.FromArgb(134, 144, 156),
             .Accent = Color.FromArgb(31, 111, 235),
             .AccentHover = Color.FromArgb(56, 139, 253),
             .AccentText = Color.FromArgb(255, 255, 255),
@@ -188,7 +192,15 @@ Public Class ThemeService
 
     Private Shared Sub ApplyControlTheme(parent As Control, p As ThemePalette)
         For Each ctrl As Control In parent.Controls
-            If TypeOf ctrl Is Panel AndAlso Not (TypeOf ctrl Is FlowLayoutPanel) Then
+            If TypeOf ctrl Is TabControl Then
+                Dim tab = CType(ctrl, TabControl)
+                ApplyTabControlTheme(tab, p)
+            ElseIf TypeOf ctrl Is TabPage Then
+                Dim tp = CType(ctrl, TabPage)
+                tp.UseVisualStyleBackColor = False
+                tp.BackColor = p.WindowBackground
+                tp.ForeColor = p.TextPrimary
+            ElseIf TypeOf ctrl Is Panel AndAlso Not (TypeOf ctrl Is FlowLayoutPanel) Then
                 Dim pnl = CType(ctrl, Panel)
                 If pnl.Name = "pnlBanner" Then
                     ' Banner sets its own dynamic status colors in RefreshAll
@@ -211,6 +223,9 @@ Public Class ThemeService
                     ctrl.ForeColor = p.TextPrimary
                 ElseIf ctrl.Name = "pnlButtons" Then
                     ctrl.BackColor = Color.Transparent
+                    ctrl.ForeColor = p.TextPrimary
+                ElseIf ctrl.Name.StartsWith("pnlLeftHeader") Then
+                    ctrl.BackColor = p.SurfaceSunken
                     ctrl.ForeColor = p.TextPrimary
                 Else
                     ctrl.BackColor = p.SurfaceRaised
@@ -241,9 +256,7 @@ Public Class ThemeService
                 rtb.ForeColor = p.ConsoleText
             ElseIf TypeOf ctrl Is ComboBox Then
                 Dim cmb = CType(ctrl, ComboBox)
-                cmb.BackColor = If(IsDark, p.SurfaceSunken, p.WindowBackground)
-                cmb.ForeColor = p.TextPrimary
-                cmb.FlatStyle = FlatStyle.Flat
+                ApplyComboBoxTheme(cmb, p)
             ElseIf TypeOf ctrl Is CheckBox OrElse TypeOf ctrl Is RadioButton Then
                 ctrl.ForeColor = p.TextPrimary
             ElseIf TypeOf ctrl Is Label Then
@@ -289,6 +302,14 @@ Public Class ThemeService
             btn.ForeColor = p.StatusWarningText
             btn.FlatAppearance.BorderColor = p.StatusWarning
             btn.FlatAppearance.MouseOverBackColor = p.StatusWarningHover
+        ElseIf btn.Name = "btnTheme" Then
+            ' Banner utility button: harmonizes with dark pnlBanner across System/Dark/Light modes
+            btn.BackColor = Color.Transparent
+            btn.ForeColor = Color.FromArgb(225, 238, 255)
+            btn.FlatAppearance.BorderSize = 1
+            btn.FlatAppearance.BorderColor = Color.FromArgb(95, 115, 140)
+            btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(40, 255, 255, 255)
+            btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(70, 255, 255, 255)
         Else
             ' Ordinary / Secondary
             btn.BackColor = p.ControlFace
@@ -296,6 +317,275 @@ Public Class ThemeService
             btn.FlatAppearance.MouseOverBackColor = p.ControlHover
             btn.FlatAppearance.MouseDownBackColor = p.ControlPressed
         End If
+
+        ' WinForms FlatStyle.Flat ignores ForeColor when disabled and draws low-contrast embossed gray;
+        ' paint disabled state explicitly with palette surface, border, and TextDisabled.
+        RemoveHandler btn.Paint, AddressOf OnButtonPaint
+        AddHandler btn.Paint, AddressOf OnButtonPaint
+    End Sub
+
+    Private Shared Sub OnButtonPaint(sender As Object, e As PaintEventArgs)
+        Dim btn = TryCast(sender, Button)
+        If btn Is Nothing OrElse btn.Enabled Then Return
+        Dim p = Palette
+        Dim rect = btn.ClientRectangle
+        Using bgBrush As New SolidBrush(p.SurfaceSunken)
+            e.Graphics.FillRectangle(bgBrush, rect)
+        End Using
+        If btn.FlatAppearance.BorderSize > 0 AndAlso rect.Width > 1 AndAlso rect.Height > 1 Then
+            Using borderPen As New Pen(p.Border)
+                e.Graphics.DrawRectangle(borderPen, 0, 0, rect.Width - 1, rect.Height - 1)
+            End Using
+        End If
+        TextRenderer.DrawText(
+            e.Graphics,
+            btn.Text,
+            btn.Font,
+            rect,
+            p.TextDisabled,
+            TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis)
+    End Sub
+
+    Private Shared Sub ApplyComboBoxTheme(cmb As ComboBox, p As ThemePalette)
+        cmb.BackColor = If(IsDark, p.SurfaceSunken, p.WindowBackground)
+        cmb.ForeColor = p.TextPrimary
+        cmb.FlatStyle = FlatStyle.Flat
+        Dim hook As ComboBoxThemeHook = Nothing
+        If Not _comboHooks.TryGetValue(cmb, hook) Then
+            hook = New ComboBoxThemeHook(cmb)
+            _comboHooks.Add(cmb, hook)
+        End If
+        hook.EnsureAttached()
+        cmb.Invalidate()
+    End Sub
+
+    Public Shared Function GetComboBorderColor(p As ThemePalette, dark As Boolean, focused As Boolean, hovered As Boolean) As Color
+        If focused Then Return p.Accent
+        If dark Then Return If(hovered, Color.FromArgb(100, 110, 122), Color.FromArgb(72, 80, 90))
+        Return If(hovered, Color.FromArgb(120, 126, 134), Color.FromArgb(171, 173, 179))
+    End Function
+
+    Private Shared Sub PaintComboBoxChrome(g As Graphics, cmb As ComboBox, hovered As Boolean)
+        Dim w = cmb.Width
+        Dim h = cmb.Height
+        If w <= 2 OrElse h <= 2 Then Return
+
+        Dim p = Palette
+        Dim dark = IsDark
+
+        Dim btnLeft As Integer = -1
+        If cmb.IsHandleCreated Then
+            Dim info As New COMBOBOXINFO()
+            info.cbSize = Marshal.SizeOf(Of COMBOBOXINFO)()
+            If GetComboBoxInfo(cmb.Handle, info) AndAlso info.rcButton.Left > 1 AndAlso info.rcButton.Left < w - 2 Then
+                btnLeft = info.rcButton.Left
+            End If
+        End If
+        If btnLeft < 0 Then
+            Dim btnW = Math.Max(18, CInt(Math.Round(18.0 * (cmb.DeviceDpi / 96.0))))
+            btnLeft = Math.Max(2, w - btnW - 1)
+        End If
+
+        Dim innerBg = If(cmb.Enabled, cmb.BackColor, p.SurfaceSunken)
+        Using innerPen As New Pen(innerBg, 1.0F)
+            g.DrawLine(innerPen, 1, 1, btnLeft - 1, 1)
+            g.DrawLine(innerPen, 1, h - 2, btnLeft - 1, h - 2)
+            g.DrawLine(innerPen, 1, 1, 1, h - 2)
+        End Using
+
+        Dim btnRect As New Rectangle(btnLeft, 1, Math.Max(1, w - 1 - btnLeft), Math.Max(1, h - 2))
+        Dim btnBg = If(Not cmb.Enabled, p.SurfaceSunken, If(cmb.DroppedDown, p.ControlPressed, If(hovered, p.ControlHover, p.ControlFace)))
+        Using btnBrush As New SolidBrush(btnBg)
+            g.FillRectangle(btnBrush, btnRect)
+        End Using
+
+        Dim sepColor = If(dark, p.Border, Color.FromArgb(208, 213, 221))
+        Using sepPen As New Pen(sepColor, 1.0F)
+            g.DrawLine(sepPen, btnLeft, 1, btnLeft, h - 2)
+        End Using
+
+        Dim scale = Math.Max(1.0F, cmb.DeviceDpi / 96.0F)
+        Dim cx = btnRect.Left + (btnRect.Width / 2.0F)
+        Dim cy = btnRect.Top + (btnRect.Height / 2.0F)
+        Dim halfW = 3.5F * scale
+        Dim halfH = 1.75F * scale
+        Dim arrowColor = If(cmb.Enabled, p.TextPrimary, p.TextDisabled)
+        Dim prevSmooth = g.SmoothingMode
+        g.SmoothingMode = SmoothingMode.AntiAlias
+        Using arrowPen As New Pen(arrowColor, Math.Max(1.25F, 1.35F * scale))
+            arrowPen.StartCap = LineCap.Round
+            arrowPen.EndCap = LineCap.Round
+            arrowPen.LineJoin = LineJoin.Round
+            g.DrawLines(arrowPen, {
+                New PointF(cx - halfW, cy - halfH),
+                New PointF(cx, cy + halfH),
+                New PointF(cx + halfW, cy - halfH)
+            })
+        End Using
+        g.SmoothingMode = prevSmooth
+
+        Dim borderColor = GetComboBorderColor(p, dark, cmb.Focused OrElse cmb.DroppedDown, hovered AndAlso cmb.Enabled)
+        Using borderPen As New Pen(borderColor, 1.0F)
+            g.DrawRectangle(borderPen, 0, 0, w - 1, h - 1)
+        End Using
+    End Sub
+
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure RECT
+        Public Left As Integer
+        Public Top As Integer
+        Public Right As Integer
+        Public Bottom As Integer
+    End Structure
+
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure COMBOBOXINFO
+        Public cbSize As Integer
+        Public rcItem As RECT
+        Public rcButton As RECT
+        Public stateButton As Integer
+        Public hwndCombo As IntPtr
+        Public hwndEdit As IntPtr
+        Public hwndList As IntPtr
+    End Structure
+
+    <DllImport("user32.dll")>
+    Private Shared Function GetComboBoxInfo(hwndCombo As IntPtr, ByRef pcbi As COMBOBOXINFO) As Boolean
+    End Function
+
+    Private Class ComboBoxThemeHook
+        Inherits NativeWindow
+
+        Private Const WM_PAINT As Integer = &HF
+        Private Const WM_PRINT As Integer = &H317
+        Private Const WM_PRINTCLIENT As Integer = &H318
+
+        Private ReadOnly _cmb As ComboBox
+        Private _hovered As Boolean = False
+        Private _disposed As Boolean = False
+
+        Public Sub New(cmb As ComboBox)
+            _cmb = cmb
+            AddHandler _cmb.HandleCreated, AddressOf OnHandleCreated
+            AddHandler _cmb.HandleDestroyed, AddressOf OnHandleDestroyed
+            AddHandler _cmb.Disposed, AddressOf OnDisposed
+            AddHandler _cmb.GotFocus, AddressOf OnStateChanged
+            AddHandler _cmb.LostFocus, AddressOf OnStateChanged
+            AddHandler _cmb.EnabledChanged, AddressOf OnStateChanged
+            AddHandler _cmb.DropDown, AddressOf OnStateChanged
+            AddHandler _cmb.DropDownClosed, AddressOf OnStateChanged
+            AddHandler _cmb.MouseEnter, AddressOf OnMouseEnter
+            AddHandler _cmb.MouseLeave, AddressOf OnMouseLeave
+        End Sub
+
+        Public Sub EnsureAttached()
+            If Not _disposed AndAlso _cmb.IsHandleCreated AndAlso Me.Handle <> _cmb.Handle Then
+                If Me.Handle <> IntPtr.Zero Then ReleaseHandle()
+                AssignHandle(_cmb.Handle)
+            End If
+        End Sub
+
+        Private Sub OnHandleCreated(sender As Object, e As EventArgs)
+            EnsureAttached()
+        End Sub
+
+        Private Sub OnHandleDestroyed(sender As Object, e As EventArgs)
+            If Me.Handle <> IntPtr.Zero Then ReleaseHandle()
+        End Sub
+
+        Private Sub OnStateChanged(sender As Object, e As EventArgs)
+            If Not _disposed AndAlso Not _cmb.IsDisposed Then _cmb.Invalidate()
+        End Sub
+
+        Private Sub OnMouseEnter(sender As Object, e As EventArgs)
+            _hovered = True
+            OnStateChanged(sender, e)
+        End Sub
+
+        Private Sub OnMouseLeave(sender As Object, e As EventArgs)
+            _hovered = False
+            OnStateChanged(sender, e)
+        End Sub
+
+        Private Sub OnDisposed(sender As Object, e As EventArgs)
+            If _disposed Then Return
+            _disposed = True
+            RemoveHandler _cmb.HandleCreated, AddressOf OnHandleCreated
+            RemoveHandler _cmb.HandleDestroyed, AddressOf OnHandleDestroyed
+            RemoveHandler _cmb.Disposed, AddressOf OnDisposed
+            RemoveHandler _cmb.GotFocus, AddressOf OnStateChanged
+            RemoveHandler _cmb.LostFocus, AddressOf OnStateChanged
+            RemoveHandler _cmb.EnabledChanged, AddressOf OnStateChanged
+            RemoveHandler _cmb.DropDown, AddressOf OnStateChanged
+            RemoveHandler _cmb.DropDownClosed, AddressOf OnStateChanged
+            RemoveHandler _cmb.MouseEnter, AddressOf OnMouseEnter
+            RemoveHandler _cmb.MouseLeave, AddressOf OnMouseLeave
+            If Me.Handle <> IntPtr.Zero Then ReleaseHandle()
+        End Sub
+
+        Protected Overrides Sub WndProc(ByRef m As Message)
+            MyBase.WndProc(m)
+            If _disposed OrElse _cmb.IsDisposed Then Return
+            If m.Msg = WM_PAINT Then
+                If _cmb.IsHandleCreated AndAlso _cmb.Width > 2 AndAlso _cmb.Height > 2 Then
+                    Using g = Graphics.FromHwnd(_cmb.Handle)
+                        PaintComboBoxChrome(g, _cmb, _hovered)
+                    End Using
+                End If
+            ElseIf (m.Msg = WM_PRINT OrElse m.Msg = WM_PRINTCLIENT) AndAlso m.WParam <> IntPtr.Zero Then
+                If _cmb.Width > 2 AndAlso _cmb.Height > 2 Then
+                    Using g = Graphics.FromHdc(m.WParam)
+                        PaintComboBoxChrome(g, _cmb, _hovered)
+                    End Using
+                End If
+            End If
+        End Sub
+    End Class
+
+    Private Shared Sub ApplyTabControlTheme(tab As TabControl, p As ThemePalette)
+        tab.DrawMode = TabDrawMode.OwnerDrawFixed
+        tab.Padding = New Point(10, 4)
+        tab.BackColor = p.WindowBackground
+        tab.ForeColor = p.TextPrimary
+        For Each tp As TabPage In tab.TabPages
+            tp.UseVisualStyleBackColor = False
+            tp.BackColor = p.WindowBackground
+            tp.ForeColor = p.TextPrimary
+        Next
+        RemoveHandler tab.DrawItem, AddressOf OnTabControlDrawItem
+        AddHandler tab.DrawItem, AddressOf OnTabControlDrawItem
+        tab.Invalidate()
+    End Sub
+
+    Private Shared Sub OnTabControlDrawItem(sender As Object, e As DrawItemEventArgs)
+        Dim tab = TryCast(sender, TabControl)
+        If tab Is Nothing OrElse e.Index < 0 OrElse e.Index >= tab.TabPages.Count Then Return
+        Dim p = Palette
+        Dim isSelected = (e.Index = tab.SelectedIndex)
+        Dim bg = If(isSelected, p.SurfaceRaised, p.SurfaceSunken)
+        Dim fg = If(isSelected, p.TextPrimary, p.TextMuted)
+        Dim bounds = e.Bounds
+
+        Using bgBrush As New SolidBrush(bg)
+            e.Graphics.FillRectangle(bgBrush, bounds)
+        End Using
+        If bounds.Width > 1 AndAlso bounds.Height > 1 Then
+            Using borderPen As New Pen(p.Border)
+                e.Graphics.DrawRectangle(borderPen, bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1)
+            End Using
+        End If
+        If isSelected AndAlso bounds.Width > 0 Then
+            Using accentBrush As New SolidBrush(p.Accent)
+                e.Graphics.FillRectangle(accentBrush, bounds.X, bounds.Y, bounds.Width, 2)
+            End Using
+        End If
+        TextRenderer.DrawText(
+            e.Graphics,
+            tab.TabPages(e.Index).Text,
+            tab.Font,
+            bounds,
+            fg,
+            TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis)
     End Sub
 
     Public Shared Sub EnableDoubleBuffering(dgv As DataGridView)

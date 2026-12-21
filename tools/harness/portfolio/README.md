@@ -310,7 +310,9 @@ no longer shows it. The run record `<portfolioRoot>/daily-watch-run.json` feeds 
 the time of the last run, its counts and the parts it could not read; after 26 hours the line says that the routine
 did not run. The routine publishes nothing, answers nobody and confirms no ledger version.
 
-`pq status` shows new packets, filed tickets waiting for the drain and their oldest age.
+`pq status` shows new packets, filed tickets waiting for the drain and their oldest age. The summary sits on
+the machine's own portfolio: against an overridden `SZA_PORTFOLIO_ROOT` the machine-wide spool belongs to the
+real portfolio, not the one on screen, and the fragment is hidden (a caller-set `SZA_INBOX_ROOT` still shows).
 
 ## Remote delivery - build-deliver
 

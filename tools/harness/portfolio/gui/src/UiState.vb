@@ -82,6 +82,13 @@ Public Class UiState
                 ' Center on primary screen if saved position is off-screen
                 targetForm.StartPosition = FormStartPosition.CenterScreen
             End If
+        ElseIf Screen.PrimaryScreen IsNot Nothing Then
+            Dim wa = Screen.PrimaryScreen.WorkingArea
+            Dim w = Math.Min(targetForm.Width, wa.Width)
+            Dim h = Math.Min(targetForm.Height, wa.Height)
+            If w <> targetForm.Width OrElse h <> targetForm.Height Then
+                targetForm.Size = New Size(w, h)
+            End If
         End If
 
         If data.WindowMaximized Then

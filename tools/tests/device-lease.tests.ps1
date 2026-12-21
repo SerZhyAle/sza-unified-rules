@@ -253,6 +253,48 @@ try {
         Assert-That ($rSerialPlaceholder.Exit -eq 1 -and $rSerialPlaceholder.Outcome -ceq 'bad-node-map') "serial placeholder: $($rSerialPlaceholder.Exit) $($rSerialPlaceholder.Outcome)"
         Assert-That (@(Get-ChildItem -LiteralPath (Join-Path $portfolio 'devices') -Filter '*.json').Count -eq $beforeCount) 'refused node-map calls must write nothing'
     }
+    Run-Case '15. Release -All -OwnerSessionId releases the finished session leases with no liveness check' {
+        Use-Session 'sess-A' $projA
+        Seed-Lease 'gone-1' 'sess-X' 2 2 $false
+        Seed-Lease 'gone-2' 'sess-X' 2 2 $false
+        Seed-Lease 'kept-1' 'sess-Y' 2 2 $true
+        $r = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-X'
+        Assert-That ($r.Exit -eq 0 -and $r.Outcome -ceq 'released') "forced release: $($r.Exit) $($r.Outcome) $($r.Text)"
+        Assert-That (@($r.Data.released) -contains 'gone-1' -and @($r.Data.released) -contains 'gone-2') 'both leases of the finished session must be reported'
+        Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile 'gone-1')) -and -not (Test-Path -LiteralPath (Get-LeaseFile 'gone-2'))) 'both lease files must be gone'
+        Assert-That (Test-Path -LiteralPath (Get-LeaseFile 'kept-1')) 'another session must be untouched'
+        $r = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-X'
+        Assert-That ($r.Exit -eq 0 -and $r.Outcome -ceq 'absent') 'a second forced release is absent, not an error'
+        $r = Invoke-DeviceLease -Verb Release -OwnerSessionId 'sess-Y'
+        Assert-That ($r.Exit -eq 1 -and $r.Outcome -ceq 'bad-session') '-OwnerSessionId needs -All'
+        $r = Invoke-DeviceLease -Verb Claim -Id 'kept-1' -OwnerSessionId 'sess-Y'
+        Assert-That ($r.Exit -eq 1 -and $r.Outcome -ceq 'bad-session') '-OwnerSessionId is refused outside Release -All'
+        Seed-Lease 'gone-3' 'sess-Z' 2 2 $false
+        $cli = Join-Path $harness 'devices\device-lease.ps1'
+        $json = & pwsh -NoProfile -File $cli -Verb Release -All -OwnerSessionId 'sess-Z' -Json
+        Assert-That ($LASTEXITCODE -eq 0) "the CLI forced release exited $LASTEXITCODE"
+        $obj = ($json -join '') | ConvertFrom-Json
+        Assert-That ($obj.outcome -ceq 'released' -and @($obj.released) -contains 'gone-3') 'the CLI must report the finished session lease released'
+        Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile 'gone-3'))) 'the CLI must remove the lease file'
+        $r = Invoke-DeviceLease -Verb Claim -Id 'gone-3' -Reason 'retry after runner release'
+        Assert-That ($r.Exit -eq 0 -and $r.Outcome -ceq 'claimed') 'a sibling retries at once after the forced release'
+    }
+    Run-Case '16. Sweep drops a pid-dead lease past the grace and keeps fresh or pid-live ones' {
+        Use-Session 'sess-A' $projA
+        Seed-Lease 'dead-old' 'sess-H' 11 11 $false
+        Seed-Lease 'dead-fresh' 'sess-I' 2 2 $false
+        $dir = Join-Path $portfolio 'devices'
+        $claimed = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds()
+        $quiet20 = [DateTimeOffset]::UtcNow.AddMinutes(-20).ToUnixTimeMilliseconds()
+        $liveRec = [ordered]@{ schema = 1; id = 'live-pid'; sessionId = 'sess-J'; project = 'seeded'; host = 'TESTHOST'; pid = $PID; reason = 'seeded'; claimedAt = $claimed; lastSeenAt = $quiet20; transcriptPath = $null }
+        [IO.File]::WriteAllText((Join-Path $dir 'live-pid.json'), ($liveRec | ConvertTo-Json -Compress), $utf8)
+        $r = Invoke-DeviceLease -Verb Sweep
+        Assert-That ($r.Exit -eq 0 -and @($r.Data.removed) -contains 'dead-old') "a pid-dead lease quiet past the grace must be swept: $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile 'dead-old'))) 'the swept lease file must be gone'
+        Assert-That (@($r.Data.removed) -notcontains 'dead-fresh' -and (Test-Path -LiteralPath (Get-LeaseFile 'dead-fresh'))) 'a pid-dead lease inside the grace stays'
+        Assert-That (@($r.Data.removed) -notcontains 'live-pid' -and (Test-Path -LiteralPath (Get-LeaseFile 'live-pid'))) 'a lease whose owner process runs stays'
+        Assert-That (@($r.Data.removed) -notcontains 'kept-1' -and (Test-Path -LiteralPath (Get-LeaseFile 'kept-1'))) 'a transcript-fresh lease of another session stays'
+    }
 }
 finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }

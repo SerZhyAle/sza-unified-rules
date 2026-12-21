@@ -156,7 +156,7 @@ foreach ($library in 'queue-file', 'registry', 'resources') {
     Run-Case 'capture: spec-draft.ps1 refreshes the portfolio queue of the ticket it captures' {
         $r = Complete-HarnessChild $capture 'spec-draft.ps1'
         Assert-Equal $r.Code 0 "spec-draft.ps1 exit ($($r.Out))"
-        Assert-That ($r.Out -match '(?m)^drafted proj-a:S0001 file=PLAN/S0001_bugfix-scope-refresh\.md priority=90 pq=dispatchable position=0/0\r?$') "no result line: $($r.Out)"
+        Assert-That ($r.Out -match '(?m)^drafted proj-a:S0001 file=PLAN/S0001_bugfix-scope-refresh\.md priority=90 pq=dispatchable\r?$') "no result line: $($r.Out)"
         Assert-That ($r.Out -notmatch 'not refreshed') "the projection failed: $($r.Out)"
         Assert-That ([IO.File]::ReadAllText($queueFile) -match '(?m)^proj-a:S0001_bugfix-scope-refresh[^\r\n]*Draft') 'no row for the ticket in PORTFOLIO_QUEUE.md'
     }

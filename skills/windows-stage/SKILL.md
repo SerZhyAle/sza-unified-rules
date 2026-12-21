@@ -23,13 +23,19 @@ The same resolution as [spec-all](../spec-all/SKILL.md) Step 0: print the resolv
 pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" <check|up|setup|run|shot|release> <arguments>
 ```
 
-`-Help` prints every parameter. The machine is named by `<portfolio root>\stage.json`.
+`-Help` prints every parameter. The machine (or pool of machines) is named by `<portfolio root>\stage.json`:
+either a single stage object or `{"stages": [...], "root": "...", "width": 1920, "height": 1080}` (entries inherit
+top-level `root`, `width`, and `height`). Without `-Stage`, a pool reuses the stage this session already holds
+(so `-Hold` pins subsequent `run`, `shot`, `setup`, and `release` calls to it) or claims the first free stage
+atomically (`-Any`). Pass `-Stage <name>` to target one stage by `name`, `ssh`, `vm`, or `leaseKey`.
 
 ## Step 1 - Check
 
-`check` is read-only and takes no lease. Exit 0 is ready; 1 names what `setup` must fix; 2 means the stage does not
-answer - run `up`, which starts its VM (`vm` in `stage.json`) and reboots a guest left at the sign-in screen. `run`
-and `setup` start a stage that is off by themselves. Only when `up` fails too is the check recorded as not run.
+`check` is read-only and takes no lease. For a pool it probes every stage and exits 0 if at least one is ready,
+1 if reachable but none ready, or 2 if all are unreachable. For one stage, exit 0 is ready; 1 names what `setup`
+must fix; 2 means the stage does not answer - run `up`, which starts its VM (`vm` in `stage.json`) and reboots a
+guest left at the sign-in screen. `run` and `setup` start a stage that is off by themselves. Only when `up` fails
+too is the check recorded as not run.
 
 `setup` sets the screen size and the scale and installs PowerShell 7; add a runtime the product needs with
 `-Package <winget id>` (for example `Microsoft.DotNet.DesktopRuntime.10`). It is safe to repeat.

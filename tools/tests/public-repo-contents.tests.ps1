@@ -28,6 +28,9 @@
       9. SZA-LAY08 flags legacy structural folders (.secrets/, DOWNLOADS/, tools/, PLAN/archive/,
          docs/contracts/, winget/, tmp/, DEV/) and honours .sza-canon.json SZA-LAY08 exemptions and
          role canon-home exemptions.
+      10. Non-git -RepoRoot (a gitignored dir nested inside a git repo, and a plain dir with no
+         enclosing repo) reports fileSet 'non-git directory (git-scoped checks skipped)' with a text
+         note, while a real git root still reports 'tracked'.
 
     Exit codes: 0 all cases passed; 1 assertion failed.
 #>
@@ -342,6 +345,30 @@ try {
         Write-Utf8 (Join-Path $dCanon 'docs/contracts/REPO-LAYOUT.md') $validPointer
         $resCanon = Invoke-Gate $dCanon 'SZA-LAY08'
         Assert ($resCanon.report.findings.Count -eq 0) "canon-home should be exempt from tools/ and docs/contracts/ LAY08; got $($resCanon.report.findings | ConvertTo-Json -Compress)"
+    }
+
+    Test-Case '10. non-git -RepoRoot reports an explicit non-git fileSet while a git root stays tracked' {
+        $outer = Join-Path $scratch 'r10-outer'
+        Write-Utf8 (Join-Path $outer '.gitignore') "nested/`n"
+        Write-Utf8 (Join-Path $outer 'README.md') "# Outer`n"
+        Init-GitRepo $outer @('.gitignore', 'README.md')
+        $nested = Join-Path $outer 'nested'
+        Write-Utf8 (Join-Path $nested '.sza-canon.json') $stampBase
+        Write-Utf8 (Join-Path $nested 'README.md') "# Nested`n"
+
+        $resNested = Invoke-Gate $nested 'SZA-CANON01'
+        Assert ($resNested.report.fileSet -eq 'non-git directory (git-scoped checks skipped)') "nested non-git dir must not report 'tracked'; got '$($resNested.report.fileSet)'"
+        $text = (& $gate -RepoRoot $nested *>&1 | Out-String)
+        Assert ($text -match 'note: files judged - non-git directory') "text run must print the non-git file-set note; got: $text"
+
+        $plain = Join-Path $scratch 'r10-plain'
+        Write-Utf8 (Join-Path $plain '.sza-canon.json') $stampBase
+        Write-Utf8 (Join-Path $plain 'README.md') "# Plain`n"
+        $resPlain = Invoke-Gate $plain 'SZA-CANON01'
+        Assert ($resPlain.report.fileSet -eq 'non-git directory (git-scoped checks skipped)') "plain non-git dir must not report 'tracked'; got '$($resPlain.report.fileSet)'"
+
+        $resOuter = Invoke-Gate $outer 'SZA-CANON01'
+        Assert ($resOuter.report.fileSet -eq 'tracked') "real git root must still report 'tracked'; got '$($resOuter.report.fileSet)'"
     }
 }
 finally {

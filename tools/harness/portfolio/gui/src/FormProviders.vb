@@ -30,7 +30,7 @@ Public Class FormProviders
         Public Overrides Function ToString() As String
             Dim state As String = ""
             If Not CliFound Then
-                state = CliNote
+                state = "not installed (select to view install command)"
             ElseIf Held Then
                 Dim parsed As DateTimeOffset
                 Dim whenText As String = HoldUntil
@@ -54,6 +54,9 @@ Public Class FormProviders
     Private btnUp As Button
     Private btnDown As Button
     Private btnClearLimit As Button
+    Private lblInstallHint As Label
+    Private txtInstallHint As TextBox
+    Private btnCopyInstall As Button
     Private btnRoutes As Button
     Private btnApply As Button
     Private btnClose As Button
@@ -71,7 +74,7 @@ Public Class FormProviders
         Me.Text = "Model Providers"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(620, 400)
+        Me.ClientSize = New Size(620, 496)
         Me.FormBorderStyle = FormBorderStyle.FixedDialog
         Me.MaximizeBox = False
         Me.MinimizeBox = False
@@ -81,23 +84,24 @@ Public Class FormProviders
         Dim lblInfo As New Label With {
             .Text = "Check the providers that may spend tokens and put them in order. A ticket goes to the first one that is not at its usage limit and takes the ticket's grade (Grade routes..); the next one takes over when it is spent or below the grade.",
             .Location = New Point(20, 16),
-            .Size = New Size(580, 44)
+            .Size = New Size(580, 64)
         }
 
         lstProviders = New CheckedListBox With {
-            .Location = New Point(20, 70),
-            .Size = New Size(450, 220),
+            .Location = New Point(20, 90),
+            .Size = New Size(450, 210),
             .CheckOnClick = True,
             .IntegralHeight = False,
             .HorizontalScrollbar = True,
             .AccessibleName = "Providers list"
         }
         AddHandler lstProviders.ItemCheck, AddressOf LstProviders_ItemCheck
+        AddHandler lstProviders.SelectedIndexChanged, Sub() UpdateInstallHint()
 
         btnUp = New Button With {
             .Name = "btnProviderUp",
             .Text = "▲ Up",
-            .Location = New Point(485, 70),
+            .Location = New Point(485, 90),
             .Size = New Size(115, 32),
             .AccessibleName = "Move provider up",
             .AccessibleRole = AccessibleRole.PushButton
@@ -107,7 +111,7 @@ Public Class FormProviders
         btnDown = New Button With {
             .Name = "btnProviderDown",
             .Text = "▼ Down",
-            .Location = New Point(485, 108),
+            .Location = New Point(485, 128),
             .Size = New Size(115, 32),
             .AccessibleName = "Move provider down",
             .AccessibleRole = AccessibleRole.PushButton
@@ -117,7 +121,7 @@ Public Class FormProviders
         btnClearLimit = New Button With {
             .Name = "btnProviderClearLimit",
             .Text = "Clear &limit",
-            .Location = New Point(485, 170),
+            .Location = New Point(485, 180),
             .Size = New Size(115, 32),
             .AccessibleName = "Clear the usage limit of the selected provider",
             .AccessibleRole = AccessibleRole.PushButton
@@ -126,12 +130,42 @@ Public Class FormProviders
 
         Dim lblHint As New Label With {
             .Text = "Clear limit: try the selected provider again now, e.g. after topping up.",
-            .Location = New Point(485, 208),
+            .Location = New Point(485, 218),
             .Size = New Size(115, 82)
         }
 
+        lblInstallHint = New Label With {
+            .Name = "lblProviderInstallHint",
+            .Text = "Install instructions:",
+            .Location = New Point(20, 310),
+            .Size = New Size(580, 20)
+        }
+
+        txtInstallHint = New TextBox With {
+            .Name = "txtProviderInstallHint",
+            .Location = New Point(20, 332),
+            .Size = New Size(480, 52),
+            .Multiline = True,
+            .ReadOnly = True,
+            .WordWrap = True,
+            .ScrollBars = ScrollBars.Vertical,
+            .BorderStyle = BorderStyle.FixedSingle,
+            .AccessibleName = "Install command for selected provider"
+        }
+
+        btnCopyInstall = New Button With {
+            .Name = "btnProviderCopyInstall",
+            .Text = "&Copy",
+            .Location = New Point(510, 332),
+            .Size = New Size(90, 32),
+            .Enabled = False,
+            .AccessibleName = "Copy install command",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        AddHandler btnCopyInstall.Click, AddressOf BtnCopyInstall_Click
+
         lblMsg = New Label With {
-            .Location = New Point(20, 300),
+            .Location = New Point(20, 394),
             .Size = New Size(580, 44)
         }
 
@@ -139,7 +173,7 @@ Public Class FormProviders
         btnRoutes = New Button With {
             .Name = "btnProviderRoutes",
             .Text = "Grade &routes..",
-            .Location = New Point(20, 352),
+            .Location = New Point(20, 448),
             .Size = New Size(130, 34),
             .AccessibleName = "Edit the grade routes, raters and escalate by",
             .AccessibleRole = AccessibleRole.PushButton
@@ -149,7 +183,7 @@ Public Class FormProviders
         btnApply = New Button With {
             .Name = "btnProviderApply",
             .Text = "&Apply",
-            .Location = New Point(385, 352),
+            .Location = New Point(385, 448),
             .Size = New Size(110, 34),
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .AccessibleName = "Apply provider order",
@@ -160,14 +194,14 @@ Public Class FormProviders
         btnClose = New Button With {
             .Name = "btnProviderClose",
             .Text = "Close",
-            .Location = New Point(505, 352),
+            .Location = New Point(505, 448),
             .Size = New Size(95, 34),
             .AccessibleName = "Close",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnClose.Click, Sub() Me.DialogResult = DialogResult.Cancel
 
-        Me.Controls.AddRange({lblInfo, lstProviders, btnUp, btnDown, btnClearLimit, lblHint, lblMsg, btnRoutes, btnApply, btnClose})
+        Me.Controls.AddRange({lblInfo, lstProviders, btnUp, btnDown, btnClearLimit, lblHint, lblInstallHint, txtInstallHint, btnCopyInstall, lblMsg, btnRoutes, btnApply, btnClose})
 
         Me.AcceptButton = btnApply
         Me.CancelButton = btnClose
@@ -176,9 +210,11 @@ Public Class FormProviders
         btnUp.TabIndex = 1
         btnDown.TabIndex = 2
         btnClearLimit.TabIndex = 3
-        btnRoutes.TabIndex = 4
-        btnApply.TabIndex = 5
-        btnClose.TabIndex = 6
+        txtInstallHint.TabIndex = 4
+        btnCopyInstall.TabIndex = 5
+        btnRoutes.TabIndex = 6
+        btnApply.TabIndex = 7
+        btnClose.TabIndex = 8
     End Sub
 
     ' The routes are written by their own dialog at once; the order here is applied only by Apply.
@@ -274,8 +310,51 @@ Public Class FormProviders
         Next
         If lstProviders.Items.Count > 0 Then lstProviders.SelectedIndex = 0
         _loading = False
+        UpdateInstallHint()
         lblMsg.Text = ""
         btnApply.Enabled = True
+    End Sub
+
+    Public Shared Function ExtractInstallHint(cliNote As String) As String
+        Dim text = If(cliNote, "").Trim()
+        If text = "" Then Return ""
+        Dim openIdx = text.IndexOf("("c)
+        Dim closeIdx = text.LastIndexOf(")"c)
+        If openIdx >= 0 AndAlso closeIdx > openIdx + 1 Then
+            Dim inner = text.Substring(openIdx + 1, closeIdx - openIdx - 1).Trim()
+            If inner <> "" Then Return inner
+        End If
+        Return text
+    End Function
+
+    Private Sub UpdateInstallHint(Optional explicitRow As ProviderRow = Nothing)
+        Dim row = If(explicitRow, TryCast(lstProviders.SelectedItem, ProviderRow))
+        If row IsNot Nothing AndAlso Not row.CliFound AndAlso row.CliNote <> "" Then
+            lblInstallHint.Text = $"Install {row.Label}:"
+            txtInstallHint.Text = ExtractInstallHint(row.CliNote)
+            btnCopyInstall.Enabled = True
+        ElseIf row IsNot Nothing Then
+            lblInstallHint.Text = "Install instructions:"
+            txtInstallHint.Text = $"{row.Label} is installed and ready."
+            btnCopyInstall.Enabled = False
+        Else
+            lblInstallHint.Text = "Install instructions:"
+            txtInstallHint.Text = ""
+            btnCopyInstall.Enabled = False
+        End If
+    End Sub
+
+    Private Sub BtnCopyInstall_Click(sender As Object, e As EventArgs)
+        Dim text = txtInstallHint.Text.Trim()
+        If text = "" Then Return
+        Try
+            Clipboard.SetText(text)
+            lblMsg.ForeColor = ThemeService.Palette.Accent
+            lblMsg.Text = "Copied install command to clipboard."
+        Catch ex As Exception
+            lblMsg.ForeColor = ThemeService.Palette.StatusDanger
+            lblMsg.Text = $"Could not copy to clipboard: {ex.Message}"
+        End Try
     End Sub
 
     ' A provider whose CLI is missing cannot be chosen: pq would refuse it, and the note says what to install.
@@ -285,7 +364,10 @@ Public Class FormProviders
         If row IsNot Nothing AndAlso e.NewValue = CheckState.Checked AndAlso Not row.CliFound Then
             e.NewValue = CheckState.Unchecked
             lblMsg.ForeColor = ThemeService.Palette.StatusWarning
-            lblMsg.Text = $"{row.Label}: {row.CliNote}"
+            lblMsg.Text = $"{row.Label} is not installed. Copy the install command below, then reopen this dialog."
+            UpdateInstallHint(row)
+        ElseIf row IsNot Nothing AndAlso e.NewValue = CheckState.Checked Then
+            lblMsg.Text = ""
         End If
     End Sub
 
@@ -301,6 +383,7 @@ Public Class FormProviders
         lstProviders.SetItemChecked(j, isChecked)
         lstProviders.SelectedIndex = j
         _loading = False
+        lblMsg.Text = ""
     End Sub
 
     Private Async Sub BtnApply_Click(sender As Object, e As EventArgs)

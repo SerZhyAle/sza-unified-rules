@@ -325,7 +325,7 @@ function Test-PqOrderKeyLess([long[]]$A, [long[]]$B) {
 function Sort-PqQueueByDependency {
     param([Parameter(Mandatory)][string]$Path, [hashtable]$Edges = @{}, [hashtable]$RepoOrder = @{}, [AllowEmptyCollection()][string[]]$Blocked = @(),
         [switch]$Log, [scriptblock]$BeforeRename)
-    $script:PqDependencyArrange = @{ moved = 0; cycles = @(); violations = 0 }
+    $script:PqDependencyArrange = @{ moved = 0; movedTickets = 0; movedProjects = 0; projectRows = 0; cycles = @(); violations = 0 }
     $blockedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($b in @($Blocked)) { if ($b) { $null = $blockedSet.Add($b) } }
     $r = Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
@@ -341,12 +341,14 @@ function Sort-PqQueueByDependency {
         $rows = [Collections.Generic.List[object]]::new()
         $others = [Collections.Generic.List[string]]::new()
         $package = [long]-1
+        $projectRows = 0
         for ($i = $start; $i -lt $end; $i++) {
             $p = Get-PqQueueLine $lines[$i]
             if ($p.type -eq 'heading') { $package = $p.package; continue }
             if ($p.type -eq 'row') {
                 $key = if ($null -eq $p.id) { $p.repo } else { "$($p.repo):$($p.id)" }
                 $ro = if ($RepoOrder.ContainsKey([string]$p.repo)) { [long]$RepoOrder[[string]$p.repo] } else { [long]$RepoOrder.Count }
+                if ($p.kind -ceq 'head') { $projectRows++ }
                 $rows.Add([pscustomobject]@{ text = $lines[$i]; repo = $p.repo; kind = $p.kind; key = $key; package = $package; pos = $rows.Count
                         pinned = (Test-PqPinnedRowText $lines[$i]); release = (Test-PqReleaseSlug (Get-PqQueueRowSlug $lines[$i]))
                         repoOrder = $ro; blocked = $blockedSet.Contains($key) })
@@ -361,17 +363,22 @@ function Sort-PqQueueByDependency {
         $body.Add('1')
         $prev = -1
         $moved = 0
+        $movedTickets = 0
+        $movedProjects = 0
         for ($k = 0; $k -lt $res.order.Count; $k++) {
             $row = $reader[$res.order[$k]]
             # A blank line between two bands: pinned, blockers, ready, waiting.
             if ($prev -ge 0 -and $res.bands[$k] -ne $prev) { $body.Add('') }
             $body.Add($row.text)
             $prev = $res.bands[$k]
-            if ($row.pos -ne $k) { $moved++ }
+            if ($row.pos -ne $k) {
+                $moved++
+                if ($row.kind -ceq 'head') { $movedProjects++ } else { $movedTickets++ }
+            }
         }
         if ($others.Count -gt 0) { $body.Add(''); $body.AddRange($others) }
         if ($end -lt $lines.Count) { $body.Add('') }
-        $script:PqDependencyArrange = @{ moved = $moved; cycles = $res.cycles; violations = $res.violations }
+        $script:PqDependencyArrange = @{ moved = $moved; movedTickets = $movedTickets; movedProjects = $movedProjects; projectRows = $projectRows; cycles = $res.cycles; violations = $res.violations }
         $old = $lines.GetRange($start, $end - $start)
         if (($old -join "`n") -ceq ($body -join "`n")) { return $false }
         $lines.RemoveRange($start, $end - $start)
@@ -379,6 +386,9 @@ function Sort-PqQueueByDependency {
         return $true
     }
     $r.moved = if ($r.changed) { $script:PqDependencyArrange.moved } else { 0 }
+    $r.movedTickets = if ($r.changed) { $script:PqDependencyArrange.movedTickets } else { 0 }
+    $r.movedProjects = if ($r.changed) { $script:PqDependencyArrange.movedProjects } else { 0 }
+    $r.projectRows = $script:PqDependencyArrange.projectRows
     $r.cycles = $script:PqDependencyArrange.cycles
     $r.violations = $script:PqDependencyArrange.violations
     return $r

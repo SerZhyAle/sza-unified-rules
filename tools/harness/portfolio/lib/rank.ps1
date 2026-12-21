@@ -88,6 +88,23 @@ function Get-PqRankTitle($Head) {
     return [string](Get-PqRankValue $Head 'name' '')
 }
 
+function Get-PqRankTicketMeta($Snapshots, [string]$Repo, [string]$Id) {
+    if ($null -eq $Snapshots -or -not $Repo -or -not $Id) { return $null }
+    if (-not $Snapshots.ContainsKey($Repo)) { return $null }
+    $snap = $Snapshots[$Repo]
+    $tickets = Get-PqRankValue $snap 'tickets'
+    if ($null -eq $tickets) { return $null }
+    $key = $Id
+    if (-not $tickets.Contains($key)) {
+        $aliases = Get-PqRankValue $snap 'aliases'
+        if ($aliases -is [Collections.IDictionary] -and ([Collections.IDictionary]$aliases).Contains($key)) {
+            $key = [string]$aliases[$key]
+        }
+    }
+    if (-not $tickets.Contains($key)) { return $null }
+    return $tickets[$key]
+}
+
 function Get-PqRankIds($Items) {
     return @(foreach ($x in @($Items)) {
             if ($null -eq $x) { continue }
@@ -189,7 +206,10 @@ function Get-PqRank {
         [scriptblock]$HeadLift = $null,
         # TASK-FLOW 0.68 section 44: rank (rule 63) or list (the file's rows across repositories); '' reads the registry's
         # queueOrder. A named start always walks as under rank.
-        [ValidateSet('', 'rank', 'list')][string]$Order = ''
+        [ValidateSet('', 'rank', 'list')][string]$Order = '',
+        # Optional repoKey -> ledger snapshot map already loaded by the caller; enriches non-offered, skipped and held
+        # ticket rows in `walk` with title/status/priority without adding disk I/O to Get-PqRank.
+        [hashtable]$TicketSnapshots = $null
     )
     $headRefused = [Collections.Generic.List[object]]::new()
     $lifts = [Collections.Generic.List[object]]::new()
@@ -653,26 +673,40 @@ function Get-PqRank {
         }
         elseif ($walkedSet.Contains($e)) { $state = 'notOffered'; $why = 'none' }
         if ($null -ne $taken -and $taken.Count -gt 0) { $state = 'planned' }
+        $meta = if ($null -ne $head) { $head } elseif ($id) { Get-PqRankTicketMeta $TicketSnapshots $e.repo $id } else { $null }
         $wr = [ordered]@{ n = $walkOut.Count + 1; repo = $e.repo; kind = $e.kind; id = $id; state = $state; why = $why
             source = $e.source; rule = $e.rule; package = $e.package; row = $e.row
             slots = @(if ($null -ne $taken) { $taken.ToArray() })
-            title = $(if ($null -ne $head) { Get-PqRankTitle $head } else { '' })
-            status = $(if ($null -ne $head) { [string](Get-PqRankValue $head 'status' '') } else { '' })
-            priority = $(if ($null -ne $head) { Get-PqRankValue $head 'priority' } else { $null }) }
+            title = $(if ($null -ne $meta) { Get-PqRankTitle $meta } else { '' })
+            status = $(if ($null -ne $meta) { [string](Get-PqRankValue $meta 'status' '') } else { '' })
+            priority = $(if ($null -ne $meta) { Get-PqRankValue $meta 'priority' } else { $null }) }
         if ($e.ContainsKey('liftedFor')) { $wr.liftedFor = [string]$e.liftedFor }
         $walkOut.Add($wr)
     }
     $skipWhy = @{}
     foreach ($sk in $skipped) { if (-not $skipWhy.ContainsKey([string]$sk.repo)) { $skipWhy[[string]$sk.repo] = [string]$sk.why } }
+    $skippedHeldRepos = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($row in $queueRows) {
         if (-not $repos.Contains($row.repo) -or $active.Contains($row.repo)) { continue }
         $why = if ($skipWhy.ContainsKey($row.repo)) { $skipWhy[$row.repo] } else { 'notActive' }
+        if ($why -ceq 'heldByQueue') { $null = $skippedHeldRepos.Add([string]$row.repo) }
+        $meta = if ($row.kind -ceq 'ticket' -and $row.id) { Get-PqRankTicketMeta $TicketSnapshots $row.repo $row.id } else { $null }
         $walkOut.Add([ordered]@{ n = $walkOut.Count + 1; repo = $row.repo; kind = $row.kind; id = $row.id; state = 'skipped'; why = $why
-                source = 'queueFile'; rule = 'queueFile'; package = $row.package; row = $row.line; slots = @(); title = ''; status = ''; priority = $null })
+                source = 'queueFile'; rule = 'queueFile'; package = $row.package; row = $row.line; slots = @()
+                title = $(if ($null -ne $meta) { Get-PqRankTitle $meta } else { '' })
+                status = $(if ($null -ne $meta) { [string](Get-PqRankValue $meta 'status' '') } else { '' })
+                priority = $(if ($null -ne $meta) { Get-PqRankValue $meta 'priority' } else { $null }) })
     }
     foreach ($h in $heldRows) {
+        # A project-level hold row whose active ticket rows were already emitted above as skipped/heldByQueue would
+        # only add a duplicate blank project row; keep it only when the project has no active rows in the queue file.
+        if ($h.kind -ceq 'head' -and $skippedHeldRepos.Contains([string]$h.repo)) { continue }
+        $meta = if ($h.kind -ceq 'ticket' -and $h.id) { Get-PqRankTicketMeta $TicketSnapshots $h.repo $h.id } else { $null }
         $walkOut.Add([ordered]@{ n = $walkOut.Count + 1; repo = $h.repo; kind = $h.kind; id = $h.id; state = 'held'; why = 'holdRow'
-                source = 'queueFile'; rule = 'queueFile'; package = $null; row = $h.line; slots = @(); title = ''; status = ''; priority = $null })
+                source = 'queueFile'; rule = 'queueFile'; package = $null; row = $h.line; slots = @()
+                title = $(if ($null -ne $meta) { Get-PqRankTitle $meta } else { '' })
+                status = $(if ($null -ne $meta) { [string](Get-PqRankValue $meta 'status' '') } else { '' })
+                priority = $(if ($null -ne $meta) { Get-PqRankValue $meta 'priority' } else { $null }) })
     }
 
     $sw.Stop()

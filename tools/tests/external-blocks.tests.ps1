@@ -384,6 +384,79 @@ try {
         $intTracks = @($intTargets | ForEach-Object { $_.track })
         Assert-That ($intTracks.Count -eq 4 -and ($intTracks -contains 'internal') -and ($intTracks -contains 'wear:internal')) "Internal testing note must include internal tracks, got: $($intTracks -join ', ')"
     }
+
+    Test-Case 'Play versionCode-only notes match PUBLISHED readings by versionCode without internal-track leaks (CANONR-0660)' {
+        Assert-That (((Get-ExtVersionCodes 'Google Play review of com.example.app versionCodes 261217213/261217218, sent 2026-12-17') -join ',') -ceq '261217213,261217218') 'versionCodes slash list must extract both codes'
+        Assert-That (((Get-ExtVersionCodes 'Google Play review versionCode=261217213, 2026-12-17') -join ',') -ceq '261217213') 'single versionCode= must extract one code and ignore date'
+        Assert-That (@(Get-ExtVersionCodes 'Google Play review of 2.61.2172.130').Count -eq 0) 'dotted version alone must yield no versionCodes'
+        Assert-That (@(Get-ExtVersionCodes 'Google Play error code 403').Count -eq 0) 'generic error code must yield no versionCodes'
+
+        $dottedMatch = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.2172.130'; versionCodes = @('261217213'); lifecycle = 'PUBLISHED' })) `
+            -AppId 'com.example.app' -Track 'production' -VersionCodes @('261217213', '261217218')
+        Assert-That ($dottedMatch.actionRequired -and $dottedMatch.outcome -ceq 'action-required' -and $dottedMatch.state -ceq 'PUBLISHED' -and $dottedMatch.passed) 'Dotted release with matching versionCodes must report PUBLISHED passed'
+
+        $bareMatch = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '261217218'; lifecycle = 'PUBLISHED' })) `
+            -AppId 'com.example.app' -Track 'wear:production' -VersionCodes @('261217213', '261217218')
+        Assert-That ($bareMatch.actionRequired -and $bareMatch.outcome -ceq 'action-required' -and $bareMatch.state -ceq 'PUBLISHED' -and $bareMatch.passed) 'Bare numeric release matching versionCodes must report PUBLISHED passed'
+
+        $olderCode = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @([pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.1171.702'; versionCodes = @('261117170'); lifecycle = 'PUBLISHED' })) `
+            -AppId 'com.example.app' -Track 'production' -VersionCodes @('261217213', '261217218')
+        Assert-That (-not $olderCode.actionRequired -and $olderCode.outcome -ceq 'waiting') 'Older non-matching versionCode PUBLISHED must stay waiting'
+
+        $inRevPlusOldPub = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @(
+                    [pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.2172.130'; versionCodes = @('261217213'); lifecycle = 'IN_REVIEW' },
+                    [pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.1171.702'; versionCodes = @('261117170'); lifecycle = 'PUBLISHED' }
+                )) `
+            -AppId 'com.example.app' -Track 'production' -VersionCodes @('261217213', '261217218')
+        Assert-That (-not $inRevPlusOldPub.actionRequired -and $inRevPlusOldPub.outcome -ceq 'waiting') 'Matching IN_REVIEW alongside older PUBLISHED must stay waiting'
+
+        $matchPubPlusOldRej = Test-ExtPlayLifecycleAction `
+            -ProbeResult (New-RlProbeResult -Ok $true -Diagnostics @(
+                    [pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.2172.130'; versionCodes = @('261217213'); lifecycle = 'PUBLISHED' },
+                    [pscustomobject]@{ kind = 'play-lifecycle'; release = '2.61.1171.702'; versionCodes = @('261117170'); lifecycle = 'NOT_APPROVED' }
+                )) `
+            -AppId 'com.example.app' -Track 'production' -VersionCodes @('261217213', '261217218')
+        Assert-That ($matchPubPlusOldRej.actionRequired -and $matchPubPlusOldRej.state -ceq 'PUBLISHED' -and $matchPubPlusOldRej.passed) 'Matching PUBLISHED must not be masked by older NOT_APPROVED'
+
+        $channelsJson = '{"schema":"1","packages":[{"id":"app"}],"channels":[{"key":"play-prod","channel":"play","id":"com.example.app","track":"production"},{"key":"play-wear-prod","channel":"play","id":"com.example.app","track":"wear:production"},{"key":"play-int","channel":"play","id":"com.example.app","track":"internal"},{"key":"play-wear-int","channel":"play","id":"com.example.app","track":"wear:internal"}]}'
+        $repo = New-ThrowawayRepo -Name 'playvc' -Prefix 'PLAYVC' -ChannelsJson $channelsJson
+        [void](Add-ThrowawayTicket -Root $repo -Id 'PLAYVC-0001' -Slug 'play-vc-wait' -Status 'BlockExternal' -Note 'Google Play review of com.example.app versionCodes 261217213/261217218, sent 2026-12-17')
+
+        $env:SZA_PROJECT_ROOT = $repo
+        $env:SZA_PROFILE_PATH = $null
+        $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'no-portfolio'
+        $stubFile = Join-Path $scratch 'playvc-stub.json'
+        $env:SZA_EXT_BLOCKS_STUB = $stubFile
+
+        # Sub-check A: internal tracks PUBLISHED with matching codes must not unblock production wait (CANONR-0448 guard).
+        $stubA = @{
+            'play:com.example.app/internal'        = @{ response = @{ releases = @(@{ releaseName = '2.61.2172.130'; track = 'internal'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'; activeArtifacts = @(@{ versionCode = '261217213' }) }) } }
+            'play:com.example.app/wear:internal'   = @{ response = @{ releases = @(@{ releaseName = '261217218'; track = 'wear:internal'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'; activeArtifacts = @(@{ versionCode = '261217218' }) }) } }
+            'play:com.example.app/production'      = @{ response = @{ releases = @(@{ releaseName = '2.61.1171.702'; track = 'production'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'; activeArtifacts = @(@{ versionCode = '261117170' }) }) } }
+            'play:com.example.app/wear:production' = @{ response = @{ releases = @(@{ releaseName = '261217218'; track = 'wear:production'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_IN_REVIEW'; activeArtifacts = @(@{ versionCode = '261217218' }) }) } }
+        } | ConvertTo-Json -Depth 8
+        [IO.File]::WriteAllText($stubFile, $stubA, [Text.UTF8Encoding]::new($false))
+        $resA = Invoke-HarnessCli -ScriptPath $checkExt -Arguments @{ Id = 'PLAYVC-0001' } -Switches @('DryRun', 'Json')
+        Assert-That ($resA.code -eq 0) "playvc sub-check A failed: $($resA.text)"
+        $rowA = @($resA.text | ConvertFrom-Json)[0]
+        Assert-That ($rowA.action -ceq 'waiting') "internal PUBLISHED must not satisfy production wait, got $($rowA.action): $($rowA.reason)"
+
+        # Sub-check B: production and wear:production PUBLISHED with matching versionCodes unblock the ticket.
+        $stubB = @{
+            'play:com.example.app/production'      = @{ response = @{ releases = @(@{ releaseName = '2.61.2172.130'; track = 'production'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'; activeArtifacts = @(@{ versionCode = '261217213' }) }) } }
+            'play:com.example.app/wear:production' = @{ response = @{ releases = @(@{ releaseName = '261217218'; track = 'wear:production'; releaseLifecycleState = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'; activeArtifacts = @(@{ versionCode = '261217218' }) }) } }
+        } | ConvertTo-Json -Depth 8
+        [IO.File]::WriteAllText($stubFile, $stubB, [Text.UTF8Encoding]::new($false))
+        $resB = Invoke-HarnessCli -ScriptPath $checkExt -Arguments @{ Id = 'PLAYVC-0001' } -Switches @('DryRun', 'Json')
+        Assert-That ($resB.code -eq 0) "playvc sub-check B failed: $($resB.text)"
+        $rowB = @($resB.text | ConvertFrom-Json)[0]
+        Assert-That ($rowB.action -ceq 'would-move' -and $rowB.targetStatus -ceq 'Partial') "expected would-move -> Partial, got $($rowB.action)/$($rowB.targetStatus): $($rowB.reason)"
+        Assert-That ($rowB.reason -match '2\.61\.2172\.130.*PUBLISHED' -and $rowB.reason -match '261217218.*PUBLISHED') "unexpected reason: $($rowB.reason)"
+    }
 } finally {
     $env:SZA_PROJECT_ROOT = $savedRoot
     $env:SZA_PROFILE_PATH = $savedProfile
