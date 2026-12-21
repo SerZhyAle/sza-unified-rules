@@ -180,9 +180,11 @@ never switches the active ticket, and the ticket is not worked now.
   urgent blocker goes first. The automatic projection refresh keeps existing order and holds.
 - Commit, push, or run the ticket.
 
-An agent-noticed finding is captured as an ordinary `Draft`, which the runner may take. Use `-AwaitApproval` only for
-a descriptive innovation specification that waits for the owner's approval before development, and `BlockQuestions` with
-`Q:`/`DO:` only when the ticket records a question or pre-implementation owner action.
+An agent-noticed finding - including `/scen` UX/visual/copy/ergonomics improvements and own-program CLI/capability
+gaps - is captured directly as an ordinary `Draft`, which the runner may take immediately. Reserve `-AwaitApproval`
+strictly for explicit owner-requested innovation-analysis specifications or proposals that add/remove major product
+features or reverse a recorded owner decision, and `BlockQuestions` with `Q:`/`DO:` only when the ticket records an
+unresolved question or pre-implementation owner action.
 
 ## Gates - what refuses
 

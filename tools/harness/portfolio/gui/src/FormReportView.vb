@@ -106,6 +106,9 @@ Public Class FormReportView
         Me.AutoScaleMode = AutoScaleMode.Font
         Me.ClientSize = New Size(860, 620)
         Me.MinimumSize = New Size(680, 460)
+        Me.FormBorderStyle = FormBorderStyle.Sizable
+        Me.MaximizeBox = True
+        Me.MinimizeBox = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
         _consoleBoldFont = New Font("Consolas", 10.0F, FontStyle.Bold)
@@ -118,8 +121,8 @@ Public Class FormReportView
         }
 
         lblTitle = New Label With {
-            .Dock = DockStyle.Left,
-            .Width = 440,
+            .Dock = DockStyle.Fill,
+            .AutoEllipsis = True,
             .Text = viewTitle,
             .Font = New Font("Segoe UI", 11.0F, FontStyle.Bold),
             .TextAlign = ContentAlignment.MiddleLeft
@@ -127,7 +130,7 @@ Public Class FormReportView
 
         lblStatusBadge = New Label With {
             .Dock = DockStyle.Right,
-            .Width = 280,
+            .AutoSize = True,
             .Text = "● Ready",
             .Font = New Font("Segoe UI", 9.5F, FontStyle.Bold),
             .TextAlign = ContentAlignment.MiddleRight
@@ -279,6 +282,11 @@ Public Class FormReportView
         pnlBottom.PerformLayout()
         Me.ResumeLayout(False)
         Me.PerformLayout()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
     End Sub
 
     Protected Overrides Async Sub OnShown(e As EventArgs)

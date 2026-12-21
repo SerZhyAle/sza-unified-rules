@@ -90,8 +90,8 @@ script ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §8 lists the
 - When calling FileDO or any registered product CLI hits an unexpected exit code, malformed JSON,
   process-vs-JSON `exitCode` mismatch, missing flag, path/quoting trap, or usability friction, log the exact
   command and output to `~/.claude/memory/own-programs-gaps.md`, recommend a concrete fix, and file a ticket
-  on first sight after dedup (`spec-draft.ps1 -Project <key> -AwaitApproval` for a missing capability, or `Draft`
-  for a CLI defect; see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4). Exchange commands go to
+  on first sight after dedup (`spec-draft.ps1 -Project <key>` as `Draft` for both CLI defects and missing
+  capabilities; see [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4). Exchange commands go to
   the `fms-lite` queue (Share Manager, viewer) or `fms-web` (agent client, server); a missing remote verb or a
   limit of the shared wire shape (today: no direct remote file pull, the `device exec` answer cap) is also a
   contract proposal for `APP-COMMANDS`, `REMOTE-CONTROL` or `DEVICE-EXCHANGE`. Never work around it silently.

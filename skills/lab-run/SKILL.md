@@ -119,7 +119,7 @@ For each product defect, UI/UX friction point, failed failure-message expectatio
 4. Record every filed ticket id in `findings.json` inside the run folder.
 5. For any FileDO or own-program CLI error, exit-code/JSON mismatch, path/quoting trap, or missing flag hit
    during the lab run, log the exact command and output in `~/.claude/memory/own-programs-gaps.md` and file a
-   concrete FileDO ticket (`spec-draft.ps1 -Project filedo [-AwaitApproval]`,
+   concrete FileDO `Draft` ticket (`spec-draft.ps1 -Project filedo`,
    [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §4).
 
 ## Step 7 - Restore state and release all leases

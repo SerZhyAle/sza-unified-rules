@@ -7,8 +7,9 @@ description: 'Run an owner-dictated scenario live on device/stage/web, visually 
 
 Execute an owner-dictated free-form scenario live on a real device, emulator, stage VM pool (`STAGING` / `STAGING2`), or web app. Capture and
 visually read **every** distinct screen as a first-time novice user, prove the final outcome with concrete runtime
-signals, release every lease, deduplicate against existing tickets, and file net-new defects as `Draft` bugfixes and
-UX ideas as `-AwaitApproval` proposals.
+signals, release every lease, deduplicate against existing tickets, and file net-new defects and UX/visual/copy/ergonomics
+improvements directly as `Draft` tickets (reserve `-AwaitApproval` only for major new product features or changes
+reversing a recorded owner decision).
 
 For structured, pre-authored catalog runs (`schema: fms-exchange-lab-scenarios/1`) with `nodes.json` and novice-lexicon
 scoring, use [lab-run](../lab-run/SKILL.md) instead. Canon: [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §2 and §4,
@@ -111,9 +112,10 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Rele
    - **Defects** (ANR, crash, clipping, overlap, stale state, broken control, silent audio stop) -> `-Slug bugfix-<kebab>
      -Priority 90` (`Draft`). Technical English body with device/version, repro steps, bounds/log lines, and screenshot
      paths (or `-Attach`).
-   - **UX / visual / copy / ergonomics proposals** -> `-Slug ux-<kebab> -Priority 50 -AwaitApproval -ApprovalSummary
-     "<one-line>"` (`BlockQuestions (APPROVE)`). Owner-readable English body starting with `DO:`, **zero class names,
-     method names, resource ids, or file paths**.
+   - **UX / visual / copy / ergonomics improvements** -> `-Slug ux-<kebab> -Priority 50` (`Draft` - accepted
+     immediately for `pq`, no `-AwaitApproval`). Clear English body starting with `DO:` describing what a novice
+     sees today and how it should improve (reserve `-AwaitApproval` only for major new product features or changes
+     reversing a recorded owner decision).
 4. Hit a defect or friction in the owner's own CLI/program during the walk? Log exact command + output in
    `~/.claude/memory/own-programs-gaps.md` and file it in the owning product queue per
    [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md).
@@ -123,5 +125,4 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Rele
 - Scenario outcome, hard proof (screenshot + audio/activity/exit codes), and lease release confirmation.
 - Improvements observed vs prior build or form factor (if comparing).
 - Already-filed tickets also reproduced (confirming zero duplicates).
-- Clickable `file:///` links to every newly filed ticket, split into Bugfixes (`Draft`) and UX approvals
-  (`BlockQuestions (APPROVE)`). Never quote `position=0/0`.
+- Clickable `file:///` links to every newly filed ticket, split into Bugfixes (`Draft`, p90) and UX improvements (`Draft`, p50). Never quote `position=0/0`.

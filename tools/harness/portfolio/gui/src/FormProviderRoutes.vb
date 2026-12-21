@@ -46,31 +46,52 @@ Public Class FormProviderRoutes
     End Sub
 
     Private Sub InitializeComponent()
+        Me.SuspendLayout()
         Me.Text = "Grade Routes"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(760, 694)
-        Me.FormBorderStyle = FormBorderStyle.FixedDialog
-        Me.MaximizeBox = False
-        Me.MinimizeBox = False
+        Me.ClientSize = New Size(820, 700)
+        Me.MinimumSize = New Size(640, 540)
+        Me.FormBorderStyle = FormBorderStyle.Sizable
+        Me.MaximizeBox = True
+        Me.MinimizeBox = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
 
+        Dim tblMain As New TableLayoutPanel With {
+            .Name = "tblMain",
+            .Dock = DockStyle.Fill,
+            .Padding = New Padding(20, 12, 20, 8),
+            .ColumnCount = 1,
+            .RowCount = 6
+        }
+        tblMain.SuspendLayout()
+        tblMain.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.Percent, 65.0F))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.Percent, 35.0F))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+
         Dim lblRoutes As New Label With {
             .Text = "Routes: a ticket's grade (0-100) goes to the first row of an agent whose Max grade is at or above it, using that row's model and effort. The agent's last Max grade is its ceiling; harder tickets go to the next provider, and an agent with no rows takes every grade. Parallel lets Claude run independent phases at once when a ticket allows it.",
-            .Location = New Point(20, 12),
-            .Size = New Size(720, 62)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .Margin = New Padding(0, 0, 0, 6)
         }
 
         dgvRoutes = New DataGridView With {
             .Name = "dgvRoutes",
-            .Location = New Point(20, 78),
-            .Size = New Size(720, 250),
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(0, 120),
             .AllowUserToAddRows = True,
             .AllowUserToDeleteRows = True,
+            .AllowUserToResizeColumns = True,
             .RowHeadersVisible = True,
             .SelectionMode = DataGridViewSelectionMode.CellSelect,
             .AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            .Margin = New Padding(0, 0, 0, 10),
             .AccessibleName = "Grade routes"
         }
         dgvRoutes.Columns.Add(New DataGridViewComboBoxColumn With {.Name = "colAgent", .HeaderText = "Agent", .FillWeight = 30, .FlatStyle = FlatStyle.Flat})
@@ -84,19 +105,22 @@ Public Class FormProviderRoutes
 
         Dim lblRaters As New Label With {
             .Text = "Raters: before a pass, an ungraded ticket is graded once by the first rater that answers (empty = no auto-rating). Extra command and environment settings are kept.",
-            .Location = New Point(20, 338),
-            .Size = New Size(720, 34)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .Margin = New Padding(0, 0, 0, 6)
         }
 
         dgvRaters = New DataGridView With {
             .Name = "dgvRaters",
-            .Location = New Point(20, 374),
-            .Size = New Size(720, 110),
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(0, 90),
             .AllowUserToAddRows = True,
             .AllowUserToDeleteRows = True,
+            .AllowUserToResizeColumns = True,
             .RowHeadersVisible = True,
             .SelectionMode = DataGridViewSelectionMode.CellSelect,
             .AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            .Margin = New Padding(0, 0, 0, 10),
             .AccessibleName = "Raters"
         }
         dgvRaters.Columns.Add(New DataGridViewTextBoxColumn With {.Name = "colRName", .HeaderText = "Name", .FillWeight = 20})
@@ -104,15 +128,34 @@ Public Class FormProviderRoutes
         dgvRaters.Columns.Add(New DataGridViewTextBoxColumn With {.Name = "colRModel", .HeaderText = "Model", .FillWeight = 40})
         dgvRaters.Columns.Add(New DataGridViewTextBoxColumn With {.Name = "colRTimeout", .HeaderText = "Timeout, s", .FillWeight = 20})
 
+        Dim tblSettings As New TableLayoutPanel With {
+            .Name = "tblSettings",
+            .Dock = DockStyle.Fill,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .ColumnCount = 2,
+            .RowCount = 4,
+            .Margin = New Padding(0, 0, 0, 4)
+        }
+        tblSettings.SuspendLayout()
+        tblSettings.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        tblSettings.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        For i = 0 To 3
+            tblSettings.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        Next
+
         Dim lblEscalate As New Label With {
             .Text = "Escalate by (a failed pass raises the ticket's grade by this much; 0 = off):",
-            .Location = New Point(20, 496),
-            .Size = New Size(450, 24)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .TextAlign = ContentAlignment.MiddleLeft,
+            .Margin = New Padding(0, 0, 12, 6)
         }
         numEscalate = New NumericUpDown With {
             .Name = "numEscalate",
-            .Location = New Point(480, 494),
-            .Size = New Size(70, 24),
+            .Width = 76,
+            .Anchor = AnchorStyles.Left,
+            .Margin = New Padding(0, 0, 0, 6),
             .Minimum = 0,
             .Maximum = 100,
             .Value = 20,
@@ -121,13 +164,16 @@ Public Class FormProviderRoutes
 
         Dim lblReserve As New Label With {
             .Text = "Keep for me, % of the weekly Claude limit (0 = off):",
-            .Location = New Point(20, 526),
-            .Size = New Size(450, 24)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .TextAlign = ContentAlignment.MiddleLeft,
+            .Margin = New Padding(0, 0, 12, 6)
         }
         numReserve = New NumericUpDown With {
             .Name = "numReserve",
-            .Location = New Point(480, 524),
-            .Size = New Size(70, 24),
+            .Width = 76,
+            .Anchor = AnchorStyles.Left,
+            .Margin = New Padding(0, 0, 0, 6),
             .Minimum = 0,
             .Maximum = 95,
             .Value = 0,
@@ -136,26 +182,74 @@ Public Class FormProviderRoutes
         chkNoOpus = New CheckBox With {
             .Name = "chkNoOpus",
             .Text = "No opus for robots on the subscription (hard tickets go to the other providers)",
-            .Location = New Point(20, 554),
-            .Size = New Size(720, 24),
+            .AutoSize = True,
+            .Anchor = AnchorStyles.Left,
+            .Margin = New Padding(0, 0, 0, 6),
             .AccessibleName = "No opus for robots on the subscription"
         }
         lblWeekly = New Label With {
             .Name = "lblWeekly",
-            .Location = New Point(20, 582),
-            .Size = New Size(720, 24)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .Margin = New Padding(0, 0, 0, 4)
         }
 
+        tblSettings.Controls.Add(lblEscalate, 0, 0)
+        tblSettings.Controls.Add(numEscalate, 1, 0)
+        tblSettings.Controls.Add(lblReserve, 0, 1)
+        tblSettings.Controls.Add(numReserve, 1, 1)
+        tblSettings.Controls.Add(chkNoOpus, 0, 2)
+        tblSettings.SetColumnSpan(chkNoOpus, 2)
+        tblSettings.Controls.Add(lblWeekly, 0, 3)
+        tblSettings.SetColumnSpan(lblWeekly, 2)
+
         lblMsg = New Label With {
-            .Location = New Point(20, 610),
-            .Size = New Size(720, 34)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(0, 24),
+            .Margin = New Padding(0, 2, 0, 2)
         }
+
+        tblMain.Controls.Add(lblRoutes, 0, 0)
+        tblMain.Controls.Add(dgvRoutes, 0, 1)
+        tblMain.Controls.Add(lblRaters, 0, 2)
+        tblMain.Controls.Add(dgvRaters, 0, 3)
+        tblMain.Controls.Add(tblSettings, 0, 4)
+        tblMain.Controls.Add(lblMsg, 0, 5)
+
+        Dim pnlBottom As New TableLayoutPanel With {
+            .Name = "pnlBottom",
+            .Dock = DockStyle.Bottom,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Padding = New Padding(20, 8, 20, 12),
+            .ColumnCount = 2,
+            .RowCount = 1
+        }
+        pnlBottom.SuspendLayout()
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        pnlBottom.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+
+        Dim pnlButtons As New FlowLayoutPanel With {
+            .Name = "pnlButtons",
+            .FlowDirection = FlowDirection.LeftToRight,
+            .WrapContents = False,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Margin = Padding.Empty,
+            .Padding = Padding.Empty
+        }
+        pnlButtons.SuspendLayout()
 
         btnApply = New Button With {
             .Name = "btnRoutesApply",
             .Text = "&Apply",
-            .Location = New Point(525, 648),
-            .Size = New Size(110, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(100, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = New Padding(0, 0, 8, 0),
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .AccessibleName = "Apply routes, raters and escalate by",
             .AccessibleRole = AccessibleRole.PushButton
@@ -165,25 +259,52 @@ Public Class FormProviderRoutes
         btnClose = New Button With {
             .Name = "btnRoutesClose",
             .Text = "Close",
-            .Location = New Point(645, 648),
-            .Size = New Size(95, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(90, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = Padding.Empty,
             .AccessibleName = "Close",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnClose.Click, Sub() Me.DialogResult = DialogResult.Cancel
 
-        Me.Controls.AddRange({lblRoutes, dgvRoutes, lblRaters, dgvRaters, lblEscalate, numEscalate, lblReserve, numReserve, chkNoOpus, lblWeekly, lblMsg, btnApply, btnClose})
+        pnlButtons.Controls.AddRange({btnApply, btnClose})
+        pnlBottom.Controls.Add(pnlButtons, 1, 0)
+
+        Me.Controls.Add(tblMain)
+        Me.Controls.Add(pnlBottom)
         Me.CancelButton = btnClose
         ThemeService.EnableDoubleBuffering(dgvRoutes)
         ThemeService.EnableDoubleBuffering(dgvRaters)
 
+        tblMain.TabIndex = 0
         dgvRoutes.TabIndex = 0
         dgvRaters.TabIndex = 1
-        numEscalate.TabIndex = 2
-        numReserve.TabIndex = 3
-        chkNoOpus.TabIndex = 4
-        btnApply.TabIndex = 5
-        btnClose.TabIndex = 6
+        tblSettings.TabIndex = 2
+        numEscalate.TabIndex = 0
+        numReserve.TabIndex = 1
+        chkNoOpus.TabIndex = 2
+        pnlBottom.TabIndex = 1
+        pnlButtons.TabIndex = 0
+        btnApply.TabIndex = 0
+        btnClose.TabIndex = 1
+
+        pnlButtons.ResumeLayout(False)
+        pnlButtons.PerformLayout()
+        pnlBottom.ResumeLayout(False)
+        pnlBottom.PerformLayout()
+        tblSettings.ResumeLayout(False)
+        tblSettings.PerformLayout()
+        tblMain.ResumeLayout(False)
+        tblMain.PerformLayout()
+        Me.ResumeLayout(False)
+        Me.PerformLayout()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)

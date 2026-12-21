@@ -114,71 +114,109 @@ Public Class FormRegister
     End Sub
 
     Private Sub InitializeComponent()
+        Me.SuspendLayout()
         Me.Text = "Register Repository into Portfolio"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(600, 472)
-        Me.FormBorderStyle = FormBorderStyle.FixedDialog
-        Me.MaximizeBox = False
-        Me.MinimizeBox = False
+        Me.ClientSize = New Size(640, 490)
+        Me.MinimumSize = New Size(500, 430)
+        Me.FormBorderStyle = FormBorderStyle.Sizable
+        Me.MaximizeBox = True
+        Me.MinimizeBox = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
+
+        Dim tblMain As New TableLayoutPanel With {
+            .Name = "tblMain",
+            .Dock = DockStyle.Fill,
+            .Padding = New Padding(20, 14, 20, 8),
+            .ColumnCount = 1,
+            .RowCount = 11
+        }
+        tblMain.SuspendLayout()
+        tblMain.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        For i = 0 To 9
+            tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        Next
+        tblMain.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
 
         lblSubIntro = New Label With {
             .Name = "lblSubIntro",
             .Text = "Add an initialized project folder to your portfolio so you can monitor and run its tickets.",
-            .Location = New Point(20, 14),
-            .Size = New Size(560, 28),
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
             .UseCompatibleTextRendering = True,
+            .Margin = New Padding(0, 0, 0, 10),
             .AccessibleName = "Register Repository Description"
         }
 
         Dim lblPath As New Label With {
             .Text = "Repository &Path:",
-            .Location = New Point(20, 48),
             .AutoSize = True,
-            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
+            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+            .Margin = New Padding(0, 0, 0, 4)
         }
+
+        Dim tblPath As New TableLayoutPanel With {
+            .Name = "tblPath",
+            .Dock = DockStyle.Fill,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .ColumnCount = 2,
+            .RowCount = 1,
+            .Margin = New Padding(0, 0, 0, 10)
+        }
+        tblPath.SuspendLayout()
+        tblPath.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        tblPath.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        tblPath.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+
         txtPath = New TextBox With {
-            .Location = New Point(20, 70),
-            .Size = New Size(450, 26),
+            .Anchor = AnchorStyles.Left Or AnchorStyles.Right,
+            .Margin = New Padding(0, 2, 10, 0),
             .AccessibleName = "Repository Path Text"
         }
 
         btnBrowse = New Button With {
             .Name = "btnBrowse",
             .Text = "&Browse..",
-            .Location = New Point(480, 68),
-            .Size = New Size(100, 30),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(96, 30),
+            .Padding = New Padding(10, 0, 10, 0),
+            .Margin = Padding.Empty,
             .AccessibleName = "Browse Folder Button",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnBrowse.Click, AddressOf BtnBrowse_Click
 
+        tblPath.Controls.Add(txtPath, 0, 0)
+        tblPath.Controls.Add(btnBrowse, 1, 0)
+
         ' Left empty, the registry derives the key from the folder name with its own rule (^[a-z][a-z0-9-]*$).
         Dim lblKey As New Label With {
             .Text = "Repository &Key (optional):",
-            .Location = New Point(20, 108),
             .AutoSize = True,
-            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
+            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+            .Margin = New Padding(0, 0, 0, 4)
         }
         txtKey = New TextBox With {
-            .Location = New Point(20, 130),
-            .Size = New Size(560, 26),
+            .Dock = DockStyle.Fill,
             .PlaceholderText = "optional short name; auto-generated from folder name",
+            .Margin = New Padding(0, 0, 0, 10),
             .AccessibleName = "Repository Key Input"
         }
 
         Dim lblPerm As New Label With {
             .Text = "Permission &Mode:",
-            .Location = New Point(20, 168),
             .AutoSize = True,
-            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
+            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+            .Margin = New Padding(0, 0, 0, 4)
         }
         cmbPermission = New ComboBox With {
-            .Location = New Point(20, 190),
-            .Size = New Size(560, 26),
+            .Dock = DockStyle.Fill,
             .DropDownStyle = ComboBoxStyle.DropDownList,
+            .Margin = New Padding(0, 0, 0, 4),
             .AccessibleName = "Permission Mode Dropdown"
         }
         cmbPermission.Items.AddRange(GetPermissionModeOptions())
@@ -186,43 +224,87 @@ Public Class FormRegister
 
         lblPermHint = New Label With {
             .Name = "lblPermHint",
-            .Location = New Point(20, 220),
-            .Size = New Size(560, 36),
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
             .UseCompatibleTextRendering = True,
+            .Margin = New Padding(0, 0, 0, 10),
             .AccessibleName = "Selected Permission Mode Description"
         }
 
         ' Default unchecked so health checks can inspect the project before automatic runs begin.
         chkEnable = New CheckBox With {
             .Text = "&Start automatic ticket runs immediately after registering",
-            .Location = New Point(20, 266),
             .AutoSize = True,
             .Checked = False,
+            .Margin = New Padding(0, 0, 0, 2),
             .AccessibleName = "Enable automatic runs immediately checkbox"
         }
 
         lblSubEnableNote = New Label With {
             .Name = "lblSubEnableNote",
             .Text = "Left unchecked by default so health checks can inspect the project before automatic runs begin.",
-            .Location = New Point(38, 288),
-            .Size = New Size(542, 34),
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
             .UseCompatibleTextRendering = True,
+            .Margin = New Padding(18, 0, 0, 10),
             .AccessibleName = "Automatic runs default note"
         }
 
         lblMsg = New Label With {
             .Name = "lblMsg",
-            .Location = New Point(20, 328),
-            .Size = New Size(560, 88),
+            .Dock = DockStyle.Fill,
+            .AutoSize = False,
+            .MinimumSize = New Size(0, 64),
             .UseCompatibleTextRendering = True,
+            .Margin = New Padding(0, 0, 0, 4),
             .AccessibleName = "Registration status message"
         }
+
+        tblMain.Controls.Add(lblSubIntro, 0, 0)
+        tblMain.Controls.Add(lblPath, 0, 1)
+        tblMain.Controls.Add(tblPath, 0, 2)
+        tblMain.Controls.Add(lblKey, 0, 3)
+        tblMain.Controls.Add(txtKey, 0, 4)
+        tblMain.Controls.Add(lblPerm, 0, 5)
+        tblMain.Controls.Add(cmbPermission, 0, 6)
+        tblMain.Controls.Add(lblPermHint, 0, 7)
+        tblMain.Controls.Add(chkEnable, 0, 8)
+        tblMain.Controls.Add(lblSubEnableNote, 0, 9)
+        tblMain.Controls.Add(lblMsg, 0, 10)
+
+        Dim pnlBottom As New TableLayoutPanel With {
+            .Name = "pnlBottom",
+            .Dock = DockStyle.Bottom,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Padding = New Padding(20, 8, 20, 12),
+            .ColumnCount = 2,
+            .RowCount = 1
+        }
+        pnlBottom.SuspendLayout()
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        pnlBottom.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+
+        Dim pnlButtons As New FlowLayoutPanel With {
+            .Name = "pnlButtons",
+            .FlowDirection = FlowDirection.LeftToRight,
+            .WrapContents = False,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Margin = Padding.Empty,
+            .Padding = Padding.Empty
+        }
+        pnlButtons.SuspendLayout()
 
         btnRegister = New Button With {
             .Name = "btnRegister",
             .Text = "➕ &Register",
-            .Location = New Point(365, 426),
-            .Size = New Size(110, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(110, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = New Padding(0, 0, 8, 0),
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .AccessibleName = "Register Repository Button",
             .AccessibleRole = AccessibleRole.PushButton
@@ -232,12 +314,18 @@ Public Class FormRegister
         btnCancel = New Button With {
             .Name = "btnCancel",
             .Text = "Cancel",
-            .Location = New Point(485, 426),
-            .Size = New Size(95, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(95, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = Padding.Empty,
             .AccessibleName = "Cancel Button",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnCancel.Click, Sub() Me.DialogResult = DialogResult.Cancel
+
+        pnlButtons.Controls.AddRange({btnRegister, btnCancel})
+        pnlBottom.Controls.Add(pnlButtons, 1, 0)
 
         UpdatePermissionHint(Nothing, EventArgs.Empty)
 
@@ -247,20 +335,41 @@ Public Class FormRegister
         AddHandler chkEnable.CheckedChanged, AddressOf ClearStaleMessage
         AddHandler cmbPermission.SelectedIndexChanged, AddressOf UpdatePermissionHint
 
-        Me.Controls.AddRange({lblSubIntro, lblPath, txtPath, btnBrowse, lblKey, txtKey, lblPerm, cmbPermission, lblPermHint, chkEnable, lblSubEnableNote, lblMsg, btnRegister, btnCancel})
+        Me.Controls.Add(tblMain)
+        Me.Controls.Add(pnlBottom)
 
         ' APP-BEHAVIOUR Rule 1
         Me.AcceptButton = btnRegister
         Me.CancelButton = btnCancel
 
         ' Tab Order
+        tblMain.TabIndex = 0
+        tblPath.TabIndex = 0
         txtPath.TabIndex = 0
         btnBrowse.TabIndex = 1
-        txtKey.TabIndex = 2
-        cmbPermission.TabIndex = 3
-        chkEnable.TabIndex = 4
-        btnRegister.TabIndex = 5
-        btnCancel.TabIndex = 6
+        txtKey.TabIndex = 1
+        cmbPermission.TabIndex = 2
+        chkEnable.TabIndex = 3
+        pnlBottom.TabIndex = 1
+        pnlButtons.TabIndex = 0
+        btnRegister.TabIndex = 0
+        btnCancel.TabIndex = 1
+
+        pnlButtons.ResumeLayout(False)
+        pnlButtons.PerformLayout()
+        pnlBottom.ResumeLayout(False)
+        pnlBottom.PerformLayout()
+        tblPath.ResumeLayout(False)
+        tblPath.PerformLayout()
+        tblMain.ResumeLayout(False)
+        tblMain.PerformLayout()
+        Me.ResumeLayout(False)
+        Me.PerformLayout()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)

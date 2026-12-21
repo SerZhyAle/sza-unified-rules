@@ -104,6 +104,34 @@ Public Class UiState
     End Sub
 
     ''' <summary>
+    ''' Ensures a dialog's minimum size, size, and position fit inside its owner's (or primary) screen working area.
+    ''' </summary>
+    Public Shared Sub ClampDialogToWorkingArea(targetForm As Form)
+        If targetForm Is Nothing Then Return
+        Dim scr = If(targetForm.Owner IsNot Nothing, Screen.FromControl(targetForm.Owner), Screen.PrimaryScreen)
+        If scr Is Nothing Then Return
+        Dim wa = scr.WorkingArea
+        If wa.Width <= 0 OrElse wa.Height <= 0 Then Return
+
+        Dim maxMinW = Math.Max(320, wa.Width - 32)
+        Dim maxMinH = Math.Max(240, wa.Height - 32)
+        If targetForm.MinimumSize.Width > maxMinW OrElse targetForm.MinimumSize.Height > maxMinH Then
+            targetForm.MinimumSize = New Size(
+                Math.Min(targetForm.MinimumSize.Width, maxMinW),
+                Math.Min(targetForm.MinimumSize.Height, maxMinH))
+        End If
+
+        Dim w = Math.Min(targetForm.Width, wa.Width)
+        Dim h = Math.Min(targetForm.Height, wa.Height)
+        If w <> targetForm.Width OrElse h <> targetForm.Height Then
+            targetForm.Size = New Size(w, h)
+            Dim x = Math.Max(wa.Left, Math.Min(targetForm.Left, wa.Right - w))
+            Dim y = Math.Max(wa.Top, Math.Min(targetForm.Top, wa.Bottom - h))
+            targetForm.Location = New Point(x, y)
+        End If
+    End Sub
+
+    ''' <summary>
     ''' Clamps saved bounds so the window is guaranteed to be visible on an existing screen.
     ''' </summary>
     Public Shared Sub ApplyBoundsSafely(targetForm As Form, data As UiStateData)

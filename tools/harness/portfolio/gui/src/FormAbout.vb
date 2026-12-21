@@ -12,7 +12,6 @@ Public Class FormAbout
     Private Const AuthorSiteUrl As String = "https://sza.od.ua"
     Private Const ProgramPageUrl As String = "https://github.com/SerZhyAle/sza-unified-rules"
     Private Const DocumentationUrl As String = "https://github.com/SerZhyAle/sza-unified-rules/blob/main/tools/harness/portfolio/README.md"
-    Private Const TextWidth As Integer = 420
 
     Private ReadOnly _links As New List(Of LinkLabel)()
     Private tblAbout As TableLayoutPanel
@@ -28,21 +27,24 @@ Public Class FormAbout
         AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         AutoScaleMode = AutoScaleMode.Font
         Font = New Font("Segoe UI", 9.0F)
-        AutoSize = True
-        AutoSizeMode = AutoSizeMode.GrowAndShrink
-        FormBorderStyle = FormBorderStyle.FixedDialog
-        MaximizeBox = False
-        MinimizeBox = False
+        ClientSize = New Size(480, 290)
+        MinimumSize = New Size(380, 250)
+        FormBorderStyle = FormBorderStyle.Sizable
+        MaximizeBox = True
+        MinimizeBox = True
         ShowInTaskbar = False
         StartPosition = FormStartPosition.CenterParent
 
         tblAbout = New TableLayoutPanel With {
             .Name = "tblAbout",
+            .Dock = DockStyle.Fill,
+            .AutoScroll = True,
+            .AutoSize = False,
             .ColumnCount = 1,
-            .AutoSize = True,
-            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
             .Padding = New Padding(16, 12, 16, 12)
         }
+        tblAbout.SuspendLayout()
+        tblAbout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
 
         Dim lblTitle = AddText("lblTitle", "PQ Control Panel")
         lblTitle.Font = New Font("Segoe UI", 12.0F, FontStyle.Bold)
@@ -61,26 +63,53 @@ Public Class FormAbout
         If File.Exists(guide) Then AddLink("lnkGuide", "Help: operator guide", Function() PqCli.OpenGuide(guide))
         AddLink("lnkDocumentation", "Documentation", Function() PqCli.OpenUrl(DocumentationUrl))
 
+        Dim pnlBottom As New TableLayoutPanel With {
+            .Name = "pnlBottom",
+            .Dock = DockStyle.Bottom,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Padding = New Padding(16, 8, 16, 12),
+            .ColumnCount = 2,
+            .RowCount = 1
+        }
+        pnlBottom.SuspendLayout()
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        pnlBottom.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+
         btnClose = New Button With {
             .Name = "btnClose",
             .Text = "Close",
-            .Size = New Size(100, 32),
-            .Anchor = AnchorStyles.Right,
-            .Margin = New Padding(0, 12, 0, 0),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(100, 32),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = Padding.Empty,
             .AccessibleName = "Close dialog",
             .AccessibleRole = AccessibleRole.PushButton,
             .DialogResult = DialogResult.Cancel
         }
-        tblAbout.Controls.Add(btnClose)
+        pnlBottom.Controls.Add(btnClose, 1, 0)
+
         Controls.Add(tblAbout)
+        Controls.Add(pnlBottom)
 
         ' APP-BEHAVIOUR Rule 1: Escape = Cancel = Close box
         CancelButton = btnClose
         AcceptButton = btnClose
         ActiveControl = btnClose
 
+        pnlBottom.ResumeLayout(False)
+        pnlBottom.PerformLayout()
+        tblAbout.ResumeLayout(False)
+        tblAbout.PerformLayout()
         ResumeLayout(False)
         PerformLayout()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
     End Sub
 
     Private Function AddText(name As String, text As String) As Label
@@ -88,8 +117,8 @@ Public Class FormAbout
             .Name = name,
             .Text = text,
             .AutoSize = True,
-            .UseMnemonic = False,
-            .MaximumSize = New Size(TextWidth, 0)
+            .Dock = DockStyle.Fill,
+            .UseMnemonic = False
         }
         tblAbout.Controls.Add(lbl)
         Return lbl
@@ -100,8 +129,8 @@ Public Class FormAbout
             .Name = name,
             .Text = text,
             .AutoSize = True,
-            .UseMnemonic = False,
-            .MaximumSize = New Size(TextWidth, 0)
+            .Dock = DockStyle.Fill,
+            .UseMnemonic = False
         }
         AddHandler link.LinkClicked,
             Sub(s, e)

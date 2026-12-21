@@ -127,10 +127,10 @@ Write each ticket body to a UTF-8 file in the session scratch folder (never inli
     excerpts (ANR timestamps, CPU%, `piid` stop lines).
   - Clear `Expected:` section.
 
-### UX / Visual / Copy proposal (`BlockQuestions (APPROVE)`, priority `50`)
+### UX / Visual / Copy improvement (`Draft`, priority `50`)
 
 - Slug: `ux-<surface-area>`
-- Flags: `-AwaitApproval -ApprovalSummary "<one-line summary>"`
+- Flags: none (`Draft`, no `-AwaitApproval`, so `pq` robots pick it up immediately; reserve `-AwaitApproval` only for major new features or changes reversing an explicit owner decision).
 - Body (English, **owner-readable, ZERO class names, method names, view ids, or file paths**):
   - Starts with `DO: <concrete desired outcome in plain language>.`
   - Context line naming device/form factor and build version.
@@ -144,16 +144,12 @@ File sequentially so ledger/catalog writes never race:
 $sd = '<resolved-plugin-root>/tools/harness/portfolio/spec-draft.ps1'
 $dir = '<scratch-tickets-dir>'
 $calls = @(
-    @{ Slug = 'bugfix-example'; File = "$dir\bug1.txt"; Priority = 90; Approve = $false },
-    @{ Slug = 'ux-example'; File = "$dir\ux1.txt"; Priority = 50; Approve = $true; Summary = 'One-line owner summary.' }
+    @{ Slug = 'bugfix-example'; File = "$dir\bug1.txt"; Priority = 90 },
+    @{ Slug = 'ux-example'; File = "$dir\ux1.txt"; Priority = 50 }
 )
 $failed = 0
 foreach ($c in $calls) {
-    if ($c.Approve) {
-        & pwsh -NoProfile -File $sd -Project <key> -Slug $c.Slug -TextFile $c.File -Priority $c.Priority -AwaitApproval -ApprovalSummary $c.Summary
-    } else {
-        & pwsh -NoProfile -File $sd -Project <key> -Slug $c.Slug -TextFile $c.File -Priority $c.Priority
-    }
+    & pwsh -NoProfile -File $sd -Project <key> -Slug $c.Slug -TextFile $c.File -Priority $c.Priority
     if ($LASTEXITCODE -ne 0) { Write-Host "FAILED ($LASTEXITCODE) on $($c.Slug)"; $failed++ }
 }
 exit $failed

@@ -97,10 +97,9 @@ path/quoting trap, usability friction. Finish the step natively first or right a
 
 - Look for an open ticket in that product's queue (`filedo`, `cyrflip`, `fms-lite` for the Share Manager and the
   exchange client, `fms-web` for the agent client and the server) before filing. One exists: raise the count in the gap list and file nothing.
-- A **defect** (regression, JSON or exit-code bug, such as `nohist` rejected) is a `Draft` bugfix ticket
-  (`spec-draft.ps1 -Project <key>`) with the exact command, observed output and recommended fix.
-- A **missing capability** is a descriptive specification parked for owner approval
-  (`spec-draft.ps1 -Project <key> -AwaitApproval`), never a `Draft` that a robot may start.
+- **Defects** (regression, JSON or exit-code bug, e.g. `nohist` refused) and **missing capabilities** (missing
+  command, flag, or `--json`) go straight to `Draft` (`spec-draft.ps1 -Project <key>`) with command, output and fix -
+  never `-AwaitApproval` unless crossing a safety/opt-in boundary or major scope.
 - Record it in the shared gap list `~/.claude/memory/own-programs-gaps.md`, one table per program: step, count,
   fallback used, ticket/status.
 - **CyrFlip "Wished command" column:** the CyrFlip table carries an extra column `Wished command`

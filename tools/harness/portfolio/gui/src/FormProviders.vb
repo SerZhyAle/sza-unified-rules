@@ -71,38 +71,89 @@ Public Class FormProviders
     End Sub
 
     Private Sub InitializeComponent()
+        Me.SuspendLayout()
         Me.Text = "Model Providers"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(620, 496)
-        Me.FormBorderStyle = FormBorderStyle.FixedDialog
-        Me.MaximizeBox = False
-        Me.MinimizeBox = False
+        Me.ClientSize = New Size(720, 520)
+        Me.MinimumSize = New Size(560, 440)
+        Me.FormBorderStyle = FormBorderStyle.Sizable
+        Me.MaximizeBox = True
+        Me.MinimizeBox = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
 
+        Dim tblMain As New TableLayoutPanel With {
+            .Name = "tblMain",
+            .Dock = DockStyle.Fill,
+            .Padding = New Padding(20, 14, 20, 8),
+            .ColumnCount = 1,
+            .RowCount = 5
+        }
+        tblMain.SuspendLayout()
+        tblMain.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblMain.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+
         Dim lblInfo As New Label With {
             .Text = "Check the providers that may spend tokens and put them in order. A ticket goes to the first one that is not at its usage limit and takes the ticket's grade (Grade routes..); the next one takes over when it is spent or below the grade.",
-            .Location = New Point(20, 16),
-            .Size = New Size(580, 64)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .Margin = New Padding(0, 0, 0, 10)
         }
 
+        Dim tblListArea As New TableLayoutPanel With {
+            .Name = "tblListArea",
+            .Dock = DockStyle.Fill,
+            .ColumnCount = 2,
+            .RowCount = 1,
+            .Margin = New Padding(0, 0, 0, 8)
+        }
+        tblListArea.SuspendLayout()
+        tblListArea.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        tblListArea.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        tblListArea.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
+
         lstProviders = New CheckedListBox With {
-            .Location = New Point(20, 90),
-            .Size = New Size(450, 210),
+            .Dock = DockStyle.Fill,
             .CheckOnClick = True,
             .IntegralHeight = False,
             .HorizontalScrollbar = True,
+            .MinimumSize = New Size(240, 140),
+            .Margin = New Padding(0, 0, 12, 0),
             .AccessibleName = "Providers list"
         }
         AddHandler lstProviders.ItemCheck, AddressOf LstProviders_ItemCheck
         AddHandler lstProviders.SelectedIndexChanged, Sub() UpdateInstallHint()
 
+        Dim tblSideButtons As New TableLayoutPanel With {
+            .Name = "tblSideButtons",
+            .Dock = DockStyle.Fill,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .ColumnCount = 1,
+            .RowCount = 4,
+            .Margin = Padding.Empty
+        }
+        tblSideButtons.SuspendLayout()
+        tblSideButtons.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        tblSideButtons.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblSideButtons.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblSideButtons.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        tblSideButtons.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
+
         btnUp = New Button With {
             .Name = "btnProviderUp",
             .Text = "▲ Up",
-            .Location = New Point(485, 90),
-            .Size = New Size(115, 32),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(125, 32),
+            .Padding = New Padding(10, 0, 10, 0),
+            .Margin = New Padding(0, 0, 0, 6),
             .AccessibleName = "Move provider up",
             .AccessibleRole = AccessibleRole.PushButton
         }
@@ -111,8 +162,12 @@ Public Class FormProviders
         btnDown = New Button With {
             .Name = "btnProviderDown",
             .Text = "▼ Down",
-            .Location = New Point(485, 128),
-            .Size = New Size(115, 32),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(125, 32),
+            .Padding = New Padding(10, 0, 10, 0),
+            .Margin = New Padding(0, 0, 0, 14),
             .AccessibleName = "Move provider down",
             .AccessibleRole = AccessibleRole.PushButton
         }
@@ -121,8 +176,12 @@ Public Class FormProviders
         btnClearLimit = New Button With {
             .Name = "btnProviderClearLimit",
             .Text = "Clear &limit",
-            .Location = New Point(485, 180),
-            .Size = New Size(115, 32),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(125, 32),
+            .Padding = New Padding(10, 0, 10, 0),
+            .Margin = New Padding(0, 0, 0, 8),
             .AccessibleName = "Clear the usage limit of the selected provider",
             .AccessibleRole = AccessibleRole.PushButton
         }
@@ -130,61 +189,135 @@ Public Class FormProviders
 
         Dim lblHint As New Label With {
             .Text = "Clear limit: try the selected provider again now, e.g. after topping up.",
-            .Location = New Point(485, 218),
-            .Size = New Size(115, 82)
+            .AutoSize = True,
+            .Dock = DockStyle.Top,
+            .MaximumSize = New Size(145, 0),
+            .Margin = Padding.Empty
         }
+
+        tblSideButtons.Controls.Add(btnUp, 0, 0)
+        tblSideButtons.Controls.Add(btnDown, 0, 1)
+        tblSideButtons.Controls.Add(btnClearLimit, 0, 2)
+        tblSideButtons.Controls.Add(lblHint, 0, 3)
+
+        tblListArea.Controls.Add(lstProviders, 0, 0)
+        tblListArea.Controls.Add(tblSideButtons, 1, 0)
 
         lblInstallHint = New Label With {
             .Name = "lblProviderInstallHint",
             .Text = "Install instructions:",
-            .Location = New Point(20, 310),
-            .Size = New Size(580, 20)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .Margin = New Padding(0, 4, 0, 4)
         }
+
+        Dim tblInstall As New TableLayoutPanel With {
+            .Name = "tblInstall",
+            .Dock = DockStyle.Fill,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .ColumnCount = 2,
+            .RowCount = 1,
+            .Margin = New Padding(0, 0, 0, 6)
+        }
+        tblInstall.SuspendLayout()
+        tblInstall.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        tblInstall.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        tblInstall.RowStyles.Add(New RowStyle(SizeType.AutoSize))
 
         txtInstallHint = New TextBox With {
             .Name = "txtProviderInstallHint",
-            .Location = New Point(20, 332),
-            .Size = New Size(480, 52),
+            .Dock = DockStyle.Fill,
+            .Height = 56,
+            .MinimumSize = New Size(200, 52),
             .Multiline = True,
             .ReadOnly = True,
             .WordWrap = True,
             .ScrollBars = ScrollBars.Vertical,
             .BorderStyle = BorderStyle.FixedSingle,
+            .Margin = New Padding(0, 0, 10, 0),
             .AccessibleName = "Install command for selected provider"
         }
 
         btnCopyInstall = New Button With {
             .Name = "btnProviderCopyInstall",
             .Text = "&Copy",
-            .Location = New Point(510, 332),
-            .Size = New Size(90, 32),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Anchor = AnchorStyles.Top Or AnchorStyles.Left,
+            .MinimumSize = New Size(90, 32),
+            .Padding = New Padding(12, 0, 12, 0),
             .Enabled = False,
+            .Margin = Padding.Empty,
             .AccessibleName = "Copy install command",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnCopyInstall.Click, AddressOf BtnCopyInstall_Click
 
+        tblInstall.Controls.Add(txtInstallHint, 0, 0)
+        tblInstall.Controls.Add(btnCopyInstall, 1, 0)
+
         lblMsg = New Label With {
-            .Location = New Point(20, 394),
-            .Size = New Size(580, 44)
+            .AutoSize = True,
+            .Dock = DockStyle.Fill,
+            .MinimumSize = New Size(0, 24),
+            .Margin = New Padding(0, 2, 0, 2)
         }
+
+        tblMain.Controls.Add(lblInfo, 0, 0)
+        tblMain.Controls.Add(tblListArea, 0, 1)
+        tblMain.Controls.Add(lblInstallHint, 0, 2)
+        tblMain.Controls.Add(tblInstall, 0, 3)
+        tblMain.Controls.Add(lblMsg, 0, 4)
+
+        Dim pnlBottom As New TableLayoutPanel With {
+            .Name = "pnlBottom",
+            .Dock = DockStyle.Bottom,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Padding = New Padding(20, 8, 20, 12),
+            .ColumnCount = 3,
+            .RowCount = 1
+        }
+        pnlBottom.SuspendLayout()
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        pnlBottom.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        pnlBottom.RowStyles.Add(New RowStyle(SizeType.AutoSize))
 
         ' S0141: the grade routes, raters and escalateBy of TASK-FLOW 0.32/0.33, in their own dialog.
         btnRoutes = New Button With {
             .Name = "btnProviderRoutes",
             .Text = "Grade &routes..",
-            .Location = New Point(20, 448),
-            .Size = New Size(130, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(130, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = Padding.Empty,
             .AccessibleName = "Edit the grade routes, raters and escalate by",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnRoutes.Click, AddressOf BtnRoutes_Click
 
+        Dim pnlButtons As New FlowLayoutPanel With {
+            .Name = "pnlButtons",
+            .FlowDirection = FlowDirection.LeftToRight,
+            .WrapContents = False,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Margin = Padding.Empty,
+            .Padding = Padding.Empty
+        }
+        pnlButtons.SuspendLayout()
+
         btnApply = New Button With {
             .Name = "btnProviderApply",
             .Text = "&Apply",
-            .Location = New Point(385, 448),
-            .Size = New Size(110, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(100, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = New Padding(0, 0, 8, 0),
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .AccessibleName = "Apply provider order",
             .AccessibleRole = AccessibleRole.PushButton
@@ -194,27 +327,61 @@ Public Class FormProviders
         btnClose = New Button With {
             .Name = "btnProviderClose",
             .Text = "Close",
-            .Location = New Point(505, 448),
-            .Size = New Size(95, 34),
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(90, 34),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = Padding.Empty,
             .AccessibleName = "Close",
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnClose.Click, Sub() Me.DialogResult = DialogResult.Cancel
 
-        Me.Controls.AddRange({lblInfo, lstProviders, btnUp, btnDown, btnClearLimit, lblHint, lblInstallHint, txtInstallHint, btnCopyInstall, lblMsg, btnRoutes, btnApply, btnClose})
+        pnlButtons.Controls.AddRange({btnApply, btnClose})
+        pnlBottom.Controls.Add(btnRoutes, 0, 0)
+        pnlBottom.Controls.Add(pnlButtons, 2, 0)
+
+        Me.Controls.Add(tblMain)
+        Me.Controls.Add(pnlBottom)
 
         Me.AcceptButton = btnApply
         Me.CancelButton = btnClose
 
+        tblMain.TabIndex = 0
+        tblListArea.TabIndex = 0
         lstProviders.TabIndex = 0
-        btnUp.TabIndex = 1
-        btnDown.TabIndex = 2
-        btnClearLimit.TabIndex = 3
-        txtInstallHint.TabIndex = 4
-        btnCopyInstall.TabIndex = 5
-        btnRoutes.TabIndex = 6
-        btnApply.TabIndex = 7
-        btnClose.TabIndex = 8
+        tblSideButtons.TabIndex = 1
+        btnUp.TabIndex = 0
+        btnDown.TabIndex = 1
+        btnClearLimit.TabIndex = 2
+        tblInstall.TabIndex = 1
+        txtInstallHint.TabIndex = 0
+        btnCopyInstall.TabIndex = 1
+        pnlBottom.TabIndex = 1
+        btnRoutes.TabIndex = 0
+        pnlButtons.TabIndex = 1
+        btnApply.TabIndex = 0
+        btnClose.TabIndex = 1
+
+        pnlButtons.ResumeLayout(False)
+        pnlButtons.PerformLayout()
+        pnlBottom.ResumeLayout(False)
+        pnlBottom.PerformLayout()
+        tblInstall.ResumeLayout(False)
+        tblInstall.PerformLayout()
+        tblSideButtons.ResumeLayout(False)
+        tblSideButtons.PerformLayout()
+        tblListArea.ResumeLayout(False)
+        tblListArea.PerformLayout()
+        tblMain.ResumeLayout(False)
+        tblMain.PerformLayout()
+        Me.ResumeLayout(False)
+        Me.PerformLayout()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
     End Sub
 
     ' The routes are written by their own dialog at once; the order here is applied only by Apply.

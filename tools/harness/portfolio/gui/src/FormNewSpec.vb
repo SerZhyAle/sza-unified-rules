@@ -67,18 +67,20 @@ Public Class FormNewSpec
     End Sub
 
     Private Sub InitializeComponent()
+        Me.SuspendLayout()
         ' The caption is short on purpose: a long one is cut by the window buttons (APP-BEHAVIOUR rule 2).
         Me.Text = "New Specification"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
-        Me.ClientSize = New Size(780, 720)
-        ' Narrower than this the Type row (three radio buttons on one line) no longer fits.
-        Me.MinimumSize = New Size(760, 660)
+        Me.ClientSize = New Size(800, 720)
+        Me.MinimumSize = New Size(620, 560)
+        Me.FormBorderStyle = FormBorderStyle.Sizable
+        Me.MaximizeBox = True
+        Me.MinimizeBox = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
         Me.KeyPreview = True
         Me.tipDialog = New ToolTip()
-        Me.SuspendLayout()
 
         ' --- Bottom Panel (Status & Buttons, docked bottom) ---
         Dim pnlBottom As New Panel With {
@@ -216,10 +218,6 @@ Public Class FormNewSpec
             tblTop.RowStyles.Add(New RowStyle(SizeType.AutoSize))
         Next
 
-        ' An editor fills the editor column up to this width and stays left-aligned beyond it; the longest
-        ' complexity item is about 300 px, so nothing in a dropdown is cut.
-        Dim editorMax As New Size(360, 0)
-
         ' Row 0: Target Project
         Dim lblProj As New Label With {
             .Name = "lblProj",
@@ -233,7 +231,6 @@ Public Class FormNewSpec
             .Name = "cmbProject",
             .DropDownStyle = ComboBoxStyle.DropDownList,
             .Anchor = AnchorStyles.Left Or AnchorStyles.Right,
-            .MaximumSize = editorMax,
             .Margin = New Padding(0, 0, 0, 8),
             .AccessibleName = "Target Project Dropdown"
         }
@@ -251,7 +248,6 @@ Public Class FormNewSpec
             .Name = "cmbComplexity",
             .DropDownStyle = ComboBoxStyle.DropDownList,
             .Anchor = AnchorStyles.Left Or AnchorStyles.Right,
-            .MaximumSize = editorMax,
             .Margin = New Padding(0, 0, 0, 8),
             .AccessibleName = "Complexity Dropdown"
         }
@@ -272,8 +268,7 @@ Public Class FormNewSpec
             .AutoSize = True,
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .Anchor = AnchorStyles.Left,
-            .Margin = New Padding(0, 0, 16, 8),
-            .Enabled = False
+            .Margin = New Padding(0, 0, 16, 8)
         }
         numGrade = New NumericUpDown With {
             .Name = "numGrade",
@@ -294,8 +289,7 @@ Public Class FormNewSpec
         tblTop.Controls.Add(lblGrade, 0, 2)
         tblTop.Controls.Add(numGrade, 1, 2)
 
-        ' Row 3: Type / prefix. The three radio buttons stay on one line (WrapContents off); a wrapped third
-        ' button dropped under the caption column and read as a separate field.
+        ' Row 3: Type / prefix. Radio buttons sit on one line when space allows and wrap cleanly when narrowed.
         Dim lblType As New Label With {
             .Name = "lblType",
             .Text = "Type:",
@@ -306,10 +300,10 @@ Public Class FormNewSpec
         }
         Dim pnlType As New FlowLayoutPanel With {
             .Name = "pnlType",
+            .Dock = DockStyle.Fill,
             .AutoSize = True,
             .AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            .Anchor = AnchorStyles.Left,
-            .WrapContents = False,
+            .WrapContents = True,
             .FlowDirection = FlowDirection.LeftToRight,
             .Margin = New Padding(0, 0, 0, 8)
         }
@@ -354,7 +348,6 @@ Public Class FormNewSpec
         txtSlug = New TextBox With {
             .Name = "txtSlug",
             .Anchor = AnchorStyles.Left Or AnchorStyles.Right,
-            .MaximumSize = editorMax,
             .Font = New Font("Consolas", 9.5F),
             .PlaceholderText = "Leave blank to name automatically",
             .Margin = New Padding(0, 0, 0, 8),
@@ -420,7 +413,8 @@ Public Class FormNewSpec
             .Name = "lblAttach",
             .Text = "&Attachments (screenshots, logs):",
             .Dock = DockStyle.Top,
-            .Height = 24,
+            .AutoSize = True,
+            .Padding = New Padding(0, 0, 0, 4),
             .TextAlign = ContentAlignment.MiddleLeft,
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         }
@@ -538,6 +532,7 @@ Public Class FormNewSpec
 
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
         LoadProjects()
         ApplyDialogTheme()
         UpdateRemoveAttachmentButton()
@@ -574,8 +569,11 @@ Public Class FormNewSpec
 
     Private Sub CmbComplexity_SelectedIndexChanged(sender As Object, e As EventArgs)
         Dim exact = If(cmbComplexity.SelectedItem?.ToString(), "").StartsWith("exact grade", StringComparison.OrdinalIgnoreCase)
-        lblGrade.Enabled = exact
         numGrade.Enabled = exact
+        If lblGrade IsNot Nothing Then
+            Dim p = ThemeService.Palette
+            lblGrade.ForeColor = If(exact, p.TextPrimary, p.TextDisabled)
+        End If
     End Sub
 
     ' Maps the dropdown selection to spec-draft.ps1's -Complexity parameter: Auto returns "" so capture-draft writes
@@ -604,6 +602,9 @@ Public Class FormNewSpec
         Dim p = ThemeService.Palette
         lstAttachments.BackColor = If(ThemeService.IsDark, p.SurfaceSunken, p.WindowBackground)
         lstAttachments.ForeColor = p.TextPrimary
+        If lblGrade IsNot Nothing Then
+            lblGrade.ForeColor = If(numGrade.Enabled, p.TextPrimary, p.TextDisabled)
+        End If
     End Sub
 
     Private Sub LoadProjects()
@@ -877,15 +878,19 @@ Public Class FormNewSpec
 
     Private Sub BtnViewError_Click(sender As Object, e As EventArgs)
         If String.IsNullOrEmpty(_lastErrorFullText) Then Return
-        Using dlg As New Form With {
-            .Text = "Error Details",
-            .AutoScaleDimensions = New SizeF(7.0F, 15.0F),
-            .AutoScaleMode = AutoScaleMode.Font,
-            .ClientSize = New Size(680, 420),
-            .MinimumSize = New Size(480, 300),
-            .StartPosition = FormStartPosition.CenterParent,
-            .Font = New Font("Segoe UI", 9.0F)
-        }
+        Using dlg As New Form()
+            dlg.SuspendLayout()
+            dlg.Text = "Error Details"
+            dlg.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
+            dlg.AutoScaleMode = AutoScaleMode.Font
+            dlg.ClientSize = New Size(680, 420)
+            dlg.MinimumSize = New Size(480, 300)
+            dlg.FormBorderStyle = FormBorderStyle.Sizable
+            dlg.MaximizeBox = True
+            dlg.MinimizeBox = True
+            dlg.StartPosition = FormStartPosition.CenterParent
+            dlg.Font = New Font("Segoe UI", 9.0F)
+
             Dim txtFull As New TextBox With {
                 .Name = "txtFullError",
                 .Dock = DockStyle.Fill,
@@ -904,6 +909,7 @@ Public Class FormNewSpec
                 .Size = New Size(dlg.ClientSize.Width, 48),
                 .Padding = New Padding(12, 8, 12, 8)
             }
+            pnlDlgBottom.SuspendLayout()
             Dim btnDlgCopy As New Button With {
                 .Name = "btnDlgCopy",
                 .Text = "&Copy",
@@ -935,6 +941,11 @@ Public Class FormNewSpec
             dlg.Controls.Add(pnlDlgBottom)
             dlg.AcceptButton = btnDlgClose
             dlg.CancelButton = btnDlgClose
+            pnlDlgBottom.ResumeLayout(False)
+            pnlDlgBottom.PerformLayout()
+            dlg.ResumeLayout(False)
+            dlg.PerformLayout()
+            UiState.ClampDialogToWorkingArea(dlg)
             ThemeService.ApplyTheme(dlg)
             dlg.ShowDialog(Me)
         End Using

@@ -38,6 +38,7 @@
       20 FormNewSpec clears stale status on attachment removal and non-empty description edits, disables btnRemoveAttachment unless items are selected, and focuses txtDescription when a valid default project matches or only one project exists (CANONR-0661)
       21 FormProviderLimits separate modeless subscriptions and limits window: local/merged pool readers, provider-limits-ui.json state persistence, resizable grid/details layout, lifecycle, MainForm Ctrl+L wiring, and zero ... (CANONR-0663)
       22 FormNewSpec plain-language novice copy, friendly attachment filenames with hover full-path tooltips and real-path passing, and full error view/copy actions (CANONR-0662)
+      23 All PQShell child windows (and inline Error Details) are resizable (FormBorderStyle.Sizable), suspend layout before AutoScaleMode, avoid fixed dialog sizing/editor caps, and clamp to the working area
 #>
 [CmdletBinding()]
 param(
@@ -323,26 +324,27 @@ try {
         }
     }
 
-    Run-Case '8. FormProviders fits 3-line lblInfo without overlap and clears stale lblMsg on check or reorder' {
+    Run-Case '8. FormProviders uses fluid TableLayoutPanel layout with AutoSize lblInfo and clears stale lblMsg on check or reorder' {
         $pvVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProviders.vb') -Raw
-        $mClient = [regex]::Match($pvVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
-        $mInfo = [regex]::Match($pvVb, 'Dim lblInfo As New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mList = [regex]::Match($pvVb, 'lstProviders = New CheckedListBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mUp = [regex]::Match($pvVb, 'btnUp = New Button With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)')
-        $mMsg = [regex]::Match($pvVb, 'lblMsg = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mClose = [regex]::Match($pvVb, 'btnClose = New Button With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        Assert-That ($mClient.Success -and $mInfo.Success -and $mList.Success -and $mUp.Success -and $mMsg.Success -and $mClose.Success) `
-            'Could not parse FormProviders layout bounds'
-        $clientH = [int]$mClient.Groups[2].Value
-        $infoY = [int]$mInfo.Groups[1].Value; $infoH = [int]$mInfo.Groups[2].Value
-        $listY = [int]$mList.Groups[1].Value; $listH = [int]$mList.Groups[2].Value
-        $upY = [int]$mUp.Groups[1].Value
-        $msgY = [int]$mMsg.Groups[1].Value; $msgH = [int]$mMsg.Groups[2].Value
-        $closeY = [int]$mClose.Groups[1].Value; $closeH = [int]$mClose.Groups[2].Value
-        Assert-That ($infoH -ge 60) "FormProviders lblInfo height $infoH is too short for 3 lines plus headroom (expected >= 60)"
-        Assert-That ($listY -ge ($infoY + $infoH + 8) -and $upY -ge ($infoY + $infoH + 8)) 'lstProviders/btnUp overlap or crowd lblInfo'
-        Assert-That ($msgY -ge ($listY + $listH + 8) -and $closeY -ge ($msgY + $msgH + 4) -and ($closeY + $closeH) -le $clientH) `
-            'FormProviders vertical layout overlaps or overflows ClientSize'
+        Assert-That ($pvVb.Contains('Me.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $pvVb.Contains('Me.MaximizeBox = True') -and
+                     $pvVb.Contains('Me.MinimizeBox = True') -and
+                     $pvVb.Contains('Me.MinimumSize = New Size(')) `
+            'FormProviders must be resizable with MaximizeBox, MinimizeBox, and MinimumSize'
+        foreach ($tbl in @('tblMain', 'tblListArea', 'tblSideButtons', 'tblInstall', 'pnlBottom')) {
+            Assert-That ($pvVb.Contains(".Name = `"$tbl`"")) "FormProviders missing fluid container $tbl"
+        }
+        Assert-That ($pvVb -notmatch '\.Location\s*=\s*New Point\(') 'FormProviders must not use hardcoded Location = New Point(...)'
+        $mInfo = [regex]::Match($pvVb, 'Dim lblInfo As New Label With \{[\s\S]*?\}')
+        Assert-That ($mInfo.Success -and $mInfo.Value.Contains('.AutoSize = True') -and $mInfo.Value.Contains('.Dock = DockStyle.Fill')) `
+            'FormProviders lblInfo must use AutoSize and Dock.Fill so wrapped lines never clip'
+        $mRowInfo = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(lblInfo,\s*0,\s*(\d+)\)')
+        $mRowList = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(tblListArea,\s*0,\s*(\d+)\)')
+        $mRowMsg = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(lblMsg,\s*0,\s*(\d+)\)')
+        Assert-That ($mRowInfo.Success -and $mRowList.Success -and $mRowMsg.Success -and
+                     [int]$mRowInfo.Groups[1].Value -lt [int]$mRowList.Groups[1].Value -and
+                     [int]$mRowList.Groups[1].Value -lt [int]$mRowMsg.Groups[1].Value) `
+            'FormProviders must place lblInfo, tblListArea, and lblMsg in distinct ordered rows'
         $mItemCheck = [regex]::Match($pvVb, 'Private Sub LstProviders_ItemCheck[\s\S]*?End Sub')
         $mMove = [regex]::Match($pvVb, 'Private Sub MoveSelected[\s\S]*?End Sub')
         Assert-That ($mItemCheck.Success -and $mMove.Success) 'Could not locate LstProviders_ItemCheck or MoveSelected'
@@ -387,17 +389,17 @@ try {
                      $pvVb.Contains('Function ExtractInstallHint(') -and
                      $pvVb.Contains('AddHandler lstProviders.SelectedIndexChanged')) `
             'FormProviders must provide a selectable/copyable install hint box and Copy button synced with selection'
-        $mList = [regex]::Match($pvVb, 'lstProviders = New CheckedListBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mInstLbl = [regex]::Match($pvVb, 'lblInstallHint = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mInstTxt = [regex]::Match($pvVb, 'txtInstallHint = New TextBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mMsg = [regex]::Match($pvVb, 'lblMsg = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)')
-        Assert-That ($mList.Success -and $mInstLbl.Success -and $mInstTxt.Success -and $mMsg.Success) 'Could not parse FormProviders install hint bounds'
-        $listBottom = [int]$mList.Groups[1].Value + [int]$mList.Groups[2].Value
-        $instLblY = [int]$mInstLbl.Groups[1].Value; $instLblBottom = $instLblY + [int]$mInstLbl.Groups[2].Value
-        $instTxtY = [int]$mInstTxt.Groups[1].Value; $instTxtBottom = $instTxtY + [int]$mInstTxt.Groups[2].Value
-        $msgY = [int]$mMsg.Groups[1].Value
-        Assert-That ($instLblY -ge ($listBottom + 6) -and $instTxtY -ge $instLblBottom -and $msgY -ge ($instTxtBottom + 6)) `
-            'FormProviders install hint area overlaps lstProviders or lblMsg'
+        $mRowList = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(tblListArea,\s*0,\s*(\d+)\)')
+        $mRowInstLbl = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(lblInstallHint,\s*0,\s*(\d+)\)')
+        $mRowInstTbl = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(tblInstall,\s*0,\s*(\d+)\)')
+        $mRowMsg = [regex]::Match($pvVb, 'tblMain\.Controls\.Add\(lblMsg,\s*0,\s*(\d+)\)')
+        Assert-That ($mRowList.Success -and $mRowInstLbl.Success -and $mRowInstTbl.Success -and $mRowMsg.Success) 'Could not parse FormProviders install hint rows'
+        Assert-That ([int]$mRowList.Groups[1].Value -lt [int]$mRowInstLbl.Groups[1].Value -and
+                     [int]$mRowInstLbl.Groups[1].Value -lt [int]$mRowInstTbl.Groups[1].Value -and
+                     [int]$mRowInstTbl.Groups[1].Value -lt [int]$mRowMsg.Groups[1].Value -and
+                     $pvVb.Contains('tblInstall.Controls.Add(txtInstallHint, 0, 0)') -and
+                     $pvVb.Contains('tblInstall.Controls.Add(btnCopyInstall, 1, 0)')) `
+            'FormProviders install hint area must sit in its own TableLayoutPanel row between tblListArea and lblMsg'
 
         # MainForm toolbar button two-dot ellipsis alignment
         Assert-That ($mdVb.Contains('Me.btnProviders.Text = "🔀 Pro&viders.."') -and -not $mdVb.Contains('Pro&viders...')) `
@@ -653,21 +655,19 @@ try {
                      $rgVb -match 'Private Sub OnThemeChanged[\s\S]{0,160}ApplyMessageColor\(\)') `
             'FormRegister.OnThemeChanged must preserve semantic message color across theme switches'
 
-        # 2. lblMsg vertical bounds, non-overlap, and GDI+ wrapping for long unbroken Windows paths
-        $mClient = [regex]::Match($rgVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
-        $mChk = [regex]::Match($rgVb, 'chkEnable = New CheckBox With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)')
-        $mMsg = [regex]::Match($rgVb, 'lblMsg = New Label With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        $mBtn = [regex]::Match($rgVb, 'btnRegister = New Button With \{[\s\S]*?\.Location\s*=\s*New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size\s*=\s*New Size\(\d+,\s*(\d+)\)')
-        Assert-That ($mClient.Success -and $mChk.Success -and $mMsg.Success -and $mBtn.Success) 'Could not parse FormRegister layout bounds'
-        $clientH = [int]$mClient.Groups[2].Value
-        $chkY = [int]$mChk.Groups[1].Value
-        $msgY = [int]$mMsg.Groups[1].Value; $msgH = [int]$mMsg.Groups[2].Value
-        $btnY = [int]$mBtn.Groups[1].Value; $btnH = [int]$mBtn.Groups[2].Value
-        Assert-That ($msgH -ge 80) "FormRegister lblMsg height $msgH is too short for 3-line Windows paths at >100% DPI (expected >= 80)"
-        Assert-That ($msgY -ge ($chkY + 24) -and $btnY -ge ($msgY + $msgH + 10) -and ($btnY + $btnH) -le $clientH) `
-            "FormRegister vertical bounds overlap or overflow ClientSize (chkY=$chkY msgY=$msgY msgH=$msgH btnY=$btnY btnH=$btnH clientH=$clientH)"
-        Assert-That ($rgVb -match 'lblMsg = New Label With \{[\s\S]{0,240}\.UseCompatibleTextRendering\s*=\s*True') `
-            'FormRegister lblMsg must enable UseCompatibleTextRendering for unbroken Windows path wrapping'
+        # 2. Fluid multi-line lblMsg bounds and GDI+ wrapping for long unbroken Windows paths
+        Assert-That ($rgVb.Contains('Me.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $rgVb.Contains('.Name = "tblMain"') -and
+                     $rgVb.Contains('.Name = "tblPath"') -and
+                     $rgVb.Contains('.Name = "pnlBottom"') -and
+                     $rgVb -notmatch '\.Location\s*=\s*New Point\(') `
+            'FormRegister must be resizable with fluid TableLayoutPanel containers and no hardcoded Location = New Point(...)'
+        $mLblMsg = [regex]::Match($rgVb, 'lblMsg = New Label With \{[\s\S]*?\}')
+        Assert-That ($mLblMsg.Success -and
+                     $mLblMsg.Value.Contains('.Dock = DockStyle.Fill') -and
+                     $mLblMsg.Value.Contains('.MinimumSize = New Size(0, 64)') -and
+                     $mLblMsg.Value.Contains('.UseCompatibleTextRendering = True')) `
+            'FormRegister lblMsg must fill its percent row with MinimumSize(0, 64) and UseCompatibleTextRendering for unbroken Windows path wrapping'
 
         # 3. ThemeService bordered ComboBox theming across Light and Dark themes with leak-free disposal
         Assert-That ($tsVb.Contains('ApplyComboBoxTheme(cmb, p)') -and
@@ -770,8 +770,8 @@ try {
 
         # 1. Intro label, two-dot punctuation / zero '...', key placeholder, plain browse description, and checkbox note
         Assert-That ($rgVb.Contains('.Name = "lblSubIntro"') -and
-                     $rgVb.Contains('Me.Controls.AddRange({lblSubIntro,')) `
-            'FormRegister must declare lblSubIntro and add it to Me.Controls'
+                     $rgVb.Contains('tblMain.Controls.Add(lblSubIntro, 0, 0)')) `
+            'FormRegister must declare lblSubIntro and add it to tblMain row 0'
         Assert-That ($rgVb.Contains('.Text = "&Browse.."') -and $rgVb -notmatch '\.\.\.') `
             'FormRegister must use &Browse.. and contain no three-dot ellipsis (...) anywhere'
         $mPlaceholder = [regex]::Match($rgVb, '\.PlaceholderText\s*=\s*"([^"]+)"')
@@ -828,41 +828,24 @@ try {
                      $mStampCase.Groups[1].Value -match '/adopt-canon') `
             'StampMissing plain-English message must omit StampMissing and .sza-canon.json and guide the user to adopt rules'
 
-        # 4. Stacked vertical bounds non-overlap inside 600x472 ClientSize
-        $mClient = [regex]::Match($rgVb, 'Me\.ClientSize\s*=\s*New Size\((\d+),\s*(\d+)\)')
-        Assert-That ($mClient.Success -and [int]$mClient.Groups[1].Value -eq 600 -and [int]$mClient.Groups[2].Value -eq 472) `
-            'FormRegister ClientSize must be 600x472'
-        $clientH = [int]$mClient.Groups[2].Value
-        $getRect = {
-            param([string]$Pattern, [string]$Label)
-            $m = [regex]::Match($rgVb, $Pattern)
-            if (-not $m.Success) { throw "Could not parse bounds for $Label" }
-            @{ y = [int]$m.Groups[1].Value; h = [int]$m.Groups[2].Value }
+        # 4. Ordered stacked TableLayoutPanel rows inside resizable ClientSize with bottom button bar
+        Assert-That ($rgVb.Contains('Me.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $rgVb.Contains('Me.MaximizeBox = True') -and
+                     $rgVb.Contains('Me.MinimizeBox = True') -and
+                     $rgVb.Contains('Me.Controls.Add(tblMain)') -and
+                     $rgVb.Contains('Me.Controls.Add(pnlBottom)')) `
+            'FormRegister must be resizable with tblMain and docked pnlBottom'
+        $rowOrder = @('lblSubIntro', 'lblPath', 'tblPath', 'lblKey', 'txtKey', 'lblPerm', 'cmbPermission', 'lblPermHint', 'chkEnable', 'lblSubEnableNote', 'lblMsg')
+        for ($i = 0; $i -lt $rowOrder.Count; $i++) {
+            $ctrl = $rowOrder[$i]
+            Assert-That ($rgVb.Contains("tblMain.Controls.Add($ctrl, 0, $i)")) "FormRegister tblMain must place $ctrl in row $i"
         }
-        $rIntro = & $getRect 'lblSubIntro = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblSubIntro'
-        $rPath = & $getRect 'txtPath = New TextBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'txtPath'
-        $rBrowse = & $getRect 'btnBrowse = New Button With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'btnBrowse'
-        $rKey = & $getRect 'txtKey = New TextBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'txtKey'
-        $rPerm = & $getRect 'cmbPermission = New ComboBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'cmbPermission'
-        $rHint = & $getRect 'lblPermHint = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblPermHint'
-        $mChkY = [regex]::Match($rgVb, 'chkEnable = New CheckBox With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)')
-        Assert-That $mChkY.Success 'Could not parse chkEnable Y'
-        $rChk = @{ y = [int]$mChkY.Groups[1].Value; h = 20 }
-        $rNote = & $getRect 'lblSubEnableNote = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblSubEnableNote'
-        $rMsg = & $getRect 'lblMsg = New Label With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'lblMsg'
-        $rBtn = & $getRect 'btnRegister = New Button With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'btnRegister'
-        $rCancel = & $getRect 'btnCancel = New Button With \{[\s\S]*?\.Location = New Point\(\d+,\s*(\d+)\)[\s\S]*?\.Size = New Size\(\d+,\s*(\d+)\)' 'btnCancel'
-
-        Assert-That ($rPath.y -ge ($rIntro.y + $rIntro.h)) 'txtPath overlaps lblSubIntro'
-        Assert-That ($rBrowse.y -ge ($rIntro.y + $rIntro.h)) 'btnBrowse overlaps lblSubIntro'
-        Assert-That ($rKey.y -ge ($rPath.y + $rPath.h) -and $rKey.y -ge ($rBrowse.y + $rBrowse.h)) 'txtKey overlaps path/browse row'
-        Assert-That ($rPerm.y -ge ($rKey.y + $rKey.h)) 'cmbPermission overlaps txtKey'
-        Assert-That ($rHint.y -ge ($rPerm.y + $rPerm.h)) 'lblPermHint overlaps cmbPermission'
-        Assert-That ($rChk.y -ge ($rHint.y + $rHint.h)) 'chkEnable overlaps lblPermHint'
-        Assert-That ($rNote.y -ge ($rChk.y + $rChk.h)) 'lblSubEnableNote overlaps chkEnable'
-        Assert-That ($rMsg.y -ge ($rNote.y + $rNote.h) -and $rMsg.h -ge 88) 'lblMsg overlaps lblSubEnableNote or height < 88'
-        Assert-That ($rBtn.y -ge ($rMsg.y + $rMsg.h + 10) -and ($rBtn.y + $rBtn.h) -le $clientH -and ($rCancel.y + $rCancel.h) -le $clientH) `
-            'btnRegister/btnCancel overlap lblMsg or overflow ClientSize'
+        Assert-That ($rgVb.Contains('tblPath.Controls.Add(txtPath, 0, 0)') -and
+                     $rgVb.Contains('tblPath.Controls.Add(btnBrowse, 1, 0)') -and
+                     $rgVb.Contains('pnlButtons.Controls.AddRange({btnRegister, btnCancel})') -and
+                     $rgVb.Contains('pnlBottom.Controls.Add(pnlButtons, 1, 0)') -and
+                     $rgVb -notmatch '\.Location\s*=\s*New Point\(') `
+            'FormRegister must keep path/browse row and Register/Cancel bottom bar in fluid TableLayoutPanel containers'
     }
 
     Run-Case '17. FormDoctor clarity, FormReportView severity colors & finding explanations, and MainForm Report/Problems/banner copy (CANONR-0655)' {
@@ -1228,6 +1211,67 @@ try {
             Assert-That ($nsVb.Contains($sym)) "FormNewSpec.vb missing error-details requirement: $sym"
         }
         Assert-That ($nsVb -notmatch '\.\.\.') 'FormNewSpec.vb must not contain three-dot ellipses (...)'
+    }
+
+    Run-Case '23. All PQShell child windows are resizable, DPI-safe (SuspendLayout before AutoScaleMode), and clamped to WorkingArea' {
+        $allVb = Get-ChildItem -LiteralPath $guiSrc -Filter '*.vb'
+        foreach ($vf in $allVb) {
+            $txt = Get-Content -LiteralPath $vf.FullName -Raw
+            Assert-That (-not $txt.Contains('FormBorderStyle.FixedDialog')) "$($vf.Name) must not use FormBorderStyle.FixedDialog"
+        }
+
+        Assert-That ($uiVb.Contains('Public Shared Sub ClampDialogToWorkingArea(targetForm As Form)')) `
+            'UiState.vb must define ClampDialogToWorkingArea'
+
+        $modalForms = @('FormAbout.vb', 'FormDoctor.vb', 'FormNewSpec.vb', 'FormProviderRoutes.vb', 'FormProviders.vb', 'FormRegister.vb', 'FormReportView.vb')
+        $allChildForms = $modalForms + @('FormProviderLimits.vb')
+        foreach ($fn in $allChildForms) {
+            $txt = Get-Content -LiteralPath (Join-Path $guiSrc $fn) -Raw
+            Assert-That ($txt.Contains('FormBorderStyle = FormBorderStyle.Sizable')) "$fn must declare FormBorderStyle = FormBorderStyle.Sizable"
+            Assert-That ($txt.Contains('MinimumSize = New Size(')) "$fn must declare MinimumSize"
+            $mInit = [regex]::Match($txt, 'Private Sub InitializeComponent\(\)[\s\S]*?End Sub')
+            Assert-That $mInit.Success "$fn missing InitializeComponent"
+            $initBody = $mInit.Value
+            $idxSusp = $initBody.IndexOf('SuspendLayout()', [StringComparison]::Ordinal)
+            $idxScale = $initBody.IndexOf('AutoScaleMode', [StringComparison]::Ordinal)
+            Assert-That ($idxSusp -ge 0 -and $idxScale -gt $idxSusp) "$fn must call SuspendLayout() before setting AutoScaleMode"
+            Assert-That ($initBody.Contains('ResumeLayout(False)') -and $initBody.Contains('PerformLayout()')) "$fn must call ResumeLayout(False) and PerformLayout()"
+            if ($modalForms -contains $fn) {
+                Assert-That ($txt.Contains('UiState.ClampDialogToWorkingArea(Me)')) "$fn must call UiState.ClampDialogToWorkingArea(Me) in OnLoad"
+            }
+            else {
+                Assert-That ($txt.Contains('UiState.ApplyBoundsSafely(Me,')) "$fn must call UiState.ApplyBoundsSafely in OnLoad"
+            }
+        }
+
+        # Inline Error Details dialog in FormNewSpec.BtnViewError_Click
+        $mViewErr = [regex]::Match($nsVb, 'Private Sub BtnViewError_Click[\s\S]*?\r?\n    End Sub')
+        Assert-That $mViewErr.Success 'FormNewSpec missing BtnViewError_Click'
+        $veBody = $mViewErr.Value
+        $veSusp = $veBody.IndexOf('dlg.SuspendLayout()', [StringComparison]::Ordinal)
+        $veScale = $veBody.IndexOf('dlg.AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($veSusp -ge 0 -and $veScale -gt $veSusp -and
+                     $veBody.Contains('dlg.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $veBody.Contains('dlg.MaximizeBox = True') -and
+                     $veBody.Contains('dlg.MinimizeBox = True') -and
+                     $veBody.Contains('dlg.ResumeLayout(False)') -and
+                     $veBody.Contains('dlg.PerformLayout()') -and
+                     $veBody.Contains('UiState.ClampDialogToWorkingArea(dlg)')) `
+            'FormNewSpec inline Error Details dialog must be resizable, suspend layout before AutoScaleMode, and clamp to working area'
+
+        # FormAbout must not lock form size with form-level AutoSize
+        $abVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormAbout.vb') -Raw
+        Assert-That ($abVb -notmatch '(?m)^\s*AutoSize\s*=\s*True' -and $abVb -notmatch '(?m)^\s*AutoSizeMode\s*=\s*AutoSizeMode\.GrowAndShrink') `
+            'FormAbout must not set form-level AutoSize = True / AutoSizeMode.GrowAndShrink'
+
+        # FormNewSpec fluid wrapping and non-clipped attachment header
+        Assert-That ($nsVb -notmatch 'editorMax') 'FormNewSpec must remove editorMax width cap'
+        $mType = [regex]::Match($nsVb, 'Dim pnlType As New FlowLayoutPanel With \{[\s\S]*?\}')
+        $mLblAtt = [regex]::Match($nsVb, 'Dim lblAttach As New Label With \{[\s\S]*?\}')
+        Assert-That ($mType.Success -and $mType.Value.Contains('.WrapContents = True') -and $mType.Value.Contains('.Dock = DockStyle.Fill')) `
+            'FormNewSpec pnlType must dock Fill with WrapContents = True'
+        Assert-That ($mLblAtt.Success -and $mLblAtt.Value.Contains('.AutoSize = True') -and -not $mLblAtt.Value.Contains('.Height = 24')) `
+            'FormNewSpec lblAttach must use AutoSize = True instead of fixed Height = 24'
     }
 }
 finally {

@@ -51,6 +51,9 @@ Public Class FormDoctor
         Me.AutoScaleMode = AutoScaleMode.Font
         Me.ClientSize = New Size(780, 560)
         Me.MinimumSize = New Size(650, 450)
+        Me.FormBorderStyle = FormBorderStyle.Sizable
+        Me.MaximizeBox = True
+        Me.MinimizeBox = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
 
@@ -62,8 +65,8 @@ Public Class FormDoctor
         }
 
         lblTitle = New Label With {
-            .Dock = DockStyle.Left,
-            .Width = 360,
+            .Dock = DockStyle.Fill,
+            .AutoEllipsis = True,
             .Text = "Repository Health Check",
             .Font = New Font("Segoe UI", 11.0F, FontStyle.Bold),
             .TextAlign = ContentAlignment.MiddleLeft
@@ -71,7 +74,7 @@ Public Class FormDoctor
 
         lblStatusBadge = New Label With {
             .Dock = DockStyle.Right,
-            .Width = 260,
+            .AutoSize = True,
             .Text = "● Ready",
             .Font = New Font("Segoe UI", 9.5F, FontStyle.Bold),
             .TextAlign = ContentAlignment.MiddleRight
@@ -226,6 +229,11 @@ Public Class FormDoctor
         pnlBottom.PerformLayout()
         Me.ResumeLayout(False)
         Me.PerformLayout()
+    End Sub
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        UiState.ClampDialogToWorkingArea(Me)
     End Sub
 
     Protected Overrides Async Sub OnShown(e As EventArgs)
