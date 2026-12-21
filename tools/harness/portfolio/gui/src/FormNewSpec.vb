@@ -9,6 +9,22 @@ Imports System.Globalization
 Public Class FormNewSpec
     Inherits Form
 
+    Private Class AttachmentItem
+        Public ReadOnly Property FilePath As String
+        Public ReadOnly Property IsPasted As Boolean
+        Public ReadOnly Property DisplayName As String
+
+        Public Sub New(filePath As String, isPasted As Boolean)
+            Me.FilePath = filePath
+            Me.IsPasted = isPasted
+            Me.DisplayName = FormatAttachmentLabel(filePath, isPasted)
+        End Sub
+
+        Public Overrides Function ToString() As String
+            Return DisplayName
+        End Function
+    End Class
+
     Private cmbProject As ComboBox
     Private rdoFeature As RadioButton
     Private rdoBug As RadioButton
@@ -23,15 +39,22 @@ Public Class FormNewSpec
     Private btnDraft As Button
     Private btnCancel As Button
     Private lblStatus As Label
+    Private pnlErrorActions As FlowLayoutPanel
+    Private btnViewError As Button
+    Private btnCopyError As Button
     Private lstAttachments As ListBox
     Private btnAddFile As Button
     Private btnPasteImage As Button
     Private btnRemoveAttachment As Button
     Private tipDialog As ToolTip
 
+    Private Const EmptyDescriptionMessage As String = "Please provide a description of the task or defect."
     Private _defaultProjectKey As String = ""
+    Private _defaultProjectMatched As Boolean = False
     Private _pinTickedByType As Boolean = False
     Private _capturing As Boolean = False
+    Private _hoveredAttachmentIndex As Integer = -1
+    Private _lastErrorFullText As String = ""
     ' Pasted images live here until the dialog closes; spec-draft copies them into the ticket before it returns.
     Private ReadOnly _pasteDir As String = Path.Combine(Path.GetTempPath(), $"pq_attach_{Guid.NewGuid():N}")
 
@@ -45,7 +68,7 @@ Public Class FormNewSpec
 
     Private Sub InitializeComponent()
         ' The caption is short on purpose: a long one is cut by the window buttons (APP-BEHAVIOUR rule 2).
-        Me.Text = "New Specification (/spec-draft)"
+        Me.Text = "New Specification"
         Me.AutoScaleDimensions = New SizeF(7.0F, 15.0F)
         Me.AutoScaleMode = AutoScaleMode.Font
         Me.ClientSize = New Size(780, 720)
@@ -65,14 +88,61 @@ Public Class FormNewSpec
             .Padding = New Padding(20, 4, 20, 10)
         }
 
-        lblStatus = New Label With {
-            .Name = "lblStatus",
+        Dim pnlStatus As New Panel With {
+            .Name = "pnlStatus",
             .Dock = DockStyle.Top,
             .Height = 46,
+            .Margin = Padding.Empty,
+            .Padding = Padding.Empty
+        }
+
+        pnlErrorActions = New FlowLayoutPanel With {
+            .Name = "pnlButtons",
+            .Dock = DockStyle.Right,
+            .FlowDirection = FlowDirection.LeftToRight,
+            .WrapContents = False,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .Visible = False,
+            .Margin = Padding.Empty,
+            .Padding = New Padding(8, 0, 0, 0)
+        }
+
+        btnViewError = New Button With {
+            .Name = "btnViewError",
+            .Text = "View &details..",
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(0, 28),
+            .Padding = New Padding(8, 0, 8, 0),
+            .Margin = New Padding(0, 0, 6, 0),
+            .AccessibleName = "View full error details",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        AddHandler btnViewError.Click, AddressOf BtnViewError_Click
+
+        btnCopyError = New Button With {
+            .Name = "btnCopyError",
+            .Text = "Copy error",
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(0, 28),
+            .Padding = New Padding(8, 0, 8, 0),
+            .Margin = Padding.Empty,
+            .AccessibleName = "Copy full error message",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        AddHandler btnCopyError.Click, AddressOf BtnCopyError_Click
+        pnlErrorActions.Controls.AddRange({btnViewError, btnCopyError})
+
+        lblStatus = New Label With {
+            .Name = "lblStatus",
+            .Dock = DockStyle.Fill,
             .AutoEllipsis = True,
             .TextAlign = ContentAlignment.TopLeft,
             .Font = New Font("Segoe UI", 9.0F)
         }
+        pnlStatus.Controls.AddRange({lblStatus, pnlErrorActions})
 
         Dim pnlButtons As New FlowLayoutPanel With {
             .Name = "pnlButtons",
@@ -114,7 +184,7 @@ Public Class FormNewSpec
 
         chkAllowClosedDup = New CheckBox With {
             .Name = "chkAllowClosedDup",
-            .Text = "Create anyway (-AllowClosedDuplicate)",
+            .Text = "Create anyway (allow closed duplicate)",
             .AutoSize = True,
             .Visible = False,
             .Margin = New Padding(0, 8, 16, 0),
@@ -124,7 +194,7 @@ Public Class FormNewSpec
         ' The strip fills from the right, so the first control sits rightmost: Create first, then Cancel to its
         ' left - reading order Cancel, then the affirmative action (BUTTONS section 4 rule 4).
         pnlButtons.Controls.AddRange({btnDraft, btnCancel, chkAllowClosedDup})
-        pnlBottom.Controls.AddRange({pnlButtons, lblStatus})
+        pnlBottom.Controls.AddRange({pnlButtons, pnlStatus})
 
         ' --- Top Controls: a caption column and one shared editor column (WINDOWS-UI section 4). No editor is sized as a
         '     percentage of a spanned row, so nothing is cut or wrapped away at any DPI (APP-BEHAVIOUR rule 2) ---
@@ -186,7 +256,7 @@ Public Class FormNewSpec
             .AccessibleName = "Complexity Dropdown"
         }
         cmbComplexity.Items.AddRange({
-            "Auto (not assessed at capture - rated by pq)",
+            "Auto (estimated automatically)",
             "light - simple fix or small chore",
             "medium - level picked by the owner at capture",
             "hard - complex task or deep defect",
@@ -272,10 +342,10 @@ Public Class FormNewSpec
         tblTop.Controls.Add(lblType, 0, 3)
         tblTop.Controls.Add(pnlType, 1, 3)
 
-        ' Row 4: Ticket Slug
+        ' Row 4: Short Name (optional ticket slug)
         Dim lblSlug As New Label With {
             .Name = "lblSlug",
-            .Text = "Ticket &Slug (optional):",
+            .Text = "Short &Name (optional):",
             .AutoSize = True,
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .Anchor = AnchorStyles.Left,
@@ -286,16 +356,18 @@ Public Class FormNewSpec
             .Anchor = AnchorStyles.Left Or AnchorStyles.Right,
             .MaximumSize = editorMax,
             .Font = New Font("Consolas", 9.5F),
+            .PlaceholderText = "Leave blank to name automatically",
             .Margin = New Padding(0, 0, 0, 8),
-            .AccessibleName = "Ticket Slug Input"
+            .AccessibleName = "Short Name Input"
         }
+        tipDialog.SetToolTip(txtSlug, "Optional short identifier (lowercase letters and hyphens). Leave blank to name automatically.")
         tblTop.Controls.Add(lblSlug, 0, 4)
         tblTop.Controls.Add(txtSlug, 1, 4)
 
-        ' Row 5: Pin, under the slug it belongs to
+        ' Row 5: Pin, under the short name it belongs to
         chkPin = New CheckBox With {
             .Name = "chkPin",
-            .Text = "Pin to &top of queue (-Pin)",
+            .Text = "Pin to &top of queue",
             .AutoSize = True,
             .Anchor = AnchorStyles.Left,
             .Margin = New Padding(0, 0, 0, 8),
@@ -306,7 +378,7 @@ Public Class FormNewSpec
         ' Row 6: Description header
         Dim lblDesc As New Label With {
             .Name = "lblDesc",
-            .Text = "&Task or Problem Description (in your own words; spec-draft will turn this into an aligned spec):",
+            .Text = "&Task or Problem Description (describe the goal or problem in your own words):",
             .AutoSize = True,
             .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
             .Margin = New Padding(0, 4, 0, 4)
@@ -332,6 +404,7 @@ Public Class FormNewSpec
             .Font = New Font("Segoe UI", 9.5F),
             .AccessibleName = "Task Description Text"
         }
+        AddHandler txtDescription.TextChanged, AddressOf TxtDescription_TextChanged
         pnlContent.Controls.Add(txtDescription)
 
         ' --- Attachments: files and pasted screenshots, copied into the ticket folder by spec-draft ---
@@ -374,7 +447,7 @@ Public Class FormNewSpec
         AddHandler btnAddFile.Click, AddressOf BtnAddFile_Click
         btnPasteImage = New Button With {
             .Name = "btnPasteImage",
-            .Text = "Paste &Image",
+            .Text = "Paste &Image (Ctrl+V)",
             .AutoSize = True,
             .AutoSizeMode = AutoSizeMode.GrowAndShrink,
             .MinimumSize = New Size(0, 32),
@@ -392,6 +465,7 @@ Public Class FormNewSpec
             .MinimumSize = New Size(0, 32),
             .Padding = New Padding(12, 0, 12, 0),
             .Margin = New Padding(0, 8, 0, 0),
+            .Enabled = False,
             .AccessibleName = "Remove Attachment Button",
             .AccessibleRole = AccessibleRole.PushButton
         }
@@ -406,6 +480,9 @@ Public Class FormNewSpec
             .IntegralHeight = False,
             .AccessibleName = "Attachments List"
         }
+        AddHandler lstAttachments.SelectedIndexChanged, AddressOf LstAttachments_SelectedIndexChanged
+        AddHandler lstAttachments.MouseMove, AddressOf LstAttachments_MouseMove
+        AddHandler lstAttachments.MouseLeave, AddressOf LstAttachments_MouseLeave
         ' Docking runs from the last control added to the first: caption (top), buttons (bottom), then the list fills.
         pnlAttach.Controls.Add(lstAttachments)
         pnlAttach.Controls.Add(pnlAttachButtons)
@@ -463,11 +540,13 @@ Public Class FormNewSpec
         MyBase.OnLoad(e)
         LoadProjects()
         ApplyDialogTheme()
+        UpdateRemoveAttachmentButton()
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
 
-        ' When the project is already chosen (the dialog opens on the selected repository) the cursor starts where
-        ' the typing starts, in the description; otherwise it starts at the project dropdown.
-        If Not String.IsNullOrWhiteSpace(_defaultProjectKey) AndAlso cmbProject.SelectedIndex >= 0 Then
+        ' When a valid project is already pre-selected (the dialog opens on the selected repository or only one
+        ' project is registered), the cursor starts where typing starts, in the description; otherwise it starts
+        ' at the project dropdown.
+        If cmbProject.SelectedIndex >= 0 AndAlso (_defaultProjectMatched OrElse cmbProject.Items.Count = 1) Then
             Me.ActiveControl = txtDescription
         End If
     End Sub
@@ -529,6 +608,7 @@ Public Class FormNewSpec
 
     Private Sub LoadProjects()
         cmbProject.Items.Clear()
+        _defaultProjectMatched = False
         Dim repos = PortfolioState.GetRepos()
         Dim selIdx = -1
 
@@ -541,6 +621,7 @@ Public Class FormNewSpec
         Next
 
         If selIdx >= 0 Then
+            _defaultProjectMatched = True
             cmbProject.SelectedIndex = selIdx
         ElseIf cmbProject.Items.Count > 0 Then
             cmbProject.SelectedIndex = 0
@@ -590,7 +671,7 @@ Public Class FormNewSpec
 
         ' An empty slug or the bare type prefix is fine: spec-draft names the ticket from the description.
         If String.IsNullOrWhiteSpace(desc) Then
-            SetStatus("Please provide a description of the task or defect.", isError:=True)
+            SetStatus(EmptyDescriptionMessage, isError:=True)
             txtDescription.Focus()
             Return
         End If
@@ -599,11 +680,12 @@ Public Class FormNewSpec
 
         btnDraft.Enabled = False
         btnCancel.Enabled = False
-        SetStatus("Generating ticket specification via spec-draft.ps1..", isError:=False)
+        SetStatus("Creating specification..", isError:=False)
 
         Dim attachments As New List(Of String)
         For Each item In lstAttachments.Items
-            attachments.Add(item.ToString())
+            Dim att = TryCast(item, AttachmentItem)
+            attachments.Add(If(att IsNot Nothing, att.FilePath, item.ToString()))
         Next
 
         _capturing = True
@@ -661,7 +743,7 @@ Public Class FormNewSpec
                         n += 1
                     End While
                     img.Save(target, Imaging.ImageFormat.Png)
-                    AddAttachment(target)
+                    AddAttachment(target, isPasted:=True)
                     SetStatus($"Attached pasted screenshot: {Path.GetFileName(target)}", isError:=False)
                 End Using
             ElseIf Clipboard.ContainsFileDropList() Then
@@ -676,17 +758,73 @@ Public Class FormNewSpec
         End Try
     End Sub
 
+    Private Sub TxtDescription_TextChanged(sender As Object, e As EventArgs)
+        If Not String.IsNullOrWhiteSpace(txtDescription.Text) AndAlso
+           String.Equals(lblStatus.Text, EmptyDescriptionMessage, StringComparison.Ordinal) Then
+            SetStatus("", isError:=False)
+        End If
+    End Sub
+
+    Private Sub UpdateRemoveAttachmentButton()
+        If btnRemoveAttachment Is Nothing OrElse lstAttachments Is Nothing Then Return
+        btnRemoveAttachment.Enabled = (lstAttachments.SelectedItems.Count > 0)
+    End Sub
+
+    Private Sub LstAttachments_SelectedIndexChanged(sender As Object, e As EventArgs)
+        UpdateRemoveAttachmentButton()
+    End Sub
+
     Private Sub BtnRemoveAttachment_Click(sender As Object, e As EventArgs)
         Dim selected As New List(Of Object)
         For Each item In lstAttachments.SelectedItems
             selected.Add(item)
         Next
+        If selected.Count = 0 Then
+            UpdateRemoveAttachmentButton()
+            Return
+        End If
         For Each item In selected
             lstAttachments.Items.Remove(item)
         Next
+        UpdateRemoveAttachmentButton()
+        If selected.Count = 1 Then
+            Dim att = TryCast(selected(0), AttachmentItem)
+            Dim name = If(att IsNot Nothing, Path.GetFileName(att.FilePath), Path.GetFileName(selected(0).ToString()))
+            SetStatus($"Removed attachment: {name}", isError:=False)
+        Else
+            SetStatus($"Removed {selected.Count} attachments.", isError:=False)
+        End If
     End Sub
 
-    Private Sub AddAttachment(filePath As String)
+    Public Shared Function FormatAttachmentLabel(filePath As String, isPasted As Boolean) As String
+        Dim name = Path.GetFileName(filePath)
+        If String.IsNullOrEmpty(name) Then name = filePath
+        Return If(isPasted, $"{name} (pasted)", name)
+    End Function
+
+    Public Shared Function ShouldOfferErrorDetails(msg As String) As Boolean
+        Return Not String.IsNullOrEmpty(msg) AndAlso
+            (msg.Length > 100 OrElse msg.IndexOf(vbLf, StringComparison.Ordinal) >= 0 OrElse msg.IndexOf(vbCr, StringComparison.Ordinal) >= 0)
+    End Function
+
+    Private Sub LstAttachments_MouseMove(sender As Object, e As MouseEventArgs)
+        Dim idx = lstAttachments.IndexFromPoint(e.Location)
+        If idx = _hoveredAttachmentIndex Then Return
+        _hoveredAttachmentIndex = idx
+        If idx >= 0 AndAlso idx < lstAttachments.Items.Count Then
+            Dim att = TryCast(lstAttachments.Items(idx), AttachmentItem)
+            tipDialog?.SetToolTip(lstAttachments, If(att IsNot Nothing, att.FilePath, lstAttachments.Items(idx).ToString()))
+        Else
+            tipDialog?.SetToolTip(lstAttachments, "")
+        End If
+    End Sub
+
+    Private Sub LstAttachments_MouseLeave(sender As Object, e As EventArgs)
+        _hoveredAttachmentIndex = -1
+        tipDialog?.SetToolTip(lstAttachments, "")
+    End Sub
+
+    Private Sub AddAttachment(filePath As String, Optional isPasted As Boolean = False)
         If filePath.Contains(";"c) Then
             SetStatus($"A file name with ';' cannot be attached: {Path.GetFileName(filePath)}. Rename it and add it again.", isError:=True)
             Return
@@ -696,9 +834,12 @@ Public Class FormNewSpec
             Return
         End If
         For Each item In lstAttachments.Items
-            If String.Equals(item.ToString(), filePath, StringComparison.OrdinalIgnoreCase) Then Return
+            Dim existing = TryCast(item, AttachmentItem)
+            Dim existingPath = If(existing IsNot Nothing, existing.FilePath, item.ToString())
+            If String.Equals(existingPath, filePath, StringComparison.OrdinalIgnoreCase) Then Return
         Next
-        lstAttachments.Items.Add(filePath)
+        lstAttachments.Items.Add(New AttachmentItem(filePath, isPasted))
+        UpdateRemoveAttachmentButton()
     End Sub
 
     ' The pasted images must outlive the capture that copies them, so the window stays open while it runs.
@@ -724,10 +865,91 @@ Public Class FormNewSpec
         End Try
     End Sub
 
+    Private Sub BtnCopyError_Click(sender As Object, e As EventArgs)
+        If String.IsNullOrEmpty(_lastErrorFullText) Then Return
+        Try
+            Clipboard.SetText(_lastErrorFullText)
+            btnCopyError.Text = "Copied"
+        Catch ex As Exception
+            tipDialog?.SetToolTip(btnCopyError, $"Could not copy: {ex.Message}")
+        End Try
+    End Sub
+
+    Private Sub BtnViewError_Click(sender As Object, e As EventArgs)
+        If String.IsNullOrEmpty(_lastErrorFullText) Then Return
+        Using dlg As New Form With {
+            .Text = "Error Details",
+            .AutoScaleDimensions = New SizeF(7.0F, 15.0F),
+            .AutoScaleMode = AutoScaleMode.Font,
+            .ClientSize = New Size(680, 420),
+            .MinimumSize = New Size(480, 300),
+            .StartPosition = FormStartPosition.CenterParent,
+            .Font = New Font("Segoe UI", 9.0F)
+        }
+            Dim txtFull As New TextBox With {
+                .Name = "txtFullError",
+                .Dock = DockStyle.Fill,
+                .Multiline = True,
+                .ReadOnly = True,
+                .WordWrap = True,
+                .ScrollBars = ScrollBars.Vertical,
+                .Font = New Font("Consolas", 9.5F),
+                .BorderStyle = BorderStyle.None,
+                .Text = _lastErrorFullText,
+                .AccessibleName = "Full error message"
+            }
+            Dim pnlDlgBottom As New Panel With {
+                .Name = "pnlBottom",
+                .Dock = DockStyle.Bottom,
+                .Size = New Size(dlg.ClientSize.Width, 48),
+                .Padding = New Padding(12, 8, 12, 8)
+            }
+            Dim btnDlgCopy As New Button With {
+                .Name = "btnDlgCopy",
+                .Text = "&Copy",
+                .Dock = DockStyle.Left,
+                .AutoSize = True,
+                .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                .MinimumSize = New Size(88, 32),
+                .Padding = New Padding(10, 0, 10, 0)
+            }
+            AddHandler btnDlgCopy.Click, Sub()
+                                             Try
+                                                 Clipboard.SetText(_lastErrorFullText)
+                                                 btnDlgCopy.Text = "Copied"
+                                             Catch
+                                             End Try
+                                         End Sub
+            Dim btnDlgClose As New Button With {
+                .Name = "btnDlgClose",
+                .Text = "Close",
+                .Dock = DockStyle.Right,
+                .AutoSize = True,
+                .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                .MinimumSize = New Size(88, 32),
+                .Padding = New Padding(10, 0, 10, 0)
+            }
+            AddHandler btnDlgClose.Click, Sub() dlg.Close()
+            pnlDlgBottom.Controls.AddRange({btnDlgCopy, btnDlgClose})
+            dlg.Controls.Add(txtFull)
+            dlg.Controls.Add(pnlDlgBottom)
+            dlg.AcceptButton = btnDlgClose
+            dlg.CancelButton = btnDlgClose
+            ThemeService.ApplyTheme(dlg)
+            dlg.ShowDialog(Me)
+        End Using
+    End Sub
+
     Private Sub SetStatus(msg As String, isError As Boolean)
-        Dim clean = If(msg, "").Replace(vbCrLf, " ").Replace(vbLf, " ").Trim()
+        Dim fullText = If(msg, "")
+        Dim clean = fullText.Replace(vbCrLf, " ").Replace(vbLf, " ").Trim()
         lblStatus.Text = clean
         lblStatus.ForeColor = If(isError, ThemeService.Palette.StatusDanger, ThemeService.Palette.Accent)
-        tipDialog?.SetToolTip(lblStatus, If(msg, ""))
+        tipDialog?.SetToolTip(lblStatus, fullText)
+        _lastErrorFullText = If(isError, fullText, "")
+        If btnCopyError IsNot Nothing Then btnCopyError.Text = "Copy error"
+        If pnlErrorActions IsNot Nothing Then
+            pnlErrorActions.Visible = isError AndAlso ShouldOfferErrorDetails(_lastErrorFullText)
+        End If
     End Sub
 End Class

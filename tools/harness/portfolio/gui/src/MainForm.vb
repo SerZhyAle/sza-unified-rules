@@ -24,6 +24,7 @@ Partial Class MainForm
     Private _repos As New List(Of RepoInfo)()
     Private _repoActionMenu As ContextMenuStrip = Nothing
     Private _workerActionMenu As ContextMenuStrip = Nothing
+    Private _providerLimitsForm As FormProviderLimits = Nothing
 
     ' The console keeps the tail of the session; a panel left open for days must not grow without bound.
     Private Const ConsoleMaxChars As Integer = 200000
@@ -274,6 +275,7 @@ Partial Class MainForm
         AddHandler btnGuide.Click, AddressOf BtnGuide_Click
         AddHandler btnRegister.Click, AddressOf BtnRegister_Click
         AddHandler btnProviders.Click, AddressOf BtnProviders_Click
+        AddHandler btnLimits.Click, AddressOf BtnLimits_Click
         AddHandler btnAbout.Click, AddressOf BtnAbout_Click
         AddHandler btnTheme.Click, AddressOf BtnTheme_Click
 
@@ -346,6 +348,9 @@ Partial Class MainForm
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.D Then
             btnDoctor.PerformClick()
+            e.Handled = True
+        ElseIf e.Control AndAlso e.KeyCode = Keys.L Then
+            btnLimits.PerformClick()
             e.Handled = True
         End If
     End Sub
@@ -1064,8 +1069,35 @@ Partial Class MainForm
             If dlg.ShowDialog(Me) = DialogResult.OK Then
                 LogConsole(dlg.ResultText)
                 RefreshAll()
+                If _providerLimitsForm IsNot Nothing AndAlso Not _providerLimitsForm.IsDisposed Then
+                    _providerLimitsForm.RequestRefresh()
+                End If
             End If
         End Using
+    End Sub
+
+    Private Sub BtnLimits_Click(sender As Object, e As EventArgs)
+        If _providerLimitsForm IsNot Nothing AndAlso Not _providerLimitsForm.IsDisposed Then
+            If _providerLimitsForm.WindowState = FormWindowState.Minimized Then
+                _providerLimitsForm.WindowState = FormWindowState.Normal
+            End If
+            _providerLimitsForm.BringToFront()
+            _providerLimitsForm.Activate()
+            _providerLimitsForm.RequestRefresh()
+            Return
+        End If
+        _providerLimitsForm = New FormProviderLimits()
+        If Me.Icon IsNot Nothing Then _providerLimitsForm.Icon = Me.Icon
+        AddHandler _providerLimitsForm.ProvidersChanged, AddressOf OnLimitsProvidersChanged
+        AddHandler _providerLimitsForm.FormClosed, Sub()
+                                                       _providerLimitsForm = Nothing
+                                                   End Sub
+        LogConsole("Opened Subscriptions & Limits window.")
+        _providerLimitsForm.Show()
+    End Sub
+
+    Private Sub OnLimitsProvidersChanged(sender As Object, e As EventArgs)
+        If Not IsDisposed Then RefreshAll()
     End Sub
 
     Private Async Sub BtnOpenQueue_Click(sender As Object, e As EventArgs)
@@ -1621,6 +1653,10 @@ Partial Class MainForm
             .Theme = ThemeService.Mode.ToString()
         }
         UiState.Save(state)
+
+        If _providerLimitsForm IsNot Nothing AndAlso Not _providerLimitsForm.IsDisposed Then
+            _providerLimitsForm.Close()
+        End If
 
         MyBase.OnFormClosing(e)
     End Sub

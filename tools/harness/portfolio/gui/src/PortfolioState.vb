@@ -421,11 +421,62 @@ Public Class WalkSnapshot
     End Function
 End Class
 
+Public Class ProviderPoolStatus
+    Public Property ProviderId As String = ""
+    Public Property ProviderLabel As String = ""
+    Public Property Agent As String = ""
+    Public Property OrderPosition As Integer
+    Public Property HasRecord As Boolean
+    Public Property CliFound As Boolean? = Nothing
+    Public Property CliNote As String = ""
+    Public Property CostTier As String = ""
+    Public Property MaxParallel As Integer = 1
+    Public Property LiveWorkers As Integer = 0
+    Public Property ActiveTargets As New List(Of String)()
+    Public Property Stopped As Boolean
+    Public Property StopLevel As String = ""
+    Public Property Held As Boolean
+    Public Property HoldUntil As DateTimeOffset? = Nothing
+    Public Property HoldKind As String = ""
+    Public Property ResetSource As String = ""
+    Public Property HoldWrittenAt As DateTimeOffset? = Nothing
+    Public Property HoldPass As String = ""
+    Public Property LimitPollMinutes As Integer = 30
+    Public Property Ceiling As Integer = 100
+    Public Property NoOpus As Boolean
+    Public Property ReservePercent As Integer = 0
+    Public Property ReserveMark As Integer = 100
+    Public Property ReserveBlocked As Boolean
+    Public Property WeeklyUsed As Double? = Nothing
+    Public Property WeeklyUntil As DateTimeOffset? = Nothing
+    Public Property WeeklyReadAt As DateTimeOffset? = Nothing
+    Public Property WeeklyUnread As Boolean
+    Public Property WeeklyWhy As String = ""
+    Public Property Passes24h As Integer
+    Public Property LimitHits24h As Integer
+    Public Property CostUsd24h As Double
+End Class
+
+Public Class ProviderLimitsSnapshot
+    Public Property Pools As New List(Of ProviderPoolStatus)()
+    Public Property ReadAt As DateTime = DateTime.Now
+End Class
+
 ' Read-only views of the portfolio root. Every read shares the file for writing and deletion: the runner appends to
 ' runs.jsonl and replaces worker-*.json and PORTFOLIO_QUEUE.md by rename, and a reader that locks them out would
 ' make the runner's own write fail.
 Public Class PortfolioState
     Public Const Unscheduled As Long = Long.MaxValue
+
+    Private Class RawAgentEntry
+        Public Property Name As String = ""
+        Public Property CostTier As String = ""
+        Public Property MaxParallel As Integer = 1
+        Public Property LimitPollMinutes As Integer = 30
+        Public Property WeeklyReservePercent As Integer = 0
+        Public Property NoOpus As Boolean = False
+        Public Property Ceiling As Integer = 100
+    End Class
 
     Private Class RawRepoEntry
         Public Property Key As String = ""
@@ -448,6 +499,7 @@ Public Class PortfolioState
         Public Property Repos As New List(Of RawRepoEntry)()
         Public Property AgentOrder As New List(Of String)()
         Public Property AgentPollMinutes As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+        Public Property Agents As New List(Of RawAgentEntry)()
     End Class
 
     Private Class CachedProfile
@@ -556,7 +608,21 @@ Public Class PortfolioState
                             Dim name = Str(a, "name")
                             If name = "" Then Continue For
                             Dim poll = CInt(Num(a, "limitPollMinutes", 30))
-                            snap.AgentPollMinutes(name) = If(poll > 0, poll, 30)
+                            Dim pollMinutes = If(poll > 0, poll, 30)
+                            snap.AgentPollMinutes(name) = pollMinutes
+                            Dim maxPar = CInt(Num(a, "maxParallel", 1))
+                            Dim noOpus = String.Equals(name, "claude", StringComparison.Ordinal) AndAlso Bool(a, "noOpus", False)
+                            Dim reserve = CInt(Math.Max(0, Math.Min(95, Num(a, "weeklyReservePercent", 0))))
+                            Dim ceiling = ComputeAgentCeiling(a, noOpus)
+                            snap.Agents.Add(New RawAgentEntry With {
+                                .Name = name,
+                                .CostTier = Str(a, "costTier"),
+                                .MaxParallel = If(maxPar > 0, maxPar, 1),
+                                .LimitPollMinutes = pollMinutes,
+                                .WeeklyReservePercent = reserve,
+                                .NoOpus = noOpus,
+                                .Ceiling = ceiling
+                            })
                         Next
                     End If
                 End If
@@ -961,6 +1027,401 @@ Public Class PortfolioState
         Dim dash = name.IndexOf("-"c)
         Return If(dash > 0, name.Substring(0, dash), name)
     End Function
+
+    Private Shared Function ComputeAgentCeiling(agentEl As JsonElement, noOpus As Boolean) As Integer
+        Dim routesEl As JsonElement
+        If Not agentEl.TryGetProperty("routes", routesEl) OrElse routesEl.ValueKind <> JsonValueKind.Array Then Return 100
+        Dim total = 0
+        Dim hasKept = False
+        Dim lastMax = 100
+        For Each row In routesEl.EnumerateArray()
+            total += 1
+            If noOpus AndAlso Str(row, "model").IndexOf("opus", StringComparison.OrdinalIgnoreCase) >= 0 Then Continue For
+            hasKept = True
+            lastMax = CInt(Num(row, "max", 100))
+        Next
+        If total = 0 Then Return 100
+        If Not hasKept Then Return -1
+        Return lastMax
+    End Function
+
+    Public Shared Function GetKnownProviderMeta(agentName As String) As (ProviderId As String, ProviderLabel As String, DefaultPlan As String)
+        Select Case If(agentName, "").Trim()
+            Case "codex"
+                Return ("openai", "OpenAI (Codex)", "Subscription")
+            Case "claude"
+                Return ("anthropic", "Anthropic (Claude)", "Subscription")
+            Case "claude-api"
+                Return ("anthropic-api", "Anthropic API credits (Claude)", "API credits")
+            Case "gemini-claude"
+                Return ("gemini", "Google (Gemini)", "Subscription")
+            Case "gemini"
+                Return ("gemini", "Google (Gemini)", "Subscription")
+            Case "zai"
+                Return ("zai", "z.ai (GLM)", "Subscription")
+            Case "mistral"
+                Return ("mistral", "Mistral (Vibe, GLM)", "Subscription")
+            Case "muse"
+                Return ("meta", "Meta (Muse Code)", "Subscription")
+            Case "gemini-plan"
+                Return ("gemini-plan", "Google AI Ultra plan (OpenCode)", "Subscription")
+            Case Else
+                Dim clean = If(agentName, "").Trim()
+                Return (clean, clean, "Subscription")
+        End Select
+    End Function
+
+    Public Shared Function FormatPlanLabel(costTier As String, agentName As String) As String
+        Select Case If(costTier, "").Trim().ToLowerInvariant()
+            Case "metered"
+                Return "API credits"
+            Case "subscription"
+                Return "Subscription"
+            Case "flat"
+                Return "Flat plan"
+            Case Else
+                Return GetKnownProviderMeta(agentName).DefaultPlan
+        End Select
+    End Function
+
+    Public Shared Function FormatCountdown(target As DateTimeOffset, now As DateTimeOffset) As String
+        Dim remaining = target - now
+        If remaining.TotalSeconds <= 0 Then Return "now"
+        Dim totalMinutes = CInt(Math.Ceiling(remaining.TotalMinutes))
+        If totalMinutes < 60 Then Return $"in {totalMinutes.ToString(CultureInfo.InvariantCulture)}m"
+        Dim totalHours = CInt(Math.Floor(remaining.TotalHours))
+        Dim mins = CInt(Math.Floor(remaining.TotalMinutes)) Mod 60
+        If totalHours < 24 Then
+            Return $"in {totalHours.ToString(CultureInfo.InvariantCulture)}h {mins.ToString(CultureInfo.InvariantCulture)}m"
+        End If
+        Dim days = CInt(Math.Floor(remaining.TotalDays))
+        Dim hrs = totalHours Mod 24
+        Return $"in {days.ToString(CultureInfo.InvariantCulture)}d {hrs.ToString(CultureInfo.InvariantCulture)}h"
+    End Function
+
+    Private Shared Function ParseOptionalIso(text As String) As DateTimeOffset?
+        If String.IsNullOrWhiteSpace(text) Then Return Nothing
+        Dim parsed As DateTimeOffset
+        If DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, parsed) Then
+            Return parsed
+        End If
+        Return Nothing
+    End Function
+
+    Private Shared Function ReadClaudeWeeklyCache() As (HasCache As Boolean, Ok As Boolean, Used As Double?, ResetsAt As DateTimeOffset?, ReadAt As DateTimeOffset?, Why As String)
+        Dim cachePath = Path.Combine(PortfolioRoot, "run", "claude-weekly.json")
+        If Not File.Exists(cachePath) Then Return (False, False, Nothing, Nothing, Nothing, "")
+        Try
+            Using doc = ReadJson(cachePath)
+                If doc Is Nothing OrElse doc.RootElement.ValueKind <> JsonValueKind.Object Then
+                    Return (False, False, Nothing, Nothing, Nothing, "")
+                End If
+                Dim r = doc.RootElement
+                Dim ok = Bool(r, "ok", False)
+                Dim why = Str(r, "why")
+                Dim readUnix = CLng(Num(r, "readAtUnix", 0))
+                Dim readAt As DateTimeOffset? = If(readUnix > 0, DateTimeOffset.FromUnixTimeSeconds(readUnix), CType(Nothing, DateTimeOffset?))
+                Dim used As Double? = Nothing
+                Dim resetsAt As DateTimeOffset? = Nothing
+                If ok Then
+                    used = Num(r, "used", 0)
+                    Dim resetUnix = CLng(Num(r, "resetsAtUnix", 0))
+                    If resetUnix > 0 Then resetsAt = DateTimeOffset.FromUnixTimeSeconds(resetUnix)
+                End If
+                Return (True, ok, used, resetsAt, readAt, why)
+            End Using
+        Catch
+            Return (False, False, Nothing, Nothing, Nothing, "")
+        End Try
+    End Function
+
+    Private Shared Sub Populate24hAgentStats(byAgent As Dictionary(Of String, ProviderPoolStatus), nowUtc As DateTimeOffset)
+        Dim runsFile = Path.Combine(PortfolioRoot, "runs.jsonl")
+        If Not File.Exists(runsFile) Then Return
+        Dim cutoff = nowUtc.AddHours(-24)
+        Dim lines As String()
+        Try
+            lines = ReadTailLines(runsFile, 256 * 1024)
+        Catch
+            Return
+        End Try
+        For Each raw In lines
+            Dim line = raw.Trim()
+            If line.Length = 0 Then Continue For
+            Try
+                Using doc = JsonDocument.Parse(line)
+                    Dim r = doc.RootElement
+                    Dim agent = Str(r, "agent")
+                    If agent = "" Then Continue For
+                    Dim pool As ProviderPoolStatus = Nothing
+                    If Not byAgent.TryGetValue(agent, pool) Then Continue For
+                    Dim fin = ParseOptionalIso(Str(r, "finishedAt"))
+                    If Not fin.HasValue OrElse fin.Value < cutoff Then Continue For
+                    pool.Passes24h += 1
+                    If String.Equals(Str(r, "outcome"), "limit-hit", StringComparison.OrdinalIgnoreCase) Then
+                        pool.LimitHits24h += 1
+                    End If
+                    Dim costEl As JsonElement
+                    Dim costVal As Double
+                    If r.TryGetProperty("costUsd", costEl) AndAlso costEl.ValueKind = JsonValueKind.Number AndAlso costEl.TryGetDouble(costVal) AndAlso costVal >= 0 Then
+                        pool.CostUsd24h += costVal
+                    End If
+                End Using
+            Catch
+            End Try
+        Next
+    End Sub
+
+    Private Shared Sub SortProviderPools(pools As List(Of ProviderPoolStatus))
+        pools.Sort(Function(a, b)
+                       Dim aOrd = If(a.OrderPosition > 0, a.OrderPosition, Integer.MaxValue)
+                       Dim bOrd = If(b.OrderPosition > 0, b.OrderPosition, Integer.MaxValue)
+                       Dim cmp = aOrd.CompareTo(bOrd)
+                       If cmp <> 0 Then Return cmp
+                       Return String.Compare(a.Agent, b.Agent, StringComparison.OrdinalIgnoreCase)
+                   End Function)
+    End Sub
+
+    Public Shared Function GetProviderLimitsLocalSnapshot() As ProviderLimitsSnapshot
+        Dim snap As New ProviderLimitsSnapshot With {.ReadAt = DateTime.Now}
+        Dim nowUtc = DateTimeOffset.UtcNow
+        Dim reg = GetCachedRegistry()
+        Dim stopInfo = GetStopInfo()
+        Dim agentStops As New Dictionary(Of String, String)(StringComparer.Ordinal)
+        For Each ts In stopInfo.TargetStops
+            If String.Equals(ts.Kind, "agent", StringComparison.Ordinal) Then
+                agentStops(ts.Target) = ts.Level
+            End If
+        Next
+
+        Dim workers = GetActiveWorkers()
+        Dim liveByAgent As New Dictionary(Of String, List(Of String))(StringComparer.Ordinal)
+        For Each w In workers
+            If Not w.Alive OrElse String.IsNullOrWhiteSpace(w.Agent) Then Continue For
+            Dim list As List(Of String) = Nothing
+            If Not liveByAgent.TryGetValue(w.Agent, list) Then
+                list = New List(Of String)()
+                liveByAgent(w.Agent) = list
+            End If
+            Dim target = If(w.Repository <> "" AndAlso w.Ticket <> "", $"{w.Repository}:{w.Ticket}",
+                            If(w.DrainCarry <> "", w.DrainCarry, $"slot {w.Slot}"))
+            list.Add(target)
+        Next
+
+        Dim weekly = ReadClaudeWeeklyCache()
+        Dim byAgent As New Dictionary(Of String, ProviderPoolStatus)(StringComparer.Ordinal)
+
+        Dim agentNames As New List(Of String)()
+        Dim seen As New HashSet(Of String)(StringComparer.Ordinal)
+        For Each n In reg.AgentOrder
+            If seen.Add(n) Then agentNames.Add(n)
+        Next
+        For Each a In reg.Agents
+            If seen.Add(a.Name) Then agentNames.Add(a.Name)
+        Next
+        For Each known In {"codex", "claude", "claude-api", "gemini-claude", "gemini", "zai", "mistral", "muse", "gemini-plan"}
+            If seen.Add(known) Then agentNames.Add(known)
+        Next
+
+        Dim rawByName = reg.Agents.GroupBy(Function(a) a.Name, StringComparer.Ordinal).ToDictionary(Function(g) g.Key, Function(g) g.First(), StringComparer.Ordinal)
+
+        For Each name In agentNames
+            Dim meta = GetKnownProviderMeta(name)
+            Dim raw As RawAgentEntry = Nothing
+            Dim hasRec = rawByName.TryGetValue(name, raw)
+            Dim orderPos = reg.AgentOrder.IndexOf(name) + 1
+            Dim pool As New ProviderPoolStatus With {
+                .ProviderId = meta.ProviderId,
+                .ProviderLabel = meta.ProviderLabel,
+                .Agent = name,
+                .OrderPosition = orderPos,
+                .HasRecord = hasRec,
+                .CostTier = If(hasRec, raw.CostTier, ""),
+                .MaxParallel = If(hasRec, raw.MaxParallel, 1),
+                .LimitPollMinutes = If(hasRec, raw.LimitPollMinutes, 30),
+                .Ceiling = If(hasRec, raw.Ceiling, 100),
+                .NoOpus = hasRec AndAlso raw.NoOpus,
+                .ReservePercent = If(hasRec, raw.WeeklyReservePercent, 0),
+                .ReserveMark = 100 - If(hasRec, raw.WeeklyReservePercent, 0)
+            }
+
+            Dim targets As List(Of String) = Nothing
+            If liveByAgent.TryGetValue(name, targets) Then
+                pool.LiveWorkers = targets.Count
+                pool.ActiveTargets = targets
+            End If
+
+            Dim stopLevel As String = Nothing
+            If agentStops.TryGetValue(name, stopLevel) Then
+                pool.Stopped = True
+                pool.StopLevel = stopLevel
+            End If
+
+            Dim holdFile = Path.Combine(PortfolioRoot, "holds", name & ".json")
+            If File.Exists(holdFile) Then
+                Try
+                    Using h = ReadJson(holdFile)
+                        If h IsNot Nothing AndAlso h.RootElement.ValueKind = JsonValueKind.Object Then
+                            Dim hr = h.RootElement
+                            Dim untilDt = ParseOptionalIso(Str(hr, "until"))
+                            Dim writtenDt = ParseOptionalIso(Str(hr, "writtenAt"))
+                            Dim resetSrc = Str(hr, "resetSource")
+                            If resetSrc <> "log" AndAlso resetSrc <> "guessed" Then
+                                resetSrc = If(untilDt.HasValue, "log", "guessed")
+                            End If
+                            If untilDt.HasValue Then
+                                If untilDt.Value > nowUtc Then
+                                    pool.Held = True
+                                    pool.HoldUntil = untilDt
+                                    pool.HoldKind = "resets"
+                                    pool.ResetSource = resetSrc
+                                    pool.HoldWrittenAt = writtenDt
+                                    pool.HoldPass = Str(hr, "pass")
+                                End If
+                            ElseIf writtenDt.HasValue Then
+                                Dim probeAt = writtenDt.Value.AddMinutes(pool.LimitPollMinutes)
+                                If probeAt > nowUtc OrElse pool.LiveWorkers > 0 Then
+                                    pool.Held = True
+                                    pool.HoldUntil = probeAt
+                                    pool.HoldKind = "probe"
+                                    pool.ResetSource = resetSrc
+                                    pool.HoldWrittenAt = writtenDt
+                                    pool.HoldPass = Str(hr, "pass")
+                                End If
+                            End If
+                        End If
+                    End Using
+                Catch
+                End Try
+            End If
+
+            If String.Equals(name, "claude", StringComparison.Ordinal) AndAlso weekly.HasCache Then
+                pool.WeeklyReadAt = weekly.ReadAt
+                If weekly.Ok Then
+                    pool.WeeklyUsed = weekly.Used
+                    pool.WeeklyUntil = weekly.ResetsAt
+                    pool.WeeklyUnread = False
+                    pool.WeeklyWhy = ""
+                    If pool.ReservePercent > 0 AndAlso weekly.Used.HasValue AndAlso weekly.ResetsAt.HasValue AndAlso
+                       weekly.Used.Value >= pool.ReserveMark AndAlso weekly.ResetsAt.Value > nowUtc Then
+                        pool.ReserveBlocked = True
+                    End If
+                Else
+                    pool.WeeklyUnread = True
+                    pool.WeeklyWhy = weekly.Why
+                End If
+            End If
+
+            byAgent(name) = pool
+            snap.Pools.Add(pool)
+        Next
+
+        Populate24hAgentStats(byAgent, nowUtc)
+        SortProviderPools(snap.Pools)
+        Return snap
+    End Function
+
+    Public Shared Function MergeProviderAgentsJson(snapshot As ProviderLimitsSnapshot, json As String) As ProviderLimitsSnapshot
+        Dim target = If(snapshot, New ProviderLimitsSnapshot With {.ReadAt = DateTime.Now})
+        If String.IsNullOrWhiteSpace(json) Then Return target
+        Dim byAgent = target.Pools.GroupBy(Function(p) p.Agent, StringComparer.Ordinal).ToDictionary(Function(g) g.Key, Function(g) g.First(), StringComparer.Ordinal)
+
+        Using doc = JsonDocument.Parse(json.Trim())
+            If doc.RootElement.ValueKind <> JsonValueKind.Array Then Return target
+            For Each item In doc.RootElement.EnumerateArray()
+                Dim provId = Str(item, "id")
+                Dim provLabel = Str(item, "label")
+                Dim cliFound = Bool(item, "cliFound", False)
+                Dim cliNote = Str(item, "cliNote")
+
+                Dim reserveEl As JsonElement
+                Dim hasReserve = item.TryGetProperty("reserve", reserveEl) AndAlso reserveEl.ValueKind = JsonValueKind.Object
+
+                Dim poolsEl As JsonElement
+                If item.TryGetProperty("pools", poolsEl) AndAlso poolsEl.ValueKind = JsonValueKind.Array Then
+                    For Each pe In poolsEl.EnumerateArray()
+                        Dim agentName = Str(pe, "agent")
+                        If agentName = "" Then Continue For
+                        Dim pool As ProviderPoolStatus = Nothing
+                        If Not byAgent.TryGetValue(agentName, pool) Then
+                            pool = New ProviderPoolStatus With {.Agent = agentName}
+                            byAgent(agentName) = pool
+                            target.Pools.Add(pool)
+                        End If
+                        If provId <> "" Then pool.ProviderId = provId
+                        If provLabel <> "" Then pool.ProviderLabel = provLabel
+                        pool.CliFound = cliFound
+                        pool.CliNote = cliNote
+                        pool.HasRecord = Bool(pe, "record", pool.HasRecord)
+                        pool.OrderPosition = CInt(Num(pe, "orderPosition", pool.OrderPosition))
+                        Dim ct = Str(pe, "costTier")
+                        If ct <> "" Then pool.CostTier = ct
+                        Dim mp = CInt(Num(pe, "maxParallel", pool.MaxParallel))
+                        If mp >= 0 Then pool.MaxParallel = mp
+                        pool.LiveWorkers = CInt(Num(pe, "liveWorkers", pool.LiveWorkers))
+                        pool.Stopped = Bool(pe, "stopped", pool.Stopped)
+                        pool.StopLevel = Str(pe, "stopLevel")
+                        pool.Held = Bool(pe, "held", False)
+                        pool.HoldUntil = If(pool.Held, ParseOptionalIso(Str(pe, "holdUntil")), Nothing)
+                        pool.HoldKind = If(pool.Held, Str(pe, "holdKind"), "")
+                        pool.ResetSource = If(pool.Held, Str(pe, "resetSource"), "")
+                        pool.HoldWrittenAt = If(pool.Held, ParseOptionalIso(Str(pe, "holdWrittenAt")), Nothing)
+                        pool.HoldPass = If(pool.Held, Str(pe, "holdPass"), "")
+                        Dim pollMin = CInt(Num(pe, "limitPollMinutes", pool.LimitPollMinutes))
+                        If pollMin > 0 Then pool.LimitPollMinutes = pollMin
+                        pool.Ceiling = CInt(Num(pe, "ceiling", pool.Ceiling))
+                        pool.NoOpus = Bool(pe, "noOpus", pool.NoOpus)
+                        If hasReserve AndAlso String.Equals(agentName, "claude", StringComparison.Ordinal) Then
+                            ApplyReserveJson(pool, reserveEl)
+                        End If
+                    Next
+                Else
+                    Dim fallbackAgent = Str(item, "agent")
+                    If fallbackAgent = "" Then Continue For
+                    Dim pool As ProviderPoolStatus = Nothing
+                    If Not byAgent.TryGetValue(fallbackAgent, pool) Then
+                        pool = New ProviderPoolStatus With {.Agent = fallbackAgent}
+                        byAgent(fallbackAgent) = pool
+                        target.Pools.Add(pool)
+                    End If
+                    If provId <> "" Then pool.ProviderId = provId
+                    If provLabel <> "" Then pool.ProviderLabel = provLabel
+                    pool.CliFound = cliFound
+                    pool.CliNote = cliNote
+                    pool.HasRecord = Bool(item, "record", pool.HasRecord)
+                    pool.Held = Bool(item, "held", False)
+                    pool.HoldUntil = If(pool.Held, ParseOptionalIso(Str(item, "holdUntil")), Nothing)
+                    pool.HoldKind = If(pool.Held, Str(item, "holdKind"), "")
+                    If hasReserve AndAlso String.Equals(fallbackAgent, "claude", StringComparison.Ordinal) Then
+                        ApplyReserveJson(pool, reserveEl)
+                    End If
+                End If
+            Next
+        End Using
+
+        SortProviderPools(target.Pools)
+        target.ReadAt = DateTime.Now
+        Return target
+    End Function
+
+    Private Shared Sub ApplyReserveJson(pool As ProviderPoolStatus, reserveEl As JsonElement)
+        pool.ReservePercent = CInt(Num(reserveEl, "percent", pool.ReservePercent))
+        pool.ReserveMark = CInt(Num(reserveEl, "mark", 100 - pool.ReservePercent))
+        pool.NoOpus = Bool(reserveEl, "noOpus", pool.NoOpus)
+        pool.ReserveBlocked = Bool(reserveEl, "blocked", pool.ReserveBlocked)
+        Dim usedEl As JsonElement
+        If reserveEl.TryGetProperty("used", usedEl) AndAlso usedEl.ValueKind = JsonValueKind.Number Then
+            Dim u As Double
+            If usedEl.TryGetDouble(u) Then pool.WeeklyUsed = u
+        End If
+        Dim untilDt = ParseOptionalIso(Str(reserveEl, "until"))
+        If untilDt.HasValue Then pool.WeeklyUntil = untilDt
+        Dim readAtDt = ParseOptionalIso(Str(reserveEl, "readAt"))
+        If readAtDt.HasValue Then pool.WeeklyReadAt = readAtDt
+        pool.WeeklyUnread = Bool(reserveEl, "unread", pool.WeeklyUnread)
+        Dim why = Str(reserveEl, "why")
+        If why <> "" OrElse Not pool.WeeklyUnread Then pool.WeeklyWhy = why
+    End Sub
 
     ' ---- PORTFOLIO_QUEUE.md (the grammar of lib/queue-file.ps1 Get-PqQueueLine) ----
 

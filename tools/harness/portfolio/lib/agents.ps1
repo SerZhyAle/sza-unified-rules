@@ -1343,6 +1343,13 @@ function Get-PqProviderStatus {
             if ((@(Get-PqProviderAgents $p) -ccontains $name) -and -not $providerOrder.Contains([string]$p.id)) { $providerOrder.Add([string]$p.id) }
         }
     }
+    $agentStops = @{}
+    if (Get-Command Get-PqStopFiles -ErrorAction SilentlyContinue) {
+        foreach ($st in @(Get-PqStopFiles | Where-Object { $_.kind -ceq 'agent' })) {
+            $agentStops[[string]$st.target] = [string]$st.level
+        }
+    }
+    $weeklyCacheFile = Join-Path (Get-PqPath -Kind run) 'claude-weekly.json'
     foreach ($p in $script:PqProviders) {
         $cli = Find-PqProviderCli $p.id
         $rec = $byName[$p.agent]
@@ -1352,27 +1359,60 @@ function Get-PqProviderStatus {
             }
         }
         # The provider's tokens are spent only when every one of its records is at its limit; it is back when the
-        # first of them is, so the row carries the earliest release among them.
+        # first of them is, so the row carries the earliest release among them. Every pool is emitted even when an
+        # earlier member is ready so multi-pool providers expose individual pool holds and stops.
         $members = @(Get-PqProviderAgents $p | Where-Object { $_ -ceq $p.agent -or $byName.ContainsKey($_) })
-        $held = $true
+        $held = ($members.Count -gt 0)
         $first = $null
+        $pools = [Collections.Generic.List[object]]::new()
         foreach ($m in $members) {
             $mRec = $byName[$m]
             $mHold = Get-PqAgentHold $m
-            if (-not (($null -ne $mHold) -and (Test-PqAgentHeld $mHold $mRec))) { $held = $false; break }
-            $mRel = Get-PqHoldRelease $mHold $mRec
-            if ($null -eq $first -or ($null -ne $mRel -and ($null -eq $first.rel -or $mRel -lt $first.rel))) { $first = @{ rel = $mRel; hold = $mHold } }
+            $mHeld = ($null -ne $mHold) -and (Test-PqAgentHeld $mHold $mRec)
+            $mRel = if ($mHeld) { Get-PqHoldRelease $mHold $mRec } else { $null }
+            if (-not $mHeld) { $held = $false }
+            elseif ($null -eq $first -or ($null -ne $mRel -and ($null -eq $first.rel -or $mRel -lt $first.rel))) { $first = @{ rel = $mRel; hold = $mHold } }
+            $mStopLevel = if ($agentStops.ContainsKey($m)) { $agentStops[$m] } else { '' }
+            $pools.Add([ordered]@{
+                agent = $m
+                record = ($null -ne $mRec)
+                orderPosition = ([array]::IndexOf($order, $m) + 1)
+                costTier = $(if ($null -ne $mRec) { [string](Get-PqValue $mRec 'costTier' '') } else { '' })
+                maxParallel = $(if ($null -ne $mRec) { [int](Get-PqValue $mRec 'maxParallel' 1) } else { 0 })
+                liveWorkers = [int](Get-PqAgentLiveCount $m)
+                stopped = ($mStopLevel -ne '')
+                stopLevel = $mStopLevel
+                held = [bool]$mHeld
+                holdUntil = $(if ($mHeld -and $mRel) { $mRel.ToString('o') } else { $null })
+                holdKind = $(if (-not $mHeld) { $null } elseif (Get-PqValue $mHold 'until') { 'resets' } else { 'probe' })
+                resetSource = $(if ($mHeld) { Get-PqHoldResetSource $mHold } else { $null })
+                holdWrittenAt = $(if ($mHeld) { [string](Get-PqValue $mHold 'writtenAt' '') } else { $null })
+                holdPass = $(if ($mHeld) { [string](Get-PqValue $mHold 'pass' '') } else { $null })
+                limitPollMinutes = $(if ($null -ne $mRec) { [int](Get-PqValue $mRec 'limitPollMinutes' 30) } else { 30 })
+                ceiling = $(if ($null -ne $mRec) { [int](Get-PqAgentCeiling $mRec) } else { 100 })
+                noOpus = $(if ($null -ne $mRec) { [bool](Test-PqAgentNoOpus $mRec) } else { $false })
+            })
         }
         $rel = $(if ($held -and $first) { $first.rel } else { $null })
         # TASK-FLOW 0.70: the weekly reserve of the subscription's own record, $null for every other provider. Reading the
-        # figure may start the five-minute probe, so only a record that asks for the reserve pays for it.
+        # figure may start the five-minute probe, so only a record that asks for the reserve pays for it; otherwise only
+        # the existing on-disk cache is surfaced so status views see the last recorded reading with zero probe cost.
         $reserveRow = $null
         if ($null -ne $rec -and [string]$p.agent -ceq $script:PqWeeklyAgent -and [string](Get-PqValue $rec 'name' '') -ceq $script:PqWeeklyAgent) {
             $verdict = Get-PqWeeklyReserveVerdict -Agent $rec
+            $cachedWeekly = Read-PqWeeklyCache $weeklyCacheFile
+            $cacheReadAt = if ($null -ne $cachedWeekly) { ([DateTimeOffset]$cachedWeekly.readAt).ToString('o') } else { $null }
+            $reserveUsed = $verdict.used
+            $reserveUntil = $verdict.until
+            if ($null -eq $reserveUsed -and -not $verdict.unread -and $null -ne $cachedWeekly -and $cachedWeekly.ok) {
+                $reserveUsed = $cachedWeekly.used
+                $reserveUntil = $cachedWeekly.resetsAt
+            }
             $reserveRow = [ordered]@{
                 percent = [int](Get-PqValue $rec 'weeklyReservePercent' 0); noOpus = (Test-PqAgentNoOpus $rec)
-                mark = $verdict.mark; used = $verdict.used; blocked = [bool]$verdict.blocked; unread = [bool]$verdict.unread; why = [string]$verdict.why
-                until = $(if ($null -ne $verdict.until) { ([DateTimeOffset]$verdict.until).ToString('o') } else { $null })
+                mark = $verdict.mark; used = $reserveUsed; blocked = [bool]$verdict.blocked; unread = [bool]$verdict.unread; why = [string]$verdict.why
+                until = $(if ($null -ne $reserveUntil) { ([DateTimeOffset]$reserveUntil).ToString('o') } else { $null })
+                readAt = $cacheReadAt
             }
         }
         [ordered]@{
@@ -1384,6 +1424,7 @@ function Get-PqProviderStatus {
             holdUntil = $(if ($held -and $rel) { $rel.ToString('o') } else { $null })
             holdKind = $(if (-not $held) { $null } elseif (Get-PqValue $first.hold 'until') { 'resets' } else { 'probe' })
             reserve = $reserveRow
+            pools = @($pools)
         }
     }
 }

@@ -22,6 +22,7 @@ Partial Class MainForm
     Friend btnGuide As Button
     Friend btnRegister As Button
     Friend btnProviders As Button
+    Friend btnLimits As Button
     Friend btnAbout As Button
 
     Friend pnlBanner As Panel
@@ -103,6 +104,7 @@ Partial Class MainForm
         Me.btnGuide = New Button()
         Me.btnRegister = New Button()
         Me.btnProviders = New Button()
+        Me.btnLimits = New Button()
         Me.btnAbout = New Button()
 
         Me.pnlBanner = New Panel()
@@ -293,6 +295,14 @@ Partial Class MainForm
         Me.btnProviders.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnProviders, "Chooses which model providers (OpenAI, Anthropic, Gemini, z.ai) spend tokens and in what order ('pq agents')")
 
+        ' Modeless overview window: subscription plans, quota pools, active holds, reset countdowns
+        Me.btnLimits.Name = "btnLimits"
+        Me.btnLimits.Text = "💳 &Limits"
+        Me.btnLimits.Size = New Size(95, 36)
+        Me.btnLimits.AccessibleName = "Subscriptions and Limits"
+        Me.btnLimits.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnLimits, "Opens a separate window showing subscriptions, quotas, active holds, and reset times for all providers (Ctrl+L)")
+
         Me.btnAbout.Name = "btnAbout"
         Me.btnAbout.Text = "ℹ A&bout"
         Me.btnAbout.Size = New Size(90, 36)
@@ -300,7 +310,7 @@ Partial Class MainForm
         Me.btnAbout.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnAbout, "What this panel is, its version, its author and its documentation")
 
-        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartOne, Me.btnStartDrain, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnReport, Me.btnProblems, Me.btnAnswer, Me.btnNewSpec, Me.btnDoctor, Me.btnGuide, Me.btnRegister, Me.btnProviders, Me.btnAbout})
+        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartOne, Me.btnStartDrain, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnReport, Me.btnProblems, Me.btnAnswer, Me.btnNewSpec, Me.btnDoctor, Me.btnGuide, Me.btnRegister, Me.btnProviders, Me.btnLimits, Me.btnAbout})
 
         ' --- pnlBanner ---
         Me.pnlBanner.Name = "pnlBanner"

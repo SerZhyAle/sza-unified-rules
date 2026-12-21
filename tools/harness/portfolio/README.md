@@ -223,7 +223,7 @@ code it loaded. A worker started before this arrived still ends on a code change
 `gui/` holds PQ Control Panel (`PQShell.exe`, .NET 8 WinForms), one window over the same commands. It reads the
 portfolio root every 4 seconds (workers, the last passes, `STOP`, `PAUSE`, targeted `STOP-*`, the projects and the top
 of the queue file), caches unchanged files by size and write time, and runs every change through `pq.ps1`, so it writes
-only its own `ui-state.json` layout state.
+only its own `ui-state.json` and `provider-limits-ui.json` layout state.
 
 | Part | Does |
 | --- | --- |
@@ -241,6 +241,7 @@ only its own `ui-state.json` layout state.
 | New Spec, Register, Doctor | `spec-draft.ps1` (default `Auto` leaves capture unassessed for `pq`'s rater; also supports word levels, an exact pinned grade `0-100`, `Ctrl+V` screenshot/file paste, and `-AllowClosedDuplicate`), `pq register`, `pq doctor -All` |
 | About | what the panel is, the version of the installed build (from `CANON_VERSION` at publish time), the author, the program page, this guide and the online documentation (`ABOUT-PAGE`); `pq -Help` prints the same version and the author line |
 | Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) on the `0-100` scale; its **Apply** writes `gradeScale: 100`, converting a registry still on `0-9` |
+| Limits | opens a separate modeless **Subscriptions & Limits** window (`Ctrl+L`) showing every provider quota pool (order, plan/billing type, CLI status, active limit holds, reset/probe countdowns, cached Claude weekly usage, live workers, targeted stops, and 24h passes/limit hits/cost) with resizable columns, a details pane, **Clear limit**, on-demand **Check Claude week**, **Providers..**, and 4 s auto-refresh (`provider-limits-ui.json`); `pq agents -Json` includes per-pool `pools` entries and cached Claude weekly `readAt` without starting probes automatically |
 
 ```powershell
 pwsh -NoProfile -File tools/harness/portfolio/gui/build.ps1 publish -Configuration Release   # build and copy the exe (SZA_DELIVERY_ROOT overrides C:\GD\tc\SZA\_APP)

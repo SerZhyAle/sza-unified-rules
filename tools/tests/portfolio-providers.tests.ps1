@@ -399,6 +399,44 @@ exit 1
     Check ($again.ok -and -not $again.changed) 'the same settings on a gradeScale 100 registry must write nothing'
     Write-Host ' PASS' -ForegroundColor Green
 
+    Case 'Get-PqProviderStatus emits per-pool hold/resetSource metadata and cached Claude weekly reading without probing'
+    $runDir = Join-Path $scratch 'run'
+    $holdsDir = Join-Path $scratch 'holds'
+    $null = [IO.Directory]::CreateDirectory($runDir)
+    $null = [IO.Directory]::CreateDirectory($holdsDir)
+    $futureUntil = [DateTimeOffset]::UtcNow.AddHours(4).ToString('o')
+    $holdJson = @{ agent = 'gemini-claude'; until = $futureUntil; source = 'log'; detector = 'proven'; resetSource = 'log'; writtenAt = [DateTimeOffset]::UtcNow.ToString('o'); pass = 'R1.1' } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $holdsDir 'gemini-claude.json'), $holdJson)
+    $readUnix = [DateTimeOffset]::UtcNow.AddMinutes(-3).ToUnixTimeSeconds()
+    $resetUnix = [DateTimeOffset]::UtcNow.AddDays(3).ToUnixTimeSeconds()
+    $weeklyJson = @{ ok = $true; why = ''; readAtUnix = $readUnix; used = 61.5; resetsAtUnix = $resetUnix } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $runDir 'claude-weekly.json'), $weeklyJson)
+    $script:probeCalls = 0
+    $origOverride = $script:PqClaudeWeeklyProbeOverride
+    $script:PqClaudeWeeklyProbeOverride = { $script:probeCalls++; return @{ ok = $false; used = $null; resetsAt = $null; why = 'mustNotProbe' } }
+    try {
+        $multiReg = [pscustomobject]@{
+            repos = @()
+            agents = @($claude, $built['gemini-claude'], $built['gemini'])
+            agentOrder = @('gemini-claude', 'gemini', 'claude')
+        }
+        $rows = @(Get-PqProviderStatus -Registry $multiReg)
+        $gRow = @($rows | Where-Object { $_.id -ceq 'gemini' })[0]
+        Check (-not $gRow.held) 'gemini provider must remain unheld while only gemini-claude is held'
+        Check (@($gRow.pools).Count -eq 2) "expected 2 pools for gemini, got $(@($gRow.pools).Count)"
+        $gcPool = @($gRow.pools | Where-Object { $_.agent -ceq 'gemini-claude' })[0]
+        $gemPool = @($gRow.pools | Where-Object { $_.agent -ceq 'gemini' })[0]
+        Check ($gcPool.held -and $gcPool.resetSource -ceq 'log' -and $null -ne $gcPool.holdUntil -and $gcPool.holdPass -ceq 'R1.1') 'gemini-claude pool hold metadata missing'
+        Check (-not $gemPool.held -and $gemPool.orderPosition -eq 2) "gemini pool should be ready at position 2 (held=$($gemPool.held), pos=$($gemPool.orderPosition))"
+        $aRow = @($rows | Where-Object { $_.id -ceq 'anthropic' })[0]
+        Check ($script:probeCalls -eq 0) "expected 0 probes when weeklyReservePercent is off, got $($script:probeCalls)"
+        Check ($aRow.reserve.used -eq 61.5 -and $null -ne $aRow.reserve.readAt -and -not $aRow.reserve.blocked) "expected cached 61.5% weekly reading with readAt and blocked=false (used=$($aRow.reserve.used), readAt=$($aRow.reserve.readAt))"
+    }
+    finally {
+        $script:PqClaudeWeeklyProbeOverride = $origOverride
+    }
+    Write-Host ' PASS' -ForegroundColor Green
+
     Write-Host ''
     Write-Host "All $($script:case) test cases passed successfully." -ForegroundColor Green
 }

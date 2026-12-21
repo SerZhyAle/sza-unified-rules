@@ -35,6 +35,9 @@
       17 FormDoctor plain title/summary/two-dot waiting cues, FormReportView dedicated readable dialog with severity colors and plain-language finding guidance, and MainForm Report/Problems wiring + Pause/Ready banner copy (CANONR-0655)
       18 MainForm Queue single-click steering, forced walk refresh after steering actions with in-flight coalescing, widened txtSteer, default-width column visibility with Actions placement and WorkingArea clamp, and Projects selection + Hold/Release target clarity (CANONR-0657)
       19 PQShell Pin Top project-rank notice, DryRunPreview dialog scrolled to top, project Actions menu separator/terminal wording/two-dot punctuation, Held unselected/selected WCAG AA amber highlight, and calm post-release sync message (CANONR-0658)
+      20 FormNewSpec clears stale status on attachment removal and non-empty description edits, disables btnRemoveAttachment unless items are selected, and focuses txtDescription when a valid default project matches or only one project exists (CANONR-0661)
+      21 FormProviderLimits separate modeless subscriptions and limits window: local/merged pool readers, provider-limits-ui.json state persistence, resizable grid/details layout, lifecycle, MainForm Ctrl+L wiring, and zero ... (CANONR-0663)
+      22 FormNewSpec plain-language novice copy, friendly attachment filenames with hover full-path tooltips and real-path passing, and full error view/copy actions (CANONR-0662)
 #>
 [CmdletBinding()]
 param(
@@ -181,7 +184,7 @@ try {
         $specDraftText = Get-Content -LiteralPath (Join-Path $harnessRoot 'portfolio\spec-draft.ps1') -Raw
         Assert-That ($specDraftText.Contains('^(light|medium|hard|[0-9]{1,3}(?: pinned)?)$')) 'spec-draft.ps1 complexity regex unexpectedly changed'
 
-        Assert-That ($nsVb.Contains('"Auto (not assessed at capture - rated by pq)"')) 'FormNewSpec default item must be Auto'
+        Assert-That ($nsVb.Contains('"Auto (estimated automatically)"')) 'FormNewSpec default item must be Auto'
         Assert-That ($nsVb.Contains('Public Shared Function MapComplexitySelection')) 'FormNewSpec must define MapComplexitySelection'
         Assert-That (-not $nsVb.Contains('Dim compToken = "medium"')) 'FormNewSpec must not hardcode compToken = "medium" for default selection'
 
@@ -219,7 +222,7 @@ try {
     }
 
     Run-Case '4. ThemeChanged unsubscription, IsDisposed async guards, and Light StatusWarning WCAG AA contrast' {
-        $formFiles = @('MainForm.vb', 'FormAbout.vb', 'FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb')
+        $formFiles = @('MainForm.vb', 'FormAbout.vb', 'FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'FormProviderLimits.vb')
         foreach ($fn in $formFiles) {
             $content = Get-Content -LiteralPath (Join-Path $guiSrc $fn) -Raw
             Assert-That ($content -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') "$fn still subscribes an anonymous lambda to ThemeService.ThemeChanged"
@@ -228,7 +231,7 @@ try {
             Assert-That ($adds -eq 1 -and $rems -eq 1) "$fn must have 1 AddHandler and 1 RemoveHandler for ThemeChanged (found add=$adds remove=$rems)"
         }
 
-        foreach ($asyncForm in @('FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'MainForm.vb', 'MainForm.Releases.vb')) {
+        foreach ($asyncForm in @('FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'FormProviderLimits.vb', 'MainForm.vb', 'MainForm.Releases.vb')) {
             $lines = Get-Content -LiteralPath (Join-Path $guiSrc $asyncForm)
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -match 'Await\s+PqCli\.') {
@@ -1124,6 +1127,107 @@ try {
                      $mfVb.Contains('Await RunSteerCommandAsync(verb, target)') -and
                      $mfVb.Contains('Await RunSteerCommandAsync(verb, repoKey)')) `
             'MainForm must auto-sync after releasing a project hold and log a calm message without unlisted wording'
+    }
+
+    Run-Case '20. FormNewSpec status clearing, Remove button enable state, and single-project initial focus (CANONR-0661)' {
+        # 1. Shared empty-description constant cleared when txtDescription becomes non-whitespace
+        Assert-That ($nsVb.Contains('Private Const EmptyDescriptionMessage As String = "Please provide a description of the task or defect."') -and
+                     $nsVb.Contains('SetStatus(EmptyDescriptionMessage, isError:=True)') -and
+                     $nsVb.Contains('AddHandler txtDescription.TextChanged, AddressOf TxtDescription_TextChanged')) `
+            'FormNewSpec must define EmptyDescriptionMessage, use it in BtnDraft_Click, and wire txtDescription.TextChanged'
+        $mDescChanged = [regex]::Match($nsVb, 'Private Sub TxtDescription_TextChanged[\s\S]*?End Sub')
+        Assert-That ($mDescChanged.Success -and
+                     $mDescChanged.Value.Contains('Not String.IsNullOrWhiteSpace(txtDescription.Text)') -and
+                     $mDescChanged.Value.Contains('String.Equals(lblStatus.Text, EmptyDescriptionMessage, StringComparison.Ordinal)') -and
+                     $mDescChanged.Value.Contains('SetStatus("", isError:=False)')) `
+            'TxtDescription_TextChanged must clear only EmptyDescriptionMessage when txtDescription becomes non-whitespace'
+
+        # 2. btnRemoveAttachment disabled by default and synced on load, add, remove, and SelectedIndexChanged
+        $mBtnRemove = [regex]::Match($nsVb, 'btnRemoveAttachment = New Button With \{[\s\S]*?\r?\n        \}')
+        Assert-That ($mBtnRemove.Success -and $mBtnRemove.Value.Contains('.Enabled = False')) `
+            'btnRemoveAttachment must initialize disabled (.Enabled = False)'
+        Assert-That ($nsVb.Contains('AddHandler lstAttachments.SelectedIndexChanged, AddressOf LstAttachments_SelectedIndexChanged') -and
+                     $nsVb.Contains('btnRemoveAttachment.Enabled = (lstAttachments.SelectedItems.Count > 0)')) `
+            'FormNewSpec must wire lstAttachments.SelectedIndexChanged and toggle btnRemoveAttachment.Enabled from SelectedItems.Count > 0'
+        $mOnLoad = [regex]::Match($nsVb, 'Protected Overrides Sub OnLoad[\s\S]*?End Sub')
+        $mAddAtt = [regex]::Match($nsVb, 'Private Sub AddAttachment[\s\S]*?End Sub')
+        $mRemAtt = [regex]::Match($nsVb, 'Private Sub BtnRemoveAttachment_Click[\s\S]*?End Sub')
+        $mSelChg = [regex]::Match($nsVb, 'Private Sub LstAttachments_SelectedIndexChanged[\s\S]*?End Sub')
+        Assert-That ($mOnLoad.Success -and $mOnLoad.Value.Contains('UpdateRemoveAttachmentButton()')) 'OnLoad must call UpdateRemoveAttachmentButton()'
+        Assert-That ($mAddAtt.Success -and $mAddAtt.Value.Contains('UpdateRemoveAttachmentButton()')) 'AddAttachment must call UpdateRemoveAttachmentButton()'
+        Assert-That ($mSelChg.Success -and $mSelChg.Value.Contains('UpdateRemoveAttachmentButton()')) 'LstAttachments_SelectedIndexChanged must call UpdateRemoveAttachmentButton()'
+        Assert-That ($mRemAtt.Success -and
+                     $mRemAtt.Value.Contains('If selected.Count = 0 Then') -and
+                     $mRemAtt.Value.Contains('UpdateRemoveAttachmentButton()') -and
+                     $mRemAtt.Value.Contains('Removed attachment:') -and
+                     $mRemAtt.Value.Contains('attachments.')) `
+            'BtnRemoveAttachment_Click must guard empty selection, refresh btnRemoveAttachment, and replace stale status text'
+
+        # 3. Initial focus lands on txtDescription when a valid default project matches OR only one project exists
+        $mLoadProj = [regex]::Match($nsVb, 'Private Sub LoadProjects[\s\S]*?End Sub')
+        Assert-That ($mLoadProj.Success -and
+                     $nsVb.Contains('Private _defaultProjectMatched As Boolean = False') -and
+                     $mLoadProj.Value.Contains('_defaultProjectMatched = False') -and
+                     $mLoadProj.Value.Contains('_defaultProjectMatched = True')) `
+            'LoadProjects must track whether _defaultProjectKey matched a loaded repository'
+        Assert-That ($mOnLoad.Value.Contains('If cmbProject.SelectedIndex >= 0 AndAlso (_defaultProjectMatched OrElse cmbProject.Items.Count = 1) Then') -and
+                     $mOnLoad.Value.Contains('Me.ActiveControl = txtDescription')) `
+            'OnLoad must focus txtDescription when a valid project is pre-selected via _defaultProjectKey or cmbProject.Items.Count = 1'
+        Assert-That ($nsVb -notmatch '\.\.\.') 'FormNewSpec.vb must not contain three-dot ellipses (...)'
+    }
+
+    Run-Case '21. FormProviderLimits modeless subscriptions and limits window (CANONR-0663)' {
+        $plPath = Join-Path $guiSrc 'FormProviderLimits.vb'
+        Assert-That (Test-Path -LiteralPath $plPath) 'FormProviderLimits.vb must exist'
+        $plVb = Get-Content -LiteralPath $plPath -Raw
+
+        foreach ($sym in @('Public Class ProviderPoolStatus', 'Public Class ProviderLimitsSnapshot', 'Function GetKnownProviderMeta', 'Function FormatPlanLabel', 'Function FormatCountdown', 'Function GetProviderLimitsLocalSnapshot', 'Function MergeProviderAgentsJson')) {
+            Assert-That ($psVb.Contains($sym)) "PortfolioState.vb missing $sym"
+        }
+        foreach ($poolName in @('"codex"', '"claude"', '"claude-api"', '"gemini-claude"', '"gemini"', '"zai"', '"mistral"', '"muse"', '"gemini-plan"')) {
+            Assert-That ($psVb.Contains("Case $poolName")) "PortfolioState.GetKnownProviderMeta missing $poolName"
+        }
+
+        foreach ($sym in @('Public Class ProviderLimitsUiStateData', 'Function LoadProviderLimitsState', 'Sub SaveProviderLimitsState', 'provider-limits-ui.json', 'ColumnWidths', 'SplitterDistance')) {
+            Assert-That ($uiVb.Contains($sym)) "UiState.vb missing $sym"
+        }
+
+        foreach ($sym in @('Public Class FormProviderLimits', 'Public Shared Function ClassifyPoolState', 'Public Shared Function FormatPoolDetails', 'SplitContainer', 'AllowUserToResizeColumns = True', 'ThemeService.EnableDoubleBuffering(dgvProviders)', 'btnClearLimit', 'btnCheckClaude', 'btnProviders', 'chkAutoRefresh', 'btnClose', 'CancelButton = btnClose', 'ShowInTaskbar = True', 'pnlLeftHeaderDetails', 'lblSubActionStatus')) {
+            Assert-That ($plVb.Contains($sym)) "FormProviderLimits.vb missing $sym"
+        }
+        Assert-That ($plVb -notmatch '\.\.\.') 'FormProviderLimits.vb must not contain three-dot ellipses (...)'
+        Assert-That (([regex]::Matches($plVb, '"Subscriptions & Limits"')).Count -eq 1) 'FormProviderLimits.vb must show "Subscriptions & Limits" only once (window title)'
+        Assert-That ($plVb.Contains('pnlBottom.Controls.AddRange({lblActionStatus, pnlButtons, btnClose})')) 'FormProviderLimits.vb must dock btnClose right before pnlButtons and lblActionStatus'
+
+        Assert-That ($mdVb.Contains('Friend btnLimits As Button') -and $mdVb.Contains('Me.btnLimits.Text = "💳 &Limits"')) 'MainForm.Designer.vb must declare btnLimits'
+        Assert-That ($mfVb.Contains('Private _providerLimitsForm As FormProviderLimits = Nothing') -and
+                     $mfVb.Contains('AddHandler btnLimits.Click, AddressOf BtnLimits_Click') -and
+                     $mfVb.Contains('e.KeyCode = Keys.L') -and
+                     $mfVb.Contains('_providerLimitsForm.Show()') -and
+                     $mfVb.Contains('_providerLimitsForm.RequestRefresh()') -and
+                     $mfVb.Contains('_providerLimitsForm.Close()')) 'MainForm.vb must wire Ctrl+L, singleton modeless Show(), refresh sync, and close on exit'
+    }
+
+    Run-Case '22. FormNewSpec plain-language copy, friendly attachments, and full error details (CANONR-0662)' {
+        # Plain-language labels without CLI jargon
+        Assert-That ($nsVb.Contains('Me.Text = "New Specification"') -and -not $nsVb.Contains('(/spec-draft)')) 'FormNewSpec title must not include (/spec-draft)'
+        Assert-That ($nsVb.Contains('"Auto (estimated automatically)"')) 'FormNewSpec default complexity must read Auto (estimated automatically)'
+        Assert-That ($nsVb.Contains('"Short &Name (optional):"') -and $nsVb.Contains('PlaceholderText = "Leave blank to name automatically"')) 'FormNewSpec slug field must use plain Short Name label and placeholder'
+        Assert-That ($nsVb.Contains('"Pin to &top of queue"') -and -not $nsVb.Contains('(-Pin)')) 'FormNewSpec pin checkbox must not show (-Pin)'
+        Assert-That (-not $nsVb.Contains('(-AllowClosedDuplicate)')) 'FormNewSpec duplicate checkbox must not show (-AllowClosedDuplicate)'
+        Assert-That (-not $nsVb.Contains('spec-draft will turn this into an aligned spec') -and -not $nsVb.Contains('via spec-draft.ps1')) 'FormNewSpec user-facing text must not mention spec-draft'
+        Assert-That ($nsVb.Contains('"Paste &Image (Ctrl+V)"')) 'FormNewSpec Paste Image button must mention Ctrl+V'
+
+        # Friendly attachment display + hover full path + real path passed on capture
+        foreach ($sym in @('Private Class AttachmentItem', 'Public Shared Function FormatAttachmentLabel', '(pasted)', 'AddAttachment(target, isPasted:=True)', 'LstAttachments_MouseMove', 'IndexFromPoint', 'att.FilePath')) {
+            Assert-That ($nsVb.Contains($sym)) "FormNewSpec.vb missing attachment requirement: $sym"
+        }
+
+        # Full error viewer and copy actions
+        foreach ($sym in @('Public Shared Function ShouldOfferErrorDetails', 'btnViewError', 'btnCopyError', 'BtnViewError_Click', 'BtnCopyError_Click', '_lastErrorFullText')) {
+            Assert-That ($nsVb.Contains($sym)) "FormNewSpec.vb missing error-details requirement: $sym"
+        }
+        Assert-That ($nsVb -notmatch '\.\.\.') 'FormNewSpec.vb must not contain three-dot ellipses (...)'
     }
 }
 finally {

@@ -20,12 +20,28 @@ Public Class UiStateData
     Public Property Theme As String = "System"
 End Class
 
+Public Class ProviderLimitsUiStateData
+    Public Property WindowX As Integer?
+    Public Property WindowY As Integer?
+    Public Property WindowWidth As Integer?
+    Public Property WindowHeight As Integer?
+    Public Property WindowMaximized As Boolean = False
+    Public Property SplitterDistance As Integer?
+    Public Property AutoRefresh As Boolean = True
+    Public Property ColumnWidths As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+End Class
+
 Public Class UiState
     Public Const MinConsoleExpandedHeight As Integer = 140
     Private Const FileName As String = "ui-state.json"
+    Private Const ProviderLimitsFileName As String = "provider-limits-ui.json"
 
     Private Shared Function GetStatePath() As String
         Return Path.Combine(PortfolioState.PortfolioRoot, FileName)
+    End Function
+
+    Private Shared Function GetProviderLimitsStatePath() As String
+        Return Path.Combine(PortfolioState.PortfolioRoot, ProviderLimitsFileName)
     End Function
 
     Public Shared Function Load() As UiStateData
@@ -56,14 +72,53 @@ Public Class UiState
         End Try
     End Sub
 
+    Public Shared Function LoadProviderLimitsState() As ProviderLimitsUiStateData
+        Dim filePath = GetProviderLimitsStatePath()
+        If File.Exists(filePath) Then
+            Try
+                Dim json = File.ReadAllText(filePath, Encoding.UTF8)
+                Dim data = JsonSerializer.Deserialize(Of ProviderLimitsUiStateData)(json)
+                If data IsNot Nothing Then
+                    If data.ColumnWidths Is Nothing Then data.ColumnWidths = New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+                    Return data
+                End If
+            Catch
+            End Try
+        End If
+        Return New ProviderLimitsUiStateData()
+    End Function
+
+    Public Shared Sub SaveProviderLimitsState(data As ProviderLimitsUiStateData)
+        If data Is Nothing Then Return
+        Try
+            Dim filePath = GetProviderLimitsStatePath()
+            Dim dir = Path.GetDirectoryName(filePath)
+            If Not String.IsNullOrEmpty(dir) AndAlso Not Directory.Exists(dir) Then
+                Directory.CreateDirectory(dir)
+            End If
+            Dim options As New JsonSerializerOptions With {.WriteIndented = True}
+            Dim json = JsonSerializer.Serialize(data, options)
+            File.WriteAllText(filePath, json, Encoding.UTF8)
+        Catch
+        End Try
+    End Sub
+
     ''' <summary>
     ''' Clamps saved bounds so the window is guaranteed to be visible on an existing screen.
     ''' </summary>
     Public Shared Sub ApplyBoundsSafely(targetForm As Form, data As UiStateData)
         If targetForm Is Nothing OrElse data Is Nothing Then Return
+        ApplyBoundsSafely(targetForm, data.WindowX, data.WindowY, data.WindowWidth, data.WindowHeight, data.WindowMaximized)
+    End Sub
 
-        If data.WindowWidth.HasValue AndAlso data.WindowHeight.HasValue AndAlso data.WindowX.HasValue AndAlso data.WindowY.HasValue Then
-            Dim savedRect As New Rectangle(data.WindowX.Value, data.WindowY.Value, data.WindowWidth.Value, data.WindowHeight.Value)
+    Public Shared Sub ApplyBoundsSafely(targetForm As Form, data As ProviderLimitsUiStateData)
+        If targetForm Is Nothing OrElse data Is Nothing Then Return
+        ApplyBoundsSafely(targetForm, data.WindowX, data.WindowY, data.WindowWidth, data.WindowHeight, data.WindowMaximized)
+    End Sub
+
+    Private Shared Sub ApplyBoundsSafely(targetForm As Form, x As Integer?, y As Integer?, width As Integer?, height As Integer?, maximized As Boolean)
+        If width.HasValue AndAlso height.HasValue AndAlso x.HasValue AndAlso y.HasValue Then
+            Dim savedRect As New Rectangle(x.Value, y.Value, width.Value, height.Value)
             Dim isVisibleOnAnyScreen As Boolean = False
 
             For Each s In Screen.AllScreens
@@ -91,7 +146,7 @@ Public Class UiState
             End If
         End If
 
-        If data.WindowMaximized Then
+        If maximized Then
             targetForm.WindowState = FormWindowState.Maximized
         End If
     End Sub
