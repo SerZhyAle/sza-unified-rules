@@ -98,6 +98,7 @@ compliance gate read instead of guessing.
 | [`app-commands`](skills/app-commands/SKILL.md) | discover each product's command line and use it before driving its window or writing a one-off script, with the person's risk setting respected |
 | [`device-lease`](skills/device-lease/SKILL.md) | one phone, watch or emulator per session on the whole machine, across projects: claim before the first touch, a different target or a deferred device stage on a lost claim (never a wait), release when the scenario ends |
 | [`windows-stage`](skills/windows-stage/SKILL.md) | Windows windows, UI behaviour and screenshots run on the stage machine, not on the owner's desktop: push the built program, run it in the stage's console session, pull the pictures back; a busy or unreachable stage defers the check |
+| [`scen`](skills/scen/SKILL.md) (`/scen`) | an owner-dictated free-form scenario run live on a device, emulator, stage VM or web app: screenshot and visually inspect every distinct screen as a novice, prove the outcome with concrete signals, scrub credentials, release leases, deduplicate, and file bugfix `Draft` and `-AwaitApproval` UX tickets |
 | [`agent-cost`](skills/agent-cost/SKILL.md) | measuring what a session actually costs, with the five corrections without which every token figure is inflated roughly threefold - and the subagent model tier, the largest single lever that measurement reaches |
 | [`caveman`](skills/caveman/SKILL.md) | terse mode - prose compressed, every exact string and every gate reason left intact; plus the commit and review shapes |
 

@@ -122,6 +122,18 @@ stops the submission. A green site workflow or an earlier release's check proves
 Command: `tools/Store-Url-Preflight.ps1 <url>.. [-PagesRepo <owner/site>]`; a winget manifest folder takes
 `tools/Winget-Preflight.ps1`.
 
+**Run Windows visual and UI checks on the stage machine before the tag *(overlay A / Windows GUI)*.** Owner order
+2026-12-20 supersedes the 2026-11-13 "UI form checks never run in the release" carve-out (which predated the dedicated
+stage VM). Before pushing the release tag for any Windows desktop/GUI product with visual or UI checks (form/control
+layout and interaction suites, on-screen UI scenes, shown-window captures, declared display-scaling checks), build the
+candidate locally and run those checks on the stage machine via `tools/harness/devices/windows-stage.ps1`
+([TESTING_AND_QA.md](TESTING_AND_QA.md) §4, [windows-stage skill](../skills/windows-stage/SKILL.md)) - never on the
+owner's desktop. Per-change checks stay scoped to touched forms/windows between releases; at release, changed UI runs
+fresh and unchanged captures/walks carry forward only when diff scope and matching stage display/scale conditions
+justify it. Exit 1 (`FAIL`) or exit 2/3 (`COULD NOT VERIFY`: unreachable stage, missing desktop session, timeout, busy
+lease) blocks the tag and never falls back to the owner's desktop. Record stage screen size, display scale, commands,
+exit codes, and fresh-vs-carried scope in the pre-flight verdict.
+
 **Exercise minified release builds on a device before upload *(overlay B)*.** Green unit tests, a passing R8
 build, and a working debug APK do not prove the shipped Android binary: R8 can strip reflection or
 serialization metadata (such as generic `TypeToken` signatures when a dependency ships no consumer keep rules),

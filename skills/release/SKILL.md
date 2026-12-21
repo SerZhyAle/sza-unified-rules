@@ -176,6 +176,19 @@ in Phase 7 when configured (see the [store machine channel reference](../store-p
 Exit 1 stops the Store preflight on a state or data problem; exit 2 means the Store step is manual and the release can continue.
 Under `WINDOWS-STORE` 0.4 section D and 0.7, conformance rung 6 stays `UNVERIFIED` until the first real draft passes through the channel.
 
+For a Windows desktop/GUI product (`overlay A / Windows GUI`) that has visual or UI checks (form/control layout and
+interaction suites, on-screen UI scenes, shown-window captures, declared display-scaling checks), run them on the stage
+machine **before the tag** with [windows-stage.ps1](../../tools/harness/devices/windows-stage.ps1)
+([windows-stage skill](../windows-stage/SKILL.md), [RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2).
+Owner order 2026-12-20 supersedes the 2026-11-13 "UI form checks never run in the release" carve-out (which predated
+the dedicated stage VM): build the candidate locally, run `up` / `check` on the stage, push the candidate and run the
+visual/UI checks inside the stage desktop session, pull the evidence back, and finish with `release`. Scope unchanged
+captures and walks with [check-walk-scope.ps1](../../tools/check-walk-scope.ps1) (above) so unchanged sections carry
+forward only with a recorded diff reason under matching stage display/scale conditions. Exit 1 (`FAIL`) or exit 2/3
+(`COULD NOT VERIFY`: unreachable stage, missing desktop session, timeout, busy lease) blocks the tag; never fall back
+to the owner's desktop. Record the stage machine name, screen size, display scale, commands, exit codes, and
+fresh-vs-carried scope in the pre-flight verdict.
+
 For an Android product with a Wear OS module declaring `android.hardware.type.watch`, run
 [check-wear-splash.ps1](../../tools/check-wear-splash.ps1) (`pwsh -NoProfile -File <root>/tools/check-wear-splash.ps1 -RepoRoot <repo>`)
 before uploading any bundle. It checks Wear App Quality requirement WO-V15 statically in under a second:
@@ -509,6 +522,9 @@ A release is not done until it is proven live.
 
 - [ ] The operation was named a release, and the repo's autonomy policy was read and obeyed.
 - [ ] Pre-flight green **before** any billable or irreversible step, with a written PASS/FAIL sweep verdict (for
+      overlay A / Windows GUI with visual or UI checks, including the pre-tag stage run via
+      [windows-stage.ps1](../../tools/harness/devices/windows-stage.ps1) off the owner's desktop, with stage screen/scale,
+      commands, exit codes, and fresh-vs-carried scope recorded; for
       overlay B, including the per-module device pass on universal APKs built from the signed release bundles, and, for
       every Wear OS artifact, the `GOOGLE-PLAY` rule 24 every-state round-shape walk at 192 dp and 227 dp verified
       `round` via [check-wear-round-avd.ps1](../../tools/check-wear-round-avd.ps1) with per-state captures and a walked

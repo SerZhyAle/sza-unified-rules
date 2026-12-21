@@ -127,8 +127,10 @@ function ConvertFrom-StoreCliJson {
     if ($start -lt 0 -or $end -lt $start) {
         return @{ Ok = $false; Error = "no JSON resource in $What" }
     }
-    # CLI output wraps at 80 columns; real breaks inside string values are escaped \r\n.
-    $span = ($Text.Substring($start, $end - $start + 1) -replace '[\r\n]', '')
+    # CLI output wraps at 80 columns. Physical line breaks are formatting (JSON string
+    # line breaks are escaped), so remove them while retaining spaces at wrap columns.
+    $rawJson = $Text.Substring($start, $end - $start + 1)
+    $span = $rawJson -replace '[\r\n]', ''
     try {
         $parsed = $span | ConvertFrom-Json -ErrorAction Stop
         return @{ Ok = $true; Data = $parsed; Preamble = $Text.Substring(0, $start) }

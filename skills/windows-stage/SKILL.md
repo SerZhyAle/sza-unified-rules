@@ -71,6 +71,20 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" shot -Pro
 `shot` without `-Process` takes the whole screen. Before the next build is pushed, stop the program with another `run`
 (`Stop-Process -Name app`). End with `release` - it gives the stage back to other sessions.
 
+## Release pre-flight gate
+
+Owner order 2026-12-20 supersedes the 2026-11-13 "UI form checks never run in the release" carve-out (which predated
+the dedicated stage VM): before cutting a Windows desktop/GUI release tag, run the product's visual and UI checks
+(form/control layout and interaction suites, on-screen UI scenes, shown-window captures, declared display-scaling
+checks) on the stage machine via this tool ([RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) §2,
+[release skill](../release/SKILL.md) Phase 2).
+
+- Exit 1 (`FAIL`) or exit 2/3 (`COULD NOT VERIFY`: unreachable stage, missing desktop session, timeout, busy lease)
+  blocks the tag; never fall back to the owner's desktop.
+- Record the stage machine name, screen size, display scale, commands, exit codes, pulled evidence, and
+  fresh-vs-carried scope in the pre-flight verdict.
+- Finish every release run with `release` so the stage returns to other sessions.
+
 ## What a stage result proves
 
 One display at the configured size and the scale the run used (name it), a virtual GPU, and the stage image's own

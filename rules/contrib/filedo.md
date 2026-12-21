@@ -64,6 +64,15 @@ fans out all channels from one `v*` tag.
   tag). It is also not a *flavor* (not one codebase, build-time variants). This is a third co-shipping
   shape the vocabulary does not name yet (evidence: `build.ps1:88-112`, `release.yml:138-148`,
   `msix/AppxManifest.xml:51-83` ships both `filedo.exe` + `filedo_win.exe` in one package).
+- **Sibling-app folder-context support (`SIBLING-INVOCATION` 0.4, section 2 rule 8).** FileDO Commander
+  reliably supports CLI/terminal assistants (e.g., `claude`, `codex`, `gemini`, `opencode`) and desktop
+  editors/assistants (e.g., VS Code, Cursor, Windsurf) that accept a folder path via working directory or a
+  documented CLI argument, discovered strictly read-only via `SIBLING-INVOCATION` section 2 rule 2 (pinned
+  path, `HKCU\Software\SZA\Programs\<ProductId>`, `Applications\<exe>\shell\open\command`, PATH / WinGet
+  Links), skipping `.carried` copies (rule 7). When an app is **unknown or absent** (or a pinned path is
+  stale), the consumer must apply `SIBLING-INVOCATION` section 2 rules 3 and 8: hide the action or show one
+  "get it" link, fall back down rule 2 or report the stale state clearly, never elevate or start background
+  services, and never guess undocumented CLI arguments for an unknown app.
 
 ## Channel-matrix rows (this project)
 Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen anchor | Verify live

@@ -90,13 +90,14 @@ try {
             [switch]$Consumables,
             [switch]$NoPrice,
             [string]$ExistingNotes = '',
+            [string]$FriendlyName = "Submission 8`r`nsecond",
             [string]$StatusDetails = '',
             [object[]]$Packages = $null,
             [switch]$Wrap80
         )
         $obj = [ordered]@{
             Id           = $Id
-            FriendlyName = "Submission 8`r`nsecond"
+            FriendlyName = $FriendlyName
             Status       = $Status
             sellerId     = 'SELLER-SECRET-DO-NOT-ECHO'
             tenantId     = 'TENANT-SECRET-DO-NOT-ECHO'
@@ -347,6 +348,13 @@ try {
 
     Reset-MockStore -LiveStatus 'PendingCommit' -LiveId 'CHAN-ID-1' -LiveVersion '2.0.0.0'
     Run-Case 'channel draft without -ResumeChannelDraft (23f)' 1 'pending channel-created submission' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ChannelSubmissionIds = @('CHAN-ID-1') } | Out-Null
+
+    Reset-MockStore
+    $wrapSpaceName = ('X' * 78) + ' shared text'
+    $wrapJson = ConvertTo-Json -InputObject ([ordered]@{ FriendlyName = $wrapSpaceName; Escaped = "first`r`nsecond" }) -Compress
+    $wrapped = for ($i = 0; $i -lt $wrapJson.Length; $i += 80) { $wrapJson.Substring($i, [Math]::Min(80, $wrapJson.Length - $i)) }
+    $wrapParsed = ConvertFrom-StoreCliJson -Text ($wrapped -join "`n") -What 'wrap-space regression'
+    Assert-Sub ($wrapParsed.Ok -and $wrapParsed.Data.FriendlyName -ceq $wrapSpaceName -and $wrapParsed.Data.Escaped -ceq "first`r`nsecond") 'wrapped JSON must preserve boundary spaces and escaped string line breaks'
 
     Reset-MockStore
     $script:storeState.GetResponse = "Found pending submission`n" + (New-SubmissionJson -Status 'Published' -Wrap80)

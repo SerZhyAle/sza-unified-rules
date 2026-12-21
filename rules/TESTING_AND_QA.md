@@ -232,6 +232,12 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
   installs and reboots without asking. What the stage cannot give (a real GPU, several monitors or mixed DPI between
   them, Defender or SmartScreen, a specific peripheral) is recorded as not run; the owner's desktop is used only on
   the owner's word for that check. An unreachable or busy stage defers the check; it never moves it there.
+  For a Windows desktop or GUI release, running the product's visual and UI checks (form/layout checks, on-screen UI
+  scenes, shown-window captures, declared display-scaling checks) on the stage machine via `devices/windows-stage.ps1`
+  is a blocking pre-tag release gate (owner, 2026-12-20; §5, [RELEASE_AND_DISTRIBUTION.md](RELEASE_AND_DISTRIBUTION.md) §2),
+  superseding the 2026-11-13 "UI form checks never run in the release" carve-out that predated the stage VM. Per-change
+  UI checks stay scoped to touched forms/windows between releases; at release, a failing check or an unreachable/busy
+  stage (`COULD NOT VERIFY`) blocks the tag rather than skipping visual verification or falling back to the owner's desktop.
 - Desktop/CLI: run the built artifact on a clean machine/VM; verify install, first-run, and uninstall.
   **A check that drives the real app on the owner's machine works on a copy where it can** (a sandboxed
   data folder). Where it cannot, it backs up the real state first, refuses to start if the backup fails,
@@ -263,6 +269,13 @@ every test tier, the release tier above 5 s included (§2), then one end-to-end 
 4. **Scenario** - the core job the product exists for completes end-to-end.
 5. **Performance** - startup, memory, jank within budget on a representative device.
 6. **Verdict** - PASS or FAIL, in writing. FAIL blocks the release.
+
+**Windows desktop/GUI visual gate *(overlay A / Windows GUI)*.** For a Windows desktop or GUI release with visual or UI
+checks, the pre-release sweep runs them against the candidate release build on the stage machine via
+`devices/windows-stage.ps1` before the tag - never on the owner's desktop (§4,
+[RELEASE_AND_DISTRIBUTION.md](RELEASE_AND_DISTRIBUTION.md) §2). Exit 1 (`FAIL`) or exit 2/3 (`COULD NOT VERIFY`:
+unreachable stage, missing desktop session, timeout, busy lease) blocks the release. Unchanged captures and walks may
+be carried forward only by diff under matching stage display/scale conditions (below), never skipped wholesale.
 
 **A waiver covers a known gap, never a "could not verify" the same run just produced.** A sweep that
 cannot reach its subject has measured nothing, and signing that off converts an unknown into a
