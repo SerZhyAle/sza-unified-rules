@@ -1143,3 +1143,44 @@ function Invoke-PqLogArchive {
     }
     return $done
 }
+
+# Flush usage statistics into reports\pq-usage-history.json before any archive or cleanup deletes old data.
+# Fail-open: never throws and never blocks log archival or cleanup.
+function Invoke-PqUsageFlush {
+    param(
+        [string]$Root,
+        [switch]$OncePerUtcDay
+    )
+    if ([string]::IsNullOrWhiteSpace($Root) -or -not [IO.File]::Exists((Join-Path $Root 'runs.jsonl'))) {
+        return @{ ran = $false; ok = $true; reason = 'no-runs' }
+    }
+    $utcDay = Get-PqUtcDate (Get-PqNow)
+    $reportsDir = Join-Path $Root 'reports'
+    $stampPath = Join-Path $reportsDir '.last-flush-utc-day'
+    if ($OncePerUtcDay -and [IO.File]::Exists($stampPath)) {
+        try {
+            if ([IO.File]::ReadAllText($stampPath).Trim() -ceq $utcDay) {
+                return @{ ran = $false; ok = $true; reason = 'already-today' }
+            }
+        }
+        catch { }
+    }
+    $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\pq-usage-charts.py'))
+    $py = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not [IO.File]::Exists($script) -or $null -eq $py) {
+        return @{ ran = $false; ok = $false; reason = 'missing-tool' }
+    }
+    try {
+        $null = & $py.Source $script --portfolio-root $Root --json *>$null
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            if (-not [IO.Directory]::Exists($reportsDir)) { $null = [IO.Directory]::CreateDirectory($reportsDir) }
+            [IO.File]::WriteAllText($stampPath, $utcDay, [Text.UTF8Encoding]::new($false))
+            return @{ ran = $true; ok = $true; exitCode = 0; reason = 'flushed' }
+        }
+        return @{ ran = $true; ok = $false; exitCode = $code; reason = "exit-$code" }
+    }
+    catch {
+        return @{ ran = $true; ok = $false; exitCode = -1; reason = $_.Exception.Message }
+    }
+}

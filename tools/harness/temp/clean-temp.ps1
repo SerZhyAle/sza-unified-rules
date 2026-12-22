@@ -38,6 +38,9 @@
 .PARAMETER Now
     Deterministic reference timestamp for age checks (defaults to Get-Date).
 
+.PARAMETER SkipStatsFlush
+    Skip flushing portfolio usage statistics before deleting or archiving old workspace files.
+
 .EXAMPLE
     pwsh -NoProfile -File tools/harness/temp/clean-temp.ps1 -DryRun
 
@@ -56,7 +59,8 @@ param(
     [switch]$Json,
     [string]$Stamp = '',
     [string]$RepoRoot = '',
-    [Nullable[datetime]]$Now = $null
+    [Nullable[datetime]]$Now = $null,
+    [switch]$SkipStatsFlush
 )
 
 Set-StrictMode -Version Latest
@@ -244,6 +248,33 @@ try {
 
     $archiveRoot = Join-Path $tempDir 'archive'
     $archiveDest = Join-Path $archiveRoot $Stamp
+
+    # Flush portfolio usage statistics before any archive/compress/delete mutates disk (fail-open).
+    if (-not $DryRun -and -not $SkipStatsFlush) {
+        $pfRoot = ''
+        if (-not [string]::IsNullOrWhiteSpace($env:SZA_PORTFOLIO_ROOT)) {
+            $pfRoot = $env:SZA_PORTFOLIO_ROOT
+        }
+        else {
+            $projRootFull = [IO.Path]::GetFullPath((Get-SzaProjectRoot))
+            $sysTempFull = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+            if (-not $projRootFull.StartsWith($sysTempFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $pfRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza\portfolio'
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($pfRoot) -and [IO.File]::Exists((Join-Path $pfRoot 'runs.jsonl'))) {
+            try {
+                if ($null -eq (Get-Command Invoke-PqUsageFlush -ErrorAction SilentlyContinue)) {
+                    $eventsLib = Join-Path $PSScriptRoot '..\portfolio\lib\events.ps1'
+                    if ([IO.File]::Exists($eventsLib)) { . $eventsLib }
+                }
+                if ($null -ne (Get-Command Invoke-PqUsageFlush -ErrorAction SilentlyContinue)) {
+                    $null = Invoke-PqUsageFlush -Root $pfRoot
+                }
+            }
+            catch { }
+        }
+    }
 
     # Stage 1: Archive closed tickets and stale loose/bucket items.
     $archivePlan = [System.Collections.Generic.List[object]]::new()

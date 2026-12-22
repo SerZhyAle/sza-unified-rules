@@ -88,11 +88,15 @@ try {
         Assert-That ($big.code -eq 0) "exit $($big.code)"
         Assert-That (($big.out | ConvertFrom-Json).hookSpecificOutput.additionalContext.Contains('over the 20000 budget')) "out: $($big.out)"
     }
-    Run-Case '3 powershell reminder' {
+    Run-Case '3 powershell reminder and host-GUI refusal' {
         $copy = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'Copy-Item a b -Recurse' } $project)
         Assert-That ($copy.code -eq 0 -and $copy.out.Contains('additionalContext') -and $copy.out -match '(?i)filedo') "out: $($copy.out)"
         $quiet = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'git log -1' } $project)
         Assert-That ($quiet.code -eq 0 -and -not $quiet.out) "quiet command: $($quiet.out)"
+        $guiDeny = Invoke-Hook $adapter (New-Call 'powershell' @{ command = '.\FileDo.exe --selftest' } $project)
+        Assert-That ($guiDeny.code -eq 2 -and $guiDeny.err.Contains('guard-host-gui')) "gui deny: $($guiDeny.code) $($guiDeny.err)"
+        $stageAllow = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'pwsh -NoProfile -File tools/harness/devices/windows-stage.ps1 run -Base . -Push bin -Command ".\FileDo.exe --selftest"' } $project)
+        Assert-That ($stageAllow.code -eq 0 -and -not $stageAllow.err) "stage allow: $($stageAllow.code) $($stageAllow.err)"
     }
     Run-Case '4 everything else is allowed and silent' {
         foreach ($text in @((New-Call 'read_file' @{ path = 'CLAUDE.md' } $project), (New-Call 'search' @{ pattern = 'x' } $project), 'not json', '')) {

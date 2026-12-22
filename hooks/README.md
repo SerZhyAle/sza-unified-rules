@@ -27,8 +27,9 @@ name, so a repo may keep its inventory wherever it documents hooks.
 | --- | --- | --- | --- | --- |
 | [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache; under Muse Code also the global memory index | [INVARIANTS.md](../rules/INVARIANTS.md) |
 | [`muse-global-memory.ps1`](muse-global-memory.ps1) | `SessionStart` (Muse Code) | injects | the global memory index, in every repository - what the `@` import of the user's `CLAUDE.md` gives a Claude Code session; cut at a line under the host's output ceiling | [tools/memory/README.md](../tools/memory/README.md) |
-| [`muse-tool-call.ps1`](muse-tool-call.ps1) | `PreToolUse` (Muse Code, every tool) | refuses, warns | hands a Muse edit, write or PowerShell call to `guard-rules-budget` or `nudge-own-programs` in the shape they read; registered in [`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json), never in `hooks.json` | the two rows below |
+| [`muse-tool-call.ps1`](muse-tool-call.ps1) | `PreToolUse` (Muse Code, every tool) | refuses, warns | hands a Muse edit, write or PowerShell call to `guard-rules-budget`, `guard-host-gui`, or `nudge-own-programs` in the shape they read; registered in [`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json), never in `hooks.json` | the three rows below |
 | [`guard-bash.ps1`](guard-bash.ps1) | `PreToolUse` (Bash) | refuses | five things that cannot work in Bash on Windows, one argument that corrupts silently, and a heredoc body over 15 lines; a `find` with a relative or in-repository start path passes without `-maxdepth` | [GITHUB_INTERACTION.md](../rules/GITHUB_INTERACTION.md) section 6 |
+| [`guard-host-gui.ps1`](guard-host-gui.ps1) | `PreToolUse` (Bash) | refuses | running GUI `--selftest` / `-SelfTest` or WPF/WinForms/SelfTest* test harnesses (including scratch `.ps1` scripts under `temp/`) directly on the host desktop outside `windows-stage.ps1` | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
 | [`guard-fire-and-forget.ps1`](guard-fire-and-forget.ps1) | `PreToolUse` (Bash) | refuses | backgrounding a gate, a closure facade or a catalog mutator | [AI_USAGE.md](../rules/AI_USAGE.md) section 1 |
 | [`nudge-own-programs.ps1`](nudge-own-programs.ps1) | `PreToolUse` (Bash) | warns | non-blocking one-line reminder to prefer FileDO on system copy, listing/sizes, checksum, delete/move, archive, text-replacement, sleep/wait and system/process query commands, and CyrFlip on native screen/window/UI-Automation patterns | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 6 |
 | [`guard-uncapped-read.ps1`](guard-uncapped-read.ps1) | `PreToolUse` (Read) | rewrites | windows an uncapped read of a file over 500 lines, and says so | [AI_USAGE.md](../rules/AI_USAGE.md) sections 3 and 5 |
@@ -227,6 +228,7 @@ $env:SZA_HOOKS_OFF = '1'          # every hook in this folder steps aside
 $env:SZA_NO_CONTEXT_WARN = '1'    # keep the rung nudge, drop the context warning
 $env:SZA_NO_RUNG_NUDGE = '1'      # keep the context warning, drop the rung nudge
 $env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'  # silence the FileDO / CyrFlip own-programs reminder
+$env:SZA_ALLOW_HOST_GUI = '1'         # allow a host GUI selftest/harness check (owner's explicit word only)
 ```
 
 ## If you already wired these by hand

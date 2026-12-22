@@ -227,7 +227,11 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
   behaviour check, a UI Automation walk, help, guide or store capture, a display-scaling check, a look at a layout
   while building it - runs in the stage machine's console session through the harness's `devices/windows-stage.ps1`
   ([windows-stage skill](../skills/windows-stage/SKILL.md)). The build stays on the development PC and is pushed;
-  unit tests and offscreen rendering, which show no window, stay there too. **I/O and performance measurements run on
+  unit tests and offscreen rendering, which show no window, stay there too. **GUI `--selftest` runs and ad-hoc
+  WPF/WinForms test harnesses (`PresentationFramework`, `PresentationCore`, `System.Windows.Forms`, `SelfTest*`)
+  run on the stage pool (`STAGING`/`STAGING2`) via `devices/windows-stage.ps1` unless mechanically proven headless**
+  (no window creation or `Show`/`ShowDialog`/`Activate`/`Application.Run` path): neither `-WindowStyle Hidden` nor
+  source comments claiming "shows no window" are proof. **I/O and performance measurements run on
   the real host (this development machine) only, never on the stage VM** (owner, 2026-12-19): the stage is for testing
   visualization and processes as such, whereas virtualized storage and hypervisor overhead distort real I/O numbers.
   **The stage is the agent's to run:** it

@@ -241,6 +241,29 @@ Assert-Case 'CyrFlip screenshot window'       $ownPat (Json 'CyrFlip.exe screens
 Assert-Case 'pwsh check-rules script'         $ownPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
 Assert-Case 'fms-agent run'                   $ownPat (Json 'fms-agent run SZAMEDIA device status --json') 'nomatch'
 
+# ------------------------------------------------------- the host-GUI guard: match => the hook runs
+
+$guiCmd = Get-RegisteredCommand 'guard-host-gui.ps1'
+if (-not $guiCmd) { Cannot-Verify 'no PreToolUse registration invokes guard-host-gui.ps1' }
+$guiPat = Get-CasePattern $guiCmd
+if (-not $guiPat) { Cannot-Verify 'could not recover the case pattern from the guard-host-gui registration' }
+
+Write-Host '--- guard-host-gui pre-filter (must REACH: host GUI selftest / WPF / WinForms / temp scripts) ---'
+Write-Host "    pattern: $guiPat"
+Assert-Case 'direct --selftest'               $guiPat (Json '.\FileDo.exe --selftest') 'match'
+Assert-Case 'build.ps1 -SelfTest'             $guiPat (Json 'pwsh -NoProfile -File build.ps1 -SelfTest') 'match'
+Assert-Case 'temp selftest script (slash)'    $guiPat (Json 'pwsh -NoProfile -File temp/FILEDO-0776/run-selftests.ps1') 'match'
+Assert-Case 'temp generic script (backslash)' $guiPat (Json 'pwsh -NoProfile -File temp\FILEDO-0776\verify.ps1') 'match'
+Assert-Case 'PresentationFramework load'      $guiPat (Json 'pwsh -Command "Add-Type -AssemblyName PresentationFramework"') 'match'
+Assert-Case 'System.Windows.Forms load'       $guiPat (Json 'pwsh -Command "Add-Type -AssemblyName System.Windows.Forms"') 'match'
+Assert-Case 'SelfTestSettings invocation'     $guiPat (Json 'pwsh -Command "[SelfTestSettings]::Run()"') 'match'
+
+Write-Host '--- guard-host-gui pre-filter (must SKIP: ordinary commands) ---'
+Assert-Case 'plain git status'                $guiPat (Json 'git status') 'nomatch'
+Assert-Case 'plain build.ps1'                 $guiPat (Json 'pwsh -NoProfile -File build.ps1') 'nomatch'
+Assert-Case 'plain check-rules.ps1'           $guiPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
+Assert-Case 'plain rg search'                 $guiPat (Json 'rg -n exit tools/check-rules.ps') 'nomatch'
+
 Write-Host ''
 if ($failures -gt 0) {
     Write-Error "smoke-prefilters: $failures case(s) failed" -ErrorAction Continue

@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1221.5 | 2026-12-21 | - | [736c0bd](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1222.2 | 2026-12-22 | - | [d791088](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1222.2 | 2026-12-22 01:12:36+01:00 | - |
+| sza | default | release | 2026.1222.3 | 2026-12-22 01:49:56+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1222.2 | 2026-12-22 | 0 |
+| sza | default | 2026.1222.3 | 2026-12-22 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-22 01:12:51+01:00 | sza | marketplace | 2026.1222.2 | live | release | [d791088](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0665 |
 | 2026-12-21 23:32:51+01:00 | sza | marketplace | 2026.1221.5 | live | release | [736c0bd](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | - |
 | 2026-12-21 22:03:21+01:00 | sza | marketplace | 2026.1221.4 | live | release | [52017bd](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0631, CANONR-0661, CANONR-0662, CANONR-0663 |
 | 2026-12-21 19:12:39+01:00 | sza | marketplace | 2026.1221.3 | live | release | [4473daa](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0607, CANONR-0608, CANONR-0610, CANONR-0613, CANONR-0614, CANONR-0626, CANONR-0627, CANONR-0628, CANONR-0629, CANONR-0630, CANONR-0632, CANONR-0633, CANONR-0634, CANONR-0635, CANONR-0636, CANONR-0637, CANONR-0639, CANONR-0640, CANONR-0641, CANONR-0642, CANONR-0643, CANONR-0644, CANONR-0645, CANONR-0646, CANONR-0647, CANONR-0648, CANONR-0649, CANONR-0650, CANONR-0651, CANONR-0652, CANONR-0653, CANONR-0654, CANONR-0655, CANONR-0656, CANONR-0657, CANONR-0658, CANONR-0659, CANONR-0660 |

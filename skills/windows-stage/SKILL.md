@@ -9,6 +9,10 @@ The rule is [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) section 4: anythi
 takes a screenshot of a Windows app runs on the stage machine. This skill is the procedure.
 
 **Stays on the development PC:** builds, unit tests, offscreen rendering, and I/O or performance measurements - whatever shows no window, injects no input, or measures real-host I/O (the stage is for visualization and processes as such, never I/O benchmarks).
+**Must run on the stage pool (`STAGING`/`STAGING2`):** GUI `--selftest` invocations and ad-hoc WPF/WinForms test
+harnesses (`PresentationFramework`, `PresentationCore`, `System.Windows.Forms`, `SelfTest*`) unless mechanically
+proven headless (no window creation or `Show`/`ShowDialog`/`Activate`/`Application.Run` path) - neither
+`-WindowStyle Hidden` nor comments claiming "shows no window" are proof.
 **The stage is yours to run:** start it, claim and release its lease, and inside it use administrator rights
 (`-Elevated`, or its SSH shell), change settings, install and reboot - ask the owner for none of it.
 **What it cannot give** (a real GPU, several monitors or mixed DPI between them, Defender or SmartScreen, a specific

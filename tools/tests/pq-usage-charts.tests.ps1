@@ -12,6 +12,7 @@
       3  --rebuild drops removed rows and rebuilds strictly from runs.jsonl
       4  pq.ps1 charts -NoOpen -Json returns valid JSON and writes htmlPath
       5  install-weekly-charts.ps1 -DryRun exits 0 and prints the weekly task plan
+      6  --since persists cutoff in history, hides earlier rows from HTML while keeping raw history, and 'all' clears it
       6  rows sharing a pass id all survive, a schema 1 history entry is re-keyed, a status change counts over the
          way the process ended, an orphaned row adds no hours
       7  usage of gemini-plan and muse rows is read from their session stores, kept on the next run, and
@@ -129,7 +130,33 @@ try {
         Assert-That ($out -match 'weekly on Sunday at 09:30' -and $out -match 'charts -NoOpen') "unexpected DryRun output: $out"
     }
 
-    Run-Case '6. shared pass ids, schema 1 history, classification and orphaned time' {
+    Run-Case '6. --since persists cutoff across updates without deleting raw history and all clears it' {
+        $env:SZA_PORTFOLIO_ROOT = $scratch
+        $out1 = & $pqScript charts -NoOpen -Since '2026-12-03' -Json
+        Assert-That ($LASTEXITCODE -eq 0) "expected exit 0 setting -Since, got $LASTEXITCODE"
+        $m1 = ($out1 -join "`n") | ConvertFrom-Json
+        Assert-That ($m1.since -eq '2026-12-03') "expected since=2026-12-03, got '$($m1.since)'"
+        Assert-That ($m1.totalPasses -eq 2 -and $m1.excludedPasses -eq 2) "expected 2 shown / 2 excluded, got $($m1.totalPasses)/$($m1.excludedPasses)"
+        Assert-That ($m1.minDay -eq '2026-12-03') "expected minDay=2026-12-03, got $($m1.minDay)"
+
+        $histObj = [IO.File]::ReadAllText($histPath, $utf8) | ConvertFrom-Json
+        Assert-That ($histObj.since -eq '2026-12-03') 'history must store since cutoff'
+        Assert-That (@($histObj.records.PSObject.Properties).Count -eq 4) 'history must preserve pre-cutoff raw records'
+
+        # Subsequent update without -Since keeps the persisted cutoff.
+        $out2 = & $pqScript charts -NoOpen -Json
+        Assert-That ($LASTEXITCODE -eq 0) "expected exit 0 on persisted run, got $LASTEXITCODE"
+        $m2 = ($out2 -join "`n") | ConvertFrom-Json
+        Assert-That ($m2.since -eq '2026-12-03' -and $m2.totalPasses -eq 2 -and $m2.excludedPasses -eq 2) 'persisted cutoff was not reused'
+
+        # Clearing with -Since all restores earlier records into HTML.
+        $out3 = & $pqScript charts -NoOpen -Since 'all' -Json
+        Assert-That ($LASTEXITCODE -eq 0) "expected exit 0 clearing -Since, got $LASTEXITCODE"
+        $m3 = ($out3 -join "`n") | ConvertFrom-Json
+        Assert-That ($m3.since -eq '' -and $m3.totalPasses -eq 4 -and $m3.excludedPasses -eq 0 -and $m3.minDay -eq '2026-12-02') 'expected all 4 rows restored after -Since all'
+    }
+
+    Run-Case '7. shared pass ids, schema 1 history, classification and orphaned time' {
         $root6 = Join-Path $scratch 'c6'
         $null = [IO.Directory]::CreateDirectory((Join-Path $root6 'reports'))
         $a = '{"pass":"P-orphaned-w1","repo":"alpha","id":"A-7","agent":"claude","model":"sonnet","statusBefore":"Approved","statusAfter":"Approved","moved":false,"outcome":"orphaned","seconds":36000,"finishedAt":"2026-12-05T10:00:00"}'
@@ -150,7 +177,7 @@ try {
         Assert-That ($first[9] -eq -1) 'a row without usage must stay unknown, not zero'
     }
 
-    Run-Case '7. gemini-plan and muse usage comes from the session stores' {
+    Run-Case '8. gemini-plan and muse usage comes from the session stores' {
         $root7 = Join-Path $scratch 'c7'
         $repoDir = Join-Path $root7 'repo'
         $muse = Join-Path $root7 'muse'
@@ -211,7 +238,7 @@ con.commit(); con.close()
         finally { $env:SZA_OPENCODE_DB = $savedDb; $env:SZA_MUSE_HOME = $savedMuse }
     }
 
-    Run-Case '8. export from another machine is imported as interactive sessions' {
+    Run-Case '9. export from another machine is imported as interactive sessions' {
         $root8 = Join-Path $scratch 'c8'
         $claude = Join-Path $root8 'claude\projects\some-project'
         $ext = Join-Path $root8 'external'
@@ -233,6 +260,119 @@ con.commit(); con.close()
         Assert-That ($row.tin -eq 1000000 -and $row.req -eq 1 -and [math]::Abs($row.cost - 6.0) -lt 0.001) "wrong sums: $($row.tin)/$($row.req)/$($row.cost)"
         $again = & python $pyScript --portfolio-root $root8 --json | ConvertFrom-Json
         Assert-That ($again.addedPasses -eq 0 -and $again.updatedPasses -eq 0) 'a second import must add nothing'
+    }
+
+    Run-Case '10. Claude aliases pin to 5.5 on or before 2026-12-22 while usage.model 5.6 stays separate' {
+        $root10 = Join-Path $scratch 'c10'
+        $null = [IO.Directory]::CreateDirectory((Join-Path $root10 'reports'))
+        $r1 = '{"pass":"R10.1","repo":"alpha","id":"A-1","agent":"claude","model":"opus","statusBefore":"Draft","statusAfter":"Implemented","moved":true,"outcome":"ok","seconds":60,"finishedAt":"2026-12-20T10:00:00"}'
+        $r2 = '{"pass":"R10.2","repo":"alpha","id":"A-2","agent":"claude","model":"sonnet","statusBefore":"Draft","statusAfter":"Implemented","moved":true,"outcome":"ok","seconds":60,"finishedAt":"2026-12-21T10:00:00"}'
+        $r3 = '{"pass":"R10.3","repo":"alpha","id":"A-3","agent":"claude","model":"haiku","statusBefore":"Draft","statusAfter":"Implemented","moved":true,"outcome":"ok","seconds":60,"finishedAt":"2026-12-22T01:00:00"}'
+        $r4 = '{"pass":"R10.4","repo":"alpha","id":"A-4","agent":"claude","model":"opus","statusBefore":"Draft","statusAfter":"Implemented","moved":true,"outcome":"ok","seconds":60,"finishedAt":"2026-12-23T10:00:00","usage":{"model":"claude-opus-5-6","input":100,"output":50,"cacheRead":0,"cacheWrite":0,"requests":1}}'
+        $r5 = '{"pass":"R10.5","repo":"alpha","id":"A-5","agent":"claude-api","model":"sonnet","statusBefore":"Draft","statusAfter":"Implemented","moved":true,"outcome":"ok","seconds":60,"finishedAt":"2026-12-19T10:00:00"}'
+        [IO.File]::WriteAllText((Join-Path $root10 'runs.jsonl'), (@($r1, $r2, $r3, $r4, $r5) -join "`n") + "`n", $utf8)
+        $meta = & python $pyScript --portfolio-root $root10 --json | ConvertFrom-Json
+        Assert-That ($LASTEXITCODE -eq 0) "expected exit 0, got $LASTEXITCODE"
+        $hist = Get-Content -LiteralPath $meta.historyPath -Raw | ConvertFrom-Json -AsHashtable
+        $byId = @{}
+        foreach ($v in $hist.records.Values) { $byId[$v.id] = $v.model }
+        Assert-That ($byId['A-1'] -eq 'claude-opus-5-5') "expected opus->5-5, got $($byId['A-1'])"
+        Assert-That ($byId['A-2'] -eq 'claude-sonnet-5-5') "expected sonnet->5-5, got $($byId['A-2'])"
+        Assert-That ($byId['A-3'] -eq 'claude-haiku-5-5') "expected haiku->5-5, got $($byId['A-3'])"
+        Assert-That ($byId['A-4'] -eq 'claude-opus-5-6') "expected usage.model 5-6 kept, got $($byId['A-4'])"
+        Assert-That ($byId['A-5'] -eq 'claude-sonnet-5-5') "expected claude-api sonnet->5-5, got $($byId['A-5'])"
+    }
+
+    Run-Case '11. local interactive Claude ingest captures fable, skips robot passes, and survives deletion' {
+        $root11 = Join-Path $scratch 'c11'
+        $cProj = Join-Path $root11 'claude-projects\p--WINDOWS-DemoApp'
+        $subDir = Join-Path $cProj 'inter-1\subagents'
+        $null = [IO.Directory]::CreateDirectory($subDir)
+        [IO.File]::WriteAllText((Join-Path $root11 'runs.jsonl'), '', $utf8)
+
+        $interFile = Join-Path $cProj 'inter-1.jsonl'
+        $i1 = '{"type":"user","timestamp":"2026-11-25T10:00:00Z","message":{"content":"help design charts"}}'
+        $i2 = '{"type":"assistant","requestId":"req-f1","timestamp":"2026-11-25T10:01:00Z","message":{"model":"claude-fable-5-2","usage":{"input_tokens":1000,"output_tokens":500,"cache_read_input_tokens":2000,"cache_creation_input_tokens":100}}}'
+        $i3 = '{"type":"assistant","requestId":"req-f1","timestamp":"2026-11-25T10:01:01Z","message":{"model":"claude-fable-5-2","usage":{"input_tokens":1000,"output_tokens":600,"cache_read_input_tokens":2000,"cache_creation_input_tokens":100}}}'
+        [IO.File]::WriteAllText($interFile, (@($i1, $i2, $i3) -join "`n") + "`n", $utf8)
+
+        $subFile = Join-Path $subDir 'agent-1.jsonl'
+        $s1 = '{"type":"assistant","requestId":"req-s1","timestamp":"2026-11-25T10:02:00Z","message":{"model":"claude-fable-5-2","usage":{"input_tokens":200,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}'
+        [IO.File]::WriteAllText($subFile, "$s1`n", $utf8)
+
+        $robFile = Join-Path $cProj 'robot-1.jsonl'
+        $rb1 = '{"type":"user","timestamp":"2026-11-25T11:00:00Z","message":{"content":"<command-name>/sza:spec-to-audit</command-name> DEMO-1"}}'
+        $rb2 = '{"type":"assistant","requestId":"req-r1","timestamp":"2026-11-25T11:01:00Z","message":{"model":"claude-opus-5-5","usage":{"input_tokens":5000,"output_tokens":500,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}'
+        [IO.File]::WriteAllText($robFile, (@($rb1, $rb2) -join "`n") + "`n", $utf8)
+
+        $savedCp = $env:SZA_CLAUDE_PROJECTS
+        try {
+            $env:SZA_CLAUDE_PROJECTS = (Join-Path $root11 'claude-projects')
+            $m1 = & python $pyScript --portfolio-root $root11 --json | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0) "expected exit 0, got $LASTEXITCODE"
+            Assert-That ($m1.localClaudeRows -eq 2) "expected 2 local Claude rows (main + subagent, robot skipped), got $($m1.localClaudeRows)"
+            $hist = Get-Content -LiteralPath $m1.historyPath -Raw | ConvertFrom-Json -AsHashtable
+            $fableRows = @($hist.records.Values | Where-Object { $_.model -eq 'claude-fable-5-2' -and $_.cat -eq 'manual' })
+            Assert-That ($fableRows.Count -eq 2) "expected 2 fable manual rows, got $($fableRows.Count)"
+            $mainRow = @($fableRows | Where-Object { $_.tin -eq 1000 })[0]
+            Assert-That ($mainRow.tout -eq 600 -and $mainRow.req -eq 1) "requestId dedup wrong: tout=$($mainRow.tout) req=$($mainRow.req)"
+
+            # Delete JSONL files to simulate 30-day cleaner; rows must persist in history.
+            [IO.File]::Delete($interFile)
+            [IO.File]::Delete($subFile)
+            $m2 = & python $pyScript --portfolio-root $root11 --json | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and $m2.localClaudeRows -eq 2 -and $m2.addedPasses -eq 0) "deleted local Claude rows must persist in history: rows=$($m2.localClaudeRows) added=$($m2.addedPasses)"
+        }
+        finally { $env:SZA_CLAUDE_PROJECTS = $savedCp }
+    }
+
+    Run-Case '12. stale history lock is reclaimed and removed on exit' {
+        $root12 = Join-Path $scratch 'c12'
+        $rep12 = Join-Path $root12 'reports'
+        $null = [IO.Directory]::CreateDirectory($rep12)
+        [IO.File]::WriteAllText((Join-Path $root12 'runs.jsonl'), "$row1`n", $utf8)
+        $lockFile = Join-Path $rep12 'pq-usage-history.json.lock'
+        [IO.File]::WriteAllText($lockFile, '99999 0', $utf8)
+        [IO.File]::SetLastWriteTime($lockFile, (Get-Date).AddMinutes(-10))
+        $meta = & python $pyScript --portfolio-root $root12 --json | ConvertFrom-Json
+        Assert-That ($LASTEXITCODE -eq 0 -and $meta.totalPasses -eq 1) "expected stale lock reclaimed and 1 pass written"
+        Assert-That (-not [IO.File]::Exists($lockFile)) 'lock file must be deleted after completion'
+    }
+
+    Run-Case '13. Invoke-PqUsageFlush runs once per UTC day with -OncePerUtcDay' {
+        $root13 = Join-Path $scratch 'c13'
+        $null = [IO.Directory]::CreateDirectory($root13)
+        [IO.File]::WriteAllText((Join-Path $root13 'runs.jsonl'), "$row1`n", $utf8)
+        . (Join-Path $repoRoot 'tools\harness\portfolio\lib\events.ps1')
+        $f1 = Invoke-PqUsageFlush -Root $root13 -OncePerUtcDay
+        Assert-That ($f1.ran -and $f1.ok) "first flush must run and succeed: $($f1.reason)"
+        $f2 = Invoke-PqUsageFlush -Root $root13 -OncePerUtcDay
+        Assert-That ((-not $f2.ran) -and $f2.reason -eq 'already-today') "second flush same UTC day must skip: $($f2.reason)"
+        $f3 = Invoke-PqUsageFlush -Root $root13
+        Assert-That ($f3.ran -and $f3.ok) "flush without -OncePerUtcDay must run: $($f3.reason)"
+    }
+
+    Run-Case '14. clean-temp.ps1 flushes portfolio stats before mutating disk unless -DryRun or -SkipStatsFlush' {
+        $root14 = Join-Path $scratch 'c14-pf'
+        $repo14 = Join-Path $scratch 'c14-repo'
+        $null = [IO.Directory]::CreateDirectory($root14)
+        $null = [IO.Directory]::CreateDirectory((Join-Path $repo14 'temp'))
+        [IO.File]::WriteAllText((Join-Path $repo14 '.sza-profile.json'), '{"projectName":"t14"}', $utf8)
+        [IO.File]::WriteAllText((Join-Path $root14 'runs.jsonl'), "$row1`n", $utf8)
+        $cleaner = Join-Path $repoRoot 'tools\harness\temp\clean-temp.ps1'
+        $env:SZA_PORTFOLIO_ROOT = $root14
+
+        $null = & $cleaner -RepoRoot $repo14 -DryRun -Json
+        Assert-That ($LASTEXITCODE -eq 0) "clean-temp DryRun exit $LASTEXITCODE"
+        Assert-That (-not [IO.File]::Exists((Join-Path $root14 'reports\pq-usage-history.json'))) 'DryRun must not flush stats'
+
+        $null = & $cleaner -RepoRoot $repo14 -SkipStatsFlush -Json
+        Assert-That ($LASTEXITCODE -eq 0) "clean-temp SkipStatsFlush exit $LASTEXITCODE"
+        Assert-That (-not [IO.File]::Exists((Join-Path $root14 'reports\pq-usage-history.json'))) 'SkipStatsFlush must not flush stats'
+
+        $null = & $cleaner -RepoRoot $repo14 -Json
+        Assert-That ($LASTEXITCODE -eq 0) "clean-temp normal exit $LASTEXITCODE"
+        Assert-That ([IO.File]::Exists((Join-Path $root14 'reports\pq-usage-history.json'))) 'clean-temp must flush stats before cleanup'
     }
 }
 finally {

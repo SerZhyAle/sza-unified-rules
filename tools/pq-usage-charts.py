@@ -24,15 +24,100 @@ Python 3.10+ stdlib only. Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import re
 import sys
+import tempfile
+import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 SCHEMA_VERSION = 2
+
+CLAUDE_ALIAS_AGENTS = {"claude", "claude-api"}
+CLAUDE_55_CUTOFF_DAY = "2026-12-22"
+CLAUDE_55_ALIASES = {
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "haiku": "claude-haiku-5-5",
+}
+MODEL_DATE_SUFFIX_RE = re.compile(r"(?:[-@](?:20\d{6}))$")
+ROBOT_PROMPT_MARKERS = (
+    "sza:spec-to-audit",
+    "Cross-model independent audit",
+    "Rate the implementation complexity",
+    "spec-queue",
+)
+
+
+@contextlib.contextmanager
+def history_lock(
+    history_path: Path, timeout_sec: float = 15.0, stale_sec: float = 120.0
+) -> Iterator[None]:
+    """Cross-process exclusive lock guarding history read-merge-write cycles."""
+    lock_path = history_path.with_name(history_path.name + ".lock")
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout_sec
+    fd: int | None = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            payload = f"{os.getpid()} {time.time():.3f}\n".encode("ascii", errors="ignore")
+            os.write(fd, payload)
+            os.close(fd)
+            fd = None
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock_path.stat().st_mtime
+                if age > stale_sec:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"timed out waiting for history lock: {lock_path}")
+            time.sleep(0.1)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def resolve_claude_model(agent: str, model: str, um: str, day: str) -> str:
+    """Resolve bare Claude aliases (opus/sonnet/haiku) to concrete versions.
+
+    Uses usage.model first so future versions (e.g. 5.6) stay separated automatically,
+    and pins historical alias rows on or before 2026-12-22 to 5.5.
+    """
+    if agent not in CLAUDE_ALIAS_AGENTS:
+        return model
+    low = model.strip().lower()
+    if low not in CLAUDE_55_ALIASES:
+        return model
+    if um:
+        parts = [MODEL_DATE_SUFFIX_RE.sub("", p.strip()) for p in um.split("+") if p.strip()]
+        preferred = [p for p in parts if f"-{low}-" in p.lower() or p.lower().endswith(f"-{low}")]
+        if preferred:
+            return preferred[0]
+        claude_parts = [p for p in parts if p.lower().startswith("claude-")]
+        if claude_parts:
+            return claude_parts[0]
+    if day and day <= CLAUDE_55_CUTOFF_DAY:
+        return CLAUDE_55_ALIASES[low]
+    return model
 
 # Providers whose token counts can be read back from their CLI's own session store.
 STORE_BY_AGENT = {
@@ -156,6 +241,8 @@ def normalize_run_record(raw: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
     if cost_f is not None and cost_f < 0:
         cost_f = None
     usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
+    um = str(usage.get("model") or "")
+    model = resolve_claude_model(agent, model, um, day)
     req = safe_int(usage.get("requests"))
     tokens = [safe_int(usage.get(k)) for k in ("input", "output", "cacheRead", "cacheWrite")]
     has_tokens = any(t is not None for t in tokens)
@@ -189,21 +276,58 @@ def normalize_run_record(raw: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
     return key, rec
 
 
-def load_history(history_path: Path, rebuild: bool) -> dict[str, dict[str, Any]]:
+def load_history(
+    history_path: Path, rebuild: bool
+) -> tuple[dict[str, dict[str, Any]], str, dict[str, list[int]]]:
     if rebuild or not history_path.is_file():
-        return {}
+        return {}, "", {}
     try:
         data = json.loads(history_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return {}
+        return {}, "", {}
+    saved_since = str(data.get("since") or "").strip()
+    if saved_since:
+        try:
+            datetime.strptime(saved_since, "%Y-%m-%d")
+        except ValueError:
+            saved_since = ""
+    raw_cache = data.get("localClaudeFiles")
+    file_cache: dict[str, list[int]] = {}
+    if isinstance(raw_cache, dict):
+        for k, v in raw_cache.items():
+            if isinstance(k, str) and isinstance(v, list) and len(v) == 2:
+                try:
+                    file_cache[k] = [int(v[0]), int(v[1])]
+                except (TypeError, ValueError):
+                    continue
     records = data.get("records")
     if not isinstance(records, dict):
-        return {}
+        return {}, saved_since, file_cache
     out: dict[str, dict[str, Any]] = {}
     for k, v in records.items():
         if isinstance(k, str) and isinstance(v, dict) and v.get("day"):
             out[k] = v
-    return out
+    return out, saved_since, file_cache
+
+
+def parse_since_arg(raw: str | None) -> tuple[str | None, str | None]:
+    """Return (normalized_since, error_message).
+
+    normalized_since is:
+      None       -> flag omitted (keep stored cutoff)
+      ""         -> clear cutoff (all/none/"")
+      YYYY-MM-DD -> validated inclusive lower bound
+    """
+    if raw is None:
+        return None, None
+    s = raw.strip()
+    if not s or s.lower() in ("all", "none"):
+        return "", None
+    try:
+        dt = datetime.strptime(s, "%Y-%m-%d")
+    except ValueError:
+        return None, f"invalid --since='{raw}' (expected YYYY-MM-DD or 'all')"
+    return dt.strftime("%Y-%m-%d"), None
 
 
 def keep_backfill(prev: dict[str, Any], rec: dict[str, Any]) -> None:
@@ -333,6 +457,238 @@ def backfill_usage(records: dict[str, dict[str, Any]], portfolio_root: Path) -> 
     return filled
 
 
+def _claude_repo_label(dir_name: str, slug_map: dict[str, str]) -> str:
+    mapped = slug_map.get(dir_name.lower())
+    if mapped:
+        return mapped
+    if dir_name.lower().startswith("c--users-"):
+        return "(scratch)"
+    m = re.match(r"^[A-Za-z]--(?:(?:WINDOWS|WEB|ANDROID|MIX)-)?(.+)$", dir_name, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    return dir_name
+
+
+def _is_robot_claude_session(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    first_user: str | None = None
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                if first_user is None and '"type":"user"' in line or (first_user is None and '"type": "user"' in line):
+                    try:
+                        o = json.loads(line)
+                    except ValueError:
+                        o = None
+                    if isinstance(o, dict) and o.get("type") == "user":
+                        msg = o.get("message")
+                        c = msg.get("content") if isinstance(msg, dict) else None
+                        txt = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)[:400]
+                        first_user = txt.lstrip()[:400]
+                        if any(marker in first_user for marker in ROBOT_PROMPT_MARKERS):
+                            return True
+                if '"glm' in line.lower() and '"model"' in line:
+                    try:
+                        o = json.loads(line)
+                    except ValueError:
+                        continue
+                    msg = o.get("message") if isinstance(o, dict) else None
+                    m = str(msg.get("model") or "") if isinstance(msg, dict) else ""
+                    if m.lower().startswith("glm"):
+                        return True
+    except OSError:
+        return False
+    return False
+
+
+def _parse_claude_jsonl_usage(path: Path) -> dict[tuple[str, str, bool], dict[str, Any]]:
+    """Deduplicate assistant usage by requestId inside one Claude JSONL transcript."""
+    best_by_req: dict[str, tuple[int, str, str, str, bool, dict[str, int]]] = {}
+    line_idx = 0
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                line_idx += 1
+                if '"usage"' not in line or '"model"' not in line:
+                    continue
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(o, dict):
+                    continue
+                msg = o.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                model = str(msg.get("model") or "").strip()
+                if not model or model == "<synthetic>":
+                    continue
+                u = msg.get("usage")
+                if not isinstance(u, dict):
+                    continue
+                tin = max(0, safe_int(u.get("input_tokens")) or 0)
+                tout = max(0, safe_int(u.get("output_tokens")) or 0)
+                tcr = max(0, safe_int(u.get("cache_read_input_tokens")) or 0)
+                cc = u.get("cache_creation")
+                if isinstance(cc, dict):
+                    cw5 = max(0, safe_int(cc.get("ephemeral_5m_input_tokens")) or 0)
+                    cw1 = max(0, safe_int(cc.get("ephemeral_1h_input_tokens")) or 0)
+                    raw_cc = max(0, safe_int(u.get("cache_creation_input_tokens")) or 0)
+                    if cw5 + cw1 == 0 and raw_cc > 0:
+                        cw5 = raw_cc
+                else:
+                    cw5 = max(0, safe_int(u.get("cache_creation_input_tokens")) or 0)
+                    cw1 = 0
+                tot = tin + tout + tcr + cw5 + cw1
+                ts = str(o.get("timestamp") or "").strip()
+                if len(ts) < 10:
+                    continue
+                day = ts[:10]
+                is_long = (tin + tcr + cw5 + cw1) > 100_000
+                rid = str(o.get("requestId") or msg.get("id") or f"line-{line_idx}")
+                prev = best_by_req.get(rid)
+                if prev is None or tot > prev[0]:
+                    best_by_req[rid] = (
+                        tot,
+                        ts,
+                        day,
+                        model,
+                        is_long,
+                        {
+                            "input": tin,
+                            "output": tout,
+                            "cacheRead": tcr,
+                            "cacheWrite5m": cw5,
+                            "cacheWrite1h": cw1,
+                        },
+                    )
+    except OSError:
+        return {}
+
+    grouped: dict[tuple[str, str, bool], dict[str, Any]] = {}
+    for _, ts, day, model, is_long, counts in best_by_req.values():
+        gk = (day, model, is_long)
+        entry = grouped.get(gk)
+        if entry is None:
+            entry = {
+                "ts": ts,
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite5m": 0,
+                "cacheWrite1h": 0,
+                "requests": 0,
+            }
+            grouped[gk] = entry
+        if ts > entry["ts"]:
+            entry["ts"] = ts
+        entry["input"] += counts["input"]
+        entry["output"] += counts["output"]
+        entry["cacheRead"] += counts["cacheRead"]
+        entry["cacheWrite5m"] += counts["cacheWrite5m"]
+        entry["cacheWrite1h"] += counts["cacheWrite1h"]
+        entry["requests"] += 1
+    return grouped
+
+
+def merge_local_claude(
+    records: dict[str, dict[str, Any]],
+    file_cache: dict[str, list[int]],
+    claude_root: Path,
+    portfolio_root: Path,
+    prices: dict[str, Any],
+) -> tuple[int, int]:
+    """Ingest local interactive Claude Code sessions (including subagents/workflows).
+
+    Skips robot passes already logged in runs.jsonl and uses file mtime+size caching
+    so repeat runs stay fast. Deleted JSONL files leave their history rows intact.
+    """
+    added = updated = 0
+    if not claude_root.is_dir():
+        return added, updated
+
+    slug_map: dict[str, str] = {}
+    for rkey, rpath in repo_paths(portfolio_root).items():
+        clean = rpath.rstrip("\\/")
+        slug = clean.replace(":", "-").replace("\\", "-").replace("/", "-").replace("_", "-").lower()
+        slug_map[slug] = rkey
+
+    robot_cache: dict[tuple[str, str], bool] = {}
+
+    def is_robot_session(proj_dir: Path, session_stem: str) -> bool:
+        ck = (proj_dir.name, session_stem)
+        if ck not in robot_cache:
+            parent_file = proj_dir / f"{session_stem}.jsonl"
+            robot_cache[ck] = _is_robot_claude_session(parent_file)
+        return robot_cache[ck]
+
+    for proj_dir in sorted(claude_root.iterdir()):
+        if not proj_dir.is_dir():
+            continue
+        if "appdata-local-temp" in proj_dir.name.lower():
+            continue
+        repo = _claude_repo_label(proj_dir.name, slug_map)
+        for fp in proj_dir.rglob("*.jsonl"):
+            if not fp.is_file():
+                continue
+            try:
+                rel_in_proj = fp.relative_to(proj_dir)
+                parts = rel_in_proj.parts
+                st = fp.stat()
+            except OSError:
+                continue
+
+            if len(parts) == 1:
+                if is_robot_session(proj_dir, fp.stem):
+                    continue
+            elif len(parts) >= 2 and parts[1] == "subagents":
+                if is_robot_session(proj_dir, parts[0]):
+                    continue
+
+            rel = str(fp.relative_to(claude_root)).replace("\\", "/")
+            sig = [int(st.st_mtime_ns), int(st.st_size)]
+            if file_cache.get(rel) == sig:
+                continue
+
+            grouped = _parse_claude_jsonl_usage(fp)
+            file_key = rel[:-6] if rel.endswith(".jsonl") else rel
+            for (day, model, is_long), count in grouped.items():
+                key = f"local|claude|{repo}|{file_key}|{day}|{model}|{int(is_long)}"
+                prev = records.get(key)
+                if prev is not None and int(prev.get("req") or 0) >= count["requests"]:
+                    continue
+                cost = price_external(prices, model, count, is_long)
+                records[key] = {
+                    "ts": count["ts"],
+                    "day": day,
+                    "id": "",
+                    "pass": "",
+                    "agent": "claude",
+                    "model": model,
+                    "repo": repo,
+                    "sec": 0,
+                    "moved": False,
+                    "sb": "(none)",
+                    "sa": "(none)",
+                    "out": "manual",
+                    "cat": "manual",
+                    "cost": round(cost, 4) if cost is not None else None,
+                    "req": count["requests"],
+                    "cx": "",
+                    "tin": count["input"],
+                    "tout": count["output"],
+                    "tcr": count["cacheRead"],
+                    "tcw": count["cacheWrite5m"] + count["cacheWrite1h"],
+                    "src": "local-claude",
+                }
+                added += prev is None
+                updated += prev is not None
+            file_cache[rel] = sig
+
+    return added, updated
+
+
 def merge_external(records: dict[str, dict[str, Any]], folder: Path, prices: dict[str, Any]) -> tuple[int, int]:
     """Upsert interactive sessions exported on another machine. Returns (added, updated)."""
     added = updated = 0
@@ -446,6 +802,8 @@ def build_compact_payload(
     runs_path: str,
     history_path: str,
     prices: dict[str, Any] | None = None,
+    since_cutoff: str = "",
+    excluded_before_since: int = 0,
 ) -> dict[str, Any]:
     rows_sorted = sorted(
         records.values(), key=lambda r: (str(r.get("ts") or ""), str(r.get("repo") or ""))
@@ -528,6 +886,8 @@ def build_compact_payload(
         "schemaVersion": SCHEMA_VERSION,
         "generatedAt": generated_at,
         "defaultDays": default_days,
+        "since": since_cutoff,
+        "excludedBeforeSince": excluded_before_since,
         "sources": {
             "runs": runs_path,
             "history": history_path,
@@ -1389,8 +1749,11 @@ table.data tbody tr:hover { background: var(--surface-2); }
 
   // Header meta line
   const rangeStr = days.length ? `${days[0]} .. ${days[days.length - 1]} (${days.length} active days)` : 'no runs';
+  const sinceNote = DATA.since
+    ? ` | since ${DATA.since}${DATA.excludedBeforeSince ? ` (${fmtNum(DATA.excludedBeforeSince)} earlier hidden)` : ''}`
+    : '';
   document.getElementById('metaLine').textContent =
-    `Updated ${DATA.generatedAt.replace('T', ' ')} | ${fmtNum(rows.length)} total passes stored | ${rangeStr}`;
+    `Updated ${DATA.generatedAt.replace('T', ' ')} | ${fmtNum(rows.length)} total passes shown | ${rangeStr}${sinceNote}`;
 
   // Tooltip helpers
   const tooltip = document.getElementById('tooltip');
@@ -2409,6 +2772,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Initial preset window in HTML (0 = All, 7, 14, 30, ..; full history is always embedded)",
     )
     parser.add_argument(
+        "--since",
+        default=None,
+        help="Persistent inclusive chart start date YYYY-MM-DD, or 'all'/'none' to clear (raw history stays intact)",
+    )
+    parser.add_argument(
         "--rebuild",
         action="store_true",
         help="Discard existing history JSON and rebuild strictly from runs.jsonl",
@@ -2417,6 +2785,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--no-backfill",
         action="store_true",
         help="Do not read missing usage from the OpenCode and Muse session stores",
+    )
+    parser.add_argument(
+        "--no-local-claude",
+        action="store_true",
+        help="Do not ingest local interactive Claude Code sessions from ~/.claude/projects",
     )
     parser.add_argument(
         "--open",
@@ -2448,6 +2821,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.days < 0:
         print(f"pq-usage-charts: invalid --days={args.days}", file=sys.stderr)
         return 2
+    parsed_since, since_err = parse_since_arg(args.since)
+    if since_err:
+        print(f"pq-usage-charts: {since_err}", file=sys.stderr)
+        return 2
 
     portfolio_root = resolve_portfolio_root(args.portfolio_root)
     runs_path = Path(args.runs) if args.runs else (portfolio_root / "runs.jsonl")
@@ -2466,35 +2843,90 @@ def main(argv: list[str] | None = None) -> int:
         else (out_path.parent / "pq-usage-history.json")
     )
 
-    records = load_history(history_path, rebuild=bool(args.rebuild))
-    _, added, updated = merge_runs(records, runs_path)
-    filled = 0 if args.no_backfill else backfill_usage(records, portfolio_root)
-    batch_dir = Path(__file__).resolve().parent / "harness" / "batch"
-    ext_added, ext_updated = merge_external(records, portfolio_root / "external", load_prices(batch_dir))
-    added += ext_added
-    updated += ext_updated
+    try:
+        with history_lock(history_path):
+            records, saved_since, file_cache = load_history(history_path, rebuild=bool(args.rebuild))
+            _, added, updated = merge_runs(records, runs_path)
+            filled = 0 if args.no_backfill else backfill_usage(records, portfolio_root)
+            for rec in records.values():
+                if rec.get("out") == "manual":
+                    continue
+                resolved = resolve_claude_model(
+                    str(rec.get("agent") or ""),
+                    str(rec.get("model") or ""),
+                    str(rec.get("um") or ""),
+                    str(rec.get("day") or ""),
+                )
+                if resolved != rec.get("model"):
+                    rec["model"] = resolved
+                    updated += 1
 
-    now_iso = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    history_obj = {
-        "schemaVersion": SCHEMA_VERSION,
-        "updatedAt": now_iso,
-        "records": records,
-    }
-    atomic_write_text(
-        history_path,
-        json.dumps(history_obj, separators=(",", ":"), ensure_ascii=False) + "\n",
-    )
+            batch_dir = Path(__file__).resolve().parent / "harness" / "batch"
+            prices = {} if args.no_backfill else load_prices(batch_dir)
 
-    payload = build_compact_payload(
-        records=records,
-        default_days=int(args.days),
-        generated_at=now_iso,
-        runs_path=str(runs_path),
-        history_path=str(history_path),
-        prices={} if args.no_backfill else load_prices(Path(__file__).resolve().parent / "harness" / "batch"),
-    )
-    html_text = render_html(payload)
-    atomic_write_text(out_path, html_text)
+            env_claude = os.environ.get("SZA_CLAUDE_PROJECTS")
+            claude_root: Path | None = None
+            if env_claude:
+                claude_root = Path(env_claude)
+            elif not args.no_local_claude and not args.no_backfill:
+                try:
+                    tmp_root = Path(tempfile.gettempdir()).resolve()
+                    is_temp_portfolio = portfolio_root.resolve().is_relative_to(tmp_root)
+                except (OSError, ValueError):
+                    is_temp_portfolio = False
+                if not is_temp_portfolio:
+                    claude_root = Path.home() / ".claude" / "projects"
+
+            local_added = local_updated = 0
+            if claude_root is not None:
+                local_added, local_updated = merge_local_claude(
+                    records, file_cache, claude_root, portfolio_root, prices
+                )
+                added += local_added
+                updated += local_updated
+
+            ext_added, ext_updated = merge_external(records, portfolio_root / "external", load_prices(batch_dir))
+            added += ext_added
+            updated += ext_updated
+            effective_since = saved_since if parsed_since is None else parsed_since
+
+            now_iso = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+            history_obj = {
+                "schemaVersion": SCHEMA_VERSION,
+                "updatedAt": now_iso,
+                "since": effective_since,
+                "localClaudeFiles": file_cache,
+                "records": records,
+            }
+            atomic_write_text(
+                history_path,
+                json.dumps(history_obj, separators=(",", ":"), ensure_ascii=False) + "\n",
+            )
+
+            if effective_since:
+                visible_records = {
+                    k: v for k, v in records.items() if str(v.get("day") or "") >= effective_since
+                }
+                excluded_passes = len(records) - len(visible_records)
+            else:
+                visible_records = records
+                excluded_passes = 0
+
+            payload = build_compact_payload(
+                records=visible_records,
+                default_days=int(args.days),
+                generated_at=now_iso,
+                runs_path=str(runs_path),
+                history_path=str(history_path),
+                prices=prices,
+                since_cutoff=effective_since,
+                excluded_before_since=excluded_passes,
+            )
+            html_text = render_html(payload)
+            atomic_write_text(out_path, html_text)
+    except TimeoutError as exc:
+        print(f"pq-usage-charts: {exc}", file=sys.stderr)
+        return 1
 
     days_list = payload["days"]
     summary = {
@@ -2503,8 +2935,13 @@ def main(argv: list[str] | None = None) -> int:
         "totalPasses": len(payload["rows"]),
         "addedPasses": added,
         "updatedPasses": updated,
+        "since": effective_since,
+        "excludedPasses": excluded_passes,
         "filledPasses": filled,
-        "externalRows": sum(1 for r in records.values() if r.get("out") == "manual"),
+        "localClaudeAdded": local_added,
+        "localClaudeUpdated": local_updated,
+        "localClaudeRows": sum(1 for r in visible_records.values() if r.get("src") == "local-claude"),
+        "externalRows": sum(1 for r in visible_records.values() if r.get("out") == "manual"),
         "withUsage": sum(1 for r in payload["rows"] if r[9] >= 0),
         "priced": sum(1 for r in payload["rows"] if r[8] >= 0),
         "minDay": days_list[0] if days_list else "",
@@ -2517,10 +2954,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.as_json:
         print(json.dumps(summary, ensure_ascii=False))
     else:
+        since_txt = f", since {effective_since} ({excluded_passes} excluded)" if effective_since else ""
         print(
             f"pq-usage-charts: {summary['htmlPath']} "
-            f"({summary['totalPasses']} passes, +{added} new, {updated} updated, "
-            f"usage of {summary['withUsage']}, priced {summary['priced']}, {filled} read from session stores, "
+            f"({summary['totalPasses']} passes, +{added} new, {updated} updated{since_txt}, "
+            f"usage of {summary['withUsage']}, priced {summary['priced']}, "
+            f"{filled} read from session stores, {summary['localClaudeRows']} local Claude, "
             f"{summary['minDay']} .. {summary['maxDay']}, "
             f"{summary['providers']} providers, {summary['models']} models, "
             f"{summary['projects']} projects)"

@@ -135,10 +135,10 @@
     pq compare [-By canon|plugin|registryHash|profileHash|agent|model|complexity|repo] [-Days <n>] [-Json]
                                                    the run rows of the window split by one field, with n, ok share and a
                                                    verdict between the last two values (better, worse, no evidence)
-    pq charts [-Days <n>] [-Out <file>] [-NoOpen] [-Rebuild] [-Json]
+    pq charts [-Days <n>] [-Since <YYYY-MM-DD|all>] [-Out <file>] [-NoOpen] [-Rebuild] [-Json]
                                                    update the incremental usage history and render an offline HTML
                                                    dashboard of providers, models, projects, daily timeline, and
-                                                   status-change success
+                                                   status-change success (-Since persists in history; 'all' clears it)
 
     start uses registry pollSeconds (60 by default); -PollSeconds overrides it. Each repository needs an
     explicit permissionMode, in its own record or inherited from the registry, before unattended work starts.
@@ -155,6 +155,7 @@ param(
     [string]$Target,
     [string]$Path,
     [string]$Out,
+    [string]$Since,
     [string]$Key,
     [string]$PermissionMode,
     [int]$Slots = -1,
@@ -1770,6 +1771,7 @@ function Invoke-PqCharts {
     }
     $pyArgs = @($script, '--portfolio-root', (Get-PqRoot))
     if ($Days -gt 0) { $pyArgs += @('--days', [string]$Days) }
+    if ($Since) { $pyArgs += @('--since', $Since) }
     if ($Out) { $pyArgs += @('--out', $Out) }
     if ($Rebuild) { $pyArgs += '--rebuild' }
     if ($Json) { $pyArgs += '--json' }

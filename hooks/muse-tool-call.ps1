@@ -7,7 +7,7 @@ runs the guard that applies, in this same process, so one tool call costs one in
 
   edit_file  {path, find, replace}  -> Edit  {file_path, old_string, new_string}  -> guard-rules-budget.ps1
   write_file {path, content}        -> Write {file_path, content}                 -> guard-rules-budget.ps1
-  powershell {command}              -> Bash  {command}                            -> nudge-own-programs.ps1
+  powershell {command}              -> Bash  {command}                            -> guard-host-gui.ps1, nudge-own-programs.ps1
 
 A guard is not wired here when Muse leaves it nothing to judge: its `read_file` windows a read to 500 lines
 itself (guard-uncapped-read), and it has no Git Bash tool and no backgrounded command on Windows (guard-bash,
@@ -34,17 +34,17 @@ try {
 
     switch -CaseSensitive ($tool) {
         'edit_file' {
-            $guard = 'guard-rules-budget.ps1'
+            $guards = @('guard-rules-budget.ps1')
             $name = 'Edit'
             $shaped = @{ file_path = $path; old_string = [string]$call.find; new_string = [string]$call.replace }
         }
         'write_file' {
-            $guard = 'guard-rules-budget.ps1'
+            $guards = @('guard-rules-budget.ps1')
             $name = 'Write'
             $shaped = @{ file_path = $path; content = [string]$call.content }
         }
         'powershell' {
-            $guard = 'nudge-own-programs.ps1'
+            $guards = @('guard-host-gui.ps1', 'nudge-own-programs.ps1')
             $name = 'Bash'
             $shaped = @{ command = [string]$call.command }
         }
@@ -53,10 +53,13 @@ try {
 
     $json = @{ hook_event_name = 'PreToolUse'; tool_name = $name; cwd = $cwd; tool_input = $shaped } |
         ConvertTo-Json -Depth 6 -Compress
-    [Console]::SetIn([IO.StringReader]::new($json))
-    $global:LASTEXITCODE = 0
-    & (Join-Path $PSScriptRoot $guard)
-    exit $global:LASTEXITCODE
+    foreach ($guard in $guards) {
+        [Console]::SetIn([IO.StringReader]::new($json))
+        $global:LASTEXITCODE = 0
+        & (Join-Path $PSScriptRoot $guard)
+        if ($global:LASTEXITCODE -ne 0) { exit $global:LASTEXITCODE }
+    }
+    exit 0
 }
 catch {
     exit 0

@@ -1,0 +1,211 @@
+<#
+guard-host-gui.ps1 - PreToolUse hook (Claude Code Bash, Muse Code powershell via muse-tool-call.ps1,
+and Antigravity), shipped by the sza plugin.
+
+Refuses running GUI `--selftest` / `-SelfTest` commands or WPF/WinForms/SelfTest* test harnesses directly
+on the owner's host desktop outside `windows-stage.ps1` (CANONR-0666).
+
+Canon home: TESTING_AND_QA.md section 4 ("A Windows visual check runs on the stage machine, not on the
+owner's desktop") and skills/windows-stage/SKILL.md.
+
+What it refuses:
+  1. Direct `--selftest` / `--self-test` / `-SelfTest` / `/selftest` invocation on the host.
+  2. Inline WPF/WinForms assembly loads, window/dialog creation or run (`PresentationFramework`,
+     `PresentationCore`, `System.Windows.Forms`, `ShowDialog`, `Application::Run`, `MessageBox::Show`),
+     or direct `SelfTest*` type/method invocation.
+  3. Invoking a scratch `.ps1` script under `temp/` (or any `*selftest*.ps1` script) whose body loads
+     WPF/WinForms or invokes `SelfTest*` / `--selftest` / `-SelfTest`.
+
+What it allows (load-bearing):
+  - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host).
+  - Read-only / search / VCS / formatting commands (`git`, `rg`, `grep`, `echo`, `cat`, etc.).
+  - Checked-in test suites under `tools/tests/` or `hooks/tests/` and normal builds without `-SelfTest`.
+  - Heredoc bodies (stripped before scanning).
+  - Explicit escape hatches: `SZA_HOOKS_OFF=1` or `SZA_ALLOW_HOST_GUI=1`.
+
+Contract:
+  exit 2 = block the tool call (reason on stderr)
+  exit 0 = allow (prints {"decision":"allow"} for Antigravity payloads)
+Fail-open on any parse or IO error so a malformed payload never breaks the shell.
+
+Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
+  0  allow - not a host GUI selftest/harness, delegated to windows-stage, or payload unreadable.
+  2  block - host GUI selftest or WPF/WinForms harness outside windows-stage.ps1.
+#>
+
+$script:isAgy = $false
+
+function Allow {
+    if ($script:isAgy) { [Console]::Out.WriteLine('{"decision":"allow"}') }
+    exit 0
+}
+function Deny([string]$msg) { [Console]::Error.WriteLine($msg); exit 2 }
+
+if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
+if ($env:SZA_ALLOW_HOST_GUI -in @('1', 'true', 'TRUE')) { Allow }
+
+function Remove-HeredocBodies([string]$text) {
+    $lines = $text -split "`r?`n"
+    $out = New-Object System.Collections.Generic.List[string]
+    $tag = $null
+    foreach ($line in $lines) {
+        if ($null -ne $tag) {
+            if ($line.Trim() -eq $tag) { $tag = $null }
+            continue
+        }
+        $out.Add($line)
+        $m = [regex]::Match($line, '(?<!<)<<-?\s*(?:''([^'']+)''|"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))(?!<)')
+        if ($m.Success) {
+            $tag = @($m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value | Where-Object { $_ })[0]
+        }
+    }
+    return ($out -join "`n")
+}
+
+function Split-UnquotedSegments([string]$text) {
+    $segs = New-Object System.Collections.Generic.List[string]
+    $sb = New-Object System.Text.StringBuilder
+    $inS = $false; $inD = $false
+    foreach ($c in $text.ToCharArray()) {
+        $ch = [string]$c
+        if ($inS) { if ($ch -eq "'") { $inS = $false }; [void]$sb.Append($ch); continue }
+        if ($inD) { if ($ch -eq '"') { $inD = $false }; [void]$sb.Append($ch); continue }
+        switch ($ch) {
+            "'"  { $inS = $true; [void]$sb.Append($ch) }
+            '"'  { $inD = $true; [void]$sb.Append($ch) }
+            '|'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            ';'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            '&'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            '('  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            ')'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            '`'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            "`n" { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            default { [void]$sb.Append($ch) }
+        }
+    }
+    [void]$segs.Add($sb.ToString())
+    return $segs
+}
+
+function ConvertFrom-MsysPath([string]$path) {
+    $m = [regex]::Match($path, '^/([A-Za-z])(/.*)?$')
+    if ($m.Success) { return $m.Groups[1].Value + ':/' + $m.Groups[2].Value.TrimStart('/') }
+    return $path
+}
+
+try {
+    $raw = [Console]::In.ReadToEnd()
+    if ([string]::IsNullOrWhiteSpace($raw)) { Allow }
+    $payload = $raw | ConvertFrom-Json
+    $script:isAgy = ($null -ne $payload) -and ($null -ne $payload.PSObject.Properties['toolCall'])
+    if ($script:isAgy) {
+        $in = $payload.toolCall.args
+        $cmd = if ($null -ne $in -and $null -ne $in.PSObject.Properties['CommandLine']) { [string]$in.CommandLine } else { '' }
+        $cwd = if ($null -ne $payload.PSObject.Properties['cwd']) { [string]$payload.cwd } else { '' }
+    }
+    else {
+        $cmd = [string]($payload.tool_input.command)
+        $cwd = [string]($payload.cwd)
+    }
+}
+catch {
+    Allow
+}
+
+if ([string]::IsNullOrWhiteSpace($cmd)) { Allow }
+
+$scanned = Remove-HeredocBodies $cmd
+$prefixTokens = @('sudo', 'time', 'nice', 'command', 'env', 'builtin', 'exec', '\', '&', '.')
+$readOnlyHeads = @(
+    'git', 'rg', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls',
+    'cat', 'type', 'get-content', 'gc', 'head', 'tail', 'less', 'more',
+    'echo', 'printf', 'write-host', 'write-output', 'sed', 'awk', 'wc', 'diff',
+    'ls', 'dir', 'gci', 'get-childitem', 'stat', 'gh', 'curl', 'jq',
+    'sort', 'uniq', 'cut', 'tr'
+)
+
+$reSelfTestFlag = '(?i)(?:^|[\s"'',=(])(?:--self-?test(?:-[a-z0-9-]+)?|-selftest|/selftest)(?=$|[\s"'',)=:])'
+$reWpfWinFormsLoad = '(?i)(?:Add-Type\b[^\n]*-AssemblyName\b[^\n]*(?:PresentationFramework|PresentationCore|System\.Windows\.Forms)|Assembly\]::Load(?:WithPartialName|From|File)?\s*\([^\n)]*(?:PresentationFramework|PresentationCore|System\.Windows\.Forms)|using\s+assembly\s+[''"]?(?:PresentationFramework|PresentationCore|System\.Windows\.Forms))'
+$reWindowShow = '(?i)(?:New-Object\s+[''"]?(?:System\.Windows\.Forms\.(?:Form|Application|MessageBox)|System\.Windows\.(?:Window|Application))\b|\[(?:System\.Windows\.Forms\.)?Application\]::Run\s*\(|\[(?:System\.Windows\.)?MessageBox\]::Show\s*\(|\.\s*ShowDialog\s*\()'
+$reSelfTestCall = '(?i)(?:\[[^\]]*SelfTest[^\]]*\]::\w+\s*\(|\bSelfTest[A-Za-z0-9_]*\.(?:Run|Execute|Main)\s*\(|GetType\s*\(\s*[''"][^''"]*SelfTest[^''"]*[''"]\s*\))'
+$reScriptGuiBody = '(?i)(?:PresentationFramework|PresentationCore|System\.Windows\.Forms|\.\s*ShowDialog\s*\(|Application\]::Run\s*\(|MessageBox\]::Show\s*\(|\[[^\]]*SelfTest[^\]]*\]::\w+\s*\(|\bSelfTest[A-Za-z0-9_]*\.(?:Run|Execute|Main)\s*\(|GetType\s*\(\s*[''"][^''"]*SelfTest[^''"]*[''"]\s*\)|(?:^|[\s"''])(?:--self-?test|-selftest)(?=$|[\s"'']))'
+
+$stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
+
+foreach ($seg in (Split-UnquotedSegments $scanned)) {
+    if ([string]::IsNullOrWhiteSpace($seg)) { continue }
+    $s = $seg.Trim().TrimStart('(', '{', ' ')
+    if ($s -eq '') { continue }
+
+    $tokens = @($s -split '\s+' | Where-Object { $_ -ne '' })
+    if ($tokens.Count -eq 0) { continue }
+
+    $i = 0
+    while ($i -lt $tokens.Count -and ($tokens[$i] -match '^[A-Za-z_]\w*=' -or $prefixTokens -contains $tokens[$i])) { $i++ }
+    if ($i -ge $tokens.Count) { continue }
+
+    $rawHead = $tokens[$i]
+    if ($rawHead.StartsWith("'") -or $rawHead.StartsWith('"')) { continue }
+    $head = $rawHead.Trim('"', "'")
+    if ($head -eq '') { continue }
+
+    $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
+    if ($readOnlyHeads -contains $leaf) { continue }
+
+    # Delegating through windows-stage.ps1 executes on STAGING/STAGING2, never on the host desktop.
+    if ($s -match '(?i)(?:^|[\s"''])[^\s"'']*windows-stage\.ps1(?:[\s"'']|$)') { continue }
+
+    # Check 1: direct --selftest / -SelfTest / /selftest flag on the host.
+    if ($s -match $reSelfTestFlag) {
+        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running GUI --selftest / -SelfTest directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+    }
+
+    # Check 2: inline WPF/WinForms load, window/dialog show, or SelfTest* invocation.
+    if ($s -match $reWpfWinFormsLoad -or $s -match $reWindowShow -or $s -match $reSelfTestCall) {
+        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running a WPF/WinForms or SelfTest* harness directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+    }
+
+    # Check 3: scratch (.ps1 under temp/) or *selftest*.ps1 script invocation.
+    foreach ($m in [regex]::Matches($s, '(?i)(?:^|[\s"''])([^\s"'']+\.ps1)(?=$|[\s"''])')) {
+        $rawPath = $m.Groups[1].Value
+        $norm = ($rawPath -replace '\\', '/').ToLowerInvariant()
+        if ($norm -match '(?:^|/)(?:tools|hooks)/tests/') { continue }
+
+        $isSelfTestName = ([IO.Path]::GetFileName($rawPath)) -match '(?i)self-?test'
+        $isTempScript = $norm -match '(?:^|/)temp/'
+
+        if ($isSelfTestName) {
+            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running selftest script '$rawPath' directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+        }
+
+        if ($isTempScript) {
+            try {
+                $winPath = ConvertFrom-MsysPath $rawPath
+                $resolved = if ([IO.Path]::IsPathRooted($winPath)) {
+                    $winPath
+                }
+                elseif ($cwd) {
+                    [IO.Path]::GetFullPath($winPath, (ConvertFrom-MsysPath $cwd))
+                }
+                else {
+                    [IO.Path]::GetFullPath($winPath)
+                }
+                if ([IO.File]::Exists($resolved)) {
+                    $fi = [IO.FileInfo]::new($resolved)
+                    if ($fi.Length -le 524288) {
+                        $body = [IO.File]::ReadAllText($resolved)
+                        $noComments = [regex]::Replace($body, '(?m)^\s*#.*$', '')
+                        if ($noComments -match $reScriptGuiBody) {
+                            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): scratch script '$rawPath' loads WPF/WinForms or invokes a GUI SelfTest directly on the host desktop (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+                        }
+                    }
+                }
+            }
+            catch {
+                # Fail open on IO errors.
+            }
+        }
+    }
+}
+
+Allow

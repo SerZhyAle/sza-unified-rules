@@ -12,7 +12,10 @@
     The name of the scheduled task ('SZA weekly usage charts' by default).
 
 .PARAMETER DayOfWeek
-    Day of week for the weekly refresh ('Sunday' by default).
+    Day of week for the weekly refresh ('Sunday' by default). Ignored when -Daily is set.
+
+.PARAMETER Daily
+    Run daily at -At instead of once per week.
 
 .PARAMETER At
     Local clock time in HH:mm format ('09:30' by default).
@@ -44,6 +47,7 @@ param(
     [string] $TaskName = 'SZA weekly usage charts',
     [ValidateSet('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')]
     [string] $DayOfWeek = 'Sunday',
+    [switch] $Daily,
     [string] $At = '09:30',
     [string] $Out = '',
     [switch] $Uninstall,
@@ -93,7 +97,7 @@ if ($Uninstall) {
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $outArg = if (-not [string]::IsNullOrWhiteSpace($Out)) { " -Out `"$([IO.Path]::GetFullPath($Out))`"" } else { '' }
 $argument = "--headless `"$pwshExe`" -NoProfile -File `"$pqScript`" charts -NoOpen$outArg"
-$when = "weekly on $DayOfWeek at $At"
+$when = if ($Daily) { "daily at $At" } else { "weekly on $DayOfWeek at $At" }
 . (Join-Path $PSScriptRoot 'lib/paths.ps1')
 $workDir = Split-Path -Parent $pqScript
 try { $pqRoot = Get-PqRoot; if ([IO.Directory]::Exists($pqRoot)) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside pq.ps1' }
@@ -105,7 +109,7 @@ if ($DryRun) {
 
 try {
     $action = New-ScheduledTaskAction -Execute $conhost -Argument $argument -WorkingDirectory $workDir
-    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $DayOfWeek -At $At
+    $trigger = if ($Daily) { New-ScheduledTaskTrigger -Daily -At $At } else { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $DayOfWeek -At $At }
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
     $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force -Description `
         "Weekly read-only update of the PQ provider/model/project usage and status-change HTML charts."

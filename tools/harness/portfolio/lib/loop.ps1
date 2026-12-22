@@ -2029,6 +2029,8 @@ function Start-PqLoop {
             $utcDay = [DateTime]::UtcNow.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
             if ($utcDay -cne $archivedDay) {
                 $archivedDay = $utcDay
+                $flushed = Invoke-PqUsageFlush -Root $root -OncePerUtcDay
+                if ($flushed.ran -and -not $flushed.ok) { Write-Host "charts: pre-archive flush failed ($($flushed.reason))" }
                 $zipped = Invoke-PqLogArchive -Root $root
                 if ($zipped.files -gt 0) { Write-Host "log: archived $($zipped.files) event file(s) of $($zipped.days) day(s) older than 14 days into log\archive" }
             }

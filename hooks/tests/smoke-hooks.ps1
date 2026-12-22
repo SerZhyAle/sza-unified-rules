@@ -23,7 +23,7 @@ $repoRoot = Split-Path $hooksDir -Parent
 $failures = 0
 $cases = 0
 
-foreach ($f in @('guard-bash.ps1', 'guard-fire-and-forget.ps1', 'guard-uncapped-read.ps1',
+foreach ($f in @('guard-bash.ps1', 'guard-host-gui.ps1', 'guard-fire-and-forget.ps1', 'guard-uncapped-read.ps1',
                  'guard-rules-budget.ps1', 'on-user-prompt.ps1', 'session-start.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $hooksDir $f))) {
         Write-Error "smoke-hooks: $f is missing - cannot verify" -ErrorAction Continue
@@ -148,6 +148,15 @@ finally {
     $env:HOME = $savedHome
     Remove-Item -LiteralPath $fakeHome -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+Write-Host '--- guard-host-gui (canon TESTING_AND_QA.md section 4) ---'
+Invoke-Case 'host --selftest refused'           'guard-host-gui.ps1' (Bash-Payload '.\FileDo.exe --selftest') 2 -MustContain 'guard-host-gui'
+Invoke-Case 'build.ps1 -SelfTest refused'       'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -File build.ps1 -SelfTest') 2
+Invoke-Case 'inline WPF load refused'           'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [SelfTestSettings]::Run()"') 2
+Invoke-Case 'temp selftest script refused'      'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -File temp/FILEDO-0776/run-selftests.ps1') 2
+Invoke-Case 'windows-stage --selftest allowed'  'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -File tools/harness/devices/windows-stage.ps1 run -Base . -Push bin -Command ".\FileDo.exe --selftest"') 0
+Invoke-Case 'normal build.ps1 allowed'          'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -File build.ps1') 0
+Invoke-Case 'grep PresentationFramework allowed' 'guard-host-gui.ps1' (Bash-Payload 'grep -n PresentationFramework build.ps1') 0
 
 Write-Host '--- guard-fire-and-forget (canon AI_USAGE.md section 1) ---'
 # The allow cases carry the weight: a long job MUST still be able to background itself, or the guard

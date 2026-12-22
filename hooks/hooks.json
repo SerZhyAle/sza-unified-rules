@@ -47,6 +47,12 @@
           },
           {
             "type": "command",
+            "command": "input=$(cat); case \"$input\" in *--selftest*|*--self-test*|*-SelfTest*|*-selftest*|*/selftest*|*selftest*|*SelfTest*|*PresentationFramework*|*PresentationCore*|*System.Windows.Forms*|*ShowDialog*|*'Application]::Run'*|*'MessageBox]::Show'*|*temp/*.ps1*|*temp\\\\*.ps1*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-host-gui.ps1\" ;; esac",
+            "shell": "bash",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "input=$(cat); case \"$input\" in *'\"run_in_background\":true'*|*'\"run_in_background\": true'*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-fire-and-forget.ps1\" ;; esac",
             "shell": "bash",
             "timeout": 10
