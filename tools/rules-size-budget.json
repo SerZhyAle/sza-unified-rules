@@ -13,7 +13,7 @@
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"OWN_PROGRAMS_FIRST.md","bytes":18238,"date":"2026-12-17","reason":"CANONR-0523, owner request: section 8 - another of the owner's devices through the exchange server (command inventory, fetch-a-file and share-a-folder recipes, error loop); CANONR-0524: real device verb names in section 8 (+10 bytes)"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":32113,"date":"2026-12-19","reason":"CANONR-0555: name families[].operations[] in the carried-FileDO staging rule"},
-    {"file":"PROMOTION.md","bytes":30636,"date":"2026-12-14","reason":"CANONR-0437: update FossHub, MajorGeeks and Softpedia directory rows in §5 with 2026-12-13 live rules"},
+    {"file":"PROMOTION.md","bytes":31461,"date":"2026-12-22","reason":"CANONR-0665: storefront search-card lead and hero Slot 1 screenshot rules"},
     {"file":"README.md","bytes":15100,"date":"2026-12-13","reason":"CANONR-0427: add OWN_PROGRAMS_FIRST.md row to the document index"},
     {"file":"RELEASE_AND_DISTRIBUTION.md","bytes":41693,"date":"2026-12-20","reason":"CANONR-0602: owner order 2026-12-20 - run Windows desktop/GUI visual and UI checks on STAGING via windows-stage.ps1 as a blocking pre-tag release gate"},
     {"file":"REPOSITORY_LAYOUT.md","bytes":19591,"date":"2026-12-14","reason":"CANONR-0452: strict unified skeleton, dev/ local glue, $HOME/.sza/secrets vault, dist/ results, and temp lifecycle (REPO-LAYOUT 0.13)"},
@@ -22,7 +22,7 @@
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7726,"date":"2026-12-13","reason":"CANONR-0425: the daily report and the limits of an unattended console reader in §6"},
     {"file":"TESTING_AND_QA.md","bytes":37899,"date":"2026-12-21","reason":"CANONR-0609: mark borrowed-ticket citations invalid in §1 and forbid using the 5 s ceiling to skip fast static checks or configured compileCheck in §2"},
-    {"file":"UI_UX.md","bytes":20395,"date":"2026-12-12","reason":"CANONR-0405: a watch face carries its product's mark (PRODUCT-IDENTITY section 14)"},
+    {"file":"UI_UX.md","bytes":21112,"date":"2026-12-22","reason":"CANONR-0665: storefront search-card lead and hero Slot 1 screenshot rules"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"}
   ]
 }

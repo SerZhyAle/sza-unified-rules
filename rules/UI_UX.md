@@ -222,7 +222,14 @@ principles.
 - **A watch face shows whose it is.** It draws the product's mark on its default state, and its preview and icons are
   captured with that mark, so two products' faces are told apart while choosing (`PRODUCT-IDENTITY` section 14).
 - **A store screenshot is as honest as a help screenshot.** Taken by a script from the real build, in the listing's
-  language, regenerated, never edited; so the glyphs in it are the ones the build ships.
+  language, regenerated, never edited; so the glyphs in it are the ones the build ships. Slot 1 is the store
+  search-card thumbnail: it must show the product doing its primary job with realistic, populated demo content
+  filling the frame cleanly and legible at card scale (~360 px wide) - never an empty or unselected state,
+  welcome placeholder, generic settings/about dialog, or tiny window floating on a blank backdrop. Localized
+  screenshots match the listing's language in both UI chrome and visible sample content (unless cross-language
+  text is the demonstrated feature), with optional generator-composed localized captions from the listing source
+  (`PRODUCT-IDENTITY` rule 7) where a small or tray-based UI benefits from context. Inspect Slot 1 at card scale
+  in EN/RU/UK before submission.
 - **A help page shows the product and the glyphs.** Its title carries the product's picture, and an element that has a
   glyph shows that glyph beside its name.
 - **One approach, not one style, for every other picture.** Diagrams are kept as text source (Mermaid, DOT, PlantUML or

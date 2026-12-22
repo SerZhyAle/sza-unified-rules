@@ -20,7 +20,7 @@ $work = Join-Path $repo ('temp\CANONR-0367\usage-test-' + [guid]::NewGuid().ToSt
 $null = New-Item -ItemType Directory -Path $work -Force
 try {
     $snap = Read-PassPriceSnapshot
-    Check ($null -ne $snap -and $snap.priceAsOf -eq '2026-12-07') "multi-provider snapshot loaded (priceAsOf=$($snap.priceAsOf))"
+    Check ($null -ne $snap -and $snap.priceAsOf -match '^\d{4}-\d{2}-\d{2}$') "multi-provider snapshot loaded (priceAsOf=$($snap.priceAsOf))"
 
     # 1. Z.AI transcript without requestId: deduplicates by message.id, keeps max per field, complete=$false, priced.
     $zaiFile = Join-Path $work 'zai-msg.jsonl'
@@ -59,6 +59,8 @@ try {
 
     # 4. Multi-provider model-prices.json lookups.
     Check ((Get-PassModelRates $snap 'claude-opus-5-5-20261101').input -eq 4) 'Claude opus lookup'
+    Check ((Get-PassModelRates $snap 'claude-opus-5-6-20261221').input -eq 4 -and (Get-PassModelRates $snap 'claude-opus-5-6-20261221').cacheRead -eq 0.20) 'Claude opus 5.6 lookup'
+    Check ((Get-PassModelRates $snap 'claude-sonnet-5-6-20261221').input -eq 2 -and (Get-PassModelRates $snap 'claude-sonnet-5-6-20261221').cacheRead -eq 0.10) 'Claude sonnet 5.6 lookup'
     Check ((Get-PassModelRates $snap 'claude-haiku-5-5').long.input -eq 0.50) 'Claude haiku long-prompt lookup'
     Check ((Get-PassModelRates $snap 'gpt-6.2-sol').output -eq 10) 'Codex gpt-6.2-sol lookup'
     Check ((Get-PassModelRates $snap 'gpt-6.1-terra').cacheRead -eq 0.05) 'Codex gpt-6.1-terra lookup'

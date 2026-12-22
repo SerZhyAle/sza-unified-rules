@@ -280,6 +280,11 @@ questionnaire left a stray character in it; only a triple-click, Delete and a re
      device check; the dashboard stays at 10 of 11 setup tasks until then. The screenshot panel's file input accepts several files, but they
      land in upload-completion order, not in the order given: drag the thumbnails in the section to reorder (a left-click
      drag works), or upload one file per call.
+   - **Storefront card check:** apply the portfolio storefront card rules ([PROMOTION.md](../../../rules/PROMOTION.md) §2,
+     [UI_UX.md](../../../rules/UI_UX.md) §8) - the 80-char short description leads with verb + user outcome without
+     repeating the app title or naming `"Android"`, and the first phone/tablet/watch screenshots show the primary task
+     populated with realistic localized demo content (never empty states, welcome placeholders, or settings dialogs),
+     visually checked at card scale in EN/RU/UK before review.
 6. **Wear OS.** Test and release, the form factor chip, Manage form factors (Advanced settings, the Form factors tab), "Add
    form factor", Wear OS. The console then lists three steps: Wear OS screenshots for every listing, a Wear bundle on a
    testing track, and the opt-in to the Wear OS review policy (ONE-WAY: ask). The third step stays locked until the first two are done, so a

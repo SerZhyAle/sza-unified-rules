@@ -414,6 +414,49 @@ function Get-GeminiPassUsage {
     }
 }
 
+function Get-StorePassUsage {
+    <#
+        Token usage of one OpenCode (`gemini-plan`) or Muse Code (`muse`) child. Neither prints totals to bill from:
+        store_usage.py reads the CLI's own session store and matches the pass by its lease id, else by ticket,
+        repository and launch time. complete=false. $null when python is missing or no session matches: unknown,
+        never zero. A model without a list price has no cost.
+    #>
+    param(
+        [ValidateSet('opencode', 'muse')] [string] $Store,
+        [string] $TicketId,
+        [string] $RepoRoot,
+        [datetime] $Since,
+        [string] $SessionId = '',
+        $Snapshot = (Read-PassPriceSnapshot)
+    )
+    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $python) { return $null }
+    $epoch = [DateTimeOffset]::new($Since.ToUniversalTime()).ToUnixTimeSeconds()
+    $arguments = @((Join-Path $PSScriptRoot 'store_usage.py'), '--store', $Store, '--since', [string]$epoch)
+    if ($SessionId) { $arguments += @('--session', $SessionId) }
+    if ($TicketId) { $arguments += @('--ticket', $TicketId) }
+    if ($RepoRoot) { $arguments += @('--repo', $RepoRoot) }
+    $text = (& $python.Source @arguments 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($text)) { return $null }
+    try { $rec = $text | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
+    $usage = [ordered]@{
+        model      = [string](Get-PassJsonProperty $rec 'model')
+        input      = [int64](Get-PassJsonProperty $rec 'input')
+        output     = [int64](Get-PassJsonProperty $rec 'output')
+        cacheRead  = [int64](Get-PassJsonProperty $rec 'cacheRead')
+        cacheWrite = [int64](Get-PassJsonProperty $rec 'cacheWrite')
+        requests   = [int](Get-PassJsonProperty $rec 'requests')
+        complete   = $false
+        session    = [string](Get-PassJsonProperty $rec 'session')
+    }
+    $cost = Get-PassAggregateCost -Snapshot $Snapshot -Model $usage.model -InputTokens $usage.input -OutputTokens $usage.output -CacheRead $usage.cacheRead -CacheWrite $usage.cacheWrite
+    return [ordered]@{
+        usage     = $usage
+        costUsd   = $(if ($null -ne $cost) { [Math]::Round($cost, 4) } else { $null })
+        priceAsOf = $(if ($null -ne $cost) { [string]$Snapshot.priceAsOf } else { $null })
+    }
+}
+
 function Get-MistralPassUsage {
     <#
         Token usage of one Mistral Vibe ACP child, read from the `[vibe] USAGE {...}` footer emitted by

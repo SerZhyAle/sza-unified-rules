@@ -13,6 +13,7 @@ Partial Class MainForm
 
     Private _isRefreshing As Boolean = False
     Private _isCliBusy As Boolean = False
+    Private _isChartsBusy As Boolean = False
     Private _pauseToggleBusy As Boolean = False
     Private _boldRepos As Font
     Private _boldWorkers As Font
@@ -268,6 +269,7 @@ Partial Class MainForm
                                         End Try
                                     End Sub
         AddHandler btnReport.Click, AddressOf BtnReport_Click
+        AddHandler btnCharts.Click, AddressOf BtnCharts_Click
         AddHandler btnProblems.Click, AddressOf BtnProblems_Click
         AddHandler btnAnswer.Click, AddressOf BtnAnswer_Click
         AddHandler btnNewSpec.Click, Sub() ShowNewSpec(SelectedRepoKey())
@@ -351,6 +353,9 @@ Partial Class MainForm
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.L Then
             btnLimits.PerformClick()
+            e.Handled = True
+        ElseIf e.Control AndAlso e.KeyCode = Keys.G Then
+            btnCharts.PerformClick()
             e.Handled = True
         End If
     End Sub
@@ -1027,6 +1032,49 @@ Partial Class MainForm
         Using dlg As New FormReportView(ReportViewKind.DailyReport)
             dlg.ShowDialog(Me)
         End Using
+    End Sub
+
+    Private Async Sub BtnCharts_Click(sender As Object, e As EventArgs)
+        If _isChartsBusy Then Return
+        _isChartsBusy = True
+        btnCharts.Enabled = False
+        Try
+            LogConsole("Updating usage charts ('pq charts')..")
+            Dim res = Await PqCli.RunSilentAsync("charts", "-NoOpen", "-Json")
+            If IsDisposed Then Return
+            If Not res.Success Then
+                LogConsole($"Usage charts failed: {res.Message}")
+                Return
+            End If
+            Dim htmlPath = ""
+            Dim totalPasses = 0
+            Dim addedPasses = 0
+            Try
+                Using doc = System.Text.Json.JsonDocument.Parse(res.Output)
+                    Dim root = doc.RootElement
+                    Dim prop As System.Text.Json.JsonElement
+                    If root.TryGetProperty("htmlPath", prop) Then htmlPath = If(prop.GetString(), "")
+                    If root.TryGetProperty("totalPasses", prop) Then totalPasses = prop.GetInt32()
+                    If root.TryGetProperty("addedPasses", prop) Then addedPasses = prop.GetInt32()
+                End Using
+            Catch ex As Exception
+                LogConsole($"Usage charts output could not be parsed: {ex.Message}")
+                Return
+            End Try
+            If String.IsNullOrEmpty(htmlPath) Then
+                LogConsole("Usage charts did not return an HTML path.")
+                Return
+            End If
+            Dim openErr = PqCli.OpenFileWithDefaultApp(htmlPath)
+            If openErr IsNot Nothing Then
+                LogConsole($"Cannot open usage charts ({htmlPath}): {openErr}")
+            Else
+                LogConsole($"Opened usage charts: {htmlPath} ({totalPasses} passes, +{addedPasses} new)")
+            End If
+        Finally
+            _isChartsBusy = False
+            If Not IsDisposed Then btnCharts.Enabled = True
+        End Try
     End Sub
 
     Private Sub BtnProblems_Click(sender As Object, e As EventArgs)

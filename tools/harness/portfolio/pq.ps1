@@ -135,6 +135,10 @@
     pq compare [-By canon|plugin|registryHash|profileHash|agent|model|complexity|repo] [-Days <n>] [-Json]
                                                    the run rows of the window split by one field, with n, ok share and a
                                                    verdict between the last two values (better, worse, no evidence)
+    pq charts [-Days <n>] [-Out <file>] [-NoOpen] [-Rebuild] [-Json]
+                                                   update the incremental usage history and render an offline HTML
+                                                   dashboard of providers, models, projects, daily timeline, and
+                                                   status-change success
 
     start uses registry pollSeconds (60 by default); -PollSeconds overrides it. Each repository needs an
     explicit permissionMode, in its own record or inherited from the registry, before unattended work starts.
@@ -150,6 +154,7 @@ param(
     [string]$Verb,
     [string]$Target,
     [string]$Path,
+    [string]$Out,
     [string]$Key,
     [string]$PermissionMode,
     [int]$Slots = -1,
@@ -184,6 +189,7 @@ param(
     [switch]$Next,
     [switch]$Probe,
     [switch]$DryRun,
+    [switch]$Rebuild,
     [switch]$Help
 )
 
@@ -1751,6 +1757,27 @@ function Invoke-PqCompare {
     return 0
 }
 
+function Invoke-PqCharts {
+    $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\pq-usage-charts.py'))
+    if (-not [IO.File]::Exists($script)) {
+        Write-PqError 'ChartsMissing' "chart generator not found at $script"
+        return 2
+    }
+    $pyCmd = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $pyCmd) {
+        Write-PqError 'ChartsMissing' 'python executable not found on PATH'
+        return 2
+    }
+    $pyArgs = @($script, '--portfolio-root', (Get-PqRoot))
+    if ($Days -gt 0) { $pyArgs += @('--days', [string]$Days) }
+    if ($Out) { $pyArgs += @('--out', $Out) }
+    if ($Rebuild) { $pyArgs += '--rebuild' }
+    if ($Json) { $pyArgs += '--json' }
+    if (-not $NoOpen -and -not $Json) { $pyArgs += '--open' }
+    & $pyCmd.Source @pyArgs
+    return $LASTEXITCODE
+}
+
 # ---- router ----
 
 # Every verb of the INDEX code map; $null marks a verb whose handler a later phase adds.
@@ -1760,7 +1787,7 @@ $verbs = [ordered]@{
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
     rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
-    report = { Invoke-PqReport }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
+    report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }
     brief = { . (Join-Path $lib 'brief.ps1'); Invoke-PqBrief }
 }

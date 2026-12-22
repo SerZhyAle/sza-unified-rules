@@ -1155,7 +1155,7 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
         'anthropic' {
             $rec = [ordered]@{
                 name = 'claude'; command = 'claude'
-                argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}')
+                argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}', '--effort', '{effort}')
                 headlessMatch = '(?i)\bclaude(\.exe)?\s.*(-p|--print)\b'; promptForm = 'slash'
                 modelByComplexity = [ordered]@{ light = 'haiku'; medium = 'sonnet'; hard = 'opus' }
                 maxParallel = 5; contractFile = 'CLAUDE.md'
@@ -1167,7 +1167,7 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             # environment or ~/.claude/settings.json, where the key would override the subscription sign-in of every session
             # (and interactive Claude Code is not covered by the credits). A named model, not modelByComplexity, because the
             # record is not the subscription's `claude` (rule 42); the routes follow the owner's ladder of `claude` (Sonnet
-            # to grade 59, Opus above, effort by grade) up to the ceiling 100 - a ceiling of 5 sent every hard ticket past
+            # to grade 69, Opus above, effort by grade) up to the ceiling 100 - a ceiling of 5 sent every hard ticket past
             # this provider to the next one of the order even when it stood first (owner, 2026-11-23). The workspace's monthly
             # spend limit is what bounds the spend, not the ceiling. Credits do not roll over, so a balance that ends is
             # polled every six hours instead of every thirty minutes: the next credit arrives with the plan's billing date.
@@ -1185,9 +1185,8 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 limitDetector = [ordered]@{ kind = 'transcript'; pattern = '(?i)credit balance (is )?too low|insufficient (credit|balance)|reached your specified workspace API usage limits?'; status = 'unproven' }
                 routes = @(
                     [ordered]@{ max = 29; model = 'sonnet'; effort = 'low' }
-                    [ordered]@{ max = 49; model = 'sonnet'; effort = 'medium' }
-                    [ordered]@{ max = 59; model = 'sonnet'; effort = 'high' }
-                    [ordered]@{ max = 69; model = 'opus'; effort = 'low' }
+                    [ordered]@{ max = 54; model = 'sonnet'; effort = 'medium' }
+                    [ordered]@{ max = 69; model = 'sonnet'; effort = 'high' }
                     [ordered]@{ max = 79; model = 'opus'; effort = 'medium' }
                     [ordered]@{ max = 89; model = 'opus'; effort = 'xhigh' }
                     [ordered]@{ max = 100; model = 'opus'; effort = 'max' }

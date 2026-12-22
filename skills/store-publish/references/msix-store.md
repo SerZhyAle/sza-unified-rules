@@ -149,6 +149,14 @@ are written **per listing language** - Store search matches literally, and nobod
 a Hindi or Arabic query box. The forbidden list must therefore carry non-Latin transliterations of the banned
 terms, because a Latin-only list cannot guard non-English sets.
 
+**Search-card lead (measured 2026-12-22).** Microsoft Store search results render `DesktopScreenshot1` plus the
+first ~110-130 characters of `Description` (not `ShortDescription`). Open `Description` directly with verb +
+user outcome so the card reads cleanly before truncation; do not repeat `Title` at the start, do not open with
+a translated product name that disagrees with `Title`, omit `"Windows"` / `"for Windows"` / `"для Windows"`
+from the opening sentence, keep house style (`..` never `...` or `....`, plain hyphen `-`), and verify every
+declared Store language column (at minimum EN/RU/UK) actually holds translated copy rather than falling back to
+English (for example, a missing `uk` listing shows `en-us` in Ukrainian Store search).
+
 ## Partner Center listing CSV - export-then-merge
 
 You **cannot** upload a hand-authored listing CSV. Partner Center's `ID` values are account-specific and
@@ -259,9 +267,15 @@ published version anyway. When the machine channel is configured, the same gates
 the preflight; the commit itself stays the owner's act.
 
 **Listing materials**: privacy policy URL (required when the app touches keyboard, clipboard, or personal
-data); at least one screenshot, PNG >= 1366x768 - real in-app captures beat composed marketing cards for a
-media app; Store logos optional (the Store falls back to package logos) but box art improves the page;
-Description; Product features; the `runFullTrust` justification.
+data); `DesktopScreenshot1` is the search-card thumbnail: PNG >= 1366x768 filling the 16:9 frame with the
+product doing its primary job on populated, realistic demo data, high contrast and legible when downscaled to
+~360 px wide. Never put an empty initial state, unselected welcome pane, Settings checkboxes dialog, or tiny
+window on a blank backdrop in Slot 1. Localized screenshots must localize visible demo content as well as UI
+chrome (unless cross-language text is what the feature demonstrates). Real in-app captures are the default; for
+small or tray-based utilities, a generator-composed clean localized caption strip from the listing source is
+permitted (`PRODUCT-IDENTITY` rule 7). Visually inspect EN/RU/UK Slot 1 full-size and at ~360 px card scale
+before upload. Store logos are optional (the Store falls back to package logos) but box art improves the page;
+also prepare Description, Product features, and the `runFullTrust` justification.
 
 ## Age rating
 

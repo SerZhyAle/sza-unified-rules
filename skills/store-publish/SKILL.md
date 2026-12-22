@@ -80,6 +80,11 @@ Print a visible verdict; refuse to proceed on red, never merely warn.
    the listing or console holds them -
    `pwsh -NoProfile -File <root>/tools/Store-Url-Preflight.ps1 <url>.. [-PagesRepo <owner/site>]`
    ([Store-Url-Preflight.ps1](../../tools/Store-Url-Preflight.ps1); winget: `Winget-Preflight.ps1`, Leg 2).
+5. **Storefront card check** ([PROMOTION.md](../../rules/PROMOTION.md) §2, [UI_UX.md](../../rules/UI_UX.md) §8) -
+   verify in EN/RU/UK (and every shipped language) that the opening ~110-130 chars of the store description
+   (Play: 80-char short description) lead with task + outcome with no title repeat, platform name, English fallback,
+   or stray `...`, and inspect Slot 1 screenshots both full-size and downscaled to ~360 px search-card width
+   (populated primary job, localized sample content, never empty/welcome/settings).
 
 ---
 

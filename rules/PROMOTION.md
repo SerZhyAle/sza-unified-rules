@@ -127,17 +127,25 @@ The per-product owner decision for FMS_Win is recorded in
 | README first paragraph | the tagline plus who it is for | - |
 | Site `<title>` / H1 / meta description | "Name - category for platform" / the job / tagline + value | DOCUMENTATION_CONCEPT §3 |
 | winget | `ShortDescription` says what it does; `Tags` = category, synonyms, platform; `Moniker` = the most typed term | 3-256 chars; at most 16 tags |
-| Microsoft Store | description opens with the value; features = the attributes | features 20 x 200; search terms at most 7 |
+| Microsoft Store | opening 110-130 chars of Description act as the search-card lead (verb + outcome, standalone); features = the attributes | features 20 x 200; search terms at most 7 |
 | Google Play | title = name plus at most a category word; short description = tagline + value | title 30, short 80, full 4000 |
 | Per-locale search terms | researched per locale, never translated literally | same limits per locale |
 
 **A store's own listing never names that store's platform; every surface outside the store does.** The
-listing title carries no platform suffix - no "for Windows" on the Microsoft Store page, no "for Android"
-on the Play listing: the user is already inside that platform's store, the title space is short, and the
-store's review dislikes the redundant tag (owner, 2026-10-14). Outside the store's own page - site, README,
-GitHub, directories, sibling channels - the platform is named, as the site `<title>` row above already
-carries. A product that runs on more than one form factor also keeps "mobile" out of its public name: the
-same product reaches a VR headset and a TV, so the word understates the reach.
+listing title and the opening search-card lead of the description carry no platform suffix - no "for Windows"
+on the Microsoft Store page, no "for Android" on the Play listing: the user is already inside that platform's
+store, the card space is short, and the store's review dislikes the redundant tag (owner, 2026-10-14). Outside
+the store's own page - site, README, GitHub, directories, sibling channels - the platform is named, as the site
+`<title>` row above already carries. A product that runs on more than one form factor also keeps "mobile" out of
+its public name: the same product reaches a VR headset and a TV, so the word understates the reach.
+
+**Storefront search-card lead.** Store search cards truncate the description after the opening ~110-130
+characters (80 characters for Play's short description). Start directly with a task verb and concrete user
+outcome so the snippet stands alone before cutoff. Never open by repeating the product title printed right
+above the card, never introduce a translated product name that differs from the store title, never spend the
+lead on packaging boilerplate ("independent app", "utility suite"), apply house style (`..`, plain hyphen `-`,
+Russian `ё`), and verify every shipped store language carries translated text rather than an English fallback.
+Channel mechanics live in the `store-publish` skill references.
 
 **Keyword research without paid tools:** search-engine autocomplete (clean profile, locale set), store and
 `winget search` suggestions, competitor listings for their *generic* terms, GitHub topic pages for the spelling

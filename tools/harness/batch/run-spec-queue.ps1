@@ -2700,6 +2700,16 @@ while ($true) {
                 $geminiSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
                 $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $geminiSessionId
             }
+            # OpenCode (gemini-plan) and Muse Code keep the counts in their own session store only.
+            if ($null -eq $passUsage) {
+                $store = if ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'opencode') { 'opencode' }
+                elseif ([string]$logBody -match '(?m)^\[muse\] ') { 'muse' }
+                else { '' }
+                if ($store) {
+                    $storeSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
+                    $passUsage = Get-StorePassUsage -Store $store -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $storeSessionId
+                }
+            }
         } catch {
             $passUsage = $null
         }

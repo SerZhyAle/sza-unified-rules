@@ -632,7 +632,7 @@ function Get-PqRegistryWithDefaults($Document) {
     if (-not (Test-PqHasKey $r 'agents')) {
         $claude = [pscustomobject][ordered]@{
             name = 'claude'; command = 'claude'
-            argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}')
+            argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}', '--effort', '{effort}')
             headlessMatch = '(?i)\bclaude(\.exe)?\s.*(-p|--print)\b'; promptForm = 'slash'
             modelByComplexity = [pscustomobject][ordered]@{ light = 'haiku'; medium = 'sonnet'; hard = 'opus' }
             maxParallel = 5; levels = @('light', 'medium', 'hard'); contractFile = 'CLAUDE.md'; identityVar = 'SZA_AGENT_ID'

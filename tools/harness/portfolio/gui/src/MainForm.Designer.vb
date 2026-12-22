@@ -15,6 +15,7 @@ Partial Class MainForm
     Friend btnPause As Button
     Friend btnResume As Button
     Friend btnReport As Button
+    Friend btnCharts As Button
     Friend btnProblems As Button
     Friend btnAnswer As Button
     Friend btnNewSpec As Button
@@ -97,6 +98,7 @@ Partial Class MainForm
         Me.btnPause = New Button()
         Me.btnResume = New Button()
         Me.btnReport = New Button()
+        Me.btnCharts = New Button()
         Me.btnProblems = New Button()
         Me.btnAnswer = New Button()
         Me.btnNewSpec = New Button()
@@ -241,6 +243,13 @@ Partial Class MainForm
         Me.btnReport.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnReport, "Opens the daily activity report window (passes, outcomes, cost estimate, and findings)")
 
+        Me.btnCharts.Name = "btnCharts"
+        Me.btnCharts.Text = "📈 &Charts"
+        Me.btnCharts.Size = New Size(95, 36)
+        Me.btnCharts.AccessibleName = "Usage and Success Charts"
+        Me.btnCharts.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnCharts, "Updates and opens the interactive HTML charts of providers, models, projects, daily timeline, and status-change success ('pq charts') (Ctrl+G)")
+
         Me.btnProblems.Name = "btnProblems"
         Me.btnProblems.Text = "⚠ Problems"
         Me.btnProblems.Size = New Size(100, 36)
@@ -310,7 +319,7 @@ Partial Class MainForm
         Me.btnAbout.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnAbout, "What this panel is, its version, its author and its documentation")
 
-        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartOne, Me.btnStartDrain, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnReport, Me.btnProblems, Me.btnAnswer, Me.btnNewSpec, Me.btnDoctor, Me.btnGuide, Me.btnRegister, Me.btnProviders, Me.btnLimits, Me.btnAbout})
+        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartOne, Me.btnStartDrain, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnReport, Me.btnCharts, Me.btnProblems, Me.btnAnswer, Me.btnNewSpec, Me.btnDoctor, Me.btnGuide, Me.btnRegister, Me.btnProviders, Me.btnLimits, Me.btnAbout})
 
         ' --- pnlBanner ---
         Me.pnlBanner.Name = "pnlBanner"
@@ -700,6 +709,7 @@ Partial Class MainForm
         Me.btnPause.TabIndex = 4
         Me.btnResume.TabIndex = 4
         Me.btnReport.TabIndex = 4
+        Me.btnCharts.TabIndex = 4
         Me.btnProblems.TabIndex = 4
         Me.btnAnswer.TabIndex = 4
         Me.btnNewSpec.TabIndex = 5
