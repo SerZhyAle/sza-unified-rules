@@ -15,10 +15,13 @@ param(
     # than after it: without a note channel here the gate would not refuse a bad write, it
     # would silently remove this script's ability to set any Block* status at all.
     [Parameter(ParameterSetName = 'Uniform')]
+    [Alias('Note')]
     [string] $StatusNote = $null,
     [Parameter(ParameterSetName = 'BatchFile', Mandatory)][string] $BatchFile,
     [Parameter(ParameterSetName = 'BatchJson', Mandatory)][string] $BatchJson
 )
+
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
@@ -353,11 +356,11 @@ if ($PSCmdlet.ParameterSetName -in @('BatchFile', 'BatchJson')) {
         try {
             & {
                 Set-StrictMode -Off
-                if (-not (Get-Command New-AgentChatMessage -ErrorAction Ignore)) {
+                if (-not (Test-SzaFunction New-AgentChatMessage)) {
                     $lockLib = Get-SzaHarnessScript 'locks/agent-lock.ps1'
                     if (Test-Path -LiteralPath $lockLib) { . $lockLib }
                 }
-                if (Get-Command New-AgentChatMessage -ErrorAction Ignore) {
+                if (Test-SzaFunction New-AgentChatMessage) {
                     foreach ($cn in $chatNotes) {
                         $null = New-AgentChatMessage -Kind status -Ticket $cn.id -Note ("{0} -> {1}" -f $cn.from, $cn.to)
                     }

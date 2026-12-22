@@ -284,6 +284,8 @@ $Script:SzaProfileDefaults = [ordered]@{
         # a profile that omits the key reads as - and the pass says so in its note instead of running
         # or inventing one. Declared by each repository; it authorizes no other run above 5 s.
         compileCheck    = ''
+        # Rule 22 (CANONR-0688): why a repository with compiled sources declares no compileCheck.
+        compileCheckSkipReason = ''
     }
     inventory   = [ordered]@{
         dimensionName        = 'dimensions'

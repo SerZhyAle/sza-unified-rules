@@ -426,7 +426,7 @@ try {
         $r = Read-PqRegistry
         Assert-That $r.ok "a minimal registry did not read clean: $((Get-Names $r.errors) -join ', ')"
         $g = $r.registry
-        Assert-That ($g.maxWorkers -eq 5 -and $g.autoEnable -eq $true -and $g.pollSeconds -eq 60 -and $g.robotDraftCap -eq 20) "top defaults maxWorkers $($g.maxWorkers) autoEnable $($g.autoEnable) pollSeconds $($g.pollSeconds) robotDraftCap $($g.robotDraftCap)"
+        Assert-That ($g.maxWorkers -eq 8 -and $g.autoEnable -eq $true -and $g.pollSeconds -eq 60 -and $g.robotDraftCap -eq 20) "top defaults maxWorkers $($g.maxWorkers) autoEnable $($g.autoEnable) pollSeconds $($g.pollSeconds) robotDraftCap $($g.robotDraftCap)"
         Assert-That ($g.fill -ceq 'depth' -and $g.occupiedMinutes -eq 10) "fill $($g.fill) occupiedMinutes $($g.occupiedMinutes)"
         Assert-That ($g.resources.build -eq 3 -and $g.resources.emulator -eq 1) "resources build $($g.resources.build) emulator $($g.resources.emulator)"
         Assert-That (@($g.agents).Count -eq 1 -and $g.agents[0].name -ceq 'claude' -and $null -ne $g.agents[0].modelByComplexity) 'no built-in claude record with modelByComplexity'

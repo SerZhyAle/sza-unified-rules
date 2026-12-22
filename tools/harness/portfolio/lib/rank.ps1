@@ -59,6 +59,7 @@
 #                 notWalked; then the queue rows of a repository that offers nothing (state skipped, why the skip's) and
 #                 the rows under hold (state held)
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 function Get-PqRankValue($Object, [string]$Name, $Default = $null) {
     if ($null -eq $Object) { return $Default }
     if ($Object -is [Collections.IDictionary]) { if ($Object.Contains($Name)) { return $Object[$Name] } else { return $Default } }
@@ -224,7 +225,7 @@ function Get-PqRank {
         $namedRepo = $nt.repo
         $namedId = $nt.id
         # TASK-FLOW 0.37: a named start by an old id runs the ticket that carries it (CANONR-0195 G3).
-        if (Get-Command Resolve-PqCurrentTicketId -ErrorAction SilentlyContinue) {
+        if (Test-SzaFunction Resolve-PqCurrentTicketId) {
             $namedId = Resolve-PqCurrentTicketId -Registry $Registry -Repo $namedRepo -Id $namedId
         }
     }
@@ -234,7 +235,7 @@ function Get-PqRank {
     $namedWhy = $null
     $sw = [Diagnostics.Stopwatch]::StartNew()
     if (-not $Fill) { $Fill = [string](Get-PqRankValue $Registry 'fill' 'depth') }
-    if ($Slots -lt 0) { $Slots = [int](Get-PqRankValue $Registry 'maxWorkers' 5) }
+    if ($Slots -lt 0) { $Slots = [int](Get-PqRankValue $Registry 'maxWorkers' 8) }
     if (-not $Order) { $Order = if ([string](Get-PqRankValue $Registry 'queueOrder' 'rank') -ceq 'list') { 'list' } else { 'rank' } }
     # Section 44 items B and C: under list the file's rows are the walk and fill is not read (reported 'list').
     $listMode = ($Order -ceq 'list' -and -not $namedMode)

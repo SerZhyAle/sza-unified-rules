@@ -24,20 +24,24 @@
 #   Get-DeviceLeaseDir                   <portfolio root>\devices (never creates it)
 #   Test-DeviceLeaseId <key>             a plain name: letters, digits, . _ : -, at most 96, first character alphanumeric
 #   Split-DeviceLeaseIds <string[]>      each element split on , and ;, trimmed, de-duplicated, order kept
-#   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>] [-OwnerSessionId <id>]
+#   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>] [-OwnerSessionId <id>] [-Holder <label>]
 #       -> @{ Exit; Outcome; Text; Data }   Exit 0 done, 1 error, 3 claim lost, 4 release refused.
 #          Claim takes every key or none; with -Any it takes the first key that is free. Release is owner-checked;
-#          with -All it releases every lease of this session, or with -OwnerSessionId every lease of that finished
-#          session with no liveness check (the queue runner's finally block, after the child exited). List is the
-#          keys of the live leases; Status is who holds what (both filter to -Id/-Node when passed); Sweep drops
+#          with -All it releases every lease of this session and holder, or with -OwnerSessionId every lease of that
+#          finished session with no liveness check (the queue runner's finally block, after the child exited). List is
+#          the keys of the live leases; Status is who holds what (both filter to -Id/-Node when passed); Sweep drops
 #          the stale ones (every other verb sweeps first), including leases whose owner process is gone once the
 #          dead-owner grace below passes.
+#
+# A HOLDER is an optional label inside one session (-Holder, else SZA_DEVICE_HOLDER), for subagents that share the
+# session id and must not share a target. Ownership is (session, holder); no label is the holder ''.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
 . (Get-SzaHarnessScript 'portfolio/lib/paths.ps1')
 
 $script:DeviceLeaseIdPattern = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$'
+$script:DeviceHolderPattern = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'
 
 # Backstop for leases whose owner process is gone (CANONR-0643): such a lease is dropped once nothing fresh
 # has been seen for this long, instead of riding the full Device SessionStaleMinutes clock. Ten minutes is
@@ -62,6 +66,26 @@ function Split-DeviceLeaseIds([string[]]$Id) {
         }
     }
     return $out.ToArray()
+}
+
+# The caller's label: the one passed, else SZA_DEVICE_HOLDER, else '' (unlabeled).
+function Resolve-DeviceLeaseHolder([string]$Holder) {
+    if ($Holder) { return $Holder }
+    return [string]$env:SZA_DEVICE_HOLDER
+}
+
+function Test-DeviceLeaseHolder([string]$Holder) { return ($Holder -eq '' -or $Holder -cmatch $script:DeviceHolderPattern) }
+
+# The label a lease was claimed under; a lease written without the field is unlabeled.
+function Get-DeviceLeaseHolderLabel($Lease) {
+    $prop = $Lease.PSObject.Properties['holder']
+    if ($null -eq $prop) { return '' }
+    return [string]$prop.Value
+}
+
+# Ownership is (session, holder); the label compares without case.
+function Test-DeviceLeaseOwner($Lease, [string]$SessionId, [string]$Holder) {
+    return ([string]$Lease.sessionId -eq $SessionId -and (Get-DeviceLeaseHolderLabel $Lease) -eq $Holder)
 }
 
 function Get-DeviceLeaseProject {
@@ -100,14 +124,18 @@ function Get-DeviceLeaseSeenMinutes($Lease) {
     return [math]::Round(((Get-Date) - $seen).TotalMinutes, 1)
 }
 
-function Format-DeviceLeaseHolder($Lease) {
+# -CallerSessionId makes an unlabeled lease of the caller's own session say so, since its session id alone reads as
+# the caller itself.
+function Format-DeviceLeaseHolder($Lease, [string]$CallerSessionId = '') {
     $session = [string]$Lease.sessionId
     if ($session.Length -gt 8) { $session = $session.Substring(0, 8) }
     $project = [string]$Lease.project
     if (-not $project) { $project = 'unknown project' }
     $seen = Get-DeviceLeaseSeenMinutes $Lease
     $when = if ($null -ne $seen) { "seen $seen min ago" } else { 'last activity unknown' }
-    return ("session {0} of {1} on {2}, {3}, reason '{4}'" -f $session, $project, $Lease.host, $when, $Lease.reason)
+    $label = Get-DeviceLeaseHolderLabel $Lease
+    $who = if ($label) { ", holder '$label'" } elseif ([string]$Lease.sessionId -eq $CallerSessionId) { ', no holder label' } else { '' }
+    return ("session {0} of {1} on {2}{3}, {4}, reason '{5}'" -f $session, $project, $Lease.host, $who, $when, $Lease.reason)
 }
 
 # True when the lease names a numeric owner pid that is no longer that owner: no such process runs, or a
@@ -189,7 +217,8 @@ function Invoke-DeviceLeaseSweep {
     return @($removed)
 }
 
-function Get-DeviceLeases {
+function Get-DeviceLeases([string]$Holder = '') {
+    $Holder = Resolve-DeviceLeaseHolder $Holder
     $dir = Get-DeviceLeaseDir
     $out = [Collections.Generic.List[object]]::new()
     if (-not [IO.Directory]::Exists($dir)) { return @() }
@@ -209,19 +238,21 @@ function Get-DeviceLeases {
                 ageMinutes      = [math]::Round((Get-DeviceLeaseAgeMinutes $lease), 1)
                 lastSeenMinutes = (Get-DeviceLeaseSeenMinutes $lease)
                 liveness        = $liveness
-                mine            = ($liveness -eq 'self')
+                holder          = (Get-DeviceLeaseHolderLabel $lease)
+                mine            = ($liveness -eq 'self' -and (Get-DeviceLeaseHolderLabel $lease) -eq $Holder)
             })
     }
     return @($out | Sort-Object id)
 }
 
-function Write-DeviceLeaseFile([string]$Path, [string]$Id, [string]$SessionId, [string]$Reason, [string]$Project) {
+function Write-DeviceLeaseFile([string]$Path, [string]$Id, [string]$SessionId, [string]$Reason, [string]$Project, [string]$Holder) {
     # The transcript path is looked up before the file is opened, so the empty file a reader could catch lives for
     # microseconds, not for the length of a directory scan.
     $payload = [ordered]@{
         schema         = 1
         id             = $Id
         sessionId      = $SessionId
+        holder         = $Holder
         project        = $Project
         host           = $env:COMPUTERNAME
         pid            = $PID
@@ -238,14 +269,14 @@ function Write-DeviceLeaseFile([string]$Path, [string]$Id, [string]$SessionId, [
     try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
 }
 
-# Every verb a session runs refreshes the leases it owns, so a session that is plainly active is never judged gone.
-# Write-then-rename, best effort: a missed refresh costs a delay, never a stuck target.
-function Update-DeviceLeaseHeartbeat([string]$SessionId) {
+# Every verb a session runs refreshes the leases its holder owns, so a holder that is plainly active is never judged
+# gone. Write-then-rename, best effort: a missed refresh costs a delay, never a stuck target.
+function Update-DeviceLeaseHeartbeat([string]$SessionId, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
     if (-not [IO.Directory]::Exists($dir)) { return }
     foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
         $lease = Read-DeviceLease $file.FullName
-        if ($null -eq $lease -or [string]$lease.sessionId -ne $SessionId) { continue }
+        if ($null -eq $lease -or -not (Test-DeviceLeaseOwner $lease $SessionId $Holder)) { continue }
         try {
             $lease | Add-Member -NotePropertyName 'lastSeenAt' -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
             $staging = "$($file.FullName).tmp-$PID"
@@ -257,16 +288,16 @@ function Update-DeviceLeaseHeartbeat([string]$SessionId) {
 }
 
 # One key: claimed, already-mine, or lost (with the holder's record).
-function Request-DeviceLease([string]$Id, [string]$SessionId, [string]$Reason, [string]$Project) {
+function Request-DeviceLease([string]$Id, [string]$SessionId, [string]$Reason, [string]$Project, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
     if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
     $path = Get-DeviceLeasePath $Id
     if ([IO.File]::Exists($path)) {
         $existing = Read-DeviceLease $path
-        if ($null -ne $existing -and [string]$existing.sessionId -eq $SessionId) { return @{ state = 'already-mine'; id = $Id; holder = $existing } }
+        if ($null -ne $existing -and (Test-DeviceLeaseOwner $existing $SessionId $Holder)) { return @{ state = 'already-mine'; id = $Id; holder = $existing } }
     }
     try {
-        Write-DeviceLeaseFile -Path $path -Id $Id -SessionId $SessionId -Reason $Reason -Project $Project
+        Write-DeviceLeaseFile -Path $path -Id $Id -SessionId $SessionId -Reason $Reason -Project $Project -Holder $Holder
         return @{ state = 'claimed'; id = $Id; holder = $null }
     }
     catch [IO.IOException] {
@@ -376,10 +407,15 @@ function Invoke-DeviceLease {
         [string]$Reason = 'device-lease',
         # Named OwnerSessionId, not SessionId: PowerShell variables are case-insensitive and $sessionId
         # below is the caller, so a -SessionId parameter would be overwritten by the caller's own id.
-        [string]$OwnerSessionId = ''
+        [string]$OwnerSessionId = '',
+        [string]$Holder = ''
     )
     if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId) -and ($Verb -ne 'Release' -or -not $All)) {
         return (New-DeviceLeaseResult 1 'bad-session' 'device-lease: -OwnerSessionId needs -Verb Release -All.' $null)
+    }
+    $Holder = Resolve-DeviceLeaseHolder $Holder
+    if (-not (Test-DeviceLeaseHolder $Holder)) {
+        return (New-DeviceLeaseResult 1 'bad-holder' "device-lease: holder '$Holder' is not a plain label (letters, digits and . _ : -, at most 64)." $null)
     }
     $resolvedNodes = Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node
     if (-not $resolvedNodes.ok) {
@@ -392,7 +428,7 @@ function Invoke-DeviceLease {
         }
     }
     $sessionId = Get-AgentSessionId
-    Update-DeviceLeaseHeartbeat -SessionId $sessionId
+    Update-DeviceLeaseHeartbeat -SessionId $sessionId -Holder $Holder
 
     switch ($Verb) {
         'Claim' {
@@ -402,7 +438,7 @@ function Invoke-DeviceLease {
             $lost = [Collections.Generic.List[object]]::new()
             if ($Any) {
                 foreach ($key in $ids) {
-                    $r = Request-DeviceLease $key $sessionId $Reason $project
+                    $r = Request-DeviceLease $key $sessionId $Reason $project $Holder
                     if ($r.state -ne 'lost') {
                         $outcome = if ($r.state -eq 'claimed') { 'claimed' } else { 'already-mine' }
                         $verbText = if ($r.state -eq 'claimed') { 'claimed' } else { 'already held by this session' }
@@ -414,7 +450,7 @@ function Invoke-DeviceLease {
             else {
                 $took = [Collections.Generic.List[string]]::new()
                 foreach ($key in $ids) {
-                    $r = Request-DeviceLease $key $sessionId $Reason $project
+                    $r = Request-DeviceLease $key $sessionId $Reason $project $Holder
                     if ($r.state -eq 'lost') { $lost.Add($r); break }
                     if ($r.state -eq 'claimed') { $took.Add($key) }
                 }
@@ -427,12 +463,13 @@ function Invoke-DeviceLease {
                 foreach ($key in $took) { Remove-Item -LiteralPath (Get-DeviceLeasePath $key) -Force -ErrorAction SilentlyContinue }
             }
             $first = $lost[0]
-            $holderText = if ($null -ne $first.holder) { Format-DeviceLeaseHolder $first.holder } else { 'a session that could not be read' }
+            $holderText = if ($null -ne $first.holder) { Format-DeviceLeaseHolder $first.holder $sessionId } else { 'a session that could not be read' }
             $names = ($lost | ForEach-Object { $_.id }) -join ', '
             $text = "device-lease: $names held by $holderText. Take a different target or defer the device stage; do not wait for it and do not touch it."
             $heldBy = if ($null -ne $first.holder) { [string]$first.holder.sessionId } else { 'unknown' }
             $heldProject = if ($null -ne $first.holder) { [string]$first.holder.project } else { '' }
-            return (New-DeviceLeaseResult 3 'claim-lost' $text ([pscustomobject]@{ outcome = 'claim-lost'; id = $first.id; ids = @($lost | ForEach-Object { $_.id }); heldBy = $heldBy; project = $heldProject }))
+            $heldLabel = if ($null -ne $first.holder) { Get-DeviceLeaseHolderLabel $first.holder } else { '' }
+            return (New-DeviceLeaseResult 3 'claim-lost' $text ([pscustomobject]@{ outcome = 'claim-lost'; id = $first.id; ids = @($lost | ForEach-Object { $_.id }); heldBy = $heldBy; project = $heldProject; heldByHolder = $heldLabel }))
         }
         'Release' {
             if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId)) {
@@ -443,30 +480,47 @@ function Invoke-DeviceLease {
                 return (New-DeviceLeaseResult 0 $forced $text $data)
             }
             if ($All) {
-                $mine = @(Get-DeviceLeases | Where-Object { $_.mine } | ForEach-Object { $_.id })
+                $mine = @(Get-DeviceLeases -Holder $Holder | Where-Object { $_.mine } | ForEach-Object { $_.id })
                 $ids = @($ids + $mine)
             }
             if ($ids.Count -eq 0) {
-                if ($All) { return (New-DeviceLeaseResult 0 'absent' 'device-lease: this session holds no lease.' ([pscustomobject]@{ outcome = 'absent'; released = @(); refused = @() })) }
+                $whose = if ($Holder) { "holder '$Holder' of this session" } else { 'this session' }
+                if ($All) { return (New-DeviceLeaseResult 0 'absent' "device-lease: $whose holds no lease." ([pscustomobject]@{ outcome = 'absent'; released = @(); refused = @() })) }
                 return (New-DeviceLeaseResult 1 'no-id' 'device-lease: -Id or -All is required for Release.' $null)
             }
             $timings = Get-AgentLockTimings -Name Device
             $released = [Collections.Generic.List[string]]::new()
             $refused = [Collections.Generic.List[string]]::new()
             $absent = [Collections.Generic.List[string]]::new()
+            # Keys this session holds under another label, with that label.
+            $sibling = [Collections.Generic.List[string]]::new()
+            $siblingLabels = [Collections.Generic.List[string]]::new()
             foreach ($key in $ids) {
                 $path = Get-DeviceLeasePath $key
                 if (-not [IO.File]::Exists($path)) { $absent.Add($key); continue }
                 $lease = Read-DeviceLease $path
                 $liveness = if ($null -ne $lease) { Get-DeviceLeaseLiveness $lease $timings.SessionStaleMinutes } else { 'foreign-stale' }
                 if ($liveness -eq 'foreign-live') { $refused.Add($key); continue }
+                if ($null -ne $lease -and [string]$lease.sessionId -eq $sessionId -and -not (Test-DeviceLeaseOwner $lease $sessionId $Holder)) {
+                    $label = Get-DeviceLeaseHolderLabel $lease
+                    $sibling.Add($key)
+                    $siblingLabels.Add($label)
+                    continue
+                }
                 Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
                 $released.Add($key)
             }
-            $data = [pscustomobject]@{ outcome = ''; released = @($released); refused = @($refused); absent = @($absent) }
-            if ($refused.Count -gt 0) {
+            $data = [pscustomobject]@{ outcome = ''; released = @($released); refused = @(@($refused) + @($sibling)); absent = @($absent) }
+            if ($refused.Count + $sibling.Count -gt 0) {
                 $data.outcome = 'release-refused'
-                return (New-DeviceLeaseResult 4 'release-refused' ('device-lease: refusing to release ' + ($refused -join ', ') + ' - a live session owns it.') $data)
+                $why = [Collections.Generic.List[string]]::new()
+                if ($refused.Count -gt 0) { $why.Add(($refused -join ', ') + ' - a live session owns it') }
+                for ($i = 0; $i -lt $sibling.Count; $i++) {
+                    $who = if ($siblingLabels[$i]) { "holder '$($siblingLabels[$i])' of this session owns it" } else { 'this session holds it with no holder label' }
+                    $why.Add("$($sibling[$i]) - $who")
+                }
+                if ($sibling.Count -gt 0) { $data | Add-Member -NotePropertyName 'heldByHolder' -NotePropertyValue $siblingLabels[0] }
+                return (New-DeviceLeaseResult 4 'release-refused' ('device-lease: refusing to release ' + ($why -join '; ') + '.') $data)
             }
             $outcome = if ($released.Count -gt 0) { 'released' } else { 'absent' }
             $data.outcome = $outcome
@@ -485,7 +539,7 @@ function Invoke-DeviceLease {
         }
         'Status' {
             [void](Invoke-DeviceLeaseSweep)
-            $leases = @(Get-DeviceLeases)
+            $leases = @(Get-DeviceLeases -Holder $Holder)
             if ($ids.Count -gt 0) {
                 $filter = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 foreach ($k in $ids) { $null = $filter.Add($k) }
@@ -495,7 +549,8 @@ function Invoke-DeviceLease {
             $lines = foreach ($l in $leases) {
                 $who = if ($l.mine) { 'this session' } else { $l.sessionId.Substring(0, [math]::Min(8, $l.sessionId.Length)) }
                 $seen = if ($null -ne $l.lastSeenMinutes) { "$($l.lastSeenMinutes) min ago" } else { 'unknown' }
-                '  {0,-28} {1,-13} {2,-22} seen {3,-12} {4}' -f $l.id, $who, $l.project, $seen, $l.reason
+                $label = if ($l.holder) { "  [holder $($l.holder)]" } else { '' }
+                '  {0,-28} {1,-13} {2,-22} seen {3,-12} {4}{5}' -f $l.id, $who, $l.project, $seen, $l.reason, $label
             }
             return (New-DeviceLeaseResult 0 'listed' ($lines -join "`n") $leases)
         }

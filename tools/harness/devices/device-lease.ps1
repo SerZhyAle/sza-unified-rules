@@ -40,11 +40,16 @@
     Claim only. Take the first key of -Id/-Node that is free; exit 3 when every one is held.
 
 .PARAMETER All
-    Release only. Give back every lease this session holds.
+    Release only. Give back every lease this session holds under the caller's holder label (none = the unlabeled ones).
 
 .PARAMETER OwnerSessionId
     Release only, with -All. Give back every lease of the finished session with no liveness check.
     The queue runner uses this in its finally block after the child process exited; never pass a live session.
+
+.PARAMETER Holder
+    Optional label inside the session, for subagents that share its id and must not share a target: a plain name of at
+    most 64 characters. Default: the environment variable SZA_DEVICE_HOLDER, else no label. Ownership is (session,
+    holder), so a second holder loses the claim (exit 3), may not release the lease (exit 4) and keeps it on -All.
 
 .PARAMETER Reason
     Free text kept in the lease and shown by Status; name the scenario or the ticket.
@@ -69,9 +74,9 @@
     Gives back everything this session holds; run it when the scenario ends, also on the failure path.
 
 .NOTES
-    Exit codes: 0 done (claimed, released, listed or swept); 1 error (bad key, missing argument, the store cannot be
-    reached); 3 claim lost - a live foreign session holds a requested target; 4 release refused - a live foreign
-    session owns a requested lease.
+    Exit codes: 0 done (claimed, released, listed or swept); 1 error (bad key or holder label, missing argument, the
+    store cannot be reached); 3 claim lost - a live foreign session, or another holder of this one, holds a requested
+    target; 4 release refused - such an owner has a requested lease.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
@@ -83,6 +88,7 @@ param(
     [switch]$All,
     [Parameter(Position = 2)][string]$Reason = 'device-lease',
     [string]$OwnerSessionId = '',
+    [string]$Holder = '',
     [switch]$Json,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
@@ -94,7 +100,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
 
 try {
-    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId
+    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId -Holder $Holder
 }
 catch {
     [Console]::Error.WriteLine("device-lease: $($_.Exception.Message)")

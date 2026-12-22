@@ -80,6 +80,7 @@ Partial Class MainForm
         _baseTitle = Me.Text
         ConfigureGrids()
         InitReleasesTab()
+        InitToolbarMenus()
     End Sub
 
     Protected Overrides Sub OnLoad(e As EventArgs)
@@ -114,6 +115,7 @@ Partial Class MainForm
         UpdateThemeButtonText()
         ThemeService.ApplyTheme(Me)
         ApplyPinNoticeTheme()
+        ApplyToolbarMenuTheme()
 
         ' 3. Display plain path summary with full paths in tooltips
         Dim scriptFound = File.Exists(PqCli.PqScriptPath)
@@ -139,6 +141,9 @@ Partial Class MainForm
         MyBase.OnShown(e)
         ' Re-apply splitter minimums and saved ratios after DPI scaling and maximized bounds have settled.
         ApplySplitterConstraintsAndState(_savedState)
+        AlignSteerInput()
+        ' Not the steer box: its placeholder is its only label and a focused box hides it.
+        ActiveControl = btnStartLoop
     End Sub
 
     Private Sub ApplySplitterConstraintsAndState(state As UiStateData)
@@ -182,8 +187,8 @@ Partial Class MainForm
         AddTextColumn(dgvRepos, "colKey", "Project", 100, "Registered project key (hover a row to see its folder path)")
         AddTextColumn(dgvRepos, "colRelease", "Release", 52, "Target release number currently in preparation")
         AddTextColumn(dgvRepos, "colStatus", "Status", 60, "Whether workers can pick tickets from this project (Enabled, Held, or Disabled)")
-        AddButtonColumn(dgvRepos, "colActions", "Actions", "Actions ▾", 78, "Quick actions for this project")
-        AddTextColumn(dgvRepos, "colQueued", "Queued", 54, "Ready tickets waiting for workers (click a cell to list them in the console)")
+        AddButtonColumn(dgvRepos, "colActions", "Actions", "▾", 52, "Quick actions for this project")
+        AddTextColumn(dgvRepos, "colQueued", "Queued", 70, "Ready tickets waiting for workers (click a cell to list them in the console)")
         For Each c In InboxColumns
             AddTextColumn(dgvRepos, c.Column, c.Header, c.Width, c.HeaderTip)
         Next
@@ -192,13 +197,12 @@ Partial Class MainForm
 
         dgvWorkers.Columns.Clear()
         AddTextColumn(dgvWorkers, "colSlot", "Slot", 36, "Worker slot number")
-        AddTextColumn(dgvWorkers, "colPid", "PID", 52, "Operating system process ID of the worker")
-        AddTextColumn(dgvWorkers, "colWorkerAgent", "Provider", 86, "AI provider and model used by this worker")
-        AddTextColumn(dgvWorkers, "colWorkerRepo", "Project", 86, "Project currently being worked")
-        AddTextColumn(dgvWorkers, "colWorkerTicket", "Ticket", 82, "Ticket ID currently being worked (double-click to open its spec)")
-        AddTextColumn(dgvWorkers, "colWorkerTitle", "Title", 125, "Short title of the active ticket")
+        AddTextColumn(dgvWorkers, "colWorkerAgent", "Provider", 140, "AI provider and model used by this worker")
+        AddTextColumn(dgvWorkers, "colWorkerRepo", "Project", 90, "Project currently being worked")
+        AddTextColumn(dgvWorkers, "colWorkerTicket", "Ticket", 105, "Ticket ID currently being worked (double-click to open its spec)")
+        AddTextColumn(dgvWorkers, "colWorkerTitle", "Title", 90, "Short title of the active ticket")
         AddTextColumn(dgvWorkers, "colElapsed", "Running", 62, "Elapsed time for the current pass")
-        AddTextColumn(dgvWorkers, "colSeen", "Last seen", 78, "Time since the worker last reported activity")
+        AddTextColumn(dgvWorkers, "colSeen", "Last seen", 70, "Time since the worker last reported activity")
         AddTextColumn(dgvWorkers, "colWorkerAlive", "State", 52, "Whether the worker process is currently running (Alive or Dead)")
 
         dgvPasses.Columns.Clear()
@@ -220,6 +224,17 @@ Partial Class MainForm
         AddTextColumn(dgvQueue, "colQStatus", "Status", 105, "Current ticket status")
         AddTextColumn(dgvQueue, "colQState", "State", 145, "Whether workers will pick this row next or why it waits")
         AddTextColumn(dgvQueue, "colQFrees", "Unblocks", 68, "Number of other queued tickets waiting on this ticket to finish")
+
+        ' The long-text column of each grid takes the free width of its pane.
+        StretchColumn(dgvRepos, "colLastBuild", 96)
+        StretchColumn(dgvWorkers, "colWorkerTitle", 90)
+        StretchColumn(dgvQueue, "colQTitle", 160)
+    End Sub
+
+    Private Shared Sub StretchColumn(grid As DataGridView, name As String, minWidth As Integer)
+        Dim col = grid.Columns(name)
+        col.MinimumWidth = grid.LogicalToDeviceUnits(minWidth)
+        col.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill
     End Sub
 
     Private Shared Sub AddTextColumn(grid As DataGridView, name As String, header As String, width As Integer, Optional headerTip As String = "")
@@ -337,7 +352,7 @@ Partial Class MainForm
     Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
         MyBase.OnKeyDown(e)
         If e.KeyCode = Keys.F1 Then
-            btnGuide.PerformClick()
+            InvokeOnClick(btnGuide, EventArgs.Empty)
             e.Handled = True
         ElseIf e.KeyCode = Keys.F5 Then
             If btnRefreshNow.Enabled Then btnRefreshNow.PerformClick()
@@ -346,10 +361,10 @@ Partial Class MainForm
             btnNewSpec.PerformClick()
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.R Then
-            btnRegister.PerformClick()
+            InvokeOnClick(btnRegister, EventArgs.Empty)
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.D Then
-            btnDoctor.PerformClick()
+            InvokeOnClick(btnDoctor, EventArgs.Empty)
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.L Then
             btnLimits.PerformClick()
@@ -384,6 +399,7 @@ Partial Class MainForm
         UpdateThemeButtonText()
         ThemeService.ApplyTheme(Me)
         ApplyPinNoticeTheme()
+        ApplyToolbarMenuTheme()
         If _repoActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_repoActionMenu, ThemeService.Palette)
         If _workerActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_workerActionMenu, ThemeService.Palette)
         _lastPassesStamp = ""
@@ -430,6 +446,8 @@ Partial Class MainForm
     End Sub
 
     Private Shared Function FormatAgentModel(agent As String, model As String) As String
+        ' "gemini/gemini-4-neon-high" repeats the provider: show "gemini/4-neon-high".
+        If agent <> "" AndAlso model.StartsWith(agent & "-", StringComparison.OrdinalIgnoreCase) Then model = model.Substring(agent.Length + 1)
         If agent <> "" AndAlso model <> "" Then Return $"{agent}/{model}"
         Return If(model <> "", model, agent)
     End Function
@@ -463,6 +481,9 @@ Partial Class MainForm
             If Not _pauseToggleBusy Then
                 btnPause.Enabled = Not stopInfo.Paused
                 btnResume.Enabled = stopInfo.Paused
+                ' Only the one that applies is on the bar.
+                btnPause.Visible = Not stopInfo.Paused
+                btnResume.Visible = stopInfo.Paused
             End If
 
             Dim pauseSuffix = If(stopInfo.Paused, "  [PAUSED]", "")
@@ -539,10 +560,16 @@ Partial Class MainForm
                         ticketText = w.DrainCarry.Substring(colon + 1)
                     End If
                 End If
-                Dim idx = dgvWorkers.Rows.Add(w.Slot, w.Pid, FormatAgentModel(w.Agent, w.Model), repoText, ticketText, w.Title, w.Elapsed, w.LastSeenText, If(w.Alive, "Alive", "Dead"))
+                Dim idle = w.Alive AndAlso repoText = ""
+                Dim titleText = If(idle, "idle - waiting for work", w.Title)
+                Dim seenText = w.LastSeenText.Replace("last seen ", "")
+                Dim idx = dgvWorkers.Rows.Add(w.Slot, FormatAgentModel(w.Agent, w.Model), repoText, ticketText, titleText, w.Elapsed, seenText, If(w.Alive, "Alive", "Dead"))
                 Dim wRow = dgvWorkers.Rows(idx)
                 wRow.Tag = w
-                If w.Alive Then
+                wRow.Cells("colSlot").ToolTipText = $"PID {w.Pid}"
+                If idle Then
+                    wRow.DefaultCellStyle.ForeColor = p.TextMuted
+                ElseIf w.Alive Then
                     wRow.DefaultCellStyle.ForeColor = p.StatusSuccess
                     wRow.DefaultCellStyle.Font = _boldWorkers
                 Else
@@ -550,6 +577,8 @@ Partial Class MainForm
                 End If
             Next
             RestoreGridState(dgvWorkers, workersState, "colSlot")
+            ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead.
+            dgvWorkers.Columns("colWorkerAlive").Visible = workers.Any(Function(w) Not w.Alive)
 
             ' 4. Passes, newest first - rebuilt only when runs.jsonl or theme changed
             Dim passesStamp = PortfolioState.GetRecentPassesStamp()
@@ -557,7 +586,9 @@ Partial Class MainForm
                 _lastPassesStamp = passesStamp
                 Dim passesState = SaveGridState(dgvPasses, "colTime", "colPassTicket")
                 dgvPasses.Rows.Clear()
+                Dim anyBadExit = False
                 For Each pass In PortfolioState.GetRecentPasses(25)
+                    anyBadExit = anyBadExit OrElse pass.ExitCode <> 0
                     Dim finTime = pass.FinishedAt
                     If finTime.Length >= 16 Then finTime = finTime.Substring(5, 11).Replace("T", " ")
                     Dim move = If(pass.StatusBefore = "" AndAlso pass.StatusAfter = "", "", $"{pass.StatusBefore} → {pass.StatusAfter}")
@@ -576,6 +607,7 @@ Partial Class MainForm
                     End If
                 Next
                 RestoreGridState(dgvPasses, passesState, "colTime", "colPassTicket")
+                dgvPasses.Columns("colExit").Visible = anyBadExit
             End If
 
             ' 4b. The whole queue in the order the robots walk it (TASK-FLOW 0.68 section 44) - rebuilt only when

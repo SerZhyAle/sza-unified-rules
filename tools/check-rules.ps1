@@ -11,8 +11,9 @@ Checks (core docs = rules/*.md; contrib/ and contrib/history/ get link-check onl
   5. Every skills/<name>/SKILL.md carries a frontmatter block its host can read: closed, YAML-safe, with a
      non-empty name and description, the description 220 characters at most.
   6. The canon-controlled SessionStart stdout fits its UTF-8 byte budget.
-  7. Every core doc fits its line in tools/rules-size-budget.json, every doc has a line and every line a doc,
-     and each line carries a date and a reason. A tree without that file is not judged, and the verdict says so.
+  7. Every core doc and every skills/<name>/SKILL.md fits its line in tools/rules-size-budget.json, every one has
+     a line and every line a file, and each line carries a date and a reason. A core doc is named by its file name,
+     a skill by its repository path. A tree without that file is not judged, and the verdict says so.
   8. .muse-plugin/plugin.json lists exactly the skills on disk, names only hook scripts that exist, and carries the
      name and version of .claude-plugin/plugin.json. A tree without it is not judged, and the verdict says so.
 
@@ -164,25 +165,49 @@ function Test-MusePlugin {
     }
 }
 
-function Get-SessionStartBytes {
+# The type memory part, measured over this user's real memory with a stamp that matches every type at once: no
+# project can match more.
+function Get-TypeMemoryChars {
     param([string]$RepoRoot)
 
+    $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude' }
+    $memoryRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
+    $typesDir = Join-Path $memoryRoot 'types'
+    if (-not (Test-Path -LiteralPath $typesDir -PathType Container)) { return 0 }
+
+    $want = @{ overlay = @(); channels = @(); site = @(); role = @() }
+    foreach ($spec in Get-ChildItem -Path (Join-Path $typesDir '*' 'type.json') -File) {
+        try { $match = (Get-Content -LiteralPath $spec.FullName -Raw | ConvertFrom-Json).match } catch { continue }
+        foreach ($key in @($want.Keys)) { $want[$key] = @($want[$key]) + @($match.$key | Where-Object { $_ }) }
+    }
+    $probe = Join-Path ([IO.Path]::GetTempPath()) ('sza-check-rules-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $probe | Out-Null
+    try {
+        $stamp = @{ overlay = $want.overlay; channels = $want.channels; site = @{ kind = $want.site }; role = $want.role }
+        [IO.File]::WriteAllText((Join-Path $probe '.sza-canon.json'), ($stamp | ConvertTo-Json -Depth 4))
+        return (Get-SessionStartSize -RepoRoot $RepoRoot -Part TypeMemory -ProjectDir $probe -MemoryRoot $memoryRoot).chars
+    }
+    finally { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-SessionStartSize {
+    param([string]$RepoRoot, [string]$Part, [string]$ProjectDir, [string]$MemoryRoot)
+
     $hook = Join-Path $RepoRoot 'hooks/session-start.ps1'
-    $templateDir = Join-Path $RepoRoot 'templates'
-    if (-not (Test-Path -LiteralPath (Join-Path $templateDir '.sza-canon.json') -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ProjectDir '.sza-canon.json') -PathType Leaf)) {
         throw 'SessionStart budget requires the shipped adopter stamp template.'
     }
     $start = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
-    foreach ($argument in '-NoProfile', '-File', $hook) { $start.ArgumentList.Add($argument) }
+    foreach ($argument in '-NoProfile', '-File', $hook, '-Part', $Part) { $start.ArgumentList.Add($argument) }
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
     $start.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false, $true)
 
-    # Use the shipped adopter template and isolate per-user memory from the plugin's budget.
-    $start.Environment['SZA_MEMORY_ROOT'] = $hook
-    $inputJson = @{ cwd = $templateDir } | ConvertTo-Json -Compress
+    $start.Environment['SZA_MEMORY_ROOT'] = $MemoryRoot
+    $null = $start.Environment.Remove('MUSE_PLUGIN_ROOT')
+    $inputJson = @{ cwd = $ProjectDir } | ConvertTo-Json -Compress
     $process = [System.Diagnostics.Process]::Start($start)
     try {
         $process.StandardInput.WriteLine($inputJson)
@@ -190,11 +215,16 @@ function Get-SessionStartBytes {
         $stdout = $process.StandardOutput.ReadToEnd()
         $process.WaitForExit()
         if ($process.ExitCode -ne 0) { throw "SessionStart hook exited $($process.ExitCode)" }
+        # No type folder matches: the type memory part prints nothing.
+        if ($Part -eq 'TypeMemory' -and -not $stdout) { return [pscustomobject]@{ bytes = 0; chars = 0 } }
         $payload = ($stdout | ConvertFrom-Json).hookSpecificOutput
         if ($payload.hookEventName -ne 'SessionStart' -or -not $payload.additionalContext) {
             throw 'SessionStart hook returned no context for the shipped adopter template.'
         }
-        return $start.StandardOutputEncoding.GetByteCount($stdout)
+        return [pscustomobject]@{
+            bytes = $start.StandardOutputEncoding.GetByteCount($stdout)
+            chars = $payload.additionalContext.Length
+        }
     }
     finally {
         $process.Dispose()
@@ -313,9 +343,21 @@ try {
 
     # Check 6: the measured 6,759-byte wire payload plus 10%, rounded up.
     $maxSessionStartBytes = 7435
-    $sessionStartBytes = Get-SessionStartBytes -RepoRoot $repoRoot
+    # The invariants part runs over the shipped adopter template, with no per-user memory in the budget.
+    $invariantsSize = Get-SessionStartSize -RepoRoot $repoRoot -Part Invariants `
+        -ProjectDir (Join-Path $repoRoot 'templates') -MemoryRoot (Join-Path $repoRoot 'hooks/session-start.ps1')
+    $sessionStartBytes = $invariantsSize.bytes
     if ($sessionStartBytes -gt $maxSessionStartBytes) {
         $violations.Add("hooks/session-start.ps1: payload $sessionStartBytes UTF-8 bytes exceeds budget $maxSessionStartBytes")
+    }
+
+    # Check 9: the Claude CLI cuts one hook's text at 10,000 characters; each of the two outputs stays under 9,000.
+    $maxHookChars = 9000
+    $typeMemoryChars = Get-TypeMemoryChars -RepoRoot $repoRoot
+    foreach ($pair in @(@('invariants', $invariantsSize.chars), @('type memory', $typeMemoryChars))) {
+        if ($pair[1] -ge $maxHookChars) {
+            $violations.Add("hooks/session-start.ps1: the $($pair[0]) output is $($pair[1]) characters, the limit is under $maxHookChars")
+        }
     }
 
     # Check 7: the size budget of every core doc.
@@ -329,12 +371,17 @@ try {
             $violations.Add("$($budgetName): $($d.Name) has $($d.Count) budget lines")
         }
         foreach ($row in $budgets) {
-            $problems = Test-SzaSizeBudget -Path (Join-Path $root "$($row.file)") -Budget "$($row.bytes)" `
+            $base = if ("$($row.file)".StartsWith('skills/')) { $repoRoot } else { $root }
+            $problems = Test-SzaSizeBudget -Path (Join-Path $base "$($row.file)") -Budget "$($row.bytes)" `
                 -Date "$($row.date)" -Reason "$($row.reason)" -BudgetFile $budgetName
             foreach ($problem in @($problems)) { $violations.Add("$($row.file): $problem") }
         }
         foreach ($doc in $coreDocs) {
             if (@($budgets.file) -cnotcontains $doc.Name) { $violations.Add("$($doc.Name): no budget line in $budgetName") }
+        }
+        foreach ($doc in $skillDocs) {
+            $rel = "skills/$($doc.Directory.Name)/SKILL.md"
+            if (@($budgets.file) -cnotcontains $rel) { $violations.Add("$($rel): no budget line in $budgetName") }
         }
         $budgetNote = "$($budgets.Count) size budgets kept"
     }
@@ -351,7 +398,7 @@ try {
         Write-Error "check-rules: $($violations.Count) violation(s)" -ErrorAction Continue
         exit 1
     }
-    Write-Host "check-rules: OK ($($coreDocs.Count) core docs, $($contribDocs.Count) contrib docs, $($historyDocs.Count) history docs, $($skillDocs.Count) skills; SessionStart $sessionStartBytes/$maxSessionStartBytes UTF-8 bytes; $budgetNote; $museNote)"
+    Write-Host "check-rules: OK ($($coreDocs.Count) core docs, $($contribDocs.Count) contrib docs, $($historyDocs.Count) history docs, $($skillDocs.Count) skills; SessionStart $sessionStartBytes/$maxSessionStartBytes UTF-8 bytes; $($invariantsSize.chars) + $typeMemoryChars characters per hook; $budgetNote; $museNote)"
     exit 0
 }
 catch {

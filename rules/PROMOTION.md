@@ -67,11 +67,11 @@ that acts on one re-reads the source first and records the new date.
 | **O** | owner only | the human voice: community launch posts, moderator dialogue, ambiguous or disputed questions, and any text or reply on a platform that refuses generated text or browser automation |
 
 A go is quoted in a go ledger beside the ticket. **Standing reply authority (owner, 2026-12-12):** on Ru-Board,
-4PDA and Hsoub I/O, an attended session in the owner's signed-in Chrome may auto-post factual replies to user
+and 4PDA, an attended session in the owner's signed-in Chrome may auto-post factual replies to user
 questions without per-reply approval, provided every claim is verified at the released tag/source (§1 rule 4),
 live venue rules are re-read before posting (§6), zero competitor names and no unrequested AI labels appear
 (§1 rules 4-5), and the reply uses the thread's own language. Moderator dialogue, ambiguous or disputed questions,
-and all replies on Reddit or DEV.to stay **O**; headless passes detect and draft only and never post. The
+and all replies on Reddit, DEV.to or Hsoub I/O stay **O** (Hsoub I/O forbids generated text, see the venue table); headless passes detect and draft only and never post. The
 monitoring and reply workflow is in the `promote` skill's `references/thread-monitoring.md`.
 
 Browser work happens in the owner's own signed-in browser,
@@ -301,6 +301,7 @@ and every package channel serves the current version. Firing one on a broken wee
 | Reddit | each subreddit's rules, re-read before each post; mod permission where required | per subreddit, several refuse largely AI-generated projects | karma and age gates |
 | Habr | promotional text once in "Я пиарюсь" or a company blog | no text written or edited by a neural network | sandbox and invite |
 | dev.to | not primarily promotional; substantial content | AI assistance disclosed; AI may not promote | none |
+| Hsoub I/O | promotional posts per the community's rules, read on the posting form | no generated content (posting form rule 3, read 2026-12-19); the owner's own text only | owner posts; two of the owner's posts wait for moderation |
 | Lobsters | self-promotion under a quarter of activity | "meaningful human authorship" | invite only, 70-day limits |
 
 Launch posting itself is always **O** (§1 rule 9): the agent prepares the facts, the rules record and the form,

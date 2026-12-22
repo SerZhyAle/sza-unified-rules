@@ -107,6 +107,8 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Rele
 1. Read open/recent tickets in the owning project(s) (`PLAN/` and `spec-draft.ps1 -DedupQuery`). Never re-file a defect
    already captured on another device or form factor; list it under "already-filed tickets reproduced" instead.
 2. Group related findings cohesively by surface or root cause (no micro-ticket spam, no kitchen-sink monoliths).
+   Add `-Verify stage` to every ticket of a Windows product whose proof is a walk on a stage (`TASK-FLOW` 0.78).
+
 3. File **sequentially** via `<root>/tools/harness/portfolio/spec-draft.ps1` (templates and batch loop in
    [references/capture-and-filing.md](references/capture-and-filing.md), flags in [spec-draft](../spec-draft/SKILL.md)):
    - **Defects** (ANR, crash, clipping, overlap, stale state, broken control, silent audio stop) -> `-Slug bugfix-<kebab>

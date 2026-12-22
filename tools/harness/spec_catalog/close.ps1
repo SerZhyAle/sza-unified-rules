@@ -5,7 +5,7 @@ param(
     [ValidateSet('Verified','Archived')]
     [string] $Status,
     # TASK-FLOW 0.52: the one-line reason an archived ticket keeps in statusNote; required with -Status Archived.
-    [Alias('StatusNote')]
+    [Alias('StatusNote','Note')]
     [string] $Reason
 )
 
@@ -53,8 +53,10 @@ if ($oldStatus -match '^Block') {
 # Closing gates run here, before anything is written. This is the path /spec-check uses
 # (close-and-log.ps1 -> close.ps1), so a gate wired only into update.ps1 would never fire
 # on the way tickets are actually closed. Archived is filtered out inside the function.
+$gatesWatch = [Diagnostics.Stopwatch]::StartNew()
 Assert-ClosingGates -Id $Id -OldStatus $oldStatus -NewStatus $Status `
     -StatusNote ([string]$Reason) -NoteSupplied ($PSBoundParameters.ContainsKey('Reason'))
+Add-SzaPhaseSince 'gates' $gatesWatch
 
 $today = Get-Today
 $now   = Get-Now

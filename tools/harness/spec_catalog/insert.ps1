@@ -27,6 +27,7 @@ param(
     <# How the ticket was born (TASK-FLOW rule 3): owner, robot, import, inbox or campaign. Left out, it is
        resolved by Resolve-TicketSource: the queue sync's child, then SZA_TICKET_SOURCE, then owner. #>
     [string] $Source = '',
+    [Alias('Note')]
     [string] $StatusNote = '',
     [switch] $Help
 )
@@ -130,6 +131,10 @@ if ($Tier -ge 0) {
 }
 
 $record | Add-Member -NotePropertyName 'source' -NotePropertyValue $ticketSource
+$born = Resolve-TicketKind -Source $ticketSource -Name $Name
+foreach ($field in 'origin', 'kind') {
+    if ($born[$field]) { $record | Add-Member -NotePropertyName $field -NotePropertyValue $born[$field] }
+}
 if (-not [string]::IsNullOrWhiteSpace($StatusNote)) {
     $record | Add-Member -NotePropertyName 'statusNote' -NotePropertyValue $StatusNote
 }

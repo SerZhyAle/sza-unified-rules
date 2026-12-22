@@ -148,6 +148,8 @@ param(
     [ValidateRange(-1, 100)]
     [int]    $Priority = -1,
     [string] $Complexity = '',
+    [ValidateSet('', 'edit', 'build', 'emulator', 'device', 'stage')]
+    [string] $Verify = '',
     [string] $DedupQuery = '',
     [switch] $AllowClosedDuplicate,
     [string] $Attach = '',
@@ -171,6 +173,8 @@ param(
     [switch] $Help
 )
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+
 if ($Help) {
     . (Join-Path $PSScriptRoot '../_help.ps1')
     Show-SzaHelp $PSCommandPath
@@ -183,6 +187,21 @@ $ErrorActionPreference = 'Stop'
 $pq = if ($env:SZA_PQ_SCRIPT) { $env:SZA_PQ_SCRIPT } else { Join-Path $PSScriptRoot 'pq.ps1' }
 $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $pwshExe = (Get-Process -Id $PID).Path
+
+# TASK-FLOW 0.78 section 54 item A: the `**Verify:**` line of rule 62, under the Complexity line of a captured spec.
+function Add-DraftVerifyLine([string] $SpecPath, [string] $Level) {
+    if (-not $Level -or -not [IO.File]::Exists($SpecPath)) { return }
+    $text = [IO.File]::ReadAllText($SpecPath)
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $line = "**Verify:** $Level - set at capture"
+    $head = $null
+    foreach ($name in @('Complexity', 'Created', 'Status')) {
+        $m = [regex]::Match($text, "(?m)^\*\*$($name):\*\*[^`r`n]*")
+        if ($m.Success) { $head = $m; break }
+    }
+    if ([regex]::IsMatch($text, '(?m)^\*\*Verify:\*\*') -or $null -eq $head) { return }
+    [IO.File]::WriteAllText($SpecPath, $text.Insert($head.Index + $head.Length, "$eol$line"), [Text.UTF8Encoding]::new($false))
+}
 . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
 . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1')
 . (Join-Path $PSScriptRoot 'lib/campaign-tracking.ps1')
@@ -403,7 +422,7 @@ if ($env:SZA_PQ_SCRIPT) {
 }
 else {
     try {
-        if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
+        if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
         $regFile = Get-PqPath -Kind registry
         if ([IO.File]::Exists($regFile)) {
             $registry = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($regFile, [Text.Encoding]::UTF8)) -DateKind String
@@ -634,7 +653,7 @@ if ($isBatch) {
             $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
             if ($sync.timedOut -or $sync.code -ne 0) { Write-Host "pq: sync after batch reported a problem: $($sync.text.Trim())" }
         } else {
-            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
+            if (-not (Test-SzaFunction Sync-PqRegisteredQueues) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
             $qp = Get-PqQueuePath $registry
             if ([IO.File]::Exists($qp)) {
                 foreach ($rt in ($registeredTargets | Sort-Object key -Unique)) {
@@ -727,6 +746,7 @@ else {
     $childArgs = @('-NoProfile', '-File', $PSCommandPath, '-Slug', $Slug, '-TextFile', $textFull, '-NoPin', '-NoQueueReport')
     if ($Priority -ge 0) { $childArgs += @('-Priority', "$Priority") }
     if ($Complexity) { $childArgs += @('-Complexity', $Complexity) }
+    if ($Verify) { $childArgs += @('-Verify', $Verify) }
     if ($DedupQuery) { $childArgs += @('-DedupQuery', $DedupQuery) }
     if ($attachFull) { $childArgs += @('-Attach', $attachFull) }
     if ($AllowClosedDuplicate) { $childArgs += '-AllowClosedDuplicate' }
@@ -977,6 +997,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
             $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $fileFull -Newline $eol
             $body = Add-DraftOwnerText -Body $body -Value ([IO.File]::ReadAllText($textFull, [Text.Encoding]::UTF8) + $attachmentBlock)
             [IO.File]::WriteAllText($fileFull, $body, [Text.UTF8Encoding]::new($false))
+            Add-DraftVerifyLine $fileFull $Verify
         }
         catch { Stop-Draft 1 "could not complete $fileRel or its attachments: $($_.Exception.Message); inspect the ticket folder before retrying" }
     }
@@ -1027,6 +1048,7 @@ if ($ApprovalSummary) { $captureHash['ApprovalSummary'] = $ApprovalSummary }
 if ($attachmentPaths.Count -and -not $attachAfter) { $captureHash['Attach'] = ($attachmentPaths -join ';') }
 if ($WhatIfPreference) { $captureHash['WhatIf'] = $true }
 
+Add-SzaPhaseSince 'gates' $cmdTimer.sw
 $savedProjectRoot = $env:SZA_PROJECT_ROOT
 $env:SZA_PROJECT_ROOT = $root
 Push-Location -LiteralPath $root
@@ -1075,6 +1097,7 @@ for ($i = $lines.Count - 1; $i -ge 0; $i--) {
 if (-not $id) { Stop-Draft 1 "the capture exited 0 but printed no ticket id matching $idPattern" }
 $fileRel = $specTemplate -f $id, $Slug
 $fileShown = if (Test-Path -LiteralPath (Join-Path $root $fileRel) -PathType Leaf) { $fileRel } else { '?' }
+Add-DraftVerifyLine (Join-Path $root $fileRel) $Verify
 # Keep warnings or dedup hits from the capture script, but drop its redundant file/complexity/bare-id echoes.
 foreach ($l in $lines) {
     $t = $l.Trim()
@@ -1099,6 +1122,7 @@ if ($NoQueueReport) {
 
 # Project-owned capture tools may not use the shared catalog writer. Reconcile their result too;
 # the shared canon capture-draft.ps1 already ran fast in-process projection inside Exit-CatalogLock.
+$projectionWatch = [Diagnostics.Stopwatch]::StartNew()
 if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT)) {
     if ($env:SZA_PQ_SCRIPT) {
         $sync = Invoke-Pq @('sync', '-Path', $root) -TimeoutSeconds 60
@@ -1123,6 +1147,8 @@ if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT)) {
         }
     }
 }
+
+Add-SzaPhaseSince 'projection' $projectionWatch
 
 # ---- 4. whether pq works this project (registry and queue file only) ----
 $label = if ($rec) { [string]$rec.key } else { Split-Path -Leaf $root }

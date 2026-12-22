@@ -21,7 +21,12 @@
 
       -Link   -Id <waiting> [-Was <status>]
               Write or refresh the back-link in every blocker the waiting ticket names. update.ps1 and
-              bulk-update.ps1 call this after a transition INTO BlockByOtherTask.
+              bulk-update.ps1 call this after a transition INTO BlockByOtherTask. A blocker that closes a
+              dependency cycle gets no back-link, and the call exits 1.
+      -Entry  -Id <waiting> -StatusNote <note>
+              The entry gate of check-block-note.ps1: would entering BlockByOtherTask with this note close a
+              dependency cycle? Prints the cycles through the ticket and writes nothing; exit 1 when there is one.
+              SZA_BLOCK_LINKS=0 does not switch it off.
       -Release -Id <blocker>
               Check every ticket the blocker's open lines name; release each one whose blockers are all released,
               close the line of each one that is free or no longer blocked. update.ps1, bulk-update.ps1,
@@ -35,13 +40,23 @@
               -CheckExternal, also run check-external-blocks.ps1 to re-check BlockExternal store/PR waits
               (omitted by default so normal sweeps stay offline).
 
+    -Link and -Sweep also report every dependency cycle of the blocker graph the checked tickets reach, inside one
+    repository and across them, as `block-links: CYCLE a -> b -> a` (nodes <repoKey>:<id>, each cycle once). The
+    report moves no status; the refusal is -Entry's.
+
+    -Sweep -DryRun also prints the chain roots of that graph, `block-links: ROOT <ref> (<status>) holds <n>`: a
+    blocker with waiting tickets and no unreleased blocker of its own, n the distinct tickets waiting on it directly
+    or through others; largest first, then by ref. A blocker that cannot be read has the status `unknown`. With
+    -AllRepos one combined list is printed at the end. A child of that sweep (SZA_BLOCK_LINKS_GRAPH=1) hands its
+    graph to the parent as `BLOCKLINKS-GRAPH <json>` lines instead.
+
     -DryRun reports what would be written or moved and changes nothing.
 
     Set SZA_BLOCK_LINKS=0 to switch the automatic calls from the status tools off (the modes still run when
     called directly).
 
     Exit codes: 0 = done (including nothing to do); 1 = at least one waiting ticket could not be moved or a file
-    could not be written - reported, the rest still processed; 2 = bad invocation or unknown ticket.
+    could not be written, or (-Link, -Entry, -Sweep) a dependency cycle was found - reported, the rest still processed; 2 = bad invocation or unknown ticket.
 
     Compatible with PowerShell 7+. Prints plain lines; -Check also prints one machine line
     `BLOCKLINKS-RESULT <json>` for the parent -Release that launched it in another repository.
@@ -52,6 +67,9 @@ param(
     [switch] $Release,
     [switch] $Check,
     [switch] $Sweep,
+    [switch] $Entry,
+    [Alias('Note')]
+    [string] $StatusNote,
     [string] $Id,
     [string] $Was,
     [switch] $AllRepos,
@@ -63,9 +81,9 @@ param(
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 if ($Help) { Show-SzaHelp $PSCommandPath; exit 0 }
 
-$modes = @($Link, $Release, $Check, $Sweep | Where-Object { $_ })
+$modes = @($Link, $Release, $Check, $Sweep, $Entry | Where-Object { $_ })
 if ($modes.Count -ne 1) {
-    Write-Host 'block-links.ps1: give exactly one of -Link, -Release, -Check, -Sweep (see -Help).' -ForegroundColor Red
+    Write-Host 'block-links.ps1: give exactly one of -Link, -Release, -Check, -Sweep, -Entry (see -Help).' -ForegroundColor Red
     exit 2
 }
 if ($CheckExternal -and -not $Sweep) {
@@ -73,12 +91,13 @@ if ($CheckExternal -and -not $Sweep) {
     exit 2
 }
 if (-not $Sweep -and -not $Id) {
-    Write-Host 'block-links.ps1: -Id is required for -Link, -Release and -Check.' -ForegroundColor Red
+    Write-Host 'block-links.ps1: -Id is required for -Link, -Release, -Check and -Entry.' -ForegroundColor Red
     exit 2
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_blocker-links.ps1')
+. (Join-Path $PSScriptRoot '_block-cycles.ps1')
 
 $script:ActiveStatuses = @('Draft', 'Approved', 'Tactical', 'In Progress', 'Partial', 'Broken')
 $script:Failures = 0
@@ -193,35 +212,39 @@ function Read-BlText([string] $File) {
 }
 
 # The blockers a waiting ticket names, resolved: @{ ref; key; id; root; record; released; why }.
-function Get-BlBlockersOf($Record) {
+# -Key/-Root name the repository that holds $Record when it is not this one.
+function Get-BlBlockersOf($Record, [string] $Key = $script:SelfKey, [string] $Root = $script:SelfRoot) {
     $spec = Read-BlText $Record.file
     $out = @()
-    foreach ($b in @(Get-BlockerLinks -SpecText $spec -StatusNote $Record.statusNote -SelfId $Record.id)) {
-        $rec = Read-BlLocalRecord $b
+    $foreign = (ConvertTo-BlPathKey $Root) -ne (ConvertTo-BlPathKey $script:SelfRoot)
+    $grammar = @{}
+    if ($foreign) { $grammar.TicketIdFragment = Get-BlockRepoIdFragment $Root }
+    foreach ($b in @(Get-BlockerLinks -SpecText $spec -StatusNote $Record.statusNote -SelfId $Record.id @grammar)) {
+        $rec = if ($foreign) { Read-BlForeignRecord $Root $b } else { Read-BlLocalRecord $b }
         $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $b -File $rec.file } else { $false }
         $why = if ($rec) { "$b is $($rec.status)" } else { "$b is in neither the ledger nor the archive" }
-        $out += [pscustomobject]@{ ref = $b; key = $script:SelfKey; id = $b; root = $script:SelfRoot; record = $rec; released = [bool]$rel; why = $why }
+        $out += [pscustomobject]@{ ref = $b; key = $Key; id = $b; root = $Root; record = $rec; released = [bool]$rel; why = $why }
     }
     foreach ($pair in @(Get-QualifiedBlockerLinks -SpecText $spec -StatusNote $Record.statusNote)) {
         $k, $i = $pair -split ':', 2
+        if ($Key -and $k -ceq $Key -and $i -ceq $Record.id) { continue }
         if ($script:SelfKey -and $k -ceq $script:SelfKey) {
-            if ($i -ceq $Record.id) { continue }
             $rec = Read-BlLocalRecord $i
             $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file } else { $false }
             $why = if ($rec) { "$i is $($rec.status)" } else { "$i is in neither the ledger nor the archive" }
             $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $script:SelfRoot; record = $rec; released = [bool]$rel; why = $why }
             continue
         }
-        $root = Get-BlRepoPath $k
-        if (-not $root) {
+        $at = Get-BlRepoPath $k
+        if (-not $at) {
             $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $null; record = $null; released = $false; why = "no registered repository '$k'" }
             continue
         }
-        $rec = Read-BlForeignRecord $root $i
+        $rec = Read-BlForeignRecord $at $i
         # Test-BlockerReleased resolves a relative plan path against THIS project; the foreign file is absolute.
         $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file } else { $false }
         $why = if ($rec) { "$pair is $($rec.status)" } else { "$pair is in neither its ledger nor its archive" }
-        $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $root; record = $rec; released = [bool]$rel; why = $why }
+        $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $at; record = $rec; released = [bool]$rel; why = $why }
     }
     return $out
 }
@@ -397,7 +420,13 @@ function Invoke-BlLink([string] $TicketId, [string] $WasStatus) {
     $blockers = @(Get-BlBlockersOf $rec)
     if ($blockers.Count -eq 0) { Write-BlLine "$TicketId names no blocker; nothing to link."; return 0 }
     $rc = 0
+    $closing = Get-BlClosingNodes $rec.id (Get-BlCycles @($TicketId))
     foreach ($b in $blockers) {
+        if ($b.record -and $closing.Contains((Get-BlNodeName $b.key $b.record.id))) {
+            Write-BlLine "$TicketId -> $($b.ref): closes a dependency cycle; no back-link." 'Yellow'
+            $rc = 1
+            continue
+        }
         if (-not $b.record -or -not $b.record.file) { Write-BlLine "$TicketId -> $($b.ref): no back-link ($($b.why))." 'Yellow'; continue }
         $local = ($b.root -and (ConvertTo-BlPathKey $b.root) -eq (ConvertTo-BlPathKey $script:SelfRoot))
         if ($local) { $ref = $TicketId }
@@ -540,22 +569,127 @@ function Invoke-BlSweep {
     return $rc
 }
 
+# ---------------------------------------------------------------- dependency cycles
+
+# The graph the cycle walk read: node -> its unreleased blockers, and node -> ticket status.
+$script:Edges = [Collections.Generic.Dictionary[string, string[]]]::new([StringComparer]::Ordinal)
+$script:States = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+
+# Print one line per chain root of $script:Edges. Cycle members have a blocker, so they are never a root.
+function Write-BlRoots {
+    $waiters = [Collections.Generic.Dictionary[string, Collections.Generic.List[string]]]::new([StringComparer]::Ordinal)
+    foreach ($node in $script:Edges.Keys) {
+        foreach ($blocker in $script:Edges[$node]) {
+            if (-not $waiters.ContainsKey($blocker)) { $waiters[$blocker] = [Collections.Generic.List[string]]::new() }
+            $waiters[$blocker].Add($node)
+        }
+    }
+    $sorted = [Collections.Generic.List[object]]::new()
+    foreach ($root in $waiters.Keys) {
+        if ($script:Edges.ContainsKey($root) -and $script:Edges[$root].Count -gt 0) { continue }
+        $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $queue = [Collections.Generic.Queue[string]]::new()
+        $queue.Enqueue($root)
+        while ($queue.Count -gt 0) {
+            $node = $queue.Dequeue()
+            if (-not $waiters.ContainsKey($node)) { continue }
+            foreach ($w in $waiters[$node]) { if ($held.Add($w)) { $queue.Enqueue($w) } }
+        }
+        $sorted.Add([pscustomobject]@{ ref = $root; holds = $held.Count })
+    }
+    $sorted.Sort([Comparison[object]] {
+            param($x, $y)
+            if ($x.holds -ne $y.holds) { return $y.holds.CompareTo($x.holds) }
+            return [string]::CompareOrdinal($x.ref, $y.ref)
+        })
+    foreach ($r in $sorted) {
+        $status = if ($script:States.ContainsKey($r.ref)) { $script:States[$r.ref] } else { 'unknown' }
+        Write-BlLine "ROOT $($r.ref) ($status) holds $($r.holds)"
+    }
+}
+
+function Get-BlNodeName([string] $Key, [string] $TicketId) { if ($Key) { "${Key}:$TicketId" } else { $TicketId } }
+
+# The blockers of ticket $TicketId that lie on one of $Cycles: the node following it on each.
+function Get-BlClosingNodes([string] $TicketId, [string[]] $Cycles) {
+    $self = Get-BlNodeName $script:SelfKey $TicketId
+    $out = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($c in @($Cycles)) {
+        $nodes = [string[]]($c -split ' -> ')
+        $at = [Array]::IndexOf($nodes, $self)
+        if ($at -ge 0) { [void]$out.Add($nodes[$at + 1]) }
+    }
+    return , $out
+}
+
+# Every cycle the named tickets of this repository reach through unreleased blockers. -Note, when given, stands for
+# the recorded statusNote of those tickets, and they then count as unreleased whatever their status says now.
+function Get-BlCycles([string[]] $TicketIds, [string] $Note) {
+    $entering = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $known = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    $start = @(foreach ($t in @($TicketIds)) {
+        $rec = Read-BlLocalRecord $t
+        if (-not $rec) { continue }
+        $node = Get-BlNodeName $script:SelfKey $rec.id
+        if ($Note) { $rec.statusNote = $Note; [void]$entering.Add($node) }
+        $known[$node] = @{ record = $rec; key = $script:SelfKey; root = $script:SelfRoot }
+        $node
+    })
+    $cycles = @(Get-BlockCycles -Start $start -GetBlockers {
+        param($Node)
+        $from = $known[$Node]
+        if (-not $from) { return }
+        $script:States[$Node] = [string]$from.record.status
+        $blockedBy = @(foreach ($b in @(Get-BlBlockersOf $from.record $from.key $from.root)) {
+            $name = if ($b.record) { Get-BlNodeName $b.key $b.record.id } else { Get-BlNodeName $b.key $b.id }
+            if ($b.released -and -not $entering.Contains($name)) { continue }
+            # An unreadable blocker is a node with no record: no blockers of its own, status unknown.
+            if (-not $b.record) { $name; continue }
+            # The record's own id, so a ticket named by a former id is still one node.
+            if (-not $known.ContainsKey($name)) { $known[$name] = @{ record = $b.record; key = $b.key; root = $b.root } }
+            $name
+        })
+        $script:Edges[$Node] = [string[]]@($blockedBy | Select-Object -Unique)
+        $blockedBy
+    })
+    return $cycles
+}
+
+# Print every cycle of Get-BlCycles. -> 1 when one is found.
+function Invoke-BlCycleReport([string[]] $TicketIds) {
+    $cycles = @(Get-BlCycles $TicketIds)
+    foreach ($c in $cycles) { Write-BlLine "CYCLE $c" 'Yellow' }
+    if ($cycles.Count -gt 0) { return 1 }
+    return 0
+}
+
 # ---------------------------------------------------------------- dispatch
 
 if ($Sweep -and $AllRepos) {
     $rc = 0
+    # A cross-repository cycle is found from every repository on it; print it once.
+    $seenCycles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($r in (Get-BlRegistry)) {
         if (-not (Test-Path -LiteralPath $r.path -PathType Container)) { Write-BlLine "$($r.key): folder missing, skipped." 'Yellow'; continue }
         Write-BlLine "== $($r.key) ($($r.path))" 'Cyan'
         $argv = @('-NoProfile', '-File', $PSCommandPath, '-Sweep')
         if ($DryRun) { $argv += '-DryRun' }
-        $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH
+        $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH; $savedGraph = $env:SZA_BLOCK_LINKS_GRAPH
         try {
             $env:SZA_PROJECT_ROOT = $r.path; $env:SZA_PROFILE_PATH = $null
-            & $script:PwshExe @argv
+            $env:SZA_BLOCK_LINKS_GRAPH = if ($DryRun) { '1' } else { $null }
+            & $script:PwshExe @argv | ForEach-Object {
+                if ([string]$_ -match '^BLOCKLINKS-GRAPH (\{.*\})$') {
+                    $n = $Matches[1] | ConvertFrom-Json
+                    $script:States[$n.node] = $n.status
+                    $script:Edges[$n.node] = [string[]]@($n.blockers | Where-Object { $_ })
+                }
+                elseif ([string]$_ -notmatch '^block-links: CYCLE ' -or $seenCycles.Add([string]$_)) { Write-Host $_ }
+            }
             if ($LASTEXITCODE -ne 0) { $rc = 1 }
-        } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile }
+        } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile; $env:SZA_BLOCK_LINKS_GRAPH = $savedGraph }
     }
+    if ($DryRun) { Write-BlRoots }
     if ($CheckExternal) {
         $extTool = Join-Path $PSScriptRoot 'check-external-blocks.ps1'
         $extSplat = @{ AllRepos = $true }
@@ -567,10 +701,34 @@ if ($Sweep -and $AllRepos) {
     exit $rc
 }
 
-if ($Link) { exit (Invoke-BlLink $Id $Was) }
+if ($Entry) {
+    $rec = Read-BlLocalRecord $Id
+    if (-not $rec) { Write-BlLine "$Id is not in this repository's ledger." 'Red'; exit 2 }
+    $self = Get-BlNodeName $script:SelfKey $rec.id
+    # A cycle elsewhere in the graph is not this entry's doing.
+    $mine = @(Get-BlCycles @($Id) $StatusNote | Where-Object { @($_ -split ' -> ') -ccontains $self })
+    foreach ($c in $mine) { Write-BlLine "CYCLE $c" 'Yellow' }
+    exit $(if ($mine.Count -gt 0) { 1 } else { 0 })
+}
+if ($Link) {
+    $rc = Invoke-BlLink $Id $Was
+    if ($rc -ne 2 -and (Invoke-BlCycleReport @($Id)) -ne 0) { $rc = 1 }
+    exit $rc
+}
 if ($Release) { exit (Invoke-BlRelease $Id) }
 if ($Sweep) {
     $rc = Invoke-BlSweep
+    $waiting = @(foreach ($r in (Read-Catalog)) { if ([string]$r.status -ceq 'BlockByOtherTask') { [string]$r.id } })
+    if ((Invoke-BlCycleReport $waiting) -ne 0) { $rc = 1 }
+    if ($DryRun) {
+        if ($env:SZA_BLOCK_LINKS_GRAPH -eq '1') {
+            foreach ($node in $script:States.Keys) {
+                $blockers = if ($script:Edges.ContainsKey($node)) { @($script:Edges[$node]) } else { @() }
+                Write-Output ('BLOCKLINKS-GRAPH ' + (@{ node = $node; status = $script:States[$node]; blockers = $blockers } | ConvertTo-Json -Compress))
+            }
+        }
+        else { Write-BlRoots }
+    }
     if ($CheckExternal) {
         $extTool = Join-Path $PSScriptRoot 'check-external-blocks.ps1'
         $extSplat = @{}

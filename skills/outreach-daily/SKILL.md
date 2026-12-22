@@ -61,7 +61,7 @@ Classify every new or changed record from the registry before routing:
 | --- | --- | --- |
 | Bug, crash, ANR, regression report | Defect | Dedup against open tickets and draft/file a ticket in the owning project queue ([SUPPORT_AND_FEEDBACK.md](../../rules/SUPPORT_AND_FEEDBACK.md) §4). |
 | Store review needing response | Review reply | Draft an honest reply (no promised fix or date). Outward posting requires owner approval (**A·GO** / **O**). |
-| Clear factual question in forum thread | Factual question | Verify claims against the released tag; draft in the thread's language. Follow [thread-monitoring.md](../promote/references/thread-monitoring.md) and [PROMOTION.md](../../rules/PROMOTION.md) §1 rule 9 (attended Chrome auto-reply allowed only on Ru-Board, 4PDA, and Hsoub I/O; Reddit and DEV.to stay **O**). |
+| Clear factual question in forum thread | Factual question | Verify claims against the released tag; draft in the thread's language. Follow [thread-monitoring.md](../promote/references/thread-monitoring.md) and [PROMOTION.md](../../rules/PROMOTION.md) §1 rule 9 (attended Chrome auto-reply allowed only on Ru-Board and 4PDA; Reddit, DEV.to and Hsoub I/O stay **O**). |
 | Moderator post, dispute, hostile or ambiguous question | Escalation | Route to **O** only. Never auto-reply or argue. |
 | New release on a live product thread | Release post | Route to [thread-updates.md](../promote/references/thread-updates.md) (at most once per calendar month per thread, only when a release shipped). |
 | Promotion opportunity or campaign record | Promotion | Route to [promote](../promote/SKILL.md); record as `drafted` / `pending-approval`. |
@@ -70,7 +70,7 @@ Classify every new or changed record from the registry before routing:
 
 Before any outward record (`reply`, `promotion`, `release-post`) moves to `state = "published"` in the registry:
 
-1. Verify `provenance.approvalRef` is non-empty and quotes the owner's go (or standing authority record for attended factual replies on Ru-Board, 4PDA, and Hsoub I/O).
+1. Verify `provenance.approvalRef` is non-empty and quotes the owner's go (or standing authority record for attended factual replies on Ru-Board and 4PDA).
 2. Re-check live venue rules, zero competitor names, and no unrequested AI labels ([PROMOTION.md](../../rules/PROMOTION.md) §1 rules 4-5).
 3. Record every outward attempt and its verifiable URL or confirmation text back into the registry idempotently by canonical `sourceId`.
 4. Never bypass sign-in, 2FA, CAPTCHA, anti-bot controls, moderation queues, or platform restrictions.

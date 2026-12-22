@@ -134,11 +134,10 @@ versioned op that may cost money or become public) has one home:
   two arguments through a forwarder that re-splats; an array splatted at a forwarder binds positionally.
   Non-ASCII text in a Bash-to-pwsh argument can silently do nothing - pass it through a file.
 - **Bash quoting corrupts text without failing.** Backticks inside a quoted argument run as command
-  substitution; `\$VAR` and `$false` inside a double-quoted `pwsh -Command` are expanded by Bash first; a
-  heredoc collapses a doubled backslash, turns `\a` into BEL, breaks on an apostrophe and mangles Cyrillic.
-  Author a file with the editor's write tool, not a heredoc (hook `guard-bash` limits its length): a
-  `cat > file <<EOF` or `python - <<EOF` over 15 lines is the refusal agents hit most, so save the script with the
-  write tool and run `python <file>` or `pwsh -NoProfile -File <file>`.
+  substitution; `\$VAR` and `$false` inside a double-quoted `pwsh -Command` are expanded by Bash first.
+  Hook `guard-bash` refuses a heredoc in a command over 7000 characters (it dies with `unexpected EOF`) and
+  an unquoted delimiter with a body over 15 lines; a shorter quoted heredoc passes. For code with doubled
+  backslashes or a long script, use the write tool and run `python <file>` or `pwsh -NoProfile -File <file>`.
 - **Encoding across the shell boundary.** A child `pwsh`'s console output is cp866 while its arguments
   arrive intact, so verify text on disk, never from the echo; a script whose stdout is parsed as JSON writes
   raw UTF-8 bytes; in Git Bash `grep -c $'\r'` counts every line, and `grep -i` does not fold Cyrillic case.

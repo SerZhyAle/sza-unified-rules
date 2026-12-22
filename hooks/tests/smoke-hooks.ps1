@@ -83,7 +83,9 @@ Invoke-Case 'find / - -maxdepth does not help'  'guard-bash.ps1' (Bash-Payload '
 Invoke-Case 'find outside the repo, unbounded'  'guard-bash.ps1' (Bash-Payload 'find /usr/share -name x') 2
 Invoke-Case 'find from a variable, unbounded'   'guard-bash.ps1' (Bash-Payload 'find "$d" -name x') 2
 Invoke-Case 'find climbing out, unbounded'      'guard-bash.ps1' (Bash-Payload 'find ../../.. -name x') 2
-Invoke-Case 'heredoc body of 16 lines'          'guard-bash.ps1' (Bash-Payload ("cat <<'EOF' > x.md`n" + ("line`n" * 16) + 'EOF')) 2 -MustContain 'write the file with the Write tool'
+Invoke-Case 'unquoted heredoc body of 16 lines' 'guard-bash.ps1' (Bash-Payload ("cat <<EOF > x.md`n" + ("line`n" * 16) + 'EOF')) 2 -MustContain 'write the file with the Write tool'
+# "cat <<'EOF' > x.md`n" is 19 characters and "`nEOF" 4: a body of n characters gives n + 23.
+Invoke-Case 'heredoc command of 7001 chars'     'guard-bash.ps1' (Bash-Payload ("cat <<'EOF' > x.md`n" + ('a' * 6978) + "`nEOF")) 2 -MustContain '7001 characters'
 Invoke-Case '.ps1 in command-head position'     'guard-bash.ps1' (Bash-Payload './a.ps1 fk') 2
 Invoke-Case 'cmdlet in head position'           'guard-bash.ps1' (Bash-Payload 'Get-ChildItem -Recurse') 2
 Invoke-Case 'cmdlet after a pipe'               'guard-bash.ps1' (Bash-Payload 'ls | Select-Object -First 3') 2
@@ -91,13 +93,34 @@ Invoke-Case 'cmdlet after a semicolon'          'guard-bash.ps1' (Bash-Payload '
 Invoke-Case 'ps batching idiom at head'         'guard-bash.ps1' (Bash-Payload '& { cmd1; cmd2 }') 2
 Invoke-Case 'slash arg naming a command'        'guard-bash.ps1' (Bash-Payload 'pwsh -NoProfile -File ./a.ps1 -Reason "/spec-dev now"') 2
 
+Write-Host '--- guard-bash: find under a known root (throwaway registry and HOME) ---'
+$fakeRoots = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-smoke-roots-' + [guid]::NewGuid().ToString('N'))
+$savedRootsHome = $env:HOME; $savedPortfolio = $env:SZA_PORTFOLIO_ROOT
+try {
+    $null = New-Item -ItemType Directory -Force -Path $fakeRoots
+    $fake = $fakeRoots -replace '\\', '/'
+    [System.IO.File]::WriteAllText((Join-Path $fakeRoots 'repos.json'), (@{ repos = @(@{ key = 'x'; path = "$fake/repo" }) } | ConvertTo-Json -Depth 4))
+    $env:HOME = $fakeRoots; $env:SZA_PORTFOLIO_ROOT = $fakeRoots
+    Invoke-Case 'find in a registered repository' 'guard-bash.ps1' (Bash-Payload "find '$fake/repo/src' -name x") 0
+    Invoke-Case 'find in the plugin cache'        'guard-bash.ps1' (Bash-Payload 'find ~/.claude/plugins/cache/sza -name x') 0
+    Invoke-Case 'find beside a registered repo'   'guard-bash.ps1' (Bash-Payload "find '$fake/repo-other' -name x") 2
+    Invoke-Case 'find climbing out of a repo'     'guard-bash.ps1' (Bash-Payload "find '$fake/repo/..' -name x") 2
+    Invoke-Case 'find in AppData, unbounded'      'guard-bash.ps1' (Bash-Payload "find '$fake/AppData' -name x") 2
+}
+finally {
+    $env:HOME = $savedRootsHome; $env:SZA_PORTFOLIO_ROOT = $savedPortfolio
+    Remove-Item -LiteralPath $fakeRoots -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host '--- guard-bash: ALLOW - the load-bearing half ---'
 Invoke-Case 'find with -maxdepth'               'guard-bash.ps1' (Bash-Payload 'find . -maxdepth 2 -name x') 0
 Invoke-Case 'find . - relative, no -maxdepth'   'guard-bash.ps1' (Bash-Payload 'find . -name x') 0
 Invoke-Case 'find relative dirs into head'      'guard-bash.ps1' (Bash-Payload 'cd x && find src tools -name "*.cs" 2>/dev/null | head') 0
 $inRepo = (@{ tool_name = 'Bash'; cwd = $repoRoot; tool_input = @{ command = "find '$($repoRoot -replace '\\', '/')/hooks' -name x" } } | ConvertTo-Json -Compress)
 Invoke-Case 'find in-repo absolute path'        'guard-bash.ps1' $inRepo 0
-Invoke-Case 'heredoc body of 15 lines'          'guard-bash.ps1' (Bash-Payload ("cat <<'EOF' > x.md`n" + ("line`n" * 15) + 'EOF')) 0
+Invoke-Case 'unquoted heredoc body of 15 lines' 'guard-bash.ps1' (Bash-Payload ("cat <<EOF > x.md`n" + ("line`n" * 15) + 'EOF')) 0
+Invoke-Case 'quoted heredoc body of 100 lines'  'guard-bash.ps1' (Bash-Payload ("cat <<'EOF' > x.md`n" + ("line`n" * 100) + 'EOF')) 0
+Invoke-Case 'heredoc command of 7000 chars'     'guard-bash.ps1' (Bash-Payload ("cat <<'EOF' > x.md`n" + ('a' * 6977) + "`nEOF")) 0
 Invoke-Case 'a shift is not a heredoc'          'guard-bash.ps1' (Bash-Payload ('echo $((1<<n))' + ("`necho a" * 20))) 0
 Invoke-Case 'find inside a quoted pattern'      'guard-bash.ps1' (Bash-Payload 'grep -n "guard-find" a.md') 0
 Invoke-Case 'pwsh -File a.ps1'                  'guard-bash.ps1' (Bash-Payload 'pwsh -NoProfile -File ./a.ps1 fk') 0
@@ -157,6 +180,10 @@ Invoke-Case 'temp selftest script refused'      'guard-host-gui.ps1' (Bash-Paylo
 Invoke-Case 'windows-stage --selftest allowed'  'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -File tools/harness/devices/windows-stage.ps1 run -Base . -Push bin -Command ".\FileDo.exe --selftest"') 0
 Invoke-Case 'normal build.ps1 allowed'          'guard-host-gui.ps1' (Bash-Payload 'pwsh -NoProfile -File build.ps1') 0
 Invoke-Case 'grep PresentationFramework allowed' 'guard-host-gui.ps1' (Bash-Payload 'grep -n PresentationFramework build.ps1') 0
+# CANONR-0668: naming a GUI script as an argument of a file-preparation command executes nothing.
+Invoke-Case 'cp of selftest script allowed'     'guard-host-gui.ps1' (Bash-Payload 'cp temp/FILEDO-0776/run-selftests.ps1 temp/FILEDO-0776/copy.txt') 0
+Invoke-Case 'python naming temp script allowed' 'guard-host-gui.ps1' (Bash-Payload 'python -c "open(''temp/FILEDO-0776/run-selftests.ps1'')"') 0
+Invoke-Case 'rm of temp selftest script allowed' 'guard-host-gui.ps1' (Bash-Payload 'rm -f temp/FILEDO-0776/run-selftests.ps1') 0
 
 Write-Host '--- guard-fire-and-forget (canon AI_USAGE.md section 1) ---'
 # The allow cases carry the weight: a long job MUST still be able to background itself, or the guard
@@ -202,11 +229,14 @@ Write-Host '--- session-start: the payload must survive the console code page --
 # the section sign and the Cyrillic inside rules/INVARIANTS.md left the hook as cp866 bytes, the reader
 # decoded them as UTF-8, and every injection was discarded as malformed JSON - silently, for a month.
 function Invoke-SessionStartCase {
-    param([string]$name, [string]$cwd, [switch]$MustBeSilent, [string]$MustContain)
+    param([string]$name, [string]$cwd, [switch]$MustBeSilent, [string]$MustContain,
+        [string]$Part, [string]$MemoryRoot, [string]$MustNotContain)
     $script:cases++
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = 'pwsh'
     foreach ($a in @('-NoProfile', '-File', (Join-Path $hooksDir 'session-start.ps1'))) { $psi.ArgumentList.Add($a) }
+    if ($Part) { $psi.ArgumentList.Add('-Part'); $psi.ArgumentList.Add($Part) }
+    if ($MemoryRoot) { $psi.Environment['SZA_MEMORY_ROOT'] = $MemoryRoot }
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.UseShellExecute = $false
@@ -237,6 +267,9 @@ function Invoke-SessionStartCase {
             elseif ($MustContain -and -not $parsed.hookSpecificOutput.additionalContext.Contains($MustContain)) {
                 $why = 'additionalContext does not contain the expected text'
             }
+            elseif ($MustNotContain -and $parsed.hookSpecificOutput.additionalContext.Contains($MustNotContain)) {
+                $why = 'additionalContext contains text that belongs elsewhere'
+            }
         }
         catch { $why = 'output is not UTF-8 JSON the reader can parse: ' + $_.Exception.Message }
     }
@@ -261,6 +294,17 @@ try {
     $page = Get-Content -LiteralPath (Join-Path $repoRoot 'rules/INVARIANTS.md') -Raw -Encoding utf8
     Invoke-SessionStartCase 'adopter - UTF-8 JSON carries the invariants' $adopter -MustContain $page
     Invoke-SessionStartCase 'non-adopter - stays silent' $stranger -MustBeSilent
+
+    $memory = Join-Path $adopter 'memory'
+    $type = Join-Path $memory 'types/probe'
+    New-Item -ItemType Directory -Path $type -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $type 'type.json'), '{"title":"Probe","match":{"overlay":["B"]}}')
+    [System.IO.File]::WriteAllText((Join-Path $type 'MEMORY.md'), '- TYPE-MARKER')
+    Invoke-SessionStartCase 'invariants part - no type memory' $adopter -Part Invariants -MemoryRoot $memory -MustContain $page -MustNotContain 'TYPE-MARKER'
+    Invoke-SessionStartCase 'type memory part - no invariants' $adopter -Part TypeMemory -MemoryRoot $memory -MustContain 'TYPE-MARKER' -MustNotContain 'Hard invariants'
+    [System.IO.File]::WriteAllText((Join-Path $type 'MEMORY.md'), ('- TYPE-MARKER ' + ('z' * 9000)))
+    Invoke-SessionStartCase 'type memory over the line - names it' $adopter -Part TypeMemory -MemoryRoot $memory -MustContain (Join-Path $type 'MEMORY.md') -MustNotContain 'TYPE-MARKER'
+    Invoke-SessionStartCase 'type memory part - no match is silent' $adopter -Part TypeMemory -MemoryRoot $stranger -MustBeSilent
 }
 finally {
     foreach ($d in @($adopter, $stranger)) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }

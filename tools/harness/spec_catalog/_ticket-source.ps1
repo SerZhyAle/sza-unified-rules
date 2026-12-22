@@ -23,3 +23,25 @@ function Resolve-TicketSource {
     }
     return $value
 }
+function Resolve-TicketKind {
+    <#  TASK-FLOW 0.79: `origin` and `kind`, read from the running pass and never from an argument of the agent. #>
+    param([string] $Source, [string] $Name)
+    $origin = [string]$env:SZA_PASS_TICKET
+    if ($Source -ceq 'import') { return @{ origin = ''; kind = '' } }
+    $kind = if ($Name -match '^(scen|walk)[-_]') { 'walk' }
+    elseif ($Source -ceq 'campaign') { 'campaign' }
+    elseif ($Source -ceq 'owner' -or $Source -ceq 'inbox') { 'owner' }
+    elseif ($Source -ceq 'robot' -and $origin) { 'finding' }
+    else { '' }
+    return @{ origin = $origin; kind = $kind }
+}
+# A split is learned from the park: a child the origin ticket now waits on is part of its own job.
+function Set-TicketSplitKind {
+    param($Records, [string] $Id, [string] $Note)
+    if ($Note -cnotmatch 'Blocker:') { return }
+    foreach ($r in @($Records)) {
+        $origin = $r.PSObject.Properties['origin']; $kind = $r.PSObject.Properties['kind']
+        if ($null -eq $origin -or $null -eq $kind -or [string]$origin.Value -cne $Id -or [string]$kind.Value -cne 'finding') { continue }
+        if ($Note -cmatch ('(?<![\w:-])' + [regex]::Escape([string]$r.id) + '(?![\w-])')) { $r.kind = 'split' }
+    }
+}

@@ -63,6 +63,8 @@ param(
     [switch]$SkipStatsFlush
 )
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -264,11 +266,11 @@ try {
         }
         if (-not [string]::IsNullOrWhiteSpace($pfRoot) -and [IO.File]::Exists((Join-Path $pfRoot 'runs.jsonl'))) {
             try {
-                if ($null -eq (Get-Command Invoke-PqUsageFlush -ErrorAction SilentlyContinue)) {
+                if (-not (Test-SzaFunction Invoke-PqUsageFlush)) {
                     $eventsLib = Join-Path $PSScriptRoot '..\portfolio\lib\events.ps1'
                     if ([IO.File]::Exists($eventsLib)) { . $eventsLib }
                 }
-                if ($null -ne (Get-Command Invoke-PqUsageFlush -ErrorAction SilentlyContinue)) {
+                if ((Test-SzaFunction Invoke-PqUsageFlush)) {
                     $null = Invoke-PqUsageFlush -Root $pfRoot
                 }
             }

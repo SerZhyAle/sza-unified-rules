@@ -13,6 +13,7 @@
 #   Test-PqShouldYieldSlot    decides whether a worker about to claim a free slot must give way to a senior waiter.
 #   Invoke-PqSlotYieldWait    bounded one-shot give-way wait (at most 15 s) that wakes early when the slot is taken or stopped.
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 $script:PqSlotWaitPollSeconds = 5
 $script:PqSlotYieldMaxSeconds = 15
 $script:PqSlotWaitPollMsOverride = 0
@@ -56,11 +57,11 @@ function Get-PqProviderWaiters {
         $Stops = $null,
         $Paused = $null
     )
-    if ($null -eq $Paused -and $null -ne (Get-Command Test-PqPaused -ErrorAction Ignore)) {
+    if ($null -eq $Paused -and (Test-SzaFunction Test-PqPaused)) {
         $Paused = Test-PqPaused
     }
     if ([bool]$Paused) { return @() }
-    if ($null -eq $Stops -and $null -ne (Get-Command Get-PqStopFiles -ErrorAction Ignore)) {
+    if ($null -eq $Stops -and (Test-SzaFunction Get-PqStopFiles)) {
         $Stops = @(Get-PqStopFiles)
     }
     $stopWorkerSlots = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

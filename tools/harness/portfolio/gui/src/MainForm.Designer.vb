@@ -25,6 +25,9 @@ Partial Class MainForm
     Friend btnProviders As Button
     Friend btnLimits As Button
     Friend btnAbout As Button
+    Friend btnStartMore As Button
+    Friend btnMore As Button
+    Friend btnQueueMenu As Button
 
     Friend pnlBanner As Panel
     Friend lblStatus As Label
@@ -32,14 +35,12 @@ Partial Class MainForm
     Friend btnTheme As Button
 
     Friend splitMain As SplitContainer
-    Friend pnlLeftHeader As FlowLayoutPanel
     Friend btnOpenQueue As Button
     Friend btnDryRun As Button
     Friend btnArrange As Button
     Friend btnUp As Button
     Friend btnDown As Button
     Friend pnlSteer As FlowLayoutPanel
-    Friend lblSteer As Label
     Friend txtSteer As TextBox
     Friend btnPin As Button
     Friend btnRunNow As Button
@@ -108,6 +109,9 @@ Partial Class MainForm
         Me.btnProviders = New Button()
         Me.btnLimits = New Button()
         Me.btnAbout = New Button()
+        Me.btnStartMore = New Button()
+        Me.btnMore = New Button()
+        Me.btnQueueMenu = New Button()
 
         Me.pnlBanner = New Panel()
         Me.lblStatus = New Label()
@@ -115,14 +119,12 @@ Partial Class MainForm
         Me.lblNextCandidate = New Label()
 
         Me.splitMain = New SplitContainer()
-        Me.pnlLeftHeader = New FlowLayoutPanel()
         Me.btnOpenQueue = New Button()
         Me.btnDryRun = New Button()
         Me.btnArrange = New Button()
         Me.btnUp = New Button()
         Me.btnDown = New Button()
         Me.pnlSteer = New FlowLayoutPanel()
-        Me.lblSteer = New Label()
         Me.txtSteer = New TextBox()
         Me.btnPin = New Button()
         Me.btnRunNow = New Button()
@@ -182,7 +184,7 @@ Partial Class MainForm
 
         ' Primary Action per BUTTONS Contract
         Me.btnStartLoop.Name = "btnStartLoop"
-        Me.btnStartLoop.Text = "▶ &Start Worker (Loop)"
+        Me.btnStartLoop.Text = "▶ &Start Worker"
         Me.btnStartLoop.Size = New Size(170, 36)
         Me.btnStartLoop.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         Me.btnStartLoop.AccessibleName = "Start Continuous Worker Loop"
@@ -282,7 +284,7 @@ Partial Class MainForm
         Me.tipMain.SetToolTip(Me.btnDoctor, "Performs health and stamp checks across all registered repositories (Ctrl+D)")
 
         Me.btnGuide.Name = "btnGuide"
-        Me.btnGuide.Text = "📖 &Guide (F1)"
+        Me.btnGuide.Text = "📖 &Guide"
         Me.btnGuide.Size = New Size(105, 36)
         Me.btnGuide.AccessibleName = "Open Operator Guide"
         Me.btnGuide.AccessibleRole = AccessibleRole.PushButton
@@ -319,7 +321,36 @@ Partial Class MainForm
         Me.btnAbout.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnAbout, "What this panel is, its version, its author and its documentation")
 
-        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartOne, Me.btnStartDrain, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnReport, Me.btnCharts, Me.btnProblems, Me.btnAnswer, Me.btnNewSpec, Me.btnDoctor, Me.btnGuide, Me.btnRegister, Me.btnProviders, Me.btnLimits, Me.btnAbout})
+        ' Menu buttons. The commands they list stay Button objects (text, tooltip, state, handler) outside the bar:
+        ' btnStartOne, btnStartDrain, btnRegister, btnDoctor, btnGuide, btnAbout, btnArrange, btnDryRun, btnOpenQueue.
+        Me.btnStartMore.Name = "btnStartMore"
+        Me.btnStartMore.Text = "▾"
+        Me.btnStartMore.AccessibleName = "More ways to start a worker"
+        Me.btnStartMore.AccessibleRole = AccessibleRole.ButtonMenu
+        Me.tipMain.SetToolTip(Me.btnStartMore, "One pass, or drain the queue")
+
+        Me.btnMore.Name = "btnMore"
+        Me.btnMore.Text = "&More ▾"
+        Me.btnMore.AccessibleName = "More commands"
+        Me.btnMore.AccessibleRole = AccessibleRole.ButtonMenu
+        Me.tipMain.SetToolTip(Me.btnMore, "Register a repository, Doctor, Guide, About")
+
+        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnProviders, Me.btnLimits, Me.btnMore})
+
+        ' One row of equal-height buttons, each as wide as its caption; a wider left margin separates the groups.
+        For Each barButton In Me.pnlTopActions.Controls.OfType(Of Button)()
+            barButton.AutoSize = True
+            barButton.AutoSizeMode = AutoSizeMode.GrowAndShrink
+            barButton.MinimumSize = New Size(0, 32)
+            barButton.MaximumSize = New Size(0, 32)
+            barButton.Padding = New Padding(3, 0, 3, 0)
+            barButton.Margin = New Padding(0, 2, 4, 2)
+        Next
+        Me.btnStartLoop.Margin = New Padding(0, 2, 0, 2)
+        For Each groupStart In {Me.btnStop, Me.btnAnswer, Me.btnProblems}
+            groupStart.Margin = New Padding(12, 2, 4, 2)
+        Next
+        Me.btnResume.Visible = False
 
         ' --- pnlBanner ---
         Me.pnlBanner.Name = "pnlBanner"
@@ -372,49 +403,21 @@ Partial Class MainForm
         Me.splitMain.SplitterDistance = 896
         Me.splitMain.SplitterWidth = 5
 
-        ' --- Left: Projects & Queues ---
-        Me.pnlLeftHeader.Name = "pnlLeftHeader"
-        Me.pnlLeftHeader.Dock = DockStyle.Top
-        Me.pnlLeftHeader.AutoSize = True
-        Me.pnlLeftHeader.AutoSizeMode = AutoSizeMode.GrowAndShrink
-        Me.pnlLeftHeader.WrapContents = True
-        Me.pnlLeftHeader.Padding = New Padding(8, 4, 8, 4)
-
-        Dim lblLeftTitle As New Label With {
-            .Name = "lblLeftTitle",
-            .Text = "Projects & Queues",
-            .UseMnemonic = False,
-            .Font = New Font("Segoe UI", 10.0F, FontStyle.Bold),
-            .AutoSize = True,
-            .Margin = New Padding(0, 7, 12, 5),
-            .TextAlign = ContentAlignment.MiddleLeft
-        }
-
+        ' --- Left: the queue-file commands, listed by the Queue menu of the steer row ---
         Me.btnArrange.Name = "btnArrange"
         Me.btnArrange.Text = "⇅ &Sort Queue"
-        Me.btnArrange.AutoSize = True
-        Me.btnArrange.MinimumSize = New Size(96, 32)
-        Me.btnArrange.Margin = New Padding(0, 2, 4, 2)
         Me.btnArrange.AccessibleName = "Sort Queue File"
         Me.tipMain.SetToolTip(Me.btnArrange, "Sorts the portfolio queue file to match project priority order and dependencies ('pq arrange')")
 
         Me.btnDryRun.Name = "btnDryRun"
         Me.btnDryRun.Text = "🔍 &Preview Plan"
-        Me.btnDryRun.AutoSize = True
-        Me.btnDryRun.MinimumSize = New Size(96, 32)
-        Me.btnDryRun.Margin = New Padding(0, 2, 4, 2)
         Me.btnDryRun.AccessibleName = "Preview execution plan"
         Me.tipMain.SetToolTip(Me.btnDryRun, "Opens a readable preview window showing which tickets workers will pick next without starting any work ('pq dry-run')")
 
         Me.btnOpenQueue.Name = "btnOpenQueue"
         Me.btnOpenQueue.Text = "📝 &Open Portfolio Queue"
-        Me.btnOpenQueue.AutoSize = True
-        Me.btnOpenQueue.MinimumSize = New Size(195, 32)
-        Me.btnOpenQueue.Margin = New Padding(0, 2, 0, 2)
         Me.btnOpenQueue.AccessibleName = "Open Portfolio Queue"
         Me.tipMain.SetToolTip(Me.btnOpenQueue, "Syncs and opens PORTFOLIO_QUEUE.md in system default editor ('pq queue')")
-
-        Me.pnlLeftHeader.Controls.AddRange({lblLeftTitle, Me.btnArrange, Me.btnDryRun, Me.btnOpenQueue})
 
         ' Steer Toolbar
         Me.pnlSteer.Name = "pnlSteer"
@@ -424,13 +427,9 @@ Partial Class MainForm
         Me.pnlSteer.WrapContents = True
         Me.pnlSteer.Padding = New Padding(8, 4, 8, 4)
 
-        Me.lblSteer.Name = "lblSteer"
-        Me.lblSteer.Text = "Ticket / Project:"
-        Me.lblSteer.AutoSize = True
-        Me.lblSteer.Margin = New Padding(0, 9, 6, 4)
-
         Me.txtSteer.Name = "txtSteer"
-        Me.txtSteer.Size = New Size(220, 26)
+        Me.txtSteer.Size = New Size(210, 26)
+        Me.txtSteer.PlaceholderText = "Ticket or project"
         Me.txtSteer.Margin = New Padding(0, 5, 6, 4)
         Me.txtSteer.AccessibleName = "Steer Target Input"
         Me.tipMain.SetToolTip(Me.txtSteer, "Enter project key (e.g. 'fms-web') or ticket token (e.g. 'fms-web:S0028')")
@@ -481,7 +480,16 @@ Partial Class MainForm
         Me.btnDown.AccessibleName = "Move project down in rank"
         Me.tipMain.SetToolTip(Me.btnDown, "Moves selected project lower in rank order")
 
-        Me.pnlSteer.Controls.AddRange({Me.lblSteer, Me.txtSteer, Me.btnPin, Me.btnRunNow, Me.btnHold, Me.btnRelease, Me.btnUp, Me.btnDown})
+        Me.btnQueueMenu.Name = "btnQueueMenu"
+        Me.btnQueueMenu.Text = "&Queue ▾"
+        Me.btnQueueMenu.AutoSize = True
+        Me.btnQueueMenu.MinimumSize = New Size(76, 32)
+        Me.btnQueueMenu.Margin = New Padding(12, 2, 0, 2)
+        Me.btnQueueMenu.AccessibleName = "Queue file commands"
+        Me.btnQueueMenu.AccessibleRole = AccessibleRole.ButtonMenu
+        Me.tipMain.SetToolTip(Me.btnQueueMenu, "Sort, preview or open the portfolio queue")
+
+        Me.pnlSteer.Controls.AddRange({Me.txtSteer, Me.btnPin, Me.btnRunNow, Me.btnHold, Me.btnRelease, Me.btnUp, Me.btnDown, Me.btnQueueMenu})
 
         ' Inline notice shown when Pin Top targets a lower-ranked project under project-rank order
         Me.pnlPinNotice.Name = "pnlPinNotice"
@@ -550,7 +558,6 @@ Partial Class MainForm
         Me.splitMain.Panel1.Controls.Add(Me.tabLeft)
         Me.splitMain.Panel1.Controls.Add(Me.pnlPinNotice)
         Me.splitMain.Panel1.Controls.Add(Me.pnlSteer)
-        Me.splitMain.Panel1.Controls.Add(Me.pnlLeftHeader)
 
         ' --- Right: Live Monitor ---
         Me.splitRightMonitor.Name = "splitRightMonitor"
@@ -701,27 +708,20 @@ Partial Class MainForm
 
         ' Tab Index sequence per APP-BEHAVIOUR Rule 8
         Me.btnStartLoop.TabIndex = 0
-        Me.btnStartOne.TabIndex = 1
-        Me.btnStartDrain.TabIndex = 2
-        Me.btnStop.TabIndex = 3
-        Me.btnKill.TabIndex = 4
-        ' Same index as Force Kill: ties go in the order the bar holds them, so they follow it.
+        Me.btnStartMore.TabIndex = 1
+        Me.btnStop.TabIndex = 2
+        Me.btnKill.TabIndex = 3
         Me.btnPause.TabIndex = 4
-        Me.btnResume.TabIndex = 4
-        Me.btnReport.TabIndex = 4
-        Me.btnCharts.TabIndex = 4
-        Me.btnProblems.TabIndex = 4
-        Me.btnAnswer.TabIndex = 4
-        Me.btnNewSpec.TabIndex = 5
-        Me.btnDoctor.TabIndex = 6
-        Me.btnGuide.TabIndex = 7
-        Me.btnRegister.TabIndex = 8
-        Me.btnProviders.TabIndex = 9
-        Me.btnAbout.TabIndex = 9
-        Me.btnTheme.TabIndex = 9
-        Me.btnOpenQueue.TabIndex = 10
-        Me.btnDryRun.TabIndex = 11
-        Me.btnArrange.TabIndex = 12
+        Me.btnResume.TabIndex = 5
+        Me.btnAnswer.TabIndex = 6
+        Me.btnNewSpec.TabIndex = 7
+        Me.btnProblems.TabIndex = 8
+        Me.btnReport.TabIndex = 9
+        Me.btnCharts.TabIndex = 10
+        Me.btnProviders.TabIndex = 11
+        Me.btnLimits.TabIndex = 12
+        Me.btnMore.TabIndex = 13
+        Me.btnTheme.TabIndex = 14
         Me.txtSteer.TabIndex = 13
         Me.btnPin.TabIndex = 14
         Me.btnRunNow.TabIndex = 15
@@ -729,6 +729,7 @@ Partial Class MainForm
         Me.btnRelease.TabIndex = 17
         Me.btnUp.TabIndex = 18
         Me.btnDown.TabIndex = 19
+        Me.btnQueueMenu.TabIndex = 19
         Me.tabLeft.TabIndex = 20
         Me.dgvRepos.TabIndex = 0
         Me.dgvQueue.TabIndex = 0

@@ -52,6 +52,8 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) ('pq-canonr0389-' + [guid]::NewG
 $savedPortfolioRoot = $env:SZA_PORTFOLIO_ROOT
 $savedInSync = $env:SZA_PQ_IN_SYNC
 $savedClaudeConfig = $env:SZA_CLAUDE_CONFIG
+$savedProjectRoot = $env:SZA_PROJECT_ROOT
+$savedProfilePath = $env:SZA_PROFILE_PATH
 
 # Load shared harness libraries once in this process.
 . (Join-Path $HarnessRoot 'spec_catalog\_quiz-questions.ps1')
@@ -69,6 +71,8 @@ $savedClaudeConfig = $env:SZA_CLAUDE_CONFIG
 . (Join-Path $PortfolioLib 'doctor.ps1')
 
 try {
+    $env:SZA_PROJECT_ROOT = $null
+    $env:SZA_PROFILE_PATH = $null
     Run-Case '1 quiz attended DO guard refuses deferred unmarked/result-less DO and accepts done with result' {
         $repo = Join-Path $scratch 'quiz-guard'
         Write-Utf8 (Join-Path $repo '.sza-profile.json') '{}'
@@ -351,6 +355,8 @@ finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolioRoot
     $env:SZA_PQ_IN_SYNC = $savedInSync
     $env:SZA_CLAUDE_CONFIG = $savedClaudeConfig
+    $env:SZA_PROJECT_ROOT = $savedProjectRoot
+    $env:SZA_PROFILE_PATH = $savedProfilePath
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
     else { Write-Host "scratch kept: $scratch" }
 }

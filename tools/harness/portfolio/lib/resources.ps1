@@ -5,13 +5,16 @@
 # prints nothing.
 #
 #   Get-PqTicketVerify -RepoPath <dir> -TicketId <id>
-#       edit | build | emulator | device from the spec's `**Verify:** <level> - <reason>` line within its first 40 lines.
+#       edit | build | emulator | device | stage from the spec's `**Verify:** <level> - <reason>` line within its first 40 lines.
 #       TASK-FLOW 0.60 rule 62: absent line defaults to `edit` between releases, and to `build` for release-type tickets
 #       (ledger `type` equals `release`, ledger `tags` contains `release`, or spec first 40 lines carry `**Type:** release`).
 #       An explicit `**Verify:**` line always wins; an explicit value outside the table counts as `build`.
 #   Get-PqVerifyTokens -Verify <level>
-#       the tokens that level takes: edit none, build `build`, emulator `build` and `emulator`; device none (the pass does the work and parks the ticket in BlockNeedUserTest).
-#   Get-PqResourceHeld -Token <build|emulator> [-ClearStale]
+#       the tokens that level takes: edit none, build `build`, emulator `build` and `emulator`; device none (the pass does the work and parks the ticket in BlockNeedUserTest), stage `stage`.
+#   Get-PqStageKeys
+#       the lease keys of the stages of <root>\stage.json (or SZA_STAGE_CONFIG); none without a readable file. Their
+#       number is the capacity of `stage`, and a live lease on one of them counts as held (TASK-FLOW 0.78 section 54).
+#   Get-PqResourceHeld -Token <build|emulator|stage> [-ClearStale]
 #       the live token files (and, with -ClearStale, the dead owners' files removed first, returned in .stale).
 #   Request-PqResources -Registry -RepoKey -TicketId -Verify -PassId
 #       @{ ok; held = @(tokens taken); why; resource; heldCount; cap; stale; counts } - all tokens or none: a token is a file
@@ -37,7 +40,8 @@
 #   An `emulator` request counts the larger of its token files and the live emulator leases as held: a robot's own lease
 #   and its own token are one emulator. `build` and `device` read no lease.
 
-$script:PqVerifyLevels = @('edit', 'build', 'emulator', 'device')
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+$script:PqVerifyLevels = @('edit', 'build', 'emulator', 'device', 'stage')
 
 function Test-PqTicketIsRelease {
     param($Ticket, [string[]]$HeaderLines = @())
@@ -90,6 +94,7 @@ function Get-PqVerifyTokens([string]$Verify) {
         'edit' { return [string[]]@() }
         'emulator' { return [string[]]@('build', 'emulator') }
         'device' { return [string[]]@() }
+        'stage' { return [string[]]@('stage') }
         default { return [string[]]@('build') }
     }
 }
@@ -113,7 +118,7 @@ function Get-PqDeviceLeases {
         # speaks as the session that started the dispatcher and never refreshes that session's own leases by reading.
         # By both function and state (CANONR-0442, CANONR-0574): picker.ps1 keeps $script: state in the script scope
         # that loads it and its functions only in the loading scope.
-        if (-not (Get-Command Invoke-PqRepoChild -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqAgentSessionEnvPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'picker.ps1') }
+        if (-not (Test-SzaFunction Invoke-PqRepoChild) -or $null -eq (Get-Variable -Name PqAgentSessionEnvPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'picker.ps1') }
         $child = Invoke-PqRepoChild -RepoPath (Get-PqHarnessRoot '') -Script $tool -Arguments @('-Verb', 'Status', '-Json') -TimeoutSeconds $TimeoutSeconds
         if ($child.timedOut) { return @{ ok = $false; why = 'timeout'; leases = @() } }
         if ($child.code -ne 0) { return @{ ok = $false; why = "exit-$($child.code)"; leases = @() } }
@@ -125,6 +130,17 @@ function Get-PqDeviceLeases {
         return @{ ok = $true; why = $null; leases = $live }
     }
     catch { return @{ ok = $false; why = 'error'; leases = @() } }
+}
+
+function Get-PqStageKeys {
+    try {
+        $path = if ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
+        if (-not [IO.File]::Exists($path)) { return @() }
+        $raw = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
+        $entries = if ($raw -isnot [array] -and $raw.PSObject.Properties['stages']) { @($raw.stages) } else { @($raw) }
+        return @($entries | Where-Object { $null -ne $_ -and $_.PSObject.Properties['leaseKey'] } | ForEach-Object { [string]$_.leaseKey } | Where-Object { $_ })
+    }
+    catch { return @() }
 }
 
 # Callers hold the state lock when they clear, so a stale file is removed once.
@@ -163,6 +179,13 @@ function Request-PqResources {
         try { $leaseRead = Get-PqDeviceLeases -EmulatorOnly } catch { $leaseRead = @{ ok = $false; why = 'error'; leases = @() } }
     }
     $leaseKeys = @(@($leaseRead.leases) | ForEach-Object { [string]$_.id })
+    $stageKeys = @()
+    $stageLeased = @()
+    if ($tokens -ccontains 'stage') {
+        $stageKeys = @(Get-PqStageKeys)
+        try { $stageRead = Get-PqDeviceLeases } catch { $stageRead = @{ leases = @() } }
+        $stageLeased = @(@($stageRead.leases) | ForEach-Object { [string]$_.id } | Where-Object { $stageKeys -contains $_ })
+    }
     $resourceRepo = $RepoKey
     $resourceId = $TicketId
     $resourcePass = $PassId
@@ -171,12 +194,13 @@ function Request-PqResources {
             $stale = [Collections.Generic.List[string]]::new()
             $counts = [ordered]@{}
             foreach ($t in $tokens) {
-                $cap = [int](Get-PqValue $res $t $(if ($t -ceq 'build') { 3 } else { 1 }))
+                $cap = if ($t -ceq 'stage') { $stageKeys.Count } else { [int](Get-PqValue $res $t $(if ($t -ceq 'build') { 3 } else { 1 })) }
                 $h = Get-PqResourceHeld -Token $t -ClearStale
                 foreach ($s in @($h.stale)) { $stale.Add("$t/$s") }
                 # The larger of the token files and the live emulator leases: a robot's own lease and its own token are one emulator.
                 $heldNow = @($h.live).Count
                 if ($t -ceq 'emulator' -and $leaseKeys.Count -gt $heldNow) { $heldNow = $leaseKeys.Count }
+                if ($t -ceq 'stage' -and $stageLeased.Count -gt $heldNow) { $heldNow = $stageLeased.Count }
                 $counts[$t] = @{ held = $heldNow; cap = $cap }
                 $sameTicket = @($h.live | Where-Object { (Get-PqValue $_ 'repo') -ceq $resourceRepo -and (Get-PqValue $_ 'id') -ceq $resourceId })
                 $mine = @($sameTicket | Where-Object { [int](Get-PqValue $_ 'pid' 0) -eq $PID -and (Get-PqValue $_ 'pass') -ceq $resourcePass }).Count
@@ -202,6 +226,7 @@ function Request-PqResources {
             foreach ($t in $tokens) {
                 $afterTake = @((Get-PqResourceHeld -Token $t).live).Count
                 if ($t -ceq 'emulator' -and $leaseKeys.Count -gt $afterTake) { $afterTake = $leaseKeys.Count }
+                if ($t -ceq 'stage' -and $stageLeased.Count -gt $afterTake) { $afterTake = $stageLeased.Count }
                 $counts[$t].held = $afterTake
             }
             $first = $tokens[-1]
@@ -225,7 +250,7 @@ function Remove-PqResources {
     return (Invoke-PqStateLock {
         $released = [Collections.Generic.List[string]]::new()
         try {
-            foreach ($t in @('build', 'emulator')) {
+            foreach ($t in @('build', 'emulator', 'stage')) {
                 $file = Get-PqPath -Kind resourceToken -Token $t -Repo $RepoKey -Id $TicketId
                 $state = Read-PqState $file
                 if ($null -ne $state -and [int](Get-PqValue $state 'pid' 0) -eq $PID -and (Test-PqProcessAlive $PID (Get-PqValue $state 'procStart'))) {

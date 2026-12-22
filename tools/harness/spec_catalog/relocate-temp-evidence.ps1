@@ -9,8 +9,8 @@ param(
 # Implemented / Verified branch only.
 #
 # Contract:
-#   - For every citation of an existing FILE under the ticket's own scratch directory
-#     (<tempDir>/<Id>/...) outside section 0 of the spec or anywhere in its phase files, copy the
+#   - For every citation of an existing FILE under a ticket's scratch directory - this ticket's or, since
+#     CANONR-0675, another ticket's (<tempDir>/<ticket id>/...) outside section 0 of the spec or anywhere in its phase files, copy the
 #     file into <specsDir>/<Id>_<slug>/attachments/ and rewrite the citation to the copy.
 #   - Only files up to 64 KB move - the cap check-evidence-durable states for durable evidence.
 #     A larger file, a missing file and a bare directory citation are left untouched, and the gate
@@ -47,10 +47,10 @@ if (-not (Test-Path -LiteralPath $specPath)) { exit 0 }
 
 $maxBytes = 64KB
 $tempRel = (Get-SzaPath 'tempDir' -Relative).TrimEnd('/')
-# The citation grammar: the ticket's own scratch directory, then a relative path made of the
+# The citation grammar: a ticket's scratch directory, then a relative path made of the
 # characters a path token carries in Markdown prose - stops at whitespace, a backtick, a quote,
 # a bracket or a closing parenthesis.
-$citation = [regex]::new('(?<![\w/])' + [regex]::Escape("$tempRel/$Id/") + '(?<rest>[^\s`''"\)\]\[<>|,;]+)')
+$citation = [regex]::new('(?<![\w/])' + [regex]::Escape("$tempRel/") + '(?<owner>' + (Get-SzaTicketIdFragment) + ')/(?<rest>[^\s`''"\)\]\[<>|,;]+)')
 
 $specDirRel = ($record.file -replace '\\', '/') -replace '\.md$', ''
 $attachDirRel = "$specDirRel/attachments"
@@ -104,7 +104,7 @@ foreach ($target in $targets) {
                 param($m)
                 $rest = $m.Groups['rest'].Value.TrimEnd('.', ':')
                 $trail = $m.Groups['rest'].Value.Substring($rest.Length)
-                $sourceRel = "$tempRel/$Id/$rest"
+                $sourceRel = "$tempRel/$($m.Groups['owner'].Value)/$rest"
                 $sourceFull = Join-Path $repoRoot ($sourceRel -replace '/', [IO.Path]::DirectorySeparatorChar)
                 if (-not (Test-Path -LiteralPath $sourceFull -PathType Leaf)) { return $m.Value }
                 if ((Get-Item -LiteralPath $sourceFull).Length -gt $maxBytes) { return $m.Value }

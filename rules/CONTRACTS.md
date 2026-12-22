@@ -135,17 +135,15 @@ binds. Where the owner is `shared`, the owner is the catalog owner, working thro
 not final - a draft may still change shape - and the registry is not sealed: a product still writes its own rows
 and its own exceptions.
 
-**Consolidation round.** A canon session the owner orders to decide the catalog's open proposals. For its
-length it decides every proposal in the owner's place, whatever product owns the contract: where it has a
-recommendation - accept, partly accept, answer or reject - it applies it under §5 and the catalog's governance
-and versioning rules, and records and reports each as **applied by recommendation**, which the owner may
-overrule with a new amendment. It asks only what [AI_USAGE.md](AI_USAGE.md) §1 keeps a question, once each. This
-is the one place a session edits a contract another product owns (the catalog's `_meta/RULES.md` section 7).
-
-Track a portfolio-wide decision once in the canon with a checklist row for each affected repository. Use the
-[spec-draft tracking campaign](../skills/spec-draft/SKILL.md) (`-Tracking`) and file child tickets only where
-code changes are needed. Re-run repository checks to close rows mechanically. The round's catalog record holds
-the decisions, reasons, and obligations. A round ends its session: the next round starts in a fresh one.
+**Consolidation round.** A canon session the owner orders to decide open proposals across all owners: where it
+has a recommendation, it applies it under §5 and catalog rules as **applied by recommendation** (overrulable by
+new amendment), asking only [AI_USAGE.md](AI_USAGE.md) §1 questions once each (`_meta/RULES.md` section 7).
+Agents' process-rule proposals are batched into one round a week; each names one metric it should move, deletes
+at least as much text as it adds (removing replaced text in the same edit), and is reviewed after about 2,000
+closed tickets (by count, not date) for removal if the metric did not move. Machinery defects, data loss, money,
+safety, and the owner's own orders do not wait (for an owner-ordered rule, apply at once and report its size and
+target metric). Track portfolio-wide decisions via [spec-draft](../skills/spec-draft/SKILL.md) `-Tracking`; a
+round ends its session.
 
 **Answering a sibling's question.** A question from another product about a shared contract is answered in
 a dated `RESPONSE` document. Contract facts cite the id and section; implementation facts cite code with

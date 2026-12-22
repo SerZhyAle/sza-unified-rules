@@ -229,7 +229,7 @@ only its own `ui-state.json` and `provider-limits-ui.json` layout state.
 | --- | --- |
 | Start / Stop / Force Kill | `pq start` in a terminal of its own, `pq stop`, `pq stop -Kill`; Stop and Force Kill run at once, also while another command of the panel is still running, and Force Kill always asks first |
 | Pause / Resume / Report / Problems | `pq pause`, `pq resume`, `pq report -Days 1`, `pq problems`, the output in the console; Pause and Resume toggle with the live `PAUSE` state in the banner, and all four run at once as Stop does |
-| the project list (**Projects** tab) | in project order, with the **Rel** column beside **Project** showing each project's `current-next-release` number (`-` when absent); **▲ / ▼** move the selected project (`pq rank -Order ..`), **Arrange** runs `pq arrange`; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
+| the project list (**Projects** tab) | in project order, with the **Rel** column beside **Project** showing each project's `current-next-release` number (`-` when absent); **▲ / ▼** move the selected project (`pq rank -Order ..`), **Queue ▾** on the row under the header holds **Sort Queue** (`pq arrange`), **Preview Plan** and **Open Portfolio Queue**; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
 | Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
 | Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by **Refresh (F5)** and every minute when a release ledger changed): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
 | Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>`); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
@@ -242,6 +242,8 @@ only its own `ui-state.json` and `provider-limits-ui.json` layout state.
 | About | what the panel is, the version of the installed build (from `CANON_VERSION` at publish time), the author, the program page, this guide and the online documentation (`ABOUT-PAGE`); `pq -Help` prints the same version and the author line |
 | Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) on the `0-100` scale; its **Apply** writes `gradeScale: 100`, converting a registry still on `0-9` |
 | Limits | opens a separate modeless **Subscriptions & Limits** window (`Ctrl+L`) showing every provider quota pool (order, plan/billing type, CLI status, active limit holds, reset/probe countdowns, cached Claude weekly usage, live workers, targeted stops, and 24h passes/limit hits/cost) with resizable columns, a details pane, **Clear limit**, on-demand **Check Claude week**, **Providers..**, and 4 s auto-refresh (`provider-limits-ui.json`); `pq agents -Json` includes per-pool `pools` entries and cached Claude weekly `readAt` without starting probes automatically |
+
+The bar keeps the everyday commands on one row: **Start Worker** has a **▾** with **Start 1 Pass** and **Start Drain**, only the one of **Pause** / **Resume** that applies is shown, and **More ▾** holds **Register..**, **Doctor**, **Guide** (`F1`) and **About**.
 
 ```powershell
 pwsh -NoProfile -File tools/harness/portfolio/gui/build.ps1 publish -Configuration Release   # build and copy the exe (SZA_DELIVERY_ROOT overrides C:\GD\tc\SZA\_APP)
@@ -260,6 +262,9 @@ the records answer, applies the recommended answers and reports them as applied 
 question or owner action shared by several tickets once - the `shared:` lines), writes the results into each ticket and restores it one level - after which `pq` offers it
 again, unless its project is on hold. `quiz-list.ps1 -Id S0021` is the lookup for an id that exists in several
 projects: it prints the id's status in the current project and every project where it waits. The script reads only.
+`/spec-quiz --do` uses `owner-acts.ps1` instead: one list of the waiting acts over all projects, split into what an
+agent may run (reversible test-machine work) and what only the owner can do, sorted by the tickets each row frees. An owner row is one sitting (nine fixed kinds, so the
+list stays under ten rows); `-Detail <row>` prints every ticket of it, `-Defer <row or repo:id>` records "later".
 A pass that parks a ticket also writes its questions into the spec file as a `### Questions (v1, <date>)` block
 (TASK-FLOW 0.23, S0026): `quiz-list.ps1` prints each ticket's `block:` line - `current`, `stale`, `answered` or
 `none` - and the quiz asks from a current block without researching the ticket again.
@@ -314,6 +319,10 @@ did not run. The routine publishes nothing, answers nobody and confirms no ledge
 `pq status` shows new packets, filed tickets waiting for the drain and their oldest age. The summary sits on
 the machine's own portfolio: against an overridden `SZA_PORTFOLIO_ROOT` the machine-wide spool belongs to the
 real portfolio, not the one on screen, and the fragment is hidden (a caller-set `SZA_INBOX_ROOT` still shows).
+
+## Night runs
+
+A night runner reports through `night-report.ps1`: `-Action Start` first (a killed run stays visible), then `-Action Report -Verdict green|red|oldTree`, with `-Check <ticket name>` and `-FailureFile` or `-LogFile` when red. A red check with no open ticket files a Draft (`<check>`, then `-2`, ..) naming the closed one (`Implemented` counts as closed); an open ticket gets the failing list only when it changed. `-Action Watch -ResultFile <path>` lets `pq brief` read the result file of a project whose runner does not report yet. State: `<portfolioRoot>/nightly.json`.
 
 ## Remote delivery - build-deliver
 
@@ -743,9 +752,19 @@ The same two settings are in the Routes dialog of PQShell (Model Providers), wit
 - **No opus.** `-NoOpus on` takes the routes whose model names opus off the `claude` record: a grade above the last
   other route is passed over as above its ceiling (`claude: grade 75 above its ceiling 59 (no opus)`); a record with no
   routes refuses the level `hard`.
-- **Where it is kept.** Two optional keys of the `claude` record in `repos.json`: `weeklyReservePercent` (0-95) and
-  `noOpus`; `pq agents -Settings -Json` shows them (`reservePercent`, `noOpus`) and `-Apply` takes
+- **Where it is kept.** Two optional keys of the `claude` record in `repos.json`: `weeklyReservePercent` (0-95,
+  `AgentWeeklyReserveInvalid` if invalid) and `noOpus` (boolean, `AgentNoOpusInvalid` if invalid); `pq agents
+  -Settings -Json` shows them (`reservePercent`, `noOpus`) and `-Apply` takes
   `{"reserve":{"claude":{"percent":30,"noOpus":true}}}`. The registry check refuses anything else.
+
+## Claude CLI mode check
+
+A headless `claude -p` in a reduced ("bare") mode would run the robots without the plugin's guards and rules. So when the
+version of the installed CLI changes, the worker makes one short stream-json call before the next pass: its init message
+must show the `sza` plugin loaded, no plugin error for it and the claude.ai sign-in (`apiKeySource` `none`). Otherwise,
+an unknown message format included, every record that runs the `claude` command is held, its rater is skipped, and
+`pq status` and `pq agents` print the reason. Other providers go on. A failed check of the same version is repeated
+after 15 minutes; the verdict is kept in `run\claude-mode.json` of the portfolio root.
 
 ## Other agents
 
@@ -788,8 +807,9 @@ the ticket waits for the primary provider's reset via temporary transient hold r
 providers (a free fallback agent may remain idle during the wait). Matched detector text is never stored in holds or
 events.
 
-A full agent is not a spent one (TASK-FLOW 0.57). An agent record may carry `costTier` (`flat`, `subscription` or
-`metered`) and `spilloverFromMaxParallel` (true or false; without it, false for `metered` and true otherwise). An agent
+A full agent is not a spent one (moved from TASK-FLOW 0.57 in 0.80). An agent record may carry `costTier` (`flat`,
+`subscription` or `metered`; `AgentCostTierInvalid` if invalid) and `spilloverFromMaxParallel` (true or false;
+`AgentSpilloverInvalid` if invalid; without it, false for `metered` and true otherwise). An agent
 whose flag is false never takes a ticket that an agent before it in `agentOrder` would take but for its `maxParallel`:
 it is passed over (`agent.fallback` why `spilloverRefused`) and the ticket waits for the busy agent's slot, checked
 again every 5 seconds (TASK-FLOW 0.65) - unless another agent of the order is free for other work, in which case the
@@ -802,13 +822,18 @@ still falls through to the next one at once.
 
 ### Grades, routes and the rater
 
-A spec's `**Complexity:**` line may carry a grade from 0 to 100 (TASK-FLOW 0.32, moved to 0-100 in 0.71): 0-39 is `light`, 40-69 `medium`, 70-100 `hard`,
-a legacy single digit `d` reads as `d*10+5`, and a line that still names a word reads as 15, 50 or 80. `75 pinned - <reason>` is the owner's own grade, which no tool
-rewrites. An agent record may carry `routes`, rows of `{ max, model?, effort? }` with `max` rising: the first row whose
+A spec's `**Complexity:**` line may carry a grade from 0 to 100 (moved from TASK-FLOW 0.32/0.71 in 0.80), judged on
+three axes - breadth (files, repositories, surfaces), unknowns (open research/decisions), and error cost (shared
+contract, release, irreversible step): 0-39 is `light`, 40-69 `medium`, 70-100 `hard`, a legacy single digit `d` reads
+as `d*10+5`, and a line that still names a word reads as 15, 50 or 80. `75 pinned - <reason>` is the owner's own grade,
+which no tool rewrites. The registry carries `gradeScale: 100` (`GradeScaleInvalid` for any other value); a registry
+without it reads legacy `max` as `max*10+9` (`9` as `100`) and `escalateBy` as `escalateBy*10`. An agent record may
+carry `routes`, rows of `{ max, model?, effort?, parallel? }` with `max` strictly rising (`AgentRoutesInvalid` if
+malformed): the first row whose
 `max` is at or above the ticket's grade serves it, with that row's model and effort when it names them, and the last row's
 `max` is the agent's ceiling. The worker passes over an agent with no row for the grade (`agent.fallback` why
-`aboveCeiling`) and takes the next one of `agentOrder`; a ticket no agent may take waits. A record without `routes` takes
-every grade and launches as before. A `claude` pass on an `Implemented` or `BlockNeedUserTest` ticket is an audit: it
+`aboveCeiling`) and takes the next one of `agentOrder`; a ticket no agent may take waits (`dispatch.skip` why `noAgent`). A record without `routes` takes
+every grade (ceiling 100) and launches as before. A `claude` pass on an `Implemented` or `BlockNeedUserTest` ticket is an audit: it
 takes neither the row's model nor its effort, and the log and the console name none for it.
 
 A grade is written `<0-100>[ pinned] - <reason>`; anything else (`5pinned`, `7-9`, `5 (medium)`, `101`) is no declaration.
@@ -832,12 +857,12 @@ With `raters` present, a ticket whose line is absent, unrecognised or the captur
 the first rater record that answers in time with a valid JSON grade wins (`confidence: low` caps the starting grade at 50
 so a thin ticket starts below `hard`; TASK-FLOW 0.66, 0.71), the line becomes
 `**Complexity:** <n> - rated by <model> (<confidence>): <reason>`, and `ticket.complexity` (by `rater`) records it. The
-prompt is `rater/RATER_PROMPT.md` beside this guide plus the start of the spec; before the ticket it carries the ladder
+prompt is `rater/RATER_PROMPT.md` beside this guide plus the first 16 000 characters of the spec; before the ticket it carries the ladder
 of what each grade launches now - for contiguous ranges across grades 0-100, the first agent of `agentOrder` whose route takes it, with its model,
 effort and parallel axis - so the rater sees what a grade one step too high costs. Limit holds do not enter that ladder:
 the grade is written into the spec for good and must not follow a quota that resets in hours. A record without `argsTemplate` runs
 `claude -p --model <model> --tools "" --strict-mcp-config --no-session-persistence` in a temporary folder, the prompt on
-the standard input, so the rater gets no tools and never reads the project. `timeoutSeconds` covers sending the prompt and
+the standard input, so the rater gets no tools and never reads the project. `timeoutSeconds` (10-600, default 120) covers sending the prompt and
 receiving the answer. No valid answer
 from any record leaves the line alone and the ticket runs at the grade 50 (`rater.fail`). The write keeps the file's
 byte-order mark and every line end, and a file that is not UTF-8 is left untouched. A pass that ends `child-failed`
@@ -852,9 +877,10 @@ higher grade. Nothing is raised when the pass changed the grade itself, ended `c
 `{ "project", "id", "expected" }`, prints how many of the rater's grades agree with the expected ones within one - the
 report that decides which model rates. Every row is a model call.
 
-**Parallel passes (TASK-FLOW 0.33).** A `claude` route row may also carry `"parallel": "ultracode"`; no row carries it
+**Parallel passes (moved from TASK-FLOW 0.33 in 0.80).** A `claude` route row may also carry `"parallel": "ultracode"`
+(`AgentRoutesInvalid` on another agent or value); no row carries it
 unless the owner writes it. A pass is then a workflow (several agents side by side) only when the ticket's spec carries
-`**Parallel:** <the independent parts>` among its header lines - written by the pass that plans those parts or by the
+`**Parallel:** <the independent parts>` among its header lines (first 40 lines; empty, `no`, or `none` is no flag) - written by the pass that plans those parts or by the
 owner, never by the rater - and the ticket is at a build stage (`Approved`, `Tactical`, `In Progress`, `Partial`,
 `Broken`). A spec pass and an audit stay single. The runner (`run-spec-queue.ps1 -Parallel ultracode`) leaves the prompt
 `/spec-all <id>` as it is and appends the opt-in to the child's system prompt (`--append-system-prompt`), capped at 10
@@ -866,9 +892,49 @@ runs the pass single and says so. The request to grade an ungraded ticket travel
 { "name": "claude", "routes": [ { "max": 29, "model": "haiku" }, { "max": 59, "model": "sonnet" }, { "max": 100, "model": "opus", "parallel": "ultracode" } ] }
 ```
 
+### Active launch lane and honest self-yield
+
+Moved from TASK-FLOW 0.73 in 0.80 (`EVENTS.md` section 24). Every unattended pass receives a brief single-line active
+lane and honest-yield notice (`<= 320` characters) naming its active provider, model, ticket grade (`0-100`), and
+route ceiling (`0-100`).
+
+- **Launch env and injection:** `pq` passes `SZA_PQ_ROUTE_MAX`, `SZA_PQ_AGENT_CEILING`, and `SZA_PQ_TICKET_GRADE`
+  (beside `SZA_PQ_AGENT`; dropped when unset, with `SZA_PQ_ROUTE_MAX` carrying any active audit cap). Standalone
+  `run-spec-queue.ps1` falls back to band ceilings (`light`: `39`, `medium`: `69`, `hard`/undeclared: `100`). Non-slash
+  prompts append the line to prompt text; slash prompts pass it via `--append-system-prompt` (omitted with a notice if
+  unsupported).
+- **Honest-yield procedure:** on (1) scope above the route ceiling, (2) two failed repairs, or (3) a core criterion
+  unverifiable at the active tier (other than a missing build, stage or device), the agent raises an unpinned
+  `**Complexity:**` by at least `+20` (and above `routeMax` for lane overflow below `100`, capped at `100`; pinned
+  grades stay untouched with the recommendation in `## Last Audit`), sets `Partial` or `Broken` via `update.ps1`,
+  records `Self-yield:` or `Escalation:` in `## Last Audit`, and exits `0`. Lowering a grade on yield or pushing
+  incomplete work into closing statuses via empty `RELEASE`/`MANUAL` counts is prohibited.
+- **`self-yield` classification and neutrality:** recorded when the child exits `0` with no higher-precedence outcome,
+  `statusAfter` is `Partial` or `Broken`, an unpinned grade strictly rose by `>= 20` (or to `100`), and `## Last Audit`
+  is non-empty. Treated as neutral by idle runs (`batch/_idle-runs.ps1`, PQShell), thrash/quarantine (`offer-limit.ps1`),
+  rater escalation (`rater.ps1`), loop (`selfYield` in `pass.end`, no `ticket.dropped`, `ticket.complexity` `by:
+  'selfYield'`), and analytics (excluded from `okShare` failure denominators). Automatic `escalateBy` remains the safety
+  net for models that fail to yield.
+
+### Route breaker
+
+Moved from TASK-FLOW 0.75 in 0.80 (`pq breaker` replays it read-only over `runs.jsonl`). A route is one `(agent,
+model)` pair.
+
+- **Trip, hold, and probe:** over the route's last `window` (default `20`) judged passes (`ok`, `no-progress`,
+  `self-yield`, `child-failed`; limit, ceiling, resource, and interrupted outcomes are excluded), the route trips when
+  `no-progress` reaches `noProgressShare` (default `35%`) or `self-yield` reaches `selfYieldShare` (default `50%`).
+  A tripped route is skipped for `holdHours` (default `6`; `agent.fallback` `why` `routeBreaker`, one `route.trip`
+  event, named in `pq status`). After the hold, one probe pass runs; a probe that is neither `no-progress` nor
+  `self-yield` reopens the route with an empty window, otherwise it is held again.
+- **Guards and settings:** while a route is held, a `no-progress` pass does not trigger `escalateBy`. A pick whose
+  score differs from the spec header's grade is not launched (`dispatch.skip` `why` `scoreMismatch`). Optional registry
+  object `routeBreaker` (`enabled`, `window`, `noProgressShare`, `selfYieldShare`, `holdHours`) overrides defaults;
+  state is derived from `runs.jsonl` alone.
+
 ### Independent cross-model audit - `pq cross-audit`
 
-Opt-in, grade-triggered review by a second model before closing work stays trusted (TASK-FLOW 0.74 section 50,
+Opt-in, grade-triggered review by a second model before closing work stays trusted (moved from TASK-FLOW 0.74 in 0.80,
 `EVENTS.md` section 25). It is **off by default** (`enabled: false`):
 
 ```powershell
@@ -878,16 +944,20 @@ pq cross-audit <repo:id>        # manually queue/re-queue a closed ticket (bounc
 ```
 
 - **Registry defaults (`crossModelAudit` in `repos.json`):** `enabled: false`, `minGrade: 50`,
-  `auditCheckFreeImplemented: true`, `allowSameProviderStronger: true`, `allowMetered: false`, `maxBounces: 2`.
+  `auditCheckFreeImplemented: true`, `allowSameProviderStronger: true`, `allowMetered: false`, `maxBounces: 2`
+  (`CrossModelAuditInvalid` if malformed).
   Pending and terminal entries live in `run\cross-audit.json` (terminal history pruned to the newest 500);
   `pq status` and `pq brief` show a one-line summary.
 - **Trigger & read-only pass:** an `ok` implementation pass moving an active ticket to `Implemented`, `Verified`
   or `BlockNeedUserTest` queues a review when `grade >= minGrade`, or when it closes to `Implemented` with zero
   qualifying executed checks (while `auditCheckFreeImplemented` is true). The reviewer runs read-only with
-  `SZA_PQ_CROSS_AUDIT=1` (resource level `edit`, no build/emulator token contention) and bypasses cheap-audit
+  `SZA_PQ_CROSS_AUDIT=1` (plus `SZA_PQ_IMPL_AGENT`, `SZA_PQ_IMPL_MODEL`, `SZA_PQ_CROSS_AUDIT_TRIGGER`,
+  `SZA_PQ_CROSS_AUDIT_BOUNCE`; resource level `edit`, no build/emulator token contention) and bypasses cheap-audit
   model caps. Clean sign-offs stamp `**Cross-audit:** PASS` (`cross-audit-pass`); contract, functional, or
   missing-proof findings bounce to `Partial`/`Broken` (`cross-audit-bounce`), capped at `maxBounces` (`capped`).
-  Both outcomes are neutral (no idle hold, thrash/quarantine, escalation, or `ticket.dropped`).
+  Both outcomes are neutral (no idle hold, thrash/quarantine, escalation, or `ticket.dropped`), and `runs.jsonl` rows
+  carry optional `passKind: 'cross-audit'` and `crossAudit` summary. A failed reviewer pass retries at most once
+  (`auditAttempts >= 2`) before `skipped` (`skipReason: auditFailed`).
 - **Quota impact:** low-grade verified tickets stay single-pass (no reviewer run unless check-free `Implemented`
   triggers it), and agents with `costTier: "metered"` are excluded by default (`allowMetered: false`).
 - **Fallback behavior:** the selector prefers a distinct non-metered provider in `agentOrder`, then a strictly
@@ -973,9 +1043,10 @@ the minute line alone. The view only reads: it holds no lock, writes nothing, an
 
 | Command | Shows |
 | --- | --- |
-| `pq brief` | compact development status for chat: live workers, provider limits, deduplicated owner questions and actions (status-note `DO:` items split on `; DO:` first, older spec `DO:` lines folded into a count), inbox counts, the three largest chain roots, the five oldest stalled tickets, recorded release reviews (one per channel; older versions that a newer pending, submitted or live event superseded are folded into a closing `(+N superseded, see pq releases)`), the forum threads due for an update (a `forum-` channel whose version is not the live GitHub one, a month after its last post; absent when none is due, and `pq releases` shows the day for the others), a `closed without a build:` line naming every project with 10 or more `Implemented` tickets since its last recorded build (count, date and kind of that build), and phone inbox backlog and watcher state |
+| `pq brief` | compact development status for chat: live workers, provider limits, deduplicated owner questions and actions (status-note `DO:` items split on `; DO:` first, older spec `DO:` lines folded into a count), inbox counts, the three largest chain roots, the five oldest stalled tickets, recorded release reviews (one per channel; older versions that a newer pending, submitted or live event superseded are folded into a closing `(+N superseded, see pq releases)`), the forum threads due for an update (a `forum-` channel whose version is not the live GitHub one, a month after its last post; absent when none is due, and `pq releases` shows the day for the others), a `closed without a build:` line naming every project with 10 or more `Implemented` tickets since its last recorded build (count, date and kind of that build), and phone inbox backlog and watcher state; a `Night runs:` block naming every watched project and saying why one is not green (also in `pq status`) |
 | `pq inbox [-Json]` | what waits for the owner across all projects: one line per kind (count, oldest age, the command that clears it), then the tickets with id, age and note; `BlockByOtherTask` as chain roots |
-| `pq report [-Days n]` | the last n days (7): passes, moved and ok shares, outcomes, ending statuses overall and by agent, entries and exits for owner-waiting statuses (from `ticket.transition` events split by actor, falling back to run rows when no transition events exist), closed without a build per repository (counted from the ledgers), tokens and a list-price estimate by repository, model and outcome, the passes each registered repository's own R0 made outside pq (its `runs-mono.jsonl`, in the same window, counted apart from the pq figures, with any journal that could not be read named), the splits by agent, model, complexity and repository (only where n is at least 5), waiting, occupancy, resources, stops, robot-filed tickets, limits, log health and the open findings; `-Json` for the object |
+| `pq breaker [-Since t] [-Until t] [-NoProbe] [-Json]` | the route breaker replayed over `runs.jsonl`, read-only: each agent and model that would have tripped, when and why, and the passes and minutes held back. A route trips at 35 % no-progress or 50 % self-yield over its last 20 judged passes, is skipped for 6 hours, then gets one probe pass; while it is held a no-progress pass raises no grade, and `pq status` names it. Settings: the optional registry object `routeBreaker` (`enabled`, `window`, `noProgressShare`, `selfYieldShare`, `holdHours`) |
+| `pq report [-Days n]` | the last n days (7): passes, moved and ok shares, outcomes, ending statuses overall and by agent, entries and exits for owner-waiting statuses (from `ticket.transition` events split by actor, falling back to run rows when no transition events exist), closed without a build per repository (counted from the ledgers), per project the unshipped count and oldest date, the share of passes and dollars that went to tickets shipped within the window (or `no shipment records`) and the new tickets by kind, tokens and a list-price estimate by repository, model and outcome, the passes each registered repository's own R0 made outside pq (its `runs-mono.jsonl`, in the same window, counted apart from the pq figures, with any journal that could not be read named), the splits by agent, model, complexity and repository (only where n is at least 5), waiting, occupancy, resources, stops, robot-filed tickets, limits, log health and the open findings; `-Json` for the object |
 | `pq problems [-Days n]` | the open findings only, severity first, each with the events or run rows behind it: `PQ-RACE01` (a lost claim), `PQ-SAFE02` (the robot-filed cap), `PQ-LIMIT01` (a guessed hold longer than six hours), `PQ-THRASH01` (offers that advanced nothing), `PQ-RES03` (a token waited on for 30 minutes), `PQ-XREPO01` (a blocker cycle), `PQ-DATA01` (a log gap or error), `PQ-COST02` (`light` that needed three passes), `PQ-ADOPT01` (a repository far below the median); and a `stale hold:` line for a whole-project hold row whose comment says the project has no ticket queue while it now has one. The registry's `analysis.thresholds`, named by finding id, moves the threshold of `PQ-LIMIT01` (hours, 6), `PQ-THRASH01` (offers, 3; the loop's own bound stays 3 in 24 hours), `PQ-RES03` (minutes, 30), `PQ-COST02` (percent, 30) and `PQ-ADOPT01` (points, 25); a value that is not a number is ignored |
 | `pq trace <key:id>` | every event of one ticket in time order, grouped by pass |
 | `pq export [-What runs|events] [-Format jsonl|csv] [-Days n]` | the run rows (default) or the events, to stdout |
@@ -1020,6 +1091,22 @@ region leaves the pass unpriced. Each of these is counted and printed as unknown
 A repository's own queue stop works on the portfolio too. While its shared stop file (`temp/STOP-SPEC-QUEUE`, written by
 its `rs` or by a release freeze) exists, `pq` takes no ticket there and `PQ Dry-run` prints `skip <key> - stopped`; it
 starts again once that file is gone (the freeze lifts, or you delete it or start the repository's own runner).
+
+## The safety net
+
+`snapshot-repos.ps1` writes the whole tree of every registered repository (tracked and untracked, ignored files left
+out) into a private ref, `refs/backup/autosnap/<yyyyMMdd-HHmmss>`. Files, the index, HEAD and branches stay as they
+were, an ordinary push never carries the ref, an unchanged tree is skipped and refs older than `keepDays` are dropped.
+`install-snapshot-task.ps1` runs it every 15 minutes. The runner also takes one after each pass, named
+`<stamp>-<ticket>-<pass>`, so `git diff` between two of them shows what the ticket did. Restore one file with
+`git show <ref>:<path>`.
+
+`pq doctor` and `pq brief` warn when the newest snapshot or the newest whole backup of a repository is older than
+`maxAgeDays`, and when an unfinished backup file has no whole backup after it. An unchanged tree counts as covered at
+the timer's last run (`safety-net-seen.json`). The machine's values live in
+`<portfolio root>\safety-net.json`: `backupDir`, `maxAgeDays` (2), `keepDays` (7), `noBackup` (repository keys),
+`forceInclude` (ignored folders to keep, by key), `extraRepos` (key to path) and `afterPassOff` (folder names whose
+after-pass snapshot takes 5 s or more).
 
 ## Where things are
 

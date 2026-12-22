@@ -1,6 +1,7 @@
 ﻿# Shared helpers for spec_catalog scripts.
 # Compatible with PowerShell 5.1 and 7+.
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -490,12 +491,14 @@ function Write-Catalog {
         [switch] $SkipProjection
     )
     $plan = $null
+    $planWatch = [Diagnostics.Stopwatch]::StartNew()
     try {
         $plan = Update-ReleasePlan -Records $Records
     } catch {
         Write-Host ("  release plan not updated: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
         Write-Host "  the journal is written and authoritative - rebuild the plan with release-queue.ps1 -Reconcile" -ForegroundColor DarkYellow
     }
+    Add-SzaPhaseSince 'plan' $planWatch
     $skipLocal = [bool](Get-SzaEnv 'SKIP_RELEASE_QUEUE')
     $wantPortfolio = (-not $SkipProjection) -and (-not $skipLocal) -and ($env:SZA_PQ_IN_SYNC -ne '1') -and ($env:SZA_PQ_NO_PROJECTION -ne '1')
     try {
@@ -508,7 +511,9 @@ function Write-Catalog {
         $deferLocal = ($env:SZA_DEFER_OVERVIEW -eq '1' -and $env:SZA_DEFER_LOCAL_QUEUE -eq '1')
         if ($null -ne $plan -and -not $deferLocal) {
             try {
+                $planWatch.Restart()
                 Complete-ReleasePlan -Plan $plan -Records $Records
+                Add-SzaPhaseSince 'plan' $planWatch
                 Clear-OverviewDirtyMarker -LocalOnly
             } catch {
                 Write-Host ("  release queue not re-rendered: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
@@ -977,7 +982,9 @@ function Sync-PortfolioProjection {
     if ($script:CatalogMutex) { $script:ProjectionPending = $true; return }
     $pqSync = Join-Path $libDir '../portfolio/sync-project.ps1'
     if (Test-Path -LiteralPath $pqSync) {
+        $projectionWatch = [Diagnostics.Stopwatch]::StartNew()
         $result = Invoke-PortfolioProjectionChild -ToolPath $pqSync
+        Add-SzaPhaseSince 'projection' $projectionWatch
         if ($result.code -ne 0) {
             Write-Host "  portfolio queue not refreshed: $($result.out); restore and reconcile the local release queue if missing, then run pq sync -Path `"$script:RepoRoot`"" -ForegroundColor DarkYellow
         } elseif (-not ($result.ContainsKey('deferred') -and $result.deferred)) {
@@ -1032,8 +1039,8 @@ function Invoke-PortfolioProjectionChild {
             # $script: variables of the script that loaded it (which outlive a child & { ... } scope), while its
             # functions stay in the loading scope (discarded when & { ... } exits, or inherited from an outer caller).
             # paths.ps1 keeps no state, so its function is enough.
-            if (-not (Get-Command Find-PqRegisteredRepo -ErrorAction Ignore)) { . $pathsLib }
-            if (-not (Get-Command Sync-PqRegisteredQueues -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . $qfLib }
+            if (-not (Test-SzaFunction Find-PqRegisteredRepo)) { . $pathsLib }
+            if (-not (Test-SzaFunction Sync-PqRegisteredQueues) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . $qfLib }
             $lookup = Find-PqRegisteredRepo -ProjectRoot $script:RepoRoot
             if (-not $lookup.ok) { return @{ code = 2; out = $lookup.error } }
             if (-not $lookup.found) { return @{ code = 0; out = '' } }
@@ -1990,7 +1997,8 @@ function Move-SpecToStatusHome {
 }
 
 function Invoke-SpecCheckers {
-    # Run a list of checker scripts, refusing the transition on the first non-zero exit.
+    # Run a list of checker scripts, all of them, and refuse the transition once with every refusal printed
+    # (CANONR-0675). With -Refusals the caller collects them and throws itself.
     #
     # Extracted by S2581 so the Block*-only path and the closing path run checkers through
     # identical code. Duplicating the loop for the early return would have given the refusal
@@ -2000,8 +2008,10 @@ function Invoke-SpecCheckers {
         [Parameter(Mandatory)][string] $Id,
         [Parameter(Mandatory)][string] $NewStatus,
         [Parameter(Mandatory)] $Checkers,
-        [hashtable] $CheckerArgs = @{}
+        [hashtable] $CheckerArgs = @{},
+        [System.Collections.Generic.List[string]] $Refusals
     )
+    $found = [System.Collections.Generic.List[string]]::new()
     foreach ($name in $Checkers) {
         $checker = Join-Path $PSScriptRoot $name
         # A missing checker is tolerated, matching how the owner-inputs gate call behaves:
@@ -2027,9 +2037,56 @@ function Invoke-SpecCheckers {
                 -Command ("spec_catalog status gate -Id {0} -Status '{1}' :: {2}" -f $Id, $NewStatus, $name) `
                 -ExitCode $checkerExit `
                 -OutputTail (($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine)
-            throw ("Cannot set '{0}' to '{1}': {2} reported exit {3}. Fix what it names, then re-run." -f $Id, $NewStatus, $name, $checkerExit)
+            $found.Add(("{0} reported exit {1}" -f $name, $checkerExit))
+        }
+        else {
+            # A passing checker's advisory and repair lines still reach the caller.
+            $output | Where-Object { [string]$_ -like 'advice:*' } | ForEach-Object { Write-Host $_ }
         }
     }
+    if ($null -ne $Refusals) { $Refusals.AddRange($found) }
+    elseif ($found.Count -gt 0) { Stop-SzaRefusedTransition -Id $Id -NewStatus $NewStatus -Refusals $found }
+}
+
+function Stop-SzaRefusedTransition {
+    param([string] $Id, [string] $NewStatus, [System.Collections.Generic.List[string]] $Refusals)
+    throw ("Cannot set '{0}' to '{1}': {2}. Fix what it names, then re-run." -f $Id, $NewStatus, ($Refusals -join '; '))
+}
+
+function Add-SzaQuizNoteQuestions {
+    # CANONR-0675: the writer holds both the note and the open question block, so it appends the note's missing
+    # '- Q:' lines itself. A block with a malformed line is left alone for check-block-note.ps1 to refuse.
+    param([Parameter(Mandatory)][string] $Id, [string] $StatusNote)
+    $record = Find-Record -Id $Id
+    if (-not $record) { return }
+    $path = Resolve-SpecPath -PathRef ([string]$record.file)
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    $raw = [IO.File]::ReadAllText($path)
+    $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lines = [System.Collections.Generic.List[string]]::new([string[]]($raw -split '\r?\n'))
+    $current = Get-QuizNewestOpenBlock @(Get-QuizQuestionBlocks -Lines $lines.ToArray())
+    if ($null -eq $current -or $current.malformedQuestions.Count -gt 0) { return }
+    $flat = @($current.questions | ForEach-Object { ConvertTo-QuizFlatText $_ })
+    $missing = @(Get-QuizNoteQuestions $StatusNote | Where-Object { $flat -cnotcontains $_ })
+    if ($missing.Count -eq 0) { return }
+
+    $heading = '^### Questions \({0}, {1}\)' -f $current.version, $current.date
+    $start = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match $heading -and $lines[$i] -notmatch ' - answered ') { $start = $i }
+    }
+    if ($start -lt 0) { return }
+    $end = $start + 1
+    while ($end -lt $lines.Count -and $lines[$end] -notmatch '^#{1,3}(\s|$)') { $end++ }
+    while ($end - 1 -gt $start -and [string]::IsNullOrWhiteSpace($lines[$end - 1])) { $end-- }
+    foreach ($question in $missing) {
+        $lines.Insert($end, "- Q: $question")
+        $end++
+        Write-Host "added: - Q: $question"
+    }
+    [IO.File]::WriteAllText($path, ($lines -join $newline), [Text.UTF8Encoding]::new($bom))
 }
 
 function Invoke-ProbeRemovalBatch {
@@ -2358,6 +2415,8 @@ function Assert-TransitionChecks {
         [bool] $NoteSupplied
     )
     $isBlockEntry = $NewStatus -like 'Block*'
+    $refusals = [System.Collections.Generic.List[string]]::new()
+    if ($NewStatus -eq 'BlockQuestions' -and $NoteSupplied) { Add-SzaQuizNoteQuestions -Id $Id -StatusNote $StatusNote }
     if ($OldStatus -eq 'BlockQuestions' -and -not $isBlockEntry -and $NewStatus -ne 'Archived') {
         $record = Find-Record -Id $Id
         $note = $record.PSObject.Properties['statusNote']
@@ -2375,7 +2434,10 @@ function Assert-TransitionChecks {
             if ($hasOpenApprove) {
                 $hint += "`nTo clear an APPROVE: proposal: mark '- **APPROVE:** <summary> - approved <yyyy-MM-dd>' in Owner inputs to promote to Approved, edit inline while staying in BlockQuestions for requested changes, or move to Archived with 'not needed: <why>'."
             }
-            throw ("Cannot move '{0}' from BlockQuestions to {1}. Open owner items:`n- {2}{3}" -f $Id, $NewStatus, ($items -join "`n- "), $hint)
+            $openText = "Cannot move '{0}' from BlockQuestions to {1}. Open owner items:`n- {2}{3}" -f $Id, $NewStatus, ($items -join "`n- "), $hint
+            if ($gatedStatuses -notcontains $NewStatus) { throw $openText }
+            Write-Host $openText -ForegroundColor Yellow
+            $refusals.Add('open owner items (listed above)')
         }
         if ($NewStatus -eq 'Draft' -and @(Get-QuizNoteApprovals $noteText).Count -gt 0) {
             throw ("Cannot move '{0}' from BlockQuestions (APPROVE:) to Draft. Approved specifications promote to Approved; requested changes are edited inline while staying in BlockQuestions, and rejected specifications move to Archived with a valid archive reason." -f $Id)
@@ -2490,7 +2552,7 @@ function Assert-TransitionChecks {
         # leaps on tickets graded 40 or above without a recorded plan or verification contract.
         # Runs before relocate-temp-evidence.ps1 so a refused Draft leap leaves files untouched.
         if ($OldStatus -eq 'Draft' -and $NewStatus -in @('Implemented', 'Verified')) {
-            Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers @('check-plan-contract.ps1') -CheckerArgs @{
+            Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers @('check-plan-contract.ps1') -Refusals $refusals -CheckerArgs @{
                 'check-plan-contract.ps1' = @{ NewStatus = $NewStatus }
             }
         }
@@ -2500,7 +2562,7 @@ function Assert-TransitionChecks {
         # oversized, missing or directory citation - is a human choice, and the gate still refuses it.
         # Advisory by construction: its exit code is not read, the gate below decides.
         $relocator = Join-Path $PSScriptRoot 'relocate-temp-evidence.ps1'
-        if (Test-Path -LiteralPath $relocator) { Invoke-WithSpecCatalogReuse { & $relocator -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } } }
+        if ($refusals.Count -eq 0 -and (Test-Path -LiteralPath $relocator)) { Invoke-WithSpecCatalogReuse { & $relocator -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } } }
 
         # S1606 - a closed spec must not cite evidence under disposable temp/.
         # S1607 - a closed spec must not strand an open question nobody owns.
@@ -2515,7 +2577,8 @@ function Assert-TransitionChecks {
         }
     }
 
-    Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers $checkers -CheckerArgs $checkerArgs
+    Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers $checkers -CheckerArgs $checkerArgs -Refusals $refusals
+    if ($refusals.Count -gt 0) { Stop-SzaRefusedTransition -Id $Id -NewStatus $NewStatus -Refusals $refusals }
 
     # S1665 - advisories run after the hard gates and are structurally unable to stop a close: their
     # output is shown, their exit code is not read. The list is separate rather than a flag on the loop

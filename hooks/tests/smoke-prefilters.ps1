@@ -258,6 +258,12 @@ Assert-Case 'PresentationFramework load'      $guiPat (Json 'pwsh -Command "Add-
 Assert-Case 'System.Windows.Forms load'       $guiPat (Json 'pwsh -Command "Add-Type -AssemblyName System.Windows.Forms"') 'match'
 Assert-Case 'SelfTestSettings invocation'     $guiPat (Json 'pwsh -Command "[SelfTestSettings]::Run()"') 'match'
 
+# The PowerShell tool has its own matcher: the same guard must be registered there too (CANONR-0668).
+$psGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
+$psGui = @($psGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*guard-host-gui.ps1*' })
+if ($psGui.Count -eq 0) { $failures++; Write-Host 'FAIL: no PowerShell-matcher registration invokes guard-host-gui.ps1' }
+else { Write-Host 'PASS: guard-host-gui is registered under the PowerShell matcher' }
+
 Write-Host '--- guard-host-gui pre-filter (must SKIP: ordinary commands) ---'
 Assert-Case 'plain git status'                $guiPat (Json 'git status') 'nomatch'
 Assert-Case 'plain build.ps1'                 $guiPat (Json 'pwsh -NoProfile -File build.ps1') 'nomatch'

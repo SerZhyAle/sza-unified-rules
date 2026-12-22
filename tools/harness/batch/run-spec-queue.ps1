@@ -293,6 +293,7 @@ param(
 . (Join-Path $PSScriptRoot '_limit-hold.ps1')
 . (Join-Path $PSScriptRoot '_pass-usage.ps1')
 . (Join-Path $PSScriptRoot '_pass-bookkeeping.ps1')
+. (Join-Path $PSScriptRoot '..\portfolio\lib\safety-net.ps1')
 . (Join-Path $PSScriptRoot '_context-handoff.ps1')
 . (Join-Path $PSScriptRoot '_idle-stall.ps1')
 . (Join-Path $PSScriptRoot '_instance-settings.ps1')
@@ -562,6 +563,13 @@ if (-not $claude) {
 
 $preflight = (Get-SzaHarnessScript 'spec_catalog/spec-next-preflight.ps1')
 $select = (Get-SzaHarnessScript 'spec_catalog/select.ps1')
+# CANONR-0674: the runner's own status looks are marked in the command timings log.
+function Invoke-RunnerStatusLook([string] $Id) {
+    $saved = $env:SZA_CMD_TIMING_ORIGIN
+    $env:SZA_CMD_TIMING_ORIGIN = 'runner'
+    try { & pwsh -NoProfile -File $select -Id $Id -Format json 2>$null | Out-String }
+    finally { $env:SZA_CMD_TIMING_ORIGIN = $saved }
+}
 $update = (Get-SzaHarnessScript 'spec_catalog/update.ps1')
 $skipCache = (Get-SzaHarnessScript 'spec_catalog/skip-cache.ps1')
 $leaseScript = (Get-SzaHarnessScript 'locks/ticket-lease.ps1')
@@ -602,7 +610,7 @@ function Stop-ProcessTree {
 function Get-TicketRecord {
     param([string] $Id)
     try {
-        $raw = & pwsh -NoProfile -File $select -Id $Id -Format json 2>$null | Out-String
+        $raw = Invoke-RunnerStatusLook $Id
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json)
     } catch {
@@ -863,7 +871,7 @@ if (Test-Path $stopFileAll) {
 function Get-TicketStatus {
     param([string] $Id)
     try {
-        $raw = & pwsh -NoProfile -File $select -Id $Id -Format json 2>$null | Out-String
+        $raw = Invoke-RunnerStatusLook $Id
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json).status
     } catch {
@@ -1253,11 +1261,11 @@ function Get-PlannedChildSessionId {
     <#
         The session id the next child will run under, decided BEFORE the pick so the ticket can be
         reserved for that identity in the same step that picks it. $null when the runner cannot name
-        the child's session: the template resumes one (the CLI refuses --session-id beside --resume
-        or --continue), names a --session-id that is not a guid, or the CLI does not list the flag in
+        the child's session: a Claude template resumes one (the CLI refuses --session-id beside --resume
+        or --continue; another CLI's short flags are not read - codex's -c means --config), names a --session-id that is not a guid, or the CLI does not list the flag in
         its --help (S4265). A template naming its own guid is obeyed.
     #>
-    param([string[]] $Template)
+    param([string[]] $Template, [bool] $IsClaudeCli = $false)
     $elements = @($Template | ForEach-Object { [string]$_ })
     $own = [array]::IndexOf($elements, '--session-id')
     if ($own -ge 0) {
@@ -1265,7 +1273,7 @@ function Get-PlannedChildSessionId {
         if ($own + 1 -lt $elements.Count -and [guid]::TryParse($elements[$own + 1], [ref]$given)) { return $given.ToString() }
         return $null
     }
-    if (@($elements | Where-Object { $_ -in @('--resume', '-r', '--continue', '-c') }).Count -gt 0) { return $null }
+    if ($IsClaudeCli -and @($elements | Where-Object { $_ -in @('--resume', '-r', '--continue', '-c') }).Count -gt 0) { return $null }
     # S0014: rule 29 requires an agent id of its own even when the CLI does not list --session-id
     return [guid]::NewGuid().ToString()
 }
@@ -1721,7 +1729,8 @@ while ($true) {
     # --- pick the next id, and reserve it for the child in the same step ---------------------
     # The child's session id comes first: the reservation is made in that identity's name, so the
     # child's own /spec-all claim finds the lease already its own instead of racing a sibling for it.
-    $plannedSessionId = Get-PlannedChildSessionId -Template $runnerArgsTemplate
+    $plannedSessionId = Get-PlannedChildSessionId -Template $runnerArgsTemplate `
+        -IsClaudeCli ($isClaudeChild -or [IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'claude')
     $id = $null
     $ticket = $null
     # The lease this runner took for the child before launching it; $null when it took none, which
@@ -1894,6 +1903,10 @@ while ($true) {
         $prompt = $prompt.Replace('{specPath}', $specPath).Replace('{specpath}', $specPath).Replace('<spec path>', $specPath)
         $prompt = $prompt.Replace('{repoRoot}', $RepoRoot).Replace('{reporoot}', $RepoRoot).Replace('<repo root>', $RepoRoot)
         $prompt = $prompt.Replace('{updatePath}', $updateRel).Replace('{updatepath}', $updateRel).Replace('<update.ps1 path>', $updateRel)
+        if (-not $reservation) {
+            Write-UnreservedLaunch -Id $id -Instance $Instance -RunDir $runDir `
+                -Reason $(if ($plannedSessionId) { 'no-claim' } else { 'no-session-id' })
+        }
         $managedSkill = Get-ManagedPassSkill -Prompt $PromptTemplate
         if ($managedSkill -and $reservation) {
             $pass = Initialize-PassBookkeeping -Id $id -Root $RepoRoot -TempDir $tempDir
@@ -2032,7 +2045,7 @@ while ($true) {
         $gradeAsk = if ($isClaudeChild -and $ModelPolicy -eq 'shape' -and -not $childComplexity) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
-        $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
+        $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. Send independent read-only calls together in one turn. Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
         $tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($crossAuditAsk) { $tailAsk = @($crossAuditAsk, $tailAsk).Where({ $_ }) -join ' ' }
         if ($optIn -or $tailAsk) {
@@ -2089,6 +2102,7 @@ while ($true) {
         <# TASK-FLOW rule 3: a ticket this child files is born inside an unattended pass, and insert.ps1 writes
            source `robot` for it. Set for the child alone - never in this runner's own environment. #>
         $psi.Environment['SZA_TICKET_SOURCE'] = 'robot'
+        $psi.Environment['SZA_PASS_TICKET'] = $id   # TASK-FLOW 0.79: the `origin` of a ticket this child files
         [void]$psi.Environment.Remove('SZA_PASS_PREAMBLE')
         [void]$psi.Environment.Remove('SZA_PASS_RESULT')
         Set-PassLeaseVariable -Environment $psi.Environment -Id $id -Reservation $reservation
@@ -2589,6 +2603,9 @@ while ($true) {
                 $crossAuditRoDetail = [string]$crossAuditReadOnlyCheck.Reason
             }
         }
+        # CANONR-0682: one snapshot named after the pass, so two snapshots differ by what the ticket did. A
+        # result file says the pass changed files; without one the snapshot is taken only if the tree differs.
+        if ($pass -and -not $crossAudit) { Save-PassSnapshot -Root $RepoRoot -Id $id -Pass $pass }
         if ($pass -and $statusAfter) {
             $resultPath = Join-Path $RepoRoot $pass.result
             $closed = Complete-PassBookkeeping -Id $id -StatusBefore $statusBefore -Record $recAfter -ResultPath $resultPath

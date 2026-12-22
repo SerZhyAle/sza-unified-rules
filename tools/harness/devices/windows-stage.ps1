@@ -80,9 +80,14 @@
 .PARAMETER Config
     Override the path to stage.json (same as SZA_STAGE_CONFIG).
 
+.PARAMETER Holder
+    Optional label inside the session (see device-lease.ps1), default SZA_DEVICE_HOLDER. Subagents of one session with
+    distinct labels take separate stages of a pool, and release drops only the caller's holder's stage.
+
 .NOTES
     Exit codes: 0 done (run: the command exited 0 and every -Pull item came back); 1 the command or the check failed;
-    2 could not verify - not configured, unreachable, nobody signed in, time limit; 3 another session holds the lease.
+    2 could not verify - not configured, unreachable, nobody signed in, time limit, bad -Holder label; 3 another session,
+    or another holder of this one, holds the lease; 4 release refused.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
@@ -105,6 +110,7 @@ param(
     [string]$Reason = 'windows-stage',
     [string]$Stage = '',
     [string]$Config = '',
+    [string]$Holder = '',
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -437,7 +443,7 @@ function Resolve-StageCandidates([object[]]$Pool, [string]$RequestedName) {
 
 function Find-OwnHeldStages([object[]]$Candidates) {
     $keys = @($Candidates | ForEach-Object Key)
-    $st = Invoke-DeviceLease -Verb Status -Id $keys
+    $st = Invoke-DeviceLease -Verb Status -Id $keys -Holder $Holder
     if ($st.Exit -ne 0 -or $null -eq $st.Data) { return @() }
     $mine = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($lease in @($st.Data)) {
@@ -669,6 +675,9 @@ function Assert-StageAnswer($Answer) {
     }
 }
 
+# Refused here, so a bad label never reads as "holds no stage lease".
+$Holder = Resolve-DeviceLeaseHolder $Holder
+if (-not (Test-DeviceLeaseHolder $Holder)) { Stop-Stage 2 "-Holder '$Holder' must be a plain label (letters, digits and . _ : -, at most 64)" }
 $pool = @(Get-StagePool)
 $candidates = @(Resolve-StageCandidates $pool $Stage)
 $baseDir = if ($Base) { [IO.Path]::GetFullPath($Base, (Get-Location).ProviderPath) } else { (Get-Location).ProviderPath }
@@ -687,7 +696,7 @@ foreach ($item in $Pull) {
 
 if ($Verb -eq 'release') {
     if ($Stage -or $candidates.Count -eq 1) {
-        $released = Invoke-DeviceLease -Verb Release -Id $candidates[0].Key
+        $released = Invoke-DeviceLease -Verb Release -Id $candidates[0].Key -Holder $Holder
     }
     else {
         $owned = @(Find-OwnHeldStages $candidates)
@@ -695,7 +704,7 @@ if ($Verb -eq 'release') {
             Write-Output 'device-lease: this session holds no stage lease.'
             exit 0
         }
-        $released = Invoke-DeviceLease -Verb Release -Id @($owned | ForEach-Object Key)
+        $released = Invoke-DeviceLease -Verb Release -Id @($owned | ForEach-Object Key) -Holder $Holder
     }
     Write-Output $released.Text
     exit $released.Exit
@@ -723,9 +732,9 @@ if ($Verb -eq 'check') {
         if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
         $percent = [int]([int]$answer.dpi * 100 / 96)
         if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
-        $holder = Invoke-DeviceLease -Verb Status -Id $entry.Key
+        $leaseState = Invoke-DeviceLease -Verb Status -Id $entry.Key -Holder $Holder
         Write-Output "windows-stage: [$($entry.Name)] $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB"
-        Write-Output $holder.Text
+        Write-Output $leaseState.Text
         if ($problems.Count -gt 0) { Stop-Stage 1 ('not ready: ' + ($problems -join '; ')) }
         Stop-Stage 0 'windows-stage: ready'
     }
@@ -735,10 +744,10 @@ if ($Verb -eq 'check') {
     foreach ($item in $results) {
         $entry = $item.Entry
         $answer = $item.Answer
-        $holder = Invoke-DeviceLease -Verb Status -Id $entry.Key
+        $leaseState = Invoke-DeviceLease -Verb Status -Id $entry.Key -Holder $Holder
         if (-not $answer) {
             Write-Output "windows-stage: [$($entry.Name)] unreachable"
-            Write-Output $holder.Text
+            Write-Output $leaseState.Text
             continue
         }
         $reachable++
@@ -750,7 +759,7 @@ if ($Verb -eq 'check') {
         if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
         $stateText = if ($problems.Count -eq 0) { 'ready' } else { 'not ready: ' + ($problems -join '; ') }
         Write-Output "windows-stage: [$($entry.Name)] $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB ($stateText)"
-        Write-Output $holder.Text
+        Write-Output $leaseState.Text
         if ($problems.Count -eq 0) { $readyNames.Add($entry.Name) }
     }
     if ($readyNames.Count -gt 0) {
@@ -775,16 +784,16 @@ if ($Verb -eq 'shot') {
 else {
     if ($candidates.Count -eq 1) {
         $selected = $candidates[0]
-        $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason
+        $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason -Holder $Holder
     }
     else {
         $owned = @(Find-OwnHeldStages $candidates)
         if ($owned.Count -gt 0) {
             $selected = $owned[0]
-            $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason
+            $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason -Holder $Holder
         }
         else {
-            $claim = Invoke-DeviceLease -Verb Claim -Id @($candidates | ForEach-Object Key) -Any -Reason $Reason
+            $claim = Invoke-DeviceLease -Verb Claim -Id @($candidates | ForEach-Object Key) -Any -Reason $Reason -Holder $Holder
             if ($claim.Exit -eq 0) {
                 $selected = $candidates | Where-Object { $_.Key -ieq $claim.Data.id } | Select-Object -First 1
             }
@@ -858,6 +867,6 @@ try {
 }
 finally {
     Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors
-    if ($fresh -and -not $Hold -and $null -ne $selected) { [void](Invoke-DeviceLease -Verb Release -Id $selected.Key) }
+    if ($fresh -and -not $Hold -and $null -ne $selected) { [void](Invoke-DeviceLease -Verb Release -Id $selected.Key -Holder $Holder) }
 }
 exit $code

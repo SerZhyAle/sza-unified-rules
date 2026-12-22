@@ -46,7 +46,7 @@ try {
     Assert-True ($line -notmatch '[\r\n]') 'brief line is a single line'
     Assert-True ($line.Contains('gemini-claude/claude-sonnet-4-6-20260514')) 'line names active provider and model'
     Assert-True ($line.Contains('grade 50, ceiling 69')) 'line names ticket grade and route ceiling'
-    Assert-True ($line.Contains('scope exceeds ceiling') -and $line.Contains('2 repair attempts fail') -and $line.Contains('core criterion is unprovable')) 'line names all three honest-yield triggers'
+    Assert-True ($line.Contains('files or layers exceed it') -and $line.Contains('2 repairs fail') -and $line -notmatch 'unprovable') 'line names the two honest-yield triggers, never an unprovable criterion'
     Assert-True ($line.Contains('raise **Complexity:** by >=20 and >69') -and $line.Contains('never lower') -and $line.Contains('Partial/Broken') -and $line.Contains('## Last Audit')) 'line names escalation action for routeMax < 100'
 
     $line100 = Get-PassLaneLine -Provider 'claude' -Model 'opus' -RouteMax 100 -TicketGrade 80

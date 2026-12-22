@@ -26,10 +26,11 @@
 #       the same walk for the dispatcher's lift (TASK-FLOW 0.38 section 16): @{ repo; id; status; why } of the root behind a
 #       refused ticket, or $null; passed to Get-PqRank as -HeadLift.
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 . (Join-Path $PSScriptRoot 'registry.ps1')
 . (Join-Path $PSScriptRoot 'ledger-watch.ps1')
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\_blocker-links.ps1')
-if (-not (Get-Command Get-OpenQuizItemSources -ErrorAction Ignore)) {
+if (-not (Test-SzaFunction Get-OpenQuizItemSources)) {
     . (Join-Path $PSScriptRoot '..\..\spec_catalog\_quiz-questions.ps1')
 }
 

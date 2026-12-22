@@ -17,6 +17,7 @@
 #   Clear-PqQuarantine -Key <repo:id> [-Root <portfolio root>] [-Now <local datetime>] [-Registry <registry>] [-Force]
 #       lifts persistent quarantine and records a release cutoff so older 7-day rows do not re-quarantine the ticket.
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 $script:PqOfferLimit = 3
 $script:PqOfferHours = 24
 $script:PqQuarantineDays = 7
@@ -101,7 +102,7 @@ function Write-PqQuarantineState([string]$Root, $State) {
         [IO.File]::Move($tmp, $file, $true)
     }
     try {
-        if ($null -ne (Get-Command Invoke-PqStateLock -ErrorAction Ignore)) { Invoke-PqStateLock $writer }
+        if ((Test-SzaFunction Invoke-PqStateLock)) { Invoke-PqStateLock $writer }
         else { & $writer }
     }
     catch { }
@@ -331,7 +332,7 @@ function Get-PqThrashRepoSnapshot {
         $cand = $Snapshots[$RepoKey]
         if ($null -ne $cand -and $cand.complete -and $cand.ledgerRead) { $snap = $cand }
     }
-    if ($null -eq $snap -and $RepoPath -and $null -ne (Get-Command Get-PqLedgerSnapshot -ErrorAction Ignore)) {
+    if ($null -eq $snap -and $RepoPath -and (Test-SzaFunction Get-PqLedgerSnapshot)) {
         try {
             $cand = Get-PqLedgerSnapshot -RepoPath $RepoPath
             if ($null -ne $cand -and $cand.complete -and $cand.ledgerRead) { $snap = $cand }
@@ -455,7 +456,7 @@ function Clear-PqQuarantine {
         }
         Write-PqQuarantineState -Root $Root -State $qState
         if ($changed -or $wasQuarantined -or $wasThrashHeld) { $changed = $true }
-        if ($null -ne (Get-Command Clear-PqSaid -ErrorAction Ignore)) {
+        if ((Test-SzaFunction Clear-PqSaid)) {
             foreach ($ck in $keysToClear) {
                 $null = Clear-PqSaid 'thrash-said' $ck
             }

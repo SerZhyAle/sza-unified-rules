@@ -26,6 +26,7 @@
 # A rank projection runs the catalog preflight in a fresh script scope. Its complete scan answers later head requests
 # about the same repository in one rank without another read. Full previews keep process isolation and their timeout.
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 function Get-PqHarnessRoot([string]$HarnessRoot) {
     if ($HarnessRoot) { return $HarnessRoot }
     return [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -484,7 +485,7 @@ function Get-PqLedgerStatuses {
     # milliseconds, where the child below costs a pwsh start per repository (about 8 s of every rank over 19 of them).
     # Archive rows read as Archived, which is what the queue reader asks (exists, closed). A snapshot that could not
     # read a file, or a process without ledger-watch.ps1, falls back to the child.
-    if (Get-Command Get-PqLedgerSnapshot -ErrorAction SilentlyContinue) {
+    if (Test-SzaFunction Get-PqLedgerSnapshot) {
         try {
             $paths = $null
             $archiveKey = "archive|$RepoKey"
@@ -518,8 +519,11 @@ function Get-PqLedgerStatuses {
     }
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
     $script = Join-Path $HarnessRoot 'spec_catalog\select.ps1'
+    $savedOrigin = $env:SZA_CMD_TIMING_ORIGIN
+    $env:SZA_CMD_TIMING_ORIGIN = 'runner'
     try { $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $script -Arguments @('-IncludeArchived', '-Format', 'json') -TimeoutSeconds $TimeoutSeconds }
     catch { return $null }
+    finally { $env:SZA_CMD_TIMING_ORIGIN = $savedOrigin }
     if ($r.timedOut -or $r.code -ne 0) { return $null }
     $text = ([string]$r.stdout).Trim()
     if ($text.Length -eq 0) { return $null }
@@ -535,8 +539,11 @@ function Get-PqTicketRecord {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Id, [string]$HarnessRoot, [int]$TimeoutSeconds = 120)
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
     $script = Join-Path $HarnessRoot 'spec_catalog\select.ps1'
+    $savedOrigin = $env:SZA_CMD_TIMING_ORIGIN
+    $env:SZA_CMD_TIMING_ORIGIN = 'runner'
     try { $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $script -Arguments @('-Id', $Id, '-IncludeArchived', '-Format', 'json') -TimeoutSeconds $TimeoutSeconds }
     catch { return $null }
+    finally { $env:SZA_CMD_TIMING_ORIGIN = $savedOrigin }
     if ($r.timedOut -or $r.code -ne 0) { return $null }
     $text = ([string]$r.stdout).Trim()
     if ($text.Length -eq 0) { return $null }

@@ -1318,6 +1318,22 @@ try {
         }
     }
 
+    # -------------------------------------------------------- group PROF
+    # HARNESS-PROFILE rule 22 (CANONR-0688). Silent without a profile (SZA-FLOW01 owns that) or one that
+    # does not parse.
+
+    if ((Test-Enabled 'SZA-PROF01') -and (Test-RepoPath '.sza-profile.json')) {
+        . (Join-Path $PSScriptRoot 'lib/compiled-sources.ps1')
+        $compiled = Get-SzaCompiledSource -Files $tracked
+        $profData = $null
+        try { $profData = Get-Content -LiteralPath (Join-RepoPath '.sza-profile.json') -Raw | ConvertFrom-Json } catch { }
+        if ($compiled -and $profData -and -not (Test-SzaCompileCheckDeclared $profData)) {
+            Add-Finding -Id 'SZA-PROF01' -Severity 'warn' -Path '.sza-profile.json' `
+                -Message "compiled sources (e.g. $compiled) but no commands.compileCheck and no written reason (HARNESS-PROFILE rule 22)" `
+                -Fix 'Declare commands.compileCheck, or say why not in commands.compileCheckSkipReason.'
+        }
+    }
+
     # -------------------------------------------------------- group FLOW
     # Day 0 of TASK-FLOW is a step of adoption (TASK-FLOW rule 50), so a stamped repository of any role
     # carries a harness profile, a ledger and a launcher. Advisory, and off unless -CheckTaskFlow until

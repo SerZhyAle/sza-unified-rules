@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Id
 )
@@ -25,6 +25,10 @@ param(
 #     §0) must name a file that exists. Durable evidence that is cited and absent is as
 #     unverifiable as disposable evidence; the relocation step and the rule 70 move are the two
 #     writers that can produce it. A glob, a bare directory and the other home's copy are not judged.
+#
+#   - CANONR-0675: a citation of a bare scratch folder or a glob is advice, not a refusal, when its line is a
+#     backup or plan instruction and carries no evidence word. Such a line claims nothing a later reader has to
+#     open. A citation of a file - existing or missing - is refused as before.
 #
 # Exit codes: 0 = no temp/ evidence and no dangling own-folder citation outside §0. 1 = blockers
 # reported. 2 = bad invocation.
@@ -69,7 +73,23 @@ if (Test-Path -LiteralPath $specDir) {
     }
 }
 
+# CANONR-0675: what one citation on a line names, and whether the line only instructs.
+$citationToken = [regex]::new($scratchCitation + '(?<rest>[^\s`''"\)\]\[<>|,;]*)')
+$evidenceWord = '(?i)\b(?:PASS(?:ED)?|exit|actual|captured|inspected|verified|saved|screenshots?)\b'
+$instructionLine = '(?i)\bback(?:ed|ing)?[ -]?up\b|\bbackups?\b|\.bak\b|^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX~]\]\s*)?(?:\*\*)?(?:step\s*[\d.]*\s*[:.-]?\s*)?(?:copy|write|put|keep|store|place|create|stage|dump|export|save|use|snapshot|move)\b'
+
+function Test-FolderCitation([string] $Line) {
+    foreach ($m in $citationToken.Matches($Line)) {
+        $rest = $m.Groups['rest'].Value.TrimEnd('.', ':')
+        if (-not $rest -or $rest.EndsWith('/') -or $rest -match '[*?{]') { continue }
+        $full = Join-Path $repoRoot ($m.Value.TrimEnd('.', ':') -replace '/', [IO.Path]::DirectorySeparatorChar)
+        if (-not (Test-Path -LiteralPath $full -PathType Container)) { return $false }
+    }
+    return $true
+}
+
 $blockers = New-Object System.Collections.Generic.List[string]
+$advice = New-Object System.Collections.Generic.List[string]
 $dangling = New-Object System.Collections.Generic.List[string]
 
 # S0084: a citation of a file in the ticket's own folder must name a file that exists. The scratch rule above stops a
@@ -92,12 +112,19 @@ foreach ($target in $targets) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
         if ($line -match '^##\s+0\.') { $inSectionZero = $true; continue }
-        if ($inSectionZero -and $line -match '^##\s+(?!0\.)') { $inSectionZero = $false }
+        # Only a numbered top-level spec section or a harness-managed section closes §0;
+        # verbatim `## ` subheadings inside the owner's request stay exempt (CANONR-0667).
+        if ($inSectionZero -and $line -match '^##\s+(?:[1-9]\d*\.|(?:Last Audit|Blocked tickets)\b)') { $inSectionZero = $false }
         if ($inSectionZero) { continue }
 
         if ($line -match $scratchCitation) {
             $rel = $target.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
-            $blockers.Add(('{0}:{1}: {2}' -f $rel, ($i + 1), $line.Trim()))
+            $entry = '{0}:{1}: {2}' -f $rel, ($i + 1), $line.Trim()
+            # The cited paths are cut first: a folder named backup-before is not an instruction to back up.
+            if ($citationToken.Replace($line, '') -match $instructionLine -and $line -notmatch $evidenceWord -and (Test-FolderCitation $line)) {
+                $advice.Add($entry)
+            }
+            else { $blockers.Add($entry) }
         }
 
         foreach ($m in $ownFolderCitation.Matches($line)) {
@@ -145,6 +172,7 @@ if ($blockers.Count -gt 0) {
     exit 1
 }
 
+foreach ($a in $advice) { Write-Output "advice: scratch folder in an instruction line, not evidence - $a" }
 Write-Output "PASS $Id"
 Write-Output ("Scanned {0} file(s); no load-bearing {1}/ evidence outside section 0." -f $targets.Count, $tempRel)
 exit 0

@@ -21,6 +21,7 @@
 # Consecutive provider-error passes per agent name. Declared here, never lazily in the loop: the runner is under strict
 # mode, where even `$null -ne $script:PqProviderStreaks` throws "cannot be retrieved because it has not been set" until
 # the variable exists, and that turn error dropped a ticket that had just closed Verified (S0035).
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 $script:PqProviderStreaks = @{}
 # Transient state-file replace retry schedule (CANONR-0387): 5 attempts with 50..200 ms sleeps (~0.5 s), well under the 10 s state lock.
 $script:PqMoveRetryDelaysMs = @(50, 100, 150, 200)
@@ -30,6 +31,8 @@ $script:PqLaunchFailBackoffSeconds = @(30, 120)
 $script:PqResourceWaitRecheckSeconds = 60
 # Test seam: when > 0, overrides the wait-loop poll slice duration in milliseconds (0 = use $poll * 1000).
 $script:PqWaitPollMsOverride = 0
+# Cooldown before retrying a failed code-change reload when watched file write times have not changed (CANONR-0696).
+$script:PqCodeRetryCooldownSeconds = 30
 
 # The rater and the escalation of rule 71 (TASK-FLOW 0.32, S0139), read by Start-PqLoop; loaded here so every loader of
 # this file has them. They call agents.ps1 and events.ps1 at run time only.
@@ -135,11 +138,11 @@ function Get-PqNextRank {
         $previewSnaps = $RankSnapshots
         $previewMemo = @{}
         $rankArgs.HeadFilter = { param($k, $i) Get-PqXrepoBlock -Registry $Registry -RepoKey $k -TicketId $i -Snapshots $previewSnaps }
-        if ($null -eq $HeadLift -and $null -ne (Get-Command Get-PqLiftTarget -ErrorAction Ignore)) {
+        if ($null -eq $HeadLift -and (Test-SzaFunction Get-PqLiftTarget)) {
             $rankArgs.HeadLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $Registry -Refusal $refusal -Memo $previewMemo -Snapshots $previewSnaps }
         }
     }
-    if ($null -ne (Get-Command Get-PqPreflightModule -ErrorAction Ignore)) {
+    if ((Test-SzaFunction Get-PqPreflightModule)) {
         foreach ($r in @($Registry.repos)) {
             $rp = [string](Get-PqValue $r 'path' '')
             if ($rp -and [IO.Directory]::Exists($rp)) {
@@ -999,7 +1002,7 @@ function Invoke-PqPassChild {
         $followAt = 0.0
         $lastLineAt = 0.0
         $follower = $null
-        if ($Follow -and (Get-Command Step-PqPassFollower -ErrorAction SilentlyContinue)) {
+        if ($Follow -and (Test-SzaFunction Step-PqPassFollower)) {
             try { $follower = New-PqPassFollower -RepoPath $RepoPath -TicketId $TicketId -Since ([DateTime]::Now) -Kind $Follow } catch { $follower = $null }
         }
         $titlePart = if ($TicketTitle) { " - $TicketTitle" } else { '' }
@@ -1819,18 +1822,137 @@ function Invoke-PqSupervised {
     }
 }
 
+function Get-PqCodeFiles {
+    param(
+        [string]$PortfolioDir = '',
+        [string]$HarnessLibDir = ''
+    )
+    if (-not $PortfolioDir) { $PortfolioDir = Split-Path $PSScriptRoot -Parent }
+    if (-not $HarnessLibDir) { $HarnessLibDir = [IO.Path]::GetFullPath((Join-Path $PortfolioDir '..\lib')) }
+    $files = [Collections.Generic.List[string]]::new()
+    $pqFile = Join-Path $PortfolioDir 'pq.ps1'
+    if ([IO.File]::Exists($pqFile)) { $files.Add($pqFile) }
+    $portfolioLib = Join-Path $PortfolioDir 'lib'
+    if ([IO.Directory]::Exists($portfolioLib)) {
+        foreach ($f in [IO.Directory]::GetFiles($portfolioLib, '*.ps1')) { $files.Add($f) }
+    }
+    if ([IO.Directory]::Exists($HarnessLibDir)) {
+        foreach ($f in [IO.Directory]::GetFiles($HarnessLibDir, '*.ps1')) { $files.Add($f) }
+    }
+    return [string[]]@($files)
+}
+
 function Get-PqCodeMaxWriteTime {
-    $portfolioDir = Split-Path $PSScriptRoot -Parent
-    $pqFile = Join-Path $portfolioDir 'pq.ps1'
-    $libFiles = [IO.Directory]::GetFiles($PSScriptRoot, '*.ps1')
+    param(
+        [string]$PortfolioDir = '',
+        [string]$HarnessLibDir = ''
+    )
     $maxTime = [DateTime]::MinValue
-    foreach ($f in (@($pqFile) + @($libFiles))) {
+    foreach ($f in (Get-PqCodeFiles -PortfolioDir $PortfolioDir -HarnessLibDir $HarnessLibDir)) {
         if ([IO.File]::Exists($f)) {
             $wt = [IO.File]::GetLastWriteTimeUtc($f)
             if ($wt -gt $maxTime) { $maxTime = $wt }
         }
     }
     return $maxTime
+}
+
+# Smoke-load pq.ps1 in a fresh child pwsh process (-Help executes all top-level dot-sources under strict mode with
+# no portfolio state side effects) before exiting 75 for restart (CANONR-0696).
+function Test-PqCodeSmokeLoad {
+    param(
+        [string]$Script = '',
+        [string]$Pwsh = '',
+        [int]$TimeoutSeconds = 30
+    )
+    if (-not $Script) { $Script = Join-Path (Split-Path $PSScriptRoot -Parent) 'pq.ps1' }
+    if (-not [IO.File]::Exists($Script)) {
+        return @{ ok = $false; exitCode = -1; error = "pq entrypoint missing: $Script" }
+    }
+    if (-not $Pwsh) { $Pwsh = (Get-Process -Id $PID).Path }
+    $psi = [Diagnostics.ProcessStartInfo]::new($Pwsh)
+    foreach ($a in @('-NoProfile', '-NonInteractive', '-File', $Script, '-Help')) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = $null
+    try { $proc = [Diagnostics.Process]::Start($psi) }
+    catch { return @{ ok = $false; exitCode = -1; error = "smoke-load launch failed: $($_.Exception.Message)" } }
+    try {
+        $proc.StandardInput.Close()
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $proc.Kill($true) } catch { }
+            return @{ ok = $false; exitCode = -1; error = "smoke-load timed out after ${TimeoutSeconds}s" }
+        }
+        [void]$errTask.Wait(2000)
+        [void]$outTask.Wait(2000)
+        $code = [int]$proc.ExitCode
+        if ($code -eq 0) {
+            return @{ ok = $true; exitCode = 0; error = '' }
+        }
+        $errText = [string]$errTask.Result
+        if (-not $errText.Trim()) { $errText = [string]$outTask.Result }
+        $lines = @($errText -split "`r?`n" | ForEach-Object { $_.TrimEnd() } | Where-Object { $_.Trim().Length -gt 0 })
+        $summary = if ($lines.Count -gt 0) { (@($lines | Select-Object -First 6) -join "`n") } else { "exit code $code with no output" }
+        return @{ ok = $false; exitCode = $code; error = $summary }
+    }
+    finally { $proc.Dispose() }
+}
+
+# Syntax-check every watched code file and then smoke-load pq.ps1 in a child process (CANONR-0696).
+function Test-PqCodeReloadReady {
+    param(
+        [string]$PortfolioDir = '',
+        [string]$HarnessLibDir = '',
+        [string]$Pwsh = '',
+        [int]$SmokeTimeoutSeconds = 30
+    )
+    if (-not $PortfolioDir) { $PortfolioDir = Split-Path $PSScriptRoot -Parent }
+    $filesToCheck = @(Get-PqCodeFiles -PortfolioDir $PortfolioDir -HarnessLibDir $HarnessLibDir)
+    $parseErrors = [Collections.Generic.List[string]]::new()
+    foreach ($f in $filesToCheck) {
+        $tokens = $null
+        $errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors)
+        if ($null -ne $errors -and $errors.Count -gt 0) {
+            foreach ($e in $errors) {
+                $parseErrors.Add("$([IO.Path]::GetFileName($f)): $($e.Message)")
+            }
+        }
+    }
+    if ($parseErrors.Count -gt 0) {
+        return @{
+            ok          = $false
+            stage       = 'parse'
+            files       = $filesToCheck.Count
+            parseErrors = [string[]]@($parseErrors)
+            exitCode    = 0
+            error       = ($parseErrors -join '; ')
+        }
+    }
+    $smoke = Test-PqCodeSmokeLoad -Script (Join-Path $PortfolioDir 'pq.ps1') -Pwsh $Pwsh -TimeoutSeconds $SmokeTimeoutSeconds
+    if (-not $smoke.ok) {
+        return @{
+            ok          = $false
+            stage       = 'smokeLoad'
+            files       = $filesToCheck.Count
+            parseErrors = [string[]]@()
+            exitCode    = [int]$smoke.exitCode
+            error       = [string]$smoke.error
+        }
+    }
+    return @{
+        ok          = $true
+        stage       = 'ok'
+        files       = $filesToCheck.Count
+        parseErrors = [string[]]@()
+        exitCode    = 0
+        error       = ''
+    }
 }
 
 function Start-PqLoop {
@@ -1982,6 +2104,8 @@ function Start-PqLoop {
     $drainCarry = $null
     $drainCarryAgent = ''
     $codeStartTime = Get-PqCodeMaxWriteTime
+    $codeFailWriteTime = [DateTime]::MinValue
+    $codeFailNextRetryAt = [DateTime]::MinValue
     $lastRunErrText = ''
     $sameRunErrStreak = 0
     $loggedBadQueueRows = [hashtable]::new([StringComparer]::Ordinal)
@@ -1995,32 +2119,44 @@ function Start-PqLoop {
             # terminal would run it again past the ceiling; it keeps the code it loaded.
             $newestCodeTime = if ($null -eq $named -and $MaxTickets -le 0) { Get-PqCodeMaxWriteTime } else { $codeStartTime }
             if ($newestCodeTime -gt $codeStartTime) {
-                $parseErrors = [Collections.Generic.List[string]]::new()
-                $portfolioDir = Split-Path $PSScriptRoot -Parent
-                $filesToCheck = @(Join-Path $portfolioDir 'pq.ps1') + @([IO.Directory]::GetFiles($PSScriptRoot, '*.ps1'))
-                foreach ($f in $filesToCheck) {
-                    $tokens = $null
-                    $errors = $null
-                    $null = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors)
-                    if ($null -ne $errors -and $errors.Count -gt 0) {
-                        foreach ($e in $errors) {
-                            $parseErrors.Add("$([IO.Path]::GetFileName($f)): $($e.Message)")
-                        }
+                $nowUtc = [DateTime]::UtcNow
+                if ($newestCodeTime -ne $codeFailWriteTime -or $nowUtc -ge $codeFailNextRetryAt) {
+                    $reload = Test-PqCodeReloadReady
+                    if ($reload.ok) {
+                        $null = Write-PqEvent -Log $log -Ev 'run.codeChanged' -Run $runId -Worker $slot -D ([ordered]@{
+                            files = $reload.files
+                            newestWriteTime = $newestCodeTime.ToString('o')
+                            action = 'restart'
+                        })
+                        Write-Host "pq code changed and smoke-loaded cleanly - ending run for automatic restart (exit $(Get-PqRestartExitCode))"
+                        $exitCode = Get-PqRestartExitCode
+                        break
                     }
-                }
-                if ($parseErrors.Count -eq 0) {
-                    $null = Write-PqEvent -Log $log -Ev 'run.codeChanged' -Run $runId -Worker $slot -D ([ordered]@{
-                        files = $filesToCheck.Count
-                        newestWriteTime = $newestCodeTime.ToString('o')
-                        action = 'restart'
-                    })
-                    Write-Host "pq code changed and parsed cleanly - ending run for automatic restart (exit $(Get-PqRestartExitCode))"
-                    $exitCode = Get-PqRestartExitCode
-                    break
-                } else {
-                    Write-Host "pq code changed but has $($parseErrors.Count) parse error(s) - continuing on loaded code:" -ForegroundColor Yellow
-                    foreach ($pe in $parseErrors) {
-                        Write-Host "  $pe" -ForegroundColor Yellow
+                    $codeFailWriteTime = $newestCodeTime
+                    $codeFailNextRetryAt = $nowUtc.AddSeconds([double]$script:PqCodeRetryCooldownSeconds)
+                    if ($reload.stage -ceq 'parse') {
+                        $null = Write-PqEvent -Log $log -Ev 'run.codeChanged' -Run $runId -Worker $slot -D ([ordered]@{
+                            files = $reload.files
+                            newestWriteTime = $newestCodeTime.ToString('o')
+                            action = 'parseError'
+                            errors = @($reload.parseErrors).Count
+                        })
+                        Write-Host "pq code changed but has $(@($reload.parseErrors).Count) parse error(s) - continuing on loaded code (will retry):" -ForegroundColor Yellow
+                        foreach ($pe in @($reload.parseErrors)) {
+                            Write-Host "  $pe" -ForegroundColor Yellow
+                        }
+                    } else {
+                        $null = Write-PqEvent -Log $log -Ev 'run.codeChanged' -Run $runId -Worker $slot -D ([ordered]@{
+                            files = $reload.files
+                            newestWriteTime = $newestCodeTime.ToString('o')
+                            action = 'smokeLoadFailed'
+                            exitCode = $reload.exitCode
+                            error = $reload.error
+                        })
+                        Write-Host "pq code changed but smoke-load failed (exit $($reload.exitCode)) - continuing on loaded code (will retry):" -ForegroundColor Yellow
+                        foreach ($line in @($reload.error -split "`r?`n")) {
+                            Write-Host "  $line" -ForegroundColor Yellow
+                        }
                     }
                 }
             }
@@ -2203,7 +2339,7 @@ function Start-PqLoop {
                     $tr = $transient[$mk]
                     $due = ($tr.until -le $nowUtc)
                     if (-not $due -and -not $rerankAfterSkip -and [string]$tr.why -ceq 'noAgent' -and $tr.repoPath) {
-                        $due = ($null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score)).agent)
+                        $due = ($null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid)).agent)
                     }
                     if ($due) { $transient.Remove($mk); $transientSaid.Remove($mk) }
                 }
@@ -2261,7 +2397,7 @@ function Start-PqLoop {
                     $queueHeldRepos = @()
                     try {
                         $qpCa = Get-PqQueuePath $Registry
-                        if ([IO.File]::Exists($qpCa) -and (Get-Command Get-PqQueueHeldRepos -ErrorAction Ignore)) {
+                        if ([IO.File]::Exists($qpCa) -and (Test-SzaFunction Get-PqQueueHeldRepos)) {
                             $queueHeldRepos = @(Get-PqQueueHeldRepos (Read-PqQueueFile -Path $qpCa))
                         }
                     }
@@ -2332,7 +2468,7 @@ function Start-PqLoop {
                     # memo per rank, so many tickets behind one blocker cost one chain walk. Without the inbox library (a
                     # test that loads the loop alone) there is no lift and the walk is the one of 0.37.
                     $xrepoLift = $null
-                    if ($null -ne (Get-Command Get-PqLiftTarget -ErrorAction Ignore)) {
+                    if ((Test-SzaFunction Get-PqLiftTarget)) {
                         $liftMemo = @{}
                         $xrepoLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regForFilter -Refusal $refusal -Memo $liftMemo -Snapshots $xrepoSnaps }
                     }
@@ -2544,7 +2680,7 @@ function Start-PqLoop {
                             foreach ($mk in @($transient.Keys)) {
                                 $tr = $transient[$mk]
                                 if ($tr.until -le $pollUtc) { $markDue = $true; break }
-                                if ([string]$tr.why -ceq 'noAgent' -and $tr.repoPath -and $null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score)).agent) {
+                                if ([string]$tr.why -ceq 'noAgent' -and $tr.repoPath -and $null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid)).agent) {
                                     $markDue = $true; break
                                 }
                             }
@@ -2661,6 +2797,8 @@ function Start-PqLoop {
                 # the ticket's level and can reach the repository's pipeline. No declared level runs at medium (rule 51).
                 # TASK-FLOW 0.32 (S0139): the grade decides too - an agent with no route for it is passed over
                 # (aboveCeiling), and an ungraded ticket is graded once by the registry's raters first (rule 71).
+                # CANONR-0681: a changed CLI version is checked before this pass and before its rating.
+                Update-PqClaudeMode -Registry $Registry
                 $levelInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
                 $ticketRated = $false
                 if ($isCrossAuditPass) {
@@ -2678,12 +2816,24 @@ function Start-PqLoop {
                     }
                     $ticketLevel = [string]$levelInfo.level
                     $ticketScore = Get-PqInfoGrade $levelInfo
-                    $pick = Select-PqAgent -Registry $Registry -RepoPath $repoPath -Level $(if ($ticketLevel) { $ticketLevel } else { 'medium' }) -Skip $stopAgents -Score $ticketScore
+                    # TASK-FLOW 0.78 section 54 item D: the pass after a yield goes to another agent, unless the owner named the ticket.
+                    $avoidAgent = if ($null -ne $named) { '' } else { Get-PqYieldedAgent -Root $root -RepoKey $repoKey -TicketId $ticketId }
+                    $pick = Select-PqAgent -Registry $Registry -RepoPath $repoPath -Level $(if ($ticketLevel) { $ticketLevel } else { 'medium' }) -Skip $stopAgents -Score $ticketScore -Avoid $avoidAgent
                 }
                 # A pass-over is one event per ranking for every reason but a limit, which is written when its hold starts
                 # and ends (TASK-FLOW 0.50).
                 foreach ($fb in @(Get-PqRankingFallbacks $pick)) {
                     $null = Write-PqEvent -Log $log -Ev 'agent.fallback' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ from = $fb.from; to = $pick.agent; repo = $repoKey; id = $ticketId; why = $fb.why })
+                }
+                # TASK-FLOW 0.75 section 51 item E: a pick whose score is not the grade in the spec header is never launched.
+                if (-not $isCrossAuditPass -and $pick.agent -and -not (Test-PqPickScore $levelInfo $pick)) {
+                    $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = 'scoreMismatch' })
+                    $mismatch = "the router was given score $($pick.score), the spec header says grade $($levelInfo.grade)"
+                    Write-Host "ticket $repoKey`:$ticketId - not launched: $mismatch" -ForegroundColor Yellow
+                    if ($null -ne $named) { $namedFail = $mismatch; break }
+                    $transient["$repoKey`:$ticketId"] = @{ until = [DateTime]::UtcNow.AddMinutes(10); why = 'scoreMismatch' }
+                    $rerankAfterSkip = $true
+                    continue
                 }
                 if (-not $pick.agent) {
                     $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = 'noAgent' })
@@ -2694,7 +2844,7 @@ function Start-PqLoop {
                     $noAgentHold = Get-PqNoAgentHold -Pick $pick -Registry $Registry
                     if ($noAgentHold.passOver) {
                         $tk = "$repoKey`:$ticketId"
-                        $transient[$tk] = @{ until = $noAgentHold.until; why = 'noAgent'; repoPath = $repoPath; level = $(if ($ticketLevel) { $ticketLevel } else { 'medium' }); score = $ticketScore; busyAgents = $busyAgents }
+                        $transient[$tk] = @{ until = $noAgentHold.until; why = 'noAgent'; repoPath = $repoPath; level = $(if ($ticketLevel) { $ticketLevel } else { 'medium' }); score = $ticketScore; busyAgents = $busyAgents; avoid = $avoidAgent }
                         foreach ($ba in $busyAgents) { $slotYielded.Remove($ba) }
                         if (-not $transientSaid.ContainsKey($tk)) {
                             $transientSaid[$tk] = $true
@@ -3098,12 +3248,22 @@ function Start-PqLoop {
                 if ($null -ne $cxChange) {
                     $null = Write-PqEvent -Log $log -Ev 'ticket.complexity' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Cx $cxChange.to -D $cxChange
                 }
+                # TASK-FLOW 0.75 section 51: the state of this pass's route with its own row counted. The pass that tripped
+                # it writes the one route.trip event.
+                $routeState = (Get-PqBreakerState -Registry $Registry -Root $root)[(Get-PqBreakerKey $agentName ([string]$runRow.model))]
+                if (Test-PqTripRow $routeState $runRow) {
+                    $null = Write-PqEvent -Log $log -Ev 'route.trip' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Model $endModel -D ([ordered]@{ agent = $agentName; model = [string]$runRow.model; why = $routeState.why; until = $routeState.until.ToString('o') })
+                    Write-Host (Format-PqBreakerLine $routeState) -ForegroundColor Yellow
+                }
                 # Rule 71 (TASK-FLOW 0.32, S0139; 0.58, CANONR-0363): a failed pass raises a numeric, unpinned grade by
                 # escalateBy, so the next launch takes an agent whose route admits it. A pass that changed the grade
                 # itself, inside the same band included, is obeyed instead, and a moved child-failed pass (statusAfter
                 # not Broken) does not escalate.
+                # Section 51 item D: a no-progress pass inside a tripped window is the route's fault and raises no grade.
+                $routeFault = Test-PqRouteFault $routeState ([string]$outcomeRes.outcome)
                 if (-not (Test-PqGradeRewritten $levelInfo $afterInfo)) {
                     try {
+                        if ($routeFault) { throw 'the route is tripped, no escalation' }
                         $null = Invoke-PqTicketEscalation -Registry $Registry -Info $afterInfo -Outcome ([string]$outcomeRes.outcome) -StatusAfter ([string]$outcomeRes.statusAfter) -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Pass $passId -Worker $slot -Agent $agentName -Moved $advanced
                     } catch { }
                 }
@@ -3427,6 +3587,6 @@ function Start-PqLoop {
 # Independent cross-model audit state store, qualification predicate, and reviewer selector (TASK-FLOW 0.74).
 # Loaded after Invoke-PqStateLock and $script:PqMoveRetryDelaysMs exist; guard avoids recursion when cross-audit.ps1 loads first.
 $pqCaLoadingVar = Get-Variable -Name PqCrossAuditLoading -Scope Script -ErrorAction Ignore
-if (-not ($null -ne $pqCaLoadingVar -and [bool]$pqCaLoadingVar.Value) -and (-not (Get-Command Test-PqCrossAuditQualifies -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqCrossAuditTerminalLimit -Scope Script -ErrorAction Ignore))) {
+if (-not ($null -ne $pqCaLoadingVar -and [bool]$pqCaLoadingVar.Value) -and (-not (Test-SzaFunction Test-PqCrossAuditQualifies) -or $null -eq (Get-Variable -Name PqCrossAuditTerminalLimit -Scope Script -ErrorAction Ignore))) {
     . (Join-Path $PSScriptRoot 'cross-audit.ps1')
 }

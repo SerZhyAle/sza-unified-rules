@@ -60,8 +60,9 @@
 
 # paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
 # scope that loads it (CANONR-0442) and its functions only in the loading scope (CANONR-0574): require both.
-if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
-if (-not (Get-Command Get-PqNow -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
+if (-not (Test-SzaFunction Get-PqNow) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 . (Join-Path $PSScriptRoot '..\..\..\lib\schema-carrier.ps1')
 
 $script:PqPermissionModes = @('acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')
@@ -189,7 +190,7 @@ function Test-PqRegistry {
     $top = 5
     if (Test-PqHasKey $Registry 'maxWorkers') {
         $v = $Registry.maxWorkers
-        if (-not (Test-PqIntValue $v) -or $v -lt 1 -or $v -gt 5) { & $add 'MaxWorkersRange' 'maxWorkers' "maxWorkers '$v' is not an integer from 1 to 5" }
+        if (-not (Test-PqIntValue $v) -or $v -lt 1 -or $v -gt 8) { & $add 'MaxWorkersRange' 'maxWorkers' "maxWorkers '$v' is not an integer from 1 to 8" }
         else { $top = [int]$v }
     }
     if (Test-PqHasKey $Registry 'permissionMode') {
@@ -612,7 +613,7 @@ function Convert-PqRegistryToGrade100($Registry) {
 function Get-PqRegistryWithDefaults($Document) {
     $r = Copy-PqJson $Document
     Add-PqDefault $r 'schemaVersion' '1.0'
-    Add-PqDefault $r 'maxWorkers' 5
+    Add-PqDefault $r 'maxWorkers' 8
     Add-PqDefault $r 'autoEnable' $true
     Add-PqDefault $r 'pollSeconds' 60
     Add-PqDefault $r 'robotDraftCap' 20

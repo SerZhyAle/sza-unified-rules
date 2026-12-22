@@ -1,4 +1,5 @@
 # The chat briefing reads local portfolio state and prints a compact text snapshot.
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 . (Join-Path $PSScriptRoot '../../spec_catalog/_quiz-questions.ps1')
 
 function Write-PqBriefWorkers {
@@ -243,7 +244,7 @@ function Write-PqBriefDailyWatch {
 
 function Write-PqBriefOwnPrograms($Registry) {
     try {
-        if (-not (Get-Command Read-PqOwnProgramsAdoption -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-SzaFunction Read-PqOwnProgramsAdoption)) { return }
         $adoption = Read-PqOwnProgramsAdoption -Registry $Registry
         if ($null -eq $adoption -or -not $adoption.present) { return }
         foreach ($line in @(Format-PqOwnProgramsLines $adoption)) { $line }
@@ -253,7 +254,7 @@ function Write-PqBriefOwnPrograms($Registry) {
 
 function Write-PqBriefCrossAudit($Registry) {
     try {
-        if (-not (Get-Command Get-PqCrossAuditConfig -ErrorAction SilentlyContinue) -or -not (Get-Command Get-PqCrossAuditSummary -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-SzaFunction Get-PqCrossAuditConfig) -or -not (Test-SzaFunction Get-PqCrossAuditSummary)) { return }
         $enabled = [bool](Get-PqCrossAuditConfig -Registry $Registry).enabled
         $sum = Get-PqCrossAuditSummary
         if (-not $enabled -and [int]$sum.pending -eq 0 -and [int]$sum.skipped -eq 0 -and [int]$sum.capped -eq 0) { return }
@@ -293,8 +294,13 @@ function Invoke-PqBrief {
     Write-PqBriefUnbuilt $registry
     Write-PqBriefPhoneInbox
     Write-PqBriefDailyWatch
+    . (Join-Path $PSScriptRoot 'night.ps1')
+    Get-PqNightLines $registry
     Write-PqBriefOwnPrograms $registry
     Write-PqBriefCrossAudit $registry
+    . (Join-Path $PSScriptRoot 'safety-net.ps1')
+    $safety = @(Get-PqSafetyNetLines $registry | Where-Object { $_.StartsWith('WARN ') })
+    if ($safety.Count) { "Safety net: $($safety.Count) warning(s)"; $safety | ForEach-Object { "  $($_.Substring(5))" } }
     'Collected in {0:F2} s' -f $stopwatch.Elapsed.TotalSeconds
     return 0
 }

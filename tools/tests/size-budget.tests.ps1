@@ -10,6 +10,7 @@
       1. The rule gate refuses a doc above its line, a doc with no line, a line with no doc, a line with no date
          and a line with no reason.
       2. The rule gate keeps a doc at exactly its budget, carriage returns not counted.
+      2b. The rule gate refuses a skill with no line and a skill above its line.
       3. The catalog gate refuses a README above its line, a line with no date and a malformed row.
       4. The catalog gate refuses a budget file with no task-flow line.
       5. The catalog gate keeps a README within its budget.
@@ -90,6 +91,15 @@ try {
         $ok = Invoke-Rules 'rules-accepted' ([ordered]@{ 'INVARIANTS.md' = "# Invariants`r`n" }) @((New-Line 'INVARIANTS.md' 13))
         Assert-That ($ok.code -eq 0) "exit $($ok.code): $($ok.text)"
         Assert-That ($ok.text.Contains('1 size budgets kept')) $ok.text
+    }
+    Run-Case '2b a skill needs a line and fits it' {
+        $skill = "---`nname: x`ndescription: y`n---`n"
+        Write-Scratch (Join-Path $scratch 'rules-skill' 'skills' 'x' 'SKILL.md') $skill
+        $docs1 = [ordered]@{ 'INVARIANTS.md' = "# Invariants`n" }
+        $none = Invoke-Rules 'rules-skill' $docs1 @((New-Line 'INVARIANTS.md' 100))
+        Assert-That ($none.text.Contains('FAIL skills/x/SKILL.md: no budget line')) $none.text
+        $over = Invoke-Rules 'rules-skill' $docs1 @((New-Line 'INVARIANTS.md' 100), (New-Line 'skills/x/SKILL.md' 5))
+        Assert-That ($over.code -eq 1 -and $over.text.Contains("FAIL skills/x/SKILL.md: $($skill.Length) bytes, budget 5")) $over.text
     }
     Run-Case '3 the catalog gate refuses growth, a dateless line and a malformed row' {
         $r = Invoke-Catalog 'catalog-refused' "0123456789`n" @(

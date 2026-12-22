@@ -174,7 +174,7 @@ function Get-PqEventNames {
         'analyze.run',
         'build.delivered',
         'claim.lost', 'claim.ok', 'claim.try',
-        'crossAudit.done', 'crossAudit.queued',
+        'crossAudit.done', 'crossAudit.queued', 'route.trip',
         'dispatch.noSlot', 'dispatch.pick', 'dispatch.skip',
         'finding.close', 'finding.escalate', 'finding.open',
         'improve.ticket',

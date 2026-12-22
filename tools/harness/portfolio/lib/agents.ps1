@@ -48,6 +48,7 @@
 # pass, never a probable limit (owner, 2026-10-29: the next provider only on a spent limit); S0082 proposes the
 # contract's fast-failure sentence, source `fastFailure` and `agent.unproven` reserved.
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 $script:PqFastFailureSeconds = 120
 
 # One reading of the `**Complexity:**` line (rule 51), with the answer named. The level is the contract's
@@ -59,8 +60,8 @@ $script:PqFastFailureSeconds = 120
 # which S0041 reports separately rather than redefining the recognition.
 #
 # TASK-FLOW 0.32 (S0139), 0.71 item C (CANONR-0565): the value is read by the one parser of the line
-# (spec_catalog/lib/complexity-grade.ps1), so a grade 0-100 is recognised too; score is floor(grade/10) for old
-# consumers (a word reads as 1, 5 or 8; -1 for none), grade is 0-100 (-1 for none), numeric says the line
+# (spec_catalog/lib/complexity-grade.ps1), so a grade 0-100 is recognised too; grade is 0-100 (-1 for none; there is
+# no old-scale score field, CANONR-0672), numeric says the line
 # carries a digit, pinned that the owner marked it, spec the spec file's full path ('' when there is none).
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\lib\complexity-grade.ps1')
 # Get-LimitLogTail: the lines of a pass log a limit and its reset time are read from (TASK-FLOW 0.50).
@@ -69,9 +70,13 @@ $script:PqFastFailureSeconds = 120
 . (Join-Path $PSScriptRoot 'slot-wait.ps1')
 # The weekly limit of the subscription and the reserve kept for the owner on it (TASK-FLOW 0.70; CANONR-0535).
 . (Join-Path $PSScriptRoot 'claude-weekly.ps1')
+# The headless mode check of the Claude CLI (CANONR-0681).
+. (Join-Path $PSScriptRoot 'claude-mode.ps1')
+# The route breaker: a failing agent and model is skipped for a time (TASK-FLOW 0.75; CANONR-0672).
+. (Join-Path $PSScriptRoot 'breaker.ps1')
 function Get-PqTicketLevelInfo {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
-    $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; score = -1; grade = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
+    $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; grade = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
     try {
         $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
         # An old id (formerIds) or the owner's short number names the same ticket (TASK-FLOW 0.37).
@@ -96,7 +101,6 @@ function Get-PqTicketLevelInfo {
         if (-not $g.recognised) { $info.why = 'unrecognised'; return $info }
         $info.level = $g.level
         $info.why = 'declared'
-        $info.score = $g.score
         $info.grade = $g.grade
         $info.numeric = $g.numeric
         $info.pinned = $g.pinned
@@ -268,6 +272,8 @@ function Test-PqAgentProbeDue($Hold, $Agent, [DateTimeOffset]$Now = [DateTimeOff
 # exactly one worker take it; otherwise the record's maxParallel.
 function Get-PqPassAgentMax($Pick) {
     if (Test-PqAgentProbeDue (Get-PqAgentHold ([string]$Pick.agent)) $Pick.record) { return 1 }
+    # The probe of a tripped route is one pass (TASK-FLOW 0.75 section 51 item C).
+    if (Get-PqValue $Pick 'routeProbe' $false) { return 1 }
     return [int](Get-PqValue $Pick.record 'maxParallel' 1)
 }
 
@@ -411,7 +417,7 @@ function Get-PqAgentLiveCount([Parameter(Mandatory)][string]$Name) {
 # The `why` vocabulary of `agent.fallback` (EVENTS.md). Select-PqAgent also records an agent the owner's
 # `STOP-agent__<name>` keeps out (why `stopped`) for the console summary; that is the owner's stop, recorded by the
 # stop itself, not a fallback test, so the loop writes no `agent.fallback` for it.
-$script:PqFallbackWhys = @('limit', 'maxParallel', 'levelNotAllowed', 'aboveCeiling', 'noPipelineForm', 'launchFailed', 'spilloverRefused')
+$script:PqFallbackWhys = @('limit', 'maxParallel', 'levelNotAllowed', 'aboveCeiling', 'noPipelineForm', 'launchFailed', 'spilloverRefused', 'routeBreaker', 'yielded')
 function Test-PqFallbackWhy([string]$Why) { return $script:PqFallbackWhys -ccontains $Why }
 
 # Whether an agent takes a ticket that a busy agent before it in agentOrder would take (TASK-FLOW 0.57 item A): its
@@ -491,22 +497,62 @@ function Get-PqHoldResume($Hold, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
     return [ordered]@{ heldFor = $heldFor; by = $by }
 }
 
+# True when an agent of agentOrder other than $Name has the level and a route for the grade, whatever holds it now.
+function Test-PqOtherAgentCanTake($Registry, [string]$Name, [string]$Level, [int]$Score) {
+    foreach ($a in @($Registry.agents)) {
+        $n = [string]$a.name
+        if ($n -ceq $Name -or @($Registry.agentOrder) -cnotcontains $n) { continue }
+        if (@(Get-PqValue $a 'levels' @('light', 'medium', 'hard')) -cnotcontains $Level) { continue }
+        if ((Get-PqAgentRoute $a $Score).ok) { return $true }
+    }
+    return $false
+}
+
+# The agent of the ticket's newest run row when that row is a self-yield, else ''.
+function Get-PqYieldedAgent([string]$Root, [string]$RepoKey, [string]$TicketId) {
+    try {
+        $path = Join-Path $Root 'runs.jsonl'
+        if (-not [IO.File]::Exists($path)) { return '' }
+        $last = $null
+        $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+        try {
+            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if (-not $line.Contains("`"$TicketId`"")) { continue }
+                try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
+                if ([string](Get-PqValue $row 'repo' '') -ceq $RepoKey -and [string](Get-PqValue $row 'ticket' '') -ceq $TicketId) { $last = $row }
+            }
+        }
+        finally { $stream.Dispose() }
+        if ($null -ne $last -and [string](Get-PqValue $last 'outcome' '') -ceq 'self-yield') { return [string](Get-PqValue $last 'agent' '') }
+    }
+    catch { }
+    return ''
+}
+
 function Select-PqAgent {
     # -Skip names agents the owner's `STOP-agent__<name>` keeps out of new work while a pass of it is still running (rule 47).
     # -Score (-Grade) is the ticket's grade 0-100 (TASK-FLOW 0.32, 0.71 item C); -1 (the default) tests the grade of
     # -Level's word (light 15, medium 50, hard 80), 50 without one.
-    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Level, [string[]]$Skip = @(), [Alias('Grade')][int]$Score = -1)
+    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Level, [string[]]$Skip = @(), [Alias('Grade')][int]$Score = -1, [string]$Avoid = '')
+    # TASK-FLOW 0.78 section 54 item D: -Avoid is the agent that yielded this ticket last.
     $score = Get-PqSelectScore $Score $Level
     $byName = @{}
     foreach ($a in @($Registry.agents)) { $byName[[string]$a.name] = $a }
     $fallbacks = [Collections.Generic.List[object]]::new()
     # TASK-FLOW 0.57 item B: the agents passed over only for their maxParallel, each of which would take the ticket.
     $busy = [Collections.Generic.List[string]]::new()
+    # TASK-FLOW 0.75 section 51: the routes that are tripped or waiting for their probe.
+    $breaker = Get-PqBreakerState -Registry $Registry -Root (Get-PqRoot)
     foreach ($name in @($Registry.agentOrder)) {
         $a = $byName[[string]$name]
         if ($null -eq $a) { continue }
+        if ($Avoid -and [string]$name -ceq $Avoid -and (Test-PqOtherAgentCanTake $Registry $Avoid $Level $score)) { $fallbacks.Add(@{ from = $name; why = 'yielded' }); continue }
         if (@($Skip) -ccontains [string]$name) { $fallbacks.Add(@{ from = $name; why = 'stopped' }); continue }
         if (Test-PqAgentHeld (Get-PqAgentHold $name) $a) { $fallbacks.Add(@{ from = $name; why = 'limit' }); continue }
+        # CANONR-0681: a CLI that did not prove its full mode starts no pass.
+        $mode = Get-PqClaudeModeVerdict -Record $a
+        if ($mode.blocked) { $fallbacks.Add(@{ from = $name; why = 'claudeMode'; detail = $mode.why; version = $mode.version }); continue }
         # TASK-FLOW 0.70 item B: the share of the weekly limit the owner keeps. Not an agent.fallback reason (the owner's
         # standing order, as a stop is), so it is passed over here and nowhere recorded per ranking.
         $reserve = Get-PqWeeklyReserveVerdict -Agent $a
@@ -519,6 +565,15 @@ function Select-PqAgent {
         if ($levels -cnotcontains $Level) { $fallbacks.Add(@{ from = $name; why = 'levelNotAllowed' }); continue }
         $route = Get-PqAgentRoute $a $score
         if (-not $route.ok) { $fallbacks.Add(@{ from = $name; why = 'aboveCeiling' }); continue }
+        $routeModel = if ($route.model) { [string]$route.model } else { [string](Get-PqValue $a 'model' '') }
+        $tripped = $breaker[(Get-PqBreakerKey ([string]$name) $routeModel)]
+        $routeProbe = $false
+        if ($null -ne $tripped) {
+            if ($tripped.held) { $fallbacks.Add(@{ from = $name; why = 'routeBreaker'; model = $routeModel; until = $tripped.until.ToString('o') }); continue }
+            # One probe at a time: while a pass of this agent runs, the probe is not handed out.
+            if ((Get-PqAgentLiveCount $name) -ge 1) { $fallbacks.Add(@{ from = $name; why = 'routeBreaker'; model = $routeModel }); continue }
+            $routeProbe = $true
+        }
         if ($busy.Count -gt 0 -and -not (Get-PqAgentSpillover $a)) {
             $fallbacks.Add(@{ from = $name; why = 'spilloverRefused'; behind = $busy.ToArray() }); continue
         }
@@ -528,9 +583,16 @@ function Select-PqAgent {
         if (-not $prompt.ok) { $fallbacks.Add(@{ from = $name; why = $prompt.why }); continue }
         $max = [int](Get-PqValue $a 'maxParallel' 1)
         if ((Get-PqAgentLiveCount $name) -ge $max) { $fallbacks.Add(@{ from = $name; why = 'maxParallel' }); $busy.Add([string]$name); continue }
-        return @{ agent = [string]$name; record = $a; template = $prompt.template; fallbacks = $fallbacks; route = $route; score = $score; grade = $score }
+        return @{ agent = [string]$name; record = $a; template = $prompt.template; fallbacks = $fallbacks; route = $route; score = $score; grade = $score; routeProbe = $routeProbe }
     }
     return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score; grade = $score }
+}
+
+# The launch check of TASK-FLOW 0.75 section 51 item E: the score the router was given is the grade of the spec header.
+# A header with no grade (-1) has nothing to differ from.
+function Test-PqPickScore($Info, $Pick) {
+    $grade = [int](Get-PqValue $Info 'grade' -1)
+    return $grade -lt 0 -or [int](Get-PqValue $Pick 'score' -1) -eq $grade
 }
 
 # The model, effort, and active routeMax a pick launches with (TASK-FLOW 0.32 item B, 0.73 section 49 item A): the
@@ -677,9 +739,14 @@ function Get-PqNoAgentSummary {
             if ($rel) { "$($fb.from): usage limit, back at $($rel.LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "$($fb.from): usage limit" }
         }
         elseif ($fb.why -ceq 'weeklyReserve') { Format-PqWeeklyReserveLine $fb }
+        elseif ($fb.why -ceq 'claudeMode') { "$($fb.from): held, Claude CLI $(Get-PqValue $fb 'version' ''): $(Get-PqValue $fb 'detail' '')" }
         elseif ($fb.why -ceq 'aboveCeiling') {
             $ca = $byName[[string]$fb.from]
             "$($fb.from): grade $($Pick.score) above its ceiling $(Get-PqAgentCeiling $ca)$(if (Test-PqAgentNoOpus $ca) { ' (no opus)' })"
+        }
+        elseif ($fb.why -ceq 'routeBreaker') {
+            $until = Get-PqValue $fb 'until'
+            "$($fb.from): route $(Get-PqValue $fb 'model' '') tripped$(if ($until) { ", back at $(([DateTimeOffset]::Parse([string]$until, [Globalization.CultureInfo]::InvariantCulture)).LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { ', its probe waits for a free slot' })"
         }
         elseif ($fb.why -ceq 'spilloverRefused') { "$($fb.from): no spillover while $(@(Get-PqValue $fb 'behind' @()) -join ', ') at maxParallel" }
         else { "$($fb.from): $($fb.why)" }
@@ -710,7 +777,7 @@ function Get-PqNoAgentHold {
             if ((Get-PqAgentLiveCount $name) -lt $max) { $anyFreeForOther = $true }
             else { $hasShortWait = $true }
         }
-        elseif ($why -cin @('maxParallel', 'spilloverRefused')) {
+        elseif ($why -cin @('maxParallel', 'spilloverRefused', 'claudeMode')) {
             # A refused spillover waits for the busy agent's slot, as a full agent does (TASK-FLOW 0.57 item C).
             $hasShortWait = $true
         }
@@ -723,7 +790,8 @@ function Get-PqNoAgentHold {
                 $hasShortWait = $true
             }
         }
-        elseif ($why -ceq 'weeklyReserve') {
+        elseif ($why -cin @('weeklyReserve', 'routeBreaker')) {
+            # A tripped route waits the same way, until its hold ends (TASK-FLOW 0.75 section 51 item B).
             # Waits as a limit with a known reset does: until the window's reset time (TASK-FLOW 0.70 item B).
             $rel = $null
             try { $rel = [DateTimeOffset]::Parse([string](Get-PqValue $fb 'until' ''), [Globalization.CultureInfo]::InvariantCulture) } catch { $rel = $null }
@@ -1196,7 +1264,7 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
         'openai' {
             $rec = [ordered]@{
                 name = 'codex'; command = $cli.command
-                argsTemplate = @($cli.prefix) + @('exec', '--model', '{model}', '-c', 'model_reasoning_effort="{effort}"', '--dangerously-bypass-approvals-and-sandbox', '{prompt}')
+                argsTemplate = @($cli.prefix) + @('exec', '--model', '{model}', '--config', 'model_reasoning_effort="{effort}"', '--dangerously-bypass-approvals-and-sandbox', '{prompt}')
                 headlessMatch = '(?i)codex\.js"?\s.*\bexec\b'; promptForm = 'file'
                 model = 'gpt-6.1-terra'; effort = 'xhigh'; maxParallel = 2; contractFile = 'AGENTS.md'
                 # Verified against 43 real Codex limit logs across registered repositories on 2026-12-07 (TASK-FLOW 0.61).
@@ -1343,7 +1411,7 @@ function Get-PqProviderStatus {
         }
     }
     $agentStops = @{}
-    if (Get-Command Get-PqStopFiles -ErrorAction SilentlyContinue) {
+    if (Test-SzaFunction Get-PqStopFiles) {
         foreach ($st in @(Get-PqStopFiles | Where-Object { $_.kind -ceq 'agent' })) {
             $agentStops[[string]$st.target] = [string]$st.level
         }
@@ -1414,6 +1482,11 @@ function Get-PqProviderStatus {
                 readAt = $cacheReadAt
             }
         }
+        $modeHold = $null
+        if ($null -ne $rec) {
+            $mode = Get-PqClaudeModeVerdict -Record $rec
+            if ($mode.blocked) { $modeHold = "Claude CLI $($mode.version): $($mode.why)" }
+        }
         [ordered]@{
             id = $p.id; agent = $p.agent; label = $p.label
             position = ($providerOrder.IndexOf([string]$p.id) + 1)
@@ -1423,6 +1496,7 @@ function Get-PqProviderStatus {
             holdUntil = $(if ($held -and $rel) { $rel.ToString('o') } else { $null })
             holdKind = $(if (-not $held) { $null } elseif (Get-PqValue $first.hold 'until') { 'resets' } else { 'probe' })
             reserve = $reserveRow
+            modeHold = $modeHold
             pools = @($pools)
         }
     }

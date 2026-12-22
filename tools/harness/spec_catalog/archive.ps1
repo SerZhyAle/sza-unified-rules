@@ -47,7 +47,7 @@ param(
     [switch] $AllowMissingArtefact,
 
     # The archive reason of every id in this call (TASK-FLOW 0.52).
-    [Alias('StatusNote')]
+    [Alias('StatusNote','Note')]
     [string] $Reason,
 
     # The release sweep's form: each id takes the reason its recorded shipment proves.

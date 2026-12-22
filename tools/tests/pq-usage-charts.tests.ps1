@@ -374,6 +374,63 @@ con.commit(); con.close()
         Assert-That ($LASTEXITCODE -eq 0) "clean-temp normal exit $LASTEXITCODE"
         Assert-That ([IO.File]::Exists((Join-Path $root14 'reports\pq-usage-history.json'))) 'clean-temp must flush stats before cleanup'
     }
+
+    Run-Case '15. model-agnostic ticket accounting normalizes 1-10 x 10 + 0-100 complexity and caches specs' {
+        $root15 = Join-Path $scratch 'c15-pf'
+        $repo15 = Join-Path $scratch 'c15-repo'
+        $plan15 = Join-Path $repo15 'PLAN'
+        $arch15 = Join-Path $plan15 'archive'
+        $null = [IO.Directory]::CreateDirectory($root15)
+        $null = [IO.Directory]::CreateDirectory($arch15)
+        [IO.File]::WriteAllText((Join-Path $repo15 '.sza-profile.json'), '{"projectName":"t15"}', $utf8)
+        [IO.File]::WriteAllText((Join-Path $root15 'repos.json'), (@{ repos = @(@{ key = 'demo'; path = $repo15 }) } | ConvertTo-Json -Depth 4), $utf8)
+        [IO.File]::WriteAllText((Join-Path $root15 'runs.jsonl'), "$row1`n", $utf8)
+
+        [IO.File]::WriteAllText((Join-Path $plan15 'T-1.md'), "# T-1`n**Complexity:** 3 - old scale`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $arch15 'T-2.md'), "# T-2`n**Complexity:** 7 pinned - old pinned`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $plan15 'T-3.md'), "# T-3`n**Complexity:** 45 - new scale`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $arch15 'T-4.md'), "# T-4`n**Complexity:** 100 - max new`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $plan15 'T-5.md'), "# T-5`n**Complexity:** medium - word grade`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $plan15 'T-6.md'), "# T-6`nno complexity line`n", $utf8)
+
+        $jLines = @(
+            '{"id":"T-1","status":"Draft","created":"2026-11-15","updated":"2026-11-15","file":"PLAN/T-1.md"}'
+            '{"id":"T-3","status":"Implemented","created":"2026-12-02","updated":"2026-12-03","file":"PLAN/T-3.md"}'
+            '{"id":"T-5","status":"Draft","created":"2026-12-03","updated":"2026-12-03","file":"PLAN/T-5.md"}'
+            '{"id":"T-6","status":"Draft","created":"2026-12-04","updated":"2026-12-04","file":"PLAN/T-6.md"}'
+        )
+        $aLines = @(
+            '{"id":"T-2","status":"Archived","created":"2026-11-01","updated":"2026-11-25","closed_at":"2026-11-20","file":"PLAN/archive/T-2.md"}'
+            '{"id":"T-4","status":"Archived","created":"2026-12-01","updated":"2026-12-05","file":"PLAN/archive/T-4.md"}'
+        )
+        [IO.File]::WriteAllText((Join-Path $plan15 'spec-catalog.jsonl'), ($jLines -join "`n") + "`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $plan15 'spec-catalog-archive.jsonl'), ($aLines -join "`n") + "`n", $utf8)
+
+        $m1 = & python $pyScript --portfolio-root $root15 --json | ConvertFrom-Json
+        Assert-That ($LASTEXITCODE -eq 0) "expected exit 0, got $LASTEXITCODE"
+        Assert-That ($m1.ticketsTotal -eq 6 -and $m1.ticketsCreated -eq 6 -and $m1.ticketsArchived -eq 2) "unexpected counts: $($m1.ticketsTotal)/$($m1.ticketsCreated)/$($m1.ticketsArchived)"
+
+        $hist = Get-Content -LiteralPath $m1.historyPath -Raw | ConvertFrom-Json -AsHashtable
+        Assert-That ($hist.tickets['demo:T-1'].cx -eq 30) "expected 3->30, got $($hist.tickets['demo:T-1'].cx)"
+        Assert-That ($hist.tickets['demo:T-2'].cx -eq 70 -and $hist.tickets['demo:T-2'].a -eq '2026-11-20') "expected 7->70 & closed_at date, got $($hist.tickets['demo:T-2'].cx)/$($hist.tickets['demo:T-2'].a)"
+        Assert-That ($hist.tickets['demo:T-3'].cx -eq 45) "expected 45, got $($hist.tickets['demo:T-3'].cx)"
+        Assert-That ($hist.tickets['demo:T-4'].cx -eq 100 -and $hist.tickets['demo:T-4'].a -eq '2026-12-05') "expected 100 & fallback updated date"
+        Assert-That ($hist.tickets['demo:T-5'].cx -eq 50) "expected medium->50, got $($hist.tickets['demo:T-5'].cx)"
+        Assert-That ($hist.tickets['demo:T-6'].cx -eq -1) "expected unrated->-1, got $($hist.tickets['demo:T-6'].cx)"
+        $cxSum = 0
+        foreach ($v in $hist.tickets.Values) { if ($v.cx -ge 0) { $cxSum += $v.cx } }
+        Assert-That ($cxSum -eq 295) "expected normalized complexity sum 295, got $cxSum"
+
+        # Second run reuses ticketFileCache cleanly
+        $m2 = & python $pyScript --portfolio-root $root15 --json | ConvertFrom-Json
+        Assert-That ($LASTEXITCODE -eq 0 -and $m2.ticketsAdded -eq 0 -and $m2.ticketsUpdated -eq 0) "expected cached second run: +$($m2.ticketsAdded)/~$($m2.ticketsUpdated)"
+
+        # --since filters HTML ticketData while preserving all 6 raw tickets in history
+        $m3 = & python $pyScript --portfolio-root $root15 --since 2026-12-01 --json | ConvertFrom-Json
+        Assert-That ($LASTEXITCODE -eq 0 -and $m3.ticketsTotal -eq 4 -and $m3.ticketsCreated -eq 4 -and $m3.ticketsArchived -eq 1) "unexpected since counts: $($m3.ticketsTotal)/$($m3.ticketsCreated)/$($m3.ticketsArchived)"
+        $hist3 = Get-Content -LiteralPath $m3.historyPath -Raw | ConvertFrom-Json -AsHashtable
+        Assert-That ($hist3.tickets.Count -eq 6) "raw tickets must stay intact in history after --since"
+    }
 }
 finally {
     $env:SZA_PORTFOLIO_ROOT = $savedRoot

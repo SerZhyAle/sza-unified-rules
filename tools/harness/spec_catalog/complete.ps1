@@ -5,7 +5,7 @@ param(
     [string] $Status = 'Verified',
     [switch] $SkipValidate,
     # TASK-FLOW 0.52: the one-line archive reason, handed to close.ps1; required with -Status Archived.
-    [Alias('StatusNote')]
+    [Alias('StatusNote','Note')]
     [string] $Reason
 )
 

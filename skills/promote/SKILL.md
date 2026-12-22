@@ -9,8 +9,9 @@ The canon is [PROMOTION.md](../../rules/PROMOTION.md); this skill is its procedu
 tree files**, and runs **read-only** measurements. Every outward act - a push that publishes a site, a `gh`
 write, a form submit, a pull request to someone else's repository, a product thread create/update - is an
 **A·GO** step that waits for the owner's go naming it (PROMOTION §1 rule 9). Factual user replies on Ru-Board,
-4PDA and Hsoub I/O may be auto-posted from an attended signed-in Chrome session under PROMOTION §1 rule 9; launch posts,
-moderator dialogue, ambiguous/disputed questions, and all Reddit or DEV.to replies stay the owner's (**O**).
+4PDA may be auto-posted from an attended signed-in Chrome session under PROMOTION §1 rule 9; launch posts,
+moderator dialogue, ambiguous/disputed questions, and all Reddit, DEV.to or Hsoub I/O replies stay the owner's (**O**).
+Hsoub I/O forbids generated text (posting form rule 3), so it is never auto-posted.
 
 Boundary: [feature-to-site](../feature-to-site/SKILL.md) keeps surfaces current per feature;
 [release](../release/SKILL.md) and [store-publish](../store-publish/SKILL.md) publish versions. This skill
@@ -126,7 +127,7 @@ A request to watch forum threads for new comments or answer reader replies runs
 Play crash/ANR error issues, forum threads, release probes, and external blocks), run `tools/daily-watch.ps1` (or
 `PLAN/reports/run-daily-routine.ps1`, schedulable via `tools/harness/portfolio/install-daily-routine.ps1`); its report
 lists who waits for an answer with an unchecked draft, 4PDA and Ru-Board included. Headless passes detect, update state
-on changes, and write triage drafts; factual replies on Ru-Board, 4PDA and Hsoub I/O post only from an attended
+on changes, and write triage drafts; factual replies on Ru-Board and 4PDA post only from an attended
 signed-in Chrome session.
 
 ## Checklist

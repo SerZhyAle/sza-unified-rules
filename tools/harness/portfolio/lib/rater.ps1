@@ -381,6 +381,7 @@ function Invoke-PqRaterChain($Registry, $Info, [string]$RepoKey, [string]$Ticket
         foreach ($r in @(Get-PqRaters $Registry)) {
             $rname = [string](Get-PqValue $r 'name' 'rater')
             $tried.Add($rname)
+            if ((Get-PqClaudeModeVerdict -Record $r).blocked) { $lastWhy = 'claudeMode'; continue }
             # A neutral folder, not the repository: the rater reads the prompt, never the project's agent rules or files.
             $run_ = Invoke-PqRaterRecord -Rater $r -Prompt $prompt -WorkingDirectory ([IO.Path]::GetTempPath())
             if (-not $run_.ok) { $lastWhy = $run_.why; continue }

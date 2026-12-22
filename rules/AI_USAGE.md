@@ -362,35 +362,25 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   [hooks/README.md](../hooks/README.md).
 - **A size-tier ordering written as prose does not route anything - put the nudge on the prompt-submit
   event** - done by hook `on-user-prompt`, see [hooks/README.md](../hooks/README.md).
-- **That hook's own post-change window closed, and its reach was zero - count the population an event
-  sees before wiring anything to it.** The nudge shipped with "no saving is claimed"; the
-  measurement is now in, and it is the correction, not the confirmation. Over one window in the
-  reference project, **not one of the owner's 17 free-text prompts** matched the hook's own pattern
-  lists, because the owner enters a pipeline by typing `/`, and the hook skips slash prompts by
-  design - and **69% of pipeline entries (64 of 93) were headless processes**, where
-  `UserPromptSubmit` does not exist at all. The event was right about *when the decision is made* and
-  wrong about *who makes it*: the population that still types free text is not the population doing
-  the work. So the two questions are separate, and both are load-bearing - **is this event where the
-  decision happens**, and **how many of the occurrences I care about actually pass through it**. A
-  hook answering only the first is not advisory-but-weak, it is inert, and an inert hook reads in
-  every audit exactly like a rule nobody needed. Where a queue or a driver enters the pipeline, the
-  routing decision belongs at **that** entry point - the driver picks the tier as it picks the item -
-  and the prompt-submit nudge covers only what a human still types by hand.
-- **Same event, opposite verdict - write down which question you are asking.** A *context-pricing*
-  hook on that same `UserPromptSubmit` was killed as timing-blind: it reads accumulated context, and
-  that tax accrues inside autonomous blocks where no prompt is ever submitted, so the event misses
-  exactly the case that costs. Routing is the inverse - the decision genuinely happens at prompt
-  submit, so the event is the right one. Record the boundary wherever a hook is refused; otherwise the
-  refutation gets reused to kill the hook it does not apply to.
+- **Count the population an event sees before wiring a hook.** A `UserPromptSubmit` routing nudge missed
+  both slash prompts and headless runs (69% of entries in the reference project). Ask two questions: does
+  the decision happen at this event, and how many target occurrences pass through it? Queue/driver routing
+  belongs at the driver entry point; prompt-submit nudges cover only hand-typed text. Record the boundary
+  wherever a hook is refused so the refutation is not misapplied later.
 - **The canon ships the hooks it asks for - do not rebuild or double-register them per project**, and
   propose a missing one to the canon: see [hooks/README.md](../hooks/README.md).
 - **Registering, removing or re-registering a hook edits the hook inventory in the same change** - gated
   by `check-compliance.ps1` `SZA-HOOK01`, see [hooks/README.md](../hooks/README.md).
-- **A project's agent-facing files are dry.** The rules file, an agent definition and a hook's refusal
-  text state the condition, the remedy and the escape hatch; incident narrative, dates and ticket ids live
-  in the ticket or the script header. An always-loaded file carries no ticket tags, and new rule prose goes
-  path-scoped where the harness supports it. When a size budget refuses a rule the owner asked for, raise
-  the limit by one slack unit with a dated reason - do not drop the rule.
+- **A project's agent-facing files are dry.** Rules, agent definitions and hook refusals state the condition,
+  remedy and escape hatch; incident narrative, dates and ticket ids live in tickets or script headers.
+  Always-loaded files carry no ticket tags, and new rule prose goes path-scoped where supported.
+- **Process rules proposed by agents change in weekly batches.** An agent proposing a process rule names one
+  metric it should move and deletes at least as much text as it adds, removing replaced text in the same
+  edit. Agent process proposals are collected and decided in one weekly consolidation round, then reviewed
+  after about 2,000 closed tickets (by count, never by date) and removed if the metric did not move.
+  Machinery defects, data loss, money, safety, and the owner's own orders do not wait; when the owner orders
+  a rule, apply it at once and report its size and the metric it should move (if a size budget refuses an
+  owner-ordered rule, raise the limit with a dated reason - do not drop the rule).
 - **Write agent rules in plain terse English and eliminate cross-layer duplication.** Never compress rules
   into "robo-English" or custom abbreviations - it hurts BPE tokenization, weakens compliance on negations
   and exceptions, and makes edits error-prone. Do not repeat rules already delivered by global agent rules,

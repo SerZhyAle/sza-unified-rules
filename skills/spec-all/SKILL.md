@@ -21,6 +21,8 @@ prepared context in place of Step 2, including its drift verdict, continue at St
 The runner owns the lease and post-status bookkeeping, including on an error. Use the status tool
 in Step 3 and record any changed files in the result file before the final status move.
 
+When either managed-pass variable (`SZA_PASS_PREAMBLE`, `SZA_PASS_RESULT`) is unset, take the normal path and go on working; a missing prepared context is never a reason to stop.
+
 ## Usage
 
 ```text

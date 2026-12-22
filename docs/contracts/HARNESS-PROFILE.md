@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `HARNESS-PROFILE` |
-| Version | 0.28, draft; source reader verified at 0.13; rules 9 to 12 and 14 to 21 implemented, rule 8 in part |
+| Version | 0.30, draft; source reader verified at 0.13; rules 9 to 12 and 14 to 22 implemented, rule 8 in part |
 | Home | the shared contracts catalog, domain `rule-adoption/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **consumer**, and the schema's owner. Each repository running the harness writes its own profile |
 
@@ -108,3 +108,8 @@
   and `tools/check-compliance.ps1`. `templates/.sza-profile.json` carries canonical 0.13 target paths (`PLAN/DONE`, `dev/releases`,
   `dev/DOCUMENT_REGISTRY.jsonl`, `dev/contracts`), while `_profile.ps1` retains legacy runtime fallback defaults until portfolio
   migration completes. Fast case: `tools/tests/temp-clean.tests.ps1`. Reader vectors regenerate at the next release.
+- `commands.compileCheckSkipReason` is optional (rule 22, 0.30, CANONR-0688): why a repository with compiled sources
+  declares no `commands.compileCheck`, default empty. `tools/lib/compiled-sources.ps1` is the one test;
+  `check-compliance.ps1` (SZA-PROF01) and `pq doctor` warn when neither key is set. Fast case:
+  `tools/tests/compile-check-declared.tests.ps1`. The default was added to `_profile.ps1`, so the reader vectors are
+  regenerated at the next release.

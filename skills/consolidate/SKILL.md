@@ -20,12 +20,9 @@ Run one startup command from the canon root:
 pwsh -NoProfile -File tools/consolidate-prep.ps1 -Acquire -Json
 ```
 
-- Without `-Acquire`, the script is read-only and takes neither `contracts-writer.lock` nor the opening catalog snapshot.
-- With `-Acquire`, it acquires `tools/contracts-writer-lock.ps1` (exit `4` means another live session holds it - wait
-  and retry), commits the opening catalog snapshot, runs `tools/check-contracts.ps1 -Json`, and reports every open
-  `PROPOSAL-*.md` (target contract ids, versions, mirror files, `SIZE_BUDGET.md` caps, `function-parity` links, line
-  endings), open canon `Draft` and `BlockQuestions` tickets, the next `_meta/CONSOLIDATION-<date>*.md` path, and pending
-  canon changes.
+- Without `-Acquire`, the script is read-only. With `-Acquire`, it takes `contracts-writer.lock` (exit `4`: wait
+  and retry), commits the opening catalog snapshot, runs `check-contracts.ps1 -Json`, and lists open proposals,
+  open canon `Draft`/`BlockQuestions` tickets, the next `_meta/CONSOLIDATION-<date>*.md` path, and pending changes.
 
 ## Step 2 - Decide and edit
 
@@ -37,6 +34,10 @@ For each open proposal and recommendation-eligible canon ticket:
    file's existing line endings.
 3. Ask once, grouped, only for items with no recommendation or owner-only decisions
    ([AI_USAGE.md](../../rules/AI_USAGE.md) §1). Anything skipped stays `proposed`.
+4. **Weekly batch for agent process-rule proposals:** accept agents' process-rule proposals in one round a week.
+   Each names one metric it should move, deletes at least as much text as it adds (removing replaced text in the
+   same edit), and is reviewed after about 2,000 closed tickets (by count, not date) for removal if the metric
+   did not move. Machinery defects, data loss, money, safety, and the owner's own orders do not wait.
 
 ## Step 3 - Close
 
@@ -72,16 +73,9 @@ Run the single closeout command:
 pwsh -NoProfile -File tools/consolidate-close.ps1 -ManifestPath temp/consolidate-<date>.json
 ```
 
-- Pass `-DryRun` to validate the manifest, catalog and diff without writing files, drafting tickets, committing or
-  releasing the lock.
-- Pass `-AllowOpen` only when proposals intentionally remain `proposed`.
-- Pass `-Deploy` **only** when the owner explicitly ordered a canon deploy in this request (invariant 4); otherwise
-  leave it off so `deploy.ps1` is not invoked.
-
-The script runs `check-contracts.ps1 -Render`, verifies `check-contracts.ps1` and `git diff --check`, drafts owed
-tickets through `tools/harness/portfolio/spec-draft.ps1`, writes `_meta/CONSOLIDATION-<date>*.md` in LF, re-checks the
-catalog, commits the closing snapshot, releases `contracts-writer.lock`, and runs `deploy.ps1 -Yes` if `-Deploy` was
-passed.
+- `-DryRun`: validate without writing; `-AllowOpen`: allow proposals to stay `proposed`; `-Deploy`: **only** on
+  explicit owner deploy order (invariant 4). The script renders and checks the catalog, drafts owed tickets, writes
+  `_meta/CONSOLIDATION-<date>*.md`, commits the closing snapshot, releases the lock, and deploys if `-Deploy`.
 
 ## Step 4 - Report and end
 

@@ -11,6 +11,7 @@
     records actionable failure or approval notes in the spec file.
 #>
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 . (Join-Path $PSScriptRoot '..\releases\_lib.ps1')
 . (Join-Path $PSScriptRoot '..\releases\_probes.ps1')
 
@@ -778,7 +779,7 @@ function Add-ExtBlockSpecNote {
         $outBytes = [Text.UTF8Encoding]::new($bom).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($newText)
         $tmp = "$full.extblocks.tmp"
         [IO.File]::WriteAllBytes($tmp, [byte[]]$outBytes)
-        if (Get-Command Move-ReplaceFile -ErrorAction Ignore) {
+        if (Test-SzaFunction Move-ReplaceFile) {
             Move-ReplaceFile -Source $tmp -Destination $full
         } else {
             [IO.File]::Move($tmp, $full, $true)

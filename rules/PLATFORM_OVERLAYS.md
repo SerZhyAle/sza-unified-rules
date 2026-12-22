@@ -112,9 +112,10 @@ Android-specific homes on top of the universal role map:
   before grep.
 - `dev/contracts/` (legacy `docs/contracts/`) and the rest of the role map apply unchanged.
 
-**Version shape.** `versionCode` (monotonic integer, the Play update key) + `versionName` (human string)
-in `build.gradle.kts` - **not** the desktop date tag. Play requires a strictly increasing `versionCode`
-per upload; derive it mechanically (e.g. from date/build counter) rather than hand-incrementing.
+**Version shape.** `versionCode` (integer, the Play update key) + `versionName` (human string)
+in `build.gradle.kts` - **not** the desktop date tag. A code never repeats within one application id and rises
+within one bundle family; an older-Android second bundle sits below the phone family by design
+(`PACKAGE-VERSIONING` rules 3 and 4). Derive it mechanically from the date, never by hand.
 
 **Distribution channels.** A single codebase can fan out to **more than Play**. The `BuildConfig`-gated
 flavor matrix (`standard` / `lite` / `photos` / `legacy` ..) maps to *different stores*, not just Play

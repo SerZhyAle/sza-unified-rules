@@ -13,8 +13,9 @@ What it refuses:
   2. Inline WPF/WinForms assembly loads, window/dialog creation or run (`PresentationFramework`,
      `PresentationCore`, `System.Windows.Forms`, `ShowDialog`, `Application::Run`, `MessageBox::Show`),
      or direct `SelfTest*` type/method invocation.
-  3. Invoking a scratch `.ps1` script under `temp/` (or any `*selftest*.ps1` script) whose body loads
-     WPF/WinForms or invokes `SelfTest*` / `--selftest` / `-SelfTest`.
+  3. Running a scratch `.ps1` script under `temp/` (or any `*selftest*.ps1` script) whose body loads
+     WPF/WinForms or invokes `SelfTest*` / `--selftest` / `-SelfTest`. Only `pwsh`/`powershell` or a direct
+     path call runs it; a path named as an argument of another command (cp, rm, python) is allowed.
 
 What it allows (load-bearing):
   - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host).
@@ -165,7 +166,11 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
         Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running a WPF/WinForms or SelfTest* harness directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
     }
 
-    # Check 3: scratch (.ps1 under temp/) or *selftest*.ps1 script invocation.
+    # Check 3: scratch (.ps1 under temp/) or *selftest*.ps1 script invocation. Only a segment that RUNS the
+    # script counts: pwsh/powershell -File, or a direct path call. Naming the path as an argument of cp, rm,
+    # python or any other tool executes nothing (CANONR-0668: a copy of a GUI probe was refused).
+    $runsScript = ($leaf -in @('pwsh', 'powershell')) -or ($head -match '(?i)\.ps1$')
+    if (-not $runsScript) { continue }
     foreach ($m in [regex]::Matches($s, '(?i)(?:^|[\s"''])([^\s"'']+\.ps1)(?=$|[\s"''])')) {
         $rawPath = $m.Groups[1].Value
         $norm = ($rawPath -replace '\\', '/').ToLowerInvariant()

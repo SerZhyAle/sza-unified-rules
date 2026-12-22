@@ -80,7 +80,8 @@ talks to adb or SSH - an adb serial, `avd:<name>` for an emulator, `node:<id>` f
 profile; `-NodeMap <path> -Node <id,...>` resolves named nodes from a local node map (`leaseKey`, `avd`, `adbSerial`, `browser`,
 or `node:<id>`). Verbs `Claim` (all keys or none; `-Any` takes the first free one), `Release` (owner-checked; `-All` gives back
 the session's own), `List`, `Status` (both filter when `-Id`/`-Node` is passed), `Sweep`; exit 0 done, 1 error, 3 claim lost, 4
-release refused. There is no queue: a lost claim means a different target or a deferred stage. Ownership and liveness come from
+release refused. An optional `-Holder <label>` (else `SZA_DEVICE_HOLDER`) splits one session: ownership is (session, holder),
+so subagents with distinct labels neither share a claim nor release each other's. There is no queue: a lost claim means a different target or a deferred stage. Ownership and liveness come from
 `locks/agent-lock.ps1` (the `Device` timings), so a lease is judged by its session, never by the clock alone.
 `pwsh -NoProfile -File tools/tests/device-lease.tests.ps1` checks it over a throwaway portfolio root. The portfolio queue
 reads the leases (TASK-FLOW 0.41): an `emulator` ticket is not started while a live emulator lease (`avd:`/`emulator-`) is held,

@@ -20,8 +20,9 @@ Plus one corruption check that is not a refusal of the head but of an argument:
 
 And one limit on a shape that keeps failing:
 
-  7. a heredoc body over 15 lines                               (quoting corrupts it, or bash dies with
-     'unexpected EOF while looking for matching') - write the file with the Write tool instead.
+  7. a heredoc in a command over 7000 characters (bash dies with 'unexpected EOF while looking for
+     matching'), or an unquoted delimiter with a body over 15 lines (the shell expands that body) - write
+     the file with the Write tool instead. A quoted heredoc below the length limit passes.
 
 Canon home: GITHUB_INTERACTION.md section 6 "Bash / tooling safety", which names these traps and points
 at hooks/README.md. This file is the enforcement and holds their detail.
@@ -61,9 +62,10 @@ if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 # `<<TAG`, `<<'TAG'`, `<<"TAG"`, `<<-TAG` are all recognised; `<<<` (herestring) is not a heredoc and is
 # left alone. An unterminated heredoc swallows the rest of the payload, which is the safe direction:
 # fewer segments, so fewer chances to over-block.
-# The longest TERMINATED body is recorded for check 7: an unterminated match is more likely a `<<` that was
+# Only TERMINATED heredocs are recorded for check 7: an unterminated match is more likely a `<<` that was
 # never a heredoc (a shift, a quoted mention), and must not be counted.
-$longestHeredoc = 0
+$heredocSeen = $false
+$longestUnquoted = 0
 function Remove-HeredocBodies([string]$text) {
     $lines = $text -split "`r?`n"
     $out = New-Object System.Collections.Generic.List[string]
@@ -73,7 +75,8 @@ function Remove-HeredocBodies([string]$text) {
         if ($null -ne $tag) {
             if ($line.Trim() -eq $tag) {
                 $tag = $null
-                if ($bodyLines -gt $script:longestHeredoc) { $script:longestHeredoc = $bodyLines }
+                $script:heredocSeen = $true
+                if (-not $quoted -and $bodyLines -gt $script:longestUnquoted) { $script:longestUnquoted = $bodyLines }
             }
             else { $bodyLines++ }
             continue
@@ -84,6 +87,7 @@ function Remove-HeredocBodies([string]$text) {
             $tag = @($m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value |
                 Where-Object { $_ })[0]
             $bodyLines = 0
+            $quoted = -not $m.Groups[3].Success
         }
     }
     return ($out -join "`n")
@@ -170,6 +174,36 @@ function Test-ProjectPath([string]$word, [string]$cwd) {
         return ($full -eq $root -or $full.StartsWith($root + $sep, [System.StringComparison]::OrdinalIgnoreCase))
     }
     catch { return (-not $absolute -and -not $climbs) }
+}
+
+# True for a start path under a registered repository (the canon checkout is one) or under the plugin cache.
+# The registry is read only when a `find` would otherwise be refused; unreadable means no extra root.
+function Test-KnownRootPath([string]$word, [string]$cwd) {
+    $p = $word -replace '["'']', ''
+    if ($homeDir) { $p = $p -replace '^~(?=[\\/])', $homeDir }
+    if ($p -eq '' -or $p -match '[$`]' -or $p.StartsWith('~')) { return $false }
+    try {
+        $p = ConvertFrom-MsysPath $p
+        if (-not [System.IO.Path]::IsPathFullyQualified($p)) {
+            if (-not $cwd) { return $false }
+            $p = [System.IO.Path]::Combine((ConvertFrom-MsysPath $cwd), $p)
+        }
+        $full = [System.IO.Path]::GetFullPath($p).TrimEnd('\', '/')
+        $roots = @(if ($homeDir) { [System.IO.Path]::Combine($homeDir, '.claude', 'plugins', 'cache') })
+        $portfolio = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { [System.IO.Path]::Combine([string]$env:USERPROFILE, '.sza', 'portfolio') }
+        $registry = [System.IO.Path]::Combine($portfolio, 'repos.json')
+        if ([System.IO.File]::Exists($registry)) {
+            try { $roots += @(([System.IO.File]::ReadAllText($registry) | ConvertFrom-Json).repos.path) } catch { }
+        }
+        foreach ($r in $roots) {
+            if (-not $r) { continue }
+            $root = [System.IO.Path]::GetFullPath([string]$r).TrimEnd('\', '/')
+            if ($root -eq [System.IO.Path]::GetPathRoot($root).TrimEnd('\', '/')) { continue }
+            if ($full -eq $root -or $full.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    catch { return $false }
+    return $false
 }
 
 # --------------------------------------------------------------------------- interpreter resolution
@@ -308,8 +342,8 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
         }
         if (($rest -join ' ') -notmatch '(^|\s)-maxdepth(\s|=|$)') {
             $starts = @(Get-FindStartPaths $s $rawHead)
-            if ($starts.Count -eq 0 -or @($starts | Where-Object { -not (Test-ProjectPath $_ $cwd) }).Count -gt 0) {
-                Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): find without -maxdepth and without a project start path (none given, a variable, ~, or a path outside this repository). Such a find can orphan on Windows/MSYS and scan the whole disk, flooding handles. $findAdvice If you truly need find, start it at a relative or in-repository path, or add -maxdepth N to a concrete one.")
+            if ($starts.Count -eq 0 -or @($starts | Where-Object { -not (Test-ProjectPath $_ $cwd) -and -not (Test-KnownRootPath $_ $cwd) }).Count -gt 0) {
+                Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): find without -maxdepth and without a project start path (none given, a variable, ~, or a path outside this repository, the registered repositories and the plugin cache). Such a find can orphan on Windows/MSYS and scan the whole disk, flooding handles. $findAdvice If you truly need find, start it at a relative or in-repository path, or add -maxdepth N to a concrete one.")
             }
         }
     }
@@ -353,8 +387,11 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
 # --------------------------------------------------------------------------- check 7: a long heredoc
 
 # Last, so a more specific refusal above names its own cause first.
-if ($longestHeredoc -gt 15) {
-    Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): a heredoc body of $longestHeredoc lines (the limit is 15). Bash quoting corrupts a long heredoc without failing, or dies with 'unexpected EOF while looking for matching' - write the file with the Write tool, run it from the PowerShell tool. This covers 'cat > file <<EOF' and 'python - <<EOF' alike: save the script with the Write tool (scratch under temp/<ticket>/) and run 'python <file>' or 'pwsh -NoProfile -File <file>'.")
+if ($heredocSeen -and $cmd.Length -gt 7000) {
+    Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): a heredoc command of $($cmd.Length) characters (the limit is 7000). A command that long dies with 'unexpected EOF while looking for matching' - write the file with the Write tool (scratch under temp/<ticket>/) and run 'python <file>' or 'pwsh -NoProfile -File <file>'.")
+}
+if ($longestUnquoted -gt 15) {
+    Deny("Blocked by sza guard-bash (canon GITHUB_INTERACTION.md section 6): an unquoted heredoc body of $longestUnquoted lines (the limit is 15). The shell expands `$, backticks and backslashes in it without failing - quote the delimiter (<<'EOF'), or write the file with the Write tool.")
 }
 
 Allow

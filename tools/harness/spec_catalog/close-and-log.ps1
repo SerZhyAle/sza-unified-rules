@@ -74,6 +74,7 @@ param(
     [string]$FeatGate = '',
     # Empty = the profile's modules.default.
     [string]$CatalogModule = '',
+    [Alias('Note')]
     [string]$StatusNote = '',
     # S0960: route the feature record to gitignored docs/ALL_FEATURES_noLegal.jsonl
     # (noLegal-only capabilities, e.g. vr source set) instead of docs/ALL_FEATURES.jsonl.

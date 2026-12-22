@@ -61,7 +61,7 @@ function Get-PqFingerprint {
     $parts['portfolioQueue'] = Get-PqFileStamp (Get-PqQueuePath $Registry)
     $parts['holds'] = Get-PqDirNamesStamp (Get-PqPath -Kind holds) '*.json'
     try { $parts['quarantine'] = Get-PqFileStamp (Get-PqPath -Kind quarantine) } catch { }
-    $parts['resources'] = (Get-PqDirNamesStamp (Get-PqResourceTokenDir 'build') '*.json') + '|' + (Get-PqDirNamesStamp (Get-PqResourceTokenDir 'emulator') '*.json')
+    $parts['resources'] = (Get-PqDirNamesStamp (Get-PqResourceTokenDir 'build') '*.json') + '|' + (Get-PqDirNamesStamp (Get-PqResourceTokenDir 'emulator') '*.json') + '|' + (Get-PqDirNamesStamp (Get-PqResourceTokenDir 'stage') '*.json')
     foreach ($r in @($Registry.repos)) {
         if ((Get-PqValue $r 'enabled' $false) -ne $true) { continue }
         $k = [string]$r.key

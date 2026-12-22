@@ -40,6 +40,7 @@
 #   Format-PqOwnProgramsLines <adoption>
 #       text summary lines for pq status and pq brief (empty when snapshot is absent).
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 $script:PqStaleHoldPattern = '(?i)\bno\s+ticket\s+queue\b'
 
 function Get-PqQueueHeldRepos($Queue) {
@@ -205,7 +206,7 @@ function Read-PqOwnProgramsAdoption {
         $Registry
     )
     if (-not $Path) {
-        if (Get-Command Get-PqPath -ErrorAction SilentlyContinue) { $Path = Get-PqPath -Kind ownPrograms }
+        if (Test-SzaFunction Get-PqPath) { $Path = Get-PqPath -Kind ownPrograms }
         else { return [ordered]@{ present = $false } }
     }
     if (-not [IO.File]::Exists($Path)) { return [ordered]@{ present = $false } }

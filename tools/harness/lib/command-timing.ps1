@@ -9,6 +9,7 @@
     command stdout/exit codes.
 #>
 
+. (Join-Path $PSScriptRoot 'function-check.ps1')
 function Get-SzaCommandTimingDepth {
     $val = [AppDomain]::CurrentDomain.GetData('SzaCommandTimingDepth')
     if ($null -eq $val) { return 0 }
@@ -48,14 +49,38 @@ function Start-SzaCommandTiming {
     if ($depth -gt 1) {
         return [pscustomobject]@{ nested = $true; active = $false }
     }
-    return [pscustomobject]@{
-        nested  = $false
-        active  = $true
-        command = $Command
-        repo    = $Repo
-        sw      = [Diagnostics.Stopwatch]::StartNew()
-        phases  = [ordered]@{}
+    $timer = [pscustomobject]@{
+        nested   = $false
+        active   = $true
+        command  = $Command
+        repo     = $Repo
+        sw       = [Diagnostics.Stopwatch]::StartNew()
+        offsetMs = (Get-SzaProcessLoadMs -Command $Command)
+        phases   = [ordered]@{}
     }
+    if ($Command -in @('update', 'close', 'spec-draft')) {
+        $timer.phases = [ordered]@{ load = $timer.offsetMs; gates = 0; plan = 0; projection = 0 }
+    }
+    [AppDomain]::CurrentDomain.SetData('SzaCommandTimer', $timer)
+    return $timer
+}
+
+# CANONR-0674: the time from process start to the timer, counted only when this process was started for the script
+# of this command; a script called inside a long-running host has no load of its own.
+function Get-SzaProcessLoadMs([string] $Command) {
+    try {
+        $leaf = "$Command.ps1"
+        if (-not @([Environment]::GetCommandLineArgs() | Where-Object { [IO.Path]::GetFileName($_) -ieq $leaf }).Count) { return 0 }
+        return [int][Math]::Max(0, ([DateTime]::Now - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds)
+    } catch { return 0 }
+}
+
+# Adds the time since $Since (a running Stopwatch) to a phase of the top-level command's timer. Only the commands
+# that declare the phase record it; anything else is a no-op, so library code may call it unconditionally.
+function Add-SzaPhaseSince([string] $Name, [Diagnostics.Stopwatch] $Since) {
+    $timer = [AppDomain]::CurrentDomain.GetData('SzaCommandTimer')
+    if ($null -eq $timer -or $null -eq $Since -or -not $timer.phases.Contains($Name)) { return }
+    $timer.phases[$Name] = [int]$timer.phases[$Name] + [int]$Since.Elapsed.TotalMilliseconds
 }
 
 function Add-SzaCommandTimingPhase {
@@ -80,6 +105,7 @@ function Complete-SzaCommandTiming {
     if (-not $Timer.active) { return }
     try {
         if ($Timer.sw.IsRunning) { $Timer.sw.Stop() }
+        [AppDomain]::CurrentDomain.SetData('SzaCommandTimer', $null)
         $path = Resolve-SzaCommandTimingsPath
         if ([string]::IsNullOrWhiteSpace($path)) { return }
         if (-not [string]::IsNullOrWhiteSpace($env:SZA_CMD_TIMINGS_PATH)) {
@@ -91,7 +117,7 @@ function Complete-SzaCommandTiming {
         $repoName = if (-not [string]::IsNullOrWhiteSpace($Repo)) { $Repo } else { [string]$Timer.repo }
         if ([string]::IsNullOrWhiteSpace($repoName)) {
             if ($env:SZA_PROJECT_ROOT) { $repoName = [IO.Path]::GetFileName($env:SZA_PROJECT_ROOT.TrimEnd('\', '/')) }
-            elseif (Get-Command Get-SzaProjectRoot -ErrorAction SilentlyContinue) {
+            elseif (Test-SzaFunction Get-SzaProjectRoot) {
                 try { $repoName = [IO.Path]::GetFileName((Get-SzaProjectRoot).TrimEnd('\', '/')) } catch { }
             }
         }
@@ -99,10 +125,12 @@ function Complete-SzaCommandTiming {
             ts     = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
             cmd    = [string]$Timer.command
             repo   = [string]$repoName
-            ms     = [int][Math]::Round($Timer.sw.Elapsed.TotalMilliseconds)
+            ms     = [int][Math]::Round($Timer.offsetMs + $Timer.sw.Elapsed.TotalMilliseconds)
             exit   = $ExitCode
             phases = $Timer.phases
         }
+        # CANONR-0674: a status look by a runner or the dispatcher is marked so it does not drown the figures.
+        if ($env:SZA_CMD_TIMING_ORIGIN) { $row.origin = [string]$env:SZA_CMD_TIMING_ORIGIN }
         $line = ($row | ConvertTo-Json -Compress -Depth 4) + "`n"
         $utf8 = [Text.UTF8Encoding]::new($false)
         for ($attempt = 0; $attempt -lt 2; $attempt++) {

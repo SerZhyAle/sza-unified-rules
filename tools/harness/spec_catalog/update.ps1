@@ -5,7 +5,8 @@ update.ps1 - change one ticket of the ledger and its spec file together (TASK-FL
 
 Only the fields passed are written. -Title is the short display name (80 characters at most, '' removes it).
 -StatusNote: non-empty sets it, '' clears it, omitted preserves it - except that a move to a non-Block*
-status clears it. -ExpectedStatus refuses the write when the ticket has moved meanwhile.
+status clears it. -Note is an alias of -StatusNote. A refused status lists every refusing gate at once;
+entering BlockQuestions appends the note's missing '- Q:' lines to the open question block. -ExpectedStatus refuses the write when the ticket has moved meanwhile.
 Exit 0: written, or help printed. Exit 1: refused or failed.
 #>
 # PositionalBinding = $false (S1504): a stray unnamed token is never intentional here, and the
@@ -28,10 +29,13 @@ param(
     [int]    $Tier = -1,
     [int]    $Priority = -1,
     [string] $Title,               # the optional `title` of the row (TASK-FLOW rule 3): a short display name, 80 characters at most; '' removes it; omitted: preserved
+    [Alias('Note')]
     [string] $StatusNote = $null,  # non-empty: set note; empty '': clear note; $null/omit: preserve - except that a status change to a non-Block* status clears it (S2796)
     [string] $ExpectedStatus,     # optional guard for callers acting on a prior catalog snapshot
     [switch] $Help
 )
+
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
@@ -188,6 +192,7 @@ if ($Tier -ge 0) {
 # (S1606) and the carried-open-item contract (S1607). Both live in Assert-ClosingGates so
 # this path and close.ps1 enforce the same set - a second copy here is what let close.ps1
 # drift into enforcing nothing at all.
+$gatesWatch = [Diagnostics.Stopwatch]::StartNew()
 if ($PSBoundParameters.ContainsKey('Status')) {
     # S2581 - the note travels with the transition. The gate judges what is being WRITTEN, and
     # the journal below still holds the previous note, so a checker reading the record would
@@ -230,6 +235,7 @@ Assert-Record -Record $updated
 if ($PSBoundParameters.ContainsKey('Status')) {
     Invoke-ProbeExitStep -Id $Id -OldStatus $oldStatus -NewStatus $Status
 }
+Add-SzaPhaseSince 'gates' $gatesWatch
 
 # TASK-FLOW rule 70 (S0076): a ticket entering Implemented, Verified or BlockNeedUserTest takes its spec file (and
 # folder) into paths.specArchiveDir, and one leaving them for an open status brings them back. After every gate above
@@ -258,6 +264,10 @@ if ($newIsArchived) {
         Write-Catalog -Records $records.ToArray()
     } else {                                                 # in-place active update
         $records[$idx] = $updated
+        if ($PSBoundParameters.ContainsKey('Status') -and $updated.status -ceq 'BlockByOtherTask') {
+            . (Join-Path $PSScriptRoot '_ticket-source.ps1')    # TASK-FLOW 0.79 item C
+            Set-TicketSplitKind -Records $records -Id $Id -Note ([string]$updated.statusNote)
+        }
         Write-Catalog -Records $records.ToArray()
     }
 }
@@ -305,11 +315,11 @@ if ($statusChanged) {
     try {
         & {
             Set-StrictMode -Off
-            if (-not (Get-Command New-AgentChatMessage -ErrorAction Ignore)) {
+            if (-not (Test-SzaFunction New-AgentChatMessage)) {
                 $lockLib = Get-SzaHarnessScript 'locks/agent-lock.ps1'
                 if (Test-Path -LiteralPath $lockLib) { . $lockLib }
             }
-            if (Get-Command New-AgentChatMessage -ErrorAction Ignore) {
+            if (Test-SzaFunction New-AgentChatMessage) {
                 $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status)
             }
         } *> $null

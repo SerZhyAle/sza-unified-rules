@@ -15,7 +15,12 @@
     working tree is refused; 11 the CLI answers exit 3 with JSON and lists the live keys; 12 non-adb keys (node:<id>,
     browser:<name>) claim, contend across projects, filter Status and release; 13 -NodeMap and -Node resolve Windows PC,
     browser, emulator, phone serial and explicit leaseKey atomically; 14 missing/invalid node maps, unknown nodes and
-    unresolved placeholders exit 1 and write nothing.
+    unresolved placeholders exit 1 and write nothing; 15 the forced release of a finished session; 16 the dead-owner sweep;
+    17 two holders of one session contend (exit 3 naming the label, in text and data), the label compares without case and
+    an unlabeled caller is its own holder; 18 release is holder-checked (-Id exit 4, -All keeps the other holder's),
+    Status shows the label and the heartbeat is the holder's own; 19 a lease file without the field is unlabeled and the
+    forced release takes every holder; 20 SZA_DEVICE_HOLDER is the default, -Holder wins, an invalid label exits 1
+    (bad-holder) and writes nothing, the CLI forwards -Holder.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -40,7 +45,7 @@ $transcripts = Join-Path $profileDir '.claude\projects\p'
 New-Item -ItemType Directory -Path $portfolio, $projA, $projB, $transcripts | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $saved = @{}
-foreach ($name in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+foreach ($name in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_DEVICE_HOLDER') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 
 function Use-Session([string] $Session, [string] $Project) {
     $env:SZA_AGENT_ID = $Session
@@ -49,7 +54,7 @@ function Use-Session([string] $Session, [string] $Project) {
 function Get-LeaseFile([string] $Key) { return (Join-Path $portfolio ('devices\' + ($Key -replace ':', '_') + '.json')) }
 function Read-LeaseFile([string] $Key) { return (Get-Content -LiteralPath (Get-LeaseFile $Key) -Raw | ConvertFrom-Json) }
 # A lease some other session wrote: quiet for $QuietMinutes, claimed $ClaimedMinutesAgo ago, with a transcript or none.
-function Seed-Lease([string] $Key, [string] $Session, [int] $ClaimedMinutesAgo, [int] $QuietMinutes, [bool] $WithTranscript) {
+function Seed-Lease([string] $Key, [string] $Session, [int] $ClaimedMinutesAgo, [int] $QuietMinutes, [bool] $WithTranscript, [string] $Holder = '') {
     $dir = Join-Path $portfolio 'devices'
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $transcript = $null
@@ -64,12 +69,15 @@ function Seed-Lease([string] $Key, [string] $Session, [int] $ClaimedMinutesAgo, 
         schema = 1; id = $Key; sessionId = $Session; project = 'seeded'; host = 'TESTHOST'; pid = 1; reason = 'seeded'
         claimedAt = $claimed; lastSeenAt = $seen; transcriptPath = $transcript
     }
+    # Without a label the record has no holder field, as a lease written before the field existed.
+    if ($Holder) { $record.holder = $Holder }
     [IO.File]::WriteAllText((Get-LeaseFile $Key), ($record | ConvertTo-Json -Compress), $utf8)
 }
 try {
     # The libraries resolve the project root and the identity from the environment, so it is set before they load.
     $env:SZA_PORTFOLIO_ROOT = $portfolio
     $env:USERPROFILE = $profileDir
+    $env:SZA_DEVICE_HOLDER = $null
     Use-Session 'sess-A' $projA
     . (Join-Path $harness 'devices\_device-lease.ps1')
     Assert-That ((Get-AgentSessionId) -ceq 'sess-A') 'the identity chain must answer the SZA_AGENT_ID variable first'
@@ -217,7 +225,7 @@ try {
         [IO.File]::WriteAllText($nodeMapPath, ($nodeMap | ConvertTo-Json -Depth 6), $utf8)
         Use-Session 'sess-A' $projA
         $cli = Join-Path $harness 'devices\device-lease.ps1'
-        $cliOut = & pwsh -NoProfile -File $cli -Verb Claim -NodeMap $nodeMapPath -Node 'W25,lab-browser,phone' -Id 'browser:extra' -Reason 'F03-01' -Json
+        $cliOut = & $cli -Verb Claim -NodeMap $nodeMapPath -Node 'W25,lab-browser,phone' -Id 'browser:extra' -Reason 'F03-01' -Json
         Assert-That ($LASTEXITCODE -eq 0) "CLI -NodeMap claim failed ($LASTEXITCODE): $($cliOut -join ' ')"
         $cliObj = ($cliOut -join '') | ConvertFrom-Json
         Assert-That (@($cliObj.ids) -contains 'node:W25' -and @($cliObj.ids) -contains 'browser:lab-browser' -and @($cliObj.ids) -contains 'RFCR110NBQJ' -and @($cliObj.ids) -contains 'browser:extra') "resolved ids mismatch: $($cliObj.ids -join ',')"
@@ -271,7 +279,7 @@ try {
         Assert-That ($r.Exit -eq 1 -and $r.Outcome -ceq 'bad-session') '-OwnerSessionId is refused outside Release -All'
         Seed-Lease 'gone-3' 'sess-Z' 2 2 $false
         $cli = Join-Path $harness 'devices\device-lease.ps1'
-        $json = & pwsh -NoProfile -File $cli -Verb Release -All -OwnerSessionId 'sess-Z' -Json
+        $json = & $cli -Verb Release -All -OwnerSessionId 'sess-Z' -Json
         Assert-That ($LASTEXITCODE -eq 0) "the CLI forced release exited $LASTEXITCODE"
         $obj = ($json -join '') | ConvertFrom-Json
         Assert-That ($obj.outcome -ceq 'released' -and @($obj.released) -contains 'gone-3') 'the CLI must report the finished session lease released'
@@ -294,6 +302,78 @@ try {
         Assert-That (@($r.Data.removed) -notcontains 'dead-fresh' -and (Test-Path -LiteralPath (Get-LeaseFile 'dead-fresh'))) 'a pid-dead lease inside the grace stays'
         Assert-That (@($r.Data.removed) -notcontains 'live-pid' -and (Test-Path -LiteralPath (Get-LeaseFile 'live-pid'))) 'a lease whose owner process runs stays'
         Assert-That (@($r.Data.removed) -notcontains 'kept-1' -and (Test-Path -LiteralPath (Get-LeaseFile 'kept-1'))) 'a transcript-fresh lease of another session stays'
+    }
+    Run-Case '17. two holders of one session contend; the refusal names the label' {
+        Use-Session 'sess-M' $projA
+        $r = Invoke-DeviceLease -Verb Claim -Id 'hold-1' -Holder 'agent-a'
+        Assert-That ($r.Exit -eq 0 -and (Read-LeaseFile 'hold-1').holder -ceq 'agent-a') "labeled claim: $($r.Exit) $($r.Text)"
+        $r = Invoke-DeviceLease -Verb Claim -Id 'hold-1' -Holder 'AGENT-A'
+        Assert-That ($r.Exit -eq 0 -and $r.Outcome -ceq 'already-mine') "the label compares without case: $($r.Exit) $($r.Outcome)"
+        foreach ($other in 'agent-b', '') {
+            $r = Invoke-DeviceLease -Verb Claim -Id 'hold-1' -Holder $other
+            Assert-That ($r.Exit -eq 3 -and $r.Outcome -ceq 'claim-lost') "holder '$other' must lose: $($r.Exit) $($r.Outcome)"
+            Assert-That ($r.Text -like "*holder 'agent-a'*" -and $r.Data.heldByHolder -ceq 'agent-a') "the refusal must name the label: $($r.Text)"
+        }
+        $null = Invoke-DeviceLease -Verb Claim -Id 'hold-2'
+        $r = Invoke-DeviceLease -Verb Claim -Id 'hold-2' -Holder 'agent-b'
+        Assert-That ($r.Exit -eq 3 -and $r.Text -like '*no holder label*' -and $r.Data.heldByHolder -ceq '') "an unlabeled lease refuses a label: $($r.Exit) $($r.Text)"
+        $r = Invoke-DeviceLease -Verb Claim -Id 'hold-1,hold-3' -Any -Holder 'agent-b'
+        Assert-That ($r.Exit -eq 0 -and $r.Data.id -ceq 'hold-3') "-Any skips the other holder's key: $($r.Exit) $($r.Text)"
+    }
+    Run-Case '18. release is holder-checked; -All keeps the other holders' {
+        Use-Session 'sess-M' $projA
+        $r = Invoke-DeviceLease -Verb Release -Id 'hold-1' -Holder 'agent-b'
+        Assert-That ($r.Exit -eq 4 -and $r.Outcome -ceq 'release-refused' -and $r.Text -like "*holder 'agent-a'*" -and $r.Data.heldByHolder -ceq 'agent-a') "foreign holder release: $($r.Exit) $($r.Text)"
+        $r = Invoke-DeviceLease -Verb Release -Id 'hold-2' -Holder 'agent-b'
+        Assert-That ($r.Exit -eq 4 -and $r.Text -like '*no holder label*') "an unlabeled lease refuses a labeled release: $($r.Exit) $($r.Text)"
+        $status = Invoke-DeviceLease -Verb Status -Id 'hold-1,hold-3' -Holder 'agent-a'
+        $rows = @($status.Data)
+        Assert-That (($rows | Where-Object { $_.id -ceq 'hold-1' }).mine -and -not ($rows | Where-Object { $_.id -ceq 'hold-3' }).mine) 'mine needs the holder too'
+        Assert-That ($status.Text -like '*holder agent-a*' -and $status.Text -like '*holder agent-b*') "Status shows the labels: $($status.Text)"
+        Seed-Lease 'beat-a' 'sess-M' 30 30 $false 'agent-a'
+        Seed-Lease 'beat-b' 'sess-M' 30 30 $false 'agent-b'
+        $before = (Read-LeaseFile 'beat-b').lastSeenAt
+        $null = Invoke-DeviceLease -Verb Status -Holder 'agent-a'
+        Assert-That ((Read-LeaseFile 'beat-a').lastSeenAt -gt $before -and (Read-LeaseFile 'beat-b').lastSeenAt -eq $before) 'the heartbeat is the holder''s own'
+        $r = Invoke-DeviceLease -Verb Release -All
+        Assert-That ($r.Exit -eq 0 -and -not (Test-Path -LiteralPath (Get-LeaseFile 'hold-2'))) "unlabeled -All takes the unlabeled lease: $($r.Text)"
+        Assert-That ((Test-Path -LiteralPath (Get-LeaseFile 'hold-1')) -and (Test-Path -LiteralPath (Get-LeaseFile 'hold-3'))) 'unlabeled -All keeps the labeled leases'
+        $r = Invoke-DeviceLease -Verb Release -All -Holder 'agent-b'
+        Assert-That ($r.Exit -eq 0 -and -not (Test-Path -LiteralPath (Get-LeaseFile 'hold-3')) -and (Test-Path -LiteralPath (Get-LeaseFile 'hold-1'))) "-All of agent-b: $($r.Text)"
+    }
+    Run-Case '19. a lease without the field is unlabeled; the forced release takes every holder' {
+        Use-Session 'sess-N' $projA
+        Seed-Lease 'legacy-1' 'sess-N' 2 2 $false
+        $r = Invoke-DeviceLease -Verb Claim -Id 'legacy-1' -Holder 'agent-a'
+        Assert-That ($r.Exit -eq 3 -and $r.Data.heldByHolder -ceq '') "a label loses against a legacy lease: $($r.Exit) $($r.Text)"
+        $r = Invoke-DeviceLease -Verb Claim -Id 'legacy-1'
+        Assert-That ($r.Exit -eq 0 -and $r.Outcome -ceq 'already-mine') "a legacy lease is the unlabeled caller's: $($r.Exit) $($r.Text)"
+        Seed-Lease 'legacy-2' 'sess-N' 2 2 $false 'agent-z'
+        $r = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-N'
+        Assert-That (@($r.Data.released) -contains 'legacy-1' -and @($r.Data.released) -contains 'legacy-2') "forced release must take every holder: $($r.Text)"
+    }
+    Run-Case '20. SZA_DEVICE_HOLDER is the default; a bad label writes nothing; the CLI forwards -Holder' {
+        Use-Session 'sess-M' $projA
+        $env:SZA_DEVICE_HOLDER = 'env-a'
+        try {
+            $null = Invoke-DeviceLease -Verb Claim -Id 'env-1'
+            Assert-That ((Read-LeaseFile 'env-1').holder -ceq 'env-a') 'the variable names the holder'
+            $r = Invoke-DeviceLease -Verb Claim -Id 'env-1' -Holder 'agent-b'
+            Assert-That ($r.Exit -eq 3 -and $r.Data.heldByHolder -ceq 'env-a') "-Holder wins over the variable: $($r.Exit) $($r.Text)"
+        }
+        finally { $env:SZA_DEVICE_HOLDER = $null }
+        $count = @(Get-ChildItem -LiteralPath (Join-Path $portfolio 'devices') -Filter '*.json').Count
+        foreach ($bad in 'a b', '-x', ('h' * 65)) {
+            $r = Invoke-DeviceLease -Verb Claim -Id 'bad-holder-key' -Holder $bad
+            Assert-That ($r.Exit -eq 1 -and $r.Outcome -ceq 'bad-holder') "'$bad' must be refused: $($r.Exit) $($r.Outcome)"
+        }
+        Assert-That (@(Get-ChildItem -LiteralPath (Join-Path $portfolio 'devices') -Filter '*.json').Count -eq $count) 'a refused label must write nothing'
+        $cli = Join-Path $harness 'devices\device-lease.ps1'
+        # In process: a child PowerShell costs about a second of this suite's budget.
+        $json = & $cli -Verb Claim -Id 'env-1' -Holder 'agent-c' -Json
+        $code = $LASTEXITCODE
+        $obj = ($json -join '') | ConvertFrom-Json
+        Assert-That ($code -eq 3 -and $obj.heldByHolder -ceq 'env-a') "the CLI must forward -Holder: $code $($json -join '')"
     }
 }
 finally {

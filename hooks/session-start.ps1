@@ -9,6 +9,11 @@ It also appends the type memory of the session's user (tools/memory/memory.ps1):
 <memory root>/types/<tag>/ whose type.json matches this stamp's overlay, channels, site kind or role. The memory
 root is SZA_MEMORY_ROOT, else <claude home>/memory; no folder there means nothing is appended.
 
+The Claude CLI keeps only a preview of a hook text past 10,000 characters, counted per hook. hooks.json therefore
+registers this script twice: -Part Invariants and -Part TypeMemory. A type memory of 9,000 characters or more names
+the folders and index files instead of quoting them. -Part All (the default, for Muse Code and Antigravity, which
+register the script once) keeps both in one output.
+
 Under Muse Code (MUSE_PLUGIN_ROOT set) an output near that host's 16384-byte ceiling names the type memory folder
 instead of quoting the indexes, so the invariants are never lost with it.
 
@@ -18,6 +23,7 @@ line asks for a session restart.
 Exits 0 with the SessionStart hookSpecificOutput shape, or 0 with no output when the repo is not an
 adopter. It can never block a session.
 #>
+param([ValidateSet('All', 'Invariants', 'TypeMemory')][string]$Part = 'All')
 $ErrorActionPreference = 'Stop'
 
 try {
@@ -93,6 +99,7 @@ try {
     # The global index reaches every session through the user's CLAUDE.md import; a type index has no such
     # route, because it depends on the project, so it rides here. A broken type folder is skipped, never fatal.
     $typeMemory = ''
+    $typeNames = ''
     try {
         $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude' }
         $memRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
@@ -115,12 +122,13 @@ try {
                     $lines = (Get-Content -LiteralPath $index -Raw -Encoding utf8).TrimEnd()
                     if (-not $lines) { continue }
                     $typeMemory += "`n## Type memory: $($t.Name) - $($def.title)`nFiles in ``$($t.FullName)``; read one before acting on its line.`n$lines`n"
+                    $typeNames += "`n## Type memory: $($t.Name) - $($def.title)`nFiles in ``$($t.FullName)``; index ``$index``.`n"
                 }
                 catch { }
             }
         }
     }
-    catch { $typeMemory = '' }
+    catch { $typeMemory = ''; $typeNames = '' }
 
     $header = @"
 This repository has adopted the SZA Unified Rules canon.$overlay$model
@@ -165,11 +173,20 @@ The lines below are the hard invariants; everything else lives in the reference 
         }
         $payload | ConvertTo-Json -Depth 5 -Compress
     }
-    $json = ConvertTo-HookJson ($header + $text + $typeMemory)
+    $context = switch ($Part) {
+        'Invariants' { $header + $text }
+        'TypeMemory' {
+            if ($typeMemory.Length -lt 9000) { $typeMemory }
+            else { "Type memory is too long to quote here. Read each index below before acting in its area.`n$typeNames" }
+        }
+        default { $header + $text + $typeMemory }
+    }
+    if (-not $context) { exit 0 }
+    $json = ConvertTo-HookJson $context
 
     # Muse Code discards the whole output of a hook whose stdout passes 16384 bytes, invariants included
     # (verified 2026-12-19, Muse Code 1.5.1). The optional part gives way first: the type memory is named, not quoted.
-    if ($env:MUSE_PLUGIN_ROOT -and $typeMemory -and [Text.Encoding]::UTF8.GetByteCount($json) -gt 16000) {
+    if ($Part -eq 'All' -and $env:MUSE_PLUGIN_ROOT -and $typeMemory -and [Text.Encoding]::UTF8.GetByteCount($json) -gt 16000) {
         $json = ConvertTo-HookJson ($header + $text + "`nType memory is over this host's limit: read the MEMORY.md of the folders under ``$typesDir`` that match this repository.`n")
     }
 

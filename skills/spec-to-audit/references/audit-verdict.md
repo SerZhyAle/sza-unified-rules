@@ -272,7 +272,8 @@ Each question has a mechanical answer.
 6. **No open manual item under a green.**
 7. **Probe invariant** - a ticket-id probe exists in code iff the ticket is in the needs-manual-test status.
 8. **Scope purity** - every edit inside the declared Files Touched; everything found outside scope was parked
-   and reported, not fixed inline; the active ticket never switched.
+   and reported, or fixed under the [fix-on-the-spot limits](../SKILL.md#stage-3---implement) and listed under
+   `### Fixed on the way`; the active ticket never switched.
 9. **Hygiene gates** - the diff passes them, and this change deleted what it made dead.
 10. **Recurrence** - is this defect type one I have now hit more than once? Propose promoting it to a
     mechanical gate rather than re-catching it by eye.
@@ -294,3 +295,21 @@ Each question has a mechanical answer.
 18. **Adversarial falsification** - did I actively look for how this diff could still fail and record 1-2
     concrete unverified risks or untested edge cases grounded in changed behaviour or boundaries under
     `### Risks / untested edge cases` (unless exempt as a trivial `primitive` / grade `< 25` fix)?
+
+## The self-audit contract
+
+The self-audit is a separate **adversarial** static pass against the spec's contract: try to falsify your own verdict ("how could this change still be broken?") before entering `Implemented`, `BlockNeedUserTest`, or `Verified`. Map every acceptance criterion to a concrete change (`file:line`) and check or reason (`### Criteria coverage`), and record 1-2 concrete risks or untested edge cases grounded in the diff (`### Risks / untested edge cases`; trivial `primitive` / grade `< 25` fixes with no behavioural boundary touched may use a one-line criteria summary and omit the risks list). Never use the 5-second between-release rule to skip fast static checks or the configured `commands.compileCheck`, and treat evidence cited from other tickets as invalid unless re-verified or explicitly tied to a fresh check executed for this ticket. When an umbrella verdict names the release
+gate, first complete the [umbrella gate-blocker sweep](#umbrella-audit---collect-all-release-gate-blockers-in-one-pass),
+
+## Refusal gates
+
+Moved from the skill's Stage 5; every bullet still binds.
+- **`Implemented`, `BlockNeedUserTest`, and `Verified` require a qualifying `## Last Audit` block (`TASK-FLOW` 0.48 / 0.72):** `Implemented` and `BlockNeedUserTest` require at least one qualifying executed-check line (`exit 0`) under `### Checks run` and no `PASS 0` tally unless the block carries a concrete, non-placeholder `No fast check applies: <reason>` line (5-second excuses are rejected when `commands.compileCheck` is configured). `Verified` admits no `No fast check applies:` exemption, requires zero open `RELEASE` items (otherwise set `Implemented (unrun checks: <n>)`), and ignores bare path-existence probes and borrowed-ticket citations on all three statuses.
+- **High-grade `Draft` leap refusal (`TASK-FLOW` 0.72):** direct `Draft -> Implemented` or `Draft -> Verified` on a ticket graded `>= 40` (missing or unrecognised complexity reads as `50`) requires a recorded plan folder or inline plan / file-level verification contract outside `## Last Audit`.
+- **No open `MANUAL` item under `Verified`:** wait in `BlockNeedUserTest` (with `**Device check:**` naming the owner-only step) or `Partial` until human closure and re-audit.
+- **Entry precondition:** headline user-visible behaviour must work end to end before `Implemented` / `BlockNeedUserTest`.
+- **No ownerless lockstep step:** an unexecuted step that must happen together with a push is a ticket or a `DO:` line, never a deploy note in a closing ticket ([DEVELOPMENT.md](../../../rules/DEVELOPMENT.md)).
+- **Relocation (`TASK-FLOW` rule 70):** closing moves relocate the spec into `PLAN/DONE` or `PLAN/archive`; finish all spec edits before calling `update.ps1`, then resolve paths from the ledger row.
+- **Probe-invariant sweep:** grep and delete every ticket-id probe line idempotently whenever leaving `BlockNeedUserTest` (including cancel/archive).
+- **No gaming on yields (`TASK-FLOW` 0.73):** never lower `**Complexity:**` or push incomplete/unverified work into `Implemented`, `BlockNeedUserTest`, or `Verified` via empty `RELEASE`/`MANUAL` counts; use the [honest-yield procedure](unattended-pass.md#honest-yield-and-self-escalation) instead.
+- **Cross-model audit mode (`TASK-FLOW` 0.74):** when `SZA_PQ_CROSS_AUDIT=1` is set, follow the read-only rules under [Cross-model audit pass](unattended-pass.md#cross-model-audit-pass-read-only) and record the stamp or defect block defined in [audit-verdict.md](audit-verdict.md).

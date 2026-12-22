@@ -53,6 +53,8 @@ param(
     [switch] $Help
 )
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
 if ($Help) {
@@ -62,7 +64,7 @@ if ($Help) {
 
 trap {
     Write-Host $_ -ForegroundColor Red
-    if (Get-Command Exit-CatalogLock -ErrorAction SilentlyContinue) { Exit-CatalogLock }
+    if (Test-SzaFunction Exit-CatalogLock) { Exit-CatalogLock }
     exit 1
 }
 

@@ -29,16 +29,17 @@
 #       [-Status <s>]
 #       Evaluates TASK-FLOW 0.74 section 50 item C tiered reviewer selection, bypassing cheap-audit model caps.
 
-if (-not (Get-Command Get-PqPath -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
-if (-not (Get-Command Get-PqNow -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
-if (-not (Get-Command Get-PqCrossAuditConfig -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'registry.ps1') }
-if (-not (Get-Command Invoke-PqStateLock -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqMoveRetryDelaysMs -Scope Script -ErrorAction Ignore)) {
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
+if (-not (Test-SzaFunction Get-PqNow) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
+if (-not (Test-SzaFunction Get-PqCrossAuditConfig)) { . (Join-Path $PSScriptRoot 'registry.ps1') }
+if (-not (Test-SzaFunction Invoke-PqStateLock) -or $null -eq (Get-Variable -Name PqMoveRetryDelaysMs -Scope Script -ErrorAction Ignore)) {
     $script:PqCrossAuditLoading = $true
     try { . (Join-Path $PSScriptRoot 'loop.ps1') }
     finally { $script:PqCrossAuditLoading = $false }
 }
-if (-not (Get-Command Select-PqAgent -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqAgyAgents -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'agents.ps1') }
-if (-not (Get-Command Get-AuditEvidence -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot '..\..\spec_catalog\_audit-evidence.ps1') }
+if (-not (Test-SzaFunction Select-PqAgent) -or $null -eq (Get-Variable -Name PqAgyAgents -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'agents.ps1') }
+if (-not (Test-SzaFunction Get-AuditEvidence)) { . (Join-Path $PSScriptRoot '..\..\spec_catalog\_audit-evidence.ps1') }
 
 $script:PqCrossAuditTerminalLimit = 500
 $script:PqCrossAuditValidStatuses = @('pending', 'passed', 'bounced', 'skipped', 'capped')
@@ -553,6 +554,11 @@ function Select-PqCrossAuditAgent {
             $hasTempUnavailable = $true
             continue
         }
+        if ((Get-PqClaudeModeVerdict -Record $a).blocked) {
+            $fallbacks.Add(@{ from = $name; why = 'claudeMode' })
+            $hasTempUnavailable = $true
+            continue
+        }
         $reserve = Get-PqWeeklyReserveVerdict -Agent $a
         if ($reserve.blocked) {
             $fallbacks.Add(@{ from = $name; why = 'weeklyReserve'; until = ([DateTimeOffset]$reserve.until).ToString('o'); used = $reserve.used; reserve = $reserve.reserve; mark = $reserve.mark })
@@ -632,6 +638,10 @@ function Select-PqCrossAuditAgent {
                 }
                 elseif (Test-PqAgentHeld (Get-PqAgentHold $ImplementerAgent) $impl) {
                     $fallbacks.Add(@{ from = $ImplementerAgent; why = 'limit' })
+                    $hasTempUnavailable = $true
+                }
+                elseif ((Get-PqClaudeModeVerdict -Record $impl).blocked) {
+                    $fallbacks.Add(@{ from = $ImplementerAgent; why = 'claudeMode' })
                     $hasTempUnavailable = $true
                 }
                 else {

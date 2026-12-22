@@ -9,6 +9,7 @@
     HARNESS-PROFILE rule 20) via `_profile.ps1` so no product coordinate or module name lives here.
 #>
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 function Find-AndroidAdb {
     <#
     .SYNOPSIS
@@ -18,7 +19,7 @@ function Find-AndroidAdb {
     if (-not [string]::IsNullOrWhiteSpace($override)) {
         if ($override.StartsWith('function:', [System.StringComparison]::OrdinalIgnoreCase)) {
             $fnName = $override.Substring(9)
-            if (Get-Command $fnName -CommandType Function -ErrorAction SilentlyContinue) { return $fnName }
+            if (Test-SzaFunction $fnName) { return $fnName }
             return $null
         }
         if (Test-Path -LiteralPath $override -PathType Leaf) { return $override }
@@ -79,7 +80,7 @@ function Invoke-AndroidAdbBounded {
         [int]$TimeoutMs = 10000,
         [switch]$IncludeStderr
     )
-    $fnCmd = Get-Command $AdbPath -CommandType Function -ErrorAction SilentlyContinue
+    $fnCmd = if (Test-SzaFunction $AdbPath) { $AdbPath }
     if ($fnCmd) {
         $allArgs = @('-s', $Id) + $AdbArgs
         $rawOut = @(& $fnCmd @allArgs 2>&1)
@@ -325,7 +326,7 @@ function Get-AndroidProtectedSerials {
             if ($t) { [void]$set.Add($t) }
         }
     }
-    if (Get-Command Get-PqRoot -ErrorAction SilentlyContinue) {
+    if (Test-SzaFunction Get-PqRoot) {
         try {
             $protFile = Join-Path (Get-PqRoot) 'protected-devices.json'
             if (Test-Path -LiteralPath $protFile -PathType Leaf) {

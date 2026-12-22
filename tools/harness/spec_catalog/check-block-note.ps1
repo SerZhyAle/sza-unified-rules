@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string] $Id,
     [Parameter(Mandatory)][string] $NewStatus,
     # The note being WRITTEN, not the one on the record. See the contract note below.
+    [Alias('Note')]
     [string] $StatusNote,
     # Whether the caller passed -StatusNote at all. '' and "omitted" are different intents in
     # update.ps1 (clear vs preserve), and only the mutator can tell them apart.
@@ -65,7 +66,8 @@ param(
 # Exit codes: 0 = a reason was supplied (and, for BlockByOtherTask, a directional blocker
 #                 resolves; for BlockQuestions, the note carries the Q: question), or the status
 #                 is not a Block* one.
-#             1 = missing reason, question or action token, device check, or directional blocker.
+#             1 = missing reason, question or action token, device check, or directional blocker,
+#                 or a blocker that closes a dependency cycle.
 #             2 = bad invocation (malformed id, or an id no record carries), or the spec file
 #                 needed to resolve the blocker cannot be read. Kept distinct from 1 because
 #                 "could not look" and "found nothing" call for opposite reactions: exit 1
@@ -209,6 +211,12 @@ if ($NewStatus -eq 'BlockNeedUserTest') {
     exit 1
 }
 
+# TASK-FLOW 0.78 section 54 item E: advice only - a DO: says why only the owner can do it.
+if ($NewStatus -eq 'BlockQuestions' -and $note -cmatch '(?<![A-Za-z])DO:' -and
+    $note -notmatch '(?i)\b(account|sign[- ]?in|log[- ]?in|password|secret|consent|switch|grant|by ear|listen|outdoor|money|pay|buy|purchase|one[- ]way|irreversible|publish|submit|store|console)') {
+    Write-Output ("advice: {0} DO: names no reason only the owner can do it (own account, own switch, by ear, outdoors, money, one-way step). A build, a stage capture or a test-machine install is not a DO: - record it as RELEASE or Device check." -f $Id)
+}
+
 if ($NewStatus -eq 'BlockExternal') {
     . (Join-Path $PSScriptRoot '_block-external-owner.ps1')
     $ownerAct = Get-BlockExternalOwnerAction -Note $note
@@ -232,6 +240,27 @@ if ($NewStatus -eq 'BlockExternal') {
 }
 
 if ($NewStatus -ne 'BlockByOtherTask') { exit 0 }
+
+# CANONR-0689: a busy device or stage is not a ticket dependency. Judged clause by clause on the
+# incoming note only; "the device-lease script must learn X" names a feature, not a busy machine.
+$busy = '(?:leased|held|busy|occupied|taken)'
+$machine = '(?:device|stage|emulator|phone|watch)'
+$lease = '(?:lease(?!d)s?(?![\s-]+(?:script|feature|tool|command|gate|file|header|logic|code|module|registry|support|CLI)s?\b))'
+$busyPatterns = @(
+    "\b(?:node:\S+|STAGING2?)(?![A-Za-z0-9]).*\b(?:$busy|$lease)\b"
+    "\b(?:$busy|$lease)\b.*\b(?:node:\S+|STAGING2?)(?![A-Za-z0-9])"
+    "\b$machine[\s-]+$lease\b"
+    "\b$lease\s+(?:on|of|for)\s+(?:the\s+|a\s+)?$machine\b"
+    "\b$machine\b.{0,30}?\b(?:is|are|was|were|still)\s+(?:leased|busy|occupied)\b"
+)
+foreach ($clause in ($note -split '[;\r\n]|\.\s')) {
+    if (@($busyPatterns | Where-Object { $clause -match $_ }).Count -eq 0) { continue }
+    Write-Output ""
+    Write-Output ("{0} -> BlockByOtherTask names a busy resource as the reason: {1}" -f $Id, $clause.Trim())
+    Write-Output ""
+    Write-Output "A busy machine is not a ticket dependency: keep the status, take another target or come back later."
+    exit 1
+}
 
 # BlockByOtherTask additionally needs the blocker to be machine-readable, from the note or
 # from the spec file - the same channels preview.ps1 and the portfolio dispatcher resolve.
@@ -277,4 +306,18 @@ if ($blockers.Count -eq 0 -and $qualified.Count -eq 0) {
     exit 1
 }
 
-exit 0
+# CANONR-0691: a blocker that already waits on this ticket would hold both for good. The walk is block-links',
+# with the incoming note in place of the recorded one.
+$global:LASTEXITCODE = 0
+try { & (Join-Path $PSScriptRoot 'block-links.ps1') -Entry -Id $Id -StatusNote $note }
+catch {
+    Write-Error ("Cannot walk the blocker graph of {0}: {1}" -f $Id, $_.Exception.Message) -ErrorAction Continue
+    exit 2
+}
+if ($LASTEXITCODE -eq 1) {
+    Write-Output ""
+    Write-Output ("{0} -> BlockByOtherTask would close a dependency cycle (path above)." -f $Id)
+    Write-Output "A named blocker already waits on this ticket. Remove that Blocker: token from the note or the spec."
+    exit 1
+}
+exit $LASTEXITCODE

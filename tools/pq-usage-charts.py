@@ -278,13 +278,19 @@ def normalize_run_record(raw: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
 
 def load_history(
     history_path: Path, rebuild: bool
-) -> tuple[dict[str, dict[str, Any]], str, dict[str, list[int]]]:
+) -> tuple[
+    dict[str, dict[str, Any]],
+    str,
+    dict[str, list[int]],
+    dict[str, dict[str, Any]],
+    dict[str, list[int]],
+]:
     if rebuild or not history_path.is_file():
-        return {}, "", {}
+        return {}, "", {}, {}, {}
     try:
         data = json.loads(history_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return {}, "", {}
+        return {}, "", {}, {}, {}
     saved_since = str(data.get("since") or "").strip()
     if saved_since:
         try:
@@ -295,19 +301,222 @@ def load_history(
     file_cache: dict[str, list[int]] = {}
     if isinstance(raw_cache, dict):
         for k, v in raw_cache.items():
-            if isinstance(k, str) and isinstance(v, list) and len(v) == 2:
+            if isinstance(k, str) and isinstance(v, list) and len(v) in (2, 3):
                 try:
-                    file_cache[k] = [int(v[0]), int(v[1])]
+                    file_cache[k] = [int(x) for x in v]
+                except (TypeError, ValueError):
+                    continue
+    raw_tickets = data.get("tickets")
+    tickets: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_tickets, dict):
+        for k, v in raw_tickets.items():
+            if isinstance(k, str) and isinstance(v, dict) and v.get("repo"):
+                tickets[k] = v
+    raw_tcache = data.get("ticketFileCache")
+    ticket_file_cache: dict[str, list[int]] = {}
+    if isinstance(raw_tcache, dict):
+        for k, v in raw_tcache.items():
+            if isinstance(k, str) and isinstance(v, list) and len(v) == 3:
+                try:
+                    ticket_file_cache[k] = [int(v[0]), int(v[1]), int(v[2])]
                 except (TypeError, ValueError):
                     continue
     records = data.get("records")
     if not isinstance(records, dict):
-        return {}, saved_since, file_cache
+        return {}, saved_since, file_cache, tickets, ticket_file_cache
     out: dict[str, dict[str, Any]] = {}
     for k, v in records.items():
         if isinstance(k, str) and isinstance(v, dict) and v.get("day"):
             out[k] = v
-    return out, saved_since, file_cache
+    return out, saved_since, file_cache, tickets, ticket_file_cache
+
+
+DATE_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CX_LINE_RE = re.compile(r"^\s*\*\*Complexity:\*\*\s*(.+?)\s*$", re.IGNORECASE)
+CX_NUM_RE = re.compile(r"^(?P<n>\d{1,3})(?:\s+pinned)?(?:\s+-.*)?$", re.IGNORECASE)
+CX_WORD_MAP = (
+    (re.compile(r"^(?:light|лёгкий|легкий)\b", re.IGNORECASE), 15),
+    (re.compile(r"^(?:medium|средний)\b", re.IGNORECASE), 50),
+    (re.compile(r"^(?:hard|сложный)\b", re.IGNORECASE), 80),
+)
+
+
+def parse_ticket_complexity(md_path: Path) -> int:
+    """Parse **Complexity:** in first 40 lines and normalize to 0..100 (-1 if unknown).
+
+    Single-digit legacy scale (0..9 / 1..10) is multiplied by 10 to sum with 0..100 grades.
+    """
+    try:
+        with md_path.open("r", encoding="utf-8-sig", errors="ignore") as fh:
+            for idx, line in enumerate(fh):
+                if idx >= 40:
+                    break
+                m = CX_LINE_RE.match(line)
+                if not m:
+                    continue
+                val = m.group(1).strip()
+                nm = CX_NUM_RE.match(val)
+                if nm:
+                    digits = nm.group("n")
+                    n = int(digits)
+                    if len(digits) == 1:
+                        return n * 10
+                    return n if 0 <= n <= 100 else -1
+                for rx, grade in CX_WORD_MAP:
+                    if rx.match(val):
+                        return grade
+                return -1
+    except OSError:
+        return -1
+    return -1
+
+
+def _valid_day(val: Any) -> str:
+    s = str(val or "").strip()[:10]
+    return s if DATE_DAY_RE.match(s) else ""
+
+
+def _repo_ledger_paths(rpath: Path) -> tuple[Path, Path]:
+    specs_dir = "PLAN"
+    j_rel = ""
+    ja_rel = ""
+    prof_path = rpath / ".sza-profile.json"
+    if prof_path.is_file():
+        try:
+            prof = json.loads(prof_path.read_text(encoding="utf-8-sig"))
+            paths = prof.get("paths") if isinstance(prof, dict) else None
+            if isinstance(paths, dict):
+                if paths.get("specsDir"):
+                    specs_dir = str(paths["specsDir"]).rstrip("/\\") or "PLAN"
+                if paths.get("journal"):
+                    j_rel = str(paths["journal"])
+                if paths.get("journalArchive"):
+                    ja_rel = str(paths["journalArchive"])
+        except (OSError, ValueError):
+            pass
+    if not j_rel:
+        j_rel = f"{specs_dir}/spec-catalog.jsonl"
+    if not ja_rel:
+        ja_rel = f"{specs_dir}/spec-catalog-archive.jsonl"
+    return rpath / j_rel, rpath / ja_rel
+
+
+def collect_tickets(
+    tickets: dict[str, dict[str, Any]],
+    ticket_file_cache: dict[str, list[int]],
+    portfolio_root: Path,
+) -> tuple[int, int]:
+    """Incrementally collect created/archived tickets and normalized 0..100 complexity."""
+    added = updated = 0
+    for rkey, rpath_str in sorted(repo_paths(portfolio_root).items()):
+        rpath = Path(rpath_str)
+        if not rpath.is_dir():
+            continue
+        journal_path, archive_path = _repo_ledger_paths(rpath)
+        for ledger in (archive_path, journal_path):
+            if not ledger.is_file():
+                continue
+            try:
+                with ledger.open("r", encoding="utf-8-sig", errors="replace") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            o = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(o, dict):
+                            continue
+                        tid = str(o.get("id") or "").strip()
+                        if not tid:
+                            continue
+                        tkey = f"{rkey}:{tid}"
+                        prev = tickets.get(tkey)
+                        created_day = _valid_day(o.get("created"))
+                        status = str(o.get("status") or "").strip()
+                        archived_day = ""
+                        if status == "Archived":
+                            archived_day = _valid_day(o.get("closed_at")) or _valid_day(o.get("updated"))
+
+                        cx = -1
+                        file_rel = str(o.get("file") or "").strip()
+                        if file_rel:
+                            md_path = rpath / file_rel
+                            ck = f"{rkey}|{file_rel}"
+                            if md_path.is_file():
+                                try:
+                                    st = md_path.stat()
+                                    mns, sz = int(st.st_mtime_ns), int(st.st_size)
+                                    cached = ticket_file_cache.get(ck)
+                                    if cached and cached[0] == mns and cached[1] == sz:
+                                        cx = int(cached[2])
+                                    else:
+                                        cx = parse_ticket_complexity(md_path)
+                                        ticket_file_cache[ck] = [mns, sz, cx]
+                                except OSError:
+                                    cx = int(prev.get("cx", -1)) if prev else -1
+                            elif prev is not None:
+                                cx = int(prev.get("cx", -1))
+                        elif prev is not None:
+                            cx = int(prev.get("cx", -1))
+
+                        entry = {
+                            "repo": rkey,
+                            "c": created_day,
+                            "a": archived_day,
+                            "st": status,
+                            "cx": cx,
+                        }
+                        if prev is None:
+                            tickets[tkey] = entry
+                            added += 1
+                        elif prev != entry:
+                            tickets[tkey] = entry
+                            updated += 1
+            except OSError:
+                continue
+    return added, updated
+
+
+def build_ticket_block(
+    tickets: dict[str, dict[str, Any]], since_cutoff: str
+) -> dict[str, Any]:
+    visible: list[dict[str, Any]] = []
+    for t in tickets.values():
+        c = str(t.get("c") or "")
+        a = str(t.get("a") or "")
+        if since_cutoff:
+            if not ((c and c >= since_cutoff) or (a and a >= since_cutoff)):
+                continue
+        if not c and not a:
+            continue
+        visible.append(t)
+
+    days_set: set[str] = set()
+    projs_set: set[str] = set()
+    for t in visible:
+        projs_set.add(str(t.get("repo") or "(none)"))
+        c = str(t.get("c") or "")
+        a = str(t.get("a") or "")
+        if c:
+            days_set.add(c)
+        if a:
+            days_set.add(a)
+    t_days = sorted(days_set)
+    t_projs = sorted(projs_set)
+    d_idx = {d: i for i, d in enumerate(t_days)}
+    p_idx = {p: i for i, p in enumerate(t_projs)}
+    rows = [
+        [
+            p_idx[str(t.get("repo") or "(none)")],
+            d_idx.get(str(t.get("c") or ""), -1),
+            d_idx.get(str(t.get("a") or ""), -1),
+            int(t.get("cx", -1)),
+        ]
+        for t in visible
+    ]
+    return {"days": t_days, "projects": t_projs, "rows": rows}
 
 
 def parse_since_arg(raw: str | None) -> tuple[str | None, str | None]:
@@ -620,7 +829,20 @@ def merge_local_claude(
         ck = (proj_dir.name, session_stem)
         if ck not in robot_cache:
             parent_file = proj_dir / f"{session_stem}.jsonl"
-            robot_cache[ck] = _is_robot_claude_session(parent_file)
+            try:
+                p_rel = str(parent_file.relative_to(claude_root)).replace("\\", "/")
+                pst = parent_file.stat()
+                pmns, psz = int(pst.st_mtime_ns), int(pst.st_size)
+                cached = file_cache.get(p_rel)
+                if cached and cached[0] == pmns and cached[1] == psz:
+                    robot_cache[ck] = len(cached) >= 3 and cached[2] == 1
+                else:
+                    is_rob = _is_robot_claude_session(parent_file)
+                    robot_cache[ck] = is_rob
+                    if is_rob:
+                        file_cache[p_rel] = [pmns, psz, 1]
+            except OSError:
+                robot_cache[ck] = False
         return robot_cache[ck]
 
     for proj_dir in sorted(claude_root.iterdir()):
@@ -647,8 +869,9 @@ def merge_local_claude(
                     continue
 
             rel = str(fp.relative_to(claude_root)).replace("\\", "/")
-            sig = [int(st.st_mtime_ns), int(st.st_size)]
-            if file_cache.get(rel) == sig:
+            sig = [int(st.st_mtime_ns), int(st.st_size), 0]
+            cached = file_cache.get(rel)
+            if cached and cached[0] == sig[0] and cached[1] == sig[1] and (len(cached) < 3 or cached[2] == 0):
                 continue
 
             grouped = _parse_claude_jsonl_usage(fp)
@@ -804,6 +1027,7 @@ def build_compact_payload(
     prices: dict[str, Any] | None = None,
     since_cutoff: str = "",
     excluded_before_since: int = 0,
+    ticket_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     rows_sorted = sorted(
         records.values(), key=lambda r: (str(r.get("ts") or ""), str(r.get("repo") or ""))
@@ -899,6 +1123,7 @@ def build_compact_payload(
         "cats": CATS,
         "transitions": transitions,
         "rows": encoded,
+        "ticketData": ticket_data or {"days": [], "projects": [], "rows": []},
     }
 
 
@@ -1568,11 +1793,49 @@ table.data tbody tr:hover { background: var(--surface-2); }
 
   <section class="card">
     <div class="card-head">
+      <div>
+        <h2 class="card-title">Tickets - Created &amp; Archived (Model-Agnostic)</h2>
+        <div class="hint">From repository ticket ledgers (all models &amp; manual work). Respects Date Range, Project, and Exclude Sandbox filters; ignores Provider/Model filters. Complexity normalized to 0-100 (legacy 1-10 x 10; words light=15, medium=50, hard=80).</div>
+      </div>
+      <div class="card-controls">
+        <div class="btn-group" id="tkMetricGroup">
+          <button type="button" data-m="count" class="active">Ticket Count</button>
+          <button type="button" data-m="cx">Complexity Sum</button>
+        </div>
+        <select id="tkMode">
+          <option value="pair">Created vs Archived</option>
+          <option value="created_proj">Created by Project</option>
+          <option value="archived_proj">Archived by Project</option>
+        </select>
+      </div>
+    </div>
+    <div class="kpi-grid" id="ticketKpiGrid" style="margin-bottom:14px"></div>
+    <div class="chart-wrap" id="ticketTimelineChart"></div>
+    <div class="legend" id="ticketTimelineLegend"></div>
+    <div style="margin-top:16px">
+      <div class="card-head" style="margin-bottom:8px">
+        <h3 style="margin:0;font-size:13.5px;font-weight:700">Tickets by Project</h3>
+        <select id="tkProjMetric">
+          <option value="created">Created Count</option>
+          <option value="archived">Archived Count</option>
+          <option value="createdCx">Created Cx Sum</option>
+          <option value="archivedCx">Archived Cx Sum</option>
+          <option value="net">Net (Created - Archived)</option>
+        </select>
+      </div>
+      <div id="ticketProjChart"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
       <div class="btn-group" id="tableTabGroup">
         <button type="button" data-t="models" class="active">Models</button>
         <button type="button" data-t="providers">Providers</button>
         <button type="button" data-t="projects">Projects</button>
         <button type="button" data-t="days">Days</button>
+        <button type="button" data-t="tickets_proj">Tickets (Projects)</button>
+        <button type="button" data-t="tickets_days">Tickets (Days)</button>
       </div>
       <div class="card-controls">
         <input type="search" id="tableSearch" placeholder="Filter table rows.." />
@@ -1590,6 +1853,7 @@ table.data tbody tr:hover { background: var(--surface-2); }
   'use strict';
   const DATA = JSON.parse(document.getElementById('pq-data').textContent);
   const { days, providers, models, projects, cats, transitions, rows } = DATA;
+  const ticketData = DATA.ticketData || { days: [], projects: [], rows: [] };
 
   const CAT_META = {
     delivered:  { label: 'Delivered',      color: 'var(--good)' },
@@ -1702,6 +1966,9 @@ table.data tbody tr:hover { background: var(--surface-2); }
     mixGroup: 'provider',
     projMetric: 'passes',
     hmMetric: 'passes',
+    tkMetric: 'count',
+    tkMode: 'pair',
+    tkProjMetric: 'created',
     tableTab: 'models',
     sortKey: 'passes',
     sortDir: -1,
@@ -1732,7 +1999,8 @@ table.data tbody tr:hover { background: var(--surface-2); }
   }
   fillSelect(document.getElementById('fProv'), providers, 'All providers');
   fillSelect(document.getElementById('fModel'), models, 'All models');
-  fillSelect(document.getElementById('fProj'), projects, 'All projects');
+  const allProjects = Array.from(new Set([...projects, ...(ticketData.projects || [])])).sort();
+  fillSelect(document.getElementById('fProj'), allProjects, 'All projects');
 
   function syncFilterControls() {
     document.getElementById('fFrom').value = state.from;
@@ -1823,10 +2091,14 @@ table.data tbody tr:hover { background: var(--surface-2); }
   bindBtnGroup('mixGroup', 'mixGroup', b => { state.mixGroup = b.dataset.g; });
   document.getElementById('projMetric').addEventListener('change', e => { state.projMetric = e.target.value; renderAll(); });
   document.getElementById('hmMetric').addEventListener('change', e => { state.hmMetric = e.target.value; renderAll(); });
+  bindBtnGroup('tkMetricGroup', 'tkMetric', b => { state.tkMetric = b.dataset.m; });
+  document.getElementById('tkMode').addEventListener('change', e => { state.tkMode = e.target.value; renderAll(); });
+  document.getElementById('tkProjMetric').addEventListener('change', e => { state.tkProjMetric = e.target.value; renderAll(); });
   bindBtnGroup('tableTabGroup', 'tableTab', b => {
     state.tableTab = b.dataset.t;
-    state.sortKey = state.tableTab === 'days' ? 'name' : 'passes';
-    state.sortDir = state.tableTab === 'days' ? 1 : -1;
+    if (state.tableTab === 'days' || state.tableTab === 'tickets_days') { state.sortKey = 'name'; state.sortDir = 1; }
+    else if (state.tableTab === 'tickets_proj') { state.sortKey = 'created'; state.sortDir = -1; }
+    else { state.sortKey = 'passes'; state.sortDir = -1; }
   });
   document.getElementById('tableSearch').addEventListener('input', e => {
     state.search = e.target.value.trim().toLowerCase();
@@ -2578,15 +2850,344 @@ table.data tbody tr:hover { background: var(--surface-2); }
     });
   }
 
+  function aggregateTickets() {
+    const tDays = ticketData.days || [];
+    const tProjs = ticketData.projects || [];
+    const tRows = ticketData.rows || [];
+    const byDay = new Map();
+    const byProj = new Map();
+    const byDayProjC = new Map();
+    const byDayProjA = new Map();
+    let crCnt = 0, crCx = 0, crRated = 0;
+    let arCnt = 0, arCx = 0, arRated = 0;
+    function getBucket(map, name) {
+      let b = map.get(name);
+      if (!b) {
+        b = { name, created: 0, createdCx: 0, createdRated: 0, archived: 0, archivedCx: 0, archivedRated: 0 };
+        map.set(name, b);
+      }
+      return b;
+    }
+    for (let i = 0; i < tRows.length; i++) {
+      const [pi, ci, ai, cx] = tRows[i];
+      const pj = tProjs[pi] || '(none)';
+      if (state.proj && pj !== state.proj) continue;
+      if (state.exclSandbox && isSandboxProj(pj)) continue;
+      const cd = ci >= 0 ? tDays[ci] : '';
+      const ad = ai >= 0 ? tDays[ai] : '';
+      const cIn = cd && (!state.from || cd >= state.from) && (!state.to || cd <= state.to);
+      const aIn = ad && (!state.from || ad >= state.from) && (!state.to || ad <= state.to);
+      if (cIn) {
+        crCnt++;
+        const db = getBucket(byDay, cd);
+        const pb = getBucket(byProj, pj);
+        db.created++; pb.created++;
+        if (cx >= 0) { crCx += cx; crRated++; db.createdCx += cx; db.createdRated++; pb.createdCx += cx; pb.createdRated++; }
+        const km = byDayProjC.get(cd) || {};
+        km[pj] = (km[pj] || 0) + (state.tkMetric === 'cx' ? Math.max(0, cx) : 1);
+        byDayProjC.set(cd, km);
+      }
+      if (aIn) {
+        arCnt++;
+        const db = getBucket(byDay, ad);
+        const pb = getBucket(byProj, pj);
+        db.archived++; pb.archived++;
+        if (cx >= 0) { arCx += cx; arRated++; db.archivedCx += cx; db.archivedRated++; pb.archivedCx += cx; pb.archivedRated++; }
+        const km = byDayProjA.get(ad) || {};
+        km[pj] = (km[pj] || 0) + (state.tkMetric === 'cx' ? Math.max(0, cx) : 1);
+        byDayProjA.set(ad, km);
+      }
+    }
+    const finalize = b => ({
+      ...b,
+      avgCreatedCx: b.createdRated ? (b.createdCx / b.createdRated) : 0,
+      avgArchivedCx: b.archivedRated ? (b.archivedCx / b.archivedRated) : 0,
+      net: b.created - b.archived,
+      netCx: b.createdCx - b.archivedCx,
+    });
+    return {
+      crCnt, crCx, crRated, arCnt, arCx, arRated,
+      days: Array.from(byDay.values()).map(finalize).sort((a, b) => a.name.localeCompare(b.name)),
+      projects: Array.from(byProj.values()).map(finalize),
+      byDayProjC, byDayProjA,
+    };
+  }
+
+  function renderTickets() {
+    const kpiEl = document.getElementById('ticketKpiGrid');
+    const tlEl = document.getElementById('ticketTimelineChart');
+    const lgEl = document.getElementById('ticketTimelineLegend');
+    const pjEl = document.getElementById('ticketProjChart');
+    const tk = aggregateTickets();
+    lastTicketAgg = tk;
+
+    const activeDays = tk.days.length;
+    const netCnt = tk.crCnt - tk.arCnt;
+    const netCx = tk.crCx - tk.arCx;
+    const totEvents = tk.crCnt + tk.arCnt;
+    const totRated = tk.crRated + tk.arRated;
+    const sign = v => (v > 0 ? '+' : '') + fmtNum(v);
+    kpiEl.innerHTML = `
+      <div class="kpi">
+        <div class="kpi-label">Created Tickets</div>
+        <div class="kpi-val" style="color:var(--prog)">${fmtNum(tk.crCnt)}</div>
+        <div class="kpi-sub">${(tk.crCnt / (activeDays || 1)).toFixed(1)}/day | Cx sum ${fmtNum(tk.crCx)} (avg ${(tk.crRated ? tk.crCx / tk.crRated : 0).toFixed(1)})</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Archived Tickets</div>
+        <div class="kpi-val" style="color:var(--good)">${fmtNum(tk.arCnt)}</div>
+        <div class="kpi-sub">${(tk.arCnt / (activeDays || 1)).toFixed(1)}/day | Cx sum ${fmtNum(tk.arCx)} (avg ${(tk.arRated ? tk.arCx / tk.arRated : 0).toFixed(1)})</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Net Backlog Delta</div>
+        <div class="kpi-val">${sign(netCnt)}</div>
+        <div class="kpi-sub">Net Cx ${sign(netCx)} (Created - Archived)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Complexity Coverage</div>
+        <div class="kpi-val">${totEvents ? fmtPct(totRated * 100 / totEvents) : '0.0%'}</div>
+        <div class="kpi-sub">${fmtNum(totRated)} / ${fmtNum(totEvents)} ticket events rated</div>
+      </div>
+    `;
+
+    if (!tk.days.length) {
+      tlEl.innerHTML = `<div class="empty">No ticket ledger data matches the current filters.</div>`;
+      lgEl.innerHTML = '';
+      pjEl.innerHTML = `<div class="empty">No data</div>`;
+      return;
+    }
+
+    const dayList = [];
+    const d0 = new Date(`${tk.days[0].name}T00:00:00Z`);
+    const d1 = new Date(`${tk.days[tk.days.length - 1].name}T00:00:00Z`);
+    for (let d = new Date(d0); d <= d1 && dayList.length <= 400; d.setUTCDate(d.getUTCDate() + 1)) {
+      dayList.push(d.toISOString().slice(0, 10));
+    }
+    const dayMap = new Map(tk.days.map(x => [x.name, x]));
+    const isCx = state.tkMetric === 'cx';
+    const W = Math.max(760, dayList.length * 18 + 90);
+    const H = 250;
+    const padL = 48, padR = 20, padT = 16, padB = 44;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const xStep = Math.max(1, Math.ceil(dayList.length / 18));
+
+    if (state.tkMode === 'pair') {
+      let maxV = 1;
+      dayList.forEach(d => {
+        const b = dayMap.get(d);
+        if (!b) return;
+        maxV = Math.max(maxV, isCx ? b.createdCx : b.created, isCx ? b.archivedCx : b.archived);
+      });
+      const slotW = plotW / dayList.length;
+      const bw = Math.max(1.5, (slotW - 3) / 2);
+      const yS = v => padT + plotH - (v / maxV) * plotH;
+      let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+      for (let t = 0; t <= 4; t++) {
+        const v = (maxV / 4) * t;
+        const y = yS(v);
+        svg += `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="var(--grid)" stroke-width="1" />`;
+        svg += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="var(--muted)" font-size="10.5">${fmtNum(Math.round(v))}</text>`;
+      }
+      dayList.forEach((d, i) => {
+        const b = dayMap.get(d);
+        const x = padL + i * slotW + 1.5;
+        if (b) {
+          const cv = isCx ? b.createdCx : b.created;
+          const av = isCx ? b.archivedCx : b.archived;
+          if (cv > 0) svg += `<rect x="${x}" y="${yS(cv)}" width="${bw}" height="${(cv / maxV) * plotH}" fill="var(--prog)" rx="1" />`;
+          if (av > 0) svg += `<rect x="${x + bw}" y="${yS(av)}" width="${bw}" height="${(av / maxV) * plotH}" fill="var(--good)" rx="1" />`;
+        }
+        if (i % xStep === 0 || i === dayList.length - 1) {
+          const xc = x + bw;
+          svg += `<text x="${xc}" y="${H - 20}" text-anchor="middle" fill="var(--muted)" font-size="10" transform="rotate(-25 ${xc} ${H - 20})">${d.slice(5)}</text>`;
+        }
+        svg += `<rect class="tk-hit" data-i="${i}" x="${padL + i * slotW}" y="${padT}" width="${slotW}" height="${plotH}" fill="transparent" />`;
+      });
+      svg += `</svg>`;
+      tlEl.innerHTML = svg;
+      tlEl.querySelectorAll('.tk-hit').forEach(el => {
+        el.addEventListener('mousemove', ev => {
+          const d = dayList[Number(el.dataset.i)];
+          const b = dayMap.get(d);
+          if (!b) { showTip(ev, `<div class="tt-title">${d}</div><div class="muted">No ticket changes</div>`); return; }
+          showTip(ev, `
+            <div class="tt-title">${d}</div>
+            <div class="tt-row"><span class="tt-key"><span class="tt-dot" style="background:var(--prog)"></span>Created</span><b>${fmtNum(b.created)} (Cx ${fmtNum(b.createdCx)})</b></div>
+            <div class="tt-row"><span class="tt-key"><span class="tt-dot" style="background:var(--good)"></span>Archived</span><b>${fmtNum(b.archived)} (Cx ${fmtNum(b.archivedCx)})</b></div>
+            <div class="tt-row"><span>Net Delta</span><b>${sign(b.net)} (Cx ${sign(b.netCx)})</b></div>
+          `);
+        });
+        el.addEventListener('mouseleave', hideTip);
+      });
+      lgEl.innerHTML = `
+        <span class="legend-item"><span class="swatch" style="background:var(--prog)"></span>Created ${isCx ? '(Cx sum)' : ''}</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--good)"></span>Archived ${isCx ? '(Cx sum)' : ''}</span>
+      `;
+    } else {
+      const srcMap = state.tkMode === 'created_proj' ? tk.byDayProjC : tk.byDayProjA;
+      const totByPj = new Map();
+      srcMap.forEach(km => { Object.entries(km).forEach(([pj, v]) => totByPj.set(pj, (totByPj.get(pj) || 0) + v)); });
+      const sortedPj = Array.from(totByPj.entries()).sort((a, b) => b[1] - a[1]);
+      const series = sortedPj.slice(0, 10).map(x => x[0]);
+      const sSet = new Set(series);
+      if (sortedPj.length > 10) series.push('Other');
+      const sColor = (k, i) => k === 'Other' ? '#94a3b8' : colorForIndex(i);
+      const totals = dayList.map(d => {
+        const km = srcMap.get(d);
+        if (!km) return 0;
+        return Object.values(km).reduce((s, v) => s + v, 0);
+      });
+      const maxV = Math.max(...totals, 1);
+      const slotW = plotW / dayList.length;
+      const bw = Math.max(2, slotW - 2);
+      const yS = v => padT + plotH - (v / maxV) * plotH;
+      let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+      for (let t = 0; t <= 4; t++) {
+        const v = (maxV / 4) * t;
+        const y = yS(v);
+        svg += `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="var(--grid)" stroke-width="1" />`;
+        svg += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="var(--muted)" font-size="10.5">${fmtNum(Math.round(v))}</text>`;
+      }
+      dayList.forEach((d, i) => {
+        const km = srcMap.get(d) || {};
+        const collapsed = {};
+        Object.entries(km).forEach(([pj, v]) => { const k = sSet.has(pj) ? pj : 'Other'; collapsed[k] = (collapsed[k] || 0) + v; });
+        const x = padL + i * slotW + 1;
+        let yB = padT + plotH;
+        series.forEach((k, si) => {
+          const v = collapsed[k] || 0;
+          if (!v) return;
+          const h = (v / maxV) * plotH;
+          yB -= h;
+          svg += `<rect x="${x}" y="${yB}" width="${bw}" height="${h}" fill="${sColor(k, si)}" />`;
+        });
+        if (i % xStep === 0 || i === dayList.length - 1) {
+          const xc = x + bw / 2;
+          svg += `<text x="${xc}" y="${H - 20}" text-anchor="middle" fill="var(--muted)" font-size="10" transform="rotate(-25 ${xc} ${H - 20})">${d.slice(5)}</text>`;
+        }
+        svg += `<rect class="tk-hit" data-i="${i}" x="${padL + i * slotW}" y="${padT}" width="${slotW}" height="${plotH}" fill="transparent" />`;
+      });
+      svg += `</svg>`;
+      tlEl.innerHTML = svg;
+      tlEl.querySelectorAll('.tk-hit').forEach(el => {
+        el.addEventListener('mousemove', ev => {
+          const i = Number(el.dataset.i);
+          const d = dayList[i];
+          const tot = totals[i];
+          if (!tot) { showTip(ev, `<div class="tt-title">${d}</div><div class="muted">No tickets</div>`); return; }
+          const km = srcMap.get(d) || {};
+          const collapsed = {};
+          Object.entries(km).forEach(([pj, v]) => { const k = sSet.has(pj) ? pj : 'Other'; collapsed[k] = (collapsed[k] || 0) + v; });
+          let body = `<div class="tt-title">${d} - ${fmtNum(tot)} ${isCx ? 'Cx sum' : 'tickets'}</div>`;
+          series.forEach((k, si) => {
+            const v = collapsed[k] || 0;
+            if (!v) return;
+            body += `<div class="tt-row"><span class="tt-key"><span class="tt-dot" style="background:${sColor(k, si)}"></span>${esc(k)}</span><b>${fmtNum(v)}</b></div>`;
+          });
+          showTip(ev, body);
+        });
+        el.addEventListener('mouseleave', hideTip);
+      });
+      lgEl.innerHTML = series.map((k, si) =>
+        `<span class="legend-item" data-pj="${esc(k)}"><span class="swatch" style="background:${sColor(k, si)}"></span>${esc(k)}</span>`
+      ).join('');
+      lgEl.querySelectorAll('.legend-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const pj = el.dataset.pj;
+          if (!pj || pj === 'Other') return;
+          state.proj = state.proj === pj ? '' : pj;
+          syncFilterControls(); renderAll();
+        });
+      });
+    }
+
+    // Horizontal bar chart by project
+    const pm = state.tkProjMetric;
+    const pjList = tk.projects.slice().sort((a, b) => Math.abs(b[pm]) - Math.abs(a[pm]) || b.created - a.created);
+    const maxP = Math.max(...pjList.map(x => Math.abs(x[pm])), 1);
+    pjEl.innerHTML = `<div class="bar-list">` + pjList.map((it, i) => {
+      const val = it[pm];
+      const pctW = Math.max(0.8, (Math.abs(val) / maxP) * 100);
+      const clr = pm === 'archived' || pm === 'archivedCx' ? 'var(--good)' : (pm === 'net' ? (val >= 0 ? 'var(--block)' : 'var(--good)') : 'var(--prog)');
+      const lbl = pm === 'net' ? sign(val) : fmtNum(val);
+      return `<div class="bar-row" data-i="${i}">
+        <div class="bar-label" title="${esc(it.name)}"><span class="swatch" style="background:${clr}"></span><span>${esc(it.name)}</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pctW.toFixed(1)}%;background:${clr}"></div></div>
+        <div class="bar-num">${lbl}</div>
+      </div>`;
+    }).join('') + `</div>`;
+    pjEl.querySelectorAll('.bar-row').forEach(row => {
+      const it = pjList[Number(row.dataset.i)];
+      row.addEventListener('mousemove', ev => {
+        showTip(ev, `
+          <div class="tt-title">${esc(it.name)}</div>
+          <div class="tt-row"><span class="tt-key"><span class="tt-dot" style="background:var(--prog)"></span>Created</span><b>${fmtNum(it.created)} (Cx ${fmtNum(it.createdCx)}, avg ${it.avgCreatedCx.toFixed(1)})</b></div>
+          <div class="tt-row"><span class="tt-key"><span class="tt-dot" style="background:var(--good)"></span>Archived</span><b>${fmtNum(it.archived)} (Cx ${fmtNum(it.archivedCx)}, avg ${it.avgArchivedCx.toFixed(1)})</b></div>
+          <div class="tt-row"><span>Net Delta</span><b>${sign(it.net)} (Cx ${sign(it.netCx)})</b></div>
+        `);
+      });
+      row.addEventListener('mouseleave', hideTip);
+      row.addEventListener('click', () => {
+        state.proj = state.proj === it.name ? '' : it.name;
+        syncFilterControls(); renderAll();
+      });
+    });
+  }
+
+  let lastTicketAgg = { days: [], projects: [] };
   let lastTableRows = [];
   let lastTableCols = [];
   function renderTable(filtered) {
     const wrap = document.getElementById('dataTableWrap');
     let items;
-    if (state.tableTab === 'models') items = groupBy(filtered, r => models[r[2]]);
-    else if (state.tableTab === 'providers') items = groupBy(filtered, r => providers[r[1]]);
-    else if (state.tableTab === 'projects') items = groupBy(filtered, r => projects[r[3]]);
-    else items = groupBy(filtered, r => days[r[0]]);
+    let cols;
+    const isTicketTab = state.tableTab === 'tickets_proj' || state.tableTab === 'tickets_days';
+    if (isTicketTab) {
+      items = (state.tableTab === 'tickets_proj' ? lastTicketAgg.projects : lastTicketAgg.days).slice();
+      cols = [
+        { k: 'name', label: state.tableTab === 'tickets_days' ? 'Day' : 'Project', left: true },
+        { k: 'created', label: 'Created' },
+        { k: 'createdCx', label: 'Created Cx' },
+        { k: 'avgCreatedCx', label: 'Avg Cr Cx', fmt: v => v.toFixed(1) },
+        { k: 'archived', label: 'Archived' },
+        { k: 'archivedCx', label: 'Archived Cx' },
+        { k: 'avgArchivedCx', label: 'Avg Ar Cx', fmt: v => v.toFixed(1) },
+        { k: 'net', label: 'Net Count', fmt: v => (v > 0 ? '+' : '') + fmtNum(v) },
+        { k: 'netCx', label: 'Net Cx', fmt: v => (v > 0 ? '+' : '') + fmtNum(v) },
+      ];
+    } else {
+      if (state.tableTab === 'models') items = groupBy(filtered, r => models[r[2]]);
+      else if (state.tableTab === 'providers') items = groupBy(filtered, r => providers[r[1]]);
+      else if (state.tableTab === 'projects') items = groupBy(filtered, r => projects[r[3]]);
+      else items = groupBy(filtered, r => days[r[0]]);
+      cols = [
+        { k: 'name', label: state.tableTab === 'days' ? 'Day' : 'Name', left: true },
+      ];
+      if (state.tableTab === 'models') cols.push({ k: 'provider', label: 'Provider', left: true });
+      cols.push(
+        { k: 'passes', label: 'Passes' },
+        { k: 'sharePct', label: 'Share %', fmt: v => fmtPct(v) },
+        { k: 'hours', label: 'Hours', fmt: v => v.toFixed(1) },
+        { k: 'avgMin', label: 'Avg Min', fmt: v => v.toFixed(1) },
+        { k: 'p50Min', label: 'p50 Min', fmt: v => v.toFixed(1) },
+        { k: 'movedPct', label: 'Moved %', fmt: v => fmtPct(v) },
+        { k: 'deliveredPct', label: 'Delivered %', fmt: v => fmtPct(v) },
+        { k: 'progressedPct', label: 'Progressed %', fmt: v => fmtPct(v) },
+        { k: 'blockedPct', label: 'Blocked %', fmt: v => fmtPct(v) },
+        { k: 'failOrNoChangePct', label: 'Fail/NoChg %', fmt: v => fmtPct(v) },
+        { k: 'infraPct', label: 'Infra %', fmt: v => fmtPct(v) },
+        { k: 'tickets', label: 'Tickets' },
+        { k: 'tin', label: 'Input', fmt: v => fmtTok(v) },
+        { k: 'tout', label: 'Output', fmt: v => fmtTok(v) },
+        { k: 'tcr', label: 'Cache read', fmt: v => fmtTok(v) },
+        { k: 'tcw', label: 'Cache write', fmt: v => fmtTok(v) },
+        { k: 'costUsd', label: 'Est. Cost', fmt: v => fmtUsd(v) },
+        { k: 'costPerTicket', label: '$/Ticket', fmt: v => fmtUsd(v) },
+        { k: 'usagePct', label: 'Usage %', fmt: v => fmtPct(v) },
+        { k: 'pricedPct', label: 'Priced %', fmt: v => fmtPct(v) },
+      );
+    }
 
     if (state.search) {
       items = items.filter(it =>
@@ -2594,33 +3195,6 @@ table.data tbody tr:hover { background: var(--surface-2); }
         (it.provider && it.provider.toLowerCase().includes(state.search))
       );
     }
-
-    const cols = [
-      { k: 'name', label: state.tableTab === 'days' ? 'Day' : 'Name', left: true },
-    ];
-    if (state.tableTab === 'models') cols.push({ k: 'provider', label: 'Provider', left: true });
-    cols.push(
-      { k: 'passes', label: 'Passes' },
-      { k: 'sharePct', label: 'Share %', fmt: v => fmtPct(v) },
-      { k: 'hours', label: 'Hours', fmt: v => v.toFixed(1) },
-      { k: 'avgMin', label: 'Avg Min', fmt: v => v.toFixed(1) },
-      { k: 'p50Min', label: 'p50 Min', fmt: v => v.toFixed(1) },
-      { k: 'movedPct', label: 'Moved %', fmt: v => fmtPct(v) },
-      { k: 'deliveredPct', label: 'Delivered %', fmt: v => fmtPct(v) },
-      { k: 'progressedPct', label: 'Progressed %', fmt: v => fmtPct(v) },
-      { k: 'blockedPct', label: 'Blocked %', fmt: v => fmtPct(v) },
-      { k: 'failOrNoChangePct', label: 'Fail/NoChg %', fmt: v => fmtPct(v) },
-      { k: 'infraPct', label: 'Infra %', fmt: v => fmtPct(v) },
-      { k: 'tickets', label: 'Tickets' },
-      { k: 'tin', label: 'Input', fmt: v => fmtTok(v) },
-      { k: 'tout', label: 'Output', fmt: v => fmtTok(v) },
-      { k: 'tcr', label: 'Cache read', fmt: v => fmtTok(v) },
-      { k: 'tcw', label: 'Cache write', fmt: v => fmtTok(v) },
-      { k: 'costUsd', label: 'Est. Cost', fmt: v => fmtUsd(v) },
-      { k: 'costPerTicket', label: '$/Ticket', fmt: v => fmtUsd(v) },
-      { k: 'usagePct', label: 'Usage %', fmt: v => fmtPct(v) },
-      { k: 'pricedPct', label: 'Priced %', fmt: v => fmtPct(v) },
-    );
 
     const sk = state.sortKey;
     const sd = state.sortDir;
@@ -2730,6 +3304,7 @@ table.data tbody tr:hover { background: var(--surface-2); }
     });
 
     renderHeatmap(filtered);
+    renderTickets();
     renderTable(filtered);
   }
 
@@ -2845,8 +3420,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with history_lock(history_path):
-            records, saved_since, file_cache = load_history(history_path, rebuild=bool(args.rebuild))
+            records, saved_since, file_cache, tickets, ticket_file_cache = load_history(
+                history_path, rebuild=bool(args.rebuild)
+            )
             _, added, updated = merge_runs(records, runs_path)
+            tickets_added, tickets_updated = collect_tickets(tickets, ticket_file_cache, portfolio_root)
             filled = 0 if args.no_backfill else backfill_usage(records, portfolio_root)
             for rec in records.values():
                 if rec.get("out") == "manual":
@@ -2896,6 +3474,8 @@ def main(argv: list[str] | None = None) -> int:
                 "updatedAt": now_iso,
                 "since": effective_since,
                 "localClaudeFiles": file_cache,
+                "tickets": tickets,
+                "ticketFileCache": ticket_file_cache,
                 "records": records,
             }
             atomic_write_text(
@@ -2912,6 +3492,8 @@ def main(argv: list[str] | None = None) -> int:
                 visible_records = records
                 excluded_passes = 0
 
+            ticket_block = build_ticket_block(tickets, effective_since)
+
             payload = build_compact_payload(
                 records=visible_records,
                 default_days=int(args.days),
@@ -2921,6 +3503,7 @@ def main(argv: list[str] | None = None) -> int:
                 prices=prices,
                 since_cutoff=effective_since,
                 excluded_before_since=excluded_passes,
+                ticket_data=ticket_block,
             )
             html_text = render_html(payload)
             atomic_write_text(out_path, html_text)
@@ -2929,6 +3512,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     days_list = payload["days"]
+    tk_rows = ticket_block["rows"]
+    tk_created = sum(1 for r in tk_rows if r[1] >= 0 and (not effective_since or ticket_block["days"][r[1]] >= effective_since))
+    tk_archived = sum(1 for r in tk_rows if r[2] >= 0 and (not effective_since or ticket_block["days"][r[2]] >= effective_since))
     summary = {
         "htmlPath": str(out_path),
         "historyPath": str(history_path),
@@ -2942,6 +3528,11 @@ def main(argv: list[str] | None = None) -> int:
         "localClaudeUpdated": local_updated,
         "localClaudeRows": sum(1 for r in visible_records.values() if r.get("src") == "local-claude"),
         "externalRows": sum(1 for r in visible_records.values() if r.get("out") == "manual"),
+        "ticketsTotal": len(tk_rows),
+        "ticketsCreated": tk_created,
+        "ticketsArchived": tk_archived,
+        "ticketsAdded": tickets_added,
+        "ticketsUpdated": tickets_updated,
         "withUsage": sum(1 for r in payload["rows"] if r[9] >= 0),
         "priced": sum(1 for r in payload["rows"] if r[8] >= 0),
         "minDay": days_list[0] if days_list else "",

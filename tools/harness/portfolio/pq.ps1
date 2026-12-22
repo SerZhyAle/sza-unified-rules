@@ -128,6 +128,10 @@
                                                    complexity and repository (only where n is at least 5), waiting,
                                                    occupancy, resources, stops, robot-filed tickets, limits, log health
                                                    and the open findings
+    pq breaker [-Since <t>] [-Until <t>] [-NoProbe] [-Json]
+                                                   replay the route breaker over runs.jsonl, read-only: which agent and model
+                                                   would have tripped and when, and the passes and minutes held back;
+                                                   -NoProbe reopens a route when its hold ends, without the probe pass
     pq problems [-Days <n>] [-Json]                 the open findings only, severity first, with their evidence
     pq trace <repo:id> [-Json]                      one ticket's events in time order
     pq export [-What runs|events] [-Format jsonl|csv] [-Days <n>]
@@ -191,8 +195,11 @@ param(
     [switch]$Probe,
     [switch]$DryRun,
     [switch]$Rebuild,
+    [switch]$NoProbe,
     [switch]$Help
 )
+
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -214,6 +221,8 @@ $lib = Join-Path $PSScriptRoot 'lib'
 . (Join-Path $lib 'inbox-drain.ps1')
 . (Join-Path $lib 'discovery.ps1')
 . (Join-Path $lib 'loop.ps1')
+# CANONR-0681: only the real entry point may start the Claude CLI for its mode check.
+$script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'agents.ps1')
 . (Join-Path $lib 'stop.ps1')
 . (Join-Path $lib 'occupancy.ps1')
@@ -660,6 +669,7 @@ function Invoke-PqAgents {
             $at = ([DateTimeOffset]::Parse([string]$row.holdUntil)).LocalDateTime.ToString('yyyy-MM-dd HH:mm')
             $state += $(if ($row.holdKind -ceq 'resets') { "usage limit spent, back at $at" } else { "usage limit spent, probed again at $at" })
         }
+        elseif ($row.modeHold) { $state += "held - $($row.modeHold)" }
         elseif ($null -ne $row.reserve -and $row.reserve.blocked) {
             # TASK-FLOW 0.70: the owner's weekly reserve, one line with the reset time.
             $at = ([DateTimeOffset]::Parse([string]$row.reserve.until)).LocalDateTime.ToString('yyyy-MM-dd HH:mm')
@@ -1265,7 +1275,7 @@ function Invoke-PqStatus {
 
     $ownPrograms = $null
     try {
-        if (Get-Command Read-PqOwnProgramsAdoption -ErrorAction SilentlyContinue) {
+        if (Test-SzaFunction Read-PqOwnProgramsAdoption) {
             $ownPrograms = Read-PqOwnProgramsAdoption -Registry $reg
         }
     }
@@ -1274,22 +1284,29 @@ function Invoke-PqStatus {
     $caEnabled = $false
     $caSum = [ordered]@{ present = $false; pending = 0; skipped = 0; skippedNoReviewer = 0; skippedFailed = 0; skippedReopened = 0; capped = 0 }
     try {
-        if (Get-Command Get-PqCrossAuditConfig -ErrorAction SilentlyContinue) {
+        if (Test-SzaFunction Get-PqCrossAuditConfig) {
             $caEnabled = [bool](Get-PqCrossAuditConfig -Registry $reg).enabled
         }
-        if (Get-Command Get-PqCrossAuditSummary -ErrorAction SilentlyContinue) {
+        if (Test-SzaFunction Get-PqCrossAuditSummary) {
             $caSum = Get-PqCrossAuditSummary
         }
     }
     catch { }
 
+    # TASK-FLOW 0.75 section 51: the routes the breaker keeps out, one line each.
+    $trippedRoutes = @((Get-PqBreakerState -Registry $reg -Root $root).Values | Sort-Object { "$($_.agent)|$($_.model)" })
+
+    $claudeMode = Get-PqClaudeModeVerdict -Record ([pscustomobject]@{ name = 'claude' })
+
     if ($Json) {
         $res = [ordered]@{
+            claudeMode = [ordered]@{ held = $claudeMode.blocked; version = $claudeMode.version; why = $claudeMode.why }
             stop = if ($stopPresent) { @{ present = $true; level = $stopLevel } } else { @{ present = $false } }
             deviceLeases = @($deviceLeases | ForEach-Object { [ordered]@{ id = [string]$_.id; project = [string]$_.project; sessionId = [string]$_.sessionId; reason = [string]$_.reason; ageMinutes = $_.ageMinutes; lastSeenMinutes = $_.lastSeenMinutes; liveness = [string]$_.liveness } })
             targetStops = @($targetStops | ForEach-Object { [ordered]@{ kind = $_.kind; target = $_.target; level = $_.level } })
             paused = $paused
             holds = @($holds)
+            trippedRoutes = @($trippedRoutes | ForEach-Object { [ordered]@{ agent = $_.agent; model = $_.model; why = $_.why; until = $_.until.ToString('o'); probeDue = $_.probe } })
             frozen = @($frozen)
             disabled = @($disabled)
             workers = $workers
@@ -1319,6 +1336,8 @@ function Invoke-PqStatus {
     "STOP: $(if ($stopPresent) { "present (level=$stopLevel)" } else { 'none' })"
     foreach ($ts in $targetStops) { "STOP of $($ts.kind) $($ts.target): level=$($ts.level)" }
     if ($paused) { 'Paused: yes (pq resume continues)' }
+    foreach ($route in $trippedRoutes) { Format-PqBreakerLine $route }
+    if ($claudeMode.blocked) { "claude records held: Claude CLI $($claudeMode.version): $($claudeMode.why)" }
     if ($holds.Count -gt 0) { "Held: $((@($holds) | ForEach-Object { "$($_.repo) hold=$($_.hold)" }) -join ', ')" }
     if ($frozen.Count -gt 0) { "Frozen: $($frozen -join ', ') - the project's own queue stop file exists (an owner stop or a release freeze)" }
     if ($disabled.Count -gt 0) { "Disabled: $($disabled -join ', ') - enabled is false in the registry" }
@@ -1373,6 +1392,10 @@ function Invoke-PqStatus {
     else {
         "Next: (not ranked - pq status -Next runs the rank)"
     }
+    if ($null -ne $reg) {
+        . (Join-Path $PSScriptRoot 'lib' 'night.ps1')
+        Get-PqNightLines $reg
+    }
     foreach ($line in @(Format-InboxSpoolStatusLines -Spool $spool)) {
         $line
     }
@@ -1387,7 +1410,7 @@ function Invoke-PqStatus {
     }
     $unbuiltLine = Format-PqClosedUnbuiltLine $closedUnbuilt
     if ($unbuiltLine) { $unbuiltLine }
-    if ($null -ne $ownPrograms -and $ownPrograms.present -and (Get-Command Format-PqOwnProgramsLines -ErrorAction SilentlyContinue)) {
+    if ($null -ne $ownPrograms -and $ownPrograms.present -and (Test-SzaFunction Format-PqOwnProgramsLines)) {
         foreach ($line in @(Format-PqOwnProgramsLines $ownPrograms)) { $line }
     }
     if ($caEnabled -or [int]$caSum.pending -gt 0 -or [int]$caSum.skipped -gt 0 -or [int]$caSum.capped -gt 0) {
@@ -1537,6 +1560,12 @@ function Invoke-PqReport {
         }
         catch { $closedUnbuiltWhy = $_.Exception.Message }
     }
+    # CANONR-0679 (TASK-FLOW 0.79 item D): what has shipped, and why the new tickets exist.
+    $shipWhy = ''
+    if ($null -ne $reg) {
+        try { $r.shipping = Get-PqShipFigures -Registry $reg -Runs @(Read-PqRuns -Root (Get-PqRoot) -Since $r.window.since) -Since $r.window.since }
+        catch { $shipWhy = $_.Exception.Message }
+    }
     if ($Json) { ConvertTo-Json -InputObject $r -Depth 12; return 0 }
     "pq report - last $($r.window.days) day(s), since $($r.window.since)"
     $h = $r.headline
@@ -1570,6 +1599,8 @@ function Invoke-PqReport {
             else { '  {0,-18} not available ({1})' -f $k, $b.why }
         }
     }
+    if ($shipWhy) { "shipping: not available ($shipWhy)" }
+    elseif ($null -ne $reg) { Format-PqShipLines $r.shipping }
     $ut = $r.usage.total
     if ($ut.passes -gt 0) {
         # Nothing recorded and nothing priced print as unknown, never as a zero.
@@ -1780,6 +1811,26 @@ function Invoke-PqCharts {
     return $LASTEXITCODE
 }
 
+# The replay of the route breaker (TASK-FLOW 0.75 section 51), read-only. A day with no time as -Until means its end.
+function Invoke-PqBreaker {
+    $from = [datetime]::MinValue
+    $to = [datetime]::MaxValue
+    if ($Since -and -not [datetime]::TryParse($Since, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$from)) { Write-PqError 'ArgumentInvalid' "-Since '$Since' is not a date"; return 2 }
+    if ($Until) {
+        if (-not [datetime]::TryParse($Until, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$to)) { Write-PqError 'ArgumentInvalid' "-Until '$Until' is not a date"; return 2 }
+        if ($Until -notmatch ':') { $to = $to.AddDays(1).AddTicks(-1) }
+    }
+    $settings = Get-PqBreakerSettings (Read-PqRegistryIfAny)
+    $r = Invoke-PqBreakerReplay -Rows (Read-PqBreakerRows (Get-PqRoot)) -Settings $settings -NoProbe:$NoProbe -From $from -To $to
+    if ($Json) {
+        ConvertTo-Json -InputObject ([ordered]@{ settings = $settings; probe = -not $NoProbe; trips = @($r.trips); heldPasses = $r.held; heldMinutes = $r.heldMinutes }) -Depth 6
+        return 0
+    }
+    foreach ($t in @($r.trips)) { '{0:yyyy-MM-dd HH:mm}  {1} {2} - {3}' -f $t.at, $t.agent, $t.model, $t.why }
+    "trips $(@($r.trips).Count), passes held back $($r.held) ($($r.heldMinutes) minutes)"
+    return 0
+}
+
 # ---- router ----
 
 # Every verb of the INDEX code map; $null marks a verb whose handler a later phase adds.
@@ -1789,7 +1840,7 @@ $verbs = [ordered]@{
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
     rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
-    report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; analyze = $null; improve = $null
+    report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; breaker = { Invoke-PqBreaker }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }
     brief = { . (Join-Path $lib 'brief.ps1'); Invoke-PqBrief }
 }

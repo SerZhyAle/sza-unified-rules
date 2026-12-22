@@ -147,5 +147,5 @@ Assert-Equal ($text -match '(?m)^\$handoffCap = 2$') $true 'a child''s handoffs 
 Assert-Equal ($text -match '(?m)^\$passCostProbeSeconds = 15$' -and $text.Contains('AddSeconds($passCostProbeSeconds)')) $true 'the running cost is read every 15 seconds'
 Assert-Equal ($text.Contains("'--max-budget-usd', `$cliBudget.ToString(") -and $text.Contains("Test-ChildHelpLists '--max-budget-usd'")) $true 'a priced Claude child gets the CLI budget'
 Assert-Equal ($text.Contains('Test-BudgetStop -Budget $cliBudget')) $true 'the CLI budget stop is read after the exit'
-Assert-Equal ($text.Contains("-in @('context-handoff', 'ceiling-hit')) { `$processed.Add(`$id) }")) $true 'a ceiling-hit ticket is dropped for the rest of the run'
+Assert-Equal ($text -match '(?m)^\s*if\s*\([^\r\n]*-or\s+\$outcome\s+-in\s+@\(''context-handoff'',\s*''ceiling-hit''\)\)+\s*\{\s*\$processed\.Add\(\$id\)\s*\}') $true 'a ceiling-hit ticket is dropped for the rest of the run'
 Assert-Equal ($text.Contains('Get-PassCeilingSpend -Spent $chainSpent -Minutes $launchMinutes -Usd $runningUsd')) $true 'the ceiling measures the chain'

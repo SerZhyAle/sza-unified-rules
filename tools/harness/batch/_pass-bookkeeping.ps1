@@ -7,6 +7,18 @@ function Get-ManagedPassSkill([string]$Prompt) {
     }
 }
 
+# CANONR-0671: a pass launched without a reservation gets no managed bookkeeping; say so and keep a record.
+function Write-UnreservedLaunch([string]$Id, [string]$Instance, [string]$RunDir, [string]$Reason) {
+    Write-Warning "run-spec-queue: $Id is launched without a reservation ($Reason) - no managed bookkeeping."
+    try {
+        [void][IO.Directory]::CreateDirectory($RunDir)
+        $line = [ordered]@{ ev = 'launch.unreserved'; ts = [DateTimeOffset]::UtcNow.ToString('o'); id = $Id; instance = $Instance; reason = $Reason } | ConvertTo-Json -Compress
+        Add-Content -LiteralPath (Join-Path $RunDir 'unreserved-launches.jsonl') -Value $line -Encoding utf8
+    } catch {
+        Write-Warning "run-spec-queue: could not record the unreserved launch of ${Id} - $($_.Exception.Message)"
+    }
+}
+
 function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir) {
     $preambleScript = Get-SzaHarnessScript 'spec_catalog/spec-preamble.ps1'
     $lines = @(& $preambleScript -Id $Id -NoLease *>&1)
@@ -98,7 +110,7 @@ function Get-PassLaneLine {
     } else {
         "raise **Complexity:** by >=20 (max 100, never lower)"
     }
-    return "Active lane: $prov/$mod (grade $grade, ceiling $max). If scope exceeds ceiling, 2 repair attempts fail, or a core criterion is unprovable: $raiseRule, set Partial/Broken with reason in ## Last Audit, and stop."
+    return "Active lane: $prov/$mod (grade $grade, ceiling $max). If files or layers exceed it or 2 repairs fail: $raiseRule, set Partial/Broken, say why in ## Last Audit, stop. A missing build/stage/device is RELEASE, not a yield."
 }
 
 function Add-PassLanePrompt([string]$Prompt, [string]$Line) {
@@ -441,6 +453,23 @@ function Complete-PassBookkeeping([string]$Id, [string]$StatusBefore, $Record, [
     & $closeScript -Id $Id -Status $status -PostStatus -DevLogs $devLogs | Out-Host
     if ($LASTEXITCODE -ne 0 -or $resultInvalid) { return 1 }
     return 0
+}
+
+# CANONR-0682. Fails open: a snapshot problem is a warning, never a failed pass. A repository whose snapshot takes
+# 5 s or more is named in safety-net.json `afterPassOff`; the timer still covers it.
+function Save-PassSnapshot([string]$Root, [string]$Id, $Pass) {
+    try {
+        $portfolio = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza\portfolio' }
+        $config = Get-PqSafetyNetConfig $portfolio
+        if (@($config['afterPassOff']) -contains (Split-Path -Leaf $Root)) { return }
+        $mark = (Split-Path -Leaf (Split-Path -Parent $Pass.result)) -replace '^pass-', ''
+        $label = "$Id-$($mark.Substring(0, [Math]::Min(8, $mark.Length)))"
+        $force = [IO.File]::Exists((Join-Path $Root $Pass.result))
+        $r = New-SzaTreeSnapshot -RepoRoot $Root -Label $label -Force:$force -KeepDays $config['keepDays'] -TimeoutSeconds 60
+        if ($r.state -ceq 'failed') { Write-Warning "run-spec-queue: no snapshot after $Id - $($r.message)" }
+        elseif ($r.state -ceq 'created') { Write-Host "  run-spec-queue: snapshot $($r.ref) ($($r.seconds) s)" -ForegroundColor DarkGray }
+    }
+    catch { Write-Warning "run-spec-queue: no snapshot after $Id - $($_.Exception.Message)" }
 }
 
 # Names the pass's reservation to the lease tool through the child's environment (CANONR-0267): a child that gives

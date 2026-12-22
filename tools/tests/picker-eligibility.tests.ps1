@@ -223,7 +223,8 @@ try {
             $reg = @{ repos = @(@{ key = 'mixed'; path = $mixed }) }
             $full = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg).rows
             $fast = Get-PqInboxCounts -Rows (Get-PqInboxRows $reg -WaitingOnly).rows
-            Assert-That (($fast.Values -join ',') -ceq '1,1,1,1,1') "unexpected waiting counts: $($fast.Values -join ',')"
+            Assert-That (($fast.Keys -join ',') -ceq 'questions,tests,outside,chain,unbuilt,approvals') "unexpected waiting keys: $($fast.Keys -join ',')"
+            Assert-That (($fast.Values -join ',') -ceq '1,1,1,1,1,0') "unexpected waiting counts: $($fast.Values -join ',')"
             Assert-That (($fast.Values -join ',') -ceq ($full.Values -join ',')) 'filtered and unfiltered waiting counts differ'
         }
         finally { Write-Utf8 $ledgerPath $original }

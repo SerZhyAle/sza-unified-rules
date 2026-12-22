@@ -17,6 +17,7 @@
 #   queue          PORTFOLIO_QUEUE.md, or -Override (registry paths.portfolioQueue; a relative override is taken
 #                  from the root)
 #   runs           runs.jsonl
+#   nightly        nightly.json (one row per project's night run; lib\night.ps1)
 #   stop           STOP
 #   stopTarget     STOP-<StopKind>__<Target> (StopKind worker|repo|agent|ticket; for ticket, Target is <key>__<id>)
 #   holds / hold   holds / holds\<Agent>.json
@@ -111,6 +112,7 @@ function Get-PqPath {
             'PORTFOLIO_QUEUE.md'
         }
         'runs' { 'runs.jsonl' }
+        'nightly' { 'nightly.json' }
         'stop' { 'STOP' }
         'stopTarget' {
             if ($StopKind -cnotin @('worker', 'repo', 'agent', 'ticket')) {
@@ -138,7 +140,7 @@ function Get-PqPath {
         }
         'resources' { 'resources' }
         'resourceToken' {
-            if ($Token -cnotin @('build', 'emulator')) { throw "PqPathArgumentInvalid: -Token '$Token' is not build or emulator" }
+            if ($Token -cnotin @('build', 'emulator', 'stage')) { throw "PqPathArgumentInvalid: -Token '$Token' is not build, emulator or stage" }
             Assert-PqSegment 'Repo' $Repo
             Assert-PqSegment 'Id' $Id
             Join-Path (Join-Path 'resources' $Token) "${Repo}__$Id.json"

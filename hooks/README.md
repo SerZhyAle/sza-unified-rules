@@ -25,11 +25,11 @@ name, so a repo may keep its inventory wherever it documents hooks.
 
 | Hook | Event | Verdict | What it does | Canon home |
 | --- | --- | --- | --- | --- |
-| [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache; under Muse Code also the global memory index | [INVARIANTS.md](../rules/INVARIANTS.md) |
+| [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache; under Muse Code also the global memory index. Claude Code runs it twice (`-Part Invariants`, `-Part TypeMemory`), each output under 9,000 characters | [INVARIANTS.md](../rules/INVARIANTS.md) |
 | [`muse-global-memory.ps1`](muse-global-memory.ps1) | `SessionStart` (Muse Code) | injects | the global memory index, in every repository - what the `@` import of the user's `CLAUDE.md` gives a Claude Code session; cut at a line under the host's output ceiling | [tools/memory/README.md](../tools/memory/README.md) |
 | [`muse-tool-call.ps1`](muse-tool-call.ps1) | `PreToolUse` (Muse Code, every tool) | refuses, warns | hands a Muse edit, write or PowerShell call to `guard-rules-budget`, `guard-host-gui`, or `nudge-own-programs` in the shape they read; registered in [`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json), never in `hooks.json` | the three rows below |
-| [`guard-bash.ps1`](guard-bash.ps1) | `PreToolUse` (Bash) | refuses | five things that cannot work in Bash on Windows, one argument that corrupts silently, and a heredoc body over 15 lines; a `find` with a relative or in-repository start path passes without `-maxdepth` | [GITHUB_INTERACTION.md](../rules/GITHUB_INTERACTION.md) section 6 |
-| [`guard-host-gui.ps1`](guard-host-gui.ps1) | `PreToolUse` (Bash) | refuses | running GUI `--selftest` / `-SelfTest` or WPF/WinForms/SelfTest* test harnesses (including scratch `.ps1` scripts under `temp/`) directly on the host desktop outside `windows-stage.ps1` | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
+| [`guard-bash.ps1`](guard-bash.ps1) | `PreToolUse` (Bash) | refuses | five things that cannot work in Bash on Windows, one argument that corrupts silently, and a heredoc in a command over 7000 characters or with an unquoted body over 15 lines; a `find` with a relative or in-repository start path passes without `-maxdepth` | [GITHUB_INTERACTION.md](../rules/GITHUB_INTERACTION.md) section 6 |
+| [`guard-host-gui.ps1`](guard-host-gui.ps1) | `PreToolUse` (Bash, PowerShell) | refuses | running GUI `--selftest` / `-SelfTest` or WPF/WinForms/SelfTest* test harnesses (including scratch `.ps1` scripts under `temp/`) directly on the host desktop outside `windows-stage.ps1` | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
 | [`guard-fire-and-forget.ps1`](guard-fire-and-forget.ps1) | `PreToolUse` (Bash) | refuses | backgrounding a gate, a closure facade or a catalog mutator | [AI_USAGE.md](../rules/AI_USAGE.md) section 1 |
 | [`nudge-own-programs.ps1`](nudge-own-programs.ps1) | `PreToolUse` (Bash) | warns | non-blocking one-line reminder to prefer FileDO on system copy, listing/sizes, checksum, delete/move, archive, text-replacement, sleep/wait and system/process query commands, and CyrFlip on native screen/window/UI-Automation patterns | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 6 |
 | [`guard-uncapped-read.ps1`](guard-uncapped-read.ps1) | `PreToolUse` (Read) | rewrites | windows an uncapped read of a file over 500 lines, and says so | [AI_USAGE.md](../rules/AI_USAGE.md) sections 3 and 5 |
@@ -135,11 +135,12 @@ top of any of them.
 
 ## Two scopes, on purpose
 
-The rules gate measures SessionStart stdout in UTF-8 against a 7,435-byte budget. It uses the shipped
-adopter template and excludes user type memory from the measurement.
+The rules gate measures the invariants output in UTF-8 against a 7,435-byte budget, over the shipped adopter
+template. It also holds both outputs under 9,000 characters, the type memory one over the user's real memory with
+every type matched: the CLI keeps only a preview of a hook text past 10,000 characters.
 
 **`session-start.ps1` is self-limiting.** It fires only in a repo carrying an `.sza-canon.json` stamp, so
-an unrelated project never pays for the injection. In the same payload it appends the **type memory** of the
+an unrelated project never pays for the injection. Beside it, in an output of its own, comes the **type memory** of the
 user - the index of each `~/.claude/memory/types/<tag>/` whose `type.json` matches the stamp's overlay, channels,
 site kind or role ([tools/memory/README.md](../tools/memory/README.md)). The global memory index does not ride here: it
 reaches every session, adopter or not, through an import in the user's own `CLAUDE.md`.
@@ -152,12 +153,15 @@ the repos that have not adopted yet.
 
 ## What guard-bash lets through
 
-Two of its checks judge more than a name, so their allow side is written down:
+Some of its checks judge more than a name, so their allow side is written down:
 
 - **`find`.** A disk-wide root (`/`, `~`, a drive root, `/c/`, `//host`) is refused with or without
   `-maxdepth`. Without `-maxdepth` the call also needs a start path, and every start path has to be relative
   or under the git root of the call's working directory. A variable, `~/..`, the home folder, or a path that
-  leaves the repository still needs `-maxdepth`.
+  leaves the repository still needs `-maxdepth`. By name, a start path under a registered repository
+  (`repos.json`, the canon checkout among them) or under the plugin cache passes too.
+- **Heredoc.** A quoted delimiter passes while the whole command is 7000 characters or less; an unquoted one
+  also needs a body of 15 lines or less, because the shell expands it.
 - **`python`, `python3`, `node`.** Every command head of a chain is judged. A script of that name in
   `~/bin` is read first and its `exec` target must resolve; with no such script the hook asks its own
   `PATH`, which can be longer than the one the Bash tool sees - a shim in `~/bin` is what makes the answer

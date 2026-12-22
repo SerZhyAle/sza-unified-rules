@@ -22,6 +22,7 @@ in every project: finding the tickets, naming the right project, and the mechani
 /spec-quiz S0023, 24, 25      one sitting over several tickets (a bare number is the id's trailing digits)
 /spec-quiz fms-web            every waiting ticket of that project
 /spec-quiz --all              every waiting ticket of every registered project, held or not, in registry rank order - one sitting
+/spec-quiz --do               the daily list of acts: run what an agent may, then show what only the owner can do
 /spec-quiz S0021 --dry        what would be applied and what asked; nothing asked, nothing written, nothing moved
 /spec-quiz S0021 --assumed    the sitting plus the ticket's `### Assumed (unattended|attended, <date>)` entries and earlier
                               `applied by recommendation` decisions, listed for review and overrule
@@ -112,6 +113,23 @@ own part the result does not cover stays open. A sitting narrower than `--all` a
 waiting ticket outside the scope that carries one of the sitting's items gets that result written into it, and
 nothing else of it is settled. Decisions that only look alike - different subjects, different option sets, or
 recommendations that point different ways - are kept apart; never merge them silently.
+
+## `--do` - the daily list of acts
+
+Instead of Steps 1 and 3-4; started from any folder.
+
+1. `pwsh -NoProfile -File "<root>/tools/harness/portfolio/owner-acts.ps1" [-Project <key>]`. It runs nothing.
+2. Carry out every `AGENT` row without asking, under the device or stage lease, in the ticket's project (Step 2),
+   then write the result back and restore as Step 3 says. **Only `AGENT` rows are run.** An `OWNER` row is never
+   reclassified by the ticket's wording or your own reading of it; a release needs the owner's recorded go for that
+   product and version. A row that turns out to need an owner act is stopped and reported.
+3. Run the script again and show the owner the `OWNER` rows in its order, in Russian: the act, why only the owner,
+   the tickets it frees, and what still holds the release after it. No questions are asked about them. A row is one
+   sitting (nine fixed kinds, so always under ten); say how many tickets stand behind it, name the few the script
+   prints, and open the rest with `-Detail <row>` when the owner takes that sitting. A recorded go in the `go` row
+   must name the product and version before [release](../release/SKILL.md) starts, and only the owner starts it.
+4. For a row or ticket the owner answers "later": the same script with `-Defer <row or repo:id,..>`. A ticket is offered
+   again only when it or what it frees changes; new tickets of the same sitting still appear.
 
 ## Step 2 - Work inside the ticket's project
 

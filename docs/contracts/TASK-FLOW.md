@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.74, draft |
+| Version | 0.81, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -157,6 +157,20 @@
   `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
   no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
   `smoke-portfolio-runner`, and the `PQShell` build are release checks.
+- 0.81 (2026-12-22, owner order): the portfolio's `maxWorkers` is 1-8, default 8. Met in `portfolio/lib/registry.ps1`.
+- 0.80 (2026-12-22, CANONR-0687, section 56): dispatcher-only settings (grades, routes, parallel opt-in, spillover
+  guard, slot-wait queue, weekly Claude reserve, active launch lane and `self-yield`, independent cross-model audit,
+  and route breaker - sections 12, 13, 33, 34, 41, 42, 46, 47 items A-D/F, 49, 50, and 51) moved out of `TASK-FLOW`
+  into `tools/harness/portfolio/README.md`, with verbatim 0.79 text archived in `history/dispatcher-settings-0.79.md`;
+  section 47 item E (`**Check:**` and `progressed`) stays in `TASK-FLOW`.
+- 0.78 (2026-12-22, CANONR-0677, section 54, rules 6, 7, 42, 51, 62 and section 49): `Verify: stage` takes one
+  `stage` token sized by `<root>/stage.json` and live `node:` leases (`portfolio/lib/resources.ps1`,
+  `portfolio/spec-draft.ps1 -Verify`); a busy machine leaves status and grade unchanged; a missing build, stage or
+  device is `RELEASE` or `**Device check:**`, never a yield, and the lane line (`batch/_pass-bookkeeping.ps1`) stays
+  within 320 characters; after `self-yield` the next pass passes over the yielding agent (`Get-PqYieldedAgent`,
+  `Test-PqOtherAgentCanTake`, `Select-PqAgent -Avoid` in `portfolio/lib/agents.ps1` and `portfolio/lib/loop.ps1`);
+  a `DO:` note with no owner-only reason prints advice (`spec_catalog/check-block-note.ps1`, surfaced by
+  `spec_catalog/_lib.ps1`). Covered by `waits.tests.ps1` (fast); `portfolio-queue.tests.ps1` is a release check.
 - 0.74 (2026-12-21, CANONR-0610, section 50, rules 6, 8, 23-25, 41-43, 46, 48, 51, 53-59, 66, 70-71 and `EVENTS.md`
   section 25): opt-in and grade-triggered independent cross-model audit (`crossModelAudit` registry block defaulting to
   `enabled: false`, `minGrade: 50`, `auditCheckFreeImplemented: true`, `allowSameProviderStronger: true`,

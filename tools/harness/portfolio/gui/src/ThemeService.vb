@@ -54,6 +54,8 @@ Public Class ThemeService
     Private Shared _isSubscribed As Boolean = False
     Private Shared ReadOnly _comboHooks As New ConditionalWeakTable(Of ComboBox, ComboBoxThemeHook)()
 
+    Private Shared ReadOnly _tabHooks As New ConditionalWeakTable(Of TabControl, TabStripThemeHook)()
+
     Public Shared Event ThemeChanged(sender As Object, e As EventArgs)
 
     Shared Sub New()
@@ -246,6 +248,7 @@ Public Class ThemeService
                 If txt.Multiline AndAlso txt.ReadOnly AndAlso txt.Name.Contains("Console") Then
                     txt.BackColor = p.ConsoleBackground
                     txt.ForeColor = p.ConsoleText
+                    ThemeScrollBars(txt)
                 Else
                     txt.BackColor = If(IsDark, p.SurfaceSunken, p.WindowBackground)
                     txt.ForeColor = p.TextPrimary
@@ -554,39 +557,87 @@ Public Class ThemeService
         Next
         RemoveHandler tab.DrawItem, AddressOf OnTabControlDrawItem
         AddHandler tab.DrawItem, AddressOf OnTabControlDrawItem
+        Dim hook As TabStripThemeHook = Nothing
+        If Not _tabHooks.TryGetValue(tab, hook) Then _tabHooks.Add(tab, New TabStripThemeHook(tab))
         tab.Invalidate()
     End Sub
+
+    ''' <summary>
+    ''' The system paints the tab strip, the header borders and the frame around the page light in every theme:
+    ''' after it, repaint everything but the page itself.
+    ''' </summary>
+    Private Class TabStripThemeHook
+        Inherits NativeWindow
+
+        Private Const WM_PAINT As Integer = &HF
+        Private ReadOnly _tab As TabControl
+
+        Public Sub New(tab As TabControl)
+            _tab = tab
+            AddHandler _tab.HandleCreated, Sub(s, e) AssignHandle(_tab.Handle)
+            AddHandler _tab.HandleDestroyed, Sub(s, e) ReleaseHandle()
+            If _tab.IsHandleCreated Then AssignHandle(_tab.Handle)
+        End Sub
+
+        Protected Overrides Sub WndProc(ByRef m As Message)
+            MyBase.WndProc(m)
+            If m.Msg <> WM_PAINT OrElse _tab.IsDisposed OrElse _tab.SelectedTab Is Nothing Then Return
+            Using g = Graphics.FromHwnd(_tab.Handle)
+                Using free As New Region(_tab.ClientRectangle)
+                    free.Exclude(_tab.SelectedTab.Bounds)
+                    Using brush As New SolidBrush(Palette.SurfaceRaised)
+                        g.FillRegion(brush, free)
+                    End Using
+                End Using
+                For i = 0 To _tab.TabCount - 1
+                    DrawTabHeader(g, _tab, i, _tab.GetTabRect(i))
+                Next
+            End Using
+        End Sub
+    End Class
 
     Private Shared Sub OnTabControlDrawItem(sender As Object, e As DrawItemEventArgs)
         Dim tab = TryCast(sender, TabControl)
         If tab Is Nothing OrElse e.Index < 0 OrElse e.Index >= tab.TabPages.Count Then Return
-        Dim p = Palette
-        Dim isSelected = (e.Index = tab.SelectedIndex)
-        Dim bg = If(isSelected, p.SurfaceRaised, p.SurfaceSunken)
-        Dim fg = If(isSelected, p.TextPrimary, p.TextMuted)
-        Dim bounds = e.Bounds
+        DrawTabHeader(e.Graphics, tab, e.Index, e.Bounds)
+    End Sub
 
-        Using bgBrush As New SolidBrush(bg)
-            e.Graphics.FillRectangle(bgBrush, bounds)
+    Private Shared Sub DrawTabHeader(g As Graphics, tab As TabControl, index As Integer, bounds As Rectangle)
+        Dim p = Palette
+        Dim isSelected = (index = tab.SelectedIndex)
+        Using bgBrush As New SolidBrush(If(isSelected, p.SurfaceSunken, p.SurfaceRaised))
+            g.FillRectangle(bgBrush, bounds)
         End Using
-        If bounds.Width > 1 AndAlso bounds.Height > 1 Then
-            Using borderPen As New Pen(p.Border)
-                e.Graphics.DrawRectangle(borderPen, bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1)
-            End Using
-        End If
         If isSelected AndAlso bounds.Width > 0 Then
             Using accentBrush As New SolidBrush(p.Accent)
-                e.Graphics.FillRectangle(accentBrush, bounds.X, bounds.Y, bounds.Width, 2)
+                g.FillRectangle(accentBrush, bounds.X, bounds.Bottom - 3, bounds.Width, 3)
             End Using
         End If
         TextRenderer.DrawText(
-            e.Graphics,
-            tab.TabPages(e.Index).Text,
+            g,
+            tab.TabPages(index).Text,
             tab.Font,
             bounds,
-            fg,
+            If(isSelected, p.TextPrimary, p.TextMuted),
             TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis)
     End Sub
+
+    ' Windows draws a control's scroll bars light unless the control takes the dark Explorer theme. A grid creates a
+    ' scroll bar's handle when it first shows it, so the theme is set again on every handle.
+    Private Shared Sub ThemeScrollBars(ctrl As Control)
+        RemoveHandler ctrl.HandleCreated, AddressOf OnScrollHandleCreated
+        AddHandler ctrl.HandleCreated, AddressOf OnScrollHandleCreated
+        If ctrl.IsHandleCreated Then OnScrollHandleCreated(ctrl, EventArgs.Empty)
+    End Sub
+
+    Private Shared Sub OnScrollHandleCreated(sender As Object, e As EventArgs)
+        Dim ctrl = DirectCast(sender, Control)
+        Dim unused = SetWindowTheme(ctrl.Handle, If(IsDark, "DarkMode_Explorer", "Explorer"), Nothing)
+    End Sub
+
+    <DllImport("uxtheme.dll", CharSet:=CharSet.Unicode)>
+    Private Shared Function SetWindowTheme(hwnd As IntPtr, subAppName As String, subIdList As String) As Integer
+    End Function
 
     Public Shared Sub EnableDoubleBuffering(dgv As DataGridView)
         If dgv Is Nothing Then Return
@@ -603,6 +654,13 @@ Public Class ThemeService
         dgv.BackgroundColor = p.WindowBackground
         dgv.GridColor = p.Border
         dgv.BorderStyle = BorderStyle.None
+        ' A system-drawn cell button stays light in the dark theme; a flat one takes the cell's colors.
+        For Each buttonColumn In dgv.Columns.OfType(Of DataGridViewButtonColumn)()
+            buttonColumn.FlatStyle = FlatStyle.Flat
+        Next
+        For Each bar In dgv.Controls.OfType(Of ScrollBar)()
+            ThemeScrollBars(bar)
+        Next
 
         ' Ordinary cell style
         dgv.DefaultCellStyle.BackColor = p.WindowBackground

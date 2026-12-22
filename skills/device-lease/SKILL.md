@@ -57,9 +57,9 @@ with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A 
 | Exit | Meaning | You do |
 | --- | --- | --- |
 | 0 | claimed, or already yours | go on; a repeated claim is harmless and counts as a sign of life |
-| 3 | a live session of another project or ticket holds it | take a different target, or defer the device stage and do the work that needs no target first (build, static checks, specs); **never wait for it, poll it, or touch it** |
-| 1 | a bad key, or the store cannot be reached | fix the call; the message says which |
-| 4 | a release was refused - a live session owns that lease | leave it; it is not yours to give back |
+| 3 | another live session, or another holder of this one, has it | take a different target, or defer the device stage and do the work that needs no target first (build, static checks, specs); **never wait for it, poll it, or touch it** |
+| 1 | a bad key or holder label, or the store cannot be reached | fix the call; the message says which |
+| 4 | a release was refused - such an owner has that lease | leave it; it is not yours to give back |
 
 A lost claim names the holder: session, project, last activity, reason. If the owner needs to know, say it in the answer;
 do not delete the lease file. A lease whose session went quiet, or that outlived its ceiling, is swept by whoever reads
@@ -75,14 +75,20 @@ what is left behind into the ticket. Then, on the success path and on the failur
 pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Release -All
 ```
 
-`-All` gives back every lease of this session and no other. Release at the end of the scenario, not at the end of the
+`-All` gives back every lease of this session and holder and no other. Release at the end of the scenario, not at the end of the
 task: the research, the spec and the gates need no target, and everyone behind you waits for as long as you hold it.
 
 ## Subagents
 
-A subagent shares its parent's session id, so the same claim answers "already mine" and it never needs a second target.
-It must not release what the parent took. A subagent that must drive a device is handed the parent's target; one that does
-not has no use for MCP or adb tools at all ([AI_USAGE.md](../../rules/AI_USAGE.md) section 3).
+A subagent shares its parent's session id, so without a label the same claim answers "already mine". A subagent handed
+the parent's target claims with no label of its own and never releases what the parent took. One that does not drive a
+device has no use for MCP or adb tools at all ([AI_USAGE.md](../../rules/AI_USAGE.md) section 3).
+
+Subagents that drive **their own** targets side by side each take a **holder label**: `-Holder <label>` on every call
+(`device-lease.ps1`, `windows-stage.ps1`), or `SZA_DEVICE_HOLDER` set in the same command (`android-device.ps1` reads
+only the variable). Another holder of the session is then refused like a stranger and told the label, and `-Verb Release -All`
+keeps to the caller's own. A label is at most 64 letters, digits, `.` `_` `:` `-`. A lease left by a subagent that died
+is given back with `-Verb Release -Id <key> -Holder <its label>`.
 
 ## What this does not do
 

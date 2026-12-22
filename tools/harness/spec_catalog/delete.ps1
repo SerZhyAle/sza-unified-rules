@@ -2,7 +2,7 @@
 param(
     [string] $Id,
     # TASK-FLOW 0.52: the one-line archive reason kept in statusNote - duplicate of <id>, not needed: <why>, done in <id>.
-    [Alias('StatusNote')]
+    [Alias('StatusNote','Note')]
     [string] $Reason,
     [switch] $Confirm,
     [switch] $Help

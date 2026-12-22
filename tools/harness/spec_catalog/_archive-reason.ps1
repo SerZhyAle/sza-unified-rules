@@ -23,7 +23,9 @@ function Test-ArchiveReason {
     if ($text -match '[\x00-\x1f]') { return 'the reason is one line, with no line break or other control character' }
     if ($text.Length -gt 300) { return "the reason is $($text.Length) characters, 300 at most" }
     if ($text -cmatch '^not needed: \S.*$') { return $null }
-    if ($text -cmatch '^(?:duplicate of|done in) (?<ref>(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?[A-Za-z]{1,12}-?\d{1,9})$') {
+    # The id body may carry digits after its first letter (D2HTML-0377, the prefix of a project such as EPUB2HTML); the
+    # profile's grammar.ticketIdPattern can be any such shape, and another repository's id is taken on trust here.
+    if ($text -cmatch '^(?:duplicate of|done in) (?<ref>(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?[A-Za-z][A-Za-z0-9]{0,11}-?\d{1,9})$') {
         $ref = $Matches['ref']
         if ($ref -ieq [string]$Record.id) { return "the reason names the ticket itself ($ref)" }
         return $null

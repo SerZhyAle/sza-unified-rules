@@ -1,0 +1,197 @@
+# The safety net (CANONR-0682): whole-tree snapshots into private git refs, and the age of the newest snapshot
+# and of the newest whole backup per registered repository. A snapshot never changes files, the index, HEAD or a
+# branch: it stages into a private copy of the index and writes a commit under refs/backup/autosnap, which an
+# ordinary push never carries. Machine values come from <portfolio root>\safety-net.json, never from this file:
+#   { "backupDir": "<folder of the whole backups>", "maxAgeDays": 2, "keepDays": 7,
+#     "noBackup": ["<repo key>"], "forceInclude": { "<repo key>": ["<ignored folder to keep>"] },
+#     "afterPassOff": ["<repo folder name>"], "extraRepos": { "<key>": "<absolute path>" } }
+
+$script:SzaSnapshotRefs = 'refs/backup/autosnap'
+
+function Get-PqSafetyNetConfig([string]$Root) {
+    if (-not $Root) { $Root = Get-PqRoot }
+    $config = @{}
+    $path = Join-Path $Root 'safety-net.json'
+    if ([IO.File]::Exists($path)) {
+        try { $config = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
+        catch { $config = @{ error = "$path is not JSON" } }
+    }
+    if ($null -eq $config) { $config = @{} }
+    if (-not $config['maxAgeDays']) { $config['maxAgeDays'] = 2 }
+    if (-not $config['keepDays']) { $config['keepDays'] = 7 }
+    return $config
+}
+
+function Invoke-SzaSnapshotGit {
+    param([string]$RepoRoot, [string[]]$Arguments, [string]$IndexFile, [string]$StdIn, [int]$TimeoutSeconds = 60)
+    $psi = [Diagnostics.ProcessStartInfo]::new('git')
+    foreach ($a in @('-C', $RepoRoot) + $Arguments) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    if ($IndexFile) { $psi.Environment['GIT_INDEX_FILE'] = $IndexFile }
+    $proc = [Diagnostics.Process]::Start($psi)
+    try {
+        $out = $proc.StandardOutput.ReadToEndAsync()
+        $err = $proc.StandardError.ReadToEndAsync()
+        if ($StdIn) { $proc.StandardInput.Write($StdIn) }
+        $proc.StandardInput.Close()
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $proc.Kill($true) } catch { }
+            return @{ code = -1; out = ''; err = "timed out after $TimeoutSeconds s" }
+        }
+        return @{ code = $proc.ExitCode; out = $out.GetAwaiter().GetResult().Trim(); err = $err.GetAwaiter().GetResult().Trim() }
+    }
+    finally { $proc.Dispose() }
+}
+
+# Returns @{ state = created|unchanged|skipped|failed; ref; seconds; message }. Never throws.
+function New-SzaTreeSnapshot {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [string]$Label,
+        [string[]]$ForceInclude = @(),
+        [int]$KeepDays = 7,
+        # Name a snapshot even when the newest one already holds this tree (a timer run took it mid-pass).
+        [switch]$Force,
+        [int]$TimeoutSeconds = 120
+    )
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $done = {
+        param($State, $Ref, $Message)
+        [pscustomobject]@{ state = $State; ref = $Ref; seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 2); message = $Message }
+    }
+    $index = $null
+    try {
+        if (-not [IO.Directory]::Exists($RepoRoot)) { return & $done 'skipped' $null 'folder is missing' }
+        $dir = Invoke-SzaSnapshotGit $RepoRoot @('rev-parse', '--absolute-git-dir')
+        if ($dir.code -ne 0) { return & $done 'skipped' $null 'not a git repository' }
+        $index = Join-Path ([IO.Path]::GetTempPath()) "sza-snapshot-$PID-$([guid]::NewGuid().ToString('N')).index"
+        $real = Join-Path $dir.out 'index'
+        if ([IO.File]::Exists($real)) { [IO.File]::Copy($real, $index, $true) }
+
+        # A file another process holds is left out of this snapshot; the others are still taken.
+        $null = Invoke-SzaSnapshotGit $RepoRoot @('add', '-A', '--ignore-errors') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+        foreach ($extra in @($ForceInclude)) {
+            if ($extra -and (Test-Path -LiteralPath (Join-Path $RepoRoot $extra))) {
+                $null = Invoke-SzaSnapshotGit $RepoRoot @('add', '-f', '-A', '--ignore-errors', '--', $extra) -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+            }
+        }
+        $tree = Invoke-SzaSnapshotGit $RepoRoot @('write-tree') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+        if ($tree.code -ne 0) { return & $done 'failed' $null "write-tree: $($tree.err)" }
+
+        $last = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--count=1', '--format=%(tree)', $script:SzaSnapshotRefs)
+        if (-not $Force -and $last.out -ceq $tree.out) { return & $done 'unchanged' $null $null }
+
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $name = $stamp
+        $clean = ([string]$Label -replace '[^A-Za-z0-9_-]+', '-').Trim('-')
+        if ($clean) { $name = "$stamp-$clean" }
+        $head = Invoke-SzaSnapshotGit $RepoRoot @('rev-parse', '--verify', '-q', 'HEAD')
+        $commitArgs = @('-c', 'user.name=autosnap', '-c', 'user.email=autosnap@localhost', 'commit-tree', $tree.out)
+        if ($head.code -eq 0 -and $head.out) { $commitArgs += @('-p', $head.out) }
+        $commit = Invoke-SzaSnapshotGit $RepoRoot $commitArgs -StdIn "autosnap $name"
+        if ($commit.code -ne 0) { return & $done 'failed' $null "commit-tree: $($commit.err)" }
+        $ref = "$($script:SzaSnapshotRefs)/$name"
+        $update = Invoke-SzaSnapshotGit $RepoRoot @('update-ref', $ref, $commit.out)
+        if ($update.code -ne 0) { return & $done 'failed' $null "update-ref: $($update.err)" }
+
+        # The stamp starts the name, so a name below the cutoff is older. The newest one is always kept.
+        $cutoff = (Get-Date).AddDays(-$KeepDays).ToString('yyyyMMdd-HHmmss')
+        $refs = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--format=%(refname)', $script:SzaSnapshotRefs)
+        foreach ($old in @($refs.out -split "`n" | Where-Object { $_ } | Select-Object -Skip 1)) {
+            if ([string]::CompareOrdinal(($old.Trim() -split '/')[-1], $cutoff) -lt 0) {
+                $null = Invoke-SzaSnapshotGit $RepoRoot @('update-ref', '-d', $old.Trim())
+            }
+        }
+        return & $done 'created' $ref $null
+    }
+    catch { return & $done 'failed' $null $_.Exception.Message }
+    finally {
+        if ($index) { foreach ($f in $index, "$index.lock") { try { [IO.File]::Delete($f) } catch { } } }
+    }
+}
+
+# The registered repositories plus the configured extra ones (a folder that is not a pq project).
+function Get-PqSafetyNetRepos($Registry, $Config) {
+    foreach ($r in @($Registry.repos)) { [pscustomobject]@{ key = [string]$r.key; path = [string]$r.path } }
+    if ($Config['extraRepos']) {
+        foreach ($k in @($Config['extraRepos'].Keys)) { [pscustomobject]@{ key = [string]$k; path = [string]$Config['extraRepos'][$k] } }
+    }
+}
+
+# Time of the newest snapshot, or $null. A tree unchanged since then has no newer one: see Test-SzaTreeAtSnapshot.
+function Get-SzaSnapshotNewest([string]$RepoRoot) {
+    $r = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--count=1', '--format=%(committerdate:unix) %(tree) %(refname)', $script:SzaSnapshotRefs)
+    if ($r.code -ne 0 -or -not $r.out) { return $null }
+    $p = $r.out -split ' '
+    return [pscustomobject]@{ time = [DateTimeOffset]::FromUnixTimeSeconds([long]$p[0]).LocalDateTime; tree = $p[1]; ref = $p[2] }
+}
+
+# An unchanged tree gets no new ref, so the timer writes down when it last saw each tree covered: key -> time.
+function Get-PqSafetyNetSeen([string]$Root) {
+    if (-not $Root) { $Root = Get-PqRoot }
+    $path = Join-Path $Root 'safety-net-seen.json'
+    $seen = @{}
+    if ([IO.File]::Exists($path)) {
+        try { $seen = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { $seen = @{} }
+    }
+    return $seen
+}
+
+function Save-PqSafetyNetSeen([hashtable]$Keys, [string]$Root) {
+    if (-not $Root) { $Root = Get-PqRoot }
+    $seen = Get-PqSafetyNetSeen $Root
+    foreach ($k in $Keys.Keys) { $seen[$k] = $Keys[$k] }
+    [IO.File]::WriteAllText((Join-Path $Root 'safety-net-seen.json'), ($seen | ConvertTo-Json))
+}
+
+# A backup is <folder name, '_' written as '-'>[-<8 hex>]-<yyMMddHHmm>.zip; an unfinished one adds .filedo-partial.
+function Get-PqBackupState([string]$BackupDir, [string]$RepoPath) {
+    $leaf = (Split-Path -Leaf $RepoPath.TrimEnd('\', '/')) -replace '_', '-'
+    $rx = '^' + [regex]::Escape($leaf) + '(-[0-9a-f]{8})?-(\d{10})(_incomplete)?\.zip(\.filedo-partial)?$'
+    $whole = $null; $partial = $null
+    foreach ($file in [IO.Directory]::EnumerateFiles($BackupDir)) {
+        $m = [regex]::Match(([IO.Path]::GetFileName($file) -replace '_(?!incomplete)', '-'), $rx, 'IgnoreCase')
+        if (-not $m.Success) { continue }
+        $time = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($m.Groups[2].Value, 'yyMMddHHmm', [cultureinfo]::InvariantCulture, 'None', [ref]$time)) { continue }
+        # An incomplete archive misses files: it is not a whole backup.
+        if ($m.Groups[4].Success -or $m.Groups[3].Success) { if ($null -eq $partial -or $time -gt $partial) { $partial = $time } }
+        elseif ($null -eq $whole -or $time -gt $whole) { $whole = $time }
+    }
+    return [pscustomobject]@{ whole = $whole; unfinished = $(if ($null -ne $partial -and ($null -eq $whole -or $partial -gt $whole)) { $partial } else { $null }) }
+}
+
+# One line per repository with something wrong, as 'WARN <key> <check> - <text>'; a NOTE when backups are not set up.
+function Get-PqSafetyNetLines {
+    param($Registry, [string]$Root, [datetime]$Now = (Get-Date))
+    $config = Get-PqSafetyNetConfig $Root
+    if ($config['error']) { "WARN safety-net config - $($config['error'])"; return }
+    $max = [double]$config['maxAgeDays']
+    $backupDir = [string]$config['backupDir']
+    if (-not $backupDir) { 'NOTE safety-net - no backupDir in safety-net.json; whole backups are not checked' }
+    elseif (-not [IO.Directory]::Exists($backupDir)) { "WARN safety-net backup - $backupDir does not exist"; $backupDir = '' }
+    $seen = Get-PqSafetyNetSeen $Root
+    $age = { param([datetime]$t) '{0:0.0} days old ({1:yyyy-MM-dd HH:mm})' -f ($Now - $t).TotalDays, $t }
+
+    foreach ($repo in Get-PqSafetyNetRepos $Registry $config) {
+        if (-not [IO.Directory]::Exists($repo.path)) { continue }
+        if ([IO.Directory]::Exists((Join-Path $repo.path '.git'))) {
+            $snap = Get-SzaSnapshotNewest $repo.path
+            if ($null -eq $snap) { "WARN $($repo.key) snapshot - none" }
+            else {
+                $time = $snap.time
+                if ($seen[$repo.key] -and [datetime]$seen[$repo.key] -gt $time) { $time = [datetime]$seen[$repo.key] }
+                if (($Now - $time).TotalDays -gt $max) { "WARN $($repo.key) snapshot - newest is $(& $age $time)" }
+            }
+        }
+        if (-not $backupDir -or @($config['noBackup']) -ccontains $repo.key) { continue }
+        $b = Get-PqBackupState $backupDir $repo.path
+        if ($null -eq $b.whole) { "WARN $($repo.key) backup - no whole backup" }
+        elseif (($Now - $b.whole).TotalDays -gt $max) { "WARN $($repo.key) backup - newest whole one is $(& $age $b.whole)" }
+        if ($null -ne $b.unfinished) { "WARN $($repo.key) backup - unfinished file of $('{0:yyyy-MM-dd HH:mm}' -f $b.unfinished), no whole backup since" }
+    }
+}

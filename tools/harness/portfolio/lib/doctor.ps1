@@ -1,5 +1,6 @@
 # Repository health checks (`pq doctor`) with bounded parallel validate.ps1 children and per-repo streaming output.
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 function Get-PqRepoSpecHomeFindings {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
@@ -191,6 +192,12 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
             $carrier = $null
             try { Assert-SzaSchemaCarrier $prof 'version' 'HARNESS-PROFILE' } catch { $carrier = $_.Exception.Message }
             if ($carrier) { & $add 'FAIL' 'profile' $carrier } else { & $add 'PASS' 'profile' "version $(Get-PqValue $prof 'version' '1.0')" }
+            # CANONR-0688, HARNESS-PROFILE rule 22: compiled sources need the command or a written reason.
+            . (Join-Path $PSScriptRoot '..\..\..\lib\compiled-sources.ps1')
+            if (-not (Test-SzaCompileCheckDeclared $prof) -and [IO.Directory]::Exists((Join-Path $p '.git'))) {
+                $compiled = Get-SzaCompiledSource -Files @(& git -c core.quotepath=false -C $p ls-files 2>$null)
+                if ($compiled) { & $add 'WARN' 'compile-check' "compiled sources (e.g. $compiled) but no commands.compileCheck and no commands.compileCheckSkipReason" }
+            }
         }
     }
     $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -233,11 +240,11 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
             else { & $add 'PASS' 'complexity' "$workable workable, all declared$capPart" }
 
             # CANONR-0430: warn when existing BlockExternal tickets wait on an owner click/sign-in/DO instead of BlockQuestions.
-            if ($null -eq (Get-Command Get-BlockExternalOwnerAction -ErrorAction Ignore)) {
+            if (-not (Test-SzaFunction Get-BlockExternalOwnerAction)) {
                 $ownerHelper = Join-Path $harness 'spec_catalog\_block-external-owner.ps1'
                 if ([IO.File]::Exists($ownerHelper)) { . $ownerHelper }
             }
-            if ($null -ne (Get-Command Get-BlockExternalOwnerAction -ErrorAction Ignore)) {
+            if ((Test-SzaFunction Get-BlockExternalOwnerAction)) {
                 $misplacedExt = [Collections.Generic.List[string]]::new()
                 foreach ($id in @($snap.tickets.Keys)) {
                     if ([string]$snap.tickets[$id].status -cne 'BlockExternal') { continue }
@@ -443,6 +450,11 @@ function Invoke-PqDoctor {
         $q = Read-PqQueueFile @a
         if (@($q.bad).Count -gt 0) { & $emit "WARN queue - $(@($q.bad).Count) bad rows" }
         else { & $emit "PASS queue - $(@($q.rows).Count) rows, $(@($q.held).Count) held" }
+    }
+    # CANONR-0682: age of the newest snapshot and whole backup of every registered repository.
+    if ($null -ne $registry) {
+        . (Join-Path $PSScriptRoot 'safety-net.ps1')
+        foreach ($line in Get-PqSafetyNetLines $registry) { & $emit $line }
     }
     & $emit "pq doctor: $($repos.Count) repositories, $($counts.fails) FAIL, $($counts.warns) WARN"
     $code = if ($counts.fails -gt 0) { 1 } else { 0 }

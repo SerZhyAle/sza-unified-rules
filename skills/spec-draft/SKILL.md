@@ -5,19 +5,13 @@ description: 'Capture an idea or bug verbatim as a Draft in one or more project 
 
 # Spec draft - one task into a project's queue and the portfolio queue
 
-The owner gives a task or a problem for **any** project, from a session in that project or from any other. The
-skill turns it into a `Draft` ticket: the ledger row, the spec file with the owner's words in section 0, and a row
-at the end of the project's own ticket queue. The shared `pq` robot works the tickets of every registered, enabled
-project, so a ticket in that queue is what it picks up - and the report says plainly when it will not.
-The capture also refreshes the registered project's rows in `PORTFOLIO_QUEUE.md`; report any sync failure and
-the printed repair command. Status changes through the shared catalog refresh both projections automatically.
+Capture a task or problem for **any** project as a `Draft` ticket: ledger row, spec file with the owner's words
+verbatim in section 0, local ticket-queue row, and refreshed `PORTFOLIO_QUEUE.md` rows (report any sync failure
+and printed repair command).
 
-**Capture fidelity is the whole contract.** The owner's text goes into the spec exactly as written: original
-language, no rewriting, no summary, no `..` or `ё` clean-up (the house text style does not cover spec files).
-Pasted excerpts - a stack trace, a log, repro steps - are part of the text. Losing material defeats the skill.
-
-This skill captures and reports. It does **not** research, approve, plan or build the ticket (that is
-[spec-to-audit](../spec-to-audit/SKILL.md)), and it never starts `pq`.
+**Capture fidelity is the whole contract.** Copy the owner's text and pasted excerpts verbatim: original language,
+no rewriting, summary, or house-style clean-up. This skill only captures and reports - it never researches,
+approves, plans, builds ([spec-to-audit](../spec-to-audit/SKILL.md)), or starts `pq`.
 
 ## Usage
 
@@ -88,7 +82,7 @@ a command-line argument: quotes, newlines and encodings do not survive it.
 ## Step 3 - One call
 
 ```powershell
-pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin] [-AwaitApproval [-ApprovalSummary "<one-line summary>"]]
+pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-Verify stage] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin] [-AwaitApproval [-ApprovalSummary "<one-line summary>"]]
 ```
 
 Leave `-Project` out to use the current folder's project. Add `-WhatIf` first when you want only the dedup report.
@@ -148,7 +142,7 @@ If capture reports a missing child, file it separately and add its reference to 
 | --- | --- | --- |
 | 0 | the ticket exists | Step 4 |
 | 1 | the catalog refused, or the spec file could not be written | quote the message; do not retry blindly - a row without its file is named in it |
-| 2 | bad invocation, unknown project, a slug that ends in `-` or `_`, or a profile with no ledger | fix the argument; a profile with no ledger is a half-set-up flow - run [task-flow-init](../task-flow-init/SKILL.md) in that project (it never overwrites) - or leave that to the owner and write the ticket file by hand as `PLAN/<next id>_<slug>.md` from the canon's template, which the queue sync registers (TASK-FLOW rule 65). A profile with no `PLAN/TICKET_TEMPLATE.md` is no longer refused (S0098): the capture lays the ticket out from the canon's scaffold form and prints a line saying so |
+| 2 | bad invocation, unknown project, trailing `-`/`_` slug, or profiled repo with no ledger | fix argument; a profile with no ledger needs [task-flow-init](../task-flow-init/SKILL.md) (or write `PLAN/<next id>_<slug>.md` from canon template). Missing `PLAN/TICKET_TEMPLATE.md` falls back to the canon scaffold (S0098) |
 | 3 | the dedup query hit a **closed** ticket | the defect is already dealt with: name that ticket, create nothing; add `-AllowClosedDuplicate` only if the owner says it came back |
 
 An **open** ticket in the `dedup:` lines that already covers the problem is not an error: reference its id to the
@@ -185,6 +179,12 @@ gaps - is captured directly as an ordinary `Draft`, which the runner may take im
 strictly for explicit owner-requested innovation-analysis specifications or proposals that add/remove major product
 features or reverse a recorded owner decision, and `BlockQuestions` with `Q:`/`DO:` only when the ticket records an
 unresolved question or pre-implementation owner action.
+
+**Agent-proposed process rules (`-Project canon`):** name one metric the rule should move and delete at least as
+much text as it adds, removing replaced text in the same edit. Such proposals are accepted in one weekly
+consolidation round and reviewed after about 2,000 closed tickets (by count, never by date) for removal if the
+metric did not move. Machinery defects, data loss, money, safety, and the owner's own orders do not wait; for an
+owner-ordered rule, apply at once and report its size and target metric.
 
 ## Gates - what refuses
 

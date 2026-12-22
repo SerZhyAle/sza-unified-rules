@@ -26,7 +26,7 @@ tracked once.
 | Venue | Thread language | Anonymous HTTP behaviour | Monitoring mode | Reply authority |
 | --- | --- | --- | --- | --- |
 | **DEV.to** | `en` | Forem JSON API (`dev.to/api/articles/<user>/<slug>` and `/api/comments?a_id=<id>`) works publicly | Public API | **O** (owner only - DEV.to AI-assisted promo rules) |
-| **Hsoub I/O** | `ar` | Public HTML embeds Schema.org `commentCount` and Arabic moderation banner | Public HTTP | **A (attended Chrome)** for factual user replies; **O** for moderators/ambiguous |
+| **Hsoub I/O** | `ar` | Public HTML embeds Schema.org `commentCount` and Arabic moderation banner | Public HTTP | **O** for all replies (posting form forbids generated text, rule 3); detection only |
 | **Ru-Board** (`forum=5`) | `ru` | Anonymous GET returns HTTP 200 browser-check page (`Проверка браузера`, ~14 KB, no topic text) -> classified `needs-chrome` | Attended signed-in Chrome (`vika2014`) + Gmail fallback | **A (attended Chrome)** for factual user replies; **O** for moderators/ambiguous |
 | **4PDA** | `ru` | Anonymous GET returns HTTP 403 -> classified `needs-chrome` | Attended signed-in Chrome (`SZA`) + Gmail fallback | **A (attended Chrome)** for factual user replies; **O** for moderators/ambiguous |
 | **Reddit** | per subreddit (`en`, `uk`, `fr`, `es`, `en-IN`) | Plain GET returns 403/429 or an anonymous JS challenge shell (`Reddit`, no `<shreddit-post`) -> classified `not-checked` | Plain public HTTP GET + Gmail fallback; never bypassed or automated | **O** (owner only - browser tool refuses `reddit.com`) |
@@ -60,9 +60,9 @@ tracked once.
 
 When the watcher detects new comments or moderation state changes, it routes each item:
 
-- `auto-reply-attended-chrome` (**A**, attended signed-in Chrome only): factual user questions on **Ru-Board**, **4PDA**,
-  or **Hsoub I/O**. Headless `pq` passes detect and write triage drafts (`-DraftDir`), never post.
-- `draft-for-owner` (**O**): any comment on **Reddit** or **DEV.to**.
+- `auto-reply-attended-chrome` (**A**, attended signed-in Chrome only): factual user questions on **Ru-Board**
+  or **4PDA**. Headless `pq` passes detect and write triage drafts (`-DraftDir`), never post.
+- `draft-for-owner` (**O**): any comment on **Reddit**, **DEV.to** or **Hsoub I/O**.
 - `escalate-owner` (**O**): any message to or from a **moderator**, any moderation state change, or any **ambiguous or
   disputed** question on any venue.
 

@@ -100,8 +100,7 @@ own tree instead of relying on a branch-CI green that no longer covers them. The
 free at any time (owner order of 2026-12-16): driving STAGING, an emulator or a connected device to check the
 change needs no named run; the full device pass stays a release step. §1 still holds: report what ran with its exit code; anything not named was not run. A ticket's audit records each slow rung it skipped as a `RELEASE` item naming the command the release
 will run; such an item does not hold the ticket open, and the release's full build and full suite are what
-discharge it. The owner ordered it on 2026-10-28 in the canon repo, again on 2026-10-29 in
-Streams_Player, and the same day for the whole portfolio with the 5 s line, after minute-long suites and full
+discharge it. The owner ordered it for the whole portfolio on 2026-10-29, after minute-long suites and full
 builds were re-run after every small edit while the owner waited.
 
 - **Every test and gate is classed by its measured wall time: *fast* (5 s or less) or *release* (above
@@ -126,10 +125,14 @@ empty or absent key is a declared absence - the pass says so in its note instead
 a command. A failure is fixed inside the pass, or written into the ticket and left as a release item;
 and nothing else is permitted: no second run, no full build, no test suite - this exception adds one
 rung, it does not reopen the ladder. Attended sessions and owner-driven runs stay on the 5 s line
-unchanged. The reason is the line's own scope: the 5 s ceiling protects the owner's waiting time, and
-nobody waits on a robot - measured across the portfolio's unattended passes, 45 of 89 closing passes
-with source edits handed over code nobody had compiled, and the owner's own build was the first thing
-that caught the missing import and the undefined key.
+unchanged. The reason: the 5 s ceiling protects the owner's waiting time, and nobody waits on a robot -
+45 of 89 measured closing passes with source edits handed over code nobody had compiled.
+
+**In a Go repository that one command may also run the tests of the changed Go files (owner decision, 2026-12-22).**
+Still one run of the declared command, unattended passes only. The command picks the tests: a changed test file's own, and
+those of the test file named after a changed source file - never a whole suite. It stops them after 60 s or less per module;
+unfinished tests are named and become a `RELEASE` item, and a failed test is handled like a compile error. Other languages
+stay compile-only. The reason: a FileDO command refused every call for two days while it compiled cleanly.
 
 **Standing named runs (owner decision, 2026-12-11).** A standing named run that the owner explicitly approves for
 cross-device or multi-program scenarios (for example, an exchange lab run driven with the
@@ -145,7 +148,8 @@ release-tier test suites between releases and file a `Draft` ticket when red. Fo
 (1) interactive/attended sessions, hooks, push CI, and ordinary ticket edits remain under the 5 s between-releases
 ceiling; (2) the S0040 unattended single `compileCheck` exception stays unchanged; (3) nightly runs stay strictly on the
 build side of the billable wall (no tagging, releasing, or publishing); and (4) nightly runs execute in an isolated
-clean clone/copy or under advisory locks so they never collide with robots editing a shared working tree.
+copy or under advisory locks so they never collide with robots editing a shared working tree. Between releases a
+night run tests a copy of the files on disk; a clone of the last commit counts only when the tree is clean.
 
 ## 3. Test tiers
 

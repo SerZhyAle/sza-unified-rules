@@ -45,6 +45,89 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
     return [pscustomobject]@{ generatedAt = (Get-RlNow); repos = [object[]]$rows.ToArray() }
 }
 
+function Get-PqShipFigures {
+    # TASK-FLOW 0.79 item D: unshipped work, the share of the window that went to shipped tickets, and why the
+    # window's new tickets exist. Read only; a repository with no shipment record says so instead of showing zeros.
+    param($Registry, $Runs, [datetime]$Since)
+    $result = [ordered]@{ repos = [ordered]@{}; total = $null }
+    $total = [ordered]@{ unshipped = 0; passes = 0; shippedPasses = 0; costUsd = 0.0; shippedCostUsd = 0.0 }
+    $sinceDay = $Since.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    $byRepo = @{}
+    foreach ($run in @($Runs)) {
+        $key = [string](Get-PqValue $run 'repo' '')
+        if (-not $byRepo.ContainsKey($key)) { $byRepo[$key] = [Collections.Generic.List[object]]::new() }
+        $byRepo[$key].Add($run)
+    }
+    foreach ($repo in @($Registry.repos)) {
+        $key = [string]$repo.key
+        try {
+            $paths = Get-PqRepoPaths -RepoPath ([string]$repo.path)
+            $shipped = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $kinds = [ordered]@{}
+            $records = $false
+            $unshipped = 0; $oldest = ''
+            foreach ($path in @($paths.Ledger, $paths.Archive)) {
+                if (-not [IO.File]::Exists($path)) { continue }
+                $live = $path -ceq $paths.Ledger
+                $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                try { $text = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8).ReadToEnd() } finally { $stream.Dispose() }
+                foreach ($line in $text.TrimStart([char]0xFEFF).Split("`n")) {
+                    if (-not $line.Trim()) { continue }
+                    try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
+                    $shipments = @(Get-PqValue $row 'shipments' @() | Where-Object { $null -ne $_ })
+                    $has = $shipments.Count -gt 0
+                    $inWindow = @($shipments | Where-Object { [string]::CompareOrdinal([string](Get-PqValue $_ 'date' ''), $sinceDay) -ge 0 }).Count -gt 0
+                    if ($has) { $records = $true }
+                    if ($inWindow) {
+                        foreach ($id in @(Get-PqValue $row 'id' '') + @(Get-PqValue $row 'formerIds' @())) { if ($id) { [void]$shipped.Add([string]$id) } }
+                    }
+                    if (-not $has -and $live -and [string](Get-PqValue $row 'status' '') -ceq 'Implemented') {
+                        $unshipped++
+                        $updated = [string](Get-PqValue $row 'updated' '')
+                        if ($updated.Length -ge 10 -and (-not $oldest -or [string]::CompareOrdinal($updated.Substring(0, 10), $oldest) -lt 0)) { $oldest = $updated.Substring(0, 10) }
+                    }
+                    if ([string]::CompareOrdinal([string](Get-PqValue $row 'created' ''), $sinceDay) -ge 0) {
+                        $kind = [string](Get-PqValue $row 'kind' '')
+                        if ($kind -cnotin 'split', 'finding', 'walk', 'owner', 'campaign') { $kind = 'not recorded' }
+                        $kinds[$kind] = 1 + [int]$kinds[$kind]
+                    }
+                }
+            }
+            $f = [ordered]@{ records = $records; unshipped = $unshipped; oldest = $oldest; passes = 0; shippedPasses = 0; costUsd = 0.0; shippedCostUsd = 0.0; kinds = $kinds }
+            foreach ($run in @($byRepo[$key] | Where-Object { $null -ne $_ })) {
+                $cost = [double](Get-PqValue $run 'costUsd' 0)
+                $f.passes++; $f.costUsd += $cost
+                if ($shipped.Contains([string](Get-PqValue $run 'id' ''))) { $f.shippedPasses++; $f.shippedCostUsd += $cost }
+            }
+            foreach ($field in @($total.Keys)) { $total[$field] += $f[$field] }
+            $result.repos[$key] = $f
+        }
+        catch { $result.repos[$key] = [ordered]@{ error = $_.Exception.Message } }
+    }
+    $result.total = $total
+    return $result
+}
+
+function Format-PqShipLines($Ship) {
+    $pct = { param($part, $whole) if ($whole -gt 0) { '{0:0}%' -f (100.0 * $part / $whole) } else { 'n/a' } }
+    $line = { param($name, $f) '  {0,-18} unshipped {1}{2}; to shipped tickets: {3} of {4} passes ({5}), {6} of dollars' -f $name, $f.unshipped,
+        $(if ($f['oldest']) { " (oldest $($f['oldest']))" } else { '' }), $f.shippedPasses, $f.passes, (& $pct $f.shippedPasses $f.passes), (& $pct $f.shippedCostUsd $f.costUsd) }
+    'shipping (unshipped: Implemented rows with no shipment record; shares: tickets shipped within this window):'
+    foreach ($k in $Ship.repos.Keys) {
+        $f = $Ship.repos[$k]
+        if ($f.Contains('error')) { "  {0,-18} not available ({1})" -f $k, $f.error }
+        elseif (-not $f.records) { "  {0,-18} no shipment records" -f $k }
+        else { & $line $k $f }
+    }
+    & $line 'total' $Ship.total
+    'new tickets by kind:'
+    foreach ($k in $Ship.repos.Keys) {
+        $kinds = Get-PqValue $Ship.repos[$k] 'kinds' $null
+        if ($null -eq $kinds -or $kinds.Count -eq 0) { continue }
+        "  {0,-18} {1}" -f $k, (@($kinds.Keys | ForEach-Object { "$_ $($kinds[$_])" }) -join ', ')
+    }
+}
+
 function Get-PqClosedUnbuilt {
     # Closed without a build, per registered repository (S0135, TASK-FLOW 0.36), counted and never asked of a pass.
     # -Releases: Get-PqReleases' result. -Tickets and -Skipped: rows and skipped of Get-PqInboxRows ("<key> - <why>").

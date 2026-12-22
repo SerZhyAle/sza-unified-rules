@@ -439,11 +439,9 @@ try {
         Assert-That ($mdVb -match 'Me\.splitRightMonitor\.Size\s*=\s*New Size\(699,\s*560\)' -and
                      $mdVb -match 'Me\.splitRightMonitor\.SplitterDistance\s*=\s*160') `
             'MainForm.Designer.vb must set splitRightMonitor.Size before EndInit and SplitterDistance <= 180'
-        Assert-That ($mdVb.Contains('Friend pnlLeftHeader As FlowLayoutPanel') -and
-                     $mdVb.Contains('Me.pnlLeftHeader = New FlowLayoutPanel()') -and
-                     $mdVb.Contains('Me.pnlLeftHeader.AutoSize = True') -and
-                     $mdVb.Contains('Me.pnlLeftHeader.WrapContents = True')) `
-            'pnlLeftHeader must be a wrapping AutoSize FlowLayoutPanel'
+        Assert-That ($mdVb.Contains('Friend btnQueueMenu As Button') -and
+                     -not $mdVb.Contains('pnlLeftHeader')) `
+            'the queue-file commands must sit behind the Queue menu of the steer row, with no second header row'
         Assert-That ($mdVb.Contains('Friend pnlSteer As FlowLayoutPanel') -and
                      $mdVb.Contains('Me.pnlSteer = New FlowLayoutPanel()') -and
                      $mdVb.Contains('Me.pnlSteer.AutoSize = True') -and
@@ -452,7 +450,7 @@ try {
         foreach ($btn in @('btnArrange', 'btnDryRun', 'btnOpenQueue')) {
             Assert-That (-not $mdVb.Contains("Me.$btn.Dock = DockStyle.Right")) "Me.$btn must not use DockStyle.Right inside FlowLayoutPanel"
         }
-        foreach ($ctrl in @('lblSteer', 'txtSteer', 'btnPin', 'btnRunNow', 'btnHold', 'btnRelease', 'btnUp', 'btnDown')) {
+        foreach ($ctrl in @('txtSteer', 'btnPin', 'btnRunNow', 'btnHold', 'btnRelease', 'btnUp', 'btnDown')) {
             Assert-That ($mdVb -notmatch "Me\.$ctrl\.Location\s*=\s*New Point\(") "Me.$ctrl must not use fixed pixel Location inside FlowLayoutPanel"
         }
 

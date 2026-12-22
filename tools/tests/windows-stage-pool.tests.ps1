@@ -7,7 +7,8 @@
     scratch folder and answer per host alias. Portfolio root, user profile and project are scratch folders.
     Cases: 1 pool auto-claims a free stage and exits 3 when all are held; 2 session affinity keeps run, shot and
     release on the held stage; 3 explicit -Stage selects one stage and refuses an unknown name; 4 multi-stage check
-    probes every stage and returns 0/1/2.
+    probes every stage and returns 0/1/2; 5 two -Holder labels of one session take separate stages, a third is refused
+    (exit 3 naming a holder), release drops only the caller's stage and a bad label exits 2 before any stage call.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -33,7 +34,7 @@ $seen = Join-Path $scratch 'seen'
 New-Item -ItemType Directory -Path $portfolio, $profileDir, $project, $fake, $seen | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
 $names = 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_STAGE_SSH', 'SZA_STAGE_SCP',
-    'SZA_STAGE_CONFIG', 'SZA_STAGE_HYPERV', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN', 'FILEDO_CLI_DISABLE'
+    'SZA_STAGE_CONFIG', 'SZA_STAGE_HYPERV', 'STAGE_STUB_FAKE', 'STAGE_STUB_SEEN', 'FILEDO_CLI_DISABLE', 'SZA_DEVICE_HOLDER'
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 
@@ -117,6 +118,7 @@ try {
     $env:STAGE_STUB_SEEN = $seen
     $env:SZA_STAGE_CONFIG = $null
     $env:SZA_STAGE_HYPERV = $null
+    $env:SZA_DEVICE_HOLDER = $null
     $env:FILEDO_CLI_DISABLE = '1'
     $env:SZA_STAGE_SSH = Join-Path $scratch 'ssh-stub.ps1'
     $env:SZA_STAGE_SCP = Join-Path $scratch 'scp-stub.ps1'
@@ -195,6 +197,27 @@ try {
         Set-HostControl -HostAlias 'stub2' -Unreachable $true
         $r = Invoke-Tool -Verb check -Arguments @{}
         Assert-That ($r.Code -eq 2 -and $r.Text -like '*no stage is reachable*') "check 2: $($r.Code) $($r.Text)"
+    }
+    Run-Case '5. two holders of one session take separate stages; release drops only the caller''s' {
+        Set-Control
+        $env:SZA_AGENT_ID = 'sess-A'
+        $held = $job + @{ Hold = $true }
+        $r = Invoke-Tool -Verb run -Arguments ($held + @{ Holder = 'agent-a' })
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*[stub1]*') "agent-a takes stub1: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb run -Arguments ($held + @{ Holder = 'agent-b' })
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*[stub2]*') "agent-b takes stub2: $($r.Code) $($r.Text)"
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments ($held + @{ Holder = 'agent-c' })
+        Assert-That ($r.Code -eq 3 -and $r.Text -like "*holder 'agent-a'*" -and (Get-CallCount) -eq 0) "third holder: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb release -Arguments @{ Holder = 'agent-b'; Stage = 'stub1' }
+        Assert-That ($r.Code -eq 4 -and (Test-Path -LiteralPath $lease1)) "release of a sibling's stage: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb release -Arguments @{ Holder = 'agent-b' }
+        Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $lease2) -and (Test-Path -LiteralPath $lease1)) "release of agent-b: $($r.Code) $($r.Text)"
+        Set-Control
+        $r = Invoke-Tool -Verb release -Arguments @{ Holder = 'a b' }
+        Assert-That ($r.Code -eq 2 -and (Get-CallCount) -eq 0) "bad label: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb release -Arguments @{ Holder = 'agent-a' }
+        Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $lease1)) "release of agent-a: $($r.Code) $($r.Text)"
     }
 }
 finally {
