@@ -49,7 +49,7 @@ $catalog = Get-CatalogPath
 if (-not (Test-Path $catalog)) { Write-Error "Not found: $catalog" -ErrorAction Continue; exit 2 }
 
 $rows = [System.Collections.Generic.List[object]]::new()
-foreach ($line in @(Get-FileDoTextLines -Path $catalog)) {
+foreach ($line in @(Get-SzaFileDoTextLines -Path $catalog)) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     try { $rec = $line | ConvertFrom-Json } catch { continue }
     if ($rec.status -ne 'BlockNeedUserTest') { continue }

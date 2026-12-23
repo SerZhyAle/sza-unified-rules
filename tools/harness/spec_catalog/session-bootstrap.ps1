@@ -95,7 +95,7 @@ $ErrorActionPreference = 'Stop'
 
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -189,13 +189,13 @@ function Invoke-ComponentBounded {
         $proc = Start-Process -FilePath $pwshExe -PassThru -NoNewWindow `
             -ArgumentList (@('-NoProfile', '-File', $Path) + $Arguments) `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-        if (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutSec}s") {
+        if (Wait-SzaFileDoPid -ProcessId $proc.Id -Timeout "${TimeoutSec}s") {
             # Allow redirected output files to finish flushing after PID exit.
             [void]$proc.WaitForExit(2000)
             $parts = New-Object System.Collections.Generic.List[string]
             foreach ($tmpOut in @($outFile, $errFile)) {
                 if ([IO.File]::Exists($tmpOut)) {
-                    try { [void]$parts.Add((Get-FileDoText -Path $tmpOut -PreserveEol)) } catch { }
+                    try { [void]$parts.Add((Get-SzaFileDoText -Path $tmpOut -PreserveEol)) } catch { }
                 }
             }
             $text = ($parts -join "`n").Trim()
@@ -210,8 +210,8 @@ function Invoke-ComponentBounded {
         }
     }
     finally {
-        Remove-FileDoItem -Path $outFile -Permanent -NoUndo -IgnoreErrors
-        Remove-FileDoItem -Path $errFile -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $outFile -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $errFile -Permanent -NoUndo -IgnoreErrors
     }
 }
 

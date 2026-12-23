@@ -23,13 +23,13 @@ if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
 
 function Get-ManifestUrls([string]$Dir) {
     $rows = [System.Collections.Generic.List[object]]::new()
-    $allFiles = if (Test-Path -LiteralPath 'function:Get-FileDoChildFiles') {
-        @(Get-FileDoChildFiles -Path $Dir)
+    $allFiles = if (Test-Path -LiteralPath 'function:Get-SzaFileDoChildFiles') {
+        @(Get-SzaFileDoChildFiles -Path $Dir)
     } else {
         @(Get-ChildItem -LiteralPath $Dir -File)
     }
     foreach ($file in $allFiles | Where-Object { $_.Extension -in '.yaml', '.yml' }) {
-        $lines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $file.FullName } else { Get-Content -LiteralPath $file.FullName }
+        $lines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $file.FullName } else { Get-Content -LiteralPath $file.FullName }
         foreach ($line in $lines) {
             if ($line -match '^\s*-?\s*([A-Za-z]*Url)\s*:\s*(\S.*?)\s*$') {
                 $value = $Matches[2].Trim('"', "'")

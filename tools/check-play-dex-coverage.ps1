@@ -81,7 +81,7 @@ foreach ($b in $tokens) {
         $files.Add((Resolve-Path -LiteralPath $b).Path)
     }
     elseif (Test-Path -LiteralPath $b -PathType Container) {
-        $found = @(Get-FileDoChildFiles -Path (Resolve-Path -LiteralPath $b).Path -Filter '*.aab' -IncludeHidden | ForEach-Object FullName | Sort-Object)
+        $found = @(Get-SzaFileDoChildFiles -Path (Resolve-Path -LiteralPath $b).Path -Filter '*.aab' -IncludeHidden | ForEach-Object FullName | Sort-Object)
         if ($found.Count -eq 0) {
             Write-Error "check-play-dex-coverage: no .aab file in $b" -ErrorAction Continue
             exit 2
@@ -104,7 +104,7 @@ function Read-Bundle {
     $r = @{ Ok = $false; Why = ''; Code = 0L; Report = 'missing'; Cov = $null }
     $report = 'BUNDLE-METADATA/com.android.tools/r8.json'
     try {
-        $entries = @(Get-FileDoZipEntry -Path $Path)
+        $entries = @(Get-SzaFileDoZipEntry -Path $Path)
     }
     catch {
         $r.Why = 'not a readable zip (' + $_.Exception.Message + ')'
@@ -117,7 +117,7 @@ function Read-Bundle {
         $r.Ok = $true
         if (-not ($entries | Where-Object { $_.Name -ceq $report })) { return $r }
         $r.Report = 'unreadable'
-        $json = Get-FileDoZipEntryText -Path $Path -Entry $report -Listed $entries | ConvertFrom-Json
+        $json = Get-SzaFileDoZipEntryText -Path $Path -Entry $report -Listed $entries | ConvertFrom-Json
         $stats = $json.PSObject.Properties['stats']
         if ($null -eq $stats -or $null -eq $stats.Value) { return $r }
         $cov = [ordered]@{}

@@ -22,7 +22,10 @@ What it allows (load-bearing):
   - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host).
   - Read-only / search / VCS / formatting commands (`git`, `rg`, `grep`, `echo`, `cat`, etc.).
   - Checked-in test suites under `tools/tests/` or `hooks/tests/` and normal builds without `-SelfTest`.
-  - Heredoc bodies (stripped before scanning).
+  - A console self-test: a readable .ps1 file (pwsh/powershell -File, or a direct path) that names no
+    window toolkit and starts no window program (CANONR-0806).
+  - Heredoc bodies (stripped before scanning), and PowerShell literal here-string bodies of a command that
+    only writes files and starts nothing (CANONR-0806).
   - Explicit escape hatches: `SZA_HOOKS_OFF=1` or `SZA_ALLOW_HOST_GUI=1`.
 
 Contract:
@@ -53,7 +56,7 @@ if ($script:HasFileDoCli) { . $fdCli }
 function Get-HookFileLength([string]$Path) {
     if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
-        $info = Get-FileDoFileInfo -Path $Path
+        $info = Get-SzaFileDoFileInfo -Path $Path
         if ($null -eq $info) { return -1L }
         return [long]$info.SizeBytes
     }
@@ -63,7 +66,7 @@ function Get-HookFileLength([string]$Path) {
 function Read-HookText([string]$Path) {
     if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
-        return (Get-FileDoText -Path $Path -PreserveEol)
+        return (Get-SzaFileDoText -Path $Path -PreserveEol)
     }
     return [IO.File]::ReadAllText($Path)
 }
@@ -84,6 +87,17 @@ function Remove-HeredocBodies([string]$text) {
         }
     }
     return ($out -join "`n")
+}
+
+# A literal here-string is data only when the rest of the command writes a file and can run nothing; in any
+# other case the body stays in the scan.
+function Remove-WrittenHereStrings([string]$text) {
+    $re = "(?ms)@'[ \t]*\r?$\n(?:.*?\n)??'@"
+    if ($text -notmatch $re) { return $text }
+    $rest = [regex]::Replace($text, $re, "''")
+    if ($rest -notmatch '(?i)\b(?:Set-Content|Add-Content|Out-File|WriteAllText|AppendAllText)\b') { return $text }
+    if ($rest -match '(?i)\b(?:pwsh|powershell|iex|Invoke-Expression|Invoke-Command|icm|Start-Process|saps|Start-Job|ScriptBlock|python|py|node|cmd|bash|sh)\b|&\s*[\$\(\{''"]|(?:^|[\s;|])\.\s+\S|\.(?:ps1|cmd|bat)\b') { return $text }
+    return $rest
 }
 
 function Split-UnquotedSegments([string]$text) {
@@ -138,7 +152,7 @@ catch {
 
 if ([string]::IsNullOrWhiteSpace($cmd)) { Allow }
 
-$scanned = Remove-HeredocBodies $cmd
+$scanned = Remove-WrittenHereStrings (Remove-HeredocBodies $cmd)
 $prefixTokens = @('sudo', 'time', 'nice', 'command', 'env', 'builtin', 'exec', '\', '&', '.')
 $readOnlyHeads = @(
     'git', 'rg', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls',
@@ -173,6 +187,32 @@ function Test-ConsolePythonSelfTest([string]$segment, [string]$dir) {
         if ($len -lt 0 -or $len -gt 524288) { return $false }
         $body = [regex]::Replace((Read-HookText $path), '(?m)^\s*#.*$', '')
         return ($body -notmatch $rePythonGuiBody)
+    }
+    catch { return $false }
+}
+
+# What makes a PowerShell script more than a console self-test: a window toolkit, a window program, or a
+# GUI self-test flag handed on to another program. A launcher counts only where a statement can start, so a
+# quoted sample of one (a classifier's test data) does not.
+$rePsWindowBody = '(?i)(?:PresentationFramework|PresentationCore|WindowsBase|System\.Windows\.(?!Input\b)|\buser32\b|\.\s*ShowDialog\s*\(|Application\]::Run\s*\(|MessageBox\]::Show\s*\(|-ComObject\b|\[[^\]]*SelfTest[^\]]*\]::\w+\s*\(|--self-?test|(?m:(?:^|[;{|=&]|\$\()[ \t]*(?:Start-Process|saps|Invoke-Item|ii|mshta|notepad|explorer)(?:\.exe)?(?=\s|$)))'
+
+# A console self-test: a readable .ps1 that opens no window (CANONR-0806). -Command, a missing or oversized
+# file, or a flag before the script stays refused.
+function Test-ConsolePowerShellSelfTest([string]$segment, [string]$dir) {
+    $m = [regex]::Match($segment, '(?i)^(?:(?:[^\s"'']*[\\/])?(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?:NoProfile|NonInteractive|NoLogo|nop|(?:ExecutionPolicy|ep)\s+\w+))*\s+-(?:File|f)\s+)?(?:"([^"]+\.ps1)"|''([^'']+\.ps1)''|([^\s"''-][^\s"'']*\.ps1))(?=\s|$)')
+    if (-not $m.Success) { return $false }
+    try {
+        $path = ConvertFrom-MsysPath (@($m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value | Where-Object { $_ })[0])
+        if (-not [IO.Path]::IsPathRooted($path)) {
+            if (-not $dir) { return $false }
+            $path = [IO.Path]::GetFullPath($path, (ConvertFrom-MsysPath $dir))
+        }
+        if (-not [IO.File]::Exists($path)) { return $false }
+        $len = Get-HookFileLength $path
+        if ($len -lt 0 -or $len -gt 524288) { return $false }
+        $body = [regex]::Replace((Read-HookText $path), '(?s)<#.*?#>', '')
+        $body = [regex]::Replace($body, '(?m)^\s*#.*$', '')
+        return ($body -notmatch $rePsWindowBody)
     }
     catch { return $false }
 }
@@ -220,7 +260,8 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
     if ($s -match '(?i)(?:^|[\s"''])[^\s"'']*windows-stage\.ps1(?:[\s"'']|$)') { continue }
 
     # Check 1: direct --selftest / -SelfTest / /selftest flag on the host.
-    if ($s -match $reSelfTestFlag -and -not (Test-ConsolePythonSelfTest ($tokens[$i..($tokens.Count - 1)] -join ' ') $runDir)) {
+    $invocation = $tokens[$i..($tokens.Count - 1)] -join ' '
+    if ($s -match $reSelfTestFlag -and -not (Test-ConsolePythonSelfTest $invocation $runDir) -and -not (Test-ConsolePowerShellSelfTest $invocation $runDir)) {
         Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running GUI --selftest / -SelfTest directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
     }
 

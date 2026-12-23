@@ -42,7 +42,7 @@
     Exit codes: none of its own. Dot-sourcing defines the functions and returns.
 #>
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoText')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot 'filedo-cli.ps1')
 }
 
@@ -90,7 +90,7 @@ function Write-SzaToolFailureRecord {
     try {
         $path = Get-SzaToolFailureJournalPath
         $directory = Split-Path -Parent $path
-        New-FileDoDirectory -Path $directory -Permanent
+        New-SzaFileDoDirectory -Path $directory -Permanent
 
         $tail = if ($OutputTail) { $OutputTail } else { '' }
         if ($tail.Length -gt $maxOutputChars) {
@@ -114,10 +114,10 @@ function Write-SzaToolFailureRecord {
             (($record | ConvertTo-Json -Compress) + [Environment]::NewLine)
         )
 
-        $lines = @(Get-FileDoTextLines -Path $path)
+        $lines = @(Get-SzaFileDoTextLines -Path $path)
         if ($lines.Length -gt $maxRows) {
             $trimmed = $lines[($lines.Length - $maxRows)..($lines.Length - 1)]
-            Set-FileDoText -Path $path -Content (($trimmed -join [Environment]::NewLine) + [Environment]::NewLine) -Replace
+            Set-SzaFileDoText -Path $path -Content (($trimmed -join [Environment]::NewLine) + [Environment]::NewLine) -Replace
         }
     }
     catch {

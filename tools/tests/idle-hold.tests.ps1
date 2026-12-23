@@ -91,7 +91,7 @@ try {
         $runner = Get-Content -LiteralPath (Join-Path $root 'batch\run-spec-queue.ps1') -Raw
         Assert-That ($pre -match 'Test-IdleRunHeld -Id \(\[string\]\$cand\.id\) -SpecPath \$idleSpecPath') 'the picker does not ask Test-IdleRunHeld'
         Assert-That ($lib -match 'Test-IdleRunHeld -Id \(\[string\] \$series\.Id\) -SpecPath \$specPath') 'the marker does not ask Test-IdleRunHeld'
-        Assert-That ($links -match '(?:SetLastWriteTimeUtc\(\$Path, \$stamp\)|Set-FileDoFileTime -Path \$Path -LastWriteTimeUtc \$stamp)') 'the back-link writer does not keep the file time'
+        Assert-That ($links -match '(?:SetLastWriteTimeUtc\(\$Path, \$stamp\)|Set-(?:Sza)?FileDoFileTime -Path \$Path -LastWriteTimeUtc \$stamp)') 'the back-link writer does not keep the file time'
         Assert-That ($pre -notmatch 'held until the status moves;' -and $runner -notmatch 'pass it over until the status moves\.') 'a message still says only a status move ends the hold'
     }
     Run-Case '7. the panel''s copy of the walk lifts the hold with the same grace (read as text; the panel is built at a release)' {

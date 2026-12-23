@@ -124,7 +124,7 @@ function New-AndroidStateJournal {
 function Read-AndroidStateJournal {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $raw = Get-FileDoText -Path $Path
+    $raw = Get-SzaFileDoText -Path $Path
     $doc = $raw | ConvertFrom-Json -AsHashtable
     if (-not $doc.Contains('entries')) { $doc['entries'] = [ordered]@{} }
     if (-not $doc.Contains('pushedFiles')) { $doc['pushedFiles'] = @() }
@@ -138,8 +138,8 @@ function Write-AndroidStateJournal {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Journal
     )
     $dir = Split-Path -Parent $Path
-    if ($dir) { New-FileDoDirectory -Path $dir -Permanent }
-    Set-FileDoText -Path $Path -Content (($Journal | ConvertTo-Json -Depth 8) + [Environment]::NewLine) -Replace
+    if ($dir) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    Set-SzaFileDoText -Path $Path -Content (($Journal | ConvertTo-Json -Depth 8) + [Environment]::NewLine) -Replace
 }
 
 function Add-AndroidStateOriginal {
@@ -312,7 +312,7 @@ function Read-AndroidStepCursor {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return @{ runStart = ''; lastStep = '' } }
     try {
-        $doc = (Get-FileDoText -Path $Path) | ConvertFrom-Json
+        $doc = (Get-SzaFileDoText -Path $Path) | ConvertFrom-Json
         return @{
             runStart = [string]$doc.runStart
             lastStep = [string]$doc.lastStep
@@ -330,6 +330,6 @@ function Write-AndroidStepCursor {
         [AllowEmptyString()][string]$LastStep = ''
     )
     $dir = Split-Path -Parent $Path
-    if ($dir) { New-FileDoDirectory -Path $dir -Permanent }
-    Set-FileDoText -Path $Path -Content (([ordered]@{ runStart = $RunStart; lastStep = $LastStep; updated = (Get-Date).ToString('o') } | ConvertTo-Json -Compress) + [Environment]::NewLine) -Replace
+    if ($dir) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    Set-SzaFileDoText -Path $Path -Content (([ordered]@{ runStart = $RunStart; lastStep = $LastStep; updated = (Get-Date).ToString('o') } | ConvertTo-Json -Compress) + [Environment]::NewLine) -Replace
 }

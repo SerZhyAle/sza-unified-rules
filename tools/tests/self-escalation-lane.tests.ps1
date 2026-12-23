@@ -3,7 +3,7 @@
     Fast cases of TASK-FLOW 0.73 section 49 item A (CANONR-0619): active launch lane context and brief prompt
     injection across providers. Pure functions of batch/_pass-bookkeeping.ps1 (Get-PassLaneLine, Add-PassLanePrompt)
     and portfolio/lib/agents.ps1 (Get-PqPickLaunch routeMax, agy audit-cap, fallback ceilings), Invoke-PqPassChild
-    env var wiring (export and inherited-value removal), and run-spec-queue.ps1 standalone fallback and prompt/system
+    env var wiring (export and inherited-value removal) and console encoding (UTF-8 kept over a FileDO call), and run-spec-queue.ps1 standalone fallback and prompt/system
     prompt wiring. Uses a throwaway scratch directory; no external CLI. Exit 0 on success, 1 on any failure.
 #>
 $ErrorActionPreference = 'Stop'
@@ -155,6 +155,21 @@ exit 0
     Assert-True ([string]::IsNullOrEmpty([string]$j2.routeMax)) 'Invoke-PqPassChild removes inherited SZA_PQ_ROUTE_MAX when unset'
     Assert-True ([string]::IsNullOrEmpty([string]$j2.agentCeiling)) 'Invoke-PqPassChild removes inherited SZA_PQ_AGENT_CEILING when unset'
     Assert-True ([string]::IsNullOrEmpty([string]$j2.ticketGrade)) 'Invoke-PqPassChild removes inherited SZA_PQ_TICKET_GRADE when unset'
+
+    # --- 4b. A FileDO call of the wait loop leaves the shared console in UTF-8 while the pass runs ---------------
+    $savedEncoding = [Console]::OutputEncoding
+    try {
+        [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
+        [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(866)
+        $script:cpDuringPass = 0
+        $r3 = Invoke-PqPassChild -Script $probeScript -RepoPath $repo -TicketId 'T0001' -PermissionMode 'bypassPermissions' -OnStarted {
+            $null = Invoke-SzaFileDoExe -Exe $env:ComSpec -Arguments @('/c', 'ver')
+            $script:cpDuringPass = [Console]::OutputEncoding.CodePage
+        }
+        Assert-Equal $r3.code 0 'Invoke-PqPassChild probe (cp866 console) exits 0'
+        Assert-Equal $script:cpDuringPass 65001 'a FileDO call during the pass keeps the console in UTF-8'
+    }
+    finally { [Console]::OutputEncoding = $savedEncoding }
 
     # --- 5. run-spec-queue.ps1 standalone fallback and wiring ---------------------------------------------------
     $runnerText = Get-Content -LiteralPath (Join-Path $harness 'batch/run-spec-queue.ps1') -Raw

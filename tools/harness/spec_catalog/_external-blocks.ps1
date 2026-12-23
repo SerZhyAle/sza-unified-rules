@@ -12,7 +12,7 @@
 #>
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 . (Join-Path $PSScriptRoot '..\releases\_lib.ps1')
@@ -609,7 +609,7 @@ function Invoke-ExtBlockProbe {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
                     -Reason "stub file '$stubFile' does not exist")
         }
-        $stubMap = ConvertFrom-RlJson (Get-FileDoText -Path $stubFile)
+        $stubMap = ConvertFrom-RlJson (Get-SzaFileDoText -Path $stubFile)
         $stub = Get-ExtProp $stubMap ([string]$Target.key)
         if ($null -eq $stub) {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
@@ -733,7 +733,7 @@ function Add-ExtBlockSpecNote {
         catch [Threading.AbandonedMutexException] { $acquired = $true }
         if (-not $acquired) { throw "Timed out waiting to write external block note to $File." }
 
-        $exact = Get-FileDoTextExact -Path $full
+        $exact = Get-SzaFileDoTextExact -Path $full
         $bom = [bool]$exact.HasBom
         $text = [string]$exact.Text
         $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
@@ -783,7 +783,7 @@ function Add-ExtBlockSpecNote {
             $outBytes = [Text.UTF8Encoding]::new($true).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($newText)
             [IO.File]::WriteAllBytes($tmp, [byte[]]$outBytes)
         } else {
-            Set-FileDoText -Path $tmp -Content $newText -Replace
+            Set-SzaFileDoText -Path $tmp -Content $newText -Replace
         }
         if (Test-SzaFunction Move-ReplaceFile) {
             Move-ReplaceFile -Source $tmp -Destination $full

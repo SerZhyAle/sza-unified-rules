@@ -51,7 +51,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'lib/registry.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Stop-Publish([int] $Code, [string] $Name, [string] $Message) {
     [Console]::Error.WriteLine("publish-projects: ${Name}: $Message")
@@ -88,18 +88,18 @@ $doc = [ordered]@{
 
 foreach ($dir in @('', 'new', 'processing', 'done', 'failed')) {
     $p = if ($dir) { Join-Path $InboxRoot $dir } else { $InboxRoot }
-    if (-not [IO.Directory]::Exists($p)) { New-FileDoDirectory -Path $p -Permanent }
+    if (-not [IO.Directory]::Exists($p)) { New-SzaFileDoDirectory -Path $p -Permanent }
 }
 
 $jsonPath = Join-Path $InboxRoot 'projects.json'
 $json = (ConvertTo-Json -InputObject $doc -Depth 64).Replace("`r`n", "`n") + "`n"
 $temp = "$jsonPath.tmp"
 try {
-    Set-FileDoText -Path $temp -Content $json -Replace
+    Set-SzaFileDoText -Path $temp -Content $json -Replace
     [IO.File]::Move($temp, $jsonPath, $true)
 }
 catch {
-    if ([IO.File]::Exists($temp)) { try { Remove-FileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+    if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
     Stop-Publish 2 'WriteFailed' "cannot write $jsonPath - $($_.Exception.Message)"
 }
 

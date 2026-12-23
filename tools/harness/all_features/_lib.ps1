@@ -87,7 +87,7 @@ function Get-FlavorMatrixColumns {
     $path = Join-Path $RepoRoot $matrixRel
     if (-not (Test-Path -LiteralPath $path)) { return @() }
 
-    foreach ($line in @(Get-FileDoTextLines -Path $path)) {
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $path)) {
         if ($line -notmatch '^\s*\|') { continue }
         $cells = @($line.Trim().Trim('|').Split('|') | ForEach-Object { $_.Trim() })
         if ($cells.Count -lt 2 -or $cells[0] -ne 'Flag') { continue }
@@ -109,7 +109,7 @@ function Get-FeatureAllowedAreas {
         $schemaPath = Join-Path $RepoRoot $schemaRel
         if (Test-Path -LiteralPath $schemaPath) {
             try {
-                $schemaJson = (Get-FileDoText -Path $schemaPath) | ConvertFrom-Json
+                $schemaJson = (Get-SzaFileDoText -Path $schemaPath) | ConvertFrom-Json
                 if ($schemaJson.properties -and $schemaJson.properties.area -and $schemaJson.properties.area.enum) {
                     $areas = @($schemaJson.properties.area.enum | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                     if ($areas.Count -gt 0) {
@@ -122,7 +122,7 @@ function Get-FeatureAllowedAreas {
 
     $dataFile = Get-FeatureInventoryPath -RepoRoot $RepoRoot
     if (Test-Path -LiteralPath $dataFile) {
-        $found = @(Get-FileDoTextLines -Path $dataFile |
+        $found = @(Get-SzaFileDoTextLines -Path $dataFile |
             Where-Object { $_.Trim().Length -gt 0 } |
             ForEach-Object { try { ($_ | ConvertFrom-Json).area } catch { } } |
             Where-Object { $_ } |
@@ -231,7 +231,7 @@ function Read-FeatureLines {
     param([Parameter(Mandatory)][string]$Path)
 
     if (-not (Test-Path $Path)) { return @() }
-    return @(Get-FileDoTextLines -Path $Path | Where-Object { $_.Trim().Length -gt 0 })
+    return @(Get-SzaFileDoTextLines -Path $Path | Where-Object { $_.Trim().Length -gt 0 })
 }
 
 function Write-FeatureLines {
@@ -251,7 +251,7 @@ function Write-FeatureLines {
     $payload = (@($Lines) -join "`n")
     if ($payload.Length -gt 0) { $payload += "`n" }
     $tmp = "$Path.tmp"
-    Set-FileDoText -Path $tmp -Content $payload -Replace
+    Set-SzaFileDoText -Path $tmp -Content $payload -Replace
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
 
@@ -280,7 +280,7 @@ function Get-FlavorMatrixFlags {
     if (-not (Test-Path -LiteralPath $MatrixPath)) { return $flags }
 
     $columns = @()
-    foreach ($line in @(Get-FileDoTextLines -Path $MatrixPath)) {
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $MatrixPath)) {
         if ($line -notmatch '^\s*\|') { continue }
         $cells = @($line.Trim().Trim('|').Split('|') | ForEach-Object { $_.Trim() })
         if ($cells.Count -lt 2) { continue }

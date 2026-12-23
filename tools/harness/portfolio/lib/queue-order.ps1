@@ -349,7 +349,7 @@ function Sort-PqQueueByDependency {
     $script:PqDependencyArrange = @{ moved = 0; movedTickets = 0; movedProjects = 0; projectRows = 0; cycles = @(); violations = 0 }
     $blockedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($b in @($Blocked)) { if ($b) { $null = $blockedSet.Add($b) } }
-    $r = Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
+    $arrangeEdit = {
         param($lines)
         # The active part: from the first heading or row to the hold heading (or the end), as Sort-PqQueueByRank reads it.
         $start = -1; $end = $lines.Count
@@ -405,6 +405,11 @@ function Sort-PqQueueByDependency {
         $lines.RemoveRange($start, $end - $start)
         $lines.InsertRange($start, [string[]]$body.ToArray())
         return $true
+    }
+    # The edit depends only on the lines it is given, so a file saved meanwhile (the owner's editor) is read again.
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        $r = Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit $arrangeEdit
+        if ($r.ok -or $r.error -cne 'QueueChangedOnDisk') { break }
     }
     $r.moved = if ($r.changed) { $script:PqDependencyArrange.moved } else { 0 }
     $r.movedTickets = if ($r.changed) { $script:PqDependencyArrange.movedTickets } else { 0 }

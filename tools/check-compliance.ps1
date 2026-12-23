@@ -15,6 +15,7 @@ Groups:
          consistency (REL02, advisory, TASK-FLOW 0.55 rule 14)
   HOOK   the enforcement layer: every registered hook is in the inventory table
   LAY    layout, ledger, public-vs-local contents boundary (LAY07) and canonical skeleton (LAY08, REPO-LAYOUT 0.13)
+  PROF   harness profile compile check (PROF01, advisory) and dot-sourced forwarder function collisions (PROF02, advisory)
   FLOW   the task flow stands: profile, ledger, launcher (FLOW01-FLOW03, advisory, opt-in via -CheckTaskFlow)
   CTR    shared contracts: pointers not copies, the catalog path, and agent discovery of product commands
   SEC    secrets and committed artifacts (SEC05, advisory: a source file hidden by a name glob)
@@ -82,14 +83,14 @@ function Get-ComplianceLineCount {
 
 function Get-ComplianceTextOrEmpty {
     param([Parameter(Mandatory)][string]$Path)
-    try { return (Get-FileDoText -Path $Path -PreserveEol) } catch { return '' }
+    try { return (Get-SzaFileDoText -Path $Path -PreserveEol) } catch { return '' }
 }
 
 function Get-ComplianceLinkTarget {
     param([Parameter(Mandatory)][string]$Path)
-    $full = ConvertTo-FileDoFullPath $Path
-    if (Test-FileDoCliOperation 'info') {
-        $res = Invoke-FileDoJson -Operation 'info' -Arguments @($full, 'info') -AllowExitCodes @(0, 11)
+    $full = ConvertTo-SzaFileDoFullPath $Path
+    if (Test-SzaFileDoCliOperation 'info') {
+        $res = Invoke-SzaFileDoJson -Operation 'info' -Arguments @($full, 'info') -AllowExitCodes @(0, 11)
         if ($res.Available -and $res.Ok -and $res.Json -and $res.Json.data) {
             $d = $res.Json.data
             if ($d.PSObject.Properties['isLink'] -and [bool]$d.isLink -and
@@ -111,8 +112,8 @@ function Find-ComplianceTextMatches {
         [Parameter(Mandatory)][string]$Pattern,
         [int]$MaxMatches = 0
     )
-    $full = ConvertTo-FileDoFullPath $Path
-    if (Test-FileDoCliOperation 'find-text') {
+    $full = ConvertTo-SzaFileDoFullPath $Path
+    if (Test-SzaFileDoCliOperation 'find-text') {
         $argsList = New-Object System.Collections.Generic.List[string]
         [void]$argsList.Add('find-text')
         [void]$argsList.Add($full)
@@ -124,7 +125,7 @@ function Find-ComplianceTextMatches {
             [void]$argsList.Add('--max-matches')
             [void]$argsList.Add([string]$MaxMatches)
         }
-        $res = Invoke-FileDoJson -Operation 'find-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0)
+        $res = Invoke-SzaFileDoJson -Operation 'find-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0)
         if ($res.Available -and $res.Ok -and $res.Json -and $res.Json.data -and $res.Json.numbers) {
             $n = $res.Json.numbers
             if ([int]$n.skippedBinary -eq 0 -and [int]$n.skippedEncoding -eq 0 -and
@@ -151,7 +152,7 @@ function Find-ComplianceTextMatches {
 }
 
 if ($ListChecks) {
-    $knownCheckIds = @([regex]::Matches((Get-FileDoText -Path $PSCommandPath -PreserveEol), "'(SZA-[A-Z]+\d+)'") |
+    $knownCheckIds = @([regex]::Matches((Get-SzaFileDoText -Path $PSCommandPath -PreserveEol), "'(SZA-[A-Z]+\d+)'") |
                        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
     if ($Json) {
         [pscustomobject]@{ checks = @($knownCheckIds) } | ConvertTo-Json -Depth 3
@@ -177,7 +178,7 @@ if ($ListChecks) {
 $Only = @($Only | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Skip = @($Skip | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if (-not $PrintDigest -and ($Only.Count -gt 0 -or $Skip.Count -gt 0)) {
-    $knownCheckIds = @([regex]::Matches((Get-FileDoText -Path $PSCommandPath -PreserveEol), "'(SZA-[A-Z]+\d+)'") |
+    $knownCheckIds = @([regex]::Matches((Get-SzaFileDoText -Path $PSCommandPath -PreserveEol), "'(SZA-[A-Z]+\d+)'") |
                        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
     $unknownCheckIds = @(@($Only) + @($Skip) | Where-Object { $knownCheckIds -notcontains $_ } | Sort-Object -Unique)
     if ($unknownCheckIds.Count -gt 0) {
@@ -226,7 +227,7 @@ try {
 
     $canonVersionFile = Join-Path $CanonRoot 'CANON_VERSION'
     $canonVersion = if (Test-Path -LiteralPath $canonVersionFile) {
-        (Get-FileDoText -Path $canonVersionFile -PreserveEol).Trim()
+        (Get-SzaFileDoText -Path $canonVersionFile -PreserveEol).Trim()
     } else { 'unknown' }
     $canonDigest = Get-SzaCanonCoreDigest $rulesDir
 
@@ -338,7 +339,7 @@ try {
             -Fix 'Run the adopt-canon skill, or copy <canon>/templates/.sza-canon.json and fill it.'
     }
     else {
-        try { $stamp = Get-FileDoText -Path $stampPath -PreserveEol | ConvertFrom-Json; $stampParsed = $true }
+        try { $stamp = Get-SzaFileDoText -Path $stampPath -PreserveEol | ConvertFrom-Json; $stampParsed = $true }
         catch {
             Add-Finding -Id 'SZA-CANON02' -Severity 'error' -Path '.sza-canon.json' `
                 -Message "stamp is not valid JSON: $_" -Fix 'See <canon>/templates/.sza-canon.json.'
@@ -487,15 +488,15 @@ try {
 
     # SZA-CANON05 - a mirrored canon doc must carry the sync banner. An unmarked copy is a silent fork.
     if (Test-Enabled 'SZA-CANON05') {
-        $canonDocNames = @(Get-FileDoChildFiles -Path $rulesDir -Filter '*.md' | ForEach-Object { $_.Name })
+        $canonDocNames = @(Get-SzaFileDoChildFiles -Path $rulesDir -Filter '*.md' | ForEach-Object { $_.Name })
         $guidesDir = Join-RepoPath 'docs/guides'
         if (Test-Path -LiteralPath $guidesDir) {
-            foreach ($copy in (Get-FileDoChildFiles -Path $guidesDir -Filter '*.md')) {
+            foreach ($copy in (Get-SzaFileDoChildFiles -Path $guidesDir -Filter '*.md')) {
                 if ($canonDocNames -notcontains $copy.Name) { continue }
                 # A short pointer stub is neither a mirror nor a copy: a few lines that link to the canon
                 # carry no rule text to drift. The cap is what keeps a real copy that merely mentions the
                 # canon from slipping through - a copy is the whole document, never twelve lines.
-                $stubLines = @(Get-FileDoTextLines -Path $copy.FullName)
+                $stubLines = @(Get-SzaFileDoTextLines -Path $copy.FullName)
                 if ($stubLines.Count -le 12 -and
                     (($stubLines -join "`n") -match '(?i)github\.com/SerZhyAle/sza-unified-rules|sza-unified-rules[/\\]')) { continue }
                 $head = ($stubLines | Select-Object -First 3) -join "`n"
@@ -535,7 +536,7 @@ try {
         $curLine = 0
         $inFence = $false
         $n = 0
-        foreach ($line in (Get-FileDoTextLines -Path $FullPath)) {
+        foreach ($line in (Get-SzaFileDoTextLines -Path $FullPath)) {
             $n++
             if ($line -match '^\s*```') {
                 if ($cur) { $blocks += [pscustomobject]@{ line = $curLine; text = $cur }; $cur = $null }
@@ -627,7 +628,7 @@ try {
                            (Test-Enabled 'SZA-RULES06')
     foreach ($af in $(if ($rulesContentEnabled) { $agentFiles } else { @() })) {
         $full = Join-RepoPath $af
-        $text = Get-FileDoText -Path $full -PreserveEol
+        $text = Get-SzaFileDoText -Path $full -PreserveEol
         $lineCount = Get-ComplianceLineCount $text
 
         # A rules file that delegates wholesale to a sibling ("read CLAUDE.md, it is the contract; do not
@@ -721,27 +722,27 @@ try {
     $ruleFiles = @()
     if ($rulesBudgetEnabled -and (Test-RepoPath '.claude/rules')) {
         $rulesRoot = Join-RepoPath '.claude/rules'
-        $ruleFiles = @(Get-FileDoChildFiles -Path $rulesRoot -Recurse -Filter '*.md' | ForEach-Object {
+        $ruleFiles = @(Get-SzaFileDoChildFiles -Path $rulesRoot -Recurse -Filter '*.md' | ForEach-Object {
             [IO.Path]::GetRelativePath($RepoRoot, $_.FullName).Replace('\', '/')
         } | Sort-Object -Unique)
     }
     $ruleTexts = @{}
-    foreach ($rf in $ruleFiles) { $ruleTexts[$rf] = Get-FileDoText -Path (Join-RepoPath $rf) -PreserveEol }
+    foreach ($rf in $ruleFiles) { $ruleTexts[$rf] = Get-SzaFileDoText -Path (Join-RepoPath $rf) -PreserveEol }
     $largest = $null
     if ($rulesBudgetEnabled) {
     foreach ($head in @('CLAUDE.md', 'AGENTS.md', 'GEMINI.md')) {
         if ($agentFiles -notcontains $head) { continue }
-        $parts = [ordered]@{ $head = Get-FileDoText -Path (Join-RepoPath $head) -PreserveEol }
+        $parts = [ordered]@{ $head = Get-SzaFileDoText -Path (Join-RepoPath $head) -PreserveEol }
         foreach ($m in [regex]::Matches($parts[$head], '(?m)^@([^\s]+\.md)\s*$')) {
             $imp = $m.Groups[1].Value -replace '^\./', ''
-            if (Test-RepoPath $imp) { $parts[$imp] = Get-FileDoText -Path (Join-RepoPath $imp) -PreserveEol }
+            if (Test-RepoPath $imp) { $parts[$imp] = Get-SzaFileDoText -Path (Join-RepoPath $imp) -PreserveEol }
         }
         foreach ($other in @('CLAUDE.md', 'AGENTS.md', 'GEMINI.md')) {
             if ($other -eq $head -or $agentFiles -notcontains $other -or $parts.Contains($other)) { continue }
             $otherName = [regex]::Escape($other)
             if ($parts[$head] -match "(?i)\b(read|see)\s+\[?``?$otherName[^\n]{0,80}(in full|first|it is the)" -or
                 $parts[$head] -match "(?i)$otherName[^\n]{0,60}read it (first|in full)") {
-                $parts[$other] = Get-FileDoText -Path (Join-RepoPath $other) -PreserveEol
+                $parts[$other] = Get-SzaFileDoText -Path (Join-RepoPath $other) -PreserveEol
             }
         }
         if ($head -eq 'CLAUDE.md') {
@@ -774,7 +775,7 @@ try {
 
     # SZA-RULES09 - only Claude Code loads .claude/rules by itself.
     if ($ruleFiles.Count -gt 0 -and
-        -not ($agentFiles -contains 'AGENTS.md' -and (Get-FileDoText -Path (Join-RepoPath 'AGENTS.md') -PreserveEol) -match '\.claude[/\\]rules')) {
+        -not ($agentFiles -contains 'AGENTS.md' -and (Get-SzaFileDoText -Path (Join-RepoPath 'AGENTS.md') -PreserveEol) -match '\.claude[/\\]rules')) {
         Add-Finding -Id 'SZA-RULES09' -Severity 'warn' -Path 'AGENTS.md' `
             -Message "$($ruleFiles.Count) area rule file(s), but AGENTS.md does not send other agents to .claude/rules" `
             -Fix 'Add the area-rules paragraph from templates/agent-rules.md to AGENTS.md.'
@@ -794,14 +795,14 @@ try {
         if (Test-RepoPath 'memory/MEMORY.md') { $memCandidates.Add('memory/MEMORY.md') }
         $agentMemDir = Join-RepoPath '.claude/agent-memory'
         if (Test-Path -LiteralPath $agentMemDir -PathType Container) {
-            foreach ($m in @(Get-FileDoChildFiles -Path $agentMemDir -Recurse -Filter 'MEMORY.md')) {
+            foreach ($m in @(Get-SzaFileDoChildFiles -Path $agentMemDir -Recurse -Filter 'MEMORY.md')) {
                 $memCandidates.Add([IO.Path]::GetRelativePath($RepoRoot, $m.FullName).Replace('\', '/'))
             }
         }
         foreach ($f in ($memCandidates | Sort-Object -Unique)) {
             $p = Join-RepoPath $f
             if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
-            $memText = Get-FileDoText -Path $p -PreserveEol
+            $memText = Get-SzaFileDoText -Path $p -PreserveEol
             $memLines = Get-ComplianceLineCount $memText
             $memChars = $memText.Length
             if ($memLines -gt 200 -or $memChars -gt 8000) {
@@ -835,7 +836,7 @@ try {
         foreach ($f in ($tracked | Where-Object { $_ -match '^\.github/workflows/[^/]+\.ya?ml$' })) {
             $p = Join-RepoPath $f
             if (-not (Test-Path -LiteralPath $p)) { continue }
-            $wfLines = @(Get-FileDoTextLines -Path $p)
+            $wfLines = @(Get-SzaFileDoTextLines -Path $p)
             $holdsToken = @($wfLines | Where-Object {
                 $_ -match '^\s*contents:\s*write\b' -or $_ -match '^[^#]*\$\{\{\s*secrets\.(?!GITHUB_TOKEN\b)'
             }).Count -gt 0
@@ -883,7 +884,7 @@ try {
         $archiveRelRel = 'PLAN/spec-catalog-archive.jsonl'
         if (Test-RepoPath '.sza-profile.json') {
             try {
-                $relProf = Get-FileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
+                $relProf = Get-SzaFileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
                 if ($relProf.PSObject.Properties['paths'] -and $null -ne $relProf.paths) {
                     $pObj = $relProf.paths
                     if ($pObj.PSObject.Properties['releaseQueue'] -and $pObj.releaseQueue -is [string] -and $pObj.releaseQueue.Trim()) { $queueRel = $pObj.releaseQueue.Trim() }
@@ -899,7 +900,7 @@ try {
             $highestShipped = 0
             $doneFull = Join-RepoPath $doneRel
             if (Test-Path -LiteralPath $doneFull -PathType Leaf) {
-                foreach ($dl in (Get-FileDoTextLines -Path $doneFull)) {
+                foreach ($dl in (Get-SzaFileDoTextLines -Path $doneFull)) {
                     if ($dl -match '^##\s+release\s+(\d+)\b') {
                         $n = [int]$Matches[1]
                         if ($n -gt $highestShipped) { $highestShipped = $n }
@@ -909,7 +910,7 @@ try {
             foreach ($jRel in @($journalRelRel, $archiveRelRel)) {
                 $jFull = Join-RepoPath $jRel
                 if (-not (Test-Path -LiteralPath $jFull -PathType Leaf)) { continue }
-                foreach ($jl in (Get-FileDoTextLines -Path $jFull)) {
+                foreach ($jl in (Get-SzaFileDoTextLines -Path $jFull)) {
                     if ($jl -notmatch '"shipments"\s*:') { continue }
                     try {
                         $jObj = $jl | ConvertFrom-Json
@@ -931,7 +932,7 @@ try {
             $minValid = $highestShipped + 1
             $markerRaw = $null
             $markerLine = 0
-            $qLines = @(Get-FileDoTextLines -Path $queueFull)
+            $qLines = @(Get-SzaFileDoTextLines -Path $queueFull)
             for ($qi = 0; $qi -lt $qLines.Count; $qi++) {
                 if ($qLines[$qi] -match '^\s*current-(?:next-)?release:\s*(.*)$') {
                     $markerRaw = $Matches[1].Trim()
@@ -1007,7 +1008,7 @@ try {
                 $judged = -not ($rf -like '*settings.local.json') -and
                     -not ($isGit -and $tracked.Count -gt 0 -and $tracked -notcontains $rf)
                 $doc = $null
-                try { $doc = Get-FileDoText -Path (Join-RepoPath $rf) -PreserveEol | ConvertFrom-Json } catch { continue }
+                try { $doc = Get-SzaFileDoText -Path (Join-RepoPath $rf) -PreserveEol | ConvertFrom-Json } catch { continue }
                 if ($null -eq $doc.hooks) { continue }
                 foreach ($eventName in @($doc.hooks.PSObject.Properties.Name)) {
                     foreach ($group in @($doc.hooks.$eventName)) {
@@ -1030,7 +1031,7 @@ try {
                 param([string]$FullPath)
                 $names = @{}
                 $inHeading = $false; $inTable = $false
-                foreach ($line in (Get-FileDoTextLines -Path $FullPath)) {
+                foreach ($line in (Get-SzaFileDoTextLines -Path $FullPath)) {
                     if ($line -match '^#{1,6}\s') {
                         if ($inTable) { break }
                         $inHeading = ($line -match '(?i)^#{1,6}\s+(the\s+)?(hook\s+|agent\s+hook\s+)?inventory\b')
@@ -1061,7 +1062,7 @@ try {
                 foreach ($dir in @('hooks', '.claude/hooks', 'docs', '.')) {
                     $full = Join-RepoPath $dir
                     if (-not (Test-Path -LiteralPath $full -PathType Container)) { continue }
-                    foreach ($f in (Get-FileDoChildFiles -Path $full -Filter '*.md')) {
+                    foreach ($f in (Get-SzaFileDoChildFiles -Path $full -Filter '*.md')) {
                         $rel = if ($dir -eq '.') { $f.Name } else { "$dir/$($f.Name)" }
                         $candidates.Add($rel)
                     }
@@ -1100,7 +1101,7 @@ try {
             # alone would report every global hook as dead weight. Advisory by design either way.
             foreach ($hookHome in $hookHomes) {
                 $dir = Join-RepoPath $hookHome
-                foreach ($f in (Get-FileDoChildFiles -Path $dir |
+                foreach ($f in (Get-SzaFileDoChildFiles -Path $dir |
                                 Where-Object { $_.Extension -in @('.ps1', '.sh', '.py') })) {
                     if ($registeredOnDisk.ContainsKey($f.Name)) { continue }
                     if ($inventory -and $inventory.ContainsKey($f.Name)) { continue }
@@ -1130,7 +1131,7 @@ try {
                     Add-Finding -Id 'SZA-LAY02' -Severity 'error' -Path 'CHANGELOG.md' `
                         -Message 'ledgerShape 1 declared but no root CHANGELOG.md' -Fix 'Add it, or declare another shape.'
                 }
-                elseif ((Get-FileDoText -Path $cl -PreserveEol) -notmatch '(?m)^##\s*\[Unreleased\]') {
+                elseif ((Get-SzaFileDoText -Path $cl -PreserveEol) -notmatch '(?m)^##\s*\[Unreleased\]') {
                     Add-Finding -Id 'SZA-LAY02' -Severity 'error' -Path 'CHANGELOG.md' `
                         -Message 'ledgerShape 1 declared but the file is not Keep-a-Changelog (no "## [Unreleased]")' `
                         -Fix 'Fix the format, or declare ledgerShape 2 and move it to DEV/CHANGELOG.md.'
@@ -1157,8 +1158,8 @@ try {
                 $wf = Join-RepoPath '.github/workflows'
                 $hasAuto = $false
                 if (Test-Path -LiteralPath $wf) {
-                    $hasAuto = @(Get-FileDoChildFiles -Path $wf -Filter '*.yml' |
-                        Where-Object { (Get-FileDoText -Path $_.FullName -PreserveEol) -match 'generate_release_notes' }).Count -gt 0
+                    $hasAuto = @(Get-SzaFileDoChildFiles -Path $wf -Filter '*.yml' |
+                        Where-Object { (Get-SzaFileDoText -Path $_.FullName -PreserveEol) -match 'generate_release_notes' }).Count -gt 0
                 }
                 if (-not $hasAuto) {
                     Add-Finding -Id 'SZA-LAY02' -Severity 'warn' -Path '.github/workflows' `
@@ -1171,7 +1172,7 @@ try {
 
     $docsDir = Join-RepoPath 'docs'
     if ((Test-Path -LiteralPath $docsDir) -and
-        (@(Get-FileDoChildFiles -Path $docsDir -Filter '*.md').Count -ge 3) -and
+        (@(Get-SzaFileDoChildFiles -Path $docsDir -Filter '*.md').Count -ge 3) -and
         -not (Test-RepoPath 'docs/README.md')) {
         Add-Finding -Id 'SZA-LAY03' -Severity 'warn' -Path 'docs/README.md' `
             -Message 'docs/ holds 3+ markdown files but has no index' -Fix 'Add docs/README.md - the index of this tree.'
@@ -1189,7 +1190,7 @@ try {
         $customFiles = New-Object System.Collections.Generic.List[string]
         if (Test-RepoPath '.sza-profile.json') {
             try {
-                $layProfile = Get-FileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
+                $layProfile = Get-SzaFileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
                 if ($layProfile.paths) {
                     foreach ($dirKey in @('specsDir', 'specArchiveDir', 'releasesDir', 'tempDir', 'contractsDir')) {
                         $prop = $layProfile.paths.PSObject.Properties[$dirKey]
@@ -1407,11 +1408,32 @@ try {
         . (Join-Path $PSScriptRoot 'lib/compiled-sources.ps1')
         $compiled = Get-SzaCompiledSource -Files $tracked
         $profData = $null
-        try { $profData = Get-FileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json } catch { }
+        try { $profData = Get-SzaFileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json } catch { }
         if ($compiled -and $profData -and -not (Test-SzaCompileCheckDeclared $profData)) {
             Add-Finding -Id 'SZA-PROF01' -Severity 'warn' -Path '.sza-profile.json' `
                 -Message "compiled sources (e.g. $compiled) but no commands.compileCheck and no written reason (HARNESS-PROFILE rule 22)" `
                 -Fix 'Declare commands.compileCheck, or say why not in commands.compileCheckSkipReason.'
+        }
+    }
+
+    # SZA-PROF02 (CANONR-0802): dot-sourced harness forwarder targets (and their transitive dot-sourced
+    # harness libraries) must not define top-level function names that the adopting repository's own
+    # PowerShell scripts also define. Advisory; skips silently for canon-home, when no forwarders exist,
+    # or when <CanonRoot>/tools/harness is absent.
+    $prof02HarnessRoot = Join-Path $CanonRoot 'tools/harness'
+    if ($isGit -and $lay07Role -ne 'canon-home' -and (Test-Enabled 'SZA-PROF02') -and (Test-Path -LiteralPath $prof02HarnessRoot -PathType Container)) {
+        . (Join-Path $PSScriptRoot 'lib/forwarder-collisions.ps1')
+        $fwdCollisions = @(Get-SzaForwarderFunctionCollisions -RepoRoot $RepoRoot -TrackedFiles $tracked -HarnessRoot $prof02HarnessRoot)
+        foreach ($col in $fwdCollisions) {
+            $moreFwd = if ($col.extraForwarders -gt 0) { " (+$($col.extraForwarders) more forwarder(s))" } else { '' }
+            $viaText = if ($col.harnessFile -ieq $col.targetFile) {
+                "target '$($col.targetFile)' via forwarder '$($col.forwarder)'$moreFwd"
+            } else {
+                "library '$($col.harnessFile)' (transitively dot-sourced by '$($col.targetFile)') via forwarder '$($col.forwarder)'$moreFwd"
+            }
+            Add-Finding -Id 'SZA-PROF02' -Severity 'warn' -Path $col.projectFile -Line $col.projectLine `
+                -Message "function '$($col.functionName)' collides with dot-sourced harness $viaText" `
+                -Fix "Rename or prefix '$($col.functionName)' in $($col.projectFile), or namespace the canon helper in tools/harness/$($col.harnessFile) so dot-sourcing cannot overwrite the caller's function."
         }
     }
 
@@ -1431,7 +1453,7 @@ try {
         $journalRel = 'PLAN/spec-catalog.jsonl'
         if (Test-RepoPath '.sza-profile.json') {
             try {
-                $harnessProfile = Get-FileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
+                $harnessProfile = Get-SzaFileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
                 $declared = $harnessProfile.paths.journal
                 if ($declared -is [string] -and $declared.Trim()) { $journalRel = $declared.Trim() }
             }
@@ -1445,7 +1467,7 @@ try {
         # origin's shape. The text is matched, never run.
         $hasLauncher = (Test-RepoPath 'r0.ps1') -or (Test-RepoPath 'r0.cmd')
         if (-not $hasLauncher -and (Test-RepoPath 'a.ps1')) {
-            $hasLauncher = (Get-FileDoText -Path (Join-RepoPath 'a.ps1') -PreserveEol) -match "'r0'\s*=\s*@\{"
+            $hasLauncher = (Get-SzaFileDoText -Path (Join-RepoPath 'a.ps1') -PreserveEol) -match "'r0'\s*=\s*@\{"
         }
         if (-not $hasLauncher) {
             Add-Finding -Id 'SZA-FLOW03' -Severity 'warn' -Path 'r0.ps1' `
@@ -1463,7 +1485,7 @@ try {
     $contractRoots = [System.Collections.Generic.List[string]]::new()
     if (Test-RepoPath '.sza-profile.json') {
         try {
-            $ctrProf = Get-FileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
+            $ctrProf = Get-SzaFileDoText -Path (Join-RepoPath '.sza-profile.json') -PreserveEol | ConvertFrom-Json
             if ($ctrProf.paths -and $ctrProf.paths.PSObject.Properties['contractsDir'] -and -not [string]::IsNullOrWhiteSpace([string]$ctrProf.paths.contractsDir)) {
                 $normCtr = (([string]$ctrProf.paths.contractsDir).Trim() -replace '\\', '/').Trim('/')
                 if ($normCtr) { $contractRoots.Add($normCtr) }
@@ -1480,7 +1502,7 @@ try {
         foreach ($cr in $contractRoots) {
             $crFull = Join-RepoPath $cr
             if (-not (Test-Path -LiteralPath $crFull -PathType Container)) { continue }
-            foreach ($doc in @(Get-FileDoChildFiles -Path $crFull -Filter '*.md')) {
+            foreach ($doc in @(Get-SzaFileDoChildFiles -Path $crFull -Filter '*.md')) {
                 $relPath = "$cr/$($doc.Name)"
                 if ($seenCtrRel.Add($relPath)) {
                     $contractDocItems += [pscustomobject]@{ file = $doc; relDir = $cr; relPath = $relPath }
@@ -1492,7 +1514,7 @@ try {
     if (Test-Enabled 'SZA-CTR01') {
         foreach ($item in $contractDocItems) {
             if ($item.file.Name -eq 'README.md') { continue }
-            $lines = @(Get-FileDoTextLines -Path $item.file.FullName)
+            $lines = @(Get-SzaFileDoTextLines -Path $item.file.FullName)
             # A pointer names the contract it points at. Length alone is not the test - a short note with no
             # id is still a note - but a long file with no id is a copy of something that belongs elsewhere.
             # The id line comes as `id: X`, `- **Id:** `X``, or a table row `| **Id** | `X` |` - all pointers.
@@ -1507,7 +1529,7 @@ try {
 
     if ((Test-Enabled 'SZA-CTR03') -and $contractDocItems.Count -gt 0 -and $agentFiles.Count -gt 0) {
         $namesCatalog = @($agentFiles | Where-Object {
-            (Get-FileDoText -Path (Join-RepoPath $_) -PreserveEol) -match '(?i)P:[\\/]Contracts|contracts catalog'
+            (Get-SzaFileDoText -Path (Join-RepoPath $_) -PreserveEol) -match '(?i)P:[\\/]Contracts|contracts catalog'
         })
         if ($namesCatalog.Count -eq 0) {
             $firstCtrDir = ($contractDocItems | Select-Object -First 1).relDir
@@ -1524,7 +1546,7 @@ try {
     # at. Anything unreadable or doubtful stays a command-line manifest - the check errs towards warning.
     function Test-RemoteOnlyManifest {
         param([string]$Path)
-        try { $manifest = Get-FileDoText -Path $Path -PreserveEol | ConvertFrom-Json }
+        try { $manifest = Get-SzaFileDoText -Path $Path -PreserveEol | ConvertFrom-Json }
         catch { return $false }
         if ($manifest.exe -or $null -eq $manifest.commands) { return $false }
         $verbs = @($manifest.commands)
@@ -1537,7 +1559,7 @@ try {
     $commandDocs = Join-RepoPath 'docs'
     $commandManifests = @()
     if (Test-Path -LiteralPath $commandDocs -PathType Container) {
-        $commandManifests = @(Get-FileDoChildFiles -Path $commandDocs | Where-Object {
+        $commandManifests = @(Get-SzaFileDoChildFiles -Path $commandDocs | Where-Object {
             $_.Name -cmatch '^cli-commands(\.[a-z][a-z0-9-]*)?\.json$' -and
                 (-not $isGit -or $tracked -contains "docs/$($_.Name)") -and
                 -not (Test-RemoteOnlyManifest $_.FullName)
@@ -1545,7 +1567,7 @@ try {
     }
     if ($commandManifests.Count -gt 0 -and $agentFiles.Count -gt 0) {
         $namesCommands = @($agentFiles | Where-Object {
-            $text = Get-FileDoText -Path (Join-RepoPath $_) -PreserveEol
+            $text = Get-SzaFileDoText -Path (Join-RepoPath $_) -PreserveEol
             $text -match '(?i)docs[/\\]CLI\.md' -and $text -match '(?i)commands\s+--json'
         })
         if ($namesCommands.Count -eq 0) {
@@ -1595,7 +1617,7 @@ try {
         $gi = Join-RepoPath '.gitignore'
         if (Test-Enabled 'SZA-SEC02') {
         if (Test-Path -LiteralPath $gi) {
-            $giText = Get-FileDoText -Path $gi -PreserveEol
+            $giText = Get-SzaFileDoText -Path $gi -PreserveEol
             $missing = @('*.pfx', '*.snk', '*.jks', '*.keystore', '.env', 'token', 'secret') |
                 Where-Object { $giText -notmatch [regex]::Escape($_) }
             if ($missing.Count -gt 0) {
@@ -1655,7 +1677,7 @@ try {
             if ($exempt) { continue }
             $hasWhy = $false
             if (Test-Path -LiteralPath $gi) {
-                $giLines = @(Get-FileDoTextLines -Path $gi)
+                $giLines = @(Get-SzaFileDoTextLines -Path $gi)
                 for ($i = 0; $i -lt $giLines.Count; $i++) {
                     if ($giLines[$i] -match '^!' ) {
                         $neg = $giLines[$i].TrimStart('!').Trim()
@@ -1787,7 +1809,7 @@ try {
         $releaseVersions = @(
             foreach ($m in @($tracked | Where-Object { $_ -match '(^|/)release-manifest\.json$' })) {
                 if (-not (Test-RepoPath $m)) { continue }
-                try { $manifest = Get-FileDoText -Path (Join-RepoPath $m) -PreserveEol | ConvertFrom-Json } catch { continue }
+                try { $manifest = Get-SzaFileDoText -Path (Join-RepoPath $m) -PreserveEol | ConvertFrom-Json } catch { continue }
                 foreach ($v in @($manifest.version, $manifest.tag)) { if ($v) { "$v" -replace '^v', '' } }
             }
         )
@@ -1798,7 +1820,7 @@ try {
                 Add-Finding -Id 'SZA-SURF02' -Severity 'error' -Path $rel -Message 'declared site page does not exist' -Fix 'Fix the stamp or add the page.'
                 continue
             }
-            $html = Get-FileDoText -Path (Join-RepoPath $rel) -PreserveEol
+            $html = Get-SzaFileDoText -Path (Join-RepoPath $rel) -PreserveEol
             # Match "<title" not "<title>": a localized page carries attributes on the tag.
             $required = @{
                 '<title'            = '<title[\s>]'
@@ -1877,8 +1899,8 @@ try {
                 Add-Finding -Id 'SZA-LAY06' -Severity 'error' -Path $pair[0] -Message "declared byte-identical pair is missing a file" -Fix 'Fix the stamp or restore the file.'
                 continue
             }
-            $ha = Get-FileDoSha256 -Path $a -Upper
-            $hb = Get-FileDoSha256 -Path $b -Upper
+            $ha = Get-SzaFileDoSha256 -Path $a -Upper
+            $hb = Get-SzaFileDoSha256 -Path $b -Upper
             if ($ha -ne $hb) {
                 Add-Finding -Id 'SZA-LAY06' -Severity 'error' -Path $pair[1] `
                     -Message "must be byte-identical to $($pair[0]) but differs ($($ha.Substring(0,8)) vs $($hb.Substring(0,8)))" `
@@ -1902,7 +1924,7 @@ try {
             # A mirror renders from the canon and a render target renders from its own source; in both
             # cases the defect belongs to the source, and reporting the copy sends the fix to the file
             # that gets overwritten.
-            $mdLines = try { @(Get-FileDoTextLines -Path $p) } catch { @() }
+            $mdLines = try { @(Get-SzaFileDoTextLines -Path $p) } catch { @() }
             $head = ($mdLines | Select-Object -First 4) -join "`n"
             if ($head -match '(?i)mirror.*unified[ _]rules' -or $head -match '(?i)render target') { continue }
             $inFence = $false
@@ -1942,7 +1964,7 @@ try {
         foreach ($page in @($stamp.site.pages | Where-Object { $_ })) {
             $rel = if ($stamp.site.root -and $stamp.site.root -ne '.') { "$($stamp.site.root)/$page" } else { $page }
             if (-not (Test-RepoPath $rel)) { continue }
-            $html = Get-FileDoText -Path (Join-RepoPath $rel) -PreserveEol
+            $html = Get-SzaFileDoText -Path (Join-RepoPath $rel) -PreserveEol
             foreach ($m in [regex]::Matches($html, '(?is)<title[^>]*>(.*?)</title>|content=["'']([^"'']*)["'']')) {
                 $val = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
                 if ($val -match '[\u2013\u2014\u2015]') {

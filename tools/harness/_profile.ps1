@@ -53,7 +53,7 @@ function Reset-SzaProfileCache {
     $Script:SzaTicketIdPatternsCache = $null
 }
 . (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) {
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
     . (Join-Path $Script:SzaHarnessRoot 'lib\filedo-cli.ps1')
 }
 
@@ -540,7 +540,7 @@ function Get-SzaProfile {
     $stampPath = Join-Path $root '.sza-canon.json'
     if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
         try {
-            $stamp = (Get-FileDoText -Path $stampPath) | ConvertFrom-Json -AsHashtable
+            $stamp = (Get-SzaFileDoText -Path $stampPath) | ConvertFrom-Json -AsHashtable
             if ($stamp -isnot [System.Collections.IDictionary]) { throw 'expected a JSON object' }
         } catch {
             throw "sza-profile: stamp '$stampPath' is not valid JSON object data - $($_.Exception.Message)"
@@ -565,7 +565,7 @@ function Get-SzaProfile {
     $json = $null
     if ([IO.File]::Exists($path)) {
         try {
-            $json = (Get-FileDoText -Path $path) | ConvertFrom-Json
+            $json = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json
         } catch {
             throw "sza-profile: '$path' is not valid JSON - $($_.Exception.Message)"
         }
@@ -696,7 +696,7 @@ function Get-SzaLedgerFileRef {
             $rel = Get-SzaPath $key -Relative
             $path = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-            foreach ($line in @(Get-FileDoTextLines -Path $path)) {
+            foreach ($line in @(Get-SzaFileDoTextLines -Path $path)) {
                 if ($line -notmatch $needle) { continue }
                 $row = $line | ConvertFrom-Json
                 $idProp = $row.PSObject.Properties['id']
@@ -760,7 +760,7 @@ function Find-SzaSpecFile {
         if (Test-Path -LiteralPath $abs -PathType Leaf) { return (Get-Item -LiteralPath $abs) }
     }
     foreach ($dir in @(Get-SzaSpecHomes -FileRef $FileRef -RepoRoot $RepoRoot)) {
-        $found = Get-FileDoChildFiles -Path $dir -Filter "$Id*.md" | Select-Object -First 1
+        $found = Get-SzaFileDoChildFiles -Path $dir -Filter "$Id*.md" | Select-Object -First 1
         if ($found) { return $found }
     }
     return $null
@@ -778,7 +778,7 @@ function Get-SzaSpecTitleFromFile {
     if (-not $file) { return '' }
     # ReadAllLines, not a foreach over ReadLines: leaving the loop by return keeps the spec open in a long-lived
     # runner, and the agent's write of the same spec is then refused.
-    foreach ($line in @(Get-FileDoTextLines -Path $file.FullName)) {
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $file.FullName)) {
         if ($line -match '^#\s+(?:' + [regex]::Escape($Id) + '\s*[-:]\s*)?(?<title>.+)$') {
             return $Matches['title'].Trim()
         }
@@ -925,7 +925,7 @@ function Get-SzaAgentProcesses {
     if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return @() }
     $nameSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$names, [System.StringComparer]::OrdinalIgnoreCase)
     try {
-        return @(Get-FileDoProcesses -Details | Where-Object { $nameSet.Contains([string]$_.Name) } | ForEach-Object {
+        return @(Get-SzaFileDoProcesses -Details | Where-Object { $nameSet.Contains([string]$_.Name) } | ForEach-Object {
             [pscustomobject]@{
                 ProcessId       = $_.ProcessId
                 ParentProcessId = $_.ParentProcessId

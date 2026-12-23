@@ -200,7 +200,7 @@ function Test-KnownRootPath([string]$word, [string]$cwd) {
             try {
                 $regText = if ($script:HasFileDoCli) {
                     $WarningPreference = 'SilentlyContinue'
-                    Get-FileDoText -Path $registry -PreserveEol
+                    Get-SzaFileDoText -Path $registry -PreserveEol
                 } else { [System.IO.File]::ReadAllText($registry) }
                 $roots += @(($regText | ConvertFrom-Json).repos.path)
             } catch { }
@@ -228,7 +228,7 @@ function Test-BashResolves([string]$name, [int]$depth = 0) {
             $target = $null
             $shimLines = if ($script:HasFileDoCli) {
                 $WarningPreference = 'SilentlyContinue'
-                @(Get-FileDoTextLines -Path $shim -Head 40)
+                @(Get-SzaFileDoTextLines -Path $shim -Head 40)
             } else {
                 @(Get-Content -LiteralPath $shim -TotalCount 40 -ErrorAction Stop)
             }

@@ -244,7 +244,7 @@ function Get-ChangedStringKeys {
     $headObj = if ($WorkingTree) {
         $diskPath = Join-Path $Root ($RelPath -replace '/', '\')
         if (Test-Path -LiteralPath $diskPath -PathType Leaf) {
-            [pscustomobject]@{ Exists = $true; Text = (Get-FileDoText -Path $diskPath -PreserveEol) }
+            [pscustomobject]@{ Exists = $true; Text = (Get-SzaFileDoText -Path $diskPath -PreserveEol) }
         }
         else {
             [pscustomobject]@{ Exists = $false; Text = '' }
@@ -322,7 +322,7 @@ try {
             Fail-CouldNotVerify "Config file not found: $Config"
         }
         try {
-            $cfg = (Get-FileDoText -Path $cfgPath -PreserveEol) | ConvertFrom-Json
+            $cfg = (Get-SzaFileDoText -Path $cfgPath -PreserveEol) | ConvertFrom-Json
         }
         catch {
             Fail-CouldNotVerify "invalid Config JSON '$Config': $($_.Exception.Message)"

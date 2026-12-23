@@ -61,7 +61,7 @@ if ($script:HasFileDoCli) { . $fdCli }
 function Read-HookUtf8([string]$Path) {
     if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
-        return (Get-FileDoText -Path $Path -PreserveEol)
+        return (Get-SzaFileDoText -Path $Path -PreserveEol)
     }
     return [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false))
 }

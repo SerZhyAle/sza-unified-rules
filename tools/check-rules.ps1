@@ -35,31 +35,31 @@ $script:HasFileDo = Test-Path -LiteralPath $fileDoLib -PathType Leaf
 if ($script:HasFileDo) { . $fileDoLib }
 
 function Read-RuleText([string]$Path) {
-    if ($script:HasFileDo) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    if ($script:HasFileDo) { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
     return [System.IO.File]::ReadAllText($Path)
 }
 function Read-RuleLines([string]$Path) {
-    if ($script:HasFileDo) { return @(Get-FileDoTextLines -Path $Path) }
+    if ($script:HasFileDo) { return @(Get-SzaFileDoTextLines -Path $Path) }
     return @(Get-Content -LiteralPath $Path)
 }
 function Get-RuleFiles([string]$Path, [string]$Filter = '*.md') {
-    if ($script:HasFileDo) { return @(Get-FileDoChildFiles -Path $Path -Filter $Filter) }
+    if ($script:HasFileDo) { return @(Get-SzaFileDoChildFiles -Path $Path -Filter $Filter) }
     return @(Get-ChildItem -LiteralPath $Path -Filter $Filter -File -ErrorAction SilentlyContinue)
 }
 function Get-RulePatternFiles([string]$Pattern) {
-    if ($script:HasFileDo) { return @(Get-FileDoPatternFiles -Pattern $Pattern) }
+    if ($script:HasFileDo) { return @(Get-SzaFileDoPatternFiles -Pattern $Pattern) }
     return @(Get-ChildItem -Path $Pattern -File -ErrorAction SilentlyContinue)
 }
 function New-RuleDirectory([string]$Path) {
-    if ($script:HasFileDo) { New-FileDoDirectory -Path $Path -Permanent; return }
+    if ($script:HasFileDo) { New-SzaFileDoDirectory -Path $Path -Permanent; return }
     New-Item -ItemType Directory -Path $Path | Out-Null
 }
 function Write-RuleText([string]$Path, [string]$Content) {
-    if ($script:HasFileDo) { Set-FileDoText -Path $Path -Content $Content -Replace; return }
+    if ($script:HasFileDo) { Set-SzaFileDoText -Path $Path -Content $Content -Replace; return }
     [IO.File]::WriteAllText($Path, $Content)
 }
 function Remove-RuleDirectory([string]$Path) {
-    if ($script:HasFileDo) { Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors; return }
+    if ($script:HasFileDo) { Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors; return }
     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
 }
 
@@ -180,19 +180,19 @@ function Test-MusePlugin {
     param([Parameter(Mandatory)][string]$RepoRoot)
 
     # Also invoked standalone via AST extraction (muse-plugin.tests.ps1), so guard FileDO helper lookup.
-    $useFdText = Test-Path -LiteralPath 'function:Get-FileDoText'
-    $useFdGlob = Test-Path -LiteralPath 'function:Get-FileDoPatternFiles'
+    $useFdText = Test-Path -LiteralPath 'function:Get-SzaFileDoText'
+    $useFdGlob = Test-Path -LiteralPath 'function:Get-SzaFileDoPatternFiles'
     $musePath = Join-Path $RepoRoot '.muse-plugin/plugin.json'
     $claudePath = Join-Path $RepoRoot '.claude-plugin/plugin.json'
-    $museRaw = if ($useFdText) { Get-FileDoText -Path $musePath -PreserveEol } else { Get-Content -LiteralPath $musePath -Raw }
-    $claudeRaw = if ($useFdText) { Get-FileDoText -Path $claudePath -PreserveEol } else { Get-Content -LiteralPath $claudePath -Raw }
+    $museRaw = if ($useFdText) { Get-SzaFileDoText -Path $musePath -PreserveEol } else { Get-Content -LiteralPath $musePath -Raw }
+    $claudeRaw = if ($useFdText) { Get-SzaFileDoText -Path $claudePath -PreserveEol } else { Get-Content -LiteralPath $claudePath -Raw }
     $muse = $museRaw | ConvertFrom-Json
     $claude = $claudeRaw | ConvertFrom-Json
     if ($muse.version -cne $claude.version) { "version $($muse.version) differs from .claude-plugin/plugin.json $($claude.version)" }
     if ($muse.name -cne $claude.name) { "name '$($muse.name)' differs from .claude-plugin/plugin.json '$($claude.name)'" }
 
     $skillPattern = Join-Path $RepoRoot 'skills' '*' 'SKILL.md'
-    $skillEntries = if ($useFdGlob) { @(Get-FileDoPatternFiles -Pattern $skillPattern) } else { @(Get-ChildItem -Path $skillPattern -File -ErrorAction SilentlyContinue) }
+    $skillEntries = if ($useFdGlob) { @(Get-SzaFileDoPatternFiles -Pattern $skillPattern) } else { @(Get-ChildItem -Path $skillPattern -File -ErrorAction SilentlyContinue) }
     $onDisk = @($skillEntries | ForEach-Object { "skills/$($_.Directory.Name)/SKILL.md" })
     $listed = @($muse.capabilities.skills | ForEach-Object { "$($_.path)" })
     foreach ($path in $onDisk) { if ($listed -cnotcontains $path) { "the skill $path is not listed" } }

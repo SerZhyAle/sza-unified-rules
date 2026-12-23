@@ -14,7 +14,7 @@
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -62,7 +62,7 @@ function Test-TrialMcpConfigHasServer {
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     try {
-        $text = Get-FileDoText -Path $Path
+        $text = Get-SzaFileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($text)) { return $false }
         $doc = $text | ConvertFrom-Json -ErrorAction Stop
         if ($null -eq $doc -or -not ($doc.PSObject.Properties.Name -contains 'mcpServers') -or $null -eq $doc.mcpServers) {
@@ -149,9 +149,9 @@ function Resolve-TrialMcpConfigs {
             if (Test-Path -LiteralPath $RunDir -PathType Leaf) {
                 throw "run directory path is an existing file: $RunDir"
             }
-            New-FileDoDirectory -Path $RunDir -Permanent
+            New-SzaFileDoDirectory -Path $RunDir -Permanent
         }
-        Set-FileDoText -Path $filedoFile -Content (New-TrialFileDoMcpJson) -Replace
+        Set-SzaFileDoText -Path $filedoFile -Content (New-TrialFileDoMcpJson) -Replace
         $configs.Add($filedoFile)
         return [pscustomobject]@{
             configs     = [string[]]$configs.ToArray()

@@ -3,9 +3,31 @@
 #
 # Growth needs an equal deletion in the same edit, or the budget line raised with the date and the reason.
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextInfo')) {
+    $szaFileDoLib = Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1'
+    if (Test-Path -LiteralPath $szaFileDoLib -PathType Leaf) { . $szaFileDoLib }
+    Remove-Variable -Name szaFileDoLib -ErrorAction SilentlyContinue
+}
+
 # Bytes on disk without carriage returns, so a line-ending conversion never moves a file over its budget.
 function Get-SzaBudgetSize {
     param([Parameter(Mandatory)][string]$Path)
+    if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextInfo') {
+        $info = Get-SzaFileDoTextInfo -Path $Path
+        if ($null -ne $info -and $info.PSObject.Properties['files']) {
+            $isDir = ($info.PSObject.Properties['isDir'] -and [bool]$info.isDir)
+            $incomplete = ($info.PSObject.Properties['incomplete'] -and [bool]$info.incomplete)
+            $truncated = ($info.PSObject.Properties['truncated'] -and [bool]$info.truncated)
+            $files = @($info.files)
+            if (-not $isDir -and -not $incomplete -and -not $truncated -and $files.Count -eq 1) {
+                $entry = $files[0]
+                $ep = $entry.PSObject.Properties
+                if ($ep['sizeBytes'] -and $ep['crlfCount'] -and $ep['crCount'] -and -not ($ep['binary'] -and [bool]$entry.binary)) {
+                    return [int]([long]$entry.sizeBytes - [long]$entry.crlfCount - [long]$entry.crCount)
+                }
+            }
+        }
+    }
     $text = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($Path))
     return $text.Replace("`r", '').Length
 }

@@ -36,12 +36,12 @@ $filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
 
 function Read-VersionText([string]$Path) {
-    if (Test-Path -LiteralPath 'function:Get-FileDoText') { return (Get-FileDoText -Path $Path -PreserveEol) }
+    if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
     return [System.IO.File]::ReadAllText($Path)
 }
 
 function Write-VersionText([string]$Path, [string]$Content) {
-    if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $Path -Content $Content -Replace; return }
+    if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $Path -Content $Content -Replace; return }
     [System.IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
 }
 

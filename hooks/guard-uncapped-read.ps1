@@ -117,7 +117,7 @@ try {
     if ($script:HasFileDoCli) {
         try {
             $WarningPreference = 'SilentlyContinue'
-            $lineCount = @(Get-FileDoTextLines -Path $filePath -Head ($WindowLines + 1)).Count
+            $lineCount = @(Get-SzaFileDoTextLines -Path $filePath -Head ($WindowLines + 1)).Count
             $counted = $true
         }
         catch {

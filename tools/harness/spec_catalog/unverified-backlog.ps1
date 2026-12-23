@@ -95,7 +95,7 @@ if ($IncludeTags) {
     $hits = @()
     foreach ($root in $roots) {
         $scanFiles = New-Object System.Collections.Generic.List[string]
-        foreach ($fi in @(Get-FileDoChildFiles -Path $root -Recurse)) {
+        foreach ($fi in @(Get-SzaFileDoChildFiles -Path $root -Recurse)) {
             foreach ($wp in $includePatterns) {
                 if ($wp.IsMatch($fi.Name)) { $scanFiles.Add($fi.FullName); break }
             }

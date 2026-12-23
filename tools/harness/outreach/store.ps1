@@ -31,7 +31,7 @@ if (-not [string]::IsNullOrWhiteSpace($SourcesPath)) {
         Write-Error "Sources file not found: $SourcesPath"
         exit 1
     }
-    $sourcesRaw = Get-FileDoText -Path $SourcesPath | ConvertFrom-Json -Depth 16
+    $sourcesRaw = Get-SzaFileDoText -Path $SourcesPath | ConvertFrom-Json -Depth 16
     if ($sourcesRaw -is [System.Array]) {
         $sources = @($sourcesRaw)
     }
@@ -52,7 +52,7 @@ if (-not [string]::IsNullOrWhiteSpace($InputPath)) {
         Write-Error "Input file not found: $InputPath"
         exit 1
     }
-    $parsed = Get-FileDoText -Path $InputPath | ConvertFrom-Json -Depth 16
+    $parsed = Get-SzaFileDoText -Path $InputPath | ConvertFrom-Json -Depth 16
     $records = @()
     if ($parsed -is [System.Array]) {
         $records = @($parsed)

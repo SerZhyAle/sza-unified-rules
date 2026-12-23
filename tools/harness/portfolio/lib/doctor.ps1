@@ -1,7 +1,7 @@
 # Repository health checks (`pq doctor`) with bounded parallel validate.ps1 children and per-repo streaming output.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 function Get-PqRepoSpecHomeFindings {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
@@ -33,7 +33,7 @@ function Get-PqRepoSpecHomeFindings {
 
     $specsSubDirs = @()
     if ($distinctHomes -and [IO.Directory]::Exists($specsDir)) {
-        $specsSubDirs = @(foreach ($dp in @(Get-FileDoChildDirectories -Path $specsDir -IncludeHidden)) {
+        $specsSubDirs = @(foreach ($dp in @(Get-SzaFileDoChildDirectories -Path $specsDir -IncludeHidden)) {
             $d = [IO.DirectoryInfo]::new($dp)
             $dNorm = $d.FullName.TrimEnd('\', '/')
             if ($dNorm -ieq $archiveDir) { continue }
@@ -161,7 +161,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     if (-not [IO.File]::Exists($stampFile)) { & $add 'FAIL' 'stamp' 'no .sza-canon.json' }
     else {
         $stamp = $null
-        try { $stamp = ConvertFrom-Json -InputObject (Get-FileDoText -Path $stampFile) -DateKind String } catch { }
+        try { $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $stampFile) -DateKind String } catch { }
         if (-not (Test-PqObjectValue $stamp)) { & $add 'FAIL' 'stamp' '.sza-canon.json does not parse as an object' }
         else {
             $missing = @(foreach ($n in @('canon', 'overlay', 'ledgerShape')) { if (-not (Test-PqHasKey $stamp $n)) { $n } })
@@ -188,7 +188,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     if (-not [IO.File]::Exists($profileFile)) { & $add 'FAIL' 'profile' 'no .sza-profile.json' }
     else {
         $prof = $null
-        try { $prof = ConvertFrom-Json -InputObject (Get-FileDoText -Path $profileFile) -DateKind String } catch { }
+        try { $prof = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String } catch { }
         if (-not (Test-PqObjectValue $prof)) { & $add 'FAIL' 'profile' '.sza-profile.json does not parse as an object' }
         else {
             $carrier = $null
@@ -302,8 +302,8 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
         $agentsDir = Join-Path $p '.claude\agents'
         if ([IO.Directory]::Exists($agentsDir)) {
             $unpinned = [Collections.Generic.List[string]]::new()
-            foreach ($af in @(Get-FileDoChildFiles -Path $agentsDir -Filter '*.md')) {
-                $txt = Get-FileDoText -Path $af.FullName
+            foreach ($af in @(Get-SzaFileDoChildFiles -Path $agentsDir -Filter '*.md')) {
+                $txt = Get-SzaFileDoText -Path $af.FullName
                 $fm = [regex]::Match($txt, '(?s)\A\uFEFF?---\r?\n(.*?)\r?\n---')
                 if (-not $fm.Success) { continue }
                 $mm = [regex]::Match($fm.Groups[1].Value, '(?m)^model:\s*(\S+)')
@@ -323,7 +323,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     if ([IO.File]::Exists((Join-Path $p 'r0.ps1'))) { $launcher = 'r0.ps1' }
     elseif ([IO.File]::Exists((Join-Path $p 'r0.cmd'))) { $launcher = 'r0.cmd' }
     elseif ([IO.File]::Exists((Join-Path $p 'a.ps1'))) {
-        try { if ((Get-FileDoText -Path (Join-Path $p 'a.ps1')) -match "'r0'\s*=\s*@\{") { $launcher = 'a.ps1 (r0 target)' } }
+        try { if ((Get-SzaFileDoText -Path (Join-Path $p 'a.ps1')) -match "'r0'\s*=\s*@\{") { $launcher = 'a.ps1 (r0 target)' } }
         catch { $launcher = '' }
     }
     if ($launcher) { & $add 'PASS' 'launcher' $launcher }

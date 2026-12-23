@@ -9,7 +9,7 @@
 # work: on entry into BlockByOtherTask, or on a status move of a ticket whose spec carries an open `- Blocks:` line.
 # SZA_BLOCK_LINKS=0 switches the call off.
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -39,7 +39,7 @@ function Invoke-BlockLinksHook {
             if ($null -eq $fileProp -or -not $fileProp.Value) { return }
             $path = Resolve-SpecPath -PathRef ([string]$fileProp.Value)
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
-            $text = Get-FileDoText -Path $path
+            $text = Get-SzaFileDoText -Path $path
             # Cheap pre-check: an open line is a `- Blocks:` line without `released:` under the section heading.
             if ($text -notmatch '(?m)^##[ \t]+Blocked tickets[ \t]*\r?$') { return }
             if ($text -notmatch '(?m)^[ \t]*-[ \t]+Blocks:(?![^\r\n]*\|[ \t]*released:)') { return }

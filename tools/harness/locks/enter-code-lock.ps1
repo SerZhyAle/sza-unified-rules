@@ -202,7 +202,7 @@ if ($Wait) {
         exit 0
     }
     $lastResult = $waited
-    foreach ($d in $acquireDomains) { Remove-FileDoItem -Path $tickets[$d].path -Permanent -NoUndo -IgnoreErrors }
+    foreach ($d in $acquireDomains) { Remove-SzaFileDoItem -Path $tickets[$d].path -Permanent -NoUndo -IgnoreErrors }
 }
 
 $turn = Test-AgentLockTurnSet -Name 'Code' -Tickets $tickets -Domains $acquireDomains

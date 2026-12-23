@@ -1,7 +1,7 @@
 # Shared read-only rank projection for spec-next-preflight.ps1 and the portfolio picker.
 # Dot-source after _profile.ps1, _lib.ps1, _auto-skip.ps1, _idle-runs.ps1 and _portfolio-order.ps1.
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -122,7 +122,7 @@ function Invoke-SpecNextRankProjection {
     $skipCacheText = $null
     try {
         $skipCacheFile = Get-SzaPath 'skipCache'
-        $skipCacheText = if ([IO.File]::Exists($skipCacheFile)) { Get-FileDoText -Path $skipCacheFile } else { '' }
+        $skipCacheText = if ([IO.File]::Exists($skipCacheFile)) { Get-SzaFileDoText -Path $skipCacheFile } else { '' }
     } catch {
         $skipCacheText = $null
     }
@@ -150,7 +150,7 @@ function Invoke-SpecNextRankProjection {
         $leaseRoot = Get-SzaEnv 'TICKET_LEASE_ROOT'
         if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = $projectRoot }
         $leaseDirOnDisk = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
-        $leaseFilesPresent = [IO.Directory]::Exists($leaseDirOnDisk) -and (@(Get-FileDoChildFiles -Path $leaseDirOnDisk -Filter '*.json' -IncludeHidden).Count -gt 0)
+        $leaseFilesPresent = [IO.Directory]::Exists($leaseDirOnDisk) -and (@(Get-SzaFileDoChildFiles -Path $leaseDirOnDisk -Filter '*.json' -IncludeHidden).Count -gt 0)
     } catch {
         $leaseFilesPresent = $true
     }

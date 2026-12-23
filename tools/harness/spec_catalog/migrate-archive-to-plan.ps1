@@ -61,7 +61,7 @@ $already  = 0
 $missing  = New-Object System.Collections.Generic.List[string]
 
 if ($Apply -and -not (Test-Path -LiteralPath $targetDir)) {
-    New-FileDoDirectory -Path $targetDir -Permanent
+    New-SzaFileDoDirectory -Path $targetDir -Permanent
 }
 
 foreach ($r in $records) {
@@ -85,12 +85,12 @@ foreach ($r in $records) {
     }
 
     if ($Apply) {
-        Move-FileDoItem -Source $sourceFile -Destination $targetFile -Replace -Permanent
+        Move-SzaFileDoItem -Source $sourceFile -Destination $targetFile -Replace -Permanent
         # The tactical folder travels with its spec; it carries the phase files and their
         # verification, which is most of what makes a closed ticket worth keeping.
         $sourceTactical = Join-Path $sourceDir $stem
         if (Test-Path -LiteralPath $sourceTactical -PathType Container) {
-            Move-FileDoItem -Source $sourceTactical -Destination (Join-Path $targetDir $stem) -Replace -Permanent
+            Move-SzaFileDoItem -Source $sourceTactical -Destination (Join-Path $targetDir $stem) -Replace -Permanent
         }
         $r.file = (Get-SzaPath 'specArchiveDir' -Relative) + '/' + $leaf
     }

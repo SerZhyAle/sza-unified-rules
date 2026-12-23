@@ -4,7 +4,7 @@
 # Compatible with PowerShell 7+ and safe under Set-StrictMode -Version Latest.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -128,13 +128,13 @@ function Find-AgySessionTranscript {
     $bySession = [System.Collections.Generic.List[object]]::new()
     $byFallback = [System.Collections.Generic.List[object]]::new()
 
-    foreach ($dir in (Get-FileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
+    foreach ($dir in (Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
         if (-not [System.IO.File]::Exists($file)) { continue }
         $fi = [System.IO.FileInfo]::new($file)
         if ($fi.LastWriteTimeUtc -lt $from) { continue }
         try {
-            $firstLines = @(Get-FileDoTextLines -Path $file -Head 1)
+            $firstLines = @(Get-SzaFileDoTextLines -Path $file -Head 1)
             $firstLine = if ($firstLines.Count -gt 0) { [string]$firstLines[0] } else { $null }
             if ([string]::IsNullOrWhiteSpace($firstLine)) { continue }
             $first = ConvertFrom-Json -InputObject $firstLine -DateKind String -ErrorAction Stop

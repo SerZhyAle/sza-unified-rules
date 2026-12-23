@@ -72,7 +72,7 @@ try {
         if (-not $PortfolioRoot) { $PortfolioRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza\portfolio' }
         $reposFile = Join-Path $PortfolioRoot 'repos.json'
         if (Test-Path -LiteralPath $reposFile) {
-            $knownKeys = @(@(((Get-FileDoText -Path $reposFile -PreserveEol) | ConvertFrom-Json).repos) |
+            $knownKeys = @(@(((Get-SzaFileDoText -Path $reposFile -PreserveEol) | ConvertFrom-Json).repos) |
                 ForEach-Object { [string]$_.key } | Where-Object { $_ }) + @('all')
         }
     }
@@ -199,7 +199,7 @@ try {
         $entries = New-Object System.Collections.Generic.List[object]
         if (-not (Test-Path -LiteralPath $readme)) { return @() }
         $inLog = $false
-        foreach ($l in (Get-FileDoTextLines -Path $readme)) {
+        foreach ($l in (Get-SzaFileDoTextLines -Path $readme)) {
             if ($l -match '^\|\s*Date\s*\|\s*Version\s*\|\s*Kind\s*\|') { $inLog = $true; continue }
             if (-not $inLog) { continue }
             if ($l -notmatch '^\|') { $inLog = $false; continue }
@@ -448,8 +448,8 @@ try {
         if ($OutFile) {
             $full = [System.IO.Path]::GetFullPath($OutFile, (Get-Location).Path)
             $dir = Split-Path -Parent $full
-            if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
-            Set-FileDoText -Path $full -Content $spec -Replace
+            if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+            Set-SzaFileDoText -Path $full -Content $spec -Replace
             Write-Output "spec written: $OutFile ($($counts['behind']) behind, $($counts['unread']) unread, $($counts['partial']) partial, $($counts['pending']) pending, $($counts['unparsed']) unparsed)"
         }
         else { Write-Output $spec }

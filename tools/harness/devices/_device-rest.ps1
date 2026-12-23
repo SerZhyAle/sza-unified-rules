@@ -45,20 +45,20 @@ catch { Set-Content -LiteralPath '$quoted' -Value "`$_" }
     try {
         [IO.File]::WriteAllText("$base.ps1", $body, [Text.UTF8Encoding]::new($true))
         Start-Process -FilePath pwsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "`"$base.ps1`""
-        if (Test-Path -LiteralPath "$base.txt") { return (Get-FileDoText -Path "$base.txt").Trim() }
+        if (Test-Path -LiteralPath "$base.txt") { return (Get-SzaFileDoText -Path "$base.txt").Trim() }
         return 'no answer'
     }
     catch { return "no administrator rights: $($_.Exception.Message)" }
     finally {
-        Remove-FileDoItem -Path "$base.ps1" -Permanent -NoUndo -IgnoreErrors
-        Remove-FileDoItem -Path "$base.txt" -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path "$base.ps1" -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path "$base.txt" -Permanent -NoUndo -IgnoreErrors
     }
 }
 
 function Get-DeviceRestStages {
     $path = if ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
     if (-not (Test-Path -LiteralPath $path)) { return @() }
-    try { $raw = (Get-FileDoText -Path $path) | ConvertFrom-Json } catch { return @() }
+    try { $raw = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json } catch { return @() }
     $entries = if ($raw -isnot [array] -and $raw.PSObject.Properties['stages']) { @($raw.stages) } else { @($raw) }
     return @($entries | Where-Object { $_ -and $_.PSObject.Properties['vm'] -and $_.vm -and $_.PSObject.Properties['leaseKey'] } |
             ForEach-Object { [pscustomobject]@{ Key = [string]$_.leaseKey; Vm = [string]$_.vm } })
@@ -66,7 +66,7 @@ function Get-DeviceRestStages {
 
 function Stop-LeasedEmulator([string]$Key) {
     # adb would start its server only to answer "nothing"; no emulator process means nothing to stop.
-    if (-not $env:SZA_ANDROID_ADB -and (@(Get-FileDoProcesses | Where-Object { $_.Name -like 'qemu-system-*' }).Count -eq 0)) { return }
+    if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses | Where-Object { $_.Name -like 'qemu-system-*' }).Count -eq 0)) { return }
     $adb = Find-AndroidAdb
     if (-not $adb) { return "device-rest: $Key left running: adb not found." }
     $serial = @(Get-AndroidOnlineDevices -AdbPath $adb | Where-Object { $_ -match '^emulator-\d+$' } | Where-Object {

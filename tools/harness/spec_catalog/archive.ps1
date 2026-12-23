@@ -90,7 +90,7 @@ $doneDir = if (Get-SzaEnv 'SPEC_CATALOG_DIR') {
     [System.IO.Path]::GetFullPath((Get-SzaPath 'specArchiveDir')).TrimEnd('\', '/')
 }
 if (-not (Test-Path $doneDir)) {
-    New-FileDoDirectory -Path $doneDir -Permanent
+    New-SzaFileDoDirectory -Path $doneDir -Permanent
 }
 $doneLabel = if ($doneDir.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
     ($doneDir.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/') + '/'

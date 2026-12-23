@@ -384,7 +384,7 @@ if (Get-DeployChangeNote -Paths $changedPaths -Subjects $unpushed) {
     try {
         $journal = Join-Path $root 'PLAN\spec-catalog.jsonl'
         $rows = @(if (Test-Path -LiteralPath $journal -PathType Leaf) {
-                $journalLines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $journal } else { Get-Content -LiteralPath $journal -Encoding utf8 }
+                $journalLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $journal } else { Get-Content -LiteralPath $journal -Encoding utf8 }
                 $journalLines | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json }
             })
         $lastDeploy = "$(git -C $root log -1 '--grep=^Plugin version ' --format=%cI 2>$null)"
@@ -411,7 +411,7 @@ if ($NoVersionBump) {
 
     if (-not $DryRun) {
         $pluginJsonPath = Join-Path $root '.claude-plugin/plugin.json'
-        $pluginText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
+        $pluginText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
         if ($pluginText -match '"version"\s*:\s*"([^"]+)"') { $bumpedVersion = $Matches[1] }
         if ($bumpedVersion) {
             $ledgerArgs = @('build', '-Package', 'sza', '-Kind', 'release', '-Version', $bumpedVersion)
@@ -515,12 +515,12 @@ function Update-PluginCache {
     )
     if (-not (Test-Path -LiteralPath $CacheRoot)) { return 'no-cache' }
     $pluginJsonPath = Join-Path $Root '.claude-plugin/plugin.json'
-    $pluginText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
+    $pluginText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
     if ($pluginText -match '"version"\s*:\s*"([^"]+)"') { $pushed = $Matches[1] } else { return 'no-version' }
 
     $newest = {
-        $dirNames = if (Test-Path -LiteralPath 'function:Get-FileDoChildDirectories') {
-            @(Get-FileDoChildDirectories -Path $CacheRoot | ForEach-Object { Split-Path -Leaf $_ })
+        $dirNames = if (Test-Path -LiteralPath 'function:Get-SzaFileDoChildDirectories') {
+            @(Get-SzaFileDoChildDirectories -Path $CacheRoot | ForEach-Object { Split-Path -Leaf $_ })
         } else {
             @(Get-ChildItem -LiteralPath $CacheRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
         }
@@ -631,7 +631,7 @@ function Update-MusePlugin {
     $record = Join-Path $DataRoot 'muse\plugins\installed.json'
     $installed = {
         try {
-            $recText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $record -PreserveEol } else { Get-Content -LiteralPath $record -Raw }
+            $recText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $record -PreserveEol } else { Get-Content -LiteralPath $record -Raw }
             "$(($recText | ConvertFrom-Json).plugins.sza.version)"
         }
         catch { '' }
@@ -640,7 +640,7 @@ function Update-MusePlugin {
     $held = & $installed
     if (-not $held) { return 'not-installed' }
     $pluginJsonPath = Join-Path $Root '.claude-plugin/plugin.json'
-    $pluginText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
+    $pluginText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
     if ($pluginText -match '"version"\s*:\s*"([^"]+)"') { $pushed = $Matches[1] } else { return 'no-version' }
     if ($held -eq $pushed) { return 'current' }
 
@@ -658,7 +658,7 @@ function Update-MusePlugin {
     if (-not $Cli) {
         $state = Join-Path $AppRoot '.muse-version'
         if (Test-Path -LiteralPath $state) {
-            $stateText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $state -PreserveEol } else { Get-Content -LiteralPath $state -Raw }
+            $stateText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $state -PreserveEol } else { Get-Content -LiteralPath $state -Raw }
             $Cli = Join-Path $AppRoot "muse-bin-$($stateText.Trim()).exe"
         }
     }
@@ -696,20 +696,20 @@ function Sync-AgyPluginManifest {
     if (-not (Test-Path -LiteralPath $agyManifest -PathType Leaf)) { return 'absent' }
     try {
         $srcPath = Join-Path $Root '.claude-plugin/plugin.json'
-        $srcText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $srcPath -PreserveEol } else { Get-Content -LiteralPath $srcPath -Raw }
+        $srcText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $srcPath -PreserveEol } else { Get-Content -LiteralPath $srcPath -Raw }
         if ($srcText -notmatch '"version"\s*:\s*"([^"]+)"') { return 'no-version' }
         $pushed = $Matches[1]
-        $agyText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $agyManifest -PreserveEol } else { Get-Content -LiteralPath $agyManifest -Raw }
+        $agyText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $agyManifest -PreserveEol } else { Get-Content -LiteralPath $agyManifest -Raw }
         if ($agyText -match '"version"\s*:\s*"([^"]+)"' -and $Matches[1] -ne $pushed) {
             $updated = [regex]::Replace($agyText, '("version"\s*:\s*")[^"]+(")', "`${1}$pushed`${2}", 1)
-            if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $agyManifest -Content $updated -Replace }
+            if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $agyManifest -Content $updated -Replace }
             else { [IO.File]::WriteAllText($agyManifest, $updated, (New-Object System.Text.UTF8Encoding $false)) }
             Write-Host "deploy: synced Antigravity sza plugin manifest to $pushed" -ForegroundColor Green
         }
         $canonSrc = Join-Path $Root 'CANON_VERSION'
         if (Test-Path -LiteralPath $canonSrc -PathType Leaf) {
             $canonDst = Join-Path $AgyPluginDir 'CANON_VERSION'
-            if (Test-Path -LiteralPath 'function:Copy-FileDoItem') { Copy-FileDoItem -Source $canonSrc -Destination $canonDst -Replace -Permanent }
+            if (Test-Path -LiteralPath 'function:Copy-SzaFileDoItem') { Copy-SzaFileDoItem -Source $canonSrc -Destination $canonDst -Replace -Permanent }
             else { Copy-Item -LiteralPath $canonSrc -Destination $canonDst -Force }
         }
         return 'synced'

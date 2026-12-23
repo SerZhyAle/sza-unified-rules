@@ -32,7 +32,7 @@ param(
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction 'Get-FileDoText')) {
+if (-not (Test-SzaFunction 'Get-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 if ($Help) { Show-SzaHelp $PSCommandPath; exit 0 }
@@ -61,7 +61,7 @@ function Get-EbRegistry {
     $repos = @()
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try {
-            $doc = (Get-FileDoText -Path $file) | ConvertFrom-Json
+            $doc = (Get-SzaFileDoText -Path $file) | ConvertFrom-Json
             foreach ($r in @($doc.repos)) {
                 if ($null -eq $r) { continue }
                 $k = [string]$r.PSObject.Properties['key'].Value

@@ -8,7 +8,7 @@
     without a build from the ledgers. #>
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -21,11 +21,11 @@ function Get-PassJsonProperty($Object, [string] $Name) {
 
 function Read-PassPriceSnapshot {
     param([string] $Path = (Join-Path $PSScriptRoot 'model-prices.json'))
-    try { return (Get-FileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop) }
+    try { return (Get-SzaFileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop) }
     catch {
         if ($Path -eq (Join-Path $PSScriptRoot 'model-prices.json')) {
             $fallback = Join-Path $PSScriptRoot 'claude-prices.json'
-            try { return (Get-FileDoText -Path $fallback | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
+            try { return (Get-SzaFileDoText -Path $fallback | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
         }
         return $null
     }
@@ -137,7 +137,7 @@ function Get-PassUsage {
     $sessionDir = Join-Path (Split-Path -Parent $TranscriptPath) ([IO.Path]::GetFileNameWithoutExtension($TranscriptPath))
     $subDir = Join-Path $sessionDir 'subagents'
     if (Test-Path -LiteralPath $subDir -PathType Container) {
-        foreach ($f in @(Get-FileDoChildFiles -Path $subDir -Filter '*.jsonl' -Recurse)) { $files.Add($f.FullName) }
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $subDir -Filter '*.jsonl' -Recurse)) { $files.Add($f.FullName) }
     }
 
     $complete = $true
@@ -252,7 +252,7 @@ function Get-CodexPassUsage {
     $id = $header.Groups[1].Value
     $file = $null
     try {
-        foreach ($f in @(Get-FileDoChildFiles -Path $SessionsRoot -Filter "rollout-*-$id.jsonl" -Recurse)) {
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $SessionsRoot -Filter "rollout-*-$id.jsonl" -Recurse)) {
             $file = $f.FullName
             break
         }
@@ -330,7 +330,7 @@ function Get-GeminiPassUsage {
     $otherIdentityPattern = '(?:reserved under id|session id for [^\s]+ is) ([0-9a-fA-F-]{36})(?![\w-])'
     $bySession = [Collections.Generic.List[object]]::new()
     $byFallback = [Collections.Generic.List[object]]::new()
-    foreach ($dir in (Get-FileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
+    foreach ($dir in (Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
         if (-not [IO.File]::Exists($file) -or [IO.File]::GetLastWriteTimeUtc($file) -lt $from) { continue }
         try {

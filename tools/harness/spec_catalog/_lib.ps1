@@ -2,7 +2,7 @@
 # Compatible with PowerShell 5.1 and 7+.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -213,7 +213,7 @@ function Read-JsonlFile {
     if ($cache.TryGetValue($normPath, [ref]$cached) -and $cached.Ticks -eq $ticks -and $cached.Length -eq $len) {
         return ,$cached.Records
     }
-    $raw = @(Get-FileDoTextLines -Path $normPath)
+    $raw = @(Get-SzaFileDoTextLines -Path $normPath)
     if ($null -eq $raw -or $raw.Length -eq 0) {
         $empty = [object[]]@()
         $cache[$normPath] = @{ Ticks = $ticks; Length = $len; Records = $empty }
@@ -377,9 +377,9 @@ function Write-JsonlFile {
     # TASK-FLOW rule 35: the first write into a project with no PLAN/ creates the directory; failing on
     # the .tmp path below named a file nobody asked for and told the caller nothing about the cause.
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     $tmp = "$Path.tmp"
-    Set-FileDoText -Path $tmp -Content $payload -Replace
+    Set-SzaFileDoText -Path $tmp -Content $payload -Replace
     Move-ReplaceFile -Source $tmp -Destination $Path
     Clear-SzaJsonlCache -Path $Path
 }
@@ -603,7 +603,7 @@ function Get-ReleaseQueueIdleMap {
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
     if (-not $runsDir -or -not [IO.Directory]::Exists($runsDir)) { return $map }
-    if (@(Get-FileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl').Count -eq 0) { return $map }
+    if (@(Get-SzaFileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl').Count -eq 0) { return $map }
     try {
         . (Get-SzaHarnessScript 'batch/_idle-runs.ps1')
     } catch {
@@ -659,7 +659,7 @@ function Get-ReleaseQueueLeaseMap {
     if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = (Get-SzaProjectRoot) }
     $leaseDir = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
     if (-not (Test-Path -LiteralPath $leaseDir)) { return $map }
-    $leaseFiles = @(Get-FileDoChildFiles -Path $leaseDir -Filter '*.json')
+    $leaseFiles = @(Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json')
     if ($leaseFiles.Count -eq 0) { return $map }
 
     try {
@@ -671,7 +671,7 @@ function Get-ReleaseQueueLeaseMap {
     }
 
     foreach ($file in $leaseFiles) {
-        try { $lease = Get-FileDoText -Path $file.FullName | ConvertFrom-Json } catch { continue }
+        try { $lease = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json } catch { continue }
         if ($null -eq $lease -or [string]::IsNullOrWhiteSpace([string] $lease.id)) { continue }
         if ((Get-AgentTicketLiveness -Ticket $lease -StaleMinutes $staleMinutes) -eq 'foreign-stale') { continue }
 
@@ -746,7 +746,7 @@ function Read-ReleaseFile {
     param([Parameter(Mandatory)][string] $Path)
     $result = New-Object System.Collections.Generic.List[object]
     if (-not [IO.File]::Exists($Path)) { return ,$result }
-    $raw = @(Get-FileDoTextLines -Path $Path)
+    $raw = @(Get-SzaFileDoTextLines -Path $Path)
     # The package a row belongs to is the nearest heading above it (S2852). A file that opens with
     # rows before any heading is malformed rather than unscheduled, but reading them as backlog is
     # the only answer that loses nothing: the writer then emits the heading the file was missing.
@@ -943,7 +943,7 @@ function Write-ReleaseFile {
     )
     $payload = Format-ReleaseFilePayload -Lines $Lines
     $tmp = "$Path.tmp"
-    Set-FileDoText -Path $tmp -Content $payload -Replace
+    Set-SzaFileDoText -Path $tmp -Content $payload -Replace
     Move-ReplaceFile -Source $tmp -Destination $Path
     Clear-SzaJsonlCache -Path $Path
 }
@@ -1007,7 +1007,7 @@ function Invoke-PortfolioProjectionChild {
         if ($null -ne $existingMarker -and $existingMarker.PSObject.Properties['needsLocal'] -and [bool]$existingMarker.needsLocal) {
             return @{ code = 0; out = ''; deferred = $true }
         }
-        $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+        $selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
         $pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
         $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe)
         $psi.ArgumentList.Add('-NoProfile')
@@ -1031,7 +1031,7 @@ function Invoke-PortfolioProjectionChild {
         $pathsLib = Join-Path $portfolioLibDir 'paths.ps1'
         $qfLib = Join-Path $portfolioLibDir 'queue-file.ps1'
         if (-not (Test-Path -LiteralPath $pathsLib) -or -not (Test-Path -LiteralPath $qfLib)) {
-            $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+            $selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
             $pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
             $out = & $pwshExe -NoProfile -File $ToolPath -ProjectRoot $script:RepoRoot -Fast 2>&1
             return @{ code = $LASTEXITCODE; out = ($out -join ' ') }
@@ -1593,7 +1593,7 @@ function Move-PathWithRetry {
     $delay = 10
     while ($true) {
         try {
-            Move-FileDoItem -Source $Source -Destination $Destination -Permanent -NoUndo
+            Move-SzaFileDoItem -Source $Source -Destination $Destination -Permanent -NoUndo
             return
         }
         catch [System.IO.IOException], [System.UnauthorizedAccessException] {
@@ -1636,7 +1636,7 @@ function Update-SpecSelfCitations {
     $replacement = $newBase.Replace('$', '$$')
     $count = 0
     foreach ($target in $Files) {
-        $raw = Get-FileDoText -Path $target -PreserveEol
+        $raw = Get-SzaFileDoText -Path $target -PreserveEol
         if (-not $citation.IsMatch($raw)) { continue }
         $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
         $lines = $raw -split '\r?\n'
@@ -1654,7 +1654,7 @@ function Update-SpecSelfCitations {
             $changed = $true
         }
         if ($changed) {
-            Set-FileDoText -Path $target -Content ($lines -join $newline) -Replace
+            Set-SzaFileDoText -Path $target -Content ($lines -join $newline) -Replace
         }
     }
     return $count
@@ -1712,7 +1712,7 @@ function Find-SpecFolders {
     }
 
     $candidates = [System.Collections.Generic.List[string]]::new()
-    foreach ($sub in @(Get-FileDoChildDirectories -Path $dirNorm -IncludeHidden)) {
+    foreach ($sub in @(Get-SzaFileDoChildDirectories -Path $dirNorm -IncludeHidden)) {
         $subNorm = $sub.TrimEnd('\', '/')
         if ($exclNorm) {
             if ($subNorm -ieq $exclNorm) { continue }
@@ -1819,7 +1819,7 @@ function Move-SpecToStatusHome {
                 }
             }
             if (-not (Test-Path -LiteralPath $toDir -PathType Container)) {
-                New-FileDoDirectory -Path $toDir -Permanent
+                New-SzaFileDoDirectory -Path $toDir -Permanent
             }
             $movedPairs = [System.Collections.Generic.List[hashtable]]::new()
             # Folders first: they are the part a running process can hold (a shell standing in one), and a refusal
@@ -1850,7 +1850,7 @@ function Move-SpecToStatusHome {
             $primaryFolderPair = $null
             foreach ($mp in $movedPairs) {
                 if ($mp.Leaf -ceq $specStem) { $primaryFolderPair = $mp }
-                foreach ($mf in @(Get-FileDoChildFiles -Path $mp.Dst -Filter '*.md' -Recurse)) {
+                foreach ($mf in @(Get-SzaFileDoChildFiles -Path $mp.Dst -Filter '*.md' -Recurse)) {
                     $allMovedFiles.Add($mf.FullName)
                 }
             }
@@ -1877,7 +1877,7 @@ function Move-SpecToStatusHome {
                         $primTargets = [System.Collections.Generic.List[string]]::new()
                         if ($MoveSpecFile) { $primTargets.Add($dstFile) }
                         if ($null -ne $primaryFolderPair) {
-                            foreach ($mf in @(Get-FileDoChildFiles -Path $primaryFolderPair.Dst -Filter '*.md' -Recurse)) {
+                            foreach ($mf in @(Get-SzaFileDoChildFiles -Path $primaryFolderPair.Dst -Filter '*.md' -Recurse)) {
                                 $primTargets.Add($mf.FullName)
                             }
                         }
@@ -1892,7 +1892,7 @@ function Move-SpecToStatusHome {
                     }
                     foreach ($mp in $movedPairs) {
                         if ($null -ne $primaryFolderPair -and $mp.Leaf -ceq $primaryFolderPair.Leaf) { continue }
-                        $extraMds = @(Get-FileDoChildFiles -Path $mp.Dst -Filter '*.md' -Recurse | ForEach-Object { $_.FullName })
+                        $extraMds = @(Get-SzaFileDoChildFiles -Path $mp.Dst -Filter '*.md' -Recurse | ForEach-Object { $_.FullName })
                         if ($extraMds.Count -gt 0) {
                             $relCount += Update-SpecRelativeLinks `
                                 -OldSpecFile $OldSpecPathForLinks `
@@ -2069,7 +2069,7 @@ function Add-SzaQuizNoteQuestions {
     if (-not $record) { return }
     $path = Resolve-SpecPath -PathRef ([string]$record.file)
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
-    $exact = Get-FileDoTextExact -Path $path
+    $exact = Get-SzaFileDoTextExact -Path $path
     $bom = [bool]$exact.HasBom
     $raw = [string]$exact.Text
     $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
@@ -2097,7 +2097,7 @@ function Add-SzaQuizNoteQuestions {
     if ($bom) {
         [IO.File]::WriteAllText($path, ($lines -join $newline), [Text.UTF8Encoding]::new($true))
     } else {
-        Set-FileDoText -Path $path -Content ($lines -join $newline) -Replace
+        Set-SzaFileDoText -Path $path -Content ($lines -join $newline) -Replace
     }
 }
 
@@ -2434,7 +2434,7 @@ function Assert-TransitionChecks {
         $note = $record.PSObject.Properties['statusNote']
         $noteText = if ($note) { [string]$note.Value } else { '' }
         $path = Resolve-SpecPath -PathRef $record.file
-        $lines = if (Test-Path -LiteralPath $path -PathType Leaf) { [string[]]@(Get-FileDoTextLines -Path $path) }
+        $lines = if (Test-Path -LiteralPath $path -PathType Leaf) { [string[]]@(Get-SzaFileDoTextLines -Path $path) }
         $items = @(Get-OpenQuizItems -Note $noteText -Updated $record.updated -Lines $lines)
         if ($items.Count -gt 0) {
             $hasOpenQ = @($items | Where-Object { $_ -like 'Q: *' }).Count -gt 0
@@ -2555,7 +2555,7 @@ function Assert-TransitionChecks {
     . (Join-Path $PSScriptRoot '_spec-size.ps1')
     $sized = Find-Record -Id $Id
     $sizedPath = if ($sized) { Resolve-SpecPath -PathRef $sized.file }
-    $sizedInfo = if ($sizedPath -and (Test-Path -LiteralPath $sizedPath -PathType Leaf)) { Get-FileDoFileInfo -Path $sizedPath } else { $null }
+    $sizedInfo = if ($sizedPath -and (Test-Path -LiteralPath $sizedPath -PathType Leaf)) { Get-SzaFileDoFileInfo -Path $sizedPath } else { $null }
     if (-not $sizedInfo -or $sizedInfo.SizeBytes -gt (Get-SpecSizeLimit)) {
         $checkers.Add('check-spec-size.ps1')
     }
@@ -2661,7 +2661,7 @@ function Sync-SpecHeaderStatus {
     try {
         $abs = Resolve-SpecPath -PathRef $PathRef
         if (-not (Test-Path -LiteralPath $abs -PathType Leaf)) { return $false }
-        $raw = Get-FileDoText -Path $abs -PreserveEol
+        $raw = Get-SzaFileDoText -Path $abs -PreserveEol
 
         # Capture: (1) **Status:** line body  (2) its line ending
         #          (3) optional **Status note:** line, (4) optional quiz entry marker
@@ -2702,9 +2702,9 @@ function Sync-SpecHeaderStatus {
             $stamp = $null
             if ($PreserveMtime) { try { $stamp = [IO.File]::GetLastWriteTimeUtc($abs) } catch { $stamp = $null } }
             $tmp = "$abs.tmp"
-            Set-FileDoText -Path $tmp -Content $patched -Replace
+            Set-SzaFileDoText -Path $tmp -Content $patched -Replace
             Move-ReplaceFile -Source $tmp -Destination $abs
-            if ($null -ne $stamp) { try { Set-FileDoFileTime -Path $abs -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
+            if ($null -ne $stamp) { try { Set-SzaFileDoFileTime -Path $abs -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
             if ($null -ne $Wrote) { $Wrote.Value = $true }
         }
         return $true

@@ -74,7 +74,7 @@ def _fallback_reason(default: str = "op-missing") -> str:
 def write_stat(
     step: str,
     way: str,
-    ms: float,
+    ms: float | None,
     exit_code: int = 0,
     reason: str = "",
     operation: str = "",
@@ -93,7 +93,7 @@ def write_stat(
             "step": step,
             "operation": operation,
             "way": way,
-            "ms": round(max(0.0, ms), 2),
+            "ms": None if ms is None else round(max(0.0, ms), 2),
             "exitCode": int(exit_code),
             "reason": reason,
             "repo": repo or _repo_name(),
@@ -289,10 +289,11 @@ def invoke_json(
     op_key = operation.lower()
     if cli is None or op_key not in cli["ops"]:
         if not no_stat:
+            # The caller has not run the native fallback yet, so there is no time to record.
             write_stat(
                 stat_step,
                 "fallback",
-                (time.perf_counter() - t0) * 1000.0,
+                None,
                 -1,
                 _fallback_reason("op-missing"),
                 operation,
@@ -309,7 +310,7 @@ def invoke_json(
         code, out, err = _run_raw(cli["exe"], argv, input_bytes=input_bytes)
     except OSError as exc:
         if not no_stat:
-            write_stat(stat_step, "fallback", (time.perf_counter() - t0) * 1000.0, -1, "exec-error", operation)
+            write_stat(stat_step, "fallback", None, -1, "exec-error", operation)
         return {"available": False, "ok": False, "exit_code": -1, "json": None, "raw": str(exc), "friction": None}
 
     raw_text = (out + ("\n" if out and err else "") + err)

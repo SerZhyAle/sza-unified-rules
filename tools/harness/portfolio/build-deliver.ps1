@@ -121,7 +121,7 @@ function Resolve-DeliveryTicket {
 # One child process; stdout echoed line by line (a build runs long), stderr collected after the exit.
 function Invoke-DeliveryChild {
     param([string]$File, [string[]]$Arguments, [string]$WorkingDirectory, [int]$CeilingSeconds)
-    $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+    $selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
     $exe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
     $argv = [string[]]@()
     $ext = [IO.Path]::GetExtension($File).ToLowerInvariant()

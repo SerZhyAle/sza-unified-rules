@@ -37,7 +37,7 @@
 #   Get-InboxDrainSummary -Root              what pq status prints: @{ present; new; filedWaiting; oldestAge }.
 
 . (Join-Path $PSScriptRoot 'inbox-spool.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 $script:InboxDrainStateName = 'inbox-state.json'
 
@@ -51,7 +51,7 @@ function Read-InboxDrainState {
     param([Parameter(Mandatory)][string]$Root)
     $path = Get-InboxDrainStatePath $Root
     if (-not [IO.File]::Exists($path)) { return (New-InboxDrainState) }
-    try { $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $path) -AsHashtable -DateKind String }
+    try { $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String }
     catch { throw "InboxDrainStateUnreadable: $path" }
     if ($doc -isnot [Collections.IDictionary] -or $doc['schemaVersion'] -ne 1 -or $doc['packets'] -isnot [Collections.IDictionary]) { throw "InboxDrainStateUnreadable: $path" }
     $state = New-InboxDrainState
@@ -80,7 +80,7 @@ function Write-InboxDrainState {
     $State.updatedAt = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
     $json = (ConvertTo-Json -InputObject $State -Depth 10).Replace("`r`n", "`n") + "`n"
     $tmp = "$path.$PID.tmp"
-    Set-FileDoText -Path $tmp -Content $json -Replace
+    Set-SzaFileDoText -Path $tmp -Content $json -Replace
     [IO.File]::Move($tmp, $path, $true)
     return $path
 }
@@ -101,10 +101,10 @@ function Get-InboxDonePackets {
     $doneDir = Join-Path $Root 'done'
     if (-not [IO.Directory]::Exists($doneDir)) { return @() }
     $list = [Collections.Generic.List[object]]::new()
-    foreach ($dir in @(Get-FileDoChildDirectories -Path $doneDir -IncludeHidden)) {
+    foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $doneDir -IncludeHidden)) {
         $resultPath = Join-Path $dir 'result.json'
         if (-not [IO.File]::Exists($resultPath)) { continue }
-        try { $result = ConvertFrom-Json -InputObject (Get-FileDoText -Path $resultPath) -AsHashtable -DateKind String } catch { throw "InboxResultUnreadable: $resultPath" }
+        try { $result = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $resultPath) -AsHashtable -DateKind String } catch { throw "InboxResultUnreadable: $resultPath" }
         if ($result -isnot [Collections.IDictionary] -or $result['tickets'] -isnot [array]) { throw "InboxResultUnreadable: $resultPath" }
         $list.Add([pscustomobject]@{
             packetId = Split-Path -Leaf $dir
@@ -176,7 +176,7 @@ function Set-InboxResultExecution {
     $path = Join-Path $PacketPath 'result.json'
     if (-not [IO.File]::Exists($path)) { return $false }
     try {
-        $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $path) -AsHashtable -DateKind String
+        $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String
         $rows = @(foreach ($t in @($Executions.Keys)) {
                 $e = $Executions[$t]
                 [ordered]@{ ticket = $t; execution = [string]$e['execution']; reason = $e['reason']; at = $e['at'] }
@@ -187,7 +187,7 @@ function Set-InboxResultExecution {
         $doc['executions'] = $rows
         $json = (ConvertTo-Json -InputObject $doc -Depth 8).Replace("`r`n", "`n") + "`n"
         $tmp = "$path.$PID.tmp"
-        Set-FileDoText -Path $tmp -Content $json -Replace
+        Set-SzaFileDoText -Path $tmp -Content $json -Replace
         [IO.File]::Move($tmp, $path, $true)
         return $true
     }
@@ -228,7 +228,7 @@ function Add-InboxResultBuild {
     $path = Join-Path $PacketPath 'result.json'
     if (-not [IO.File]::Exists($path)) { return $false }
     try {
-        $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $path) -AsHashtable -DateKind String
+        $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String
         $rows = @()
         if ($doc.Contains('builds') -and $doc['builds'] -is [array]) { $rows = @($doc['builds'] | Where-Object { $null -ne $_ }) }
         if (@($rows | Where-Object { $_['ticket'] -ceq $Build['ticket'] -and $_['outcome'] -cne 'deferred' }).Count -gt 0) { return $true }
@@ -236,7 +236,7 @@ function Add-InboxResultBuild {
         $doc['builds'] = $rows
         $json = (ConvertTo-Json -InputObject $doc -Depth 8).Replace("`r`n", "`n") + "`n"
         $tmp = "$path.$PID.tmp"
-        Set-FileDoText -Path $tmp -Content $json -Replace
+        Set-SzaFileDoText -Path $tmp -Content $json -Replace
         [IO.File]::Move($tmp, $path, $true)
         return $true
     }

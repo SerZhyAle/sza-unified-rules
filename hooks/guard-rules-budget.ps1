@@ -74,7 +74,7 @@ try {
     $current = if (Test-Path -LiteralPath $path) {
         if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
-            Get-FileDoText -Path $path -PreserveEol
+            Get-SzaFileDoText -Path $path -PreserveEol
         } else { [IO.File]::ReadAllText($path) }
     } else { '' }
     $before = $current.Length

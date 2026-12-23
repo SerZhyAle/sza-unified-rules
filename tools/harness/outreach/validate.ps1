@@ -26,7 +26,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot '_schema.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) {
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
 }
 
@@ -41,7 +41,7 @@ if (-not [string]::IsNullOrWhiteSpace($SourcesPath)) {
         Write-Error "Sources file not found: $SourcesPath"
         exit 1
     }
-    $rawSources = Get-FileDoText -Path $SourcesPath | ConvertFrom-Json
+    $rawSources = Get-SzaFileDoText -Path $SourcesPath | ConvertFrom-Json
     $sourcesList = if ($null -ne $rawSources.PSObject.Properties['sources']) {
         @($rawSources.sources)
     } else {
@@ -64,7 +64,7 @@ if (-not [string]::IsNullOrWhiteSpace($SourcesPath)) {
     $allowedSources = $sourcesList
 }
 
-$rawInput = Get-FileDoText -Path $Path | ConvertFrom-Json
+$rawInput = Get-SzaFileDoText -Path $Path | ConvertFrom-Json
 $records = if ($null -ne $rawInput.PSObject.Properties['records']) {
     @($rawInput.records)
 } else {

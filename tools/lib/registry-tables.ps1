@@ -1,10 +1,21 @@
 # VERSIONING section 4 rule 1: table order is never part of the reader interface.
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextLines')) {
+    $szaFileDoLib = Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1'
+    if (Test-Path -LiteralPath $szaFileDoLib -PathType Leaf) { . $szaFileDoLib }
+    Remove-Variable -Name szaFileDoLib -ErrorAction SilentlyContinue
+}
+
 function Read-SzaRegistryTables {
     param([string]$Path)
     $section = ''
     $headers = @()
     $lineNumber = 0
-    foreach ($line in Get-Content -LiteralPath $Path) {
+    $lines = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextLines') {
+        @(Get-SzaFileDoTextLines -Path $Path)
+    } else {
+        @(Get-Content -LiteralPath $Path)
+    }
+    foreach ($line in $lines) {
         $lineNumber++
         if ($line -match '^##\s+(?:\d+\.\s*)?(.+)$') {
             $section = $Matches[1].Trim()
@@ -46,12 +57,21 @@ function Read-SzaRegistryTables {
    long document beside the README is not read: it binds nothing. #>
 function Read-SzaContractBlocks {
     param([string]$CatalogRoot)
-    $domains = @(Get-ChildItem -LiteralPath $CatalogRoot -Directory |
+    $domainPaths = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildDirectories') {
+        @(Get-SzaFileDoChildDirectories -Path $CatalogRoot)
+    } else {
+        @(Get-ChildItem -LiteralPath $CatalogRoot -Directory | ForEach-Object { $_.FullName })
+    }
+    $domains = @($domainPaths | ForEach-Object { [pscustomobject]@{ Name = [IO.Path]::GetFileName($_); FullName = $_ } } |
                  Where-Object { $_.Name -ne '_meta' -and -not $_.Name.StartsWith('.') } | Sort-Object Name)
     foreach ($domain in $domains) {
         $readme = Join-Path $domain.FullName 'README.md'
         if (-not (Test-Path -LiteralPath $readme)) { continue }
-        $text = Get-Content -LiteralPath $readme -Raw
+        $text = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText') {
+            Get-SzaFileDoText -Path $readme -PreserveEol
+        } else {
+            Get-Content -LiteralPath $readme -Raw
+        }
         if (-not $text) { continue }
         $title = if ($text -match '(?m)^#\s+(.+?)\s*$') { $Matches[1] } else { $domain.Name }
         foreach ($block in [regex]::Matches($text, '(?ms)^```contract\r?\n(.*?)^```')) {

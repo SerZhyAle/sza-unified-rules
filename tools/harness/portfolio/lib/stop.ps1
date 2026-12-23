@@ -26,7 +26,7 @@
 #   Test-PqPaused              is the file there.
 #   Set-PqPause / Clear-PqPause   write / delete it.
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Get-PqStopLevelRank([string]$Level) {
     switch ($Level) { 'drain' { 1 } 'pass' { 2 } 'halt' { 3 } 'kill' { 4 } default { 2 } }
@@ -36,7 +36,7 @@ function Get-PqStopFiles {
     $root = Get-PqRoot
     $list = [Collections.Generic.List[object]]::new()
     if (-not [IO.Directory]::Exists($root)) { return @() }
-    foreach ($file in @(Get-FileDoChildFiles -Path $root -Filter 'STOP*' -IncludeHidden | ForEach-Object FullName)) {
+    foreach ($file in @(Get-SzaFileDoChildFiles -Path $root -Filter 'STOP*' -IncludeHidden | ForEach-Object FullName)) {
         $name = [IO.Path]::GetFileName($file)
         $kind = $null
         $target = $null
@@ -78,7 +78,7 @@ function Get-PqWorkerFiles {
     $runDir = Join-Path (Get-PqRoot) 'run'
     $out = [Collections.Generic.List[object]]::new()
     if (-not [IO.Directory]::Exists($runDir)) { return @() }
-    foreach ($wf in @(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
+    foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
         $s = Read-PqState $wf
         if ($null -eq $s -or -not (Test-PqStateOwner $s)) { continue }
         $slot = 0
@@ -207,7 +207,7 @@ function Complete-PqStop {
     param([Parameter(Mandatory)]$Stop, $Log)
     try {
         if ($Stop.kind -ceq 'all') { return }
-        Remove-FileDoItem -Path $Stop.file -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $Stop.file -Permanent -NoUndo -IgnoreErrors
         if ($Stop.kind -ceq 'repo') {
             if ($null -ne $Log) { $null = Set-PqRepoHold -Key $Stop.target -Hold $true -Log } else { $null = Set-PqRepoHold -Key $Stop.target -Hold $true }
         }
@@ -224,13 +224,13 @@ function Set-PqPause {
     $obj = [ordered]@{ by = 'cli'; at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
     $path = Join-Path $root 'PAUSE'
     $existed = [IO.File]::Exists($path)
-    Set-FileDoText -Path $path -Content ($obj | ConvertTo-Json -Compress) -Replace
+    Set-SzaFileDoText -Path $path -Content ($obj | ConvertTo-Json -Compress) -Replace
     return (-not $existed)
 }
 
 function Clear-PqPause {
     $path = Get-PqPausePath
     if (-not [IO.File]::Exists($path)) { return $false }
-    Remove-FileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
+    Remove-SzaFileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
     return $true
 }

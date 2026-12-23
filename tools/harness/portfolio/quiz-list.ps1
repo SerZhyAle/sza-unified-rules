@@ -74,7 +74,7 @@ $ErrorActionPreference = 'Stop'
 # The ledger reader is shared with pq inbox (lib/inbox.ps1), which also loads registry.ps1 and ledger-watch.ps1.
 . (Join-Path $PSScriptRoot 'lib/inbox.ps1')
 . (Join-Path $PSScriptRoot '../spec_catalog/_quiz-questions.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Stop-Quiz([int] $Code, [string] $Message) {
     [Console]::Error.WriteLine("quiz-list: $Message")
@@ -112,7 +112,7 @@ function Get-QuizQuestionBlock([string] $SpecPath, [string] $Note, [string] $Upd
         $res.reason = 'no spec file'; return [pscustomobject]$res
     }
     $lines = @()
-    try { $lines = Get-FileDoTextLines -Path $SpecPath } catch { $res.reason = 'the spec file cannot be read'; return [pscustomobject]$res }
+    try { $lines = Get-SzaFileDoTextLines -Path $SpecPath } catch { $res.reason = 'the spec file cannot be read'; return [pscustomobject]$res }
     $blocks = @(Get-QuizQuestionBlocks -Lines $lines)
     if ($blocks.Count -eq 0) { return [pscustomobject]$res }
     $freshest = Get-QuizNewestOpenBlock $blocks
@@ -234,7 +234,7 @@ $groups = [ordered]@{}
 foreach ($t in $sorted) {
     if ($t.status -cne 'BlockQuestions') { continue }
     $lines = @()
-    if (Test-Path -LiteralPath $t.file -PathType Leaf) { try { $lines = Get-FileDoTextLines -Path $t.file } catch { $lines = @() } }
+    if (Test-Path -LiteralPath $t.file -PathType Leaf) { try { $lines = Get-SzaFileDoTextLines -Path $t.file } catch { $lines = @() } }
     $src = Get-OpenQuizItemSources -Note $t.note -Updated $t.updated -Lines $lines -IncludeCurrentBlock
     $seenApprovals = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $ticketApprovals = [Collections.Generic.List[string]]::new()

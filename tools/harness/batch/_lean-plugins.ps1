@@ -21,7 +21,7 @@
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -108,8 +108,10 @@ function Get-LeanSyncedSkillNames {
     }
     $root = Join-Path $ConfigDir 'skills/synced'
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { return @() }
-    $names = foreach ($bucket in @(Get-FileDoChildDirectories -Path $root)) {
-        foreach ($skill in @(Get-FileDoChildDirectories -Path $bucket)) {
+    $queries = @(foreach ($bucket in @(Get-SzaFileDoChildDirectories -Path $root)) { @{ Path = $bucket; Type = 'dir' } })
+    $found = Get-SzaFileDoListingSet -Query $queries
+    $names = foreach ($skills in $found) {
+        foreach ($skill in $skills) {
             if (Test-Path -LiteralPath (Join-Path $skill 'SKILL.md') -PathType Leaf) { [IO.Path]::GetFileName($skill) }
         }
     }

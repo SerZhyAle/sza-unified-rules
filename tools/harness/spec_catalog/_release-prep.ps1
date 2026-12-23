@@ -9,7 +9,7 @@
 # Freeze holds (**Stage:** after-release skipped) from window-freeze through docs and gate until the state closes.
 # Compatible with PowerShell 5.1 and 7+, safe under Set-StrictMode Latest.
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -77,22 +77,22 @@ function New-ReleasePrepStateObject {
 
 function Read-ReleasePrepSharedText {
     param([Parameter(Mandatory)][string]$Path)
-    return (Get-FileDoText -Path $Path -PreserveEol)
+    return (Get-SzaFileDoText -Path $Path -PreserveEol)
 }
 
 function Write-ReleasePrepAtomicText {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
     $dir = [IO.Path]::GetDirectoryName($Path)
     if ($dir -and -not [IO.Directory]::Exists($dir)) {
-        New-FileDoDirectory -Path $dir -Permanent
+        New-SzaFileDoDirectory -Path $dir -Permanent
     }
     $tmp = "$Path.tmp.$PID.$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     try {
-        Set-FileDoText -Path $tmp -Content $Text -Replace
+        Set-SzaFileDoText -Path $tmp -Content $Text -Replace
         [IO.File]::Move($tmp, $Path, $true)
     }
     catch {
-        try { if ([IO.File]::Exists($tmp)) { Remove-FileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } } catch { }
+        try { if ([IO.File]::Exists($tmp)) { Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } } catch { }
         throw
     }
 }
@@ -318,7 +318,7 @@ function Remove-AfterReleaseHeaders {
         }
     }
     if ($targets.Count -eq 0 -and -not [IO.File]::Exists($journalPath)) {
-        foreach ($fi in @(Get-FileDoChildFiles -Path $SpecsDir -Filter '*.md' -IncludeHidden)) {
+        foreach ($fi in @(Get-SzaFileDoChildFiles -Path $SpecsDir -Filter '*.md' -IncludeHidden)) {
             $f = $fi.FullName
             $name = $fi.Name
             if ($name -match '^(RELEASE_QUEUE|RELEASE_READY|TICKET_TEMPLATE)') { continue }

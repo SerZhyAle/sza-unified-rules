@@ -63,10 +63,10 @@ if ($domains.Count -gt 1) {
 # lock would keep its session at the head and stall everyone else.
 $queueDir = Get-AgentLockQueueDir -Name $Name
 if ($Force) {
-    $queueFiles = @(Get-FileDoChildFiles -Path $queueDir -Filter '*.json')
+    $queueFiles = @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')
     $dropped = $queueFiles.Count
     foreach ($queueFile in $queueFiles) {
-        Remove-FileDoItem -Path $queueFile.FullName -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $queueFile.FullName -Permanent -NoUndo -IgnoreErrors
     }
     Write-Host "$Name queue: $dropped ticket(s) removed (-Force)." -ForegroundColor Yellow
 }
@@ -124,6 +124,6 @@ if (-not $Force -and -not $status.Stale) {
     exit 1
 }
 
-Remove-FileDoItem -Path $status.Path -Permanent -NoUndo -IgnoreErrors
+Remove-SzaFileDoItem -Path $status.Path -Permanent -NoUndo -IgnoreErrors
 Write-Host "$Name.LOCK cleared." -ForegroundColor Green
 exit 0

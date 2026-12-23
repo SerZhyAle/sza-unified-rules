@@ -129,13 +129,13 @@ function Get-PqFileHash([byte[]]$Bytes) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Get-PqRegistryHash {
     param([string]$Path)
     if (-not $Path) { $Path = Get-PqPath -Kind registry }
     if (-not [IO.File]::Exists($Path)) { return $null }
-    return (Get-FileDoSha256 -Path $Path)
+    return (Get-SzaFileDoSha256 -Path $Path)
 }
 
 function New-PqProblem([string]$Name, [string]$Where, [string]$Message) {
@@ -146,7 +146,7 @@ function Get-PqDeclaredLockDomains {
     param([Parameter(Mandatory)][string]$RepoPath)
     $file = Join-Path $RepoPath '.sza-profile.json'
     if (-not [IO.File]::Exists($file)) { return 0 }
-    try { $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $file) -DateKind String }
+    try { $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String }
     catch { throw "ProfileUnreadable: $file" }
     if (-not (Test-PqObjectValue $doc)) { throw "ProfileUnreadable: $file" }
     $locks = Get-PqValue $doc 'locks'
@@ -510,7 +510,7 @@ function Get-PqRepoPortfolioOverride {
     param([Parameter(Mandatory)][string]$RepoPath)
     $file = Join-Path $RepoPath '.sza-profile.json'
     if (-not [IO.File]::Exists($file)) { return $null }
-    try { $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $file) -DateKind String } catch { return $null }
+    try { $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String } catch { return $null }
     if (-not (Test-PqObjectValue $doc)) { return $null }
     $portfolio = Get-PqValue $doc 'portfolio'
     if (Test-PqObjectValue $portfolio) { return $portfolio }
@@ -703,23 +703,23 @@ function Write-PqRegistry {
     $temp = "$Path.tmp"
     $dir = Split-Path -Parent $Path
     try {
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
-        Set-FileDoText -Path $temp -Content $json -Replace
+        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        Set-SzaFileDoText -Path $temp -Content $json -Replace
     }
     catch {
-        if ([IO.File]::Exists($temp)) { try { Remove-FileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
         return @{ ok = $false; error = 'RegistryWriteFailed'; message = "cannot write $temp - $($_.Exception.Message)"; hash = (Get-PqRegistryHash -Path $Path) }
     }
     if ($PSBoundParameters.ContainsKey('ExpectedHash')) {
         $now = Get-PqRegistryHash -Path $Path
         if ($now -cne $ExpectedHash) {
-            try { Remove-FileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { }
+            try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { }
             return @{ ok = $false; error = 'RegistryChangedOnDisk'; message = "$Path changed on disk since it was read; nothing written"; hash = $now }
         }
     }
     try { [IO.File]::Move($temp, $Path, $true) }
     catch {
-        try { Remove-FileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { }
+        try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { }
         return @{ ok = $false; error = 'RegistryWriteFailed'; message = "cannot replace $Path - $($_.Exception.Message)"; hash = (Get-PqRegistryHash -Path $Path) }
     }
     return @{ ok = $true; error = $null; message = $null; hash = (Get-PqFileHash $bytes) }
@@ -784,7 +784,7 @@ function Add-PqRepo {
     $stampFile = Join-Path $full '.sza-canon.json'
     $stamp = $null
     if ([IO.File]::Exists($stampFile)) {
-        try { $stamp = ConvertFrom-Json -InputObject (Get-FileDoText -Path $stampFile) -DateKind String } catch { $stamp = $null }
+        try { $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $stampFile) -DateKind String } catch { $stamp = $null }
     }
     if (-not (Test-PqObjectValue $stamp)) { return (& $fail 'StampMissing' "no readable .sza-canon.json in $full") }
     $role = [string](Get-PqValue $stamp 'role' 'product')

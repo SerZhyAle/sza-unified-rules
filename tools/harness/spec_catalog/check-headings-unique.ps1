@@ -67,7 +67,7 @@ function Get-RepeatedHeading {
     # -Encoding UTF8 is load-bearing for the same reason it is in _research-items.ps1:
     # spec headings are Russian, and without it the offending line is echoed as mojibake,
     # which defeats the point of naming the line the owner has to fix.
-    $lines = @(Get-FileDoTextLines -Path $Path)
+    $lines = @(Get-SzaFileDoTextLines -Path $Path)
     $block = '(file start)'
     $seen  = @{}
     $hits  = New-Object System.Collections.Generic.List[object]
@@ -107,7 +107,7 @@ $files = New-Object System.Collections.Generic.List[string]
 $files.Add($specPath)
 $folder = [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.')
 if (Test-Path -LiteralPath $folder -PathType Container) {
-    foreach ($f in (Get-FileDoChildFiles -Path $folder -Filter '*.md' -Recurse | Sort-Object FullName)) {
+    foreach ($f in (Get-SzaFileDoChildFiles -Path $folder -Filter '*.md' -Recurse | Sort-Object FullName)) {
         $files.Add($f.FullName)
     }
 }

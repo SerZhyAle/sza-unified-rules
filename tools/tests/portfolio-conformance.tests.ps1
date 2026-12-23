@@ -21,7 +21,8 @@
 #   rule 58 - dispatch.pick explains the pick (top three alternatives, agentWhy); a rank is a picker call of poll.summary
 #   rules 53-58 - run.start, run.end and pass.launch carry the cheap keys the loop now fills
 #   rule 41 - analysis.thresholds, named by finding id, move a finding's threshold; a non-number is ignored
-#   rule 49 - a worktree of a registered repository is collected as repo.skipped, not joined
+#   rule 49 - a worktree of a registered repository is collected as repo.skipped, not joined; so is a plain folder
+#             copy (the same git origin or the same ticket id pattern); an unrelated repository is still found
 #   rule 47 - a drain of any target carries the ticket in flight; a stricter stop over it ends the carry; a worker
 #             between two passes of a carried ticket keeps that stop's target busy
 #   rule 47 - halt and kill cleanup clears dead locks through the locks tool, validates the ledger and names the files
@@ -180,6 +181,24 @@ try {
     $skippedList = [Collections.Generic.List[object]]::new()
     $daughters = @(Find-PqDaughters @{ repos = @(@{ key = 'main'; path = $mainDir }) } $skippedList)
     Assert-Equal "$($daughters.Count)/$($skippedList.Count)/$($skippedList[0].why)/$($skippedList[0].of)" '0/1/worktree/main' 'rule 49: a worktree of a registered repository is skipped and named'
+
+    $cloneRoot = Join-Path $discScratch 'clones'
+    $new = { param($name, $url, $pattern)
+        $dir = Join-Path $cloneRoot $name
+        $null = [IO.Directory]::CreateDirectory((Join-Path $dir '.git'))
+        [IO.File]::WriteAllText((Join-Path $dir '.sza-canon.json'), '{}')
+        [IO.File]::WriteAllText((Join-Path $dir '.git\config'), "[remote `"origin`"]`n`turl = $url`n")
+        [IO.File]::WriteAllText((Join-Path $dir '.sza-profile.json'), (ConvertTo-Json @{ grammar = @{ ticketIdPattern = $pattern } }))
+        $dir
+    }
+    $orig = & $new 'orig' 'https://example.invalid/Orig.git' '^ORIGIN-\d{4}$'
+    $null = & $new 'by-origin' 'https://example.invalid/orig' '^OTHERA-\d{4}$'
+    $null = & $new 'by-prefix' 'https://example.invalid/b.git' '^ORIGIN-\d{4}$'
+    $null = & $new 'unrelated' 'https://example.invalid/c.git' '^OTHERC-\d{4}$'
+    $skippedList = [Collections.Generic.List[object]]::new()
+    $daughters = @(Find-PqDaughters @{ repos = @(@{ key = 'orig'; path = $orig }) } $skippedList)
+    Assert-Equal (@($daughters | ForEach-Object { Split-Path -Leaf $_ }) -join ',') 'unrelated' 'rule 49: an unrelated repository is found'
+    Assert-Equal (@($skippedList | ForEach-Object { "$(Split-Path -Leaf $_.path)=$($_.why)/$($_.of)" } | Sort-Object) -join ',') 'by-origin=clone/orig,by-prefix=clone/orig' 'rule 49: a folder copy is skipped by origin or by ticket prefix'
 }
 finally { if ([IO.Directory]::Exists($discScratch)) { Remove-Item -LiteralPath $discScratch -Recurse -Force -ErrorAction SilentlyContinue } }
 

@@ -167,7 +167,7 @@ function Sync-SwOutreachRegistry {
         $sources = $null
         if ($SourcesPath) {
             if (-not [IO.File]::Exists($SourcesPath)) { throw "Sources file not found: $SourcesPath" }
-            $sourceRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $SourcesPath -PreserveEol } else { Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 }
+            $sourceRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $SourcesPath -PreserveEol } else { Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 }
             $sourceDoc = $sourceRaw | ConvertFrom-Json -Depth 16
             $sources = if ($sourceDoc -is [array]) { @($sourceDoc) } elseif ($null -ne $sourceDoc.sources) { @($sourceDoc.sources) } else { @($sourceDoc) }
         }
@@ -257,7 +257,7 @@ function Get-SwDiscoveredChannels {
         if (-not [IO.File]::Exists($regPath)) {
             throw "store-watch: portfolio registry not found at $regPath"
         }
-        $regRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $regPath -PreserveEol } else { [IO.File]::ReadAllText($regPath, [Text.UTF8Encoding]::new($false)) }
+        $regRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $regPath -PreserveEol } else { [IO.File]::ReadAllText($regPath, [Text.UTF8Encoding]::new($false)) }
         $registry = ConvertFrom-RlJson $regRaw
         foreach ($repo in @(Get-SwProp $registry 'repos' @())) {
             $repoKey = [string](Get-SwProp $repo 'key' '')
@@ -691,7 +691,7 @@ function Get-SwSnapshotAnswered {
     # Review ids the console pass saw answered (the `answeredReviews` list of a Chrome snapshot).
     param([string] $SnapshotPath)
     if ([string]::IsNullOrWhiteSpace($SnapshotPath) -or -not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) { return [string[]]@() }
-    $snapRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
+    $snapRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
     $snap = ConvertFrom-RlJson $snapRaw
     return [string[]]@(Get-SwProp $snap 'answeredReviews' @() | Where-Object { $_ } | ForEach-Object { [string]$_ })
 }
@@ -775,7 +775,7 @@ function Merge-SwChromeSnapshot {
     if (-not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) {
         throw "store-watch: Chrome snapshot file not found: $SnapshotPath"
     }
-    $snapRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
+    $snapRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
     $snap = ConvertFrom-RlJson $snapRaw
     $obsList = @(Get-SwProp $snap 'items' @() | Where-Object { $null -ne $_ })
     $byId = @{}
@@ -920,7 +920,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $prevSnapJson = ''
         if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
             try {
-                $prevRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $StatePath -PreserveEol } else { [IO.File]::ReadAllText($StatePath, [Text.UTF8Encoding]::new($false)) }
+                $prevRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $StatePath -PreserveEol } else { [IO.File]::ReadAllText($StatePath, [Text.UTF8Encoding]::new($false)) }
                 $prevObj = ConvertFrom-RlJson $prevRaw
                 $prevItems = @(Get-SwProp $prevObj 'items' @())
                 $prevSnapJson = (Get-SwNormalizedSnapshot -Items $prevItems | ConvertTo-Json -Depth 10 -Compress)
@@ -957,7 +957,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ($changed -and -not $DryRun) {
             $stateDir = Split-Path -Parent $StatePath
             if ($stateDir -and -not [IO.Directory]::Exists($stateDir)) {
-                if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $stateDir -Permanent }
+                if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $stateDir -Permanent }
                 else { $null = New-Item -ItemType Directory -Path $stateDir -Force }
             }
             $payload = [ordered]@{
@@ -971,7 +971,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 items            = $items
             } | ConvertTo-Json -Depth 10
             $stateText = $payload + "`n"
-            if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $StatePath -Content $stateText -Replace }
+            if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $StatePath -Content $stateText -Replace }
             else { [IO.File]::WriteAllText($StatePath, $stateText, [Text.UTF8Encoding]::new($false)) }
             $stateSaved = $true
         }

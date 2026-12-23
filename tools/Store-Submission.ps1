@@ -247,11 +247,11 @@ function Test-StoreVersionString {
 function Read-StorePackageInfo {
     param([Parameter(Mandatory)][string]$PackagePath)
     # Both reads throw on a file that is no archive; the caller reports it.
-    $entries = @(Get-FileDoZipEntry -Path $PackagePath)
+    $entries = @(Get-SzaFileDoZipEntry -Path $PackagePath)
     if (@($entries | Where-Object { $_.Name -ieq 'AppxSignature.p7x' }).Count -gt 0) {
         return @{ Ok = $true; Signed = $true }
     }
-    $xmlText = Get-FileDoZipEntryText -Path $PackagePath -Entry 'AppxManifest.xml' -IgnoreCase -Listed $entries
+    $xmlText = Get-SzaFileDoZipEntryText -Path $PackagePath -Entry 'AppxManifest.xml' -IgnoreCase -Listed $entries
     if ($null -eq $xmlText) {
         return @{ Ok = $false; Error = 'AppxManifest.xml is missing from package archive' }
     }
@@ -274,7 +274,7 @@ function Read-StoreDeckFile {
     $fields = [ordered]@{}
     $name = $null
     $buf = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in (Get-FileDoTextLines -Path $Path)) {
+    foreach ($line in (Get-SzaFileDoTextLines -Path $Path)) {
         if ($line -match '^@@([A-Za-z0-9_]+)\s*$') {
             if ($name) { $fields[$name] = ($buf -join "`n").Trim() }
             $name = $Matches[1]
@@ -325,7 +325,7 @@ function Resolve-StoreListingPayload {
         }
         $sourceTag = $ListingJsonPath
         try {
-            $rawJson = Get-FileDoText -Path $ListingJsonPath -PreserveEol | ConvertFrom-Json -ErrorAction Stop
+            $rawJson = Get-SzaFileDoText -Path $ListingJsonPath -PreserveEol | ConvertFrom-Json -ErrorAction Stop
         } catch {
             return @{ Ok = $false; Error = "listing JSON does not parse: $ListingJsonPath" }
         }
@@ -350,7 +350,7 @@ function Resolve-StoreListingPayload {
             return @{ Ok = $false; Error = "listing directory not found: $ListingDirPath" }
         }
         $sourceTag = $ListingDirPath
-        $deckFiles = @(Get-FileDoChildFiles -Path $ListingDirPath -Filter '*.txt' | Where-Object { $_.BaseName -cne 'shared' } | Sort-Object Name)
+        $deckFiles = @(Get-SzaFileDoChildFiles -Path $ListingDirPath -Filter '*.txt' | Where-Object { $_.BaseName -cne 'shared' } | Sort-Object Name)
         if ($deckFiles.Count -eq 0) {
             return @{ Ok = $false; Error = "no language deck files (*.txt) found in $ListingDirPath" }
         }
@@ -459,7 +459,7 @@ function Read-StoreEvidenceIds {
     param([string]$Path)
     if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
     $ids = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in (Get-FileDoTextLines -Path $Path)) {
+    foreach ($line in (Get-SzaFileDoTextLines -Path $Path)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
             $rec = $line | ConvertFrom-Json -ErrorAction Stop
@@ -487,7 +487,7 @@ function Write-StoreEvidenceRecord {
     if (-not $Path) { return }
     $parent = Split-Path -Parent $Path
     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
-        New-FileDoDirectory -Path $parent -Permanent
+        New-SzaFileDoDirectory -Path $parent -Permanent
     }
     $record = [ordered]@{
         time           = (Get-Date).ToUniversalTime().ToString('o')
@@ -650,7 +650,7 @@ function Invoke-StoreSubmission {
             return 1
         }
         try {
-            $identity = Get-FileDoText -Path $IdentityFile -PreserveEol | ConvertFrom-Json -ErrorAction Stop
+            $identity = Get-SzaFileDoText -Path $IdentityFile -PreserveEol | ConvertFrom-Json -ErrorAction Stop
         } catch {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'identity-file' }
             Write-Output "$($ProductName): the identity file does not parse (rule 19)."

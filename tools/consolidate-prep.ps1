@@ -162,7 +162,7 @@ try {
     $sizeBudgets = @{}
     $budgetFile = Join-Path $CatalogRoot '_meta\SIZE_BUDGET.md'
     if (Test-Path -LiteralPath $budgetFile -PathType Leaf) {
-        $budgetLines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $budgetFile } else { Get-Content -LiteralPath $budgetFile }
+        $budgetLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $budgetFile } else { Get-Content -LiteralPath $budgetFile }
         foreach ($line in $budgetLines) {
             if ($line -match '^\s*\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|') {
                 $sizeBudgets[($Matches[1] -replace '\\', '/')] = [int]$Matches[2]
@@ -173,13 +173,13 @@ try {
     $fpMap = @{}
     $fpDir = Join-Path $CatalogRoot 'function-parity'
     if (Test-Path -LiteralPath $fpDir -PathType Container) {
-        $fpFiles = if (Test-Path -LiteralPath 'function:Get-FileDoChildFiles') {
-            @(Get-FileDoChildFiles -Path $fpDir -Filter 'family-*.md')
+        $fpFiles = if (Test-Path -LiteralPath 'function:Get-SzaFileDoChildFiles') {
+            @(Get-SzaFileDoChildFiles -Path $fpDir -Filter 'family-*.md')
         } else {
             @(Get-ChildItem -LiteralPath $fpDir -Filter 'family-*.md' -File -ErrorAction SilentlyContinue)
         }
         foreach ($fpFile in $fpFiles) {
-            $fpLines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $fpFile.FullName } else { Get-Content -LiteralPath $fpFile.FullName }
+            $fpLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $fpFile.FullName } else { Get-Content -LiteralPath $fpFile.FullName }
             foreach ($line in $fpLines) {
                 if ($line -notmatch '^\s*\|\s*([A-Z]\d+)\s*\|') { continue }
                 $funcId = $Matches[1]
@@ -242,7 +242,7 @@ try {
             }
         }
         if (Test-Path -LiteralPath $full -PathType Leaf) {
-            $rawText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $full -PreserveEol } else { [IO.File]::ReadAllText($full, $utf8NoBom) }
+            $rawText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $full -PreserveEol } else { [IO.File]::ReadAllText($full, $utf8NoBom) }
             $lineEnding = if ($rawText.Contains("`r`n")) { 'CRLF' } else { 'LF' }
             if ($rawText -match '(?m)^#\s+(.+?)\s*$') { $title = $Matches[1] }
             foreach ($cid in ($blocksById.Keys | Sort-Object)) {
@@ -311,7 +311,7 @@ try {
     $canonTickets = New-Object System.Collections.Generic.List[object]
     $ledgerFile = Join-Path $CanonRoot 'PLAN\spec-catalog.jsonl'
     if (Test-Path -LiteralPath $ledgerFile -PathType Leaf) {
-        $ledgerLines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $ledgerFile } else { Get-Content -LiteralPath $ledgerFile }
+        $ledgerLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $ledgerFile } else { Get-Content -LiteralPath $ledgerFile }
         foreach ($line in $ledgerLines) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             $row = $line | ConvertFrom-Json
@@ -331,7 +331,7 @@ try {
             elseif ($relFile) {
                 $specFull = Join-Path $CanonRoot ($relFile -replace '/', '\')
                 if (Test-Path -LiteralPath $specFull -PathType Leaf) {
-                    $specRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $specFull -PreserveEol } else { [IO.File]::ReadAllText($specFull, $utf8NoBom) }
+                    $specRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $specFull -PreserveEol } else { [IO.File]::ReadAllText($specFull, $utf8NoBom) }
                     if ($specRaw -match 'no pass takes it by recommendation') {
                         $cls = 'campaign_or_scope'
                     }

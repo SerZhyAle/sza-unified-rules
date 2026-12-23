@@ -48,7 +48,7 @@ function Get-HarnessRoots {
         $fileDoLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
         $cacheDirs = if (Test-Path -LiteralPath $fileDoLib -PathType Leaf) {
             . $fileDoLib
-            @(Get-FileDoChildDirectories -Path $cache)
+            @(Get-SzaFileDoChildDirectories -Path $cache)
         } else {
             @(Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
         }

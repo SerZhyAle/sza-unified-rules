@@ -45,7 +45,7 @@ if ($PSCmdlet.ParameterSetName -in @('BatchFile', 'BatchJson')) {
             Write-Error "Batch file '$BatchFile' does not exist." -ErrorAction Continue
             exit 2
         }
-        Get-FileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path
+        Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) {
         Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2

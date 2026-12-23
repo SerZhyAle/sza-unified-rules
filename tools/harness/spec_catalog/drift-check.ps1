@@ -138,7 +138,7 @@ try {
         $includePatterns = @($scanIncludes | ForEach-Object { [Management.Automation.WildcardPattern]::new($_, 'IgnoreCase') })
         $scanFiles = New-Object System.Collections.Generic.List[string]
         foreach ($sr in $scanRoots) {
-            foreach ($fi in @(Get-FileDoChildFiles -Path $sr -Recurse)) {
+            foreach ($fi in @(Get-SzaFileDoChildFiles -Path $sr -Recurse)) {
                 foreach ($wp in $includePatterns) {
                     if ($wp.IsMatch($fi.Name)) { $scanFiles.Add($fi.FullName); break }
                 }

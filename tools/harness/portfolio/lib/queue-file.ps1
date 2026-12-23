@@ -280,9 +280,37 @@ function Get-PqQueueCounts([string[]]$Lines) {
     return @{ rows = $rows; hold = $hold }
 }
 
+# The lock every writer of one queue file shares, across processes: the mutex of the sync. Held by the calling thread it
+# is re-entrant, so a write inside a sync does not wait for itself. $null when it stayed busy for the whole wait.
+function Enter-PqQueueLock([string]$Path, [int]$Seconds) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Path).ToLowerInvariant())
+    $mutex = [Threading.Mutex]::new($false, 'sza-pq-sync-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)))
+    $locked = $false
+    try { $locked = $mutex.WaitOne([TimeSpan]::FromSeconds($Seconds)) }
+    catch [Threading.AbandonedMutexException] { $locked = $true }
+    if ($locked) { return $mutex }
+    $mutex.Dispose()
+    return $null
+}
+
+function Exit-PqQueueLock($Mutex) {
+    if ($null -eq $Mutex) { return }
+    $Mutex.ReleaseMutex()
+    $Mutex.Dispose()
+}
+
 # The one write path of the queue file. $Edit receives a List[string] of the lines and returns $true when it changed
-# them, $false for no change, or a string naming an error.
+# them, $false for no change, or a string naming an error. The read, the edit and the rename run under the queue lock,
+# so another pq writer waits instead of failing this write; QueueChangedOnDisk is left for a writer outside the lock
+# (the owner's editor), and for a lock that stayed busy.
 function Write-PqQueueText {
+    param([string]$Path, [scriptblock]$Edit, [switch]$Log, [scriptblock]$BeforeRename)
+    $queueLock = Enter-PqQueueLock $Path 30
+    try { return (Write-PqQueueTextLocked -Path $Path -Edit $Edit -Log:$Log -BeforeRename $BeforeRename) }
+    finally { Exit-PqQueueLock $queueLock }
+}
+
+function Write-PqQueueTextLocked {
     param([string]$Path, [scriptblock]$Edit, [switch]$Log, [scriptblock]$BeforeRename)
     if (-not [IO.File]::Exists($Path)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
     $bytes = Read-PqQueueBytes $Path
@@ -1039,14 +1067,9 @@ function Sync-PqRegisteredQueues {
             }
         }
     }
-    $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Path).ToLowerInvariant())
-    $name = 'sza-pq-sync-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
-    $mutex = [Threading.Mutex]::new($false, $name)
-    $locked = $false
+    $queueLock = Enter-PqQueueLock $Path 15
+    if ($null -eq $queueLock) { return @{ ok = $false; error = 'QueueSyncBusy'; message = 'portfolio synchronization timed out' } }
     try {
-        try { $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(15)) }
-        catch [Threading.AbandonedMutexException] { $locked = $true }
-        if (-not $locked) { return @{ ok = $false; error = 'QueueSyncBusy'; message = 'portfolio synchronization timed out' } }
         for ($attempt = 0; $attempt -lt 3; $attempt++) {
             if ($Key) {
                 $repo = @($Registry.repos | Where-Object { [string]$_.key -ceq $Key }) | Select-Object -First 1
@@ -1066,10 +1089,7 @@ function Sync-PqRegisteredQueues {
             if ($result.ok -or $result.error -cne 'QueueChangedOnDisk') { return $result }
         }
         return $result
-    } finally {
-        if ($locked) { $mutex.ReleaseMutex() }
-        $mutex.Dispose()
-    }
+    } finally { Exit-PqQueueLock $queueLock }
 }
 
 # The tail of a ticket row as the file carries it. A '#' is dropped: a note such as 'slices #115 and #116' would read back

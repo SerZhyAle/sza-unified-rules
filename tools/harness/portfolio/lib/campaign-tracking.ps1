@@ -1,4 +1,4 @@
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Invoke-CampaignCheck([string] $Executable, [string] $Check, [string] $Root) {
     $start = [Diagnostics.ProcessStartInfo]::new($Executable)
@@ -57,7 +57,7 @@ function Write-CampaignTable([string] $Path, $Rows, [switch] $Create, [string] $
         try { $held = $mutex.WaitOne(1000) }
         catch [Threading.AbandonedMutexException] { $held = $true }
         if (-not $held) { throw 'Another campaign update is writing the spec. Retry the check.' }
-        $read = Get-FileDoTextExact -Path $Path
+        $read = Get-SzaFileDoTextExact -Path $Path
         $body = $read.Text
         $encoding = [Text.UTF8Encoding]::new([bool]$read.HasBom)
         if ($PSBoundParameters.ContainsKey('ExpectedBody') -and $body -cne $ExpectedBody) {
@@ -75,12 +75,12 @@ function Write-CampaignTable([string] $Path, $Rows, [switch] $Create, [string] $
             $updated = $pattern.Replace($body, [Text.RegularExpressions.MatchEvaluator]{ param($match) $table + $eol }, 1)
         }
         if ($read.HasBom) { [IO.File]::WriteAllText($temporary, $updated, $encoding) }
-        else { Set-FileDoText -Path $temporary -Content $updated -Replace }
-        if ((Get-FileDoText -Path $Path -PreserveEol) -cne $body) { throw 'The spec changed while checks ran. Retry the check.' }
+        else { Set-SzaFileDoText -Path $temporary -Content $updated -Replace }
+        if ((Get-SzaFileDoText -Path $Path -PreserveEol) -cne $body) { throw 'The spec changed while checks ran. Retry the check.' }
         [IO.File]::Move($temporary, $Path, $true)
     }
     finally {
-        try { Remove-FileDoItem -Path $temporary -Permanent -NoUndo -IgnoreErrors }
+        try { Remove-SzaFileDoItem -Path $temporary -Permanent -NoUndo -IgnoreErrors }
         finally {
             if ($held) { $mutex.ReleaseMutex() }
             $mutex.Dispose()

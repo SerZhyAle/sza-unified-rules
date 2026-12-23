@@ -55,7 +55,7 @@ try {
     $fat = @(foreach ($row in @($rows)) {
         $path = Resolve-SpecPath -PathRef ([string]$row.file)
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing++; continue }
-        $fi = Get-FileDoFileInfo -Path $path
+        $fi = Get-SzaFileDoFileInfo -Path $path
         if ($null -eq $fi) { $missing++; continue }
         $specs++
         if ($fi.SizeBytes -le $OverKB * 1024) { continue }

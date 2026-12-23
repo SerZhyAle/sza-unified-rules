@@ -64,7 +64,7 @@ function Get-AgentChatStreamDir {
     param([Parameter(Mandatory)][ValidateSet('progress', 'finding')][string]$Stream)
     $dirName = if ($Stream -eq 'progress') { 'progress' } else { 'findings' }
     $dir = Join-Path (Get-AgentChatRoot) $dirName
-    if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
+    if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     return $dir
 }
 
@@ -119,7 +119,7 @@ function Read-AgentChatFile {
     #>
     param([Parameter(Mandatory)][string]$Path)
     try {
-        $raw = Get-FileDoText -Path $Path
+        $raw = Get-SzaFileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         $obj = $raw | ConvertFrom-Json -ErrorAction Stop
     }
@@ -141,7 +141,7 @@ function Get-AgentChatFiles {
         [string]$Kind
     )
     $dir = Get-AgentChatStreamDir -Stream $Stream
-    $files = @(Get-FileDoChildFiles -Path $dir -Filter '*.json' | Sort-Object Name -Descending)
+    $files = @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' | Sort-Object Name -Descending)
     $out = New-Object System.Collections.Generic.List[object]
     foreach ($f in $files) {
         if ($f.Name -notmatch $Script:AgentChatNameRx) { continue }
@@ -166,17 +166,17 @@ function Invoke-AgentChatSweep {
     try {
         $nameDir = Get-AgentNameDir
         if (Test-Path -LiteralPath $nameDir) {
-            foreach ($nf in @(Get-FileDoChildFiles -Path $nameDir -Filter '*.json')) {
-                if (($nowUtc - $nf.LastWriteTimeUtc).TotalDays -gt 7) { Remove-FileDoItem -Path $nf.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
+            foreach ($nf in @(Get-SzaFileDoChildFiles -Path $nameDir -Filter '*.json')) {
+                if (($nowUtc - $nf.LastWriteTimeUtc).TotalDays -gt 7) { Remove-SzaFileDoItem -Path $nf.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
             }
         }
     } catch { }
 
     foreach ($stream in @('progress', 'finding')) {
         $dir = Get-AgentChatStreamDir -Stream $stream
-        foreach ($tmp in @(Get-FileDoChildFiles -Path $dir -Filter '*.tmp-*')) {
+        foreach ($tmp in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.tmp-*')) {
             if (($nowUtc - $tmp.LastWriteTimeUtc).TotalMinutes -gt 5) {
-                Remove-FileDoItem -Path $tmp.FullName -Permanent -NoUndo -IgnoreErrors; $removed++
+                Remove-SzaFileDoItem -Path $tmp.FullName -Permanent -NoUndo -IgnoreErrors; $removed++
             }
         }
         $entries = @(Get-AgentChatFiles -Stream $stream)   # newest first
@@ -201,14 +201,14 @@ function Invoke-AgentChatSweep {
                     }
                 }
             }
-            if ($dead) { Remove-FileDoItem -Path $e.File.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
+            if ($dead) { Remove-SzaFileDoItem -Path $e.File.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
             else { $keep.Add($e) }
         }
         $cap = if ($stream -eq 'progress') { $w.ProgressCap } else { $w.FindingCap }
         if ($keep.Count -gt $cap) {
             # Entries are newest first, so everything past the cap is the oldest.
             for ($i = $cap; $i -lt $keep.Count; $i++) {
-                Remove-FileDoItem -Path $keep[$i].File.FullName -Permanent -NoUndo -IgnoreErrors; $removed++
+                Remove-SzaFileDoItem -Path $keep[$i].File.FullName -Permanent -NoUndo -IgnoreErrors; $removed++
             }
         }
     }
@@ -313,7 +313,7 @@ function New-AgentChatMessage {
         }
         catch {
             # Lost the name race (IOException) or anything else: drop the staging file and retry.
-            Remove-FileDoItem -Path $staging -Permanent -NoUndo -IgnoreErrors
+            Remove-SzaFileDoItem -Path $staging -Permanent -NoUndo -IgnoreErrors
         }
     }
     if ($null -eq $final) { throw "agent-chat-store: could not create a message file under $dir after 3 attempts." }
@@ -423,7 +423,7 @@ function Test-AgentChatFindingAlive {
             $item = Get-Item -LiteralPath $full -Force
             $latest = $item.LastWriteTimeUtc
             if ($item.PSIsContainer) {
-                $m = @(Get-FileDoChildFiles -Path $full -Recurse -IncludeHidden) | Measure-Object -Property LastWriteTimeUtc -Maximum
+                $m = @(Get-SzaFileDoChildFiles -Path $full -Recurse -IncludeHidden) | Measure-Object -Property LastWriteTimeUtc -Maximum
                 if ($null -ne $m.Maximum -and $m.Maximum -gt $latest) { $latest = $m.Maximum }
             }
             if ($null -ne $ScopeCache) { $ScopeCache[$full] = $latest }

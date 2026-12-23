@@ -1,7 +1,7 @@
 # The size of a spec file, where the bytes are, and whether it names its evidence log. Dot-source; the functions only
 # read.
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -21,7 +21,7 @@ function Find-SpecEvidenceLink {
     $dir = [IO.Path]::GetDirectoryName($full)
     $under = [IO.Path]::GetFileNameWithoutExtension($full) + '/evidence/'
     $fence = ''
-    foreach ($line in @(Get-FileDoTextLines -Path $full)) {
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $full)) {
         if ($line -match '^\s*(`{3,}|~{3,})') {
             $mark = $Matches[1]
             if (-not $fence) { $fence = $mark }

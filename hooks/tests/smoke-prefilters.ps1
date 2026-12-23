@@ -29,19 +29,19 @@ $script:HasFileDoCli = [IO.File]::Exists($fdCli)
 if ($script:HasFileDoCli) { . $fdCli }
 
 function Ensure-PrefilterDir([string]$Path) {
-    if ($script:HasFileDoCli) { New-FileDoDirectory -Path $Path -Permanent }
+    if ($script:HasFileDoCli) { New-SzaFileDoDirectory -Path $Path -Permanent }
     else { $null = New-Item -ItemType Directory -Force -Path $Path }
 }
 function Write-PrefilterUtf8([string]$Path, [string]$Text) {
-    if ($script:HasFileDoCli) { Set-FileDoText -Path $Path -Content $Text -Replace }
+    if ($script:HasFileDoCli) { Set-SzaFileDoText -Path $Path -Content $Text -Replace }
     else { [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false)) }
 }
 function Read-PrefilterUtf8([string]$Path) {
-    if ($script:HasFileDoCli) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    if ($script:HasFileDoCli) { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
     return (Get-Content -LiteralPath $Path -Raw)
 }
 function Remove-PrefilterPath([string]$Path) {
-    if ($script:HasFileDoCli) { Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors }
+    if ($script:HasFileDoCli) { Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors }
     else { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue }
 }
 $failures = 0

@@ -51,7 +51,7 @@ if (-not (Test-Path -LiteralPath $TemplatePath -PathType Leaf)) {
 }
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-$templateText = Get-FileDoText -Path $TemplatePath -PreserveEol
+$templateText = Get-SzaFileDoText -Path $TemplatePath -PreserveEol
 $m = [regex]::Match($templateText, '(?s)<!--\s*sza-global-rules:start\s*-->\r?\n(.*?)\r?\n<!--\s*sza-global-rules:end\s*-->')
 if (-not $m.Success) {
     Write-Error "install-agent-rules: markers sza-global-rules:start/end not found in '$TemplatePath' - cannot verify" -ErrorAction Continue
@@ -119,9 +119,9 @@ foreach ($t in ($Targets | Select-Object -Unique)) {
             try {
                 $parent = Split-Path -Parent $filePath
                 if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
-                    New-FileDoDirectory -Path $parent -Permanent
+                    New-SzaFileDoDirectory -Path $parent -Permanent
                 }
-                Set-FileDoText -Path $filePath -Content $newText -Replace
+                Set-SzaFileDoText -Path $filePath -Content $newText -Replace
                 Write-Host ("CREATED {0,-14} {1}" -f $t, $filePath)
                 $updatedCount++
             }
@@ -133,7 +133,7 @@ foreach ($t in ($Targets | Select-Object -Unique)) {
         continue
     }
 
-    $raw = Get-FileDoText -Path $filePath -PreserveEol
+    $raw = Get-SzaFileDoText -Path $filePath -PreserveEol
     $eol = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
     $norm = $raw -replace "`r`n", "`n"
 
@@ -189,7 +189,7 @@ foreach ($t in ($Targets | Select-Object -Unique)) {
     else {
         try {
             $outText = if ($eol -eq "`r`n") { $nextNorm -replace "`n", "`r`n" } else { $nextNorm }
-            Set-FileDoText -Path $filePath -Content $outText -Replace
+            Set-SzaFileDoText -Path $filePath -Content $outText -Replace
             Write-Host ("UPDATED {0,-14} {1} ({2})" -f $t, $filePath, $status)
             $updatedCount++
         }

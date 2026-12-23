@@ -480,7 +480,7 @@ $normCurrent = ([ordered]@{
 $prevNorm = ''
 if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
     try {
-        $prevObj = Get-FileDoText -Path $StatePath -PreserveEol | ConvertFrom-Json -Depth 10
+        $prevObj = Get-SzaFileDoText -Path $StatePath -PreserveEol | ConvertFrom-Json -Depth 10
         $prevNorm = ([ordered]@{
             errorCount       = [int](Get-DcProp $prevObj 'errorCount' 0)
             alertCount       = [int](Get-DcProp $prevObj 'alertCount' 0)
@@ -638,7 +638,7 @@ function Sync-DwOutreachRegistry {
             if (-not [IO.File]::Exists($SourcesPath)) {
                 return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = "Sources file not found: $SourcesPath" }
             }
-            $sourcesRaw = Get-FileDoText -Path $SourcesPath -PreserveEol | ConvertFrom-Json -Depth 16
+            $sourcesRaw = Get-SzaFileDoText -Path $SourcesPath -PreserveEol | ConvertFrom-Json -Depth 16
             if ($sourcesRaw -is [System.Array]) { $sources = @($sourcesRaw) }
             elseif ($null -ne (Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources')) { $sources = @(Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources') }
             else { $sources = @($sourcesRaw) }
@@ -685,11 +685,11 @@ $finished = Get-Date
 if (-not $DryRun) {
     if ($ReportPath) {
         $rDir = Split-Path -Parent $ReportPath
-        if ($rDir -and -not [IO.Directory]::Exists($rDir)) { New-FileDoDirectory -Path $rDir -Permanent }
+        if ($rDir -and -not [IO.Directory]::Exists($rDir)) { New-SzaFileDoDirectory -Path $rDir -Permanent }
         $text = Format-DwReport -Findings $findings -Gaps $gaps -Changes $changeLines -Behind $behind -Notes @(Get-DwNotes -Console $console -Now $started) `
             -Limits @(Get-DwLimits -ForumItems $forumItems -ByMail:([bool](Get-DcProp (Get-DcProp $targets 'mail') 'reddit' $false))) `
             -Now $started -Seconds ([int]($finished - $started).TotalSeconds) -CostUsd $costUsd
-        Set-FileDoText -Path $ReportPath -Content $text -Replace
+        Set-SzaFileDoText -Path $ReportPath -Content $text -Replace
         $reportSaved = $true
     }
     if ($RunRecordPath) {
@@ -701,9 +701,9 @@ if (-not $DryRun) {
 
 if (-not $DryRun -and $summaryChanged) {
     $stDir = Split-Path -Parent $StatePath
-    if ($stDir -and -not [IO.Directory]::Exists($stDir)) { New-FileDoDirectory -Path $stDir -Permanent }
+    if ($stDir -and -not [IO.Directory]::Exists($stDir)) { New-SzaFileDoDirectory -Path $stDir -Permanent }
     $jsonText = ($summary | ConvertTo-Json -Depth 10) + "`n"
-    Set-FileDoText -Path $StatePath -Content $jsonText -Replace
+    Set-SzaFileDoText -Path $StatePath -Content $jsonText -Replace
     $stateSaved = $true
 
     # Mirror compact summary to portfolio root for `pq brief`
@@ -711,8 +711,8 @@ if (-not $DryRun -and $summaryChanged) {
     if (-not $targetPortfolioSummary -and $pqRoot) { $targetPortfolioSummary = Join-Path $pqRoot 'daily-watch-state.json' }
     if ($targetPortfolioSummary) {
         $pDir = Split-Path -Parent $targetPortfolioSummary
-        if ($pDir -and -not [IO.Directory]::Exists($pDir)) { New-FileDoDirectory -Path $pDir -Permanent }
-        Set-FileDoText -Path $targetPortfolioSummary -Content $jsonText -Replace
+        if ($pDir -and -not [IO.Directory]::Exists($pDir)) { New-SzaFileDoDirectory -Path $pDir -Permanent }
+        Set-SzaFileDoText -Path $targetPortfolioSummary -Content $jsonText -Replace
     }
 }
 

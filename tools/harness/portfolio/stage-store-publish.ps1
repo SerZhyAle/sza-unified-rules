@@ -110,7 +110,7 @@ try {
     $stageDir = $OutDir
     if (-not $stageDir) { $stageDir = Join-Path $repo.path (Join-Path 'temp' (Join-Path 'store-stage' $version)) }
     $stageDir = ConvertTo-PqFullPath $stageDir
-    if (-not [IO.Directory]::Exists($stageDir)) { New-FileDoDirectory -Path $stageDir -Permanent }
+    if (-not [IO.Directory]::Exists($stageDir)) { New-SzaFileDoDirectory -Path $stageDir -Permanent }
 
     $steps = [Collections.Generic.List[object]]::new()
     # Every row carries why (null for an ok step): a reader that prints the report never meets a missing key.
@@ -124,7 +124,7 @@ try {
         if ($plan.msixParameters -ccontains "-$($pair[0])") { $args.Add("-$($pair[0])"); $args.Add([string]$pair[1]) }
     }
     if (-not $Json) { "stage-store-publish: building via $($plan.msixScript) $($args -join ' ')" }
-    $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+    $selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
     $selfExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
     $psi = [Diagnostics.ProcessStartInfo]::new($selfExe)
     $psi.ArgumentList.Add('-NoProfile')
@@ -158,10 +158,10 @@ try {
     if (@($candidates).Count -eq 0) { throw 'MsixBuildFailed: the build exited 0 but no fresh .msix was found' }
     $msixLocal = [string]$candidates[0]
     $msixStaged = Join-Path $stageDir (Split-Path -Leaf $msixLocal)
-    Copy-FileDoItem -Source $msixLocal -Destination $msixStaged -Replace -Permanent
+    Copy-SzaFileDoItem -Source $msixLocal -Destination $msixStaged -Replace -Permanent
     $msixHash = Get-PqFileSha256 $msixStaged
     $shaContent = "$msixHash  $(Split-Path -Leaf $msixStaged)"
-    if ($shaContent -match '^[\x00-\x7F]*$') { Set-FileDoText -Path "$msixStaged.sha256" -Content $shaContent -Replace }
+    if ($shaContent -match '^[\x00-\x7F]*$') { Set-SzaFileDoText -Path "$msixStaged.sha256" -Content $shaContent -Replace }
     else { [IO.File]::WriteAllText("$msixStaged.sha256", $shaContent, [Text.ASCIIEncoding]::new()) }
     & $stepOk 'msix-stage' $null
 
@@ -189,7 +189,7 @@ try {
     else {
         $appcert = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\App Certification Kit\appcert.exe'
         & $stepNote 'wack' 'no staged report: run the kit elevated, then stage its XML as WACKReport.xml'
-        Set-FileDoText -Path (Join-Path $stageDir 'WACK-COMMAND.txt') -Content "Elevated shell:`r`n  ""$appcert"" test -app ""$msixStaged"" -output ""$stageDir""`r`n`r`nThe exit code is never the verdict: read OVERALL_RESULT of the XML report it wrote (msix-store.md WACK).`r`nCopy the report here as $wackReportName and re-run this staging for the verdict row.`r`n" -Replace
+        Set-SzaFileDoText -Path (Join-Path $stageDir 'WACK-COMMAND.txt') -Content "Elevated shell:`r`n  ""$appcert"" test -app ""$msixStaged"" -output ""$stageDir""`r`n`r`nThe exit code is never the verdict: read OVERALL_RESULT of the XML report it wrote (msix-store.md WACK).`r`nCopy the report here as $wackReportName and re-run this staging for the verdict row.`r`n" -Replace
     }
 
     # ---- 4. the listing: export-then-merge, never authored, never merged against live data here
@@ -240,7 +240,7 @@ try {
         ""
     )) -join "`r`n"
     $reportPath = Join-Path $stageDir 'STAGE-REPORT.md'
-    Set-FileDoText -Path $reportPath -Content "$report`r`n" -Replace
+    Set-SzaFileDoText -Path $reportPath -Content "$report`r`n" -Replace
 
     $noted = $null
     if ($SetStatus) {

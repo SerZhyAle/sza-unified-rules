@@ -290,7 +290,7 @@ param(
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 . (Join-Path $PSScriptRoot '_idle-runs.ps1')
@@ -587,11 +587,11 @@ foreach ($required in @($preflight, $select, $update)) {
 }
 
 $tempDir = Join-Path $RepoRoot (Get-SzaPath 'tempDir' -Relative)
-if (-not (Test-Path $tempDir)) { New-FileDoDirectory -Path $tempDir -Permanent }
+if (-not (Test-Path $tempDir)) { New-SzaFileDoDirectory -Path $tempDir -Permanent }
 $stopFileAll = Join-Path $RepoRoot (Get-SzaPath 'queueStopFile' -Relative)
 $stopFileMine = "{0}-{1}" -f $stopFileAll, $Instance
 $runDir = Join-Path $RepoRoot (Get-SzaPath 'queueRunsDir' -Relative)
-if (-not (Test-Path $runDir)) { New-FileDoDirectory -Path $runDir -Permanent }
+if (-not (Test-Path $runDir)) { New-SzaFileDoDirectory -Path $runDir -Permanent }
 $journal = Join-Path $runDir ("runs-{0}.jsonl" -f $Instance)
 $activeChildFile = Join-Path $runDir ("child-{0}.json" -f $Instance)
 
@@ -603,7 +603,7 @@ function Confirm-RunDir {
         Created once at start, the directory is gone by the time the row is written, so every write
         that follows a child asks for it again instead of trusting the start-up check.
     #>
-    if (-not (Test-Path -LiteralPath $runDir)) { New-FileDoDirectory -Path $runDir -Permanent }
+    if (-not (Test-Path -LiteralPath $runDir)) { New-SzaFileDoDirectory -Path $runDir -Permanent }
 }
 
 function Stop-ProcessTree {
@@ -668,17 +668,17 @@ function Get-ActiveQueueChildren {
     if (-not (Test-Path -LiteralPath $runDir)) { return @() }
 
     $filter = if ($TargetInstance) { "child-$TargetInstance.json" } else { 'child-*.json' }
-    $files = @(Get-FileDoChildFiles -Path $runDir -Filter $filter)
+    $files = @(Get-SzaFileDoChildFiles -Path $runDir -Filter $filter)
 
     foreach ($f in $files) {
         $data = $null
         try {
-            $data = Get-FileDoText -Path $f.FullName | ConvertFrom-Json
+            $data = Get-SzaFileDoText -Path $f.FullName | ConvertFrom-Json
         } catch {
             continue
         }
         if (-not $data -or -not $data.pid) {
-            if ($CleanStale) { Remove-FileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors }
+            if ($CleanStale) { Remove-SzaFileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors }
             continue
         }
 
@@ -713,7 +713,7 @@ function Get-ActiveQueueChildren {
                 Process    = $proc
             }
         } elseif ($CleanStale) {
-            Remove-FileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors
+            Remove-SzaFileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors
         }
     }
     return $results
@@ -730,7 +730,7 @@ $limitHoldPath = Get-LimitHoldPath -RepoRoot $RepoRoot -Agent $agentScope
 if ($Stop) {
     $target = if ($PSBoundParameters.ContainsKey('Instance')) { $stopFileMine } else { $stopFileAll }
     $scope = if ($PSBoundParameters.ContainsKey('Instance')) { "instance '$Instance'" } else { 'every instance' }
-    Set-FileDoText -Path $target -Content ("stop requested {0}{1}" -f (Get-Date -Format 's'), [Environment]::NewLine) -Replace
+    Set-SzaFileDoText -Path $target -Content ("stop requested {0}{1}" -f (Get-Date -Format 's'), [Environment]::NewLine) -Replace
     Write-Host ("run-spec-queue: stop requested for {0} - {1}" -f $scope, $target) -ForegroundColor Yellow
 
     # Name what the stop is waiting for. The flag is only read between tickets, so a stop issued
@@ -767,7 +767,7 @@ if ($Stop) {
                 Write-Host ("  -Kill: terminating pid {0}" -f $v.ProcessId) -ForegroundColor Red
                 Stop-ProcessTree -ProcessId $v.ProcessId
                 if (Test-Path -LiteralPath $v.File) {
-                    Remove-FileDoItem -Path $v.File -Permanent -NoUndo -IgnoreErrors
+                    Remove-SzaFileDoItem -Path $v.File -Permanent -NoUndo -IgnoreErrors
                 }
                 if ($v.Ticket -and (Test-Path -LiteralPath $leaseScript)) {
                     & pwsh -NoProfile -File $leaseScript -Verb Release -Id $v.Ticket -Force *> $null
@@ -785,7 +785,7 @@ if ($Stop) {
 # supersedes an older stop aimed at it.
 if (Test-Path $stopFileMine) {
     Write-Host "run-spec-queue: clearing this instance's leftover stop file - $stopFileMine" -ForegroundColor Yellow
-    Remove-FileDoItem -Path $stopFileMine -Permanent -NoUndo
+    Remove-SzaFileDoItem -Path $stopFileMine -Permanent -NoUndo
 }
 [void](Get-ActiveQueueChildren -TargetInstance $Instance -CleanStale)
 
@@ -827,7 +827,7 @@ function Get-StopFileVerdict {
         $traces.Add([pscustomobject]@{ At = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc; Source = 'last-run-end.json' })
     }
     if (Test-Path -LiteralPath $RunDir) {
-        foreach ($j in @(Get-FileDoChildFiles -Path $RunDir -Filter 'runs-*.jsonl')) {
+        foreach ($j in @(Get-SzaFileDoChildFiles -Path $RunDir -Filter 'runs-*.jsonl')) {
             $traces.Add([pscustomobject]@{ At = $j.LastWriteTimeUtc; Source = $j.Name })
         }
     }
@@ -835,7 +835,7 @@ function Get-StopFileVerdict {
     if ($traces.Count -gt 0) { $last = @($traces | Sort-Object At -Descending)[0] }
     $text = ''
     try {
-        $headLines = @(Get-FileDoTextLines -Path $StopFile -Head 1)
+        $headLines = @(Get-SzaFileDoTextLines -Path $StopFile -Head 1)
         $text = if ($headLines.Count -gt 0) { [string]$headLines[0] } else { '' }
     } catch { $text = '' }
     if ($text.Length -gt 120) { $text = $text.Substring(0, 120) }
@@ -870,7 +870,7 @@ if (Test-Path $stopFileAll) {
         exit 3
     }
     Write-Host "run-spec-queue: clearing a stop flag left over from a finished run - $stopFileAll" -ForegroundColor Yellow
-    Remove-FileDoItem -Path $stopFileAll -Permanent -NoUndo
+    Remove-SzaFileDoItem -Path $stopFileAll -Permanent -NoUndo
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -941,7 +941,7 @@ function Get-TicketComplexity {
 
     $raw = ''
     try {
-        foreach ($line in @(Get-FileDoTextLines -Path $specPath -Head 40)) {
+        foreach ($line in @(Get-SzaFileDoTextLines -Path $specPath -Head 40)) {
             if ($line -match '^\*\*Complexity:\*\*\s*(.+?)\s*$') { $raw = $Matches[1]; break }
         }
     } catch {
@@ -966,7 +966,7 @@ function Get-TicketComplexityGrade {
 
     $raw = ''
     try {
-        foreach ($line in @(Get-FileDoTextLines -Path $specPath -Head 40)) {
+        foreach ($line in @(Get-SzaFileDoTextLines -Path $specPath -Head 40)) {
             if ($line -match '^\*\*Complexity:\*\*\s*(.+?)\s*$') { $raw = $Matches[1]; break }
         }
     } catch {
@@ -991,7 +991,7 @@ function Get-TicketComplexityInfo {
     if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { return $empty }
 
     try {
-        $lines = [string[]]@(Get-FileDoTextLines -Path $specPath)
+        $lines = [string[]]@(Get-SzaFileDoTextLines -Path $specPath)
     } catch {
         return $empty
     }
@@ -1021,7 +1021,7 @@ function Test-TicketLastAuditNonEmpty {
     if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { return $false }
 
     try {
-        $lines = [string[]]@(Get-FileDoTextLines -Path $specPath)
+        $lines = [string[]]@(Get-SzaFileDoTextLines -Path $specPath)
     } catch {
         return $false
     }
@@ -1074,7 +1074,7 @@ function Get-IsConcurrentRepo {
         $pqRoot = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PORTFOLIO_ROOT)) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza/portfolio' }
         $regPath = Join-Path $pqRoot 'repos.json'
         if (-not [IO.File]::Exists($regPath)) { return $false }
-        $reg = Get-FileDoText -Path $regPath | ConvertFrom-Json -ErrorAction Stop
+        $reg = Get-SzaFileDoText -Path $regPath | ConvertFrom-Json -ErrorAction Stop
         $normRoot = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
         foreach ($r in @($reg.repos)) {
             if ($null -eq $r -or -not $r.PSObject.Properties['path'] -or [string]::IsNullOrWhiteSpace([string]$r.path)) { continue }
@@ -1210,7 +1210,7 @@ function Get-TicketStepMarkCount {
         $folder = $specFile -replace '\.md$', ''
         $surfaces = @()
         if (Test-Path -LiteralPath $folder -PathType Container) {
-            $surfaces = @(Get-FileDoChildFiles -Path $folder -Filter '*.md' |
+            $surfaces = @(Get-SzaFileDoChildFiles -Path $folder -Filter '*.md' |
                 ForEach-Object { $_.FullName })
         } elseif (Test-Path -LiteralPath $specFile -PathType Leaf) {
             # Compact layout: the steps live inline in the strategic spec file itself.
@@ -1221,7 +1221,7 @@ function Get-TicketStepMarkCount {
         $done = 0
         foreach ($surface in $surfaces) {
             try {
-                foreach ($line in @(Get-FileDoTextLines -Path $surface)) {
+                foreach ($line in @(Get-SzaFileDoTextLines -Path $surface)) {
                     if ($line -match '^\*\*Status:\*\*\s*`\[x\]`') { $done++ }
                 }
             } catch { }
@@ -1563,9 +1563,9 @@ function Read-ContextHandoff {
     if (-not (Test-Path -LiteralPath $marker)) { return $null }
     $item = Get-Item -LiteralPath $marker
     $data = $null
-    try { $data = Get-FileDoText -Path $marker | ConvertFrom-Json } catch { $data = $null }
+    try { $data = Get-SzaFileDoText -Path $marker | ConvertFrom-Json } catch { $data = $null }
     $consumed = Join-Path $runDir ("{0}-context-handoff-{1}.json" -f $Id, (Get-Date).ToString('yyyyMMdd-HHmmss'))
-    try { Move-Item -LiteralPath $marker -Destination $consumed -Force } catch { Remove-FileDoItem -Path $marker -Permanent -NoUndo -IgnoreErrors }
+    try { Move-Item -LiteralPath $marker -Destination $consumed -Force } catch { Remove-SzaFileDoItem -Path $marker -Permanent -NoUndo -IgnoreErrors }
     if ($item.LastWriteTime -lt $Since) { return $null }
     if ($null -eq $data) { $data = [pscustomobject]@{ id = $Id } }
     return $data
@@ -1721,7 +1721,7 @@ while ($true) {
     if (Test-Path $stopFileMine) {
         Write-Host ''
         Write-Host 'run-spec-queue: this instance was asked to stop - finishing here.' -ForegroundColor Yellow
-        Remove-FileDoItem -Path $stopFileMine -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $stopFileMine -Permanent -NoUndo -IgnoreErrors
         break
     }
     if (Test-Path $stopFileAll) {
@@ -2043,9 +2043,9 @@ while ($true) {
                 }
                 else {
                     try {
-                        New-FileDoDirectory -Path $runDir -Permanent
+                        New-SzaFileDoDirectory -Path $runDir -Permanent
                         $leanFile = Join-Path $runDir ("{0}.lean-settings.json" -f $id)
-                        Set-FileDoText -Path $leanFile -Content ([string]$lean.json) -Replace
+                        Set-SzaFileDoText -Path $leanFile -Content ([string]$lean.json) -Replace
                         $childArgs += @('--settings', $leanFile)
                         Write-Host ("  lean plugins   : {0} plugin(s) and {1} skill(s) off for {2} -> {3}" -f $lean.plugins, $lean.skills, $id, $leanFile) -ForegroundColor DarkGray
                     } catch {
@@ -2142,7 +2142,7 @@ while ($true) {
         if (-not $passTemp) { $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP', 'User') }
         if ($passTemp) {
             try {
-                New-FileDoDirectory -Path $passTemp -Permanent
+                New-SzaFileDoDirectory -Path $passTemp -Permanent
                 $psi.Environment['TEMP'] = $passTemp
                 $psi.Environment['TMP'] = $passTemp
             } catch {
@@ -2162,6 +2162,10 @@ while ($true) {
             $crossAuditConcurrent = Get-IsConcurrentRepo -Root $RepoRoot
             if (-not $crossAuditConcurrent) { $crossAuditGitBefore = @(Get-GitDirtyPaths -RepoRoot $RepoRoot) }
         }
+        <# Agent CLIs write UTF-8. A worker window opens in the OEM code page (cp866), where an inherited console shows
+           their final message garbled, and .NET decodes a redirected stream with that same code page. Set just before the
+           launch. A process without a console refuses the setting. #>
+        try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
         $proc = [System.Diagnostics.Process]::Start($psi)
         <# The pass runs below normal priority, so its builds and tests never take the desk from the owner's own work.
            A process created by a BelowNormal one inherits that class, so the CLI's tools, Gradle and test runners follow.
@@ -2227,7 +2231,7 @@ while ($true) {
                 $leaseNow = $null
                 try {
                     if (Test-Path -LiteralPath $leasePath) {
-                        $leaseNow = Get-FileDoText -Path $leasePath | ConvertFrom-Json
+                        $leaseNow = Get-SzaFileDoText -Path $leasePath | ConvertFrom-Json
                     }
                 } catch {
                     # Mid-write, most likely. The next poll reads it whole.
@@ -2288,7 +2292,7 @@ while ($true) {
                         }
                         if ($childTranscriptPath -and (Test-Path -LiteralPath $childTranscriptPath)) {
                             try {
-                                $tInfo = Get-FileDoFileInfo -Path $childTranscriptPath
+                                $tInfo = Get-SzaFileDoFileInfo -Path $childTranscriptPath
                                 if ($null -ne $tInfo -and $null -ne $tInfo.ModTimeUtc) {
                                     $lastWrite = $tInfo.ModTimeUtc
                                     $ageMin = ([datetime]::UtcNow - $lastWrite).TotalMinutes
@@ -2457,7 +2461,7 @@ while ($true) {
                     }
                     if ($childTranscriptPath -and (Test-Path -LiteralPath $childTranscriptPath)) {
                         try {
-                            $tInfo = Get-FileDoFileInfo -Path $childTranscriptPath
+                            $tInfo = Get-SzaFileDoFileInfo -Path $childTranscriptPath
                             if ($null -ne $tInfo -and $null -ne $tInfo.ModTimeUtc) {
                                 $lastWrite = $tInfo.ModTimeUtc
                                 $ageMin = ([datetime]::UtcNow - $lastWrite).TotalMinutes
@@ -2582,7 +2586,7 @@ while ($true) {
         if ($null -ne $recAfter -and -not [string]::IsNullOrWhiteSpace([string]$recAfter.file)) {
             $specFileAfter = Join-Path $RepoRoot ([string]$recAfter.file)
             if (Test-Path -LiteralPath $specFileAfter -PathType Leaf) {
-                $specText = Get-FileDoText -Path $specFileAfter
+                $specText = Get-SzaFileDoText -Path $specFileAfter
                 $rxStatus = [regex]'(?m)^\*\*Status:\*\*\s*(?<status>[^\r\n]+)'
                 $mStatus = $rxStatus.Match($specText)
                 if ($mStatus.Success) {
@@ -2655,7 +2659,7 @@ while ($true) {
             }
         }
         if ($canRelease -and $proc -and (Test-Path -LiteralPath $activeChildFile)) {
-            Remove-FileDoItem -Path $activeChildFile -Permanent -NoUndo -IgnoreErrors
+            Remove-SzaFileDoItem -Path $activeChildFile -Permanent -NoUndo -IgnoreErrors
         }
         if ($canRelease -and ($reservation -or ($proc -and $outcome -ne 'claim-lost'))) {
             Release-PassLease -Id $id -LeaseScript $leaseScript -Reservation $reservation
@@ -2946,7 +2950,7 @@ while ($true) {
 try {
     Confirm-RunDir
     $endStamp = [ordered]@{ instance = $Instance; endedAt = (Get-Date).ToString('s'); pid = $PID }
-    Set-FileDoText -Path (Join-Path $runDir 'last-run-end.json') -Content (($endStamp | ConvertTo-Json -Compress) + [Environment]::NewLine) -Replace
+    Set-SzaFileDoText -Path (Join-Path $runDir 'last-run-end.json') -Content (($endStamp | ConvertTo-Json -Compress) + [Environment]::NewLine) -Replace
 } catch {
     Write-Host ("run-spec-queue: could not stamp the end of the run - {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
 }

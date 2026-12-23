@@ -375,7 +375,7 @@ function Get-ScratchDir {
     else {
         $dir = Join-Path $script:Config.tempDir 'scratch'
     }
-    New-FileDoDirectory -Path $dir -Permanent
+    New-SzaFileDoDirectory -Path $dir -Permanent
     return (Resolve-Path -LiteralPath $dir).Path
 }
 
@@ -651,7 +651,7 @@ function Capture-DeviceScreenshot {
         $treeLocal = Join-Path $scratch "${OutBaseName}_tree.xml"
         $treeRead = Read-AndroidUiTreeOnce -AdbPath (Require-Adb) -Id $Id -NoIdle:$NoIdle
         if ($treeRead.ok) {
-            Set-FileDoText -Path $treeLocal -Content ([string]$treeRead.xml) -Replace
+            Set-SzaFileDoText -Path $treeLocal -Content ([string]$treeRead.xml) -Replace
             $treeFile = $treeLocal
             $treeNodes = ([regex]'<node\b').Matches($treeRead.xml).Count
         }
@@ -864,8 +864,8 @@ function Invoke-StateRestoreAll {
 
 function Remove-StateJournalFiles {
     param([string]$Path)
-    Remove-FileDoItem -Path $Path -Permanent -NoUndo
-    Remove-FileDoItem -Path ([System.IO.Path]::ChangeExtension($Path, '.datastore')) -Permanent -NoUndo
+    Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo
+    Remove-SzaFileDoItem -Path ([System.IO.Path]::ChangeExtension($Path, '.datastore')) -Permanent -NoUndo
 }
 
 function Assert-DeviceNotProtected {
@@ -1528,7 +1528,7 @@ switch ($Verb.ToLowerInvariant()) {
         $coverage = if ($Grep) { Measure-AndroidLogFilterCoverage -RawLines $logRead.rawLines -KeptLines $lines -Pattern $Grep } else { $null }
         if ($Grep) { $lines = @($lines | Where-Object { $_ -match $Grep }) }
         $logFile = Join-Path (Get-ScratchDir) "adb_log_$(Get-DeviceStamp).log"
-        Set-FileDoText -Path $logFile -Content (($logRead.rawLines -join "`n") + [Environment]::NewLine) -Replace
+        Set-SzaFileDoText -Path $logFile -Content (($logRead.rawLines -join "`n") + [Environment]::NewLine) -Replace
         if ($Json) {
             Emit-Ok @{
                 id = $id; package = $pkg; since = $since; matched = $lines.Count; file = $logFile
@@ -1563,7 +1563,7 @@ switch ($Verb.ToLowerInvariant()) {
         $localPath = if ($Local) { $Local } else { Join-Path (Get-ScratchDir) (Split-Path -Path $remotePath -Leaf) }
         Invoke-Adb $id @('pull', $remotePath, $localPath) | Out-Null
         if (-not (Test-Path -LiteralPath $localPath)) { Fail 7 "pull of '$remotePath' produced no local file" }
-        $localInfo = if ($isDir) { $null } else { Get-FileDoFileInfo -Path $localPath }
+        $localInfo = if ($isDir) { $null } else { Get-SzaFileDoFileInfo -Path $localPath }
         $bytes = if ($isDir -or $null -eq $localInfo) { 0 } else { $localInfo.SizeBytes }
         if ($Json) { Emit-Ok @{ id = $id; remote = $remotePath; file = $localPath; size = $bytes } }
         Write-InfoLine "PULLED $localPath ($bytes bytes)" 'Green'
@@ -1730,7 +1730,7 @@ switch ($Verb.ToLowerInvariant()) {
             if ($script:Config.dataStoreFiles.Count -gt 0) {
                 $snap = Get-DataStoreSnapshot $id $pkg
                 $saved = Get-StateDataStoreDir -JournalPath $path -Pkg $pkg
-                New-FileDoDirectory -Path $saved -Permanent
+                New-SzaFileDoDirectory -Path $saved -Permanent
                 foreach ($name in $snap.Bytes.Keys) {
                     [System.IO.File]::WriteAllBytes((Join-Path $saved $name), $snap.Bytes[$name])
                 }

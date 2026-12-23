@@ -123,7 +123,7 @@ if ([IO.Path]::IsPathRooted($RunnerPath) -or $RunnerPath -match '(^|[\\/])\.\.([
     exit 2
 }
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoText')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -137,13 +137,13 @@ function Note([string] $State, [string] $What) {
 }
 function Write-Utf8([string] $Path, [string] $Text) {
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
-    Set-FileDoText -Path $Path -Content $Text -Replace
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    Set-SzaFileDoText -Path $Path -Content $Text -Replace
 }
 function Use-Directory([string] $Path) {
     $rel = [IO.Path]::GetRelativePath($Root, $Path).Replace('\', '/')
     if (Test-Path -LiteralPath $Path -PathType Container) { Note 'exists' "$rel/"; return }
-    if ($PSCmdlet.ShouldProcess($Path, 'create directory')) { New-FileDoDirectory -Path $Path -Permanent }
+    if ($PSCmdlet.ShouldProcess($Path, 'create directory')) { New-SzaFileDoDirectory -Path $Path -Permanent }
     Note 'created' "$rel/"
 }
 function Use-File([string] $Path, [string] $Text, [switch] $Replaceable) {
@@ -218,7 +218,7 @@ Use-File $queuePath $queueText -Replaceable
 
 # --- the ticket template
 $templatesDir = Join-Path $PSScriptRoot 'templates'
-Use-File (Join-Path $specsDir 'TICKET_TEMPLATE.md') (Get-FileDoText -Path (Join-Path $templatesDir 'ticket-template.md') -PreserveEol) -Replaceable
+Use-File (Join-Path $specsDir 'TICKET_TEMPLATE.md') (Get-SzaFileDoText -Path (Join-Path $templatesDir 'ticket-template.md') -PreserveEol) -Replaceable
 
 # --- the R0 launcher, rendered from the profile
 $statusVocabulary = @(Get-SzaProfileValue 'grammar.statusVocabulary')
@@ -239,14 +239,14 @@ $render = [ordered]@{
     clearOnStart   = ConvertTo-Literal (Get-SzaPath 'leasesDir' -Relative)
     locksDir       = ConvertTo-Literal (Get-SzaPath 'locksDir' -Relative)
 }
-$launcher = Get-FileDoText -Path (Join-Path $templatesDir 'r0-runner.ps1.tpl') -PreserveEol
+$launcher = Get-SzaFileDoText -Path (Join-Path $templatesDir 'r0-runner.ps1.tpl') -PreserveEol
 foreach ($k in $render.Keys) { $launcher = $launcher.Replace("{{$k}}", $render[$k]) }
 if ($launcher -match '\{\{\w+\}\}') { throw "the launcher template has an unfilled placeholder: $($Matches[0])" }
 Use-File $runnerFull $launcher -Replaceable
 
 # --- the harness forwarder: every later call goes through it, never through a copied script
 if (-not $NoForwarder) {
-    Use-File (Join-Path $Root 'tools/harness.ps1') (Get-FileDoText -Path (Join-Path $templatesDir 'harness-forwarder.ps1') -PreserveEol) -Replaceable
+    Use-File (Join-Path $Root 'tools/harness.ps1') (Get-SzaFileDoText -Path (Join-Path $templatesDir 'harness-forwarder.ps1') -PreserveEol) -Replaceable
 }
 
 # --- the uniform launchers: one template, one row each. The table is data so a row can be added or changed
@@ -280,7 +280,7 @@ elseif ($NoForwarder) { $skipLaunchers = '-NoForwarder: they forward through too
 if ($skipLaunchers) {
     Note 'skipped' "$launcherFiles - $skipLaunchers"
 } else {
-    $launcherTemplate = Get-FileDoText -Path (Join-Path $templatesDir 'launcher.ps1.tpl') -PreserveEol
+    $launcherTemplate = Get-SzaFileDoText -Path (Join-Path $templatesDir 'launcher.ps1.tpl') -PreserveEol
     foreach ($l in $launchers) {
         $fill = [ordered]@{ name = $l.Name; summary = $l.Summary; target = $l.Target; verb = $l.Verb; fixed = $l.Fixed }
         $text = $launcherTemplate

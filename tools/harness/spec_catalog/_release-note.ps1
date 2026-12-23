@@ -3,7 +3,7 @@
 # Read by check-release-note.ps1 (the closing gate), release-notes.ps1 (the collector) and spec-preamble.ps1.
 # Dot-source after _profile.ps1; defines functions only and writes nothing.
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -97,47 +97,49 @@ function Test-ReleaseNoteProductPath {
 }
 
 function Get-ReleaseNoteChangedFiles {
-    # What the ticket already records: the pass results' file lists, else the file references of the audit.
+    # What the ticket already records: the union of all pass results' file lists and the audit's file references.
     # Returns { source; files; product }; source 'none' when the ticket records neither.
     param(
         [Parameter(Mandatory)][string] $Id,
         [Parameter(Mandatory)][string] $SpecPath,
         [Parameter(Mandatory)][string] $Root
     )
-    $source = 'none'
+    $sources = [Collections.Generic.List[string]]::new()
     $files = [Collections.Generic.List[string]]::new()
 
     $dir = Join-Path (Get-SzaPath 'tempDir') $Id
     if (Test-Path -LiteralPath $dir -PathType Container) {
-        foreach ($pass in @(Get-FileDoChildDirectories -Path $dir -Filter 'pass-*')) {
+        $fromPass = $false
+        foreach ($pass in @(Get-SzaFileDoChildDirectories -Path $dir -Filter 'pass-*')) {
             $result = Join-Path $pass 'result.json'
             if (-not (Test-Path -LiteralPath $result -PathType Leaf)) { continue }
-            try { $json = Get-FileDoText -Path $result | ConvertFrom-Json } catch { continue }
+            try { $json = Get-SzaFileDoText -Path $result | ConvertFrom-Json } catch { continue }
             if (-not $json -or -not $json.PSObject.Properties['files']) { continue }
             foreach ($f in @($json.files)) {
                 $rel = ConvertTo-ReleaseNoteRelativePath -Path ([string]$f) -Root $Root
-                if ($rel) { $files.Add($rel); $source = 'pass result' }
+                if ($rel) { $files.Add($rel); $fromPass = $true }
             }
         }
+        if ($fromPass) { $sources.Add('pass result') }
     }
 
-    if ($source -eq 'none') {
-        $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern (Get-AuditSectionHeadingPattern))
-        foreach ($item in $section) {
-            # An executed-check line names the script that ran, not a file the ticket changed.
-            if ($item.Text -match '\bexit(?:\s+code)?\s*[:=]?\s*\d') { continue }
-            foreach ($m in [regex]::Matches($item.Text, '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?')) {
-                $rel = ConvertTo-ReleaseNoteRelativePath -Path $m.Groups[1].Value -Root $Root
-                if ($rel -and (Test-Path -LiteralPath (Join-Path $Root $rel) -PathType Leaf)) {
-                    $files.Add($rel); $source = 'audit file references'
-                }
+    $fromAudit = $false
+    $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern (Get-AuditSectionHeadingPattern))
+    foreach ($item in $section) {
+        # An executed-check line names the script that ran, not a file the ticket changed.
+        if ($item.Text -match '\bexit(?:\s+code)?\s*[:=]?\s*\d') { continue }
+        foreach ($m in [regex]::Matches($item.Text, '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?')) {
+            $rel = ConvertTo-ReleaseNoteRelativePath -Path $m.Groups[1].Value -Root $Root
+            if ($rel -and (Test-Path -LiteralPath (Join-Path $Root $rel) -PathType Leaf)) {
+                $files.Add($rel); $fromAudit = $true
             }
         }
     }
+    if ($fromAudit) { $sources.Add('audit file references') }
 
     $unique = @($files | Sort-Object -Unique)
     return [pscustomobject]@{
-        source  = $source
+        source  = $(if ($sources.Count) { $sources -join ', ' } else { 'none' })
         files   = $unique
         product = @($unique | Where-Object { Test-ReleaseNoteProductPath -RelativePath $_ })
     }

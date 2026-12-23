@@ -126,17 +126,26 @@ function Invoke-Report {
     foreach ($g in $grouped) {
         $fdMs = New-Object System.Collections.Generic.List[double]
         $fbMs = New-Object System.Collections.Generic.List[double]
+        $fbCount = 0
+        $fbUntimed = 0
         $fdErr = 0
         $fbErr = 0
         $reasons = [ordered]@{}
         foreach ($r in $g.Group) {
-            $ms = if ($r.PSObject.Properties['ms'] -and $null -ne $r.ms) { [double]$r.ms } else { 0.0 }
+            $hasMs = $r.PSObject.Properties['ms'] -and $null -ne $r.ms
             $code = if ($r.PSObject.Properties['exitCode']) { [int]$r.exitCode } else { 0 }
             if ([string]$r.way -eq 'filedo') {
+                $ms = if ($hasMs) { [double]$r.ms } else { 0.0 }
                 [void]$fdMs.Add($ms)
                 if ($code -ne 0) { $fdErr++ }
             } else {
-                [void]$fbMs.Add($ms)
+                $fbCount++
+                $isAvailCheck = ($code -eq -1 -and [string]$r.step -ne 'probe')
+                if ($hasMs -and -not $isAvailCheck) {
+                    [void]$fbMs.Add([double]$r.ms)
+                } else {
+                    $fbUntimed++
+                }
                 if ($code -ne 0) { $fbErr++ }
                 $why = if ($r.PSObject.Properties['reason'] -and $r.reason) { [string]$r.reason } else { 'unknown' }
                 if ($reasons.Contains($why)) { $reasons[$why] = [int]$reasons[$why] + 1 } else { $reasons[$why] = 1 }
@@ -153,7 +162,8 @@ function Invoke-Report {
             filedoCount     = $fdSum.count
             filedoErrors    = $fdErr
             filedo          = $fdSum
-            fallbackCount   = $fbSum.count
+            fallbackCount   = $fbCount
+            fallbackUntimed = $fbUntimed
             fallbackErrors  = $fbErr
             fallback        = $fbSum
             ratio           = $ratio

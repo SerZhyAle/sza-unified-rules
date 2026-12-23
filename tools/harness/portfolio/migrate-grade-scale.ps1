@@ -46,7 +46,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 $ErrorActionPreference = 'Stop'
 $lib = Join-Path $PSScriptRoot 'lib'
 foreach ($f in 'paths', 'registry', 'queue-file') { . (Join-Path $lib "$f.ps1") }
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
 
 $read = Read-PqRegistry -Path $RegistryPath
@@ -67,13 +67,15 @@ function Get-OpenSpecFile([string]$RepoPath) {
     $specs = (Get-PqRepoProfilePath -RepoPath $RepoPath -Key 'specsDir' -Profile $repoProfile).TrimEnd('\', '/')
     if (-not [IO.Directory]::Exists($specs)) { return }
     $archive = (Get-PqRepoProfilePath -RepoPath $RepoPath -Key 'specArchiveDir' -Profile $repoProfile).TrimEnd('\', '/')
-    foreach ($file in (Get-FileDoChildFiles -Path $specs -Filter '*.md' -IncludeHidden | ForEach-Object { $_.FullName })) {
+    foreach ($file in (Get-SzaFileDoChildFiles -Path $specs -Filter '*.md' -IncludeHidden | ForEach-Object { $_.FullName })) {
         if ([IO.Path]::GetFileNameWithoutExtension($file) -match $ticketName) { $file }
     }
-    foreach ($dir in (Get-FileDoChildDirectories -Path $specs -IncludeHidden)) {
-        if ($dir -ieq $archive -or (Split-Path -Leaf $dir) -notmatch $ticketName) { continue }
-        Get-FileDoChildFiles -Path $dir -Filter '*.md' -IncludeHidden | ForEach-Object { $_.FullName }
-    }
+    $queries = @(foreach ($dir in (Get-SzaFileDoChildDirectories -Path $specs -IncludeHidden)) {
+            if ($dir -ieq $archive -or (Split-Path -Leaf $dir) -notmatch $ticketName) { continue }
+            @{ Path = $dir; Filter = '*.md'; IncludeHidden = $true }
+        })
+    $found = Get-SzaFileDoListingSet -Query $queries
+    foreach ($files in $found) { foreach ($file in $files) { $file.FullName } }
 }
 
 # The byte offset and value of a one-digit grade in the first 40 lines, or $null. Latin-1 maps one byte to one
@@ -115,7 +117,7 @@ foreach ($repo in @(Get-PqValue $document 'repos' @())) {
                 [Array]::Copy($bytes, $hit.offset + 1, $new, $hit.offset + 2, $bytes.Length - $hit.offset - 1)
                 if ([IO.File]::GetLastWriteTimeUtc($file) -ne $stamp) { $skipped.Add("${key}: $relative changed while it was read"); continue }
                 [IO.File]::WriteAllBytes($file, $new)
-                Set-FileDoFileTime -Path $file -LastWriteTimeUtc $stamp -Permanent -NoUndo
+                Set-SzaFileDoFileTime -Path $file -LastWriteTimeUtc $stamp -Permanent -NoUndo
             }
             Write-Output "${key}: $relative $($hit.digit) -> $grade"
             $fileCount++

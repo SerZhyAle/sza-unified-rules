@@ -58,10 +58,10 @@ if (-not (Test-Path $catFile)) {
     Write-Error "Catalog not found: $catFile$hint"
     exit 1
 }
-if (-not (Test-Path $outDir)) { New-FileDoDirectory -Path $outDir -Permanent }
+if (-not (Test-Path $outDir)) { New-SzaFileDoDirectory -Path $outDir -Permanent }
 
 # --- Load inventory, group by area -------------------------------------------
-$invRecords = @(Get-FileDoTextLines -Path $invFile |
+$invRecords = @(Get-SzaFileDoTextLines -Path $invFile |
     Where-Object { $_.Trim().Length -gt 0 } |
     ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } |
     Where-Object { $_ })
@@ -87,7 +87,7 @@ foreach ($r in $invRecords) {
 }
 
 # --- Load catalog, group by module (layer/feature) ---------------------------
-$catRecords = @(Get-FileDoTextLines -Path $catFile |
+$catRecords = @(Get-SzaFileDoTextLines -Path $catFile |
     Where-Object { $_.Trim().Length -gt 0 } |
     ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } |
     Where-Object { $_ })
@@ -112,12 +112,12 @@ foreach ($c in $catRecords) {
 
 # --- Write artifacts ----------------------------------------------------------
 $invByAreaJson = ([pscustomobject]$byArea | ConvertTo-Json -Depth 6)
-Set-FileDoText -Path (Join-Path $outDir "inventory_by_area.json") -Content $invByAreaJson -Replace
+Set-SzaFileDoText -Path (Join-Path $outDir "inventory_by_area.json") -Content $invByAreaJson -Replace
 
 $modObj = [ordered]@{}
 foreach ($k in ($byModule.Keys | Sort-Object)) { $modObj[$k] = $byModule[$k] }
 $catModJson = ([pscustomobject]$modObj | ConvertTo-Json -Depth 6)
-Set-FileDoText -Path (Join-Path $outDir "catalog_modules.json") -Content $catModJson -Replace
+Set-SzaFileDoText -Path (Join-Path $outDir "catalog_modules.json") -Content $catModJson -Replace
 
 # coverage seed
 $sb = New-Object System.Text.StringBuilder
@@ -139,7 +139,7 @@ foreach ($k in $topMods) {
 if ($idHygiene.Count -eq 0) { [void]$sb.AppendLine("  none") }
 else { foreach ($h in $idHygiene) { [void]$sb.AppendLine("  $h") } }
 
-Set-FileDoText -Path (Join-Path $outDir "coverage_seed.txt") -Content $sb.ToString() -Replace
+Set-SzaFileDoText -Path (Join-Path $outDir "coverage_seed.txt") -Content $sb.ToString() -Replace
 
 if (-not $Quiet) {
     Write-Host "[scan_surface] inventory=$($invRecords.Count) areas=$($byArea.Keys.Count) classes=$($catRecords.Count) modules=$($byModule.Keys.Count) idHygiene=$($idHygiene.Count)" -ForegroundColor Green

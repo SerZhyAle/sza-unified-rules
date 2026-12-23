@@ -49,7 +49,7 @@ $script:PqCrossAuditActiveStatuses = @('Draft', 'Approved', 'Tactical', 'In Prog
 $script:PqCrossAuditClosingStatuses = @('Implemented', 'Verified', 'BlockNeedUserTest')
 $script:PqCrossAuditHeadingPattern = '^\s*(#{2,6})\s+(?:\d+(?:\.\d+)*\.?\s+)?Last\s+Audit\b'
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Get-PqCrossAuditKey {
     param(
@@ -222,10 +222,10 @@ function Write-PqCrossAuditState {
 
         $payload = [ordered]@{ schemaVersion = $schemaVer; entries = $outEntries }
         $dir = Split-Path -Parent $target
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
+        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         $json = (ConvertTo-Json -InputObject $payload -Depth 12).Replace("`r`n", "`n") + "`n"
         $tmp = "$target.$PID.tmp"
-        Set-FileDoText -Path $tmp -Content $json -Replace
+        Set-SzaFileDoText -Path $tmp -Content $json -Replace
         Move-PqStateFile -TempPath $tmp -TargetPath $target
     }
 }

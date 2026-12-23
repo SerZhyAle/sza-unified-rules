@@ -134,7 +134,7 @@ function Get-BlRegistry {
     $repos = @()
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try {
-            $doc = Get-FileDoText -Path $file | ConvertFrom-Json
+            $doc = Get-SzaFileDoText -Path $file | ConvertFrom-Json
             foreach ($r in @(Get-BlProp $doc 'repos')) {
                 $key = [string](Get-BlProp $r 'key'); $path = [string](Get-BlProp $r 'path')
                 if ($key -and $path) { $repos += [pscustomobject]@{ key = $key; path = $path } }
@@ -167,7 +167,7 @@ function Get-BlLedgerLines([string] $File) {
     $stamp = "$($info.LastWriteTimeUtc.Ticks):$($info.Length)"
     $hit = $script:LedgerLines[$File]
     if (-not $hit -or $hit.stamp -cne $stamp) {
-        $hit = @{ stamp = $stamp; lines = (Get-FileDoTextLines -Path $File) }
+        $hit = @{ stamp = $stamp; lines = (Get-SzaFileDoTextLines -Path $File) }
         $script:LedgerLines[$File] = $hit
     }
     return , $hit.lines
@@ -182,7 +182,7 @@ function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
     $profileFile = Join-Path $Root '.sza-profile.json'
     if (Test-Path -LiteralPath $profileFile -PathType Leaf) {
         try {
-            $p = Get-FileDoText -Path $profileFile | ConvertFrom-Json
+            $p = Get-SzaFileDoText -Path $profileFile | ConvertFrom-Json
             $paths = Get-BlProp $p 'paths'
             if ($paths) {
                 if (Get-BlProp $paths 'journal') { $journal = [string](Get-BlProp $paths 'journal') }
@@ -224,7 +224,7 @@ function Read-BlLocalRecord([string] $TicketId) {
 
 function Read-BlText([string] $File) {
     if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return '' }
-    try { return (Get-FileDoText -Path $File) } catch { return '' }
+    try { return (Get-SzaFileDoText -Path $File) } catch { return '' }
 }
 
 # The blockers a waiting ticket names, resolved: @{ ref; key; id; root; record; released; why }.
@@ -271,7 +271,7 @@ $script:SectionHeading = '## Blocked tickets'
 $script:LinePattern = '^(?<indent>[ \t]*)-[ \t]+Blocks:[ \t]*(?<ref>(?:[a-z][a-z0-9-]*:)?[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)(?<rest>[^\r\n]*)$'
 
 function Read-BlFile([string] $Path) {
-    $doc = Get-FileDoTextExact -Path $Path
+    $doc = Get-SzaFileDoTextExact -Path $Path
     $nl = if ($doc.LineEndings -eq 'crlf' -or $doc.Text.Contains("`r`n")) { "`r`n" } else { "`n" }
     return [pscustomobject]@{ text = $doc.Text; bom = [bool]$doc.HasBom; nl = $nl }
 }
@@ -288,10 +288,10 @@ function Write-BlFile([string] $Path, $Doc, [string] $Text) {
         $bytes = [Text.UTF8Encoding]::new($true).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($Text)
         [IO.File]::WriteAllBytes($tmp, [byte[]]$bytes)
     } else {
-        Set-FileDoText -Path $tmp -Content $Text -Replace
+        Set-SzaFileDoText -Path $tmp -Content $Text -Replace
     }
     Move-ReplaceFile -Source $tmp -Destination $Path
-    if ($null -ne $stamp) { try { Set-FileDoFileTime -Path $Path -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
+    if ($null -ne $stamp) { try { Set-SzaFileDoFileTime -Path $Path -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
 }
 
 function Invoke-BlFileEdit([string] $File, [scriptblock] $Edit) {

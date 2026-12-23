@@ -414,7 +414,7 @@ function Get-AndroidFrameSkipReason {
         [double]$NearBlackLuminanceMax = 18
     )
     if ($SizeBytes -lt 0) {
-        $item = Get-FileDoFileInfo -Path $Path
+        $item = Get-SzaFileDoFileInfo -Path $Path
         if ($null -eq $item) { return 'unreadable' }
         $SizeBytes = $item.SizeBytes
     }
@@ -521,20 +521,20 @@ function Read-AndroidUiTreeViaCli {
         $proc = [System.Diagnostics.Process]::Start($psi)
         $null = $proc.StandardOutput.ReadToEndAsync()
         $null = $proc.StandardError.ReadToEndAsync()
-        if (-not (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
+        if (-not (Wait-SzaFileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
             try { $proc.Kill($true) } catch { }
             return @{ ok = $false; xml = $null; idleRefusal = $true; cliBlocked = $true; raw = "android layout timed out after ${TimeoutMs}ms"; source = 'android-cli' }
         }
         [void]$proc.WaitForExit(100)
         if (-not (Test-Path -LiteralPath $out -PathType Leaf)) { return $null }
-        $xml = ConvertFrom-AndroidCliLayout -Json (Get-FileDoText -Path $out)
+        $xml = ConvertFrom-AndroidCliLayout -Json (Get-SzaFileDoText -Path $out)
         return @{ ok = $true; xml = $xml; idleRefusal = $false; cliBlocked = $false; raw = 'android layout --no-idle'; source = 'android-cli' }
     }
     catch {
         return $null
     }
     finally {
-        Remove-FileDoItem -Path $out -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $out -Permanent -NoUndo -IgnoreErrors
         & $AdbPath -s $Id shell am force-stop 'com.android.cli.interact.instrumentation' 2>$null | Out-Null
     }
 }
@@ -596,14 +596,14 @@ function Read-AndroidUiTreeOnce {
             & $AdbPath -s $Id pull $RemotePath $tempLocal 2>$null | Out-Null
             & $AdbPath -s $Id shell rm -f $RemotePath 2>$null | Out-Null
             if (Test-Path -LiteralPath $tempLocal -PathType Leaf) {
-                $fileXml = Get-FileDoText -Path $tempLocal -PreserveEol
+                $fileXml = Get-SzaFileDoText -Path $tempLocal -PreserveEol
                 if ($fileXml) {
                     return @{ ok = $true; xml = $fileXml; idleRefusal = $false; cliBlocked = $false; raw = $fileRes.Output; source = 'uiautomator' }
                 }
             }
         }
         finally {
-            Remove-FileDoItem -Path $tempLocal -Permanent -NoUndo -IgnoreErrors
+            Remove-SzaFileDoItem -Path $tempLocal -Permanent -NoUndo -IgnoreErrors
         }
     }
     return @{ ok = $false; xml = $null; idleRefusal = $false; cliBlocked = $false; raw = $fileRes.Output; source = 'uiautomator' }
@@ -638,7 +638,7 @@ function Wait-AndroidScreenSettle {
             if (-not $read.ok) {
                 return [ordered]@{ ok = $false; settled = $false; changed = $false; settleMs = [int]$sw.ElapsedMilliseconds; window = $win; xml = $null; nodes = @(); layout = ''; stateHash = ''; source = $read.source; idleRefusal = $read.idleRefusal; raw = $read.raw }
             }
-            Set-FileDoText -Path $Destination -Content ([string]$read.xml) -Replace
+            Set-SzaFileDoText -Path $Destination -Content ([string]$read.xml) -Replace
             $nodes = @(Get-AndroidUiNodes ([xml]$read.xml))
             $hash = Get-AndroidScreenStateHash -Window $win -Nodes $nodes
             return [ordered]@{
@@ -724,7 +724,7 @@ function Wait-AndroidScreenSettle {
             }
         }
 
-        Set-FileDoText -Path $Destination -Content ([string]$lastRead.xml) -Replace
+        Set-SzaFileDoText -Path $Destination -Content ([string]$lastRead.xml) -Replace
         return [ordered]@{
             ok          = $true
             settled     = $settled

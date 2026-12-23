@@ -142,7 +142,7 @@ foreach ($alias in ($expected.Keys | Sort-Object)) {
     $path = Join-Path $commandsDir "$alias.md"
     $body = $expected[$alias]
     $current = if (Test-Path -LiteralPath $path) {
-        Get-FileDoText -Path $path -PreserveEol
+        Get-SzaFileDoText -Path $path -PreserveEol
     } else { $null }
 
     if ($current -eq $body) { continue }
@@ -152,24 +152,24 @@ foreach ($alias in ($expected.Keys | Sort-Object)) {
         continue
     }
 
-    Set-FileDoText -Path $path -Content $body -Replace
+    Set-SzaFileDoText -Path $path -Content $body -Replace
     $written++
     Write-Host "wrote $(Get-SzaPath 'commandsDir' -Relative)/$alias.md -> /$($ownerOf[$alias])"
 }
 
 # Generated files carry alias_of:; anything else in the directory is hand-written and off limits.
 $orphans = @()
-foreach ($file in @(Get-FileDoChildFiles -Path $commandsDir -Filter '*.md')) {
+foreach ($file in @(Get-SzaFileDoChildFiles -Path $commandsDir -Filter '*.md')) {
     $name = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)
     if ($expected.ContainsKey($name)) { continue }
-    $head = @(Get-FileDoTextLines -Path $file.FullName -Head 12)
+    $head = @(Get-SzaFileDoTextLines -Path $file.FullName -Head 12)
     if ($head -match '^\s*alias_of:\s*\S') { $orphans += $name }
 }
 
 if ($orphans.Count -gt 0) {
     if ($Prune) {
         foreach ($orphan in $orphans) {
-            Remove-FileDoItem -Path (Join-Path $commandsDir "$orphan.md") -Permanent
+            Remove-SzaFileDoItem -Path (Join-Path $commandsDir "$orphan.md") -Permanent
             Write-Host "pruned $(Get-SzaPath 'commandsDir' -Relative)/$orphan.md"
         }
     } else {

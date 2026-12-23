@@ -52,7 +52,7 @@ if ($Remove) {
             Write-Host "[dry-run] Would remove: $shortcutPath" -ForegroundColor Yellow
         }
         else {
-            Remove-FileDoItem -Path $shortcutPath -Permanent
+            Remove-SzaFileDoItem -Path $shortcutPath -Permanent
             Write-Host "Removed: $shortcutPath" -ForegroundColor Green
         }
     }
@@ -79,13 +79,13 @@ else {
 
 if ($CleanLegacy) {
     Write-Host "Scanning for legacy PQ shortcuts on Desktop..." -ForegroundColor Cyan
-    $legacyFiles = @(Get-FileDoChildFiles -Path $desktop -Filter 'PQ *.lnk' | Where-Object { $_.Name -ne 'PQ Control Panel.lnk' })
+    $legacyFiles = @(Get-SzaFileDoChildFiles -Path $desktop -Filter 'PQ *.lnk' | Where-Object { $_.Name -ne 'PQ Control Panel.lnk' })
     foreach ($f in $legacyFiles) {
         if ($DryRun) {
             Write-Host "[dry-run] Would delete legacy shortcut: $($f.Name)" -ForegroundColor Yellow
         }
         else {
-            Remove-FileDoItem -Path $f.FullName -Permanent
+            Remove-SzaFileDoItem -Path $f.FullName -Permanent
             Write-Host "Removed legacy shortcut: $($f.Name)" -ForegroundColor Gray
         }
     }

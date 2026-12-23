@@ -9,8 +9,10 @@
 #   Get-PqGitCommonDir -Path <dir>
 #       the full path of the git common directory (a worktree's main .git included), or $null.
 #   Find-PqDaughters -Registry <registry>
-#       the stamped directories under the roots that are not registered, minus the worktrees of registered ones
-#       (-Skipped collects those, written once each as repo.skipped by Invoke-PqDiscovery).
+#       the stamped directories under the roots that are not registered, minus the worktrees and clones of registered
+#       ones (-Skipped collects those, written once each as repo.skipped by Invoke-PqDiscovery).
+#   Get-PqCloneMarks -Path <dir>
+#       what a plain copy shares with its original: the git origin and the profile's ticket id pattern.
 #   Test-PqRepoReady -Path <dir> [-HarnessRoot <dir>]
 #       @{ ready; checks = [ordered]@{ stamp; profile; ledger; launcher }; why }: the stamp reads, the profile exists,
 #       spec_catalog/validate.ps1 exits 0 and the pass runner's -DryRun exits 0 against the repository.
@@ -23,7 +25,7 @@
 # Writing files into a repository nobody asked about is the one step of joining that cannot be undone by editing the
 # registry, so the lean version reports and waits.
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Get-PqDiscoveryRoots($Registry) {
     if (Test-PqHasKey $Registry 'discoveryRoots') { return [string[]]@(@($Registry.discoveryRoots) | ForEach-Object { [string]$_ }) }
@@ -43,13 +45,13 @@ function Get-PqGitCommonDir([string]$Path) {
     try {
         if ([IO.Directory]::Exists($dotGit)) { return [IO.Path]::GetFullPath($dotGit).TrimEnd('\') }
         if (-not [IO.File]::Exists($dotGit)) { return $null }
-        $line = (Get-FileDoText -Path $dotGit).Trim()
+        $line = (Get-SzaFileDoText -Path $dotGit).Trim()
         if ($line -notmatch '^gitdir:\s*(.+)$') { return $null }
         $gitDir = $Matches[1].Trim()
         if (-not [IO.Path]::IsPathRooted($gitDir)) { $gitDir = Join-Path $Path $gitDir }
         $commonFile = Join-Path $gitDir 'commondir'
         if ([IO.File]::Exists($commonFile)) {
-            $common = (Get-FileDoText -Path $commonFile).Trim()
+            $common = (Get-SzaFileDoText -Path $commonFile).Trim()
             if (-not [IO.Path]::IsPathRooted($common)) { $common = Join-Path $gitDir $common }
             return [IO.Path]::GetFullPath($common).TrimEnd('\')
         }
@@ -58,22 +60,56 @@ function Get-PqGitCommonDir([string]$Path) {
     catch { return $null }
 }
 
-# -Skipped, when given a list, receives @{ path; why = 'worktree'; of = <registered key> } for each stamped directory
-# left out because it shares a registered repository's git common directory (rule 49 repo.skipped, S0082).
+# The marks a plain folder copy keeps although its .git directory is its own: 'origin:<url>' of its git config and
+# 'prefix:<grammar.ticketIdPattern>' of its profile. The canon default pattern is shared by unrelated repositories
+# and is no mark. A file that does not read gives no mark.
+function Get-PqCloneMarks([string]$Path) {
+    $marks = [Collections.Generic.List[string]]::new()
+    try {
+        $common = Get-PqGitCommonDir $Path
+        if ($common -and [IO.File]::Exists((Join-Path $common 'config'))) {
+            $inOrigin = $false
+            foreach ($line in (Get-SzaFileDoText -Path (Join-Path $common 'config')) -split "`r?`n") {
+                if ($line -match '^\s*\[') { $inOrigin = $line -match '^\s*\[remote\s+"origin"\]'; continue }
+                if ($inOrigin -and $line -match '^\s*url\s*=\s*(\S.*?)\s*$') {
+                    $url = $Matches[1] -replace '[\\/]+$', '' -replace '\.git$', ''
+                    $marks.Add('origin:' + $url.ToLowerInvariant())
+                    break
+                }
+            }
+        }
+    }
+    catch { }
+    try {
+        $harnessProfile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path (Join-Path $Path '.sza-profile.json'))
+        $pattern = [string](Get-PqValue (Get-PqValue $harnessProfile 'grammar') 'ticketIdPattern' '')
+        if ($pattern -and $pattern -cne '^S\d{4}$') { $marks.Add('prefix:' + $pattern) }
+    }
+    catch { }
+    return [string[]]@($marks)
+}
+
+# -Skipped, when given a list, receives @{ path; why; of = <registered key> } for each stamped directory left out
+# (rule 49 repo.skipped, S0082): why = 'worktree' when it shares a registered repository's git common directory,
+# 'clone' when it shares a clone mark with one (CANONR-0809). `pq register -Path` does not pass through here.
 function Find-PqDaughters($Registry, [Collections.Generic.List[object]]$Skipped = $null) {
     $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $commons = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $clones = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     foreach ($r in @($Registry.repos)) {
         $p = [string](Get-PqValue $r 'path' '')
         if (-not $p) { continue }
         $null = $known.Add((ConvertTo-PqPathKey (ConvertTo-PqFullPath $p)))
         $c = Get-PqGitCommonDir $p
         if ($c -and -not $commons.ContainsKey($c)) { $commons[$c] = [string](Get-PqValue $r 'key' '') }
+        foreach ($mark in (Get-PqCloneMarks $p)) {
+            if (-not $clones.ContainsKey($mark)) { $clones[$mark] = [string](Get-PqValue $r 'key' '') }
+        }
     }
     $found = [Collections.Generic.List[string]]::new()
     foreach ($root in @(Get-PqDiscoveryRoots $Registry)) {
         if (-not [IO.Directory]::Exists($root)) { continue }
-        try { $dirs = @(Get-FileDoChildDirectories -Path $root -IncludeHidden) } catch { continue }
+        try { $dirs = @(Get-SzaFileDoChildDirectories -Path $root -IncludeHidden) } catch { continue }
         foreach ($d in $dirs) {
             if (-not [IO.File]::Exists((Join-Path $d '.sza-canon.json'))) { continue }
             $full = ConvertTo-PqFullPath $d
@@ -81,6 +117,11 @@ function Find-PqDaughters($Registry, [Collections.Generic.List[object]]$Skipped 
             $c = Get-PqGitCommonDir $full
             if ($c -and $commons.ContainsKey($c)) {
                 if ($null -ne $Skipped) { $Skipped.Add(@{ path = $full; why = 'worktree'; of = $commons[$c] }) }
+                continue
+            }
+            $original = @(Get-PqCloneMarks $full | Where-Object { $clones.ContainsKey($_) })
+            if ($original.Count) {
+                if ($null -ne $Skipped) { $Skipped.Add(@{ path = $full; why = 'clone'; of = $clones[$original[0]] }) }
                 continue
             }
             $found.Add($full)
@@ -94,7 +135,7 @@ function Test-PqRepoReady {
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
     $checks = [ordered]@{ stamp = $false; profile = $false; ledger = $false; launcher = $false }
     $no = { param($why) @{ ready = $false; checks = $checks; why = $why } }
-    try { $stamp = ConvertFrom-Json -InputObject (Get-FileDoText -Path (Join-Path $Path '.sza-canon.json')) } catch { $stamp = $null }
+    try { $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path (Join-Path $Path '.sza-canon.json')) } catch { $stamp = $null }
     if (-not (Test-PqObjectValue $stamp)) { return (& $no 'the canon stamp does not read') }
     $checks.stamp = $true
     if (-not [IO.File]::Exists((Join-Path $Path '.sza-profile.json'))) { return (& $no 'no .sza-profile.json (day 0 of task-flow-init not done)') }
@@ -119,6 +160,7 @@ function Invoke-PqDiscovery {
         $Seen[$sKey] = $sk.why
         $skD = [ordered]@{ why = $sk.why }
         if ($sk.of) { $skD.of = $sk.of }
+        if ($sk.why -ceq 'clone') { Write-Host "found $($sk.path) (canon stamp) - not joined: a copy of $($sk.of); pq register -Path joins it on purpose" }
         $null = Write-PqEvent -Log $Log -Ev 'repo.skipped' -Run $Run -Worker $Worker -D $skD
     }
     foreach ($path in $daughters) {
@@ -128,7 +170,7 @@ function Invoke-PqDiscovery {
             $role = 'product'
             $stampVersion = $null
             try {
-                $stamp = ConvertFrom-Json -InputObject (Get-FileDoText -Path (Join-Path $path '.sza-canon.json'))
+                $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path (Join-Path $path '.sza-canon.json'))
                 $role = [string](Get-PqValue $stamp 'role' 'product')
                 $stampVersion = Get-PqValue $stamp 'schemaVersion'
             }

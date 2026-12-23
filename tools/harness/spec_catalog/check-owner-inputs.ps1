@@ -56,7 +56,7 @@ if (-not (Test-Path $specPath)) {
     exit 2
 }
 
-$lines = @(Get-FileDoTextLines -Path $specPath)
+$lines = @(Get-SzaFileDoTextLines -Path $specPath)
 $headingPattern = '^(?<hashes>#{2,4})\s+(\d+(\.\d+)*\.?\s+)?Owner inputs\b'
 $start = -1
 $end = -1

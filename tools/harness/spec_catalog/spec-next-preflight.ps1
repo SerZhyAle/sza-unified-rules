@@ -257,7 +257,7 @@ $skipRaw = $null
 $skipCacheText = $null
 try {
     $skipCacheFile = Get-SzaPath 'skipCache'
-    $skipCacheText = if (Test-Path -LiteralPath $skipCacheFile -PathType Leaf) { [string](Get-FileDoText -Path $skipCacheFile) } else { '' }
+    $skipCacheText = if (Test-Path -LiteralPath $skipCacheFile -PathType Leaf) { [string](Get-SzaFileDoText -Path $skipCacheFile) } else { '' }
 } catch {
     $skipCacheText = $null
 }
@@ -292,7 +292,7 @@ try {
     $leaseRoot = Get-SzaEnv 'TICKET_LEASE_ROOT'
     if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = Get-SzaProjectRoot }
     $leaseDirOnDisk = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
-    $leaseFilesPresent = @(Get-FileDoChildFiles -Path $leaseDirOnDisk -Filter '*.json').Count -gt 0
+    $leaseFilesPresent = @(Get-SzaFileDoChildFiles -Path $leaseDirOnDisk -Filter '*.json').Count -gt 0
 } catch {
     $leaseFilesPresent = $true
 }
@@ -566,7 +566,7 @@ if ($selected -and -not $RankProjection) {
         $indexRel = ($selected.file -replace '\.md$', '') + '/INDEX.md'
         $indexPath = Join-Path $specRoot $indexRel
         if (Test-Path -LiteralPath $indexPath) {
-            $indexText = Get-FileDoText -Path $indexPath
+            $indexText = Get-SzaFileDoText -Path $indexPath
             $updatedMatch = [regex]::Match($indexText, '(?m)^\*\*Last updated:\*\*\s*(\d{4}-\d{2}-\d{2})')
             $phasesMatch = [regex]::Match($indexText, '(?m)^\*\*Phases:\*\*\s*(\d+)\s*/\s*(\d+)\s*done')
             $lastUpdated = if ($updatedMatch.Success) { $updatedMatch.Groups[1].Value } else { $null }

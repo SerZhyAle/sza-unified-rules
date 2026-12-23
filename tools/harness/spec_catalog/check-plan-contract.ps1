@@ -48,7 +48,7 @@ if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) {
     exit 2
 }
 
-$lines = @(Get-FileDoTextLines -Path $specPath)
+$lines = @(Get-SzaFileDoTextLines -Path $specPath)
 $gradeInfo = Get-SzaPlanContractGrade -Lines $lines
 
 if ($gradeInfo.Grade -lt 40) {

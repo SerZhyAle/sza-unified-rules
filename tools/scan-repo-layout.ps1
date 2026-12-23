@@ -51,7 +51,7 @@ if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
         Write-Error "scan-repo-layout: portfolio registry not found at $RegistryPath" -ErrorAction Continue
         exit 2
     }
-    $reg = Get-FileDoText -Path $RegistryPath -PreserveEol | ConvertFrom-Json
+    $reg = Get-SzaFileDoText -Path $RegistryPath -PreserveEol | ConvertFrom-Json
     foreach ($r in @($reg.repos)) {
         if (-not $IncludeSandboxes -and ([string]$r.key -like 'pq-sandbox*')) { continue }
         $targets.Add([pscustomobject]@{
@@ -93,7 +93,7 @@ foreach ($t in $targets) {
 
     $tempPath = Join-Path $t.path 'temp'
     $tempCount = if (Test-Path -LiteralPath $tempPath -PathType Container) {
-        @(Get-FileDoChildItems -Path $tempPath -IncludeHidden).Count
+        @(Get-SzaFileDoChildItems -Path $tempPath -IncludeHidden).Count
     } else { 0 }
 
     $hasLocalSecrets = Test-Path -LiteralPath (Join-Path $t.path '.secrets') -PathType Container

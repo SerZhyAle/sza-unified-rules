@@ -5,7 +5,7 @@
 # A node is a string ('<repoKey>:<id>'); the caller's -GetBlockers block returns the nodes one node waits on.
 # Needs _profile.ps1 loaded (the canon default ticket id pattern).
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -86,7 +86,7 @@ function Get-BlockRepoIdFragment([string] $Root) {
     $file = Join-Path $Root '.sza-profile.json'
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try {
-            $doc = Get-FileDoText -Path $file | ConvertFrom-Json
+            $doc = Get-SzaFileDoText -Path $file | ConvertFrom-Json
             $grammar = if ($doc.PSObject.Properties['grammar']) { $doc.grammar } else { $null }
             if ($grammar) {
                 if ($grammar.PSObject.Properties['ticketIdPattern'] -and $grammar.ticketIdPattern) { $patterns[0] = [string]$grammar.ticketIdPattern }

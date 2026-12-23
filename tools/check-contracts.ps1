@@ -47,23 +47,23 @@ $script:HasFileDo = Test-Path -LiteralPath $fileDoLib -PathType Leaf
 if ($script:HasFileDo) { . $fileDoLib }
 
 function Read-ContractText([string]$Path) {
-    if ($script:HasFileDo) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    if ($script:HasFileDo) { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
     return [System.IO.File]::ReadAllText($Path)
 }
 function Read-ContractLines([string]$Path) {
-    if ($script:HasFileDo) { return @(Get-FileDoTextLines -Path $Path) }
+    if ($script:HasFileDo) { return @(Get-SzaFileDoTextLines -Path $Path) }
     return @(Get-Content -LiteralPath $Path)
 }
 function Write-ContractText([string]$Path, [string]$Content) {
-    if ($script:HasFileDo) { Set-FileDoText -Path $Path -Content $Content -Replace; return }
+    if ($script:HasFileDo) { Set-SzaFileDoText -Path $Path -Content $Content -Replace; return }
     [System.IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
 }
 function Get-ContractDirs([string]$Path) {
-    if ($script:HasFileDo) { return @(Get-FileDoChildDirectories -Path $Path) }
+    if ($script:HasFileDo) { return @(Get-SzaFileDoChildDirectories -Path $Path) }
     return @(Get-ChildItem -LiteralPath $Path -Directory | ForEach-Object { $_.FullName })
 }
 function Get-ContractMdFilesRecursive([string]$Path) {
-    if ($script:HasFileDo) { return @(Get-FileDoChildFiles -Path $Path -Filter '*.md' -Recurse) }
+    if ($script:HasFileDo) { return @(Get-SzaFileDoChildFiles -Path $Path -Filter '*.md' -Recurse) }
     return @(Get-ChildItem -LiteralPath $Path -Filter '*.md' -File -Recurse)
 }
 

@@ -1494,8 +1494,8 @@ $doc = [ordered]@{
 }
 $json = ConvertTo-Json -InputObject $doc -Depth 32
 $outDir = Split-Path -Parent $outPath
-if ($outDir) { if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $outDir -Permanent } elseif (-not (Test-Path -LiteralPath $outDir -PathType Container)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null } }
-if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $outPath -Content $json -Replace } else { [IO.File]::WriteAllText($outPath, $json, [Text.UTF8Encoding]::new($false)) }
+if ($outDir) { if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $outDir -Permanent } elseif (-not (Test-Path -LiteralPath $outDir -PathType Container)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null } }
+if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $outPath -Content $json -Replace } else { [IO.File]::WriteAllText($outPath, $json, [Text.UTF8Encoding]::new($false)) }
 if ($client) { $client.Dispose() }
 "robot-check: $($pagesOut.Count) page(s), $($errors.Count) error(s), $($doc.elapsedMs) ms -> $outPath"
 exit $(if ($homeOk) { 0 } else { 1 })

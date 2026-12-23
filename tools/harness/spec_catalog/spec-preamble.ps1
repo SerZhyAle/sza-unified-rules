@@ -45,6 +45,10 @@ param(
     [switch] $Drift,
     [switch] $NoDrift,
     [switch] $Json,
+    # CANONR-0805: opt-in. Prints the ticket text after the header in text mode, so the agent reads the
+    # ticket in the same call. A ticket above -PrintTicketMaxKB prints its path and size instead.
+    [switch] $PrintTicket,
+    [int] $PrintTicketMaxKB = 64,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -93,7 +97,7 @@ $tacticalDir = [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.')
 $phaseCount = 0
 $tacticalExists = Test-Path -LiteralPath $tacticalDir -PathType Container
 if ($tacticalExists) {
-    $phaseCount = @(Get-FileDoChildFiles -Path $tacticalDir -Filter 'PHASE_*.md').Count
+    $phaseCount = @(Get-SzaFileDoChildFiles -Path $tacticalDir -Filter 'PHASE_*.md').Count
 }
 $status = [string]$record.status
 $tier = if ($record.PSObject.Properties.Match('tier').Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$record.tier)) {
@@ -200,6 +204,21 @@ if ($Json) {
     foreach ($block in $registryBlocks) {
         Write-Host ("  registry -{0} '{1}':" -f $block.facet, $block.value)
         foreach ($line in $block.lines) { Write-Host "    $line" }
+    }
+    if ($PrintTicket) {
+        if (-not $specExists) {
+            Write-Host ("  ticket:   {0} is MISSING on disk - nothing to print" -f $specPath)
+        } else {
+            $specBytes = (Get-Item -LiteralPath $specPath).Length
+            $limitBytes = [long]$PrintTicketMaxKB * 1KB
+            if ($specBytes -gt $limitBytes) {
+                Write-Host ("  ticket:   {0} ({1} bytes) is above {2} KB - not printed; open it by path" -f $specPath, $specBytes, $PrintTicketMaxKB)
+            } else {
+                Write-Host ("----- ticket {0} -----" -f $record.file)
+                Get-Content -LiteralPath $specPath -Raw | Write-Host
+                Write-Host ("----- end ticket {0} -----" -f $Id)
+            }
+        }
     }
 }
 

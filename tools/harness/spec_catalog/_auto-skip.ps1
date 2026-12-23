@@ -19,7 +19,7 @@
 . (Join-Path $PSScriptRoot '_blocker-links.ps1')
 . (Join-Path $PSScriptRoot '_owner-gate.ps1')
 . (Join-Path $PSScriptRoot '_release-prep.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -114,7 +114,7 @@ function Read-AutoSkipSpecText {
     # always did by failing on it.
     param([Parameter(Mandatory)][string] $Path)
     if (-not [IO.File]::Exists($Path)) { return $null }
-    $text = Get-FileDoText -Path $Path
+    $text = Get-SzaFileDoText -Path $Path
     if ($text.Length -eq 0) { return $null }
     return $text
 }

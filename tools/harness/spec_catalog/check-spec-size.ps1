@@ -43,7 +43,7 @@ if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) {
 }
 
 $limit = Get-SpecSizeLimit
-$specInfo = Get-FileDoFileInfo -Path $specPath
+$specInfo = Get-SzaFileDoFileInfo -Path $specPath
 if ($null -eq $specInfo) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2

@@ -51,7 +51,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) {
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot 'lib/filedo-cli.ps1')
 }
 
@@ -84,7 +84,7 @@ function Get-CodeLines([string]$Path) {
     # Strip <# .. #> blocks and trailing/whole-line # comments, keeping line numbers stable so a
     # finding points at the real line. Strings are not parsed: a literal inside a string IS the
     # coupling this gate exists to find.
-    $raw = Get-FileDoText -Path $Path -PreserveEol
+    $raw = Get-SzaFileDoText -Path $Path -PreserveEol
     $noBlock = [regex]::Replace($raw, '(?s)<#.*?#>', { param($m) ($m.Value -replace '[^\r\n]', ' ') })
     $lines = $noBlock -split "`r?`n"
     $out = New-Object System.Collections.Generic.List[string]
@@ -107,7 +107,7 @@ function Get-CodeLines([string]$Path) {
 $findings = 0
 # _profile.ps1 is excluded by design: its defaults ARE the canon's conventions, and they are the
 # one place a path literal belongs - every other script reads them from there.
-$files = @(Get-FileDoChildFiles -Path $Root -Filter '*.ps1' -Recurse |
+$files = @(Get-SzaFileDoChildFiles -Path $Root -Filter '*.ps1' -Recurse |
     Where-Object { $_.FullName -ne $PSCommandPath -and $_.Name -ne '_profile.ps1' })
 foreach ($f in $files) {
     $rel = $f.FullName.Substring($Root.Length).TrimStart('\', '/').Replace('\', '/')

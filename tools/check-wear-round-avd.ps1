@@ -170,7 +170,7 @@ try {
         }
 
         $props = @{}
-        foreach ($line in @(Get-FileDoTextLines -Path $iniPath)) {
+        foreach ($line in @(Get-SzaFileDoTextLines -Path $iniPath)) {
             if ($line -match '^\s*([^#=\s]+)\s*=\s*(.*)$') {
                 $props[$Matches[1].Trim()] = $Matches[2].Trim()
             }

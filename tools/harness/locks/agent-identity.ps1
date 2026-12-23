@@ -313,7 +313,7 @@ function Get-AgentIdentityRuntime {
     if (-not [string]::IsNullOrWhiteSpace($explicit)) { return $explicit.Trim() }
     if (-not [string]::IsNullOrWhiteSpace($env:CLAUDECODE)) { return 'claude-code' }
     if (-not [string]::IsNullOrWhiteSpace($env:GEMINI_CLI)) { return 'gemini' }
-    $names = @(Get-FileDoEnvNames -Scope 'process')
+    $names = @(Get-SzaFileDoEnvNames -Scope 'process')
     if (@($names | Where-Object { $_ -like 'CODEX_*' }).Count -gt 0) { return 'codex' }
     if (@($names | Where-Object { $_ -like 'COPILOT_*' }).Count -gt 0) { return 'copilot' }
     return 'unknown'
@@ -411,7 +411,7 @@ function Get-AgentIdentity {
     if ([string]::IsNullOrWhiteSpace($hostName)) { $hostName = 'unknown' }
     $parentPid = 0
     try {
-        $selfProcs = @(Get-FileDoProcesses -ProcessId $PID)
+        $selfProcs = @(Get-SzaFileDoProcesses -ProcessId $PID)
         if ($selfProcs.Count -gt 0) { $parentPid = [int]$selfProcs[0].ParentProcessId }
     } catch { $parentPid = 0 }
 

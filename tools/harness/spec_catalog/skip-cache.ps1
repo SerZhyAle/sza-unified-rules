@@ -44,7 +44,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -53,7 +53,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-SzaProjectRoot)
 $tempDir = (Get-SzaPath 'tempDir')
 if (-not (Test-Path $tempDir)) {
-    New-FileDoDirectory -Path $tempDir -Permanent
+    New-SzaFileDoDirectory -Path $tempDir -Permanent
 }
 $cachePath = (Get-SzaPath 'skipCache')
 
@@ -62,7 +62,7 @@ function Read-Cache {
         return @{}
     }
     try {
-        $raw = Get-FileDoText -Path $cachePath
+        $raw = Get-SzaFileDoText -Path $cachePath
         if (-not $raw -or $raw.Trim() -eq '') { return @{} }
         $parsed = $raw | ConvertFrom-Json
         $hash = @{}
@@ -80,7 +80,7 @@ function Read-Cache {
 function Write-Cache([hashtable]$cache) {
     if ($cache.Count -eq 0) {
         # Write empty object so subsequent reads parse cleanly.
-        Set-FileDoText -Path $cachePath -Content ('{}' + [Environment]::NewLine) -Replace
+        Set-SzaFileDoText -Path $cachePath -Content ('{}' + [Environment]::NewLine) -Replace
         return
     }
     $obj = [PSCustomObject]@{}
@@ -88,7 +88,7 @@ function Write-Cache([hashtable]$cache) {
         Add-Member -InputObject $obj -MemberType NoteProperty -Name $key -Value $cache[$key]
     }
     $json = $obj | ConvertTo-Json -Depth 5
-    Set-FileDoText -Path $cachePath -Content ($json + [Environment]::NewLine) -Replace
+    Set-SzaFileDoText -Path $cachePath -Content ($json + [Environment]::NewLine) -Replace
 }
 
 function Prune-Expired([hashtable]$cache) {

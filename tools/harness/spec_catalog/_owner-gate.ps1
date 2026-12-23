@@ -19,7 +19,7 @@
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -65,7 +65,7 @@ function Test-OwnerGatedSpec {
     if ($script:OwnerGateVerdictCache.ContainsKey($Path)) { return $script:OwnerGateVerdictCache[$Path] }
     $verdict = $false
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        $text = try { Get-FileDoText -Path $Path } catch { '' }
+        $text = try { Get-SzaFileDoText -Path $Path } catch { '' }
         if ($text) { $verdict = Test-OwnerGateText -Text $text }
     }
     $script:OwnerGateVerdictCache[$Path] = $verdict

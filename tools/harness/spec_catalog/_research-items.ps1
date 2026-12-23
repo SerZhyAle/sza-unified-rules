@@ -17,7 +17,7 @@
 # Both this file and every consumer live in scripts/spec_catalog/, so the repo root is
 # the same two levels up whichever of them $PSScriptRoot was bound from.
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 $script:ResearchSpecRoot = (Get-SzaProjectRoot)
@@ -103,7 +103,7 @@ function Get-SpecSectionLines {
         $abs = Resolve-ResearchSpecPath -PathRef $Path
         if (-not (Test-Path -LiteralPath $abs -PathType Leaf)) { return @() }
         # UTF-8 read preserves Russian prose on offending lines.
-        $Lines = @(Get-FileDoTextLines -Path $abs)
+        $Lines = @(Get-SzaFileDoTextLines -Path $abs)
     }
 
     $out = New-Object System.Collections.Generic.List[object]

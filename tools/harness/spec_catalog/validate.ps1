@@ -87,7 +87,7 @@ $planDir  = Get-SzaPath 'specsDir'
 $idFragment = Get-SzaTicketIdFragment
 # @(): a pipeline with no match is $null, and under StrictMode $null has no .Count - a repository
 # with no <id>_ entry in PLAN/ yet would otherwise end the whole run here.
-$prefixed = @(Get-FileDoChildItems -Path $planDir -IncludeHidden | Where-Object { $_.Name -match ('^' + $idFragment + '_') })
+$prefixed = @(Get-SzaFileDoChildItems -Path $planDir -IncludeHidden | Where-Object { $_.Name -match ('^' + $idFragment + '_') })
 $known = @{}
 foreach ($r in $records) { $known[$r.id] = $true }
 $burnedIds = @{}
@@ -215,7 +215,7 @@ foreach ($r in $records) {
     if ($r.status -ne 'Approved') { continue }
     $specPath = Join-Path $repoRoot $r.file
     if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { continue }
-    foreach ($line in @(Get-FileDoTextLines -Path $specPath -Head 40)) {
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $specPath -Head 40)) {
         if ($line -match '^\*\*Complexity:\*\*') {
             if ($line -match '^\*\*Complexity:\*\*\s*.*not assessed at capture') { $unassessed.Add($r.id) }
             break

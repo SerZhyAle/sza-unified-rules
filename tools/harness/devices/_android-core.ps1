@@ -57,7 +57,7 @@ function Start-AndroidAdbServerDetached {
     try {
         $proc = Start-Process -FilePath $AdbPath -ArgumentList 'start-server' -NoNewWindow -PassThru `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-        if (-not (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
+        if (-not (Wait-SzaFileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
             try { $proc.Kill() } catch { }
         }
     }
@@ -65,8 +65,8 @@ function Start-AndroidAdbServerDetached {
         # Best-effort safeguard; subsequent adb calls report connection errors cleanly.
     }
     finally {
-        Remove-FileDoItem -Path $outFile -Permanent -NoUndo -IgnoreErrors
-        Remove-FileDoItem -Path $errFile -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $outFile -Permanent -NoUndo -IgnoreErrors
+        Remove-SzaFileDoItem -Path $errFile -Permanent -NoUndo -IgnoreErrors
     }
 }
 
@@ -98,7 +98,7 @@ function Invoke-AndroidAdbBounded {
     $proc = [System.Diagnostics.Process]::Start($psi)
     $stdout = $proc.StandardOutput.ReadToEndAsync()
     $stderr = $proc.StandardError.ReadToEndAsync()
-    if (-not (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
+    if (-not (Wait-SzaFileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
         try { $proc.Kill($true) } catch { }
         return @{ Ok = $false; ExitCode = -1; Output = ''; TimedOut = $true }
     }
@@ -333,7 +333,7 @@ function Get-AndroidProtectedSerials {
         try {
             $protFile = Join-Path (Get-PqRoot) 'protected-devices.json'
             if (Test-Path -LiteralPath $protFile -PathType Leaf) {
-                $doc = (Get-FileDoText -Path $protFile) | ConvertFrom-Json
+                $doc = (Get-SzaFileDoText -Path $protFile) | ConvertFrom-Json
                 foreach ($s in @($doc.serials)) {
                     $t = [string]$s
                     if (-not [string]::IsNullOrWhiteSpace($t)) { [void]$set.Add($t.Trim()) }
@@ -464,7 +464,7 @@ function Resolve-AndroidApkPath {
     if (-not (Test-Path -LiteralPath $fullDir -PathType Container)) {
         return @{ ok = $false; path = $null; error = "APK output directory not found: $fullDir (build first or pass -Apk <path>)" }
     }
-    $apks = @(Get-FileDoChildFiles -Path $fullDir -Filter '*.apk')
+    $apks = @(Get-SzaFileDoChildFiles -Path $fullDir -Filter '*.apk')
     if ($apks.Count -eq 0) {
         return @{ ok = $false; path = $null; error = "no *.apk found in $fullDir (build first or pass -Apk <path>)" }
     }

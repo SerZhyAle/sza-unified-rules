@@ -182,7 +182,7 @@ if ($isBatch) {
     }
     $batchRaw = if ($BatchFile) {
         if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-BadInvocation "batch file '$BatchFile' does not exist" }
-        Get-FileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path
+        Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-BadInvocation 'batch input is empty' }
     try {
@@ -210,7 +210,7 @@ if ($isBatch) {
         if ($hasItemText -eq [bool]$pTextFile) { Stop-BadInvocation "batch item [$bi] ($pSlug): give exactly one of text and textFile" }
         $pText = if ($pTextFile) {
             if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-BadInvocation "batch item [$bi] textFile '$pTextFile' does not exist" }
-            Get-FileDoText -Path (Resolve-Path -LiteralPath $pTextFile).Path -PreserveEol
+            Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $pTextFile).Path -PreserveEol
         } else { [string]$it.text }
         if ([string]::IsNullOrWhiteSpace($pText)) { Stop-BadInvocation "batch item [$bi] ($pSlug): text is empty" }
         $pName = if ($it.PSObject.Properties['name'] -and -not [string]::IsNullOrWhiteSpace([string]$it.name)) { [string]$it.name } else { $pSlug }
@@ -247,7 +247,7 @@ if ($isBatch) {
         Write-Host "capture-draft: no ticket template at $templatePath - laying the ticket out from the canon scaffold template ($fallback); init-task-flow gives the project its own form" -ForegroundColor Yellow
         $templatePath = $fallback
     }
-    $template = Get-FileDoText -Path $templatePath -PreserveEol
+    $template = Get-SzaFileDoText -Path $templatePath -PreserveEol
     if (-not $template.Contains('{{TEXT}}')) {
         Stop-BadInvocation "the ticket template $templatePath has no {{TEXT}} token, so the owner's words would be lost"
     }
@@ -321,7 +321,7 @@ if ($isBatch) {
             }
             $attachmentBlock = Copy-DraftAttachments -Paths $it.attach -SpecPath $filePath -Newline $eol
             $body = Add-DraftOwnerText -Body $body -Value ($it.text + $attachmentBlock)
-            Set-FileDoText -Path $filePath -Content $body
+            Set-SzaFileDoText -Path $filePath -Content $body
             $writtenFiles.Add($filePath)
             $list.Add($record)
             $createdOut.Add([pscustomobject]@{ id = $id; fileRel = $fileRel; complexity = $it.complexity })
@@ -329,7 +329,7 @@ if ($isBatch) {
         Write-Catalog -Records $list.ToArray()
     } catch {
         foreach ($wf in $writtenFiles) {
-            try { if (Test-Path -LiteralPath $wf) { Remove-FileDoItem -Path $wf -Permanent -NoUndo -IgnoreErrors } } catch { }
+            try { if (Test-Path -LiteralPath $wf) { Remove-SzaFileDoItem -Path $wf -Permanent -NoUndo -IgnoreErrors } } catch { }
         }
         Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
         Write-Host "capture-draft: batch failed - $($_.Exception.Message)" -ForegroundColor Red
@@ -354,7 +354,7 @@ $Complexity = Normalize-CaptureComplexity $Complexity
 if ($hasText -eq [bool] $TextFile) { Stop-BadInvocation 'give exactly one of -Text and -TextFile' }
 if ($TextFile) {
     if (-not (Test-Path -LiteralPath $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
-    $Text = Get-FileDoText -Path (Resolve-Path -LiteralPath $TextFile).Path -PreserveEol
+    $Text = Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $TextFile).Path -PreserveEol
 }
 if ([string]::IsNullOrWhiteSpace($Text)) { Stop-BadInvocation 'the text is empty - a ticket with no words has nothing to be worked from' }
 $attachmentPaths = @()
@@ -380,13 +380,13 @@ if (-not (Test-Path -LiteralPath $templatePath -PathType Leaf)) {
     Write-Host "capture-draft: no ticket template at $templatePath - laying the ticket out from the canon scaffold template ($fallback); init-task-flow gives the project its own form" -ForegroundColor Yellow
     $templatePath = $fallback
 }
-$template = Get-FileDoText -Path $templatePath -PreserveEol
+$template = Get-SzaFileDoText -Path $templatePath -PreserveEol
 # S0099: unconditional - with no attachments the text had nowhere to land and the capture went
 # through anyway, writing the ticket without the owner's words and without one error line.
 if (-not $template.Contains('{{TEXT}}')) {
     Stop-BadInvocation "the ticket template $templatePath has no {{TEXT}} token, so the owner's words would be lost"
 }
-$selfProc = @(Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1)
+$selfProc = @(Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1)
 $pwshExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { $selfProc[0].Path } else { (Get-Process -Id $PID).Path }
 
 if ($DedupQuery) {
@@ -452,7 +452,7 @@ try {
     }
     $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $filePath -Newline $eol
     $body = Add-DraftOwnerText -Body $body -Value ($Text + $attachmentBlock)
-    Set-FileDoText -Path $filePath -Content $body
+    Set-SzaFileDoText -Path $filePath -Content $body
 } catch {
     Write-Host "capture-draft: ledger row $id was written but its spec file was not: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "capture-draft: write $fileRel by hand, or retire the row with delete.ps1 -Id $id -Confirm -Reason 'not needed: <why>'." -ForegroundColor Red

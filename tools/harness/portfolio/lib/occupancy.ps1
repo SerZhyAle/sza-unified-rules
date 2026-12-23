@@ -22,7 +22,7 @@
 #                              a `pq start -Repo` worker names, where the owner's open session is not waited for (0.40).
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Get-FileDoTextLines)) {
+if (-not (Test-SzaFunction Get-SzaFileDoTextLines)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
 
@@ -73,7 +73,7 @@ function Add-PqPassSessions([string[]]$Ids) {
     try {
         Invoke-PqStateLock {
             $dir = Split-Path -Parent $path
-            New-FileDoDirectory -Path $dir -Permanent
+            New-SzaFileDoDirectory -Path $dir -Permanent
             $all = [Collections.Generic.List[string]]::new()
             try {
                 if ([IO.File]::Exists($path)) {
@@ -161,7 +161,7 @@ function Test-PqLockProcessAlive([int]$ProcessId, [long]$ProcStart) {
     try { $started = $proc.StartTime } catch { $started = $null }
     if ($null -ne $started) { return ($started.Ticks -eq $ProcStart) }
     try {
-        $pRec = @(Get-FileDoProcesses -ProcessId $ProcessId)
+        $pRec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId)
         if ($pRec.Count -eq 0) { return $false }
         if ($null -ne $pRec[0].StartedAtUtc) {
             return ([Math]::Abs($pRec[0].StartedAtUtc.ToLocalTime().Ticks - $ProcStart) -lt 20000000L)
@@ -190,7 +190,7 @@ function Get-PqRepoPassIntervals([string]$RepoKey) {
                 $start = [DateTimeOffset]::Parse($since, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
                 $same = $false
                 try {
-                    $pRec = @(Get-FileDoProcesses -ProcessId $passPid)
+                    $pRec = @(Get-SzaFileDoProcesses -ProcessId $passPid)
                     if ($pRec.Count -gt 0) {
                         if ($null -ne $pRec[0].StartedAtUtc) {
                             $same = ([Math]::Abs(($pRec[0].StartedAtUtc - $start).TotalSeconds) -lt 2)
@@ -247,7 +247,7 @@ function Test-PqLockIsPass([DateTime]$AcquiredUtc, [int]$ProcessId, [bool]$Alive
     if (-not $Alive -or @($Passes.runners).Count -eq 0) { return $false }
     try {
         $parent = @{}
-        foreach ($p in @(Get-FileDoProcesses -Details)) {
+        foreach ($p in @(Get-SzaFileDoProcesses -Details)) {
             $parent[[int]$p.ProcessId] = [int]$p.ParentProcessId
         }
         $at = $ProcessId
@@ -272,7 +272,7 @@ function Get-PqRepoLockOccupancy([string]$RepoPath, [string]$RepoKey, [int]$Minu
     $dir = Get-PqRepoLocksDir $RepoPath
     if (-not [IO.Directory]::Exists($dir)) { return $null }
     $files = @()
-    try { $files = @(Get-FileDoChildFiles -Path $dir -Filter '*.LOCK' -IncludeHidden | ForEach-Object { $_.FullName }) } catch { return $null }
+    try { $files = @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.LOCK' -IncludeHidden | ForEach-Object { $_.FullName }) } catch { return $null }
     if ($files.Count -eq 0) { return $null }
     $passes = $null
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -323,7 +323,7 @@ function Get-PqRepoOccupancy {
         $newestId = ''
         try {
             $cutoff = [DateTime]::UtcNow.AddMinutes(-$minutes)
-            foreach ($fi in @(Get-FileDoChildFiles -Path $dir -Filter '*.jsonl' -IncludeHidden)) {
+            foreach ($fi in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.jsonl' -IncludeHidden)) {
                 $f = $fi.FullName
                 $t = $fi.LastWriteTimeUtc
                 if ($t -lt $cutoff) { continue }
@@ -349,7 +349,7 @@ function Get-PqRepoOccupancy {
         $agyNewestId = ''
         try {
             $cutoff = [DateTime]::UtcNow.AddMinutes(-$minutes)
-            foreach ($pf in @(Get-FileDoChildFiles -Path $agyDir -Filter '*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
+            foreach ($pf in @(Get-SzaFileDoChildFiles -Path $agyDir -Filter '*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
                 $sid = [IO.Path]::GetFileNameWithoutExtension($pf)
                 if ($own.Contains($sid)) { continue }
                 $txFile = $null

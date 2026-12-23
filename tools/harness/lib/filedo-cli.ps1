@@ -107,7 +107,7 @@ function Write-SzaFileDoStatRecord {
     param(
         [Parameter(Mandatory)][string]$Step,
         [Parameter(Mandatory)][ValidateSet('filedo', 'fallback')][string]$Way,
-        [Parameter(Mandatory)][double]$Ms,
+        [Nullable[double]]$Ms = $null,
         [int]$ExitCode = 0,
         [string]$Reason = '',
         [string]$Operation = '',
@@ -125,7 +125,7 @@ function Write-SzaFileDoStatRecord {
         }
         $repoName = if (-not [string]::IsNullOrWhiteSpace($Repo)) { $Repo } else { Get-SzaFileDoStatsRepoName }
         $inv = [Globalization.CultureInfo]::InvariantCulture
-        $msText = [Math]::Round([Math]::Max(0.0, $Ms), 2).ToString($inv)
+        $msText = if ($null -eq $Ms) { 'null' } else { [Math]::Round([Math]::Max(0.0, [double]$Ms), 2).ToString($inv) }
         $line = '{"timestampUtc":' + (ConvertTo-SzaFileDoJsonString ([DateTime]::UtcNow.ToString('o', $inv))) +
             ',"step":' + (ConvertTo-SzaFileDoJsonString $Step) +
             ',"operation":' + (ConvertTo-SzaFileDoJsonString $Operation) +
@@ -587,7 +587,8 @@ function Invoke-SzaFileDoJson {
     if ($null -eq $cli -or -not $cli.Ops.Contains($Operation)) {
         if ($null -ne $sw) {
             $sw.Stop()
-            Write-SzaFileDoStatRecord -Step $statStep -Way 'fallback' -Ms $sw.Elapsed.TotalMilliseconds -ExitCode -1 -Reason (Get-SzaFileDoFallbackReason 'op-missing') -Operation $Operation
+            # Availability check only - caller has not run native work yet, so omit Ms.
+            Write-SzaFileDoStatRecord -Step $statStep -Way 'fallback' -ExitCode -1 -Reason (Get-SzaFileDoFallbackReason 'op-missing') -Operation $Operation
         }
         return [pscustomobject]@{
             Available = $false
@@ -2167,6 +2168,82 @@ function Get-SzaFileDoChildItems {
     }
 }
 
+function Get-SzaFileDoListingSet {
+    <#
+    .SYNOPSIS
+        Several listings at once. Each query is @{ Path; Filter; Type = 'file' (default) | 'dir'; Recurse; IncludeHidden };
+        element N of the answer is what Get-SzaFileDoChildFiles or Get-SzaFileDoChildDirectories returns for query N.
+    .DESCRIPTION
+        One `filedo chain --with-data` answers up to 20 queries for one process start (CANONR-0808, FILEDO-1196).
+        A query it does not answer in full is asked by itself, as is everything where FileDO cannot do this:
+        no service, a build without `--with-data`, a brace in a path or filter, a cut answer. -Recurse applies to
+        files only. Assign the result: `$found = Get-SzaFileDoListingSet -Query $queries`.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][hashtable[]]$Query)
+    $answers = [object[]]::new($Query.Count)
+    if ($Query.Count -gt 1 -and (Test-SzaFileDoService) -and (Test-SzaFileDoCliOption 'chain' '--with-data')) {
+        # A brace would be read as a reference to an earlier step; a missing folder is answered without FileDO.
+        $asked = @(for ($i = 0; $i -lt $Query.Count; $i++) {
+                if ("$($Query[$i]['Path'])$($Query[$i]['Filter'])" -match '[{}]') { continue }
+                if ([IO.Directory]::Exists((ConvertTo-SzaFileDoFullPath $Query[$i]['Path']))) { $i } else { $answers[$i] = @() }
+            })
+        for ($from = 0; $from -lt $asked.Count; $from += 20) {
+            $part = @($asked[$from..([Math]::Min($from + 20, $asked.Count) - 1)])
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $steps = @(foreach ($i in $part) {
+                    $q = $Query[$i]
+                    $line = @('list', (ConvertTo-SzaFileDoFullPath $q['Path']))
+                    if ($q['Type'] -eq 'dir' -or -not $q['Recurse']) { $line += @('--depth', '1') }
+                    if ($q['Filter'] -and $q['Filter'] -ne '*') { $line += @('--name', [string]$q['Filter']) }
+                    $line += @('--type', $(if ($q['Type'] -eq 'dir') { 'dir' } else { 'file' }), 'nohist')
+                    @{ args = $line }
+                })
+            $file = [IO.Path]::GetTempFileName()
+            try {
+                [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $steps -Depth 4), [Text.UTF8Encoding]::new($false))
+                # A step that matches nothing (11) makes the chain itself exit non-zero; the steps are read one by one.
+                $res = Invoke-SzaFileDoJson -Operation 'chain' -Arguments @('chain', '--file', $file, '--continue-on-error', '--with-data') -AllowExitCodes @(0, 1, 11) -NoStat
+            } catch {
+                Write-Warning "[filedo-cli] listing set fell back to single calls: $($_.Exception.Message)"
+                break
+            } finally {
+                [IO.File]::Delete($file)
+            }
+            if (-not $res.Ok -or -not $res.Json.PSObject.Properties['data'] -or -not $res.Json.data.PSObject.Properties['steps']) { break }
+            foreach ($step in @($res.Json.data.steps)) {
+                $i = $part[$step.step - 1]
+                if ($step.exitCode -eq 11) { $answers[$i] = @(); continue }
+                if ($step.exitCode -ne 0 -or -not $step.PSObject.Properties['data']) { continue }
+                $data = $step.data
+                if ($data.PSObject.Properties['dataCut'] -or ($data.PSObject.Properties['truncated'] -and $data.truncated) -or ($data.PSObject.Properties['incomplete'] -and $data.incomplete)) { continue }
+                $q = $Query[$i]
+                $isDir = $q['Type'] -eq 'dir'
+                $full = ConvertTo-SzaFileDoFullPath $q['Path']
+                $rootLength = $full.TrimEnd('\', '/').Length
+                $hidden = @{}
+                $answers[$i] = @(foreach ($entry in @(if ($isDir) { $data.entries } else { $data.files })) {
+                        if (-not $entry -or -not $entry.path) { continue }
+                        $itemPath = [IO.Path]::GetFullPath([IO.Path]::Combine($full, [string]$entry.path))
+                        if (-not $q['IncludeHidden'] -and (Test-SzaFileDoHiddenUnderRoot -Path $itemPath -RootLength $rootLength -Cache $hidden)) { continue }
+                        if ($isDir) { $itemPath; continue }
+                        $info = [IO.FileInfo]::new($itemPath)
+                        if ($info.Exists) { $info }
+                    })
+            }
+            Write-SzaFileDoStatRecord -Step 'list-set' -Way 'filedo' -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $res.ExitCode -Operation 'chain'
+        }
+    }
+    for ($i = 0; $i -lt $Query.Count; $i++) {
+        if ($null -ne $answers[$i]) { continue }
+        $q = $Query[$i]
+        $single = @{ Path = $q['Path']; IncludeHidden = [bool]$q['IncludeHidden'] }
+        if ($q['Filter']) { $single['Filter'] = $q['Filter'] }
+        $answers[$i] = @(if ($q['Type'] -eq 'dir') { Get-SzaFileDoChildDirectories @single } else { Get-SzaFileDoChildFiles @single -Recurse:([bool]$q['Recurse']) })
+    }
+    return , $answers
+}
+
 function ConvertFrom-SzaFileDoReadTextData {
     # Reconstructs exact text when FileDO reports uniform UTF-8 LF/CRLF/none endings with no broken bytes.
     # Returns @{ Exact = $true; Text = ...; HasBom = ...; LineEndings = ...; Mixed = ... } or @{ Exact = $false; Reason = ... }.
@@ -2628,365 +2705,4 @@ function Get-SzaFileDoPatternFiles {
     $esc = [regex]::Escape($fullWild) -replace '\\\*', '[^\\]*' -replace '\\\?', '[^\\]'
     $segRx = [regex]::new('^' + $esc + '$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
     return @($candidates | Where-Object { $segRx.IsMatch($_.FullName) })
-}
-
-# TEMP COMPAT SHIM (CANONR-0776): remove in final cutover child
-# Thin forwarding functions (not aliases) so unmigrated callers using Test-Path Function:\*
-# and Test-SzaFunction keep working until all internal callers migrate to *-SzaFileDo*.
-function ConvertFrom-FileDoIsoUtc {
-    param($Value)
-    ConvertFrom-SzaFileDoIsoUtc @PSBoundParameters
-}
-function ConvertFrom-FileDoReadTextData {
-    param([Parameter(Mandatory)]$Data)
-    ConvertFrom-SzaFileDoReadTextData @PSBoundParameters
-}
-function ConvertTo-FileDoFullPath {
-    param([string]$Path)
-    ConvertTo-SzaFileDoFullPath @PSBoundParameters
-}
-function Copy-FileDoItem {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Source,
-            [Parameter(Mandatory)][string]$Destination,
-            [switch]$Replace,
-            [switch]$Permanent
-        )
-    Copy-SzaFileDoItem @PSBoundParameters
-}
-function Expand-FileDoZip {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [Parameter(Mandatory)][string]$Destination,
-            [switch]$Replace
-        )
-    Expand-SzaFileDoZip @PSBoundParameters
-}
-function Find-FileDoFile {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Root,
-            [Parameter(Mandatory)][string]$Name
-        )
-    Find-SzaFileDoFile @PSBoundParameters
-}
-function Find-FileDoOnPath { Find-SzaFileDoOnPath }
-function Format-FileDoWindowsArg {
-    param([string]$Arg)
-    Format-SzaFileDoWindowsArg @PSBoundParameters
-}
-function Get-FileDoChildDirectories {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [string]$Filter = '',
-            [switch]$IncludeHidden
-        )
-    Get-SzaFileDoChildDirectories @PSBoundParameters
-}
-function Get-FileDoChildFiles {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [string]$Filter = '*',
-            [switch]$Recurse,
-            [switch]$IncludeHidden
-        )
-    Get-SzaFileDoChildFiles @PSBoundParameters
-}
-function Get-FileDoChildItems {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [string]$Filter = '*',
-            [switch]$IncludeHidden
-        )
-    Get-SzaFileDoChildItems @PSBoundParameters
-}
-function Get-FileDoDirSha256Map {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [switch]$Upper
-        )
-    Get-SzaFileDoDirSha256Map @PSBoundParameters
-}
-function Get-FileDoEnvNames {
-    [CmdletBinding()]
-    param(
-            [ValidateSet('process', 'user', 'machine')][string]$Scope = 'process'
-        )
-    Get-SzaFileDoEnvNames @PSBoundParameters
-}
-function Get-FileDoFallbackReason {
-    param([string]$Default = 'op-missing')
-    Get-SzaFileDoFallbackReason @PSBoundParameters
-}
-function Get-FileDoFileInfo {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path
-        )
-    Get-SzaFileDoFileInfo @PSBoundParameters
-}
-function Get-FileDoFrictionFixHint {
-    param(
-            [string]$Operation,
-            [int]$ExitCode,
-            [string]$FrictionText,
-            [string]$RawText
-        )
-    Get-SzaFileDoFrictionFixHint @PSBoundParameters
-}
-function Get-FileDoPatternFiles {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Pattern,
-            [switch]$Recurse,
-            [switch]$IncludeHidden
-        )
-    Get-SzaFileDoPatternFiles @PSBoundParameters
-}
-function Get-FileDoProcesses {
-    [CmdletBinding()]
-    param(
-            [int]$ProcessId = 0,
-            [string]$Name = '',
-            [switch]$Details
-        )
-    Get-SzaFileDoProcesses @PSBoundParameters
-}
-function Get-FileDoSha256 {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [switch]$Upper
-        )
-    Get-SzaFileDoSha256 @PSBoundParameters
-}
-function Get-FileDoStatsRepoName { Get-SzaFileDoStatsRepoName }
-function Get-FileDoText {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [switch]$NormalizeEol,
-            [switch]$PreserveEol,
-            [int]$MaxBytes = 0
-        )
-    Get-SzaFileDoText @PSBoundParameters
-}
-function Get-FileDoTextExact {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [int]$MaxBytes = 0
-        )
-    Get-SzaFileDoTextExact @PSBoundParameters
-}
-function Get-FileDoTextInfo {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [switch]$OnlyMixed,
-            [switch]$OnlyIssues
-        )
-    Get-SzaFileDoTextInfo @PSBoundParameters
-}
-function Get-FileDoTextLines {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [int]$Head = 0,
-            [int]$Tail = 0
-        )
-    Get-SzaFileDoTextLines @PSBoundParameters
-}
-function Get-FileDoZipEntry {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
-    Get-SzaFileDoZipEntry @PSBoundParameters
-}
-function Get-FileDoZipEntryText {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [Parameter(Mandatory)][string]$Entry,
-            [switch]$IgnoreCase,
-            [object[]]$Listed
-        )
-    Get-SzaFileDoZipEntryText @PSBoundParameters
-}
-function Invoke-FileDoExe {
-    param(
-            [Parameter(Mandatory)][string]$Exe,
-            [Parameter(Mandatory)][string[]]$Arguments
-        )
-    Invoke-SzaFileDoExe @PSBoundParameters
-}
-function Invoke-FileDoJson {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Operation,
-            [Parameter(Mandatory)][string[]]$Arguments,
-            [int[]]$AllowExitCodes = @(0),
-            [string]$Step = '',
-            [switch]$NoStat
-        )
-    Invoke-SzaFileDoJson @PSBoundParameters
-}
-function Invoke-FileDoReplaceText {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string[]]$Path,
-            [Parameter(Mandatory)][string]$OldFile,
-            [Parameter(Mandatory)][string]$NewFile,
-            [string]$Expect = '',
-            [switch]$DryRun
-        )
-    Invoke-SzaFileDoReplaceText @PSBoundParameters
-}
-function Move-FileDoItem {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Source,
-            [Parameter(Mandatory)][string]$Destination,
-            [switch]$Replace,
-            [switch]$Permanent,
-            [switch]$NoUndo
-        )
-    Move-SzaFileDoItem @PSBoundParameters
-}
-function New-FileDoDirectory {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [switch]$Permanent
-        )
-    New-SzaFileDoDirectory @PSBoundParameters
-}
-function New-FileDoProcessRecord {
-    param(
-            [int]$ProcessId,
-            [int]$ParentProcessId = 0,
-            [string]$Name = '',
-            [string]$Path = '',
-            [string]$CommandLine = '',
-            $CPU = $null,
-            $StartedAtUtc = $null,
-            [bool]$ExactStartTime = $false
-        )
-    New-SzaFileDoProcessRecord @PSBoundParameters
-}
-function New-FileDoZip {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Source,
-            [Parameter(Mandatory)][string]$Destination,
-            [switch]$IncludeRoot
-        )
-    New-SzaFileDoZip @PSBoundParameters
-}
-function Remove-FileDoItem {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [switch]$Permanent,
-            [switch]$NoUndo,
-            [switch]$IgnoreErrors
-        )
-    Remove-SzaFileDoItem @PSBoundParameters
-}
-function Reset-FileDoCliCache { Reset-SzaFileDoCliCache }
-function Resolve-FileDoCli { Resolve-SzaFileDoCli }
-function Resolve-FileDoStatsLogPath { Resolve-SzaFileDoStatsLogPath }
-function Set-FileDoFileTime {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [Parameter(Mandatory)][datetime]$LastWriteTimeUtc,
-            [switch]$Permanent,
-            [switch]$NoUndo
-        )
-    Set-SzaFileDoFileTime @PSBoundParameters
-}
-function Set-FileDoText {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [AllowEmptyString()][Parameter(Mandatory)][string]$Content,
-            [switch]$Replace
-        )
-    Set-SzaFileDoText @PSBoundParameters
-}
-function Test-FileDoCliOperation {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Name
-        )
-    Test-SzaFileDoCliOperation @PSBoundParameters
-}
-function Test-FileDoCliOption {
-    param(
-            [Parameter(Mandatory)][string]$Operation,
-            [Parameter(Mandatory)][string]$Option
-        )
-    Test-SzaFileDoCliOption @PSBoundParameters
-}
-function Test-FileDoHiddenUnderRoot {
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [Parameter(Mandatory)][int]$RootLength,
-            [Parameter(Mandatory)][hashtable]$Cache
-        )
-    Test-SzaFileDoHiddenUnderRoot @PSBoundParameters
-}
-function Test-FileDoProcessRunning {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Name
-        )
-    Test-SzaFileDoProcessRunning @PSBoundParameters
-}
-function Test-FileDoService { Test-SzaFileDoService }
-function Wait-FileDoPath {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][string]$Path,
-            [Parameter(Mandatory)][ValidateSet('exists', 'absent', 'stable', 'unlocked')][string]$Condition,
-            [string]$Timeout = '10s'
-        )
-    Wait-SzaFileDoPath @PSBoundParameters
-}
-function Wait-FileDoPid {
-    [CmdletBinding()]
-    param(
-            [Parameter(Mandatory)][int]$ProcessId,
-            [string]$Timeout = '10s'
-        )
-    Wait-SzaFileDoPid @PSBoundParameters
-}
-function Write-FileDoFrictionRecord {
-    param(
-            [Parameter(Mandatory)][string]$Operation,
-            [Parameter(Mandatory)][string[]]$Arguments,
-            [Parameter(Mandatory)][int]$ExitCode,
-            [Parameter(Mandatory)][string]$Friction,
-            [string]$FixHint = '',
-            [string]$RawTail = ''
-        )
-    Write-SzaFileDoFrictionRecord @PSBoundParameters
-}
-function Write-FileDoStatRecord {
-    param(
-            [Parameter(Mandatory)][string]$Step,
-            [Parameter(Mandatory)][ValidateSet('filedo', 'fallback')][string]$Way,
-            [Parameter(Mandatory)][double]$Ms,
-            [int]$ExitCode = 0,
-            [string]$Reason = '',
-            [string]$Operation = '',
-            [string]$Repo = ''
-        )
-    Write-SzaFileDoStatRecord @PSBoundParameters
 }

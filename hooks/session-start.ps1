@@ -33,7 +33,7 @@ if ($script:HasFileDoCli) { . $fdCli }
 function Read-SessionText([string]$Path) {
     if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
-        return (Get-FileDoText -Path $Path -PreserveEol)
+        return (Get-SzaFileDoText -Path $Path -PreserveEol)
     }
     return (Get-Content -LiteralPath $Path -Raw -Encoding utf8)
 }
@@ -77,7 +77,7 @@ try {
                 $occDir = Join-Path ([Environment]::GetFolderPath('UserProfile')) ".gemini\sza-occupancy\$slug"
                 if ($script:HasFileDoCli) {
                     $WarningPreference = 'SilentlyContinue'
-                    New-FileDoDirectory -Path $occDir -Permanent
+                    New-SzaFileDoDirectory -Path $occDir -Permanent
                 } elseif (-not [IO.Directory]::Exists($occDir)) {
                     $null = [IO.Directory]::CreateDirectory($occDir)
                 }
@@ -85,7 +85,7 @@ try {
                 $occFile = Join-Path $occDir "$convId.json"
                 if ($script:HasFileDoCli) {
                     $WarningPreference = 'SilentlyContinue'
-                    Set-FileDoText -Path $occFile -Content $occJson -Replace
+                    Set-SzaFileDoText -Path $occFile -Content $occJson -Replace
                 } else {
                     [IO.File]::WriteAllText($occFile, $occJson, (New-Object System.Text.UTF8Encoding $false))
                 }
@@ -102,7 +102,7 @@ try {
         $usedFileDoInfo = $false
         if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
-            $infoRes = Invoke-FileDoJson -Operation 'info' -Arguments @($PSScriptRoot, 'info') -AllowExitCodes @(0, 11)
+            $infoRes = Invoke-SzaFileDoJson -Operation 'info' -Arguments @($PSScriptRoot, 'info') -AllowExitCodes @(0, 11)
             if ($infoRes.Available) {
                 $usedFileDoInfo = $true
                 if ($infoRes.Ok -and $infoRes.Json.data -and $infoRes.Json.data.PSObject.Properties['isLink'] -and $infoRes.Json.data.isLink -and $infoRes.Json.data.linkTarget) {
@@ -153,7 +153,7 @@ try {
             $have = @{ overlay = @($parsed.overlay); channels = @($parsed.channels); site = @($parsed.site.kind); role = @($parsed.role) }
             $typeDirs = if ($script:HasFileDoCli) {
                 $WarningPreference = 'SilentlyContinue'
-                @(Get-FileDoChildDirectories -Path $typesDir | Sort-Object { [IO.Path]::GetFileName($_) })
+                @(Get-SzaFileDoChildDirectories -Path $typesDir | Sort-Object { [IO.Path]::GetFileName($_) })
             } else {
                 @(Get-ChildItem -LiteralPath $typesDir -Directory | Sort-Object Name | ForEach-Object FullName)
             }
@@ -197,7 +197,7 @@ The lines below are the hard invariants; everything else lives in the reference 
             $newest = $running
             $siblings = if ($script:HasFileDoCli) {
                 $WarningPreference = 'SilentlyContinue'
-                @(Get-FileDoChildDirectories -Path (Split-Path $pluginRoot -Parent) -IncludeHidden)
+                @(Get-SzaFileDoChildDirectories -Path (Split-Path $pluginRoot -Parent) -IncludeHidden)
             } else {
                 @([IO.Directory]::GetDirectories((Split-Path $pluginRoot -Parent)))
             }

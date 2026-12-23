@@ -41,8 +41,8 @@ if (-not $Out) { $Out = Join-Path ([Environment]::GetFolderPath('Desktop')) ('cl
 # every request is counted once over all files, with the largest value seen per field.
 $requests = @{}
 $sha = [Security.Cryptography.SHA256]::Create()
-$files = if (Test-Path -LiteralPath 'function:Get-FileDoChildFiles') {
-    @(Get-FileDoChildFiles -Path $projects -Filter '*.jsonl' -Recurse)
+$files = if (Test-Path -LiteralPath 'function:Get-SzaFileDoChildFiles') {
+    @(Get-SzaFileDoChildFiles -Path $projects -Filter '*.jsonl' -Recurse)
 } else {
     @(Get-ChildItem -LiteralPath $projects -Filter '*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
 }
@@ -105,7 +105,7 @@ $result = [ordered]@{
 }
 $json = $result | ConvertTo-Json -Depth 4 -Compress
 $outFull = [IO.Path]::GetFullPath($Out)
-if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $outFull -Content $json -Replace }
+if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $outFull -Content $json -Replace }
 else { [IO.File]::WriteAllText($outFull, $json, (New-Object Text.UTF8Encoding($false))) }
 Write-Host ("{0} request(s) from {1} transcript file(s), {2} row(s) -> {3}" -f $requests.Count, $files.Count, $groups.Count, $Out)
 exit 0

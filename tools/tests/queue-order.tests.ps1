@@ -24,6 +24,8 @@
     11. Under list a head row stands at its project's last ticket row and a project the file does not name comes last.
     12. The result's walk names a held or frozen project's rows and the rows under hold; a named start walks as under rank.
     13. Invoke-PqSyncArrange loads the arrangement in a process that has only paths.ps1 and queue-file.ps1.
+    14. Sort-PqQueueByDependency waits for a writer that holds the queue lock; a save outside the lock is read again,
+        three tries at most.
   Throwaway files under the system temp folder (queue files, one registry, two stub repositories with spec files and
   stub ledger snapshots); a stub picker; no real registry, queue file, ledger or repository is read. Case 13 spawns one
   pwsh child. #>
@@ -375,6 +377,42 @@ Test-Case 'CANONR-0656: walk enriches skipped/held ticket rows from TicketSnapsh
     Assert-That ($wb2.state -ceq 'skipped' -and $wb2.why -ceq 'heldByQueue' -and $wb2.title -ceq 'Beta two fallback' -and $wb2.status -ceq 'In Progress') "wb2=$($wb2 | ConvertTo-Json -Compress)"
     Assert-That ($wa2.state -ceq 'held' -and $wa2.why -ceq 'holdRow' -and $wa2.title -ceq 'Alpha held' -and $wa2.status -ceq 'Approved') "wa2=$($wa2 | ConvertTo-Json -Compress)"
     Assert-That ($null -ne $wc -and $wc.state -ceq 'held' -and $wc.why -ceq 'holdRow') "head-only held repo 'c' missing"
+}
+
+Test-Case 'arrange waits for another writer that holds the queue lock, and its row is in the result' {
+    $q = Join-Path $scratch 'LOCK_QUEUE.md'
+    [IO.File]::WriteAllText($q, "1`na:S1`n`nb:S2`n")
+    $held = [Threading.ManualResetEventSlim]::new($false)
+    $job = Start-ThreadJob -ArgumentList $lib, $q, $held -ScriptBlock {
+        param($LibDir, $QueuePath, $Held)
+        . (Join-Path $LibDir 'paths.ps1'); . (Join-Path $LibDir 'queue-file.ps1')
+        $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($QueuePath).ToLowerInvariant())
+        $m = [Threading.Mutex]::new($false, 'sza-pq-sync-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)))
+        $null = $m.WaitOne(); $Held.Set()
+        try { Start-Sleep -Milliseconds 300; [IO.File]::WriteAllText($QueuePath, "1`na:S1`n`nb:S2`nb:S3`n") } finally { $m.ReleaseMutex(); $m.Dispose() }
+    }
+    try {
+        Assert-That ($held.Wait(10000)) 'the other writer never took the lock'
+        $script:renames = 0
+        $r = Sort-PqQueueByDependency -Path $q -BeforeRename { $script:renames++; Start-Sleep -Milliseconds 500 }
+        Assert-That ($r.ok -and $r.changed) "ok=$($r.ok) error=$($r.error)"
+        Assert-That ($script:renames -eq 1) "$($script:renames) write attempts, expected 1: the write did not wait for the lock"
+        Assert-That ([IO.File]::ReadAllText($q) -ceq "1`na:S1`nb:S2`nb:S3`n") "file is '$([IO.File]::ReadAllText($q))'"
+    }
+    finally { $null = $job | Wait-Job | Remove-Job; $held.Dispose() }
+}
+
+Test-Case 'arrange reads the file again when the owner saves it meanwhile, and gives up with QueueChangedOnDisk after three tries' {
+    $q = Join-Path $scratch 'EDIT_QUEUE.md'
+    [IO.File]::WriteAllText($q, "1`na:S1`n`nb:S2`n")
+    $script:tries = 0
+    $r = Sort-PqQueueByDependency -Path $q -BeforeRename { $script:tries++; if ($script:tries -eq 1) { [IO.File]::WriteAllText($q, "1`na:S1`n`nb:S9`n") } }
+    Assert-That ($r.ok -and $r.changed -and $script:tries -eq 2) "ok=$($r.ok) error=$($r.error) tries=$($script:tries)"
+    Assert-That ([IO.File]::ReadAllText($q) -ceq "1`na:S1`nb:S9`n") 'the save made meanwhile was lost'
+    [IO.File]::WriteAllText($q, "1`na:S1`n`nb:S0`n")
+    $script:tries = 0
+    $r = Sort-PqQueueByDependency -Path $q -BeforeRename { $script:tries++; [IO.File]::WriteAllText($q, "1`na:S1`n`nb:S$($script:tries)`n") }
+    Assert-That (-not $r.ok -and $r.error -ceq 'QueueChangedOnDisk' -and $script:tries -eq 3) "ok=$($r.ok) error=$($r.error) tries=$($script:tries)"
 }
 
 if (-not $KeepScratch) { try { [IO.Directory]::Delete($scratch, $true) } catch { } } else { Write-Host "scratch kept: $scratch" }

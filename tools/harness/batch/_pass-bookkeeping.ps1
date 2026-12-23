@@ -1,7 +1,7 @@
 # Private handoff between the runner and its canon lifecycle child.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -16,7 +16,7 @@ function Get-ManagedPassSkill([string]$Prompt) {
 function Write-UnreservedLaunch([string]$Id, [string]$Instance, [string]$RunDir, [string]$Reason) {
     Write-Warning "run-spec-queue: $Id is launched without a reservation ($Reason) - no managed bookkeeping."
     try {
-        New-FileDoDirectory -Path $RunDir -Permanent
+        New-SzaFileDoDirectory -Path $RunDir -Permanent
         $line = [ordered]@{ ev = 'launch.unreserved'; ts = [DateTimeOffset]::UtcNow.ToString('o'); id = $Id; instance = $Instance; reason = $Reason } | ConvertTo-Json -Compress
         Add-Content -LiteralPath (Join-Path $RunDir 'unreserved-launches.jsonl') -Value $line -Encoding utf8
     } catch {
@@ -30,10 +30,10 @@ function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir
     if ($LASTEXITCODE -ne 0) { throw "spec-preamble exited ${LASTEXITCODE}: $($lines -join ' ')" }
 
     $dir = Join-Path (Join-Path $TempDir $Id) ('pass-' + [guid]::NewGuid().ToString('N'))
-    New-FileDoDirectory -Path $dir -Permanent
+    New-SzaFileDoDirectory -Path $dir -Permanent
     $preamble = Join-Path $dir 'preamble.txt'
     $preambleText = if (@($lines).Count -gt 0) { ([string[]]$lines -join [Environment]::NewLine) + [Environment]::NewLine } else { '' }
-    Set-FileDoText -Path $preamble -Content $preambleText -Replace
+    Set-SzaFileDoText -Path $preamble -Content $preambleText -Replace
     return @{
         preamble = [IO.Path]::GetRelativePath($Root, $preamble).Replace('\', '/')
         result   = [IO.Path]::GetRelativePath($Root, (Join-Path $dir 'result.json')).Replace('\', '/')
@@ -164,7 +164,7 @@ function Get-CrossAuditLastAuditLines {
     } elseif ($SpecPath) {
         if (-not [IO.File]::Exists($SpecPath)) { return [string[]]@() }
         try {
-            $lines = @(Get-FileDoTextLines -Path $SpecPath)
+            $lines = @(Get-SzaFileDoTextLines -Path $SpecPath)
         } catch {
             return [string[]]@()
         }
@@ -346,7 +346,7 @@ function Test-CrossAuditReadOnlyClean {
         $filesToCheck = @($ResultFiles)
     } elseif ($ResultPath -and [IO.File]::Exists($ResultPath)) {
         try {
-            $parsed = Get-FileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+            $parsed = Get-SzaFileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
             if ($parsed -isnot [Collections.IDictionary] -or -not $parsed.Contains('files') -or $parsed['files'] -isnot [array]) {
                 & $addViolation 'result.json:<invalid>'
             } else {
@@ -411,10 +411,10 @@ function Clear-PassBookkeeping([string]$Root, $Pass) {
     try {
         $preamble = Join-Path $Root $Pass.preamble
         $directory = [IO.Path]::GetDirectoryName($preamble)
-        Remove-FileDoItem -Path $preamble -Permanent -NoUndo
-        Remove-FileDoItem -Path (Join-Path $Root $Pass.result) -Permanent -NoUndo
-        if ([IO.Directory]::Exists($directory) -and @(Get-FileDoChildItems -Path $directory -IncludeHidden).Count -eq 0) {
-            Remove-FileDoItem -Path $directory -Permanent -NoUndo
+        Remove-SzaFileDoItem -Path $preamble -Permanent -NoUndo
+        Remove-SzaFileDoItem -Path (Join-Path $Root $Pass.result) -Permanent -NoUndo
+        if ([IO.Directory]::Exists($directory) -and @(Get-SzaFileDoChildItems -Path $directory -IncludeHidden).Count -eq 0) {
+            Remove-SzaFileDoItem -Path $directory -Permanent -NoUndo
         }
     } catch {
         Write-Warning "run-spec-queue: could not clear pass files - $($_.Exception.Message)"
@@ -429,7 +429,7 @@ function Complete-PassBookkeeping([string]$Id, [string]$StatusBefore, $Record, [
     $resultInvalid = $false
     if ([IO.File]::Exists($ResultPath)) {
         try {
-            $result = Get-FileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+            $result = Get-SzaFileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
             if ($result -isnot [System.Collections.IDictionary] -or
                 $result.summary -isnot [string] -or $result.summary -notmatch '\S' -or $result.summary -match '[\r\n]' -or
                 $result.files -isnot [array]) {
@@ -492,7 +492,7 @@ function Update-PassLeaseHeartbeat([string]$Id, [string]$LeaseScript, [string]$L
     try {
         $leasePath = Join-Path $LeaseDir "$Id.json"
         if (-not (Test-Path -LiteralPath $leasePath)) { return }
-        if ([string](Get-FileDoText -Path $leasePath | ConvertFrom-Json).sessionId -ne [string]$Reservation.session_id) { return }
+        if ([string](Get-SzaFileDoText -Path $leasePath | ConvertFrom-Json).sessionId -ne [string]$Reservation.session_id) { return }
         $env:SZA_PASS_LEASE = "${Id}:$($Reservation.session_id)"
         & $LeaseScript -Verb Claim -Id $Id *> $null
         if ($LASTEXITCODE -ne 0) { Write-Warning "run-spec-queue: could not renew the lease for $Id (exit $LASTEXITCODE)." }
@@ -517,7 +517,7 @@ function Release-PassLease([string]$Id, [string]$LeaseScript, $Reservation) {
         # Re-render only when a status write left this lease's marker in the plan.
         $planFile = Get-SzaPath 'releaseQueue'
         if ($planFile -and [IO.File]::Exists($planFile) -and
-            (@(Get-FileDoTextLines -Path $planFile) | Where-Object { $_.StartsWith($Id) -and $_.Contains('[taken') } | Select-Object -First 1)) {
+            (@(Get-SzaFileDoTextLines -Path $planFile) | Where-Object { $_.StartsWith($Id) -and $_.Contains('[taken') } | Select-Object -First 1)) {
             & pwsh -NoProfile -File (Get-SzaHarnessScript 'spec_catalog/release-queue.ps1') -Reconcile *> $null
             if ($LASTEXITCODE -eq 1) {
                 Write-Warning "run-spec-queue: the plan file still shows $Id as taken - run release-queue.ps1 -Reconcile."

@@ -253,7 +253,7 @@ if ($Redact) {
             exit 2
         }
 
-        $meta = Get-FileDoTextExact -Path $logFile
+        $meta = Get-SzaFileDoTextExact -Path $logFile
         $hasBom = [bool]$meta.HasBom
         $encoding = [System.Text.UTF8Encoding]::new($hasBom)
         $raw = [string]$meta.Text
@@ -370,7 +370,7 @@ if ($Redact) {
             }
         }
         catch {
-            if (Test-Path -LiteralPath $tmpFile) { Remove-FileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
+            if (Test-Path -LiteralPath $tmpFile) { Remove-SzaFileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
             Write-Error "dev-log redact: write failed - $($_.Exception.Message)" -ErrorAction Continue
             exit 1
         }
@@ -413,9 +413,9 @@ Format: `| datetime | file | target | description |`
 "@
     $logDir = Split-Path -Parent $logFile
     if ($logDir -and -not (Test-Path -LiteralPath $logDir -PathType Container)) {
-        New-FileDoDirectory -Path $logDir -Permanent
+        New-SzaFileDoDirectory -Path $logDir -Permanent
     }
-    Set-FileDoText -Path $logFile -Content ($header + [Environment]::NewLine) -Replace
+    Set-SzaFileDoText -Path $logFile -Content ($header + [Environment]::NewLine) -Replace
 }
 
 # Generate timestamp
@@ -461,7 +461,7 @@ $signature = "``$safeTarget`` | $coreDesc [branch:"
 # a sibling appends to a moment later is the same lost update as two blind appends.
 $isDuplicate = $false
 if (-not $AllowDuplicate) {
-    $dataRows = @(Get-FileDoTextLines -Path $logFile | Where-Object { $_ -match '^\|\s\d{4}-\d{2}-\d{2}' })
+    $dataRows = @(Get-SzaFileDoTextLines -Path $logFile | Where-Object { $_ -match '^\|\s\d{4}-\d{2}-\d{2}' })
     if ($dataRows.Count -gt 0) {
         $windowStart = [Math]::Max(0, $dataRows.Count - 8)
         $recent = $dataRows[$windowStart..($dataRows.Count - 1)]

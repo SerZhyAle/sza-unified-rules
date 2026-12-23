@@ -26,17 +26,29 @@ $saved = $env:SZA_PROJECT_ROOT
 try {
     Write-Utf8 (Join-Path $scratch '.sza-profile.json') (@{ version = '1'; projectName = 'p'; probes = @{ enabled = $false }
             publishedDocs = @{ paths = @('site/', 'README*.md', 'PLAN/', 'temp/', 'CLAUDE.md', 'docs/contracts/'); scripts = @('tools/shot.ps1') } } | ConvertTo-Json -Depth 4)
-    $rows = foreach ($id in 'S0001', 'S0002') {
+    Write-Utf8 (Join-Path $scratch 'site/style.css') 'body {}'
+    Write-Utf8 (Join-Path $scratch 'site/assets/sza-kit.css') 'body {}'
+    Write-Utf8 (Join-Path $scratch 'site/check.ps1') 'exit 0'
+    $rows = foreach ($id in 'S0001', 'S0002', 'S0003', 'S0004', 'S0005') {
         $file = "PLAN/${id}_case.md"
-        Write-Utf8 (Join-Path $scratch $file) "# ${id}_case`n`n**Status:** In Progress`n"
+        $extra = switch ($id) {
+            'S0003' { "`n## Last Audit`n`n- ``site/assets/sza-kit.css:4`` and ``site/style.css`` changed.`n- ``pwsh -File site/check.ps1`` - exit 0`n" }
+            'S0005' { "`n## Last Audit`n`n- ``site/style.css:1`` changed.`n" }
+            default { '' }
+        }
+        Write-Utf8 (Join-Path $scratch $file) "# ${id}_case`n`n**Status:** In Progress`n$extra"
         @{ id = $id; name = "${id}_case"; status = 'In Progress'; priority = 50; file = $file } | ConvertTo-Json -Compress
     }
     Write-Utf8 (Join-Path $scratch 'PLAN/spec-catalog.jsonl') (($rows -join "`n") + "`n")
     Write-Utf8 (Join-Path $scratch 'temp/S0001/pass-a/result.json') '{"files":["site/index.html"]}'
     Write-Utf8 (Join-Path $scratch 'temp/S0002/pass-a/result.json') '{"files":["src/app.cs","PLAN/S0002_case.md"]}'
+    Write-Utf8 (Join-Path $scratch 'temp/S0003/pass-a/result.json') '{"files":["PLAN/S0003_case.md"]}'
+    Write-Utf8 (Join-Path $scratch 'temp/S0004/pass-a/result.json') '{"files":["site/index.html"]}'
+    Write-Utf8 (Join-Path $scratch 'temp/S0004/pass-b/result.json') '{"files":["PLAN/S0004_case.md"]}'
 
     $env:SZA_PROJECT_ROOT = $scratch
     . (Join-Path $harness '_profile.ps1')
+    . (Join-Path $harness 'spec_catalog/_lib.ps1')
     . (Join-Path $harness 'spec_catalog/_published-docs.ps1')
     Reset-SzaProfileCache
     $specs = Get-SzaPath 'specsDir'
@@ -64,6 +76,33 @@ try {
         Assert "$stateName : closing gate" ((Get-Gate 'S0001') -eq $(if ($open) { 0 } else { 1 }))
         Assert "$stateName : ticket without published files closes" ((Get-Gate 'S0002') -eq 0)
     }
+
+    $u3 = Get-ReleaseNoteChangedFiles -Id 'S0003' -SpecPath (Join-Path $scratch 'PLAN/S0003_case.md') -Root $scratch
+    Assert 'union keeps both sources and ignores exit check lines' (
+        $u3.source -eq 'pass result, audit file references' -and
+        ($u3.files -contains 'PLAN/S0003_case.md') -and
+        ($u3.files -contains 'site/assets/sza-kit.css') -and
+        ($u3.files -contains 'site/style.css') -and
+        ($u3.files -notcontains 'site/check.ps1')
+    )
+    $u4 = Get-ReleaseNoteChangedFiles -Id 'S0004' -SpecPath (Join-Path $scratch 'PLAN/S0004_case.md') -Root $scratch
+    Assert 'multi-pass union lists both pass files' (
+        $u4.source -eq 'pass result' -and
+        ($u4.files -contains 'site/index.html') -and
+        ($u4.files -contains 'PLAN/S0004_case.md')
+    )
+    $u5 = Get-ReleaseNoteChangedFiles -Id 'S0005' -SpecPath (Join-Path $scratch 'PLAN/S0005_case.md') -Root $scratch
+    Assert 'audit-only keeps audit source' (
+        $u5.source -eq 'audit file references' -and
+        ($u5.files -contains 'site/style.css')
+    )
+    $refusal3 = (& $gate -Id 'S0003') -join "`n"
+    Assert 'partial pass refusal names audit published files only' (
+        $LASTEXITCODE -eq 1 -and
+        $refusal3.Contains('site/assets/sza-kit.css') -and
+        $refusal3.Contains('site/style.css') -and
+        -not $refusal3.Contains('site/check.ps1')
+    )
 
     foreach ($cmd in 'echo x > site/a.html', 'Set-Content -Path site\a.html -Value x', 'cp shot.png site/img/', 'rm README.md',
         'pwsh -NoProfile -File tools/shot.ps1', './tools/shot.ps1', 'ls; sed -i s/a/b/ README.md') {

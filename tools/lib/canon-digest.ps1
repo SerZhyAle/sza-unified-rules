@@ -3,15 +3,33 @@ tools/harness/portfolio/lib/health.ps1 (pq doctor). Functions only: sets no pref
 ASCII only and no API newer than .NET Framework 4.x: check-compliance.ps1 -PrintDigest also runs under Windows PowerShell 5.1.
 "Text" is the file read as UTF-8 with CRLF turned into LF, so any autocrlf checkout gives the same value. #>
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildFiles')) {
+    $szaFileDoLib = Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1'
+    if (Test-Path -LiteralPath $szaFileDoLib -PathType Leaf) { . $szaFileDoLib }
+    Remove-Variable -Name szaFileDoLib -ErrorAction SilentlyContinue
+}
+
 function Get-SzaCanonRuleDocs([string]$RulesDir) {
     # [string[]] full paths of the digest-covered rule docs, in digest order. README.md, the spread prompt and
     # contrib/ stay outside: one project's record must never mark every repo stale.
     $excluded = @('README.md', 'SPREAD_BACK_PROMPT.md')
-    return @(Get-ChildItem -LiteralPath $RulesDir -Filter *.md -File | Where-Object { $excluded -notcontains $_.Name } |
+    $files = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildFiles') {
+        @(Get-SzaFileDoChildFiles -Path $RulesDir -Filter '*.md')
+    } else {
+        @(Get-ChildItem -LiteralPath $RulesDir -Filter *.md -File)
+    }
+    return @($files | Where-Object { $excluded -notcontains $_.Name } |
             Sort-Object Name | ForEach-Object { $_.FullName })
 }
 
-function Get-SzaCanonDocText([string]$Path) { return ([System.IO.File]::ReadAllText($Path)) -replace "`r`n", "`n" }
+function Get-SzaCanonDocText([string]$Path) {
+    $text = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText') {
+        Get-SzaFileDoText -Path $Path -PreserveEol
+    } else {
+        [System.IO.File]::ReadAllText($Path)
+    }
+    return $text -replace "`r`n", "`n"
+}
 
 function ConvertTo-SzaSha256Label([byte[]]$Hash) { return 'sha256:' + (($Hash | ForEach-Object { $_.ToString('x2') }) -join '') }
 

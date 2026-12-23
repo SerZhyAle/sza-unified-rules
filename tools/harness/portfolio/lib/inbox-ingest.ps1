@@ -61,7 +61,7 @@
 . (Join-Path $PSScriptRoot 'paths.ps1')
 . (Join-Path $PSScriptRoot 'events.ps1')
 . (Join-Path $PSScriptRoot 'registry.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 $script:InboxProvenanceMark = 'phone packet'   # the marker every filed ticket carries: find it, never re-file
 # Reader errors that can arise from an unfinished Drive for desktop mirror: re-queued with backoff until the
@@ -86,7 +86,7 @@ $script:InboxBuildIntentPattern = '(?i)\bсобери\w*\b|\bсобрать\b|\b
 function Get-InboxIntentText {
     param([Parameter(Mandatory)]$Source)
     try {
-        if ($Source.kind -ceq 'payload') { return (Get-FileDoText -Path $Source.path -PreserveEol) }
+        if ($Source.kind -ceq 'payload') { return (Get-SzaFileDoText -Path $Source.path -PreserveEol) }
         if ($Source.kind -ceq 'member') { return [string]$Source.text }
         return ''
     }
@@ -167,7 +167,7 @@ function Find-InboxPacketTickets {
     $profilePath = Join-Path $RootPath '.sza-profile.json'
     if ([IO.File]::Exists($profilePath)) {
         try {
-            $profile = ConvertFrom-Json -InputObject (Get-FileDoText -Path $profilePath) -AsHashtable -DateKind String
+            $profile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profilePath) -AsHashtable -DateKind String
             if ($profile -isnot [Collections.IDictionary]) { throw 'profile is not an object' }
             $paths = $profile['paths']
             if ($paths -is [Collections.IDictionary] -and $paths['specsDir']) { $specsDir = [string]$paths['specsDir'] }
@@ -186,9 +186,9 @@ function Find-InboxPacketTickets {
     $marker = 'Filed from phone packet ' + [regex]::Escape($PacketId) + '(?:, sent from [^\r\n]*)? by the PC inbox watcher \(S0046\)\.'
     $hits = [Collections.Generic.List[object]]::new()
     foreach ($sr in @($scanRoots)) {
-        foreach ($f in @(Get-FileDoChildFiles -Path $sr -Filter '*.md' -Recurse)) {
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $sr -Filter '*.md' -Recurse)) {
             try {
-                $head = Get-FileDoText -Path $f.FullName
+                $head = Get-SzaFileDoText -Path $f.FullName
                 if ($head -cnotmatch $marker) { continue }
             }
             catch { throw "InboxDedupReadFailed: $($f.FullName): $($_.Exception.Message)" }
@@ -209,7 +209,7 @@ function Get-InboxRepoSlug {
         $config = Join-Path (Join-Path $RepoPath '.git') 'config'
         if (-not [IO.File]::Exists($config)) { return $null }
         $inOrigin = $false
-        foreach ($line in @(Get-FileDoTextLines -Path $config)) {
+        foreach ($line in @(Get-SzaFileDoTextLines -Path $config)) {
             if ($line -match '^\s*\[') { $inOrigin = $line -cmatch '^\s*\[remote "origin"\]'; continue }
             if ($inOrigin -and $line -match '^\s*url\s*=.*\bgithub\.com[:/](?<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?\s*$') { return $Matches['slug'] }
         }
@@ -413,7 +413,7 @@ function New-InboxTicketText {
     )
     $notes = @($Notes | Where-Object { $_ })
     $owner = if ($Source.kind -ceq 'payload') {
-        Get-FileDoText -Path $Source.path -PreserveEol
+        Get-SzaFileDoText -Path $Source.path -PreserveEol
     }
     elseif ($Source.kind -ceq 'voice') {
         New-InboxVoiceStubText -PacketId $PacketId -VoiceFiles @($Source.files)
@@ -429,7 +429,7 @@ function New-InboxTicketText {
     foreach ($n in $notes) { $lines.Add($n) }
     $body = $owner + "`n`n" + (($lines | ForEach-Object { $_ }) -join "`n") + "`n"
     $temp = [IO.Path]::GetTempFileName()
-    Set-FileDoText -Path $temp -Content $body -Replace
+    Set-SzaFileDoText -Path $temp -Content $body -Replace
     return @{ path = $temp; temp = $true }
 }
 
@@ -444,7 +444,7 @@ function Invoke-InboxCapture {
         [string]$DedupQuery = '',
         [int]$TimeoutSeconds = 300
     )
-    $selfProc = @(Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1)
+    $selfProc = @(Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1)
     $selfExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { [string]$selfProc[0].Path } else { (Get-Process -Id $PID).Path }
     $psi = [Diagnostics.ProcessStartInfo]::new($selfExe)
     $psi.ArgumentList.Add('-NoProfile')
@@ -671,7 +671,7 @@ function Invoke-InboxIngestPacket {
         $text = New-InboxTicketText -Source $source -PacketId $packetId -Notes @($notes) -SenderName ([string]$sender)
         $capture = Invoke-InboxCapture -SpecDraft $specDraft -Project $key -TextFile $text.path -Attach $attachArg `
             -DedupQuery $dedup -TimeoutSeconds $CaptureTimeoutSeconds
-        if ($text.temp) { try { Remove-FileDoItem -Path $text.path -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if ($text.temp) { try { Remove-SzaFileDoItem -Path $text.path -Permanent -NoUndo -IgnoreErrors } catch { } }
 
         if ($capture.timedOut) {
             return (& $retry "the capture of ${key} timed out" $capture.message)

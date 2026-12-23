@@ -139,6 +139,51 @@ try {
         [double]$mfObj.filedoMedianMs -gt 0 -and
         [double]$mfObj.nativeMedianMs -gt 0
     ) "code=$mfCode out=$mfOut"
+    # 7. Untimed fallback rows and legacy availability-check rows (CANONR-0791)
+    $untimedLog = Join-Path $scratch 'untimed.jsonl'
+    $untimedLines = @(
+        '{"timestampUtc":"2026-12-23T12:00:00Z","step":"read-text","operation":"read-text","way":"filedo","ms":34.5,"exitCode":0,"reason":"","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:01Z","step":"read-text","operation":"read-text","way":"fallback","ms":null,"exitCode":-1,"reason":"disabled","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:02Z","step":"read-text","operation":"read-text","way":"fallback","ms":0.18,"exitCode":-1,"reason":"disabled","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:03Z","step":"process-stop","operation":"process-stop","way":"filedo","ms":50.0,"exitCode":0,"reason":"","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:04Z","step":"process-stop","operation":"process-stop","way":"fallback","exitCode":0,"reason":"op-missing","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:05Z","step":"mixed","operation":"mixed","way":"filedo","ms":25.0,"exitCode":0,"reason":"","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:06Z","step":"mixed","operation":"mixed","way":"fallback","ms":0.10,"exitCode":-1,"reason":"disabled","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:07Z","step":"mixed","operation":"mixed","way":"fallback","ms":5.0,"exitCode":0,"reason":"disabled","repo":"repoA","pid":1}',
+        '{"timestampUtc":"2026-12-23T12:00:08Z","step":"probe","operation":"commands","way":"fallback","ms":3.0,"exitCode":-1,"reason":"exe-missing","repo":"repoA","pid":1}'
+    )
+    [IO.File]::WriteAllText($untimedLog, (($untimedLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+    $unOut = (& $statsScript report -LogPath $untimedLog -Json 2>&1 | Out-String)
+    $unCode = $LASTEXITCODE
+    $unObj = $unOut | ConvertFrom-Json
+    $rtRow = @($unObj.steps | Where-Object { $_.step -eq 'read-text' }) | Select-Object -First 1
+    $psRow = @($unObj.steps | Where-Object { $_.step -eq 'process-stop' }) | Select-Object -First 1
+    $mxRow = @($unObj.steps | Where-Object { $_.step -eq 'mixed' }) | Select-Object -First 1
+    $prRow = @($unObj.steps | Where-Object { $_.step -eq 'probe' }) | Select-Object -First 1
+    Check 'report excludes null-ms, missing-ms, and legacy exitCode -1 fallback rows from ratio' (
+        $unCode -eq 0 -and
+        $null -ne $rtRow -and $rtRow.fallbackCount -eq 2 -and $rtRow.fallbackUntimed -eq 2 -and $rtRow.fallback.count -eq 0 -and $null -eq $rtRow.fallback.medianMs -and $null -eq $rtRow.ratio -and
+        $null -ne $psRow -and $psRow.fallbackCount -eq 1 -and $psRow.fallbackUntimed -eq 1 -and $psRow.fallback.count -eq 0 -and $null -eq $psRow.ratio -and
+        $null -ne $mxRow -and $mxRow.fallbackCount -eq 2 -and $mxRow.fallbackUntimed -eq 1 -and $mxRow.fallback.count -eq 1 -and [double]$mxRow.fallback.medianMs -eq 5.0 -and [double]$mxRow.ratio -eq 5.0 -and
+        $null -ne $prRow -and $prRow.fallbackCount -eq 1 -and $prRow.fallbackUntimed -eq 0 -and $prRow.fallback.count -eq 1 -and [double]$prRow.fallback.medianMs -eq 3.0
+    ) "code=$unCode out=$unOut"
+
+    # 8. Invoke-SzaFileDoJson writes untimed (ms:null) fallback row when disabled
+    $invLog = Join-Path $scratch 'invoke-disabled.jsonl'
+    $env:FILEDO_CLI_STATS_LOG = $invLog
+    $env:FILEDO_CLI_DISABLE = '1'
+    Reset-SzaFileDoCliCache
+    $invRes = Invoke-SzaFileDoJson -Operation 'read-text' -Arguments @('read-text', 'x') -Step 'read-text'
+    Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+    Reset-SzaFileDoCliCache
+    $invRow = ([IO.File]::ReadAllLines($invLog, [Text.UTF8Encoding]::new($false)) | Select-Object -Last 1) | ConvertFrom-Json
+    Check 'Invoke-SzaFileDoJson records untimed fallback row (ms=null) when unavailable' (
+        -not $invRes.Available -and
+        $invRow.way -eq 'fallback' -and
+        $null -eq $invRow.ms -and
+        $invRow.exitCode -eq -1 -and
+        $invRow.reason -eq 'disabled'
+    ) "row=$($invRow | ConvertTo-Json -Compress)"
 } finally {
     if ($null -ne $savedStats) { $env:FILEDO_CLI_STATS_LOG = $savedStats } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
     if ($null -ne $savedPortfolio) { $env:SZA_PORTFOLIO_ROOT = $savedPortfolio } else { Remove-Item Env:SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue }

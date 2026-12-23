@@ -177,14 +177,14 @@ foreach ($t in $targets) {
         $file = Join-Path $dir "$($row.Name).md"
         $body = New-ForwarderBody $row
         if ([IO.File]::Exists($file)) {
-            $current = Get-FileDoText -Path $file -PreserveEol
+            $current = Get-SzaFileDoText -Path $file -PreserveEol
             $head = @($current -split "`n" | Select-Object -First 14)
             if (-not ($head -match '^\s*forwards_to:\s*\S')) { $kept += $row.Name; continue }
             if (($current -replace "`r`n", "`n") -eq $body) { $same++; continue }
         }
         if ($Check) { $drift += $row.Name; continue }
-        if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
-        Set-FileDoText -Path $file -Content $body -Replace
+        if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        Set-SzaFileDoText -Path $file -Content $body -Replace
         $wrote++
     }
     $line = "{0,-14} wrote {1}, unchanged {2}" -f $t.Key, $wrote, $same

@@ -48,7 +48,7 @@ if ($script:HasFileDoCli) { . $fdCli }
 function Read-HookText([string]$Path) {
     if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
-        return (Get-FileDoText -Path $Path -PreserveEol)
+        return (Get-SzaFileDoText -Path $Path -PreserveEol)
     }
     return [IO.File]::ReadAllText($Path)
 }
@@ -94,7 +94,7 @@ function Get-DefinitionModel([string]$type, [string]$cwd) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
         $agentFiles = if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
-            @(Get-FileDoChildFiles -Path $root -Filter '*.md' -Recurse)
+            @(Get-SzaFileDoChildFiles -Path $root -Filter '*.md' -Recurse)
         } else {
             @(Get-ChildItem -LiteralPath $root -Filter '*.md' -File -Recurse -ErrorAction SilentlyContinue)
         }

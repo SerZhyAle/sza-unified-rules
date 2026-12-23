@@ -477,42 +477,90 @@ try {
     $unsetCli = Resolve-SzaFileDoCli
     Check 'Resolve-SzaFileDoCli and Get-SzaFileDoFallbackReason succeed with unset script vars' ($unsetReason -eq 'unset-default' -and $null -ne $unsetCli)
 
-    # 14. Temporary compatibility shim (CANONR-0792 / CANONR-0776)
+    # 14. Dot-source scope isolation and AST prefix guard (CANONR-0801)
+    $agentLockPath = Join-Path $repoRoot 'tools\harness\locks\agent-lock.ps1'
     $env:FILEDO_CLI_DISABLE = '1'
     $env:FILEDO_CLI_STATS_LOG = '0'
-    Reset-SzaFileDoCliCache
-    $compatNames = @('ConvertFrom-FileDoIsoUtc', 'ConvertFrom-FileDoReadTextData', 'ConvertTo-FileDoFullPath', 'Copy-FileDoItem', 'Expand-FileDoZip', 'Find-FileDoFile', 'Find-FileDoOnPath', 'Format-FileDoWindowsArg', 'Get-FileDoChildDirectories', 'Get-FileDoChildFiles', 'Get-FileDoChildItems', 'Get-FileDoDirSha256Map', 'Get-FileDoEnvNames', 'Get-FileDoFallbackReason', 'Get-FileDoFileInfo', 'Get-FileDoFrictionFixHint', 'Get-FileDoPatternFiles', 'Get-FileDoProcesses', 'Get-FileDoSha256', 'Get-FileDoStatsRepoName', 'Get-FileDoText', 'Get-FileDoTextExact', 'Get-FileDoTextInfo', 'Get-FileDoTextLines', 'Get-FileDoZipEntry', 'Get-FileDoZipEntryText', 'Invoke-FileDoExe', 'Invoke-FileDoJson', 'Invoke-FileDoReplaceText', 'Move-FileDoItem', 'New-FileDoDirectory', 'New-FileDoProcessRecord', 'New-FileDoZip', 'Remove-FileDoItem', 'Reset-FileDoCliCache', 'Resolve-FileDoCli', 'Resolve-FileDoStatsLogPath', 'Set-FileDoFileTime', 'Set-FileDoText', 'Test-FileDoCliOperation', 'Test-FileDoCliOption', 'Test-FileDoHiddenUnderRoot', 'Test-FileDoProcessRunning', 'Test-FileDoService', 'Wait-FileDoPath', 'Wait-FileDoPid', 'Write-FileDoFrictionRecord', 'Write-FileDoStatRecord')
-    $missingCompat = @()
-    foreach ($cn in $compatNames) {
-        $entry = Get-Item -LiteralPath "Function:\$cn" -ErrorAction SilentlyContinue
-        if ($null -eq $entry -or $entry.CommandType -ne 'Function') {
-            $missingCompat += $cn
-        }
-    }
-    Check 'Compat shim defines all 48 real functions (not aliases)' ($missingCompat.Count -eq 0) ($missingCompat -join ', ')
 
-    # Verify named, positional, switch, AllowEmptyString, Listed, and StrictMode delegation
-    $shimFull = ConvertTo-FileDoFullPath $f1
-    Check 'Compat shim positional ConvertTo-FileDoFullPath matches' ($shimFull -ceq (ConvertTo-SzaFileDoFullPath $f1))
-    Check 'Compat shim default Get-FileDoFallbackReason matches' ((Get-FileDoFallbackReason) -ceq 'disabled')
-    Check 'Compat shim positional Get-FileDoFallbackReason with unset var' (
-        $(Remove-Variable -Name 'SzaFileDoCliFallbackReason' -Scope Script -ErrorAction SilentlyContinue; Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue; (Get-FileDoFallbackReason 'shim-default') -ceq 'shim-default')
-    )
-    $env:FILEDO_CLI_DISABLE = '1'
-    Reset-FileDoCliCache
-    Check 'Compat shim Resolve-FileDoCli honors disabled' ($null -eq (Resolve-FileDoCli))
-    Check 'Compat shim named & switch Get-FileDoSha256 -Upper' ((Get-FileDoSha256 -Path $f1 -Upper) -ceq $v2Hash.ToUpperInvariant())
-    Check 'Compat shim explicit false switch Get-FileDoSha256 -Upper:$false' ((Get-FileDoSha256 -Path $f1 -Upper:$false) -ceq $v2Hash)
-    Check 'Compat shim switch Get-FileDoText -PreserveEol' ((Get-FileDoText -Path $crlfFile -PreserveEol) -ceq $crlfWant)
-    Check 'Compat shim switch Get-FileDoText -NormalizeEol' ((Get-FileDoText -Path $twoNlFile -NormalizeEol) -ceq "a`n`n")
-    $shimWt = Join-Path $scratch 'shim-wt-0792.txt'
-    Set-FileDoText -Path $shimWt -Content '' -Replace
-    Check 'Compat shim AllowEmptyString Set-FileDoText writes empty file' ([IO.File]::ReadAllBytes($shimWt).Length -eq 0)
-    Check 'Compat shim Get-FileDoZipEntryText without -Listed' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
-    $shimListed = @(Get-FileDoZipEntry -Path $plainZip)
-    Check 'Compat shim Get-FileDoZipEntryText with -Listed' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt' -Listed $shimListed) -ceq "alpha-v2`n")
-    Check 'Compat shim Test-FileDoProcessRunning detects pwsh' (Test-FileDoProcessRunning 'pwsh')
-    Check 'Compat shim forwards CmdletBinding common params' ((Get-FileDoSha256 -Path $f1 -ErrorAction Stop) -ceq $v2Hash)
+    # 14a. Caller pre-defines *-FileDo* functions and $script:FileDoCli* vars, then dot-sources harness files
+    $isoBeforeScript = Join-Path $scratch 'scope-iso-before-0801.ps1'
+    $isoBeforeBody = @(
+        'param([string]$FileDoHelper, [string]$AgentLock, [string]$SampleFile)'
+        'Set-StrictMode -Version Latest'
+        '$ErrorActionPreference = ''Stop'''
+        'function Invoke-FileDoJson { param([string]$Operation, [switch]$SilentExitCodes) [pscustomobject]@{ Origin = ''caller-invoke''; Silent = [bool]$SilentExitCodes; Op = $Operation } }'
+        'function Copy-FileDoItem { param([string]$Source, [string]$Destination) ''caller-copy'' }'
+        'function Move-FileDoItem { param([string]$Source, [string]$Destination) ''caller-move'' }'
+        'function New-FileDoZip { param([string]$Source, [string]$Destination) ''caller-zip'' }'
+        '$script:FileDoCliProbed = ''caller-probed'''
+        '$script:FileDoCliCache = @{ owner = ''caller'' }'
+        '. $FileDoHelper'
+        '. $AgentLock'
+        '$invRes = Invoke-FileDoJson -Operation ''op'' -SilentExitCodes'
+        '$copyRes = Copy-FileDoItem -Source ''a'' -Destination ''b'''
+        '$moveRes = Move-FileDoItem -Source ''a'' -Destination ''b'''
+        '$zipRes = New-FileDoZip -Source ''a'' -Destination ''b'''
+        '$leakedOld = @(''Get-FileDoSha256'', ''Reset-FileDoCliCache'', ''Resolve-FileDoCli'', ''ConvertTo-FileDoFullPath'', ''Set-FileDoText'') | Where-Object { Test-Path -LiteralPath "Function:\$_" }'
+        '[pscustomobject]@{'
+        '    InvokeOk = ($invRes.Origin -ceq ''caller-invoke'' -and $invRes.Silent -and $invRes.Op -ceq ''op'')'
+        '    CopyOk = ($copyRes -ceq ''caller-copy'')'
+        '    MoveOk = ($moveRes -ceq ''caller-move'')'
+        '    ZipOk = ($zipRes -ceq ''caller-zip'')'
+        '    ProbedOk = ($script:FileDoCliProbed -ceq ''caller-probed'')'
+        '    CacheOk = ($script:FileDoCliCache -is [hashtable] -and $script:FileDoCliCache.owner -ceq ''caller'')'
+        '    LeakedOld = @($leakedOld)'
+        '    SzaWorks = ((Get-SzaFileDoFallbackReason) -ceq ''disabled'' -and (ConvertTo-SzaFileDoFullPath $SampleFile) -ceq [IO.Path]::GetFullPath($SampleFile) -and $null -eq (Resolve-SzaFileDoCli))'
+        '}'
+    ) -join "`n"
+    [IO.File]::WriteAllText($isoBeforeScript, $isoBeforeBody, [Text.UTF8Encoding]::new($false))
+    $isoBefore = & $isoBeforeScript -FileDoHelper $helperPath -AgentLock $agentLockPath -SampleFile $f1
+    Check 'Scope isolation (before): caller *-FileDo* functions and custom -SilentExitCodes untouched' ($isoBefore.InvokeOk -and $isoBefore.CopyOk -and $isoBefore.MoveOk -and $isoBefore.ZipOk)
+    Check 'Scope isolation (before): caller $script:FileDoCliProbed and $script:FileDoCliCache untouched' ($isoBefore.ProbedOk -and $isoBefore.CacheOk)
+    Check 'Scope isolation (before): zero unnamespaced *-FileDo* functions leaked' ($isoBefore.LeakedOld.Count -eq 0) ($isoBefore.LeakedOld -join ', ')
+    Check 'Scope isolation (before): *-SzaFileDo* functions work alongside caller definitions' $isoBefore.SzaWorks
+
+    # 14b. Harness dot-sourced first, then project defines *-FileDo* functions and $script:FileDoCli* vars
+    $isoAfterScript = Join-Path $scratch 'scope-iso-after-0801.ps1'
+    $isoAfterBody = @(
+        'param([string]$FileDoHelper, [string]$SampleFile, [string]$ExpectedHash, [string]$CopyDst)'
+        'Set-StrictMode -Version Latest'
+        '$ErrorActionPreference = ''Stop'''
+        '. $FileDoHelper'
+        'function Invoke-FileDoJson { param([string]$Operation, [switch]$SilentExitCodes) throw ''project Invoke-FileDoJson called'' }'
+        'function Copy-FileDoItem { param([string]$Source, [string]$Destination) throw ''project Copy-FileDoItem called'' }'
+        'function Move-FileDoItem { param([string]$Source, [string]$Destination) throw ''project Move-FileDoItem called'' }'
+        'function New-FileDoZip { param([string]$Source, [string]$Destination) throw ''project New-FileDoZip called'' }'
+        'function Get-FileDoSha256 { param([string]$Path) throw ''project Get-FileDoSha256 called'' }'
+        'function ConvertTo-FileDoFullPath { param([string]$Path) throw ''project ConvertTo-FileDoFullPath called'' }'
+        'function Get-FileDoFallbackReason { param([string]$Default) throw ''project Get-FileDoFallbackReason called'' }'
+        '$script:FileDoCliProbed = ''project-probed'''
+        '$script:FileDoCliCache = @{ owner = ''project'' }'
+        'Reset-SzaFileDoCliCache'
+        'Copy-SzaFileDoItem -Source $SampleFile -Destination $CopyDst -Replace -Permanent'
+        '[pscustomobject]@{'
+        '    HashOk = ((Get-SzaFileDoSha256 -Path $SampleFile) -ceq $ExpectedHash)'
+        '    FullOk = ((ConvertTo-SzaFileDoFullPath $SampleFile) -ceq [IO.Path]::GetFullPath($SampleFile))'
+        '    CopyOk = ([IO.File]::Exists($CopyDst))'
+        '    ReasonOk = ((Get-SzaFileDoFallbackReason) -ceq ''disabled'')'
+        '    ProjVarsOk = ($script:FileDoCliProbed -ceq ''project-probed'' -and $script:FileDoCliCache.owner -ceq ''project'')'
+        '}'
+    ) -join "`n"
+    [IO.File]::WriteAllText($isoAfterScript, $isoAfterBody, [Text.UTF8Encoding]::new($false))
+    $isoCopyDst = Join-Path $scratch 'iso-after-copy.txt'
+    $isoAfter = & $isoAfterScript -FileDoHelper $helperPath -SampleFile $f1 -ExpectedHash $v2Hash -CopyDst $isoCopyDst
+    Check 'Scope isolation (after): *-SzaFileDo* unaffected by later project *-FileDo* definitions' ($isoAfter.HashOk -and $isoAfter.FullOk -and $isoAfter.CopyOk -and $isoAfter.ReasonOk)
+    Check 'Scope isolation (after): project $script:FileDoCli* vars untouched by Reset-SzaFileDoCliCache' $isoAfter.ProjVarsOk
+
+    # 14c. AST guard: filedo-cli.ps1 defines only <Verb>-SzaFileDo* functions and $script:SzaFileDoCli* vars
+    $astTokens = $null
+    $astErrors = $null
+    $helperAst = [System.Management.Automation.Language.Parser]::ParseFile($helperPath, [ref]$astTokens, [ref]$astErrors)
+    $allFns = @($helperAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
+    $badFns = @($allFns | Where-Object { $_.Name -notmatch '^[A-Za-z]+-SzaFileDo' } | ForEach-Object { $_.Name })
+    $allScriptVars = @($helperAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.IsScript }, $true))
+    $badScriptVars = @($allScriptVars | Where-Object { $_.VariablePath.UserPath -notmatch '^script:SzaFileDoCli' } | ForEach-Object { $_.Extent.Text })
+    Check 'AST guard: filedo-cli.ps1 parses cleanly and defines only *-SzaFileDo* functions' ($astErrors.Count -eq 0 -and $allFns.Count -gt 0 -and $badFns.Count -eq 0) ($badFns -join ', ')
+    Check 'AST guard: filedo-cli.ps1 references only $script:SzaFileDoCli* script variables' ($allScriptVars.Count -gt 0 -and $badScriptVars.Count -eq 0) ($badScriptVars -join ', ')
     Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 
     # 15. Persistent probe cache (CANONR-0777)
@@ -582,6 +630,37 @@ try {
     $disRes = Resolve-SzaFileDoCli
     Check 'Probe cache honours disabled cache and FILEDO_CLI_DISABLE=1' ($null -eq $disRes -and -not (Test-Path -LiteralPath $offCache))
     Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+
+    # CANONR-0808: many listings in one call. The chain answer is stubbed: no installed build declares --with-data yet.
+    $setA = Join-Path $scratch 'set-a'
+    $setB = Join-Path $scratch 'set-b'
+    [void][IO.Directory]::CreateDirectory((Join-Path $setA 'child'))
+    [void][IO.Directory]::CreateDirectory($setB)
+    [IO.File]::WriteAllText((Join-Path $setA 'one.json'), '{}')
+    [IO.File]::WriteAllText((Join-Path $setB 'two.json'), '{}')
+    $setQueries = @(
+        @{ Path = $setA; Filter = '*.json' },
+        @{ Path = $setA; Type = 'dir' },
+        @{ Path = $setB; Filter = '*.json' },
+        @{ Path = (Join-Path $scratch 'set-absent') }
+    )
+    $plain = Get-SzaFileDoListingSet -Query $setQueries
+    Check 'Get-SzaFileDoListingSet answers in query order' ($plain.Count -eq 4 -and $plain[0][0].Name -ceq 'one.json' -and (Split-Path -Leaf $plain[1][0]) -ceq 'child' -and $plain[2][0].Name -ceq 'two.json' -and @($plain[3]).Count -eq 0)
+    & {
+        $script:setChainCalls = 0
+        function Test-SzaFileDoService { $true }
+        function Test-SzaFileDoCliOption { $true }
+        function Invoke-SzaFileDoJson {
+            param($Operation, $Arguments, $AllowExitCodes, [switch]$NoStat)
+            if ($Operation -ne 'chain') { return [pscustomobject]@{ Available = $false; Ok = $false; ExitCode = -1; Json = $null } }
+            $script:setChainCalls++
+            $json = '{"data":{"steps":[{"step":1,"exitCode":0,"data":{"files":[{"path":"one.json"}]}},{"step":2,"exitCode":0,"data":{"type":"dir","entries":[{"path":"child"}]}},{"step":3,"exitCode":0,"data":{"files":[],"dataCut":true}}]}}'
+            [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ($json | ConvertFrom-Json) }
+        }
+        $chained = Get-SzaFileDoListingSet -Query $setQueries
+        Check 'Get-SzaFileDoListingSet takes one chain call' ($script:setChainCalls -eq 1 -and $chained[0][0].Name -ceq 'one.json' -and (Split-Path -Leaf $chained[1][0]) -ceq 'child' -and @($chained[3]).Count -eq 0)
+        Check 'Get-SzaFileDoListingSet asks a cut step again by itself' (@($chained[2]).Count -eq 1 -and $chained[2][0].Name -ceq 'two.json')
+    }
 } finally {
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
     if ($null -ne $savedLog) { $env:FILEDO_CLI_FRICTION_LOG = $savedLog } else { Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue }

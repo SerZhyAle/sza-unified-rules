@@ -30,7 +30,7 @@ $path = (Get-SzaPath 'allFeatures' -Relative)
 function Read-Ref([string]$ref) {
     # empty ref => current working tree
     if ([string]::IsNullOrWhiteSpace($ref)) {
-        if (Test-Path $path) { return @(Get-FileDoTextLines -Path $path) } else { return @() }
+        if (Test-Path $path) { return @(Get-SzaFileDoTextLines -Path $path) } else { return @() }
     }
     $content = git show "${ref}:${path}" 2>$null
     if ($LASTEXITCODE -ne 0) { return @() }

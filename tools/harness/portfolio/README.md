@@ -566,7 +566,9 @@ new repository my-tool (P:\WINDOWS\My_Tool) joined the portfolio and is enabled:
 
 It is enabled only while `autoEnable` is on (the default) **and** `repos.json` names a `permissionMode` at the top level -
 the one choice of how unattended agents may act, made once for every repository that joins. Without it the repository is
-registered disabled and the line says why. A worktree of a registered repository is never registered a second time. A
+registered disabled and the line says why. A worktree of a registered repository is never registered a second time, and
+neither is a copy of one (the same git `origin` or the same `grammar.ticketIdPattern`); `pq register -Path` joins a copy
+on purpose. A
 stamped folder that is not ready is announced once per worker (`found .. - not joined: no .sza-profile.json ..`) and
 nothing is written into it: run `task-flow-init` there, which ends in `pq register`. To keep a repository out, set its
 `enabled` to `false` or put it under `hold`; to stop joining altogether, set `autoEnable` to `false`.
@@ -1160,7 +1162,7 @@ minute). The events a loop writes: `run.start`, `run.end`, `rank.result`, `pass.
 `pass.limit`, `dispatch.pick` (the pick, the three alternatives passed over and why the agent), `ticket.complexity`
 (a pass rewrote the level), `wait.enter`, `wait.exit`, `run.stop`, `owner.action`, `ticket.dropped`, `ticket.dropLifted`,
 `ticket.blocked`, `ticket.unblocked`, `xrepo.resolve`, `xrepo.cycle`, `agent.fallback`, `agent.hold`,
-`agent.resume`, `agent.probe`, `dispatch.skip`, `repo.discovered`, `repo.notready`, `repo.skipped` (a worktree of a registered repository), `repo.ready`, `repo.enabled`, `repo.occupied`,
+`agent.resume`, `agent.probe`, `dispatch.skip`, `repo.discovered`, `repo.notready`, `repo.skipped` (a worktree or a copy of a registered repository), `repo.ready`, `repo.enabled`, `repo.occupied`,
 `repo.free`, `resource.acquire`, `resource.release`, `resource.wait`, `poll.change`, `poll.summary`, `ticket.thrash`,
 `intake.robotDraft`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass), and `crossAudit.queued` / `crossAudit.done` (independent cross-model audit lifecycle). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
 with `cxSource` on the launch. No line carries prompt text,

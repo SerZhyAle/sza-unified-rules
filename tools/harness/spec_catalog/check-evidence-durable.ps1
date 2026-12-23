@@ -68,7 +68,7 @@ if (-not (Test-Path -LiteralPath $specPath)) {
 $targets = @($specPath)
 $specDir = Join-Path (Split-Path -Parent $specPath) ([IO.Path]::GetFileNameWithoutExtension($specPath))
 if (Test-Path -LiteralPath $specDir) {
-    foreach ($f in (Get-FileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) {
+    foreach ($f in (Get-SzaFileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) {
         $targets += $f.FullName
     }
 }
@@ -105,7 +105,7 @@ foreach ($target in $targets) {
     # -Encoding UTF8: spec files are UTF-8 and carry Russian prose. Without it Windows
     # PowerShell decodes them as OEM and the offending line is echoed back as mojibake,
     # which defeats the point of naming the line the owner has to fix.
-    $lines = @(Get-FileDoTextLines -Path $target)
+    $lines = @(Get-SzaFileDoTextLines -Path $target)
     # §0 is verbatim captured material and is exempt (see header). Only the strategic
     # file carries a §0; phase files are scanned whole.
     $inSectionZero = $false

@@ -111,7 +111,7 @@ $raterName = "$([string](Get-PqValue $record 'name'))/$([string](Get-PqValue $re
 if ($Anchors) {
     if (-not [IO.File]::Exists($Anchors)) { Stop-Rate 2 "no anchors file at $Anchors" }
     $rows = $null
-    try { $rows = @(ConvertFrom-Json (Get-FileDoText -Path $Anchors)) } catch { Stop-Rate 2 "the anchors file is not JSON: $($_.Exception.Message)" }
+    try { $rows = @(ConvertFrom-Json (Get-SzaFileDoText -Path $Anchors)) } catch { Stop-Rate 2 "the anchors file is not JSON: $($_.Exception.Message)" }
     $agree = 0; $n = 0
     foreach ($row in $rows) {
         $n++

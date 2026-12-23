@@ -140,7 +140,7 @@ function ConvertTo-RlPublicState($S) {
 function Get-RlStampChannels {
     $stampPath = Join-Path $root '.sza-canon.json'
     if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { return @() }
-    try { $s = ConvertFrom-RlJson (Get-FileDoText -Path $stampPath) } catch { return @() }
+    try { $s = ConvertFrom-RlJson (Get-SzaFileDoText -Path $stampPath) } catch { return @() }
     return [string[]]@(@(Get-RlProp $s 'channels') | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
 }
 
@@ -148,7 +148,7 @@ function Find-RlWingetId {
     foreach ($folder in 'winget', 'publishing/winget', 'packaging/winget') {
         $p = Join-Path $root $folder
         if (-not (Test-Path -LiteralPath $p -PathType Container)) { continue }
-        foreach ($f in @(Get-FileDoChildFiles -Path $p -Filter '*.yaml' -Recurse | Select-Object -First 40)) {
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $p -Filter '*.yaml' -Recurse | Select-Object -First 40)) {
             $m = Select-String -LiteralPath $f.FullName -Pattern '^\s*PackageIdentifier:\s*([\w.\-]+)' | Select-Object -First 1
             if ($m) { return $m.Matches[0].Groups[1].Value }
         }
@@ -194,7 +194,7 @@ if ($Verb -ceq 'init') {
     }
     if ($DryRun) { $doc | ConvertTo-Json -Depth 10; exit 0 }
     try {
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-FileDoDirectory -Path $dir -Permanent }
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         Write-RlText -Path $files.Channels -Text (($doc | ConvertTo-Json -Depth 10) + "`n")
     } catch { Stop-Rl 1 "channels.json was not written: $($_.Exception.Message)" }
     Write-RlRenderOrStop
@@ -218,7 +218,7 @@ if ($Verb -ceq 'build') {
     if ($Artifact) {
         $full = if ([IO.Path]::IsPathRooted($Artifact)) { $Artifact } else { Join-Path $root $Artifact }
         $build.artifact = ConvertTo-RlRepoPath -RepoRoot $root -Path $Artifact
-        if (Test-Path -LiteralPath $full -PathType Leaf) { $build.sha256 = Get-FileDoSha256 -Path $full }
+        if (Test-Path -LiteralPath $full -PathType Leaf) { $build.sha256 = Get-SzaFileDoSha256 -Path $full }
     }
     if ($Note) { $build.note = $Note }
     try { Set-RlBuild -Dir $dir -Build $build } catch { Stop-Rl 1 "builds.json was not written: $($_.Exception.Message)" }

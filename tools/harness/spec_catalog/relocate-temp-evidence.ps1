@@ -59,7 +59,7 @@ $attachDir = Join-Path $repoRoot ($attachDirRel -replace '/', [IO.Path]::Directo
 $targets = @($specPath)
 $specDir = Join-Path $repoRoot ($specDirRel -replace '/', [IO.Path]::DirectorySeparatorChar)
 if (Test-Path -LiteralPath $specDir) {
-    foreach ($f in (Get-FileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) { $targets += $f.FullName }
+    foreach ($f in (Get-SzaFileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) { $targets += $f.FullName }
 }
 
 $moved = @{}
@@ -69,17 +69,17 @@ function Get-AttachmentFor([string]$SourceFull) {
     $name = [IO.Path]::GetFileName($SourceFull)
     $stem = [IO.Path]::GetFileNameWithoutExtension($name)
     $ext = [IO.Path]::GetExtension($name)
-    $sourceHash = Get-FileDoSha256 -Path $SourceFull -Upper
+    $sourceHash = Get-SzaFileDoSha256 -Path $SourceFull -Upper
     $n = 1
     $candidate = $name
     while ($true) {
         $candidateFull = Join-Path $attachDir $candidate
         if (-not (Test-Path -LiteralPath $candidateFull)) {
-            New-FileDoDirectory -Path $attachDir -Permanent
-            Copy-FileDoItem -Source $SourceFull -Destination $candidateFull -Permanent
+            New-SzaFileDoDirectory -Path $attachDir -Permanent
+            Copy-SzaFileDoItem -Source $SourceFull -Destination $candidateFull -Permanent
             break
         }
-        if ((Get-FileDoSha256 -Path $candidateFull -Upper) -eq $sourceHash) { break }
+        if ((Get-SzaFileDoSha256 -Path $candidateFull -Upper) -eq $sourceHash) { break }
         $n++
         $candidate = "$stem-$n$ext"
     }
@@ -88,7 +88,7 @@ function Get-AttachmentFor([string]$SourceFull) {
 }
 
 foreach ($target in $targets) {
-    $raw = Get-FileDoText -Path $target -PreserveEol
+    $raw = Get-SzaFileDoText -Path $target -PreserveEol
     $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = $raw -split '\r?\n'
     $changed = $false
@@ -107,7 +107,7 @@ foreach ($target in $targets) {
                 $sourceRel = "$tempRel/$($m.Groups['owner'].Value)/$rest"
                 $sourceFull = Join-Path $repoRoot ($sourceRel -replace '/', [IO.Path]::DirectorySeparatorChar)
                 if (-not (Test-Path -LiteralPath $sourceFull -PathType Leaf)) { return $m.Value }
-                $srcInfo = Get-FileDoFileInfo -Path $sourceFull
+                $srcInfo = Get-SzaFileDoFileInfo -Path $sourceFull
                 if (-not $srcInfo -or $srcInfo.SizeBytes -gt $maxBytes) { return $m.Value }
                 $dest = Get-AttachmentFor $sourceFull
                 Write-Host ("evidence: {0} -> {1}" -f $sourceRel, $dest)
@@ -116,7 +116,7 @@ foreach ($target in $targets) {
         if ($rewritten -ne $line) { $lines[$i] = $rewritten; $changed = $true }
     }
     if ($changed) {
-        Set-FileDoText -Path $target -Content ($lines -join $newline) -Replace
+        Set-SzaFileDoText -Path $target -Content ($lines -join $newline) -Replace
     }
 }
 

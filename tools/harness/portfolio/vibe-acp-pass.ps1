@@ -47,7 +47,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 $limitPattern = '(?i)budget exhausted|billing_|payment required|\b402\b|\b429\b|rate limit|usage limit|check your subscription|quota'
@@ -58,7 +58,7 @@ function Find-VibeAcp {
     $found = foreach ($root in @('.vscode', '.vscode-insiders')) {
         $ext = Join-Path $HOME "$root\extensions"
         if (Test-Path -LiteralPath $ext) {
-            Get-FileDoChildDirectories -Path $ext -Filter 'mistralai.mistral-vibe-code-*' |
+            Get-SzaFileDoChildDirectories -Path $ext -Filter 'mistralai.mistral-vibe-code-*' |
                 ForEach-Object { Join-Path $_ 'bin\vibe-acp.exe' } | Where-Object { Test-Path -LiteralPath $_ } |
                 Get-Item
         }

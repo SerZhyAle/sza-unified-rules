@@ -55,7 +55,7 @@ function Get-SubmissionProp([object]$Object, [string]$Name) {
 
 function Test-SignedStorePackage([string]$PackagePath) {
     # Rule 23(c): the packed archive must not carry a signature - the Store re-signs at certification.
-    return @(Get-FileDoZipEntry -Path $PackagePath | Where-Object { $_.Name -ieq 'AppxSignature.p7x' }).Count -gt 0
+    return @(Get-SzaFileDoZipEntry -Path $PackagePath | Where-Object { $_.Name -ieq 'AppxSignature.p7x' }).Count -gt 0
 }
 
 function Invoke-StorePreflight {
@@ -88,7 +88,7 @@ function Invoke-StorePreflight {
             Write-Output "$($Product): the product's identity file is missing; the channel reads the Store ID from it (rule 19)."
             return 1
         }
-        try { $identity = Get-FileDoText -Path $IdentityFile -PreserveEol | ConvertFrom-Json -ErrorAction Stop } catch {
+        try { $identity = Get-SzaFileDoText -Path $IdentityFile -PreserveEol | ConvertFrom-Json -ErrorAction Stop } catch {
             Set-StoreEvidence @{ mode = 'refused'; refusal = 'identity-file'; detail = 'the identity file does not parse' }
             Write-Output "$($Product): the identity file does not parse."
             return 1

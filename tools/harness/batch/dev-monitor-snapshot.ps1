@@ -37,7 +37,7 @@
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '_limit-hold.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 . (Get-SzaHarnessScript 'locks/agent-lock-domains.ps1')
@@ -72,7 +72,7 @@ function Get-DevMonitorRelativePath {
 
 function Read-DevMonitorJson {
     param([string]$Path)
-    try { return (Get-FileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop) }
+    try { return (Get-SzaFileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop) }
     catch { return $null }
 }
 
@@ -137,7 +137,7 @@ function Get-DevMonitorContextSignals {
     $dir = Join-Path $RepoRoot (Get-SzaPath 'contextSignalDir' -Relative)
     $out = @{}
     if (-not (Test-Path -LiteralPath $dir)) { return $out }
-    foreach ($file in @(Get-FileDoChildFiles -Path $dir -Filter '*.json')) {
+    foreach ($file in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
         $marker = Read-DevMonitorJson -Path $file.FullName
         if ($null -eq $marker) { continue }
         $id = $file.BaseName
@@ -192,14 +192,14 @@ function Get-DevMonitorTicketLastWrite {
     foreach ($specDir in $specDirs) {
         # Two passes on purpose: -Filter applies at every level of -Recurse, so one recursive call
         # filtered by the id prefix would miss INDEX.md and the phase files inside the folder.
-        foreach ($top in @(Get-FileDoChildItems -Path $specDir -Filter ($Id + '_*'))) {
-            if ($top.PSIsContainer) { $files += @(Get-FileDoChildFiles -Path $top.FullName -Recurse) }
+        foreach ($top in @(Get-SzaFileDoChildItems -Path $specDir -Filter ($Id + '_*'))) {
+            if ($top.PSIsContainer) { $files += @(Get-SzaFileDoChildFiles -Path $top.FullName -Recurse) }
             else { $files += $top }
         }
     }
     $scratch = Join-Path (Join-Path $RepoRoot (Get-SzaPath 'tempDir' -Relative)) $Id
     if (Test-Path -LiteralPath $scratch) {
-        $files += @(Get-FileDoChildFiles -Path $scratch -Recurse)
+        $files += @(Get-SzaFileDoChildFiles -Path $scratch -Recurse)
     }
     if ($files.Count -eq 0) { return $null }
     $newest = $files | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -218,7 +218,7 @@ function Get-DevMonitorTicketTitle {
         if ($journalRel) {
             $jp = Join-Path $RepoRoot $journalRel
             if (Test-Path -LiteralPath $jp) {
-                foreach ($line in @(Get-FileDoTextLines -Path $jp)) {
+                foreach ($line in @(Get-SzaFileDoTextLines -Path $jp)) {
                     if ($line -match '"id"\s*:\s*"' + [regex]::Escape($Id) + '"') {
                         $rec = $line | ConvertFrom-Json
                         if ($rec.name) { return [string]$rec.name }
@@ -239,7 +239,7 @@ function Get-DevMonitorTicketTitle {
         if ($qRel) {
             $qp = Join-Path $RepoRoot $qRel
             if (Test-Path -LiteralPath $qp) {
-                foreach ($line in @(Get-FileDoTextLines -Path $qp)) {
+                foreach ($line in @(Get-SzaFileDoTextLines -Path $qp)) {
                     if ($line -match [regex]::Escape($Id) + '_([a-z0-9][a-z0-9-]*)') {
                         return $Matches[1]
                     }
@@ -255,7 +255,7 @@ function Get-DevMonitorLeaseFiles {
     $dir = (Join-Path $RepoRoot (Get-SzaPath 'leasesDir' -Relative))
     $out = @()
     if (-not (Test-Path -LiteralPath $dir)) { return $out }
-    foreach ($f in @(Get-FileDoChildFiles -Path $dir -Filter '*.json' | Sort-Object Name)) {
+    foreach ($f in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' | Sort-Object Name)) {
         $lease = Read-DevMonitorJson -Path $f.FullName
         if ($null -eq $lease) { continue }
         $claimed = ConvertFrom-DevMonitorEpoch (Get-DevMonitorProp $lease 'claimedAt')
@@ -286,7 +286,7 @@ function Get-DevMonitorQueueTickets {
     try { $dirs += (Join-Path (Join-Path $RepoRoot (Get-SzaPath 'locksDir' -Relative)) ((Get-AgentLockLegacyName -Name $Domain).ToUpper() + '.QUEUE')) } catch { }
     foreach ($dir in $dirs) {
         if (-not (Test-Path -LiteralPath $dir)) { continue }
-        foreach ($file in @(Get-FileDoChildFiles -Path $dir -Filter '*.json')) {
+        foreach ($file in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
             $t = Read-DevMonitorJson -Path $file.FullName
             if ($null -eq $t) { continue }
             $enq = ConvertFrom-DevMonitorEpoch (Get-DevMonitorProp $t 'enqueuedAt')
@@ -348,7 +348,7 @@ function Get-DevMonitorInstances {
     $out = @()
     $runDir = (Join-Path $RepoRoot (Get-SzaPath 'queueRunsDir' -Relative))
     if (-not (Test-Path -LiteralPath $runDir)) { return $out }
-    foreach ($j in @(Get-FileDoChildFiles -Path $runDir -Filter 'runs-*.jsonl' | Sort-Object Name)) {
+    foreach ($j in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'runs-*.jsonl' | Sort-Object Name)) {
         $lines = @(Read-DevMonitorTailLines -Path $j.FullName)
         # Counts by regex, rows by parse: parsing three hundred rows to show five costs more than
         # the rest of the snapshot together.
@@ -427,7 +427,7 @@ function Get-DevMonitorStopFlags {
     $tempDir = (Join-Path $RepoRoot (Get-SzaPath 'tempDir' -Relative))
     if (-not (Test-Path -LiteralPath $tempDir)) { return $out }
     $stopFlag = Join-Path $RepoRoot (Get-SzaPath 'queueStopFile' -Relative)
-    foreach ($f in @(Get-FileDoChildFiles -Path (Split-Path $stopFlag -Parent) -Filter ((Split-Path $stopFlag -Leaf) + '*'))) {
+    foreach ($f in @(Get-SzaFileDoChildFiles -Path (Split-Path $stopFlag -Parent) -Filter ((Split-Path $stopFlag -Leaf) + '*'))) {
         $out += [pscustomobject][ordered]@{
             name             = $f.Name
             requestedMinutes = [math]::Round(((Get-Date) - $f.LastWriteTime).TotalMinutes, 1)
@@ -483,7 +483,7 @@ function Get-DevMonitorNextUp {
     $path = (Join-Path $RepoRoot (Get-SzaPath 'releaseQueue' -Relative))
     if (-not (Test-Path -LiteralPath $path)) { return $result }
     $lines = @()
-    try { $lines = @(Get-FileDoTextLines -Path $path) } catch { return $result }
+    try { $lines = @(Get-SzaFileDoTextLines -Path $path) } catch { return $result }
     $package = $null
     foreach ($line in $lines) {
         if ($line -match '^current-next-release:\s*(\S+)') { $package = $Matches[1]; break }

@@ -14,7 +14,7 @@
 #   Invoke-PqSlotYieldWait    bounded one-shot give-way wait (at most 15 s) that wakes early when the slot is taken or stopped.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Get-FileDoTextLines)) {
+if (-not (Test-SzaFunction Get-SzaFileDoTextLines)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
 $script:PqSlotWaitPollSeconds = 5
@@ -79,7 +79,7 @@ function Get-PqProviderWaiters {
     $runDir = Join-Path (Get-PqRoot) 'run'
     if (-not [IO.Directory]::Exists($runDir)) { return @() }
     $waiters = [Collections.Generic.List[object]]::new()
-    foreach ($wf in @(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
+    foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
         $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
         if ($fn -cnotmatch '^worker-(\d+)$') { continue }
         $slot = [int]$Matches[1]

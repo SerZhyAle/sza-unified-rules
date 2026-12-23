@@ -65,7 +65,7 @@ function Test-Ignored([string] $Path) {
 $outPath = [IO.Path]::GetFullPath($Output, (Get-Location).Path)
 if (-not (Test-Path -LiteralPath $outPath -PathType Leaf)) { Write-Error "save-reports: no such file: $outPath" -ErrorAction Continue; exit 2 }
 try {
-    $rawJson = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $outPath -PreserveEol } else { Get-Content -LiteralPath $outPath -Raw }
+    $rawJson = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $outPath -PreserveEol } else { Get-Content -LiteralPath $outPath -Raw }
     $json = $rawJson | ConvertFrom-Json -Depth 100
 }
 catch { Write-Error "save-reports: $outPath is not JSON: $($_.Exception.Message)" -ErrorAction Continue; exit 2 }
@@ -96,12 +96,12 @@ foreach ($i in $items) {
     if ($why) { $refused++; "save-reports: REFUSED $($i.what): $why - $full"; continue }
     if ((Test-Path -LiteralPath $full) -and -not $Force) { "save-reports: kept   $($i.what): exists, -Force replaces it - $full"; continue }
     $parentDir = Split-Path $full -Parent
-    if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $parentDir -Permanent }
+    if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $parentDir -Permanent }
     else { [IO.Directory]::CreateDirectory($parentDir) | Out-Null }
-    if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $full -Content ([string] $i.text) -Replace }
+    if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $full -Content ([string] $i.text) -Replace }
     else { [IO.File]::WriteAllText($full, [string] $i.text, $enc) }
     $written++
-    $writtenBytes = if (Test-Path -LiteralPath 'function:Get-FileDoFileInfo') { (Get-FileDoFileInfo -Path $full).SizeBytes } else { (Get-Item -LiteralPath $full).Length }
+    $writtenBytes = if (Test-Path -LiteralPath 'function:Get-SzaFileDoFileInfo') { (Get-SzaFileDoFileInfo -Path $full).SizeBytes } else { (Get-Item -LiteralPath $full).Length }
     'save-reports: wrote  {0}: {1} bytes - {2}' -f $i.what, $writtenBytes, $full
 }
 "save-reports: $written written, $refused refused, $($items.Count) in the result"

@@ -25,19 +25,19 @@ $script:HasFileDoCli = [IO.File]::Exists($fdCli)
 if ($script:HasFileDoCli) { . $fdCli }
 
 function Ensure-SmokeDir([string]$Path) {
-    if ($script:HasFileDoCli) { New-FileDoDirectory -Path $Path -Permanent }
+    if ($script:HasFileDoCli) { New-SzaFileDoDirectory -Path $Path -Permanent }
     else { $null = New-Item -ItemType Directory -Force -Path $Path }
 }
 function Write-SmokeUtf8([string]$Path, [string]$Text) {
-    if ($script:HasFileDoCli) { Set-FileDoText -Path $Path -Content $Text -Replace }
+    if ($script:HasFileDoCli) { Set-SzaFileDoText -Path $Path -Content $Text -Replace }
     else { [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false)) }
 }
 function Read-SmokeUtf8([string]$Path) {
-    if ($script:HasFileDoCli) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    if ($script:HasFileDoCli) { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
     return (Get-Content -LiteralPath $Path -Raw -Encoding utf8)
 }
 function Remove-SmokePath([string]$Path) {
-    if ($script:HasFileDoCli) { Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors }
+    if ($script:HasFileDoCli) { Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors }
     else { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue }
 }
 $pwshExe = (Get-Process -Id $PID).Path
@@ -205,6 +205,21 @@ Invoke-Case 'grep PresentationFramework allowed' 'guard-host-gui.ps1' (Bash-Payl
 Invoke-Case 'cp of selftest script allowed'     'guard-host-gui.ps1' (Bash-Payload 'cp temp/FILEDO-0776/run-selftests.ps1 temp/FILEDO-0776/copy.txt') 0
 Invoke-Case 'python naming temp script allowed' 'guard-host-gui.ps1' (Bash-Payload 'python -c "open(''temp/FILEDO-0776/run-selftests.ps1'')"') 0
 Invoke-Case 'rm of temp selftest script allowed' 'guard-host-gui.ps1' (Bash-Payload 'rm -f temp/FILEDO-0776/run-selftests.ps1') 0
+
+# CANONR-0806: a console .ps1 self-test and a here-string that is only written are not GUI runs.
+$psDir = Join-Path $repoRoot 'temp/CANONR-0806/smoke'
+[void](New-Item -ItemType Directory -Force -Path $psDir)
+Set-Content -LiteralPath (Join-Path $psDir 'console.ps1') -Value @('param([switch]$SelfTest)', '$sample = @(''Start-Process pwsh -Verb RunAs'')', 'Write-Output $sample')
+Set-Content -LiteralPath (Join-Path $psDir 'window.ps1') -Value @('param([switch]$SelfTest)', 'Add-Type -AssemblyName System.Windows.Forms')
+Set-Content -LiteralPath (Join-Path $psDir 'launcher.ps1') -Value @('param([switch]$SelfTest)', 'Start-Process .\App.exe')
+function Ps-Payload([string]$command) { return (@{ cwd = $psDir; tool_input = @{ command = $command } } | ConvertTo-Json -Compress) }
+$written = "`$t = @'`npwsh -File x.ps1 -SelfTest`n'@`nAdd-Content notes.md `$t"
+$executed = "`$t = @'`n.\App.exe --selftest`n'@`nSet-Content a.txt `$t; iex `$t"
+Invoke-Case 'console ps1 -SelfTest allowed'     'guard-host-gui.ps1' (Ps-Payload 'pwsh -NoProfile -File console.ps1 -SelfTest') 0
+Invoke-Case 'WinForms ps1 -SelfTest refused'    'guard-host-gui.ps1' (Ps-Payload 'pwsh -NoProfile -File window.ps1 -SelfTest') 2
+Invoke-Case 'launcher ps1 -SelfTest refused'    'guard-host-gui.ps1' (Ps-Payload '.\launcher.ps1 -SelfTest') 2
+Invoke-Case 'written here-string allowed'       'guard-host-gui.ps1' (Ps-Payload $written) 0
+Invoke-Case 'executed here-string refused'      'guard-host-gui.ps1' (Ps-Payload $executed) 2
 
 Write-Host '--- guard-fire-and-forget (canon AI_USAGE.md section 1) ---'
 # The allow cases carry the weight: a long job MUST still be able to background itself, or the guard

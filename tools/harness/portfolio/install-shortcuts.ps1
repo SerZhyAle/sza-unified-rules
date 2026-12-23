@@ -119,7 +119,7 @@ $keys = [Collections.Generic.List[string]]::new()
 $registryFile = Join-Path $portfolioRoot 'repos.json'
 if ([IO.File]::Exists($registryFile)) {
     try {
-        $reg = ConvertFrom-Json -InputObject (Get-FileDoText -Path $registryFile) -DateKind String
+        $reg = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $registryFile) -DateKind String
         foreach ($r in @($reg.repos)) {
             $k = [string]$r.key
             $on = $null -ne $r.PSObject.Properties['enabled'] -and $r.enabled -eq $true
@@ -184,7 +184,7 @@ foreach ($folder in $folders) {
         if ($Remove) {
             if (-not $exists) { continue }
             if ($DryRun) { "would remove $($s.Name).lnk ($($folder.Label))" }
-            else { Remove-FileDoItem -Path $lnk -Permanent; "removed      $($s.Name).lnk ($($folder.Label))" }
+            else { Remove-SzaFileDoItem -Path $lnk -Permanent; "removed      $($s.Name).lnk ($($folder.Label))" }
             $counts.removed++
             continue
         }
@@ -221,14 +221,14 @@ foreach ($folder in $folders) {
     # Ours that no longer belong: the former name of the projects shortcut, and a PQ Tickets one whose repository is gone.
     # On -Remove every PQ Tickets shortcut of ours goes, registered or not.
     $current = @($set | ForEach-Object { $_.Name })
-    $candidates = @('PQ Queue') + @(Get-FileDoChildFiles -Path $dir0 -Filter 'PQ Tickets *.lnk' |
+    $candidates = @('PQ Queue') + @(Get-SzaFileDoChildFiles -Path $dir0 -Filter 'PQ Tickets *.lnk' |
             ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
     foreach ($name in ($candidates | Sort-Object -Unique)) {
         if (-not $Remove -and $current -contains $name) { continue }
         $lnk = Join-Path $dir0 ($name + '.lnk')
         if (-not [IO.File]::Exists($lnk) -or -not (Test-Ours $lnk)) { continue }
         if ($DryRun) { "would remove $name.lnk ($($folder.Label)) - no longer part of the set" }
-        else { Remove-FileDoItem -Path $lnk -Permanent; "removed      $name.lnk ($($folder.Label)) - no longer part of the set" }
+        else { Remove-SzaFileDoItem -Path $lnk -Permanent; "removed      $name.lnk ($($folder.Label)) - no longer part of the set" }
         $counts.removed++
     }
 

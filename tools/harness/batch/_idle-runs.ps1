@@ -17,7 +17,7 @@
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-if (-not (Test-SzaFunction Set-FileDoText)) {
+if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -117,7 +117,7 @@ function Get-IdleRunSpecHash {
     if ([string]::IsNullOrWhiteSpace($SpecPath)) { return '' }
     try {
         if (-not [IO.File]::Exists($SpecPath)) { return '' }
-        $raw = Get-FileDoText -Path $SpecPath -NormalizeEol
+        $raw = Get-SzaFileDoText -Path $SpecPath -NormalizeEol
         $lines = $raw.Split("`n")
         $kept = New-Object System.Collections.Generic.List[string]
         foreach ($line in $lines) {
@@ -171,7 +171,7 @@ function Get-IdleRunMap {
 
     $policy = Get-IdleRunPolicy
     $byId = @{}
-    foreach ($file in (Get-FileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl')) {
+    foreach ($file in (Get-SzaFileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl')) {
         $stream = $null
         $reader = $null
         $text = $null

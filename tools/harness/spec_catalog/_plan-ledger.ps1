@@ -14,7 +14,7 @@
 # `block` numbers a shipment of the whole project, newest highest, so two shipments of one package number stay two.
 # The ready and the shipped view are rendered from these fields. The two files that held them before are read once
 
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 # (and again whenever an older tool rewrites one) and never written.
@@ -373,14 +373,14 @@ function Test-LegacyPlanImported {
     if (-not (Test-Path -LiteralPath $script:ReleaseReadyPath) -and -not (Test-Path -LiteralPath $script:ReleaseQueueDonePath)) { return $true }
     $stamp = Get-LegacyPlanStampPath
     if (-not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $false }
-    return ((Get-FileDoText -Path $stamp).Trim() -ceq (Get-LegacyPlanFingerprint))
+    return ((Get-SzaFileDoText -Path $stamp).Trim() -ceq (Get-LegacyPlanFingerprint))
 }
 
 function Set-LegacyPlanImported {
     $stamp = Get-LegacyPlanStampPath
     $dir = Split-Path -Parent $stamp
-    if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
-    Set-FileDoText -Path $stamp -Content (Get-LegacyPlanFingerprint) -Replace
+    if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    Set-SzaFileDoText -Path $stamp -Content (Get-LegacyPlanFingerprint) -Replace
 }
 
 function Get-QueueIdSet {
@@ -440,7 +440,7 @@ function Move-SplitPartsAboveParent {
         $file = & $field $ById[$parent] 'file'
         if ($file) {
             $path = Resolve-SpecPath $file
-            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $spec = Get-FileDoText -Path $path }
+            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $spec = Get-SzaFileDoText -Path $path }
         }
         $note = & $field $ById[$parent] 'statusNote'
         $named = @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $parent)

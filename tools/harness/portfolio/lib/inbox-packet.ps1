@@ -34,7 +34,7 @@
 # (a one-entry files[] becomes its single element, an empty fileNames [] becomes $null), and a manifest
 # full of arrays must be checked as it was parsed.
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 $script:InboxManifestName = 'manifest.json'
 # \z, never $: in .NET a bare $ also matches before a final line feed, so 'fms-a' + LF would pass as a project key.
@@ -296,7 +296,7 @@ function Test-InboxPacketManifest {
 function Get-InboxFileSha256 {
     param([Parameter(Mandatory)][string]$Path)
     if (-not [IO.File]::Exists($Path)) { return $null }
-    try { return (Get-FileDoSha256 -Path $Path) }
+    try { return (Get-SzaFileDoSha256 -Path $Path) }
     catch {
         $msg = $_.Exception.Message
         if ($msg -match 'exit 12|permission|access denied') { throw [UnauthorizedAccessException]::new($msg) }
@@ -362,7 +362,7 @@ function Test-InboxPacketFolder {
             $errors.Add((New-InboxProblem 'FileEntryInvalid' "files[$entryName]" 'the name appears twice in files[]'))
             continue
         }
-        $info = Get-FileDoFileInfo -Path $file
+        $info = Get-SzaFileDoFileInfo -Path $file
         if ($null -eq $info) {
             $errors.Add((New-InboxProblem 'FileMissing' "files[$entryName]" "the payload file '$entryName' is not in the folder"))
             continue
@@ -381,7 +381,7 @@ function Test-InboxPacketFolder {
         }
     }
 
-    foreach ($found in (@(Get-FileDoChildFiles -Path $Path -IncludeHidden) | ForEach-Object { $_.Name })) {
+    foreach ($found in (@(Get-SzaFileDoChildFiles -Path $Path -IncludeHidden) | ForEach-Object { $_.Name })) {
         if ([string]::Equals($found, $script:InboxManifestName, [StringComparison]::OrdinalIgnoreCase)) { continue }
         if (-not $names.Contains($found)) {
             $errors.Add((New-InboxProblem 'UnexpectedFile' $found "the folder holds '$found', which files[] does not list"))
@@ -415,13 +415,13 @@ function Write-InboxPacketManifest {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
     $temp = "$Path.tmp"
     $dir = Split-Path -Parent $Path
-    if (-not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
+    if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     try {
-        Set-FileDoText -Path $temp -Content $json -Replace
+        Set-SzaFileDoText -Path $temp -Content $json -Replace
         [IO.File]::Move($temp, $Path, $true)
     }
     catch {
-        if ([IO.File]::Exists($temp)) { try { Remove-FileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
         throw "InboxManifestWriteFailed: $($_.Exception.Message)"
     }
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()

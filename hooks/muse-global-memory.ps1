@@ -25,7 +25,7 @@ try {
     if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { exit 0 }
     $indexText = if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
-        Get-FileDoText -Path $index -PreserveEol
+        Get-SzaFileDoText -Path $index -PreserveEol
     } else { Get-Content -LiteralPath $index -Raw -Encoding utf8 }
     $lines = @($indexText.TrimEnd() -split "\r?\n")
     if (-not ($lines -join '').Trim()) { exit 0 }

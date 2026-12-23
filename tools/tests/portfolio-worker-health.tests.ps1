@@ -130,7 +130,7 @@ $state = Join-Path $dir 'stub-state.txt'
 $n = if (Test-Path $state) { [int](Get-Content $state) } else { 0 }
 $n++
 Set-Content $state $n
-Add-Content (Join-Path $dir 'stub-args.txt') "$Verb|$($Rest -join ' ')|$env:SZA_PQ_SUPERVISED"
+Add-Content (Join-Path $dir 'stub-args.txt') "$Verb|$($Rest -join ' ')|$env:SZA_PQ_SUPERVISED|$env:SZA_PQ_RESTARTED"
 $until = [int]$env:STUB_RESTARTS
 if ($n -le $until) { exit 75 }
 exit ([int]$env:STUB_FINAL)
@@ -140,7 +140,8 @@ exit ([int]$env:STUB_FINAL)
     if ($rc -ne 3) { throw "Expected the final child code 3, got '$rc'" }
     if ([int](Get-Content $stubState) -ne 3) { throw "Expected 3 launches (2 restarts, then the final code), got $(Get-Content $stubState)" }
     $lines = @(Get-Content $stubArgs)
-    if ($lines.Count -ne 3 -or @($lines | Where-Object { $_ -ne 'start|-Repo fms-a|1' }).Count -gt 0) { throw "Arguments or the supervised mark were not passed through: $($lines -join ' / ')" }
+    $want = @('start|-Repo fms-a|1|', 'start|-Repo fms-a|1|1', 'start|-Repo fms-a|1|1')
+    if (($lines -join ' / ') -cne ($want -join ' / ')) { throw "Arguments, the supervised mark or the restart mark are wrong: $($lines -join ' / ')" }
     # A stop (child exit 0) is not a restart: one launch, code 0
     Remove-Item $stubState, $stubArgs -Force
     $env:STUB_RESTARTS = '0'; $env:STUB_FINAL = '0'
@@ -209,7 +210,24 @@ exit ([int]$env:STUB_FINAL)
     if ($again8 -match 'is stopped') { throw 'the notice was printed again for an unchanged stopped repository' }
     Write-Host " PASS" -ForegroundColor Green
 
-    Write-Host "`nAll 8 worker health test cases PASSED cleanly." -ForegroundColor Green
+    # Case 9 (CANONR-0803): the STOP block of Start-PqLoop, run on its own: an automatic restart keeps the file, the
+    # owner's start clears it
+    Write-Host "Case 9: a code-change restart never clears STOP..." -NoNewline
+    $guard9 = @($startFn8[0].FindAll({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -match 'restarted.*stopPath' }, $true))
+    if ($guard9.Count -ne 1) { throw "loop.ps1: expected one guarded STOP clear in Start-PqLoop, found $($guard9.Count)" }
+    $stop9 = Join-Path $scratch 'STOP'
+    $root = Join-Path $scratch 'case9'
+    foreach ($case9 in @(@{ restarted = $true; kept = $true }, @{ restarted = $false; kept = $false })) {
+        [IO.File]::WriteAllText($stop9, '{"level":"pass"}')
+        $stopPath = $stop9
+        $restarted = $case9.restarted
+        $null = (& ([scriptblock]::Create($guard9[0].Extent.Text)) 6>&1)
+        if ([IO.File]::Exists($stop9) -ne $case9.kept) { throw "restarted=$($case9.restarted): STOP present is $([IO.File]::Exists($stop9)), expected $($case9.kept)" }
+    }
+    if ($loopText -notmatch '\$newestCodeTime -gt \$codeStartTime -and -not \[IO\.File\]::Exists\(\$stopPath\)') { throw 'loop.ps1: a pending STOP must win over the code-change restart' }
+    Write-Host " PASS" -ForegroundColor Green
+
+    Write-Host "`nAll 9 worker health test cases PASSED cleanly." -ForegroundColor Green
     exit 0
 }
 finally {

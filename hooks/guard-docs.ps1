@@ -59,7 +59,7 @@ try {
         if (-not [IO.File]::Exists($journal)) { continue }
         $journalLines = if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
-            Get-FileDoTextLines -Path $journal
+            Get-SzaFileDoTextLines -Path $journal
         } else { [IO.File]::ReadLines($journal) }
         foreach ($line in $journalLines) {
             if (-not $line.Trim()) { continue }

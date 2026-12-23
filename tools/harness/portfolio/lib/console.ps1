@@ -16,7 +16,7 @@
 #   New-PqPassFollower / Step-PqPassFollower
 #                                            the same live view inside the worker window (see the block above them).
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Format-PqTranscriptRecord([string]$Line) {
     $out = [Collections.Generic.List[string]]::new()
@@ -151,7 +151,7 @@ function Find-PqCodexRollout {
     foreach ($d in $days) {
         $dir = Join-Path $base $d
         if (-not [IO.Directory]::Exists($dir)) { continue }
-        foreach ($fi in @(Get-FileDoChildFiles -Path $dir -Filter 'rollout-*.jsonl' -IncludeHidden)) {
+        foreach ($fi in @(Get-SzaFileDoChildFiles -Path $dir -Filter 'rollout-*.jsonl' -IncludeHidden)) {
             if ($fi.CreationTimeUtc -lt $sinceUtc.AddSeconds(-15)) { continue }
             try {
                 $stream = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
@@ -233,7 +233,7 @@ function Find-PqAgyTranscript {
     $normRoot = ([IO.Path]::GetFullPath($RepoPath)).Replace('\', '/').TrimEnd('/')
     $rootPattern = [regex]::Escape($normRoot) + '(?![\w-])'
     $found = [Collections.Generic.List[object]]::new()
-    foreach ($dir in @(Get-FileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
+    foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated\logs\transcript_full.jsonl'
         if (-not [IO.File]::Exists($file)) { continue }
         $fi = [IO.FileInfo]::new($file)

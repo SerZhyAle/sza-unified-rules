@@ -76,7 +76,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'lib\inbox-ingest.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 try { $root = Resolve-InboxSpoolRoot $InboxRoot }
 catch {
@@ -126,7 +126,7 @@ try {
         try {
             $publish = Join-Path $PSScriptRoot 'publish-projects.ps1'
             if ([IO.File]::Exists($publish)) {
-                $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+                $selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
                 $selfExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
                 $null = & $selfExe -NoProfile -File $publish -InboxRoot $root 2>&1
             }

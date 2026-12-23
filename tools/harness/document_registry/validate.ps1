@@ -56,12 +56,12 @@ $Script:ScriptExtensions = @('.ps1', '.py', '.sh', '.cmd', '.bat', '.js', '.mjs'
 function Get-Matches {
     param([string] $Pattern)
     $fullPattern = Join-Path $RepoRoot ($Pattern -replace '/', [IO.Path]::DirectorySeparatorChar)
-    @(Get-FileDoPatternFiles -Pattern $fullPattern)
+    @(Get-SzaFileDoPatternFiles -Pattern $fullPattern)
 }
 
 function Get-PagePermalink {
     param([string] $Path)
-    $head = try { @(Get-FileDoTextLines -Path $Path -Head 12) } catch { @() }
+    $head = try { @(Get-SzaFileDoTextLines -Path $Path -Head 12) } catch { @() }
     if ($head.Count -eq 0) { return $null }
     foreach ($line in $head) {
         if ($line -match '^\s*permalink:\s*(\S+)\s*$') { return $Matches[1].Trim("'", '"') }
@@ -99,7 +99,7 @@ function Read-Registry {
     param([string] $Path, [string] $Label, $Errors)
     $records = [System.Collections.Generic.List[object]]::new()
     $lineNumber = 0
-    foreach ($line in @(Get-FileDoTextLines -Path $Path)) {
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $Path)) {
         $lineNumber++
         if (-not $line.Trim()) { continue }
         try {

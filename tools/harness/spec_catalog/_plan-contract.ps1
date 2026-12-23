@@ -6,7 +6,7 @@
 
 . (Join-Path $PSScriptRoot '_research-items.ps1')
 . (Join-Path $PSScriptRoot 'lib\complexity-grade.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
@@ -32,12 +32,12 @@ function Test-PlanFolderContract {
     )
     foreach ($folder in @($Folders)) {
         if ([string]::IsNullOrWhiteSpace($folder) -or -not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
-        $files = @(Get-FileDoChildFiles -Path $folder | Where-Object {
+        $files = @(Get-SzaFileDoChildFiles -Path $folder | Where-Object {
             $_.Name -imatch '^(?:PHASE_.*\.md|INDEX\.md)$'
         })
         foreach ($f in $files) {
             if ($f.Length -le 0) { continue }
-            $text = Get-FileDoText -Path $f.FullName
+            $text = Get-SzaFileDoText -Path $f.FullName
             if (-not [string]::IsNullOrWhiteSpace($text)) {
                 return [pscustomobject]@{ Found = $true; Reason = ("tactical plan file '{0}'" -f $f.Name) }
             }
