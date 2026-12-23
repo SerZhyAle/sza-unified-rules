@@ -33,3 +33,14 @@ A ticket does not close while a question is neither.
 ### 3.3 Owner inputs (Approval gate)
 
 - **Related tickets:** none
+
+## Release note
+
+<!-- What this change tells the documentation of the next release. No visible change: None - <reason> -->
+
+- **Surfaces:** <help-map ids, page names, listing fields>
+- **For the user:** <one task-first sentence>
+- **How it works:** <what a user sees and does, order of steps, defaults>
+- **Limits:** <what it does not do, edition or platform differences>
+- **Now false:** <sentences, pictures or claims this change made wrong, with the file; or nothing>
+- **Picture:** <how to bring the window to the state worth showing, demo content, scene name>

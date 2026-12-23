@@ -96,6 +96,33 @@ function Assert-Case([string]$label, [string]$pattern, [string]$payload, [string
     }
 }
 
+# ------------------------------------------------------------------ guard-docs: a script pre-filter
+if (-not (Get-RegisteredCommand 'prefilter-docs.sh')) { Cannot-Verify 'no PreToolUse registration invokes prefilter-docs.sh' }
+$docsRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-docs-pf-' + [guid]::NewGuid().ToString('N'))
+try {
+    $null = New-Item -ItemType Directory -Force -Path $docsRepo
+    [System.IO.File]::WriteAllText((Join-Path $docsRepo '.sza-profile.json'), "{`n  `"publishedDocs`": {`n    `"paths`": [`"site/`", `"README*.md`"],`n    `"scripts`": [`"tools/shot.ps1`"]`n  }`n}`n")
+    $env:SZA_DOCS_PWSH = 'echo STARTED'
+    $env:CLAUDE_PROJECT_DIR = $docsRepo
+    $sh = (Join-Path $hooksDir 'prefilter-docs.sh').Replace('\', '/')
+    foreach ($c in @(
+            @('docs: edit of a listed path', @{ file_path = (Join-Path $docsRepo 'site\a.html') }, 'match'),
+            @('docs: wildcard entry', @{ file_path = (Join-Path $docsRepo 'README.ru.md') }, 'match'),
+            @('docs: listed script run', @{ command = 'pwsh -File tools\shot.ps1' }, 'match'),
+            @('docs: edit outside the paths', @{ file_path = (Join-Path $docsRepo 'src\a.cs') }, 'nomatch'),
+            @('docs: ordinary command', @{ command = 'git status' }, 'nomatch'))) {
+        $script:cases++
+        $out = (@{ tool_name = 'Edit'; tool_input = $c[1] } | ConvertTo-Json -Compress) | & $bash $sh 2>&1
+        $actual = if (($out -join ' ') -match 'STARTED') { 'match' } else { 'nomatch' }
+        if ($actual -eq $c[2]) { Write-Host ("PASS  {0,-52} {1}" -f $c[0], $actual) }
+        else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $c[0], $c[2], $actual); $script:failures++ }
+    }
+}
+finally {
+    Remove-Item Env:SZA_DOCS_PWSH, Env:CLAUDE_PROJECT_DIR -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $docsRepo -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # ------------------------------------------------------------------ the Bash guard: match => the hook runs
 
 $bashCmd = Get-RegisteredCommand 'guard-bash.ps1'

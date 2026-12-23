@@ -174,7 +174,7 @@ function Invoke-SpecNextRankProjection {
         $rid = [string]$r.id
         if ($skipCache.Contains($rid)) {
             $cachedReason = [string]$skipCache[$rid].reason
-            if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*') {
+            if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'stage-*') {
                 $skipCacheOverriddenIds.Add($rid)
             } else {
                 $skipCachedIds.Add($rid)
@@ -198,6 +198,7 @@ function Invoke-SpecNextRankProjection {
     }
 
     # 5. Walk down the live ranked list.
+    $releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
     $autoSkipped = New-Object System.Collections.Generic.List[object]
     $malformed = New-Object System.Collections.Generic.List[string]
     $selected = $null
@@ -239,7 +240,7 @@ function Invoke-SpecNextRankProjection {
                     $specText = Read-AutoSkipSpecText -Path $specPath
                     if ($null -eq $specText) { $verdictMalformed = $true }
                     else {
-                        $v = Get-SpecAutoSkip -Record $cand -SpecText $specText -SelfId $cid -Catalog $autoSkipCatalog
+                        $v = Get-SpecAutoSkip -Record $cand -SpecText $specText -SelfId $cid -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState
                         $verdictReason = $v.AutoSkip
                         $verdictDetail = $v.AutoSkipReason
                     }
@@ -299,6 +300,12 @@ function Invoke-SpecNextRankProjection {
                 if ($portfolioRank.Count -gt 0) { "$($portfolioOrder.file) (the line order of the $($portfolioOrder.key): rows); then " } else { '' }
             ), (Get-SzaPath 'releaseQueue' -Relative))
         current_release           = $null
+        release_prep              = [PSCustomObject]@{
+            open          = [bool]$releasePrepState.open
+            phase         = $releasePrepState.phase
+            freeze_active = [bool]$releasePrepState.freezeActive
+            warning       = $releasePrepState.warning
+        }
         ranked                    = $rankedOut.ToArray()
         skip_cache                = $skipCacheOut
         skip_cached_ids           = $skipCachedIds.ToArray()

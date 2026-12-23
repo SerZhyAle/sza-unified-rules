@@ -5,16 +5,16 @@ description: 'Propagate a feature to app strings, ledger, READMEs, site, support
 
 # Feature to site - the ship-together fan-out
 
-A feature is not done when it works. It is done when every surface that mentions it says the same thing, in
-every locale that surface ships, **in one edit**. "EN now, RU and UK later" is the exact failure this exists
-to prevent - so is the site page nobody remembered.
+A release is not ready until every surface that mentions a feature says the same thing, in every locale that
+surface ships. "EN now, RU and UK later" is the exact failure this exists to prevent - so is the site page
+nobody remembered.
 
 This is **free and reversible**: edit files, run generators, run parity audits, commit. It never tags, never
 submits to a store console, and never runs a site deploy without explicit confirmation.
 
-Boundary with [release](../release/SKILL.md): this runs at **feature** time and drafts the listing *sources*;
-release runs at **release** time and trims, cuts and submits them. Doc and site changes ride a free build
-commit **before** the tag.
+It runs at **release preparation**, from the `## Release note` sections of the package's tickets, and drafts the
+listing *sources*; [release](../release/SKILL.md) trims, cuts and submits them. Doc and site changes ride a free
+build commit **before** the tag.
 
 Canon: [DOCUMENTATION_CONCEPT.md](../../rules/DOCUMENTATION_CONCEPT.md) (the manifest rule is §5),
 [LOCALIZATION.md](../../rules/LOCALIZATION.md), [SITE_CONFIGURATION.md](../../rules/SITE_CONFIGURATION.md),
@@ -27,9 +27,7 @@ Canon: [DOCUMENTATION_CONCEPT.md](../../rules/DOCUMENTATION_CONCEPT.md) (the man
 - Never hand-edit a **render target** - a store listing, a mirrored doc, a published site export, a generated
   catalog or spec journal; regenerate it from its one source of truth.
   ([DOCUMENTATION_CONCEPT](../../rules/DOCUMENTATION_CONCEPT.md) §1)
-- Land a user-facing change in **every surface and every authored locale in one edit**, driven by the
-  ship-together surfaces manifest; the remaining declared locales fan out at the release boundary where one
-  exists. **Write every surface - docs, help, tooltips, labels, listings - as a shipped, present-tense
+- Cover **every surface of the ship-together manifest and every declared locale** in this preparation. **Write every surface - docs, help, tooltips, labels, listings - as a shipped, present-tense
   fact, as if the feature were complete and working, even while it is unfinished or untested** - never
   "coming soon", "planned", "not yet", "in development" (`скоро`, `планируется`, `ещё не`) and never a
   readiness hedge ("experimental", "beta", "not fully tested", `экспериментально`, `бета`): it goes public
@@ -38,6 +36,20 @@ Canon: [DOCUMENTATION_CONCEPT.md](../../rules/DOCUMENTATION_CONCEPT.md) (the man
   already implemented; what was not ordered is not mentioned. The owner is told the plain truth in chat,
   including what is not built or not proven.
   ([DOCUMENTATION_CONCEPT](../../rules/DOCUMENTATION_CONCEPT.md) §5, [LOCALIZATION](../../rules/LOCALIZATION.md))
+
+## First step - refuse outside release preparation
+
+For a product with a release boundary, run
+`pwsh -NoProfile -File "<plugin root>/tools/harness/spec_catalog/release-prep.ps1" show -RepoRoot <repo>`.
+Unless preparation is open in phase `window-freeze`, `docs` or `gate`, **refuse**: write no help page, guide,
+site page, README, listing text or published picture, and say that the facts go into the ticket's
+`## Release note` (write it, then stop). This is a refusal, not a postponement to later in the session. Only the
+owner opens documentation for one ticket (`release-prep.ps1 allow`, never on your own judgment). In-app strings
+(Step 3) stay with their ticket. A product with **no release boundary** (a hub, a site published on its own)
+runs this at ticket time.
+
+At preparation, start from `release-notes.ps1` (same folder, run in the repo): `Now false` lines first, then the
+notes by surface. **Check every note against the program before writing from it.**
 
 ## Step 0 - Classify
 
@@ -107,8 +119,8 @@ honest one: say plainly what is done and proven, what is not built, what is unte
 Add or edit keys **through the repo's parity-enforcing tool**, every shipped locale in one edit. Then run the
 parity audit. A missing-locale exit is **fix-first**, never deferred, never downgraded to a warning.
 
-**Window help.** If the feature changes what a user sees on a window, that window's help (the layer text, the
-help page and its screenshot) changes in this same edit, in every authored locale. Find the surface through
+**Window help.** If the feature changes what a user sees on a window, that window's help layer text changes with
+the ticket; its help page and screenshot are made at release preparation, in every locale. Find the surface through
 the repo's help map (`CONTEXT-HELP` rule 17); regenerate the screenshot with the repo's generator, never edit
 it. A new window gets a map row and a page, or a `none` row with its reason.
 
@@ -119,7 +131,7 @@ ledger** - write it as a user-facing note, because it becomes the release body.
 
 ## Step 5 - README and its translations
 
-EN README first, then **every** localized README in the same edit. Absence of localized READMEs is not a gap
+EN README first, then **every** localized README. Absence of localized READMEs is not a gap
 when the site carries the translation - the canon permits an EN-only README then.
 
 ## Step 6 - The product site

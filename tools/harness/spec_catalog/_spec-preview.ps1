@@ -58,7 +58,8 @@ function Get-SpecPreview {
         [Parameter(Mandatory)][string] $Id,
         [Parameter(Mandatory)][string] $Root,
         [Parameter(Mandatory)][string] $SpecPath,
-        $Catalog
+        $Catalog,
+        $ReleasePrepState = $null
     )
 
     # 2. Spec body.
@@ -88,8 +89,12 @@ function Get-SpecPreview {
     # 7. Probe tag count.
     $timberCount = Get-SpecProbeTagCount -Id $Id -Root $Root
 
-    # 8, 10, 11. Blockers, owner gate and the auto-skip verdict - `_auto-skip.ps1`, the one copy of it.
-    $verdict = Get-SpecAutoSkip -Record $Record -SpecText $specText -SelfId $Id -Catalog $Catalog -Frontmatter $frontmatter
+    # 8, 10, 11. Blockers, owner gate, release-prep stage and the auto-skip verdict - `_auto-skip.ps1`, the one copy of it.
+    if ($null -eq $ReleasePrepState) {
+        $rpSpecsRel = Get-SzaPath 'specsDir' -Relative
+        $ReleasePrepState = Read-ReleasePrepState -SpecsDir (Join-Path $Root $rpSpecsRel)
+    }
+    $verdict = Get-SpecAutoSkip -Record $Record -SpecText $specText -SelfId $Id -Catalog $Catalog -Frontmatter $frontmatter -ReleasePrepState $ReleasePrepState
 
     # 9. Research item counts, by the closing gate's definition (S1621). An item counts as open iff its status line
     # says so - heading found by text, never by the number 6. The subset naming no carrier ticket is exactly what

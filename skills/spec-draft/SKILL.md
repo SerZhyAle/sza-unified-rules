@@ -73,6 +73,11 @@ command in Step 3. The script is `<root>/tools/harness/portfolio/spec-draft.ps1`
 4. **Dedup.** When the text carries an error class, an exception or a distinctive symptom, pass it as
    `-DedupQuery "<that>"`. Several distinct problems in one message -> one capture each.
 
+**Release-prep switch.** A task whose subject is a full run (interface matrix, scenario walk or campaign, load
+or soak run, inventing scenarios) or only documentation and pictures, in a product with releases, is filed with
+`-ReleasePrep` (writes `**Stage:** release-prep`; not available in batch form). Building a load tool and fixing
+a found defect are ordinary tasks.
+
 ## Step 2 - Write the owner's words to a file
 
 Use the Write tool, to a UTF-8 file **outside every repository** (the session scratchpad), named

@@ -26,6 +26,9 @@
     is never touched. An error out of the packet check (a payload another process holds open) is a retry of that
     packet by the backoff above, not the end of the watcher.
 
+    The resident loop also keeps the usage charts current (CANONR-0706): when a pass ended or a ticket changed in
+    any registered project, it refreshes reports\pq-usage-charts.html, at most once in 10 minutes.
+
     -Once is the scheduler's form: drain what is claimable, then exit (the 5-minute repeating trigger of the
     scheduled task covers a resident listener that died). The slug of every capture is derived by spec-draft
     from the owner's text; the ticket is a Draft - whether and when pq RUNS it is S0047, not this watcher.
@@ -200,10 +203,19 @@ try {
         }
         $fsWatcher.EnableRaisingEvents = $true
         Write-Host "watch-inbox: listening on $newDir (poll ${PollSeconds}s)"
+        $chartsDue = [DateTime]::MinValue
         while ($true) {
             # Barrier before scan: clear already-queued events so only arrivals during or after the pass wake the next wait.
             $null = Get-Event -SourceIdentifier "$watchPrefix.*" -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
             $pass = Invoke-WatchInboxPass
+            if ([DateTime]::UtcNow -ge $chartsDue) {
+                try {
+                    $charts = Invoke-PqUsageFlush -Root (Get-PqRoot) -IfChanged
+                    if ($charts.ran) { $chartsDue = [DateTime]::UtcNow.AddMinutes(10) }
+                    if (-not $charts.ok) { Write-Host "watch-inbox: usage charts not refreshed ($($charts.reason))" }
+                }
+                catch { Write-Host "watch-inbox: usage charts not refreshed ($($_.Exception.Message))" }
+            }
             $waitSeconds = Get-InboxResidentWaitSeconds -Packets $pass.remaining -PollSeconds $PollSeconds
             $ev = Wait-Event -SourceIdentifier "$watchPrefix.*" -Timeout $waitSeconds
             if ($null -ne $ev) {

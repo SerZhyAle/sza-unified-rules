@@ -1,4 +1,4 @@
-﻿# Shared helpers for spec_catalog scripts.
+# Shared helpers for spec_catalog scripts.
 # Compatible with PowerShell 5.1 and 7+.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
@@ -2523,6 +2523,18 @@ function Assert-TransitionChecks {
     # noise: measured 2026-09-02, S1884's split audit block made check-audit-recorded.ps1
     # answer PASS on a three-line stub carrying no '**Outcome:**' at all.
     $checkers.Add('check-headings-unique.ps1')
+
+    # CANONR-0711, TASK-FLOW 0.82 section 57 item D - the release note, in a repository that adopted the gate.
+    $releaseNoteGate = Get-SzaProfileValue 'releaseNote.gate'
+    if ($releaseNoteGate -is [bool] -and $releaseNoteGate -and $NewStatus -in @('Implemented', 'Verified', 'BlockNeedUserTest')) {
+        $checkers.Add('check-release-note.ps1')
+    }
+
+    # CANONR-0716, TASK-FLOW 0.82 section 57 item E - published documentation outside release preparation.
+    if ($NewStatus -in @('Implemented', 'Verified', 'BlockNeedUserTest') -and
+        @(@(Get-SzaProfileValue 'publishedDocs.paths') + @(Get-SzaProfileValue 'publishedDocs.scripts') | Where-Object { $_ }).Count) {
+        $checkers.Add('check-published-docs.ps1')
+    }
 
     # CANONR-0210, TASK-FLOW 0.53 - a spec file above 40 KB is handed on only with a link to its evidence log. Both
     # halves of the split need it: every later pass reads the file whole, whether it waits for a human or is finished.

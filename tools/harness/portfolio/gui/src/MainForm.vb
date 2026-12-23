@@ -652,7 +652,8 @@ Partial Class MainForm
             Dim releaseMap = BuildReleaseLookup()
             dgvRepos.Rows.Clear()
             For Each r In repos
-                Dim statusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
+                Dim baseStatusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
+                Dim statusText = If(r.ReleasePrepOpen, $"{baseStatusText} (prep: {r.ReleasePrepPhase})", If(r.ReleasePrepWarning <> "", $"{baseStatusText} (prep!)", baseStatusText))
                 Dim queuedText = ""
                 If r.RunnableRows > 0 AndAlso r.IdleRows > 0 Then
                     queuedText = $"{r.RunnableRows} (+{r.IdleRows} idle)"
@@ -700,6 +701,11 @@ Partial Class MainForm
                 If r.Enabled AndAlso String.IsNullOrWhiteSpace(r.PermissionMode) Then
                     statusCell.Style.ForeColor = p.StatusDanger
                     statusCell.ToolTipText = "No permission mode is configured; worker start refuses. Set permissionMode in the registry."
+                ElseIf r.ReleasePrepOpen Then
+                    Dim frozenNote = If(r.ReleasePrepPhase = "window-freeze" OrElse r.ReleasePrepPhase = "docs" OrElse r.ReleasePrepPhase = "gate", "; window freeze active", "")
+                    statusCell.ToolTipText = $"Release preparation open (phase: {r.ReleasePrepPhase}{frozenNote})"
+                ElseIf r.ReleasePrepWarning <> "" Then
+                    statusCell.ToolTipText = r.ReleasePrepWarning
                 End If
             Next
             RestoreGridState(dgvRepos, reposState, "colKey")

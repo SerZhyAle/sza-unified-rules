@@ -199,8 +199,11 @@ holds the principles.
   want it, never a restated label.
 - **A help page is simple, and made from the kit.** Plain, readable, light and dark, working with no script
   and no network, shipped inside the product and published from the same files on the site. A screenshot is a
-  render target: generated from the build in each language with demo content, regenerated in the same edit as
-  the window it shows, never touched by hand.
+  render target: generated from the build in each language with demo content, never touched by hand.
+- **Page and picture are due at release preparation, the note with the ticket.** Where a release boundary
+  exists, a ticket that changes a window writes its `## Release note` (surfaces, what became false, how to
+  stage the picture) and no help page or published picture; an agent refuses to make them earlier
+  ([DOCUMENTATION_CONCEPT.md](DOCUMENTATION_CONCEPT.md) §5).
 - **A large number of windows, not all of them.** A one-question confirmation is its own help; a file picker
   is the system's. Everything else has an entry. The product keeps one **help map** of its windows and a gate
   that counts them against it, and a window with no help says why.

@@ -18,6 +18,7 @@
 . (Join-Path $PSScriptRoot '_status-sets.ps1')
 . (Join-Path $PSScriptRoot '_blocker-links.ps1')
 . (Join-Path $PSScriptRoot '_owner-gate.ps1')
+. (Join-Path $PSScriptRoot '_release-prep.ps1')
 
 function Get-AutoSkipField {
     # One field of a catalog record, $null when the record does not carry it.
@@ -178,13 +179,14 @@ function Resolve-SpecBlockers {
 
 function Get-SpecAutoSkip {
     # The verdict. AutoSkip is $null (offer it) or one of: tier-5-epic, owner-gate, blocker-not-verified,
-    # blocker-unresolvable, blocker-cross-repo - never research-heavy (see the note at the end). AutoSkipReason is the
+    # blocker-unresolvable, blocker-cross-repo, stage-release-prep, stage-after-release - never research-heavy (see the note at the end). AutoSkipReason is the
     # human-readable detail. The other fields are the inputs the verdict was reached from, returned so preview.ps1
     # prints exactly what was judged: Frontmatter, Tier, DependsOn, QualifiedBlockers, OwnerGate.
     #
     # -Record is the spec's catalog record (status and statusNote are read from it), -SpecText its body, -SelfId the
     # id as asked (a spec naming itself is not its own blocker), -Catalog what New-AutoSkipCatalog returned.
     # -Frontmatter skips a second parse when the caller already holds Get-SpecFrontmatter's result.
+    # -ReleasePrepState holds the result of Read-ReleasePrepState for the repository (TASK-FLOW 0.82 section 57).
     #
     # Reads $env:SZA_PQ_PICKER: a cross-repository blocker is the portfolio dispatcher's to judge (TASK-FLOW rule 52).
     param(
@@ -192,7 +194,8 @@ function Get-SpecAutoSkip {
         [Parameter(Mandatory)][AllowEmptyString()][string] $SpecText,
         [string] $SelfId,
         $Catalog,
-        $Frontmatter
+        $Frontmatter,
+        $ReleasePrepState = $null
     )
     if ($null -eq $Frontmatter) { $Frontmatter = Get-SpecFrontmatter -SpecText $SpecText }
     if (-not $SelfId) { $SelfId = [string](Get-AutoSkipField $Record 'id') }
@@ -256,6 +259,13 @@ function Get-SpecAutoSkip {
         elseif ($qualifiedBlockers.Count -gt 0 -and $env:SZA_PQ_PICKER -cne '1') {
             $autoSkip = 'blocker-cross-repo'
             $autoSkipReason = 'Depends on cross-repo ' + ($qualifiedBlockers -join ', ')
+        }
+    }
+    if (-not $autoSkip -and $null -ne $ReleasePrepState) {
+        $stageHold = Test-SpecStageHold -Stage (Get-SpecStage -SpecText $SpecText) -State $ReleasePrepState
+        if ($null -ne $stageHold) {
+            $autoSkip = $stageHold.reason
+            $autoSkipReason = $stageHold.detail
         }
     }
     # NB: no 'research-heavy' auto-skip. /spec-next drives every Draft/Approved forward until it reaches readiness or

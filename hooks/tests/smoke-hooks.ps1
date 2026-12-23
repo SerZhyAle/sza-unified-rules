@@ -310,6 +310,19 @@ finally {
     foreach ($d in @($adopter, $stranger)) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+Write-Host '--- guard-docs (TASK-FLOW 57 item E) ---'
+$docsRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-docs-' + [guid]::NewGuid().ToString('N'))
+try {
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $docsRepo 'PLAN')
+    [System.IO.File]::WriteAllText((Join-Path $docsRepo '.sza-profile.json'), '{"version":"1","projectName":"d","publishedDocs":{"paths":["site/"],"scripts":["tools/shot.ps1"]}}')
+    function Docs-Payload([string]$tool, [hashtable]$in) { @{ tool_name = $tool; tool_input = $in; cwd = $docsRepo } | ConvertTo-Json -Compress }
+    Invoke-Case 'published page edit - refused'    'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRepo 'site/a.html') }) 2 -MustContain 'Release note'
+    Invoke-Case 'source edit - allowed'            'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRepo 'src/a.cs') }) 0 -MustBeSilent
+    Invoke-Case 'picture script run - refused'     'guard-docs.ps1' (Docs-Payload 'PowerShell' @{ command = 'pwsh -File tools/shot.ps1' }) 2
+    Invoke-Case 'reading a published page'         'guard-docs.ps1' (Docs-Payload 'Bash' @{ command = 'cat site/a.html' }) 0 -MustBeSilent
+}
+finally { Remove-Item -LiteralPath $docsRepo -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host '--- guard-rules-budget (canon AI_USAGE.md sections 4 and 5) ---'
 function Write-Payload([string]$path, [string]$content) {
     return (@{ tool_name = 'Write'; tool_input = @{ file_path = $path; content = $content } } | ConvertTo-Json -Compress)

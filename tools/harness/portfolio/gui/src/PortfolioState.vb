@@ -23,6 +23,10 @@ Public Class RepoInfo
     Public Property QueueHold As Boolean = False
     ' Current sequential release number in preparation (current-next-release from paths.releaseQueue).
     Public Property CurrentRelease As String = ""
+    ' Per-repository release preparation state (<specsDir>/release-prep.json, TASK-FLOW 0.82 section 57, CANONR-0709).
+    Public Property ReleasePrepOpen As Boolean = False
+    Public Property ReleasePrepPhase As String = ""
+    Public Property ReleasePrepWarning As String = ""
     ' Active rows of this repository in PORTFOLIO_QUEUE.md, '--' included.
     Public Property QueuedRows As Integer = 0
     ' Of those, the ticket rows the runner would take (PortfolioState.IsRunnable); 0 for a repository it does not
@@ -507,6 +511,7 @@ Public Class PortfolioState
         Public Property ReleaseQueue As String = "PLAN/RELEASE_QUEUE.md"
         Public Property Journal As String = "PLAN/spec-catalog.jsonl"
         Public Property JournalArchive As String = "PLAN/spec-catalog-archive.jsonl"
+        Public Property SpecsDir As String = "PLAN"
         Public Property SpecArchiveDir As String = "PLAN/archive"
         Public Property ReleasesDir As String = "docs/releases"
         Public Property QueueRunsDir As String = "temp/spec-queue"
@@ -524,6 +529,9 @@ Public Class PortfolioState
     Private Shared ReadOnly ReleaseMarkerPattern As New Regex("^\s*current-(?:next-)?release:\s*(\d+)\s*$", RegexOptions.CultureInvariant)
     ' queue path -> (file stamp, current-next-release digits or empty)
     Private Shared ReadOnly ReleaseMarkerCache As New Dictionary(Of String, KeyValuePair(Of String, String))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly ReleasePrepPhases As New HashSet(Of String)(StringComparer.Ordinal) From {"runs", "fixes", "window-freeze", "docs", "gate"}
+    ' state file path -> (file stamp, (open, phase, warning))
+    Private Shared ReadOnly ReleasePrepCache As New Dictionary(Of String, KeyValuePair(Of String, (Open As Boolean, Phase As String, Warning As String)))(StringComparer.OrdinalIgnoreCase)
 
     Public Shared ReadOnly Property PortfolioRoot As String
         Get
@@ -657,12 +665,14 @@ Public Class PortfolioState
                             Dim rq = Str(paths, "releaseQueue")
                             Dim j = Str(paths, "journal")
                             Dim ja = Str(paths, "journalArchive")
+                            Dim sd = Str(paths, "specsDir")
                             Dim sa = Str(paths, "specArchiveDir")
                             Dim rd = Str(paths, "releasesDir")
                             Dim qr = Str(paths, "queueRunsDir")
                             If Not String.IsNullOrWhiteSpace(rq) Then prof.ReleaseQueue = rq
                             If Not String.IsNullOrWhiteSpace(j) Then prof.Journal = j
                             If Not String.IsNullOrWhiteSpace(ja) Then prof.JournalArchive = ja
+                            If Not String.IsNullOrWhiteSpace(sd) Then prof.SpecsDir = sd
                             If Not String.IsNullOrWhiteSpace(sa) Then prof.SpecArchiveDir = sa
                             If Not String.IsNullOrWhiteSpace(rd) Then prof.ReleasesDir = rd
                             If Not String.IsNullOrWhiteSpace(qr) Then prof.QueueRunsDir = qr
@@ -781,6 +791,57 @@ Public Class PortfolioState
             Return value
         Catch
             Return ""
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Per-repository release preparation state (<specsDir>/release-prep.json), stamp-cached and read-only.
+    ''' Missing or unreadable state reads as ordinary work (Open = False); unreadable sets Warning.
+    ''' </summary>
+    Public Shared Function GetReleasePrepState(repoPath As String) As (Open As Boolean, Phase As String, Warning As String)
+        If String.IsNullOrWhiteSpace(repoPath) Then Return (False, "", "")
+        Try
+            Dim prof = GetCachedProfile(repoPath)
+            Dim specsPath = ResolveRepoFile(repoPath, prof.SpecsDir)
+            If String.IsNullOrWhiteSpace(specsPath) Then Return (False, "", "")
+            Dim statePath = Path.Combine(specsPath, "release-prep.json")
+            Dim stamp = GetFileStamp(statePath)
+            SyncLock ReleasePrepCache
+                Dim hit As KeyValuePair(Of String, (Open As Boolean, Phase As String, Warning As String)) = Nothing
+                If ReleasePrepCache.TryGetValue(statePath, hit) AndAlso hit.Key = stamp Then Return hit.Value
+            End SyncLock
+
+            Dim res As (Open As Boolean, Phase As String, Warning As String) = (False, "", "")
+            If File.Exists(statePath) Then
+                Try
+                    Using doc = ReadJson(statePath)
+                        If doc Is Nothing OrElse doc.RootElement.ValueKind <> JsonValueKind.Object Then
+                            res = (False, "", $"release-prep state unreadable ({statePath}): root value is not a JSON object")
+                        Else
+                            Dim openEl As JsonElement
+                            If Not doc.RootElement.TryGetProperty("open", openEl) OrElse (openEl.ValueKind <> JsonValueKind.True AndAlso openEl.ValueKind <> JsonValueKind.False) Then
+                                res = (False, "", $"release-prep state unreadable ({statePath}): 'open' must be a boolean")
+                            ElseIf openEl.ValueKind = JsonValueKind.True Then
+                                Dim phase = Str(doc.RootElement, "phase").Trim().ToLowerInvariant()
+                                If Not ReleasePrepPhases.Contains(phase) Then
+                                    res = (False, "", $"release-prep state unreadable ({statePath}): unknown or missing phase '{phase}'")
+                                Else
+                                    res = (True, phase, "")
+                                End If
+                            End If
+                        End If
+                    End Using
+                Catch ex As Exception
+                    res = (False, "", $"release-prep state unreadable ({statePath}): {ex.Message}")
+                End Try
+            End If
+
+            SyncLock ReleasePrepCache
+                ReleasePrepCache(statePath) = New KeyValuePair(Of String, (Open As Boolean, Phase As String, Warning As String))(stamp, res)
+            End SyncLock
+            Return res
+        Catch ex As Exception
+            Return (False, "", $"release-prep state unreadable: {ex.Message}")
         End Try
     End Function
 
@@ -1745,6 +1806,10 @@ Public Class PortfolioState
             End If
             r.QueueHold = heldKeys.Contains(r.Key)
             r.CurrentRelease = GetCurrentRelease(r.Path)
+            Dim rp = GetReleasePrepState(r.Path)
+            r.ReleasePrepOpen = rp.Open
+            r.ReleasePrepPhase = rp.Phase
+            r.ReleasePrepWarning = rp.Warning
             Dim n As Integer
             If counts.TryGetValue(r.Key, n) Then r.QueuedRows = n
             If r.Enabled AndAlso Not r.IsHeld Then

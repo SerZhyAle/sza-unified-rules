@@ -231,6 +231,7 @@ $script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'console.ps1')
 . (Join-Path $lib 'analysis.ps1')
 . (Join-Path $lib 'releases.ps1')
+. (Join-Path $PSScriptRoot '..\spec_catalog\_release-prep.ps1')
 
 function Write-PqError([string]$Name, [string]$Message) {
     # CANONR-0641: a thrown message carries its own '<Name>: ' prefix - strip it, the line already names the error once.
@@ -1298,6 +1299,35 @@ function Invoke-PqStatus {
 
     $claudeMode = Get-PqClaudeModeVerdict -Record ([pscustomobject]@{ name = 'claude' })
 
+    $releasePrepList = [Collections.Generic.List[object]]::new()
+    if ($null -ne $reg) {
+        foreach ($r in @($reg.repos)) {
+            try {
+                $rpPaths = Get-PqRepoPaths -RepoPath ([string]$r.path)
+                $rpState = Read-ReleasePrepState -SpecsDir $rpPaths.SpecsDir
+                $rpRecords = @()
+                if (-not $rpState.open -or $rpState.freezeActive) {
+                    $rpSnap = Get-PqLedgerSnapshot -Paths $rpPaths -SkipArchive
+                    if ($rpSnap.complete -and $rpSnap.ledgerRead) { $rpRecords = @($rpSnap.tickets.Values) }
+                }
+                $rpHeld = Get-ReleasePrepHeldCounts -SpecsDir $rpPaths.SpecsDir -ProjectRoot ([string]$r.path) -Records $rpRecords -State $rpState
+                if ($rpState.open -or $rpState.warning -or $rpHeld.total -gt 0) {
+                    $releasePrepList.Add([ordered]@{
+                        repo             = [string]$r.key
+                        open             = [bool]$rpState.open
+                        phase            = $rpState.phase
+                        freezeActive     = [bool]$rpState.freezeActive
+                        heldReleasePrep  = [int]$rpHeld.releasePrep
+                        heldAfterRelease = [int]$rpHeld.afterRelease
+                        heldTotal        = [int]$rpHeld.total
+                        warning          = $rpState.warning
+                    })
+                }
+            }
+            catch { }
+        }
+    }
+
     if ($Json) {
         $res = [ordered]@{
             claudeMode = [ordered]@{ held = $claudeMode.blocked; version = $claudeMode.version; why = $claudeMode.why }
@@ -1309,6 +1339,7 @@ function Invoke-PqStatus {
             trippedRoutes = @($trippedRoutes | ForEach-Object { [ordered]@{ agent = $_.agent; model = $_.model; why = $_.why; until = $_.until.ToString('o'); probeDue = $_.probe } })
             frozen = @($frozen)
             disabled = @($disabled)
+            releasePrep = @($releasePrepList)
             workers = $workers
             passesToday = $passesToday
             next = $nextCandidate
@@ -1341,6 +1372,14 @@ function Invoke-PqStatus {
     if ($holds.Count -gt 0) { "Held: $((@($holds) | ForEach-Object { "$($_.repo) hold=$($_.hold)" }) -join ', ')" }
     if ($frozen.Count -gt 0) { "Frozen: $($frozen -join ', ') - the project's own queue stop file exists (an owner stop or a release freeze)" }
     if ($disabled.Count -gt 0) { "Disabled: $($disabled -join ', ') - enabled is false in the registry" }
+    if ($releasePrepList.Count -gt 0) {
+        'Release preparation:'
+        foreach ($rp in $releasePrepList) {
+            $stateText = if ($rp.open) { "open (phase=$($rp.phase))" } else { 'closed' }
+            $warnText = if ($rp.warning) { " - warning: $($rp.warning)" } else { '' }
+            "  $($rp.repo)  $stateText  held: release-prep $($rp.heldReleasePrep), after-release $($rp.heldAfterRelease)$warnText"
+        }
+    }
     $liveWorkers = @($workers | Where-Object { $_.alive })
     $deadWorkers = @($workers | Where-Object { -not $_.alive })
     if ($liveWorkers.Count -eq 0 -and $deadWorkers.Count -eq 0) {

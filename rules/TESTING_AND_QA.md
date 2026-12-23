@@ -87,6 +87,10 @@ exceptions are stated under the list):
   variant**, not just debug - keep rules and reflective types survive shrinking.
 - **User-facing flow**: exercised on a real device/emulator (below).
 
+**The look at a changed window is targeted**: one look at the changed window or screen on the stage machine, an
+emulator or a device, at its default display settings; another scale, theme, orientation or language only when
+the change is about it. Its screenshots are evidence in the ticket, never published pictures.
+
 **Between releases the ladder stops at the checks that take 5 seconds or less.** While a technical piece, a
 point fix or a small improvement is being made, no agent runs a full build, a full test suite, or any single
 test, suite or gate that takes longer than 5 seconds, and no branch CI, hook or edit-time script runs them on
@@ -100,7 +104,11 @@ own tree instead of relying on a branch-CI green that no longer covers them. The
 free at any time (owner order of 2026-12-16): driving STAGING, an emulator or a connected device to check the
 change needs no named run; the full device pass stays a release step. §1 still holds: report what ran with its exit code; anything not named was not run. A ticket's audit records each slow rung it skipped as a `RELEASE` item naming the command the release
 will run; such an item does not hold the ticket open, and the release's full build and full suite are what
-discharge it. The owner ordered it for the whole portfolio on 2026-10-29, after minute-long suites and full
+discharge it. **A ticket whose subject is a full run** - an interface matrix, a
+scenario campaign, a load or soak run, or inventing the scenarios for one - in a product with releases carries
+`**Stage:** release-prep` and waits for release preparation (`TASK-FLOW` section 57). A run the owner dictates
+starts at once; the approved nightly runs and products with no release boundary are not affected; building a
+load tool and fixing a found defect are ordinary work. The owner ordered the 5 s line for the whole portfolio on 2026-10-29, after minute-long suites and full
 builds were re-run after every small edit while the owner waited.
 
 - **Every test and gate is classed by its measured wall time: *fast* (5 s or less) or *release* (above

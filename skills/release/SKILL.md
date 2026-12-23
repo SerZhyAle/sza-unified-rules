@@ -128,6 +128,13 @@ Check the [surface rules](../feature-to-site/SKILL.md#before-you-ship) before dr
 
 ## Phase 2 - Pre-flight gate: pay locally before you pay CI
 
+**Release preparation first**, in the order of
+[RELEASE_AND_DISTRIBUTION.md](../../rules/RELEASE_AND_DISTRIBUTION.md) "Release preparation": the owner's go runs
+`release-prep.ps1 open` (`tools/harness/spec_catalog/`); one round of full runs (interface matrix, scenario
+walks, load); fix only release blockers; `phase window-freeze` and mark window-changing tickets
+`**Stage:** after-release`; `phase docs` for pages and pictures ([feature-to-site](../feature-to-site/SKILL.md));
+`phase gate`; `close` once the release is published.
+
 Run the repo's build+test gate in the **release** configuration, not the dev default: the full build and
 every test tier, the release tier above 5 s included. Between releases nothing slower than 5 s ran
 ([TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §2), so this run is the first proof of every `RELEASE`
@@ -365,6 +372,10 @@ one line and the gate is `n/a`.
 ## Phase 5 - "What's new" - written BEFORE the tag
 
 This is the anti-loss phase and the reason this skill exists.
+
+**Documentation comes from the notes.** Run `tools/harness/spec_catalog/release-notes.ps1` in the repo and write
+help, pictures, site, READMEs and listing texts from the bank and the live build. **Check every note against the
+program before using it**; a ticket listed without a note is read and its change checked.
 
 1. **Gather**: the last *published* release (`gh release list`, or the channel's own record) - not merely the last
    tag, because a failed release run leaves a tag with no release - then `git log <that-tag>..HEAD`, plus any accreted

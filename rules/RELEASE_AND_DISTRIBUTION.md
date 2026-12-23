@@ -74,6 +74,22 @@ The cost levers keep a release cheap; these keep a one-way workflow honest (refe
 - **`/releases/latest` only moves forward.** Publish with `make_latest` only when the new stamp is newer than
   the current Latest, so a resumed or older tag cannot roll the durable download URL backward.
 
+### Release preparation - the order
+
+Where a release boundary exists, full runs, pages and pictures wait for this window (`TASK-FLOW` section 57;
+state and phase: `release-prep.ps1`, phases `runs`, `fixes`, `window-freeze`, `docs`, `gate`).
+
+1. The owner's go opens the state. The package's ordinary tickets are finished, or the owner moves them out.
+2. Full runs: interface matrix, scenario walks, load. One round.
+3. Defects of that round that block the release - a crash, data loss, a core task that cannot be done, a red
+   gate - are fixed, and only the touched part runs again. The rest become ordinary tickets.
+4. **Window freeze.** Open tickets that change what a window shows get `**Stage:** after-release` and wait until
+   the release is published. All other work goes on.
+5. Documentation and pictures from the release notes and the live build, as parallel tickets by group of
+   windows, at most about 25-30 surfaces each. Every note is checked against the program before it is used.
+6. A blocking fix that changes a window after this point retakes that window only.
+7. The release gate in refusing mode, then the tag. The state closes and the frozen tickets return to the queue.
+
 ## 2. Pre-flight gate (nothing ships red)
 
 Before the release operation, the pre-release verification must pass - see
@@ -274,8 +290,8 @@ owner decision, made before the release, never discovered after.
 - **A fix-release is where the ship-together rules break, so check them there first.** The hurry that
   justifies a fix-release is exactly the pressure that splits one surface set across two commits. In
   the reference project the English release notes and all three READMEs went in one commit and the
-  other two locales followed **eight minutes later** - the "every surface and every authored locale in
-  one edit" invariant broken not by disagreement but by haste. Evidence that the rule wants a gate on
+  other two locales followed **eight minutes later** - the "every surface and every authored locale
+  together" invariant broken not by disagreement but by haste. Evidence that the rule wants a gate on
   the release path rather than another paragraph.
 
 ## 5. Distribute per channel *(overlay)*

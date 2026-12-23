@@ -19,6 +19,8 @@
          Get-StorePassUsage returns it to the runner
       8  claude-usage-export.ps1 counts a repeated request once and writes numbers only; the dashboard imports it as
          interactive sessions, priced, and a second run adds nothing
+     16  Invoke-PqUsageFlush -IfChanged builds a missing report, skips when nothing changed, and runs after a new
+         runs.jsonl or PORTFOLIO_QUEUE.md
 #>
 [CmdletBinding()]
 param(
@@ -430,6 +432,28 @@ con.commit(); con.close()
         Assert-That ($LASTEXITCODE -eq 0 -and $m3.ticketsTotal -eq 4 -and $m3.ticketsCreated -eq 4 -and $m3.ticketsArchived -eq 1) "unexpected since counts: $($m3.ticketsTotal)/$($m3.ticketsCreated)/$($m3.ticketsArchived)"
         $hist3 = Get-Content -LiteralPath $m3.historyPath -Raw | ConvertFrom-Json -AsHashtable
         Assert-That ($hist3.tickets.Count -eq 6) "raw tickets must stay intact in history after --since"
+    }
+
+    Run-Case '16. Invoke-PqUsageFlush -IfChanged runs only after a pass ended or a ticket changed' {
+        $root16 = Join-Path $scratch 'c16'
+        $null = [IO.Directory]::CreateDirectory($root16)
+        $runs16 = Join-Path $root16 'runs.jsonl'
+        $queue16 = Join-Path $root16 'PORTFOLIO_QUEUE.md'
+        [IO.File]::WriteAllText($runs16, "$row1`n", $utf8)
+        [IO.File]::WriteAllText($queue16, "1`n", $utf8)
+        $hourAgo = [DateTime]::UtcNow.AddHours(-1)
+        foreach ($f in @($runs16, $queue16)) { [IO.File]::SetLastWriteTimeUtc($f, $hourAgo) }
+        . (Join-Path $repoRoot 'tools\harness\portfolio\lib\events.ps1')
+        $r = Invoke-PqUsageFlush -Root $root16 -IfChanged
+        Assert-That ($r.ran -and $r.ok) "a missing report must be built: $($r.reason)"
+        $r = Invoke-PqUsageFlush -Root $root16 -IfChanged
+        Assert-That ((-not $r.ran) -and $r.reason -ceq 'unchanged') "nothing changed, yet: $($r.reason)"
+        foreach ($f in @($runs16, $queue16)) {
+            [IO.File]::SetLastWriteTimeUtc($f, [DateTime]::UtcNow)
+            $r = Invoke-PqUsageFlush -Root $root16 -IfChanged
+            Assert-That ($r.ran -and $r.ok) "$([IO.Path]::GetFileName($f)) changed, yet: $($r.reason)"
+            [IO.File]::SetLastWriteTimeUtc($f, $hourAgo)
+        }
     }
 }
 finally {

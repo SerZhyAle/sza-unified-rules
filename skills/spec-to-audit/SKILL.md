@@ -119,7 +119,7 @@ Finish all spec edits before `update.ps1` (closing moves relocate the spec).
 ## Stage 6 - Documentation
 
 - **Documentation-context loop:** consult the repo's document registry at task start, scope change, phase boundaries, and final response; state affected vs unchanged records and re-validate any changed registered doc.
-- **Ship-together surfaces:** land all user-facing surfaces and locales atomically via [feature-to-site](../feature-to-site/SKILL.md) as finished facts.
+- **Release note, not pages:** where the product has releases, write `## Release note` (`Surfaces`, `For the user`, `How it works`, `Limits`, `Now false`, `Picture`; about ten lines, or `None - <reason>`) and **refuse** to write help, site, README, listing or published pictures; in-app strings stay here. With no release boundary, land the surfaces via [feature-to-site](../feature-to-site/SKILL.md).
 - **Single source of truth:** never hand-edit render targets; regenerate generated indexes/catalogs once per logical change.
 
 ## Stage 7 - Commit

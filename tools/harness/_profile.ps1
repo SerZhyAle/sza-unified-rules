@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 <#
 .SYNOPSIS
     The one seam between the shipped harness and the project it runs in (S2402).
@@ -287,6 +287,14 @@ $Script:SzaProfileDefaults = [ordered]@{
         # Rule 22 (CANONR-0688): why a repository with compiled sources declares no compileCheck.
         compileCheckSkipReason = ''
     }
+    # Rule 23 (CANONR-0711): the closing gate of the ticket's '## Release note' (TASK-FLOW 57 item D).
+    releaseNote = [ordered]@{
+        gate            = $false
+        nonProductPaths = @('^dev/', '^\.claude/', '^(CLAUDE|AGENTS|GEMINI)\.md$', '^docs/(contracts|releases)/')
+    }
+    # Rule 24 (CANONR-0716): published documentation and its picture scripts, closed before window-freeze
+    # (TASK-FLOW 57 item E). Folder prefix ('site/'), wildcard or file; both empty = nothing is refused.
+    publishedDocs = [ordered]@{ paths = @(); scripts = @() }
     inventory   = [ordered]@{
         dimensionName        = 'dimensions'
         dimensions           = @()

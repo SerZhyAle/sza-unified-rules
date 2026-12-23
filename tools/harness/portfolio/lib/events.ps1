@@ -1146,10 +1146,13 @@ function Invoke-PqLogArchive {
 
 # Flush usage statistics into reports\pq-usage-history.json before any archive or cleanup deletes old data.
 # Fail-open: never throws and never blocks log archival or cleanup.
+# -IfChanged (CANONR-0706) skips while no pass ended (runs.jsonl) and no ticket changed (PORTFOLIO_QUEUE.md) since
+# the report was written; the 30 s margin re-reads what landed while that report was being built.
 function Invoke-PqUsageFlush {
     param(
         [string]$Root,
-        [switch]$OncePerUtcDay
+        [switch]$OncePerUtcDay,
+        [switch]$IfChanged
     )
     if ([string]::IsNullOrWhiteSpace($Root) -or -not [IO.File]::Exists((Join-Path $Root 'runs.jsonl'))) {
         return @{ ran = $false; ok = $true; reason = 'no-runs' }
@@ -1164,6 +1167,12 @@ function Invoke-PqUsageFlush {
             }
         }
         catch { }
+    }
+    $report = Join-Path $reportsDir 'pq-usage-charts.html'
+    if ($IfChanged -and [IO.File]::Exists($report)) {
+        $since = [IO.File]::GetLastWriteTimeUtc($report).AddSeconds(-30)
+        $newer = @('runs.jsonl', 'PORTFOLIO_QUEUE.md' | Where-Object { [IO.File]::GetLastWriteTimeUtc((Join-Path $Root $_)) -gt $since })
+        if ($newer.Count -eq 0) { return @{ ran = $false; ok = $true; reason = 'unchanged' } }
     }
     $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\pq-usage-charts.py'))
     $py = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

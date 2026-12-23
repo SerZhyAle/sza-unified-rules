@@ -390,6 +390,9 @@ A project with no task flow (no `.sza-profile.json`) is captured into too, as a 
 the way that project already numbers its tickets; no profile, ledger or queue row is written, and the report says
 `pq=no-task-flow`, because `pq` cannot work a ticket that has no ledger.
 
+`-ReleasePrep` writes `**Stage:** release-prep` into the new ticket (single and campaign form), so pickers hold it until the
+project is in release preparation; a project whose registry role is `portfolio` or `canon-home` has no releases and is refused.
+
 For a cross-repository rollout, use the [tracking campaign](../../../skills/spec-draft/SKILL.md).
 `-Tracking` keeps one checklist in the canon and files child tickets only where work is needed.
 `-TrackingTicket <key>:<id> -Check <script.ps1>` updates the checklist from per-repository PASS and FAIL results.

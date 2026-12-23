@@ -22,6 +22,7 @@ param([string] $Version = '', [string] $Release = '', [string] $Exclude = '', [s
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 trap { Write-Host $_ -ForegroundColor Red; exit 1 }
 . (Join-Path $PSScriptRoot '_lib.ps1')
+. (Join-Path $PSScriptRoot '_release-prep.ps1')
 
 if ($KeepCurrent) {
     Write-Output "ship-package: -KeepCurrent is retired (TASK-FLOW 0.55): every shipment spends its release number and advances current-next-release by 1"
@@ -103,6 +104,21 @@ if ($shippingIds.Count -gt 0) {
     Write-Output "ship-package: nothing ready in package $marker or earlier"
 }
 if ($stay -gt 0) { Write-Output "ship-package: $stay ready row(s) stay (unscheduled, or a package after $marker)" }
+
+# TASK-FLOW 0.82 section 57 items B-C (CANONR-0709): a published release closes release preparation
+# and removes **Stage:** after-release headers from open tickets.
+if ($shippingIds.Count -gt 0 -or $shipVersion) {
+    $rpSpecsDir = Get-SzaPath 'specsDir'
+    $rpState = Read-ReleasePrepState -SpecsDir $rpSpecsDir -EmitWarning
+    if ($rpState.open) {
+        if ($DryRun) {
+            Write-Output "ship-package: DRY RUN - would close release preparation (phase '$($rpState.phase)') and remove **Stage:** after-release headers"
+        } else {
+            $rpClosed = Close-ReleasePrepState -SpecsDir $rpSpecsDir -ClosedBy 'release' -Note "published release $shipVersion" -ProjectRoot (Get-SzaProjectRoot)
+            Write-Output ("ship-package: closed release preparation (removed after-release header from {0} ticket(s))" -f $rpClosed.removedFrom.Count)
+        }
+    }
+}
 
     # The sweep takes only what the plan no longer holds and what a recorded shipment proves, so it can never drop
     # a row that has not shipped. A shipment an older tool wrote is put on its row first.

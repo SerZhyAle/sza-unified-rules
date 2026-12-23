@@ -106,6 +106,7 @@ function Get-PqNextRank {
         $a = @{ RepoPath = [string]$Repo.path; HarnessRoot = $HarnessRoot; Cache = $pickerCache; RankProjection = $true }
         if (@($Ex).Count -gt 0) { $a.Exclude = [string[]]@($Ex) }
         if ($ForceId) { $a.ForceId = $ForceId }
+        if ($NamedTicket) { $a.AllowStageHeld = $true }
         Get-PqPickerHead @a
     }
 

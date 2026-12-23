@@ -118,6 +118,12 @@
     Recheck the existing canon checklist identified by <key>:<id>. Supply -Check again.
     This updates checklist rows and exits 1 if any check fails. It never files tickets.
 
+.PARAMETER ReleasePrep
+    Write `**Stage:** release-prep` into the new ticket's header (TASK-FLOW 57), so that pickers hold it until the
+    project is in release preparation. Also in the campaign form and after a project's own capture script. Refused
+    for a project without releases: registry role (else the .sza-canon.json role) `portfolio` or `canon-home`.
+    Not available with -BatchFile/-BatchJson.
+
 .PARAMETER NoQueueReport
     Capture only: no sync, no project verdict, the result line says pq=deferred. The campaign form passes it to its children.
 
@@ -166,6 +172,7 @@ param(
     [string] $Check = '',
     [string] $TrackingTicket = '',
     [switch] $NoQueueReport,
+    [switch] $ReleasePrep,
     [switch] $AwaitApproval,
     [string] $ApprovalSummary = '',
     [string] $BatchFile = '',
@@ -201,6 +208,22 @@ function Add-DraftVerifyLine([string] $SpecPath, [string] $Level) {
     }
     if ([regex]::IsMatch($text, '(?m)^\*\*Verify:\*\*') -or $null -eq $head) { return }
     [IO.File]::WriteAllText($SpecPath, $text.Insert($head.Index + $head.Length, "$eol$line"), [Text.UTF8Encoding]::new($false))
+}
+# -ReleasePrep: the `**Stage:** release-prep` header line. Written here, after the capture, so that a project's own
+# capture script needs no switch of its own.
+function Add-DraftStageLine([string] $SpecPath) {
+    $text = [IO.File]::ReadAllText($SpecPath)
+    $section = [regex]::Match($text, '(?m)^##\s')
+    $header = if ($section.Success) { $text.Substring(0, $section.Index) } else { $text }
+    if ($header -match '(?m)^\*\*Stage:\*\*[ \t]*release-prep[ \t]*\r?$') { return }
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $head = $null
+    foreach ($name in @('Complexity', 'Created', 'Status')) {
+        $m = [regex]::Match($header, "(?m)^\*\*$($name):\*\*[^`r`n]*")
+        if ($m.Success) { $head = $m; break }
+    }
+    $at = if ($head) { $head.Index + $head.Length } else { $header.TrimEnd().Length }
+    [IO.File]::WriteAllText($SpecPath, $text.Insert($at, "$eol**Stage:** release-prep"), [Text.UTF8Encoding]::new($false))
 }
 . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
 . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1')
@@ -456,6 +479,7 @@ if ($TrackingTicket) {
 $isBatch = ($BatchFile -ne '' -or $BatchJson -ne '')
 if ($isBatch) {
     if ($BatchFile -and $BatchJson) { Stop-Draft 2 'give at most one of -BatchFile and -BatchJson' }
+    if ($ReleasePrep) { Stop-Draft 2 '-ReleasePrep cannot be combined with -BatchFile/-BatchJson' }
     if ($TextFile -or $Projects -or $AllEnabled -or $Tracking -or $TrackingTicket -or $Pin -or $DedupQuery -or $Parent) {
         Stop-Draft 2 '-BatchFile/-BatchJson cannot be combined with -TextFile, -Projects, -AllEnabled, -Tracking, -TrackingTicket, -Pin, -DedupQuery or -Parent'
     }
@@ -751,6 +775,7 @@ else {
     if ($attachFull) { $childArgs += @('-Attach', $attachFull) }
     if ($AllowClosedDuplicate) { $childArgs += '-AllowClosedDuplicate' }
     if ($AwaitApproval) { $childArgs += '-AwaitApproval' }
+    if ($ReleasePrep) { $childArgs += '-ReleasePrep' }
     if ($ApprovalSummary) { $childArgs += @('-ApprovalSummary', $ApprovalSummary) }
     if ($WhatIfPreference) { $childArgs += '-WhatIf' }
     $rows = [Collections.Generic.List[object]]::new()
@@ -790,7 +815,10 @@ else {
             $k = $captureTargets[$index]
             $isTrackingSpec = $Tracking -and $index -eq 0
             $argsForTarget = $childArgs.Clone()
-            if ($isTrackingSpec) { $argsForTarget[4] = "$Slug-tracking" }
+            if ($isTrackingSpec) {
+                $argsForTarget[4] = "$Slug-tracking"
+                $argsForTarget = @($argsForTarget | Where-Object { $_ -cne '-ReleasePrep' })
+            }
             $out = & $pwshExe @argsForTarget '-Project' $k 2>&1
             $code = $LASTEXITCODE
             $hit = $null
@@ -880,6 +908,16 @@ if (-not $rec) {
     $rec = @($repos | Where-Object { (ConvertTo-PathKey ([string]$_.path)) -ceq $rootKey }) | Select-Object -First 1
 }
 
+if ($ReleasePrep) {
+    $role = [string](Get-Prop $rec 'role' '')
+    $stamp = Join-Path $root '.sza-canon.json'
+    if (-not $role -and (Test-Path -LiteralPath $stamp -PathType Leaf)) {
+        $role = [string](Get-Prop (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($stamp))) 'role' '')
+    }
+    if ($role -cin @('portfolio', 'canon-home')) {
+        Stop-Draft 2 "-ReleasePrep is refused: $(if ($rec) { $rec.key } else { Split-Path -Leaf $root }) has no releases (role $role)"
+    }
+}
 $profileFile = Join-Path $root '.sza-profile.json'
 $attachmentPaths = @()
 if ($Attach) {
@@ -998,6 +1036,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
             $body = Add-DraftOwnerText -Body $body -Value ([IO.File]::ReadAllText($textFull, [Text.Encoding]::UTF8) + $attachmentBlock)
             [IO.File]::WriteAllText($fileFull, $body, [Text.UTF8Encoding]::new($false))
             Add-DraftVerifyLine $fileFull $Verify
+            if ($ReleasePrep) { Add-DraftStageLine $fileFull }
         }
         catch { Stop-Draft 1 "could not complete $fileRel or its attachments: $($_.Exception.Message); inspect the ticket folder before retrying" }
     }
@@ -1098,6 +1137,10 @@ if (-not $id) { Stop-Draft 1 "the capture exited 0 but printed no ticket id matc
 $fileRel = $specTemplate -f $id, $Slug
 $fileShown = if (Test-Path -LiteralPath (Join-Path $root $fileRel) -PathType Leaf) { $fileRel } else { '?' }
 Add-DraftVerifyLine (Join-Path $root $fileRel) $Verify
+if ($ReleasePrep) {
+    try { Add-DraftStageLine (Join-Path $root $fileRel) }
+    catch { Stop-Draft 1 "ticket ${id} ($fileRel) was captured without its release-prep header: $($_.Exception.Message); add '**Stage:** release-prep' by hand" }
+}
 # Keep warnings or dedup hits from the capture script, but drop its redundant file/complexity/bare-id echoes.
 foreach ($l in $lines) {
     $t = $l.Trim()

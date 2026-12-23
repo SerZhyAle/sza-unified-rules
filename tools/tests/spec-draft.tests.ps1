@@ -34,6 +34,8 @@
          them, no `pq dry-run` and no pin; -Parent gets one Blocker line per child and no other line, and keeps its
          status; -AllEnabled leaves a sandbox out; an unknown key, -Pin, -Projects with -AllEnabled and a lone -Skip
          exit 2.
+     18. -ReleasePrep writes `**Stage:** release-prep` in the canon, project-script, plain and campaign captures, and
+         is refused for a project whose role has no releases (CANONR-0710).
 
     -Only <regex> runs the cases whose name matches it (cases 2-4 build on case 1, so use it for 8 and 9 only).
 #>
@@ -576,6 +578,34 @@ exit 0
             Assert-That ($r.code -eq 2 -and $r.output -match [regex]::Escape($c.m)) "refusal '$($c.m)': exit $($r.code): $($r.output)"
         }
         Assert-That (@(Get-ChildItem (Join-Path $scratch 'camp-one\PLAN') -Filter '*campaign-refused*').Count -eq 0) 'a refused campaign wrote a ticket'
+    }
+    Run-Case '18 -ReleasePrep writes the Stage header in every capture path and refuses a project without releases' {
+        $f = Write-Text 'owner18.txt' 'A load run.'
+        $header = '(?s)\A(?:(?!\n##[ \t]).)*?\n\*\*Stage:\*\* release-prep\r?\n'
+        foreach ($n in 'rp-one', 'rp-own', 'rp-hub') {
+            $repo = New-Repo $n
+            if ($n -eq 'rp-own') {
+                New-Item -ItemType Directory -Path (Join-Path $repo 'scripts\utils') -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $repo 'scripts\utils\capture-draft.ps1'), "param([string]`$Slug, [string]`$TextFile, [int]`$Priority, [string]`$Complexity)`n[IO.File]::WriteAllText(`"PLAN/S0001_`$Slug.md`", `"# S0001``n``n**Status:** Draft``n``n## 0. Request``n`")`nWrite-Host 'S0001'`nexit 0`n")
+            }
+            if ($n -eq 'rp-hub') {
+                $stampFile = Join-Path $repo '.sza-canon.json'
+                [IO.File]::WriteAllText($stampFile, ([IO.File]::ReadAllText($stampFile).TrimEnd().TrimEnd('}') + ', "role": "portfolio" }'))
+            }
+            $reg = Invoke-PqCli @('register', '-Path', $repo, '-Key', $n, '-Enable', '-PermissionMode', 'bypassPermissions')
+            Assert-That ($reg.code -eq 0) "register ${n}: $($reg.output)"
+        }
+        $r = Invoke-Draft @('-Projects', 'rp-one,rp-own', '-Slug', 'load-run', '-TextFile', $f, '-ReleasePrep')
+        Assert-That ($r.code -eq 0) "campaign: exit $($r.code): $($r.output)"
+        foreach ($n in 'rp-one', 'rp-own') {
+            Assert-That ([IO.File]::ReadAllText((Join-Path $scratch "$n\PLAN\S0001_load-run.md")) -match $header) "$n has no Stage header"
+        }
+        $plain = Join-Path $scratch 'rp-plain'; New-Item -ItemType Directory -Path $plain | Out-Null
+        $r = Invoke-Draft @('-Project', $plain, '-Slug', 'plain-run', '-TextFile', $f, '-ReleasePrep')
+        Assert-That ($r.code -eq 0 -and [IO.File]::ReadAllText((Join-Path $plain 'PLAN\S0001_plain-run.md')) -match $header) "plain: $($r.output)"
+        $r = Invoke-Draft @('-Project', 'rp-hub', '-Slug', 'hub-run', '-TextFile', $f, '-ReleasePrep')
+        Assert-That ($r.code -eq 2 -and $r.output -match 'rp-hub has no releases \(role portfolio\)') "refusal: exit $($r.code): $($r.output)"
+        Assert-That (@(Get-ChildItem (Join-Path $scratch 'rp-hub\PLAN') -Filter '*hub-run*').Count -eq 0) 'a refused capture wrote a ticket'
     }
 }
 finally {

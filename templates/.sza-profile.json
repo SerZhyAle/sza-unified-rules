@@ -43,6 +43,14 @@
     "statusVocabulary": ["Draft", "Approved", "Tactical", "In Progress", "Implemented", "Verified", "Partial", "Broken", "BlockByOtherTask", "BlockNeedUserTest", "BlockQuestions", "BlockExternal", "Archived"]
   },
 
+  "$comment_publishedDocs": "Published documentation (folder/ prefix, wildcard or file) and the scripts that take or publish its pictures; refused before release-prep phase window-freeze (HARNESS-PROFILE rule 24).",
+  "publishedDocs": { "paths": [], "scripts": [] },
+  "$comment_releaseNote": "gate true: a ticket that changed product files needs its ## Release note before Implemented, Verified or BlockNeedUserTest (HARNESS-PROFILE rule 23).",
+  "releaseNote": {
+    "gate": false,
+    "nonProductPaths": ["^dev/", "^\\.claude/", "^(CLAUDE|AGENTS|GEMINI)\\.md$", "^docs/(contracts|releases)/"]
+  },
+
   "$comment_modules": "The build units a closure can name. A single-module project leaves this as it is.",
   "modules": {
     "default": "main",

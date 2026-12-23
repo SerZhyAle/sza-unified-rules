@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.81, draft |
+| Version | 0.82, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -157,6 +157,11 @@
   `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
   no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
   `smoke-portfolio-runner`, and the `PQShell` build are release checks.
+- 0.82 (2026-12-23, CANONR-0708, part B of CANONR-0707, owner approval 2026-12-23): section 57 adds `**Stage:** release-prep`,
+  `**Stage:** after-release`, the single shared per-repository "release preparation" state (phases `runs`, `fixes`,
+  `window-freeze`, `docs`, `gate`, shared with CANONR-0684), the `## Release note` section and opt-in closing gate,
+  and opt-in refusal of published documentation outside release preparation (with the CANONR-0716 "Never refused" list).
+  Implemented by CANONR-0709, CANONR-0710, CANONR-0711 and CANONR-0716. CANONR-0711 is met in `spec_catalog/_release-note.ps1`, `check-release-note.ps1` and `release-notes.ps1` (suite `release-note`, release tier).
 - 0.81 (2026-12-22, owner order): the portfolio's `maxWorkers` is 1-8, default 8. Met in `portfolio/lib/registry.ps1`.
 - 0.80 (2026-12-22, CANONR-0687, section 56): dispatcher-only settings (grades, routes, parallel opt-in, spillover
   guard, slot-wait queue, weekly Claude reserve, active launch lane and `self-yield`, independent cross-model audit,

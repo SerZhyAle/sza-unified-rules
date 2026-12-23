@@ -1,0 +1,140 @@
+# The `## Release note` section (TASK-FLOW 0.82 section 57 item D, CANONR-0711): the form, the reader of a
+# ticket's note, and the answer to "did this ticket change product files".
+# Read by check-release-note.ps1 (the closing gate), release-notes.ps1 (the collector) and spec-preamble.ps1.
+# Dot-source after _profile.ps1; defines functions only and writes nothing.
+
+$script:ReleaseNoteHeadingPattern = '^(?:\d+\.[ \t]*)?Release note\b'
+$script:ReleaseNoteFields = @('Surfaces', 'For the user', 'How it works', 'Limits', 'Now false', 'Picture')
+
+function Test-ReleaseNoteGate {
+    $value = Get-SzaProfileValue 'releaseNote.gate'
+    return ($value -is [bool] -and $value)
+}
+
+function Get-ReleaseNoteForm {
+    return @(
+        '## Release note'
+        ''
+        '- **Surfaces:** <help-map ids, page names, listing fields>'
+        '- **For the user:** <one task-first sentence>'
+        '- **How it works:** <what a user sees and does, order of steps, defaults>'
+        '- **Limits:** <what it does not do, edition or platform differences>'
+        '- **Now false:** <sentences, pictures or claims this change made wrong, with the file; or nothing>'
+        '- **Picture:** <how to bring the window to the state worth showing, demo content, scene name>'
+        ''
+        'A change nobody can see is written as one line under the heading: None - <reason>'
+    )
+}
+
+function ConvertFrom-ReleaseNoteLines {
+    # Lines of the section body -> { present; none; fields }. Comments and unfilled <placeholders> are no text.
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]] $Lines = @())
+    $text = [regex]::Replace(($Lines -join "`n"), '(?s)<!--.*?-->', '')
+    $fields = [ordered]@{}
+    $current = $null
+    $none = $null
+    $first = $true
+    foreach ($line in ($text -split "`n")) {
+        $trim = $line.Trim()
+        if (-not $trim) { continue }
+        if ($first) {
+            $first = $false
+            if ($trim -cmatch '^None\s+-\s+([^<\s].*)$') { $none = $Matches[1].Trim() }
+        }
+        if ($trim -match '^[-*+]\s*\*\*([^*]+?):\*\*\s*(.*)$') {
+            $current = $Matches[1].Trim()
+            $fields[$current] = $Matches[2].Trim()
+        }
+        elseif ($current -and $line -match '^\s+\S') { $fields[$current] = ("{0} {1}" -f $fields[$current], $trim).Trim() }
+        else { $current = $null }
+    }
+    foreach ($key in @($fields.Keys)) {
+        if ($fields[$key] -match '^<[^>]*>$') { $fields[$key] = '' }
+    }
+    return [pscustomobject]@{ none = $none; fields = $fields }
+}
+
+function Get-ReleaseNote {
+    param([Parameter(Mandatory)][string] $SpecPath)
+    $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern $script:ReleaseNoteHeadingPattern)
+    $note = ConvertFrom-ReleaseNoteLines -Lines @($section | ForEach-Object { $_.Text })
+    $filled = @($note.fields.Values | Where-Object { $_ }).Count -gt 0
+    return [pscustomobject]@{
+        present  = ($null -ne $note.none -or $filled)
+        none     = $note.none
+        fields   = $note.fields
+        nowFalse = $(if ($note.fields.Contains('Now false')) { [string]$note.fields['Now false'] } else { '' })
+    }
+}
+
+function ConvertTo-ReleaseNoteRelativePath {
+    # Repository-relative forward-slash form, or $null for a path outside the repository.
+    param([string] $Path, [Parameter(Mandatory)][string] $Root)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $p = $Path.Trim().Replace('\', '/')
+    if ([IO.Path]::IsPathRooted($p)) {
+        $base = $Root.Replace('\', '/').TrimEnd('/') + '/'
+        if (-not $p.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+        $p = $p.Substring($base.Length)
+    }
+    return ($p -replace '^(\./)+', '')
+}
+
+function Test-ReleaseNoteProductPath {
+    param([Parameter(Mandatory)][string] $RelativePath)
+    $own = foreach ($key in @('specsDir', 'specArchiveDir', 'tempDir')) {
+        $dir = ([string](Get-SzaPath $key -Relative)).Replace('\', '/').TrimEnd('/')
+        if ($dir) { '^' + [regex]::Escape($dir) + '/' }
+    }
+    foreach ($pattern in (@($own) + @(Get-SzaProfileValue 'releaseNote.nonProductPaths'))) {
+        if ($pattern -and $RelativePath -match [string]$pattern) { return $false }
+    }
+    return $true
+}
+
+function Get-ReleaseNoteChangedFiles {
+    # What the ticket already records: the pass results' file lists, else the file references of the audit.
+    # Returns { source; files; product }; source 'none' when the ticket records neither.
+    param(
+        [Parameter(Mandatory)][string] $Id,
+        [Parameter(Mandatory)][string] $SpecPath,
+        [Parameter(Mandatory)][string] $Root
+    )
+    $source = 'none'
+    $files = [Collections.Generic.List[string]]::new()
+
+    $dir = Join-Path (Get-SzaPath 'tempDir') $Id
+    if (Test-Path -LiteralPath $dir -PathType Container) {
+        foreach ($pass in @(Get-ChildItem -LiteralPath $dir -Directory -Filter 'pass-*')) {
+            $result = Join-Path $pass.FullName 'result.json'
+            if (-not (Test-Path -LiteralPath $result -PathType Leaf)) { continue }
+            try { $json = Get-Content -LiteralPath $result -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+            if (-not $json -or -not $json.PSObject.Properties['files']) { continue }
+            foreach ($f in @($json.files)) {
+                $rel = ConvertTo-ReleaseNoteRelativePath -Path ([string]$f) -Root $Root
+                if ($rel) { $files.Add($rel); $source = 'pass result' }
+            }
+        }
+    }
+
+    if ($source -eq 'none') {
+        $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern (Get-AuditSectionHeadingPattern))
+        foreach ($item in $section) {
+            # An executed-check line names the script that ran, not a file the ticket changed.
+            if ($item.Text -match '\bexit(?:\s+code)?\s*[:=]?\s*\d') { continue }
+            foreach ($m in [regex]::Matches($item.Text, '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?')) {
+                $rel = ConvertTo-ReleaseNoteRelativePath -Path $m.Groups[1].Value -Root $Root
+                if ($rel -and (Test-Path -LiteralPath (Join-Path $Root $rel) -PathType Leaf)) {
+                    $files.Add($rel); $source = 'audit file references'
+                }
+            }
+        }
+    }
+
+    $unique = @($files | Sort-Object -Unique)
+    return [pscustomobject]@{
+        source  = $source
+        files   = $unique
+        product = @($unique | Where-Object { Test-ReleaseNoteProductPath -RelativePath $_ })
+    }
+}

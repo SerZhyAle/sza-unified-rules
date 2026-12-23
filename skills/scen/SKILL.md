@@ -122,6 +122,10 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Rele
    `~/.claude/memory/own-programs-gaps.md` and file it in the owning product queue per
    [OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md).
 
+**Filing switch.** A ticket that *schedules* a walk, scenario campaign, load run or scenario design for a
+product with releases is filed with `-ReleasePrep`, so it waits for release preparation. Defects and
+improvements found by a walk are ordinary tickets, without it. The walk the owner dictates now starts now.
+
 ## Step 6 - Report concisely in Russian
 
 - Scenario outcome, hard proof (screenshot + audio/activity/exit codes), and lease release confirmation.

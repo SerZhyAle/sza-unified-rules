@@ -295,6 +295,10 @@ function Get-PqAutoSkipReason($Payload, [string]$Id) {
     return $null
 }
 
+function Test-PqStageSkipReason([string]$Reason) {
+    return ($Reason -ceq 'stage-release-prep' -or $Reason -ceq 'stage-after-release')
+}
+
 function Get-PqPayloadList($Payload, [string]$Name) {
     if ($null -eq $Payload) { return @() }
     $p = $Payload.PSObject.Properties[$Name]
@@ -331,7 +335,7 @@ function Get-PqExcludeSet([string[]]$Exclude) {
 #   The head is the first ranked id the question does not exclude and the payload did not refuse - the walk the picker
 #   would make - and the payload's own selected ticket when that is the one.
 function Resolve-PqHeadFromPayload {
-    param($Payload, [string[]]$Exclude, [string]$ForceId)
+    param($Payload, [string[]]$Exclude, [string]$ForceId, [switch]$AllowStageHeld)
     if (-not (Test-PqPayloadScanComplete $Payload)) { return $null }
     $want = Get-PqExcludeSet $Exclude
     $had = Get-PqExcludeSet ([string[]]@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'excluded_ids')))
@@ -355,7 +359,7 @@ function Resolve-PqHeadFromPayload {
             return (& $answer $null $why)
         }
         $why = Get-PqAutoSkipReason $Payload $ForceId
-        if ($why) { return (& $answer $null $why) }
+        if ($why -and -not ($AllowStageHeld -and (Test-PqStageSkipReason $why))) { return (& $answer $null $why) }
         if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'malformed')) -ccontains $ForceId) { return (& $answer $null 'malformed') }
         if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'claim_lost')) -ccontains $ForceId) { return (& $answer $null 'leased') }
         return (& $answer $entry $null)
@@ -392,7 +396,8 @@ function Get-PqPickerHead {
         [string]$HarnessRoot,
         [int]$TimeoutSeconds = 300,
         [hashtable]$Cache,
-        [switch]$RankProjection
+        [switch]$RankProjection,
+        [switch]$AllowStageHeld
     )
     $cacheRepo = if ($RankProjection) { "$RepoPath|<rank>" } else { $RepoPath }
     # -Cache keeps the unforced run per (repository, exclusion) for one rank: every ticket row of a repository asks the
@@ -406,7 +411,7 @@ function Get-PqPickerHead {
     $completeKey = "$cacheRepo|<complete>"
     if ($null -ne $Cache -and -not $Cache.ContainsKey($ck) -and $Cache.ContainsKey($completeKey)) {
         foreach ($known in @($Cache[$completeKey])) {
-            $answer = Resolve-PqHeadFromPayload -Payload $known -Exclude $Exclude -ForceId $ForceId
+            $answer = Resolve-PqHeadFromPayload -Payload $known -Exclude $Exclude -ForceId $ForceId -AllowStageHeld:$AllowStageHeld
             if ($null -ne $answer) { return $answer }
         }
     }
@@ -424,7 +429,7 @@ function Get-PqPickerHead {
             if ((Get-PqPayloadIds $known.leased_ids) -ccontains $ForceId) { $kWhy = 'leased' }
             elseif ($kRanked -cnotcontains $ForceId) { $kWhy = if ((Get-PqPayloadIds $known.malformed) -ccontains $ForceId) { 'malformed' } else { 'notRanked' } }
             else { $kWhy = Get-PqAutoSkipReason $known $ForceId }
-            if ($kWhy) { return @{ ok = $true; head = $null; payload = $known; why = $kWhy; error = $null; ms = 0 } }
+            if ($kWhy -and -not ($AllowStageHeld -and (Test-PqStageSkipReason $kWhy))) { return @{ ok = $true; head = $null; payload = $known; why = $kWhy; error = $null; ms = 0 } }
         }
     }
     if ($null -ne $Cache -and $Cache.ContainsKey($ck)) { $first = $Cache[$ck] }
@@ -455,10 +460,13 @@ function Get-PqPickerHead {
     }
     $why = Get-PqAutoSkipReason $payload $ForceId
     if ($why) {
+        if ($AllowStageHeld -and (Test-PqStageSkipReason $why)) {
+            return @{ ok = $true; head = $payload.ranked[$at]; payload = $payload; why = $null; error = $null; ms = $ms }
+        }
         return @{ ok = $true; head = $null; payload = $payload; why = $why; error = $null; ms = $ms }
     }
     # A complete scan already holds this ticket's verdict: the second run below would only repeat it.
-    $answer = Resolve-PqHeadFromPayload -Payload $payload -Exclude $Exclude -ForceId $ForceId
+    $answer = Resolve-PqHeadFromPayload -Payload $payload -Exclude $Exclude -ForceId $ForceId -AllowStageHeld:$AllowStageHeld
     if ($null -ne $answer) { $answer.ms = $ms; return $answer }
     $above = if ($at -gt 0) { $ranked[0..($at - 1)] } else { @() }
     $second = Invoke-PqPicker -RepoPath $RepoPath -Exclude (@($Exclude) + @($above)) -HarnessRoot $HarnessRoot -TimeoutSeconds $TimeoutSeconds -RankProjection:$RankProjection
@@ -470,6 +478,9 @@ function Get-PqPickerHead {
     }
     $why = Get-PqAutoSkipReason $p2 $ForceId
     if (-not $why) { $why = Get-PqAutoSkipReason $payload $ForceId }
+    if ($AllowStageHeld -and (Test-PqStageSkipReason $why)) {
+        return @{ ok = $true; head = $payload.ranked[$at]; payload = $payload; why = $null; error = $null; ms = $ms }
+    }
     if (-not $why) { $why = if ((Get-PqPayloadIds $p2.malformed) -ccontains $ForceId) { 'malformed' } else { 'notOffered' } }
     return @{ ok = $true; head = $null; payload = $payload; why = $why; error = $null; ms = $ms }
 }

@@ -191,6 +191,12 @@ if ($Json) {
     } else {
         Write-Host ("  drift:    skipped (status {0} resumes past planning; -Drift forces it)" -f $status)
     }
+    . (Join-Path $PSScriptRoot '_published-docs.ps1')
+    if (Test-PublishedDocsAdopted) { Write-Host "  $(Get-PublishedDocsLine -TicketId $Id)" }
+    if (Test-ReleaseNoteGate) {
+        Write-Host '  release note: required before Implemented, Verified or BlockNeedUserTest when product files changed:'
+        foreach ($line in Get-ReleaseNoteForm) { Write-Host "    $line" }
+    }
     foreach ($block in $registryBlocks) {
         Write-Host ("  registry -{0} '{1}':" -f $block.facet, $block.value)
         foreach ($line in $block.lines) { Write-Host "    $line" }

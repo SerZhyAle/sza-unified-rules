@@ -352,7 +352,7 @@ $rankedLive = New-Object System.Collections.Generic.List[object]
 foreach ($r in $ranked) {
     if ($skipCache.Contains($r.id)) {
         $cachedReason = [string]$skipCache[$r.id].reason
-        if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*') {
+        if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'stage-*') {
             $skipCacheOverriddenIds += $r.id
         }
         else {
@@ -406,6 +406,8 @@ function Invoke-CandidateClaim {
     }
 }
 
+$releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
+
 function Get-CandidateVerdict {
     <#
         preview.ps1's verdict for one ranked candidate, in-process: @{ malformed; reason; detail; specPath }.
@@ -420,7 +422,7 @@ function Get-CandidateVerdict {
         if (-not (Test-Path -LiteralPath $specPath)) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
         $specText = Read-AutoSkipSpecText -Path $specPath
         if ($null -eq $specText) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
-        $v = Get-SpecAutoSkip -Record $Candidate -SpecText $specText -SelfId $id -Catalog $autoSkipCatalog
+        $v = Get-SpecAutoSkip -Record $Candidate -SpecText $specText -SelfId $id -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState
         return @{ malformed = $false; reason = $v.AutoSkip; detail = $v.AutoSkipReason; specPath = $specPath }
     }
     catch {
@@ -489,7 +491,7 @@ foreach ($cand in $rankedLive) {
     # The selected ticket's payload, through the JSON round trip it always made out of the preview.ps1 child, so
     # its shape (frontmatter as an object, depends_on as an array) is the one every consumer parses.
     try {
-        $pv = Get-SpecPreview -Record $cand -Id ([string]$cand.id) -Root $projectRoot -SpecPath $verdict.specPath -Catalog $autoSkipCatalog |
+        $pv = Get-SpecPreview -Record $cand -Id ([string]$cand.id) -Root $projectRoot -SpecPath $verdict.specPath -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState |
             ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json
     } catch {
         $malformed += $cand.id; continue
@@ -634,6 +636,12 @@ $result = [PSCustomObject]@{
             if ($portfolioRank.Count -gt 0) { "$($portfolioOrder.file) (the line order of the $($portfolioOrder.key): rows); then " } else { '' }
         ), (Get-SzaPath 'releaseQueue' -Relative))
     current_release = $(if (-not $RankProjection) { Get-CurrentRelease -QueueLines $releaseLines })
+    release_prep   = [PSCustomObject]@{
+        open          = [bool]$releasePrepState.open
+        phase         = $releasePrepState.phase
+        freeze_active = [bool]$releasePrepState.freezeActive
+        warning       = $releasePrepState.warning
+    }
     ranked         = $rankedOut
     skip_cache     = $skipCacheOut
     skip_cached_ids = @($skipCachedIds)
@@ -673,6 +681,12 @@ if ($RankProjection) {
     Write-Host "spec-next preflight" -ForegroundColor Cyan
     Write-Host "  eligible: $($eligible.Count) / total: $($all.Count) | live ranked: $($rankedOut.Count)" -ForegroundColor DarkGray
     Write-Host "  order: $(Get-SzaPath 'releaseQueue' -Relative) (package, then line order) | current release: $($result.current_release)" -ForegroundColor DarkGray
+    if ($releasePrepState.open) {
+        Write-Host "  release-prep: open (phase=$($releasePrepState.phase), freeze=$($releasePrepState.freezeActive.ToString().ToLowerInvariant()))" -ForegroundColor DarkGray
+    }
+    if ($releasePrepState.warning) {
+        Write-Host "  warning: $($releasePrepState.warning)" -ForegroundColor Yellow
+    }
     if ($completeScan) {
         Write-Host "  scan: complete - every ranked candidate judged, not only those above the selected one" -ForegroundColor DarkGray
     }
