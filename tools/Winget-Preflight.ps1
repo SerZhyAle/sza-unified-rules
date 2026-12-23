@@ -18,10 +18,19 @@ param(
 # Exit codes: 0 every check passed; 1 at least one check failed or could not be read. Nothing is written
 # anywhere; requests are HEAD, falling back to GET only when the server refuses HEAD.
 
+$filedoCliLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+
 function Get-ManifestUrls([string]$Dir) {
     $rows = [System.Collections.Generic.List[object]]::new()
-    foreach ($file in Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Extension -in '.yaml', '.yml' }) {
-        foreach ($line in Get-Content -LiteralPath $file.FullName) {
+    $allFiles = if (Test-Path -LiteralPath 'function:Get-FileDoChildFiles') {
+        @(Get-FileDoChildFiles -Path $Dir)
+    } else {
+        @(Get-ChildItem -LiteralPath $Dir -File)
+    }
+    foreach ($file in $allFiles | Where-Object { $_.Extension -in '.yaml', '.yml' }) {
+        $lines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $file.FullName } else { Get-Content -LiteralPath $file.FullName }
+        foreach ($line in $lines) {
             if ($line -match '^\s*-?\s*([A-Za-z]*Url)\s*:\s*(\S.*?)\s*$') {
                 $value = $Matches[2].Trim('"', "'")
                 $rows.Add([pscustomobject]@{ file = $file.Name; field = $Matches[1]; url = $value })

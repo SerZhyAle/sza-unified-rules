@@ -1,23 +1,39 @@
 <#
-nudge-own-programs.ps1 - Claude Code / Antigravity PreToolUse hook (matcher: Bash), shipped by the sza plugin.
+nudge-own-programs.ps1 - Claude Code (Bash, PowerShell), Muse Code (powershell via muse-tool-call.ps1) and
+Antigravity PreToolUse hook, shipped by the sza plugin.
 
-Emits a non-blocking one-line reminder when a Bash command uses a system tool for copying, file listing
-or folder sizes, checksums, deleting or moving, archives, scripted text replacement, sleep-and-poll loops,
-or system/process/drive/device queries, pointing to FileDO (CANONR-0427, CANONR-0447), or uses native
-screen/window/UI-Automation, input or Windows-settings patterns, pointing to CyrFlip (CANONR-0486,
-CANONR-0503), or reaches another machine by ssh, scp or a PowerShell remote session, pointing to the exchange
-server's commands (CANONR-0523; a family's bypassExcludeRegex keeps stage, lab and git hosts quiet).
-Never refuses a command.
+Advisory mode (default): emits a non-blocking one-line reminder when a command uses a system tool for copying,
+file listing or folder sizes, checksums, deleting or moving, archives, scripted text replacement, sleep-and-poll
+loops, or system/process/drive/device queries (FileDO), native screen/window/UI-Automation, input or
+Windows-settings patterns (CyrFlip), or reaches another machine by ssh, scp or a PowerShell remote session
+(exchange server; bypassExcludeRegex keeps stage, lab and git hosts quiet).
+
+Guard mode (opt-in per project via .sza-profile.json "ownProgramsGuard": true, or globally via
+SZA_OWN_PROGRAMS_GUARD=1|on|true): refuses only proven-equal guarded families/rules declared in
+tools/own-programs-families.json, naming the exact FileDO replacement command. Never refuses:
+  - proven-unequal or non-FileDO steps (guardExcludeRegex / rule excludeRegex);
+  - when filedo is absent from PATH (fast PATH scan, not Get-Command);
+  - after a FileDO refusal / explicit fallback signal (filedo in same command, SZA_OWN_PROGRAMS_FALLBACK=1,
+    or a '# ...' comment matching fallbackReasonPattern);
+  - advisory-only families (they keep emitting non-blocking reminders).
 
 Canon home: OWN_PROGRAMS_FIRST.md section 6. Shared family table: tools/own-programs-families.json.
 
 Contract:
   exit 0, no output              = allow silently (or {"decision":"allow"} in Antigravity)
-  exit 0, JSON additionalContext = allow with a one-line reminder (never refuses)
-Fail-open on any parse error. Escape hatches: SZA_HOOKS_OFF=1, SZA_NO_OWN_PROGRAMS_NUDGE=1.
+  exit 0, JSON additionalContext = allow with a one-line reminder (advisory)
+  exit 2, stderr reason          = refuse in guard mode ({"decision":"deny","reason":...} exit 0 in Antigravity)
+Fail-open on any parse error. Switches:
+  SZA_HOOKS_OFF=1                             = disables hook completely (guard and reminder)
+  SZA_OWN_PROGRAMS_GUARD=0|off|false          = disables guard everywhere (wins over .sza-profile.json)
+  SZA_NO_OWN_PROGRAMS_GUARD=1                 = disables guard everywhere (wins over .sza-profile.json)
+  SZA_OWN_PROGRAMS_GUARD=1|on|true            = enables guard globally
+  SZA_NO_OWN_PROGRAMS_NUDGE=1                 = silences advisory reminders (does not disable an active guard)
+  SZA_OWN_PROGRAMS_FALLBACK=1                 = per-command fallback pass-through after FileDO refusal
 
 Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
-  0  always (advisory only; never blocks a tool call)
+  0  allow (or Antigravity JSON decision allow/deny)
+  2  refuse (guard mode active, proven-equal guarded command, filedo on PATH, no fallback signal)
 #>
 
 $script:isAgy = $false
@@ -27,8 +43,28 @@ function Allow {
     exit 0
 }
 
-if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
-if ($env:SZA_NO_OWN_PROGRAMS_NUDGE -in @('1', 'true', 'TRUE')) { Allow }
+function Deny([string]$msg) {
+    if ($script:isAgy) {
+        [Console]::Out.WriteLine((@{ decision = 'deny'; reason = $msg } | ConvertTo-Json -Compress))
+        exit 0
+    }
+    [Console]::Error.WriteLine($msg)
+    exit 2
+}
+
+if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE', 'on', 'ON')) { Allow }
+
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
+function Read-HookUtf8([string]$Path) {
+    if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        return (Get-FileDoText -Path $Path -PreserveEol)
+    }
+    return [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false))
+}
 
 function Remove-HeredocBodies([string]$text) {
     $lines = $text -split "`r?`n"
@@ -95,6 +131,105 @@ function Remove-QuotedStrings([string]$text) {
     return $sb.ToString()
 }
 
+function Split-UnquotedClauses([string]$text) {
+    $clauses = New-Object System.Collections.Generic.List[string]
+    $sb = New-Object System.Text.StringBuilder
+    $inS = $false; $inD = $false
+    $len = $text.Length
+    for ($idx = 0; $idx -lt $len; $idx++) {
+        $ch = $text[$idx]
+        if ($inS) { if ($ch -eq "'") { $inS = $false }; [void]$sb.Append($ch); continue }
+        if ($inD) { if ($ch -eq '"') { $inD = $false }; [void]$sb.Append($ch); continue }
+        if ($ch -eq "'") { $inS = $true; [void]$sb.Append($ch); continue }
+        if ($ch -eq '"') { $inD = $true; [void]$sb.Append($ch); continue }
+        if ($ch -eq ';' -or $ch -eq "`n") {
+            [void]$clauses.Add($sb.ToString()); [void]$sb.Clear(); continue
+        }
+        if ($ch -eq '&' -and ($idx + 1) -lt $len -and $text[$idx + 1] -eq '&') {
+            [void]$clauses.Add($sb.ToString()); [void]$sb.Clear(); $idx++; continue
+        }
+        if ($ch -eq '|' -and ($idx + 1) -lt $len -and $text[$idx + 1] -eq '|') {
+            [void]$clauses.Add($sb.ToString()); [void]$sb.Clear(); $idx++; continue
+        }
+        [void]$sb.Append($ch)
+    }
+    [void]$clauses.Add($sb.ToString())
+    return $clauses
+}
+
+function Get-UnquotedComments([string]$text) {
+    $comments = New-Object System.Collections.Generic.List[string]
+    foreach ($line in ($text -split "`r?`n")) {
+        $inS = $false; $inD = $false; $esc = $false
+        for ($idx = 0; $idx -lt $line.Length; $idx++) {
+            $ch = $line[$idx]
+            if ($inS) { if ($ch -eq "'") { $inS = $false }; continue }
+            if ($inD) {
+                if ($esc) { $esc = $false; continue }
+                if ($ch -eq '\') { $esc = $true; continue }
+                if ($ch -eq '"') { $inD = $false }
+                continue
+            }
+            if ($ch -eq "'") { $inS = $true; continue }
+            if ($ch -eq '"') { $inD = $true; continue }
+            if ($ch -eq '#' -and ($idx -eq 0 -or [char]::IsWhiteSpace($line[$idx - 1]))) {
+                $comments.Add($line.Substring($idx))
+                break
+            }
+        }
+    }
+    return ($comments -join "`n")
+}
+
+function Find-ProfileRoot([string]$Start) {
+    if ([string]::IsNullOrWhiteSpace($Start)) { return $null }
+    try {
+        $d = [IO.Path]::GetFullPath($Start)
+        if ([IO.File]::Exists($d)) { $d = [IO.Path]::GetDirectoryName($d) }
+        while ($d) {
+            if ([IO.File]::Exists((Join-Path $d '.sza-profile.json'))) { return $d }
+            $parent = [IO.Path]::GetDirectoryName($d)
+            if (-not $parent -or $parent -eq $d) { break }
+            $d = $parent
+        }
+    } catch { }
+    return $null
+}
+
+function Test-GuardEnabled([string]$Cwd) {
+    $noGuard = [string]$env:SZA_NO_OWN_PROGRAMS_GUARD
+    if ($noGuard.Trim() -in @('1', 'true', 'TRUE', 'on', 'ON', 'yes', 'YES')) { return $false }
+    $guardEnv = ([string]$env:SZA_OWN_PROGRAMS_GUARD).Trim().ToLowerInvariant()
+    if ($guardEnv -in @('0', 'off', 'false', 'no')) { return $false }
+    if ($guardEnv -in @('1', 'on', 'true', 'yes')) { return $true }
+    $root = Find-ProfileRoot $Cwd
+    if (-not $root) { return $false }
+    try {
+        $profilePath = Join-Path $root '.sza-profile.json'
+        $prof = (Read-HookUtf8 $profilePath) | ConvertFrom-Json
+        if ($null -ne $prof -and $null -ne $prof.PSObject.Properties['ownProgramsGuard']) {
+            return ($prof.ownProgramsGuard -is [bool] -and $prof.ownProgramsGuard)
+        }
+    } catch { }
+    return $false
+}
+
+function Test-ExeOnPath([string]$Name) {
+    $pathVar = [Environment]::GetEnvironmentVariable('PATH')
+    if ([string]::IsNullOrWhiteSpace($pathVar)) { return $false }
+    $exts = if ($env:OS -eq 'Windows_NT') { @('.exe', '.cmd', '.bat') } else { @('') }
+    foreach ($dir in $pathVar.Split([IO.Path]::PathSeparator)) {
+        $d = $dir.Trim().Trim('"')
+        if (-not $d) { continue }
+        foreach ($ext in $exts) {
+            try {
+                if ([IO.File]::Exists((Join-Path $d ($Name + $ext)))) { return $true }
+            } catch { }
+        }
+    }
+    return $false
+}
+
 function Extract-PwshCommandBody([string]$seg) {
     $m = [regex]::Match($seg, '(?i)(?:^|\s)-(?:command|c)\s+(?:"((?:[^"\\]|\\.)*)"|''([^'']*)''|(.+))$')
     if (-not $m.Success) { return $null }
@@ -114,14 +249,28 @@ try {
     if ($script:isAgy) {
         $in = $payload.toolCall.args
         $cmd = if ($null -ne $in -and $null -ne $in.PSObject.Properties['CommandLine']) { [string]$in.CommandLine } else { '' }
+        $cwd = if ($null -ne $in -and $null -ne $in.PSObject.Properties['Cwd'] -and $in.Cwd) { [string]$in.Cwd }
+               elseif ($null -ne $payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd }
+               elseif ($null -ne $payload.PSObject.Properties['workspacePaths'] -and @($payload.workspacePaths).Count -gt 0) { [string]@($payload.workspacePaths)[0] }
+               elseif ($env:CLAUDE_PROJECT_DIR) { $env:CLAUDE_PROJECT_DIR }
+               elseif ($env:SZA_PROJECT_ROOT) { $env:SZA_PROJECT_ROOT }
+               else { (Get-Location).Path }
     } else {
-        $cmd = [string]($payload.tool_input.command)
+        $cmd = if ($null -ne $payload -and $null -ne $payload.PSObject.Properties['tool_input'] -and $null -ne $payload.tool_input -and $null -ne $payload.tool_input.PSObject.Properties['command']) { [string]$payload.tool_input.command } else { '' }
+        $cwd = if ($null -ne $payload -and $null -ne $payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd }
+               elseif ($env:CLAUDE_PROJECT_DIR) { $env:CLAUDE_PROJECT_DIR }
+               elseif ($env:SZA_PROJECT_ROOT) { $env:SZA_PROJECT_ROOT }
+               else { (Get-Location).Path }
     }
 } catch {
     Allow
 }
 
 if ([string]::IsNullOrWhiteSpace($cmd)) { Allow }
+
+$guardActive = Test-GuardEnabled $cwd
+$nudgeOff = ($env:SZA_NO_OWN_PROGRAMS_NUDGE -in @('1', 'true', 'TRUE', 'on', 'ON'))
+if (-not $guardActive -and $nudgeOff) { Allow }
 
 $familiesPath = if (-not [string]::IsNullOrWhiteSpace($env:SZA_OWN_PROGRAMS_FAMILIES)) {
     $env:SZA_OWN_PROGRAMS_FAMILIES
@@ -130,7 +279,7 @@ $familiesPath = if (-not [string]::IsNullOrWhiteSpace($env:SZA_OWN_PROGRAMS_FAMI
 }
 if (-not [IO.File]::Exists($familiesPath)) { Allow }
 try {
-    $familySpec = [IO.File]::ReadAllText($familiesPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 12
+    $familySpec = (Read-HookUtf8 $familiesPath) | ConvertFrom-Json -Depth 12
 } catch {
     Allow
 }
@@ -149,21 +298,40 @@ if ($null -ne $familySpec.programs) {
 
 $uiSkipHeads = @($familySpec.uiSkipHeads | ForEach-Object { ([string]$_).ToLowerInvariant() })
 $families = @($familySpec.families)
+$globalGuardExcludeRx = if ($null -ne $familySpec.PSObject.Properties['guardExcludeRegex'] -and $familySpec.guardExcludeRegex) { [string]$familySpec.guardExcludeRegex } else { '' }
+$fallbackRx = if ($null -ne $familySpec.PSObject.Properties['fallbackReasonPattern'] -and $familySpec.fallbackReasonPattern) { [string]$familySpec.fallbackReasonPattern } else { '' }
 
 $scanned = Remove-HeredocBodies $cmd
 $prefixTokens = @('sudo', 'time', 'nice', 'command', 'env', 'builtin', 'exec', '\')
 
+$hasFallbackSignal = (
+    (([string]$env:SZA_OWN_PROGRAMS_FALLBACK).Trim() -in @('1', 'true', 'TRUE', 'on', 'ON')) -or
+    ($scanned -match '(?im)(?:^|[;\s&|])(?:\$env:)?SZA_OWN_PROGRAMS_FALLBACK\s*=\s*[''"]?(?:1|true|on)[''"]?(?:\s|;|$)') -or
+    ($fallbackRx -and ((Get-UnquotedComments $scanned) -match $fallbackRx))
+)
+
 $usedPrograms = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $hitsByProgram = [ordered]@{}
+$guardHits = [System.Collections.Generic.List[object]]::new()
+$seenGuardKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
 function Add-FamilyHit($fam) {
-    $hint = if ($fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
+    $hint = if ($null -ne $fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
     if ([string]::IsNullOrWhiteSpace($hint)) { return }
-    $prog = if ($fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
+    $prog = if ($null -ne $fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
     if (-not $hitsByProgram.Contains($prog)) {
         $hitsByProgram[$prog] = [System.Collections.Generic.List[string]]::new()
     }
     if (-not $hitsByProgram[$prog].Contains($hint)) {
         $hitsByProgram[$prog].Add($hint)
+    }
+}
+
+function Add-GuardHit([string]$prog, [string]$head, [string]$gHint) {
+    if ([string]::IsNullOrWhiteSpace($gHint)) { return }
+    $key = "$prog|$head|$gHint"
+    if ($seenGuardKeys.Add($key)) {
+        $guardHits.Add([pscustomobject]@{ program = $prog; head = $head; hint = $gHint })
     }
 }
 
@@ -177,112 +345,176 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
     $unitWriteHead = $false
     $unitReplaceExpr = (Remove-QuotedStrings $unit) -match '(?i)(?:-replace|\.Replace\s*\()'
 
-    foreach ($seg in (Split-UnquotedSegments $unit)) {
-        if ([string]::IsNullOrWhiteSpace($seg)) { continue }
-        $s = $seg.Trim().TrimStart('(', '{', ' ')
-        if ($s -eq '') { continue }
+    foreach ($clause in (Split-UnquotedClauses $unit)) {
+        if ([string]::IsNullOrWhiteSpace($clause)) { continue }
+        $clauseGlobalExcluded = ($globalGuardExcludeRx -and ($clause -match $globalGuardExcludeRx))
 
-        if ($s -match '(?i)\b(?:\[System\.IO\.File\]|\[IO\.File\]|File)::WriteAllText\b') {
-            $unitWriteHead = $true
-        }
+        foreach ($seg in (Split-UnquotedSegments $clause)) {
+            if ([string]::IsNullOrWhiteSpace($seg)) { continue }
+            $s = $seg.Trim().TrimStart('(', '{', ' ')
+            if ($s -eq '') { continue }
 
-        $tokens = @($s -split '\s+' | Where-Object { $_ -ne '' })
-        if ($tokens.Count -eq 0) { continue }
-
-        $i = 0
-        while ($i -lt $tokens.Count -and ($tokens[$i] -match '^[A-Za-z_]\w*=' -or $prefixTokens -contains $tokens[$i])) { $i++ }
-        if ($i -ge $tokens.Count) { continue }
-
-        $rawHead = $tokens[$i]
-        if ($rawHead.StartsWith("'") -or $rawHead.StartsWith('"')) { continue }
-        $head = $rawHead.Trim('"', "'")
-        if ($head -eq '') { continue }
-
-        $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
-        if ($leafToProgram.ContainsKey($leaf)) {
-            [void]$usedPrograms.Add($leafToProgram[$leaf])
-            continue
-        }
-
-        if ($leaf -in @('pwsh', 'powershell')) {
-            $inner = Extract-PwshCommandBody $s
-            if (-not [string]::IsNullOrWhiteSpace($inner)) { $units.Enqueue($inner) }
-            continue
-        }
-
-        if ($leaf -eq 'set-content') { $unitWriteHead = $true }
-
-        $unquotedSeg = $null
-        $isAddTypeUser32 = $null
-
-        foreach ($fam in $families) {
-            $hint = if ($fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
-            if ([string]::IsNullOrWhiteSpace($hint)) { continue }
-
-            $matched = $false
-            $heads = @()
-            if ($fam.PSObject.Properties['bypassHeads'] -and $null -ne $fam.bypassHeads) {
-                $heads += @($fam.bypassHeads | ForEach-Object { ([string]$_).ToLowerInvariant() })
-            }
-            if ($fam.PSObject.Properties['bypassHeadsRequireArg'] -and $null -ne $fam.bypassHeadsRequireArg) {
-                $heads += @($fam.bypassHeadsRequireArg | ForEach-Object { ([string]$_).ToLowerInvariant() })
-            }
-            if ($heads.Count -gt 0 -and ($heads -contains $leaf)) {
-                $matched = $true
+            if ($s -match '(?i)\b(?:\[System\.IO\.File\]|\[IO\.File\]|File)::WriteAllText\b') {
+                $unitWriteHead = $true
             }
 
-            if (-not $matched -and $fam.PSObject.Properties['bypassConditional'] -and $null -ne $fam.bypassConditional) {
-                foreach ($cond in @($fam.bypassConditional)) {
-                    $cHeads = @($cond.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
-                    if ($cHeads -notcontains $leaf) { continue }
-                    if ($cond.PSObject.Properties['regex'] -and $cond.regex) {
-                        if ($s -match [string]$cond.regex) { $matched = $true; break }
-                    }
-                    elseif ($cond.PSObject.Properties['allRegex'] -and $null -ne $cond.allRegex) {
-                        $allOk = $true
-                        foreach ($rx in @($cond.allRegex)) {
-                            if ($s -notmatch [string]$rx) { $allOk = $false; break }
+            $tokens = @($s -split '\s+' | Where-Object { $_ -ne '' })
+            if ($tokens.Count -eq 0) { continue }
+
+            $i = 0
+            while ($i -lt $tokens.Count -and ($tokens[$i] -match '^[A-Za-z_]\w*=' -or $prefixTokens -contains $tokens[$i])) { $i++ }
+            if ($i -ge $tokens.Count) { continue }
+
+            $rawHead = $tokens[$i]
+            if ($rawHead.StartsWith("'") -or $rawHead.StartsWith('"')) { continue }
+            $head = $rawHead.Trim('"', "'")
+            if ($head -eq '') { continue }
+
+            $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
+            if ($leafToProgram.ContainsKey($leaf)) {
+                [void]$usedPrograms.Add($leafToProgram[$leaf])
+                continue
+            }
+
+            if ($leaf -in @('pwsh', 'powershell')) {
+                $inner = Extract-PwshCommandBody $s
+                if (-not [string]::IsNullOrWhiteSpace($inner)) { $units.Enqueue($inner) }
+                continue
+            }
+
+            if ($leaf -eq 'set-content') { $unitWriteHead = $true }
+
+            $unquotedSeg = $null
+            $isAddTypeUser32 = $null
+
+            foreach ($fam in $families) {
+                $hint = if ($null -ne $fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
+                if ([string]::IsNullOrWhiteSpace($hint)) { continue }
+                $prog = if ($null -ne $fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
+                $famGuard = ($null -ne $fam.PSObject.Properties['guard'] -and $fam.guard -is [bool] -and $fam.guard)
+                $famGuardExcl = ($null -ne $fam.PSObject.Properties['guardExcludeRegex'] -and $fam.guardExcludeRegex -and ($clause -match [string]$fam.guardExcludeRegex))
+
+                # Evaluate guard rules first so proven-unequal exclusions silence both refusal and misleading nudges.
+                $guardRuleMatched = $false
+                $guardRuleExcluded = $false
+                if ($famGuard -and $null -ne $fam.PSObject.Properties['guardRules'] -and $null -ne $fam.guardRules) {
+                    foreach ($rule in @($fam.guardRules)) {
+                        $rHeads = @($rule.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                        if ($rHeads -notcontains $leaf) { continue }
+                        $ruleOk = $true
+                        if ($null -ne $rule.PSObject.Properties['regex'] -and $rule.regex) {
+                            if ($s -notmatch [string]$rule.regex) { $ruleOk = $false }
                         }
-                        if ($allOk) { $matched = $true; break }
+                        if ($ruleOk -and $null -ne $rule.PSObject.Properties['unitRegex'] -and $rule.unitRegex) {
+                            if ($clause -notmatch [string]$rule.unitRegex) { $ruleOk = $false }
+                        }
+                        if (-not $ruleOk) { continue }
+                        $guardRuleMatched = $true
+                        $ruleExcl = ($null -ne $rule.PSObject.Properties['excludeRegex'] -and $rule.excludeRegex -and ($clause -match [string]$rule.excludeRegex))
+                        if ($clauseGlobalExcluded -or $famGuardExcl -or $ruleExcl) {
+                            $guardRuleExcluded = $true
+                            break
+                        }
+                        $gHint = if ($null -ne $rule.PSObject.Properties['guardHint'] -and $rule.guardHint) { [string]$rule.guardHint } else { $hint }
+                        Add-GuardHit $prog $leaf $gHint
+                        break
                     }
                 }
-            }
+                if ($guardRuleExcluded) { continue }
 
-            $skipUi = $fam.PSObject.Properties['hookSkipUiHeads'] -and $fam.hookSkipUiHeads
-            if (-not $matched -and (-not $skipUi -or ($uiSkipHeads -notcontains $leaf))) {
-                if ($fam.PSObject.Properties['bypassPatterns'] -and $null -ne $fam.bypassPatterns) {
-                    if ($null -eq $unquotedSeg) { $unquotedSeg = Remove-QuotedStrings $s }
-                    foreach ($bp in @($fam.bypassPatterns)) {
-                        if ($unquotedSeg -match [string]$bp) { $matched = $true; break }
+                $matched = $false
+                $heads = @()
+                if ($null -ne $fam.PSObject.Properties['bypassHeads'] -and $null -ne $fam.bypassHeads) {
+                    $heads += @($fam.bypassHeads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                }
+                if ($null -ne $fam.PSObject.Properties['bypassHeadsRequireArg'] -and $null -ne $fam.bypassHeadsRequireArg) {
+                    $heads += @($fam.bypassHeadsRequireArg | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                }
+                if ($heads.Count -gt 0 -and ($heads -contains $leaf)) {
+                    $matched = $true
+                }
+
+                if (-not $matched -and $null -ne $fam.PSObject.Properties['bypassConditional'] -and $null -ne $fam.bypassConditional) {
+                    foreach ($cond in @($fam.bypassConditional)) {
+                        $cHeads = @($cond.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                        if ($cHeads -notcontains $leaf) { continue }
+                        if ($null -ne $cond.PSObject.Properties['regex'] -and $cond.regex) {
+                            if ($s -match [string]$cond.regex) { $matched = $true; break }
+                        }
+                        elseif ($null -ne $cond.PSObject.Properties['allRegex'] -and $null -ne $cond.allRegex) {
+                            $allOk = $true
+                            foreach ($rx in @($cond.allRegex)) {
+                                if ($s -notmatch [string]$rx) { $allOk = $false; break }
+                            }
+                            if ($allOk) { $matched = $true; break }
+                        }
                     }
                 }
-                if (-not $matched -and $fam.PSObject.Properties['hookAddTypeUser32Regex'] -and $fam.hookAddTypeUser32Regex) {
-                    if ($null -eq $unquotedSeg) { $unquotedSeg = Remove-QuotedStrings $s }
-                    if ($null -eq $isAddTypeUser32) {
-                        $isAddTypeUser32 = (($leaf -eq 'add-type' -or $unquotedSeg -match '(?i)\bAdd-Type\b') -and ($s -match '(?i)\buser32\b'))
+
+                $skipUi = ($null -ne $fam.PSObject.Properties['hookSkipUiHeads'] -and $fam.hookSkipUiHeads)
+                if (-not $matched -and (-not $skipUi -or ($uiSkipHeads -notcontains $leaf))) {
+                    if ($null -ne $fam.PSObject.Properties['bypassPatterns'] -and $null -ne $fam.bypassPatterns) {
+                        if ($null -eq $unquotedSeg) { $unquotedSeg = Remove-QuotedStrings $s }
+                        foreach ($bp in @($fam.bypassPatterns)) {
+                            if ($unquotedSeg -match [string]$bp) { $matched = $true; break }
+                        }
                     }
-                    if ($isAddTypeUser32 -and ($s -match [string]$fam.hookAddTypeUser32Regex)) {
-                        $matched = $true
+                    if (-not $matched -and $null -ne $fam.PSObject.Properties['hookAddTypeUser32Regex'] -and $fam.hookAddTypeUser32Regex) {
+                        if ($null -eq $unquotedSeg) { $unquotedSeg = Remove-QuotedStrings $s }
+                        if ($null -eq $isAddTypeUser32) {
+                            $isAddTypeUser32 = (($leaf -eq 'add-type' -or $unquotedSeg -match '(?i)\bAdd-Type\b') -and ($s -match '(?i)\buser32\b'))
+                        }
+                        if ($isAddTypeUser32 -and ($s -match [string]$fam.hookAddTypeUser32Regex)) {
+                            $matched = $true
+                        }
                     }
                 }
-            }
 
-            if ($matched -and $fam.PSObject.Properties['bypassExcludeRegex'] -and $fam.bypassExcludeRegex) {
-                if ($s -match [string]$fam.bypassExcludeRegex) { $matched = $false }
-            }
+                if ($matched -and $null -ne $fam.PSObject.Properties['bypassExcludeRegex'] -and $fam.bypassExcludeRegex) {
+                    if ($s -match [string]$fam.bypassExcludeRegex) { $matched = $false }
+                }
 
-            if ($matched) { Add-FamilyHit $fam }
+                if ($matched) {
+                    if ($famGuard -and ($clauseGlobalExcluded -or $famGuardExcl)) { continue }
+                    if ($famGuard -and -not $guardRuleMatched -and ($null -eq $fam.PSObject.Properties['guardRules'] -or $null -eq $fam.guardRules)) {
+                        $gHint = if ($null -ne $fam.PSObject.Properties['guardHint'] -and $fam.guardHint) { [string]$fam.guardHint } else { $hint }
+                        Add-GuardHit $prog $leaf $gHint
+                    }
+                    Add-FamilyHit $fam
+                }
+            }
         }
     }
 
     if ($unitWriteHead -and $unitReplaceExpr) {
         foreach ($fam in $families) {
-            if ($fam.PSObject.Properties['hookUnitWriteReplace'] -and $fam.hookUnitWriteReplace) {
+            if ($null -ne $fam.PSObject.Properties['hookUnitWriteReplace'] -and $fam.hookUnitWriteReplace) {
                 Add-FamilyHit $fam
             }
         }
     }
 }
+
+$activeGuardHits = @($guardHits | Where-Object { -not $usedPrograms.Contains($_.program) })
+if ($guardActive -and -not $hasFallbackSignal -and $activeGuardHits.Count -gt 0) {
+    $progChecks = @{}
+    $runnableHits = New-Object System.Collections.Generic.List[object]
+    foreach ($gh in $activeGuardHits) {
+        if (-not $progChecks.ContainsKey($gh.program)) {
+            $progChecks[$gh.program] = (Test-ExeOnPath $gh.program)
+        }
+        if ($progChecks[$gh.program]) { $runnableHits.Add($gh) }
+    }
+    if ($runnableHits.Count -gt 0) {
+        $parts = @($runnableHits | ForEach-Object { "use '$($_.hint)' instead of '$($_.head)'" } | Select-Object -Unique)
+        $msg = "REFUSED (sza own-programs-first, OWN_PROGRAMS_FIRST.md section 6): $($parts -join '; '). Fallback only if the program lacks the step, refuses, or is unavailable (pass '# filedo: <reason>' or SZA_OWN_PROGRAMS_FALLBACK=1; ticket slowness or defects). Disable guard: SZA_OWN_PROGRAMS_GUARD=0 or SZA_HOOKS_OFF=1."
+        Deny $msg
+    }
+    # Guarded program is absent from PATH: pass silently instead of refusing or nagging.
+    Allow
+}
+
+if ($nudgeOff) { Allow }
 
 $activePrograms = [System.Collections.Generic.List[string]]::new()
 foreach ($prog in $hitsByProgram.Keys) {

@@ -7,13 +7,14 @@
 #     "afterPassOff": ["<repo folder name>"], "extraRepos": { "<key>": "<absolute path>" } }
 
 $script:SzaSnapshotRefs = 'refs/backup/autosnap'
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Get-PqSafetyNetConfig([string]$Root) {
     if (-not $Root) { $Root = Get-PqRoot }
     $config = @{}
     $path = Join-Path $Root 'safety-net.json'
     if ([IO.File]::Exists($path)) {
-        try { $config = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
+        try { $config = (Get-FileDoText -Path $path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
         catch { $config = @{ error = "$path is not JSON" } }
     }
     if ($null -eq $config) { $config = @{} }
@@ -70,7 +71,7 @@ function New-SzaTreeSnapshot {
         if ($dir.code -ne 0) { return & $done 'skipped' $null 'not a git repository' }
         $index = Join-Path ([IO.Path]::GetTempPath()) "sza-snapshot-$PID-$([guid]::NewGuid().ToString('N')).index"
         $real = Join-Path $dir.out 'index'
-        if ([IO.File]::Exists($real)) { [IO.File]::Copy($real, $index, $true) }
+        if ([IO.File]::Exists($real)) { Copy-FileDoItem -Source $real -Destination $index -Replace -Permanent }
 
         # A file another process holds is left out of this snapshot; the others are still taken.
         $null = Invoke-SzaSnapshotGit $RepoRoot @('add', '-A', '--ignore-errors') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
@@ -110,7 +111,7 @@ function New-SzaTreeSnapshot {
     }
     catch { return & $done 'failed' $null $_.Exception.Message }
     finally {
-        if ($index) { foreach ($f in $index, "$index.lock") { try { [IO.File]::Delete($f) } catch { } } }
+        if ($index) { foreach ($f in $index, "$index.lock") { try { Remove-FileDoItem -Path $f -Permanent -NoUndo -IgnoreErrors } catch { } } }
     }
 }
 
@@ -136,7 +137,7 @@ function Get-PqSafetyNetSeen([string]$Root) {
     $path = Join-Path $Root 'safety-net-seen.json'
     $seen = @{}
     if ([IO.File]::Exists($path)) {
-        try { $seen = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { $seen = @{} }
+        try { $seen = (Get-FileDoText -Path $path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { $seen = @{} }
     }
     return $seen
 }
@@ -145,7 +146,7 @@ function Save-PqSafetyNetSeen([hashtable]$Keys, [string]$Root) {
     if (-not $Root) { $Root = Get-PqRoot }
     $seen = Get-PqSafetyNetSeen $Root
     foreach ($k in $Keys.Keys) { $seen[$k] = $Keys[$k] }
-    [IO.File]::WriteAllText((Join-Path $Root 'safety-net-seen.json'), ($seen | ConvertTo-Json))
+    Set-FileDoText -Path (Join-Path $Root 'safety-net-seen.json') -Content ($seen | ConvertTo-Json) -Replace
 }
 
 # A backup is <folder name, '_' written as '-'>[-<8 hex>]-<yyMMddHHmm>.zip; an unfinished one adds .filedo-partial.
@@ -153,7 +154,7 @@ function Get-PqBackupState([string]$BackupDir, [string]$RepoPath) {
     $leaf = (Split-Path -Leaf $RepoPath.TrimEnd('\', '/')) -replace '_', '-'
     $rx = '^' + [regex]::Escape($leaf) + '(-[0-9a-f]{8})?-(\d{10})(_incomplete)?\.zip(\.filedo-partial)?$'
     $whole = $null; $partial = $null
-    foreach ($file in [IO.Directory]::EnumerateFiles($BackupDir)) {
+    foreach ($file in @(Get-FileDoChildFiles -Path $BackupDir -IncludeHidden | ForEach-Object { $_.FullName })) {
         $m = [regex]::Match(([IO.Path]::GetFileName($file) -replace '_(?!incomplete)', '-'), $rx, 'IgnoreCase')
         if (-not $m.Success) { continue }
         $time = [datetime]::MinValue

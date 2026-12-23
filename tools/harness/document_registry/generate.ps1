@@ -35,7 +35,7 @@ function Get-PagePermalink {
         guides without the checklist reaching search.
     #>
     param([string] $Path)
-    $head = @(Get-Content -LiteralPath $Path -TotalCount 12 -Encoding utf8 -ErrorAction SilentlyContinue)
+    $head = try { @(Get-FileDoTextLines -Path $Path -Head 12) } catch { @() }
     if ($head.Count -eq 0) { return $null }
     foreach ($line in $head) {
         if ($line -match '^\s*permalink:\s*(\S+)\s*$') { return $Matches[1].Trim("'", '"') }
@@ -57,7 +57,7 @@ function Get-RecordFiles {
     $files = [System.Collections.Generic.List[object]]::new()
     foreach ($pattern in @($Record.paths)) {
         $full = Join-Path $RepoRoot $pattern
-        foreach ($file in @(Get-ChildItem -Path $full -File -ErrorAction SilentlyContinue)) {
+        foreach ($file in @(Get-FileDoPatternFiles -Pattern $full)) {
             $relative = $file.FullName.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
             if ($excluded -contains $relative) { continue }
             [void]$files.Add([pscustomobject]@{ Path = $relative; Address = (Get-PagePermalink -Path $file.FullName) })
@@ -128,15 +128,15 @@ function Get-NewestDate {
 
 function Set-GeneratedFile {
     param([string] $Path, [string] $Content)
-    $current = if (Test-Path -LiteralPath $Path) { Get-Content -LiteralPath $Path -Raw -Encoding utf8 } else { $null }
+    $current = if (Test-Path -LiteralPath $Path) { Get-FileDoText -Path $Path -PreserveEol } else { $null }
     if ($current -eq $Content) { return $false }
-    if (-not $Check) { [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false)) }
+    if (-not $Check) { Set-FileDoText -Path $Path -Content $Content -Replace }
     return $true
 }
 
 try {
     $registryPath = (Join-Path $RepoRoot (Get-SzaPath 'documentRegistry' -Relative))
-    $records = @(Get-Content -LiteralPath $registryPath -Encoding utf8 | Where-Object { $_.Trim() } |
+    $records = @(Get-FileDoTextLines -Path $registryPath | Where-Object { $_.Trim() } |
         ForEach-Object { $_ | ConvertFrom-Json } | Sort-Object category, title)
     $map = [System.Text.StringBuilder]::new()
     [void]$map.AppendLine('---')

@@ -48,6 +48,8 @@ if ($Help) { . (Join-Path $PSScriptRoot 'harness/_help.ps1'); Show-SzaHelp $PSCo
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 try {
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
@@ -70,7 +72,7 @@ try {
         if (-not $PortfolioRoot) { $PortfolioRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza\portfolio' }
         $reposFile = Join-Path $PortfolioRoot 'repos.json'
         if (Test-Path -LiteralPath $reposFile) {
-            $knownKeys = @(@((Get-Content -LiteralPath $reposFile -Raw | ConvertFrom-Json).repos) |
+            $knownKeys = @(@(((Get-FileDoText -Path $reposFile -PreserveEol) | ConvertFrom-Json).repos) |
                 ForEach-Object { [string]$_.key } | Where-Object { $_ }) + @('all')
         }
     }
@@ -197,7 +199,7 @@ try {
         $entries = New-Object System.Collections.Generic.List[object]
         if (-not (Test-Path -LiteralPath $readme)) { return @() }
         $inLog = $false
-        foreach ($l in (Get-Content -LiteralPath $readme)) {
+        foreach ($l in (Get-FileDoTextLines -Path $readme)) {
             if ($l -match '^\|\s*Date\s*\|\s*Version\s*\|\s*Kind\s*\|') { $inLog = $true; continue }
             if (-not $inLog) { continue }
             if ($l -notmatch '^\|') { $inLog = $false; continue }
@@ -446,8 +448,8 @@ try {
         if ($OutFile) {
             $full = [System.IO.Path]::GetFullPath($OutFile, (Get-Location).Path)
             $dir = Split-Path -Parent $full
-            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-            [System.IO.File]::WriteAllText($full, $spec, (New-Object System.Text.UTF8Encoding($false)))
+            if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
+            Set-FileDoText -Path $full -Content $spec -Replace
             Write-Output "spec written: $OutFile ($($counts['behind']) behind, $($counts['unread']) unread, $($counts['partial']) partial, $($counts['pending']) pending, $($counts['unparsed']) unparsed)"
         }
         else { Write-Output $spec }

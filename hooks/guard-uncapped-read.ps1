@@ -69,6 +69,10 @@ function Allow {
 
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
 try {
     $raw = [Console]::In.ReadToEnd()
     if ([string]::IsNullOrWhiteSpace($raw)) { Allow }
@@ -109,16 +113,30 @@ if ($ext -in @('.pdf', '.ipynb', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp
 $lineCount = 0
 try {
     if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { Allow }
-    # Count without materialising the file as one string - this hook runs on every uncapped Read call and
-    # must not itself become the cost it exists to remove.
-    $reader = [System.IO.File]::OpenText($filePath)
-    try {
-        while ($null -ne $reader.ReadLine()) {
-            $lineCount++
-            if ($lineCount -gt $WindowLines) { break }
+    $counted = $false
+    if ($script:HasFileDoCli) {
+        try {
+            $WarningPreference = 'SilentlyContinue'
+            $lineCount = @(Get-FileDoTextLines -Path $filePath -Head ($WindowLines + 1)).Count
+            $counted = $true
+        }
+        catch {
+            # Fallback for files where filedo read-text refuses (e.g. >1 MiB single line, FILEDO-1171).
+            $lineCount = 0
         }
     }
-    finally { $reader.Dispose() }
+    if (-not $counted) {
+        # Count without materialising the file as one string - this hook runs on every uncapped Read call and
+        # must not itself become the cost it exists to remove.
+        $reader = [System.IO.File]::OpenText($filePath)
+        try {
+            while ($null -ne $reader.ReadLine()) {
+                $lineCount++
+                if ($lineCount -gt $WindowLines) { break }
+            }
+        }
+        finally { $reader.Dispose() }
+    }
 }
 catch {
     Allow

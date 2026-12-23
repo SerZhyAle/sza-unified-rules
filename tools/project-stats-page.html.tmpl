@@ -9,20 +9,29 @@
   color-scheme: light;
   --bg: #f4f6f9; --surface: #ffffff; --surface-2: #f0f3f7; --border: #d8dee6; --fg: #1b2430; --muted: #5a6676;
   --accent: #0969da; --accent-soft: #e7f1fc; --grid: #e5e9f0; --track: #dbe7f6;
-  --series-1: #257de0; --series-2: #f47230; --shadow: 0 1px 3px rgba(16,24,40,.08);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #1f8a5b;
+  --good: #1a7f37; --bad: #cf222e; --shadow: 0 1px 3px rgba(16,24,40,.08);
+  --l0: #257de0; --l1: #e86f2d; --l2: #1f9d68; --l3: #8250df;
+  --l4: #d99b00; --l5: #cf4a72; --l6: #0e8a9c; --l7: #6b7b8d; --l8: #9aa6b4;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0d1117; --surface: #161b22; --surface-2: #1f2630; --border: #30363d; --fg: #e6edf3; --muted: #9aa6b4;
   --accent: #58a6ff; --accent-soft: #1a2c44; --grid: #272e38; --track: #22344c;
-  --series-1: #338ced; --series-2: #e76624; --shadow: 0 1px 3px rgba(0,0,0,.4);
+  --series-1: #3b93f7; --series-2: #f07b3f; --series-3: #3fb950;
+  --good: #3fb950; --bad: #f85149; --shadow: 0 1px 3px rgba(0,0,0,.42);
+  --l0: #3b93f7; --l1: #f07b3f; --l2: #3fb950; --l3: #a371f7;
+  --l4: #e3b341; --l5: #ec6cb9; --l6: #39c5cf; --l7: #8b949e; --l8: #6e7681;
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] {
     color-scheme: dark;
     --bg: #0d1117; --surface: #161b22; --surface-2: #1f2630; --border: #30363d; --fg: #e6edf3; --muted: #9aa6b4;
     --accent: #58a6ff; --accent-soft: #1a2c44; --grid: #272e38; --track: #22344c;
-    --series-1: #338ced; --series-2: #e76624; --shadow: 0 1px 3px rgba(0,0,0,.4);
+    --series-1: #3b93f7; --series-2: #f07b3f; --series-3: #3fb950;
+    --good: #3fb950; --bad: #f85149; --shadow: 0 1px 3px rgba(0,0,0,.42);
+    --l0: #3b93f7; --l1: #f07b3f; --l2: #3fb950; --l3: #a371f7;
+    --l4: #e3b341; --l5: #ec6cb9; --l6: #39c5cf; --l7: #8b949e; --l8: #6e7681;
   }
 }
 * { box-sizing: border-box; }
@@ -30,63 +39,115 @@
 body { margin: 0; background: var(--bg); color: var(--fg); font: 13.5px/1.45 'Segoe UI', system-ui, sans-serif; }
 h1 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
 h2 { margin: 0; font-size: 15px; }
+h3 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
 button, select, input { font: inherit; font-size: 12.5px; color: var(--fg); }
 select, input[type=search], .btn {
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px;
 }
 button { cursor: pointer; }
 .btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+.btn-sm { padding: 3px 8px; font-size: 12px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.bar { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: var(--shadow); }
-.bar > div { max-width: 1480px; margin: 0 auto; padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
-.bar h1 { margin-right: auto; }
+.bar { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: var(--shadow); }
+.bar > div { max-width: 1520px; margin: 0 auto; padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.bar-title { margin-right: auto; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .muted, label { color: var(--muted); font-size: 12px; }
 label { display: inline-flex; gap: 6px; align-items: center; }
-main { max-width: 1480px; margin: 0 auto; padding: 16px 20px 40px; display: grid; gap: 16px; }
+main { max-width: 1520px; margin: 0 auto; padding: 16px 20px 44px; display: grid; gap: 16px; }
 main > * { min-width: 0; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); gap: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(144px, 1fr)); gap: 10px; }
 .tile {
   text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px;
 }
 .tile:hover { border-color: var(--accent); }
 .tile[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-.tile span { color: var(--muted); font-size: 12px; }
-.tile strong { font-size: 23px; line-height: 1.2; font-weight: 650; margin-top: auto; }
-.tile small { font-size: 12px; font-weight: 400; }
+.tile > span { color: var(--muted); font-size: 12px; }
+.tile strong { font-size: 22px; line-height: 1.2; font-weight: 650; margin-top: auto; }
+.tile small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.tile .sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.delta-up { color: var(--good) !important; font-weight: 600; }
+.delta-down { color: var(--bad) !important; font-weight: 600; }
+.delta-flat { color: var(--muted) !important; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px 16px; }
-.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 16px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(500px, 100%), 1fr)); gap: 16px; }
 .pair > * { min-width: 0; }
-.head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 12px; }
+.head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-bottom: 12px; }
 .head h2 { margin-right: auto; }
 .key { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
-.key i { width: 10px; height: 10px; border-radius: 50%; }
-.lane { display: grid; grid-template-columns: 116px 1fr; align-items: center; height: 24px; border-radius: 5px; }
-.lane.ranked { grid-template-columns: 116px 1fr 86px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.swatch.sq { width: 8px; height: 8px; border-radius: 2px; transform: rotate(45deg); background: var(--muted); }
+.swatch.pub1 { background: var(--series-1); }
+.swatch.pub2 { background: var(--series-2); }
+.swatch.cm { width: 4px; height: 11px; border-radius: 2px; background: var(--series-3); }
+.chip {
+  display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 11px; line-height: 1.4;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-weight: 500;
+}
+.meta { margin-left: 4px; display: inline-flex; gap: 4px; align-items: center; vertical-align: middle; }
+.lane {
+  display: grid; grid-template-columns: 128px 1fr; align-items: center; height: 24px;
+  border-radius: 5px; cursor: pointer;
+}
+.lane.ranked { grid-template-columns: 128px 1fr minmax(98px, auto); }
 .lane:hover, .lane:focus-visible { background: var(--surface-2); }
-.lane > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 4px; }
-.lane > .value { text-align: right; padding-right: 4px; font-variant-numeric: tabular-nums; }
+.lane.is-selected { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.lane > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 5px; padding-right: 4px; }
+.lane > .value { text-align: right; padding-right: 5px; padding-left: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track { position: relative; height: 100%; }
 .track > * { position: absolute; top: 50%; transform: translateY(-50%); }
-.fill { left: 0; height: 14px; border-radius: 0 4px 4px 0; background: var(--series-1); min-width: 2px; }
+.fill { left: 0; height: 13px; border-radius: 0 4px 4px 0; background: var(--series-1); min-width: 2px; }
 .life, .public { height: 4px; border-radius: 2px; background: var(--track); }
 .public { background: var(--series-1); opacity: .45; }
-.dot { width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--surface); }
-.c0 { background: var(--muted); } .c1 { background: var(--series-1); } .c2 { background: var(--series-2); }
+.mark-created { width: 8px; height: 8px; margin-left: -4px; border-radius: 2px; transform: translateY(-50%) rotate(45deg); background: var(--muted); border: 1.5px solid var(--surface); z-index: 1; }
+.mark-first { width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--series-1); border: 2px solid var(--surface); z-index: 2; }
+.mark-first.ring { width: 15px; height: 15px; margin-left: -7.5px; background: transparent; border: 2.5px solid var(--series-1); }
+.mark-last { width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--series-2); border: 1.5px solid var(--surface); z-index: 3; }
+.mark-commit { width: 4px; height: 15px; margin-left: -2px; border-radius: 2px; background: var(--series-3); border: 1px solid var(--surface); z-index: 4; }
+.no-dates { left: 6px; font-size: 11px; color: var(--muted); font-style: italic; }
 .lanes { position: relative; }
-.ticks { position: absolute; inset: 0 8px 0 116px; pointer-events: none; }
+.ticks { position: absolute; inset: 0 12px 0 128px; pointer-events: none; }
 .ticks i { position: absolute; top: 0; bottom: 20px; width: 1px; background: var(--grid); }
+.ticks i.today { background: var(--accent); opacity: .45; }
 .ticks span { position: absolute; bottom: 0; transform: translateX(-50%); color: var(--muted); font-size: 11px; white-space: nowrap; }
-#timeline .track { margin-right: 8px; }
+.ticks span.today { transform: translateX(-100%); color: var(--accent); font-weight: 600; }
+#timeline .track { margin-right: 12px; }
 #timeline .lanes { padding-bottom: 24px; }
-.scroll { overflow-x: auto; }
+.lang-bar { display: flex; width: 100%; height: 14px; border-radius: 7px; overflow: hidden; background: var(--surface-2); gap: 1px; }
+.lang-bar i { display: block; height: 100%; min-width: 2px; transition: opacity .15s; }
+.lang-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.lang-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-2); font-size: 12px; color: var(--fg);
+}
+.lang-chip:hover { border-color: var(--accent); }
+.lang-chip[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.lang-chip i { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.lang-chip span { color: var(--muted); font-variant-numeric: tabular-nums; }
+#spotlight { border-color: var(--accent); }
+.spot-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }
+.spot-head h2 { margin-right: 0; }
+.spot-path { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 12px; color: var(--muted); margin-right: auto; word-break: break-all; }
+.spot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.spot-cell { background: var(--surface-2); border: 1px solid var(--grid); border-radius: 8px; padding: 7px 10px; }
+.spot-cell span { display: block; font-size: 11px; color: var(--muted); }
+.spot-cell strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.spot-cell small { display: block; font-size: 11px; color: var(--muted); }
+.scroll { overflow: auto; max-height: 74vh; border-radius: 6px; }
 table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-thead th { position: relative; padding: 0; vertical-align: bottom; background: var(--surface); border-bottom-color: var(--border); }
-tbody th, tfoot th, thead th:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; }
+thead th { position: sticky; top: 0; z-index: 3; padding: 0; vertical-align: bottom; background: var(--surface); border-bottom: 1px solid var(--border); }
+tbody th, tfoot th, thead th:first-child {
+  text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 2;
+  box-shadow: 1px 0 0 var(--border);
+}
+thead th:first-child { z-index: 4; }
+tbody tr { cursor: pointer; }
+tbody tr.is-selected > * { background: var(--accent-soft) !important; }
+tbody tr:hover > * { background: var(--surface-2); }
 tbody th { font-weight: 400; }
 tbody th b { font-weight: 600; }
-.sort { width: 100%; border: 0; background: none; padding: 6px 12px 6px 10px; text-align: inherit; color: var(--muted); font-weight: 600; font-size: 12px; white-space: normal; }
+.sort { width: 100%; border: 0; background: none; padding: 7px 12px 7px 10px; text-align: inherit; color: var(--muted); font-weight: 600; font-size: 12px; white-space: normal; }
 .sort:hover, [aria-sort] .sort { color: var(--fg); }
 .sort::after { content: '\2195'; opacity: .35; margin-left: 4px; }
 [aria-sort=ascending] .sort::after { content: '\2191'; opacity: 1; color: var(--accent); }
@@ -94,22 +155,31 @@ tbody th b { font-weight: 600; }
 .grip { position: absolute; right: 0; top: 4px; bottom: 4px; width: 7px; cursor: col-resize; border-right: 2px solid transparent; touch-action: none; }
 thead tr:hover .grip { border-right-color: var(--border); }
 thead tr .grip:hover { border-right-color: var(--accent); }
-tbody tr:hover > * { background: var(--surface-2); }
-tfoot th, tfoot td { font-weight: 650; border-top: 1px solid var(--border); border-bottom: 0; }
+tfoot th, tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--surface); font-weight: 650; border-top: 1px solid var(--border); border-bottom: 0; }
+tfoot th { z-index: 3; }
+.empty-row td { text-align: center; padding: 20px; color: var(--muted); font-style: italic; cursor: default; }
 .path, .tag { color: var(--muted); font-size: 11.5px; }
 .path { overflow: hidden; text-overflow: ellipsis; }
-.meter { display: inline-block; width: 44px; height: 4px; border-radius: 2px; background: var(--track); margin-right: 7px; vertical-align: middle; overflow: hidden; }
+.meter { display: inline-block; width: 42px; height: 4px; border-radius: 2px; background: var(--track); margin-right: 7px; vertical-align: middle; overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 2px; background: var(--series-1); }
 svg { display: block; width: 100%; overflow: visible; }
 svg text { font-size: 11px; fill: var(--muted); }
 .cross { stroke: var(--muted); stroke-width: 1; }
-.small { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px 20px; margin-top: 18px; }
-.small figure { margin: 0; min-width: 0; }
-.small figcaption { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
-.small figcaption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; font-weight: 600; }
+.divider { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; opacity: .7; }
+.small { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 18px; margin-top: 18px; }
+.small figure { margin: 0; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+.small figure:hover { background: var(--surface-2); }
+.small figure.is-selected { background: var(--accent-soft); border-color: var(--accent); }
+.small figcaption { display: flex; gap: 6px; align-items: baseline; margin-bottom: 4px; font-size: 12px; }
+.small figcaption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; font-weight: 600; font-size: 12.5px; }
+.small figcaption .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tf-open { color: var(--series-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tf-done { color: var(--series-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.swatch.tf-o { background: var(--series-2); }
+.swatch.tf-d { background: var(--series-3); }
 #tip {
-  position: fixed; z-index: 50; pointer-events: none; max-width: 340px; background: var(--surface); color: var(--fg);
-  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 8px 11px; font-size: 12.5px;
+  position: fixed; z-index: 60; pointer-events: none; max-width: 360px; background: var(--surface); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.22); padding: 8px 11px; font-size: 12.5px;
 }
 #tip div { display: flex; justify-content: space-between; gap: 18px; }
 #tip div span { color: var(--muted); }
@@ -119,28 +189,47 @@ details p { max-width: 96ch; }
 </head>
 <body>
 <div class="bar"><div>
-  <h1>Project statistics</h1>
-  <span class="muted">@@DAY@@, <span id="count"></span></span>
-  <input type="search" id="search" placeholder="Find a project" aria-label="Find a project">
-  <label><input type="checkbox" id="hideEmpty"> Hide projects without code</label>
+  <div class="bar-title">
+    <h1>Project statistics</h1>
+    <span class="muted">@@DAY@@, <span id="count"></span></span>
+  </div>
+  <input type="search" id="search" placeholder="Find project, path, role, lang" aria-label="Find a project">
+  <select id="roleFilter" aria-label="Filter by role" hidden><option value="">All roles</option></select>
+  <label><input type="checkbox" id="hideEmpty"> Hide without code</label>
+  <button type="button" class="btn" id="resetView" hidden>Reset</button>
+  <button type="button" class="btn" id="exportCsv">Export CSV</button>
   <button type="button" class="btn" id="theme"></button>
 </div></div>
 <main>
 <div class="tiles" id="tiles" role="group" aria-label="Figure shown in the charts"></div>
+<section class="panel" id="spotlight" hidden></section>
+<section class="panel" id="languages" hidden>
+  <div class="head">
+    <h2>Languages</h2>
+    <span class="muted" id="langHint">Click a language to filter projects.</span>
+  </div>
+  <div class="lang-bar" id="langBar"></div>
+  <div class="lang-legend" id="langLegend"></div>
+</section>
 <div class="pair">
   <section class="panel" id="ranking">
-    <div class="head"><h2></h2><label>Order <select id="rankOrder">
-      <option value="desc">Largest first</option><option value="asc">Smallest first</option><option value="name">By name</option>
-    </select></label></div>
+    <div class="head"><h2></h2>
+      <label><input type="checkbox" id="logScale"> Log scale</label>
+      <label>Order <select id="rankOrder">
+        <option value="desc">Largest first</option><option value="asc">Smallest first</option><option value="name">By name</option>
+      </select></label></div>
     <div class="lanes"></div>
   </section>
   <section class="panel" id="timeline">
     <div class="head"><h2>Timeline</h2>
-      <span class="key"><i class="c0"></i>Created</span><span class="key"><i class="c1"></i>First publication</span>
-      <span class="key"><i class="c2"></i>Last publication</span>
+      <span class="key"><i class="swatch sq"></i>Created</span>
+      <span class="key"><i class="swatch pub1"></i>First pub</span>
+      <span class="key"><i class="swatch pub2"></i>Last pub</span>
+      <span class="key"><i class="swatch cm"></i>Last commit</span>
       <label>Order <select id="timeOrder">
         <option value="oldest">Oldest first</option><option value="newest">Newest first</option>
         <option value="recent">Recently published first</option><option value="stale">Longest since publication first</option>
+        <option value="commitRecent">Recently committed first</option><option value="commitStale">Longest since commit first</option>
         <option value="name">By name</option>
       </select></label></div>
     <div class="lanes"></div>
@@ -148,6 +237,9 @@ details p { max-width: 96ch; }
 </div>
 <section class="panel" id="trend">
   <div class="head"><h2></h2>
+    <label>Mode <select id="trendMode">
+      <option value="cumulative">Cumulative</option><option value="daily">Daily change</option>
+    </select></label>
     <label><input type="checkbox" id="zero"> Scale from zero</label>
     <label>Period <select id="range">
       <option value="30">30 days</option><option value="90">90 days</option><option value="365">Year</option><option value="0">All</option>
@@ -159,7 +251,31 @@ details p { max-width: 96ch; }
   <p class="muted" id="rebuilt" hidden></p>
   <div class="small"></div>
 </section>
-<section class="panel"><div class="head"><h2>Projects</h2></div>@@TABLE@@</section>
+<section class="panel" id="ticketFlow">
+  <div class="head"><h2>Open &amp; archived tickets by day</h2>
+    <span class="key" id="tfLegend"></span>
+    <label>Mode <select id="tfMode">
+      <option value="state">Open vs archived</option>
+      <option value="daily">Opened &amp; archived / day</option>
+    </select></label>
+    <label>Right series <select id="tfClosed">
+      <option value="archived">Archived only</option>
+      <option value="closed">All closed</option>
+    </select></label>
+    <label>Period <select id="tfRange">
+      <option value="30">30 days</option><option value="90">90 days</option><option value="365">Year</option><option value="0">All</option>
+    </select></label>
+    <label>Order <select id="tfOrder">
+      <option value="open">Most open first</option>
+      <option value="archived">Most archived first</option>
+      <option value="activity">Most activity first</option>
+      <option value="name">By name</option>
+    </select></label></div>
+  <div id="tfTotal"></div>
+  <p class="muted" id="tfRebuilt" hidden></p>
+  <div class="small" id="tfSmall"></div>
+</section>
+<section class="panel"><div class="head"><h2>Projects</h2><span class="muted">Click a row or bar to inspect a project.</span></div>@@TABLE@@</section>
 <details class="panel"><summary>How the numbers are made</summary>@@NOTE@@</details>
 </main>
 <div id="tip" role="status" hidden></div>
@@ -174,51 +290,104 @@ const labels = Object.fromEntries(data.metrics);
 const byKey = new Map(projects.map(p => [p.key, p]));
 const DAY = 864e5;
 const time = days.map(d => Date.parse(d));
-const DATES = ['created', 'firstPublished', 'lastPublished'];
+const DATES = ['created', 'firstPublished', 'lastPublished', 'lastCommit'];
 const STORE = 'sza-project-stats';
+const LANG_NAMES = {
+  kt: 'Kotlin', kts: 'Kotlin DSL', java: 'Java', vb: 'VB.NET', cs: 'C#', fs: 'F#',
+  go: 'Go', py: 'Python', pyw: 'Python', js: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript',
+  jsx: 'JSX', ts: 'TypeScript', tsx: 'TSX', html: 'HTML', htm: 'HTML', xhtml: 'HTML',
+  css: 'CSS', scss: 'SCSS', sass: 'Sass', less: 'Less', xml: 'XML', xaml: 'XAML', axaml: 'AXAML',
+  svg: 'SVG', c: 'C', h: 'C/C++ Header', cc: 'C++', cpp: 'C++', cxx: 'C++', hpp: 'C++ Header',
+  rs: 'Rust', rb: 'Ruby', php: 'PHP', swift: 'Swift', dart: 'Dart', sql: 'SQL',
+  vue: 'Vue', svelte: 'Svelte', astro: 'Astro', resx: 'RESX', strings: 'Strings', plist: 'Plist',
+  proto: 'Protobuf', aidl: 'AIDL', glsl: 'GLSL', hlsl: 'HLSL', lua: 'Lua', r: 'R',
+};
+const LANG_COLORS = ['var(--l0)', 'var(--l1)', 'var(--l2)', 'var(--l3)', 'var(--l4)', 'var(--l5)', 'var(--l6)', 'var(--l7)', 'var(--l8)'];
+const langName = ext => ext === 'other' ? 'Other' : (LANG_NAMES[ext] || ext.toUpperCase());
 
 // ---- State, kept between visits where the browser allows it
 const state = {
-  metric: 'ticketsTotal', sortCol: 'codeLines', sortDir: -1, rankOrder: 'desc', timeOrder: 'oldest', smallOrder: 'desc',
-  range: '90', zero: false, hideEmpty: false, theme: 'auto', widths: null,
+  metric: 'ticketsTotal', sortCol: 'codeLines', sortDir: -1, rankOrder: 'desc', timeOrder: 'oldest',
+  smallOrder: 'desc', range: '90', trendMode: 'cumulative', zero: false, logScale: false,
+  tfMode: 'state', tfClosed: 'archived', tfOrder: 'open',
+  hideEmpty: false, role: '', lang: '', selected: '', theme: 'auto', widths: null,
 };
 try {
   const saved = JSON.parse(localStorage.getItem(STORE)) || {};
   for (const k of Object.keys(state)) if (k in saved) state[k] = saved[k];
 } catch { /* no storage: defaults */ }
 if (!labels[state.metric]) state.metric = 'ticketsTotal';
+if (state.selected && !byKey.has(state.selected)) state.selected = '';
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { /* not kept */ } };
+
+// ---- Populate dynamic role filter
+const roles = [...new Set(projects.map(p => p.role).filter(Boolean))].sort();
+const roleSelect = $('#roleFilter');
+if (roles.length) {
+  roleSelect.hidden = false;
+  for (const r of roles) {
+    const opt = document.createElement('option');
+    opt.value = r;
+    opt.textContent = r;
+    roleSelect.append(opt);
+  }
+  if (state.role && !roles.includes(state.role)) state.role = '';
+  roleSelect.value = state.role;
+}
 
 // ---- Formatting
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const full = v => v == null ? '-' : Math.round(v).toLocaleString('en-US');
 const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const short = v => v == null ? '-' : Math.abs(v) < 10000 ? full(v) : compactFormat.format(v);
-const signed = (v, format = short) => (v > 0 ? '+' : v < 0 ? '-' : '') + format(Math.abs(v));
+const signed = (v, format = short) => {
+  if (v == null) return '-';
+  if (Math.round(v) === 0) return '0';
+  return (v > 0 ? '+' : '-') + format(Math.abs(v));
+};
 const dateLabel = (t, options) => new Date(t).toLocaleDateString('en-US', { ...options, timeZone: 'UTC' });
 const monthOf = t => dateLabel(t, { month: 'short', year: 'numeric' });
 const dayOf = t => dateLabel(t, { month: 'short', day: 'numeric' });
 const known = values => values.filter(v => v != null);
 const sum = values => known(values).length ? known(values).reduce((a, b) => a + b, 0) : null;
+const daysAgo = d => {
+  if (!d) return '';
+  const n = Math.round((time.at(-1) - Date.parse(d)) / DAY);
+  return n > 0 ? `${n} d ago` : 'today';
+};
 
 // A cost total across different currencies would be meaningless.
 const currencies = list => [...new Set(list.filter(p => p.values.cost != null).map(p => p.currency))];
 const addable = (metric, list) => metric !== 'cost' || currencies(list).length < 2;
 const unit = (metric, list) => metric === 'cost' && currencies(list).length === 1 ? ' ' + currencies(list)[0] : '';
+const fmtValue = (metric, v, currency, fn = full) => v == null ? '-' : fn(v) + (metric === 'cost' && currency ? ' ' + currency : '');
 
 function visible() {
   const words = $('#search').value.trim().toLowerCase();
-  return projects.filter(p => (!words || `${p.key} ${p.path}`.toLowerCase().includes(words))
-    && !(state.hideEmpty && !p.values.codeFiles));
+  return projects.filter(p => {
+    if (state.hideEmpty && !p.values.codeFiles) return false;
+    if (state.role && p.role !== state.role) return false;
+    if (state.lang && !(p.languages && p.languages[state.lang] > 0)) return false;
+    if (words) {
+      const langText = Object.keys(p.languages || {}).map(e => `${e} ${langName(e)}`).join(' ');
+      if (!`${p.key} ${p.path} ${p.role || ''} ${langText}`.toLowerCase().includes(words)) return false;
+    }
+    return true;
+  });
 }
 
-// Unknown values always go last, whatever the direction.
 function ordered(list, value, dir) {
   return list.slice().sort((a, b) => {
     const x = value(a), y = value(b);
     if (x == null || y == null) return (x == null) - (y == null) || a.key.localeCompare(b.key);
     return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir || a.key.localeCompare(b.key);
   });
+}
+
+function toggleSelect(key) {
+  state.selected = state.selected === key ? '' : key;
+  save();
+  draw();
 }
 
 // ---- Tooltip
@@ -236,7 +405,7 @@ function laneTips(host, describe) {
     const lane = event.target.closest('.lane');
     if (!lane) return hideTip();
     const p = byKey.get(lane.dataset.key), box = lane.getBoundingClientRect();
-    showTip(p.key, describe(p), x ?? box.left + 116, y ?? box.bottom - 10);
+    showTip(p.key, describe(p), x ?? box.left + 128, y ?? box.bottom - 10);
   };
   host.addEventListener('pointermove', e => at(e, e.clientX, e.clientY));
   host.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) at(e); });
@@ -244,26 +413,152 @@ function laneTips(host, describe) {
   host.addEventListener('focusout', hideTip);
 }
 
-// ---- Tiles: the figures, and the choice of what the charts show
-// The first day from `from` on which any of the projects has the figure.
+// ---- Tiles
 const firstKnown = (id, list, from) => days.findIndex((_, i) => time[i] >= from && list.some(p => p.series[id][i] != null));
+function deltaClass(metric, delta) {
+  if (Math.round(delta) === 0) return 'delta-flat';
+  if (metric === 'ticketsOpen') return delta > 0 ? 'delta-down' : 'delta-up';
+  return delta > 0 ? 'delta-up' : 'delta-down';
+}
 function drawTiles(list) {
   $('#tiles').innerHTML = data.metrics.map(([id, label]) => {
     const value = addable(id, list) ? sum(list.map(p => p.values[id])) : null;
-    let change = '';
-    const base = firstKnown(id, list, time.at(-1) - 30 * DAY);
-    if (value != null && base >= 0 && base < days.length - 1) {
-      // A project created after the base day grew from zero; one merely without data then is left out.
-      const delta = sum(list.map(p => {
-        const before = p.series[id][base] ?? (p.created > days[base] ? 0 : null);
-        return before == null || p.values[id] == null ? null : p.values[id] - before;
-      }));
-      change = `<span>${delta ? signed(delta) : 'No change'} since ${esc(dayOf(time[base]))}</span>`;
+    const subs = [];
+    if (id === 'ticketsTotal') {
+      const both = list.filter(p => p.values.ticketsOpen != null);
+      const every = sum(both.map(p => p.values.ticketsTotal));
+      if (every) subs.push(`<span class="sub">${Math.floor(sum(both.map(p => p.values.ticketsClosed)) / every * 100)}% closed</span>`);
+    }
+    if (id === 'commitsTotal') {
+      const recent = sum(list.map(p => p.values.commits30d));
+      if (recent != null && recent > 0) subs.push(`<span class="sub delta-up">${signed(recent)} in 30d</span>`);
+    } else {
+      const base = firstKnown(id, list, time.at(-1) - 30 * DAY);
+      if (value != null && base >= 0 && base < days.length - 1) {
+        const delta = sum(list.map(p => {
+          const before = p.series[id][base] ?? (p.created && p.created > days[base] ? 0 : null);
+          return before == null || p.values[id] == null ? null : p.values[id] - before;
+        }));
+        if (delta != null) {
+          const cls = deltaClass(id, delta);
+          const text = Math.round(delta) === 0 ? 'No change' : `${signed(delta)} since ${dayOf(time[base])}`;
+          subs.push(`<span class="sub ${cls}">${esc(text)}</span>`);
+        }
+      }
     }
     const currency = esc(unit(id, list));
     return `<button type="button" class="tile" data-metric="${id}" aria-pressed="${id === state.metric}" title="${full(value)}${currency}">`
-      + `<span>${esc(label)}</span><strong>${short(value)}<small>${currency}</small></strong>${change}</button>`;
+      + `<span>${esc(label)}</span><strong>${short(value)}<small>${currency}</small></strong>${subs.join('')}</button>`;
   }).join('');
+}
+
+// ---- Languages panel
+function stackedLangHtml(langMap, maxSegments) {
+  const entries = Object.entries(langMap).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const total = entries.reduce((acc, [, v]) => acc + v, 0);
+  if (!total) return { bar: '', items: [], total: 0 };
+  const top = entries.slice(0, maxSegments);
+  const rest = entries.slice(maxSegments).reduce((acc, [, v]) => acc + v, 0);
+  if (rest > 0) top.push(['_other', rest]);
+  const bar = top.map(([ext, val], idx) => {
+    const pct = val / total * 100;
+    const color = ext === '_other' ? 'var(--l8)' : LANG_COLORS[idx % (LANG_COLORS.length - 1)];
+    const name = ext === '_other' ? 'Other' : langName(ext);
+    const dim = state.lang && ext !== state.lang ? ' style="width:' + pct + '%;background:' + color + ';opacity:.25"'
+      : ` style="width:${pct}%;background:${color}"`;
+    return `<i${dim} title="${esc(`${name}: ${full(val)} lines (${pct.toFixed(1)}%)`)}"></i>`;
+  }).join('');
+  return { bar, items: top, total };
+}
+function drawLanguages(list) {
+  const section = $('#languages');
+  const totals = {};
+  for (const p of list) {
+    for (const [ext, lines] of Object.entries(p.languages || {})) {
+      if (lines > 0) totals[ext] = (totals[ext] || 0) + lines;
+    }
+  }
+  const hasAny = projects.some(p => Object.keys(p.languages || {}).length > 0);
+  section.hidden = !hasAny;
+  if (!hasAny) return;
+  const { bar, items, total } = stackedLangHtml(totals, 8);
+  $('#langBar').innerHTML = bar;
+  if (!items.length) {
+    $('#langLegend').innerHTML = '<span class="muted">No code lines in the shown projects.</span>';
+    return;
+  }
+  $('#langHint').textContent = state.lang
+    ? `Filtered by ${langName(state.lang)}. Click again to clear.`
+    : 'Click a language to filter projects.';
+  $('#langLegend').innerHTML = items.map(([ext, val], idx) => {
+    const color = ext === '_other' ? 'var(--l8)' : LANG_COLORS[idx % (LANG_COLORS.length - 1)];
+    const name = ext === '_other' ? 'Other' : langName(ext);
+    const pct = (val / total * 100).toFixed(1);
+    if (ext === '_other') {
+      return `<span class="lang-chip" style="cursor:default"><i style="background:${color}"></i>${esc(name)} <span>${short(val)} (${pct}%)</span></span>`;
+    }
+    return `<button type="button" class="lang-chip" data-lang="${esc(ext)}" aria-pressed="${state.lang === ext}" `
+      + `title="${esc(`${full(val)} lines across shown projects`)}"><i style="background:${color}"></i>${esc(name)} `
+      + `<span>${short(val)} (${pct}%)</span></button>`;
+  }).join('');
+}
+$('#langLegend').addEventListener('click', e => {
+  const btn = e.target.closest('[data-lang]');
+  if (!btn) return;
+  const ext = btn.dataset.lang;
+  state.lang = state.lang === ext ? '' : ext;
+  save();
+  draw();
+});
+
+// ---- Spotlight
+function drawSpotlight() {
+  const host = $('#spotlight');
+  const p = state.selected ? byKey.get(state.selected) : null;
+  host.hidden = !p;
+  if (!p) return;
+  const tag = p.publicationSource === 'tags' ? ' (tag)' : '';
+  const closedPct = p.values.closedShare != null ? `${Math.floor(p.values.closedShare * 100)}% closed` : '';
+  const commitsSub = p.values.commits30d > 0 ? `+${full(p.values.commits30d)} in 30d` : '';
+  const stats = [
+    ['Code & markup', full(p.values.codeLines), p.values.codeFiles != null ? `${full(p.values.codeFiles)} code files` : ''],
+    ['Source lines', full(p.values.sourceLines), p.values.harnessFiles != null ? `${full(p.values.harnessFiles)} harness files` : ''],
+    ['Documentation', full(p.values.docLines), 'rounded to 100'],
+    ['Commits', full(p.values.commitsTotal), commitsSub],
+    ['Tickets', p.values.ticketsTotal != null ? `${full(p.values.ticketsTotal)} (${full(p.values.ticketsOpen)} open${p.values.ticketsArchived != null ? `, ${full(p.values.ticketsArchived)} arch` : ''})` : '-', closedPct],
+    ['Estimate', p.values.personHours != null ? `${full(p.values.personHours)} h` : '-', fmtValue('cost', p.values.cost, p.currency)],
+    ['Created', p.created || '-', daysAgo(p.created)],
+    ['First pub', p.firstPublished ? p.firstPublished + tag : '-', daysAgo(p.firstPublished)],
+    ['Last pub', p.lastPublished ? p.lastPublished + tag : '-', daysAgo(p.lastPublished)],
+    ['Last commit', p.lastCommit || '-', daysAgo(p.lastCommit)],
+  ];
+  const { bar, items, total } = stackedLangHtml(p.languages || {}, 6);
+  const langHtml = total ? `<div style="margin-top:4px"><div class="lang-bar">${bar}</div>`
+    + `<div class="lang-legend" style="margin-top:6px">`
+    + items.map(([ext, val], idx) => {
+      const color = ext === '_other' ? 'var(--l8)' : LANG_COLORS[idx % (LANG_COLORS.length - 1)];
+      const name = ext === '_other' ? 'Other' : langName(ext);
+      return `<span class="lang-chip" style="cursor:default"><i style="background:${color}"></i>${esc(name)} <span>${full(val)} (${(val / total * 100).toFixed(1)}%)</span></span>`;
+    }).join('') + `</div></div>` : '';
+  host.innerHTML = `<div class="spot-head">`
+    + `<h2>${esc(p.key)}</h2>`
+    + (p.role ? `<span class="chip">${esc(p.role)}</span>` : '')
+    + `<span class="spot-path">${esc(p.path || '-')}</span>`
+    + (p.path ? `<button type="button" class="btn btn-sm" id="spotCopy">Copy path</button>` : '')
+    + `<button type="button" class="btn btn-sm" id="spotFilter">Filter to this project</button>`
+    + `<button type="button" class="btn btn-sm" id="spotClose">Close</button>`
+    + `</div>`
+    + `<div class="spot-grid">`
+    + stats.map(([k, v, s]) => `<div class="spot-cell"><span>${esc(k)}</span><strong>${esc(v)}</strong>${s ? `<small>${esc(s)}</small>` : ''}</div>`).join('')
+    + `</div>${langHtml}`;
+  const copyBtn = $('#spotCopy', host);
+  if (copyBtn) copyBtn.addEventListener('click', () => {
+    const done = () => { copyBtn.textContent = 'Copied'; setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = 'Copy path'; }, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(p.path).then(done, done);
+    else done();
+  });
+  $('#spotFilter', host).addEventListener('click', () => { $('#search').value = p.key; draw(); });
+  $('#spotClose', host).addEventListener('click', () => { state.selected = ''; save(); draw(); });
 }
 
 // ---- Ranking
@@ -272,18 +567,31 @@ function drawRanking(list) {
   const m = state.metric, value = p => p.values[m];
   $('#ranking h2').textContent = labels[m] + ' by project';
   const rows = state.rankOrder === 'name' ? ordered(list, p => p.key, 1) : ordered(list, value, state.rankOrder === 'asc' ? 1 : -1);
-  const peak = Math.max(...known(list.map(value)), 0) || 1;
-  $('#ranking .lanes').innerHTML = rows.map(p =>
-    `<div class="lane ranked" tabindex="0" data-key="${esc(p.key)}"><span class="name">${esc(p.key)}</span>`
-    + `<div class="track">${value(p) > 0 ? `<div class="fill" style="width:${value(p) / peak * 100}%"></div>` : ''}</div>`
-    + `<span class="value">${full(value(p))}</span></div>`).join('') || noMatch;
+  const vals = known(list.map(value)).filter(v => v > 0);
+  const peak = Math.max(...vals, 0) || 1;
+  const logPeak = Math.log10(peak + 1) || 1;
+  const widthOf = v => state.logScale ? Math.log10(v + 1) / logPeak * 100 : v / peak * 100;
+  const singleCur = unit(m, list);
+  $('#ranking .lanes').innerHTML = rows.map(p => {
+    const v = value(p), sel = p.key === state.selected ? ' is-selected' : '';
+    const display = m === 'cost' && v != null && !singleCur ? `${short(v)} ${esc(p.currency)}` : (m === 'cost' && v != null ? `${short(v)}${esc(singleCur)}` : full(v));
+    return `<div class="lane ranked${sel}" tabindex="0" data-key="${esc(p.key)}" title="Click to inspect"><span class="name">${esc(p.key)}</span>`
+      + `<div class="track">${v > 0 ? `<div class="fill" style="width:${widthOf(v).toFixed(2)}%"></div>` : ''}</div>`
+      + `<span class="value">${display}</span></div>`;
+  }).join('') || noMatch;
 }
 laneTips($('#ranking .lanes'), p => {
   const m = state.metric, list = visible(), own = p.values[m];
   const all = addable(m, list) ? sum(list.map(q => q.values[m])) : null;
-  const rows = [[labels[m], full(own) + (m === 'cost' && own != null ? ' ' + p.currency : '')]];
-  if (all && own != null) rows.push(['Share of the shown projects', (own / all * 100).toFixed(1) + '%']);
+  const rows = [[labels[m], fmtValue(m, own, p.currency)]];
+  if (all && own != null) rows.push(['Share of shown projects', (own / all * 100).toFixed(1) + '%']);
+  if (m === 'commitsTotal' && p.values.commits30d != null) rows.push(['Last 30 days', full(p.values.commits30d)]);
+  if (m === 'ticketsTotal' && p.values.closedShare != null) rows.push(['Closed', `${Math.floor(p.values.closedShare * 100)}%`]);
   return rows;
+});
+$('#ranking .lanes').addEventListener('click', e => {
+  const lane = e.target.closest('.lane');
+  if (lane) toggleSelect(lane.dataset.key);
 });
 
 // ---- Timeline
@@ -291,7 +599,10 @@ function drawTimeline(list) {
   const host = $('#timeline .lanes');
   if (!list.length) { host.innerHTML = noMatch; return; }
   const orders = {
-    oldest: ['created', 1], newest: ['created', -1], recent: ['lastPublished', -1], stale: ['lastPublished', 1], name: ['key', 1],
+    oldest: ['created', 1], newest: ['created', -1],
+    recent: ['lastPublished', -1], stale: ['lastPublished', 1],
+    commitRecent: ['lastCommit', -1], commitStale: ['lastCommit', 1],
+    name: ['key', 1],
   };
   const [field, dir] = orders[state.timeOrder] || orders.oldest;
   const end = time.at(-1);
@@ -304,25 +615,47 @@ function drawTimeline(list) {
     if (+cursor >= end) break;
     months.push(+cursor);
   }
-  const step = Math.ceil(months.length / Math.max(2, Math.floor((host.clientWidth - 124) / 74))) || 1;
+  const step = Math.ceil(months.length / Math.max(2, Math.floor((host.clientWidth - 140) / 76))) || 1;
   const ticks = months.filter((_, i) => i % step === 0).map(t =>
-    `<i style="left:${at(t)}%"></i>${at(t) > 4 && at(t) < 96 ? `<span style="left:${at(t)}%">${monthOf(t)}</span>` : ''}`).join('');
+    `<i style="left:${at(t)}%"></i>${at(t) > 4 && at(t) < 92 ? `<span style="left:${at(t)}%">${monthOf(t)}</span>` : ''}`).join('')
+    + `<i class="today" style="left:100%"></i><span class="today" style="left:100%">Today</span>`;
   const band = (cls, a, b) => a == null || b == null ? ''
     : `<div class="${cls}" style="left:${at(a)}%;width:${Math.max(0, at(b) - at(a))}%"></div>`;
   host.innerHTML = `<div class="ticks">${ticks}</div>` + ordered(list, p => p[field], dir).map(p => {
-    const marks = DATES.map(d => p[d] ? Date.parse(p[d]) : null);
-    const begin = known(marks).length ? Math.min(...known(marks)) : null;
-    return `<div class="lane" tabindex="0" data-key="${esc(p.key)}"><span class="name">${esc(p.key)}</span><div class="track">`
-      + band('life', begin, end) + band('public', marks[1], marks[2])
-      + marks.map((t, i) => t == null ? '' : `<div class="dot c${i}" style="left:${at(t)}%"></div>`).join('') + '</div></div>';
+    const [tCr, tFirst, tLast, tCm] = DATES.map(d => p[d] ? Date.parse(p[d]) : null);
+    const allMarks = known([tCr, tFirst, tLast, tCm]);
+    const sel = p.key === state.selected ? ' is-selected' : '';
+    if (!allMarks.length) {
+      return `<div class="lane${sel}" tabindex="0" data-key="${esc(p.key)}"><span class="name">${esc(p.key)}</span><div class="track"><span class="no-dates">No dates</span></div></div>`;
+    }
+    const begin = Math.min(...allMarks);
+    const pubOverlap = tFirst != null && tLast != null && Math.abs(at(tFirst) - at(tLast)) < 1.5;
+    let marksHtml = band('life', begin, end) + band('public', tFirst, tLast);
+    if (tCr != null) marksHtml += `<div class="mark-created" style="left:${at(tCr)}%"></div>`;
+    if (tFirst != null) marksHtml += `<div class="mark-first${pubOverlap ? ' ring' : ''}" style="left:${at(tFirst)}%"></div>`;
+    if (tLast != null) marksHtml += `<div class="mark-last" style="left:${at(tLast)}%"></div>`;
+    if (tCm != null) marksHtml += `<div class="mark-commit" style="left:${at(tCm)}%"></div>`;
+    return `<div class="lane${sel}" tabindex="0" data-key="${esc(p.key)}" title="Click to inspect"><span class="name">${esc(p.key)}</span><div class="track">${marksHtml}</div></div>`;
   }).join('');
 }
 laneTips($('#timeline .lanes'), p => {
-  const ago = d => { const n = Math.round((time.at(-1) - Date.parse(d)) / DAY); return n > 0 ? `, ${n} d ago` : ''; };
-  return ['Created', 'First publication', 'Last publication'].map((label, i) => {
-    const d = p[DATES[i]];
-    return [label, d ? d + ago(d) : '-'];
-  });
+  const tag = p.publicationSource === 'tags' ? ' (tag)' : '';
+  const fmtDate = (d, isPub) => d ? `${d}${isPub ? tag : ''}, ${daysAgo(d)}` : '-';
+  const rows = [
+    ['Created', fmtDate(p.created, false)],
+    ['First publication', fmtDate(p.firstPublished, true)],
+    ['Last publication', fmtDate(p.lastPublished, true)],
+    ['Last commit', fmtDate(p.lastCommit, false)],
+  ];
+  if (p.created && p.firstPublished) {
+    const gap = Math.round((Date.parse(p.firstPublished) - Date.parse(p.created)) / DAY);
+    if (gap >= 0) rows.push(['Created to first pub', `${gap} d`]);
+  }
+  return rows;
+});
+$('#timeline .lanes').addEventListener('click', e => {
+  const lane = e.target.closest('.lane');
+  if (lane) toggleSelect(lane.dataset.key);
 });
 
 // ---- Table: order, filter, totals, column widths
@@ -330,6 +663,7 @@ const table = $('#projects'), heads = [...table.tHead.rows[0].cells];
 const cell = (p, col) => col === 'key' || DATES.includes(col) ? p[col] : p.values[col];
 if (!heads.some(h => h.dataset.col === state.sortCol)) state.sortCol = 'codeLines';
 const rowOf = new Map([...table.tBodies[0].rows].map(r => [r.dataset.key, r]));
+let emptyRow = null;
 function drawTable(list) {
   const shown = new Set(list);
   for (const h of heads) {
@@ -339,7 +673,18 @@ function drawTable(list) {
   for (const p of ordered(projects, p => cell(p, state.sortCol), state.sortDir)) {
     const row = rowOf.get(p.key);
     row.hidden = !shown.has(p);
+    row.classList.toggle('is-selected', p.key === state.selected);
     table.tBodies[0].append(row);
+  }
+  if (!list.length) {
+    if (!emptyRow) {
+      emptyRow = document.createElement('tr');
+      emptyRow.className = 'empty-row';
+      emptyRow.innerHTML = `<td colspan="${heads.length}">No project matches.</td>`;
+    }
+    table.tBodies[0].append(emptyRow);
+  } else if (emptyRow && emptyRow.parentNode) {
+    emptyRow.remove();
   }
   for (const td of document.querySelectorAll('#totals [data-col]')) {
     const col = td.dataset.col;
@@ -350,6 +695,10 @@ function drawTable(list) {
     } else td.textContent = addable(col, list) ? full(sum(list.map(p => p.values[col]))) : '-';
   }
 }
+table.tBodies[0].addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-key]');
+  if (tr) toggleSelect(tr.dataset.key);
+});
 table.tHead.addEventListener('click', e => {
   if (!e.target.closest('.sort')) return;
   const col = e.target.closest('th').dataset.col;
@@ -380,50 +729,134 @@ heads.forEach((h, i) => {
   grip.addEventListener('dblclick', () => { state.widths = null; applyWidths(); save(); });
 });
 
+// ---- CSV export
+function csvCell(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function exportCsv() {
+  const list = ordered(visible(), p => cell(p, state.sortCol), state.sortDir);
+  const cols = [
+    ['key', 'Project', p => p.key],
+    ['role', 'Role', p => p.role || ''],
+    ['path', 'Path', p => p.path || ''],
+    ['created', 'Created', p => p.created || ''],
+    ['firstPublished', 'First publication', p => p.firstPublished || ''],
+    ['lastPublished', 'Last publication', p => p.lastPublished || ''],
+    ['publicationSource', 'Publication source', p => p.publicationSource || ''],
+    ['lastCommit', 'Last commit', p => p.lastCommit || ''],
+    ['codeFiles', 'Code files', p => p.values.codeFiles],
+    ['harnessFiles', 'Harness files', p => p.values.harnessFiles],
+    ['docLines', 'Documentation lines', p => p.values.docLines],
+    ['codeLines', 'Code and markup lines', p => p.values.codeLines],
+    ['sourceLines', 'Source lines', p => p.values.sourceLines],
+    ['commitsTotal', 'Commits', p => p.values.commitsTotal],
+    ['commits30d', 'Commits 30d', p => p.values.commits30d],
+    ['ticketsTotal', 'Tickets', p => p.values.ticketsTotal],
+    ['ticketsOpen', 'Open tickets', p => p.values.ticketsOpen],
+    ['ticketsArchived', 'Archived tickets', p => p.values.ticketsArchived],
+    ['closedShare', 'Closed %', p => p.values.closedShare != null ? Math.floor(p.values.closedShare * 100) : ''],
+    ['personHours', 'Person-hours (estimate)', p => p.values.personHours],
+    ['cost', 'Cost (estimate)', p => p.values.cost],
+    ['currency', 'Currency', p => p.currency || ''],
+  ];
+  const lines = [cols.map(c => csvCell(c[1])).join(',')];
+  for (const p of list) lines.push(cols.map(c => csvCell(c[2](p))).join(','));
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `project-stats-${days.at(-1) || 'report'}.csv`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // ---- Trend
 function niceTicks(lo, hi) {
   const raw = (hi - lo) / 4, power = 10 ** Math.floor(Math.log10(raw));
   const step = Math.max(1, [1, 2, 5, 10].map(n => n * power).find(n => n >= raw));
   const out = [];
-  for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) out.push(v);
+  for (let v = Math.floor(lo / step) * step; v < hi + step * 0.999; v += step) out.push(v);
   return out;
 }
-// One style per axis: in full, in thousands or in millions.
 function tickLabel(v, step, peak) {
-  if (peak >= 1e6 && step >= 1e4) return (v / 1e6).toLocaleString('en-US') + 'M';
-  if (peak >= 1e4 && step >= 100) return (v / 1e3).toLocaleString('en-US') + 'K';
+  if (v === 0) return '0';
+  if (peak >= 1e6 && step >= 1e4) return (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 }) + 'M';
+  if (peak >= 1e4 && step >= 100) return (v / 1e3).toLocaleString('en-US', { maximumFractionDigits: 2 }) + 'K';
   return full(v);
 }
-function lineChart(host, title, values, range, height, axes) {
+function toDaily(values, range) {
+  const out = values.slice();
+  let prev = null;
+  for (const i of range) {
+    if (values[i] == null) { out[i] = null; continue; }
+    out[i] = prev == null ? null : values[i] - prev;
+    prev = values[i];
+  }
+  return out;
+}
+function lineChart(host, title, rawValues, range, height, axes, currency, dividerDay) {
+  const dailyMode = state.trendMode === 'daily';
+  const values = dailyMode ? toDaily(rawValues, range) : rawValues;
   const points = range.filter(i => values[i] != null);
-  if (!points.length) { host.innerHTML = '<p class="muted">Unknown</p>'; return; }
-  const width = Math.max(host.clientWidth, 120), pad = axes ? [10, 16, 24, 62] : [7, 6, 7, 6];
+  if (!points.length) { host.innerHTML = '<p class="muted">No data in period</p>'; return; }
+  const width = Math.max(host.clientWidth, 120);
   let lo = Math.min(...points.map(i => values[i])), hi = Math.max(...points.map(i => values[i]));
-  if (state.zero) lo = Math.min(0, lo);
-  if (lo === hi) { const d = Math.max(1, Math.abs(hi) * .01); hi += d; lo -= d; }
+  if (state.zero || dailyMode) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+  if (lo === hi) {
+    if (lo === 0) { hi = 1; }
+    else { const d = Math.max(1, Math.abs(hi) * .01); lo = lo > 0 ? Math.max(0, lo - d) : lo - d; hi += d; }
+  }
   const ticks = axes ? niceTicks(lo, hi) : [];
   if (axes) { lo = ticks[0]; hi = ticks.at(-1); }
+  const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
+  const maxTickLen = axes ? Math.max(...ticks.map(v => tickLabel(v, step, Math.max(Math.abs(lo), Math.abs(hi))).length), 3) : 0;
+  const pad = axes ? [12, 16, 24, Math.max(54, Math.ceil(maxTickLen * 7.2 + 16))] : [7, 6, 7, 6];
   const t0 = time[range[0]], span = time[range.at(-1)] - t0;
   const X = i => span ? pad[3] + (width - pad[1] - pad[3]) * (time[i] - t0) / span : width / 2;
   const Y = v => pad[0] + (height - pad[0] - pad[2]) * (1 - (v - lo) / (hi - lo));
+  const peak = Math.max(Math.abs(lo), Math.abs(hi));
   let body = ticks.map(v => `<line x1="${pad[3]}" x2="${width - pad[1]}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/>`
-    + `<text x="${pad[3] - 8}" y="${Y(v) + 4}" text-anchor="end">${tickLabel(v, ticks[1] - ticks[0], hi)}</text>`).join('');
+    + `<text x="${pad[3] - 8}" y="${Y(v) + 4}" text-anchor="end">${tickLabel(v, step, peak)}</text>`).join('');
   if (axes) {
-    const count = Math.min(range.length, Math.max(2, Math.floor(width / 130)));
-    const marks = new Set(Array.from({ length: count }, (_, n) => range[Math.round(n * (range.length - 1) / Math.max(1, count - 1))]));
+    const count = Math.min(range.length, Math.max(2, Math.floor((width - pad[3] - pad[1]) / 120)));
+    const marks = Array.from(new Set(Array.from({ length: count }, (_, n) => range[Math.round(n * (range.length - 1) / Math.max(1, count - 1))])));
     for (const i of marks) {
-      const anchor = i === range.at(-1) && span ? 'end' : 'middle';
+      const anchor = !span ? 'middle' : i === range[0] ? 'start' : i === range.at(-1) ? 'end' : 'middle';
       body += `<text x="${X(i)}" y="${height - 6}" text-anchor="${anchor}">${(span > 400 * DAY ? monthOf : dayOf)(time[i])}</text>`;
     }
   }
-  const path = points.map(i => `${X(i).toFixed(1)},${Y(values[i]).toFixed(1)}`).join(' ');
-  const floor = height - pad[2], end = points.at(-1);
-  body += `<polygon points="${X(points[0])},${floor} ${path} ${X(end)},${floor}" fill="var(--series-1)" opacity=".1"/>`
-    + `<polyline points="${path}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
-    + `<line class="cross" y1="${pad[0]}" y2="${floor}" visibility="hidden"/>`
-    + `<circle cx="${X(end)}" cy="${Y(values[end])}" r="4" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/>`;
+  const floor = height - pad[2], zeroY = Y(0), end = points.at(-1);
+  if (dividerDay && axes) {
+    const divIdx = range.find(i => days[i] > dividerDay);
+    if (divIdx != null && divIdx !== range[0]) {
+      const dx = X(divIdx);
+      body += `<line class="divider" x1="${dx}" x2="${dx}" y1="${pad[0]}" y2="${floor}"/>`
+        + `<text x="${dx - 4}" y="${pad[0] + 10}" text-anchor="end" style="font-size:10px">rebuilt</text>`;
+    }
+  }
+  if (dailyMode) {
+    const bw = Math.max(2, Math.min(18, (width - pad[1] - pad[3]) / Math.max(1, range.length) * 0.72));
+    body += `<line x1="${pad[3]}" x2="${width - pad[1]}" y1="${zeroY}" y2="${zeroY}" stroke="var(--border)"/>`;
+    body += points.map(i => {
+      const v = values[i], y = Y(Math.max(0, v)), h = Math.max(v === 0 ? 0 : 1, Math.abs(Y(v) - zeroY));
+      const color = v < 0 ? 'var(--series-2)' : 'var(--series-1)';
+      return `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1" fill="${color}" opacity=".85"/>`;
+    }).join('');
+    body += `<line class="cross" y1="${pad[0]}" y2="${floor}" visibility="hidden"/>`
+      + `<circle cx="${X(end)}" cy="${Y(values[end])}" r="3.5" fill="var(--series-1)" stroke="var(--surface)" stroke-width="1.5"/>`;
+  } else {
+    const path = points.map(i => `${X(i).toFixed(1)},${Y(values[i]).toFixed(1)}`).join(' ');
+    body += `<polygon points="${X(points[0])},${floor} ${path} ${X(end)},${floor}" fill="var(--series-1)" opacity=".1"/>`
+      + `<polyline points="${path}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+      + `<line class="cross" y1="${pad[0]}" y2="${floor}" visibility="hidden"/>`
+      + `<circle cx="${X(end)}" cy="${Y(values[end])}" r="4" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/>`;
+  }
+  const suffix = currency ? ' ' + currency : '';
   host.innerHTML = `<svg viewBox="0 0 ${width} ${height}" height="${height}" tabindex="0" role="img" `
-    + `aria-label="${esc(`${title}: ${full(values[end])}`)}">${body}</svg>`;
+    + `aria-label="${esc(`${title}: ${full(values[end])}${suffix}`)}">${body}</svg>`;
 
   const svg = $('svg', host), cross = $('.cross', svg), dot = $('circle', svg);
   let now = points.length - 1;
@@ -431,17 +864,21 @@ function lineChart(host, title, values, range, height, axes) {
   const mark = n => {
     now = Math.max(0, Math.min(points.length - 1, n));
     const i = points[now], previous = points[now - 1], box = svg.getBoundingClientRect();
+    const sx = box.width / width, sy = box.height / height;
     cross.setAttribute('x1', X(i));
     cross.setAttribute('x2', X(i));
     cross.setAttribute('visibility', 'visible');
     place(i);
-    const rows = [[days[i], full(values[i])]];
-    if (previous != null) rows.push([`Since ${days[previous]}`, signed(values[i] - values[previous], full)]);
-    showTip(title, rows, box.left + X(i), box.top + Y(values[i]));
+    const valStr = dailyMode ? signed(values[i], full) + suffix : full(values[i]) + suffix;
+    const rows = [[days[i], valStr]];
+    if (!dailyMode && previous != null) rows.push([`Since ${days[previous]}`, signed(values[i] - values[previous], full) + suffix]);
+    if (dailyMode && rawValues[i] != null) rows.push(['Cumulative', full(rawValues[i]) + suffix]);
+    showTip(title, rows, box.left + X(i) * sx, box.top + Y(values[i]) * sy);
   };
   const leave = () => { hideTip(); cross.setAttribute('visibility', 'hidden'); place(end); now = points.length - 1; };
   svg.addEventListener('pointermove', e => {
-    const x = e.clientX - svg.getBoundingClientRect().left;
+    const box = svg.getBoundingClientRect();
+    const x = (e.clientX - box.left) * (width / box.width);
     mark(points.reduce((best, i, n) => Math.abs(X(i) - x) < Math.abs(X(points[best]) - x) ? n : best, 0));
   });
   svg.addEventListener('pointerleave', leave);
@@ -454,15 +891,19 @@ function lineChart(host, title, values, range, height, axes) {
 }
 function drawTrend(list) {
   const m = state.metric, host = $('#total'), grid = $('#trend .small');
-  $('#trend h2').textContent = labels[m] + ' by day';
+  $('#trend h2').textContent = labels[m] + (state.trendMode === 'daily' ? ' (daily change)' : ' by day');
   const n = Number(state.range), first = firstKnown(m, list, n ? time.at(-1) - n * DAY : -Infinity);
   const range = first < 0 ? [] : days.map((_, i) => i).slice(first);
   const enough = range.length > 1;
   for (const l of document.querySelectorAll('#trend label')) l.hidden = !enough;
-  $('#rebuilt').hidden = !data.rebuilt || !m.startsWith('tickets');
-  if (data.rebuilt) {
-    $('#rebuilt').textContent = `${data.rebuilt[0]} to ${data.rebuilt[1]} is rebuilt from the created and closed dates in the ticket ledgers.`;
+  const usesRebuilt = m.startsWith('tickets') || m === 'commitsTotal';
+  const overlapsRebuilt = data.rebuilt && range.length && days[range[0]] <= data.rebuilt[1] && days[range.at(-1)] >= data.rebuilt[0];
+  $('#rebuilt').hidden = !(usesRebuilt && overlapsRebuilt);
+  if (usesRebuilt && overlapsRebuilt) {
+    const what = m === 'commitsTotal' ? 'the full git history' : 'the created and closed dates in the ticket ledgers';
+    $('#rebuilt').textContent = `${data.rebuilt[0]} to ${data.rebuilt[1]} is rebuilt from ${what}.`;
   }
+  const dividerDay = usesRebuilt && overlapsRebuilt && days[range.at(-1)] > data.rebuilt[1] ? data.rebuilt[1] : null;
   grid.innerHTML = '';
   if (!list.length) { host.innerHTML = noMatch; return; }
   if (!enough) {
@@ -470,30 +911,345 @@ function drawTrend(list) {
       : `Collected since ${esc(days[first])}. The chart appears after the second daily collection.`}</p>`;
     return;
   }
-  if (addable(m, list)) lineChart(host, 'All shown projects', days.map((_, i) => sum(list.map(p => p.series[m][i]))), range, 260, true);
+  const singleCur = m === 'cost' && currencies(list).length === 1 ? currencies(list)[0] : '';
+  if (addable(m, list)) lineChart(host, 'All shown projects', days.map((_, i) => sum(list.map(p => p.series[m][i]))), range, 260, true, singleCur, dividerDay);
   else host.innerHTML = '<p class="muted">No total: the projects use different currencies.</p>';
-  const change = p => { const v = known(range.map(i => p.series[m][i])); return v.length ? v.at(-1) - v[0] : null; };
+  const change = p => { const v = known(range.map(i => p.series[m][i])); return v.length < 2 ? null : v.at(-1) - v[0]; };
   const orders = { desc: p => p.series[m].at(-1), change: p => change(p) == null ? null : Math.abs(change(p)), name: p => p.key };
   const boxes = ordered(list, orders[state.smallOrder] || orders.name, state.smallOrder === 'name' ? 1 : -1).map(p => {
     const figure = document.createElement('figure');
-    figure.innerHTML = `<figcaption><b>${esc(p.key)}</b>${short(p.series[m].at(-1))}`
-      + `<span class="muted">${change(p) ? signed(change(p)) : ''}</span></figcaption><div></div>`;
+    if (p.key === state.selected) figure.className = 'is-selected';
+    figure.dataset.key = p.key;
+    const lastVal = p.series[m].at(-1), ch = change(p);
+    const cur = m === 'cost' && p.currency ? ' ' + p.currency : '';
+    figure.innerHTML = `<figcaption><b>${esc(p.key)}</b><span class="num">${short(lastVal)}${esc(cur)}</span>`
+      + `<span class="muted">${ch != null && Math.round(ch) !== 0 ? signed(ch) : ''}</span></figcaption><div></div>`;
     grid.append(figure);
     return [p, figure.lastChild];
   });
-  for (const [p, box] of boxes) lineChart(box, p.key, p.series[m], range, 64, false);
+  for (const [p, box] of boxes) lineChart(box, p.key, p.series[m], range, 64, false, m === 'cost' ? p.currency : '', null);
+}
+$('#trend .small').addEventListener('click', e => {
+  const fig = e.target.closest('figure[data-key]');
+  if (fig && !e.target.closest('svg')) toggleSelect(fig.dataset.key);
+});
+
+// ---- Open & archived tickets by day
+function dualLineChart(host, title, openVals, doneVals, doneLabel, range, height, axes, dividerDay) {
+  const openPts = range.filter(i => openVals[i] != null);
+  const donePts = range.filter(i => doneVals[i] != null);
+  const pts = Array.from(new Set([...openPts, ...donePts])).sort((a, b) => a - b);
+  if (!pts.length) { host.innerHTML = '<p class="muted">No data in period</p>'; return; }
+  const width = Math.max(host.clientWidth, 120);
+  const scaleOf = (vals, arr) => {
+    if (!arr.length) return { lo: 0, hi: 1, ticks: [0, 1], step: 1 };
+    let lo = Math.min(...arr.map(i => vals[i])), hi = Math.max(...arr.map(i => vals[i]));
+    if (state.zero || !axes) lo = Math.min(0, lo);
+    if (lo === hi) {
+      if (lo === 0) hi = 1;
+      else { const d = Math.max(1, Math.abs(hi) * .08); lo = Math.max(0, lo - d); hi += d; }
+    }
+    if (!axes) return { lo, hi, ticks: [], step: 1 };
+    const ticks = niceTicks(lo, hi);
+    return { lo: ticks[0], hi: ticks.at(-1), ticks, step: ticks.length > 1 ? ticks[1] - ticks[0] : 1 };
+  };
+  const sL = scaleOf(openVals, openPts);
+  const sR = scaleOf(doneVals, donePts);
+  const maxL = axes ? Math.max(...sL.ticks.map(v => tickLabel(v, sL.step, sL.hi).length), 3) : 0;
+  const maxR = axes ? Math.max(...sR.ticks.map(v => tickLabel(v, sR.step, sR.hi).length), 3) : 0;
+  const pad = axes
+    ? [12, Math.max(48, Math.ceil(maxR * 7.2 + 16)), 24, Math.max(48, Math.ceil(maxL * 7.2 + 16))]
+    : [6, 5, 6, 5];
+  const t0 = time[range[0]], span = time[range.at(-1)] - t0;
+  const X = i => span ? pad[3] + (width - pad[1] - pad[3]) * (time[i] - t0) / span : width / 2;
+  const YL = v => pad[0] + (height - pad[0] - pad[2]) * (1 - (v - sL.lo) / (sL.hi - sL.lo));
+  const YR = v => pad[0] + (height - pad[0] - pad[2]) * (1 - (v - sR.lo) / (sR.hi - sR.lo));
+  const floor = height - pad[2];
+  let body = '';
+  if (axes) {
+    body += sL.ticks.map(v => `<line x1="${pad[3]}" x2="${width - pad[1]}" y1="${YL(v)}" y2="${YL(v)}" stroke="var(--grid)"/>`
+      + `<text x="${pad[3] - 8}" y="${YL(v) + 4}" text-anchor="end" style="fill:var(--series-2)">${tickLabel(v, sL.step, sL.hi)}</text>`).join('');
+    body += sR.ticks.map(v => `<text x="${width - pad[1] + 8}" y="${YR(v) + 4}" text-anchor="start" style="fill:var(--series-3)">${tickLabel(v, sR.step, sR.hi)}</text>`).join('');
+    const count = Math.min(range.length, Math.max(2, Math.floor((width - pad[3] - pad[1]) / 120)));
+    const marks = Array.from(new Set(Array.from({ length: count }, (_, n) => range[Math.round(n * (range.length - 1) / Math.max(1, count - 1))])));
+    for (const i of marks) {
+      const anchor = !span ? 'middle' : i === range[0] ? 'start' : i === range.at(-1) ? 'end' : 'middle';
+      body += `<text x="${X(i)}" y="${height - 6}" text-anchor="${anchor}">${(span > 400 * DAY ? monthOf : dayOf)(time[i])}</text>`;
+    }
+    if (dividerDay) {
+      const divIdx = range.find(i => days[i] > dividerDay);
+      if (divIdx != null && divIdx !== range[0]) {
+        const dx = X(divIdx);
+        body += `<line class="divider" x1="${dx}" x2="${dx}" y1="${pad[0]}" y2="${floor}"/>`
+          + `<text x="${dx - 4}" y="${pad[0] + 10}" text-anchor="end" style="font-size:10px">rebuilt</text>`;
+      }
+    }
+  }
+  if (openPts.length) {
+    const pO = openPts.map(i => `${X(i).toFixed(1)},${YL(openVals[i]).toFixed(1)}`).join(' ');
+    body += `<polygon points="${X(openPts[0])},${floor} ${pO} ${X(openPts.at(-1))},${floor}" fill="var(--series-2)" opacity=".10"/>`
+      + `<polyline points="${pO}" fill="none" stroke="var(--series-2)" stroke-width="${axes ? 2 : 1.7}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  if (donePts.length) {
+    const pD = donePts.map(i => `${X(i).toFixed(1)},${YR(doneVals[i]).toFixed(1)}`).join(' ');
+    body += `<polyline points="${pD}" fill="none" stroke="var(--series-3)" stroke-width="${axes ? 2 : 1.7}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  const endO = openPts.at(-1), endD = donePts.at(-1);
+  body += `<line class="cross" y1="${pad[0]}" y2="${floor}" visibility="hidden"/>`
+    + (endO != null ? `<circle class="dotO" cx="${X(endO)}" cy="${YL(openVals[endO])}" r="${axes ? 4 : 2.5}" fill="var(--series-2)" stroke="var(--surface)" stroke-width="1.5"/>` : '')
+    + (endD != null ? `<circle class="dotD" cx="${X(endD)}" cy="${YR(doneVals[endD])}" r="${axes ? 4 : 2.5}" fill="var(--series-3)" stroke="var(--surface)" stroke-width="1.5"/>` : '');
+  const label = `${title}: open ${endO != null ? full(openVals[endO]) : '-'}, ${doneLabel.toLowerCase()} ${endD != null ? full(doneVals[endD]) : '-'}`;
+  host.innerHTML = `<svg viewBox="0 0 ${width} ${height}" height="${height}" tabindex="0" role="img" aria-label="${esc(label)}">${body}</svg>`;
+
+  const svg = $('svg', host), cross = $('.cross', svg), dotO = $('.dotO', svg), dotD = $('.dotD', svg);
+  let now = pts.length - 1;
+  const resetDots = () => {
+    if (dotO && endO != null) { dotO.setAttribute('cx', X(endO)); dotO.setAttribute('cy', YL(openVals[endO])); }
+    if (dotD && endD != null) { dotD.setAttribute('cx', X(endD)); dotD.setAttribute('cy', YR(doneVals[endD])); }
+  };
+  const mark = n => {
+    now = Math.max(0, Math.min(pts.length - 1, n));
+    const i = pts[now], prev = pts[now - 1], box = svg.getBoundingClientRect();
+    const sx = box.width / width, sy = box.height / height;
+    cross.setAttribute('x1', X(i));
+    cross.setAttribute('x2', X(i));
+    cross.setAttribute('visibility', 'visible');
+    const oV = openVals[i], dV = doneVals[i];
+    if (dotO && oV != null) { dotO.setAttribute('cx', X(i)); dotO.setAttribute('cy', YL(oV)); }
+    if (dotD && dV != null) { dotD.setAttribute('cx', X(i)); dotD.setAttribute('cy', YR(dV)); }
+    const dStr = (cur, old) => old != null && cur != null && Math.round(cur - old) !== 0 ? ` (${signed(cur - old, full)})` : '';
+    const rows = [
+      ['Date', days[i]],
+      ['Open', (oV != null ? full(oV) : '-') + dStr(oV, prev != null ? openVals[prev] : null)],
+      [doneLabel, (dV != null ? full(dV) : '-') + dStr(dV, prev != null ? doneVals[prev] : null)],
+    ];
+    if (oV != null && dV != null && doneLabel === 'Closed') rows.push(['Total', full(oV + dV)]);
+    const anchorY = oV != null ? YL(oV) : YR(dV);
+    showTip(title, rows, box.left + X(i) * sx, box.top + anchorY * sy);
+  };
+  const leave = () => { hideTip(); cross.setAttribute('visibility', 'hidden'); resetDots(); now = pts.length - 1; };
+  svg.addEventListener('pointermove', e => {
+    const box = svg.getBoundingClientRect();
+    const x = (e.clientX - box.left) * (width / box.width);
+    mark(pts.reduce((best, i, n) => Math.abs(X(i) - x) < Math.abs(X(pts[best]) - x) ? n : best, 0));
+  });
+  svg.addEventListener('pointerleave', leave);
+  svg.addEventListener('focus', () => { if (svg.matches(':focus-visible')) mark(now); });
+  svg.addEventListener('blur', leave);
+  svg.addEventListener('keydown', e => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (move) { e.preventDefault(); mark(now + move); }
+  });
 }
 
+function pairedBarChart(host, title, openedVals, doneVals, openBacklog, doneLabel, range, height, axes, dividerDay) {
+  const pts = range.filter(i => openedVals[i] != null || doneVals[i] != null);
+  if (!pts.length) { host.innerHTML = '<p class="muted">No daily changes in period</p>'; return; }
+  const width = Math.max(host.clientWidth, 120);
+  const peakRaw = Math.max(1, ...pts.map(i => Math.max(openedVals[i] || 0, doneVals[i] || 0)));
+  const ticks = axes ? niceTicks(0, peakRaw) : [];
+  const hi = axes ? ticks.at(-1) : peakRaw;
+  const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
+  const maxTickLen = axes ? Math.max(...ticks.map(v => tickLabel(v, step, hi).length), 2) : 0;
+  const pad = axes ? [12, 16, 24, Math.max(48, Math.ceil(maxTickLen * 7.2 + 16))] : [6, 5, 6, 5];
+  const t0 = time[range[0]], span = time[range.at(-1)] - t0;
+  const X = i => span ? pad[3] + (width - pad[1] - pad[3]) * (time[i] - t0) / span : width / 2;
+  const Y = v => pad[0] + (height - pad[0] - pad[2]) * (1 - v / hi);
+  const floor = height - pad[2];
+  let body = '';
+  if (axes) {
+    body += ticks.map(v => `<line x1="${pad[3]}" x2="${width - pad[1]}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/>`
+      + `<text x="${pad[3] - 8}" y="${Y(v) + 4}" text-anchor="end">${tickLabel(v, step, hi)}</text>`).join('');
+    const count = Math.min(range.length, Math.max(2, Math.floor((width - pad[3] - pad[1]) / 120)));
+    const marks = Array.from(new Set(Array.from({ length: count }, (_, n) => range[Math.round(n * (range.length - 1) / Math.max(1, count - 1))])));
+    for (const i of marks) {
+      const anchor = !span ? 'middle' : i === range[0] ? 'start' : i === range.at(-1) ? 'end' : 'middle';
+      body += `<text x="${X(i)}" y="${height - 6}" text-anchor="${anchor}">${(span > 400 * DAY ? monthOf : dayOf)(time[i])}</text>`;
+    }
+    if (dividerDay) {
+      const divIdx = range.find(i => days[i] > dividerDay);
+      if (divIdx != null && divIdx !== range[0]) {
+        const dx = X(divIdx);
+        body += `<line class="divider" x1="${dx}" x2="${dx}" y1="${pad[0]}" y2="${floor}"/>`
+          + `<text x="${dx - 4}" y="${pad[0] + 10}" text-anchor="end" style="font-size:10px">rebuilt</text>`;
+      }
+    }
+  }
+  const slot = Math.max(2, Math.min(18, (width - pad[1] - pad[3]) / Math.max(1, range.length) * 0.78));
+  const bw = Math.max(1, slot / 2 - 0.5);
+  body += `<line x1="${pad[3]}" x2="${width - pad[1]}" y1="${floor}" y2="${floor}" stroke="var(--border)"/>`;
+  for (const i of pts) {
+    const oV = openedVals[i] || 0, dV = doneVals[i] || 0;
+    const cx = X(i);
+    if (oV > 0) {
+      const y = Y(oV);
+      body += `<rect x="${(cx - bw - 0.5).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, floor - y).toFixed(1)}" rx="1" fill="var(--series-2)" opacity=".88"/>`;
+    }
+    if (dV > 0) {
+      const y = Y(dV);
+      body += `<rect x="${(cx + 0.5).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, floor - y).toFixed(1)}" rx="1" fill="var(--series-3)" opacity=".88"/>`;
+    }
+  }
+  body += `<line class="cross" y1="${pad[0]}" y2="${floor}" visibility="hidden"/>`;
+  host.innerHTML = `<svg viewBox="0 0 ${width} ${height}" height="${height}" tabindex="0" role="img" `
+    + `aria-label="${esc(`${title}: daily opened and ${doneLabel.toLowerCase()} tickets`)}">${body}</svg>`;
+
+  const svg = $('svg', host), cross = $('.cross', svg);
+  let now = pts.length - 1;
+  const mark = n => {
+    now = Math.max(0, Math.min(pts.length - 1, n));
+    const i = pts[now], box = svg.getBoundingClientRect();
+    const sx = box.width / width, sy = box.height / height;
+    cross.setAttribute('x1', X(i));
+    cross.setAttribute('x2', X(i));
+    cross.setAttribute('visibility', 'visible');
+    const oV = openedVals[i] ?? 0, dV = doneVals[i] ?? 0, net = oV - dV;
+    const rows = [
+      ['Date', days[i]],
+      ['Opened', '+' + full(oV)],
+      [doneLabel, '+' + full(dV)],
+      ['Net', net === 0 ? '0' : (net > 0 ? '+' : '-') + full(Math.abs(net))],
+    ];
+    if (openBacklog[i] != null) rows.push(['Open backlog', full(openBacklog[i])]);
+    showTip(title, rows, box.left + X(i) * sx, box.top + pad[0] * sy + 18);
+  };
+  const leave = () => { hideTip(); cross.setAttribute('visibility', 'hidden'); now = pts.length - 1; };
+  svg.addEventListener('pointermove', e => {
+    const box = svg.getBoundingClientRect();
+    const x = (e.clientX - box.left) * (width / box.width);
+    mark(pts.reduce((best, i, n) => Math.abs(X(i) - x) < Math.abs(X(pts[best]) - x) ? n : best, 0));
+  });
+  svg.addEventListener('pointerleave', leave);
+  svg.addEventListener('focus', () => { if (svg.matches(':focus-visible')) mark(now); });
+  svg.addEventListener('blur', leave);
+  svg.addEventListener('keydown', e => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (move) { e.preventDefault(); mark(now + move); }
+  });
+}
+
+function dailyFlowOf(raw, range) {
+  const out = new Array(raw.length).fill(null);
+  let prev = null;
+  for (const i of range) {
+    if (raw[i] == null) continue;
+    out[i] = prev == null ? null : Math.max(0, raw[i] - prev);
+    prev = raw[i];
+  }
+  return out;
+}
+
+function drawTicketFlow(list) {
+  const host = $('#tfTotal'), grid = $('#tfSmall'), legend = $('#tfLegend');
+  const useArchived = state.tfClosed !== 'closed';
+  const doneKey = useArchived ? 'ticketsArchived' : 'ticketsClosed';
+  const doneWord = useArchived ? 'Archived' : 'Closed';
+  const daily = state.tfMode === 'daily';
+
+  $('#ticketFlow h2').textContent = daily
+    ? `Opened & ${doneWord.toLowerCase()} tickets per day`
+    : `Open & ${doneWord.toLowerCase()} tickets by day`;
+  legend.innerHTML = `<span class="key"><i class="swatch tf-o"></i>${daily ? 'Opened' : 'Open (left axis)'}</span>`
+    + ` <span class="key"><i class="swatch tf-d"></i>${esc(doneWord)}${daily ? '' : ' (right axis)'}</span>`;
+
+  const n = Number(state.range);
+  const firstOpen = firstKnown('ticketsOpen', list, n ? time.at(-1) - n * DAY : -Infinity);
+  const firstDone = firstKnown(doneKey, list, n ? time.at(-1) - n * DAY : -Infinity);
+  const candidates = [firstOpen, firstDone].filter(x => x >= 0);
+  const first = candidates.length ? Math.min(...candidates) : -1;
+  const range = first < 0 ? [] : days.map((_, i) => i).slice(first);
+  const enough = range.length > 1;
+  for (const l of document.querySelectorAll('#ticketFlow label')) l.hidden = !enough;
+
+  const overlapsRebuilt = data.rebuilt && range.length && days[range[0]] <= data.rebuilt[1] && days[range.at(-1)] >= data.rebuilt[0];
+  $('#tfRebuilt').hidden = !overlapsRebuilt;
+  if (overlapsRebuilt) {
+    $('#tfRebuilt').textContent = `${data.rebuilt[0]} to ${data.rebuilt[1]} is rebuilt from the created and closed dates in the ticket ledgers.`;
+  }
+  const dividerDay = overlapsRebuilt && days[range.at(-1)] > data.rebuilt[1] ? data.rebuilt[1] : null;
+  grid.innerHTML = '';
+  if (!list.length) { host.innerHTML = noMatch; return; }
+  if (!enough) {
+    host.innerHTML = `<p class="muted">${first < 0 ? 'No ticket history for these projects.'
+      : `Collected since ${esc(days[first])}. The chart appears after the second daily collection.`}</p>`;
+    return;
+  }
+
+  const aggOpen = days.map((_, i) => sum(list.map(p => p.series.ticketsOpen[i])));
+  const aggDone = days.map((_, i) => sum(list.map(p => (p.series[doneKey] || [])[i])));
+  const aggTotal = days.map((_, i) => sum(list.map(p => p.series.ticketsTotal[i])));
+  if (daily) {
+    pairedBarChart(host, 'All shown projects', dailyFlowOf(aggTotal, range), dailyFlowOf(aggDone, range), aggOpen, doneWord, range, 260, true, dividerDay);
+  } else {
+    dualLineChart(host, 'All shown projects', aggOpen, aggDone, doneWord, range, 260, true, dividerDay);
+  }
+
+  const metaOf = p => {
+    const oS = p.series.ticketsOpen || [], dS = p.series[doneKey] || [], tS = p.series.ticketsTotal || [];
+    const openedFlow = dailyFlowOf(tS, range);
+    const doneFlow = dailyFlowOf(dS, range);
+    const openedSum = sum(range.map(i => openedFlow[i])) || 0;
+    const doneSum = sum(range.map(i => doneFlow[i])) || 0;
+    return {
+      openNow: oS.at(-1),
+      doneNow: dS.at(-1),
+      openedFlow,
+      doneFlow,
+      openedSum,
+      doneSum,
+      activity: openedSum + doneSum,
+    };
+  };
+  const metas = new Map(list.map(p => [p.key, metaOf(p)]));
+  const sortKey = {
+    open: p => metas.get(p.key).openNow,
+    archived: p => metas.get(p.key).doneNow,
+    activity: p => metas.get(p.key).activity,
+    name: p => p.key,
+  }[state.tfOrder] || (p => metas.get(p.key).openNow);
+  const boxes = ordered(list, sortKey, state.tfOrder === 'name' ? 1 : -1).map(p => {
+    const m = metas.get(p.key);
+    const fig = document.createElement('figure');
+    if (p.key === state.selected) fig.className = 'is-selected';
+    fig.dataset.key = p.key;
+    const counts = daily
+      ? `<span class="tf-open" title="Opened in period">+${short(m.openedSum)}</span> <span class="muted">/</span> <span class="tf-done" title="${esc(doneWord)} in period">+${short(m.doneSum)}</span>`
+      : `<span class="tf-open" title="Open now">${short(m.openNow)}</span> <span class="muted">/</span> <span class="tf-done" title="${esc(doneWord)} now">${short(m.doneNow)}</span>`;
+    fig.innerHTML = `<figcaption><b>${esc(p.key)}</b>${counts}</figcaption><div></div>`;
+    grid.append(fig);
+    return [p, m, fig.lastChild];
+  });
+  for (const [p, m, box] of boxes) {
+    if (daily) {
+      pairedBarChart(box, p.key, m.openedFlow, m.doneFlow, p.series.ticketsOpen || [], doneWord, range, 68, false, null);
+    } else {
+      dualLineChart(box, p.key, p.series.ticketsOpen || [], p.series[doneKey] || [], doneWord, range, 68, false, null);
+    }
+  }
+}
+$('#tfSmall').addEventListener('click', e => {
+  const fig = e.target.closest('figure[data-key]');
+  if (fig && !e.target.closest('svg')) toggleSelect(fig.dataset.key);
+});
+
 // ---- Wiring
+function updateResetBtn() {
+  const active = Boolean($('#search').value.trim() || state.role || state.lang || state.hideEmpty || state.selected);
+  $('#resetView').hidden = !active;
+}
 function draw() {
   const list = visible();
   $('#count').textContent = list.length === projects.length ? `${list.length} projects` : `${list.length} of ${projects.length} projects`;
+  updateResetBtn();
   hideTip();
   drawTiles(list);
+  drawSpotlight();
+  drawLanguages(list);
   drawRanking(list);
   drawTimeline(list);
   drawTable(list);
   drawTrend(list);
+  drawTicketFlow(list);
 }
 $('#tiles').addEventListener('click', e => {
   const tile = e.target.closest('.tile');
@@ -504,12 +1260,44 @@ $('#tiles').addEventListener('click', e => {
   $(`.tile[data-metric="${state.metric}"]`).focus({ preventScroll: true });
 });
 $('#search').addEventListener('input', draw);
-for (const id of ['rankOrder', 'timeOrder', 'smallOrder', 'range', 'zero', 'hideEmpty']) {
+roleSelect.addEventListener('change', () => { state.role = roleSelect.value; save(); draw(); });
+$('#resetView').addEventListener('click', () => {
+  $('#search').value = '';
+  state.role = '';
+  state.lang = '';
+  state.hideEmpty = false;
+  state.selected = '';
+  roleSelect.value = '';
+  $('#hideEmpty').checked = false;
+  save();
+  draw();
+});
+$('#exportCsv').addEventListener('click', exportCsv);
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if ($('#search').value) { $('#search').value = ''; draw(); }
+    else if (state.selected) { state.selected = ''; save(); draw(); }
+  }
+});
+for (const id of ['rankOrder', 'timeOrder', 'smallOrder', 'range', 'trendMode', 'zero', 'logScale', 'hideEmpty', 'tfMode', 'tfClosed', 'tfOrder']) {
   const input = $('#' + id), prop = input.type === 'checkbox' ? 'checked' : 'value', initial = input[prop];
   input[prop] = state[id];
   if (input[prop] === '') input[prop] = state[id] = initial;
-  input.addEventListener('change', () => { state[id] = input[prop]; save(); draw(); });
+  input.addEventListener('change', () => {
+    state[id] = input[prop];
+    if (id === 'range') $('#tfRange').value = state.range;
+    save();
+    draw();
+  });
 }
+const tfRange = $('#tfRange');
+tfRange.value = state.range;
+tfRange.addEventListener('change', () => {
+  state.range = tfRange.value;
+  $('#range').value = state.range;
+  save();
+  draw();
+});
 const themes = ['auto', 'light', 'dark'];
 function applyTheme() {
   if (!themes.includes(state.theme)) state.theme = 'auto';

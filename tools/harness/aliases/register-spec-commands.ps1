@@ -163,7 +163,6 @@ if ($targets.Count -eq 0 -and -not $All) {
     $targets.Add([pscustomobject]@{ Key = (Split-Path -Leaf $here); Path = $here })
 }
 
-$utf8NoBom = [Text.UTF8Encoding]::new($false)
 $totalWrote = 0; $totalSame = 0; $totalKept = 0; $totalDrift = 0; $missing = 0
 
 foreach ($t in $targets) {
@@ -178,14 +177,14 @@ foreach ($t in $targets) {
         $file = Join-Path $dir "$($row.Name).md"
         $body = New-ForwarderBody $row
         if ([IO.File]::Exists($file)) {
-            $current = [IO.File]::ReadAllText($file, $utf8NoBom)
+            $current = Get-FileDoText -Path $file -PreserveEol
             $head = @($current -split "`n" | Select-Object -First 14)
             if (-not ($head -match '^\s*forwards_to:\s*\S')) { $kept += $row.Name; continue }
             if (($current -replace "`r`n", "`n") -eq $body) { $same++; continue }
         }
         if ($Check) { $drift += $row.Name; continue }
-        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-        [IO.File]::WriteAllText($file, $body, $utf8NoBom)
+        if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
+        Set-FileDoText -Path $file -Content $body -Replace
         $wrote++
     }
     $line = "{0,-14} wrote {1}, unchanged {2}" -f $t.Key, $wrote, $same

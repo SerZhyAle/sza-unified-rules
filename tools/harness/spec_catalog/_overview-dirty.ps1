@@ -2,6 +2,10 @@
 # Crash-safe dirty marker for local and portfolio overview refreshes (CANONR-0429).
 # Dot-sourced by _lib.ps1; defines functions only.
 
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 if (-not (Get-Variable -Name OverviewRepairRunning -Scope Script -ErrorAction Ignore)) {
     $script:OverviewRepairRunning = $false
 }
@@ -18,7 +22,7 @@ function Read-OverviewDirtyMarker {
     param([string] $Path = (Get-OverviewDirtyMarkerPath))
     if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return $null }
     try {
-        $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+        $raw = Get-FileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json -ErrorAction Stop)
     } catch {
@@ -42,7 +46,7 @@ function Set-OverviewDirtyMarker {
         }
         if (-not $NeedsLocal -and -not $NeedsPortfolio) { return }
         $dir = [IO.Path]::GetDirectoryName($Path)
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
         $payload = ([ordered]@{
             schema         = 1
             repoRoot       = $script:RepoRoot
@@ -52,7 +56,7 @@ function Set-OverviewDirtyMarker {
             needsPortfolio = $NeedsPortfolio
         } | ConvertTo-Json -Compress)
         $tmp = "$Path.tmp-$PID"
-        [IO.File]::WriteAllText($tmp, $payload, [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content $payload -Replace
         Move-ReplaceFile -Source $tmp -Destination $Path
     } catch { }
 }
@@ -66,12 +70,12 @@ function Clear-OverviewDirtyMarker {
     if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return }
     try {
         if (-not $LocalOnly -and -not $PortfolioOnly) {
-            [IO.File]::Delete($Path)
+            Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
             return
         }
         $existing = Read-OverviewDirtyMarker -Path $Path
         if ($null -eq $existing) {
-            [IO.File]::Delete($Path)
+            Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
             return
         }
         $needsLocal = if ($existing.PSObject.Properties['needsLocal']) { [bool]$existing.needsLocal } else { $false }
@@ -79,7 +83,7 @@ function Clear-OverviewDirtyMarker {
         if ($LocalOnly) { $needsLocal = $false }
         if ($PortfolioOnly) { $needsPortfolio = $false }
         if (-not $needsLocal -and -not $needsPortfolio) {
-            [IO.File]::Delete($Path)
+            Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
             return
         }
         $payload = ([ordered]@{
@@ -91,7 +95,7 @@ function Clear-OverviewDirtyMarker {
             needsPortfolio = $needsPortfolio
         } | ConvertTo-Json -Compress)
         $tmp = "$Path.tmp-$PID"
-        [IO.File]::WriteAllText($tmp, $payload, [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content $payload -Replace
         Move-ReplaceFile -Source $tmp -Destination $Path
     } catch { }
 }

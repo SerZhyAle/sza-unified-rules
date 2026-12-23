@@ -41,6 +41,32 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Standalone copies (e.g. size-budget.tests.ps1) omit tools/harness/lib/filedo-cli.ps1 and use the native fallback.
+$fileDoLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+$script:HasFileDo = Test-Path -LiteralPath $fileDoLib -PathType Leaf
+if ($script:HasFileDo) { . $fileDoLib }
+
+function Read-ContractText([string]$Path) {
+    if ($script:HasFileDo) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    return [System.IO.File]::ReadAllText($Path)
+}
+function Read-ContractLines([string]$Path) {
+    if ($script:HasFileDo) { return @(Get-FileDoTextLines -Path $Path) }
+    return @(Get-Content -LiteralPath $Path)
+}
+function Write-ContractText([string]$Path, [string]$Content) {
+    if ($script:HasFileDo) { Set-FileDoText -Path $Path -Content $Content -Replace; return }
+    [System.IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
+}
+function Get-ContractDirs([string]$Path) {
+    if ($script:HasFileDo) { return @(Get-FileDoChildDirectories -Path $Path) }
+    return @(Get-ChildItem -LiteralPath $Path -Directory | ForEach-Object { $_.FullName })
+}
+function Get-ContractMdFilesRecursive([string]$Path) {
+    if ($script:HasFileDo) { return @(Get-FileDoChildFiles -Path $Path -Filter '*.md' -Recurse) }
+    return @(Get-ChildItem -LiteralPath $Path -Filter '*.md' -File -Recurse)
+}
+
 try {
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
@@ -96,7 +122,7 @@ try {
         }
 
         $regFile = Join-Path $metaDir 'REGISTRY.md'
-        $regLines = [System.IO.File]::ReadAllText($regFile) -split "`n"
+        $regLines = (Read-ContractText $regFile) -split "`n"
         $inSection = $false; $col = $null; $regChanged = 0; $refused = 0
         $extraIds = @{}      # folder -> ids with a registry row and no README block, in registry order
         for ($i = 0; $i -lt $regLines.Count; $i++) {
@@ -134,12 +160,12 @@ try {
             if ($raw[$col.Status].Trim() -ne $b.status) { $raw[$col.Status] = " $($b.status) "; $regChanged++ }
             $regLines[$i] = $raw -join '|'
         }
-        if ($regChanged -gt 0) { [System.IO.File]::WriteAllText($regFile, ($regLines -join "`n"), $utf8) }
+        if ($regChanged -gt 0) { Write-ContractText $regFile ($regLines -join "`n") }
 
         # Root README, section "The catalog": the Id cell of every row, and one new row per domain that has none.
         # The other cells of an existing row are hand prose and are never touched.
         $rootFile = Join-Path $CatalogRoot 'README.md'
-        $rootLines = [System.IO.File]::ReadAllText($rootFile) -split "`n"
+        $rootLines = (Read-ContractText $rootFile) -split "`n"
         $cr = if ($rootLines[0].EndsWith("`r")) { "`r" } else { '' }
         $inSection = $false; $col = $null; $canAdd = $false; $idChanged = 0; $added = 0; $lastRow = -1; $have = @{}
         for ($i = 0; $i -lt $rootLines.Count; $i++) {
@@ -176,7 +202,7 @@ try {
                 $rootLines = @($rootLines[0..$lastRow]) + @($new) + $tail
             }
         }
-        if ($idChanged -gt 0 -or $added -gt 0) { [System.IO.File]::WriteAllText($rootFile, ($rootLines -join "`n"), $utf8) }
+        if ($idChanged -gt 0 -or $added -gt 0) { Write-ContractText $rootFile ($rootLines -join "`n") }
 
         "render: REGISTRY.md section 1 - $regChanged cell(s) rewritten, $refused row(s) refused"
         "render: README.md catalog table - $idChanged id cell(s) rewritten, $added row(s) added"
@@ -253,19 +279,20 @@ try {
     $validStatus = @('draft', 'active', 'deprecated', 'retired', 'record')
     $seenIds = @{}
 
-    $domains = @(Get-ChildItem -LiteralPath $CatalogRoot -Directory |
-                 Where-Object { $_.Name -ne '_meta' -and -not $_.Name.StartsWith('.') })
+    $domains = @(Get-ContractDirs $CatalogRoot |
+                 Where-Object { $n = [IO.Path]::GetFileName($_); $n -ne '_meta' -and -not $n.StartsWith('.') })
     foreach ($domain in $domains) {
-        $readme = Join-Path $domain.FullName 'README.md'
+        $domainName = [IO.Path]::GetFileName($domain)
+        $readme = Join-Path $domain 'README.md'
         if (-not (Test-Path -LiteralPath $readme)) {
-            Add-Finding -Id 'CTR-BLOCK' -Severity 'error' -Path "$($domain.Name)/README.md" `
+            Add-Finding -Id 'CTR-BLOCK' -Severity 'error' -Path "$domainName/README.md" `
                 -Message 'domain folder has no README - nothing in it binds anyone'
             continue
         }
-        $text = Get-Content -LiteralPath $readme -Raw
+        $text = Read-ContractText $readme
         $blocks = [regex]::Matches($text, '(?ms)^```contract\r?\n(.*?)^```')
         if ($blocks.Count -eq 0) {
-            Add-Finding -Id 'CTR-BLOCK' -Severity 'error' -Path "$($domain.Name)/README.md" `
+            Add-Finding -Id 'CTR-BLOCK' -Severity 'error' -Path "$domainName/README.md" `
                 -Message 'no contract header block (see _meta/CONTRACT_TEMPLATE.md)'
             continue
         }
@@ -277,47 +304,47 @@ try {
             }
             foreach ($key in $requiredKeys) {
                 if (-not $kv.ContainsKey($key)) {
-                    Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                    Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                         -Message "header block is missing '$key'"
                 }
             }
             $id = $kv['id']
             if (-not $id) { continue }
             if ($id -notmatch '^[A-Z][A-Z0-9-]*$') {
-                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                     -Message "id '$id' is not UPPER-KEBAB-CASE"
             }
             if ($seenIds.ContainsKey($id)) {
-                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                     -Message "id '$id' is already used in $($seenIds[$id])"
             }
-            else { $seenIds[$id] = "$($domain.Name)/README.md" }
+            else { $seenIds[$id] = "$domainName/README.md" }
 
             if ($kv['version'] -and $kv['version'] -notmatch '^\d+\.\d+$') {
-                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                     -Message "version '$($kv['version'])' is not MAJOR.MINOR"
             }
             if ($kv['status'] -and $validStatus -notcontains $kv['status']) {
-                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                     -Message "status '$($kv['status'])' is not one of: $($validStatus -join ', ')"
             }
             if ($kv['since'] -and $kv['since'] -notmatch '^\d{4}-\d{2}-\d{2}$') {
-                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                Add-Finding -Id 'CTR-KEY' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                     -Message "since '$($kv['since'])' is not YYYY-MM-DD"
             }
 
             if (-not $registry.ContainsKey($id)) {
-                Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                     -Message "contract '$id' has no row in _meta/REGISTRY.md"
             }
             else {
                 $row = $registry[$id]
                 if ($kv['version'] -and $row.version -ne $kv['version']) {
-                    Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                    Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                         -Message "version $($kv['version']) here, $($row.version) in the registry - the block is the writer: run check-contracts.ps1 -Render, or correct the block if the registry is right"
                 }
                 if ($kv['status'] -and $row.status -ne $kv['status']) {
-                    Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$($domain.Name)/README.md" -Line $lineNo `
+                    Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                         -Message "status $($kv['status']) here, $($row.status) in the registry - the block is the writer: run check-contracts.ps1 -Render, or correct the block if the registry is right"
                 }
             }
@@ -333,7 +360,7 @@ try {
         if ($folder) {
             $readme = Join-Path (Join-Path $CatalogRoot $folder) 'README.md'
             if (Test-Path -LiteralPath $readme) {
-                $named = (Get-Content -LiteralPath $readme -Raw) -match [regex]::Escape($id)
+                $named = (Read-ContractText $readme) -match [regex]::Escape($id)
             }
         }
         if (-not $named) {
@@ -344,7 +371,7 @@ try {
 
     # ------------------------------------------------------- CTR-LINK / CTR-PATH
 
-    $docs = @(Get-ChildItem -LiteralPath $CatalogRoot -Filter *.md -File -Recurse)
+    $docs = @(Get-ContractMdFilesRecursive $CatalogRoot)
     $proposals = New-Object System.Collections.Generic.List[object]   # CTR-PROP: one record per PROPOSAL-*.md
     $openProposals = New-Object System.Collections.Generic.List[string]
     foreach ($doc in $docs) {
@@ -356,7 +383,7 @@ try {
             $proposals.Add($prop)
         }
         $lineNo = 0
-        foreach ($line in (Get-Content -LiteralPath $doc.FullName)) {
+        foreach ($line in (Read-ContractLines $doc.FullName)) {
             $lineNo++
             if ($prop) {
                 if ($line.StartsWith('## ', [StringComparison]::Ordinal)) {
@@ -433,7 +460,7 @@ try {
         . (Join-Path $PSScriptRoot 'lib/size-budget.ps1')
         $budgeted = @{}
         $lineNo = 0
-        foreach ($line in (Get-Content -LiteralPath $budgetPath)) {
+        foreach ($line in (Read-ContractLines $budgetPath)) {
             $lineNo++
             if ($line -notmatch '^\s*\|\s*`') { continue }
             if ($line -notmatch '^\s*\|\s*`([^`]+)`\s*\|([^|]*)\|([^|]*)\|(.*)\|\s*$') {

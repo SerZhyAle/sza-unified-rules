@@ -10,15 +10,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib/paths.ps1')
 . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Clear-SyncDirtyMarker([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return }
     try {
-        $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+        $raw = Get-FileDoText -Path $Path
         $obj = $raw | ConvertFrom-Json -ErrorAction Stop
         $needsLocal = ($obj.PSObject.Properties['needsLocal'] -and [bool]$obj.needsLocal)
         if (-not $needsLocal) {
-            [IO.File]::Delete($Path)
+            Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
             return
         }
         $payload = ([ordered]@{
@@ -30,7 +31,7 @@ function Clear-SyncDirtyMarker([string]$Path) {
             needsPortfolio = $false
         } | ConvertTo-Json -Compress)
         $tmp = "$Path.tmp-$PID"
-        [IO.File]::WriteAllText($tmp, $payload, [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content $payload -Replace
         [IO.File]::Move($tmp, $Path, $true)
     } catch { }
 }

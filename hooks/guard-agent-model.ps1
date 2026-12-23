@@ -41,6 +41,18 @@ $ScriptVerb = '(?i)\bimplement\b|реализ|\b(build|fix|verify|audit)\s+(tick
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { exit 0 }
 if ($env:SZA_TICKET_SOURCE -eq 'robot') { exit 0 }
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
+function Read-HookText([string]$Path) {
+    if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        return (Get-FileDoText -Path $Path -PreserveEol)
+    }
+    return [IO.File]::ReadAllText($Path)
+}
+
 function Test-TicketBuild([string]$headline, [string]$text, [string]$verbs) {
     $ref = '\b[A-Z][A-Z0-9]{5}-\d{4}\b|\bS\d{4}\b|\bPLAN[\\/][\w.\\/-]+\.md\b'
     $area = '(?![\s-]*(zone|area|path|folder|file|attribute|share|flag))'
@@ -62,7 +74,7 @@ function Get-DefinitionModel([string]$type, [string]$cwd) {
         $name = $parts[-1]
         $record = Join-Path $claude 'plugins/installed_plugins.json'
         if (Test-Path -LiteralPath $record) {
-            $plugins = (Get-Content -LiteralPath $record -Raw | ConvertFrom-Json).plugins
+            $plugins = ((Read-HookText $record) | ConvertFrom-Json).plugins
             foreach ($p in $plugins.PSObject.Properties) {
                 if ($p.Name.StartsWith($parts[0] + '@')) {
                     $roots += @($p.Value | ForEach-Object { Join-Path $_.installPath 'agents' })
@@ -80,8 +92,14 @@ function Get-DefinitionModel([string]$type, [string]$cwd) {
     }
     foreach ($root in $roots) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
-        foreach ($file in (Get-ChildItem -LiteralPath $root -Filter '*.md' -File -Recurse -ErrorAction SilentlyContinue)) {
-            $front = [regex]::Match([IO.File]::ReadAllText($file.FullName), '(?s)\A\uFEFF?---\r?\n(.*?)\r?\n---')
+        $agentFiles = if ($script:HasFileDoCli) {
+            $WarningPreference = 'SilentlyContinue'
+            @(Get-FileDoChildFiles -Path $root -Filter '*.md' -Recurse)
+        } else {
+            @(Get-ChildItem -LiteralPath $root -Filter '*.md' -File -Recurse -ErrorAction SilentlyContinue)
+        }
+        foreach ($file in $agentFiles) {
+            $front = [regex]::Match((Read-HookText $file.FullName), '(?s)\A\uFEFF?---\r?\n(.*?)\r?\n---')
             if (-not $front.Success) { continue }
             $declared = [regex]::Match($front.Groups[1].Value, '(?m)^name:\s*["'']?([^"''\r\n]+)').Groups[1].Value.Trim()
             if (($declared ? $declared : $file.BaseName) -ne $name) { continue }
@@ -154,7 +172,7 @@ try {
         if ($call.scriptPath) {
             $file = [string]$call.scriptPath
             if (-not [IO.Path]::IsPathRooted($file)) { $file = [IO.Path]::GetFullPath($file, $cwd) }
-            $script = [IO.File]::ReadAllText($file)
+            $script = Read-HookText $file
         }
         if ($script -notmatch '\bagent\s*\(') { exit 0 }
 

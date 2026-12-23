@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast tests for tools/harness/lib/filedo-cli.ps1 (CANONR-0463).
@@ -44,11 +44,13 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) ('sza-filedo-cli-' + [guid]::New
 $savedDisable = $env:FILEDO_CLI_DISABLE
 $savedLog = $env:FILEDO_CLI_FRICTION_LOG
 $savedStatsLog = $env:FILEDO_CLI_STATS_LOG
+$savedProbeCache = $env:FILEDO_CLI_PROBE_CACHE
 $statsLog = Join-Path $scratch 'stats.jsonl'
 Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue
 $env:FILEDO_CLI_STATS_LOG = $statsLog
-Reset-FileDoCliCache
+$env:FILEDO_CLI_PROBE_CACHE = '0'
+Reset-SzaFileDoCliCache
 
 try {
     [void][IO.Directory]::CreateDirectory($scratch)
@@ -62,83 +64,97 @@ try {
     [IO.File]::WriteAllText($f2, "beta-content`n", [Text.UTF8Encoding]::new($false))
 
     # 1. Capability probing
-    $cli = Resolve-FileDoCli
-    Check 'Resolve-FileDoCli finds filedo.exe' ($null -ne $cli -and (Test-Path -LiteralPath $cli.Exe -PathType Leaf))
+    $cli = Resolve-SzaFileDoCli
+    Check 'Resolve-SzaFileDoCli finds filedo.exe' ($null -ne $cli -and (Test-Path -LiteralPath $cli.Exe -PathType Leaf))
     foreach ($op in @('hash', 'copy', 'move', 'delete', 'backup', 'query processes', 'wait', 'text-info', 'replace-text')) {
-        Check "Capability '$op' discovered" (Test-FileDoCliOperation $op)
+        Check "Capability '$op' discovered" (Test-SzaFileDoCliOperation $op)
     }
 
     # 2. Single-file hash
     $native1 = (Get-FileHash -LiteralPath $f1 -Algorithm SHA256).Hash
-    $gotLower = Get-FileDoSha256 -Path $f1
-    $gotUpper = Get-FileDoSha256 -Path $f1 -Upper
-    Check 'Get-FileDoSha256 lowercase matches native' ($gotLower -ceq $native1.ToLowerInvariant())
-    Check 'Get-FileDoSha256 -Upper matches native' ($gotUpper -ceq $native1.ToUpperInvariant())
+    $gotLower = Get-SzaFileDoSha256 -Path $f1
+    $gotUpper = Get-SzaFileDoSha256 -Path $f1 -Upper
+    Check 'Get-SzaFileDoSha256 lowercase matches native' ($gotLower -ceq $native1.ToLowerInvariant())
+    Check 'Get-SzaFileDoSha256 -Upper matches native' ($gotUpper -ceq $native1.ToUpperInvariant())
 
     # 3. Batch directory hash map
     $native2 = (Get-FileHash -LiteralPath $f2 -Algorithm SHA256).Hash.ToLowerInvariant()
-    $map = Get-FileDoDirSha256Map -Path $srcDir
-    Check 'Get-FileDoDirSha256Map maps top-level file' ($map['alpha.txt'] -ceq $gotLower)
-    Check 'Get-FileDoDirSha256Map maps nested file' ($map['nested/beta.txt'] -ceq $native2)
-    Check 'Get-FileDoDirSha256Map maps full path' ($map[$f2] -ceq $native2)
+    $map = Get-SzaFileDoDirSha256Map -Path $srcDir
+    Check 'Get-SzaFileDoDirSha256Map maps top-level file' ($map['alpha.txt'] -ceq $gotLower)
+    Check 'Get-SzaFileDoDirSha256Map maps nested file' ($map['nested/beta.txt'] -ceq $native2)
+    Check 'Get-SzaFileDoDirSha256Map maps full path' ($map[$f2] -ceq $native2)
 
     # 4. Copy
     $dstDir = Join-Path $scratch 'dst'
     [void][IO.Directory]::CreateDirectory($dstDir)
-    Copy-FileDoItem -Source $f1 -Destination $dstDir -Replace -Permanent
-    Check 'Copy-FileDoItem file -> existing dir' (Test-Path -LiteralPath (Join-Path $dstDir 'alpha.txt') -PathType Leaf)
+    Copy-SzaFileDoItem -Source $f1 -Destination $dstDir -Replace -Permanent
+    Check 'Copy-SzaFileDoItem file -> existing dir' (Test-Path -LiteralPath (Join-Path $dstDir 'alpha.txt') -PathType Leaf)
 
     $renamed = Join-Path $dstDir 'alpha-renamed.txt'
-    Copy-FileDoItem -Source $f1 -Destination $renamed -Replace -Permanent
-    Check 'Copy-FileDoItem file -> renamed file' ((Test-Path -LiteralPath $renamed -PathType Leaf) -and (Get-FileDoSha256 $renamed) -ceq $gotLower)
+    Copy-SzaFileDoItem -Source $f1 -Destination $renamed -Replace -Permanent
+    Check 'Copy-SzaFileDoItem file -> renamed file' ((Test-Path -LiteralPath $renamed -PathType Leaf) -and (Get-SzaFileDoSha256 $renamed) -ceq $gotLower)
 
     [IO.File]::WriteAllText($f1, "alpha-v2`n", [Text.UTF8Encoding]::new($false))
-    $v2Hash = Get-FileDoSha256 -Path $f1
-    Copy-FileDoItem -Source $f1 -Destination $renamed -Replace -Permanent
-    Check 'Copy-FileDoItem overwrite -Replace -Permanent' ((Get-FileDoSha256 $renamed) -ceq $v2Hash)
+    $v2Hash = Get-SzaFileDoSha256 -Path $f1
+    Copy-SzaFileDoItem -Source $f1 -Destination $renamed -Replace -Permanent
+    Check 'Copy-SzaFileDoItem overwrite -Replace -Permanent' ((Get-SzaFileDoSha256 $renamed) -ceq $v2Hash)
 
     $treeDst = Join-Path $scratch 'tree-copy'
-    Copy-FileDoItem -Source $srcDir -Destination $treeDst -Replace -Permanent
-    Check 'Copy-FileDoItem dir -> dir' (Test-Path -LiteralPath (Join-Path $treeDst 'nested\beta.txt') -PathType Leaf)
+    Copy-SzaFileDoItem -Source $srcDir -Destination $treeDst -Replace -Permanent
+    Check 'Copy-SzaFileDoItem dir -> dir' (Test-Path -LiteralPath (Join-Path $treeDst 'nested\beta.txt') -PathType Leaf)
 
     # 5. Move (file -> renamed, overwrite -Replace, dir -> new dir)
     $movedFile = Join-Path $dstDir 'alpha-moved.txt'
-    Move-FileDoItem -Source $renamed -Destination $movedFile -Replace -Permanent
-    Check 'Move-FileDoItem file -> destination' ((Test-Path -LiteralPath $movedFile -PathType Leaf) -and -not (Test-Path -LiteralPath $renamed))
+    Move-SzaFileDoItem -Source $renamed -Destination $movedFile -Replace -Permanent
+    Check 'Move-SzaFileDoItem file -> destination' ((Test-Path -LiteralPath $movedFile -PathType Leaf) -and -not (Test-Path -LiteralPath $renamed))
 
     $movedTree = Join-Path $scratch 'tree-moved'
-    Move-FileDoItem -Source $treeDst -Destination $movedTree -Replace -Permanent
-    Check 'Move-FileDoItem dir -> new dir' ((Test-Path -LiteralPath (Join-Path $movedTree 'nested\beta.txt') -PathType Leaf) -and -not (Test-Path -LiteralPath $treeDst))
+    Move-SzaFileDoItem -Source $treeDst -Destination $movedTree -Replace -Permanent
+    Check 'Move-SzaFileDoItem dir -> new dir' ((Test-Path -LiteralPath (Join-Path $movedTree 'nested\beta.txt') -PathType Leaf) -and -not (Test-Path -LiteralPath $treeDst))
 
     # 6. Zip (plain & -IncludeRoot)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $plainZip = Join-Path $scratch 'plain.zip'
-    New-FileDoZip -Source $srcDir -Destination $plainZip
+    New-SzaFileDoZip -Source $srcDir -Destination $plainZip
     $zp = [IO.Compression.ZipFile]::OpenRead($plainZip)
     $plainEntries = @($zp.Entries | ForEach-Object { $_.FullName })
     $zp.Dispose()
-    Check 'New-FileDoZip plain contains alpha.txt' ($plainEntries -contains 'alpha.txt') ($plainEntries -join ', ')
+    Check 'New-SzaFileDoZip plain contains alpha.txt' ($plainEntries -contains 'alpha.txt') ($plainEntries -join ', ')
 
     $rootZip = Join-Path $scratch 'with-root.zip'
-    New-FileDoZip -Source $srcDir -Destination $rootZip -IncludeRoot
+    New-SzaFileDoZip -Source $srcDir -Destination $rootZip -IncludeRoot
     $zr = [IO.Compression.ZipFile]::OpenRead($rootZip)
     $rootEntries = @($zr.Entries | ForEach-Object { $_.FullName })
     $zr.Dispose()
-    Check 'New-FileDoZip -IncludeRoot prefixes src/' (($rootEntries | Where-Object { $_ -like 'src/*' }).Count -ge 2) ($rootEntries -join ', ')
-    Check 'backup declares --include-root' (Test-FileDoCliOption -Operation 'backup' -Option '--include-root')
+    Check 'New-SzaFileDoZip -IncludeRoot prefixes src/' (($rootEntries | Where-Object { $_ -like 'src/*' }).Count -ge 2) ($rootEntries -join ', ')
+    Check 'backup declares --include-root' (Test-SzaFileDoCliOption -Operation 'backup' -Option '--include-root')
 
     # 6b. Archive entries (list, read one, absent, unreadable)
-    $listed = @(Get-FileDoZipEntry -Path $plainZip)
+    $listed = @(Get-SzaFileDoZipEntry -Path $plainZip)
     $alpha = $listed | Where-Object { $_.Name -ceq 'alpha.txt' }
-    Check 'Get-FileDoZipEntry names and sizes' ($null -ne $alpha -and $alpha.Length -eq (Get-Item -LiteralPath $f1).Length) (($listed | ForEach-Object Name) -join ', ')
-    Check 'Get-FileDoZipEntryText reads an entry' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
-    Check 'Get-FileDoZipEntryText -IgnoreCase matches' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT' -IgnoreCase) -ceq "alpha-v2`n")
-    Check 'Get-FileDoZipEntryText wrong case is absent' ($null -eq (Get-FileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT'))
+    Check 'Get-SzaFileDoZipEntry names and sizes' ($null -ne $alpha -and $alpha.Length -eq (Get-Item -LiteralPath $f1).Length) (($listed | ForEach-Object Name) -join ', ')
+    Check 'Get-SzaFileDoZipEntryText reads an entry' ((Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
+    Check 'Get-SzaFileDoZipEntryText -IgnoreCase matches' ((Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT' -IgnoreCase) -ceq "alpha-v2`n")
+    Check 'Get-SzaFileDoZipEntryText wrong case is absent' ($null -eq (Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT'))
     $notZip = Join-Path $scratch 'not-a-zip.bin'
     [IO.File]::WriteAllText($notZip, 'plain text')
     $threw = $false
-    try { $null = Get-FileDoZipEntry -Path $notZip } catch { $threw = $true }
-    Check 'Get-FileDoZipEntry throws on a non-archive' $threw
+    try { $null = Get-SzaFileDoZipEntry -Path $notZip } catch { $threw = $true }
+    Check 'Get-SzaFileDoZipEntry throws on a non-archive' $threw
+
+    # 6b2. Expand-SzaFileDoZip (overwrite existing, nested subdir, empty zip)
+    $expandDst = Join-Path $scratch 'expand-live'
+    [void][IO.Directory]::CreateDirectory($expandDst)
+    [IO.File]::WriteAllText((Join-Path $expandDst 'alpha.txt'), 'old-alpha')
+    Expand-SzaFileDoZip -Path $plainZip -Destination $expandDst -Replace
+    Check 'Expand-SzaFileDoZip overwrites existing file' ([IO.File]::ReadAllText((Join-Path $expandDst 'alpha.txt')) -ceq "alpha-v2`n")
+    Check 'Expand-SzaFileDoZip extracts nested file' ([IO.File]::ReadAllText((Join-Path $expandDst 'nested\beta.txt')) -ceq "beta-content`n")
+    $emptyZip = Join-Path $scratch 'empty.zip'
+    $ez = [IO.Compression.ZipFile]::Open($emptyZip, [IO.Compression.ZipArchiveMode]::Create)
+    $ez.Dispose()
+    $expandEmpty = Join-Path $scratch 'expand-empty'
+    Expand-SzaFileDoZip -Path $emptyZip -Destination $expandEmpty -Replace
+    Check 'Expand-SzaFileDoZip handles empty zip' (Test-Path -LiteralPath $expandEmpty -PathType Container)
 
     # 6c. A non-ASCII name survives an OEM console
     $uniDir = Join-Path $scratch 'uni'
@@ -149,7 +165,7 @@ try {
     try {
         [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
         [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(866)
-        $uniMap = Get-FileDoDirSha256Map -Path $uniDir
+        $uniMap = Get-SzaFileDoDirSha256Map -Path $uniDir
         Check 'Non-ASCII name intact under cp866' ($uniMap.ContainsKey($uniName)) (($uniMap.Keys) -join ', ')
         Check 'Console encoding restored after a call' ([Console]::OutputEncoding.CodePage -eq 866)
     } finally {
@@ -157,25 +173,25 @@ try {
     }
 
     # 7. text-info & replace-text
-    $ti = Get-FileDoTextInfo -Path $f2
-    Check 'Get-FileDoTextInfo returns data' ($null -ne $ti)
+    $ti = Get-SzaFileDoTextInfo -Path $f2
+    Check 'Get-SzaFileDoTextInfo returns data' ($null -ne $ti)
     $oldTxt = Join-Path $scratch 'old.txt'
     $newTxt = Join-Path $scratch 'new.txt'
     [IO.File]::WriteAllText($oldTxt, 'beta-content', [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($newTxt, 'beta-updated', [Text.UTF8Encoding]::new($false))
-    $null = Invoke-FileDoReplaceText -Path @($f2) -OldFile $oldTxt -NewFile $newTxt -Expect '1' -DryRun
-    Check 'Invoke-FileDoReplaceText -DryRun leaves file unchanged' ([IO.File]::ReadAllText($f2) -eq "beta-content`n")
-    $null = Invoke-FileDoReplaceText -Path @($f2) -OldFile $oldTxt -NewFile $newTxt -Expect '1'
-    Check 'Invoke-FileDoReplaceText updates file' ([IO.File]::ReadAllText($f2) -eq "beta-updated`n")
+    $null = Invoke-SzaFileDoReplaceText -Path @($f2) -OldFile $oldTxt -NewFile $newTxt -Expect '1' -DryRun
+    Check 'Invoke-SzaFileDoReplaceText -DryRun leaves file unchanged' ([IO.File]::ReadAllText($f2) -eq "beta-content`n")
+    $null = Invoke-SzaFileDoReplaceText -Path @($f2) -OldFile $oldTxt -NewFile $newTxt -Expect '1'
+    Check 'Invoke-SzaFileDoReplaceText updates file' ([IO.File]::ReadAllText($f2) -eq "beta-updated`n")
 
     # 8. Process detection & wait
-    $procProbe = Invoke-FileDoJson -Operation 'query processes' -Arguments @('query', 'processes', '--name', 'pwsh.exe')
-    Check 'Invoke-FileDoJson query processes clean' ($procProbe.Ok -and -not $procProbe.Friction -and @($procProbe.Json.data.processes).Count -gt 0)
-    Check 'Test-FileDoProcessRunning detects pwsh' (Test-FileDoProcessRunning -Name 'pwsh')
-    Check 'Test-FileDoProcessRunning absent exe is false' (-not (Test-FileDoProcessRunning -Name 'definitely-not-running-0463.exe'))
-    Check 'Wait-FileDoPath --exists on file' (Wait-FileDoPath -Path $f1 -Condition exists -Timeout '2s')
+    $procProbe = Invoke-SzaFileDoJson -Operation 'query processes' -Arguments @('query', 'processes', '--name', 'pwsh.exe')
+    Check 'Invoke-SzaFileDoJson query processes clean' ($procProbe.Ok -and -not $procProbe.Friction -and @($procProbe.Json.data.processes).Count -gt 0)
+    Check 'Test-SzaFileDoProcessRunning detects pwsh' (Test-SzaFileDoProcessRunning -Name 'pwsh')
+    Check 'Test-SzaFileDoProcessRunning absent exe is false' (-not (Test-SzaFileDoProcessRunning -Name 'definitely-not-running-0463.exe'))
+    Check 'Wait-SzaFileDoPath --exists on file' (Wait-SzaFileDoPath -Path $f1 -Condition exists -Timeout '2s')
     # 999999 is no multiple of 4, so Windows never gave it to a process.
-    Check 'Wait-FileDoPid on a gone process is satisfied' (Wait-FileDoPid -ProcessId 999999 -Timeout '2s')
+    Check 'Wait-SzaFileDoPid on a gone process is satisfied' (Wait-SzaFileDoPid -ProcessId 999999 -Timeout '2s')
 
     # 8b. Name search: the answer of Get-ChildItem -Recurse -Filter, hidden entries left out (CANONR-0738)
     $findDir = Join-Path $scratch 'find'
@@ -184,68 +200,394 @@ try {
     [IO.File]::SetAttributes((Join-Path $findDir 'hid'), [IO.FileAttributes]'Directory, Hidden')
     [IO.File]::SetAttributes((Join-Path $findDir 'secret.toml'), [IO.FileAttributes]::Hidden)
     $findWant = @((Join-Path $findDir 'a\deep.toml'), (Join-Path $findDir 'top.toml')) -join '|'
-    Check 'Find-FileDoFile matches Get-ChildItem' ((@(Find-FileDoFile -Root $findDir -Name '*.toml' | Sort-Object) -join '|') -eq $findWant)
+    Check 'Find-SzaFileDoFile matches Get-ChildItem' ((@(Find-SzaFileDoFile -Root $findDir -Name '*.toml' | Sort-Object) -join '|') -eq $findWant)
+
+    # 8c. Flat/recursive FileInfo listing, dir listing, process snapshot, env names (CANONR-0752)
+    $flatWant = @((Join-Path $findDir 'top.toml')) -join '|'
+    $flatAllWant = @((Join-Path $findDir 'secret.toml'), (Join-Path $findDir 'top.toml')) -join '|'
+    Check 'Get-SzaFileDoChildFiles flat skips hidden and nested' ((@(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' | ForEach-Object FullName | Sort-Object) -join '|') -eq $flatWant)
+    Check 'Get-SzaFileDoChildFiles -IncludeHidden includes hidden' ((@(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' -IncludeHidden | ForEach-Object FullName | Sort-Object) -join '|') -eq $flatAllWant)
+    Check 'Get-SzaFileDoChildFiles -Recurse matches Find-SzaFileDoFile' ((@(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' -Recurse | ForEach-Object FullName | Sort-Object) -join '|') -eq $findWant)
+    $dirFlat = @(Get-SzaFileDoChildDirectories -Path $findDir | Sort-Object)
+    $dirAll = @(Get-SzaFileDoChildDirectories -Path $findDir -IncludeHidden | Sort-Object)
+    Check 'Get-SzaFileDoChildDirectories skips hidden by default' ($dirFlat.Count -eq 1 -and $dirFlat[0] -eq (Join-Path $findDir 'a'))
+    Check 'Get-SzaFileDoChildDirectories -IncludeHidden includes hidden' ($dirAll.Count -eq 2)
+    $selfProc = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+    Check 'Get-SzaFileDoProcesses -ProcessId -Details finds self' ($selfProc.Count -eq 1 -and $selfProc[0].ProcessId -eq $PID -and [bool]$selfProc[0].Path -and $null -ne $selfProc[0].StartedAtUtc -and $null -ne $selfProc[0].CPU)
+    Check 'Get-SzaFileDoProcesses missing pid is empty' (@(Get-SzaFileDoProcesses -ProcessId 999999).Count -eq 0)
+    $envNames = @(Get-SzaFileDoEnvNames -Scope 'process')
+    Check 'Get-SzaFileDoEnvNames returns PATH' ($envNames -contains 'PATH' -or $envNames -contains 'Path')
+
+    # 8d. mkdir, info, and read-text helpers (CANONR-0753)
+    $mkDir = Join-Path $scratch 'mk\nested'
+    New-SzaFileDoDirectory -Path $mkDir -Permanent
+    Check 'New-SzaFileDoDirectory creates nested dir' (Test-Path -LiteralPath $mkDir -PathType Container)
+    New-SzaFileDoDirectory -Path $mkDir -Permanent
+    Check 'New-SzaFileDoDirectory existing dir is no-op' (Test-Path -LiteralPath $mkDir -PathType Container)
+    $infoFile = Join-Path $scratch 'info-sample.txt'
+    [IO.File]::WriteAllText($infoFile, "Line 1`r`nСтрока 2`r`nLine 3", [Text.UTF8Encoding]::new($true))
+    $emptyFile = Join-Path $scratch 'empty-sample.txt'
+    [IO.File]::WriteAllBytes($emptyFile, @())
+    $fiRes = Get-SzaFileDoFileInfo -Path $infoFile
+    $expectedLen = [IO.FileInfo]::new($infoFile).Length
+    Check 'Get-SzaFileDoFileInfo returns exact size and time' ($null -ne $fiRes -and $fiRes.SizeBytes -eq $expectedLen -and $null -ne $fiRes.ModTimeUtc)
+    Check 'Get-SzaFileDoFileInfo missing path returns null' ($null -eq (Get-SzaFileDoFileInfo -Path (Join-Path $scratch 'absent-0753.txt')))
+    $linesAll = @(Get-SzaFileDoTextLines -Path $infoFile)
+    $linesHead = @(Get-SzaFileDoTextLines -Path $infoFile -Head 2)
+    $linesTail = @(Get-SzaFileDoTextLines -Path $infoFile -Tail 1)
+    $linesEmpty = @(Get-SzaFileDoTextLines -Path $emptyFile -Head 40)
+    Check 'Get-SzaFileDoTextLines reads BOM UTF-8 lines' ($linesAll.Count -eq 3 -and $linesAll[0] -ceq 'Line 1' -and $linesAll[1] -ceq 'Строка 2' -and $linesAll[2] -ceq 'Line 3')
+    Check 'Get-SzaFileDoTextLines -Head 2' ($linesHead.Count -eq 2 -and $linesHead[1] -ceq 'Строка 2')
+    Check 'Get-SzaFileDoTextLines -Tail 1' ($linesTail.Count -eq 1 -and $linesTail[0] -ceq 'Line 3')
+    Check 'Get-SzaFileDoTextLines empty file' ($linesEmpty.Count -eq 0)
+
+    # 8e. Mixed child listing, raw text read, and exact UTF-8 write (CANONR-0763)
+    $mixedItems = @(Get-SzaFileDoChildItems -Path $findDir | Sort-Object Name)
+    $mixedAll = @(Get-SzaFileDoChildItems -Path $findDir -IncludeHidden | Sort-Object Name)
+    $mixedFiltered = @(Get-SzaFileDoChildItems -Path $findDir -Filter '*.toml' | Sort-Object Name)
+    Check 'Get-SzaFileDoChildItems skips hidden by default' ($mixedItems.Count -eq 2 -and (@($mixedItems | Where-Object { $_.PSIsContainer }).Count -eq 1)) (($mixedItems | ForEach-Object Name) -join ', ')
+    Check 'Get-SzaFileDoChildItems -IncludeHidden includes hidden' ($mixedAll.Count -eq 4) (($mixedAll | ForEach-Object Name) -join ', ')
+    Check 'Get-SzaFileDoChildItems -Filter matches' ($mixedFiltered.Count -eq 1 -and $mixedFiltered[0].Name -eq 'top.toml')
+    $rawRead = Get-SzaFileDoText -Path $infoFile
+    $twoNlFile = Join-Path $scratch 'two-nl-0763.txt'
+    [IO.File]::WriteAllText($twoNlFile, "a`r`n`r`n", [Text.UTF8Encoding]::new($false))
+    $normTwoNl = Get-SzaFileDoText -Path $twoNlFile -NormalizeEol
+    $noNlFile = Join-Path $scratch 'no-nl-0763.txt'
+    [IO.File]::WriteAllText($noNlFile, "a`rb", [Text.UTF8Encoding]::new($false))
+    $normNoNl = Get-SzaFileDoText -Path $noNlFile -NormalizeEol
+    Check 'Get-SzaFileDoText reads BOM UTF-8 text' ($rawRead -ceq "Line 1`nСтрока 2`nLine 3")
+    Check 'Get-SzaFileDoText -NormalizeEol preserves trailing newline' ($normTwoNl -ceq "a`n`n" -and $normNoNl -ceq "a`nb")
+    $missingReadThrew = $false
+    try { $null = Get-SzaFileDoText -Path (Join-Path $scratch 'absent-0763.txt') } catch { $missingReadThrew = $true }
+    Check 'Get-SzaFileDoText throws on missing file' $missingReadThrew
+    $bigReadFile = Join-Path $scratch 'big-0763.txt'
+    [IO.File]::WriteAllText($bigReadFile, ('x' * 1050000), [Text.UTF8Encoding]::new($false))
+    Check 'Get-SzaFileDoText handles >1 MiB file' ((Get-SzaFileDoText -Path $bigReadFile).Length -eq 1050000)
+    $wtFile = Join-Path $scratch 'wt-0763.txt'
+    Set-SzaFileDoText -Path $wtFile -Content "Привет`nworld`n" -Replace
+    $wtBytes = [IO.File]::ReadAllBytes($wtFile)
+    $wtWant = [Text.UTF8Encoding]::new($false).GetBytes("Привет`nworld`n")
+    Check 'Set-SzaFileDoText writes exact UTF-8 no-BOM bytes' ([Convert]::ToHexString($wtBytes) -ceq [Convert]::ToHexString($wtWant))
+    Set-SzaFileDoText -Path $wtFile -Content '' -Replace
+    Check 'Set-SzaFileDoText writes empty file with -Replace' ([IO.File]::ReadAllBytes($wtFile).Length -eq 0)
+
+    # 8f. PreserveEol, Get-SzaFileDoTextExact, Move -NoUndo, and Set-SzaFileDoFileTime (CANONR-0764)
+    $crlfFile = Join-Path $scratch 'crlf-0764.txt'
+    $crlfWant = "one`r`ntwo`r`n"
+    [IO.File]::WriteAllBytes($crlfFile, ([byte[]](0xEF, 0xBB, 0xBF) + [Text.UTF8Encoding]::new($false).GetBytes($crlfWant)))
+    $lfFile = Join-Path $scratch 'lf-0764.txt'
+    $lfWant = "alpha`nbeta`n"
+    [IO.File]::WriteAllBytes($lfFile, [Text.UTF8Encoding]::new($false).GetBytes($lfWant))
+    $mixFile = Join-Path $scratch 'mix-0764.txt'
+    $mixWant = "x`r`ny`nz`r`n"
+    [IO.File]::WriteAllBytes($mixFile, [Text.UTF8Encoding]::new($false).GetBytes($mixWant))
+    $crlfNoTrail = Join-Path $scratch 'crlf-nt-0764.txt'
+    $crlfNoTrailWant = "p`r`nq"
+    [IO.File]::WriteAllBytes($crlfNoTrail, [Text.UTF8Encoding]::new($false).GetBytes($crlfNoTrailWant))
+    Check 'Get-SzaFileDoText -PreserveEol preserves CRLF with trailing newline' ((Get-SzaFileDoText -Path $crlfFile -PreserveEol) -ceq $crlfWant)
+    Check 'Get-SzaFileDoText -PreserveEol preserves LF with trailing newline' ((Get-SzaFileDoText -Path $lfFile -PreserveEol) -ceq $lfWant)
+    Check 'Get-SzaFileDoText -PreserveEol preserves CRLF without trailing newline' ((Get-SzaFileDoText -Path $crlfNoTrail -PreserveEol) -ceq $crlfNoTrailWant)
+    Check 'Get-SzaFileDoText -PreserveEol preserves empty file' ((Get-SzaFileDoText -Path $emptyFile -PreserveEol) -ceq '')
+    Check 'Get-SzaFileDoText -PreserveEol falls back on mixed EOL' ((Get-SzaFileDoText -Path $mixFile -PreserveEol) -ceq $mixWant)
+    $exBom = Get-SzaFileDoTextExact -Path $crlfFile
+    $exLf = Get-SzaFileDoTextExact -Path $lfFile
+    $exMix = Get-SzaFileDoTextExact -Path $mixFile
+    Check 'Get-SzaFileDoTextExact reads BOM and exact CRLF' ($exBom.HasBom -and $exBom.Text -ceq $crlfWant -and $exBom.LineEndings -eq 'crlf')
+    Check 'Get-SzaFileDoTextExact reads no-BOM and exact LF' (-not $exLf.HasBom -and $exLf.Text -ceq $lfWant -and $exLf.LineEndings -eq 'lf')
+    Check 'Get-SzaFileDoTextExact falls back on mixed EOL' (-not $exMix.HasBom -and $exMix.Text -ceq $mixWant -and $exMix.Mixed)
+    $exactMissThrew = $false
+    try { $null = Get-SzaFileDoTextExact -Path (Join-Path $scratch 'absent-0764.txt') } catch { $exactMissThrew = $true }
+    Check 'Get-SzaFileDoTextExact throws on missing file' $exactMissThrew
+    $timeTarget = [DateTime]::SpecifyKind([DateTime]'2025-07-08T09:10:11.1234567', [DateTimeKind]::Utc)
+    Set-SzaFileDoFileTime -Path $lfFile -LastWriteTimeUtc $timeTarget -Permanent -NoUndo
+    Check 'Set-SzaFileDoFileTime sets exact UTC ticks' ([IO.File]::GetLastWriteTimeUtc($lfFile).Ticks -eq $timeTarget.Ticks)
+    $mvNoUndoSrc = Join-Path $scratch 'mv-noundo-src'
+    $mvNoUndoDst = Join-Path $scratch 'mv-noundo-dst'
+    [void][IO.Directory]::CreateDirectory($mvNoUndoSrc)
+    [IO.File]::WriteAllText((Join-Path $mvNoUndoSrc 'm.md'), 'ok', [Text.UTF8Encoding]::new($false))
+    Move-SzaFileDoItem -Source $mvNoUndoSrc -Destination $mvNoUndoDst -Permanent -NoUndo
+    Check 'Move-SzaFileDoItem -Permanent -NoUndo moves folder' ((Test-Path -LiteralPath (Join-Path $mvNoUndoDst 'm.md') -PathType Leaf) -and -not (Test-Path -LiteralPath $mvNoUndoSrc))
+
+    # 8g. Get-SzaFileDoPatternFiles (CANONR-0770)
+    $patDir = Join-Path $scratch 'pat-0770'
+    $patSub = Join-Path $patDir 'sub'
+    [void][IO.Directory]::CreateDirectory($patSub)
+    $patA = Join-Path $patDir 'a.md'
+    $patB = Join-Path $patDir 'b.txt'
+    $patC = Join-Path $patSub 'c.md'
+    [IO.File]::WriteAllText($patA, 'a', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($patB, 'b', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($patC, 'c', [Text.UTF8Encoding]::new($false))
+    $patFlat = @(Get-SzaFileDoPatternFiles -Pattern (Join-Path $patDir '*.md') | ForEach-Object FullName | Sort-Object)
+    $patLit = @(Get-SzaFileDoPatternFiles -Pattern $patA | ForEach-Object FullName)
+    $patNested = @(Get-SzaFileDoPatternFiles -Pattern (Join-Path $patDir '*\*.md') | ForEach-Object FullName | Sort-Object)
+    $patMiss = @(Get-SzaFileDoPatternFiles -Pattern (Join-Path $patDir 'none\*.md'))
+    $patDirMatch = @(Get-SzaFileDoPatternFiles -Pattern $patDir -Recurse | ForEach-Object FullName | Sort-Object)
+    Check 'Get-SzaFileDoPatternFiles flat glob' (($patFlat -join '|') -eq $patA)
+    Check 'Get-SzaFileDoPatternFiles literal file' (($patLit -join '|') -eq $patA)
+    Check 'Get-SzaFileDoPatternFiles wildcard parent dir' (($patNested -join '|') -eq $patC)
+    Check 'Get-SzaFileDoPatternFiles missing dir returns empty' ($patMiss.Count -eq 0)
+    Check 'Get-SzaFileDoPatternFiles dir -Recurse' (($patDirMatch -join '|') -eq ((@($patA, $patB, $patC) | Sort-Object) -join '|'))
+
+    # 8h. read-text binary-file (NUL byte) refusal falls back to native read (CANONR-0769)
+    $nulSpec = Join-Path $scratch 'nul-spec-0769.md'
+    $nulBytes = [Text.UTF8Encoding]::new($false).GetBytes("# Title`n**Status:** Approved`n") + [byte[]]@(0x00) + [Text.UTF8Encoding]::new($false).GetBytes("after`n")
+    [IO.File]::WriteAllBytes($nulSpec, $nulBytes)
+    $nulLines = @(Get-SzaFileDoTextLines -Path $nulSpec -Head 40)
+    Check 'Get-SzaFileDoTextLines falls back on NUL byte' ($nulLines.Count -eq 3 -and $nulLines[1] -ceq '**Status:** Approved')
+    $nulText = Get-SzaFileDoText -Path $nulSpec
+    Check 'Get-SzaFileDoText falls back on NUL byte' ($nulText.Contains('**Status:** Approved') -and $nulText.Contains([char]0))
+    $nulExact = Get-SzaFileDoTextExact -Path $nulSpec
+    Check 'Get-SzaFileDoTextExact falls back on NUL byte' ($nulExact.Text.Contains('**Status:** Approved') -and $nulExact.Text.Contains([char]0) -and -not $nulExact.HasBom)
 
     # 9. Delete
-    Remove-FileDoItem -Path $movedFile -Permanent
-    Check 'Remove-FileDoItem deletes file' (-not (Test-Path -LiteralPath $movedFile))
-    Remove-FileDoItem -Path $movedTree -Permanent
-    Check 'Remove-FileDoItem deletes folder tree' (-not (Test-Path -LiteralPath $movedTree))
-    Remove-FileDoItem -Path (Join-Path $scratch 'missing-0463.txt') -Permanent
-    Check 'Remove-FileDoItem missing path is no-op' $true
+    Remove-SzaFileDoItem -Path $movedFile -Permanent -NoUndo
+    Check 'Remove-SzaFileDoItem deletes file' (-not (Test-Path -LiteralPath $movedFile))
+    Remove-SzaFileDoItem -Path $movedTree -Permanent
+    Check 'Remove-SzaFileDoItem deletes folder tree' (-not (Test-Path -LiteralPath $movedTree))
+    Remove-SzaFileDoItem -Path (Join-Path $scratch 'missing-0463.txt') -Permanent
+    Check 'Remove-SzaFileDoItem missing path is no-op' $true
 
     # 10. Friction detection + FixHint + JSONL log
     $frictionLog = Join-Path $scratch 'friction.jsonl'
     $env:FILEDO_CLI_FRICTION_LOG = $frictionLog
-    $badRes = Invoke-FileDoJson -Operation 'hash' -Arguments @('hash', '--definitely-invalid-flag-0463') 3>$null
-    Check 'Invoke-FileDoJson flags friction & FixHint' (-not $badRes.Ok -and [bool]$badRes.Friction -and [bool]$badRes.FixHint)
+    $badRes = Invoke-SzaFileDoJson -Operation 'hash' -Arguments @('hash', '--definitely-invalid-flag-0463') 3>$null
+    Check 'Invoke-SzaFileDoJson flags friction & FixHint' (-not $badRes.Ok -and [bool]$badRes.Friction -and [bool]$badRes.FixHint)
     Check 'FILEDO_CLI_FRICTION_LOG receives JSONL row' ((Test-Path -LiteralPath $frictionLog -PathType Leaf) -and (@(Get-Content -LiteralPath $frictionLog).Count -ge 1))
 
     # 11. Native fallback (FILEDO_CLI_DISABLE=1)
     $env:FILEDO_CLI_DISABLE = '1'
-    Reset-FileDoCliCache
-    Check 'Fallback disables Resolve-FileDoCli' ($null -eq (Resolve-FileDoCli))
-    Check 'Fallback Get-FileDoSha256 matches' ((Get-FileDoSha256 -Path $f1) -ceq $v2Hash)
-    $fbMap = Get-FileDoDirSha256Map -Path $srcDir
-    Check 'Fallback Get-FileDoDirSha256Map maps alpha.txt' ($fbMap['alpha.txt'] -ceq $v2Hash)
+    Reset-SzaFileDoCliCache
+    Check 'Fallback disables Resolve-SzaFileDoCli' ($null -eq (Resolve-SzaFileDoCli))
+    Check 'Fallback Get-SzaFileDoSha256 matches' ((Get-SzaFileDoSha256 -Path $f1) -ceq $v2Hash)
+    $fbMap = Get-SzaFileDoDirSha256Map -Path $srcDir
+    Check 'Fallback Get-SzaFileDoDirSha256Map maps alpha.txt' ($fbMap['alpha.txt'] -ceq $v2Hash)
     $fbCopy = Join-Path $scratch 'fb-copy.txt'
-    Copy-FileDoItem -Source $f1 -Destination $fbCopy -Replace -Permanent
-    Check 'Fallback Copy-FileDoItem copies file' (Test-Path -LiteralPath $fbCopy -PathType Leaf)
+    Copy-SzaFileDoItem -Source $f1 -Destination $fbCopy -Replace -Permanent
+    Check 'Fallback Copy-SzaFileDoItem copies file' (Test-Path -LiteralPath $fbCopy -PathType Leaf)
     $fbTreeDst = Join-Path $scratch 'fb-tree-copy'
-    Copy-FileDoItem -Source $srcDir -Destination $fbTreeDst -Replace -Permanent
-    Check 'Fallback Copy-FileDoItem copies dir tree' ((Test-Path -LiteralPath (Join-Path $fbTreeDst 'alpha.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $fbTreeDst 'nested\beta.txt') -PathType Leaf))
+    Copy-SzaFileDoItem -Source $srcDir -Destination $fbTreeDst -Replace -Permanent
+    Check 'Fallback Copy-SzaFileDoItem copies dir tree' ((Test-Path -LiteralPath (Join-Path $fbTreeDst 'alpha.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $fbTreeDst 'nested\beta.txt') -PathType Leaf))
     $fbMove = Join-Path $scratch 'fb-moved.txt'
-    Move-FileDoItem -Source $fbCopy -Destination $fbMove -Replace -Permanent
-    Check 'Fallback Move-FileDoItem moves file' ((Test-Path -LiteralPath $fbMove -PathType Leaf) -and -not (Test-Path -LiteralPath $fbCopy))
+    Move-SzaFileDoItem -Source $fbCopy -Destination $fbMove -Replace -Permanent
+    Check 'Fallback Move-SzaFileDoItem moves file' ((Test-Path -LiteralPath $fbMove -PathType Leaf) -and -not (Test-Path -LiteralPath $fbCopy))
     $fbZip = Join-Path $scratch 'fb.zip'
-    New-FileDoZip -Source $srcDir -Destination $fbZip -IncludeRoot
-    Check 'Fallback New-FileDoZip creates zip' (Test-Path -LiteralPath $fbZip -PathType Leaf)
-    Check 'Fallback Get-FileDoZipEntry lists' (@(Get-FileDoZipEntry -Path $plainZip | Where-Object { $_.Name -ceq 'alpha.txt' }).Count -eq 1)
-    Check 'Fallback Get-FileDoZipEntryText reads an entry' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
-    Check 'Fallback Get-FileDoZipEntryText absent is null' ($null -eq (Get-FileDoZipEntryText -Path $plainZip -Entry 'nope.txt'))
-    Check 'Fallback Wait-FileDoPid on a gone process' (Wait-FileDoPid -ProcessId 999999 -Timeout '2s')
-    $fbTi = Get-FileDoTextInfo -Path $f2
-    Check 'Fallback Get-FileDoTextInfo returns files' (@($fbTi.files).Count -eq 1)
-    $null = Invoke-FileDoReplaceText -Path @($f2) -OldFile $newTxt -NewFile $oldTxt -Expect '1'
-    Check 'Fallback Invoke-FileDoReplaceText restores file' ([IO.File]::ReadAllText($f2) -eq "beta-content`n")
-    Check 'Fallback Test-FileDoProcessRunning detects pwsh' (Test-FileDoProcessRunning -Name 'pwsh')
-    Check 'Fallback Find-FileDoFile matches' ((@(Find-FileDoFile -Root $findDir -Name '*.toml' | Sort-Object) -join '|') -eq $findWant)
-    Remove-FileDoItem -Path $fbMove -Permanent
-    Check 'Fallback Remove-FileDoItem deletes file' (-not (Test-Path -LiteralPath $fbMove))
+    New-SzaFileDoZip -Source $srcDir -Destination $fbZip -IncludeRoot
+    Check 'Fallback New-SzaFileDoZip creates zip' (Test-Path -LiteralPath $fbZip -PathType Leaf)
+    Check 'Fallback Get-SzaFileDoZipEntry lists' (@(Get-SzaFileDoZipEntry -Path $plainZip | Where-Object { $_.Name -ceq 'alpha.txt' }).Count -eq 1)
+    Check 'Fallback Get-SzaFileDoZipEntryText reads an entry' ((Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
+    Check 'Fallback Get-SzaFileDoZipEntryText absent is null' ($null -eq (Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'nope.txt'))
+    $fbExpandDst = Join-Path $scratch 'expand-fb'
+    [void][IO.Directory]::CreateDirectory($fbExpandDst)
+    [IO.File]::WriteAllText((Join-Path $fbExpandDst 'alpha.txt'), 'old-fb')
+    Expand-SzaFileDoZip -Path $plainZip -Destination $fbExpandDst -Replace
+    Check 'Fallback Expand-SzaFileDoZip overwrites and extracts nested' (([IO.File]::ReadAllText((Join-Path $fbExpandDst 'alpha.txt')) -ceq "alpha-v2`n") -and ([IO.File]::ReadAllText((Join-Path $fbExpandDst 'nested\beta.txt')) -ceq "beta-content`n"))
+    Check 'Fallback Wait-SzaFileDoPid on a gone process' (Wait-SzaFileDoPid -ProcessId 999999 -Timeout '2s')
+    $fbTi = Get-SzaFileDoTextInfo -Path $f2
+    Check 'Fallback Get-SzaFileDoTextInfo returns files' (@($fbTi.files).Count -eq 1)
+    $null = Invoke-SzaFileDoReplaceText -Path @($f2) -OldFile $newTxt -NewFile $oldTxt -Expect '1'
+    Check 'Fallback Invoke-SzaFileDoReplaceText restores file' ([IO.File]::ReadAllText($f2) -eq "beta-content`n")
+    Check 'Fallback Test-SzaFileDoProcessRunning detects pwsh' (Test-SzaFileDoProcessRunning -Name 'pwsh')
+    Check 'Fallback Find-SzaFileDoFile matches' ((@(Find-SzaFileDoFile -Root $findDir -Name '*.toml' | Sort-Object) -join '|') -eq $findWant)
+    Check 'Fallback Get-SzaFileDoChildFiles flat matches' ((@(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' | ForEach-Object FullName | Sort-Object) -join '|') -eq $flatWant)
+    Check 'Fallback Get-SzaFileDoChildFiles -IncludeHidden matches' ((@(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' -IncludeHidden | ForEach-Object FullName | Sort-Object) -join '|') -eq $flatAllWant)
+    Check 'Fallback Get-SzaFileDoChildFiles -Recurse matches' ((@(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' -Recurse | ForEach-Object FullName | Sort-Object) -join '|') -eq $findWant)
+    Check 'Fallback Get-SzaFileDoChildDirectories -IncludeHidden matches' (@(Get-SzaFileDoChildDirectories -Path $findDir -IncludeHidden).Count -eq 2)
+    $fbSelf = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+    Check 'Fallback Get-SzaFileDoProcesses -ProcessId -Details finds self' ($fbSelf.Count -eq 1 -and $fbSelf[0].ProcessId -eq $PID -and [bool]$fbSelf[0].Path -and $null -ne $fbSelf[0].StartedAtUtc -and $null -ne $fbSelf[0].CPU)
+    $fbEnv = @(Get-SzaFileDoEnvNames -Scope 'process')
+    Check 'Fallback Get-SzaFileDoEnvNames returns PATH' ($fbEnv -contains 'PATH' -or $fbEnv -contains 'Path')
+    $fbMkDir = Join-Path $scratch 'fb-mk\nested'
+    New-SzaFileDoDirectory -Path $fbMkDir -Permanent
+    Check 'Fallback New-SzaFileDoDirectory creates nested dir' (Test-Path -LiteralPath $fbMkDir -PathType Container)
+    $fbInfo = Get-SzaFileDoFileInfo -Path $infoFile
+    Check 'Fallback Get-SzaFileDoFileInfo matches size and time' ($null -ne $fbInfo -and $fbInfo.SizeBytes -eq $expectedLen -and $null -ne $fbInfo.ModTimeUtc)
+    Check 'Fallback Get-SzaFileDoFileInfo missing path returns null' ($null -eq (Get-SzaFileDoFileInfo -Path (Join-Path $scratch 'absent-0753.txt')))
+    $fbLinesAll = @(Get-SzaFileDoTextLines -Path $infoFile)
+    $fbLinesHead = @(Get-SzaFileDoTextLines -Path $infoFile -Head 2)
+    $fbLinesTail = @(Get-SzaFileDoTextLines -Path $infoFile -Tail 1)
+    $fbLinesEmpty = @(Get-SzaFileDoTextLines -Path $emptyFile -Head 40)
+    Check 'Fallback Get-SzaFileDoTextLines reads BOM UTF-8 lines' ($fbLinesAll.Count -eq 3 -and $fbLinesAll[0] -ceq 'Line 1' -and $fbLinesAll[1] -ceq 'Строка 2' -and $fbLinesAll[2] -ceq 'Line 3')
+    Check 'Fallback Get-SzaFileDoTextLines -Head 2' ($fbLinesHead.Count -eq 2 -and $fbLinesHead[1] -ceq 'Строка 2')
+    Check 'Fallback Get-SzaFileDoTextLines -Tail 1' ($fbLinesTail.Count -eq 1 -and $fbLinesTail[0] -ceq 'Line 3')
+    Check 'Fallback Get-SzaFileDoTextLines empty file' ($fbLinesEmpty.Count -eq 0)
+    $fbMixedItems = @(Get-SzaFileDoChildItems -Path $findDir | Sort-Object Name)
+    $fbMixedAll = @(Get-SzaFileDoChildItems -Path $findDir -IncludeHidden | Sort-Object Name)
+    Check 'Fallback Get-SzaFileDoChildItems skips hidden by default' ($fbMixedItems.Count -eq 2 -and (@($fbMixedItems | Where-Object { $_.PSIsContainer }).Count -eq 1))
+    Check 'Fallback Get-SzaFileDoChildItems -IncludeHidden includes hidden' ($fbMixedAll.Count -eq 4)
+    Check 'Fallback Get-SzaFileDoText -NormalizeEol matches' ((Get-SzaFileDoText -Path $twoNlFile -NormalizeEol) -ceq "a`n`n" -and (Get-SzaFileDoText -Path $noNlFile -NormalizeEol) -ceq "a`nb")
+    Check 'Fallback Get-SzaFileDoText -PreserveEol matches CRLF/LF/mixed' ((Get-SzaFileDoText -Path $crlfFile -PreserveEol) -ceq $crlfWant -and (Get-SzaFileDoText -Path $lfFile -PreserveEol) -ceq $lfWant -and (Get-SzaFileDoText -Path $mixFile -PreserveEol) -ceq $mixWant)
+    $fbExBom = Get-SzaFileDoTextExact -Path $crlfFile
+    $fbExMix = Get-SzaFileDoTextExact -Path $mixFile
+    Check 'Fallback Get-SzaFileDoTextExact reads BOM and mixed EOL' ($fbExBom.HasBom -and $fbExBom.Text -ceq $crlfWant -and -not $fbExMix.HasBom -and $fbExMix.Text -ceq $mixWant -and $fbExMix.Mixed)
+    $fbTimeTarget = [DateTime]::SpecifyKind([DateTime]'2025-04-05T06:07:08.7654321', [DateTimeKind]::Utc)
+    Set-SzaFileDoFileTime -Path $lfFile -LastWriteTimeUtc $fbTimeTarget -Permanent -NoUndo
+    Check 'Fallback Set-SzaFileDoFileTime sets exact UTC ticks' ([IO.File]::GetLastWriteTimeUtc($lfFile).Ticks -eq $fbTimeTarget.Ticks)
+    $fbWtFile = Join-Path $scratch 'fb-wt-0763.txt'
+    Set-SzaFileDoText -Path $fbWtFile -Content "Привет`nworld`n" -Replace
+    Check 'Fallback Set-SzaFileDoText matches bytes' ([Convert]::ToHexString([IO.File]::ReadAllBytes($fbWtFile)) -ceq [Convert]::ToHexString($wtWant))
+    Set-SzaFileDoText -Path $fbWtFile -Content '' -Replace
+    Check 'Fallback Set-SzaFileDoText writes empty file' ([IO.File]::ReadAllBytes($fbWtFile).Length -eq 0)
+    $fbPatFlat = @(Get-SzaFileDoPatternFiles -Pattern (Join-Path $patDir '*.md') | ForEach-Object FullName | Sort-Object)
+    $fbPatLit = @(Get-SzaFileDoPatternFiles -Pattern $patA | ForEach-Object FullName)
+    $fbPatNested = @(Get-SzaFileDoPatternFiles -Pattern (Join-Path $patDir '*\*.md') | ForEach-Object FullName | Sort-Object)
+    $fbPatMiss = @(Get-SzaFileDoPatternFiles -Pattern (Join-Path $patDir 'none\*.md'))
+    $fbPatDirMatch = @(Get-SzaFileDoPatternFiles -Pattern $patDir -Recurse | ForEach-Object FullName | Sort-Object)
+    Check 'Fallback Get-SzaFileDoPatternFiles flat glob' (($fbPatFlat -join '|') -eq ($patFlat -join '|'))
+    Check 'Fallback Get-SzaFileDoPatternFiles literal file' (($fbPatLit -join '|') -eq ($patLit -join '|'))
+    Check 'Fallback Get-SzaFileDoPatternFiles wildcard parent dir' (($fbPatNested -join '|') -eq ($patNested -join '|'))
+    Check 'Fallback Get-SzaFileDoPatternFiles missing dir returns empty' ($fbPatMiss.Count -eq 0)
+    Check 'Fallback Get-SzaFileDoPatternFiles dir -Recurse' (($fbPatDirMatch -join '|') -eq ($patDirMatch -join '|'))
+    Remove-SzaFileDoItem -Path $fbMove -Permanent -NoUndo
+    Check 'Fallback Remove-SzaFileDoItem deletes file' (-not (Test-Path -LiteralPath $fbMove))
 
     # 12. Stats telemetry (CANONR-0751)
     $statRows = @(Get-Content -LiteralPath $statsLog | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
     Check 'FILEDO_CLI_STATS_LOG receives probe row' (@($statRows | Where-Object { $_.step -eq 'probe' -and $_.way -eq 'filedo' }).Count -eq 1)
-    Check 'Test-FileDoProcessRunning logs filedo and fallback' (
+    Check 'Test-SzaFileDoProcessRunning logs filedo and fallback' (
         (@($statRows | Where-Object { $_.step -eq 'process-running' -and $_.way -eq 'filedo' }).Count -ge 1) -and
         (@($statRows | Where-Object { $_.step -eq 'process-running' -and $_.way -eq 'fallback' -and $_.reason -eq 'disabled' }).Count -ge 1)
     )
     Check 'FILEDO_CLI_STATS_LOG records fallback reason disabled' (@($statRows | Where-Object { $_.step -eq 'hash' -and $_.way -eq 'fallback' -and $_.reason -eq 'disabled' }).Count -ge 1)
+    Check 'FILEDO_CLI_STATS_LOG records binary-file fallback for NUL read-text' (
+        (@($statRows | Where-Object { $_.step -eq 'read-text-head' -and $_.way -eq 'fallback' -and $_.reason -eq 'binary-file' }).Count -ge 1) -and
+        (@($statRows | Where-Object { $_.step -eq 'read-text-raw' -and $_.way -eq 'fallback' -and $_.reason -eq 'binary-file' }).Count -ge 1) -and
+        (@($statRows | Where-Object { $_.step -eq 'read-text-exact-meta' -and $_.way -eq 'fallback' -and $_.reason -eq 'binary-file' }).Count -ge 1)
+    )
+
+    # 13. StrictMode probe state across nested script scopes (CANONR-0767)
+    Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+    $env:FILEDO_CLI_STATS_LOG = '0'
+    $nestedScopeScript = Join-Path $scratch 'nested-scope-0767.ps1'
+    $nestedBody = @(
+        'Set-StrictMode -Version Latest'
+        '$ErrorActionPreference = ''Stop'''
+        '$before = $null -ne (Get-Variable -Name ''SzaFileDoCliProbed'' -Scope Script -ErrorAction SilentlyContinue)'
+        '$cliInner = Resolve-SzaFileDoCli'
+        '$reasonInner = Get-SzaFileDoFallbackReason ''none'''
+        '$after = $null -ne (Get-Variable -Name ''SzaFileDoCliProbed'' -Scope Script -ErrorAction SilentlyContinue)'
+        '[pscustomobject]@{ Before = $before; After = $after; Found = ($null -ne $cliInner); Reason = $reasonInner }'
+    ) -join "`n"
+    [IO.File]::WriteAllText($nestedScopeScript, $nestedBody, [Text.UTF8Encoding]::new($false))
+    $nestedRes = & $nestedScopeScript
+    Check 'Resolve-SzaFileDoCli succeeds in nested StrictMode script scope' (-not $nestedRes.Before -and $nestedRes.After -and $nestedRes.Found -and $nestedRes.Reason -eq 'none')
+
+    Remove-Variable -Name 'SzaFileDoCliProbed', 'SzaFileDoCliCache', 'SzaFileDoCliFallbackReason' -Scope Script -ErrorAction SilentlyContinue
+    $unsetReason = Get-SzaFileDoFallbackReason 'unset-default'
+    $unsetCli = Resolve-SzaFileDoCli
+    Check 'Resolve-SzaFileDoCli and Get-SzaFileDoFallbackReason succeed with unset script vars' ($unsetReason -eq 'unset-default' -and $null -ne $unsetCli)
+
+    # 14. Temporary compatibility shim (CANONR-0792 / CANONR-0776)
+    $env:FILEDO_CLI_DISABLE = '1'
+    $env:FILEDO_CLI_STATS_LOG = '0'
+    Reset-SzaFileDoCliCache
+    $compatNames = @('ConvertFrom-FileDoIsoUtc', 'ConvertFrom-FileDoReadTextData', 'ConvertTo-FileDoFullPath', 'Copy-FileDoItem', 'Expand-FileDoZip', 'Find-FileDoFile', 'Find-FileDoOnPath', 'Format-FileDoWindowsArg', 'Get-FileDoChildDirectories', 'Get-FileDoChildFiles', 'Get-FileDoChildItems', 'Get-FileDoDirSha256Map', 'Get-FileDoEnvNames', 'Get-FileDoFallbackReason', 'Get-FileDoFileInfo', 'Get-FileDoFrictionFixHint', 'Get-FileDoPatternFiles', 'Get-FileDoProcesses', 'Get-FileDoSha256', 'Get-FileDoStatsRepoName', 'Get-FileDoText', 'Get-FileDoTextExact', 'Get-FileDoTextInfo', 'Get-FileDoTextLines', 'Get-FileDoZipEntry', 'Get-FileDoZipEntryText', 'Invoke-FileDoExe', 'Invoke-FileDoJson', 'Invoke-FileDoReplaceText', 'Move-FileDoItem', 'New-FileDoDirectory', 'New-FileDoProcessRecord', 'New-FileDoZip', 'Remove-FileDoItem', 'Reset-FileDoCliCache', 'Resolve-FileDoCli', 'Resolve-FileDoStatsLogPath', 'Set-FileDoFileTime', 'Set-FileDoText', 'Test-FileDoCliOperation', 'Test-FileDoCliOption', 'Test-FileDoHiddenUnderRoot', 'Test-FileDoProcessRunning', 'Test-FileDoService', 'Wait-FileDoPath', 'Wait-FileDoPid', 'Write-FileDoFrictionRecord', 'Write-FileDoStatRecord')
+    $missingCompat = @()
+    foreach ($cn in $compatNames) {
+        $entry = Get-Item -LiteralPath "Function:\$cn" -ErrorAction SilentlyContinue
+        if ($null -eq $entry -or $entry.CommandType -ne 'Function') {
+            $missingCompat += $cn
+        }
+    }
+    Check 'Compat shim defines all 48 real functions (not aliases)' ($missingCompat.Count -eq 0) ($missingCompat -join ', ')
+
+    # Verify named, positional, switch, AllowEmptyString, Listed, and StrictMode delegation
+    $shimFull = ConvertTo-FileDoFullPath $f1
+    Check 'Compat shim positional ConvertTo-FileDoFullPath matches' ($shimFull -ceq (ConvertTo-SzaFileDoFullPath $f1))
+    Check 'Compat shim default Get-FileDoFallbackReason matches' ((Get-FileDoFallbackReason) -ceq 'disabled')
+    Check 'Compat shim positional Get-FileDoFallbackReason with unset var' (
+        $(Remove-Variable -Name 'SzaFileDoCliFallbackReason' -Scope Script -ErrorAction SilentlyContinue; Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue; (Get-FileDoFallbackReason 'shim-default') -ceq 'shim-default')
+    )
+    $env:FILEDO_CLI_DISABLE = '1'
+    Reset-FileDoCliCache
+    Check 'Compat shim Resolve-FileDoCli honors disabled' ($null -eq (Resolve-FileDoCli))
+    Check 'Compat shim named & switch Get-FileDoSha256 -Upper' ((Get-FileDoSha256 -Path $f1 -Upper) -ceq $v2Hash.ToUpperInvariant())
+    Check 'Compat shim explicit false switch Get-FileDoSha256 -Upper:$false' ((Get-FileDoSha256 -Path $f1 -Upper:$false) -ceq $v2Hash)
+    Check 'Compat shim switch Get-FileDoText -PreserveEol' ((Get-FileDoText -Path $crlfFile -PreserveEol) -ceq $crlfWant)
+    Check 'Compat shim switch Get-FileDoText -NormalizeEol' ((Get-FileDoText -Path $twoNlFile -NormalizeEol) -ceq "a`n`n")
+    $shimWt = Join-Path $scratch 'shim-wt-0792.txt'
+    Set-FileDoText -Path $shimWt -Content '' -Replace
+    Check 'Compat shim AllowEmptyString Set-FileDoText writes empty file' ([IO.File]::ReadAllBytes($shimWt).Length -eq 0)
+    Check 'Compat shim Get-FileDoZipEntryText without -Listed' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
+    $shimListed = @(Get-FileDoZipEntry -Path $plainZip)
+    Check 'Compat shim Get-FileDoZipEntryText with -Listed' ((Get-FileDoZipEntryText -Path $plainZip -Entry 'alpha.txt' -Listed $shimListed) -ceq "alpha-v2`n")
+    Check 'Compat shim Test-FileDoProcessRunning detects pwsh' (Test-FileDoProcessRunning 'pwsh')
+    Check 'Compat shim forwards CmdletBinding common params' ((Get-FileDoSha256 -Path $f1 -ErrorAction Stop) -ceq $v2Hash)
+    Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+
+    # 15. Persistent probe cache (CANONR-0777)
+    $cacheFile = Join-Path $scratch 'probe-cache-0777.tsv'
+    $cacheStats = Join-Path $scratch 'probe-stats-0777.jsonl'
+    $env:FILEDO_CLI_PROBE_CACHE = $cacheFile
+    $env:FILEDO_CLI_STATS_LOG = $cacheStats
+    Reset-SzaFileDoCliCache
+    $liveCli = Resolve-SzaFileDoCli
+    $liveOpsCount = $liveCli.Ops.Count
+    $liveNoHistCount = $liveCli.NoHistOps.Count
+    $liveHasOpt = Test-SzaFileDoCliOption -Operation 'backup' -Option '--include-root'
+    $cacheHeader = if (Test-Path -LiteralPath $cacheFile -PathType Leaf) { (Get-Content -LiteralPath $cacheFile -TotalCount 1) } else { '' }
+    Check 'Probe cache writes v2 file on miss' ($cacheHeader -ceq 'sza-filedo-probe-v2' -and $liveOpsCount -gt 0)
+
+    Reset-SzaFileDoCliCache
+    $hitCli = Resolve-SzaFileDoCli
+    $hitHasOp = Test-SzaFileDoCliOperation 'query processes'
+    $hitHasOpt = Test-SzaFileDoCliOption -Operation 'backup' -Option '--include-root'
+    $hitRows = @(Get-Content -LiteralPath $cacheStats | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    Check 'Probe cache hit preserves ops, noHist, and lazy options' (
+        $null -ne $hitCli -and
+        $hitCli.Ops.Count -eq $liveOpsCount -and
+        $hitCli.NoHistOps.Count -eq $liveNoHistCount -and
+        $hitHasOp -and
+        ($hitHasOpt -eq $liveHasOpt) -and
+        (@($hitRows | Where-Object { $_.step -eq 'probe' -and $_.way -eq 'filedo' -and $_.reason -eq 'cache' }).Count -eq 1)
+    ) "ops=$($hitCli.Ops.Count)/$liveOpsCount noHist=$($hitCli.NoHistOps.Count)/$liveNoHistCount opt=$hitHasOpt/$liveHasOpt"
+
+    # Mismatched header version, mismatched length, and corrupt content must all re-probe live and rewrite v2
+    $goodLines = [IO.File]::ReadAllLines($cacheFile, [Text.Encoding]::UTF8)
+    $badHeader = @('sza-filedo-probe-v1') + $goodLines[1..($goodLines.Length - 1)]
+    [IO.File]::WriteAllLines($cacheFile, $badHeader, [Text.UTF8Encoding]::new($false))
+    Reset-SzaFileDoCliCache
+    $reprobeHdr = Resolve-SzaFileDoCli
+    Check 'Probe cache invalidates on header version mismatch' ($null -ne $reprobeHdr -and $reprobeHdr.Ops.Count -eq $liveOpsCount -and (Get-Content -LiteralPath $cacheFile -TotalCount 1) -ceq 'sza-filedo-probe-v2')
+
+    $badLen = @($goodLines)
+    $badLen[2] = '1'
+    [IO.File]::WriteAllLines($cacheFile, $badLen, [Text.UTF8Encoding]::new($false))
+    Reset-SzaFileDoCliCache
+    $reprobeLen = Resolve-SzaFileDoCli
+    Check 'Probe cache invalidates on exe length mismatch' ($null -ne $reprobeLen -and $reprobeLen.Ops.Count -eq $liveOpsCount)
+
+    $badTicks = @($goodLines)
+    $badTicks[3] = '1'
+    [IO.File]::WriteAllLines($cacheFile, $badTicks, [Text.UTF8Encoding]::new($false))
+    Reset-SzaFileDoCliCache
+    $reprobeTicks = Resolve-SzaFileDoCli
+    Check 'Probe cache invalidates on exe timestamp mismatch' ($null -ne $reprobeTicks -and $reprobeTicks.Ops.Count -eq $liveOpsCount)
+
+    [IO.File]::WriteAllText($cacheFile, "corrupt`ngarbage`n", [Text.UTF8Encoding]::new($false))
+    Reset-SzaFileDoCliCache
+    $reprobeCorrupt = Resolve-SzaFileDoCli
+    Check 'Probe cache recovers from corrupt file' ($null -ne $reprobeCorrupt -and $reprobeCorrupt.Ops.Count -eq $liveOpsCount -and (Get-Content -LiteralPath $cacheFile -TotalCount 1) -ceq 'sza-filedo-probe-v2')
+
+    $reprobeRows = @(Get-Content -LiteralPath $cacheStats | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    Check 'Probe cache invalidations trigger live probes' ((@($reprobeRows | Where-Object { $_.step -eq 'probe' -and $_.way -eq 'filedo' -and $_.reason -eq '' }).Count) -eq 5)
+
+    $offCache = Join-Path $scratch 'probe-cache-off-0777.tsv'
+    $env:FILEDO_CLI_PROBE_CACHE = '0'
+    Reset-SzaFileDoCliCache
+    $null = Resolve-SzaFileDoCli
+    $env:FILEDO_CLI_PROBE_CACHE = $offCache
+    $env:FILEDO_CLI_DISABLE = '1'
+    Reset-SzaFileDoCliCache
+    $disRes = Resolve-SzaFileDoCli
+    Check 'Probe cache honours disabled cache and FILEDO_CLI_DISABLE=1' ($null -eq $disRes -and -not (Test-Path -LiteralPath $offCache))
+    Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 } finally {
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
     if ($null -ne $savedLog) { $env:FILEDO_CLI_FRICTION_LOG = $savedLog } else { Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue }
     if ($null -ne $savedStatsLog) { $env:FILEDO_CLI_STATS_LOG = $savedStatsLog } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
-    Reset-FileDoCliCache
+    if ($null -ne $savedProbeCache) { $env:FILEDO_CLI_PROBE_CACHE = $savedProbeCache } else { Remove-Item Env:FILEDO_CLI_PROBE_CACHE -ErrorAction SilentlyContinue }
+    Reset-SzaFileDoCliCache
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 

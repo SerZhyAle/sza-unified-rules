@@ -62,6 +62,7 @@ try {
     Assert-True (-not (Test-PqOtherAgentCanTake $one 'codex' 'medium' 50)) 'the only agent is not barred'
 
     # --- Verify line at capture ---
+    . (Join-Path $harness 'lib/filedo-cli.ps1')
     $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $harness 'portfolio/spec-draft.ps1'), [ref]$null, [ref]$null)
     $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Add-DraftVerifyLine' }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))

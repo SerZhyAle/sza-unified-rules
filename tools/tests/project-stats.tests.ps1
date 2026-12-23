@@ -19,6 +19,7 @@
       9  a two-day, two-project history renders offline: both projects, totals, method note, escaping, dashes
      11  every project reaches the page script with one value per day
      13  --backfill rebuilds past ticket numbers from the ledger dates and never replaces a collected day
+     14  language breakdown, commit metrics, lastCommit, and publicationSource reach snapshot and page data
 #>
 [CmdletBinding()]
 param(
@@ -99,8 +100,8 @@ try {
         Assert-That ((@($summary.skipped.key | Sort-Object) -join ',') -eq 'gone,plain') 'skipped'
         Assert-That ($summary.history -eq $historyPath) 'history path'
         $s = Get-Snapshot alpha $day
-        $actual = "$($s.codeFiles) $($s.harnessFiles) $($s.codeLines) $($s.docLines) $($s.ticketsTotal) $($s.ticketsClosed)"
-        Assert-That ($actual -eq '3 3 5 100 3 2') "snapshot $actual"
+        $actual = "$($s.codeFiles) $($s.harnessFiles) $($s.codeLines) $($s.docLines) $($s.ticketsTotal) $($s.ticketsClosed) $($s.ticketsArchived)"
+        Assert-That ($actual -eq '3 3 5 100 3 2 1') "snapshot $actual"
     }
 
     Run-Case '2 rounding to 100' {
@@ -142,6 +143,7 @@ try {
         $days = (Get-Content -Raw $historyPath | ConvertFrom-Json -AsHashtable -DateKind String).projects.alpha
         $actual = ($d[4], $d[3], $d[2], $d[1] | ForEach-Object { "$($days[$_].ticketsTotal)/$($days[$_].ticketsClosed)" }) -join ' '
         Assert-That ($actual -eq '1/0 3/1 4/2 99/9') "tickets by day: $actual"
+        Assert-That ($days[$d[4]].ticketsArchived -eq 0 -and $days[$d[3]].ticketsArchived -eq 1) "archived backfill: $($days[$d[4]].ticketsArchived)/$($days[$d[3]].ticketsArchived)"
         Assert-That (-not $days.Contains($today.AddDays(-5).ToString('yyyy-MM-dd'))) 'day before the first ticket'
         Assert-That ($days[$d[4]].source -eq 'tickets' -and -not $days[$d[4]].Contains('codeLines')) 'mark of a rebuilt day'
         Assert-That (((Get-PageData).rebuilt -join ' ') -eq "$($d[4]) $($d[2])") 'rebuilt span on the page'
@@ -237,6 +239,17 @@ try {
         Assert-That ($page.Contains('2021-06-07 <span class="tag">(tag)</span>')) 'tag mark on the page'
     }
 
+    Run-Case '14 languages and commit metrics' {
+        $s = Get-Snapshot alpha $day
+        Assert-That ($s.languages.py -eq 1000 -and $s.languages.html -eq 2) "languages: $($s.languages | ConvertTo-Json -Compress)"
+        Assert-That ($s.commitsTotal -eq 1 -and $s.commits30d -eq 0) "commits: $($s.commitsTotal)/$($s.commits30d)"
+        Assert-That ($s.milestones.lastCommit -eq '2020-03-04') "lastCommit: $($s.milestones.lastCommit)"
+        $pdata = (Get-PageData).projects | Where-Object { $_.key -eq 'alpha' }
+        Assert-That ($pdata.publicationSource -eq 'tags') "publicationSource: $($pdata.publicationSource)"
+        Assert-That ($pdata.lastCommit -eq '2020-03-04') "page lastCommit: $($pdata.lastCommit)"
+        Assert-That ($pdata.languages.py -eq 1000) "page languages.py: $($pdata.languages.py)"
+    }
+
     Run-Case '8 exit codes' {
         Set-File (Join-Path $portfolio 'project-stats.json') '{"hourlyRate": "much"}'
         $null = & $python $script --portfolio-root $portfolio 2>&1
@@ -255,8 +268,10 @@ try {
     Run-Case '9 offline report' {
         $report = Join-Path $portfolio 'reports\project-stats.html'
         $full = @{
-            codeFiles = 3; harnessFiles = 2; codeLines = 1000; docLines = 100; ticketsTotal = 4; ticketsClosed = 1
-            milestones = @{ created = '2020-03-04'; firstPublished = $null; lastPublished = $null }
+            codeFiles = 3; harnessFiles = 2; codeLines = 1000; sourceLines = 800; docLines = 100
+            commitsTotal = 5; commits30d = 2; ticketsTotal = 4; ticketsClosed = 1; ticketsArchived = 1
+            languages = @{ py = 600; html = 400 }
+            milestones = @{ created = '2020-03-04'; firstPublished = $null; lastPublished = $null; lastCommit = '2026-01-02'; publicationSource = 'tags' }
             estimates = @{ personHours = 364.8; cost = 14592; hourlyRate = 40; currency = 'USD' }
         }
         $history = @{ schema = 1; projects = @{
@@ -275,10 +290,13 @@ try {
         Assert-That (-not $page.Contains('al<pha')) 'unescaped name'
         Assert-That ($page -notmatch 'https?://|<script[^>]*\ssrc|<link|@@') 'external reference'
         $totals = [regex]::Match($page, '<tr id="totals">.*?</tr>').Value -replace '<th.*?</th>' -replace '</td>', '|' -replace '<[^>]+>', ''
-        Assert-That ($totals -eq '-|-|-|3|2|100|1,500|4|3|25%|365|14,592|') "totals: $totals"
+        Assert-That ($totals -eq '-|-|-|-|3|2|100|1,500|800|5|4|3|25%|365|14,592|') "totals: $totals"
         $data = Get-PageData
         Assert-That (($data.projects[1].series.codeLines -join ' ') -eq '500 500') 'carried-forward value'
         Assert-That ($data.projects[0].key -eq 'al<pha' -and $null -eq $data.rebuilt) 'page data'
+        Assert-That ($data.projects[0].publicationSource -eq 'tags' -and $data.projects[0].languages.py -eq 600) 'page languages and source'
+        Assert-That (($data.projects[0].series.ticketsArchived -join ' ') -eq '1 1') 'page ticketsArchived series'
+        Assert-That ($page.Contains('id="ticketFlow"')) 'missing ticketFlow section'
         Remove-Item $historyPath
         $null = & $python $script --portfolio-root $portfolio --render-only 2>&1
         Assert-That ($LASTEXITCODE -eq 2) "missing history: $LASTEXITCODE"

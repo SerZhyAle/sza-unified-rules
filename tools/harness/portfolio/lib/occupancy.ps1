@@ -21,6 +21,11 @@
 #                              -SkipTranscript drops the transcript kind for one call: the loop passes it for the repository
 #                              a `pq start -Repo` worker names, where the owner's open session is not waited for (0.40).
 
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-FileDoTextLines)) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
+
 function Get-PqTranscriptDir([string]$RepoPath) {
     $profileDir = $env:USERPROFILE
     if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
@@ -68,7 +73,7 @@ function Add-PqPassSessions([string[]]$Ids) {
     try {
         Invoke-PqStateLock {
             $dir = Split-Path -Parent $path
-            if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+            New-FileDoDirectory -Path $dir -Permanent
             $all = [Collections.Generic.List[string]]::new()
             try {
                 if ([IO.File]::Exists($path)) {
@@ -156,10 +161,10 @@ function Test-PqLockProcessAlive([int]$ProcessId, [long]$ProcStart) {
     try { $started = $proc.StartTime } catch { $started = $null }
     if ($null -ne $started) { return ($started.Ticks -eq $ProcStart) }
     try {
-        $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -Property CreationDate -ErrorAction Stop
-        if ($null -eq $cim) { return $false }
-        if ($null -ne $cim.CreationDate) {
-            return ([Math]::Abs(([DateTime]$cim.CreationDate).Ticks - $ProcStart) -lt 20000000L)
+        $pRec = @(Get-FileDoProcesses -ProcessId $ProcessId)
+        if ($pRec.Count -eq 0) { return $false }
+        if ($null -ne $pRec[0].StartedAtUtc) {
+            return ([Math]::Abs($pRec[0].StartedAtUtc.ToLocalTime().Ticks - $ProcStart) -lt 20000000L)
         }
     }
     catch { }
@@ -183,24 +188,17 @@ function Get-PqRepoPassIntervals([string]$RepoKey) {
             $since = [string](Get-PqValue $st 'passStartedAt' '')
             if ($passPid -gt 0 -and $since) {
                 $start = [DateTimeOffset]::Parse($since, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
-                $proc = Get-Process -Id $passPid -ErrorAction SilentlyContinue
                 $same = $false
-                if ($null -ne $proc) {
-                    $started = $null
-                    try { $started = $proc.StartTime } catch { $started = $null }
-                    if ($null -ne $started) { $same = ([Math]::Abs(($started.ToUniversalTime() - $start).TotalSeconds) -lt 2) }
-                    else {
-                        try {
-                            $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$passPid" -Property CreationDate -ErrorAction Stop
-                            if ($null -eq $cim) { $same = $false }
-                            elseif ($null -ne $cim.CreationDate) {
-                                $same = ([Math]::Abs((([DateTime]$cim.CreationDate).ToUniversalTime() - $start).TotalSeconds) -lt 2)
-                            }
-                            else { $same = $true }
+                try {
+                    $pRec = @(Get-FileDoProcesses -ProcessId $passPid)
+                    if ($pRec.Count -gt 0) {
+                        if ($null -ne $pRec[0].StartedAtUtc) {
+                            $same = ([Math]::Abs(($pRec[0].StartedAtUtc - $start).TotalSeconds) -lt 2)
                         }
-                        catch { $same = $true }
+                        else { $same = $true }
                     }
                 }
+                catch { $same = $true }
                 if ($same) {
                     $runners.Add($passPid)
                     $intervals.Add(@{ start = $start; end = [DateTime]::UtcNow })
@@ -249,7 +247,7 @@ function Test-PqLockIsPass([DateTime]$AcquiredUtc, [int]$ProcessId, [bool]$Alive
     if (-not $Alive -or @($Passes.runners).Count -eq 0) { return $false }
     try {
         $parent = @{}
-        foreach ($p in @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId -ErrorAction Stop)) {
+        foreach ($p in @(Get-FileDoProcesses -Details)) {
             $parent[[int]$p.ProcessId] = [int]$p.ParentProcessId
         }
         $at = $ProcessId
@@ -274,7 +272,7 @@ function Get-PqRepoLockOccupancy([string]$RepoPath, [string]$RepoKey, [int]$Minu
     $dir = Get-PqRepoLocksDir $RepoPath
     if (-not [IO.Directory]::Exists($dir)) { return $null }
     $files = @()
-    try { $files = @([IO.Directory]::GetFiles($dir, '*.LOCK')) } catch { return $null }
+    try { $files = @(Get-FileDoChildFiles -Path $dir -Filter '*.LOCK' -IncludeHidden | ForEach-Object { $_.FullName }) } catch { return $null }
     if ($files.Count -eq 0) { return $null }
     $passes = $null
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -325,8 +323,9 @@ function Get-PqRepoOccupancy {
         $newestId = ''
         try {
             $cutoff = [DateTime]::UtcNow.AddMinutes(-$minutes)
-            foreach ($f in [IO.Directory]::GetFiles($dir, '*.jsonl')) {
-                $t = [IO.File]::GetLastWriteTimeUtc($f)
+            foreach ($fi in @(Get-FileDoChildFiles -Path $dir -Filter '*.jsonl' -IncludeHidden)) {
+                $f = $fi.FullName
+                $t = $fi.LastWriteTimeUtc
                 if ($t -lt $cutoff) { continue }
                 $sid = [IO.Path]::GetFileNameWithoutExtension($f)
                 if ($own.Contains($sid)) { continue }
@@ -350,7 +349,7 @@ function Get-PqRepoOccupancy {
         $agyNewestId = ''
         try {
             $cutoff = [DateTime]::UtcNow.AddMinutes(-$minutes)
-            foreach ($pf in [IO.Directory]::GetFiles($agyDir, '*.json')) {
+            foreach ($pf in @(Get-FileDoChildFiles -Path $agyDir -Filter '*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
                 $sid = [IO.Path]::GetFileNameWithoutExtension($pf)
                 if ($own.Contains($sid)) { continue }
                 $txFile = $null

@@ -69,6 +69,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'lib/inbox.ps1')   # Read-PqRegistry, ConvertTo-PqPathKey, Read-PqLedgerRows
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Out-Reading([string] $Kind, $Project, $Root, $Id, $Slug, [string] $Reason) {
     $o = [ordered]@{ kind = $Kind; project = $Project; root = $Root; id = $Id; slug = $Slug; reason = $Reason }
@@ -125,7 +126,7 @@ function Get-Grammar([string] $Root, [string] $Name) {
     $file = [IO.Path]::Combine($Root, '.sza-profile.json')
     if (-not [IO.File]::Exists($file)) { return $null }
     try {
-        $p = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file)) -DateKind String
+        $p = ConvertFrom-Json -InputObject (Get-FileDoText -Path $file) -DateKind String
         return $p.grammar.$Name
     }
     catch { return $null }

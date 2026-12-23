@@ -112,11 +112,15 @@ $ErrorActionPreference = 'Stop'
 
 # Get-AgentTicketLiveness: the one home for "is that session still alive" (S1437).
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 $root = (Get-SzaProjectRoot)
 $tempDir = (Get-SzaPath 'tempDir')
 if (-not (Test-Path $tempDir)) {
-    New-Item -ItemType Directory -Path $tempDir | Out-Null
+    New-FileDoDirectory -Path $tempDir -Permanent
 }
 # S1437: the round state is per SESSION, so two pickers can run at once. Before this it was one
 # file for the whole repo, and the second session was refused at Init - a stub placed against
@@ -147,13 +151,13 @@ function Import-ResumableSessionState {
 
     $candidates = @()
     if (Test-Path -LiteralPath $legacyStatePath) { $candidates += (Get-Item -LiteralPath $legacyStatePath) }
-    $candidates += @(Get-ChildItem -LiteralPath $tempDir -Filter 'spec-next-session.*.json' -ErrorAction SilentlyContinue)
+    $candidates += @(Get-FileDoChildFiles -Path $tempDir -Filter 'spec-next-session.*.json')
 
     $adoptable = @()
     foreach ($c in $candidates) {
         if ($c.FullName -eq $statePath) { continue }
         $peek = $null
-        try { $peek = Get-Content -LiteralPath $c.FullName -Raw -ErrorAction Stop | ConvertFrom-Json } catch { continue }
+        try { $peek = Get-FileDoText -Path $c.FullName | ConvertFrom-Json } catch { continue }
         $parked = [bool]$peek.handoffAt
         if (-not $parked -and (Get-OwnerCheck $peek).status -eq 'foreign-live') { continue }
         $adoptable += $c
@@ -174,7 +178,7 @@ function Import-ResumableSessionState {
 function Read-State {
     if (-not (Test-Path $statePath)) { return $null }
     try {
-        $raw = Get-Content -Path $statePath -Raw
+        $raw = Get-FileDoText -Path $statePath
         if (-not $raw -or $raw.Trim() -eq '') { return $null }
         return $raw | ConvertFrom-Json
     }
@@ -186,7 +190,7 @@ function Read-State {
 
 function Write-State($state) {
     $json = $state | ConvertTo-Json -Depth 6
-    Set-Content -Path $statePath -Value $json -Encoding utf8NoBOM
+    Set-FileDoText -Path $statePath -Content ($json + [Environment]::NewLine) -Replace
 }
 
 function Get-SessionTranscript([string]$SessionId) {
@@ -195,7 +199,7 @@ function Get-SessionTranscript([string]$SessionId) {
     if (-not [System.IO.Directory]::Exists($projectsRoot)) { return $null }
     $fileName = "$SessionId.jsonl"
     try {
-        foreach ($dir in [System.IO.Directory]::EnumerateDirectories($projectsRoot)) {
+        foreach ($dir in (Get-FileDoChildDirectories -Path $projectsRoot -IncludeHidden)) {
             $candidate = [System.IO.Path]::Combine($dir, $fileName)
             if ([System.IO.File]::Exists($candidate)) { return [System.IO.FileInfo]::new($candidate) }
         }

@@ -43,7 +43,28 @@ $customFamiliesJson = @{
     )
 } | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText($customFamilies, $customFamiliesJson, [System.Text.UTF8Encoding]::new($false))
-$missingFamilies = Join-Path ([IO.Path]::GetTempPath()) ('sza-families-missing-' + [guid]::NewGuid().ToString('N') + '.json')
+$missingFamilies = Join-Path ([IO.Path]::GetTempPath()) ('sza-families-missing-' + [guid]::NewGuid().ToString('N'))
+
+# Isolated temp dirs for per-project pilot switch and PATH-absent filedo checks.
+$tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ('sza-nudge-guard-' + [guid]::NewGuid().ToString('N'))
+$pilotDir = Join-Path $tmpRoot 'pilot'
+$pilotSub = Join-Path $pilotDir 'sub'
+$otherDir = Join-Path $tmpRoot 'other'
+$fakeBinWith = Join-Path $tmpRoot 'bin-with'
+$fakeBinEmpty = Join-Path $tmpRoot 'bin-empty'
+foreach ($d in @($pilotSub, $otherDir, $fakeBinWith, $fakeBinEmpty)) {
+    [void][IO.Directory]::CreateDirectory($d)
+}
+[IO.File]::WriteAllText((Join-Path $pilotDir '.sza-profile.json'), '{"version":"1","ownProgramsGuard":true}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $otherDir '.sza-profile.json'), '{"version":"1"}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $fakeBinWith 'filedo.exe'), '', [System.Text.UTF8Encoding]::new($false))
+
+function Claude-CwdPayload([string]$command, [string]$cwd, [string]$toolName = 'Bash') {
+    return (@{ tool_name = $toolName; cwd = $cwd; tool_input = @{ command = $command } } | ConvertTo-Json -Compress)
+}
+function Agy-CwdPayload([string]$command, [string]$cwd) {
+    return (@{ toolCall = @{ args = @{ CommandLine = $command; Cwd = $cwd } } } | ConvertTo-Json -Compress -Depth 5)
+}
 
 $cases = @(
     @{ name = 'cp -r warns';                  json = (Claude-Payload 'cp -r src dst');                                                    expectWarn = $true;  contain = 'filedo copy';         agy = $false }
@@ -105,10 +126,154 @@ $cases = @(
     @{ name = 'fms-agent run silent';         json = (Claude-Payload 'fms-agent run SZAMEDIA device status --json');                      expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'custom family JSON override';  json = (Claude-Payload 'fake-copy-tool a b');                                               expectWarn = $true;  contain = 'filedo custom-copy';  agy = $false; envFamilies = $customFamilies }
     @{ name = 'missing family JSON fails open'; json = (Claude-Payload 'cp a b');                                                         expectWarn = $false; contain = '';                    agy = $false; envFamilies = $missingFamilies }
+    # Guard mode (CANONR-0761, CANONR-0790): guarded rules emit matching --depth/--type flags or pass on unequal forms.
+    @{ name = 'guard find -name refuses';     json = (Claude-Payload 'find . -name "*.cs"');                                              expectExit = 2; contain = 'filedo list <dir> --name <glob> --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -iname refuses';    json = (Claude-Payload 'find src -iname "*.md"');                                           expectExit = 2; contain = 'filedo list <dir> --name <glob> --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard du refuses';             json = (Claude-Payload 'du -sh .');                                                         expectExit = 2; contain = 'filedo sizes <dir> --json';              guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Recurse refuses';   json = (Claude-CwdPayload 'gci src -Recurse -Filter *.cs' $otherDir 'PowerShell');          expectExit = 2; contain = 'filedo list <dir> --name <glob> --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Include no-rec ok'; json = (Claude-CwdPayload 'Get-ChildItem src -Include *.ps1' $otherDir 'PowerShell');       expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci size sum refuses';   json = (Claude-CwdPayload 'Get-ChildItem src -Recurse | Measure-Object -Property Length -Sum' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s refuses';         json = (Claude-Payload 'dir /s C:\proj');                                                   expectExit = 2; contain = 'filedo list <dir> --type all --json (or filedo sizes <dir> --json)'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'probe gci -Filter top level';  json = (Claude-CwdPayload "Get-ChildItem PLAN -Filter 'FILEDO-115*'" $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'probe gci -Include no-rec';    json = (Claude-CwdPayload 'gci cmd -Include *.go' $otherDir 'PowerShell');                  expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'probe gci -Recurse -Dir';      json = (Claude-CwdPayload 'Get-ChildItem . -Recurse -Directory' $otherDir 'PowerShell');    expectExit = 2; contain = 'filedo list <dir> --type dir --json';    guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'probe find -maxdepth 1';       json = (Claude-Payload 'find . -maxdepth 1 -name "*.go"');                                  expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'probe find -type d';           json = (Claude-Payload 'find . -type d -name shellext');                                    expectExit = 2; contain = 'filedo list <dir> --name <glob> --type dir --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Filter -File';      json = (Claude-CwdPayload "Get-ChildItem PLAN -Filter 'FILEDO-*.md' -File" $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth 1 --type file --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Filter -Dir';       json = (Claude-CwdPayload "Get-ChildItem . -Directory -Filter 'FileDO*'" $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth 1 --type dir --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Recurse -File';     json = (Claude-CwdPayload 'Get-ChildItem . -Recurse -File' $otherDir 'PowerShell');         expectExit = 2; contain = 'filedo list <dir> --type file --json';   guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Rec -File -Filter'; json = (Claude-CwdPayload 'Get-ChildItem . -Recurse -File -Filter *.go' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --name <glob> --type file --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Rec -Dir -Filter';  json = (Claude-CwdPayload 'Get-ChildItem . -Recurse -Directory -Filter shellext' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --name <glob> --type dir --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Rec -Include';      json = (Claude-CwdPayload 'Get-ChildItem src -Recurse -Include *.ps1' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --name <glob> --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Recurse plain';     json = (Claude-CwdPayload 'Get-ChildItem src -Recurse' $otherDir 'PowerShell');             expectExit = 2; contain = 'filedo list <dir> --type all --json';    guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Depth 1 allows';    json = (Claude-CwdPayload 'Get-ChildItem src -Depth 1' $otherDir 'PowerShell');             expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Rec -Depth allows'; json = (Claude-CwdPayload 'Get-ChildItem PLAN -Recurse -Depth 4 -File -Filter *.md' $otherDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci -Exclude allows';    json = (Claude-CwdPayload 'Get-ChildItem src -Recurse -Exclude *.tmp' $otherDir 'PowerShell'); expectExit = 0; expectWarn = $false;                             guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci multi-path allows';  json = (Claude-CwdPayload 'Get-ChildItem cmd,. -Directory' $otherDir 'PowerShell');         expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci multi-Filter ok';    json = (Claude-CwdPayload "Get-ChildItem PLAN,PLAN/DONE -Filter 'FILEDO-1105*'" $otherDir 'PowerShell'); expectExit = 0; expectWarn = $false;                   guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci wildcard path ok';   json = (Claude-CwdPayload "Get-ChildItem 'PLAN/*.md' -Filter 'FILEDO-*'" $otherDir 'PowerShell'); expectExit = 0; expectWarn = $false;                          guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci filter sum allows';  json = (Claude-CwdPayload 'Get-ChildItem src -Recurse -Filter *.go | Measure-Object -Property Length -Sum' $otherDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci measure alias sum';  json = (Claude-CwdPayload 'Get-ChildItem src -Recurse -File | measure Length -Sum' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /ad refuses';     json = (Claude-Payload 'dir /s /ad C:\proj');                                               expectExit = 2; contain = 'filedo list <dir> --type dir --json';    guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /a-d refuses';    json = (Claude-Payload 'dir /s /a-d C:\proj');                                              expectExit = 2; contain = 'filedo list <dir> --type file --json';   guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /a refuses';      json = (Claude-Payload 'dir /s /a C:\proj');                                                expectExit = 2; contain = 'filedo list <dir> --type all --json';    guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /ar allows';      json = (Claude-Payload 'dir /s /ar C:\proj');                                               expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /ah allows';      json = (Claude-Payload 'dir /s /ah C:\proj');                                               expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /a-h allows';     json = (Claude-Payload 'dir /s /a-h C:\proj');                                              expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /a:r allows';     json = (Claude-Payload 'dir /s /a:r C:\proj');                                              expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard dir /s /adh allows';     json = (Claude-Payload 'dir /s /adh C:\proj');                                              expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find maxd1 type d';      json = (Claude-Payload 'find . -maxdepth 1 -type d -name shellext');                       expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth 1 --type dir --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find maxd1 type f';      json = (Claude-Payload 'find . -maxdepth 1 -type f -name "*.go"');                          expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth 1 --type file --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find maxd2 refuses';     json = (Claude-Payload 'find . -maxdepth 2 -name "*.go"');                                  expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth <N> --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find maxd2 type d';      json = (Claude-Payload 'find . -maxdepth 2 -type d -name shellext');                        expectExit = 2; contain = 'filedo list <dir> --name <glob> --depth <N> --type dir --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find type f refuses';    json = (Claude-Payload 'find . -type f -name "*.go"');                                      expectExit = 2; contain = 'filedo list <dir> --name <glob> --type file --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find maxd0 allows';      json = (Claude-Payload 'find . -maxdepth 0 -name "*.go"');                                  expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -mindepth allows';  json = (Claude-Payload 'find . -mindepth 2 -name "*.go"');                                  expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -not allows';       json = (Claude-Payload 'find . -name "*.go" -not -name "*_test.go"');                       expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find ! allows';          json = (Claude-Payload 'find . ! -name "*_test.go"');                                       expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -newer allows';     json = (Claude-Payload 'find . -name "*.go" -newer ref.txt');                               expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -size allows';      json = (Claude-Payload 'find . -name "*.go" -size +10k');                                   expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -path allows';      json = (Claude-Payload 'find . -path "./src/*" -name "*.go"');                              expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -prune -o allows';  json = (Claude-Payload 'find . -path ./temp -prune -o -name "*diskfollow*" -print');        expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find -type l allows';    json = (Claude-Payload 'find . -type l -name "*.go"');                                      expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find multi-root allows'; json = (Claude-Payload 'find /p/a /c/b -name "spec-draft*"');                              expectExit = 0; expectWarn = $false;                                guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard find pipe -o no bleed';  json = (Claude-Payload 'find . -name "*.go" | sort -o out.txt');                           expectExit = 2; contain = 'filedo list <dir> --name <glob> --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard Get-WinEvent refuses';   json = (Claude-CwdPayload 'Get-WinEvent -LogName Application -MaxEvents 10' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo query events --log <name>'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard Get-EventLog System';    json = (Claude-CwdPayload 'Get-EventLog -LogName System -Newest 5' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo query events --log <name>'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard wevtutil qe refuses';    json = (Claude-Payload 'wevtutil qe System /c:5');                                          expectExit = 2; contain = 'filedo query events --log <name>';       guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard Win32_Process refuses';  json = (Claude-CwdPayload 'Get-CimInstance Win32_Process' $otherDir 'PowerShell');          expectExit = 2; contain = 'filedo query processes';                 guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gproc details refuses';  json = (Claude-CwdPayload 'Get-Process | Select-Object Name,Id,Path' $otherDir 'PowerShell'); expectExit = 2; contain = 'filedo query processes';               guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard wmic process refuses';   json = (Claude-Payload 'wmic process get name,commandline');                                expectExit = 2; contain = 'filedo query processes';                 guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard advisory cp stays warn'; json = (Claude-Payload 'cp -r src dst');                                                    expectWarn = $true; contain = 'filedo copy';                          guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard gci plain stays warn';   json = (Claude-CwdPayload 'Get-ChildItem src' $otherDir 'PowerShell');                       expectWarn = $true; contain = 'filedo list';                          guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard agy deny payload';       json = (Agy-CwdPayload 'du -sh .' $otherDir);                                               expectAgyDeny = $true; contain = 'filedo sizes <dir> --json';       guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    # Proven-unequal and non-FileDO steps never refuse (exit 0).
+    @{ name = 'guard allows trailing dot';    json = (Claude-CwdPayload 'Get-ChildItem "C:\tmp\bad." -Recurse' $pilotDir 'PowerShell');  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows trailing space';  json = (Claude-CwdPayload 'du -sh "C:\tmp\bad "' $pilotDir);                               expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows LastWriteTime';   json = (Claude-CwdPayload 'Get-ChildItem src -Recurse | Select-Object Name,LastWriteTime' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows find -newermt';   json = (Claude-CwdPayload 'find . -name "*.cs" -newermt "2026-12-01"' $pilotDir);          expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows Security log';    json = (Claude-CwdPayload 'Get-WinEvent -LogName Security -MaxEvents 5' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows EventLog Sec';    json = (Claude-CwdPayload 'Get-EventLog Security -Newest 5' $pilotDir 'PowerShell');        expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows wevtutil Sec';    json = (Claude-CwdPayload 'wevtutil qe Security /c:5' $pilotDir);                           expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows HKLM hive';       json = (Claude-CwdPayload 'Get-ChildItem HKLM:\SOFTWARE -Recurse' $pilotDir 'PowerShell');  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows HKCU hive';       json = (Claude-CwdPayload 'Get-ChildItem HKCU:\Software -Recurse' $pilotDir 'PowerShell');  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows NTUSER.DAT';      json = (Claude-CwdPayload 'Get-ChildItem C:\Users\u\NTUSER.DAT -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows SAM hive';        json = (Claude-CwdPayload 'Get-ChildItem C:\hives\SAM -Recurse' $pilotDir 'PowerShell');    expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows SYSTEM hive';     json = (Claude-CwdPayload 'Get-ChildItem C:\hives\SYSTEM -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows SOFTWARE hive';   json = (Claude-CwdPayload 'Get-ChildItem C:\hives\SOFTWARE -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows Get-VM';          json = (Claude-CwdPayload 'Get-VM' $pilotDir 'PowerShell');                                 expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows rg search';       json = (Claude-CwdPayload 'rg -n foo src/' $pilotDir);                                      expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows gci|Select-Str';  json = (Claude-CwdPayload 'Get-ChildItem src -Recurse | Select-String foo' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows query past';      json = (Claude-CwdPayload 'filedo query past processes --json' $pilotDir);                  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows filedo absent';   json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 0; expectWarn = $false; pathOverride = $fakeBinEmpty }
+    @{ name = 'guard allows fallback env';    json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectWarn = $true; contain = 'filedo sizes'; fallback = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows fallback cmt';    json = (Claude-CwdPayload 'du -sh . # filedo: refused exit 12' $pilotDir);                  expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows same-cmd ||';     json = (Claude-CwdPayload 'filedo sizes . --json || du -sh .' $pilotDir);                   expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    # Per-project pilot switch, robot env, and global off switches.
+    @{ name = 'pilot subdir refuses';         json = (Claude-CwdPayload 'du -sh .' $pilotSub);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; pathOverride = $fakeBinWith }
+    @{ name = 'non-pilot repo only warns';    json = (Claude-CwdPayload 'du -sh .' $otherDir);                                             expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
+    @{ name = 'robot pass pilot refuses';     json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; ticketSource = 'robot'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_OWN_PROGRAMS_GUARD=0 off'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectWarn = $true; contain = 'filedo sizes'; guard = '0'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_OWN_PROGRAMS_GUARD=off';   json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectWarn = $true; contain = 'filedo sizes'; guard = 'off'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_OWN_PROGRAMS_GUARD=false'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectWarn = $true; contain = 'filedo sizes'; guard = 'false'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_OWN_PROGRAMS_GUARD=on';    json = (Claude-CwdPayload 'du -sh .' $otherDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = 'on'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_OWN_PROGRAMS_GUARD=true';  json = (Claude-CwdPayload 'du -sh .' $otherDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = 'true'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_NO_OWN_PROGRAMS_GUARD=1';  json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectWarn = $true; contain = 'filedo sizes'; noGuard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'inline fallback env allows';   json = (Claude-CwdPayload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .' $pilotDir);                 expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
+    @{ name = 'SZA_HOOKS_OFF=1 disables all'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 0; expectWarn = $false; hooksOff = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'nudge off keeps active guard'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; envOff = '1'; pathOverride = $fakeBinWith }
 )
 
+$envNames = @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT', 'PATH')
+
+function Invoke-HookInProcess($c) {
+    Set-StrictMode -Off
+    $saved = @{}
+    foreach ($k in $envNames) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $oldIn = [Console]::In; $oldOut = [Console]::Out; $oldErr = [Console]::Error
+    $stdout = [IO.StringWriter]::new(); $stderr = [IO.StringWriter]::new()
+    try {
+        foreach ($k in $envNames) {
+            if ($k -ne 'PATH') { [Environment]::SetEnvironmentVariable($k, $null) }
+        }
+        if ($c.ContainsKey('hooksOff')) { [Environment]::SetEnvironmentVariable('SZA_HOOKS_OFF', [string]$c.hooksOff) }
+        if ($c.ContainsKey('envOff')) { [Environment]::SetEnvironmentVariable('SZA_NO_OWN_PROGRAMS_NUDGE', [string]$c.envOff) }
+        if ($c.ContainsKey('envFamilies')) { [Environment]::SetEnvironmentVariable('SZA_OWN_PROGRAMS_FAMILIES', [string]$c.envFamilies) }
+        if ($c.ContainsKey('guard')) { [Environment]::SetEnvironmentVariable('SZA_OWN_PROGRAMS_GUARD', [string]$c.guard) }
+        if ($c.ContainsKey('noGuard')) { [Environment]::SetEnvironmentVariable('SZA_NO_OWN_PROGRAMS_GUARD', [string]$c.noGuard) }
+        if ($c.ContainsKey('fallback')) { [Environment]::SetEnvironmentVariable('SZA_OWN_PROGRAMS_FALLBACK', [string]$c.fallback) }
+        if ($c.ContainsKey('ticketSource')) { [Environment]::SetEnvironmentVariable('SZA_TICKET_SOURCE', [string]$c.ticketSource) }
+        if ($c.ContainsKey('pathOverride')) { [Environment]::SetEnvironmentVariable('PATH', [string]$c.pathOverride) }
+        [Console]::SetIn([IO.StringReader]::new([string]$c.json))
+        [Console]::SetOut($stdout)
+        [Console]::SetError($stderr)
+        $global:LASTEXITCODE = 0
+        $piped = @(& $hookScript) -join "`n"
+        $code = $global:LASTEXITCODE
+    }
+    finally {
+        [Console]::SetIn($oldIn); [Console]::SetOut($oldOut); [Console]::SetError($oldErr)
+        foreach ($k in $envNames) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    return [pscustomobject]@{
+        case   = $c
+        code   = $code
+        stdout = ($piped + $stdout.ToString()).Trim()
+        stderr = $stderr.ToString().Trim()
+    }
+}
+
 try {
-$results = $cases | ForEach-Object -ThrottleLimit 8 -Parallel {
+# Run the matrix in-process for fast execution (< 5 s); smoke 2 real subprocess exits below.
+$results = [System.Collections.Generic.List[object]]::new()
+foreach ($c in $cases) {
+    $results.Add((Invoke-HookInProcess $c))
+}
+$procSmoke = @(
+    @{ name = 'proc smoke guard exit 2';      json = (Claude-CwdPayload 'du -sh .' $pilotDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; pathOverride = $fakeBinWith }
+    @{ name = 'proc smoke allow exit 0';      json = (Claude-CwdPayload 'git status' $pilotDir); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+)
+$procResults = $procSmoke | ForEach-Object -ThrottleLimit 2 -Parallel {
     $c = $_
     $psi = [Diagnostics.ProcessStartInfo]::new($using:pwshExe)
     $psi.ArgumentList.Add('-NoProfile')
@@ -121,11 +286,10 @@ $results = $cases | ForEach-Object -ThrottleLimit 8 -Parallel {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     $psi.StandardOutputEncoding = $utf8
     $psi.StandardErrorEncoding = $utf8
-    $psi.Environment.Remove('SZA_HOOKS_OFF') | Out-Null
-    if ($c.ContainsKey('envOff')) { $psi.Environment['SZA_NO_OWN_PROGRAMS_NUDGE'] = [string]$c.envOff }
-    else { $psi.Environment.Remove('SZA_NO_OWN_PROGRAMS_NUDGE') | Out-Null }
-    if ($c.ContainsKey('envFamilies')) { $psi.Environment['SZA_OWN_PROGRAMS_FAMILIES'] = [string]$c.envFamilies }
-    else { $psi.Environment.Remove('SZA_OWN_PROGRAMS_FAMILIES') | Out-Null }
+    foreach ($k in @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT')) {
+        $psi.Environment.Remove($k) | Out-Null
+    }
+    if ($c.ContainsKey('pathOverride')) { $psi.Environment['PATH'] = [string]$c.pathOverride }
 
     $proc = [Diagnostics.Process]::Start($psi)
     $inBytes = $utf8.GetBytes([string]$c.json)
@@ -143,16 +307,30 @@ $results = $cases | ForEach-Object -ThrottleLimit 8 -Parallel {
         stderr = $errTask.Result.Trim()
     }
 }
+foreach ($pr in $procResults) { $results.Add($pr) }
 
 $passed = 0
 $failed = 0
 foreach ($r in $results) {
     $c = $r.case
     $err = $null
-    if ($r.code -ne 0) {
-        $err = "exit expected: 0 | actual: $($r.code) ($($r.stderr))"
+    $expectedExit = if ($c.ContainsKey('expectExit')) { [int]$c.expectExit } else { 0 }
+    $isAgy = $c.ContainsKey('agy') -and [bool]$c.agy
+    $isAgyDeny = $c.ContainsKey('expectAgyDeny') -and [bool]$c.expectAgyDeny
+    if ($r.code -ne $expectedExit) {
+        $err = "exit expected: $expectedExit | actual: $($r.code) (out=$($r.stdout) err=$($r.stderr))"
     }
-    elseif ($c.agy) {
+    elseif ($expectedExit -eq 2) {
+        if ($r.stderr -notmatch [regex]::Escape($c.contain)) {
+            $err = "expected stderr containing '$($c.contain)' | actual: $($r.stderr)"
+        }
+    }
+    elseif ($isAgyDeny) {
+        if ($r.stdout -notmatch '"decision":"deny"' -or $r.stdout -notmatch [regex]::Escape($c.contain)) {
+            $err = "expected agy deny containing '$($c.contain)' | actual: $($r.stdout)"
+        }
+    }
+    elseif ($isAgy) {
         if ($c.expectWarn) {
             if ($r.stdout -notmatch '"decision":"allow"' -or $r.stdout -notmatch [regex]::Escape($c.contain)) {
                 $err = "expected agy reason containing '$($c.contain)' | actual: $($r.stdout)"
@@ -196,4 +374,5 @@ exit 0
 }
 finally {
     if (Test-Path -LiteralPath $customFamilies) { Remove-Item -LiteralPath $customFamilies -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $tmpRoot) { Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -41,6 +41,7 @@
 #       text summary lines for pq status and pq brief (empty when snapshot is absent).
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 $script:PqStaleHoldPattern = '(?i)\bno\s+ticket\s+queue\b'
 
 function Get-PqQueueHeldRepos($Queue) {
@@ -92,7 +93,7 @@ function Get-PqCanonDigestInfo([string]$CanonRoot) {
     $rulesDir = Join-Path $CanonRoot 'rules'
     if (-not [IO.Directory]::Exists($rulesDir)) { $res.error = "no rules/ under $CanonRoot"; return $res }
     $vf = Join-Path $CanonRoot 'CANON_VERSION'
-    if ([IO.File]::Exists($vf)) { $res.version = ([IO.File]::ReadAllText($vf)).Trim() }
+    if ([IO.File]::Exists($vf)) { $res.version = (Get-FileDoText -Path $vf).Trim() }
     # The algorithm lives in tools/lib/canon-digest.ps1, the one copy check-compliance.ps1 uses too.
     if (@(Get-SzaCanonRuleDocs $rulesDir).Count -eq 0) { $res.error = "no rule documents in $rulesDir"; return $res }
     try { $res.digest = Get-SzaCanonCoreDigest $rulesDir; $res.ok = $true }
@@ -127,7 +128,7 @@ function Read-PqClaudeTrust([string]$Path) {
     $res = @{ ok = $false; projects = @{}; error = $null; path = $Path }
     if (-not [IO.File]::Exists($Path)) { $res.error = "no $Path"; return $res }
     try {
-        $j = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)) -AsHashtable
+        $j = ConvertFrom-Json -InputObject (Get-FileDoText -Path $Path) -AsHashtable
         $map = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::Ordinal)
         $projects = if ($j -is [Collections.IDictionary] -and $j.ContainsKey('projects')) { $j['projects'] } else { $null }
         if ($projects -is [Collections.IDictionary]) {
@@ -153,7 +154,7 @@ function Get-PqSessionHarnessRoot([string]$EnvRoot = $env:SZA_HARNESS_ROOT, [str
     if (-not [IO.Directory]::Exists($CacheDir)) { return $null }
     $best = $null
     $bestVersion = $null
-    foreach ($d in [IO.Directory]::GetDirectories($CacheDir)) {
+    foreach ($d in @(Get-FileDoChildDirectories -Path $CacheDir -IncludeHidden)) {
         $v = $null
         if (-not [version]::TryParse([IO.Path]::GetFileName($d), [ref]$v)) { continue }
         if (-not [IO.Directory]::Exists((Join-Path $d 'tools/harness'))) { continue }
@@ -166,13 +167,13 @@ function Get-PqSessionHarnessRoot([string]$EnvRoot = $env:SZA_HARNESS_ROOT, [str
 function Get-PqHarnessDiffCount([string]$Own, [string]$Other) {
     $res = @{ differ = 0; total = 0 }
     $ownFull = [IO.Path]::GetFullPath($Own).TrimEnd('\', '/')
-    foreach ($f in [IO.Directory]::GetFiles($ownFull, '*.ps1', [IO.SearchOption]::AllDirectories)) {
+    foreach ($f in @(Get-FileDoChildFiles -Path $ownFull -Filter '*.ps1' -Recurse -IncludeHidden)) {
         $res.total++
-        $twin = Join-Path $Other $f.Substring($ownFull.Length + 1)
+        $twin = Join-Path $Other $f.FullName.Substring($ownFull.Length + 1)
         try {
             if (-not [IO.File]::Exists($twin)) { $res.differ++; continue }
-            $a = [IO.File]::ReadAllText($f).Replace("`r", '')
-            $b = [IO.File]::ReadAllText($twin).Replace("`r", '')
+            $a = (Get-FileDoText -Path $f.FullName -PreserveEol).Replace("`r", '')
+            $b = (Get-FileDoText -Path $twin -PreserveEol).Replace("`r", '')
             if ($a -cne $b) { $res.differ++ }
         }
         catch { $res.differ++ }
@@ -211,7 +212,7 @@ function Read-PqOwnProgramsAdoption {
     }
     if (-not [IO.File]::Exists($Path)) { return [ordered]@{ present = $false } }
     try {
-        $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)) -Depth 16 -DateKind String
+        $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $Path) -Depth 16 -DateKind String
     }
     catch {
         return [ordered]@{ present = $false }

@@ -85,7 +85,7 @@ function Format-Ms($Value) {
 
 function Invoke-Report {
     . $helperPath
-    $path = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-FileDoStatsLogPath }
+    $path = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-SzaFileDoStatsLogPath }
     if ([string]::IsNullOrWhiteSpace($path)) {
         if ($Json) {
             [ordered]@{ logPath = ''; totalRows = 0; skippedLines = 0; steps = @() } | ConvertTo-Json -Depth 5
@@ -223,11 +223,11 @@ function Measure-FirstUse([string]$StatsTarget) {
 `$t0.Stop()
 `$dotMs = `$t0.Elapsed.TotalMilliseconds
 `$t1 = [Diagnostics.Stopwatch]::StartNew()
-`$cli = Resolve-FileDoCli
+`$cli = Resolve-SzaFileDoCli
 `$t1.Stop()
 `$probeMs = `$t1.Elapsed.TotalMilliseconds
 `$t2 = [Diagnostics.Stopwatch]::StartNew()
-`$res = Test-FileDoProcessRunning -Name $pn
+`$res = Test-SzaFileDoProcessRunning -Name $pn
 `$t2.Stop()
 `$callMs = `$t2.Elapsed.TotalMilliseconds
 [ordered]@{ dotMs = `$dotMs; probeMs = `$probeMs; callMs = `$callMs; result = [string]`$res; hasCli = (`$null -ne `$cli) } | ConvertTo-Json -Compress
@@ -290,61 +290,61 @@ function Get-MeasureCommand([string]$StepName, [string]$Scratch, [int]$Iter, [st
 
     switch ($StepName) {
         'probe' {
-            return 'Reset-FileDoCliCache; [string]($null -ne (Resolve-FileDoCli))'
+            return 'Reset-SzaFileDoCliCache; [string]($null -ne (Resolve-SzaFileDoCli))'
         }
         'hash' {
-            return "Get-FileDoSha256 -Path $(Quote-PsLiteral $targetPath)"
+            return "Get-SzaFileDoSha256 -Path $(Quote-PsLiteral $targetPath)"
         }
         'hash-dir' {
-            return "`$m = Get-FileDoDirSha256Map -Path $(Quote-PsLiteral $dirPath); [string]`$m.Count"
+            return "`$m = Get-SzaFileDoDirSha256Map -Path $(Quote-PsLiteral $dirPath); [string]`$m.Count"
         }
         'copy' {
             $dst = Join-Path $Scratch "copy-$tag.txt"
-            return "Copy-FileDoItem -Source $(Quote-PsLiteral $f1) -Destination $(Quote-PsLiteral $dst) -Replace -Permanent; [string](Test-Path -LiteralPath $(Quote-PsLiteral $dst) -PathType Leaf)"
+            return "Copy-SzaFileDoItem -Source $(Quote-PsLiteral $f1) -Destination $(Quote-PsLiteral $dst) -Replace -Permanent; [string](Test-Path -LiteralPath $(Quote-PsLiteral $dst) -PathType Leaf)"
         }
         'move' {
             $srcTmp = Join-Path $Scratch "move-src-$tag.txt"
             $dstTmp = Join-Path $Scratch "move-dst-$tag.txt"
             [IO.File]::WriteAllText($srcTmp, "move-payload`n", [Text.UTF8Encoding]::new($false))
-            return "Move-FileDoItem -Source $(Quote-PsLiteral $srcTmp) -Destination $(Quote-PsLiteral $dstTmp) -Replace -Permanent; [string]((Test-Path -LiteralPath $(Quote-PsLiteral $dstTmp) -PathType Leaf) -and -not (Test-Path -LiteralPath $(Quote-PsLiteral $srcTmp)))"
+            return "Move-SzaFileDoItem -Source $(Quote-PsLiteral $srcTmp) -Destination $(Quote-PsLiteral $dstTmp) -Replace -Permanent; [string]((Test-Path -LiteralPath $(Quote-PsLiteral $dstTmp) -PathType Leaf) -and -not (Test-Path -LiteralPath $(Quote-PsLiteral $srcTmp)))"
         }
         'delete' {
             $delTmp = Join-Path $Scratch "del-$tag.txt"
             [IO.File]::WriteAllText($delTmp, "delete-payload`n", [Text.UTF8Encoding]::new($false))
-            return "Remove-FileDoItem -Path $(Quote-PsLiteral $delTmp) -Permanent; [string](-not (Test-Path -LiteralPath $(Quote-PsLiteral $delTmp)))"
+            return "Remove-SzaFileDoItem -Path $(Quote-PsLiteral $delTmp) -Permanent; [string](-not (Test-Path -LiteralPath $(Quote-PsLiteral $delTmp)))"
         }
         'process-running' {
-            return "[string](Test-FileDoProcessRunning -Name $(Quote-PsLiteral $procName))"
+            return "[string](Test-SzaFileDoProcessRunning -Name $(Quote-PsLiteral $procName))"
         }
         'find-file' {
-            return "`$f = @(Find-FileDoFile -Root $(Quote-PsLiteral $dirPath) -Name $(Quote-PsLiteral $findFilter) | Sort-Object); [string]`$f.Count"
+            return "`$f = @(Find-SzaFileDoFile -Root $(Quote-PsLiteral $dirPath) -Name $(Quote-PsLiteral $findFilter) | Sort-Object); [string]`$f.Count"
         }
         'zip' {
             $zDst = Join-Path $Scratch "zip-$tag.zip"
-            return "New-FileDoZip -Source $(Quote-PsLiteral $srcDir) -Destination $(Quote-PsLiteral $zDst); [string](Test-Path -LiteralPath $(Quote-PsLiteral $zDst) -PathType Leaf)"
+            return "New-SzaFileDoZip -Source $(Quote-PsLiteral $srcDir) -Destination $(Quote-PsLiteral $zDst); [string](Test-Path -LiteralPath $(Quote-PsLiteral $zDst) -PathType Leaf)"
         }
         'archive-list' {
             $zp = if ($Target) { $Target } else { $zipPath }
-            return "`$e = @(Get-FileDoZipEntry -Path $(Quote-PsLiteral $zp) | Sort-Object Name); (`$e | ForEach-Object { `"`$(`$_.Name):`$(`$_.Length)`" }) -join '|'"
+            return "`$e = @(Get-SzaFileDoZipEntry -Path $(Quote-PsLiteral $zp) | Sort-Object Name); (`$e | ForEach-Object { `"`$(`$_.Name):`$(`$_.Length)`" }) -join '|'"
         }
         'archive-text' {
             $zp = if ($Target) { $Target } else { $zipPath }
             $en = if ($Name) { $Name } else { 'alpha.txt' }
-            return "[string](Get-FileDoZipEntryText -Path $(Quote-PsLiteral $zp) -Entry $(Quote-PsLiteral $en))"
+            return "[string](Get-SzaFileDoZipEntryText -Path $(Quote-PsLiteral $zp) -Entry $(Quote-PsLiteral $en))"
         }
         'wait-pid' {
-            return "[string](Wait-FileDoPid -ProcessId 999999 -Timeout '2s')"
+            return "[string](Wait-SzaFileDoPid -ProcessId 999999 -Timeout '2s')"
         }
         'wait-path' {
-            return "[string](Wait-FileDoPath -Path $(Quote-PsLiteral $f1) -Condition exists -Timeout '2s')"
+            return "[string](Wait-SzaFileDoPath -Path $(Quote-PsLiteral $f1) -Condition exists -Timeout '2s')"
         }
         'text-info' {
-            return "`$ti = Get-FileDoTextInfo -Path $(Quote-PsLiteral $f2); [string](@(`$ti.files).Count)"
+            return "`$ti = Get-SzaFileDoTextInfo -Path $(Quote-PsLiteral $f2); [string](@(`$ti.files).Count)"
         }
         'replace-text' {
             $rtTmp = Join-Path $Scratch "rt-$tag.txt"
             [IO.File]::WriteAllText($rtTmp, "beta-content`n", [Text.UTF8Encoding]::new($false))
-            return "`$r = Invoke-FileDoReplaceText -Path @($(Quote-PsLiteral $rtTmp)) -OldFile $(Quote-PsLiteral $oldFile) -NewFile $(Quote-PsLiteral $newFile) -Expect '1' -DryRun; [string](`$r.dryRun)"
+            return "`$r = Invoke-SzaFileDoReplaceText -Path @($(Quote-PsLiteral $rtTmp)) -OldFile $(Quote-PsLiteral $oldFile) -NewFile $(Quote-PsLiteral $newFile) -Expect '1' -DryRun; [string](`$r.dryRun)"
         }
         default {
             throw "Unsupported measure step: $StepName"
@@ -372,15 +372,15 @@ function Invoke-StepMeasure([string]$StepName, [string]$Scratch, [string]$StatsT
         try {
             $env:FILEDO_CLI_STATS_LOG = $StatsTarget
             Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
-            Reset-FileDoCliCache
-            $null = Resolve-FileDoCli
+            Reset-SzaFileDoCliCache
+            $null = Resolve-SzaFileDoCli
 
             for ($i = 0; $i -lt $Runs; $i++) {
                 $modes = if (($i % 2) -eq 0) { @('filedo', 'native') } else { @('native', 'filedo') }
                 foreach ($m in $modes) {
                     $cmd = Get-MeasureCommand -StepName $StepName -Scratch $Scratch -Iter $i -Mode $m
                     if ($m -eq 'native') { $env:FILEDO_CLI_DISABLE = '1' } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
-                    if ($StepName -eq 'probe' -and $m -eq 'filedo') { Reset-FileDoCliCache }
+                    if ($StepName -eq 'probe' -and $m -eq 'filedo') { Reset-SzaFileDoCliCache }
                     $sw = [Diagnostics.Stopwatch]::StartNew()
                     $val = ''
                     $ok = $true
@@ -458,7 +458,7 @@ function Invoke-Measure {
     $statsTarget = '0'
     if ($Record) {
         . $helperPath
-        $resolved = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-FileDoStatsLogPath }
+        $resolved = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-SzaFileDoStatsLogPath }
         if (-not [string]::IsNullOrWhiteSpace($resolved)) { $statsTarget = $resolved }
     }
 

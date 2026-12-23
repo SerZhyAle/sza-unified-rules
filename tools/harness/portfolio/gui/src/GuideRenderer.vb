@@ -28,22 +28,21 @@ Public Class GuideRenderer
 
         Dim html As String
         Try
-            Dim markdown = File.ReadAllText(markdownPath, Encoding.UTF8)
+            Dim markdown = FileDoCli.ReadAllText(markdownPath)
             html = RenderMarkdownToHtml(markdown, "PQ Operator Guide", markdownPath)
         Catch ex As Exception
             errorMessage = $"cannot read or render guide: {ex.Message}"
             Return ""
         End Try
 
-        Dim utf8NoBom As New UTF8Encoding(False)
         Dim primaryPath = Path.Combine(Path.GetTempPath(), "pq-operator-guide.html")
         Try
-            File.WriteAllText(primaryPath, html, utf8NoBom)
+            FileDoCli.WriteAllText(primaryPath, html, replace:=True)
             Return primaryPath
         Catch
             Try
                 Dim fallbackPath = Path.Combine(Path.GetTempPath(), $"pq-operator-guide-{Guid.NewGuid():N}.html")
-                File.WriteAllText(fallbackPath, html, utf8NoBom)
+                FileDoCli.WriteAllText(fallbackPath, html, replace:=True)
                 Return fallbackPath
             Catch ex As Exception
                 errorMessage = $"cannot write HTML guide: {ex.Message}"

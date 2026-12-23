@@ -80,7 +80,7 @@ $required += $dimensionName
 
 if (Test-Path $dataFile) {
     $lineNo = 0
-    foreach ($raw in (Get-Content -LiteralPath $dataFile -Encoding UTF8)) {
+    foreach ($raw in @(Get-FileDoTextLines -Path $dataFile)) {
         $lineNo++
         if ($raw.Trim().Length -eq 0) { continue }
         $count++
@@ -257,7 +257,7 @@ if (-not $NoLegal) {
     }
     else {
         $baseline = 0
-        $baselineRaw = ((Get-Content -LiteralPath $baselineFile -Raw) -replace '\s', '')
+        $baselineRaw = ((Get-FileDoText -Path $baselineFile) -replace '\s', '')
         if (-not [int]::TryParse($baselineRaw, [ref]$baseline)) {
             Write-Host "ALL_FEATURES: ungated-$dimensionName baseline is not an integer ($baselineFile)" -ForegroundColor Red
             exit 1

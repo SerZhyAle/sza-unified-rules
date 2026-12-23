@@ -97,6 +97,8 @@ $pluginRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 . (Join-Path $pluginRoot 'tools/harness/_profile.ps1')
 # The portfolio registry as pq.ps1 reads it - SZA_PORTFOLIO_ROOT, its validation, the project order - in this process.
 . (Join-Path $pluginRoot 'tools/harness/portfolio/lib/registry.ps1')
+# Shared FileDO CLI wrapper with FILEDO_CLI_DISABLE=1 native fallback.
+. (Join-Path $pluginRoot 'tools/harness/lib/filedo-cli.ps1')
 
 $targets = [System.Collections.Generic.List[object]]::new()
 $refused = [System.Collections.Generic.List[object]]::new()
@@ -105,7 +107,7 @@ $claimedDirs = [System.Collections.Generic.List[object]]::new()
 
 function Remove-ClaimedDirs {
     foreach ($cl in $claimedDirs) {
-        try { if (Test-Path -LiteralPath $cl.claim -PathType Leaf) { Remove-Item -LiteralPath $cl.claim -Force -ErrorAction Stop } } catch { }
+        try { if (Test-Path -LiteralPath $cl.claim -PathType Leaf) { Remove-FileDoItem -Path $cl.claim -Permanent -NoUndo } } catch { }
         try { if (Test-Path -LiteralPath $cl.dir -PathType Container) { [IO.Directory]::Delete($cl.dir, $false) } } catch { }
     }
     $claimedDirs.Clear()
@@ -158,7 +160,7 @@ function Get-SiteBlock([string]$RepoRoot) {
     if (-not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $null }
     # REPO-STAMP rule 2: a stamp that does not parse is reported, never read as one that declares nothing.
     $j = $null
-    try { $j = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $stamp -Raw) -DateKind String -NoEnumerate } catch { }
+    try { $j = ConvertFrom-Json -InputObject (Get-FileDoText -Path $stamp -PreserveEol) -DateKind String -NoEnumerate } catch { }
     if ($null -eq $j) { throw 'the stamp .sza-canon.json is not valid JSON (REPO-STAMP rule 2)' }
     if ($j -isnot [System.Management.Automation.PSCustomObject]) { throw 'the stamp .sza-canon.json is not a JSON object (REPO-STAMP rule 2)' }
     # The amendment of 2026-10-23: an unsupported or malformed schemaVersion is refused before any declaration is read.
@@ -181,7 +183,7 @@ function Get-TempDir([string]$RepoRoot) {
     $file = Join-Path $RepoRoot '.sza-profile.json'
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         $prof = $null
-        try { $prof = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $file -Raw) -DateKind String -NoEnumerate } catch { }
+        try { $prof = ConvertFrom-Json -InputObject (Get-FileDoText -Path $file -PreserveEol) -DateKind String -NoEnumerate } catch { }
         if ($prof -isnot [System.Management.Automation.PSCustomObject]) { throw 'the profile .sza-profile.json is not a JSON object' }
         Assert-SzaSchemaCarrier $prof 'version' 'HARNESS-PROFILE'
         $v = Get-Prop (Get-Prop $prof 'paths' $null) 'tempDir' $null
@@ -201,7 +203,7 @@ function Get-TempDir([string]$RepoRoot) {
 function Get-BaseUrl([string]$RepoRoot, [string]$ServedRoot) {
     $cnameFile = Join-Path $ServedRoot 'CNAME'
     if (Test-Path -LiteralPath $cnameFile -PathType Leaf) {
-        $domain = ((Get-Content -LiteralPath $cnameFile -TotalCount 1) ?? '').Trim().TrimEnd('/')
+        $domain = ((Get-FileDoTextLines -Path $cnameFile -Head 1 | Select-Object -First 1) ?? '').Trim().TrimEnd('/')
         if ($domain) {
             if ($domain -notmatch '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$') { throw "the CNAME in the served root holds '$domain', not a bare host name" }
             return [pscustomobject]@{ url = "https://$domain/"; cname = $domain }
@@ -236,7 +238,7 @@ function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
     $max = 0
     if (Test-Path -LiteralPath $base -PathType Container) {
         $rx = '^' + [regex]::Escape($Date) + '(?:_(\d{1,6}))?$'
-        foreach ($d in Get-ChildItem -LiteralPath $base -Force) {
+        foreach ($d in Get-FileDoChildItems -Path $base -IncludeHidden) {
             if ($d.Name -match $rx) {
                 $n = if ($Matches[1]) { [int]$Matches[1] } else { 1 }
                 if ($n -gt $max) { $max = $n }
@@ -253,9 +255,9 @@ function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
             return [pscustomobject]@{ run = $name; dir = $null; claim = $null; refused = $true }
         }
         try {
-            [IO.Directory]::CreateDirectory($dir) | Out-Null
+            New-FileDoDirectory -Path $dir -Permanent
         }
-        catch [IO.IOException] {
+        catch {
             if (Test-Path -LiteralPath $dir -PathType Leaf) { $n++; continue }
             throw
         }
@@ -282,9 +284,9 @@ function Get-PreviousRun([string]$RepoRoot, [string]$RunRel, [string]$CurrentNam
     $base = Join-Path $RepoRoot $RunRel
     $current = Get-RunSortKey $CurrentName
     if (-not $current -or -not (Test-Path -LiteralPath $base -PathType Container)) { return $null }
-    $runs = @(foreach ($d in Get-ChildItem -LiteralPath $base -Directory -Force) {
-            $k = Get-RunSortKey $d.Name
-            if ($k -and $k -lt $current) { [pscustomobject]@{ key = $k; dir = $(if ($Sub) { Join-Path $d.FullName $Sub } else { $d.FullName }) } }
+    $runs = @(foreach ($d in Get-FileDoChildDirectories -Path $base -IncludeHidden) {
+            $k = Get-RunSortKey ([IO.Path]::GetFileName($d))
+            if ($k -and $k -lt $current) { [pscustomobject]@{ key = $k; dir = $(if ($Sub) { Join-Path $d $Sub } else { $d }) } }
         })
     $fallback = $null
     foreach ($r in @($runs | Sort-Object key -Descending)) {
@@ -504,7 +506,7 @@ $doc = [ordered]@{
 }
 $json = ConvertTo-Json -InputObject $doc -Depth 6
 if ($OutFile) {
-    [IO.File]::WriteAllText($OutFile, $json, [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $OutFile -Content $json -Replace
     "site-targets: $($targets.Count) target(s), $($refused.Count) refused -> $OutFile"
 }
 else { $json }

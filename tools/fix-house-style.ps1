@@ -23,6 +23,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 try {
     if (-not $RepoRoot) {
         $top = & git rev-parse --show-toplevel 2>$null
@@ -46,10 +48,11 @@ try {
 
         # Never edit a render target: the next regeneration silently discards the fix, and the defect
         # lives in its source anyway.
-        $head = (Get-Content -LiteralPath $p -TotalCount 4 -ErrorAction SilentlyContinue) -join "`n"
+        $headLines = try { @(Get-FileDoTextLines -Path $p -Head 4) } catch { @() }
+        $head = $headLines -join "`n"
         if ($head -match '(?i)mirror.*unified[ _]rules' -or $head -match '(?i)render target') { continue }
 
-        $lines = @(Get-Content -LiteralPath $p)
+        $lines = @(Get-FileDoTextLines -Path $p)
         $inFence = $false
         $fileDash = 0
         $fileDots = 0
@@ -91,10 +94,10 @@ try {
         if ($fileDash -gt 0 -or $fileDots -gt 0) {
             if ($PSCmdlet.ShouldProcess($f, "fix $fileDash dash(es), $fileDots ellipsis")) {
                 # Preserve the file's existing line ending; do not rewrite the whole file's EOLs.
-                $raw = [System.IO.File]::ReadAllText($p)
+                $raw = Get-FileDoText -Path $p -PreserveEol
                 $eol = if ($raw -match "`r`n") { "`r`n" } else { "`n" }
                 $trailing = if ($raw.EndsWith("`n")) { $eol } else { '' }
-                [System.IO.File]::WriteAllText($p, ($lines -join $eol) + $trailing, (New-Object System.Text.UTF8Encoding($false)))
+                Set-FileDoText -Path $p -Content (($lines -join $eol) + $trailing) -Replace
             }
             Write-Host "$f - $fileDash dash(es)$(if ($Ellipsis) { ", $fileDots ellipsis" })"
             $changedFiles++

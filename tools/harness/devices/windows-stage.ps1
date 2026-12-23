@@ -521,7 +521,7 @@ function ConvertTo-StageEntry($Cfg, [string]$Path, $Defaults) {
 function Get-StagePool {
     $path = if ($Config) { $Config } elseif ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
     if (-not (Test-Path -LiteralPath $path)) { Stop-Stage 2 "no stage machine configured: write $path (see -Help)" }
-    try { $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+    try { $raw = (Get-FileDoText -Path $path) | ConvertFrom-Json }
     catch { Stop-Stage 2 "$path is not valid JSON: $($_.Exception.Message)" }
     $defaults = @{ Root = ''; Width = 0; Height = 0 }
     $entries = @()
@@ -608,7 +608,7 @@ function Read-StageProbe($Stage) {
     $toolDir = "$($Stage.Root)/tools"
     $made = Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-Command', "New-Item -ItemType Directory -Force -Path $toolDir")
     if ($made.Code -ne 0) { return $null }
-    [void](New-Item -ItemType Directory -Force -Path $localDir)
+    New-FileDoDirectory -Path $localDir -Permanent
     $script = Join-Path $localDir 'check.ps1'
     [IO.File]::WriteAllText($script, ($desktopScript + $checkScript), [Text.UTF8Encoding]::new($true))
     $null = & $scpExe -q -o BatchMode=yes -o ConnectTimeout=8 $script "$($Stage.Ssh):$toolDir/check.ps1" 2>&1
@@ -682,7 +682,7 @@ function New-StagePushZip([string]$ZipPath, [string]$BaseDir, [string[]]$Items) 
             elseif ($relative -match '^\.\.([\\/]|$)' -or [IO.Path]::IsPathRooted($relative)) { $relative = Split-Path -Leaf $source }
             $roots.Add($relative)
             $isFile = Test-Path -LiteralPath $source -PathType Leaf
-            $files = if ($isFile) { @($source) } else { [IO.Directory]::EnumerateFiles($source, '*', [IO.SearchOption]::AllDirectories) }
+            $files = if ($isFile) { @($source) } else { @(Get-FileDoChildFiles -Path $source -Recurse -IncludeHidden | ForEach-Object FullName) }
             foreach ($file in $files) {
                 $name = if ($isFile) { $relative } else { Join-Path $relative ([IO.Path]::GetRelativePath($source, $file)) }
                 $name = $name.Replace('\', '/')
@@ -700,7 +700,7 @@ function Invoke-StageJob {
         [string]$WorkName, [string]$ShellName, [bool]$RunElevated, [bool]$Keep, [hashtable]$Extra = @{})
 
     $local = $localDir
-    [void](New-Item -ItemType Directory -Force -Path $local)
+    New-FileDoDirectory -Path $local -Permanent
     $remoteJob = "$($Stage.Root)/jobs/$JobId"
     $workPath = if ($WorkName) { "$($Stage.Root)/work/$WorkName" } else { "$remoteJob/work" }
     $utf8Bom = [Text.UTF8Encoding]::new($true)
@@ -749,7 +749,7 @@ exit 1
     $results = Join-Path $local 'out'
     if ($answer.state -in @('done', 'timeout', 'not-started')) {
         Copy-StageFile @("$($Stage.Ssh):$remoteJob/out.zip") (Join-Path $local 'out.zip')
-        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $local 'out.zip'), $results, $true)
+        Expand-FileDoZip -Path (Join-Path $local 'out.zip') -Destination $results -Replace
     }
     if (-not $Keep) {
         [void](Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-Command', "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $remoteJob"))
@@ -761,11 +761,12 @@ exit 1
 function Show-StageLog($Job, [string]$LogDir) {
     foreach ($name in 'log.txt', 'err.txt') {
         $path = Join-Path $Job.Results $name
-        if (-not (Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) { continue }
-        [void](New-Item -ItemType Directory -Force -Path $LogDir)
+        $info = Get-FileDoFileInfo -Path $path
+        if ($null -eq $info -or $info.SizeBytes -eq 0) { continue }
+        New-FileDoDirectory -Path $LogDir -Permanent
         Copy-FileDoItem -Source $path -Destination $LogDir -Replace -Permanent
         Write-Output "--- stage $name (last $Tail lines, full: $(Join-Path $LogDir $name))"
-        Get-Content -LiteralPath $path -Encoding utf8 -Tail $Tail
+        if ($Tail -gt 0) { Get-FileDoTextLines -Path $path -Tail $Tail }
     }
 }
 
@@ -867,7 +868,7 @@ if ($Verb -eq 'check') {
             $results.Add([pscustomobject]@{ Entry = $entry; Answer = (Read-StageProbe $entry) })
         }
     }
-    finally { Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors }
+    finally { Remove-FileDoItem -Path $localDir -Permanent -NoUndo -IgnoreErrors }
 
     if ($candidates.Count -eq 1) {
         $entry = $results[0].Entry
@@ -961,10 +962,10 @@ try {
             $code = 1
         }
         else {
-            [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target))
+            New-FileDoDirectory -Path (Split-Path -Parent $target) -Permanent
             Copy-FileDoItem -Source $picture -Destination $target -Replace -Permanent
             $log = Join-Path $job.Results 'log.txt'
-            $shotLine = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding utf8 | Where-Object { $_ -like 'shot: *' } | Select-Object -Last 1 }
+            $shotLine = if (Test-Path -LiteralPath $log) { Get-FileDoTextLines -Path $log | Where-Object { $_ -like 'shot: *' } | Select-Object -Last 1 }
             $size = if ($shotLine) { " (desktop $($shotLine.Substring(6)))" } else { '' }
             Write-Output "windows-stage: [$($selected.Name)] shot $target$size"
         }
@@ -997,7 +998,7 @@ try {
             -WorkName $Work -ShellName $Shell -RunElevated $Elevated.IsPresent -Keep $Hold.IsPresent
         Show-StageLog $job $logDir
         Assert-StageAnswer $job.Answer
-        $pulled = @(Get-ChildItem -LiteralPath (Join-Path $job.Results 'pull') -Force -ErrorAction SilentlyContinue)
+        $pulled = @(Get-FileDoChildItems -Path (Join-Path $job.Results 'pull') -IncludeHidden)
         if ($pulled.Count -gt 0) {
             Copy-FileDoItem -Source (Join-Path $job.Results 'pull') -Destination $outDir -Replace -Permanent
         }
@@ -1009,7 +1010,7 @@ try {
     }
 }
 finally {
-    Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors
+    Remove-FileDoItem -Path $localDir -Permanent -NoUndo -IgnoreErrors
     if ($fresh -and -not $Hold -and $null -ne $selected) {
         # up wakes the stage for what comes next, so it alone leaves it awake.
         try { if ($Verb -ne 'up') { Suspend-Stage $selected } }

@@ -1,6 +1,10 @@
 # Relative Markdown link rewriter for TASK-FLOW rule 70 spec relocations (CANONR-0276).
 # Compatible with PowerShell 5.1 and 7+.
 
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 function Get-SpecRelativePath {
     param(
         [Parameter(Mandatory)][string] $FromDir,
@@ -149,7 +153,7 @@ function Update-SpecRelativeLinks {
         $newDir = [System.IO.Path]::GetDirectoryName($targetFull)
         if ($oldDir -ieq $newDir) { continue }
 
-        $raw = [System.IO.File]::ReadAllText($targetFull)
+        $raw = Get-FileDoText -Path $targetFull -PreserveEol
         if (-not ($raw.Contains('](') -or $raw.Contains(']:'))) { continue }
 
         $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
@@ -225,7 +229,7 @@ function Update-SpecRelativeLinks {
         }
 
         if ($changed) {
-            [System.IO.File]::WriteAllText($targetFull, ($lines -join $newline), $utf8NoBom)
+            Set-FileDoText -Path $targetFull -Content ($lines -join $newline) -Replace
         }
     }
     return $count

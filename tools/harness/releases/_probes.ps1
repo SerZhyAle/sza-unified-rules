@@ -31,6 +31,9 @@
 #>
 
 . (Join-Path $PSScriptRoot '_play-lock.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) {
+    . (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
+}
 
 function New-RlProbeResult {
     param([bool]$Ok, [string]$Reason = '', [AllowNull()][AllowEmptyCollection()][object[]]$Observed = @(), [AllowNull()][AllowEmptyCollection()][object[]]$Diagnostics = @())
@@ -345,7 +348,7 @@ function ConvertTo-RlBase64Url {
 
 function Get-RlGoogleAccessToken {
     param([Parameter(Mandatory)][string]$KeyFile, [Parameter(Mandatory)][string]$Scope)
-    $sa = Get-Content -LiteralPath $KeyFile -Raw -Encoding utf8 | ConvertFrom-Json
+    $sa = Get-FileDoText -Path $KeyFile | ConvertFrom-Json
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $header = ConvertTo-RlBase64Url ([Text.Encoding]::UTF8.GetBytes('{"alg":"RS256","typ":"JWT"}'))
     $claims = [ordered]@{ iss = [string]$sa.client_email; scope = $Scope; aud = 'https://oauth2.googleapis.com/token'; iat = $now; exp = $now + 3600 }
@@ -658,7 +661,7 @@ function Invoke-RlProbe {
     param([Parameter(Mandatory)]$Channel, [Parameter(Mandatory)][string]$RepoRoot, [AllowEmptyCollection()][string[]]$Candidates = @(), [switch]$All)
     $stubFile = [string]$env:SZA_RELEASES_PROBE_STUB
     if ($stubFile) {
-        $stub = Get-RlProp (ConvertFrom-RlJson (Get-Content -LiteralPath $stubFile -Raw -Encoding utf8)) $Channel.key
+        $stub = Get-RlProp (ConvertFrom-RlJson (Get-FileDoText -Path $stubFile)) $Channel.key
         if ($null -eq $stub) { return (New-RlProbeResult -Ok $false -Reason 'no stub for this channel') }
         $obs = @(@(Get-RlProp $stub 'observed') | Where-Object { $null -ne $_ } | ForEach-Object {
                 New-RlObservation -Version ([string]$_.version) -State ([string]$_.state) -At ([string](Get-RlProp $_ 'at')) -Ref ([string](Get-RlProp $_ 'ref')) `

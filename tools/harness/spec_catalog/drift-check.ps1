@@ -135,20 +135,29 @@ try {
         # shell that had rg and CLEAN from one that did not, and CLEAN is the reassuring answer, so
         # the miss was silent. Here the working tree is the authority, so the fallback walks it.
         $rootPrefix = $root.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-        $markers = @(
-            Get-ChildItem -Path $scanRoots -Recurse -File -ErrorAction SilentlyContinue `
-                -Include $scanIncludes |
-                Select-String -Pattern $markerRegex -Encoding UTF8 |
-                ForEach-Object {
-                    $abs = $_.Path
-                    $rel = if ($abs.StartsWith($rootPrefix)) { $abs.Substring($rootPrefix.Length) } else { $abs }
-                    [PSCustomObject]@{
-                        file = ($rel -replace '\\', '/')
-                        line = $_.LineNumber
-                        text = ($_.Line.Trim() -replace '\s+', ' ')
-                    }
+        $includePatterns = @($scanIncludes | ForEach-Object { [Management.Automation.WildcardPattern]::new($_, 'IgnoreCase') })
+        $scanFiles = New-Object System.Collections.Generic.List[string]
+        foreach ($sr in $scanRoots) {
+            foreach ($fi in @(Get-FileDoChildFiles -Path $sr -Recurse)) {
+                foreach ($wp in $includePatterns) {
+                    if ($wp.IsMatch($fi.Name)) { $scanFiles.Add($fi.FullName); break }
                 }
-        )
+            }
+        }
+        if ($scanFiles.Count -gt 0) {
+            $markers = @(
+                Select-String -LiteralPath $scanFiles.ToArray() -Pattern $markerRegex -Encoding UTF8 -ErrorAction SilentlyContinue |
+                    ForEach-Object {
+                        $abs = $_.Path
+                        $rel = if ($abs.StartsWith($rootPrefix)) { $abs.Substring($rootPrefix.Length) } else { $abs }
+                        [PSCustomObject]@{
+                            file = ($rel -replace '\\', '/')
+                            line = $_.LineNumber
+                            text = ($_.Line.Trim() -replace '\s+', ' ')
+                        }
+                    }
+            )
+        }
     }
 
     # 3. Verdict

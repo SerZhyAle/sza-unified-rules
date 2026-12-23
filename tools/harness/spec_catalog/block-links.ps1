@@ -134,7 +134,7 @@ function Get-BlRegistry {
     $repos = @()
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try {
-            $doc = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+            $doc = Get-FileDoText -Path $file | ConvertFrom-Json
             foreach ($r in @(Get-BlProp $doc 'repos')) {
                 $key = [string](Get-BlProp $r 'key'); $path = [string](Get-BlProp $r 'path')
                 if ($key -and $path) { $repos += [pscustomobject]@{ key = $key; path = $path } }
@@ -167,7 +167,7 @@ function Get-BlLedgerLines([string] $File) {
     $stamp = "$($info.LastWriteTimeUtc.Ticks):$($info.Length)"
     $hit = $script:LedgerLines[$File]
     if (-not $hit -or $hit.stamp -cne $stamp) {
-        $hit = @{ stamp = $stamp; lines = [IO.File]::ReadAllLines($File) }
+        $hit = @{ stamp = $stamp; lines = (Get-FileDoTextLines -Path $File) }
         $script:LedgerLines[$File] = $hit
     }
     return , $hit.lines
@@ -182,7 +182,7 @@ function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
     $profileFile = Join-Path $Root '.sza-profile.json'
     if (Test-Path -LiteralPath $profileFile -PathType Leaf) {
         try {
-            $p = Get-Content -LiteralPath $profileFile -Raw | ConvertFrom-Json
+            $p = Get-FileDoText -Path $profileFile | ConvertFrom-Json
             $paths = Get-BlProp $p 'paths'
             if ($paths) {
                 if (Get-BlProp $paths 'journal') { $journal = [string](Get-BlProp $paths 'journal') }
@@ -224,7 +224,7 @@ function Read-BlLocalRecord([string] $TicketId) {
 
 function Read-BlText([string] $File) {
     if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return '' }
-    try { return [IO.File]::ReadAllText($File) } catch { return '' }
+    try { return (Get-FileDoText -Path $File) } catch { return '' }
 }
 
 # The blockers a waiting ticket names, resolved: @{ ref; key; id; root; record; released; why }.
@@ -271,26 +271,27 @@ $script:SectionHeading = '## Blocked tickets'
 $script:LinePattern = '^(?<indent>[ \t]*)-[ \t]+Blocks:[ \t]*(?<ref>(?:[a-z][a-z0-9-]*:)?[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)(?<rest>[^\r\n]*)$'
 
 function Read-BlFile([string] $Path) {
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    $off = if ($bom) { 3 } else { 0 }
-    $text = [Text.UTF8Encoding]::new($false).GetString($bytes, $off, $bytes.Length - $off)
-    $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    return [pscustomobject]@{ text = $text; bom = $bom; nl = $nl }
+    $doc = Get-FileDoTextExact -Path $Path
+    $nl = if ($doc.LineEndings -eq 'crlf' -or $doc.Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    return [pscustomobject]@{ text = $doc.Text; bom = [bool]$doc.HasBom; nl = $nl }
 }
 
 function Write-BlFile([string] $Path, $Doc, [string] $Text) {
     $tmp = "$Path.blocklinks.tmp"
-    $bytes = [Text.UTF8Encoding]::new($Doc.bom).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($Text)
     # A back-link is bookkeeping about ANOTHER ticket, not an edit of this one, so the file keeps its last write
     # time: the readers that take a newer spec file for an edit (the idle hold's lift, TASK-FLOW rule 24; the
     # portfolio drop, rule 43) must not spend a pass on it. Best effort - a time that cannot be read or set
     # leaves the write as it always was.
     $stamp = $null
     try { if ([IO.File]::Exists($Path)) { $stamp = [IO.File]::GetLastWriteTimeUtc($Path) } } catch { $stamp = $null }
-    [IO.File]::WriteAllBytes($tmp, [byte[]]$bytes)
+    if ($Doc.bom) {
+        $bytes = [Text.UTF8Encoding]::new($true).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($Text)
+        [IO.File]::WriteAllBytes($tmp, [byte[]]$bytes)
+    } else {
+        Set-FileDoText -Path $tmp -Content $Text -Replace
+    }
     Move-ReplaceFile -Source $tmp -Destination $Path
-    if ($null -ne $stamp) { try { [IO.File]::SetLastWriteTimeUtc($Path, $stamp) } catch { } }
+    if ($null -ne $stamp) { try { Set-FileDoFileTime -Path $Path -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
 }
 
 function Invoke-BlFileEdit([string] $File, [scriptblock] $Edit) {

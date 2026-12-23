@@ -986,7 +986,7 @@ Public Class PortfolioState
 
         info.Paused = File.Exists(Path.Combine(root, "PAUSE"))
         Try
-            For Each file In Directory.GetFiles(root, "STOP*")
+            For Each file In FileDoCli.ListChildFiles(root, "STOP*")
                 Dim name = Path.GetFileName(file)
                 If String.Equals(name, "STOP", StringComparison.Ordinal) Then
                     info.Present = True
@@ -1638,7 +1638,7 @@ Public Class PortfolioState
 
             Dim runsDir = ResolveRepoFile(repoPath, runsRel)
             If runsDir = "" OrElse Not Directory.Exists(runsDir) Then Return result
-            Dim files = Directory.GetFiles(runsDir, "runs-*.jsonl")
+            Dim files = FileDoCli.ListChildFiles(runsDir, "runs-*.jsonl")
             Array.Sort(files, StringComparer.OrdinalIgnoreCase)
 
             Dim sig As New StringBuilder()
@@ -1850,7 +1850,7 @@ Public Class PortfolioState
         Dim runDir = Path.Combine(PortfolioRoot, "run")
         If Not Directory.Exists(runDir) Then Return list
 
-        For Each file In Directory.GetFiles(runDir, "worker-*.json")
+        For Each file In FileDoCli.ListChildFiles(runDir, "worker-*.json")
             Dim match = Regex.Match(Path.GetFileName(file), "^worker-(\d+)\.json$")
             If Not match.Success Then Continue For
             Try

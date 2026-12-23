@@ -48,7 +48,7 @@ Public Class UiState
         Dim filePath = GetStatePath()
         If File.Exists(filePath) Then
             Try
-                Dim json = File.ReadAllText(filePath, Encoding.UTF8)
+                Dim json = FileDoCli.ReadAllText(filePath)
                 Dim data = JsonSerializer.Deserialize(Of UiStateData)(json)
                 If data IsNot Nothing Then Return data
             Catch
@@ -63,11 +63,11 @@ Public Class UiState
             Dim filePath = GetStatePath()
             Dim dir = Path.GetDirectoryName(filePath)
             If Not String.IsNullOrEmpty(dir) AndAlso Not Directory.Exists(dir) Then
-                Directory.CreateDirectory(dir)
+                FileDoCli.CreateDirectory(dir, permanent:=True)
             End If
             Dim options As New JsonSerializerOptions With {.WriteIndented = True}
             Dim json = JsonSerializer.Serialize(data, options)
-            File.WriteAllText(filePath, json, Encoding.UTF8)
+            FileDoCli.WriteAllText(filePath, json, replace:=True)
         Catch
         End Try
     End Sub
@@ -76,7 +76,7 @@ Public Class UiState
         Dim filePath = GetProviderLimitsStatePath()
         If File.Exists(filePath) Then
             Try
-                Dim json = File.ReadAllText(filePath, Encoding.UTF8)
+                Dim json = FileDoCli.ReadAllText(filePath)
                 Dim data = JsonSerializer.Deserialize(Of ProviderLimitsUiStateData)(json)
                 If data IsNot Nothing Then
                     If data.ColumnWidths Is Nothing Then data.ColumnWidths = New Dictionary(Of String, Integer)(StringComparer.Ordinal)
@@ -94,11 +94,11 @@ Public Class UiState
             Dim filePath = GetProviderLimitsStatePath()
             Dim dir = Path.GetDirectoryName(filePath)
             If Not String.IsNullOrEmpty(dir) AndAlso Not Directory.Exists(dir) Then
-                Directory.CreateDirectory(dir)
+                FileDoCli.CreateDirectory(dir, permanent:=True)
             End If
             Dim options As New JsonSerializerOptions With {.WriteIndented = True}
             Dim json = JsonSerializer.Serialize(data, options)
-            File.WriteAllText(filePath, json, Encoding.UTF8)
+            FileDoCli.WriteAllText(filePath, json, replace:=True)
         Catch
         End Try
     End Sub

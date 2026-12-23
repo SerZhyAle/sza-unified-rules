@@ -14,12 +14,20 @@ Exit codes: 0 always - a session start is never worth blocking.
 
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { exit 0 }
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
 try {
     $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude' }
     $memRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
     $index = Join-Path $memRoot 'MEMORY.md'
     if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { exit 0 }
-    $lines = @((Get-Content -LiteralPath $index -Raw -Encoding utf8).TrimEnd() -split "\r?\n")
+    $indexText = if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        Get-FileDoText -Path $index -PreserveEol
+    } else { Get-Content -LiteralPath $index -Raw -Encoding utf8 }
+    $lines = @($indexText.TrimEnd() -split "\r?\n")
     if (-not ($lines -join '').Trim()) { exit 0 }
 
     $keep = $lines.Count

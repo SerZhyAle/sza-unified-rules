@@ -53,6 +53,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 $script:AndroidNs = 'http://schemas.android.com/apk/res/android'
 $script:ExcludedDirs = [System.Collections.Generic.HashSet[string]]::new(
     [string[]]@(
@@ -99,7 +101,7 @@ function Find-CandidateModuleDirs {
         return
     }
     if ($Depth -ge 3) { return }
-    foreach ($sub in [System.IO.Directory]::EnumerateDirectories($Dir)) {
+    foreach ($sub in @(Get-FileDoChildDirectories -Path $Dir -IncludeHidden)) {
         $name = [System.IO.Path]::GetFileName($sub)
         if ($script:ExcludedDirs.Contains($name)) { continue }
         Find-CandidateModuleDirs -Dir $sub -Depth ($Depth + 1) -Result $Result
@@ -111,7 +113,7 @@ function Get-NonTestSourceSets {
     $srcDir = Join-Path $ModuleDir 'src'
     $list = [System.Collections.Generic.List[string]]::new()
     if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
-    $dirs = @([System.IO.Directory]::EnumerateDirectories($srcDir) | Sort-Object {
+    $dirs = @(Get-FileDoChildDirectories -Path $srcDir -IncludeHidden | Sort-Object {
         $n = [System.IO.Path]::GetFileName($_)
         if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
     })
@@ -131,7 +133,7 @@ function Resolve-ModuleNamespace {
     foreach ($gradleName in @('build.gradle.kts', 'build.gradle')) {
         $gp = Join-Path $ModuleDir $gradleName
         if (Test-Path -LiteralPath $gp -PathType Leaf) {
-            $clean = Remove-CodeComments ([IO.File]::ReadAllText($gp))
+            $clean = Remove-CodeComments (Get-FileDoText -Path $gp -PreserveEol)
             $m = [regex]::Match($clean, '\bnamespace\s*(?:=|\s)\s*["'']([^"'']+)["'']')
             if ($m.Success) { return $m.Groups[1].Value.Trim() }
         }
@@ -152,7 +154,7 @@ function Resolve-WearMinSdk {
     $tomlPath = Join-Path $RootDir 'gradle\libs.versions.toml'
     $tomlVersionsText = ''
     if (Test-Path -LiteralPath $tomlPath -PathType Leaf) {
-        $tomlRaw = [IO.File]::ReadAllText($tomlPath)
+        $tomlRaw = Get-FileDoText -Path $tomlPath -PreserveEol
         $vm = [regex]::Match($tomlRaw, '(?ms)^\[versions\]\s*(.*?)(?=^\[|\z)')
         if ($vm.Success) {
             $tomlVersionsText = [regex]::Replace($vm.Groups[1].Value, '(?m)#.*$', '')
@@ -162,7 +164,7 @@ function Resolve-WearMinSdk {
     foreach ($gradleName in @('build.gradle.kts', 'build.gradle')) {
         $gp = Join-Path $ModuleDir $gradleName
         if (-not (Test-Path -LiteralPath $gp -PathType Leaf)) { continue }
-        $clean = Remove-CodeComments ([IO.File]::ReadAllText($gp))
+        $clean = Remove-CodeComments (Get-FileDoText -Path $gp -PreserveEol)
         $mInt = [regex]::Match($clean, '\bminSdk(?:Version)?\s*(?:=|\()?\s*(\d+)\b')
         if ($mInt.Success) {
             return @{ Value = [int]$mInt.Groups[1].Value; Source = $gradleName }
@@ -214,7 +216,7 @@ function Find-WearModules {
             $mp = Join-Path $ssDir 'AndroidManifest.xml'
             if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
             try {
-                [xml]$doc = [IO.File]::ReadAllText($mp)
+                [xml]$doc = Get-FileDoText -Path $mp -PreserveEol
             }
             catch {
                 throw "Malformed XML in manifest '$mp': $($_.Exception.Message)"
@@ -356,15 +358,15 @@ function Get-ModuleResources {
         $resDir = Join-Path $ssDir 'res'
         if (-not (Test-Path -LiteralPath $resDir -PathType Container)) { continue }
 
-        foreach ($sub in [System.IO.Directory]::EnumerateDirectories($resDir)) {
+        foreach ($sub in @(Get-FileDoChildDirectories -Path $resDir -IncludeHidden)) {
             $folderName = [System.IO.Path]::GetFileName($sub)
 
             if ($folderName -match '^values(?:-v(\d+))?$') {
                 $api = if ($Matches[1]) { [int]$Matches[1] } else { 0 }
                 if ($api -ge 31) { [void]$vApis.Add($api) }
 
-                foreach ($xmlFile in [System.IO.Directory]::EnumerateFiles($sub, '*.xml')) {
-                    $raw = [IO.File]::ReadAllText($xmlFile)
+                foreach ($xmlFile in @(Get-FileDoChildFiles -Path $sub -Filter '*.xml' -IncludeHidden)) {
+                    $raw = Get-FileDoText -Path $xmlFile.FullName -PreserveEol
                     if ($raw -notmatch '<(?:style|color|dimen)\b') { continue }
                     try {
                         [xml]$xdoc = $raw
@@ -422,7 +424,7 @@ function Get-ModuleResources {
             }
             elseif ($folderName -match '^drawable(?:-[a-zA-Z0-9]+)*?(?:-v(\d+))?$') {
                 $dApi = if ($Matches[1]) { [int]$Matches[1] } else { 0 }
-                foreach ($f in [System.IO.Directory]::EnumerateFiles($sub)) {
+                foreach ($f in @(Get-FileDoChildFiles -Path $sub -IncludeHidden | ForEach-Object FullName)) {
                     $base = [System.IO.Path]::GetFileNameWithoutExtension($f)
                     $ext = [System.IO.Path]::GetExtension($f).ToLowerInvariant()
                     if ($base -match '\.9$') { $base = $base.Substring(0, $base.Length - 2) }
@@ -668,7 +670,7 @@ function Inspect-Drawable {
         }
 
         try {
-            [xml]$xdoc = [IO.File]::ReadAllText($chosen.Path)
+            [xml]$xdoc = Get-FileDoText -Path $chosen.Path -PreserveEol
         }
         catch {
             throw "Malformed XML in drawable '$($chosen.Rel)': $($_.Exception.Message)"
@@ -806,9 +808,9 @@ function Find-ActivitySourceFile {
         foreach ($langDir in @('kotlin', 'java')) {
             $base = Join-Path $ssDir $langDir
             if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
-            foreach ($f in [System.IO.Directory]::EnumerateFiles($base, '*.*', [System.IO.SearchOption]::AllDirectories)) {
+            foreach ($f in @(Get-FileDoChildFiles -Path $base -Recurse -IncludeHidden | ForEach-Object FullName)) {
                 if ($f -notmatch '\.(?:kt|java)$') { continue }
-                $txt = [IO.File]::ReadAllText($f)
+                $txt = Get-FileDoText -Path $f -PreserveEol
                 if ($txt -match "\bclass\s+$([regex]::Escape($simpleName))\b") { return $f }
             }
         }
@@ -887,7 +889,7 @@ function Test-ActivityPreSuperTheme {
         }
     }
     $relFile = [IO.Path]::GetRelativePath($RootDir, $srcFile) -replace '\\', '/'
-    $clean = Remove-CodeComments ([IO.File]::ReadAllText($srcFile))
+    $clean = Remove-CodeComments (Get-FileDoText -Path $srcFile -PreserveEol)
     $body = Get-OnCreateBody -CleanCode $clean
     if ($null -eq $body) {
         return [pscustomobject]@{

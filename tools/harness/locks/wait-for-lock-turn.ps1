@@ -248,7 +248,7 @@ while ($true) {
 
     if ((Get-Date) -ge $deadline) {
         foreach ($domain in $domains) {
-            Remove-Item -LiteralPath $tickets[$domain].path -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $tickets[$domain].path -Permanent -NoUndo -IgnoreErrors
         }
         Write-Error "wait-for-lock-turn: still not this session's turn for $Name after ${WaitTimeoutSeconds}s - giving up, ticket removed." -ErrorAction Continue
         $timeoutDetail = if ($lockBusy) { "$busyDomain lock held" } else { $turn.Reason }

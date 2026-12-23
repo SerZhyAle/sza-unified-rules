@@ -15,6 +15,9 @@
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 function Test-ReleaseReadyStatus {
     # Ready = the ticket's code is done as far as this release is concerned. Implemented and
     # Verified are self-evident; BlockNeedUserTest counts too, because some flows are very hard
@@ -36,7 +39,7 @@ function Get-SpecHeaderStatus {
     # (TASK-FLOW rule 4); this reads it only to report where the two differ.
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string[]] $Vocabulary)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    $match = [regex]::Match([IO.File]::ReadAllText($Path), '(?m)^\*\*Status:\*\*\s*(?<status>[^\r\n]+)')
+    $match = [regex]::Match((Get-FileDoText -Path $Path), '(?m)^\*\*Status:\*\*\s*(?<status>[^\r\n]+)')
     if (-not $match.Success) { return $null }
     $raw = $match.Groups['status'].Value.Trim()
     foreach ($word in @($Vocabulary | Sort-Object -Property Length -Descending)) {
@@ -91,7 +94,7 @@ function Get-TacticalPhaseCounter {
     $index = Join-Path $folder 'INDEX.md'
     if (-not (Test-Path -LiteralPath $index)) { return $null }
 
-    $text = Get-Content -LiteralPath $index -Raw -ErrorAction SilentlyContinue
+    $text = try { Get-FileDoText -Path $index } catch { '' }
     if (-not $text) { return $null }
 
     $m = [regex]::Match($text, '(?m)^\*\*Phases:\*\*\s*(\d+)\s*/\s*(\d+)\s*done')

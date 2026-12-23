@@ -148,7 +148,7 @@ function Get-ActiveTicketLeases {
         if (-not (Test-Path -LiteralPath $fixturePath)) {
             throw "Ticket lease fixture not found: $fixturePath"
         }
-        $raw = Get-Content -LiteralPath $fixturePath -Raw -Encoding utf8
+        $raw = Get-FileDoText -Path $fixturePath
         if (-not $raw) { return @() }
         return @($raw | ConvertFrom-Json)
     }
@@ -170,13 +170,12 @@ switch ($PSCmdlet.ParameterSetName) {
         Enter-CatalogLock
         try {
             if (Test-Path -LiteralPath $queuePath) {
-                $before = [System.IO.File]::ReadAllText($queuePath, [System.Text.Encoding]::UTF8)
+                $before = Get-FileDoText -Path $queuePath -PreserveEol
                 $lines = Read-ReleaseQueue
                 $after = Format-ReleaseFilePayload -Lines $lines -RefreshLeases
                 if ($after -cne $before) {
                     $tmp = "$queuePath.tmp"
-                    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-                    [System.IO.File]::WriteAllText($tmp, $after, $utf8NoBom)
+                    Set-FileDoText -Path $tmp -Content $after -Replace
                     Move-ReplaceFile -Source $tmp -Destination $queuePath
                     $changed = $true
                 }

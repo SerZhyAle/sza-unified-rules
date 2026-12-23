@@ -17,6 +17,8 @@
 #       the counts for `wait.enter` `why`: why each repository offered nothing, plus the tickets held back (dropped,
 #       waiting on a blocker in another repository, a token, the owner's session, or the retry bound of offer-limit.ps1).
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 function Get-PqFileStamp([string]$Path) {
     try {
         $fi = [IO.FileInfo]::new($Path)
@@ -29,7 +31,7 @@ function Get-PqFileStamp([string]$Path) {
 function Get-PqDirNamesStamp([string]$Dir, [string]$Filter = '*') {
     try {
         if (-not $Dir -or -not [IO.Directory]::Exists($Dir)) { return '-' }
-        $names = @([IO.Directory]::GetFiles($Dir, $Filter) | ForEach-Object { [IO.Path]::GetFileName($_) })
+        $names = @(Get-FileDoChildFiles -Path $Dir -Filter $Filter -IncludeHidden | ForEach-Object Name)
         [Array]::Sort($names, [StringComparer]::Ordinal)
         return ($names -join ',')
     }

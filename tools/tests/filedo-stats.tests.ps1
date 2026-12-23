@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Verifies:
-      1. Resolve-FileDoStatsLogPath overrides (0/off/none/false, explicit path, SZA_PORTFOLIO_ROOT).
+      1. Resolve-SzaFileDoStatsLogPath overrides (0/off/none/false, explicit path, SZA_PORTFOLIO_ROOT).
       2. report on a missing stats log exits 0 with 0 rows.
       3. report on synthetic JSONL aggregates counts, medians, p95, errors, fallback reasons,
          skipped malformed lines, and -Repo/-Step filters.
@@ -50,17 +50,17 @@ try {
 
     # 1. Path resolution overrides
     $env:FILEDO_CLI_STATS_LOG = 'off'
-    Check 'Resolve-FileDoStatsLogPath honors off' ((Resolve-FileDoStatsLogPath) -eq '')
+    Check 'Resolve-SzaFileDoStatsLogPath honors off' ((Resolve-SzaFileDoStatsLogPath) -eq '')
     $env:FILEDO_CLI_STATS_LOG = '0'
-    Check 'Resolve-FileDoStatsLogPath honors 0' ((Resolve-FileDoStatsLogPath) -eq '')
+    Check 'Resolve-SzaFileDoStatsLogPath honors 0' ((Resolve-SzaFileDoStatsLogPath) -eq '')
     $explicit = Join-Path $scratch 'explicit.jsonl'
     $env:FILEDO_CLI_STATS_LOG = $explicit
-    Check 'Resolve-FileDoStatsLogPath honors explicit path' ((Resolve-FileDoStatsLogPath) -eq $explicit)
+    Check 'Resolve-SzaFileDoStatsLogPath honors explicit path' ((Resolve-SzaFileDoStatsLogPath) -eq $explicit)
     Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue
     $fakePq = Join-Path $scratch 'pq'
     [void][IO.Directory]::CreateDirectory($fakePq)
     $env:SZA_PORTFOLIO_ROOT = $fakePq
-    Check 'Resolve-FileDoStatsLogPath defaults under SZA_PORTFOLIO_ROOT' ((Resolve-FileDoStatsLogPath) -eq (Join-Path $fakePq 'filedo-stats.jsonl'))
+    Check 'Resolve-SzaFileDoStatsLogPath defaults under SZA_PORTFOLIO_ROOT' ((Resolve-SzaFileDoStatsLogPath) -eq (Join-Path $fakePq 'filedo-stats.jsonl'))
     $env:FILEDO_CLI_STATS_LOG = '0'
 
     # 2. Missing log -> exit 0, 0 rows
@@ -143,7 +143,7 @@ try {
     if ($null -ne $savedStats) { $env:FILEDO_CLI_STATS_LOG = $savedStats } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
     if ($null -ne $savedPortfolio) { $env:SZA_PORTFOLIO_ROOT = $savedPortfolio } else { Remove-Item Env:SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue }
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
-    Reset-FileDoCliCache
+    Reset-SzaFileDoCliCache
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

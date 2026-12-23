@@ -12,6 +12,9 @@
 #>
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 . (Join-Path $PSScriptRoot '..\releases\_lib.ps1')
 . (Join-Path $PSScriptRoot '..\releases\_probes.ps1')
 
@@ -606,7 +609,7 @@ function Invoke-ExtBlockProbe {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
                     -Reason "stub file '$stubFile' does not exist")
         }
-        $stubMap = ConvertFrom-RlJson (Get-Content -LiteralPath $stubFile -Raw -Encoding utf8)
+        $stubMap = ConvertFrom-RlJson (Get-FileDoText -Path $stubFile)
         $stub = Get-ExtProp $stubMap ([string]$Target.key)
         if ($null -eq $stub) {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
@@ -730,10 +733,9 @@ function Add-ExtBlockSpecNote {
         catch [Threading.AbandonedMutexException] { $acquired = $true }
         if (-not $acquired) { throw "Timed out waiting to write external block note to $File." }
 
-        $rawBytes = [IO.File]::ReadAllBytes($full)
-        $bom = $rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF
-        $off = if ($bom) { 3 } else { 0 }
-        $text = [Text.UTF8Encoding]::new($false).GetString($rawBytes, $off, $rawBytes.Length - $off)
+        $exact = Get-FileDoTextExact -Path $full
+        $bom = [bool]$exact.HasBom
+        $text = [string]$exact.Text
         $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
 
         $lines = [System.Collections.Generic.List[string]]::new([string[]]($text -split '\r?\n'))
@@ -776,9 +778,13 @@ function Add-ExtBlockSpecNote {
         }
 
         $newText = ($lines.ToArray() -join $nl)
-        $outBytes = [Text.UTF8Encoding]::new($bom).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($newText)
         $tmp = "$full.extblocks.tmp"
-        [IO.File]::WriteAllBytes($tmp, [byte[]]$outBytes)
+        if ($bom) {
+            $outBytes = [Text.UTF8Encoding]::new($true).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($newText)
+            [IO.File]::WriteAllBytes($tmp, [byte[]]$outBytes)
+        } else {
+            Set-FileDoText -Path $tmp -Content $newText -Replace
+        }
         if (Test-SzaFunction Move-ReplaceFile) {
             Move-ReplaceFile -Source $tmp -Destination $full
         } else {

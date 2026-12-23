@@ -50,13 +50,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'harness\locks\agent-identity.ps1')
+. (Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1')
 
 $LockPath = [IO.Path]::GetFullPath($LockPath)
 $me = Get-AgentIdentity
 
 function Read-Holder {
     if (-not (Test-Path -LiteralPath $LockPath)) { return $null }
-    try { return Get-Content -LiteralPath $LockPath -Raw | ConvertFrom-Json } catch { return $null }
+    try { return (Get-FileDoText -Path $LockPath -PreserveEol | ConvertFrom-Json) } catch { return $null }
 }
 
 function ConvertTo-DateTimeOffset {
@@ -90,7 +91,7 @@ function Get-TicketLeaseState([string]$TicketId) {
     }
     for ($attempt = 0; $attempt -lt 2; $attempt++) {
         try {
-            $obj = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $obj = Get-FileDoText -Path $path -PreserveEol -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
             if ($null -ne $obj) {
                 return [pscustomobject]@{ State = 'Present'; Lease = $obj }
             }
@@ -199,7 +200,7 @@ if ($Release) {
         Write-Error "not yours to release: $(Format-Holder $holder)" -ErrorAction Continue
         exit 2
     }
-    Remove-Item -LiteralPath $LockPath -Force
+    Remove-FileDoItem -Path $LockPath -Permanent -NoUndo
     "released ($($holder.ticket))"
     exit 0
 }
@@ -210,7 +211,7 @@ if ($null -ne $holder) {
         if ([string]$holder.owner -ceq $me.id) { "already yours: $(Format-Holder $holder)"; exit 0 }
         "busy: $(Format-Holder $holder)"; exit 4
     }
-    Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
+    Remove-FileDoItem -Path $LockPath -Permanent -NoUndo -IgnoreErrors
 }
 
 $record = [ordered]@{
@@ -232,7 +233,7 @@ if ($null -ne $acquireLease) {
 $record = $record | ConvertTo-Json -Compress
 
 $dir = Split-Path -Parent $LockPath
-if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
 try {
     # CreateNew is the atomic step: of two sessions racing past the check above, exactly one creates the file.
     $stream = [IO.File]::Open($LockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)

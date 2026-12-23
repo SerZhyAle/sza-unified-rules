@@ -47,6 +47,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 $limitPattern = '(?i)budget exhausted|billing_|payment required|\b402\b|\b429\b|rate limit|usage limit|check your subscription|quota'
@@ -57,8 +58,8 @@ function Find-VibeAcp {
     $found = foreach ($root in @('.vscode', '.vscode-insiders')) {
         $ext = Join-Path $HOME "$root\extensions"
         if (Test-Path -LiteralPath $ext) {
-            Get-ChildItem -LiteralPath $ext -Directory -Filter 'mistralai.mistral-vibe-code-*' |
-                ForEach-Object { Join-Path $_.FullName 'bin\vibe-acp.exe' } | Where-Object { Test-Path -LiteralPath $_ } |
+            Get-FileDoChildDirectories -Path $ext -Filter 'mistralai.mistral-vibe-code-*' |
+                ForEach-Object { Join-Path $_ 'bin\vibe-acp.exe' } | Where-Object { Test-Path -LiteralPath $_ } |
                 Get-Item
         }
     }
@@ -255,6 +256,8 @@ function Invoke-Acp([string]$Method, $Params) {
 $exit = 0
 try {
     $null = Invoke-Acp 'initialize' @{ protocolVersion = 1; clientCapabilities = @{ fs = @{ readTextFile = $false; writeTextFile = $false }; terminal = $false } }
+    # ACP session/new mcpServers is additive in Mistral Vibe (its own VS Code extension sends []): user-configured
+    # [[mcp_servers]] in ~/.vibe/config.toml (including filedo) still load (verified via /mcp in CANONR-0762).
     $session = Invoke-Acp 'session/new' @{ cwd = $cwd; mcpServers = @() }
     $sid = [string]$session.sessionId
     $script:sessionId = $sid

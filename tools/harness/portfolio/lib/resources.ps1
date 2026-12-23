@@ -41,6 +41,9 @@
 #   and its own token are one emulator. `build` and `device` read no lease.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-FileDoTextLines)) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 $script:PqVerifyLevels = @('edit', 'build', 'emulator', 'device', 'stage')
 
 function Test-PqTicketIsRelease {
@@ -73,7 +76,7 @@ function Get-PqTicketVerify {
         if ($file) {
             $spec = Resolve-PqRepoPathValue $snap.root $file
             if ([IO.File]::Exists($spec)) {
-                $headerLines = @(Get-Content -LiteralPath $spec -TotalCount 40 -Encoding UTF8)
+                $headerLines = @(Get-FileDoTextLines -Path $spec -Head 40)
                 foreach ($line in $headerLines) {
                     if ($line -match '^\*\*Verify:\*\*\s*([A-Za-z]+)') {
                         $level = $Matches[1].ToLowerInvariant()
@@ -109,7 +112,7 @@ function Get-PqDeviceLeases {
     param([switch]$EmulatorOnly, [int]$TimeoutSeconds = 20)
     try {
         $dir = Get-PqDeviceLeaseDir
-        if (-not [IO.Directory]::Exists($dir) -or [IO.Directory]::GetFiles($dir, '*.json').Count -eq 0) {
+        if (-not [IO.Directory]::Exists($dir) -or @(Get-FileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden).Count -eq 0) {
             return @{ ok = $true; why = $null; leases = @() }
         }
         $tool = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\devices\device-lease.ps1'))
@@ -150,12 +153,12 @@ function Get-PqResourceHeld {
     $live = [Collections.Generic.List[object]]::new()
     $stale = [Collections.Generic.List[string]]::new()
     if ([IO.Directory]::Exists($dir)) {
-        foreach ($f in [IO.Directory]::GetFiles($dir, '*.json')) {
+        foreach ($f in @(Get-FileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $s = Read-PqState $f
             $alive = ($null -ne $s) -and (Test-PqProcessAlive ([int](Get-PqValue $s 'pid' 0)) (Get-PqValue $s 'procStart'))
             if ($alive) { $live.Add($s); continue }
             if ($ClearStale) {
-                Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $f -Permanent -NoUndo -IgnoreErrors
                 $stale.Add([IO.Path]::GetFileNameWithoutExtension($f))
             }
             elseif ($null -ne $s) { $live.Add($s) }
@@ -214,7 +217,7 @@ function Request-PqResources {
             foreach ($t in $tokens) {
                 $file = Get-PqPath -Kind resourceToken -Token $t -Repo $resourceRepo -Id $resourceId
                 $dir = Split-Path -Parent $file
-                if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+                New-FileDoDirectory -Path $dir -Permanent
                 $obj = [ordered]@{
                     token = $t; repo = $resourceRepo; id = $resourceId; pid = $PID; procStart = $startedAt; pass = $resourcePass
                     at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
@@ -254,7 +257,7 @@ function Remove-PqResources {
                 $file = Get-PqPath -Kind resourceToken -Token $t -Repo $RepoKey -Id $TicketId
                 $state = Read-PqState $file
                 if ($null -ne $state -and [int](Get-PqValue $state 'pid' 0) -eq $PID -and (Test-PqProcessAlive $PID (Get-PqValue $state 'procStart'))) {
-                    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+                    Remove-FileDoItem -Path $file -Permanent -NoUndo -IgnoreErrors
                     $released.Add($t)
                 }
             }

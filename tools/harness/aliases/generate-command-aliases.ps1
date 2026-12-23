@@ -135,7 +135,6 @@ foreach ($row in $aliasTable) {
     }
 }
 
-$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $written = 0
 $drift = @()
 
@@ -143,7 +142,7 @@ foreach ($alias in ($expected.Keys | Sort-Object)) {
     $path = Join-Path $commandsDir "$alias.md"
     $body = $expected[$alias]
     $current = if (Test-Path -LiteralPath $path) {
-        [System.IO.File]::ReadAllText($path, $utf8NoBom)
+        Get-FileDoText -Path $path -PreserveEol
     } else { $null }
 
     if ($current -eq $body) { continue }
@@ -153,17 +152,17 @@ foreach ($alias in ($expected.Keys | Sort-Object)) {
         continue
     }
 
-    [System.IO.File]::WriteAllText($path, $body, $utf8NoBom)
+    Set-FileDoText -Path $path -Content $body -Replace
     $written++
     Write-Host "wrote $(Get-SzaPath 'commandsDir' -Relative)/$alias.md -> /$($ownerOf[$alias])"
 }
 
 # Generated files carry alias_of:; anything else in the directory is hand-written and off limits.
 $orphans = @()
-foreach ($file in Get-ChildItem -LiteralPath $commandsDir -Filter '*.md' -File) {
+foreach ($file in @(Get-FileDoChildFiles -Path $commandsDir -Filter '*.md')) {
     $name = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)
     if ($expected.ContainsKey($name)) { continue }
-    $head = Get-Content -LiteralPath $file.FullName -TotalCount 12 -Encoding utf8
+    $head = @(Get-FileDoTextLines -Path $file.FullName -Head 12)
     if ($head -match '^\s*alias_of:\s*\S') { $orphans += $name }
 }
 

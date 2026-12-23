@@ -357,6 +357,37 @@ try {
         Assert-That ($a.args -match '--model sonnet --effort xhigh') "the permanent routing changed with the trial: $($a.args)"
     }
 
+    Test-Case 'trial on (CANONR-0762): filedo mcp is added when filedo is on PATH and omitted when absent' {
+        $fakeFileDoDir = Join-Path $scratch 'fake-filedo-bin'
+        New-Item -ItemType Directory -Force -Path $fakeFileDoDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $fakeFileDoDir 'filedo.cmd') -Value "@echo off`r`nexit /b 0`r`n" -Encoding ascii
+        $pWith = New-TestProject 'p-trial-filedo-on'
+        $idWith = Add-Ticket $pWith 'task-trial-filedo-on'
+        Remove-ComplexityLine $pWith $idWith
+        $pathWith = "$fakeFileDoDir$([IO.Path]::PathSeparator)$env:PATH"
+        $rWith = Invoke-Runner $pWith @($idWith) @('-ModelPolicy', 'shape') @{ SZA_PQ_TRIAL_CONTEXT = '1'; PATH = $pathWith }
+        Assert-That ($rWith.code -eq 0) "runner with filedo exited $($rWith.code): $($rWith.output)"
+        $aWith = Get-ChildArgs $pWith $idWith
+        $filedoMcp = Join-Path $pWith ("temp/spec-queue/{0}.filedo-mcp.json" -f $idWith)
+        Assert-That ($aWith.args -match ('--mcp-config ' + [regex]::Escape($filedoMcp))) "filedo MCP config was not passed: $($aWith.args)"
+        Assert-That (Test-Path -LiteralPath $filedoMcp -PathType Leaf) "filedo MCP config not on disk: $filedoMcp"
+        $mcpDoc = Get-Content -LiteralPath $filedoMcp -Raw | ConvertFrom-Json
+        Assert-That ($mcpDoc.mcpServers.filedo.command -ceq 'filedo' -and (@($mcpDoc.mcpServers.filedo.args) -join ',') -ceq 'mcp') 'filedo MCP config contents mismatch'
+
+        $pWithout = New-TestProject 'p-trial-filedo-off'
+        $idWithout = Add-Ticket $pWithout 'task-trial-filedo-off'
+        Remove-ComplexityLine $pWithout $idWithout
+        $pathWithout = @(($env:PATH -split [IO.Path]::PathSeparator) | Where-Object {
+            $d = $_.Trim().Trim('"')
+            $d -and -not (Test-Path -LiteralPath (Join-Path $d 'filedo.exe')) -and -not (Test-Path -LiteralPath (Join-Path $d 'filedo.cmd')) -and -not (Test-Path -LiteralPath (Join-Path $d 'filedo.bat'))
+        }) -join [IO.Path]::PathSeparator
+        $rWithout = Invoke-Runner $pWithout @($idWithout) @('-ModelPolicy', 'shape') @{ SZA_PQ_TRIAL_CONTEXT = '1'; PATH = $pathWithout }
+        Assert-That ($rWithout.code -eq 0) "runner without filedo exited $($rWithout.code): $($rWithout.output)"
+        $aWithout = Get-ChildArgs $pWithout $idWithout
+        Assert-That ($aWithout.args -match '--strict-mcp-config') "no --strict-mcp-config without filedo: $($aWithout.args)"
+        Assert-That ($aWithout.args -notmatch '--mcp-config') "unexpected --mcp-config without filedo or .mcp.json: $($aWithout.args)"
+    }
+
     Test-Case 'trial off: the launch carries none of the three controls' {
         $p = New-TestProject 'p-trial-off'
         $id = Add-Ticket $p 'task-notrial'

@@ -3,6 +3,10 @@
 # Read by check-release-note.ps1 (the closing gate), release-notes.ps1 (the collector) and spec-preamble.ps1.
 # Dot-source after _profile.ps1; defines functions only and writes nothing.
 
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 $script:ReleaseNoteHeadingPattern = '^(?:\d+\.[ \t]*)?Release note\b'
 $script:ReleaseNoteFields = @('Surfaces', 'For the user', 'How it works', 'Limits', 'Now false', 'Picture')
 
@@ -105,10 +109,10 @@ function Get-ReleaseNoteChangedFiles {
 
     $dir = Join-Path (Get-SzaPath 'tempDir') $Id
     if (Test-Path -LiteralPath $dir -PathType Container) {
-        foreach ($pass in @(Get-ChildItem -LiteralPath $dir -Directory -Filter 'pass-*')) {
-            $result = Join-Path $pass.FullName 'result.json'
+        foreach ($pass in @(Get-FileDoChildDirectories -Path $dir -Filter 'pass-*')) {
+            $result = Join-Path $pass 'result.json'
             if (-not (Test-Path -LiteralPath $result -PathType Leaf)) { continue }
-            try { $json = Get-Content -LiteralPath $result -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+            try { $json = Get-FileDoText -Path $result | ConvertFrom-Json } catch { continue }
             if (-not $json -or -not $json.PSObject.Properties['files']) { continue }
             foreach ($f in @($json.files)) {
                 $rel = ConvertTo-ReleaseNoteRelativePath -Path ([string]$f) -Root $Root

@@ -636,7 +636,7 @@ Public Class FormProviderRoutes
         lblMsg.Text = "Writing the routes.."
         btnApply.Enabled = False
         Try
-            System.IO.File.WriteAllText(file, BuildSettingsJson(), New UTF8Encoding(False))
+            FileDoCli.WriteAllText(file, BuildSettingsJson(), replace:=True)
             Dim res = Await PqCli.RunSilentAsync("agents", "-Apply", file)
             If IsDisposed Then Return
             If res.Success Then
@@ -653,7 +653,7 @@ Public Class FormProviderRoutes
             btnApply.Enabled = True
         Finally
             Try
-                If System.IO.File.Exists(file) Then System.IO.File.Delete(file)
+                If System.IO.File.Exists(file) Then FileDoCli.DeletePath(file, permanent:=True, noUndo:=True, ignoreErrors:=True)
             Catch
             End Try
         End Try

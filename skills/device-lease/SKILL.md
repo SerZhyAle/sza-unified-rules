@@ -47,8 +47,7 @@ UI/share/service, restarting an exchange server, or opening/navigating a shared 
 | named nodes from a local node map (`nodes.json`) | `-Verb Claim -NodeMap "<lab>\nodes.json" -Node <id1>,<id2> [-Id browser:<name>] -Reason "<scenario>"` |
 
 The key of an emulator is `avd:<name>`, claimed **before** the process starts: its serial is a port and the port moves, and
-the AVD name is what stays. Start the emulator only after the claim, keep the PID from the start call, stop that one and no
-other. When `-NodeMap` and `-Node` are passed, each node resolves `leaseKey` (if present), else `avd:<avd>`, else
+the AVD name is what stays. Start the emulator only after the claim. When `-NodeMap` and `-Node` are passed, each node resolves `leaseKey` (if present), else `avd:<avd>`, else
 `adbSerial`, else `browser:<id>` (when `kind` is `browser`), else `node:<id>`; unresolved `<..>` placeholders are refused
 with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A key is a plain name (letters, digits, `.` `_` `:` `-`); nothing here talks to adb or SSH.
 
@@ -75,7 +74,13 @@ what is left behind into the ticket. Then, on the success path and on the failur
 pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Release -All
 ```
 
-`-All` gives back every lease of this session and holder and no other. Release at the end of the scenario, not at the end of the
+`-All` gives back every lease of this session and holder and no other. Before a lease goes, the tool gives this PC's
+memory back: it shuts down the emulator (`avd:`, `emulator-`) and saves the stage VM (a `node:` key with a `vm` in
+`stage.json`), whose session resumes at the next start. Read its `device-rest:` line; `left running` with an error is
+yours to finish (`adb -s <serial> emu kill`). `-KeepRunning` only when the owner is using the target or another session
+takes it next. `-Verb Rest [-Id <key>]` does the same for a target nobody holds; without `-Id`, for every stage VM.
+
+Release at the end of the scenario, not at the end of the
 task: the research, the spec and the gates need no target, and everyone behind you waits for as long as you hold it.
 
 ## Subagents

@@ -75,14 +75,15 @@ Releases tab read every registered repository's ledger.
 browser profile (canon [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §4, skill `device-lease`). Two sessions share one adb
 server, the same devices, test hosts and lab browser profiles whatever project each works in, so the lease store is
 `<portfolio root>\devices` (`SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`), outside every repository: a lease kept
-under one repository's `temp/` is invisible to the project that collides with it. The key is a plain name and nothing there
-talks to adb or SSH - an adb serial, `avd:<name>` for an emulator, `node:<id>` for a PC/host, or `browser:<name>` for a browser
+under one repository's `temp/` is invisible to the project that collides with it. The key is a plain name - an adb serial, `avd:<name>` for an emulator, `node:<id>` for a PC/host, or `browser:<name>` for a browser
 profile; `-NodeMap <path> -Node <id,...>` resolves named nodes from a local node map (`leaseKey`, `avd`, `adbSerial`, `browser`,
 or `node:<id>`). Verbs `Claim` (all keys or none; `-Any` takes the first free one), `Release` (owner-checked; `-All` gives back
-the session's own), `List`, `Status` (both filter when `-Id`/`-Node` is passed), `Sweep`; exit 0 done, 1 error, 3 claim lost, 4
+the session's own), `List`, `Status` (both filter when `-Id`/`-Node` is passed), `Sweep`, `Rest`; exit 0 done, 1 error, 3 claim lost, 4
 release refused. An optional `-Holder <label>` (else `SZA_DEVICE_HOLDER`) splits one session: ownership is (session, holder),
 so subagents with distinct labels neither share a claim nor release each other's. There is no queue: a lost claim means a different target or a deferred stage. Ownership and liveness come from
 `locks/agent-lock.ps1` (the `Device` timings), so a lease is judged by its session, never by the clock alone.
+`Release` first gives this PC's memory back (`devices/_device-rest.ps1`): it shuts the emulator down and saves the stage VM
+named by `vm` in `stage.json`, unless `-KeepRunning`; `Rest` does it for a target nobody holds.
 `pwsh -NoProfile -File tools/tests/device-lease.tests.ps1` checks it over a throwaway portfolio root. The portfolio queue
 reads the leases (TASK-FLOW 0.41): an `emulator` ticket is not started while a live emulator lease (`avd:`/`emulator-`) is held,
 and `pq status` lists all live leases; `tools/tests/portfolio-device-leases.tests.ps1` checks that side.
@@ -245,7 +246,8 @@ skill `windows-stage`). The machine is named outside every repository, in `<port
 files over SSH as files (never an encoded command line), starts the command in the signed-in console session through a
 scheduled task, pulls the outputs back and takes the stage lease from `devices/device-lease.ps1` for the call. Verbs:
 `check`, `up`, `setup`, `run`, `shot`, `release`; `-Help` carries the parameters and exit codes. `setup -Scale` sets
-the display scale (the stage reboots), and with `vm` in `stage.json` a stage that is off is started by the tool.
+the display scale (the stage reboots), and with `vm` in `stage.json` a stage that is off is started by the tool
+and saved again when its lease ends (`-Hold` keeps it awake between calls, `-KeepRunning` after them).
 Fast stubbed suite:
 `pwsh -NoProfile -File tools/tests/windows-stage.tests.ps1`.
 

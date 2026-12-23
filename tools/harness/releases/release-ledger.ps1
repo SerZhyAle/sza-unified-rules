@@ -140,7 +140,7 @@ function ConvertTo-RlPublicState($S) {
 function Get-RlStampChannels {
     $stampPath = Join-Path $root '.sza-canon.json'
     if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { return @() }
-    try { $s = ConvertFrom-RlJson (Get-Content -LiteralPath $stampPath -Raw -Encoding utf8) } catch { return @() }
+    try { $s = ConvertFrom-RlJson (Get-FileDoText -Path $stampPath) } catch { return @() }
     return [string[]]@(@(Get-RlProp $s 'channels') | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
 }
 
@@ -148,7 +148,7 @@ function Find-RlWingetId {
     foreach ($folder in 'winget', 'publishing/winget', 'packaging/winget') {
         $p = Join-Path $root $folder
         if (-not (Test-Path -LiteralPath $p -PathType Container)) { continue }
-        foreach ($f in Get-ChildItem -LiteralPath $p -Recurse -File -Filter '*.yaml' -ErrorAction SilentlyContinue | Select-Object -First 40) {
+        foreach ($f in @(Get-FileDoChildFiles -Path $p -Filter '*.yaml' -Recurse | Select-Object -First 40)) {
             $m = Select-String -LiteralPath $f.FullName -Pattern '^\s*PackageIdentifier:\s*([\w.\-]+)' | Select-Object -First 1
             if ($m) { return $m.Matches[0].Groups[1].Value }
         }
@@ -194,7 +194,7 @@ if ($Verb -ceq 'init') {
     }
     if ($DryRun) { $doc | ConvertTo-Json -Depth 10; exit 0 }
     try {
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-FileDoDirectory -Path $dir -Permanent }
         Write-RlText -Path $files.Channels -Text (($doc | ConvertTo-Json -Depth 10) + "`n")
     } catch { Stop-Rl 1 "channels.json was not written: $($_.Exception.Message)" }
     Write-RlRenderOrStop

@@ -45,11 +45,18 @@ function Get-HarnessRoots {
     if (-not $home_) { return }
     $cache = Join-Path $home_ '.claude/plugins/cache/sza-unified-rules/sza'
     if (Test-Path -LiteralPath $cache) {
-        Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue |
+        $fileDoLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+        $cacheDirs = if (Test-Path -LiteralPath $fileDoLib -PathType Leaf) {
+            . $fileDoLib
+            @(Get-FileDoChildDirectories -Path $cache)
+        } else {
+            @(Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        }
+        $cacheDirs |
             ForEach-Object {
                 $v = $null
-                $isVersion = [version]::TryParse($_.Name, [ref]$v)
-                [pscustomobject]@{ Dir = $_.FullName; IsVersion = $isVersion; Version = $v }
+                $isVersion = [version]::TryParse([IO.Path]::GetFileName($_), [ref]$v)
+                [pscustomobject]@{ Dir = $_; IsVersion = $isVersion; Version = $v }
             } |
             Sort-Object -Property @{ Expression = 'IsVersion'; Descending = $true },
                                   @{ Expression = 'Version'; Descending = $true } |

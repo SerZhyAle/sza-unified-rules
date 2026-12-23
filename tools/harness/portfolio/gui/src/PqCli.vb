@@ -278,7 +278,7 @@ Public Class PqCli
     Public Shared Async Function DraftSpecAsync(projectKey As String, slug As String, textContent As String, complexity As String, pin As Boolean, Optional attachments As IEnumerable(Of String) = Nothing, Optional allowClosedDuplicate As Boolean = False) As Task(Of CliResult)
         ' The owner's words go through a file: spec-draft keeps them byte for byte, so no BOM is added.
         Dim tempFile = Path.Combine(Path.GetTempPath(), $"pq_spec_{Guid.NewGuid():N}.txt")
-        File.WriteAllText(tempFile, textContent, New UTF8Encoding(False))
+        FileDoCli.WriteAllText(tempFile, textContent, replace:=True)
 
         Dim args As New List(Of String) From {"-Project", projectKey, "-Slug", slug, "-TextFile", tempFile}
         If Not String.IsNullOrWhiteSpace(complexity) Then
@@ -307,7 +307,7 @@ Public Class PqCli
             Return Await RunScriptSilentAsync(SpecDraftScriptPath, args.ToArray())
         Finally
             Try
-                File.Delete(tempFile)
+                FileDoCli.DeletePath(tempFile, permanent:=True, noUndo:=True, ignoreErrors:=True)
             Catch
             End Try
         End Try

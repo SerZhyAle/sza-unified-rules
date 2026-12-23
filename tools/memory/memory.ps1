@@ -62,7 +62,6 @@ param(
     [string]$Cwd
 )
 $ErrorActionPreference = 'Stop'
-$utf8 = New-Object System.Text.UTF8Encoding $false
 . (Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1')
 
 function Get-ClaudeHome {
@@ -75,7 +74,7 @@ function Get-MemoryRoot {
 }
 
 function Read-Memory([string]$file) {
-    $text = [IO.File]::ReadAllText($file, $utf8)
+    $text = Get-FileDoText -Path $file -PreserveEol
     $name = ''; $desc = ''; $type = ''; $scope = ''
     $m = [regex]::Match($text, '(?s)\A---\r?\n(.*?)\r?\n---')
     if ($m.Success) {
@@ -91,23 +90,23 @@ function Read-Memory([string]$file) {
 
 function Get-MemoryFiles([string]$dir) {
     if (-not (Test-Path -LiteralPath $dir)) { return @() }
-    @(Get-ChildItem -LiteralPath $dir -File -Filter '*.md' | Where-Object Name -ne 'MEMORY.md')
+    @(Get-FileDoChildFiles -Path $dir -Filter '*.md' | Where-Object Name -ne 'MEMORY.md')
 }
 
 function Get-AllFolders {
     $list = New-Object System.Collections.Generic.List[object]
     $projects = Join-Path (Get-ClaudeHome) 'projects'
     if (Test-Path -LiteralPath $projects) {
-        foreach ($p in Get-ChildItem -LiteralPath $projects -Directory) {
-            $m = Join-Path $p.FullName 'memory'
-            if ((Get-MemoryFiles $m).Count -gt 0) { $list.Add([pscustomobject]@{ Label = $p.Name; Dir = $m; Kind = 'project' }) }
+        foreach ($p in Get-FileDoChildDirectories -Path $projects) {
+            $m = Join-Path $p 'memory'
+            if ((Get-MemoryFiles $m).Count -gt 0) { $list.Add([pscustomobject]@{ Label = [IO.Path]::GetFileName($p); Dir = $m; Kind = 'project' }) }
         }
     }
     $root = Get-MemoryRoot
     if (Test-Path -LiteralPath $root) { $list.Add([pscustomobject]@{ Label = 'global'; Dir = $root; Kind = 'global' }) }
     $types = Join-Path $root 'types'
     if (Test-Path -LiteralPath $types) {
-        foreach ($t in Get-ChildItem -LiteralPath $types -Directory) { $list.Add([pscustomobject]@{ Label = "type:$($t.Name)"; Dir = $t.FullName; Kind = 'type' }) }
+        foreach ($t in Get-FileDoChildDirectories -Path $types) { $list.Add([pscustomobject]@{ Label = "type:$([IO.Path]::GetFileName($t))"; Dir = $t; Kind = 'type' }) }
     }
     $list
 }
@@ -168,13 +167,13 @@ function Find-WiderMatch([string]$file) {
 # Notes anywhere below a memory folder, state/ included; the indexes are not notes.
 function Get-NoteCount([string]$dir) {
     if (-not (Test-Path -LiteralPath $dir)) { return 0 }
-    @(Get-ChildItem -LiteralPath $dir -File -Filter '*.md' -Recurse | Where-Object Name -notin 'MEMORY.md', 'INDEX.md').Count
+    @(Get-FileDoChildFiles -Path $dir -Filter '*.md' -Recurse | Where-Object Name -notin 'MEMORY.md', 'INDEX.md').Count
 }
 
 # The working directory a transcript was recorded in - the project folder name cannot be turned back into a path.
 function Get-SessionDir($transcripts) {
     foreach ($t in $transcripts) {
-        foreach ($line in (Get-Content -LiteralPath $t.FullName -TotalCount 50 -Encoding utf8)) {
+        foreach ($line in (Get-FileDoTextLines -Path $t.FullName -Head 50)) {
             $m = [regex]::Match($line, '"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
             if ($m.Success) { return (ConvertFrom-Json $m.Groups[1].Value) }
         }
@@ -187,12 +186,13 @@ function Get-EmptyAdopters {
     if (-not (Test-Path -LiteralPath $projects)) { return }
     $since = (Get-Date).AddDays(-$ActiveDays)
     $repos = @{}
-    foreach ($p in Get-ChildItem -LiteralPath $projects -Directory) {
-        $recent = @(Get-ChildItem -LiteralPath $p.FullName -File -Filter '*.jsonl' | Where-Object LastWriteTime -ge $since | Sort-Object LastWriteTime -Descending)
-        $notes = Get-NoteCount (Join-Path $p.FullName 'memory')
+    foreach ($p in Get-FileDoChildDirectories -Path $projects) {
+        $transcripts = @(Get-FileDoChildFiles -Path $p -Filter '*.jsonl')
+        $recent = @($transcripts | Where-Object LastWriteTime -ge $since | Sort-Object LastWriteTime -Descending)
+        $notes = Get-NoteCount (Join-Path $p 'memory')
         if (-not $recent.Count -and -not $notes) { continue }
         # A folder with notes and no recent session still counts for its repository.
-        $all = if ($recent.Count) { $recent } else { @(Get-ChildItem -LiteralPath $p.FullName -File -Filter '*.jsonl' | Select-Object -First 3) }
+        $all = if ($recent.Count) { $recent } else { @($transcripts | Select-Object -First 3) }
         $sessionDir = Get-SessionDir ($all | Select-Object -First 3)
         if (-not $sessionDir) { continue }
         # A recorded directory on a drive that is gone must not end the report.
@@ -210,7 +210,7 @@ function Get-EmptyAdopters {
 function Get-IndexLines([string]$dir) {
     $idx = Join-Path $dir 'MEMORY.md'
     if (-not (Test-Path -LiteralPath $idx)) { return , @() }
-    , @([IO.File]::ReadAllLines($idx, $utf8))
+    , @(Get-FileDoTextLines -Path $idx)
 }
 
 function Get-LineTarget([string]$line) {
@@ -277,13 +277,13 @@ function Sync-Index([string]$dir) {
     }
     while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
     if ($files.Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $dir 'MEMORY.md'))) {
-        [IO.File]::WriteAllText((Join-Path $dir 'MEMORY.md'), (($out -join "`n") + "`n"), $utf8)
+        Set-FileDoText -Path (Join-Path $dir 'MEMORY.md') -Content (($out -join "`n") + "`n") -Replace
     }
     [pscustomobject]@{ Folder = $dir; Added = $added; Dropped = $dropped; Lines = $out.Count; Refused = $refused.ToArray() }
 }
 
 function Set-ScopeLine([string]$file, [string]$scope) {
-    $text = [IO.File]::ReadAllText($file, $utf8)
+    $text = Get-FileDoText -Path $file -PreserveEol
     $m = [regex]::Match($text, '(?s)\A---\r?\n(.*?)\r?\n---')
     if (-not $m.Success) { throw "no frontmatter in $file" }
     $front = $m.Groups[1].Value
@@ -291,7 +291,7 @@ function Set-ScopeLine([string]$file, [string]$scope) {
     elseif ($front -match '(?m)^metadata:\s*$') { $front = [regex]::Replace($front, '(?m)^metadata:\s*$', "metadata:`n  scope: $scope") }
     else { $front = $front + "`nmetadata:`n  scope: $scope" }
     $text = "---`n$front`n---" + $text.Substring($m.Length)
-    [IO.File]::WriteAllText($file, $text, $utf8)
+    Set-FileDoText -Path $file -Content $text -Replace
 }
 
 function Resolve-TargetDir([string]$scope) {
@@ -324,7 +324,7 @@ function Find-Stamp([string]$start) {
 }
 
 function Get-MatchingTypes([string]$stampFile) {
-    $stamp = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json
+    $stamp = Get-FileDoText -Path $stampFile -PreserveEol | ConvertFrom-Json
     $have = @{
         overlay  = @($stamp.overlay)
         channels = @($stamp.channels)
@@ -333,17 +333,17 @@ function Get-MatchingTypes([string]$stampFile) {
     }
     $types = Join-Path (Get-MemoryRoot) 'types'
     if (-not (Test-Path -LiteralPath $types)) { return @() }
-    foreach ($t in Get-ChildItem -LiteralPath $types -Directory | Sort-Object Name) {
-        $spec = Join-Path $t.FullName 'type.json'
+    foreach ($t in (Get-FileDoChildDirectories -Path $types | Sort-Object { [IO.Path]::GetFileName($_) })) {
+        $spec = Join-Path $t 'type.json'
         if (-not (Test-Path -LiteralPath $spec)) { continue }
-        $def = Get-Content -LiteralPath $spec -Raw | ConvertFrom-Json
+        $def = Get-FileDoText -Path $spec -PreserveEol | ConvertFrom-Json
         $hit = $false
         foreach ($key in 'overlay', 'channels', 'site', 'role') {
             # An absent key reads as $null on both sides, and @($null) contains $null.
             $want = @($def.match.$key | Where-Object { $_ })
             if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
         }
-        if ($hit) { [pscustomobject]@{ Tag = $t.Name; Title = $def.title; Dir = $t.FullName } }
+        if ($hit) { [pscustomobject]@{ Tag = [IO.Path]::GetFileName($t); Title = $def.title; Dir = $t } }
     }
 }
 
@@ -390,7 +390,7 @@ switch ($Command) {
         foreach ($src in $toRetire) {
             if ($src -eq $target) { continue }
             $bin = Join-Path (Join-Path (Get-MemoryRoot) '.retired') (Get-ProjectLabel $src)
-            New-Item -ItemType Directory -Force -Path $bin | Out-Null
+            New-FileDoDirectory -Path $bin -Permanent
             Move-FileDoItem -Source $src -Destination (Join-Path $bin ([IO.Path]::GetFileName($src))) -Replace -Permanent
             $touched[(Split-Path $src -Parent)] = $true
             "retired $src (superseded by $slug)"
@@ -412,7 +412,7 @@ switch ($Command) {
             $files = Get-MemoryFiles $f.Dir
             # The index is the part every session loads (AI_USAGE.md section 4): 8,000 characters.
             $idxFile = Join-Path $f.Dir 'MEMORY.md'
-            if (Test-Path -LiteralPath $idxFile) { $len = [IO.File]::ReadAllText($idxFile).Length; if ($len -gt 8000) { $big.Add([pscustomobject]@{ Folder = $f.Label; Characters = $len }) } }
+            if (Test-Path -LiteralPath $idxFile) { $len = (Get-FileDoText -Path $idxFile -PreserveEol).Length; if ($len -gt 8000) { $big.Add([pscustomobject]@{ Folder = $f.Label; Characters = $len }) } }
             $present = @{}
             foreach ($file in $files) { $present[$file.Name] = $file }
             $listed = @{}

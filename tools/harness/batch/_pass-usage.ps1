@@ -7,6 +7,11 @@
     guess. The built disclosure of TASK-FLOW 0.20 was withdrawn in 0.36 (S0135): pq report counts what was closed
     without a build from the ledgers. #>
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoText)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 function Get-PassJsonProperty($Object, [string] $Name) {
     if ($null -eq $Object) { return $null }
     $property = $Object.PSObject.Properties[$Name]
@@ -16,11 +21,11 @@ function Get-PassJsonProperty($Object, [string] $Name) {
 
 function Read-PassPriceSnapshot {
     param([string] $Path = (Join-Path $PSScriptRoot 'model-prices.json'))
-    try { return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop) }
+    try { return (Get-FileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop) }
     catch {
         if ($Path -eq (Join-Path $PSScriptRoot 'model-prices.json')) {
             $fallback = Join-Path $PSScriptRoot 'claude-prices.json'
-            try { return (Get-Content -LiteralPath $fallback -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
+            try { return (Get-FileDoText -Path $fallback | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
         }
         return $null
     }
@@ -132,7 +137,7 @@ function Get-PassUsage {
     $sessionDir = Join-Path (Split-Path -Parent $TranscriptPath) ([IO.Path]::GetFileNameWithoutExtension($TranscriptPath))
     $subDir = Join-Path $sessionDir 'subagents'
     if (Test-Path -LiteralPath $subDir -PathType Container) {
-        foreach ($f in @(Get-ChildItem -LiteralPath $subDir -Filter '*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)) { $files.Add($f.FullName) }
+        foreach ($f in @(Get-FileDoChildFiles -Path $subDir -Filter '*.jsonl' -Recurse)) { $files.Add($f.FullName) }
     }
 
     $complete = $true
@@ -247,11 +252,8 @@ function Get-CodexPassUsage {
     $id = $header.Groups[1].Value
     $file = $null
     try {
-        $opts = [System.IO.EnumerationOptions]::new()
-        $opts.RecurseSubdirectories = $true
-        $opts.IgnoreInaccessible = $true
-        foreach ($path in [System.IO.Directory]::EnumerateFiles($SessionsRoot, "rollout-*-$id.jsonl", $opts)) {
-            $file = $path
+        foreach ($f in @(Get-FileDoChildFiles -Path $SessionsRoot -Filter "rollout-*-$id.jsonl" -Recurse)) {
+            $file = $f.FullName
             break
         }
     } catch { return $null }
@@ -328,7 +330,7 @@ function Get-GeminiPassUsage {
     $otherIdentityPattern = '(?:reserved under id|session id for [^\s]+ is) ([0-9a-fA-F-]{36})(?![\w-])'
     $bySession = [Collections.Generic.List[object]]::new()
     $byFallback = [Collections.Generic.List[object]]::new()
-    foreach ($dir in [IO.Directory]::EnumerateDirectories($BrainRoot)) {
+    foreach ($dir in (Get-FileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
         if (-not [IO.File]::Exists($file) -or [IO.File]::GetLastWriteTimeUtc($file) -lt $from) { continue }
         try {

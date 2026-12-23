@@ -34,15 +34,15 @@ function Read-DcJson {
     # A JSON file as an object, $null when it is absent or does not parse. Dates stay the strings that were written.
     param([string] $Path)
     if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    try { return ([IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 30 -DateKind String) }
+    try { return ((Get-FileDoText -Path $Path -PreserveEol) | ConvertFrom-Json -Depth 30 -DateKind String) }
     catch { return $null }
 }
 
 function Write-DcJson {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Value)
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not [IO.Directory]::Exists($dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
-    [IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 30) + "`n", [Text.UTF8Encoding]::new($false))
+    if ($dir -and -not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
+    Set-FileDoText -Path $Path -Content (($Value | ConvertTo-Json -Depth 30) + "`n") -Replace
 }
 
 function Get-DcLaunchArguments {
@@ -299,7 +299,7 @@ function Invoke-DcModel {
     try {
         $outTask = $p.StandardOutput.ReadToEndAsync(); $errTask = $p.StandardError.ReadToEndAsync()
         $p.StandardInput.Write($Prompt); $p.StandardInput.Close()
-        if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        if (-not (Wait-FileDoPid -ProcessId $p.Id -Timeout "${TimeoutSec}s")) {
             try { $p.Kill($true) } catch { Write-Verbose 'the run ended by itself' }
             return [pscustomobject]@{ exitCode = -2; stdout = ''; stderr = "stopped after $([int]($TimeoutSec / 60)) min without an answer" }
         }
@@ -490,14 +490,14 @@ function Find-DcTickets {
     $phrases = @($Title.Trim())
     $tail = ($Title -split ':')[-1].Trim()
     if ($tail.Length -ge 8 -and $tail -cne $phrases[0]) { $phrases += $tail }
-    $files = [IO.Directory]::GetFiles($SpecRoot, '*.md', [IO.SearchOption]::AllDirectories)
+    $files = @(Get-FileDoChildFiles -Path $SpecRoot -Filter '*.md' -Recurse -IncludeHidden | ForEach-Object { $_.FullName })
     foreach ($ph in $phrases) {
         if ($ph.Length -lt 8) { continue }
         $ids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($f in $files) {
             $m = [regex]::Match($f, '[\\/]([A-Z]+-\d{3,}|S\d{4,})_')
             if (-not $m.Success -or $ids.Contains($m.Groups[1].Value)) { continue }
-            try { $text = [IO.File]::ReadAllText($f) } catch { continue }
+            try { $text = Get-FileDoText -Path $f -PreserveEol } catch { continue }
             if ($text.IndexOf($ph, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $null = $ids.Add($m.Groups[1].Value) }
         }
         if ($ids.Count -eq 0) { continue }
@@ -505,7 +505,7 @@ function Find-DcTickets {
             $spec = @($files | Where-Object { [IO.Path]::GetFileName($_).StartsWith("${id}_", [StringComparison]::Ordinal) } | Sort-Object Length) | Select-Object -First 1
             $status = ''; $note = ''
             if ($spec) {
-                foreach ($line in @(Get-Content -LiteralPath $spec -TotalCount 14)) {
+                foreach ($line in @(Get-FileDoTextLines -Path $spec -Head 14)) {
                     if (-not $status -and $line -match '^\*\*Status:\*\*\s*(.+)$') { $status = $Matches[1].Trim() }
                     elseif (-not $note -and $line -match '^\*\*Status note:\*\*\s*(.+)$') { $note = $Matches[1].Trim() }
                 }
@@ -888,7 +888,7 @@ function Sync-DcOutreachRegistry {
             if (-not [IO.File]::Exists($SourcesPath)) {
                 return [ordered]@{ enabled = $true; path = $RegistryPath; dryRun = [bool]$DryRun; total = $Records.Count; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = "Sources file not found: $SourcesPath" }
             }
-            $sourcesRaw = Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 16
+            $sourcesRaw = Get-FileDoText -Path $SourcesPath -PreserveEol | ConvertFrom-Json -Depth 16
             if ($sourcesRaw -is [System.Array]) { $sources = @($sourcesRaw) }
             elseif ($null -ne (Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources')) { $sources = @(Get-OutreachPropertyValue -Object $sourcesRaw -Name 'sources') }
             else { $sources = @($sourcesRaw) }

@@ -163,7 +163,7 @@ if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q
 if ($NewStatus -eq 'BlockQuestions') {
     $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
     if (Test-Path -LiteralPath $specPath -PathType Leaf) {
-        $specLines = [System.IO.File]::ReadAllLines($specPath)
+        $specLines = @(Get-FileDoTextLines -Path $specPath)
         $blocks = @(Get-QuizQuestionBlocks -Lines $specLines)
         $current = Get-QuizNewestOpenBlock $blocks
         if ($null -ne $current) {
@@ -268,7 +268,7 @@ $specText = ''
 try {
     $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
     if (Test-Path -LiteralPath $specPath -PathType Leaf) {
-        $specText = [System.IO.File]::ReadAllText($specPath)
+        $specText = Get-FileDoText -Path $specPath -PreserveEol
     }
     else {
         Write-Error ("Spec file not found for {0}: {1}" -f $Id, $specPath) -ErrorAction Continue

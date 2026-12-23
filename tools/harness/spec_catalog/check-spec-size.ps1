@@ -43,7 +43,12 @@ if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) {
 }
 
 $limit = Get-SpecSizeLimit
-$bytes = (Get-Item -LiteralPath $specPath).Length
+$specInfo = Get-FileDoFileInfo -Path $specPath
+if ($null -eq $specInfo) {
+    Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
+    exit 2
+}
+$bytes = $specInfo.SizeBytes
 if ($bytes -le $limit) {
     Write-Output "PASS $Id"
     Write-Output "Spec file: $bytes bytes, limit $limit."

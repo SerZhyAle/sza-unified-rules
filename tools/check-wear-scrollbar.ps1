@@ -51,6 +51,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 $script:AndroidNs = 'http://schemas.android.com/apk/res/android'
 $script:ExcludedDirs = [System.Collections.Generic.HashSet[string]]::new(
     [string[]]@(
@@ -95,7 +97,7 @@ function Find-CandidateModuleDirs {
         return
     }
     if ($Depth -ge 3) { return }
-    foreach ($sub in [System.IO.Directory]::EnumerateDirectories($Dir)) {
+    foreach ($sub in @(Get-FileDoChildDirectories -Path $Dir -IncludeHidden)) {
         $name = [System.IO.Path]::GetFileName($sub)
         if ($script:ExcludedDirs.Contains($name)) { continue }
         Find-CandidateModuleDirs -Dir $sub -Depth ($Depth + 1) -Result $Result
@@ -107,7 +109,7 @@ function Get-StoreSourceSets {
     $srcDir = Join-Path $ModuleDir 'src'
     $list = [System.Collections.Generic.List[string]]::new()
     if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
-    $dirs = @([System.IO.Directory]::EnumerateDirectories($srcDir) | Sort-Object {
+    $dirs = @(Get-FileDoChildDirectories -Path $srcDir -IncludeHidden | Sort-Object {
         $n = [System.IO.Path]::GetFileName($_)
         if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
     })
@@ -126,7 +128,7 @@ function Test-WatchModule {
         $mp = Join-Path $ss 'AndroidManifest.xml'
         if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
         try {
-            [xml]$doc = [IO.File]::ReadAllText($mp)
+            [xml]$doc = Get-FileDoText -Path $mp -PreserveEol
         }
         catch {
             throw "Malformed XML in manifest '$mp': $($_.Exception.Message)"
@@ -270,8 +272,8 @@ function Test-WearModuleScrollbar {
 
     foreach ($ss in $SourceSets) {
         if (Test-Path -LiteralPath $ss -PathType Container) {
-            foreach ($kf in ([System.IO.Directory]::EnumerateFiles($ss, '*.kt', [System.IO.SearchOption]::AllDirectories) | Sort-Object)) {
-                $raw = [IO.File]::ReadAllText($kf)
+            foreach ($kf in (@(Get-FileDoChildFiles -Path $ss -Filter '*.kt' -Recurse -IncludeHidden | ForEach-Object FullName) | Sort-Object)) {
+                $raw = Get-FileDoText -Path $kf -PreserveEol
                 $clean = Remove-KotlinCommentsAndStrings -Text $raw
                 foreach ($cm in [regex]::Matches($clean, '(?ms)\b(?:data\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)')) {
                     if ($cm.Groups[2].Value -match '\b(?:ScrollState|ScalingLazyListState|LazyListState|TransformingLazyColumnState|LazyGridState)\b') {
@@ -292,8 +294,8 @@ function Test-WearModuleScrollbar {
 
         $resDir = Join-Path $ss 'res'
         if (Test-Path -LiteralPath $resDir -PathType Container) {
-            foreach ($sub in ([System.IO.Directory]::EnumerateDirectories($resDir, 'layout*') | Sort-Object)) {
-                foreach ($xf in ([System.IO.Directory]::EnumerateFiles($sub, '*.xml') | Sort-Object)) {
+            foreach ($sub in (@(Get-FileDoChildDirectories -Path $resDir -Filter 'layout*' -IncludeHidden) | Sort-Object)) {
+                foreach ($xf in (@(Get-FileDoChildFiles -Path $sub -Filter '*.xml' -IncludeHidden | ForEach-Object FullName) | Sort-Object)) {
                     $xmlFiles.Add($xf)
                 }
             }
@@ -397,7 +399,7 @@ function Test-WearModuleScrollbar {
     foreach ($xf in $xmlFiles) {
         $relXml = [IO.Path]::GetRelativePath($RootDir, $xf) -replace '\\', '/'
         try {
-            [xml]$xdoc = [IO.File]::ReadAllText($xf)
+            [xml]$xdoc = Get-FileDoText -Path $xf -PreserveEol
         }
         catch {
             throw "Malformed XML in layout '$xf': $($_.Exception.Message)"

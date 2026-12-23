@@ -1,4 +1,9 @@
 # Attachment support shared by plain and catalog-backed draft capture.
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 function Resolve-DraftAttachments([string] $Attach) {
     $paths = [Collections.Generic.List[string]]::new()
     foreach ($part in ($Attach -split ';')) {
@@ -24,7 +29,7 @@ function Copy-DraftAttachments([string[]] $Paths, [string] $SpecPath, [string] $
     $parent = [IO.Path]::GetDirectoryName($SpecPath)
     $ticketFolder = [IO.Path]::GetFileNameWithoutExtension($SpecPath)
     $dir = Join-Path (Join-Path $parent $ticketFolder) 'attachments'
-    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    New-FileDoDirectory -Path $dir -Permanent
     $links = [Collections.Generic.List[string]]::new()
     foreach ($path in $Paths) {
         $base = [IO.Path]::GetFileName($path)
@@ -34,7 +39,7 @@ function Copy-DraftAttachments([string[]] $Paths, [string] $SpecPath, [string] $
             $destination = Join-Path $dir $name
             $n++
         } while ([IO.File]::Exists($destination))
-        try { [IO.File]::Copy($path, $destination, $false) }
+        try { Copy-FileDoItem -Source $path -Destination $destination -Permanent }
         catch { throw "could not copy '$path' to '$destination': $($_.Exception.Message)" }
         $label = $base.Replace('\', '\\').Replace('[', '\[').Replace(']', '\]')
         $url = [uri]::EscapeDataString($ticketFolder) + '/attachments/' + [uri]::EscapeDataString($name)
@@ -63,12 +68,12 @@ function Add-DraftOwnerText([string] $Body, [string] $Value) {
 function Add-DraftAttachmentLinks([string[]] $Paths, [string] $SpecPath, [string] $RequestText) {
     if (-not $Paths.Count) { return }
     if (-not [IO.File]::Exists($SpecPath)) { throw "the spec file $SpecPath does not exist" }
-    $body = [IO.File]::ReadAllText($SpecPath, [Text.Encoding]::UTF8)
+    $body = Get-FileDoText -Path $SpecPath -PreserveEol
     $request = $RequestText.TrimEnd()
     $at = if ($request) { $body.IndexOf($request, [StringComparison]::Ordinal) } else { -1 }
     if ($at -lt 0) { throw "the request text was not found verbatim in $SpecPath, so the links have no place in section 0" }
     $eol = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
     $block = Copy-DraftAttachments -Paths $Paths -SpecPath $SpecPath -Newline $eol
     $end = $at + $request.Length
-    [IO.File]::WriteAllText($SpecPath, $body.Substring(0, $end) + $block.TrimEnd() + $body.Substring($end), [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $SpecPath -Content ($body.Substring(0, $end) + $block.TrimEnd() + $body.Substring($end)) -Replace
 }

@@ -10,7 +10,8 @@ and newly introduced model without hardcoded model lists.
 from __future__ import annotations
 
 import argparse
-import glob
+import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -20,6 +21,54 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+
+def _load_filedo_cli() -> Any:
+    mod = sys.modules.get("sza_filedo_cli")
+    if mod is not None:
+        return mod
+    helper = Path(__file__).resolve().parent / "lib" / "filedo_cli.py"
+    if not helper.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("sza_filedo_cli", helper)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["sza_filedo_cli"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fd_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.read_text(path, encoding=encoding)
+    return path.read_text(encoding=encoding)
+
+
+def _fd_mkdir(path: Path) -> None:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.mkdir(path, permanent=True)
+        return
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def _fd_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.write_text(path, content, replace=True, encoding=encoding, newline=None)
+        return
+    path.write_text(content, encoding=encoding)
+
+
+def _fd_list_files(root: Path, name: str = "*") -> list[Path]:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.list_files(root, name=name, recurse=False)
+    if not root.is_dir():
+        return []
+    return [p for p in root.iterdir() if p.is_file() and (name == "*" or fnmatch.fnmatch(p.name, name))]
 
 SCHEMA_VERSION = 1
 
@@ -71,8 +120,7 @@ def resolve_portfolio_root(arg_root: str | None) -> Path:
 
 
 def load_json_sig(path: Path) -> Any:
-    with path.open("r", encoding="utf-8-sig") as f:
-        return json.load(f)
+    return json.loads(_fd_read_text(path, encoding="utf-8-sig"))
 
 
 def load_jsonl_sig(path: Path) -> list[dict[str, Any]]:
@@ -101,7 +149,7 @@ def read_log_tail(
     cand = sq_dir / f"{ticket_id}.{agent}.log"
     if not cand.is_file():
         matches = sorted(
-            (p for p in sq_dir.iterdir() if p.is_file() and ticket_id in p.name and p.suffix == ".log"),
+            (p for p in _fd_list_files(sq_dir, name=f"*{ticket_id}*.log") if p.is_file() and ticket_id in p.name and p.suffix == ".log"),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
@@ -134,13 +182,15 @@ def collect_events(
     escalations_all: list[dict[str, Any]] = []
     robot_drafts_by_pass: dict[str, int] = defaultdict(int)
 
-    patterns = [
-        str(portfolio_root / "log" / "events-*.jsonl"),
-        str(portfolio_root / "log" / "archive" / "events-*.jsonl"),
-    ]
     files: list[str] = []
-    for pat in patterns:
-        files.extend(glob.glob(pat))
+    for ev_dir in (portfolio_root / "log", portfolio_root / "log" / "archive"):
+        if not ev_dir.is_dir():
+            continue
+        files.extend(
+            str(p)
+            for p in _fd_list_files(ev_dir, name="events-*.jsonl")
+            if fnmatch.fnmatch(p.name, "events-*.jsonl")
+        )
 
     for ef in sorted(files):
         base = os.path.basename(ef)
@@ -356,7 +406,7 @@ def load_previous_snapshot(
     if snapshot_dir is None or not snapshot_dir.is_dir():
         return None, None
     cands: list[tuple[str, Path]] = []
-    for p in snapshot_dir.iterdir():
+    for p in _fd_list_files(snapshot_dir, name="pq-model-weekly-*.json"):
         if not p.is_file():
             continue
         m = SNAPSHOT_FILE_RE.match(p.name)
@@ -773,17 +823,18 @@ def main() -> int:
 
     if args.out:
         out_path = Path(args.out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(md_text, encoding="utf-8")
+        _fd_mkdir(out_path.parent)
+        _fd_write_text(out_path, md_text, encoding="utf-8")
     else:
         print(md_text)
 
     if snapshot_dir is not None:
-        snapshot_dir.mkdir(parents=True, exist_ok=True)
+        _fd_mkdir(snapshot_dir)
         snap_md = snapshot_dir / f"pq-model-weekly-{today_str}.md"
         snap_json = snapshot_dir / f"pq-model-weekly-{today_str}.json"
-        snap_md.write_text(md_text, encoding="utf-8")
-        snap_json.write_text(
+        _fd_write_text(snap_md, md_text, encoding="utf-8")
+        _fd_write_text(
+            snap_json,
             json.dumps(snapshot_obj, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )

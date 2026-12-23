@@ -20,6 +20,10 @@
     Exit codes: none - a dot-sourced library.
 #>
 
+if (-not (Test-Path -LiteralPath 'Function:\New-FileDoDirectory')) {
+    . (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
+}
+
 $script:RlPlayLockDirOverride = $null
 
 function Test-RlApplicationId {
@@ -48,7 +52,7 @@ function Enter-RlPlayAppLock {
     if (-not (Test-RlApplicationId $AppId)) { return (& $refused "'$AppId' is not an application id" '') }
     try { $path = Get-RlPlayLockPath -AppId $AppId }
     catch { return (& $refused "the lock path cannot be resolved: $($_.Exception.Message)" '') }
-    try { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) }
+    try { New-FileDoDirectory -Path ([IO.Path]::GetDirectoryName($path)) -Permanent }
     catch { return (& $refused "the lock folder cannot be created: $($_.Exception.Message)" $path) }
     $stream = $null
     try { $stream = [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }

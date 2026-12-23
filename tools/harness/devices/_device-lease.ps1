@@ -146,13 +146,12 @@ function Test-DeviceLeaseOwnerProcessGone($Lease) {
     $ticketPid = 0
     try { $ticketPid = [int]$Lease.pid } catch { $ticketPid = 0 }
     if ($ticketPid -le 0) { return $false }
-    $process = Get-Process -Id $ticketPid -ErrorAction SilentlyContinue
-    if (-not $process) { return $true }
+    $procs = @(Get-FileDoProcesses -ProcessId $ticketPid)
+    if ($procs.Count -eq 0) { return $true }
     if ($Lease.claimedAt) {
         try {
             $written = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Lease.claimedAt).LocalDateTime
-            $started = $null
-            try { $started = $process.StartTime } catch { $started = $null }
+            $started = if ($null -ne $procs[0].StartedAtUtc) { $procs[0].StartedAtUtc.ToLocalTime() } else { $null }
             if ($null -ne $started -and $started -gt $written.AddMinutes(1)) { return $true }
         }
         catch { }
@@ -168,11 +167,11 @@ function Remove-DeviceLeasesForSession([string]$SessionId) {
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return @() }
     $dir = Get-DeviceLeaseDir
     if (-not [IO.Directory]::Exists($dir)) { return @() }
-    foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease) { continue }
         if ([string]$lease.sessionId -ceq $SessionId) {
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
             $released.Add([string]$lease.id)
         }
     }
@@ -187,12 +186,12 @@ function Invoke-DeviceLeaseSweep {
     $removed = [Collections.Generic.List[string]]::new()
     if (-not [IO.Directory]::Exists($dir)) { return @() }
     $timings = Get-AgentLockTimings -Name Device
-    foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease) {
             # A reader between the create and the write sees an empty file; only an old one is garbage.
             if (((Get-Date) - $file.LastWriteTime).TotalSeconds -gt 60) {
-                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
                 $removed.Add($file.BaseName)
             }
             continue
@@ -200,7 +199,7 @@ function Invoke-DeviceLeaseSweep {
         $liveness = Get-DeviceLeaseLiveness $lease $timings.SessionStaleMinutes
         if ($liveness -eq 'undetermined') { continue }
         if ($liveness -eq 'foreign-stale' -or (Get-DeviceLeaseAgeMinutes $lease) -gt $timings.TicketCeilingMinutes) {
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
             $removed.Add([string]$lease.id)
         }
         elseif ($liveness -eq 'foreign-live' -and (Test-DeviceLeaseOwnerProcessGone $lease)) {
@@ -209,7 +208,7 @@ function Invoke-DeviceLeaseSweep {
             $quiet = Get-AgentOwnerQuietMinutes -SessionId ([string]$lease.sessionId) `
                 -TranscriptPath ([string]$lease.transcriptPath) -LastSeenAt $lease.lastSeenAt
             if ($null -ne $quiet -and $quiet -gt $script:DeviceDeadOwnerGraceMinutes) {
-                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
                 $removed.Add([string]$lease.id)
             }
         }
@@ -223,7 +222,7 @@ function Get-DeviceLeases([string]$Holder = '') {
     $out = [Collections.Generic.List[object]]::new()
     if (-not [IO.Directory]::Exists($dir)) { return @() }
     $timings = Get-AgentLockTimings -Name Device
-    foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease) { continue }
         $liveness = Get-DeviceLeaseLiveness $lease $timings.SessionStaleMinutes
@@ -274,7 +273,7 @@ function Write-DeviceLeaseFile([string]$Path, [string]$Id, [string]$SessionId, [
 function Update-DeviceLeaseHeartbeat([string]$SessionId, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
     if (-not [IO.Directory]::Exists($dir)) { return }
-    foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease -or -not (Test-DeviceLeaseOwner $lease $SessionId $Holder)) { continue }
         try {
@@ -460,7 +459,7 @@ function Invoke-DeviceLease {
                     return (New-DeviceLeaseResult 0 $outcome $text ([pscustomobject]@{ outcome = $outcome; id = $ids[0]; ids = @($ids); sessionId = $sessionId }))
                 }
                 # All or nothing: what this call took is given back, so half a set never stays held.
-                foreach ($key in $took) { Remove-Item -LiteralPath (Get-DeviceLeasePath $key) -Force -ErrorAction SilentlyContinue }
+                foreach ($key in $took) { Remove-FileDoItem -Path (Get-DeviceLeasePath $key) -Permanent -NoUndo -IgnoreErrors }
             }
             $first = $lost[0]
             $holderText = if ($null -ne $first.holder) { Format-DeviceLeaseHolder $first.holder $sessionId } else { 'a session that could not be read' }
@@ -507,7 +506,7 @@ function Invoke-DeviceLease {
                     $siblingLabels.Add($label)
                     continue
                 }
-                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
                 $released.Add($key)
             }
             $data = [pscustomobject]@{ outcome = ''; released = @($released); refused = @(@($refused) + @($sibling)); absent = @($absent) }

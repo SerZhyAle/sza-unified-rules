@@ -16,6 +16,10 @@
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoText)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 # Fallbacks, used only when the consuming project's profile does not carry the keys.
 # Get-SzaProfileValue THROWS on an unknown key - deliberately, so a typo cannot read as "not
@@ -113,8 +117,8 @@ function Get-IdleRunSpecHash {
     if ([string]::IsNullOrWhiteSpace($SpecPath)) { return '' }
     try {
         if (-not [IO.File]::Exists($SpecPath)) { return '' }
-        $raw = [IO.File]::ReadAllText($SpecPath, [Text.Encoding]::UTF8)
-        $lines = $raw.Replace("`r`n", "`n").Replace("`r", "`n").Split("`n")
+        $raw = Get-FileDoText -Path $SpecPath -NormalizeEol
+        $lines = $raw.Split("`n")
         $kept = New-Object System.Collections.Generic.List[string]
         foreach ($line in $lines) {
             if ($line -match '^(?:\*\*Status:\*\*|\*\*Status note:\*\*|\*\*Updated:\*\*|Updated:|\*\*Complexity:\*\*|<!--\s*BlockQuestions entered:.*-->$|[ \t]*-\s+Blocks:\s)') {
@@ -167,7 +171,7 @@ function Get-IdleRunMap {
 
     $policy = Get-IdleRunPolicy
     $byId = @{}
-    foreach ($file in (Get-ChildItem -LiteralPath $runsDir -Filter 'runs-*.jsonl' -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl')) {
         $stream = $null
         $reader = $null
         $text = $null

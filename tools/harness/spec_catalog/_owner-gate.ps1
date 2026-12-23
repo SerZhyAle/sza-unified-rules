@@ -1,4 +1,4 @@
-# Shared owner-gate detection for spec_catalog scripts.
+﻿# Shared owner-gate detection for spec_catalog scripts.
 #
 # An owner-gated spec is one the owner starts by hand: its body says so in as many words,
 # and no automatic picker, runner or placement may act as if the ticket were ordinary work.
@@ -19,6 +19,9 @@
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 # Written as a function rather than a variable so a consumer under StrictMode cannot read it
 # before this file is loaded, and so the set has exactly one place to grow.
@@ -62,7 +65,7 @@ function Test-OwnerGatedSpec {
     if ($script:OwnerGateVerdictCache.ContainsKey($Path)) { return $script:OwnerGateVerdictCache[$Path] }
     $verdict = $false
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        $text = Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue
+        $text = try { Get-FileDoText -Path $Path } catch { '' }
         if ($text) { $verdict = Test-OwnerGateText -Text $text }
     }
     $script:OwnerGateVerdictCache[$Path] = $verdict

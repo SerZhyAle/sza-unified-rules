@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     The agent chat store: two file-per-message streams, their windows and their staleness rule (S2372).
@@ -64,7 +64,7 @@ function Get-AgentChatStreamDir {
     param([Parameter(Mandatory)][ValidateSet('progress', 'finding')][string]$Stream)
     $dirName = if ($Stream -eq 'progress') { 'progress' } else { 'findings' }
     $dir = Join-Path (Get-AgentChatRoot) $dirName
-    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
     return $dir
 }
 
@@ -119,7 +119,7 @@ function Read-AgentChatFile {
     #>
     param([Parameter(Mandatory)][string]$Path)
     try {
-        $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop
+        $raw = Get-FileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         $obj = $raw | ConvertFrom-Json -ErrorAction Stop
     }
@@ -141,7 +141,7 @@ function Get-AgentChatFiles {
         [string]$Kind
     )
     $dir = Get-AgentChatStreamDir -Stream $Stream
-    $files = @(Get-ChildItem -LiteralPath $dir -File -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+    $files = @(Get-FileDoChildFiles -Path $dir -Filter '*.json' | Sort-Object Name -Descending)
     $out = New-Object System.Collections.Generic.List[object]
     foreach ($f in $files) {
         if ($f.Name -notmatch $Script:AgentChatNameRx) { continue }
@@ -166,17 +166,17 @@ function Invoke-AgentChatSweep {
     try {
         $nameDir = Get-AgentNameDir
         if (Test-Path -LiteralPath $nameDir) {
-            foreach ($nf in @(Get-ChildItem -LiteralPath $nameDir -File -Filter '*.json' -ErrorAction SilentlyContinue)) {
-                if (($nowUtc - $nf.LastWriteTimeUtc).TotalDays -gt 7) { Remove-Item -LiteralPath $nf.FullName -Force -ErrorAction SilentlyContinue; $removed++ }
+            foreach ($nf in @(Get-FileDoChildFiles -Path $nameDir -Filter '*.json')) {
+                if (($nowUtc - $nf.LastWriteTimeUtc).TotalDays -gt 7) { Remove-FileDoItem -Path $nf.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
             }
         }
     } catch { }
 
     foreach ($stream in @('progress', 'finding')) {
         $dir = Get-AgentChatStreamDir -Stream $stream
-        foreach ($tmp in @(Get-ChildItem -LiteralPath $dir -File -Filter '*.tmp-*' -ErrorAction SilentlyContinue)) {
+        foreach ($tmp in @(Get-FileDoChildFiles -Path $dir -Filter '*.tmp-*')) {
             if (($nowUtc - $tmp.LastWriteTimeUtc).TotalMinutes -gt 5) {
-                Remove-Item -LiteralPath $tmp.FullName -Force -ErrorAction SilentlyContinue; $removed++
+                Remove-FileDoItem -Path $tmp.FullName -Permanent -NoUndo -IgnoreErrors; $removed++
             }
         }
         $entries = @(Get-AgentChatFiles -Stream $stream)   # newest first
@@ -201,14 +201,14 @@ function Invoke-AgentChatSweep {
                     }
                 }
             }
-            if ($dead) { Remove-Item -LiteralPath $e.File.FullName -Force -ErrorAction SilentlyContinue; $removed++ }
+            if ($dead) { Remove-FileDoItem -Path $e.File.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
             else { $keep.Add($e) }
         }
         $cap = if ($stream -eq 'progress') { $w.ProgressCap } else { $w.FindingCap }
         if ($keep.Count -gt $cap) {
             # Entries are newest first, so everything past the cap is the oldest.
             for ($i = $cap; $i -lt $keep.Count; $i++) {
-                Remove-Item -LiteralPath $keep[$i].File.FullName -Force -ErrorAction SilentlyContinue; $removed++
+                Remove-FileDoItem -Path $keep[$i].File.FullName -Permanent -NoUndo -IgnoreErrors; $removed++
             }
         }
     }
@@ -313,7 +313,7 @@ function New-AgentChatMessage {
         }
         catch {
             # Lost the name race (IOException) or anything else: drop the staging file and retry.
-            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $staging -Permanent -NoUndo -IgnoreErrors
         }
     }
     if ($null -eq $final) { throw "agent-chat-store: could not create a message file under $dir after 3 attempts." }
@@ -423,7 +423,7 @@ function Test-AgentChatFindingAlive {
             $item = Get-Item -LiteralPath $full -Force
             $latest = $item.LastWriteTimeUtc
             if ($item.PSIsContainer) {
-                $m = Get-ChildItem -LiteralPath $full -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property LastWriteTimeUtc -Maximum
+                $m = @(Get-FileDoChildFiles -Path $full -Recurse -IncludeHidden) | Measure-Object -Property LastWriteTimeUtc -Maximum
                 if ($null -ne $m.Maximum -and $m.Maximum -gt $latest) { $latest = $m.Maximum }
             }
             if ($null -ne $ScopeCache) { $ScopeCache[$full] = $latest }

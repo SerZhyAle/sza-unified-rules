@@ -20,6 +20,11 @@
 #
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoText)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 $script:LeanPluginListCache = $null
 
 # The canon's own plugin keeps its skills; the CLI's built-in plugins are its own features, not the owner's.
@@ -103,9 +108,9 @@ function Get-LeanSyncedSkillNames {
     }
     $root = Join-Path $ConfigDir 'skills/synced'
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { return @() }
-    $names = foreach ($bucket in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
-        foreach ($skill in @(Get-ChildItem -LiteralPath $bucket.FullName -Directory -ErrorAction SilentlyContinue)) {
-            if (Test-Path -LiteralPath (Join-Path $skill.FullName 'SKILL.md') -PathType Leaf) { $skill.Name }
+    $names = foreach ($bucket in @(Get-FileDoChildDirectories -Path $root)) {
+        foreach ($skill in @(Get-FileDoChildDirectories -Path $bucket)) {
+            if (Test-Path -LiteralPath (Join-Path $skill 'SKILL.md') -PathType Leaf) { [IO.Path]::GetFileName($skill) }
         }
     }
     return @($names | Sort-Object -Unique)

@@ -60,7 +60,7 @@ $repoRoot = (Get-SzaProjectRoot)
 $specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
 if (-not (Test-Path -LiteralPath $specPath)) { Stop-CannotVerify "spec file not on disk" }
 
-$text = Get-Content -LiteralPath $specPath -Raw
+$text = Get-FileDoText -Path $specPath -PreserveEol
 
 # Section 8 in the strategic form. Compact bugfix specs do not have one, and that absence is an answer:
 # their contribution to the inventory is decided at closing, not declared in the template.
@@ -87,7 +87,7 @@ if ($null -ne $formerProp -and $null -ne $formerProp.Value) {
 }
 
 $hasRecord = $false
-foreach ($line in Get-Content -LiteralPath $inventoryPath) {
+foreach ($line in @(Get-FileDoTextLines -Path $inventoryPath)) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $hitCandidate = $false
     foreach ($candidate in $matchIds) {

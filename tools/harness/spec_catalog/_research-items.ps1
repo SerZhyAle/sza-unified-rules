@@ -17,6 +17,9 @@
 # Both this file and every consumer live in scripts/spec_catalog/, so the repo root is
 # the same two levels up whichever of them $PSScriptRoot was bound from.
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 $script:ResearchSpecRoot = (Get-SzaProjectRoot)
 
 function Get-ResearchSectionHeadingPattern {
@@ -99,10 +102,8 @@ function Get-SpecSectionLines {
     if ($PSCmdlet.ParameterSetName -eq 'Path') {
         $abs = Resolve-ResearchSpecPath -PathRef $Path
         if (-not (Test-Path -LiteralPath $abs -PathType Leaf)) { return @() }
-        # -Encoding UTF8 is load-bearing: spec files are UTF-8 and carry Russian prose,
-        # and without it the offending line is echoed back as mojibake, which defeats
-        # the point of naming the line the owner has to fix.
-        $Lines = @(Get-Content -LiteralPath $abs -Encoding UTF8)
+        # UTF-8 read preserves Russian prose on offending lines.
+        $Lines = @(Get-FileDoTextLines -Path $abs)
     }
 
     $out = New-Object System.Collections.Generic.List[object]

@@ -61,7 +61,7 @@ $already  = 0
 $missing  = New-Object System.Collections.Generic.List[string]
 
 if ($Apply -and -not (Test-Path -LiteralPath $targetDir)) {
-    New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+    New-FileDoDirectory -Path $targetDir -Permanent
 }
 
 foreach ($r in $records) {

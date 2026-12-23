@@ -91,10 +91,18 @@ if ($IncludeTags) {
         Where-Object { Test-Path -LiteralPath $_ }
     $includes = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { '*' + [string]$_ })
     $tagRegex = [string](Get-SzaProfileValue 'probes.tagRegex')
+    $includePatterns = @($includes | ForEach-Object { [Management.Automation.WildcardPattern]::new($_, 'IgnoreCase') })
     $hits = @()
     foreach ($root in $roots) {
-        $hits += @(Get-ChildItem -Path $root -Recurse -File -Include $includes -ErrorAction SilentlyContinue |
-            Select-String -Pattern $tagRegex -SimpleMatch:$false -ErrorAction SilentlyContinue)
+        $scanFiles = New-Object System.Collections.Generic.List[string]
+        foreach ($fi in @(Get-FileDoChildFiles -Path $root -Recurse)) {
+            foreach ($wp in $includePatterns) {
+                if ($wp.IsMatch($fi.Name)) { $scanFiles.Add($fi.FullName); break }
+            }
+        }
+        if ($scanFiles.Count -gt 0) {
+            $hits += @(Select-String -LiteralPath $scanFiles.ToArray() -Pattern $tagRegex -SimpleMatch:$false -ErrorAction SilentlyContinue)
+        }
     }
     $tagLines = $hits.Count
     $tagFiles = @($hits | Select-Object -ExpandProperty Path -Unique).Count

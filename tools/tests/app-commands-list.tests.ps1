@@ -169,6 +169,7 @@ $calls.GetEnumerator() | ForEach-Object -ThrottleLimit 8 -Parallel {
     $psi.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
     $psi.WorkingDirectory = $using:scratch
     $psi.Environment['SZA_PORTFOLIO_ROOT'] = $(if ($c.ContainsKey('root')) { $c.root } else { $using:portfolio })
+    $psi.Environment['FILEDO_CLI_STATS_LOG'] = '0'
     $psi.Environment['LISTER_SCRIPT'] = $using:script_
     $proc = [Diagnostics.Process]::Start($psi)
     $out = $proc.StandardOutput.ReadToEndAsync()

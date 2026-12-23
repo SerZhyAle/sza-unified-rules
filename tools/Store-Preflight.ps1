@@ -88,7 +88,7 @@ function Invoke-StorePreflight {
             Write-Output "$($Product): the product's identity file is missing; the channel reads the Store ID from it (rule 19)."
             return 1
         }
-        try { $identity = Get-Content -LiteralPath $IdentityFile -Raw | ConvertFrom-Json -ErrorAction Stop } catch {
+        try { $identity = Get-FileDoText -Path $IdentityFile -PreserveEol | ConvertFrom-Json -ErrorAction Stop } catch {
             Set-StoreEvidence @{ mode = 'refused'; refusal = 'identity-file'; detail = 'the identity file does not parse' }
             Write-Output "$($Product): the identity file does not parse."
             return 1

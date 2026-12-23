@@ -5,6 +5,10 @@
 # A node is a string ('<repoKey>:<id>'); the caller's -GetBlockers block returns the nodes one node waits on.
 # Needs _profile.ps1 loaded (the canon default ticket id pattern).
 
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 # Every distinct elementary cycle reachable from -Start, each as 'a -> b -> a' beginning at its smallest node
 # (ordinal), so a cycle reads the same whichever path or repository reached it. No depth cap: the visited set ends
 # the walk. The enumeration is Johnson's: a dead end stays blocked, so a diamond is not walked once per path.
@@ -82,7 +86,7 @@ function Get-BlockRepoIdFragment([string] $Root) {
     $file = Join-Path $Root '.sza-profile.json'
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try {
-            $doc = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+            $doc = Get-FileDoText -Path $file | ConvertFrom-Json
             $grammar = if ($doc.PSObject.Properties['grammar']) { $doc.grammar } else { $null }
             if ($grammar) {
                 if ($grammar.PSObject.Properties['ticketIdPattern'] -and $grammar.ticketIdPattern) { $patterns[0] = [string]$grammar.ticketIdPattern }

@@ -6,6 +6,8 @@
 # `rows` is written by night-report.ps1. `watch` names the result file of a project whose runner does not report
 # yet: it is only read. A project in either map is watched, so one that never ran is still named.
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 $script:PqNightStaleHours = 30    # a nightly job: one day plus the length of a long run
 $script:PqNightRunningHours = 6   # a run started longer ago than this did not finish
 
@@ -13,7 +15,7 @@ function Read-PqNight {
     $path = Get-PqPath -Kind nightly
     $doc = $null
     if ([IO.File]::Exists($path)) {
-        $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)) -AsHashtable -DateKind String
+        $doc = ConvertFrom-Json -InputObject (Get-FileDoText -Path $path) -AsHashtable -DateKind String
     }
     if ($null -eq $doc) { $doc = @{} }
     foreach ($name in 'watch', 'rows') { if ($null -eq $doc[$name]) { $doc[$name] = @{} } }
@@ -24,7 +26,7 @@ function Read-PqNight {
 # Read, change and rewrite under one named lock: night runners overlap.
 function Update-PqNight([scriptblock]$Change) {
     $path = Get-PqPath -Kind nightly
-    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+    New-FileDoDirectory -Path (Split-Path -Parent $path) -Permanent
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($path.ToLowerInvariant()))).Substring(0, 16)
     $mutex = [Threading.Mutex]::new($false, "sza-pq-nightly-$hash")
     $held = $false
@@ -34,7 +36,7 @@ function Update-PqNight([scriptblock]$Change) {
         $doc = Read-PqNight
         & $Change $doc
         $temp = "$path.$PID.tmp"
-        [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $doc -Depth 8), [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $temp -Content (ConvertTo-Json -InputObject $doc -Depth 8) -Replace
         [IO.File]::Move($temp, $path, $true)
     }
     finally {
@@ -74,7 +76,7 @@ function Get-PqNightRowState($Row, [DateTimeOffset]$Now) {
 # A project's own result file, read by the field names the runners already use.
 function Get-PqNightFileState([string]$Path, [DateTimeOffset]$Now) {
     if (-not $Path -or -not [IO.File]::Exists($Path)) { return 'never ran (no result file)' }
-    try { $r = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)) -AsHashtable -DateKind String }
+    try { $r = ConvertFrom-Json -InputObject (Get-FileDoText -Path $Path) -AsHashtable -DateKind String }
     catch { return 'result file is unreadable' }
     $at = $null
     foreach ($name in 'finishedUtc', 'finishedAtUtc', 'finishedAt', 'utc', 'at', 'checkedAt', 'date') {

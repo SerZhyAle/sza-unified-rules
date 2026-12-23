@@ -23,6 +23,8 @@
 # Writing files into a repository nobody asked about is the one step of joining that cannot be undone by editing the
 # registry, so the lean version reports and waits.
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 function Get-PqDiscoveryRoots($Registry) {
     if (Test-PqHasKey $Registry 'discoveryRoots') { return [string[]]@(@($Registry.discoveryRoots) | ForEach-Object { [string]$_ }) }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -41,13 +43,13 @@ function Get-PqGitCommonDir([string]$Path) {
     try {
         if ([IO.Directory]::Exists($dotGit)) { return [IO.Path]::GetFullPath($dotGit).TrimEnd('\') }
         if (-not [IO.File]::Exists($dotGit)) { return $null }
-        $line = ([IO.File]::ReadAllText($dotGit)).Trim()
+        $line = (Get-FileDoText -Path $dotGit).Trim()
         if ($line -notmatch '^gitdir:\s*(.+)$') { return $null }
         $gitDir = $Matches[1].Trim()
         if (-not [IO.Path]::IsPathRooted($gitDir)) { $gitDir = Join-Path $Path $gitDir }
         $commonFile = Join-Path $gitDir 'commondir'
         if ([IO.File]::Exists($commonFile)) {
-            $common = ([IO.File]::ReadAllText($commonFile)).Trim()
+            $common = (Get-FileDoText -Path $commonFile).Trim()
             if (-not [IO.Path]::IsPathRooted($common)) { $common = Join-Path $gitDir $common }
             return [IO.Path]::GetFullPath($common).TrimEnd('\')
         }
@@ -71,7 +73,7 @@ function Find-PqDaughters($Registry, [Collections.Generic.List[object]]$Skipped 
     $found = [Collections.Generic.List[string]]::new()
     foreach ($root in @(Get-PqDiscoveryRoots $Registry)) {
         if (-not [IO.Directory]::Exists($root)) { continue }
-        try { $dirs = [IO.Directory]::GetDirectories($root) } catch { continue }
+        try { $dirs = @(Get-FileDoChildDirectories -Path $root -IncludeHidden) } catch { continue }
         foreach ($d in $dirs) {
             if (-not [IO.File]::Exists((Join-Path $d '.sza-canon.json'))) { continue }
             $full = ConvertTo-PqFullPath $d
@@ -92,7 +94,7 @@ function Test-PqRepoReady {
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
     $checks = [ordered]@{ stamp = $false; profile = $false; ledger = $false; launcher = $false }
     $no = { param($why) @{ ready = $false; checks = $checks; why = $why } }
-    try { $stamp = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $Path '.sza-canon.json'))) } catch { $stamp = $null }
+    try { $stamp = ConvertFrom-Json -InputObject (Get-FileDoText -Path (Join-Path $Path '.sza-canon.json')) } catch { $stamp = $null }
     if (-not (Test-PqObjectValue $stamp)) { return (& $no 'the canon stamp does not read') }
     $checks.stamp = $true
     if (-not [IO.File]::Exists((Join-Path $Path '.sza-profile.json'))) { return (& $no 'no .sza-profile.json (day 0 of task-flow-init not done)') }
@@ -126,7 +128,7 @@ function Invoke-PqDiscovery {
             $role = 'product'
             $stampVersion = $null
             try {
-                $stamp = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $path '.sza-canon.json')))
+                $stamp = ConvertFrom-Json -InputObject (Get-FileDoText -Path (Join-Path $path '.sza-canon.json'))
                 $role = [string](Get-PqValue $stamp 'role' 'product')
                 $stampVersion = Get-PqValue $stamp 'schemaVersion'
             }

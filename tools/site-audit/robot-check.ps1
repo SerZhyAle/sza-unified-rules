@@ -223,6 +223,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$filedoCliLib = Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1'; if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $fetchedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
 $userAgent = 'Mozilla/5.0 (compatible; sza-site-audit/1; read-only)'
@@ -1492,8 +1494,8 @@ $doc = [ordered]@{
 }
 $json = ConvertTo-Json -InputObject $doc -Depth 32
 $outDir = Split-Path -Parent $outPath
-if ($outDir -and -not (Test-Path -LiteralPath $outDir -PathType Container)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
-[IO.File]::WriteAllText($outPath, $json, [Text.UTF8Encoding]::new($false))
+if ($outDir) { if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $outDir -Permanent } elseif (-not (Test-Path -LiteralPath $outDir -PathType Container)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null } }
+if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $outPath -Content $json -Replace } else { [IO.File]::WriteAllText($outPath, $json, [Text.UTF8Encoding]::new($false)) }
 if ($client) { $client.Dispose() }
 "robot-check: $($pagesOut.Count) page(s), $($errors.Count) error(s), $($doc.elapsedMs) ms -> $outPath"
 exit $(if ($homeOk) { 0 } else { 1 })

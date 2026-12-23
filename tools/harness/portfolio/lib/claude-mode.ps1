@@ -14,6 +14,7 @@
 #   Get-PqClaudeModeVerdict -Record <agent or rater>            @{ blocked; why; version } from that file, never probes
 
 # Set by pq.ps1: a test that loads the libraries never starts the real CLI.
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 if (-not (Get-Variable -Name PqClaudeModeProbeEnabled -Scope Script -ErrorAction Ignore)) { $script:PqClaudeModeProbeEnabled = $false }
 # Tests replace the probe (@{ ok; why }) and the version read (a string).
 $script:PqClaudeModeProbeOverride = $null
@@ -104,10 +105,10 @@ function Get-PqClaudeModeFile { return (Join-Path (Get-PqPath -Kind run) 'claude
 
 function Write-PqClaudeModeState([string]$Version, [bool]$Ok, [string]$Why, [DateTimeOffset]$Now) {
     $file = Get-PqClaudeModeFile
-    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $file))
+    New-FileDoDirectory -Path (Split-Path -Parent $file) -Permanent
     $row = [ordered]@{ version = $Version; ok = $Ok; why = $Why; checkedAtUnix = $Now.ToUnixTimeSeconds() }
     $tmp = "$file.$PID.tmp"
-    [IO.File]::WriteAllText($tmp, ($row | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $tmp -Content ($row | ConvertTo-Json -Compress) -Replace
     [IO.File]::Move($tmp, $file, $true)
 }
 

@@ -81,7 +81,7 @@ Use your repo's `adb.ps1` (or `tools/harness.ps1 devices/android-device`).
 for ($i = 0; $i -lt 18; $i++) {
     $dump = pwsh -NoProfile -File scripts/devtest/adb.ps1 uidump -Device <serial> -Ids -NoIdle | Out-String
     if ($dump -notmatch 'Loading\.\.') { Write-Host "LOADED after attempt $i"; break }
-    Start-Sleep -Seconds 5
+    Start-Sleep -Seconds 5 # no duration-only filedo wait verb (filedo:FILEDO-1117)
 }
 ```
 
@@ -112,7 +112,7 @@ Select-String -Path temp/scratch/uitree_<serial>_*.xml -Pattern '<password-fragm
     Select-Object -ExpandProperty Filename -Unique
 ```
 
-Delete every listed file with `Remove-Item -Force` without printing the matched secret text.
+Delete every listed file permanently (skipping the Recycle Bin) without printing the matched secret text: `filedo delete <file>.. --yes --permanent --no-undo --json` (native fallback when FileDO is absent: `Remove-Item -Force`).
 
 ## 4. Ticket templates and sequential filing
 

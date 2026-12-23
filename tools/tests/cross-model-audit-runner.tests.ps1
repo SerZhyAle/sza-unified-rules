@@ -212,6 +212,7 @@ try {
     # CASE 4: Resolve-RunOutcome -CrossAudit
     # ---------------------------------------------------------------------------------------------
     $tokens = $null; $errors = $null
+    . (Join-Path $harness 'lib/filedo-cli.ps1')
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($runnerPath, [ref]$tokens, [ref]$errors)
     Assert-That ($errors.Count -eq 0) "run-spec-queue.ps1 parse errors: $($errors.Count)"
     foreach ($fnName in @('Resolve-RunOutcome', 'Get-IsConcurrentRepo')) {

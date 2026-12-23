@@ -274,7 +274,7 @@ function Read-StoreDeckFile {
     $fields = [ordered]@{}
     $name = $null
     $buf = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in [System.IO.File]::ReadAllLines($Path, [Text.UTF8Encoding]::new($false))) {
+    foreach ($line in (Get-FileDoTextLines -Path $Path)) {
         if ($line -match '^@@([A-Za-z0-9_]+)\s*$') {
             if ($name) { $fields[$name] = ($buf -join "`n").Trim() }
             $name = $Matches[1]
@@ -325,7 +325,7 @@ function Resolve-StoreListingPayload {
         }
         $sourceTag = $ListingJsonPath
         try {
-            $rawJson = Get-Content -LiteralPath $ListingJsonPath -Raw -Encoding utf8 | ConvertFrom-Json -ErrorAction Stop
+            $rawJson = Get-FileDoText -Path $ListingJsonPath -PreserveEol | ConvertFrom-Json -ErrorAction Stop
         } catch {
             return @{ Ok = $false; Error = "listing JSON does not parse: $ListingJsonPath" }
         }
@@ -350,7 +350,7 @@ function Resolve-StoreListingPayload {
             return @{ Ok = $false; Error = "listing directory not found: $ListingDirPath" }
         }
         $sourceTag = $ListingDirPath
-        $deckFiles = @(Get-ChildItem -LiteralPath $ListingDirPath -Filter '*.txt' -File | Where-Object { $_.BaseName -cne 'shared' } | Sort-Object Name)
+        $deckFiles = @(Get-FileDoChildFiles -Path $ListingDirPath -Filter '*.txt' | Where-Object { $_.BaseName -cne 'shared' } | Sort-Object Name)
         if ($deckFiles.Count -eq 0) {
             return @{ Ok = $false; Error = "no language deck files (*.txt) found in $ListingDirPath" }
         }
@@ -459,7 +459,7 @@ function Read-StoreEvidenceIds {
     param([string]$Path)
     if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
     $ids = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in (Get-Content -LiteralPath $Path -Encoding utf8)) {
+    foreach ($line in (Get-FileDoTextLines -Path $Path)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
             $rec = $line | ConvertFrom-Json -ErrorAction Stop
@@ -487,7 +487,7 @@ function Write-StoreEvidenceRecord {
     if (-not $Path) { return }
     $parent = Split-Path -Parent $Path
     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
-        $null = New-Item -ItemType Directory -Force -Path $parent
+        New-FileDoDirectory -Path $parent -Permanent
     }
     $record = [ordered]@{
         time           = (Get-Date).ToUniversalTime().ToString('o')
@@ -650,7 +650,7 @@ function Invoke-StoreSubmission {
             return 1
         }
         try {
-            $identity = Get-Content -LiteralPath $IdentityFile -Raw -Encoding utf8 | ConvertFrom-Json -ErrorAction Stop
+            $identity = Get-FileDoText -Path $IdentityFile -PreserveEol | ConvertFrom-Json -ErrorAction Stop
         } catch {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'identity-file' }
             Write-Output "$($ProductName): the identity file does not parse (rule 19)."

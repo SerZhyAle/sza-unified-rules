@@ -94,6 +94,10 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 $ErrorActionPreference = 'Stop'
 
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 $root = (Get-SzaProjectRoot)
 
@@ -185,8 +189,16 @@ function Invoke-ComponentBounded {
         $proc = Start-Process -FilePath $pwshExe -PassThru -NoNewWindow `
             -ArgumentList (@('-NoProfile', '-File', $Path) + $Arguments) `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-        if ($proc.WaitForExit($TimeoutSec * 1000)) {
-            $text = ((Get-Content -LiteralPath $outFile, $errFile -Raw -ErrorAction SilentlyContinue) -join "`n").Trim()
+        if (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutSec}s") {
+            # Allow redirected output files to finish flushing after PID exit.
+            [void]$proc.WaitForExit(2000)
+            $parts = New-Object System.Collections.Generic.List[string]
+            foreach ($tmpOut in @($outFile, $errFile)) {
+                if ([IO.File]::Exists($tmpOut)) {
+                    try { [void]$parts.Add((Get-FileDoText -Path $tmpOut -PreserveEol)) } catch { }
+                }
+            }
+            $text = ($parts -join "`n").Trim()
             return [PSCustomObject]@{ output = $text; exitCode = $proc.ExitCode }
         }
         # Kill the tree: whatever the probe spawned is what is holding it, and leaving it behind
@@ -198,7 +210,8 @@ function Invoke-ComponentBounded {
         }
     }
     finally {
-        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $outFile -Permanent -NoUndo -IgnoreErrors
+        Remove-FileDoItem -Path $errFile -Permanent -NoUndo -IgnoreErrors
     }
 }
 

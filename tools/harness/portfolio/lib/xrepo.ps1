@@ -28,6 +28,7 @@ $script:PqStatusSets = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\..\
 # The token reader is the closing gate's (spec_catalog/_blocker-links.ps1), so the dispatcher and the gate read the
 # same tokens and the same id lists (rules 9 and 52, S0082, CANONR-0525).
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\_blocker-links.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 function Get-PqXrepoBlockers([string]$SpecText, [string]$StatusNote = '') {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -57,7 +58,7 @@ function Get-PqXrepoStatusNote([string]$Root, [string]$Id, [hashtable]$Cache = $
         }
         else {
             $ledger = [string](Get-PqRepoPaths -RepoPath $Root).Ledger
-            $lines = @(if ([IO.File]::Exists($ledger)) { [IO.File]::ReadAllLines($ledger) })
+            $lines = @(if ([IO.File]::Exists($ledger)) { Get-FileDoTextLines -Path $ledger })
             if ($null -ne $Cache) { $Cache[$ck] = $lines }
         }
         $needle = '"id":"' + $Id + '"'
@@ -108,7 +109,7 @@ function Get-PqXrepoTicket($Repo, [string]$Id, [hashtable]$Snapshots) {
 
 function Read-PqSpecText([string]$File) {
     if (-not $File -or -not [IO.File]::Exists($File)) { return '' }
-    try { return [IO.File]::ReadAllText($File) } catch { return '' }
+    try { return (Get-FileDoText -Path $File -PreserveEol) } catch { return '' }
 }
 
 function Get-PqXrepoSpecText([string]$File, [hashtable]$Cache = $null) {

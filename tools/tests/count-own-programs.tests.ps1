@@ -387,6 +387,26 @@ try {
             else { $env:SZA_PORTFOLIO_ROOT = $savedPqRoot }
         }
     }
+    Test-Case '12. CANONR-0761 recursive name search and admin query bypasses stay valid in families table' {
+        $gHome = Join-Path $scratch 'guard-fam-home'
+        $cmds = @(
+            'find . -name "*.cs"'
+            'find src -iname "*.md"'
+            'Get-WinEvent -LogName Application -MaxEvents 5'
+            'Get-EventLog -LogName System -Newest 5'
+            'wevtutil qe System /c:5'
+            'filedo query events --log Application --json'
+        )
+        $lines = foreach ($c in $cmds) {
+            @{ timestamp = '2026-12-23T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
+        }
+        Write-Utf8 (Join-Path $gHome '.claude/projects/demo/g.jsonl') (($lines -join "`n") + "`n")
+        $out = (& python $counter --home $gHome --agents claude --since 2026-12-23 --until 2026-12-23 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "guard families exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.byKind.list_size.bypass -eq 2) "expected list_size bypass=2, got $($j.byKind.list_size.bypass)"
+        Assert ($j.byKind.sys_query.bypass -eq 3 -and $j.byKind.sys_query.own -eq 1) "expected sys_query bypass=3 own=1, got $($j.byKind.sys_query | ConvertTo-Json -Compress)"
+    }
 }
 finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

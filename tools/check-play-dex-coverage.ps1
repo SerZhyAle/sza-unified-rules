@@ -81,7 +81,7 @@ foreach ($b in $tokens) {
         $files.Add((Resolve-Path -LiteralPath $b).Path)
     }
     elseif (Test-Path -LiteralPath $b -PathType Container) {
-        $found = @([IO.Directory]::EnumerateFiles((Resolve-Path -LiteralPath $b).Path, '*.aab') | Sort-Object)
+        $found = @(Get-FileDoChildFiles -Path (Resolve-Path -LiteralPath $b).Path -Filter '*.aab' -IncludeHidden | ForEach-Object FullName | Sort-Object)
         if ($found.Count -eq 0) {
             Write-Error "check-play-dex-coverage: no .aab file in $b" -ErrorAction Continue
             exit 2

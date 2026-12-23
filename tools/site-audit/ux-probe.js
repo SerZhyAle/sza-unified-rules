@@ -20,6 +20,127 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
+
+// Node FileDO CLI wrapper: probes `filedo commands --json` once per process, honours FILEDO_CLI_DISABLE=1,
+// and falls back cleanly to Node `fs` when `filedo` is absent or lacks an operation.
+let _fileDoCache;
+function findFileDoExe() {
+  const cands = [];
+  if (process.env.FILEDO_CLI_EXE) cands.push(process.env.FILEDO_CLI_EXE);
+  const names = process.platform === 'win32' ? ['filedo.exe', 'filedo.com', 'filedo.cmd', 'filedo.bat'] : ['filedo'];
+  for (const rawDir of String(process.env.PATH || '').split(path.delimiter)) {
+    const dir = rawDir.trim().replace(/^"+|"+$/g, '');
+    if (!dir) continue;
+    for (const name of names) cands.push(path.join(dir, name));
+  }
+  if (process.env.SZA_DELIVERY_ROOT) cands.push(path.join(process.env.SZA_DELIVERY_ROOT, process.platform === 'win32' ? 'filedo.exe' : 'filedo'));
+  for (const c of cands) {
+    try { if (c && fs.statSync(c).isFile()) return c; } catch { /* skip */ }
+  }
+  return null;
+}
+
+function resolveFileDo() {
+  if (process.env.FILEDO_CLI_DISABLE === '1') return null;
+  if (_fileDoCache !== undefined) return _fileDoCache;
+  _fileDoCache = null;
+  const exe = findFileDoExe();
+  if (!exe) return null;
+  const r = spawnSync(exe, ['commands', '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+  if (r.error || r.status !== 0 || !r.stdout) return null;
+  try {
+    const manifest = JSON.parse(r.stdout.trim());
+    const ops = new Set(), noHist = new Set();
+    for (const fam of (manifest.families || [])) {
+      for (const op of (fam.operations || [])) {
+        if (!op || !op.name) continue;
+        const n = String(op.name).toLowerCase();
+        ops.add(n);
+        if (Array.isArray(op.options) && op.options.includes('nohist')) noHist.add(n);
+      }
+    }
+    for (const c of (manifest.commands || [])) { if (c && c.name) ops.add(String(c.name).toLowerCase()); }
+    _fileDoCache = { exe, ops, noHist };
+  } catch { _fileDoCache = null; }
+  return _fileDoCache;
+}
+
+function invokeFileDo(op, args, allowCodes = [0], inputBuf = undefined) {
+  const cli = resolveFileDo();
+  const key = op.toLowerCase();
+  if (!cli || !cli.ops.has(key)) return { available: false, ok: false, exitCode: -1, json: null };
+  const argv = [...args];
+  if (cli.noHist.has(key) && !argv.includes('nohist') && !argv.includes('no_history')) argv.push('nohist');
+  if (!argv.includes('--json')) argv.push('--json');
+  const opts = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true };
+  if (inputBuf !== undefined) opts.input = inputBuf;
+  const r = spawnSync(cli.exe, argv, opts);
+  if (r.error) return { available: false, ok: false, exitCode: -1, json: null };
+  const code = typeof r.status === 'number' ? r.status : -1;
+  const combined = `${r.stdout || ''}\n${r.stderr || ''}`;
+  const lines = combined.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const last = lines.length ? lines[lines.length - 1] : '';
+  let json = null;
+  if (last.startsWith('{')) { try { json = JSON.parse(last); } catch { json = null; } }
+  const ok = allowCodes.includes(code) && json !== null && (json.exitCode === undefined || Number(json.exitCode) === code);
+  return { available: true, ok, exitCode: code, json };
+}
+
+function fdReadText(filePath) {
+  const full = path.resolve(filePath);
+  const res = invokeFileDo('read-text', ['read-text', full], [0, 11]);
+  if (res.available) {
+    if (res.exitCode === 11) { const e = new Error(`ENOENT: ${full}`); e.code = 'ENOENT'; throw e; }
+    if (res.ok && res.json && res.json.data && Object.prototype.hasOwnProperty.call(res.json.data, 'text')) {
+      const text = String(res.json.data.text);
+      const trail = res.json.data.trailingNewline;
+      return trail && trail !== 'none' ? `${text}\n` : text;
+    }
+    throw new Error(`filedo read-text failed for ${full} (exit ${res.exitCode})`);
+  }
+  return fs.readFileSync(full, 'utf8');
+}
+
+function fdListNames(dirPath) {
+  const full = path.resolve(dirPath);
+  const res = invokeFileDo('list', ['list', full, '--depth', '1', '--type', 'all'], [0, 11]);
+  if (res.available) {
+    if (res.exitCode === 11) { const e = new Error(`ENOENT: ${full}`); e.code = 'ENOENT'; throw e; }
+    const d = res.json && res.json.data;
+    const n = res.json && res.json.numbers;
+    if (res.ok && d && !d.truncated && !d.incomplete && (!n || Number(n.unreadableEntries || 0) === 0)) {
+      return (d.entries || []).filter(x => x && x.path).map(x => path.basename(String(x.path)));
+    }
+  }
+  return fs.readdirSync(full);
+}
+
+function fdMkdir(dirPath) {
+  const full = path.resolve(dirPath);
+  const res = invokeFileDo('mkdir', ['mkdir', full, '--permanent'], [0]);
+  if (res.available) {
+    if (!res.ok) throw new Error(`filedo mkdir failed for ${full} (exit ${res.exitCode})`);
+    return;
+  }
+  fs.mkdirSync(full, { recursive: true });
+}
+
+function fdWriteText(filePath, content, replace) {
+  const full = path.resolve(filePath);
+  const args = ['write-text', full, '--stdin'];
+  if (replace) args.push('--replace');
+  const res = invokeFileDo('write-text', args, [0], Buffer.from(content, 'utf8'));
+  return { available: res.available, ok: res.ok, exitCode: res.exitCode };
+}
+
+function fdDelete(filePath) {
+  const full = path.resolve(filePath);
+  if (!fs.existsSync(full)) return;
+  const res = invokeFileDo('delete', ['delete', full, '--yes', '--permanent', '--no-undo'], [0, 11]);
+  if (res.available) return;
+  fs.rmSync(full, { force: true });
+}
 
 const USAGE = 'usage: node ux-probe.js [--out <dir>] [--reloads <n>] <url> [...url]';
 const INSTALL = 'npm i -g playwright, then npx playwright install chromium';
@@ -88,7 +209,7 @@ function packageRoot(file) {
 }
 
 function versionAt(dir) {
-  try { return String(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version || 'unknown'); } catch { return 'unknown'; }
+  try { return String(JSON.parse(fdReadText(path.join(dir, 'package.json'))).version || 'unknown'); } catch { return 'unknown'; }
 }
 
 function linksFolder() {
@@ -117,10 +238,10 @@ function* candidates() {
   const links = linksFolder();
   const stamp = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
   let files = [];
-  try { files = fs.readdirSync(links).map(n => path.join(links, n)).sort((x, y) => stamp(y) - stamp(x)); } catch { /* no cache */ }
+  try { files = fdListNames(links).map(n => path.join(links, n)).sort((x, y) => stamp(y) - stamp(x)); } catch { /* no cache */ }
   for (const f of files) {
     let dir = '';
-    try { dir = fs.readFileSync(f, 'utf8').trim(); } catch { /* unreadable link */ }
+    try { dir = fdReadText(f).trim(); } catch { /* unreadable link */ }
     if (dir) yield () => ({ mod: require(path.resolve(dir)), dir: path.resolve(dir) });
   }
 }
@@ -491,7 +612,7 @@ async function main() {
   }
   log(`Playwright ${got.version} from ${got.dir}`);
   const shotsDir = path.join(args.out, 'shots');
-  try { fs.mkdirSync(shotsDir, { recursive: true }); } catch (e) {
+  try { fdMkdir(shotsDir); } catch (e) {
     log(`cannot create ${shotsDir}: ${firstLine(e)}`);
     await guard(got.browser.close(), 15000, 'closing the browser').catch(() => {});
     return 2;
@@ -511,8 +632,13 @@ async function main() {
   // scanner holding the new file on Windows) the file is written in place
   const save = () => {
     const text = `${JSON.stringify(result, null, 1)}\n`;
+    const wr = fdWriteText(file, text, true);
+    if (wr.available) {
+      if (wr.ok) return true;
+      try { fs.writeFileSync(file, text); return true; } catch (e) { log(`cannot write ${file}: ${firstLine(e)}`); return false; }
+    }
     try { fs.writeFileSync(`${file}.tmp`, text); fs.renameSync(`${file}.tmp`, file); return true; } catch { /* in place below */ }
-    try { fs.rmSync(`${file}.tmp`, { force: true }); } catch { /* left behind */ }
+    try { fdDelete(`${file}.tmp`); } catch { /* left behind */ }
     try { fs.writeFileSync(file, text); return true; } catch (e) { log(`cannot write ${file}: ${firstLine(e)}`); return false; }
   };
   // Once the first URL is known to call api.github.com, a load of it that failed before any such call answered still

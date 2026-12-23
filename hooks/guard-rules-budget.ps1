@@ -40,6 +40,10 @@ function Allow {
 
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
 try {
     $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
     $script:isAgy = ($null -ne $payload) -and ($null -ne $payload.PSObject.Properties['toolCall'])
@@ -67,7 +71,12 @@ try {
         $dir -and (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json'))
     if (-not ($isIndex -or $isCore)) { Allow }
 
-    $current = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { '' }
+    $current = if (Test-Path -LiteralPath $path) {
+        if ($script:HasFileDoCli) {
+            $WarningPreference = 'SilentlyContinue'
+            Get-FileDoText -Path $path -PreserveEol
+        } else { [IO.File]::ReadAllText($path) }
+    } else { '' }
     $before = $current.Length
     if ($tool -eq 'Write') {
         if ($script:isAgy) {

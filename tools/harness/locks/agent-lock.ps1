@@ -92,6 +92,7 @@ if ($MyInvocation.InvocationName -ne '.') {
 # CANONR-0516: the order between an edit lock and the build that compiles it - the acquire gate,
 # the bounded drain a starting build runs, and the report a failed build prints.
 . "$PSScriptRoot\agent-lock-build-order.ps1"
+. (Get-SzaHarnessScript 'lib/filedo-cli.ps1')
 
 function Resolve-AgentLockRepoRoot {
     # Prefer git's common-dir parent so every linked worktree shares ONE temp/BUILD.LOCK and
@@ -371,7 +372,7 @@ function Get-AgentSessionTranscriptPath {
     if (-not [System.IO.Directory]::Exists($projectsRoot)) { return $null }
     $fileName = "$SessionId.jsonl"
     try {
-        foreach ($dir in [System.IO.Directory]::EnumerateDirectories($projectsRoot)) {
+        foreach ($dir in (Get-FileDoChildDirectories -Path $projectsRoot -IncludeHidden)) {
             $candidate = [System.IO.Path]::Combine($dir, $fileName)
             if ([System.IO.File]::Exists($candidate)) { return $candidate }
         }
@@ -411,7 +412,7 @@ function Get-AgentSessionTranscriptLastWrite {
         $subagentDir = Join-Path (Join-Path $dir $base) 'subagents'
         if (Test-Path -LiteralPath $subagentDir) {
             try {
-                $newest = Get-ChildItem -LiteralPath $subagentDir -Filter '*.jsonl' -Recurse -File -ErrorAction SilentlyContinue |
+                $newest = Get-FileDoChildFiles -Path $subagentDir -Filter '*.jsonl' -Recurse |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 1
                 if ($newest) { $marks += $newest.LastWriteTime }
             }
@@ -470,7 +471,7 @@ function New-AgentLockTicket {
 
     for ($attempt = 1; $attempt -le 50; $attempt++) {
         $highest = 0
-        foreach ($file in @(Get-ChildItem -LiteralPath $queueDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+        foreach ($file in @(Get-FileDoChildFiles -Path $queueDir -Filter '*.json')) {
             if ($file.Name -match '^(\d+)__') {
                 $parsed = [int]$Matches[1]
                 if ($parsed -gt $highest) { $highest = $parsed }
@@ -618,9 +619,9 @@ function Get-AgentProcessStartInfo {
         return @{ alive = $true; startTime = $started; exact = $true }
     }
     try {
-        $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -Property CreationDate -ErrorAction Stop
-        if ($null -eq $cim) { return @{ alive = $false; startTime = $null; exact = $false } }
-        if ($null -ne $cim.CreationDate) { return @{ alive = $true; startTime = [DateTime]$cim.CreationDate; exact = $false } }
+        $procs = @(Get-FileDoProcesses -ProcessId $ProcessId)
+        if ($procs.Count -eq 0) { return @{ alive = $false; startTime = $null; exact = $false } }
+        if ($null -ne $procs[0].StartedAtUtc) { return @{ alive = $true; startTime = $procs[0].StartedAtUtc.ToLocalTime(); exact = $false } }
     }
     catch { }
     return @{ alive = $true; startTime = $null; exact = $false }
@@ -800,7 +801,7 @@ function Measure-AgentBuildActivity {
     if ($SampleSeconds -le 0) { $SampleSeconds = $Script:AgentStallSampleSeconds }
 
     $all = @()
-    try { $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine -ErrorAction Stop) }
+    try { $all = @(Get-FileDoProcesses -Details) }
     catch { return $null }
 
     $byParent = @{}
@@ -832,20 +833,25 @@ function Measure-AgentBuildActivity {
     }
 
     $sample = {
-        param([int[]]$Ids)
+        param([object[]]$Snapshot, [int[]]$Ids)
+        $byPid = @{}
+        foreach ($proc in $Snapshot) {
+            if ($null -ne $proc.CPU) { $byPid[[int]$proc.ProcessId] = [double]$proc.CPU }
+        }
         $out = @{}
         foreach ($id in $Ids) {
-            $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
-            if ($proc -and $null -ne $proc.CPU) { $out[$id] = [double]$proc.CPU }
+            if ($byPid.ContainsKey($id)) { $out[$id] = $byPid[$id] }
         }
         return $out
     }
     $treeIds = @($tree)
-    $treeBefore = & $sample $treeIds
-    $engineBefore = & $sample $engineIds
+    $treeBefore = & $sample $all $treeIds
+    $engineBefore = & $sample $all $engineIds
     Start-Sleep -Seconds $SampleSeconds
-    $treeAfter = & $sample $treeIds
-    $engineAfter = & $sample $engineIds
+    $afterAll = @()
+    try { $afterAll = @(Get-FileDoProcesses -Details) } catch { $afterAll = @() }
+    $treeAfter = & $sample $afterAll $treeIds
+    $engineAfter = & $sample $afterAll $engineIds
 
     $delta = {
         param([hashtable]$Before, [hashtable]$After)
@@ -993,7 +999,7 @@ function Get-AgentLockStall {
     if ($isBuild) {
         $rule = 'no-cpu'
         if ($null -eq $heldMinutes -or [double]$heldMinutes -lt [double]$threshold) { return $null }
-        $processAlive = [bool](Get-Process -Id $holderPid -ErrorAction SilentlyContinue)
+        $processAlive = (@(Get-FileDoProcesses -ProcessId $holderPid).Count -gt 0)
         if (-not $processAlive) { return $null }
         $activity = Measure-AgentBuildActivity -HolderPid $holderPid -SampleSeconds $SampleSeconds
         if ($null -eq $activity) { return $null }
@@ -1085,7 +1091,7 @@ function Remove-StaleAgentLockTickets {
     }
     $removed = 0
 
-    foreach ($file in @($queueDirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.json' -ErrorAction SilentlyContinue })) {
+    foreach ($file in @($queueDirs | ForEach-Object { Get-FileDoChildFiles -Path $_ -Filter '*.json' })) {
         $ticket = $null
         try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
         catch { $ticket = $null }
@@ -1096,7 +1102,7 @@ function Remove-StaleAgentLockTickets {
             # deleting a fresh one would drop a live agent's place in the queue.
             $unreadableForSeconds = ((Get-Date) - $file.LastWriteTime).TotalSeconds
             if ($unreadableForSeconds -gt 60) {
-                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
                 $removed++
             }
             continue
@@ -1104,7 +1110,7 @@ function Remove-StaleAgentLockTickets {
 
         $liveness = Get-AgentTicketLiveness -Ticket $ticket -StaleMinutes $timings.SessionStaleMinutes
         if ($liveness -eq 'foreign-stale') {
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
             $removed++
             continue
         }
@@ -1139,7 +1145,7 @@ function Remove-StaleAgentLockTickets {
                 $reservationLive = (($sweepNowMs - [int64]$ticket.turnGrantedAt) -le $graceMs)
             }
             if (-not $heartbeatFresh -and -not $reservationLive) {
-                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
                 $removed++
             }
         }
@@ -1161,7 +1167,7 @@ function Remove-StaleAgentLockTickets {
 
     foreach ($queueDir in $queueDirs) {
         $entries = @()
-        foreach ($file in @(Get-ChildItem -LiteralPath $queueDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+        foreach ($file in @(Get-FileDoChildFiles -Path $queueDir -Filter '*.json')) {
             $ticket = $null
             try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             catch { $ticket = $null }
@@ -1190,7 +1196,7 @@ function Remove-StaleAgentLockTickets {
         if ($lockStatus.Exists -and -not $lockStatus.Stale) { continue }
         if (($nowMs - [int64]$headTicket.turnGrantedAt) -le $reservationMs) { continue }
 
-        Remove-Item -LiteralPath $head.File.FullName -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $head.File.FullName -Permanent -NoUndo -IgnoreErrors
         $removed++
     }
 
@@ -1227,9 +1233,9 @@ function Remove-StaleTurnMarkers {
     $pattern = if ($Name) { "$($Name.ToUpper())*.TURN-*.json" } else { "*.TURN-*.json" }
     $removed = 0
 
-    foreach ($file in @(Get-ChildItem -LiteralPath $tempDir -Filter $pattern -ErrorAction SilentlyContinue)) {
+    foreach ($file in @(Get-FileDoChildFiles -Path $tempDir -Filter $pattern)) {
         if ($file.LastWriteTime -lt $cutoff) {
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
             $removed++
         }
     }
@@ -1257,12 +1263,12 @@ function Remove-AgentSessionTickets {
     $queueDir = Get-AgentLockQueueDir -Name $Name
     $removed = 0
 
-    foreach ($file in @(Get-ChildItem -LiteralPath $queueDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+    foreach ($file in @(Get-FileDoChildFiles -Path $queueDir -Filter '*.json')) {
         $ticket = $null
         try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
         catch { continue }
         if ([string]$ticket.sessionId -ne $SessionId) { continue }
-        Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
         $removed++
     }
 
@@ -1291,7 +1297,7 @@ function Get-AgentLockQueue {
 
     $tickets = @()
     foreach ($queueDir in $queueDirs) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $queueDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+        foreach ($file in @(Get-FileDoChildFiles -Path $queueDir -Filter '*.json')) {
             try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             catch { continue }
             $ticket | Add-Member -NotePropertyName 'path' -NotePropertyValue $file.FullName -Force
@@ -1990,7 +1996,7 @@ function Enter-AgentLockDomain {
     }
     if ($status.Exists -and $status.Stale) {
         # Best-effort reclaim of a dead/expired lock before attempting to acquire.
-        Remove-Item -LiteralPath $status.Path -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $status.Path -Permanent -NoUndo -IgnoreErrors
     }
 
     $path = Get-AgentLockPath -Name $Name
@@ -2048,7 +2054,7 @@ function Enter-AgentLockDomain {
     $acquiringSessionId = Get-AgentSessionId
     [void](Remove-AgentSessionTickets -Name $Name -SessionId $acquiringSessionId)
     if ($Ticket -and $Ticket.path -and (Test-Path -LiteralPath $Ticket.path)) {
-        Remove-Item -LiteralPath $Ticket.path -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $Ticket.path -Permanent -NoUndo -IgnoreErrors
     }
 
     # Child processes inherit this, which is how a nested gradle-invoking script recognises that
@@ -2336,14 +2342,14 @@ function Exit-AgentLockDomain {
             Write-Host "$($Name.ToUpper()).LOCK belongs to session $ownerSessionId (reason: '$($status.Reason)') - leaving it in place." -ForegroundColor Yellow
             return
         }
-        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
         return
     }
 
     try {
         $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         if ([int]$raw.pid -eq $PID) {
-            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
             # S2058: match the "pid:startTicks" shape Enter-AgentLock now writes - a bare "$PID"
             # comparison here would never match it, leaving the variable set after release and
             # available for a later, unrelated process to inherit and misread as still-live.
@@ -2354,7 +2360,7 @@ function Exit-AgentLockDomain {
     }
     catch {
         # Corrupt/unreadable content - nothing legible depends on it, safe to drop.
-        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
     }
 }
 
@@ -2650,7 +2656,7 @@ function Enter-BuildLockOrExit {
         if ($ticketSet) {
             foreach ($buildDomainItem in $buildDomains) {
                 if ($ticketSet[$buildDomainItem] -and $ticketSet[$buildDomainItem].path) {
-                    Remove-Item -LiteralPath $ticketSet[$buildDomainItem].path -Force -ErrorAction SilentlyContinue
+                    Remove-FileDoItem -Path $ticketSet[$buildDomainItem].path -Permanent -NoUndo -IgnoreErrors
                 }
             }
         }

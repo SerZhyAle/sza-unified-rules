@@ -79,7 +79,7 @@ else {
 
 if ($CleanLegacy) {
     Write-Host "Scanning for legacy PQ shortcuts on Desktop..." -ForegroundColor Cyan
-    $legacyFiles = Get-ChildItem -Path $desktop -Filter "PQ *.lnk" -File | Where-Object { $_.Name -ne 'PQ Control Panel.lnk' }
+    $legacyFiles = @(Get-FileDoChildFiles -Path $desktop -Filter 'PQ *.lnk' | Where-Object { $_.Name -ne 'PQ Control Panel.lnk' })
     foreach ($f in $legacyFiles) {
         if ($DryRun) {
             Write-Host "[dry-run] Would delete legacy shortcut: $($f.Name)" -ForegroundColor Yellow

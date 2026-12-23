@@ -9,6 +9,10 @@
    excluded from a pick here.
    The row grammar is a copy of portfolio/lib/queue-file.ps1 ($script:PqQueueRowPattern, Get-PqQueueLine), as is
    RowPattern of the panel's PortfolioState.vb: change them together. #>
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 function Get-PortfolioQueueOrder {
     param([Parameter(Mandatory)][string] $ProjectRoot, [string] $PortfolioRoot = '')
     $out = @{ key = $null; file = $null; ids = [string[]]@() }
@@ -18,7 +22,7 @@ function Get-PortfolioQueueOrder {
         if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path (Join-Path $env:USERPROFILE '.sza') 'portfolio' }
         $registryFile = Join-Path $root 'repos.json'
         if (-not [IO.File]::Exists($registryFile)) { return $out }
-        $registry = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($registryFile))
+        $registry = ConvertFrom-Json -InputObject (Get-FileDoText -Path $registryFile)
         $reposProp = $registry.PSObject.Properties['repos']
         if ($null -eq $reposProp) { return $out }
         $want = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
@@ -35,9 +39,8 @@ function Get-PortfolioQueueOrder {
             $out.file = if ([IO.Path]::IsPathFullyQualified([string]$override.Value)) { [string]$override.Value } else { Join-Path $root ([string]$override.Value) }
         }
         if (-not [IO.File]::Exists($out.file)) { return $out }
-        # Opened shared for write and delete, as the portfolio's own reader does: a sync renaming the file is never blocked.
-        $fs = [IO.FileStream]::new($out.file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-        try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false), $true).ReadToEnd() } finally { $fs.Dispose() }
+        # FileDO read-text opens shared so a sync renaming the file is not blocked.
+        $text = Get-FileDoText -Path $out.file
         $rows = [Collections.Generic.List[object]]::new()
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $package = [long]-1; $inHold = $false; $lineNo = 0

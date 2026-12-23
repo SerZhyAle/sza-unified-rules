@@ -93,7 +93,7 @@ $tacticalDir = [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.')
 $phaseCount = 0
 $tacticalExists = Test-Path -LiteralPath $tacticalDir -PathType Container
 if ($tacticalExists) {
-    $phaseCount = @(Get-ChildItem -LiteralPath $tacticalDir -Filter 'PHASE_*.md' -File).Count
+    $phaseCount = @(Get-FileDoChildFiles -Path $tacticalDir -Filter 'PHASE_*.md').Count
 }
 $status = [string]$record.status
 $tier = if ($record.PSObject.Properties.Match('tier').Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$record.tier)) {

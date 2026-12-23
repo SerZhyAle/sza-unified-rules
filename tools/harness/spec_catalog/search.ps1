@@ -47,7 +47,7 @@ try {
             if (-not $Body -or -not ($_.PSObject.Properties.Name -contains 'file') -or -not $_.file) { return $false }
             $specFile = Resolve-SpecPath -PathRef ([string]$_.file)
             if (-not (Test-Path -LiteralPath $specFile -PathType Leaf)) { return $false }
-            return ([IO.File]::ReadAllText($specFile)).IndexOf($Query, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            return (Get-FileDoText -Path $specFile).IndexOf($Query, [StringComparison]::OrdinalIgnoreCase) -ge 0
         }
     }
     if ($Status) {

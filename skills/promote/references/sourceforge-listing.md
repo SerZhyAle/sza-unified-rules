@@ -49,7 +49,13 @@ $url  = "https://github.com/$Repo/releases/download/$Tag/$name.sha256"
 $pub  = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content
 if ($pub -is [byte[]]) { $pub = [Text.Encoding]::ASCII.GetString($pub) }
 $want = ($pub.Trim() -split '\s+')[0].ToUpperInvariant()
-$got  = (Get-FileHash -Algorithm SHA256 -LiteralPath $Downloaded).Hash.ToUpperInvariant()
+$got = if (Get-Command filedo -ErrorAction SilentlyContinue) {
+    $res = (filedo hash $Downloaded --algo sha256 --json | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0 -or -not $res.data.hash) { throw "filedo hash failed ($LASTEXITCODE): $Downloaded" }
+    $res.data.hash.ToUpperInvariant()
+} else {
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $Downloaded).Hash.ToUpperInvariant()
+}
 if ($got -eq $want) { "MATCH    $got  $name"; exit 0 }
 "MISMATCH downloaded=$got published=$want  $name"; exit 1
 ```

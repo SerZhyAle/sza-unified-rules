@@ -208,7 +208,7 @@ try {
     $liveIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $journalPath = Get-SzaPath 'journal'
     if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-        foreach ($line in [IO.File]::ReadLines($journalPath)) {
+        foreach ($line in @(Get-FileDoTextLines -Path $journalPath)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try {
                 $row = $line | ConvertFrom-Json
@@ -280,7 +280,7 @@ try {
 
     # Stage 1: Archive closed tickets and stale loose/bucket items.
     $archivePlan = [System.Collections.Generic.List[object]]::new()
-    foreach ($item in @(Get-ChildItem -LiteralPath $tempDir -Force)) {
+    foreach ($item in @(Get-FileDoChildItems -Path $tempDir -IncludeHidden)) {
         $name = $item.Name
         if ($item.PSIsContainer) {
             if ($protectedDirs.Contains($name)) {
@@ -344,7 +344,7 @@ try {
     foreach ($bucket in $bucketNames) {
         $bucketDir = Join-Path $tempDir $bucket
         if (-not (Test-Path -LiteralPath $bucketDir -PathType Container)) { continue }
-        foreach ($item in @(Get-ChildItem -LiteralPath $bucketDir -Force)) {
+        foreach ($item in @(Get-FileDoChildItems -Path $bucketDir -IncludeHidden)) {
             $subRel = "$bucket/$($item.Name)"
             $isProtectedSub = $false
             foreach ($ps in $protectedBucketSubpaths) {
@@ -380,7 +380,7 @@ try {
         }
         try {
             if (-not (Test-Path -LiteralPath $targetDir)) {
-                $null = New-Item -ItemType Directory -Path $targetDir -Force
+                New-FileDoDirectory -Path $targetDir -Permanent
             }
             Move-FileDoItem -Source $entry.Source -Destination $targetPath -Replace -Permanent
             $archivedList.Add([ordered]@{ name = $entry.Name; category = $entry.Category; target = $targetPath; reason = $entry.Reason })
@@ -402,7 +402,7 @@ try {
 
     # Stage 2 & Stage 3: Compress archive folders > CompressAfterDays; delete archive zips > DeleteAfterDays.
     if (Test-Path -LiteralPath $archiveRoot -PathType Container) {
-        foreach ($dir in @(Get-ChildItem -LiteralPath $archiveRoot -Directory -Force)) {
+        foreach ($dir in @(Get-FileDoChildItems -Path $archiveRoot -IncludeHidden | Where-Object { $_.PSIsContainer })) {
             if ($dir.Name -eq $Stamp) { continue }
             $stampDate = Get-StampDate -Name $dir.Name -Fallback $dir.LastWriteTime
             if ($stampDate -ge $compressCutoff) { continue }
@@ -416,7 +416,7 @@ try {
                 New-FileDoZip -Source $dir.FullName -Destination $zipPath
                 # The folder goes only once the archive can be read back; an unreadable one throws here.
                 $null = @(Get-FileDoZipEntry -Path $zipPath)
-                [IO.File]::SetLastWriteTime($zipPath, $stampDate)
+                Set-FileDoFileTime -Path $zipPath -LastWriteTimeUtc ([DateTime]::SpecifyKind($stampDate, [DateTimeKind]::Local).ToUniversalTime()) -Permanent -NoUndo
                 Remove-FileDoItem -Path $dir.FullName -Permanent
                 $compressedList.Add([ordered]@{ folder = $dir.Name; zip = "$($dir.Name).zip"; stampDate = $stampDate.ToString('s') })
             } catch {
@@ -424,7 +424,7 @@ try {
             }
         }
 
-        foreach ($zip in @(Get-ChildItem -LiteralPath $archiveRoot -File -Filter '*.zip' -Force)) {
+        foreach ($zip in @(Get-FileDoChildFiles -Path $archiveRoot -Filter '*.zip' -IncludeHidden)) {
             $baseName = [IO.Path]::GetFileNameWithoutExtension($zip.Name)
             $stampDate = Get-StampDate -Name $baseName -Fallback $zip.LastWriteTime
             if ($stampDate -ge $deleteCutoff) { continue }

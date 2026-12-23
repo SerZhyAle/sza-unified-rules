@@ -100,6 +100,7 @@ $lib = Join-Path $PSScriptRoot 'lib'
 . (Join-Path $lib 'events.ps1')
 . (Join-Path $lib 'registry.ps1')
 . (Join-Path $lib 'ledger-watch.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Write-DrainError([string]$Message) { [Console]::Error.WriteLine("drain-inbox: $Message") }
 
@@ -128,7 +129,9 @@ function Resolve-DrainScript([string]$Given, [string]$EnvName, [string]$Default)
 
 # One child pwsh; stdout echoed line by line as it comes (a pass runs for minutes), stderr collected.
 function Invoke-DrainChild([string]$Script, [string[]]$Arguments) {
-    $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+    $selfExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
+    $psi = [Diagnostics.ProcessStartInfo]::new($selfExe)
     foreach ($a in @('-NoProfile', '-File', $Script) + @($Arguments)) { $psi.ArgumentList.Add([string]$a) }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
@@ -247,7 +250,7 @@ try {
     foreach ($info in @($ranInfo)) {
         $t = [string]$info.ticket
         $packetResult = $null
-        try { $packetResult = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $info.path 'result.json'))) -AsHashtable -DateKind String } catch { }
+        try { $packetResult = ConvertFrom-Json -InputObject (Get-FileDoText -Path (Join-Path $info.path 'result.json')) -AsHashtable -DateKind String } catch { }
         if ((Test-InboxResultBuildDecided -Result $packetResult -Ticket $t)) { continue }
         $wantsBuild = $false
         if ($packetResult -is [Collections.IDictionary] -and $packetResult.Contains('buildIntent')) { $wantsBuild = [bool]$packetResult['buildIntent'] }

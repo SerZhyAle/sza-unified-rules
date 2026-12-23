@@ -45,6 +45,7 @@ param(
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
 $ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 # Read only from the run's own failure reason and muse's own stderr lines, never from the model's text.
@@ -55,7 +56,7 @@ function Find-Muse {
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\muse'
     $state = Join-Path $dir '.muse-version'
     if (Test-Path -LiteralPath $state) {
-        $bin = Join-Path $dir "muse-bin-$([IO.File]::ReadAllText($state).Trim()).exe"
+        $bin = Join-Path $dir "muse-bin-$((Get-FileDoText -Path $state).Trim()).exe"
         if (Test-Path -LiteralPath $bin) { return $bin }
     }
     throw 'Muse Code not found: irm https://dev.meta.ai/install.ps1 | iex'

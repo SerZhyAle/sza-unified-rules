@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Batch state writer for tactical-plan steps (S1596).
 
@@ -120,6 +120,10 @@ param(
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 if (-not (Test-SzaTicketId $Id)) { Write-Error "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))."; exit 2 }
 
 $ErrorActionPreference = 'Stop'
@@ -142,9 +146,10 @@ if ($State -eq 'Manual' -and [string]::IsNullOrWhiteSpace($Note)) {
 $planFolder = $null
 $compactFile = $null
 foreach ($planHome in @(Get-SzaSpecHomes -FileRef (Get-SzaLedgerFileRef -Id $Id -RepoRoot $root) -RepoRoot $root)) {
-    $planFolder = Get-ChildItem -LiteralPath $planHome -Directory -Filter "$($Id)_*" -ErrorAction SilentlyContinue |
+    $planFolderPath = Get-FileDoChildDirectories -Path $planHome -Filter "$($Id)_*" |
         Select-Object -First 1
-    $compactFile = Get-ChildItem -LiteralPath $planHome -File -Filter "$($Id)_*.md" -ErrorAction SilentlyContinue |
+    $planFolder = if ($planFolderPath) { [System.IO.DirectoryInfo]::new($planFolderPath) } else { $null }
+    $compactFile = Get-FileDoChildFiles -Path $planHome -Filter "$($Id)_*.md" |
         Select-Object -First 1
     if ($planFolder -or $compactFile) { break }
 }
@@ -178,10 +183,10 @@ function Resolve-PhaseSurface {
         [Parameter(Mandatory)][string]$PhaseNumber
     )
     if ($Folder) {
-        $folderCandidate = Get-ChildItem -LiteralPath $Folder.FullName -File -Filter "PHASE_$($PhaseNumber)__*.md" -ErrorAction SilentlyContinue |
+        $folderCandidate = Get-FileDoChildFiles -Path $Folder.FullName -Filter "PHASE_$($PhaseNumber)__*.md" |
             Select-Object -First 1
         if ($folderCandidate) {
-            $folderBody = [System.IO.File]::ReadAllLines($folderCandidate.FullName)
+            $folderBody = Get-FileDoTextLines -Path $folderCandidate.FullName
             return [PSCustomObject]@{
                 Path  = $folderCandidate.FullName
                 Shape = 'phase-file'
@@ -192,7 +197,7 @@ function Resolve-PhaseSurface {
         }
     }
     if ($Compact) {
-        $compactBody = [System.IO.File]::ReadAllLines($Compact.FullName)
+        $compactBody = Get-FileDoTextLines -Path $Compact.FullName
         # `0*1` rather than the padded string: a plan may write `# Phase 1` or `# Phase 01` and both
         # name the same phase, while the negative lookahead keeps phase 1 from matching phase 12.
         $headingPattern = "^#\s+Phase\s+0*$([int]$PhaseNumber)(?!\d)"
@@ -236,7 +241,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
         if ($planFolder) {
             $indexCandidate = Join-Path $planFolder.FullName 'INDEX.md'
             if (Test-Path -LiteralPath $indexCandidate) {
-                $indexBody = [System.IO.File]::ReadAllLines($indexCandidate)
+                $indexBody = Get-FileDoTextLines -Path $indexCandidate
                 $boxSurface = [PSCustomObject]@{
                     Path  = $indexCandidate
                     Shape = 'index'
@@ -291,10 +296,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
     }
 
     try {
-        $boxRaw = [System.IO.File]::ReadAllText($boxFile)
+        $boxRaw = Get-FileDoText -Path $boxFile -PreserveEol
         $boxNewline = if ($boxRaw -match "`r`n") { "`r`n" } else { "`n" }
         $boxTail = if ($boxRaw.EndsWith("`n")) { $boxNewline } else { '' }
-        [System.IO.File]::WriteAllText($boxFile, ($boxLines -join $boxNewline) + $boxTail)
+        Set-FileDoText -Path $boxFile -Content (($boxLines -join $boxNewline) + $boxTail) -Replace
     } catch {
         Write-Error "plan-tick: could not write $(Split-Path -Leaf $boxFile): $($_.Exception.Message)" -ErrorAction Continue
         exit 1
@@ -477,7 +482,7 @@ $indexLines = $null
 $indexRowNumber = -1
 $reconciledIndex = $false
 if ($indexFile -and (Test-Path -LiteralPath $indexFile)) {
-    $indexLines = [System.IO.File]::ReadAllLines($indexFile)
+    $indexLines = Get-FileDoTextLines -Path $indexFile
     for ($i = 0; $i -lt $indexLines.Length; $i++) {
         $cells = $indexLines[$i] -split '\|'
         if ($cells.Count -lt 7) { continue }
@@ -629,10 +634,10 @@ if ($State -eq 'Done' -and $changed.Count -gt 0) {
 try {
     # Preserve the file's own newline convention rather than imposing one: these files are
     # diffed constantly and a wholesale line-ending flip would swamp the real change.
-    $raw = [System.IO.File]::ReadAllText($surface.Path)
+    $raw = Get-FileDoText -Path $surface.Path -PreserveEol
     $newline = if ($raw -match "`r`n") { "`r`n" } else { "`n" }
     $trailingNewline = if ($raw.EndsWith("`n")) { $newline } else { '' }
-    [System.IO.File]::WriteAllText($surface.Path, ($lines -join $newline) + $trailingNewline)
+    Set-FileDoText -Path $surface.Path -Content (($lines -join $newline) + $trailingNewline) -Replace
 } catch {
     Write-Error "plan-tick: could not write ${phaseFileName}: $($_.Exception.Message)" -ErrorAction Continue
     exit 1
@@ -674,10 +679,10 @@ if ($indexRowNumber -ge 0) {
     }
 
     try {
-        $indexRaw = [System.IO.File]::ReadAllText($indexFile)
+        $indexRaw = Get-FileDoText -Path $indexFile -PreserveEol
         $indexNewline = if ($indexRaw -match "`r`n") { "`r`n" } else { "`n" }
         $indexTail = if ($indexRaw.EndsWith("`n")) { $indexNewline } else { '' }
-        [System.IO.File]::WriteAllText($indexFile, ($indexLines -join $indexNewline) + $indexTail)
+        Set-FileDoText -Path $indexFile -Content (($indexLines -join $indexNewline) + $indexTail) -Replace
         $indexUpdated = $true
     } catch {
         Write-Error "plan-tick: phase file written but INDEX.md could not be updated: $($_.Exception.Message)" -ErrorAction Continue

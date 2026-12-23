@@ -98,11 +98,20 @@ winget-pkgs rejects LF or mixed endings with `Validation-Line-Endings-Error`. Re
 no-BOM and normalizing to CRLF:
 
 ```powershell
+$dir = '<dir>'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-foreach ($file in Get-ChildItem '<dir>/*.yaml') {
-  $c = [System.IO.File]::ReadAllText($file.FullName)
+$files = if (Get-Command filedo -ErrorAction SilentlyContinue) {
+  $res = (filedo list $dir --name '*.yaml' --depth 1 --type file --json | ConvertFrom-Json)
+  if ($LASTEXITCODE -ne 0) { throw "filedo list failed ($LASTEXITCODE): $dir" }
+  $res.data.files | ForEach-Object { Join-Path $dir $_.path }
+} else {
+  Get-ChildItem -LiteralPath $dir -Filter '*.yaml' -File | Select-Object -ExpandProperty FullName
+}
+foreach ($path in $files) {
+  # filedo read-text normalizes EOLs (FILEDO-1171) and write-text lacks raw-EOL/encoding flags (FILEDO-1158).
+  $c = [System.IO.File]::ReadAllText($path)
   $n = [System.Text.RegularExpressions.Regex]::Replace($c, '\r\n|\n|\r', "`r`n")
-  [System.IO.File]::WriteAllText($file.FullName, $n, $utf8NoBom)
+  [System.IO.File]::WriteAllText($path, $n, $utf8NoBom)
 }
 ```
 

@@ -9,6 +9,10 @@
 # Freeze holds (**Stage:** after-release skipped) from window-freeze through docs and gate until the state closes.
 # Compatible with PowerShell 5.1 and 7+, safe under Set-StrictMode Latest.
 
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 $script:ReleasePrepFileName = 'release-prep.json'
 $script:ReleasePrepPhases = @('runs', 'fixes', 'window-freeze', 'docs', 'gate')
 $script:ReleasePrepFreezePhases = @('window-freeze', 'docs', 'gate')
@@ -73,28 +77,22 @@ function New-ReleasePrepStateObject {
 
 function Read-ReleasePrepSharedText {
     param([Parameter(Mandatory)][string]$Path)
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-    try {
-        $sr = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false), $true)
-        try { return $sr.ReadToEnd() }
-        finally { $sr.Dispose() }
-    }
-    finally { $fs.Dispose() }
+    return (Get-FileDoText -Path $Path -PreserveEol)
 }
 
 function Write-ReleasePrepAtomicText {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
     $dir = [IO.Path]::GetDirectoryName($Path)
     if ($dir -and -not [IO.Directory]::Exists($dir)) {
-        $null = [IO.Directory]::CreateDirectory($dir)
+        New-FileDoDirectory -Path $dir -Permanent
     }
     $tmp = "$Path.tmp.$PID.$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     try {
-        [IO.File]::WriteAllText($tmp, $Text, [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content $Text -Replace
         [IO.File]::Move($tmp, $Path, $true)
     }
     catch {
-        try { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } } catch { }
+        try { if ([IO.File]::Exists($tmp)) { Remove-FileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } } catch { }
         throw
     }
 }
@@ -320,8 +318,9 @@ function Remove-AfterReleaseHeaders {
         }
     }
     if ($targets.Count -eq 0 -and -not [IO.File]::Exists($journalPath)) {
-        foreach ($f in [IO.Directory]::GetFiles($SpecsDir, '*.md')) {
-            $name = [IO.Path]::GetFileName($f)
+        foreach ($fi in @(Get-FileDoChildFiles -Path $SpecsDir -Filter '*.md' -IncludeHidden)) {
+            $f = $fi.FullName
+            $name = $fi.Name
             if ($name -match '^(RELEASE_QUEUE|RELEASE_READY|TICKET_TEMPLATE)') { continue }
             if ($seen.Add($f)) { $targets.Add($f) }
         }

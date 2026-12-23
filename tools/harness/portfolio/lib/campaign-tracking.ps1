@@ -1,3 +1,5 @@
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 function Invoke-CampaignCheck([string] $Executable, [string] $Check, [string] $Root) {
     $start = [Diagnostics.ProcessStartInfo]::new($Executable)
     $start.UseShellExecute = $false
@@ -55,9 +57,9 @@ function Write-CampaignTable([string] $Path, $Rows, [switch] $Create, [string] $
         try { $held = $mutex.WaitOne(1000) }
         catch [Threading.AbandonedMutexException] { $held = $true }
         if (-not $held) { throw 'Another campaign update is writing the spec. Retry the check.' }
-        $reader = [IO.StreamReader]::new($Path, [Text.UTF8Encoding]::new($false), $true)
-        try { $body = $reader.ReadToEnd(); $encoding = $reader.CurrentEncoding }
-        finally { $reader.Dispose() }
+        $read = Get-FileDoTextExact -Path $Path
+        $body = $read.Text
+        $encoding = [Text.UTF8Encoding]::new([bool]$read.HasBom)
         if ($PSBoundParameters.ContainsKey('ExpectedBody') -and $body -cne $ExpectedBody) {
             throw 'The spec changed while checks ran. Retry the check.'
         }
@@ -72,12 +74,13 @@ function Write-CampaignTable([string] $Path, $Rows, [switch] $Create, [string] $
             $pattern = [regex]::new('(?m)^## Campaign checklist\r?\n(?:\r?\n)?(?:\|[^\r\n]*(?:\r?\n|\z))+')
             $updated = $pattern.Replace($body, [Text.RegularExpressions.MatchEvaluator]{ param($match) $table + $eol }, 1)
         }
-        [IO.File]::WriteAllText($temporary, $updated, $encoding)
-        if ([IO.File]::ReadAllText($Path) -cne $body) { throw 'The spec changed while checks ran. Retry the check.' }
+        if ($read.HasBom) { [IO.File]::WriteAllText($temporary, $updated, $encoding) }
+        else { Set-FileDoText -Path $temporary -Content $updated -Replace }
+        if ((Get-FileDoText -Path $Path -PreserveEol) -cne $body) { throw 'The spec changed while checks ran. Retry the check.' }
         [IO.File]::Move($temporary, $Path, $true)
     }
     finally {
-        try { [IO.File]::Delete($temporary) }
+        try { Remove-FileDoItem -Path $temporary -Permanent -NoUndo -IgnoreErrors }
         finally {
             if ($held) { $mutex.ReleaseMutex() }
             $mutex.Dispose()

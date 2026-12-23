@@ -20,11 +20,32 @@ $ErrorActionPreference = 'Stop'
 
 $hooksDir = Split-Path $PSScriptRoot -Parent
 $repoRoot = Split-Path $hooksDir -Parent
+$fdCli = Join-Path $repoRoot 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
+function Ensure-SmokeDir([string]$Path) {
+    if ($script:HasFileDoCli) { New-FileDoDirectory -Path $Path -Permanent }
+    else { $null = New-Item -ItemType Directory -Force -Path $Path }
+}
+function Write-SmokeUtf8([string]$Path, [string]$Text) {
+    if ($script:HasFileDoCli) { Set-FileDoText -Path $Path -Content $Text -Replace }
+    else { [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false)) }
+}
+function Read-SmokeUtf8([string]$Path) {
+    if ($script:HasFileDoCli) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    return (Get-Content -LiteralPath $Path -Raw -Encoding utf8)
+}
+function Remove-SmokePath([string]$Path) {
+    if ($script:HasFileDoCli) { Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors }
+    else { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue }
+}
+$pwshExe = (Get-Process -Id $PID).Path
 $failures = 0
 $cases = 0
 
 foreach ($f in @('guard-bash.ps1', 'guard-host-gui.ps1', 'guard-fire-and-forget.ps1', 'guard-uncapped-read.ps1',
-                 'guard-rules-budget.ps1', 'on-user-prompt.ps1', 'session-start.ps1')) {
+                 'guard-rules-budget.ps1', 'nudge-own-programs.ps1', 'on-user-prompt.ps1', 'session-start.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $hooksDir $f))) {
         Write-Error "smoke-hooks: $f is missing - cannot verify" -ErrorAction Continue
         exit 2
@@ -47,11 +68,11 @@ function Invoke-Case {
     # PowerShell string through the default encoder corrupts them on a cp1251 console.
     $tmp = [System.IO.Path]::GetTempFileName()
     try {
-        [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding $false))
-        $output = & { Get-Content -LiteralPath $tmp -Raw | pwsh -NoProfile -File (Join-Path $hooksDir $hook) } 2>&1
+        Write-SmokeUtf8 $tmp $json
+        $output = & { Read-SmokeUtf8 $tmp | & $pwshExe -NoProfile -File (Join-Path $hooksDir $hook) } 2>&1
         $code = $LASTEXITCODE
     }
-    finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    finally { Remove-SmokePath $tmp }
 
     $text = ($output -join ' ')
     $why = $null
@@ -97,9 +118,9 @@ Write-Host '--- guard-bash: find under a known root (throwaway registry and HOME
 $fakeRoots = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-smoke-roots-' + [guid]::NewGuid().ToString('N'))
 $savedRootsHome = $env:HOME; $savedPortfolio = $env:SZA_PORTFOLIO_ROOT
 try {
-    $null = New-Item -ItemType Directory -Force -Path $fakeRoots
+    Ensure-SmokeDir $fakeRoots
     $fake = $fakeRoots -replace '\\', '/'
-    [System.IO.File]::WriteAllText((Join-Path $fakeRoots 'repos.json'), (@{ repos = @(@{ key = 'x'; path = "$fake/repo" }) } | ConvertTo-Json -Depth 4))
+    Write-SmokeUtf8 (Join-Path $fakeRoots 'repos.json') (@{ repos = @(@{ key = 'x'; path = "$fake/repo" }) } | ConvertTo-Json -Depth 4)
     $env:HOME = $fakeRoots; $env:SZA_PORTFOLIO_ROOT = $fakeRoots
     Invoke-Case 'find in a registered repository' 'guard-bash.ps1' (Bash-Payload "find '$fake/repo/src' -name x") 0
     Invoke-Case 'find in the plugin cache'        'guard-bash.ps1' (Bash-Payload 'find ~/.claude/plugins/cache/sza -name x') 0
@@ -109,7 +130,7 @@ try {
 }
 finally {
     $env:HOME = $savedRootsHome; $env:SZA_PORTFOLIO_ROOT = $savedPortfolio
-    Remove-Item -LiteralPath $fakeRoots -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-SmokePath $fakeRoots
 }
 
 Write-Host '--- guard-bash: ALLOW - the load-bearing half ---'
@@ -150,7 +171,7 @@ Write-Host '--- guard-bash: interpreter resolution, expectation read off this ma
 $fakeHome = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-smoke-home-' + [guid]::NewGuid().ToString('N'))
 $savedHome = $env:HOME
 try {
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $fakeHome 'bin')
+    Ensure-SmokeDir (Join-Path $fakeHome 'bin')
     $env:HOME = $fakeHome
     foreach ($interp in @('python3', 'node')) {
         $resolved = Get-Command -Name $interp -ErrorAction SilentlyContinue
@@ -159,17 +180,17 @@ try {
         Invoke-Case $label 'guard-bash.ps1' (Bash-Payload "$interp -e 1") $expect
     }
     $shim = Join-Path $fakeHome 'bin/python'
-    [System.IO.File]::WriteAllText($shim, "#!/usr/bin/env bash`nexec /c/sza-no-such-dir/python.exe `"`$@`"`n")
+    Write-SmokeUtf8 $shim "#!/usr/bin/env bash`nexec /c/sza-no-such-dir/python.exe `"`$@`"`n"
     Invoke-Case 'python after && - dead shim target' 'guard-bash.ps1' (Bash-Payload 'cd x && python -V') 2
-    [System.IO.File]::WriteAllText((Join-Path $fakeHome 'bin/python3'), "#!/usr/bin/env bash`nexec python `"`$@`"`n")
+    Write-SmokeUtf8 (Join-Path $fakeHome 'bin/python3') "#!/usr/bin/env bash`nexec python `"`$@`"`n"
     Invoke-Case 'python3 shim onto a dead shim'      'guard-bash.ps1' (Bash-Payload 'ls; python3 -V') 2
     $alive = (Join-Path $PSHOME 'pwsh.exe') -replace '\\', '/'
-    [System.IO.File]::WriteAllText($shim, "#!/usr/bin/env bash`nexec `"$alive`" `"`$@`"`n")
+    Write-SmokeUtf8 $shim "#!/usr/bin/env bash`nexec `"$alive`" `"`$@`"`n"
     Invoke-Case 'python after | - working shim'      'guard-bash.ps1' (Bash-Payload 'ls | python -V') 0
 }
 finally {
     $env:HOME = $savedHome
-    Remove-Item -LiteralPath $fakeHome -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-SmokePath $fakeHome
 }
 
 Write-Host '--- guard-host-gui (canon TESTING_AND_QA.md section 4) ---'
@@ -284,44 +305,43 @@ function Invoke-SessionStartCase {
 $adopter = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-session-start-' + [guid]::NewGuid().ToString('N'))
 $stranger = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-session-start-' + [guid]::NewGuid().ToString('N'))
 try {
-    foreach ($d in @($adopter, $stranger)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
-    [System.IO.File]::WriteAllText((Join-Path $adopter '.sza-canon.json'),
-        '{"canon":{"model":"reference"},"overlay":["B"]}', (New-Object System.Text.UTF8Encoding $false))
+    foreach ($d in @($adopter, $stranger)) { Ensure-SmokeDir $d }
+    Write-SmokeUtf8 (Join-Path $adopter '.sza-canon.json') '{"canon":{"model":"reference"},"overlay":["B"]}'
     # The stranger gets a .git marker so the walk stops there instead of climbing into a real adopter
     # above the temp directory.
-    New-Item -ItemType Directory -Path (Join-Path $stranger '.git') -Force | Out-Null
+    Ensure-SmokeDir (Join-Path $stranger '.git')
     # The whole page, read from the file: one marker word goes stale when the page is reworded.
-    $page = Get-Content -LiteralPath (Join-Path $repoRoot 'rules/INVARIANTS.md') -Raw -Encoding utf8
+    $page = Read-SmokeUtf8 (Join-Path $repoRoot 'rules/INVARIANTS.md')
     Invoke-SessionStartCase 'adopter - UTF-8 JSON carries the invariants' $adopter -MustContain $page
     Invoke-SessionStartCase 'non-adopter - stays silent' $stranger -MustBeSilent
 
     $memory = Join-Path $adopter 'memory'
     $type = Join-Path $memory 'types/probe'
-    New-Item -ItemType Directory -Path $type -Force | Out-Null
-    [System.IO.File]::WriteAllText((Join-Path $type 'type.json'), '{"title":"Probe","match":{"overlay":["B"]}}')
-    [System.IO.File]::WriteAllText((Join-Path $type 'MEMORY.md'), '- TYPE-MARKER')
+    Ensure-SmokeDir $type
+    Write-SmokeUtf8 (Join-Path $type 'type.json') '{"title":"Probe","match":{"overlay":["B"]}}'
+    Write-SmokeUtf8 (Join-Path $type 'MEMORY.md') '- TYPE-MARKER'
     Invoke-SessionStartCase 'invariants part - no type memory' $adopter -Part Invariants -MemoryRoot $memory -MustContain $page -MustNotContain 'TYPE-MARKER'
     Invoke-SessionStartCase 'type memory part - no invariants' $adopter -Part TypeMemory -MemoryRoot $memory -MustContain 'TYPE-MARKER' -MustNotContain 'Hard invariants'
-    [System.IO.File]::WriteAllText((Join-Path $type 'MEMORY.md'), ('- TYPE-MARKER ' + ('z' * 9000)))
+    Write-SmokeUtf8 (Join-Path $type 'MEMORY.md') ('- TYPE-MARKER ' + ('z' * 9000))
     Invoke-SessionStartCase 'type memory over the line - names it' $adopter -Part TypeMemory -MemoryRoot $memory -MustContain (Join-Path $type 'MEMORY.md') -MustNotContain 'TYPE-MARKER'
     Invoke-SessionStartCase 'type memory part - no match is silent' $adopter -Part TypeMemory -MemoryRoot $stranger -MustBeSilent
 }
 finally {
-    foreach ($d in @($adopter, $stranger)) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($d in @($adopter, $stranger)) { Remove-SmokePath $d }
 }
 
 Write-Host '--- guard-docs (TASK-FLOW 57 item E) ---'
 $docsRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-docs-' + [guid]::NewGuid().ToString('N'))
 try {
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $docsRepo 'PLAN')
-    [System.IO.File]::WriteAllText((Join-Path $docsRepo '.sza-profile.json'), '{"version":"1","projectName":"d","publishedDocs":{"paths":["site/"],"scripts":["tools/shot.ps1"]}}')
+    Ensure-SmokeDir (Join-Path $docsRepo 'PLAN')
+    Write-SmokeUtf8 (Join-Path $docsRepo '.sza-profile.json') '{"version":"1","projectName":"d","publishedDocs":{"paths":["site/"],"scripts":["tools/shot.ps1"]}}'
     function Docs-Payload([string]$tool, [hashtable]$in) { @{ tool_name = $tool; tool_input = $in; cwd = $docsRepo } | ConvertTo-Json -Compress }
     Invoke-Case 'published page edit - refused'    'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRepo 'site/a.html') }) 2 -MustContain 'Release note'
     Invoke-Case 'source edit - allowed'            'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRepo 'src/a.cs') }) 0 -MustBeSilent
     Invoke-Case 'picture script run - refused'     'guard-docs.ps1' (Docs-Payload 'PowerShell' @{ command = 'pwsh -File tools/shot.ps1' }) 2
     Invoke-Case 'reading a published page'         'guard-docs.ps1' (Docs-Payload 'Bash' @{ command = 'cat site/a.html' }) 0 -MustBeSilent
 }
-finally { Remove-Item -LiteralPath $docsRepo -Recurse -Force -ErrorAction SilentlyContinue }
+finally { Remove-SmokePath $docsRepo }
 
 Write-Host '--- guard-rules-budget (canon AI_USAGE.md sections 4 and 5) ---'
 function Write-Payload([string]$path, [string]$content) {
@@ -337,17 +357,15 @@ $budgetAdopter = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-budget-adopte
 $budgetStranger = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-budget-stranger-' + [guid]::NewGuid().ToString('N'))
 $budgetClaude = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-budget-claude-' + [guid]::NewGuid().ToString('N'))
 try {
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
     foreach ($d in @(
         $budgetAdopter,
         (Join-Path $budgetAdopter 'memory'),
         $budgetStranger,
         (Join-Path $budgetStranger '.git'),
         (Join-Path $budgetClaude '.claude/projects/p--demo/memory')
-    )) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    )) { Ensure-SmokeDir $d }
 
-    [System.IO.File]::WriteAllText((Join-Path $budgetAdopter '.sza-canon.json'),
-        '{"canon":{"model":"reference"}}', $utf8NoBom)
+    Write-SmokeUtf8 (Join-Path $budgetAdopter '.sza-canon.json') '{"canon":{"model":"reference"}}'
 
     $claudeMd = Join-Path $budgetAdopter 'CLAUDE.md'
     $agentsMd = Join-Path $budgetAdopter 'AGENTS.md'
@@ -361,7 +379,7 @@ try {
     $s25k = 'b' * 25000
     $s41k = 'c' * 41000
 
-    [System.IO.File]::WriteAllText($claudeMd, ('x' * 1000), $utf8NoBom)
+    Write-SmokeUtf8 $claudeMd ('x' * 1000)
     Invoke-Case 'CLAUDE.md > 40k in adopter - refused'    'guard-rules-budget.ps1' (Write-Payload $claudeMd $s41k) 2
     Invoke-Case 'AGENTS.md > 40k in adopter - refused'    'guard-rules-budget.ps1' (Write-Payload $agentsMd $s41k) 2
     Invoke-Case 'GEMINI.md > 40k in adopter - refused'    'guard-rules-budget.ps1' (Write-Payload $geminiMd $s41k) 2
@@ -369,11 +387,11 @@ try {
     Invoke-Case 'CLAUDE.md <= 20k in adopter - silent'    'guard-rules-budget.ps1' (Write-Payload $claudeMd $s5k)  0 -MustBeSilent
 
     # A file already above the hard limit can still be shrunk.
-    [System.IO.File]::WriteAllText($claudeMd, ('y' * 45000), $utf8NoBom)
+    Write-SmokeUtf8 $claudeMd ('y' * 45000)
     Invoke-Case 'CLAUDE.md shrink past 40k - allowed'     'guard-rules-budget.ps1' (Write-Payload $claudeMd $s41k) 0 -MustBeSilent
 
     # Edit with replace_all counts every match when projecting final length.
-    [System.IO.File]::WriteAllText($claudeMd, (('TOK' * 100) + ('z' * 39600)), $utf8NoBom)
+    Write-SmokeUtf8 $claudeMd (('TOK' * 100) + ('z' * 39600))
     Invoke-Case 'Edit replace_all pushing > 40k - refused' 'guard-rules-budget.ps1' (Edit-Payload $claudeMd 'TOK' 'LONGTOKEN' $true) 2
 
     # Non-adopter (no .sza-canon.json) is untouched.
@@ -382,14 +400,14 @@ try {
     # Memory indexes warn over 8,000 characters and never refuse; shrinking stays silent.
     Invoke-Case '.claude memory MEMORY.md > 8k - warns'   'guard-rules-budget.ps1' (Write-Payload $claudeMem $s9k) 0 -MustContain 'sza memory budget'
     Invoke-Case 'repo memory/MEMORY.md > 8k - warns'      'guard-rules-budget.ps1' (Write-Payload $repoMem $s9k)   0 -MustContain 'sza memory budget'
-    [System.IO.File]::WriteAllText($repoMem, ('m' * 9500), $utf8NoBom)
+    Write-SmokeUtf8 $repoMem ('m' * 9500)
     Invoke-Case 'repo memory/MEMORY.md shrink - silent'   'guard-rules-budget.ps1' (Write-Payload $repoMem $s9k)   0 -MustBeSilent
 
     # Escape hatch and malformed payload both fail open.
     $prevHooksOff = $env:SZA_HOOKS_OFF
     try {
         $env:SZA_HOOKS_OFF = '1'
-        [System.IO.File]::WriteAllText($claudeMd, ('x' * 1000), $utf8NoBom)
+        Write-SmokeUtf8 $claudeMd ('x' * 1000)
         Invoke-Case 'SZA_HOOKS_OFF=1 - allows > 40k'      'guard-rules-budget.ps1' (Write-Payload $claudeMd $s41k) 0 -MustBeSilent
     }
     finally {
@@ -400,7 +418,7 @@ try {
 }
 finally {
     foreach ($d in @($budgetAdopter, $budgetStranger, $budgetClaude)) {
-        Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-SmokePath $d
     }
 }
 
@@ -425,13 +443,47 @@ Invoke-Case 'git rm - silent'                         'nudge-own-programs.ps1' (
 Invoke-Case 'cp inside quotes - silent'               'nudge-own-programs.ps1' (Bash-Payload 'echo "cp a b"') 0 -MustBeSilent
 Invoke-Case 'git status - silent'                     'nudge-own-programs.ps1' (Bash-Payload 'git status') 0 -MustBeSilent
 $prevOwnOff = $env:SZA_NO_OWN_PROGRAMS_NUDGE
+$prevOwnGuard = $env:SZA_OWN_PROGRAMS_GUARD
+$prevNoGuard = $env:SZA_NO_OWN_PROGRAMS_GUARD
+$prevPath = $env:PATH
+$guardSmokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-guard-smoke-' + [guid]::NewGuid().ToString('N'))
 try {
     $env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'
+    $env:SZA_OWN_PROGRAMS_GUARD = $null
     Invoke-Case 'SZA_NO_OWN_PROGRAMS_NUDGE=1 - silent' 'nudge-own-programs.ps1' (Bash-Payload 'cp -r src dst') 0 -MustBeSilent
+
+    $guardSmokeBin = Join-Path $guardSmokeRoot 'bin'
+    $guardSmokeEmpty = Join-Path $guardSmokeRoot 'empty'
+    foreach ($d in @($guardSmokeBin, $guardSmokeEmpty, (Join-Path $guardSmokeRoot 'pilot'))) { Ensure-SmokeDir $d }
+    Write-SmokeUtf8 (Join-Path $guardSmokeBin 'filedo.exe') ''
+    Write-SmokeUtf8 (Join-Path $guardSmokeRoot 'pilot/.sza-profile.json') '{"ownProgramsGuard":true}'
+    $env:SZA_NO_OWN_PROGRAMS_NUDGE = $null
+    $env:PATH = $guardSmokeBin
+    $env:SZA_OWN_PROGRAMS_GUARD = '1'
+    Invoke-Case 'guard: du -sh refused (exit 2)'          'nudge-own-programs.ps1' (Bash-Payload 'du -sh .') 2 -MustContain 'filedo sizes <dir> --json'
+    Invoke-Case 'guard: find -name refused (exit 2)'      'nudge-own-programs.ps1' (Bash-Payload 'find . -name "*.cs"') 2 -MustContain 'filedo list <dir> --name <glob> --type all --json'
+    Invoke-Case 'guard: Security log allowed'             'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-WinEvent -LogName Security -MaxEvents 5"') 0 -MustBeSilent
+    Invoke-Case 'guard: HKLM hive allowed'                'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-ChildItem HKLM:\SOFTWARE -Recurse"') 0 -MustBeSilent
+    Invoke-Case 'guard: Get-VM allowed'                   'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-VM"') 0 -MustBeSilent
+    Invoke-Case 'guard: fallback env allowed'             'nudge-own-programs.ps1' (Bash-Payload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .') 0 -MustContain 'filedo sizes'
+    $env:SZA_OWN_PROGRAMS_GUARD = $null
+    $pilotPayload = (@{ tool_name = 'Bash'; cwd = (Join-Path $guardSmokeRoot 'pilot'); tool_input = @{ command = 'du -sh .' } } | ConvertTo-Json -Compress)
+    Invoke-Case 'guard: pilot profile refused (exit 2)'   'nudge-own-programs.ps1' $pilotPayload 2 -MustContain 'filedo sizes <dir> --json'
+    $env:PATH = $guardSmokeEmpty
+    Invoke-Case 'guard: filedo absent allowed'            'nudge-own-programs.ps1' $pilotPayload 0 -MustBeSilent
+    $env:PATH = $guardSmokeBin
+    $env:SZA_NO_OWN_PROGRAMS_GUARD = '1'
+    Invoke-Case 'guard: global off overrides pilot'       'nudge-own-programs.ps1' $pilotPayload 0 -MustContain 'filedo sizes'
 }
 finally {
     if ($null -eq $prevOwnOff) { Remove-Item Env:SZA_NO_OWN_PROGRAMS_NUDGE -ErrorAction SilentlyContinue }
     else { $env:SZA_NO_OWN_PROGRAMS_NUDGE = $prevOwnOff }
+    if ($null -eq $prevOwnGuard) { Remove-Item Env:SZA_OWN_PROGRAMS_GUARD -ErrorAction SilentlyContinue }
+    else { $env:SZA_OWN_PROGRAMS_GUARD = $prevOwnGuard }
+    if ($null -eq $prevNoGuard) { Remove-Item Env:SZA_NO_OWN_PROGRAMS_GUARD -ErrorAction SilentlyContinue }
+    else { $env:SZA_NO_OWN_PROGRAMS_GUARD = $prevNoGuard }
+    $env:PATH = $prevPath
+    Remove-SmokePath $guardSmokeRoot
 }
 
 Write-Host ''

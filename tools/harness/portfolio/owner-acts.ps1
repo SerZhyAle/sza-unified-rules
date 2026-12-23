@@ -53,6 +53,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../spec_catalog/_blocker-links.ps1')
 . (Join-Path $PSScriptRoot '../spec_catalog/lib/device-check.ps1')
 . (Join-Path $PSScriptRoot 'lib/owner-act-class.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Stop-Acts([string] $Message) {
     [Console]::Error.WriteLine("owner-acts: $Message")
@@ -89,7 +90,7 @@ $finished = @('Implemented', 'Verified', 'Archived')
 $prefixes = @($tickets.Values | ForEach-Object { if ($_.id -match '^(.*?[^\d])\d+$') { $Matches[1] } } | Sort-Object -Unique)
 
 function Read-SpecLines([string] $Path) {
-    if ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) { try { return [IO.File]::ReadAllLines($Path) } catch { } }
+    if ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) { try { return (Get-FileDoTextLines -Path $Path) } catch { } }
     return @()
 }
 
@@ -203,7 +204,7 @@ $items = @(foreach ($ref in $dueOwner.Keys) {
 $laterPath = Join-Path (Get-PqRoot) 'owner-acts-later.json'
 $later = @{}
 if (Test-Path -LiteralPath $laterPath) {
-    try { $later = Get-Content -LiteralPath $laterPath -Raw | ConvertFrom-Json -AsHashtable } catch { [Console]::Error.WriteLine("owner-acts: $laterPath cannot be read, every ticket is offered") }
+    try { $later = Get-FileDoText -Path $laterPath | ConvertFrom-Json -AsHashtable } catch { [Console]::Error.WriteLine("owner-acts: $laterPath cannot be read, every ticket is offered") }
     if ($null -eq $later) { $later = @{} }
 }
 $Defer = @($Defer -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -214,7 +215,7 @@ if ($Defer.Count) {
         foreach ($item in $hit) { $later[$item.ticket] = $item.fingerprint }
     }
     $null = Initialize-PqRoot
-    [IO.File]::WriteAllText($laterPath, (($later | ConvertTo-Json) + "`n"), [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $laterPath -Content (($later | ConvertTo-Json) + "`n") -Replace
     Write-Host ("owner-acts: deferred {0}" -f ($Defer -join ', '))
     exit 0
 }

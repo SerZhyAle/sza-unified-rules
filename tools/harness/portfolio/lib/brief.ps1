@@ -1,5 +1,6 @@
 # The chat briefing reads local portfolio state and prints a compact text snapshot.
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 . (Join-Path $PSScriptRoot '../../spec_catalog/_quiz-questions.ps1')
 
 function Write-PqBriefWorkers {
@@ -59,7 +60,7 @@ function Write-PqBriefQuestions($Questions, $Registry) {
         $lines = @()
         try {
             $file = Resolve-PqRepoPathValue $paths[$ticket.repo] $ticket.file
-            if ($ticket.file -and [IO.File]::Exists($file)) { $lines = [IO.File]::ReadAllLines($file) }
+            if ($ticket.file -and [IO.File]::Exists($file)) { $lines = @(Get-FileDoTextLines -Path $file) }
         }
         catch { }
         $src = Get-OpenQuizItemSources -Note $ticket.note -Updated $ticket.updated -Lines $lines -IncludeCurrentBlock
@@ -229,13 +230,13 @@ function Write-PqBriefDailyWatch {
     try {
         $runPath = Join-Path (Get-PqRoot) 'daily-watch-run.json'
         if ([IO.File]::Exists($runPath)) {
-            $record = [IO.File]::ReadAllText($runPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 20 -DateKind String
+            $record = (Get-FileDoText -Path $runPath) | ConvertFrom-Json -Depth 20 -DateKind String
             $lines = @(Format-PqDailyWatchRunLines $record (Get-Date))
             if ($lines.Count) { return $lines }
         }
         $path = Join-Path (Get-PqRoot) 'daily-watch-state.json'
         if (-not [IO.File]::Exists($path)) { return }
-        $state = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 10
+        $state = (Get-FileDoText -Path $path) | ConvertFrom-Json -Depth 10
         $line = Format-PqDailyWatchBriefLine $state
         if ($line) { $line }
     }

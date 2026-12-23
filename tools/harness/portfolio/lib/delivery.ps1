@@ -112,7 +112,7 @@ $script:PqStoreFrozenPublisherDisplayName = 'SZA'
 
 function Read-PqDeliveryJson([string]$Path) {
     if (-not [IO.File]::Exists($Path)) { return $null }
-    try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)) -AsHashtable -DateKind String) }
+    try { return (ConvertFrom-Json -InputObject (Get-FileDoText -Path $Path) -AsHashtable -DateKind String) }
     catch { return $null }
 }
 
@@ -253,7 +253,9 @@ function Resolve-PqDeliveryVersion {
             $file = [string]$tokens[0]
             if (-not [IO.Path]::IsPathFullyQualified($file)) { $file = Join-Path $RepoPath $file }
             if ([IO.File]::Exists($file)) {
-                $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+                $selfProc = @(Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1)
+                $selfExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { [string]$selfProc[0].Path } else { (Get-Process -Id $PID).Path }
+                $psi = [Diagnostics.ProcessStartInfo]::new($selfExe)
                 $psi.ArgumentList.Add('-NoProfile')
                 $psi.ArgumentList.Add('-File')
                 $psi.ArgumentList.Add((ConvertTo-PqFullPath $file))
@@ -310,7 +312,7 @@ function Find-PqNewArtifacts {
         foreach ($p in @($patterns)) {
             if ($p -isnot [string] -or [string]::IsNullOrWhiteSpace($p)) { continue }
             $full = if ([IO.Path]::IsPathFullyQualified($p)) { $p } else { Join-Path $root ($p.Replace('/', [IO.Path]::DirectorySeparatorChar)) }
-            foreach ($f in [IO.Directory]::GetFiles((Split-Path -Parent $full), (Split-Path -Leaf $full))) { $found.Add($f) }
+            foreach ($f in @(Get-FileDoChildFiles -Path (Split-Path -Parent $full) -Filter (Split-Path -Leaf $full) -IncludeHidden)) { $found.Add($f.FullName) }
         }
         foreach ($f in @($found)) { & $add $f }
     }
@@ -322,7 +324,7 @@ function Find-PqNewArtifacts {
         $seen = 50000
         while ($queue.Count -gt 0 -and $seen -gt 0) {
             $dir = $queue.Dequeue()
-            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
+            foreach ($entry in @(Get-FileDoChildItems -Path $dir -IncludeHidden | ForEach-Object { $_.FullName })) {
                 $seen--
                 if ($seen -le 0) { break }
                 if ([IO.Directory]::Exists($entry)) {
@@ -389,7 +391,7 @@ function Copy-PqDeliveryArtifacts {
     Assert-PqSegment 'Key' $Key
     Assert-PqSegment 'Version' $Version
     $dir = Join-Path (Join-Path (ConvertTo-PqFullPath $Root) $Key) $Version
-    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if (-not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
     $files = [Collections.Generic.List[string]]::new()
     $hashes = [Collections.Generic.List[string]]::new()
     foreach ($a in @($Artifacts)) {
@@ -400,7 +402,13 @@ function Copy-PqDeliveryArtifacts {
         Copy-FileDoItem -Source $src -Destination $dest -Replace -Permanent
         $hash = Get-PqFileSha256 $dest
         # The GitHub sidecar shape the repos already use: "<hash>  <name>", ascii.
-        [IO.File]::WriteAllText("$dest.sha256", "$hash  $name", [Text.ASCIIEncoding]::new())
+        $sidecarText = "$hash  $name"
+        if ($sidecarText -match '^[\x00-\x7F]*$') {
+            Set-FileDoText -Path "$dest.sha256" -Content $sidecarText -Replace
+        }
+        else {
+            [IO.File]::WriteAllText("$dest.sha256", $sidecarText, [Text.ASCIIEncoding]::new())
+        }
         $files.Add($dest)
         $hashes.Add($hash)
     }
@@ -411,9 +419,9 @@ function Set-PqDeliveryLatest {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][string]$Version)
     Assert-PqSegment 'Key' $Key
     $keyDir = Join-Path (ConvertTo-PqFullPath $Root) $Key
-    if (-not [IO.Directory]::Exists($keyDir)) { $null = [IO.Directory]::CreateDirectory($keyDir) }
+    if (-not [IO.Directory]::Exists($keyDir)) { New-FileDoDirectory -Path $keyDir -Permanent }
     $tmp = Join-Path $keyDir "LATEST.$PID.tmp"
-    [IO.File]::WriteAllText($tmp, "$Version`n", [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $tmp -Content "$Version`n" -Replace
     [IO.File]::Move($tmp, (Join-Path $keyDir 'LATEST'), $true)
 }
 
@@ -421,7 +429,7 @@ function Get-PqDeliveryLatest {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Key)
     $path = Join-Path (Join-Path (ConvertTo-PqFullPath $Root) $Key) 'LATEST'
     if (-not [IO.File]::Exists($path)) { return $null }
-    $v = ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)).Trim()
+    $v = (Get-FileDoText -Path $path).Trim()
     if ([string]::IsNullOrWhiteSpace($v)) { return $null }
     return $v
 }
@@ -483,7 +491,9 @@ function Set-PqTicketDeliveryNote {
     }
     if (-not $tool -or -not [IO.File]::Exists($tool)) { return @{ ok = $false; error = 'no update.ps1 found for the project' } }
     try {
-        $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $selfProc = @(Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1)
+        $selfExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { [string]$selfProc[0].Path } else { (Get-Process -Id $PID).Path }
+        $psi = [Diagnostics.ProcessStartInfo]::new($selfExe)
         $psi.ArgumentList.Add('-NoProfile')
         $psi.ArgumentList.Add('-File')
         $psi.ArgumentList.Add($tool)
@@ -517,7 +527,7 @@ function Get-PqStoreIdentity {
     if (-not [IO.File]::Exists($file)) { return @{ file = $null; identityName = $null; publisher = $null; publisherDisplayName = $null; publisherAssert = $null } }
     $rows = [ordered]@{}
     try {
-        foreach ($line in [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8)) {
+        foreach ($line in @(Get-FileDoTextLines -Path $file)) {
             $m = [regex]::Match($line, '^\|\s*`?(?:Package/)?(?<field>(?:Identity/Name|Identity/Publisher|Properties/PublisherDisplayName))`?\s*\|\s*`(?<v>[^`|]+)`')
             if ($m.Success) { $rows[[string]$m.Groups['field'].Value] = $m.Groups['v'].Value.Trim() }
         }
@@ -613,7 +623,7 @@ function Read-PqMsixIdentity {
 function Read-PqWackVerdict {
     param([Parameter(Mandatory)][string]$ReportPath)
     if (-not [IO.File]::Exists($ReportPath)) { return $null }
-    try { $text = [IO.File]::ReadAllText($ReportPath, [Text.Encoding]::UTF8) } catch { return $null }
+    try { $text = Get-FileDoText -Path $ReportPath } catch { return $null }
     $m = [regex]::Match($text, 'OVERALL_RESULT\s*=\s*"(?<r>[A-Z]+)"')
     if (-not $m.Success) { return $null }
     return $m.Groups['r'].Value

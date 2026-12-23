@@ -127,8 +127,8 @@ For each product defect, UI/UX friction point, failed failure-message expectatio
 On **both** the success path and the failure path:
 
 1. Restore every target to its prior state (close test screens, clean temporary lab shares/files/accounts created by the
-   run, restore font/density/locale/permissions; stop only emulator PIDs this run started).
-2. Release all leases held by this session:
+   run, restore font/density/locale/permissions).
+2. Release all leases held by this session; that also shuts down their emulators and puts their stage VMs to sleep:
 
 ```powershell
 pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Release -All

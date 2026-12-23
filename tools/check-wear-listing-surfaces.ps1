@@ -69,6 +69,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 $script:AndroidNs = 'http://schemas.android.com/apk/res/android'
 $script:ToolsNs = 'http://schemas.android.com/tools'
 $script:ExcludedDirs = [System.Collections.Generic.HashSet[string]]::new(
@@ -211,7 +213,7 @@ function Find-CandidateModuleDirs {
         return
     }
     if ($Depth -ge 3) { return }
-    foreach ($sub in [System.IO.Directory]::EnumerateDirectories($Dir)) {
+    foreach ($sub in @(Get-FileDoChildDirectories -Path $Dir -IncludeHidden)) {
         $name = [System.IO.Path]::GetFileName($sub)
         if ($script:ExcludedDirs.Contains($name)) { continue }
         Find-CandidateModuleDirs -Dir $sub -Depth ($Depth + 1) -Result $Result
@@ -223,7 +225,7 @@ function Get-StoreSourceSets {
     $srcDir = Join-Path $ModuleDir 'src'
     $list = [System.Collections.Generic.List[string]]::new()
     if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
-    $dirs = @([System.IO.Directory]::EnumerateDirectories($srcDir) | Sort-Object {
+    $dirs = @(Get-FileDoChildDirectories -Path $srcDir -IncludeHidden | Sort-Object {
         $n = [System.IO.Path]::GetFileName($_)
         if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
     })
@@ -363,8 +365,8 @@ function Read-ManifestSurfaceInfo {
         foreach ($ss in $SourceSets) {
             $rawDir = Join-Path $ss 'res\raw'
             if (-not (Test-Path -LiteralPath $rawDir -PathType Container)) { continue }
-            foreach ($xf in [System.IO.Directory]::EnumerateFiles($rawDir, '*.xml')) {
-                $txt = [IO.File]::ReadAllText($xf)
+            foreach ($xf in @(Get-FileDoChildFiles -Path $rawDir -Filter '*.xml' -IncludeHidden)) {
+                $txt = Get-FileDoText -Path $xf.FullName -PreserveEol
                 if ($txt -match '<ComplicationSlot\b') {
                     $hasComplicationSlots = $true
                     break
@@ -392,7 +394,7 @@ function Parse-ListingMarkdown {
         [Parameter(Mandatory)][string]$FilePath,
         [Parameter(Mandatory)][string]$RootDir
     )
-    $raw = [IO.File]::ReadAllText($FilePath)
+    $raw = Get-FileDoText -Path $FilePath -PreserveEol
     $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $FilePath) -replace '\\', '/') } else { $FilePath }
     $fileName = [System.IO.Path]::GetFileNameWithoutExtension($FilePath)
 
@@ -435,7 +437,7 @@ function Parse-ListingMarkdown {
 function Read-ListingText {
     # A .json listing holds every store field; only its full description is judged.
     param([Parameter(Mandatory)][string]$FilePath)
-    $raw = [IO.File]::ReadAllText($FilePath)
+    $raw = Get-FileDoText -Path $FilePath -PreserveEol
     if ([System.IO.Path]::GetExtension($FilePath) -ne '.json') { return $raw.Trim() }
     try {
         $data = $raw | ConvertFrom-Json -AsHashtable
@@ -458,7 +460,7 @@ function Resolve-ListingsFromDir {
     )
     $entries = [System.Collections.Generic.List[object]]::new()
     if ($MdMode -ne 'watchface') {
-        foreach ($sub in ([System.IO.Directory]::EnumerateDirectories($DirPath) | Sort-Object)) {
+        foreach ($sub in (@(Get-FileDoChildDirectories -Path $DirPath -IncludeHidden) | Sort-Object)) {
             $fp = Join-Path $sub 'full_description.txt'
             if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { $fp = Join-Path $sub 'listing.json' }
             if (Test-Path -LiteralPath $fp -PathType Leaf) {
@@ -476,7 +478,7 @@ function Resolve-ListingsFromDir {
     }
 
     $pattern = if ($MdMode -eq 'watchface') { 'PLAY_LISTING_WATCHFACE*.md' } else { 'PLAY_LISTING*.md' }
-    $mdFiles = @([System.IO.Directory]::EnumerateFiles($DirPath, $pattern) | Sort-Object)
+    $mdFiles = @(Get-FileDoChildFiles -Path $DirPath -Filter $pattern -IncludeHidden | ForEach-Object FullName | Sort-Object)
     if ($MdMode -eq 'app') {
         $mdFiles = @($mdFiles | Where-Object { [System.IO.Path]::GetFileName($_) -notmatch '^PLAY_LISTING_WATCHFACE' })
     }
@@ -557,7 +559,8 @@ function Find-ListingEntries {
 
     $docsPlayDir = Join-Path $RootDir 'docs\play'
     if (Test-Path -LiteralPath $docsPlayDir -PathType Container) {
-        $mdFiles = @([System.IO.Directory]::EnumerateFiles($docsPlayDir, 'PLAY_LISTING*.md') |
+        $mdFiles = @(Get-FileDoChildFiles -Path $docsPlayDir -Filter 'PLAY_LISTING*.md' -IncludeHidden |
+            ForEach-Object FullName |
             Where-Object { [System.IO.Path]::GetFileName($_) -notmatch '^PLAY_LISTING_WATCHFACE' } |
             Sort-Object)
         foreach ($mf in $mdFiles) {
@@ -705,7 +708,7 @@ function Resolve-PlayApplicationId {
     }
 
     try {
-        $cfg = [IO.File]::ReadAllText($channelsPath) | ConvertFrom-Json
+        $cfg = (Get-FileDoText -Path $channelsPath -PreserveEol) | ConvertFrom-Json
     }
     catch {
         throw "Malformed JSON in '$channelsPath': $($_.Exception.Message)"
@@ -764,7 +767,7 @@ function ConvertTo-WearPlayBase64Url {
 function Get-WearPlayAccessToken {
     param([Parameter(Mandatory)][string]$KeyFile)
     try {
-        $sa = [IO.File]::ReadAllText($KeyFile) | ConvertFrom-Json
+        $sa = (Get-FileDoText -Path $KeyFile -PreserveEol) | ConvertFrom-Json
     }
     catch {
         throw "Failed to parse Play service account JSON '$KeyFile': $($_.Exception.Message)"
@@ -1002,7 +1005,7 @@ try {
                 throw "ManifestPath not found: $mp"
             }
             try {
-                [xml]$doc = [IO.File]::ReadAllText($mp)
+                [xml]$doc = Get-FileDoText -Path $mp -PreserveEol
             }
             catch {
                 throw "Malformed XML in manifest '$mp': $($_.Exception.Message)"
@@ -1024,7 +1027,7 @@ try {
                 $mp = Join-Path $ss 'AndroidManifest.xml'
                 if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
                 try {
-                    [xml]$doc = [IO.File]::ReadAllText($mp)
+                    [xml]$doc = Get-FileDoText -Path $mp -PreserveEol
                 }
                 catch {
                     throw "Malformed XML in manifest '$mp': $($_.Exception.Message)"

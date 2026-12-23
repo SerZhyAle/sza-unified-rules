@@ -20,6 +20,10 @@
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '_limit-tail.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoText)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 $script:LimitHoldFileName = 'limit-hold.json'
 
@@ -127,8 +131,8 @@ function Find-ChildTranscript {
     }
     $projects = Join-Path $configDir 'projects'
     if (-not (Test-Path -LiteralPath $projects -PathType Container)) { return $null }
-    foreach ($dir in @(Get-ChildItem -LiteralPath $projects -Directory -ErrorAction SilentlyContinue)) {
-        $candidate = Join-Path $dir.FullName ("{0}.jsonl" -f $SessionId)
+    foreach ($dir in @(Get-FileDoChildDirectories -Path $projects)) {
+        $candidate = Join-Path $dir ("{0}.jsonl" -f $SessionId)
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     }
     return $null
@@ -395,7 +399,7 @@ function Read-LimitHold {
     param([Parameter(Mandatory)][string] $Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     $data = $null
-    try { $data = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
+    try { $data = Get-FileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
     if ($null -eq $data) { return $null }
 
     $resetsAt = ConvertTo-LimitUnixSeconds (Get-LimitJsonProperty $data 'resetsAt')
@@ -535,13 +539,13 @@ function Write-LimitHold {
             $temp = $null
             try {
                 $dir = Split-Path -Parent $Path
-                if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+                if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-FileDoDirectory -Path $dir -Permanent }
                 $temp = "{0}.{1}.tmp" -f $Path, $PID
-                [System.IO.File]::WriteAllText($temp, ($record | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+                Set-FileDoText -Path $temp -Content ($record | ConvertTo-Json -Compress) -Replace
                 [System.IO.File]::Move($temp, $Path, $true)
                 $written = $true
             } catch {
-                if ($null -ne $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+                if ($null -ne $temp) { Remove-FileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors }
             }
             if (-not $written) {
                 $script:LimitHoldLocal = [pscustomobject]@{

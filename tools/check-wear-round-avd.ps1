@@ -58,6 +58,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 function Emit-Verdict {
     param(
         [Parameter(Mandatory)][ValidateSet('PASS', 'FAIL', 'COULD NOT VERIFY')][string]$Verdict,
@@ -168,7 +170,7 @@ try {
         }
 
         $props = @{}
-        foreach ($line in (Get-Content -LiteralPath $iniPath)) {
+        foreach ($line in @(Get-FileDoTextLines -Path $iniPath)) {
             if ($line -match '^\s*([^#=\s]+)\s*=\s*(.*)$') {
                 $props[$Matches[1].Trim()] = $Matches[2].Trim()
             }

@@ -13,6 +13,7 @@
 #   Invoke-DeviceRest -Id <lease keys>   -> one line of text per target it put to rest or could not; never throws
 
 . (Join-Path $PSScriptRoot '_android-core.ps1')
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 
 # Hyper-V needs administrator rights, taken here; the elevated script answers through a file.
 function Invoke-StageVm {
@@ -44,17 +45,20 @@ catch { Set-Content -LiteralPath '$quoted' -Value "`$_" }
     try {
         [IO.File]::WriteAllText("$base.ps1", $body, [Text.UTF8Encoding]::new($true))
         Start-Process -FilePath pwsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "`"$base.ps1`""
-        if (Test-Path -LiteralPath "$base.txt") { return (Get-Content -LiteralPath "$base.txt" -Raw).Trim() }
+        if (Test-Path -LiteralPath "$base.txt") { return (Get-FileDoText -Path "$base.txt").Trim() }
         return 'no answer'
     }
     catch { return "no administrator rights: $($_.Exception.Message)" }
-    finally { Remove-Item -LiteralPath "$base.ps1", "$base.txt" -Force -ErrorAction SilentlyContinue }
+    finally {
+        Remove-FileDoItem -Path "$base.ps1" -Permanent -NoUndo -IgnoreErrors
+        Remove-FileDoItem -Path "$base.txt" -Permanent -NoUndo -IgnoreErrors
+    }
 }
 
 function Get-DeviceRestStages {
     $path = if ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
     if (-not (Test-Path -LiteralPath $path)) { return @() }
-    try { $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { return @() }
+    try { $raw = (Get-FileDoText -Path $path) | ConvertFrom-Json } catch { return @() }
     $entries = if ($raw -isnot [array] -and $raw.PSObject.Properties['stages']) { @($raw.stages) } else { @($raw) }
     return @($entries | Where-Object { $_ -and $_.PSObject.Properties['vm'] -and $_.vm -and $_.PSObject.Properties['leaseKey'] } |
             ForEach-Object { [pscustomobject]@{ Key = [string]$_.leaseKey; Vm = [string]$_.vm } })
@@ -62,7 +66,7 @@ function Get-DeviceRestStages {
 
 function Stop-LeasedEmulator([string]$Key) {
     # adb would start its server only to answer "nothing"; no emulator process means nothing to stop.
-    if (-not $env:SZA_ANDROID_ADB -and -not (Get-Process -Name 'qemu-system-*' -ErrorAction SilentlyContinue)) { return }
+    if (-not $env:SZA_ANDROID_ADB -and (@(Get-FileDoProcesses | Where-Object { $_.Name -like 'qemu-system-*' }).Count -eq 0)) { return }
     $adb = Find-AndroidAdb
     if (-not $adb) { return "device-rest: $Key left running: adb not found." }
     $serial = @(Get-AndroidOnlineDevices -AdbPath $adb | Where-Object { $_ -match '^emulator-\d+$' } | Where-Object {

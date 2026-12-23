@@ -29,6 +29,40 @@ if ($Help) { . (Join-Path $PSScriptRoot 'harness/_help.ps1'); Show-SzaHelp $PSCo
 
 $ErrorActionPreference = 'Stop'
 
+# Standalone copies (e.g. size-budget/skill-frontmatter tests) omit tools/harness/lib/filedo-cli.ps1 and fall back natively.
+$fileDoLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+$script:HasFileDo = Test-Path -LiteralPath $fileDoLib -PathType Leaf
+if ($script:HasFileDo) { . $fileDoLib }
+
+function Read-RuleText([string]$Path) {
+    if ($script:HasFileDo) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    return [System.IO.File]::ReadAllText($Path)
+}
+function Read-RuleLines([string]$Path) {
+    if ($script:HasFileDo) { return @(Get-FileDoTextLines -Path $Path) }
+    return @(Get-Content -LiteralPath $Path)
+}
+function Get-RuleFiles([string]$Path, [string]$Filter = '*.md') {
+    if ($script:HasFileDo) { return @(Get-FileDoChildFiles -Path $Path -Filter $Filter) }
+    return @(Get-ChildItem -LiteralPath $Path -Filter $Filter -File -ErrorAction SilentlyContinue)
+}
+function Get-RulePatternFiles([string]$Pattern) {
+    if ($script:HasFileDo) { return @(Get-FileDoPatternFiles -Pattern $Pattern) }
+    return @(Get-ChildItem -Path $Pattern -File -ErrorAction SilentlyContinue)
+}
+function New-RuleDirectory([string]$Path) {
+    if ($script:HasFileDo) { New-FileDoDirectory -Path $Path -Permanent; return }
+    New-Item -ItemType Directory -Path $Path | Out-Null
+}
+function Write-RuleText([string]$Path, [string]$Content) {
+    if ($script:HasFileDo) { Set-FileDoText -Path $Path -Content $Content -Replace; return }
+    [IO.File]::WriteAllText($Path, $Content)
+}
+function Remove-RuleDirectory([string]$Path) {
+    if ($script:HasFileDo) { Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors; return }
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # One skill's frontmatter, judged as the host's YAML reader would judge it: a block that does not parse loads as
 # empty metadata and the skill is not listed, and a host may drop oversized metadata. PowerShell ships no
 # YAML reader, so only a stated subset is read - 'key: value' on one line (plain, 'single' or "double" quoted) and
@@ -145,13 +179,21 @@ function Test-SkillFrontmatter {
 function Test-MusePlugin {
     param([Parameter(Mandatory)][string]$RepoRoot)
 
-    $muse = Get-Content -LiteralPath (Join-Path $RepoRoot '.muse-plugin/plugin.json') -Raw | ConvertFrom-Json
-    $claude = Get-Content -LiteralPath (Join-Path $RepoRoot '.claude-plugin/plugin.json') -Raw | ConvertFrom-Json
+    # Also invoked standalone via AST extraction (muse-plugin.tests.ps1), so guard FileDO helper lookup.
+    $useFdText = Test-Path -LiteralPath 'function:Get-FileDoText'
+    $useFdGlob = Test-Path -LiteralPath 'function:Get-FileDoPatternFiles'
+    $musePath = Join-Path $RepoRoot '.muse-plugin/plugin.json'
+    $claudePath = Join-Path $RepoRoot '.claude-plugin/plugin.json'
+    $museRaw = if ($useFdText) { Get-FileDoText -Path $musePath -PreserveEol } else { Get-Content -LiteralPath $musePath -Raw }
+    $claudeRaw = if ($useFdText) { Get-FileDoText -Path $claudePath -PreserveEol } else { Get-Content -LiteralPath $claudePath -Raw }
+    $muse = $museRaw | ConvertFrom-Json
+    $claude = $claudeRaw | ConvertFrom-Json
     if ($muse.version -cne $claude.version) { "version $($muse.version) differs from .claude-plugin/plugin.json $($claude.version)" }
     if ($muse.name -cne $claude.name) { "name '$($muse.name)' differs from .claude-plugin/plugin.json '$($claude.name)'" }
 
-    $onDisk = @(Get-ChildItem -Path (Join-Path $RepoRoot 'skills' '*' 'SKILL.md') -File -ErrorAction SilentlyContinue |
-        ForEach-Object { "skills/$($_.Directory.Name)/SKILL.md" })
+    $skillPattern = Join-Path $RepoRoot 'skills' '*' 'SKILL.md'
+    $skillEntries = if ($useFdGlob) { @(Get-FileDoPatternFiles -Pattern $skillPattern) } else { @(Get-ChildItem -Path $skillPattern -File -ErrorAction SilentlyContinue) }
+    $onDisk = @($skillEntries | ForEach-Object { "skills/$($_.Directory.Name)/SKILL.md" })
     $listed = @($muse.capabilities.skills | ForEach-Object { "$($_.path)" })
     foreach ($path in $onDisk) { if ($listed -cnotcontains $path) { "the skill $path is not listed" } }
     foreach ($path in $listed) { if ($onDisk -cnotcontains $path) { "the listed skill $path does not exist" } }
@@ -176,18 +218,18 @@ function Get-TypeMemoryChars {
     if (-not (Test-Path -LiteralPath $typesDir -PathType Container)) { return 0 }
 
     $want = @{ overlay = @(); channels = @(); site = @(); role = @() }
-    foreach ($spec in Get-ChildItem -Path (Join-Path $typesDir '*' 'type.json') -File) {
-        try { $match = (Get-Content -LiteralPath $spec.FullName -Raw | ConvertFrom-Json).match } catch { continue }
+    foreach ($spec in Get-RulePatternFiles (Join-Path $typesDir '*' 'type.json')) {
+        try { $match = ((Read-RuleText $spec.FullName) | ConvertFrom-Json).match } catch { continue }
         foreach ($key in @($want.Keys)) { $want[$key] = @($want[$key]) + @($match.$key | Where-Object { $_ }) }
     }
     $probe = Join-Path ([IO.Path]::GetTempPath()) ('sza-check-rules-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $probe | Out-Null
+    New-RuleDirectory $probe
     try {
         $stamp = @{ overlay = $want.overlay; channels = $want.channels; site = @{ kind = $want.site }; role = $want.role }
-        [IO.File]::WriteAllText((Join-Path $probe '.sza-canon.json'), ($stamp | ConvertTo-Json -Depth 4))
+        Write-RuleText (Join-Path $probe '.sza-canon.json') ($stamp | ConvertTo-Json -Depth 4)
         return (Get-SessionStartSize -RepoRoot $RepoRoot -Part TypeMemory -ProjectDir $probe -MemoryRoot $memoryRoot).chars
     }
-    finally { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue }
+    finally { Remove-RuleDirectory $probe }
 }
 
 function Get-SessionStartSize {
@@ -234,18 +276,18 @@ function Get-SessionStartSize {
 try {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     $root = Join-Path $repoRoot 'rules'
-    $coreDocs = @(Get-ChildItem -Path $root -Filter *.md -File)
+    $coreDocs = @(Get-RuleFiles $root '*.md')
     $contribDir = Join-Path $root 'contrib'
     $contribDocs = @()
     if (Test-Path -LiteralPath $contribDir) {
-        $contribDocs = @(Get-ChildItem -Path $contribDir -Filter *.md -File)
+        $contribDocs = @(Get-RuleFiles $contribDir '*.md')
     }
     # The frozen history of each record sits one folder down (rules/contrib/history/<project>.md) and is read
     # by no skill. It gets the same link check, so a moved rule doc cannot leave it with a dead link.
     $historyDir = Join-Path $contribDir 'history'
     $historyDocs = @()
     if (Test-Path -LiteralPath $historyDir) {
-        $historyDocs = @(Get-ChildItem -Path $historyDir -Filter *.md -File)
+        $historyDocs = @(Get-RuleFiles $historyDir '*.md')
     }
     $violations = New-Object System.Collections.Generic.List[string]
 
@@ -253,7 +295,7 @@ try {
     $headings = @{}
     foreach ($doc in $coreDocs) {
         $nums = @()
-        foreach ($line in (Get-Content -LiteralPath $doc.FullName)) {
+        foreach ($line in (Read-RuleLines $doc.FullName)) {
             if ($line -match '^## (\d+)\.') { $nums += [int]$Matches[1] }
         }
         $headings[$doc.Name] = $nums
@@ -277,7 +319,7 @@ try {
     foreach ($doc in (@($coreDocs) + $contribDocs + $historyDocs)) {
         $label = if ($doc.Directory.Name -eq 'history') { "history/$($doc.Name)" } else { $doc.Name }
         $lineNo = 0
-        foreach ($line in (Get-Content -LiteralPath $doc.FullName)) {
+        foreach ($line in (Read-RuleLines $doc.FullName)) {
             $lineNo++
             foreach ($m in [regex]::Matches($line, '\[[^\]]*\]\(([^)\s]+)\)')) {
                 $target = $m.Groups[1].Value
@@ -292,7 +334,7 @@ try {
 
     # Check 3: § references. Lookback window may cross a line break (wrapped prose).
     foreach ($doc in $coreDocs) {
-        $text = Get-Content -LiteralPath $doc.FullName -Raw
+        $text = Read-RuleText $doc.FullName
         foreach ($m in [regex]::Matches($text, '§(\d+)(?:-(\d+))?')) {
             $from = [int]$m.Groups[1].Value
             $to = if ($m.Groups[2].Success) { [int]$m.Groups[2].Value } else { $from }
@@ -317,7 +359,7 @@ try {
     foreach ($doc in $coreDocs) {
         $inFence = $false
         $lineNo = 0
-        foreach ($line in (Get-Content -LiteralPath $doc.FullName)) {
+        foreach ($line in (Read-RuleLines $doc.FullName)) {
             $lineNo++
             if ($line -match '^\s*```') { $inFence = -not $inFence; continue }
             if ($inFence) { continue }
@@ -333,9 +375,9 @@ try {
 
     # Check 5: every shipped skill has frontmatter its host can read.
     $skillGlob = Join-Path (Split-Path $PSScriptRoot -Parent) 'skills' '*' 'SKILL.md'
-    $skillDocs = @(Get-ChildItem -Path $skillGlob -File -ErrorAction SilentlyContinue)
+    $skillDocs = @(Get-RulePatternFiles $skillGlob)
     foreach ($doc in $skillDocs) {
-        $text = [System.IO.File]::ReadAllText($doc.FullName)
+        $text = Read-RuleText $doc.FullName
         foreach ($problem in @(Test-SkillFrontmatter -Text $text)) {
             $violations.Add("skills/$($doc.Directory.Name)/SKILL.md:$problem")
         }
@@ -366,7 +408,7 @@ try {
     $budgetNote = "no size budget ($budgetName is absent)"
     if (Test-Path -LiteralPath $budgetPath -PathType Leaf) {
         . (Join-Path $PSScriptRoot 'lib/size-budget.ps1')
-        $budgets = @((Get-Content -LiteralPath $budgetPath -Raw | ConvertFrom-Json).budgets)
+        $budgets = @(((Read-RuleText $budgetPath) | ConvertFrom-Json).budgets)
         foreach ($d in ($budgets | Group-Object file | Where-Object Count -gt 1)) {
             $violations.Add("$($budgetName): $($d.Name) has $($d.Count) budget lines")
         }

@@ -25,6 +25,8 @@
 # `rate_limit_info.unifiedWindows.seven_day` with `utilization` (a fraction, 0.72 = 72%) and `resetsAt` (unix seconds).
 # Measured 2026-12-17: one probe, exit 0, 2 s, about $0.0007. The passes of the robots run plain `-p` text and never see it.
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 $script:PqWeeklyAgent = 'claude'
 $script:PqWeeklyCacheMinutes = 5
 $script:PqWeeklyProbeStaleSeconds = 90
@@ -143,7 +145,7 @@ function Get-PqClaudeWeekly {
         return $true
     }
     if (& $fresh $cache) { return $cache }
-    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if (-not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
     # One probe at a time: the marker is created exclusively; one older than the probe's own limit is a dead probe's.
     $marker = Join-Path $dir 'claude-weekly.probing'
     $taken = $null
@@ -151,7 +153,9 @@ function Get-PqClaudeWeekly {
         try { $taken = [IO.File]::Open($marker, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
         catch {
             try {
-                if (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($marker)).TotalSeconds -gt $script:PqWeeklyProbeStaleSeconds) { [IO.File]::Delete($marker); continue }
+                $markerInfo = Get-FileDoFileInfo -Path $marker
+                if ($null -eq $markerInfo) { continue }
+                if ($null -ne $markerInfo.ModTimeUtc -and ([DateTime]::UtcNow - $markerInfo.ModTimeUtc).TotalSeconds -gt $script:PqWeeklyProbeStaleSeconds) { Remove-FileDoItem -Path $marker -Permanent -NoUndo; continue }
             }
             catch { }
             break
@@ -169,13 +173,13 @@ function Get-PqClaudeWeekly {
         $row = [ordered]@{ ok = $ok; why = $why; readAtUnix = $Now.ToUnixTimeSeconds() }
         if ($ok) { $row.used = [double]$r.used; $row.resetsAtUnix = ([DateTimeOffset]$r.resetsAt).ToUnixTimeSeconds() }
         $tmp = "$file.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, ($row | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content ($row | ConvertTo-Json -Compress) -Replace
         [IO.File]::Move($tmp, $file, $true)
         return @{ ok = $ok; used = $(if ($ok) { [double]$r.used } else { $null }); resetsAt = $(if ($ok) { [DateTimeOffset]$r.resetsAt } else { $null }); readAt = $Now; why = $why }
     }
     finally {
         $taken.Dispose()
-        try { [IO.File]::Delete($marker) } catch { }
+        try { Remove-FileDoItem -Path $marker -Permanent -NoUndo -IgnoreErrors } catch { }
     }
 }
 

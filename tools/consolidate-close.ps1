@@ -53,6 +53,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+
 function Get-OptionalProp([object]$Obj, [string]$Name, $Default = $null) {
     if ($null -eq $Obj) { return $Default }
     $prop = $Obj.PSObject.Properties[$Name]
@@ -138,7 +141,8 @@ try {
     $CheckContractsScript = (Resolve-Path -LiteralPath $CheckContractsScript).Path
 
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
-    $manifest = ([IO.File]::ReadAllText($ManifestPath, $utf8NoBom)) | ConvertFrom-Json
+    $manifestText = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $ManifestPath -PreserveEol } else { [IO.File]::ReadAllText($ManifestPath, $utf8NoBom) }
+    $manifest = $manifestText | ConvertFrom-Json
     $title = [string](Get-OptionalProp $manifest 'title' '')
     if ([string]::IsNullOrWhiteSpace($title)) {
         Write-Error "consolidate-close: manifest missing non-empty 'title'" -ErrorAction Continue
@@ -254,7 +258,8 @@ try {
         }
         $tmpFile = Join-Path ([IO.Path]::GetTempPath()) ("sza-consolidate-draft-" + [guid]::NewGuid().ToString('N') + '.txt')
         try {
-            [IO.File]::WriteAllText($tmpFile, $body, $utf8NoBom)
+            if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $tmpFile -Content $body -Replace }
+            else { [IO.File]::WriteAllText($tmpFile, $body, $utf8NoBom) }
             $global:LASTEXITCODE = 0
             # spec-draft prints its drafted line with Write-Host (the information stream), so 6>&1 is part of the capture.
             $sdOut = @(& $SpecDraftScript -Project $proj -Slug $slug -TextFile $tmpFile 2>&1 6>&1)
@@ -276,7 +281,10 @@ try {
         }
         finally {
             $env:SZA_PROJECT_ROOT = $prevProjectRoot
-            if (Test-Path -LiteralPath $tmpFile) { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $tmpFile) {
+                if (Test-Path -LiteralPath 'function:Remove-FileDoItem') { Remove-FileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
+                else { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
+            }
         }
     }
 
@@ -333,7 +341,8 @@ try {
     $cleanedLines = @($lines | ForEach-Object { $_.TrimEnd() })
     $consContent = ($cleanedLines -join "`n") + "`n"
     $consFullPath = Join-Path $CatalogRoot ($nextConsRel -replace '/', '\')
-    [IO.File]::WriteAllText($consFullPath, $consContent, $utf8NoBom)
+    if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $consFullPath -Content $consContent -Replace }
+    else { [IO.File]::WriteAllText($consFullPath, $consContent, $utf8NoBom) }
 
     # 6. Re-verify catalog after writing the consolidation record.
     $chk2 = Invoke-CatalogCheck -Script $CheckContractsScript -CatRoot $CatalogRoot

@@ -98,6 +98,7 @@
 #                                         format status and problem lines for unprocessed packets and duplicates.
 
 . (Join-Path $PSScriptRoot 'inbox-packet.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 # The name of the single-instance lock of a watcher: one machine, one watcher PER INBOX ROOT (a scratch root
 # under test is not the same inbox as the real one). The name is opaque on purpose - a mutex of a path with
@@ -137,7 +138,7 @@ function Initialize-InboxSpool {
     param([Parameter(Mandatory)][string]$Root)
     foreach ($stage in $script:InboxStages) {
         $dir = Join-Path $Root $stage
-        if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+        if (-not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
     }
     return $Root
 }
@@ -164,7 +165,7 @@ function Get-InboxAttemptsPath {
 function Read-InboxAttempts {
     param([Parameter(Mandatory)][string]$Path)
     if (-not [IO.File]::Exists($Path)) { return $null }
-    try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)) -DateKind String -NoEnumerate) }
+    try { return (ConvertFrom-Json -InputObject (Get-FileDoText -Path $Path) -DateKind String -NoEnumerate) }
     catch { return $null }
 }
 
@@ -180,11 +181,11 @@ function Write-InboxAttempts {
     }
     $json = (ConvertTo-Json -InputObject $doc -Depth 4).Replace("`r`n", "`n") + "`n"
     try {
-        [IO.File]::WriteAllText("$Path.tmp", $json, [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path "$Path.tmp" -Content $json -Replace
         [IO.File]::Move("$Path.tmp", $Path, $true)
     }
     catch {
-        if ([IO.File]::Exists("$Path.tmp")) { try { [IO.File]::Delete("$Path.tmp") } catch { } }
+        if ([IO.File]::Exists("$Path.tmp")) { try { Remove-FileDoItem -Path "$Path.tmp" -Permanent -NoUndo -IgnoreErrors } catch { } }
         throw
     }
 }
@@ -209,7 +210,7 @@ function Get-InboxNewPackets {
     $newDir = Join-Path $Root 'new'
     $packets = [Collections.Generic.List[object]]::new()
     if (-not [IO.Directory]::Exists($newDir)) { return @() }
-    foreach ($dir in [IO.Directory]::GetDirectories($newDir)) {
+    foreach ($dir in @(Get-FileDoChildDirectories -Path $newDir -IncludeHidden)) {
         $packetId = Split-Path -Leaf $dir
         $attempts = Read-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir $newDir -PacketId $packetId)
         $nextRetry = $null
@@ -299,7 +300,7 @@ function Remove-InboxIncompletePackets {
     try {
         if (-not [IO.Directory]::Exists($newDir)) { return $result }
         $manifestName = $script:InboxManifestName
-        foreach ($dir in [IO.Directory]::GetDirectories($newDir)) {
+        foreach ($dir in @(Get-FileDoChildDirectories -Path $newDir -IncludeHidden)) {
             $packetId = Split-Path -Leaf $dir
             try {
                 $manifest = Join-Path $dir $manifestName
@@ -307,11 +308,11 @@ function Remove-InboxIncompletePackets {
                 $ageSeconds = [long][Math]::Floor(([DateTime]::UtcNow - (Get-InboxPacketNewestWriteUtc $dir)).TotalSeconds)
                 if ($ageSeconds -le $MaxAgeSeconds) { continue }
                 if ([IO.File]::Exists($manifest) -or [IO.Directory]::Exists($manifest)) { continue }
-                [IO.Directory]::Delete($dir, $true)
+                Remove-FileDoItem -Path $dir -Permanent -NoUndo
                 $removed.Add([pscustomobject]@{ packetId = $packetId; ageSeconds = $ageSeconds; age = (ConvertTo-InboxAgeText $ageSeconds) })
                 $sidecar = Get-InboxAttemptsPath -StageDir $newDir -PacketId $packetId
                 if ([IO.File]::Exists($sidecar)) {
-                    try { [IO.File]::Delete($sidecar) }
+                    try { Remove-FileDoItem -Path $sidecar -Permanent -NoUndo }
                     catch { $failed.Add([pscustomobject]@{ packetId = $packetId; message = "the folder was removed but $packetId.attempts.json was not: $($_.Exception.Message)" }) }
                 }
             }
@@ -331,7 +332,7 @@ function Read-InboxClaim {
     )
     $path = Get-InboxClaimPath -StageDir (Join-Path $Root 'processing') -PacketId $PacketId
     if (-not [IO.File]::Exists($path)) { return $null }
-    try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -DateKind String -NoEnumerate) }
+    try { return (ConvertFrom-Json -InputObject (Get-FileDoText -Path $path) -DateKind String -NoEnumerate) }
     catch { return $null }
 }
 
@@ -349,7 +350,7 @@ function Write-InboxClaimFile {
         attempts         = [int]$Claim.attempts
     }
     $json = (ConvertTo-Json -InputObject $doc -Depth 4).Replace("`r`n", "`n") + "`n"
-    [IO.File]::WriteAllText($Path, $json, [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $Path -Content $json -Replace
 }
 
 function Update-InboxClaim {
@@ -398,7 +399,7 @@ function Test-InboxClaimLiveness {
     $hostName = if ([string]$Claim.host) { [string]$Claim.host } else { $env:COMPUTERNAME }
     if (($hostName -ceq $env:COMPUTERNAME) -and $Claim.pid -is [int] -and $Claim.pid -gt 0) {
         $alive = $false
-        try { Get-Process -Id $Claim.pid -ErrorAction Stop | Out-Null; $alive = $true } catch { }
+        try { $alive = (@(Get-FileDoProcesses -ProcessId $Claim.pid).Count -gt 0) } catch { }
         if ($alive) { return 'live' }
     }
     $updatedAt = [long]($Claim.updatedAtEpochMs ?? $Claim.startedAtEpochMs ?? 0)
@@ -489,7 +490,12 @@ function Test-InboxPacketManifestReady {
             continue
         }
         try {
-            $length = [long]([IO.FileInfo]::new($filePath)).Length
+            $info = Get-FileDoFileInfo -Path $filePath
+            if ($null -eq $info) {
+                $allPresent = $false
+                continue
+            }
+            $length = [long]$info.SizeBytes
         }
         catch {
             $allPresent = $false
@@ -542,6 +548,71 @@ function Test-InboxPacketFoldersIdentical {
     )
     if (-not [IO.Directory]::Exists($Left) -or -not [IO.Directory]::Exists($Right)) { return $false }
     try {
+        if ((Test-FileDoCliOperation 'hash') -and (Test-FileDoCliOperation 'list')) {
+            $leftFull = ConvertTo-FileDoFullPath $Left
+            $rightFull = ConvertTo-FileDoFullPath $Right
+            $getFileDoTree = {
+                param([string]$RootFull, [string[]]$IgnoreTopLevel)
+                $dRes = Invoke-FileDoJson -Operation 'list' -Arguments @('list', $RootFull, '--type', 'dir', '--full-walk') -AllowExitCodes @(0, 11) -Step 'list-dirs-recurse'
+                if (-not $dRes.Ok -or $dRes.ExitCode -ne 0 -or -not $dRes.Json -or -not $dRes.Json.data) {
+                    throw 'filedo dir list failed'
+                }
+                if (($dRes.Json.data.PSObject.Properties['truncated'] -and $dRes.Json.data.truncated) -or
+                    ($dRes.Json.data.PSObject.Properties['incomplete'] -and $dRes.Json.data.incomplete) -or
+                    ($dRes.Json.PSObject.Properties['numbers'] -and $dRes.Json.numbers.PSObject.Properties['unreadableEntries'] -and [int]$dRes.Json.numbers.unreadableEntries -gt 0)) {
+                    throw 'filedo dir list incomplete'
+                }
+                $dirs = [Collections.Generic.List[string]]::new()
+                if ($dRes.Json.data.PSObject.Properties['entries']) {
+                    foreach ($entry in @($dRes.Json.data.entries)) {
+                        if (-not $entry -or -not $entry.path) { continue }
+                        $dirs.Add(([string]$entry.path).Replace('\', '/'))
+                    }
+                }
+                $dirArr = $dirs.ToArray()
+                [Array]::Sort($dirArr, [StringComparer]::OrdinalIgnoreCase)
+
+                $hRes = Invoke-FileDoJson -Operation 'hash' -Arguments @('hash', $RootFull) -AllowExitCodes @(0) -Step 'hash-dir'
+                if (-not $hRes.Ok -or -not $hRes.Json -or -not $hRes.Json.data) {
+                    throw 'filedo hash failed'
+                }
+                if (($hRes.Json.data.PSObject.Properties['incomplete'] -and $hRes.Json.data.incomplete) -or
+                    ($hRes.Json.PSObject.Properties['numbers'] -and $hRes.Json.numbers.PSObject.Properties['unreadableEntries'] -and [int]$hRes.Json.numbers.unreadableEntries -gt 0)) {
+                    throw 'filedo hash incomplete'
+                }
+                $ignoreSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($name in $IgnoreTopLevel) { $null = $ignoreSet.Add($name) }
+                $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+                if ($hRes.Json.data.PSObject.Properties['files']) {
+                    foreach ($entry in @($hRes.Json.data.files)) {
+                        if (-not $entry -or -not $entry.path -or -not $entry.hash) { continue }
+                        $rel = ([string]$entry.path).Replace('\', '/')
+                        if ($ignoreSet.Contains($rel)) { continue }
+                        $files[$rel] = @{ size = [long]$entry.sizeBytes; hash = ([string]$entry.hash).ToLowerInvariant() }
+                    }
+                }
+                return @{ dirs = $dirArr; files = $files }
+            }
+            $leftTree = & $getFileDoTree $leftFull @()
+            $ignoreRight = @()
+            if ($IgnoreRightDecisionFiles) {
+                foreach ($decisionFile in @('result.json', 'reason.json')) {
+                    if (-not $leftTree.files.ContainsKey($decisionFile)) { $ignoreRight += $decisionFile }
+                }
+            }
+            $rightTree = & $getFileDoTree $rightFull $ignoreRight
+            if ($leftTree.dirs.Count -ne $rightTree.dirs.Count) { return $false }
+            for ($i = 0; $i -lt $leftTree.dirs.Count; $i++) {
+                if ($leftTree.dirs[$i] -cne $rightTree.dirs[$i]) { return $false }
+            }
+            if ($leftTree.files.Count -eq 0 -or $leftTree.files.Count -ne $rightTree.files.Count) { return $false }
+            foreach ($rel in $leftTree.files.Keys) {
+                if (-not $rightTree.files.ContainsKey($rel)) { return $false }
+                if ($leftTree.files[$rel].size -ne $rightTree.files[$rel].size) { return $false }
+                if ($leftTree.files[$rel].hash -cne $rightTree.files[$rel].hash) { return $false }
+            }
+            return $true
+        }
         $leftTree = Get-InboxFolderTree -Root $Left
         $ignoreRight = @()
         if ($IgnoreRightDecisionFiles) {
@@ -607,7 +678,7 @@ function Invoke-InboxRecovery {
     $processingDir = Join-Path $Root 'processing'
     $newDir = Join-Path $Root 'new'
     if (-not [IO.Directory]::Exists($processingDir)) { return $result }
-    foreach ($dir in [IO.Directory]::GetDirectories($processingDir)) {
+    foreach ($dir in @(Get-FileDoChildDirectories -Path $processingDir -IncludeHidden)) {
         $packetId = Split-Path -Leaf $dir
         $finalStage = if ([IO.File]::Exists((Join-Path $dir 'result.json'))) { 'done' } elseif ([IO.File]::Exists((Join-Path $dir 'reason.json'))) { 'failed' } else { '' }
         $existingDone = Join-Path (Join-Path $Root 'done') $packetId
@@ -619,9 +690,9 @@ function Invoke-InboxRecovery {
                 if ($existingFinalStage) {
                     $existingPath = if ($existingFinalStage -ceq 'done') { $existingDone } else { $existingFailed }
                     if (($existingFinalStage -ceq $finalStage) -and (Test-InboxPacketFoldersIdentical -Left $dir -Right $existingPath)) {
-                        [IO.Directory]::Delete($dir, $true)
+                        Remove-FileDoItem -Path $dir -Permanent -NoUndo
                         foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
-                            if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+                            if ([IO.File]::Exists($side)) { try { Remove-FileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
                         }
                         $result.deduped += $packetId
                         $result.dedupedDetails += [pscustomobject]@{ packetId = $packetId; stage = $existingFinalStage; duplicatePath = $existingPath }
@@ -633,7 +704,7 @@ function Invoke-InboxRecovery {
                 else {
                     [IO.Directory]::Move($dir, $donePath)
                     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
-                        if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+                        if ([IO.File]::Exists($side)) { try { Remove-FileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
                     }
                     $result.completed += $packetId
                 }
@@ -650,9 +721,9 @@ function Invoke-InboxRecovery {
             $existingPath = if ($existingFinalStage -ceq 'done') { $existingDone } else { $existingFailed }
             try {
                 if (Test-InboxPacketFoldersIdentical -Left $dir -Right $existingPath -IgnoreRightDecisionFiles) {
-                    [IO.Directory]::Delete($dir, $true)
+                    Remove-FileDoItem -Path $dir -Permanent -NoUndo
                     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
-                        if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+                        if ([IO.File]::Exists($side)) { try { Remove-FileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
                     }
                     $result.deduped += $packetId
                     $result.dedupedDetails += [pscustomobject]@{ packetId = $packetId; stage = $existingFinalStage; duplicatePath = $existingPath }
@@ -672,7 +743,7 @@ function Invoke-InboxRecovery {
         }
         try {
             [IO.Directory]::Move($dir, $newPath)
-            if ([IO.File]::Exists($claimPath)) { try { [IO.File]::Delete($claimPath) } catch { } }
+            if ([IO.File]::Exists($claimPath)) { try { Remove-FileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } }
             $attemptsPath = Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId
             if ([IO.File]::Exists($attemptsPath)) {
                 try {
@@ -680,7 +751,7 @@ function Invoke-InboxRecovery {
                     $oldAttempts = Read-InboxAttempts $attemptsPath
                     $newAttempts = Read-InboxAttempts $newAttemptsPath
                     if ($null -ne $newAttempts -and ($null -eq $oldAttempts -or [int]$newAttempts.attempts -ge [int]$oldAttempts.attempts)) {
-                        [IO.File]::Delete($attemptsPath)
+                        Remove-FileDoItem -Path $attemptsPath -Permanent -NoUndo -IgnoreErrors
                     }
                     else { [IO.File]::Move($attemptsPath, $newAttemptsPath, $true) }
                 } catch { }
@@ -710,10 +781,10 @@ function Write-InboxSpoolJson {
     $packetDir = Split-Path -Parent $Path
     $tmp = Join-Path (Split-Path -Parent $packetDir) ((Split-Path -Leaf $packetDir) + '.' + (Split-Path -Leaf $Path) + ".$PID.tmp")
     try {
-        [IO.File]::WriteAllText($tmp, $json, [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content $json -Replace
         [IO.File]::Move($tmp, $Path, $true)
     }
-    finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+    finally { if ([IO.File]::Exists($tmp)) { Remove-FileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } }
 }
 
 # Move processing\<id> to a final stage (done/ or failed/), both sidecars removed with it (result.json/reason.json
@@ -732,7 +803,7 @@ function Move-InboxPacketToStage {
     try { [IO.Directory]::Move($source, $dest) }
     catch { return @{ ok = $false; error = 'MoveFailed'; message = $_.Exception.Message } }
     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $PacketId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId))) {
-        if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+        if ([IO.File]::Exists($side)) { try { Remove-FileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
     }
     return @{ ok = $true; path = $dest; error = $null; message = $null }
 }
@@ -784,10 +855,10 @@ function Remove-InboxDuplicateClaim {
     $processingDir = Join-Path $Root 'processing'
     $dir = Join-Path $processingDir $PacketId
     if (-not [IO.Directory]::Exists($dir)) { return $false }
-    try { [IO.Directory]::Delete($dir, $true) }
+    try { Remove-FileDoItem -Path $dir -Permanent -NoUndo }
     catch { return $false }
     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $PacketId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId))) {
-        if ([IO.File]::Exists($side)) { try { [IO.File]::Delete($side) } catch { } }
+        if ([IO.File]::Exists($side)) { try { Remove-FileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
     }
     return $true
 }
@@ -828,9 +899,9 @@ function Requeue-InboxPacket {
     try {
         Write-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir $newDir -PacketId $PacketId) -Attempts $record
         [IO.Directory]::Move($packetPath, $newPath)
-        if ([IO.File]::Exists($claimPath)) { try { [IO.File]::Delete($claimPath) } catch { } }
+        if ([IO.File]::Exists($claimPath)) { try { Remove-FileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } }
         $staleAttempts = Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId
-        if ([IO.File]::Exists($staleAttempts)) { try { [IO.File]::Delete($staleAttempts) } catch { } }
+        if ([IO.File]::Exists($staleAttempts)) { try { Remove-FileDoItem -Path $staleAttempts -Permanent -NoUndo -IgnoreErrors } catch { } }
     }
     catch { return @{ outcome = 'error'; error = 'MoveFailed'; attempts = $count; nextRetryAtEpochMs = $null } }
     return @{ outcome = 'requeued'; attempts = $count; nextRetryAtEpochMs = $record.nextRetryAtEpochMs }
@@ -870,7 +941,7 @@ function Get-InboxSpoolAge {
     foreach ($stage in @('new', 'processing')) {
         $dir = Join-Path $Root $stage
         if (-not [IO.Directory]::Exists($dir)) { continue }
-        foreach ($p in [IO.Directory]::GetDirectories($dir)) {
+        foreach ($p in @(Get-FileDoChildDirectories -Path $dir -IncludeHidden)) {
             $packetId = Split-Path -Leaf $p
             if ($stage -ceq 'new') { $result.waiting++ } else { $result.processing++ }
             $ageSeconds = Get-InboxFolderAgeSeconds $p

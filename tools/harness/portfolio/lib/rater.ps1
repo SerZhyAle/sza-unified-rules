@@ -35,6 +35,8 @@
 #   Invoke-PqTicketEscalation -Registry -Info -Outcome -StatusAfter -RepoKey -TicketId -Log -Run -Pass -Worker -Agent [-Moved]
 #       write the raised grade and ticket.complexity (by escalation). Returns the new grade or -1.
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
 $script:PqRaterFailureOutcomes = @('child-failed', 'no-progress', 'timeout')
 # Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67, 0.73, 0.74): no escalation, whatever status they leave.
@@ -58,8 +60,8 @@ function Test-PqRaterDue($Registry, $Info, [string]$Key, $Tried) {
 }
 
 function Get-PqRaterPrompt([string]$SpecPath, [int]$MaxChars = 16000, $Registry = $null) {
-    $head = [IO.File]::ReadAllText($script:PqRaterPromptFile, [Text.Encoding]::UTF8)
-    $spec = [IO.File]::ReadAllText($SpecPath, [Text.Encoding]::UTF8)
+    $head = Get-FileDoText -Path $script:PqRaterPromptFile -PreserveEol
+    $spec = Get-FileDoText -Path $SpecPath -PreserveEol
     # The ticket's own Complexity line is left out, so the rater is not anchored on the capture default or an old grade.
     $spec = [regex]::Replace($spec, '(?m)^\*\*Complexity:\*\*[^\r\n]*\r?\n?', '')
     if ($spec.Length -gt $MaxChars) { $spec = $spec.Substring(0, $MaxChars) + "`n[.. the rest of the file is left out]" }
@@ -266,7 +268,7 @@ function Invoke-PqRaterRecord($Rater, [string]$Prompt, [string]$WorkingDirectory
 }
 
 function Test-PqSpecRatingDue([string]$SpecPath) {
-    try { $lines = [string[]][IO.File]::ReadAllLines($SpecPath, [Text.Encoding]::UTF8) } catch { return $false }
+    try { $lines = @(Get-FileDoTextLines -Path $SpecPath) } catch { return $false }
     $hit = Find-SzaComplexityLine $lines
     if ($hit.index -lt 0) { return $true }
     $g = ConvertFrom-SzaComplexityValue $hit.value
@@ -315,9 +317,10 @@ function Set-PqSpecComplexity([string]$SpecPath, [string]$Line, [switch]$AllowPi
     $stamp = $null
     try { if ([IO.File]::Exists($SpecPath)) { $stamp = [IO.File]::GetLastWriteTimeUtc($SpecPath) } } catch { $stamp = $null }
     $tmp = "$SpecPath.rate.tmp"
-    [IO.File]::WriteAllText($tmp, $outText, $enc)
+    if ($bom) { [IO.File]::WriteAllText($tmp, $outText, $enc) }
+    else { Set-FileDoText -Path $tmp -Content $outText -Replace }
     Move-Item -LiteralPath $tmp -Destination $SpecPath -Force
-    if ($null -ne $stamp) { try { [IO.File]::SetLastWriteTimeUtc($SpecPath, $stamp) } catch { } }
+    if ($null -ne $stamp) { try { Set-FileDoFileTime -Path $SpecPath -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
     return $true
 }
 
@@ -449,7 +452,7 @@ function Invoke-PqTicketEscalation($Registry, $Info, [string]$Outcome, [string]$
     $to = Get-PqEscalatedScore -Info $Info -Outcome $Outcome -StatusAfter $StatusAfter -By $by -Moved $Moved
     if ($to -lt 0 -or -not $Info.spec) { return -1 }
     $cur = Get-PqInfoGrade $Info
-    $hit = Find-SzaComplexityLine ([string[]][IO.File]::ReadAllLines($Info.spec, [Text.Encoding]::UTF8))
+    $hit = Find-SzaComplexityLine (@(Get-FileDoTextLines -Path $Info.spec))
     $oldReason = if ($hit.index -ge 0) { [string](ConvertFrom-SzaComplexityValue $hit.value).reason } else { '' }
     $oldReason = $oldReason -replace '^escalated from \d+ after a failed pass \([^)]*\):\s*', ''
     $why = if ($StatusAfter -ceq 'Broken' -and ($script:PqRaterFailureOutcomes -cnotcontains $Outcome)) { 'Broken' } else { $Outcome }

@@ -1,6 +1,10 @@
 # The size of a spec file, where the bytes are, and whether it names its evidence log. Dot-source; the functions only
 # read.
 
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 # TASK-FLOW 0.53: above this size a spec enters Implemented, Verified or BlockNeedUserTest only with an evidence link.
 # A function, not a variable: the file is dot-sourced inside a function too.
 function Get-SpecSizeLimit { return 40960 }
@@ -17,7 +21,7 @@ function Find-SpecEvidenceLink {
     $dir = [IO.Path]::GetDirectoryName($full)
     $under = [IO.Path]::GetFileNameWithoutExtension($full) + '/evidence/'
     $fence = ''
-    foreach ($line in [IO.File]::ReadAllLines($full)) {
+    foreach ($line in @(Get-FileDoTextLines -Path $full)) {
         if ($line -match '^\s*(`{3,}|~{3,})') {
             $mark = $Matches[1]
             if (-not $fence) { $fence = $mark }

@@ -18,6 +18,7 @@
 #       lifts persistent quarantine and records a release cutoff so older 7-day rows do not re-quarantine the ticket.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 $script:PqOfferLimit = 3
 $script:PqOfferHours = 24
 $script:PqQuarantineDays = 7
@@ -42,8 +43,8 @@ function Get-PqSpecOwnerHash([string]$SpecPath) {
     if ([string]::IsNullOrWhiteSpace($SpecPath)) { return '' }
     try {
         if (-not [IO.File]::Exists($SpecPath)) { return '' }
-        $raw = [IO.File]::ReadAllText($SpecPath, [Text.Encoding]::UTF8)
-        $lines = $raw.Replace("`r`n", "`n").Replace("`r", "`n").Split("`n")
+        $raw = Get-FileDoText -Path $SpecPath -NormalizeEol
+        $lines = $raw.Split("`n")
         $kept = [Collections.Generic.List[string]]::new()
         foreach ($line in $lines) {
             if ($line -match '^(?:\*\*Status:\*\*|\*\*Status note:\*\*|\*\*Updated:\*\*|Updated:|\*\*Complexity:\*\*|<!--\s*BlockQuestions entered:.*-->$|[ \t]*-\s+Blocks:\s)') {
@@ -73,7 +74,7 @@ function Read-PqQuarantineState([string]$Root) {
     try {
         $file = Get-PqQuarantineFile -Root $Root
         if (-not [IO.File]::Exists($file)) { return $state }
-        $raw = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8)
+        $raw = Get-FileDoText -Path $file
         if ([string]::IsNullOrWhiteSpace($raw)) { return $state }
         $obj = ConvertFrom-Json -InputObject $raw -DateKind String -ErrorAction Stop
         if ($null -eq $obj) { return $state }
@@ -94,11 +95,11 @@ function Write-PqQuarantineState([string]$Root, $State) {
     $writer = {
         $file = Get-PqQuarantineFile -Root $Root
         $dir = Split-Path -Parent $file
-        if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+        if (-not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
         while ($State.released.Count -gt 500) { $State.released.RemoveAt(0) }
         $payload = [ordered]@{ entries = $State.entries; released = $State.released }
         $tmp = "$file.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $payload -Depth 6 -Compress), [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content (ConvertTo-Json -InputObject $payload -Depth 6 -Compress) -Replace
         [IO.File]::Move($tmp, $file, $true)
     }
     try {
@@ -524,7 +525,8 @@ function Get-PqThrashHeld {
             $specFile = [string](Get-PqValue $mark 'specFile' '')
             $eHash = [string](Get-PqValue $e 'specHash' '')
             if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $eNewest -StoredHash $eHash) {
-                $written = [IO.File]::GetLastWriteTime($specFile)
+                $fi = Get-FileDoFileInfo -Path $specFile
+                $written = if ($null -ne $fi -and $null -ne $fi.ModTimeUtc) { $fi.ModTimeUtc.ToLocalTime() } else { [IO.File]::GetLastWriteTime($specFile) }
                 $qState.entries.Remove($k)
                 if ($curKey -cne $k -and $qState.entries.Contains($curKey)) { $qState.entries.Remove($curKey) }
                 $qState.released[$curKey] = $written.ToString("yyyy-MM-dd'T'HH:mm:ss", $inv)
@@ -627,7 +629,8 @@ function Get-PqThrashHeld {
                 $specFile = [string](Get-PqValue $mark 'specFile' '')
                 $storedHash = $eval.newestSpecHash
                 if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $eval.newest -StoredHash $storedHash) {
-                    $written = [IO.File]::GetLastWriteTime($specFile)
+                    $fi = Get-FileDoFileInfo -Path $specFile
+                    $written = if ($null -ne $fi -and $null -ne $fi.ModTimeUtc) { $fi.ModTimeUtc.ToLocalTime() } else { [IO.File]::GetLastWriteTime($specFile) }
                     $qState.released[$k] = $written.ToString("yyyy-MM-dd'T'HH:mm:ss", $inv)
                     $dirty = $true
                     continue

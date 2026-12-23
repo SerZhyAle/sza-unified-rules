@@ -253,14 +253,10 @@ if ($Redact) {
             exit 2
         }
 
-        $bytes = [System.IO.File]::ReadAllBytes($logFile)
-        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+        $meta = Get-FileDoTextExact -Path $logFile
+        $hasBom = [bool]$meta.HasBom
         $encoding = [System.Text.UTF8Encoding]::new($hasBom)
-        $raw = if ($hasBom) {
-            [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
-        } else {
-            [System.Text.Encoding]::UTF8.GetString($bytes)
-        }
+        $raw = [string]$meta.Text
         $eol = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
         $hasTrailingEol = $raw.EndsWith($eol)
         $body = if ($hasTrailingEol) { $raw.Substring(0, $raw.Length - $eol.Length) } else { $raw }
@@ -374,7 +370,7 @@ if ($Redact) {
             }
         }
         catch {
-            if (Test-Path -LiteralPath $tmpFile) { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $tmpFile) { Remove-FileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
             Write-Error "dev-log redact: write failed - $($_.Exception.Message)" -ErrorAction Continue
             exit 1
         }
@@ -415,8 +411,11 @@ Format: `| datetime | file | target | description |`
 | DateTime | File | Target | Description |
 |----------|------|--------|-------------|
 "@
-    New-Item -ItemType File -Path $logFile -Force | Out-Null
-    Set-Content -Path $logFile -Value $header -Encoding UTF8
+    $logDir = Split-Path -Parent $logFile
+    if ($logDir -and -not (Test-Path -LiteralPath $logDir -PathType Container)) {
+        New-FileDoDirectory -Path $logDir -Permanent
+    }
+    Set-FileDoText -Path $logFile -Content ($header + [Environment]::NewLine) -Replace
 }
 
 # Generate timestamp
@@ -462,7 +461,7 @@ $signature = "``$safeTarget`` | $coreDesc [branch:"
 # a sibling appends to a moment later is the same lost update as two blind appends.
 $isDuplicate = $false
 if (-not $AllowDuplicate) {
-    $dataRows = @(Get-Content -Path $logFile -Encoding UTF8 | Where-Object { $_ -match '^\|\s\d{4}-\d{2}-\d{2}' })
+    $dataRows = @(Get-FileDoTextLines -Path $logFile | Where-Object { $_ -match '^\|\s\d{4}-\d{2}-\d{2}' })
     if ($dataRows.Count -gt 0) {
         $windowStart = [Math]::Max(0, $dataRows.Count - 8)
         $recent = $dataRows[$windowStart..($dataRows.Count - 1)]

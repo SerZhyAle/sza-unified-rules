@@ -66,6 +66,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'lib/registry.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Stop-Lister([int] $Code, [string] $Message) {
     [Console]::Error.WriteLine("app-commands: $Message")
@@ -94,7 +95,7 @@ function Get-AppManifestFiles([string] $Root) {
     if ([IO.File]::Exists($main)) { $found.Add(@{ program = ''; file = $main }) }
     $others = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)   # by name, ordinal: the order never depends on the culture
     try {
-        foreach ($f in [IO.Directory]::GetFiles($docs, 'cli-commands.*.json')) {
+        foreach ($f in (Get-FileDoChildFiles -Path $docs -Filter 'cli-commands.*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $m = [regex]::Match([IO.Path]::GetFileName($f), '^cli-commands\.(?<p>[a-z][a-z0-9-]*)\.json\z')
             if ($m.Success) { $others[$m.Groups['p'].Value] = $f }
         }
@@ -112,9 +113,10 @@ function Read-AppManifest([string] $file) {
     if (-not [IO.File]::Exists($file)) { return $res }
     $bad = { param($why) $res.state = 'invalid'; $res.reason = $why; return $res }
     try {
-        $info = [IO.FileInfo]::new($file)
-        if ($info.Length -gt $script:ManifestLimit) { return (& $bad 'larger than 1 MiB') }
-        $text = [Text.UTF8Encoding]::new($false).GetString([IO.File]::ReadAllBytes($file))
+        $info = Get-FileDoFileInfo -Path $file
+        if ($null -eq $info) { return (& $bad 'cannot be read - file disappeared') }
+        if ($info.SizeBytes -gt $script:ManifestLimit) { return (& $bad 'larger than 1 MiB') }
+        $text = (Get-FileDoTextExact -Path $file).Text
     }
     catch { return (& $bad ('cannot be read - ' + (ConvertTo-FlatText $_.Exception.Message))) }
     if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }

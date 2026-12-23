@@ -14,6 +14,9 @@
 #>
 
 . (Join-Path $PSScriptRoot '..\..\_profile.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 Set-StrictMode -Version Latest
 
 function Get-SanitizedTimberCall {
@@ -102,11 +105,11 @@ function Get-TimberProbeTemplates {
     $results = [System.Collections.Generic.List[object]]::new()
 
     foreach ($root in $SourceRoots | Where-Object { Test-Path -LiteralPath $_ }) {
-        $files = Get-ChildItem -LiteralPath $root -Recurse -File |
+        $files = @(Get-FileDoChildFiles -Path $root -Recurse |
             Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
-            Where-Object { $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin)[\\/]' }
+            Where-Object { $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin)[\\/]' })
         foreach ($file in $files) {
-            $content = Get-Content -LiteralPath $file.FullName -Raw
+            $content = Get-FileDoText -Path $file.FullName -PreserveEol
             if ([string]::IsNullOrEmpty($content)) { continue }
             foreach ($match in $opener.Matches($content)) {
                 $lineStart = $content.LastIndexOf("`n", $match.Index) + 1
@@ -135,7 +138,7 @@ function Get-TicketAcceptanceProbeContracts {
 
     if (-not (Test-Path -LiteralPath $CatalogPath)) { throw "Spec catalog not found: $CatalogPath" }
     $contracts = [System.Collections.Generic.List[object]]::new()
-    foreach ($line in Get-Content -LiteralPath $CatalogPath) {
+    foreach ($line in @(Get-FileDoTextLines -Path $CatalogPath)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try { $record = $line | ConvertFrom-Json } catch { continue }
         $statusNote = if ($record.PSObject.Properties.Name -contains 'statusNote') { [string]$record.statusNote } else { '' }

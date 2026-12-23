@@ -53,6 +53,7 @@ Set-StrictMode -Off
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib/paths.ps1')
 . (Join-Path $PSScriptRoot 'lib/night.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Stop-Report([int]$Code, [string]$Message) {
     Write-Host "night-report: $Message"
@@ -61,7 +62,7 @@ function Stop-Report([int]$Code, [string]$Message) {
 
 # Only the lines that say what broke: compiler errors, and the first detail of each Gradle failure block.
 function Get-ErrorLines([string]$Path) {
-    $lines = [IO.File]::ReadAllLines($Path)
+    $lines = Get-FileDoTextLines -Path $Path
     $found = [Collections.Generic.List[string]]::new()
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
@@ -83,14 +84,14 @@ function Get-CheckTicket([string]$Root, [string]$Name) {
     $specs = 'PLAN'
     $profilePath = Join-Path $Root '.sza-profile.json'
     if ([IO.File]::Exists($profilePath)) {
-        $declared = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profilePath))).paths.specsDir
+        $declared = (ConvertFrom-Json -InputObject (Get-FileDoText -Path $profilePath)).paths.specsDir
         if ($declared) { $specs = [string]$declared }
     }
     $pattern = '^' + [regex]::Escape($Name) + '(-\d+)?$'
     foreach ($file in 'spec-catalog-archive.jsonl', 'spec-catalog.jsonl') {
         $path = Join-Path $Root $specs $file
         if (-not [IO.File]::Exists($path)) { continue }
-        foreach ($line in [IO.File]::ReadLines($path)) {
+        foreach ($line in (Get-FileDoTextLines -Path $path)) {
             if (-not $line.Contains($Name)) { continue }
             $row = ConvertFrom-Json -InputObject $line
             if ([string]$row.name -cmatch $pattern) { $row }
@@ -99,12 +100,12 @@ function Get-CheckTicket([string]$Root, [string]$Name) {
 }
 
 function Add-TicketNote([string]$Path, [string[]]$Block) {
-    $text = [IO.File]::ReadAllText($Path)
+    $text = Get-FileDoText -Path $Path -PreserveEol
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $insert = ($Block -join $eol) + $eol
     $audit = [regex]::Match($text, '(?m)^## Last Audit')
     $text = if ($audit.Success) { $text.Insert($audit.Index, $insert + $eol) } else { $text.TrimEnd() + $eol + $eol + $insert }
-    [IO.File]::WriteAllText($Path, $text, [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $Path -Content $text -Replace
 }
 
 $now = [DateTimeOffset]::Now
@@ -132,7 +133,7 @@ if ($Verdict -ceq 'red') {
     if (-not $Check -or $Check -cnotmatch '^[a-z0-9][a-z0-9_-]*$') { Stop-Report 2 'a red verdict needs -Check <kebab-case name>' }
     $source = if ($FailureFile) { $FailureFile } else { $LogFile }
     if (-not $source -or -not [IO.File]::Exists($source)) { Stop-Report 2 'a red verdict needs an existing -FailureFile or -LogFile' }
-    $failures = @(if ($FailureFile) { [IO.File]::ReadAllLines($FailureFile) | ForEach-Object Trim | Where-Object { $_ } | Sort-Object -CaseSensitive -Unique }
+    $failures = @(if ($FailureFile) { Get-FileDoTextLines -Path $FailureFile | ForEach-Object Trim | Where-Object { $_ } | Sort-Object -CaseSensitive -Unique }
         else { Get-ErrorLines $LogFile })
     if (-not $failures.Count) { Stop-Report 2 "no failing item in $source" }
     if (-not $ProjectRoot) {
@@ -186,7 +187,7 @@ else {
     $textFile = [IO.Path]::GetTempFileName()
     $previousSource = $env:SZA_TICKET_SOURCE
     try {
-        [IO.File]::WriteAllText($textFile, ($body -join "`n"), [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $textFile -Content ($body -join "`n") -Replace
         $env:SZA_TICKET_SOURCE = 'robot'
         if (-not $DraftScript) { $DraftScript = Join-Path $PSScriptRoot 'spec-draft.ps1' }
         $output = @(& pwsh -NoProfile -File $DraftScript -Project $ProjectRoot -Slug $slug -TextFile $textFile -Priority $Priority -Complexity $Complexity 2>&1 | ForEach-Object { "$_" })
@@ -194,7 +195,7 @@ else {
     }
     finally {
         $env:SZA_TICKET_SOURCE = $previousSource
-        Remove-Item -LiteralPath $textFile -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $textFile -Permanent -NoUndo -IgnoreErrors
     }
     $match = [regex]::Match(($output -join "`n"), '(?m)^drafted [^:\s]+:(\S+)')
     if (-not $match.Success) {

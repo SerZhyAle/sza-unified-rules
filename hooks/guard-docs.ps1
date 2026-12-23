@@ -32,6 +32,9 @@ try {
 
     $env:SZA_PROJECT_ROOT = $root
     $harness = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness'
+    $fdCli = Join-Path $harness 'lib/filedo-cli.ps1'
+    $script:HasFileDoCli = [IO.File]::Exists($fdCli)
+    if ($script:HasFileDoCli) { . $fdCli }
     . (Join-Path $harness '_profile.ps1')
     . (Join-Path $harness 'spec_catalog/_published-docs.ps1')
     if (-not (Test-PublishedDocsAdopted)) { exit 0 }
@@ -54,7 +57,11 @@ try {
         if ($env:SZA_PASS_TICKET) { if ($env:SZA_PASS_TICKET -ieq $id) { exit 0 }; continue }
         $journal = Get-SzaPath 'journal'
         if (-not [IO.File]::Exists($journal)) { continue }
-        foreach ($line in [IO.File]::ReadLines($journal)) {
+        $journalLines = if ($script:HasFileDoCli) {
+            $WarningPreference = 'SilentlyContinue'
+            Get-FileDoTextLines -Path $journal
+        } else { [IO.File]::ReadLines($journal) }
+        foreach ($line in $journalLines) {
             if (-not $line.Trim()) { continue }
             $rec = $line | ConvertFrom-Json
             if ($rec.id -ieq $id -and $rec.status -ceq 'In Progress') { exit 0 }

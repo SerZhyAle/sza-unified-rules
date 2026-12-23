@@ -1,4 +1,4 @@
-# skip-cache.ps1 - Persistent skip cache for /spec-next between sessions
+﻿# skip-cache.ps1 - Persistent skip cache for /spec-next between sessions
 #
 # Problem this solves:
 #   /spec-next session 1 skips S0240 (tier-5 epic), S0242 (owner gate), S0245 (vr child).
@@ -43,13 +43,17 @@ param(
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 $ErrorActionPreference = 'Stop'
 
 $root = (Get-SzaProjectRoot)
 $tempDir = (Get-SzaPath 'tempDir')
 if (-not (Test-Path $tempDir)) {
-    New-Item -ItemType Directory -Path $tempDir | Out-Null
+    New-FileDoDirectory -Path $tempDir -Permanent
 }
 $cachePath = (Get-SzaPath 'skipCache')
 
@@ -58,7 +62,7 @@ function Read-Cache {
         return @{}
     }
     try {
-        $raw = Get-Content -Path $cachePath -Raw
+        $raw = Get-FileDoText -Path $cachePath
         if (-not $raw -or $raw.Trim() -eq '') { return @{} }
         $parsed = $raw | ConvertFrom-Json
         $hash = @{}
@@ -76,7 +80,7 @@ function Read-Cache {
 function Write-Cache([hashtable]$cache) {
     if ($cache.Count -eq 0) {
         # Write empty object so subsequent reads parse cleanly.
-        Set-Content -Path $cachePath -Value '{}' -Encoding utf8NoBOM
+        Set-FileDoText -Path $cachePath -Content ('{}' + [Environment]::NewLine) -Replace
         return
     }
     $obj = [PSCustomObject]@{}
@@ -84,7 +88,7 @@ function Write-Cache([hashtable]$cache) {
         Add-Member -InputObject $obj -MemberType NoteProperty -Name $key -Value $cache[$key]
     }
     $json = $obj | ConvertTo-Json -Depth 5
-    Set-Content -Path $cachePath -Value $json -Encoding utf8NoBOM
+    Set-FileDoText -Path $cachePath -Content ($json + [Environment]::NewLine) -Replace
 }
 
 function Prune-Expired([hashtable]$cache) {

@@ -48,6 +48,8 @@ if ($Help) { . (Join-Path $PSScriptRoot 'harness/_help.ps1'); Show-SzaHelp $PSCo
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 # Registry rows written before the repository key became the first word of the Product cell (REGISTRY section 2).
 $legacyNames = @{
     'fms-a' = 'FastMediaSorter Android'; 'fms-web' = 'FastMediaSorter website'; 'fms-lite' = 'FMS Companion'
@@ -61,6 +63,12 @@ function Get-ContentHash([string]$Path) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Latin1.GetBytes($text)))
 }
 
+function Test-SameContent([string]$Left, [string]$Right) {
+    # Byte-identical copies pass via filedo hash; differing hashes fall back to CRLF-normalized bytes (filedo:FILEDO-1171).
+    if ((Get-FileDoSha256 -Path $Left -Upper) -ceq (Get-FileDoSha256 -Path $Right -Upper)) { return $true }
+    return ((Get-ContentHash $Left) -ceq (Get-ContentHash $Right))
+}
+
 try {
     if (-not $RepoRoot) { $RepoRoot = if ($env:SZA_PROJECT_ROOT) { $env:SZA_PROJECT_ROOT } else { (Get-Location).Path } }
     $RepoRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RepoRoot).ProviderPath).TrimEnd('\', '/')
@@ -72,7 +80,7 @@ try {
                          else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza/portfolio' }
     }
     if (-not $Product) {
-        $repos = (Get-Content -LiteralPath (Join-Path $PortfolioRoot 'repos.json') -Raw | ConvertFrom-Json).repos
+        $repos = (Get-FileDoText -Path (Join-Path $PortfolioRoot 'repos.json') -PreserveEol | ConvertFrom-Json).repos
         $Product = [string](@($repos | Where-Object { [IO.Path]::GetFullPath($_.path).TrimEnd('\', '/') -ieq $RepoRoot })[0].key)
         if (-not $Product) { throw "no registered repository at '$RepoRoot'; pass -Product <repository key>" }
     }
@@ -82,7 +90,9 @@ try {
     $legacy = $legacyNames[$Product]
 
     # ---- ROW ----
-    $json = & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'contract-lag.ps1') -Json `
+    $selfProc = @(Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1)
+    $pwshExe = if ($selfProc.Count -and $selfProc[0].Path) { $selfProc[0].Path } else { (Get-Process -Id $PID).Path }
+    $json = & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'contract-lag.ps1') -Json `
         -CatalogRoot $CatalogRoot -PortfolioRoot $PortfolioRoot
     if ($LASTEXITCODE -ne 0) { throw "contract-lag.ps1 exited $LASTEXITCODE" }
     $lag = ($json -join "`n" | ConvertFrom-Json).rows
@@ -124,7 +134,7 @@ try {
     $profilePath = Join-Path $RepoRoot '.sza-profile.json'
     if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
         try {
-            $prof = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+            $prof = Get-FileDoText -Path $profilePath -PreserveEol | ConvertFrom-Json
             if ($prof.paths -and $prof.paths.PSObject.Properties['contractsDir'] -and
                 -not [string]::IsNullOrWhiteSpace([string]$prof.paths.contractsDir)) {
                 $normCtr = (([string]$prof.paths.contractsDir).Trim() -replace '\\', '/').Trim('/')
@@ -137,12 +147,12 @@ try {
     }
     $pointers = Join-Path $RepoRoot $pointersRel
     if (Test-Path -LiteralPath $pointers -PathType Container) {
-        foreach ($file in Get-ChildItem -LiteralPath $pointers -Filter '*.md' -File) {
+        foreach ($file in Get-FileDoChildFiles -Path $pointers -Filter '*.md') {
             $id = $file.BaseName
             if (-not $versions.ContainsKey($id)) { continue }
             if ($id -notin $adopted) { $findings.Add("POINTER $($id): $pointersRel/$($file.Name) has no adoption row"); continue }
             if ($id -notin $applies) { continue }
-            $head = (Get-Content -LiteralPath $file.FullName -TotalCount 20) -join "`n"
+            $head = (Get-FileDoTextLines -Path $file.FullName -Head 20) -join "`n"
             if ($head -notmatch "(?<![\d.])$([regex]::Escape($versions[$id]))(?![\d])") {
                 $findings.Add("POINTER $($id): $pointersRel/$($file.Name) does not name the current version $($versions[$id])")
             }
@@ -151,7 +161,7 @@ try {
 
     # ---- VECTOR and REVIEW ----
     $names = @{}
-    foreach ($file in Get-ChildItem -LiteralPath $CatalogRoot -Recurse -File) {
+    foreach ($file in Get-FileDoChildFiles -Path $CatalogRoot -Filter '*' -Recurse) {
         $relative = [IO.Path]::GetRelativePath($CatalogRoot, $file.FullName).Replace('\', '/')
         if ($relative -notmatch '^[^/.][^/]*/(?:.+/)?(?:vectors|reference)/|^[^/]+/facet-[^/]+$') { continue }
         if ($relative -match '/proposed-vectors/' -or $file.Extension -in '.md', '.html' -or
@@ -169,7 +179,7 @@ try {
         if (-not (Test-Path -LiteralPath $full)) { continue }
         $copies++
         $source = $names[$name][0]
-        if ((Get-ContentHash $full) -eq (Get-ContentHash (Join-Path $CatalogRoot $source))) { continue }
+        if (Test-SameContent $full (Join-Path $CatalogRoot $source)) { continue }
         if ($source -match '/reference/') { $review.Add("REVIEW $path differs from the catalog's $source") }
         else { $findings.Add("VECTOR $path differs from the catalog's $source") }
     }

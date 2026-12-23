@@ -49,6 +49,7 @@
 # contract's fast-failure sentence, source `fastFailure` and `agent.unproven` reserved.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 $script:PqFastFailureSeconds = 120
 
 # One reading of the `**Complexity:**` line (rule 51), with the answer named. The level is the contract's
@@ -90,7 +91,7 @@ function Get-PqTicketLevelInfo {
         if (-not [IO.File]::Exists($spec)) { $info.why = 'noFile'; return $info }
         $info.spec = $spec
         $raw = ''
-        $head = @(Get-Content -LiteralPath $spec -TotalCount 40 -Encoding UTF8)
+        $head = @(Get-FileDoTextLines -Path $spec -Head 40)
         # S0140: the decomposable flag is read whatever the grade line holds.
         $info.parallel = [bool](Get-SzaParallelFlag $head).flagged
         foreach ($line in $head) {
@@ -125,8 +126,7 @@ function Get-PqRulesReminder {
     # An unreadable or vanishing folder costs this sentence at most: it must never abort the agent pick.
     try {
         if ([IO.Directory]::Exists($rulesDir)) {
-            $walk = [IO.EnumerationOptions]@{ RecurseSubdirectories = $true; IgnoreInaccessible = $true; AttributesToSkip = 0 }
-            foreach ($f in [IO.Directory]::EnumerateFiles($rulesDir, '*.md', $walk)) { $hasAreaRules = $true; break }
+            $hasAreaRules = (@(Get-FileDoChildFiles -Path $rulesDir -Filter '*.md' -Recurse -IncludeHidden).Count -gt 0)
         }
     }
     catch { $hasAreaRules = $false }
@@ -151,7 +151,7 @@ function Get-PqRulesReminder {
 function Get-PqCommandForwardTarget([string]$Path) {
     if (-not $Path -or -not [IO.File]::Exists($Path)) { return $null }
     try {
-        $lines = [IO.File]::ReadLines($Path)
+        $lines = @(Get-FileDoTextLines -Path $Path -Head 40)
         $idx = 0
         $inFrontmatter = $false
         foreach ($line in $lines) {
@@ -179,7 +179,7 @@ function Get-PqAgentPrompt {
     try {
         $profileFile = Join-Path $RepoPath '.sza-profile.json'
         if ([IO.File]::Exists($profileFile)) {
-            $p = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profileFile))
+            $p = ConvertFrom-Json -InputObject (Get-FileDoText -Path $profileFile)
             $runner = Get-PqValue $p 'runner'
             $template = [string](Get-PqValue $runner 'promptTemplate' '')
         }
@@ -314,7 +314,7 @@ function Set-PqAgentHold {
     $agentName = $Name
     $result = Invoke-PqStateLock {
         $dir = Split-Path -Parent $file
-        if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+        if (-not [IO.Directory]::Exists($dir)) { New-FileDoDirectory -Path $dir -Permanent }
         $now = [DateTimeOffset]::UtcNow
         $old = Read-PqState $file
         $wasHeld = Test-PqAgentHeld $old $Record
@@ -347,7 +347,7 @@ function Set-PqAgentHold {
             pass = $Pass
         }
         $tmp = "$file.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Replace
         [IO.File]::Move($tmp, $file, $true)
         [pscustomobject]@{ until = $newUntil; resetSource = $newSource; started = (-not $wasHeld) }
     }
@@ -377,7 +377,7 @@ function Set-PqAgentHoldFromPass {
 function Remove-PqAgentHold([Parameter(Mandatory)][string]$Name) {
     $file = Get-PqPath -Kind hold -Agent $Name
     Invoke-PqStateLock {
-        if ([IO.File]::Exists($file)) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue; return $true }
+        if ([IO.File]::Exists($file)) { Remove-FileDoItem -Path $file -Permanent -NoUndo -IgnoreErrors; return $true }
         return $false
     }
 }
@@ -406,7 +406,7 @@ function Get-PqAgentLiveCount([Parameter(Mandatory)][string]$Name) {
     $runDir = Join-Path (Get-PqRoot) 'run'
     if (-not [IO.Directory]::Exists($runDir)) { return 0 }
     $n = 0
-    foreach ($wf in [IO.Directory]::GetFiles($runDir, 'worker-*.json')) {
+    foreach ($wf in @(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
         $s = Read-PqState $wf
         if ((Get-PqValue $s 'pid' 0) -eq $PID) { continue }
         if ((Get-PqValue $s 'agent') -ceq $Name -and (Get-PqValue $s 'ticket') -and (Test-PqStateOwner $s)) { $n++ }
@@ -822,7 +822,7 @@ function Get-PqRunnerLimitUntil {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $file = Join-Path $paths.RunsDir $(if ($Agent -ceq 'claude') { 'limit-hold.json' } else { "limit-hold.$Agent.json" })
         if (-not [IO.File]::Exists($file)) { return $null }
-        $resets = Get-PqValue (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))) 'resetsAt'
+        $resets = Get-PqValue (ConvertFrom-Json -InputObject (Get-FileDoText -Path $file)) 'resetsAt'
         if ($null -eq $resets) { return $null }
         $n = [int64]$resets
         if ($n -gt 100000000000) { $n = [int64][Math]::Floor($n / 1000) }
@@ -1027,7 +1027,7 @@ function Get-PqLogLimitReset {
         }
         if (-not [IO.File]::Exists($file)) { return $null }
         $offset = [string](Get-PqValue (Get-PqValue $Record 'limitDetector') 'resetOffset' '')
-        $read = ConvertFrom-PqLimitTextSource -Text (Get-LimitLogTail ([IO.File]::ReadAllText($file))) -Offset $offset
+        $read = ConvertFrom-PqLimitTextSource -Text (Get-LimitLogTail (Get-FileDoText -Path $file)) -Offset $offset
         if ($null -eq $read) { return $null }
         return [ordered]@{ until = $read.at; resetSource = $read.source }
     }
@@ -1048,7 +1048,7 @@ function Test-PqPassLogHasLimit {
             $file = Join-Path $paths.RunsDir "$TicketId.log"
         }
         if (-not [IO.File]::Exists($file)) { return $false }
-        $tail = Get-LimitLogTail ([IO.File]::ReadAllText($file))
+        $tail = Get-LimitLogTail (Get-FileDoText -Path $file)
         return [bool]($tail -and ($tail -match $pattern))
     }
     catch { return $false }
@@ -1103,7 +1103,7 @@ function Find-PqNpmBin([string]$Package, [string]$Bin) {
         $pj = Join-Path $root "$Package\package.json"
         if (-not $root -or -not [IO.File]::Exists($pj)) { continue }
         try {
-            $b = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($pj))).bin
+            $b = (ConvertFrom-Json -InputObject (Get-FileDoText -Path $pj)).bin
             $rel = if ($b -is [string]) { $b } else { [string](Get-PqValue $b $Bin) }
             $full = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $pj) $rel))
             if ($rel -and [IO.File]::Exists($full)) { return $full }
@@ -1177,7 +1177,7 @@ function Find-PqProviderCli([string]$Id) {
             foreach ($root in @('.vscode', '.vscode-insiders')) {
                 $ext = Join-Path $HOME "$root\extensions"
                 if (-not [IO.Directory]::Exists($ext)) { continue }
-                foreach ($dir in [IO.Directory]::GetDirectories($ext, 'mistralai.mistral-vibe-code-*')) {
+                foreach ($dir in @(Get-FileDoChildDirectories -Path $ext -Filter 'mistralai.mistral-vibe-code-*' -IncludeHidden)) {
                     $exe = Join-Path $dir 'bin\vibe-acp.exe'
                     if ([IO.File]::Exists($exe) -and (-not $acp -or [IO.File]::GetLastWriteTimeUtc($exe) -gt [IO.File]::GetLastWriteTimeUtc($acp))) { $acp = $exe }
                 }

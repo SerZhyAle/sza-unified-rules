@@ -22,6 +22,9 @@
 #>
 
 . (Join-Path $PSScriptRoot '..\..\_profile.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 Set-StrictMode -Version Latest
 
 # S2402: the three regexes are the project's (probes.* in the profile). The names keep their
@@ -104,7 +107,7 @@ function Get-ProbeSourceFile {
     $extensions = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { ([string]$_).ToLowerInvariant() })
     foreach ($root in $SourceRoots) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
-        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+        Get-FileDoChildFiles -Path $root -Recurse |
             Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
             Where-Object { $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin)[\\/]' }
     }
@@ -160,7 +163,7 @@ function Find-TicketProbesInSource {
     }
     $openerRx = Get-TimberOpenerRegex
     foreach ($file in (Get-ProbeSourceFile -SourceRoots $SourceRoots)) {
-        $content = Get-Content -LiteralPath $file.FullName -Raw
+        $content = Get-FileDoText -Path $file.FullName -PreserveEol
         if ([string]::IsNullOrEmpty($content)) { continue }
         $mentioned = @($ids | Where-Object { $content.Contains($_) })
         if ($mentioned.Count -eq 0) { continue }
@@ -206,7 +209,7 @@ function Test-TicketProbeInSource {
     $openerRx = Get-TimberOpenerRegex
     $probeRx = Get-TimberProbeFormRegexForId -Id $Id
     foreach ($file in (Get-ProbeSourceFile -SourceRoots $SourceRoots)) {
-        $content = Get-Content -LiteralPath $file.FullName -Raw
+        $content = Get-FileDoText -Path $file.FullName -PreserveEol
         if ([string]::IsNullOrEmpty($content)) { continue }
         # Cheap reject before the per-call reconstruction: a file with no mention of the id at
         # all cannot hold its probe, and most files are in that class.
@@ -241,7 +244,7 @@ function Get-ExcusedProbeTickets {
     # Comma for the same reason as the tail return below - and this is the branch that actually
     # crashed, because a project with no baseline file at all reaches it with the set still empty.
     if (-not (Test-Path -LiteralPath $BaselinePath)) { return ,$excused }
-    foreach ($line in Get-Content -LiteralPath $BaselinePath) {
+    foreach ($line in @(Get-FileDoTextLines -Path $BaselinePath)) {
         $trimmedLine = $line.Trim()
         if ($trimmedLine -eq '' -or $trimmedLine.StartsWith('#')) { continue }
         if ($trimmedLine -match ('^(?<id>' + (Get-SzaTicketIdFragment) + ')\s+\S')) { [void]$excused.Add($Matches['id']) }

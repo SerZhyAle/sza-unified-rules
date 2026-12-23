@@ -28,6 +28,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
 # The default is built from code points: Windows PowerShell reads a script without a BOM as ANSI.
 if (-not $Project) { $Project = -join [char[]](0x440, 0x430, 0x431, 0x43E, 0x442, 0x430) }
 if (-not $ClaudeHome) { $ClaudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' } }
@@ -39,7 +41,11 @@ if (-not $Out) { $Out = Join-Path ([Environment]::GetFolderPath('Desktop')) ('cl
 # every request is counted once over all files, with the largest value seen per field.
 $requests = @{}
 $sha = [Security.Cryptography.SHA256]::Create()
-$files = @(Get-ChildItem -LiteralPath $projects -Filter '*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
+$files = if (Test-Path -LiteralPath 'function:Get-FileDoChildFiles') {
+    @(Get-FileDoChildFiles -Path $projects -Filter '*.jsonl' -Recurse)
+} else {
+    @(Get-ChildItem -LiteralPath $projects -Filter '*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
+}
 foreach ($file in $files) {
     $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
     $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
@@ -98,6 +104,8 @@ $result = [ordered]@{
     rows = @($groups.Values)
 }
 $json = $result | ConvertTo-Json -Depth 4 -Compress
-[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $json, (New-Object Text.UTF8Encoding($false)))
+$outFull = [IO.Path]::GetFullPath($Out)
+if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $outFull -Content $json -Replace }
+else { [IO.File]::WriteAllText($outFull, $json, (New-Object Text.UTF8Encoding($false))) }
 Write-Host ("{0} request(s) from {1} transcript file(s), {2} row(s) -> {3}" -f $requests.Count, $files.Count, $groups.Count, $Out)
 exit 0

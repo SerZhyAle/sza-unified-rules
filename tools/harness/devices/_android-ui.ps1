@@ -8,6 +8,8 @@
     and device id (or an AdbRunner scriptblock for unit tests). Contains no product-specific literals.
 #>
 
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+
 function Remove-AndroidInvisibleChars {
     param([AllowNull()][string]$Value)
     if ($null -eq $Value) { return '' }
@@ -412,9 +414,9 @@ function Get-AndroidFrameSkipReason {
         [double]$NearBlackLuminanceMax = 18
     )
     if ($SizeBytes -lt 0) {
-        $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
-        if (-not $item) { return 'unreadable' }
-        $SizeBytes = $item.Length
+        $item = Get-FileDoFileInfo -Path $Path
+        if ($null -eq $item) { return 'unreadable' }
+        $SizeBytes = $item.SizeBytes
     }
     if ($SizeBytes -eq 0) { return 'zero-byte' }
     try { Add-Type -AssemblyName System.Drawing -ErrorAction Stop } catch { return $null }
@@ -519,19 +521,20 @@ function Read-AndroidUiTreeViaCli {
         $proc = [System.Diagnostics.Process]::Start($psi)
         $null = $proc.StandardOutput.ReadToEndAsync()
         $null = $proc.StandardError.ReadToEndAsync()
-        if (-not $proc.WaitForExit($TimeoutMs)) {
+        if (-not (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
             try { $proc.Kill($true) } catch { }
             return @{ ok = $false; xml = $null; idleRefusal = $true; cliBlocked = $true; raw = "android layout timed out after ${TimeoutMs}ms"; source = 'android-cli' }
         }
+        [void]$proc.WaitForExit(100)
         if (-not (Test-Path -LiteralPath $out -PathType Leaf)) { return $null }
-        $xml = ConvertFrom-AndroidCliLayout -Json (Get-Content -LiteralPath $out -Raw -Encoding UTF8)
+        $xml = ConvertFrom-AndroidCliLayout -Json (Get-FileDoText -Path $out)
         return @{ ok = $true; xml = $xml; idleRefusal = $false; cliBlocked = $false; raw = 'android layout --no-idle'; source = 'android-cli' }
     }
     catch {
         return $null
     }
     finally {
-        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+        Remove-FileDoItem -Path $out -Permanent -NoUndo -IgnoreErrors
         & $AdbPath -s $Id shell am force-stop 'com.android.cli.interact.instrumentation' 2>$null | Out-Null
     }
 }
@@ -593,14 +596,14 @@ function Read-AndroidUiTreeOnce {
             & $AdbPath -s $Id pull $RemotePath $tempLocal 2>$null | Out-Null
             & $AdbPath -s $Id shell rm -f $RemotePath 2>$null | Out-Null
             if (Test-Path -LiteralPath $tempLocal -PathType Leaf) {
-                $fileXml = Get-Content -LiteralPath $tempLocal -Raw -Encoding UTF8
+                $fileXml = Get-FileDoText -Path $tempLocal -PreserveEol
                 if ($fileXml) {
                     return @{ ok = $true; xml = $fileXml; idleRefusal = $false; cliBlocked = $false; raw = $fileRes.Output; source = 'uiautomator' }
                 }
             }
         }
         finally {
-            Remove-Item -LiteralPath $tempLocal -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $tempLocal -Permanent -NoUndo -IgnoreErrors
         }
     }
     return @{ ok = $false; xml = $null; idleRefusal = $false; cliBlocked = $false; raw = $fileRes.Output; source = 'uiautomator' }
@@ -635,7 +638,7 @@ function Wait-AndroidScreenSettle {
             if (-not $read.ok) {
                 return [ordered]@{ ok = $false; settled = $false; changed = $false; settleMs = [int]$sw.ElapsedMilliseconds; window = $win; xml = $null; nodes = @(); layout = ''; stateHash = ''; source = $read.source; idleRefusal = $read.idleRefusal; raw = $read.raw }
             }
-            Set-Content -LiteralPath $Destination -Value $read.xml -NoNewline -Encoding UTF8
+            Set-FileDoText -Path $Destination -Content ([string]$read.xml) -Replace
             $nodes = @(Get-AndroidUiNodes ([xml]$read.xml))
             $hash = Get-AndroidScreenStateHash -Window $win -Nodes $nodes
             return [ordered]@{
@@ -721,7 +724,7 @@ function Wait-AndroidScreenSettle {
             }
         }
 
-        Set-Content -LiteralPath $Destination -Value $lastRead.xml -NoNewline -Encoding UTF8
+        Set-FileDoText -Path $Destination -Content ([string]$lastRead.xml) -Replace
         return [ordered]@{
             ok          = $true
             settled     = $settled

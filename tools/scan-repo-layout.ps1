@@ -24,6 +24,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 $complianceScript = Join-Path $PSScriptRoot 'check-compliance.ps1'
 if (-not (Test-Path -LiteralPath $complianceScript -PathType Leaf)) {
     Write-Error "scan-repo-layout: missing $complianceScript" -ErrorAction Continue
@@ -49,7 +51,7 @@ if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
         Write-Error "scan-repo-layout: portfolio registry not found at $RegistryPath" -ErrorAction Continue
         exit 2
     }
-    $reg = Get-Content -LiteralPath $RegistryPath -Raw | ConvertFrom-Json
+    $reg = Get-FileDoText -Path $RegistryPath -PreserveEol | ConvertFrom-Json
     foreach ($r in @($reg.repos)) {
         if (-not $IncludeSandboxes -and ([string]$r.key -like 'pq-sandbox*')) { continue }
         $targets.Add([pscustomobject]@{
@@ -91,7 +93,7 @@ foreach ($t in $targets) {
 
     $tempPath = Join-Path $t.path 'temp'
     $tempCount = if (Test-Path -LiteralPath $tempPath -PathType Container) {
-        @(Get-ChildItem -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue).Count
+        @(Get-FileDoChildItems -Path $tempPath -IncludeHidden).Count
     } else { 0 }
 
     $hasLocalSecrets = Test-Path -LiteralPath (Join-Path $t.path '.secrets') -PathType Container

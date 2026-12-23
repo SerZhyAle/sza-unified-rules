@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -37,6 +38,80 @@ from pathlib import Path
 from typing import Any, Iterator
 
 SCHEMA_VERSION = 2
+
+
+def _load_filedo_cli() -> Any:
+    mod = sys.modules.get("sza_filedo_cli")
+    if mod is not None:
+        return mod
+    helper = Path(__file__).resolve().parent / "lib" / "filedo_cli.py"
+    if not helper.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("sza_filedo_cli", helper)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["sza_filedo_cli"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fd_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.read_text(path, encoding=encoding)
+    return path.read_text(encoding=encoding)
+
+
+def _fd_read_text_lines(path: Path, head: int = 0, encoding: str = "utf-8-sig", errors: str = "strict") -> list[str]:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.read_text_lines(path, head=head, encoding=encoding, errors=errors)
+    with path.open("r", encoding=encoding, errors=errors) as fh:
+        lines: list[str] = []
+        for idx, line in enumerate(fh):
+            if head > 0 and idx >= head:
+                break
+            lines.append(line.rstrip("\r\n"))
+        return lines
+
+
+def _fd_mkdir(path: Path) -> None:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.mkdir(path, permanent=True)
+        return
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def _fd_delete(path: Path) -> None:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.delete(path, permanent=True, no_undo=True, missing_ok=True)
+        return
+    path.unlink(missing_ok=True)
+
+
+def _fd_wait_absent(path: Path, timeout_ms: int = 100, poll_ms: int = 50) -> None:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.wait_absent(path, timeout_ms=timeout_ms, poll_ms=poll_ms)
+        return
+    time.sleep(timeout_ms / 1000.0)
+
+
+def _fd_list_dirs(root: Path) -> list[Path]:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.list_dirs(root)
+    return [p for p in root.iterdir() if p.is_dir()]
+
+
+def _fd_list_files(root: Path, name: str = "*", recurse: bool = True) -> list[Path]:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.list_files(root, name=name, recurse=recurse)
+    return list(root.rglob(name) if recurse else root.glob(name))
 
 CLAUDE_ALIAS_AGENTS = {"claude", "claude-api"}
 CLAUDE_55_CUTOFF_DAY = "2026-12-22"
@@ -60,7 +135,7 @@ def history_lock(
 ) -> Iterator[None]:
     """Cross-process exclusive lock guarding history read-merge-write cycles."""
     lock_path = history_path.with_name(history_path.name + ".lock")
-    history_path.parent.mkdir(parents=True, exist_ok=True)
+    _fd_mkdir(history_path.parent)
     deadline = time.monotonic() + timeout_sec
     fd: int | None = None
     while True:
@@ -75,13 +150,13 @@ def history_lock(
             try:
                 age = time.time() - lock_path.stat().st_mtime
                 if age > stale_sec:
-                    lock_path.unlink(missing_ok=True)
+                    _fd_delete(lock_path)
                     continue
             except OSError:
                 continue
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"timed out waiting for history lock: {lock_path}")
-            time.sleep(0.1)
+            _fd_wait_absent(lock_path, timeout_ms=100, poll_ms=50)
     try:
         yield
     finally:
@@ -91,7 +166,7 @@ def history_lock(
             except OSError:
                 pass
         try:
-            lock_path.unlink(missing_ok=True)
+            _fd_delete(lock_path)
         except OSError:
             pass
 
@@ -203,7 +278,11 @@ def safe_int(val: Any) -> int | None:
 
 
 def atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _fd_mkdir(path.parent)
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.write_text(path, text, replace=True, encoding="utf-8", newline=None, atomic=True)
+        return
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
@@ -288,7 +367,7 @@ def load_history(
     if rebuild or not history_path.is_file():
         return {}, "", {}, {}, {}
     try:
-        data = json.loads(history_path.read_text(encoding="utf-8-sig"))
+        data = json.loads(_fd_read_text(history_path, encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}, "", {}, {}, {}
     saved_since = str(data.get("since") or "").strip()
@@ -347,25 +426,22 @@ def parse_ticket_complexity(md_path: Path) -> int:
     Single-digit legacy scale (0..9 / 1..10) is multiplied by 10 to sum with 0..100 grades.
     """
     try:
-        with md_path.open("r", encoding="utf-8-sig", errors="ignore") as fh:
-            for idx, line in enumerate(fh):
-                if idx >= 40:
-                    break
-                m = CX_LINE_RE.match(line)
-                if not m:
-                    continue
-                val = m.group(1).strip()
-                nm = CX_NUM_RE.match(val)
-                if nm:
-                    digits = nm.group("n")
-                    n = int(digits)
-                    if len(digits) == 1:
-                        return n * 10
-                    return n if 0 <= n <= 100 else -1
-                for rx, grade in CX_WORD_MAP:
-                    if rx.match(val):
-                        return grade
-                return -1
+        for line in _fd_read_text_lines(md_path, head=40, encoding="utf-8-sig", errors="ignore"):
+            m = CX_LINE_RE.match(line)
+            if not m:
+                continue
+            val = m.group(1).strip()
+            nm = CX_NUM_RE.match(val)
+            if nm:
+                digits = nm.group("n")
+                n = int(digits)
+                if len(digits) == 1:
+                    return n * 10
+                return n if 0 <= n <= 100 else -1
+            for rx, grade in CX_WORD_MAP:
+                if rx.match(val):
+                    return grade
+            return -1
     except OSError:
         return -1
     return -1
@@ -383,7 +459,7 @@ def _repo_ledger_paths(rpath: Path) -> tuple[Path, Path]:
     prof_path = rpath / ".sza-profile.json"
     if prof_path.is_file():
         try:
-            prof = json.loads(prof_path.read_text(encoding="utf-8-sig"))
+            prof = json.loads(_fd_read_text(prof_path, encoding="utf-8-sig"))
             paths = prof.get("paths") if isinstance(prof, dict) else None
             if isinstance(paths, dict):
                 if paths.get("specsDir"):
@@ -554,7 +630,7 @@ def keep_backfill(prev: dict[str, Any], rec: dict[str, Any]) -> None:
 
 def repo_paths(portfolio_root: Path) -> dict[str, str]:
     try:
-        data = json.loads((portfolio_root / "repos.json").read_text(encoding="utf-8-sig"))
+        data = json.loads(_fd_read_text(portfolio_root / "repos.json", encoding="utf-8-sig"))
         return {
             str(r["key"]): str(r["path"])
             for r in data.get("repos", [])
@@ -596,7 +672,7 @@ def price_usage(prices: dict[str, Any], usage: dict[str, Any]) -> float | None:
 
 def load_prices(batch: Path) -> dict[str, Any]:
     try:
-        return json.loads((batch / "model-prices.json").read_text(encoding="utf-8-sig"))["models"]
+        return json.loads(_fd_read_text(batch / "model-prices.json", encoding="utf-8-sig"))["models"]
     except (OSError, ValueError, KeyError):
         return {}
 
@@ -845,13 +921,13 @@ def merge_local_claude(
                 robot_cache[ck] = False
         return robot_cache[ck]
 
-    for proj_dir in sorted(claude_root.iterdir()):
+    for proj_dir in sorted(_fd_list_dirs(claude_root)):
         if not proj_dir.is_dir():
             continue
         if "appdata-local-temp" in proj_dir.name.lower():
             continue
         repo = _claude_repo_label(proj_dir.name, slug_map)
-        for fp in proj_dir.rglob("*.jsonl"):
+        for fp in _fd_list_files(proj_dir, name="*.jsonl", recurse=True):
             if not fp.is_file():
                 continue
             try:
@@ -917,9 +993,9 @@ def merge_external(records: dict[str, dict[str, Any]], folder: Path, prices: dic
     added = updated = 0
     if not folder.is_dir():
         return added, updated
-    for path in sorted(folder.glob("*.json")):
+    for path in sorted(_fd_list_files(folder, name="*.json", recurse=False)):
         try:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            data = json.loads(_fd_read_text(path, encoding="utf-8-sig"))
             rows = data["rows"] if data.get("schema") == 1 else None
         except (OSError, ValueError, KeyError, AttributeError):
             rows = None

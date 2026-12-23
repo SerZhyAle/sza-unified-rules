@@ -82,6 +82,8 @@ if ($TimeoutSec -lt 1) {
 }
 
 $script:SwToolsDir = Split-Path -Parent $PSCommandPath
+$script:SwFileDoCli = Join-Path $script:SwToolsDir 'harness/lib/filedo-cli.ps1'
+if (Test-Path -LiteralPath $script:SwFileDoCli -PathType Leaf) { . $script:SwFileDoCli }
 $script:SwReleasesLib = Join-Path $script:SwToolsDir 'harness/releases/_lib.ps1'
 $script:SwReleasesProbes = Join-Path $script:SwToolsDir 'harness/releases/_probes.ps1'
 $script:SwPortfolioPaths = Join-Path $script:SwToolsDir 'harness/portfolio/lib/paths.ps1'
@@ -165,7 +167,8 @@ function Sync-SwOutreachRegistry {
         $sources = $null
         if ($SourcesPath) {
             if (-not [IO.File]::Exists($SourcesPath)) { throw "Sources file not found: $SourcesPath" }
-            $sourceDoc = Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 16
+            $sourceRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $SourcesPath -PreserveEol } else { Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 }
+            $sourceDoc = $sourceRaw | ConvertFrom-Json -Depth 16
             $sources = if ($sourceDoc -is [array]) { @($sourceDoc) } elseif ($null -ne $sourceDoc.sources) { @($sourceDoc.sources) } else { @($sourceDoc) }
         }
         $store = Read-OutreachStore -Path $RegistryPath
@@ -254,7 +257,8 @@ function Get-SwDiscoveredChannels {
         if (-not [IO.File]::Exists($regPath)) {
             throw "store-watch: portfolio registry not found at $regPath"
         }
-        $registry = ConvertFrom-RlJson ([IO.File]::ReadAllText($regPath, [Text.UTF8Encoding]::new($false)))
+        $regRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $regPath -PreserveEol } else { [IO.File]::ReadAllText($regPath, [Text.UTF8Encoding]::new($false)) }
+        $registry = ConvertFrom-RlJson $regRaw
         foreach ($repo in @(Get-SwProp $registry 'repos' @())) {
             $repoKey = [string](Get-SwProp $repo 'key' '')
             $repoPath = [string](Get-SwProp $repo 'path' '')
@@ -687,7 +691,8 @@ function Get-SwSnapshotAnswered {
     # Review ids the console pass saw answered (the `answeredReviews` list of a Chrome snapshot).
     param([string] $SnapshotPath)
     if ([string]::IsNullOrWhiteSpace($SnapshotPath) -or -not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) { return [string[]]@() }
-    $snap = ConvertFrom-RlJson ([IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)))
+    $snapRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
+    $snap = ConvertFrom-RlJson $snapRaw
     return [string[]]@(Get-SwProp $snap 'answeredReviews' @() | Where-Object { $_ } | ForEach-Object { [string]$_ })
 }
 
@@ -770,7 +775,8 @@ function Merge-SwChromeSnapshot {
     if (-not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) {
         throw "store-watch: Chrome snapshot file not found: $SnapshotPath"
     }
-    $snap = ConvertFrom-RlJson ([IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)))
+    $snapRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
+    $snap = ConvertFrom-RlJson $snapRaw
     $obsList = @(Get-SwProp $snap 'items' @() | Where-Object { $null -ne $_ })
     $byId = @{}
     foreach ($o in $obsList) {
@@ -914,7 +920,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         $prevSnapJson = ''
         if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
             try {
-                $prevObj = ConvertFrom-RlJson ([IO.File]::ReadAllText($StatePath, [Text.UTF8Encoding]::new($false)))
+                $prevRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $StatePath -PreserveEol } else { [IO.File]::ReadAllText($StatePath, [Text.UTF8Encoding]::new($false)) }
+                $prevObj = ConvertFrom-RlJson $prevRaw
                 $prevItems = @(Get-SwProp $prevObj 'items' @())
                 $prevSnapJson = (Get-SwNormalizedSnapshot -Items $prevItems | ConvertTo-Json -Depth 10 -Compress)
             } catch {
@@ -950,7 +957,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ($changed -and -not $DryRun) {
             $stateDir = Split-Path -Parent $StatePath
             if ($stateDir -and -not [IO.Directory]::Exists($stateDir)) {
-                $null = New-Item -ItemType Directory -Path $stateDir -Force
+                if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $stateDir -Permanent }
+                else { $null = New-Item -ItemType Directory -Path $stateDir -Force }
             }
             $payload = [ordered]@{
                 checkedAt        = $checkedAt
@@ -962,7 +970,9 @@ if ($MyInvocation.InvocationName -ne '.') {
                 alerts           = $alerts
                 items            = $items
             } | ConvertTo-Json -Depth 10
-            [IO.File]::WriteAllText($StatePath, $payload + "`n", [Text.UTF8Encoding]::new($false))
+            $stateText = $payload + "`n"
+            if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $StatePath -Content $stateText -Replace }
+            else { [IO.File]::WriteAllText($StatePath, $stateText, [Text.UTF8Encoding]::new($false)) }
             $stateSaved = $true
         }
 

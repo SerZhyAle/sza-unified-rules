@@ -22,6 +22,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $runner = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\harness\batch\run-spec-queue.ps1'))
+. (Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1')
 
 $run = 0; $passed = 0; $failed = 0
 function Assert-That([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
@@ -62,7 +63,7 @@ function New-Case([string] $Name, [double] $FlagAt, $StampAt = $null, $JournalAt
 try {
     Run-Case 'the runner parses, defines the verdict once, stamps the end of a run and refuses with exit 3' {
         Assert-That ($fn.Count -eq 1) "Get-StopFileVerdict is defined $($fn.Count) times in run-spec-queue.ps1"
-        Assert-That ($runnerText -match "last-run-end\.json'\) -Value") 'the loop never stamps last-run-end.json'
+        Assert-That ($runnerText -match "last-run-end\.json'\)") 'the loop never stamps last-run-end.json'
         Assert-That ($runnerText -match 'Get-StopFileVerdict -StopFile \$stopFileAll') 'the start does not ask for a verdict on the shared flag'
         Assert-That ($runnerText -match 'a stop flag stands that no finished run left behind') 'the refusal message is gone'
     }

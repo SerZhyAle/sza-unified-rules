@@ -22,6 +22,9 @@
 # mode, where even `$null -ne $script:PqProviderStreaks` throws "cannot be retrieved because it has not been set" until
 # the variable exists, and that turn error dropped a ticket that had just closed Verified (S0035).
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-FileDoTextLines)) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 $script:PqProviderStreaks = @{}
 # Transient state-file replace retry schedule (CANONR-0387): 5 attempts with 50..200 ms sleeps (~0.5 s), well under the 10 s state lock.
 $script:PqMoveRetryDelaysMs = @(50, 100, 150, 200)
@@ -254,7 +257,7 @@ function Request-PqIntakeAnnounce([string[]]$Keys) {
     try {
         $first = Invoke-PqStateLock {
             $record = Join-Path (Join-Path (Get-PqRoot) 'run') 'intake-announced.json'
-            $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $record))
+            New-FileDoDirectory -Path (Split-Path -Parent $record) -Permanent
             $told = [Collections.Generic.List[string]]::new()
             if ([IO.File]::Exists($record)) { foreach ($t in @(Read-PqState $record)) { if ($t) { $told.Add([string]$t) } } }
             $unseen = [string[]]@($want | Where-Object { -not $told.Contains($_) })
@@ -299,11 +302,11 @@ function Test-PqProcessAlive([int]$ProcessId, $StartedAt) {
     try { $started = $p.StartTime } catch { $started = $null }
     if ($null -ne $started) { return ($started.ToUniversalTime().ToString('o') -ceq $StartedAt) }
     try {
-        $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -Property CreationDate -ErrorAction Stop
-        if ($null -eq $cim) { return $false }
-        if ($null -ne $cim.CreationDate) {
+        $pRec = @(Get-FileDoProcesses -ProcessId $ProcessId)
+        if ($pRec.Count -eq 0) { return $false }
+        if ($null -ne $pRec[0].StartedAtUtc) {
             $expectedUtc = [DateTimeOffset]::Parse([string]$StartedAt, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
-            return ([Math]::Abs((([DateTime]$cim.CreationDate).ToUniversalTime() - $expectedUtc).TotalSeconds) -lt 2)
+            return ([Math]::Abs(($pRec[0].StartedAtUtc - $expectedUtc).TotalSeconds) -lt 2)
         }
     }
     catch { }
@@ -358,7 +361,7 @@ function Move-PqStateFile {
             $lastEx = $_.Exception
             while ($lastEx -is [System.Management.Automation.MethodInvocationException] -and $null -ne $lastEx.InnerException) { $lastEx = $lastEx.InnerException }
             if (-not (Test-PqTransientReplaceError $_) -or $attempt -ge $maxAttempts) {
-                Remove-Item -LiteralPath $TempPath -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $TempPath -Permanent -NoUndo -IgnoreErrors
                 throw [IO.IOException]::new("StateFileReplaceFailed: could not replace '$TargetPath' after $attempt attempt(s): $($lastEx.Message)", $lastEx)
             }
             $waitMs = [int]$delays[$attempt - 1]
@@ -412,7 +415,7 @@ function Get-PqOccupiedRepos($Registry, [switch]$ReadOnly) {
         $byKey = @{}
         foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
         $occupied = [Collections.Generic.List[string]]::new()
-        $locks = [IO.Directory]::GetFiles($runDir, 'repo-*.lock')
+        $locks = @(Get-FileDoChildFiles -Path $runDir -Filter 'repo-*.lock' -IncludeHidden | ForEach-Object { $_.FullName })
         foreach ($lf in $locks) {
             $fn = [IO.Path]::GetFileName($lf)
             if ($fn -match '^repo-(.+)\.lock$') {
@@ -428,7 +431,7 @@ function Get-PqOccupiedRepos($Registry, [switch]$ReadOnly) {
                 }
                 elseif (-not $ReadOnly) {
                     # Clean up stale lock of dead process
-                    Remove-Item -LiteralPath $lf -Force -ErrorAction SilentlyContinue
+                    Remove-FileDoItem -Path $lf -Permanent -NoUndo -IgnoreErrors
                 }
             }
         }
@@ -449,7 +452,7 @@ function Get-PqLastBeat {
     param([Parameter(Mandatory)][string]$LogDir, [Parameter(Mandatory)][int]$Slot, [string]$Pass, [string]$Repo, [string]$Ticket, $Since)
     try {
         if (-not [IO.Directory]::Exists($LogDir)) { return $null }
-        $files = [string[]]@([IO.Directory]::GetFiles($LogDir, "events-*.w$Slot.jsonl"))
+        $files = [string[]]@(Get-FileDoChildFiles -Path $LogDir -Filter "events-*.w$Slot.jsonl" -IncludeHidden | ForEach-Object { $_.FullName })
         [Array]::Sort($files, [StringComparer]::Ordinal)
         # A day file older than the day before the pass began cannot hold a beat of it.
         $oldest = if ($null -ne $Since) { 'events-' + $Since.UtcDateTime.AddDays(-1).ToString('yyyy-MM-dd') } else { '' }
@@ -565,7 +568,8 @@ function Remove-PqStaleWorkerFiles {
     if (-not [IO.Directory]::Exists($runDir)) { return [int[]]@() }
     $max = [Math]::Max(1, [int](Get-PqValue $Registry 'maxWorkers' 1))
     $nowUtc = [DateTimeOffset]::UtcNow
-    foreach ($wf in [IO.Directory]::GetFiles($runDir, 'worker-*.json')) {
+    foreach ($wfi in @(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden)) {
+        $wf = $wfi.FullName
         $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
         if ($fn -cnotmatch '^worker-(\d+)$') { continue }
         $k = [int]$Matches[1]
@@ -581,7 +585,7 @@ function Remove-PqStaleWorkerFiles {
             }
             else {
                 try {
-                    if (($nowUtc - [DateTimeOffset]([IO.File]::GetLastWriteTimeUtc($wf))).TotalHours -ge $StaleHours) { $isStale = $true }
+                    if (($nowUtc - [DateTimeOffset]($wfi.LastWriteTimeUtc)).TotalHours -ge $StaleHours) { $isStale = $true }
                 } catch { }
             }
         }
@@ -589,7 +593,7 @@ function Remove-PqStaleWorkerFiles {
             if ($null -ne $st -and $st.ticket) {
                 Reclaim-PqDeadWorker -WorkerState $st -Slot $k -Root $root
             }
-            Remove-Item -LiteralPath $wf -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $wf -Permanent -NoUndo -IgnoreErrors
             $removed.Add($k)
         }
     }
@@ -600,7 +604,7 @@ function Get-PqWorkerSlot($Registry) {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
-        if (-not [IO.Directory]::Exists($runDir)) { $null = [IO.Directory]::CreateDirectory($runDir) }
+        New-FileDoDirectory -Path $runDir -Permanent
         $null = Remove-PqStaleWorkerFiles -Registry $Registry
         $max = [Math]::Max(1, [int](Get-PqValue $Registry 'maxWorkers' 1))
         for ($k = 1; $k -le $max; $k++) {
@@ -644,7 +648,7 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
-        if (-not [IO.Directory]::Exists($runDir)) { $null = [IO.Directory]::CreateDirectory($runDir) }
+        New-FileDoDirectory -Path $runDir -Permanent
         $wf = Join-Path $runDir "worker-$Slot.json"
         $now = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         $obj = [ordered]@{
@@ -702,7 +706,7 @@ function Read-PqSaid([string]$File) {
     return $map
 }
 function Write-PqSaid([string]$File, $Map) {
-    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $File))
+    New-FileDoDirectory -Path (Split-Path -Parent $File) -Permanent
     while ($Map.Count -gt 500) { $Map.RemoveAt(0) }
     $tmp = "$File.$PID.tmp"
     [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $Map -Compress), [Text.UTF8Encoding]::new($false))
@@ -807,7 +811,7 @@ function Request-PqWorkerAssignment {
         $limit = if ((Get-PqValue $Repo 'concurrent' $false) -eq $true) { [int](Get-PqValue $Repo 'maxWorkers' 1) } else { 1 }
         $count = 0
         $agentCount = 0
-        foreach ($file in [IO.Directory]::GetFiles($runDir, 'worker-*.json')) {
+        foreach ($file in @(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $state = Read-PqState $file
             if (-not (Test-PqStateOwner $state)) { continue }
             if ((Get-PqValue $state 'agent') -ceq $Agent) { $agentCount++ }
@@ -826,7 +830,7 @@ function Remove-PqWorkerState([int]$Slot) {
         $root = Get-PqRoot
         $wf = Join-Path (Join-Path $root 'run') "worker-$Slot.json"
         if ((Get-PqValue (Read-PqState $wf) 'pid' 0) -eq $PID) {
-            Remove-Item -LiteralPath $wf -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $wf -Permanent -NoUndo -IgnoreErrors
         }
     }
 }
@@ -835,7 +839,7 @@ function Lock-PqRepo([string]$RepoKey) {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
-        if (-not [IO.Directory]::Exists($runDir)) { $null = [IO.Directory]::CreateDirectory($runDir) }
+        New-FileDoDirectory -Path $runDir -Permanent
         $lf = Join-Path $runDir "repo-$RepoKey.lock"
         if (Test-PqStateOwner (Read-PqState $lf)) { return $null }
         $obj = [ordered]@{
@@ -873,7 +877,7 @@ function Set-PqRepoLockPass([string]$LockFile, [int]$PassPid) {
 function Unlock-PqRepo([string]$LockFile) {
     Invoke-PqStateLock {
         if ($LockFile -and (Get-PqValue (Read-PqState $LockFile) 'pid' 0) -eq $PID) {
-            Remove-Item -LiteralPath $LockFile -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $LockFile -Permanent -NoUndo -IgnoreErrors
         }
     }
 }
@@ -1221,7 +1225,7 @@ function Get-PqCarriedDrops {
     $carried = @{}
     try {
         if (-not [IO.Directory]::Exists($LogDir)) { return $carried }
-        $files = [string[]]@([IO.Directory]::GetFiles($LogDir, "events-*.$Writer.jsonl"))
+        $files = [string[]]@(Get-FileDoChildFiles -Path $LogDir -Filter "events-*.$Writer.jsonl" -IncludeHidden | ForEach-Object { $_.FullName })
         [Array]::Sort($files, [StringComparer]::Ordinal)
         $decided = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $restart = [string](Get-PqRestartExitCode)
@@ -1416,7 +1420,7 @@ function Read-PqLedgerWatch([string]$Path) {
 
 function Save-PqLedgerWatch([string]$Path, $Snapshot, $EnteredAt) {
     $dir = Split-Path -Parent $Path
-    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    New-FileDoDirectory -Path $dir -Permanent
     $obj = [ordered]@{
         repo = $Snapshot.repo
         root = $Snapshot.root
@@ -1436,7 +1440,7 @@ function Get-PqRepoRunnerRows([string]$RunsDir, [int]$TailBytes = 262144) {
     $rows = [Collections.Generic.List[object]]::new()
     if (-not $RunsDir -or -not [IO.Directory]::Exists($RunsDir)) { return , $rows.ToArray() }
     try {
-        foreach ($f in [IO.Directory]::GetFiles($RunsDir, 'runs-*.jsonl')) {
+        foreach ($f in @(Get-FileDoChildFiles -Path $RunsDir -Filter 'runs-*.jsonl' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $instance = [IO.Path]::GetFileNameWithoutExtension($f).Substring(5)
             $fs = [IO.FileStream]::new($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
             try {
@@ -1804,7 +1808,11 @@ function Invoke-PqSupervised {
         [string]$Pwsh = '',
         [int]$ThrottleSeconds = 10
     )
-    if (-not $Pwsh) { $Pwsh = (Get-Process -Id $PID).Path }
+    if (-not $Pwsh) {
+        $selfProc = @(Get-FileDoProcesses -ProcessId $PID)
+        if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { $Pwsh = [string]$selfProc[0].Path }
+        else { $Pwsh = (Get-Process -Id $PID).Path }
+    }
     while ($true) {
         $psi = [Diagnostics.ProcessStartInfo]::new($Pwsh)
         foreach ($a in (@('-NoProfile', '-File', $Script, $Verb) + @($Arguments))) { $psi.ArgumentList.Add($a) }
@@ -1840,13 +1848,13 @@ function Get-PqCodeFiles {
     }
     $portfolioLib = Join-Path $PortfolioDir 'lib'
     if ([IO.Directory]::Exists($portfolioLib)) {
-        foreach ($f in [IO.Directory]::GetFiles($portfolioLib, '*.ps1')) {
+        foreach ($f in @(Get-FileDoChildFiles -Path $portfolioLib -Filter '*.ps1' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $full = [IO.Path]::GetFullPath($f)
             if ($seen.Add($full)) { $files.Add($full) }
         }
     }
     if ([IO.Directory]::Exists($HarnessLibDir)) {
-        foreach ($f in [IO.Directory]::GetFiles($HarnessLibDir, '*.ps1')) {
+        foreach ($f in @(Get-FileDoChildFiles -Path $HarnessLibDir -Filter '*.ps1' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $full = [IO.Path]::GetFullPath($f)
             if ($seen.Add($full)) { $files.Add($full) }
         }
@@ -1887,7 +1895,11 @@ function Test-PqCodeSmokeLoad {
     if (-not [IO.File]::Exists($Script)) {
         return @{ ok = $false; exitCode = -1; error = "pq entrypoint missing: $Script" }
     }
-    if (-not $Pwsh) { $Pwsh = (Get-Process -Id $PID).Path }
+    if (-not $Pwsh) {
+        $selfProc = @(Get-FileDoProcesses -ProcessId $PID)
+        if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { $Pwsh = [string]$selfProc[0].Path }
+        else { $Pwsh = (Get-Process -Id $PID).Path }
+    }
     $psi = [Diagnostics.ProcessStartInfo]::new($Pwsh)
     foreach ($a in @('-NoProfile', '-NonInteractive', '-File', $Script, '-Help')) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
@@ -1902,10 +1914,11 @@ function Test-PqCodeSmokeLoad {
         $proc.StandardInput.Close()
         $outTask = $proc.StandardOutput.ReadToEndAsync()
         $errTask = $proc.StandardError.ReadToEndAsync()
-        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+        if (-not (Wait-FileDoPid -ProcessId $proc.Id -Timeout "${TimeoutSeconds}s")) {
             try { $proc.Kill($true) } catch { }
             return @{ ok = $false; exitCode = -1; error = "smoke-load timed out after ${TimeoutSeconds}s" }
         }
+        $null = $proc.WaitForExit(2000)
         [void]$errTask.Wait(2000)
         [void]$outTask.Wait(2000)
         $code = [int]$proc.ExitCode
@@ -2005,11 +2018,11 @@ function Start-PqLoop {
         if ([IO.File]::Exists($stopPath)) {
             $runDir = Join-Path $root 'run'
             if ([IO.Directory]::Exists($runDir)) {
-                foreach ($wf in [IO.Directory]::GetFiles($runDir, 'worker-*.json')) {
+                foreach ($wf in @(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
                     if (Test-PqStateOwner (Read-PqState $wf)) { return -1 }
                 }
             }
-            Remove-Item -LiteralPath $stopPath -Force
+            Remove-FileDoItem -Path $stopPath -Permanent -NoUndo
             Write-Host 'cleared STOP file'
         }
         Get-PqWorkerSlot $Registry
@@ -2021,7 +2034,7 @@ function Start-PqLoop {
         return 3
     }
     # A stop of this worker's slot left by an earlier run would end the new worker before its first pass.
-    try { Remove-Item -LiteralPath (Get-PqPath -Kind stopTarget -StopKind worker -Target ([string]$slot)) -Force -ErrorAction SilentlyContinue } catch { }
+    try { Remove-FileDoItem -Path (Get-PqPath -Kind stopTarget -StopKind worker -Target ([string]$slot)) -Permanent -NoUndo -IgnoreErrors } catch { }
 
     $runId = 'R' + [DateTimeOffset]::UtcNow.ToString('yyyyMMddTHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4)
     $log = Open-PqLog -Writer "w$slot" -Run $runId
@@ -2043,8 +2056,8 @@ function Start-PqLoop {
     $startHarness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
     $startD.canon = $(try { ([IO.File]::ReadAllText((Join-Path $startHarness '..\..\CANON_VERSION'))).Trim() } catch { $null })
     $startD.plugin = $(try { [string](ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $startHarness '..\..\.claude-plugin\plugin.json')))).version } catch { $null })
-    $startD.registryHash = $(try { Get-PqFileHash ([IO.File]::ReadAllBytes((Get-PqPath -Kind registry))) } catch { $null })
-    $startD.queueHash = $(try { $qpStart = Get-PqQueuePath $Registry; if ([IO.File]::Exists($qpStart)) { Get-PqFileHash ([IO.File]::ReadAllBytes($qpStart)) } else { $null } } catch { $null })
+    $startD.registryHash = $(try { Get-FileDoSha256 -Path (Get-PqPath -Kind registry) } catch { $null })
+    $startD.queueHash = $(try { $qpStart = Get-PqQueuePath $Registry; if ([IO.File]::Exists($qpStart)) { Get-FileDoSha256 -Path $qpStart } else { $null } } catch { $null })
     $startD.host = Get-PqHostInfo
     if ($null -ne $named) { $startD.target = "ticket:$($named.repo):$($named.id)" }
     elseif ($OnlyRepo) { $startD.target = "repo:$OnlyRepo" }
@@ -2583,7 +2596,10 @@ function Start-PqLoop {
                     $stopAge = ''
                     try {
                         $repoStop = [string](Get-PqRepoPaths -RepoPath ([string]$byKey[$sk].path)).StopFile
-                        $stopAge = ' (written {0:N1} h ago)' -f (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($repoStop)).TotalHours)
+                        $repoStopInfo = Get-FileDoFileInfo -Path $repoStop
+                        if ($null -ne $repoStopInfo -and $null -ne $repoStopInfo.ModTimeUtc) {
+                            $stopAge = ' (written {0:N1} h ago)' -f (([DateTime]::UtcNow - $repoStopInfo.ModTimeUtc).TotalHours)
+                        }
                     }
                     catch { }
                     Write-Host "repository $sk is stopped - its own stop file $repoStop$stopAge; the robot takes no ticket there until it is gone (a release freeze clears it when read after its expiry: run the repository's release-freeze Status; or delete the file)"
@@ -2803,11 +2819,11 @@ function Start-PqLoop {
                         $repoPaths = Get-PqRepoPaths -RepoPath $repoPath
                         $planDir = $repoPaths.SpecsDir
                         if ([IO.Directory]::Exists($planDir)) {
-                            $files = [IO.Directory]::GetFiles($planDir, "$ticketId*.md")
+                            $files = @(Get-FileDoChildFiles -Path $planDir -Filter "$ticketId*.md" -IncludeHidden | ForEach-Object { $_.FullName })
                             if ($files.Length -gt 0) {
-                                # ReadAllLines: a foreach over ReadLines left by break keeps the spec open in this
-                                # process, and the robot's own write of this ticket's spec is then refused.
-                                foreach ($line in [IO.File]::ReadAllLines($files[0])) {
+                                # FileDO read-text / ReadAllLines closes the handle immediately so the robot's own
+                                # write of this ticket's spec is never blocked.
+                                foreach ($line in @(Get-FileDoTextLines -Path $files[0])) {
                                     if (-not $ticketTitle -and $line -match '^#\s+(?:' + [regex]::Escape($ticketId) + '\s*[-:]\s*)?(?<title>.+)$') {
                                         $ticketTitle = $Matches['title'].Trim()
                                     }
@@ -3108,11 +3124,11 @@ function Start-PqLoop {
                 $actualRunner = if ($RunnerScript) { $RunnerScript } elseif ($env:SZA_PQ_RUNNER_SCRIPT) { $env:SZA_PQ_RUNNER_SCRIPT } else { Join-Path $harness 'batch\run-spec-queue.ps1' }
                 $paths = Get-PqRepoPaths -RepoPath $repoPath
                 $journal = Join-Path $paths.RunsDir "runs-pq$slot.jsonl"
-                $journalOffset = if ([IO.File]::Exists($journal)) { [IO.FileInfo]::new($journal).Length } else { 0 }
+                $journalOffset = if ([IO.File]::Exists($journal)) { $ji = Get-FileDoFileInfo -Path $journal; if ($null -ne $ji) { $ji.SizeBytes } else { 0 } } else { 0 }
                 $canonVersion = ([IO.File]::ReadAllText((Join-Path $harness '..\..\CANON_VERSION'))).Trim()
                 $pluginVersion = (ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $harness '..\..\.claude-plugin\plugin.json')))).version
                 $profilePath = Join-Path $repoPath '.sza-profile.json'
-                $profileHash = if ([IO.File]::Exists($profilePath)) { Get-PqFileHash ([IO.File]::ReadAllBytes($profilePath)) } else { '' }
+                $profileHash = if ([IO.File]::Exists($profilePath)) { Get-FileDoSha256 -Path $profilePath } else { '' }
                 $passSw = [Diagnostics.Stopwatch]::StartNew()
                 $passBegan = [DateTime]::Now
                 $titlePart = if ($ticketTitle) { " - $ticketTitle" } else { '' }

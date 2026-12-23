@@ -46,6 +46,28 @@ function Deny([string]$msg) { [Console]::Error.WriteLine($msg); exit 2 }
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 if ($env:SZA_ALLOW_HOST_GUI -in @('1', 'true', 'TRUE')) { Allow }
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
+function Get-HookFileLength([string]$Path) {
+    if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        $info = Get-FileDoFileInfo -Path $Path
+        if ($null -eq $info) { return -1L }
+        return [long]$info.SizeBytes
+    }
+    return [long][IO.FileInfo]::new($Path).Length
+}
+
+function Read-HookText([string]$Path) {
+    if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        return (Get-FileDoText -Path $Path -PreserveEol)
+    }
+    return [IO.File]::ReadAllText($Path)
+}
+
 function Remove-HeredocBodies([string]$text) {
     $lines = $text -split "`r?`n"
     $out = New-Object System.Collections.Generic.List[string]
@@ -146,8 +168,10 @@ function Test-ConsolePythonSelfTest([string]$segment, [string]$dir) {
             if (-not $dir) { return $false }
             $path = [IO.Path]::GetFullPath($path, (ConvertFrom-MsysPath $dir))
         }
-        if (-not [IO.File]::Exists($path) -or [IO.FileInfo]::new($path).Length -gt 524288) { return $false }
-        $body = [regex]::Replace([IO.File]::ReadAllText($path), '(?m)^\s*#.*$', '')
+        if (-not [IO.File]::Exists($path)) { return $false }
+        $len = Get-HookFileLength $path
+        if ($len -lt 0 -or $len -gt 524288) { return $false }
+        $body = [regex]::Replace((Read-HookText $path), '(?m)^\s*#.*$', '')
         return ($body -notmatch $rePythonGuiBody)
     }
     catch { return $false }
@@ -235,9 +259,9 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
                     [IO.Path]::GetFullPath($winPath)
                 }
                 if ([IO.File]::Exists($resolved)) {
-                    $fi = [IO.FileInfo]::new($resolved)
-                    if ($fi.Length -le 524288) {
-                        $body = [IO.File]::ReadAllText($resolved)
+                    $len = Get-HookFileLength $resolved
+                    if ($len -ge 0 -and $len -le 524288) {
+                        $body = Read-HookText $resolved
                         $noComments = [regex]::Replace($body, '(?m)^\s*#.*$', '')
                         if ($noComments -match $reScriptGuiBody) {
                             Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): scratch script '$rawPath' loads WPF/WinForms or invokes a GUI SelfTest directly on the host desktop (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")

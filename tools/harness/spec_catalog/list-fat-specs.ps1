@@ -55,8 +55,10 @@ try {
     $fat = @(foreach ($row in @($rows)) {
         $path = Resolve-SpecPath -PathRef ([string]$row.file)
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing++; continue }
+        $fi = Get-FileDoFileInfo -Path $path
+        if ($null -eq $fi) { $missing++; continue }
         $specs++
-        if ((Get-Item -LiteralPath $path).Length -le $OverKB * 1024) { continue }
+        if ($fi.SizeBytes -le $OverKB * 1024) { continue }
         $report = Get-SpecSizeReport -Path $path
         [pscustomobject]@{
             id = [string]$row.id; status = [string]$row.status; file = [string]$row.file; bytes = $report.Bytes

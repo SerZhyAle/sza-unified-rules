@@ -176,7 +176,7 @@ foreach ($g in $script:DcGroupNames) {
 if ($DryRun) {
     if ($OutreachRegistryPath) {
         $releasesDry = if ($ReleasesJsonPath) { Read-DcJson $ReleasesJsonPath } else { $null }
-        $promoDry = if ($PromoReportPath -and (Test-Path -LiteralPath $PromoReportPath -PathType Leaf)) { @(Get-Content -LiteralPath $PromoReportPath -Encoding UTF8) } else { @() }
+        $promoDry = if ($PromoReportPath -and (Test-Path -LiteralPath $PromoReportPath -PathType Leaf)) { @(Get-FileDoTextLines -Path $PromoReportPath) } else { @() }
         $channelsDry = @($ChannelsJsonPath | Where-Object { $_ } | ForEach-Object { Read-DcJson $_ } | Where-Object { $null -ne $_ })
         $dryRecs = @(ConvertTo-DcOutreachRecords -Groups $null -Targets $targets -ReleasesData $releasesDry -PromoLines $promoDry -ChannelsDataList $channelsDry -ObservedAt $now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture))
         $dryRes = Sync-DcOutreachRegistry -Records $dryRecs -RegistryPath $OutreachRegistryPath -SourcesPath $OutreachSourcesPath -DryRun
@@ -191,7 +191,7 @@ if ($ForumSnapshotPath) { Write-DcJson -Path $ForumSnapshotPath -Value (ConvertT
 $outreachResult = $null
 if ($OutreachRegistryPath) {
     $releasesData = if ($ReleasesJsonPath) { Read-DcJson $ReleasesJsonPath } else { $null }
-    $promoLines = if ($PromoReportPath -and (Test-Path -LiteralPath $PromoReportPath -PathType Leaf)) { @(Get-Content -LiteralPath $PromoReportPath -Encoding UTF8) } else { @() }
+    $promoLines = if ($PromoReportPath -and (Test-Path -LiteralPath $PromoReportPath -PathType Leaf)) { @(Get-FileDoTextLines -Path $PromoReportPath) } else { @() }
     $channelsDataList = @($ChannelsJsonPath | Where-Object { $_ } | ForEach-Object { Read-DcJson $_ } | Where-Object { $null -ne $_ })
     $outreachRecs = @(ConvertTo-DcOutreachRecords -Groups $groups -Targets $targets -ReleasesData $releasesData -PromoLines $promoLines -ChannelsDataList $channelsDataList -ObservedAt (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture))
     $outreachResult = Sync-DcOutreachRegistry -Records $outreachRecs -RegistryPath $OutreachRegistryPath -SourcesPath $OutreachSourcesPath

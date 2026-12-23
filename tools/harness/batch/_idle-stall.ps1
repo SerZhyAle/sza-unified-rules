@@ -3,6 +3,11 @@
 # Dot-sourced by run-spec-queue.ps1 and tests, never invoked directly.
 # Compatible with PowerShell 7+ and safe under Set-StrictMode -Version Latest.
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoText)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 $script:AgyIdleStallPattern = '(?i)root agent idle;\s*waiting for \d+ background task[^\r\n]*'
 $script:AgyIdleStallDefaultGraceMinutes = 8.0
 $script:AgyIdleStallOverlapChars = 256
@@ -123,20 +128,14 @@ function Find-AgySessionTranscript {
     $bySession = [System.Collections.Generic.List[object]]::new()
     $byFallback = [System.Collections.Generic.List[object]]::new()
 
-    foreach ($dir in [System.IO.Directory]::EnumerateDirectories($BrainRoot)) {
+    foreach ($dir in (Get-FileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
         if (-not [System.IO.File]::Exists($file)) { continue }
         $fi = [System.IO.FileInfo]::new($file)
         if ($fi.LastWriteTimeUtc -lt $from) { continue }
         try {
-            $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
-            $firstLine = $null
-            try {
-                $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8)
-                $firstLine = $reader.ReadLine()
-            } finally {
-                $stream.Dispose()
-            }
+            $firstLines = @(Get-FileDoTextLines -Path $file -Head 1)
+            $firstLine = if ($firstLines.Count -gt 0) { [string]$firstLines[0] } else { $null }
             if ([string]::IsNullOrWhiteSpace($firstLine)) { continue }
             $first = ConvertFrom-Json -InputObject $firstLine -DateKind String -ErrorAction Stop
             $typeProp = $first.PSObject.Properties['type']

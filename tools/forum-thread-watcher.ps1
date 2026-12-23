@@ -89,6 +89,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+$filedoCliLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+
 function Get-OptionalPropValue {
     param(
         [AllowNull()] $Obj,
@@ -1099,7 +1102,8 @@ function Write-ForumReplyDraft {
     )
 
     if ($null -eq $Change.routing) { return '' }
-    $null = New-Item -ItemType Directory -Force -Path $DraftDir
+    if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $DraftDir -Permanent }
+    else { $null = New-Item -ItemType Directory -Force -Path $DraftDir }
     $safeId = ($Thread.id -replace '[^A-Za-z0-9_-]', '_')
     $outPath = Join-Path $DraftDir "${safeId}.md"
 
@@ -1122,7 +1126,9 @@ function Write-ForumReplyDraft {
         "- [ ] Re-read the last page right before submitting so no already-answered question is answered twice."
         "- [ ] Record the new ``lastCommentId`` and ``commentCount`` in the watcher state."
     )
-    [System.IO.File]::WriteAllText($outPath, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+    $draftContent = ($lines -join "`n") + "`n"
+    if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $outPath -Content $draftContent -Replace }
+    else { [System.IO.File]::WriteAllText($outPath, $draftContent, [System.Text.UTF8Encoding]::new($false)) }
     return $outPath
 }
 
@@ -1164,7 +1170,7 @@ function Invoke-ForumThreadWatcher {
             Write-Error "Report file not found: $ReportPath" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Report file not found: $ReportPath" }
         }
-        $repLines = [System.IO.File]::ReadAllText($ReportPath, [System.Text.UTF8Encoding]::new($false)) -split '\r?\n'
+        $repLines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $ReportPath } else { [System.IO.File]::ReadAllText($ReportPath, [System.Text.UTF8Encoding]::new($false)) -split '\r?\n' }
         foreach ($r in @(Read-ForumThreadsFromReport -Lines $repLines)) { $rawRecords.Add($r) }
     }
 
@@ -1174,7 +1180,7 @@ function Invoke-ForumThreadWatcher {
             Write-Error "Ledger file not found: $lp" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Ledger file not found: $lp" }
         }
-        $ledLines = [System.IO.File]::ReadAllText($lp, [System.Text.UTF8Encoding]::new($false)) -split '\r?\n'
+        $ledLines = if (Test-Path -LiteralPath 'function:Get-FileDoTextLines') { Get-FileDoTextLines -Path $lp } else { [System.IO.File]::ReadAllText($lp, [System.Text.UTF8Encoding]::new($false)) -split '\r?\n' }
         foreach ($r in @(Read-ForumThreadsFromLedger -Lines $ledLines)) { $rawRecords.Add($r) }
     }
 
@@ -1184,7 +1190,7 @@ function Invoke-ForumThreadWatcher {
             Write-Error "Channels file not found: $cp" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Channels file not found: $cp" }
         }
-        $channelsRaw = [System.IO.File]::ReadAllText($cp, [System.Text.UTF8Encoding]::new($false))
+        $channelsRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $cp -PreserveEol } else { [System.IO.File]::ReadAllText($cp, [System.Text.UTF8Encoding]::new($false)) }
         foreach ($r in @(Read-ForumThreadsFromChannelsJson -JsonText $channelsRaw)) { $rawRecords.Add($r) }
     }
 
@@ -1193,7 +1199,7 @@ function Invoke-ForumThreadWatcher {
             Write-Error "Releases JSON file not found: $ReleasesJsonPath" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Releases JSON file not found: $ReleasesJsonPath" }
         }
-        $relRaw = [System.IO.File]::ReadAllText($ReleasesJsonPath, [System.Text.UTF8Encoding]::new($false))
+        $relRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $ReleasesJsonPath -PreserveEol } else { [System.IO.File]::ReadAllText($ReleasesJsonPath, [System.Text.UTF8Encoding]::new($false)) }
         foreach ($r in @(Read-ForumThreadsFromReleasesJson -JsonText $relRaw)) { $rawRecords.Add($r) }
     }
 
@@ -1229,7 +1235,8 @@ function Invoke-ForumThreadWatcher {
             Write-Error "Chrome snapshot file not found: $ChromeSnapshotPath" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Chrome snapshot file not found: $ChromeSnapshotPath" }
         }
-        $snapParsed = ([System.IO.File]::ReadAllText($ChromeSnapshotPath, [System.Text.UTF8Encoding]::new($false))) | ConvertFrom-Json
+        $snapRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $ChromeSnapshotPath -PreserveEol } else { [System.IO.File]::ReadAllText($ChromeSnapshotPath, [System.Text.UTF8Encoding]::new($false)) }
+        $snapParsed = $snapRaw | ConvertFrom-Json
         $snapItems = if ($snapParsed -is [System.Array]) { @($snapParsed) } else { @(Get-OptionalPropValue $snapParsed 'items' @()) }
         foreach ($si in $snapItems) {
             $sid = [string](Get-OptionalPropValue $si 'id' '')
@@ -1333,7 +1340,8 @@ function Invoke-ForumThreadWatcher {
     $previous = $null
     if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
         try {
-            $previous = ([System.IO.File]::ReadAllText($StatePath, [System.Text.UTF8Encoding]::new($false))) | ConvertFrom-Json
+            $prevRaw = if (Test-Path -LiteralPath 'function:Get-FileDoText') { Get-FileDoText -Path $StatePath -PreserveEol } else { [System.IO.File]::ReadAllText($StatePath, [System.Text.UTF8Encoding]::new($false)) }
+            $previous = $prevRaw | ConvertFrom-Json
         } catch {
             $previous = $null
         }
@@ -1346,9 +1354,13 @@ function Invoke-ForumThreadWatcher {
     $draftFiles = [System.Collections.Generic.List[string]]::new()
     if ($cmp.changed -and -not $DryRun) {
         $stateParent = Split-Path -Parent $StatePath
-        if ($stateParent) { $null = New-Item -ItemType Directory -Force -Path $stateParent }
+        if ($stateParent) {
+            if (Test-Path -LiteralPath 'function:New-FileDoDirectory') { New-FileDoDirectory -Path $stateParent -Permanent }
+            else { $null = New-Item -ItemType Directory -Force -Path $stateParent }
+        }
         $stateJson = ($cmp.nextState | ConvertTo-Json -Depth 6) + "`n"
-        [System.IO.File]::WriteAllText($StatePath, $stateJson, [System.Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $StatePath -Content $stateJson -Replace }
+        else { [System.IO.File]::WriteAllText($StatePath, $stateJson, [System.Text.UTF8Encoding]::new($false)) }
 
         if ($DraftDir) {
             $obsById = @{}

@@ -1,7 +1,10 @@
-# Shared helpers for spec_catalog scripts.
+﻿# Shared helpers for spec_catalog scripts.
 # Compatible with PowerShell 5.1 and 7+.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Set-FileDoFileTime)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -210,7 +213,7 @@ function Read-JsonlFile {
     if ($cache.TryGetValue($normPath, [ref]$cached) -and $cached.Ticks -eq $ticks -and $cached.Length -eq $len) {
         return ,$cached.Records
     }
-    $raw = [IO.File]::ReadAllLines($normPath, [Text.Encoding]::UTF8)
+    $raw = @(Get-FileDoTextLines -Path $normPath)
     if ($null -eq $raw -or $raw.Length -eq 0) {
         $empty = [object[]]@()
         $cache[$normPath] = @{ Ticks = $ticks; Length = $len; Records = $empty }
@@ -374,10 +377,9 @@ function Write-JsonlFile {
     # TASK-FLOW rule 35: the first write into a project with no PLAN/ creates the directory; failing on
     # the .tmp path below named a file nobody asked for and told the caller nothing about the cause.
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-FileDoDirectory -Path $dir -Permanent }
     $tmp = "$Path.tmp"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($tmp, $payload, $utf8NoBom)
+    Set-FileDoText -Path $tmp -Content $payload -Replace
     Move-ReplaceFile -Source $tmp -Destination $Path
     Clear-SzaJsonlCache -Path $Path
 }
@@ -601,7 +603,7 @@ function Get-ReleaseQueueIdleMap {
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
     if (-not $runsDir -or -not [IO.Directory]::Exists($runsDir)) { return $map }
-    if (@(Get-ChildItem -LiteralPath $runsDir -Filter 'runs-*.jsonl' -ErrorAction SilentlyContinue).Count -eq 0) { return $map }
+    if (@(Get-FileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl').Count -eq 0) { return $map }
     try {
         . (Get-SzaHarnessScript 'batch/_idle-runs.ps1')
     } catch {
@@ -657,7 +659,7 @@ function Get-ReleaseQueueLeaseMap {
     if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = (Get-SzaProjectRoot) }
     $leaseDir = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
     if (-not (Test-Path -LiteralPath $leaseDir)) { return $map }
-    $leaseFiles = @(Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)
+    $leaseFiles = @(Get-FileDoChildFiles -Path $leaseDir -Filter '*.json')
     if ($leaseFiles.Count -eq 0) { return $map }
 
     try {
@@ -669,7 +671,7 @@ function Get-ReleaseQueueLeaseMap {
     }
 
     foreach ($file in $leaseFiles) {
-        try { $lease = Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8 | ConvertFrom-Json } catch { continue }
+        try { $lease = Get-FileDoText -Path $file.FullName | ConvertFrom-Json } catch { continue }
         if ($null -eq $lease -or [string]::IsNullOrWhiteSpace([string] $lease.id)) { continue }
         if ((Get-AgentTicketLiveness -Ticket $lease -StaleMinutes $staleMinutes) -eq 'foreign-stale') { continue }
 
@@ -744,7 +746,7 @@ function Read-ReleaseFile {
     param([Parameter(Mandatory)][string] $Path)
     $result = New-Object System.Collections.Generic.List[object]
     if (-not [IO.File]::Exists($Path)) { return ,$result }
-    $raw = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)
+    $raw = @(Get-FileDoTextLines -Path $Path)
     # The package a row belongs to is the nearest heading above it (S2852). A file that opens with
     # rows before any heading is malformed rather than unscheduled, but reading them as backlog is
     # the only answer that loses nothing: the writer then emits the heading the file was missing.
@@ -941,8 +943,7 @@ function Write-ReleaseFile {
     )
     $payload = Format-ReleaseFilePayload -Lines $Lines
     $tmp = "$Path.tmp"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($tmp, $payload, $utf8NoBom)
+    Set-FileDoText -Path $tmp -Content $payload -Replace
     Move-ReplaceFile -Source $tmp -Destination $Path
     Clear-SzaJsonlCache -Path $Path
 }
@@ -1006,7 +1007,8 @@ function Invoke-PortfolioProjectionChild {
         if ($null -ne $existingMarker -and $existingMarker.PSObject.Properties['needsLocal'] -and [bool]$existingMarker.needsLocal) {
             return @{ code = 0; out = ''; deferred = $true }
         }
-        $pwshExe = (Get-Process -Id $PID).Path
+        $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+        $pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
         $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe)
         $psi.ArgumentList.Add('-NoProfile')
         $psi.ArgumentList.Add('-File')
@@ -1029,7 +1031,9 @@ function Invoke-PortfolioProjectionChild {
         $pathsLib = Join-Path $portfolioLibDir 'paths.ps1'
         $qfLib = Join-Path $portfolioLibDir 'queue-file.ps1'
         if (-not (Test-Path -LiteralPath $pathsLib) -or -not (Test-Path -LiteralPath $qfLib)) {
-            $out = & (Get-Process -Id $PID).Path -NoProfile -File $ToolPath -ProjectRoot $script:RepoRoot -Fast 2>&1
+            $selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+            $pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
+            $out = & $pwshExe -NoProfile -File $ToolPath -ProjectRoot $script:RepoRoot -Fast 2>&1
             return @{ code = $LASTEXITCODE; out = ($out -join ' ') }
         }
         $syncResult = & {
@@ -1589,11 +1593,16 @@ function Move-PathWithRetry {
     $delay = 10
     while ($true) {
         try {
-            if ($Directory) { [System.IO.Directory]::Move($Source, $Destination) }
-            else { [System.IO.File]::Move($Source, $Destination) }
+            Move-FileDoItem -Source $Source -Destination $Destination -Permanent -NoUndo
             return
         }
         catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            if ($sw.ElapsedMilliseconds -ge $TimeoutMs) { throw }
+            Start-Sleep -Milliseconds $delay
+            if ($delay -lt 100) { $delay *= 2 }
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'exit 12|Access is denied|being used by another process') { throw }
             if ($sw.ElapsedMilliseconds -ge $TimeoutMs) { throw }
             Start-Sleep -Milliseconds $delay
             if ($delay -lt 100) { $delay *= 2 }
@@ -1627,7 +1636,7 @@ function Update-SpecSelfCitations {
     $replacement = $newBase.Replace('$', '$$')
     $count = 0
     foreach ($target in $Files) {
-        $raw = [System.IO.File]::ReadAllText($target)
+        $raw = Get-FileDoText -Path $target -PreserveEol
         if (-not $citation.IsMatch($raw)) { continue }
         $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
         $lines = $raw -split '\r?\n'
@@ -1645,8 +1654,7 @@ function Update-SpecSelfCitations {
             $changed = $true
         }
         if ($changed) {
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::WriteAllText($target, ($lines -join $newline), $utf8NoBom)
+            Set-FileDoText -Path $target -Content ($lines -join $newline) -Replace
         }
     }
     return $count
@@ -1703,9 +1711,9 @@ function Find-SpecFolders {
         }
     }
 
-    $candidates = [System.Collections.Generic.List[object]]::new()
-    foreach ($sub in @(Get-ChildItem -LiteralPath $dirNorm -Directory -Force -ErrorAction SilentlyContinue)) {
-        $subNorm = $sub.FullName.TrimEnd('\', '/')
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($sub in @(Get-FileDoChildDirectories -Path $dirNorm -IncludeHidden)) {
+        $subNorm = $sub.TrimEnd('\', '/')
         if ($exclNorm) {
             if ($subNorm -ieq $exclNorm) { continue }
             if ($exclNorm.StartsWith($subNorm + $sep, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -1715,7 +1723,7 @@ function Find-SpecFolders {
 
     $hasExactPrimary = $false
     foreach ($sub in $candidates) {
-        $subName = $sub.Name
+        $subName = [System.IO.Path]::GetFileName($sub)
         if (($stem -and $subName -ieq $stem) -or ($idSlug -and $subName -ieq $idSlug)) {
             $hasExactPrimary = $true
             break
@@ -1724,7 +1732,7 @@ function Find-SpecFolders {
 
     $matchesList = [System.Collections.Generic.List[string]]::new()
     foreach ($sub in $candidates) {
-        $subName = $sub.Name
+        $subName = [System.IO.Path]::GetFileName($sub)
         $matched = $false
         if ($stem -and $subName -ieq $stem) { $matched = $true }
         elseif ($idSlug -and $subName -ieq $idSlug) { $matched = $true }
@@ -1740,7 +1748,7 @@ function Find-SpecFolders {
                 $matched = $true
             }
         }
-        if ($matched) { $matchesList.Add($sub.FullName) }
+        if ($matched) { $matchesList.Add($sub) }
     }
     return @($matchesList | Sort-Object -Unique)
 }
@@ -1811,7 +1819,7 @@ function Move-SpecToStatusHome {
                 }
             }
             if (-not (Test-Path -LiteralPath $toDir -PathType Container)) {
-                New-Item -ItemType Directory -Path $toDir -Force | Out-Null
+                New-FileDoDirectory -Path $toDir -Permanent
             }
             $movedPairs = [System.Collections.Generic.List[hashtable]]::new()
             # Folders first: they are the part a running process can hold (a shell standing in one), and a refusal
@@ -1842,7 +1850,7 @@ function Move-SpecToStatusHome {
             $primaryFolderPair = $null
             foreach ($mp in $movedPairs) {
                 if ($mp.Leaf -ceq $specStem) { $primaryFolderPair = $mp }
-                foreach ($mf in @(Get-ChildItem -LiteralPath $mp.Dst -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue)) {
+                foreach ($mf in @(Get-FileDoChildFiles -Path $mp.Dst -Filter '*.md' -Recurse)) {
                     $allMovedFiles.Add($mf.FullName)
                 }
             }
@@ -1869,7 +1877,7 @@ function Move-SpecToStatusHome {
                         $primTargets = [System.Collections.Generic.List[string]]::new()
                         if ($MoveSpecFile) { $primTargets.Add($dstFile) }
                         if ($null -ne $primaryFolderPair) {
-                            foreach ($mf in @(Get-ChildItem -LiteralPath $primaryFolderPair.Dst -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue)) {
+                            foreach ($mf in @(Get-FileDoChildFiles -Path $primaryFolderPair.Dst -Filter '*.md' -Recurse)) {
                                 $primTargets.Add($mf.FullName)
                             }
                         }
@@ -1884,7 +1892,7 @@ function Move-SpecToStatusHome {
                     }
                     foreach ($mp in $movedPairs) {
                         if ($null -ne $primaryFolderPair -and $mp.Leaf -ceq $primaryFolderPair.Leaf) { continue }
-                        $extraMds = @(Get-ChildItem -LiteralPath $mp.Dst -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+                        $extraMds = @(Get-FileDoChildFiles -Path $mp.Dst -Filter '*.md' -Recurse | ForEach-Object { $_.FullName })
                         if ($extraMds.Count -gt 0) {
                             $relCount += Update-SpecRelativeLinks `
                                 -OldSpecFile $OldSpecPathForLinks `
@@ -2061,9 +2069,9 @@ function Add-SzaQuizNoteQuestions {
     if (-not $record) { return }
     $path = Resolve-SpecPath -PathRef ([string]$record.file)
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
-    $bytes = [IO.File]::ReadAllBytes($path)
-    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    $raw = [IO.File]::ReadAllText($path)
+    $exact = Get-FileDoTextExact -Path $path
+    $bom = [bool]$exact.HasBom
+    $raw = [string]$exact.Text
     $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = [System.Collections.Generic.List[string]]::new([string[]]($raw -split '\r?\n'))
     $current = Get-QuizNewestOpenBlock @(Get-QuizQuestionBlocks -Lines $lines.ToArray())
@@ -2086,7 +2094,11 @@ function Add-SzaQuizNoteQuestions {
         $end++
         Write-Host "added: - Q: $question"
     }
-    [IO.File]::WriteAllText($path, ($lines -join $newline), [Text.UTF8Encoding]::new($bom))
+    if ($bom) {
+        [IO.File]::WriteAllText($path, ($lines -join $newline), [Text.UTF8Encoding]::new($true))
+    } else {
+        Set-FileDoText -Path $path -Content ($lines -join $newline) -Replace
+    }
 }
 
 function Invoke-ProbeRemovalBatch {
@@ -2422,7 +2434,7 @@ function Assert-TransitionChecks {
         $note = $record.PSObject.Properties['statusNote']
         $noteText = if ($note) { [string]$note.Value } else { '' }
         $path = Resolve-SpecPath -PathRef $record.file
-        $lines = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllLines($path) }
+        $lines = if (Test-Path -LiteralPath $path -PathType Leaf) { [string[]]@(Get-FileDoTextLines -Path $path) }
         $items = @(Get-OpenQuizItems -Note $noteText -Updated $record.updated -Lines $lines)
         if ($items.Count -gt 0) {
             $hasOpenQ = @($items | Where-Object { $_ -like 'Q: *' }).Count -gt 0
@@ -2543,8 +2555,8 @@ function Assert-TransitionChecks {
     . (Join-Path $PSScriptRoot '_spec-size.ps1')
     $sized = Find-Record -Id $Id
     $sizedPath = if ($sized) { Resolve-SpecPath -PathRef $sized.file }
-    if (-not $sizedPath -or -not (Test-Path -LiteralPath $sizedPath -PathType Leaf) -or
-        (Get-Item -LiteralPath $sizedPath).Length -gt (Get-SpecSizeLimit)) {
+    $sizedInfo = if ($sizedPath -and (Test-Path -LiteralPath $sizedPath -PathType Leaf)) { Get-FileDoFileInfo -Path $sizedPath } else { $null }
+    if (-not $sizedInfo -or $sizedInfo.SizeBytes -gt (Get-SpecSizeLimit)) {
         $checkers.Add('check-spec-size.ps1')
     }
 
@@ -2649,7 +2661,7 @@ function Sync-SpecHeaderStatus {
     try {
         $abs = Resolve-SpecPath -PathRef $PathRef
         if (-not (Test-Path -LiteralPath $abs -PathType Leaf)) { return $false }
-        $raw = Get-Content -LiteralPath $abs -Raw
+        $raw = Get-FileDoText -Path $abs -PreserveEol
 
         # Capture: (1) **Status:** line body  (2) its line ending
         #          (3) optional **Status note:** line, (4) optional quiz entry marker
@@ -2689,11 +2701,10 @@ function Sync-SpecHeaderStatus {
         if ($patched -ne $raw) {
             $stamp = $null
             if ($PreserveMtime) { try { $stamp = [IO.File]::GetLastWriteTimeUtc($abs) } catch { $stamp = $null } }
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             $tmp = "$abs.tmp"
-            [System.IO.File]::WriteAllText($tmp, $patched, $utf8NoBom)
+            Set-FileDoText -Path $tmp -Content $patched -Replace
             Move-ReplaceFile -Source $tmp -Destination $abs
-            if ($null -ne $stamp) { try { [IO.File]::SetLastWriteTimeUtc($abs, $stamp) } catch { } }
+            if ($null -ne $stamp) { try { Set-FileDoFileTime -Path $abs -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
             if ($null -ne $Wrote) { $Wrote.Value = $true }
         }
         return $true

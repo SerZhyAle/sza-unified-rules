@@ -22,12 +22,56 @@ Exit codes: 0 report written; 2 invalid arguments, missing home, or bad input fi
 """
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import re
 import sys
 
 ALL_AGENTS = ("claude", "codex", "gemini", "vibe", "copilot", "cline", "zcode")
+
+
+def _load_filedo_cli():
+    mod = sys.modules.get("sza_filedo_cli")
+    if mod is not None:
+        return mod
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "filedo_cli.py")
+    if not os.path.isfile(helper):
+        return None
+    spec = importlib.util.spec_from_file_location("sza_filedo_cli", helper)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["sza_filedo_cli"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fd_read_text(path, encoding="utf-8-sig"):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.read_text(path, encoding=encoding)
+    with open(path, "r", encoding=encoding) as fh:
+        return fh.read()
+
+
+def _fd_mkdir(path):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.mkdir(path, permanent=True)
+        return
+    os.makedirs(path, exist_ok=True)
+
+
+def _fd_write_text_atomic(path, content):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.write_text(path, content, replace=True, encoding="utf-8", newline="\n", atomic=True)
+        return
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(content)
+    os.replace(tmp, path)
 _HEAD = r"(?:^|[;&|\n(]\s*|-(?:c|command)\s+['\"]\s*)"
 
 CODEX_CMD_RE = re.compile(r"""cmd\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")
@@ -41,8 +85,7 @@ def default_families_path():
 def load_families_config(path):
     """Load and validate the shared canon family table JSON."""
     try:
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            data = json.load(fh)
+        data = json.loads(_fd_read_text(path, encoding="utf-8-sig"))
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError(f"cannot load families table '{path}': {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("families"), list):
@@ -174,26 +217,38 @@ def in_window(ts_str, since_str, until_str):
 def iter_jsonl_files(root, since_epoch, filename_filter=None, max_depth=None):
     if not os.path.isdir(root):
         return
-    root_depth = root.rstrip("\\/").count(os.sep)
-    for dirpath, dirnames, filenames in os.walk(root):
-        if max_depth is not None:
-            depth = dirpath.rstrip("\\/").count(os.sep) - root_depth
-            if depth >= max_depth:
-                dirnames[:] = []
-        for fn in filenames:
-            if filename_filter is not None:
-                if fn != filename_filter:
-                    continue
-            elif not fn.endswith(".jsonl"):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        pattern = filename_filter if filename_filter is not None else "*.jsonl"
+        candidates = (str(p) for p in fd.list_files(root, name=pattern, recurse=True, max_depth=max_depth))
+    else:
+        root_depth = root.rstrip("\\/").count(os.sep)
+
+        def _walk():
+            for dirpath, dirnames, filenames in os.walk(root):
+                if max_depth is not None:
+                    depth = dirpath.rstrip("\\/").count(os.sep) - root_depth
+                    if depth >= max_depth:
+                        dirnames[:] = []
+                for fn in filenames:
+                    yield os.path.join(dirpath, fn)
+
+        candidates = _walk()
+
+    for full in candidates:
+        fn = os.path.basename(full)
+        if filename_filter is not None:
+            if fn != filename_filter:
                 continue
-            full = os.path.join(dirpath, fn)
-            if since_epoch is not None:
-                try:
-                    if os.path.getmtime(full) < since_epoch:
-                        continue
-                except OSError:
+        elif not fn.endswith(".jsonl"):
+            continue
+        if since_epoch is not None:
+            try:
+                if os.path.getmtime(full) < since_epoch:
                     continue
-            yield full
+            except OSError:
+                continue
+        yield full
 
 
 def safe_json_loads(text):
@@ -572,7 +627,8 @@ def scan_gemini(home, since_str, until_str, since_epoch, collector):
     if not os.path.isdir(root):
         return
     try:
-        entries = os.listdir(root)
+        fd = _load_filedo_cli()
+        entries = [p.name for p in fd.list_dirs(root)] if fd is not None else os.listdir(root)
     except OSError:
         return
     for name in entries:
@@ -899,8 +955,7 @@ def compute_placebo(records, since_date, until_date, split_str):
 
 def build_baseline_comparison(baseline_path, overall_share, total_classified, window_days, current_placebo):
     try:
-        with open(baseline_path, "r", encoding="utf-8-sig") as fh:
-            base = json.load(fh)
+        base = json.loads(_fd_read_text(baseline_path, encoding="utf-8-sig"))
     except (OSError, ValueError, TypeError) as exc:
         return None, f"cannot read --baseline '{baseline_path}': {exc}"
     if not isinstance(base, dict) or not isinstance(base.get("totals"), dict) or "sharePct" not in base["totals"]:
@@ -946,11 +1001,8 @@ def write_json_atomic(path, payload):
     full = os.path.abspath(path)
     parent = os.path.dirname(full)
     if parent:
-        os.makedirs(parent, exist_ok=True)
-    tmp = f"{full}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(payload, indent=2) + "\n")
-    os.replace(tmp, full)
+        _fd_mkdir(parent)
+    _fd_write_text_atomic(full, json.dumps(payload, indent=2) + "\n")
 
 
 def fmt_ms(val):

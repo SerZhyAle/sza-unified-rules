@@ -8,7 +8,7 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
 
 1. **Owner's program first.** Prefer the installed release CLI of the owner's product over system commands,
    window automation or one-off scripts. Never run an in-development build for routine work in other projects.
-   - **FileDO** for files, disks, archives, backups and system facts.
+   - **FileDO** for files, disks, archives, backups, disk index, history, and system/administrator facts.
    - **CyrFlip** for the screen, windows and pictures (pictures and video of them, reading and pressing controls,
      typing, picture work), keyboard layout and text conversion, and the Windows settings it has verbs for: volume,
      brightness, temporary desktop look, keep-awake, power. A setting it has no verb for (registry, services,
@@ -29,6 +29,12 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
    silently outside scope; deliberate migration of checked-in scripts happens under tracked migration tickets
    while preserving bootstrap scripts (such as building `filedo` before a binary exists) and clean native
    fallbacks when `filedo.exe` is absent (for example on CI runners) or lacks the requested operation.
+5. **Speed is not a condition; only equality is.** Owner order 2026-12-23: adoption does not wait for a speed gain.
+   A slower FileDO answer still stays on FileDO and gets a `filedo` ticket with the exact command, timing numbers,
+   and output (§4; known slow spots: `filedo:FILEDO-1115` single small question slower than native,
+   `filedo:FILEDO-1108` own-walk name search about 3x slower than `Get-ChildItem`, `filedo:FILEDO-1116` repository
+   build alongside the service, marginal). Only a wrong or materially different answer keeps the native tool (§3).
+   The wording "a slower step goes back" of `CANONR-0738` section 3.1 is withdrawn.
 
 ## 2. Quick command table
 
@@ -41,10 +47,12 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 
 | Step | Command | How to read the answer |
 | --- | --- | --- |
-| Copy a folder or file | `filedo copy <src> <dst> [replace] --json` | Exit 0 copied, 2 `KEPT` (without `replace`, differing files are never overwritten; `replace` moves overwritten versions to the Recycle Bin); `--json` prints one result line |
+| Copy a folder or file (including locked files) | `filedo copy <src> <dst> [replace] --json` | Exit 0 copied, 2 `KEPT` (without `replace`, differing files are never overwritten; `replace` moves overwritten versions to the Recycle Bin); copies a locked file via volume shadow copy (`shadowRead`, `CLI-EVENT-STREAM` 0.26 item AA) instead of an elevated shell; `--json` prints one result line |
 | Strict folder comparison | `filedo compare <a> <b> --strict --by-hash --json` | Folders only; exit 0 identical, 1 differs, 2 could not verify; `--json` leaves no `compare_report_*.log` file (for two single files use `hash --expect`) |
 | Checksums | `filedo hash <path> [--algo sha1\|md5] [--expect <hex> \| --write <file> \| --check <file>] --json` | Read-only SHA-256/SHA-1/MD5; exit 0 match or written, 1 differs (unlike `rehash`, never modifies files) |
-| File listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] --json`; `filedo sizes <dir> [--depth <N>] --json` | Read-only listing with filters and totals; subfolder sizes sorted largest first |
+| Disk index: file listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] --json`; `filedo sizes <dir> [--depth <N>] --json` | Answered by the running FileDO service (`answeredBy: index`, `CLI-EVENT-STREAM` 0.23 item V) or by direct walk when stopped (`APP-COMMANDS` 0.13 item AM); replaces `du`, `Get-ChildItem -Recurse`, `dir /s`, `find -name` (exceptions in §3) |
+| History of processes, load and folders | `filedo query past processes\|load\|folders [--last <time>] [--from <time>] [--to <time>] [--name <exe>] [--text <part>] [--path <folder>] [--limit <n>] --json` | Recorded by the FileDO service; adopted with debts tracked in `filedo:FILEDO-1054` (day-later check, no-history baseline, observed retention) and `filedo:FILEDO-1129` (window before kept history answers as quiet); nothing native stopped |
+| Administrator questions (unelevated) | `filedo query events --log <name> [--source <name>] [--level <levels>] [--id <numbers>] [--last <time>] [--from <time>] [--to <time>] [--limit <n>] --json`; `filedo holders <file\|folder> [--max-files <N>] --json`; `filedo query processes [--name <exe>] [--pid <N>] [--details] --json` | Runs from an ordinary shell via the FileDO service (plus `filedo copy` of a locked file via shadow copy above), replacing an elevated shell for the same question (`APP-COMMANDS` 0.13 item AM; `Security` log and registry hives stay refused, §3) |
 | Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
 | Read inside a zip | `filedo archive list <zip> --json`; `filedo archive extract <zip> --entry <path> --out <file> --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
 | Text replacement | `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json>) [--expect <N\|all>] [--dry-run] --json` | Preserves encoding, BOM and line endings; atomic all-or-nothing writes with count, shrink and binary guards |
@@ -78,6 +86,7 @@ ticket; individual projects add no entries to it.
 The installed build's own `commands --json` answer, not this page, is the command set of each program.
 
 Operational traps discovered during script migration and live CLI use:
+- **Resident helper stopped or absent:** `list` and `sizes` fall back transparently to FileDO's own walk (except dot/space-ending names, `filedo:FILEDO-1094`). Helper-only commands (`query past`, unelevated `query events`/`holders`) return a refusal naming the missing helper rather than asking for administrator rights.
 - **Probe `nohist` per operation:** pass it only where `commands --json` lists it in `options` (older builds exit 10).
 - **Archive root:** `filedo backup <dir> to <zip>` packs the folder's contents at the root; `--include-root` keeps `<dir>/` on top.
 - **CyrFlip is a window program:** read the exit code through `--result <file>` or `Start-Process -Wait -PassThru` (in PowerShell `& CyrFlip.exe <verb> --json | Out-String` also returns the line). Run `CyrFlip.exe commands --json | Out-String` to see which verbs the installed copy provides (`cliVersion`), just like `filedo commands --json`.
@@ -89,11 +98,21 @@ Operational traps discovered during script migration and live CLI use:
 Version control (`git`, `gh`), compilers and build tools, package managers, text search (`rg`, Grep/Glob),
 web browsers, and low-level `adb` calls for tests stay as they are.
 
+Five proven-unequal FileDO exceptions keep the native tool (never stopped by a guard; speed alone is not an exception, §1 item 5):
+
+1. **Names ending in a dot or space on FileDO's own walk** (`filedo:FILEDO-1094`): the index counts them, while FileDO's own walk reports them unreadable (exit 11).
+2. **Sub-second modification times** (`filedo:FILEDO-1106`): FileDO reports `modTime` to whole seconds.
+3. **The `Security` event log and registry hives:** refused by the FileDO service by design.
+4. **Hyper-V guest list** (`filedo:FILEDO-1107`): `filedo query vm` exits 12 unelevated.
+5. **Text search** (`rg`, Grep/Glob): stays with those tools.
+
 ## 4. Recording gaps, errors, and friction
 
 Every trouble or shortcoming gets a ticket on first sight (owner, 2026-12-16): a step an owner's program cannot do,
-an unexpected exit code, malformed JSON, a process-vs-JSON `exitCode` mismatch, a missing command or flag, a
-path/quoting trap, usability friction. Finish the step natively first or right after; never wait for the fix.
+a slower-than-native answer (owner, 2026-12-23, §1 item 5: include command, timing numbers and output; known slow
+spots `filedo:FILEDO-1115`, `filedo:FILEDO-1108`, `filedo:FILEDO-1116`), an unexpected exit code, malformed JSON, a
+process-vs-JSON `exitCode` mismatch, a missing command or flag, a path/quoting trap, usability friction. Finish the
+step with FileDO when the answer is equal (or natively when unequal, §3); never wait for the fix.
 
 - Look for an open ticket in that product's queue (`filedo`, `cyrflip`, `fms-lite` for the Share Manager and the
   exchange client, `fms-web` for the agent client and the server) before filing. One exists: raise the count in the gap list and file nothing.
@@ -116,11 +135,18 @@ Code, Codex, Gemini/Antigravity, ZCode, Vibe, Copilot (CLI and VS Code) and Clin
 `tools/install-agent-rules.ps1` (`-Check` reports any missing or drifted agent).
 
 Because every agent has a shell, the CLI commands in §2 work with zero provider lock-in. Providers that
-support MCP can additionally connect the agent-client as a stdio MCP server once enrolled:
+support MCP can additionally connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
+`APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction; known debt: installed FileDO does not
+list `filedo mcp` in its command manifest yet, `filedo:FILEDO-1118`) and the enrolled agent-client as stdio MCP
+servers:
 
 ```json
 {
   "mcpServers": {
+    "filedo": {
+      "command": "filedo",
+      "args": ["mcp"]
+    },
     "fms-agent": {
       "command": "fms-agent",
       "args": ["mcp"]
@@ -131,10 +157,21 @@ support MCP can additionally connect the agent-client as a stdio MCP server once
 
 ## 6. Measuring compliance and reminders
 
-- **Reminder hook:** `hooks/nudge-own-programs.ps1` reads [own-programs-families.json](../tools/own-programs-families.json)
-  and emits a non-blocking one-line reminder on Bash calls matching a covered FileDO or CyrFlip family, or
-  reaching another machine by `ssh`, `scp` or a PowerShell remote session (stage, lab and git hosts stay quiet).
-  It never refuses a command (escape hatch: `SZA_HOOKS_OFF=1` or `SZA_NO_OWN_PROGRAMS_NUDGE=1`).
+- **Reminder and guard hook:** `hooks/nudge-own-programs.ps1` reads [own-programs-families.json](../tools/own-programs-families.json)
+  and runs across Claude Code (`Bash` and `PowerShell` matchers), Muse Code (`powershell` via `hooks/muse-tool-call.ps1`),
+  and Antigravity (`toolCall` payloads), in both interactive sessions and robot passes (`_lean-plugins.ps1` keeps `sza@`
+  enabled). By default it emits a non-blocking one-line reminder on covered FileDO, CyrFlip, or remote-device families
+  (stage, lab and git hosts stay quiet; `SZA_NO_OWN_PROGRAMS_NUDGE=1` silences reminders). Guard mode is opt-in per
+  project via `.sza-profile.json` (`"ownProgramsGuard": true`, resolved at the nearest profile above `cwd`, defaulting
+  off for pilot rollout) or globally via `SZA_OWN_PROGRAMS_GUARD=1|on|true`. In guard mode it exits `2` (Antigravity:
+  JSON `deny`) naming the FileDO replacement with matching `--depth`/`--type` flags (`find -name`/`-iname`,
+  `Get-ChildItem`/`gci` `-Recurse`, `-Filter` or unfiltered size sums, `du`, `dir /s` without extra `/a` filters,
+  `Get-WinEvent`, `Get-EventLog`, `wevtutil qe`, process details); advisory-only families still warn. It skips
+  exclusions (`-not`/`!`/`-o`/`-prune`/`-newer`/`-size`/`-path`, non-recursive `-Include`, `-Depth`, multi-path or
+  wildcard `gci`, `dir /s /ar|/ah|..`, §3 items, `query past`), absent `filedo` on `PATH` (fast scan, not
+  `Get-Command`), and fallback signals (`filedo .. || ..`, `SZA_OWN_PROGRAMS_FALLBACK=1`, `# ..` matching
+  `fallbackReasonPattern`). Off switches win over any profile: `SZA_HOOKS_OFF=1`,
+  `SZA_OWN_PROGRAMS_GUARD=0|off|false`, or `SZA_NO_OWN_PROGRAMS_GUARD=1`.
 - **Count across agents and report to portfolio status:** run `python tools/count-own-programs.py --days 7`
   (or `--since YYYY-MM-DD`, `--placebo-split`, `--baseline <json>`, `--write-portfolio`, `--json`) to report
   own-program vs native calls across Claude Code, Codex, Gemini/Antigravity, Vibe, Copilot, Cline and ZCode

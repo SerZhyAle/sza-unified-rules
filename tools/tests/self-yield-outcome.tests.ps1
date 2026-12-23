@@ -62,6 +62,7 @@ $savedProfilePath = $env:SZA_PROFILE_PATH
 
 try {
     # Parse run-spec-queue.ps1 once and dot-source the target helpers.
+    . (Join-Path $harness 'lib/filedo-cli.ps1')
     $tokens = $null; $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($batch, [ref]$tokens, [ref]$errors)
     Assert-That ($errors.Count -eq 0) "run-spec-queue.ps1 parse errors: $($errors.Count)"

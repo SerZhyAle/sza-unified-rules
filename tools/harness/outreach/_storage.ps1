@@ -4,6 +4,9 @@
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '_schema.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) {
+    . (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
+}
 
 function Read-OutreachStore {
     <#
@@ -23,7 +26,7 @@ function Read-OutreachStore {
         }
     }
 
-    $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    $raw = Get-FileDoText -Path $Path
     if ([string]::IsNullOrWhiteSpace($raw)) {
         return [ordered]@{
             schema       = $script:OutreachSchemaVersion
@@ -75,18 +78,18 @@ function Write-OutreachStore {
 
     $dir = Split-Path -Parent $Path
     if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        New-FileDoDirectory -Path $dir -Permanent
     }
 
     $json = $Store | ConvertTo-Json -Depth 16
     $tempPath = "$Path.tmp.$([System.Guid]::NewGuid().ToString('N'))"
     try {
-        [System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
+        Set-FileDoText -Path $tempPath -Content $json -Replace
         Move-Item -LiteralPath $tempPath -Destination $Path -Force
     }
     finally {
         if (Test-Path -LiteralPath $tempPath) {
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $tempPath -Permanent -NoUndo -IgnoreErrors
         }
     }
 }

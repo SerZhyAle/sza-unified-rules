@@ -8,6 +8,8 @@
     so contract tests run without a connected device. Contains no product-specific literals.
 #>
 
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+
 function ConvertFrom-AndroidWmOverrideOutput {
     param([AllowEmptyString()][AllowNull()][string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
@@ -122,7 +124,7 @@ function New-AndroidStateJournal {
 function Read-AndroidStateJournal {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    $raw = Get-FileDoText -Path $Path
     $doc = $raw | ConvertFrom-Json -AsHashtable
     if (-not $doc.Contains('entries')) { $doc['entries'] = [ordered]@{} }
     if (-not $doc.Contains('pushedFiles')) { $doc['pushedFiles'] = @() }
@@ -136,8 +138,8 @@ function Write-AndroidStateJournal {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Journal
     )
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $Journal | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Path -Encoding UTF8
+    if ($dir) { New-FileDoDirectory -Path $dir -Permanent }
+    Set-FileDoText -Path $Path -Content (($Journal | ConvertTo-Json -Depth 8) + [Environment]::NewLine) -Replace
 }
 
 function Add-AndroidStateOriginal {
@@ -310,7 +312,7 @@ function Read-AndroidStepCursor {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return @{ runStart = ''; lastStep = '' } }
     try {
-        $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        $doc = (Get-FileDoText -Path $Path) | ConvertFrom-Json
         return @{
             runStart = [string]$doc.runStart
             lastStep = [string]$doc.lastStep
@@ -328,8 +330,6 @@ function Write-AndroidStepCursor {
         [AllowEmptyString()][string]$LastStep = ''
     )
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    [ordered]@{ runStart = $RunStart; lastStep = $LastStep; updated = (Get-Date).ToString('o') } |
-        ConvertTo-Json -Compress |
-        Set-Content -LiteralPath $Path -Encoding UTF8
+    if ($dir) { New-FileDoDirectory -Path $dir -Permanent }
+    Set-FileDoText -Path $Path -Content (([ordered]@{ runStart = $RunStart; lastStep = $LastStep; updated = (Get-Date).ToString('o') } | ConvertTo-Json -Compress) + [Environment]::NewLine) -Replace
 }

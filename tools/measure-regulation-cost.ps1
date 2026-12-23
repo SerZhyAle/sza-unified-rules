@@ -23,12 +23,27 @@ param(
     [ValidateRange(1, 5000)][int] $Tickets = 200
 )
 $ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
 $skill = Join-Path $PluginRoot 'skills/spec-to-audit/SKILL.md'
 if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container) -or -not (Test-Path -LiteralPath $skill -PathType Leaf)) {
     Write-Host "measure-regulation-cost: COULD NOT VERIFY (no folder '$RepoRoot' or no lifecycle skill under '$PluginRoot')"; exit 2
 }
 $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd('\', '/')
-function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { [IO.File]::ReadAllText($Path) } else { '' } }
+function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-FileDoText -Path $Path -PreserveEol } else { '' } }
+function Get-LinkTarget([string]$Path) {
+    $res = Invoke-FileDoJson -Operation 'info' -Arguments @((ConvertTo-FileDoFullPath $Path), 'info') -AllowExitCodes @(0, 11) -Step 'info-link-target'
+    if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0 -and $res.Json -and $res.Json.data) {
+        if ($res.Json.data.PSObject.Properties['isLink'] -and [bool]$res.Json.data.isLink -and
+            $res.Json.data.PSObject.Properties['linkTarget'] -and $res.Json.data.linkTarget) {
+            return [string]$res.Json.data.linkTarget
+        }
+        return ''
+    }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($item -and $item.Target) { return [string](@($item.Target)[0]) }
+    return ''
+}
 function Read-SharedLines([string]$Path) {
     # FileShare ReadWrite, read whole and closed at once: live workers append to the run log and do not retry.
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
@@ -49,23 +64,24 @@ $prompt = if ((Read-Text (Join-Path $PluginRoot 'tools/harness/_profile.ps1')) -
 $header = if ((Read-Text (Join-Path $PluginRoot 'hooks/session-start.ps1')) -match '(?s)\$header = @"\r?\n(.*?)\r?\n"@') { $Matches[1] } else { '' }
 $invariantsPath = Join-Path $PluginRoot 'rules/INVARIANTS.md'
 if (-not (Test-Path -LiteralPath $invariantsPath -PathType Leaf)) {
-    $toolsDirItem = Get-Item -LiteralPath $PSScriptRoot -Force -ErrorAction SilentlyContinue
-    if ($toolsDirItem -and $toolsDirItem.Target) {
-        $invariantsPath = Join-Path (Split-Path (@($toolsDirItem.Target)[0]) -Parent) 'rules/INVARIANTS.md'
+    $target = Get-LinkTarget $PSScriptRoot
+    if ($target) {
+        $invariantsPath = Join-Path (Split-Path $target -Parent) 'rules/INVARIANTS.md'
     }
 }
 $inject = if (Test-Path -LiteralPath (Join-Path $RepoRoot '.sza-canon.json')) { $header.Length + (Read-Text $invariantsPath).Length } else { 0 }
 $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
 $listing = 0
-foreach ($s in (Get-ChildItem -LiteralPath (Join-Path $PluginRoot 'skills') -Directory)) {
-    if ((Read-Text (Join-Path $s.FullName 'SKILL.md')) -match '(?m)^description:\s*(.+)$') { $listing += $s.Name.Length + $Matches[1].Trim().Length }
+foreach ($s in (Get-FileDoChildDirectories -Path (Join-Path $PluginRoot 'skills'))) {
+    $sName = [IO.Path]::GetFileName($s)
+    if ((Read-Text (Join-Path $s 'SKILL.md')) -match '(?m)^description:\s*(.+)$') { $listing += $sName.Length + $Matches[1].Trim().Length }
 }
 $skillText = Read-Text $skill
 $rulesDir = Join-Path $RepoRoot '.claude/rules'
 $unscopedRuleCount = 0; $unscopedRuleChars = 0
 $scopedRuleCount = 0; $scopedRuleChars = 0
 if (Test-Path -LiteralPath $rulesDir -PathType Container) {
-    foreach ($rf in (Get-ChildItem -LiteralPath $rulesDir -Recurse -File -Filter '*.md' | Sort-Object FullName)) {
+    foreach ($rf in (Get-FileDoChildFiles -Path $rulesDir -Filter '*.md' -Recurse | Sort-Object FullName)) {
         $rt = Read-Text $rf.FullName
         # The key counts only inside the first frontmatter block: no line starting with --- before it.
         if ($rt -match '(?ms)\A\uFEFF?---\r?\n(?:(?!^---).)*?^paths\s*:.*?\r?\n---') {
@@ -85,8 +101,8 @@ if ((Test-Path -LiteralPath $stampPath -PathType Leaf) -and (Test-Path -LiteralP
     try {
         $stamp = Read-Text $stampPath | ConvertFrom-Json
         $have = @{ overlay = @($stamp.overlay); channels = @($stamp.channels); site = @($stamp.site.kind); role = @($stamp.role) }
-        foreach ($t in (Get-ChildItem -LiteralPath (Join-Path $memoryRoot 'types') -Directory)) {
-            $specText = Read-Text (Join-Path $t.FullName 'type.json')
+        foreach ($t in (Get-FileDoChildDirectories -Path (Join-Path $memoryRoot 'types'))) {
+            $specText = Read-Text (Join-Path $t 'type.json')
             if (-not $specText) { continue }
             $def = $specText | ConvertFrom-Json
             $hit = $false
@@ -94,7 +110,7 @@ if ((Test-Path -LiteralPath $stampPath -PathType Leaf) -and (Test-Path -LiteralP
                 $want = @($def.match.$key | Where-Object { $_ })
                 if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
             }
-            if ($hit) { $typeIndexChars += (Read-Text (Join-Path $t.FullName 'MEMORY.md')).Length }
+            if ($hit) { $typeIndexChars += (Read-Text (Join-Path $t 'MEMORY.md')).Length }
         }
     }
     catch { $typeIndexChars = 0 }
@@ -123,7 +139,7 @@ foreach ($part in [regex]::Split($skillText, '(?m)^(?=## )')) {
     $head = ($part -split "`n")[0].Trim()
     Write-Row ('  ' + $(if ($head -match '^## ') { $head } else { '(front matter and introduction)' })) 'part' $part.Length
 }
-foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $PluginRoot 'skills/spec-to-audit/references') -File -ErrorAction Ignore | Sort-Object Name)) {
+foreach ($f in (Get-FileDoChildFiles -Path (Join-Path $PluginRoot 'skills/spec-to-audit/references') | Sort-Object Name)) {
     Write-Row ('reference ' + $f.Name) 'on demand' (Read-Text $f.FullName).Length
 }
 $fixedClaude = $prompt.Length + $skillText.Length + ($claudeOnly.Values | Measure-Object -Sum).Sum
@@ -132,12 +148,12 @@ Write-Row 'TOTAL fixed, a Claude pass' 'sum' $fixedClaude
 Write-Row 'TOTAL fixed, a pass of another provider' 'sum' $fixedOther
 "== 2 WRITTEN: group | tickets | median chars | p90 chars | total chars | share (newest $Tickets files of $DoneDir) =="
 $done = Join-Path $RepoRoot $DoneDir
-$files = @(if (Test-Path -LiteralPath $done -PathType Container) { Get-ChildItem -LiteralPath $done -File -Filter '*.md' | Sort-Object LastWriteTime -Descending | Select-Object -First $Tickets })
+$files = @(if (Test-Path -LiteralPath $done -PathType Container) { Get-FileDoChildFiles -Path $done -Filter '*.md' | Sort-Object LastWriteTime -Descending | Select-Object -First $Tickets })
 $groups = [ordered]@{ owner = @(); spec = @(); assumed = @(); questions = @(); audit = @(); other = @() }
 $evidence = @(); $allChars = 0L
 foreach ($f in $files) {
     $acc = @{}; $g = 'other'; $ev = 0
-    foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
+    foreach ($line in (Get-FileDoTextLines -Path $f.FullName)) {
         if ($line -match '^#{2,3} ') {
             $g = if ($line -match '^## Last Audit') { 'audit' }
             elseif ($line -match '^### Assumed') { 'assumed' }

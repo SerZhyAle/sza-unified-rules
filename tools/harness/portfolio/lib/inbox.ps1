@@ -27,6 +27,7 @@
 #       refused ticket, or $null; passed to Get-PqRank as -HeadLift.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 . (Join-Path $PSScriptRoot 'registry.ps1')
 . (Join-Path $PSScriptRoot 'ledger-watch.ps1')
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\_blocker-links.ps1')
@@ -143,7 +144,7 @@ function Test-PqRowHasOpenApproval($Row) {
     if ($root -and $fileRel) {
         try {
             $full = Resolve-PqRepoPathValue $root $fileRel
-            if ($full -and [IO.File]::Exists($full)) { $lines = [IO.File]::ReadAllLines($full) }
+            if ($full -and [IO.File]::Exists($full)) { $lines = @(Get-FileDoTextLines -Path $full) }
         }
         catch { }
     }
@@ -181,7 +182,7 @@ function Get-PqRepoTicketIdFragment($Repo, [hashtable]$Cache = $null) {
     $valid = $true
     if ([IO.File]::Exists($profileFile)) {
         try {
-            $profile = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profileFile)) -DateKind String -NoEnumerate
+            $profile = ConvertFrom-Json -InputObject (Get-FileDoText -Path $profileFile) -DateKind String -NoEnumerate
             $grammar = Get-PqLwField $profile 'grammar'
             $configured = Get-PqLwText $grammar 'ticketIdPattern'
             if ($configured) { $pattern = $configured }

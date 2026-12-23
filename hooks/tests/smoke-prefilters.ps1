@@ -22,7 +22,28 @@ Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
 $ErrorActionPreference = 'Stop'
 
 $hooksDir = Split-Path $PSScriptRoot -Parent
+$repoRoot = Split-Path $hooksDir -Parent
 $hooksJson = Join-Path $hooksDir 'hooks.json'
+$fdCli = Join-Path $repoRoot 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
+function Ensure-PrefilterDir([string]$Path) {
+    if ($script:HasFileDoCli) { New-FileDoDirectory -Path $Path -Permanent }
+    else { $null = New-Item -ItemType Directory -Force -Path $Path }
+}
+function Write-PrefilterUtf8([string]$Path, [string]$Text) {
+    if ($script:HasFileDoCli) { Set-FileDoText -Path $Path -Content $Text -Replace }
+    else { [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false)) }
+}
+function Read-PrefilterUtf8([string]$Path) {
+    if ($script:HasFileDoCli) { return (Get-FileDoText -Path $Path -PreserveEol) }
+    return (Get-Content -LiteralPath $Path -Raw)
+}
+function Remove-PrefilterPath([string]$Path) {
+    if ($script:HasFileDoCli) { Remove-FileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors }
+    else { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue }
+}
 $failures = 0
 $cases = 0
 
@@ -45,7 +66,7 @@ foreach ($cand in @(
 }
 if (-not $bash) { Cannot-Verify 'Git Bash (Git\bin\bash.exe) not found' }
 
-try { $registered = Get-Content -LiteralPath $hooksJson -Raw | ConvertFrom-Json }
+try { $registered = (Read-PrefilterUtf8 $hooksJson) | ConvertFrom-Json }
 catch { Cannot-Verify "hooks.json is not valid JSON: $_" }
 
 # Recover the command string of the PreToolUse registration that invokes a given script.
@@ -70,12 +91,12 @@ function Test-Pattern([string]$pattern, [string]$payload) {
     $snippet = "input=`"`$1`"`ncase `"`$input`" in $pattern) echo MATCH ;; esac`n"
     $tmp = [System.IO.Path]::GetTempFileName() + '.sh'
     try {
-        [System.IO.File]::WriteAllText($tmp, ($snippet -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding $false))
+        Write-PrefilterUtf8 $tmp ($snippet -replace "`r`n", "`n")
         $out = & $bash $tmp $payload 2>&1
         if (($out -join ' ') -match 'MATCH') { return 'match' }
         return 'nomatch'
     }
-    finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    finally { Remove-PrefilterPath $tmp }
 }
 
 function Json([string]$command) {
@@ -84,15 +105,42 @@ function Json([string]$command) {
     return (@{ tool_name = 'Bash'; tool_input = @{ command = $command } } | ConvertTo-Json -Compress)
 }
 
+$script:pendingCases = [System.Collections.Generic.List[object]]::new()
+
+# Queue a pattern case; all queued cases run inside one Git Bash process for fast tier execution (< 5 s).
 function Assert-Case([string]$label, [string]$pattern, [string]$payload, [string]$expected) {
     $script:cases++
-    $actual = Test-Pattern $pattern $payload
-    if ($actual -eq $expected) {
-        Write-Host ("PASS  {0,-52} {1}" -f $label, $actual)
+    $script:pendingCases.Add([pscustomobject]@{ idx = $script:pendingCases.Count; label = $label; pattern = $pattern; payload = $payload; expected = $expected })
+}
+
+function Invoke-PendingCases {
+    if ($script:pendingCases.Count -eq 0) { return }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('set -f')
+    foreach ($item in $script:pendingCases) {
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($item.payload))
+        $lines.Add("input=`$(printf '%s' '$b64' | base64 -d)")
+        $lines.Add("case `"`$input`" in $($item.pattern)) echo '$($item.idx):match' ;; *) echo '$($item.idx):nomatch' ;; esac")
     }
-    else {
-        Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $label, $expected, $actual)
-        $script:failures++
+    $tmp = [System.IO.Path]::GetTempFileName() + '.sh'
+    $map = @{}
+    try {
+        Write-PrefilterUtf8 $tmp (($lines -join "`n") + "`n")
+        $out = @(& $bash $tmp 2>&1)
+        foreach ($ln in $out) {
+            if ([string]$ln -match '^(\d+):(match|nomatch)$') { $map[[int]$Matches[1]] = $Matches[2] }
+        }
+    }
+    finally { Remove-PrefilterPath $tmp }
+    foreach ($item in $script:pendingCases) {
+        $actual = if ($map.ContainsKey($item.idx)) { $map[$item.idx] } else { 'missing' }
+        if ($actual -eq $item.expected) {
+            Write-Host ("PASS  {0,-52} {1}" -f $item.label, $actual)
+        }
+        else {
+            Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $item.label, $item.expected, $actual)
+            $script:failures++
+        }
     }
 }
 
@@ -100,8 +148,8 @@ function Assert-Case([string]$label, [string]$pattern, [string]$payload, [string
 if (-not (Get-RegisteredCommand 'prefilter-docs.sh')) { Cannot-Verify 'no PreToolUse registration invokes prefilter-docs.sh' }
 $docsRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-docs-pf-' + [guid]::NewGuid().ToString('N'))
 try {
-    $null = New-Item -ItemType Directory -Force -Path $docsRepo
-    [System.IO.File]::WriteAllText((Join-Path $docsRepo '.sza-profile.json'), "{`n  `"publishedDocs`": {`n    `"paths`": [`"site/`", `"README*.md`"],`n    `"scripts`": [`"tools/shot.ps1`"]`n  }`n}`n")
+    Ensure-PrefilterDir $docsRepo
+    Write-PrefilterUtf8 (Join-Path $docsRepo '.sza-profile.json') "{`n  `"publishedDocs`": {`n    `"paths`": [`"site/`", `"README*.md`"],`n    `"scripts`": [`"tools/shot.ps1`"]`n  }`n}`n"
     $env:SZA_DOCS_PWSH = 'echo STARTED'
     $env:CLAUDE_PROJECT_DIR = $docsRepo
     $sh = (Join-Path $hooksDir 'prefilter-docs.sh').Replace('\', '/')
@@ -120,7 +168,7 @@ try {
 }
 finally {
     Remove-Item Env:SZA_DOCS_PWSH, Env:CLAUDE_PROJECT_DIR -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $docsRepo -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-PrefilterPath $docsRepo
 }
 
 # ------------------------------------------------------------------ the Bash guard: match => the hook runs
@@ -248,6 +296,14 @@ Assert-Case 'Start-Sleep command'             $ownPat (Json 'pwsh -Command "Star
 Assert-Case 'tasklist process query'          $ownPat (Json 'tasklist') 'match'
 Assert-Case 'ps aux process query'            $ownPat (Json 'ps aux') 'match'
 Assert-Case 'Get-Process command'             $ownPat (Json 'pwsh -Command "Get-Process"') 'match'
+Assert-Case 'gps alias command'               $ownPat (Json 'pwsh -Command "gps"') 'match'
+Assert-Case 'find -name command'              $ownPat (Json 'find . -name "*.cs"') 'match'
+Assert-Case 'find -iname command'             $ownPat (Json 'cd src && find . -iname "*.md"') 'match'
+Assert-Case 'gci semicolon command'           $ownPat (Json 'cd src;gci -Recurse') 'match'
+Assert-Case 'dir /s command'                  $ownPat (Json 'dir /s C:\proj') 'match'
+Assert-Case 'Get-WinEvent command'            $ownPat (Json 'Get-WinEvent -LogName Application') 'match'
+Assert-Case 'Get-EventLog command'            $ownPat (Json 'Get-EventLog -LogName System') 'match'
+Assert-Case 'wevtutil qe command'             $ownPat (Json 'wevtutil qe System /c:5') 'match'
 Assert-Case 'Get-CimInstance command'         $ownPat (Json 'pwsh -Command "Get-CimInstance Win32_OperatingSystem"') 'match'
 Assert-Case 'CopyFromScreen capture'          $ownPat (Json 'pwsh -Command "$g.CopyFromScreen(0,0,0,0,$sz)"') 'match'
 Assert-Case 'PrintWindow capture'             $ownPat (Json 'pwsh -Command "Add-Type -MemberDefinition ''[DllImport(\"user32.dll\")] bool PrintWindow();''"') 'match'
@@ -258,6 +314,21 @@ Assert-Case 'ffmpeg gdigrab capture'          $ownPat (Json 'ffmpeg -f gdigrab -
 Assert-Case 'ssh to another PC'               $ownPat (Json 'ssh SZAMEDIA type a.log') 'match'
 Assert-Case 'scp from another PC'             $ownPat (Json 'scp SZAMEDIA:a.log temp/') 'match'
 Assert-Case 'Invoke-Command remote session'   $ownPat (Json 'pwsh -Command "Invoke-Command -ComputerName SZAMEDIA {1}"') 'match'
+
+# PowerShell matcher registration for nudge-own-programs.ps1 (CANONR-0761).
+$psOwnGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
+$psOwn = @($psOwnGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*nudge-own-programs.ps1*' })
+if ($psOwn.Count -eq 0) { $failures++; Write-Host 'FAIL: no PowerShell-matcher registration invokes nudge-own-programs.ps1' }
+else {
+    Write-Host 'PASS: nudge-own-programs is registered under the PowerShell matcher'
+    $psOwnPat = Get-CasePattern ([string]$psOwn[0].command)
+    if (-not $psOwnPat) { Cannot-Verify 'could not recover the case pattern from the PowerShell nudge-own-programs registration' }
+    Assert-Case 'PS Get-ChildItem -Recurse'       $psOwnPat (Json 'Get-ChildItem src -Recurse') 'match'
+    Assert-Case 'PS Get-WinEvent'                 $psOwnPat (Json 'Get-WinEvent -LogName Application') 'match'
+    Assert-Case 'PS Get-EventLog'                 $psOwnPat (Json 'Get-EventLog -LogName System') 'match'
+    Assert-Case 'PS wevtutil qe'                  $psOwnPat (Json 'wevtutil qe System /c:5') 'match'
+    Assert-Case 'PS git status skip'              $psOwnPat (Json 'git status') 'nomatch'
+}
 
 Write-Host '--- nudge-own-programs pre-filter (must SKIP: ordinary commands) ---'
 Assert-Case 'git status'                      $ownPat (Json 'git status') 'nomatch'
@@ -297,6 +368,7 @@ Assert-Case 'plain build.ps1'                 $guiPat (Json 'pwsh -NoProfile -Fi
 Assert-Case 'plain check-rules.ps1'           $guiPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
 Assert-Case 'plain rg search'                 $guiPat (Json 'rg -n exit tools/check-rules.ps') 'nomatch'
 
+Invoke-PendingCases
 Write-Host ''
 if ($failures -gt 0) {
     Write-Error "smoke-prefilters: $failures case(s) failed" -ErrorAction Continue

@@ -59,7 +59,7 @@ $attachDir = Join-Path $repoRoot ($attachDirRel -replace '/', [IO.Path]::Directo
 $targets = @($specPath)
 $specDir = Join-Path $repoRoot ($specDirRel -replace '/', [IO.Path]::DirectorySeparatorChar)
 if (Test-Path -LiteralPath $specDir) {
-    foreach ($f in (Get-ChildItem -LiteralPath $specDir -Filter '*.md' -Recurse -File)) { $targets += $f.FullName }
+    foreach ($f in (Get-FileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) { $targets += $f.FullName }
 }
 
 $moved = @{}
@@ -75,7 +75,7 @@ function Get-AttachmentFor([string]$SourceFull) {
     while ($true) {
         $candidateFull = Join-Path $attachDir $candidate
         if (-not (Test-Path -LiteralPath $candidateFull)) {
-            New-Item -ItemType Directory -Force -Path $attachDir | Out-Null
+            New-FileDoDirectory -Path $attachDir -Permanent
             Copy-FileDoItem -Source $SourceFull -Destination $candidateFull -Permanent
             break
         }
@@ -88,7 +88,7 @@ function Get-AttachmentFor([string]$SourceFull) {
 }
 
 foreach ($target in $targets) {
-    $raw = [IO.File]::ReadAllText($target)
+    $raw = Get-FileDoText -Path $target -PreserveEol
     $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = $raw -split '\r?\n'
     $changed = $false
@@ -107,7 +107,8 @@ foreach ($target in $targets) {
                 $sourceRel = "$tempRel/$($m.Groups['owner'].Value)/$rest"
                 $sourceFull = Join-Path $repoRoot ($sourceRel -replace '/', [IO.Path]::DirectorySeparatorChar)
                 if (-not (Test-Path -LiteralPath $sourceFull -PathType Leaf)) { return $m.Value }
-                if ((Get-Item -LiteralPath $sourceFull).Length -gt $maxBytes) { return $m.Value }
+                $srcInfo = Get-FileDoFileInfo -Path $sourceFull
+                if (-not $srcInfo -or $srcInfo.SizeBytes -gt $maxBytes) { return $m.Value }
                 $dest = Get-AttachmentFor $sourceFull
                 Write-Host ("evidence: {0} -> {1}" -f $sourceRel, $dest)
                 return $dest + $trail
@@ -115,8 +116,7 @@ foreach ($target in $targets) {
         if ($rewritten -ne $line) { $lines[$i] = $rewritten; $changed = $true }
     }
     if ($changed) {
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [IO.File]::WriteAllText($target, ($lines -join $newline), $utf8NoBom)
+        Set-FileDoText -Path $target -Content ($lines -join $newline) -Replace
     }
 }
 

@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     The one seam between the shipped harness and the project it runs in (S2402).
@@ -53,6 +53,9 @@ function Reset-SzaProfileCache {
     $Script:SzaTicketIdPatternsCache = $null
 }
 . (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) {
+    . (Join-Path $Script:SzaHarnessRoot 'lib\filedo-cli.ps1')
+}
 
 # Defaults describe the canon's own conventions. A project overrides any subset in its profile;
 # arrays replace, objects merge key by key.
@@ -537,7 +540,7 @@ function Get-SzaProfile {
     $stampPath = Join-Path $root '.sza-canon.json'
     if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
         try {
-            $stamp = [IO.File]::ReadAllText($stampPath, [Text.Encoding]::UTF8) | ConvertFrom-Json -AsHashtable
+            $stamp = (Get-FileDoText -Path $stampPath) | ConvertFrom-Json -AsHashtable
             if ($stamp -isnot [System.Collections.IDictionary]) { throw 'expected a JSON object' }
         } catch {
             throw "sza-profile: stamp '$stampPath' is not valid JSON object data - $($_.Exception.Message)"
@@ -562,7 +565,7 @@ function Get-SzaProfile {
     $json = $null
     if ([IO.File]::Exists($path)) {
         try {
-            $json = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            $json = (Get-FileDoText -Path $path) | ConvertFrom-Json
         } catch {
             throw "sza-profile: '$path' is not valid JSON - $($_.Exception.Message)"
         }
@@ -693,7 +696,7 @@ function Get-SzaLedgerFileRef {
             $rel = Get-SzaPath $key -Relative
             $path = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-            foreach ($line in [System.IO.File]::ReadAllLines($path)) {
+            foreach ($line in @(Get-FileDoTextLines -Path $path)) {
                 if ($line -notmatch $needle) { continue }
                 $row = $line | ConvertFrom-Json
                 $idProp = $row.PSObject.Properties['id']
@@ -757,7 +760,7 @@ function Find-SzaSpecFile {
         if (Test-Path -LiteralPath $abs -PathType Leaf) { return (Get-Item -LiteralPath $abs) }
     }
     foreach ($dir in @(Get-SzaSpecHomes -FileRef $FileRef -RepoRoot $RepoRoot)) {
-        $found = Get-ChildItem -LiteralPath $dir -Filter "$Id*.md" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        $found = Get-FileDoChildFiles -Path $dir -Filter "$Id*.md" | Select-Object -First 1
         if ($found) { return $found }
     }
     return $null
@@ -775,7 +778,7 @@ function Get-SzaSpecTitleFromFile {
     if (-not $file) { return '' }
     # ReadAllLines, not a foreach over ReadLines: leaving the loop by return keeps the spec open in a long-lived
     # runner, and the agent's write of the same spec is then refused.
-    foreach ($line in [System.IO.File]::ReadAllLines($file.FullName)) {
+    foreach ($line in @(Get-FileDoTextLines -Path $file.FullName)) {
         if ($line -match '^#\s+(?:' + [regex]::Escape($Id) + '\s*[-:]\s*)?(?<title>.+)$') {
             return $Matches['title'].Trim()
         }
@@ -920,9 +923,19 @@ function Get-SzaAgentProcesses {
     $names = @((Get-SzaProfileValue 'locks.agentProcessNames') | ForEach-Object { [string]$_ })
     if ($names.Count -eq 0) { return @() }
     if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return @() }
-    $filter = ($names | ForEach-Object { "Name = '$($_.Replace("'", "''"))'" }) -join ' OR '
+    $nameSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$names, [System.StringComparer]::OrdinalIgnoreCase)
     try {
-        return @(Get-CimInstance Win32_Process -Filter $filter -ErrorAction SilentlyContinue)
+        return @(Get-FileDoProcesses -Details | Where-Object { $nameSet.Contains([string]$_.Name) } | ForEach-Object {
+            [pscustomobject]@{
+                ProcessId       = $_.ProcessId
+                ParentProcessId = $_.ParentProcessId
+                Name            = $_.Name
+                Path            = $_.Path
+                CommandLine     = $_.CommandLine
+                CPU             = $_.CPU
+                CreationDate    = if ($null -ne $_.StartedAtUtc) { ([datetime]$_.StartedAtUtc).ToLocalTime() } else { $null }
+            }
+        })
     } catch {
         return @()
     }

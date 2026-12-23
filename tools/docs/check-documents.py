@@ -6,6 +6,7 @@ A line containing `: warning: ` is information: it changes neither the verdict l
 """
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,6 +15,60 @@ from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
+
+
+def _load_filedo_cli():
+    mod = sys.modules.get("sza_filedo_cli")
+    if mod is not None:
+        return mod
+    helper = Path(__file__).resolve().parents[1] / "lib" / "filedo_cli.py"
+    if not helper.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("sza_filedo_cli", helper)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["sza_filedo_cli"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fd_read_text(path, encoding="utf-8-sig"):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.read_text(path, encoding=encoding)
+    return Path(path).read_text(encoding=encoding)
+
+
+def _fd_write_text(path, content, encoding="utf-8"):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.write_text(path, content, replace=True, encoding=encoding, newline=None)
+        return
+    Path(path).write_text(content, encoding=encoding)
+
+
+def _fd_mkdir(path):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.mkdir(path, permanent=True)
+        return
+    Path(path).mkdir(parents=True, exist_ok=True)
+
+
+def _fd_touch(path):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.touch(path, create=True)
+        return
+    Path(path).touch(exist_ok=True)
+
+
+def _fd_list_files(path):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.list_files(path, name="*", recurse=True)
+    return [p for p in Path(path).rglob("*") if p.is_file()]
 
 
 # What --init-local writes into a new local corpus as its ignore list. Ticket files are recorded by the ledger, and
@@ -139,7 +194,7 @@ def inventory(root, config):
         path = root / item
         if not path.exists():
             raise ValueError(f"Missing maintained root: {item}")
-        candidates = path.rglob("*") if path.is_dir() else [path]
+        candidates = _fd_list_files(path) if path.is_dir() else [path]
         files.update(p.relative_to(root).as_posix() for p in candidates
                      if p.is_file() and p.suffix.lower() in (".md", ".rst", ".html"))
     ignores = config.get("ignore", []) + (TICKET_ARTIFACT_IGNORE if config.get("visibility") == "local" else [])
@@ -185,7 +240,7 @@ def derive_topic(lines, name):
 
 
 def check_corpus(root, config_path, register=False, render=False, warnings=None):
-    config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    config = json.loads(_fd_read_text(config_path, encoding="utf-8-sig"))
     generated = config.get("generated", [])
     if not isinstance(generated, list):
         raise ValueError("Generated entries must be a list")
@@ -207,7 +262,7 @@ def check_corpus(root, config_path, register=False, render=False, warnings=None)
         records = []
         for name in sorted(files):
             record = existing.get(name, {})
-            lines = (root / name).read_text(encoding="utf-8-sig").splitlines()
+            lines = _fd_read_text(root / name, encoding="utf-8-sig").splitlines()
             topic = derive_topic(lines, name)
             stored = record.get("topic") or ""
             stored = stored if isinstance(stored, str) else str(stored)
@@ -216,8 +271,8 @@ def check_corpus(root, config_path, register=False, render=False, warnings=None)
                             "area": record.get("area", name.split("/")[0] if "/" in name else "repository"),
                             "update_triggers": record.get("update_triggers", [DEFAULT_TRIGGER]),
                             "role": "render" if name == config["map"] or is_generated(name) else "source"})
-        registry.parent.mkdir(parents=True, exist_ok=True)
-        registry.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+        _fd_mkdir(registry.parent)
+        _fd_write_text(registry, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
     records = read_records(registry)
     errors, declared = [], set()
     default_rows = sum(1 for record in records if record.get("update_triggers") == [DEFAULT_TRIGGER])
@@ -256,14 +311,14 @@ def check_corpus(root, config_path, register=False, render=False, warnings=None)
     expected_map = render_map(records)
     map_path = root / config["map"]
     if render:
-        map_path.write_text(expected_map, encoding="utf-8")
-    if not map_path.exists() or map_path.read_text(encoding="utf-8") != expected_map:
+        _fd_write_text(map_path, expected_map, encoding="utf-8")
+    if not map_path.exists() or _fd_read_text(map_path, encoding="utf-8") != expected_map:
         errors.append(f"{config['map']}: generated derivative drift")
     if local and config["registry"] not in ignored:
         errors.append("Local registry must remain ignored")
     for name in sorted(files):
         path = root / name
-        text = path.read_text(encoding="utf-8-sig")
+        text = _fd_read_text(path, encoding="utf-8-sig")
         if not local:
             # A published document carries no control character but CR and LF. An escape-interpreting channel once
             # turned `\t` and `\a` of a Windows path into a tab and a bell, and the wrong path passed every gate
@@ -304,13 +359,13 @@ def check_corpus(root, config_path, register=False, render=False, warnings=None)
             if parsed.fragment:
                 heading_source = destination / "README.md" if destination.is_dir() else destination
                 if heading_source.suffix.lower() in (".md", ".html", ".rst") and heading_source.exists():
-                    if unquote(parsed.fragment) not in anchors(heading_source.read_text(encoding="utf-8-sig")):
+                    if unquote(parsed.fragment) not in anchors(_fd_read_text(heading_source, encoding="utf-8-sig")):
                         errors.append(f"{name}: missing anchor: {target}")
     return errors, len(files)
 
 
 def read_records(path):
-    return [json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    return [json.loads(line) for line in _fd_read_text(path, encoding="utf-8-sig").splitlines() if line.strip()]
 
 
 def main():
@@ -325,13 +380,13 @@ def main():
     try:
         local_config = root / "dev/document-corpus.json"
         if args.init_local and not local_config.exists():
-            local_config.parent.mkdir(parents=True, exist_ok=True)
+            _fd_mkdir(local_config.parent)
             roots = ["dev"] + (["PLAN"] if (root / "PLAN").exists() else [])
-            local_config.write_text(json.dumps({
+            _fd_write_text(local_config, json.dumps({
                 "visibility": "local", "registry": "dev/DOCUMENT_REGISTRY.jsonl", "map": "dev/DOCS_MAP.md",
                 "roots": roots, "ignore": LOCAL_IGNORE
             }, indent=2) + "\n", encoding="utf-8")
-            (root / "dev/DOCS_MAP.md").touch(exist_ok=True)
+            _fd_touch(root / "dev/DOCS_MAP.md")
         configs = args.config or [Path("docs/document-corpus.json")]
         if args.config is None and local_config.exists():
             configs.append(Path("dev/document-corpus.json"))

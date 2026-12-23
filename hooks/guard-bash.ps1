@@ -56,6 +56,10 @@ function Deny([string]$msg) { [Console]::Error.WriteLine($msg); exit 2 }
 
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
 # --------------------------------------------------------------------------- shared parsing
 
 # Remove heredoc BODIES, keeping the line that opens them (that line is a real command).
@@ -193,7 +197,13 @@ function Test-KnownRootPath([string]$word, [string]$cwd) {
         $portfolio = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { [System.IO.Path]::Combine([string]$env:USERPROFILE, '.sza', 'portfolio') }
         $registry = [System.IO.Path]::Combine($portfolio, 'repos.json')
         if ([System.IO.File]::Exists($registry)) {
-            try { $roots += @(([System.IO.File]::ReadAllText($registry) | ConvertFrom-Json).repos.path) } catch { }
+            try {
+                $regText = if ($script:HasFileDoCli) {
+                    $WarningPreference = 'SilentlyContinue'
+                    Get-FileDoText -Path $registry -PreserveEol
+                } else { [System.IO.File]::ReadAllText($registry) }
+                $roots += @(($regText | ConvertFrom-Json).repos.path)
+            } catch { }
         }
         foreach ($r in $roots) {
             if (-not $r) { continue }
@@ -216,7 +226,13 @@ function Test-BashResolves([string]$name, [int]$depth = 0) {
         $shim = if ($homeDir) { [System.IO.Path]::Combine($homeDir, 'bin', $name) } else { $null }
         if ($shim -and (Test-Path -LiteralPath $shim -PathType Leaf)) {
             $target = $null
-            foreach ($line in @(Get-Content -LiteralPath $shim -TotalCount 40 -ErrorAction Stop)) {
+            $shimLines = if ($script:HasFileDoCli) {
+                $WarningPreference = 'SilentlyContinue'
+                @(Get-FileDoTextLines -Path $shim -Head 40)
+            } else {
+                @(Get-Content -LiteralPath $shim -TotalCount 40 -ErrorAction Stop)
+            }
+            foreach ($line in $shimLines) {
                 $m = [regex]::Match($line, '^\s*exec\s+(?:"([^"]+)"|''([^'']+)''|([^\s"'']+))')
                 if ($m.Success) { $target = $m.Groups[1].Value + $m.Groups[2].Value + $m.Groups[3].Value }
             }

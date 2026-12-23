@@ -93,28 +93,34 @@ $launcherFile = Join-Path $root 'r0.ps1'
 $launcherLine = [regex]::new('(?m)^(?<head>[ \t]*\[string\][ \t]+\$IdRegex[ \t]*=[ \t]*)''(?:[^'']|'''')*''')
 function Update-RpLauncher([switch] $Plan) {
     if (-not (Test-Path -LiteralPath $launcherFile -PathType Leaf)) { return }
-    $text = [IO.File]::ReadAllText($launcherFile)
+    $doc = Get-FileDoTextExact -Path $launcherFile
+    $text = $doc.Text
     if (-not $launcherLine.IsMatch($text)) { return }
     $fragment = if ($Plan) { $script:plannedFragment } else { Get-SzaTicketIdFragment }
     $literal = "'" + $fragment.Replace("'", "''") + "'"
     $new = $launcherLine.Replace($text, { param($m) $m.Groups['head'].Value + $literal }, 1)
     if ($new -ceq $text) { return }
     if ($Plan) { Write-Rp "  would set the -IdRegex default of $launcherFile to $literal" 'DarkGray'; return }
-    $bytes = [IO.File]::ReadAllBytes($launcherFile)
-    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    [IO.File]::WriteAllText($launcherFile, $new, [Text.UTF8Encoding]::new($bom))
+    if ($doc.HasBom) {
+        [IO.File]::WriteAllText($launcherFile, $new, [Text.UTF8Encoding]::new($true))
+    } else {
+        Set-FileDoText -Path $launcherFile -Content $new -Replace
+    }
     Write-Rp "the -IdRegex default of $launcherFile is now $literal" 'Green'
 }
 
 function Read-RpText([string] $Path) {
-    $t = [IO.File]::ReadAllText($Path)
+    $t = Get-FileDoText -Path $Path -PreserveEol
     if ($t.Length -gt 0 -and $t[0] -eq [char]0xFEFF) { $t = $t.Substring(1) }
     return $t
 }
-function Write-RpText([string] $Path, [string] $Text) {
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($bom))
+function Write-RpText([string] $Path, [string] $Text, [nullable[bool]] $HasBom = $null) {
+    $bom = if ($null -ne $HasBom) { [bool]$HasBom } else { [bool](Get-FileDoTextExact -Path $Path).HasBom }
+    if ($bom) {
+        [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($true))
+    } else {
+        Set-FileDoText -Path $Path -Content $Text -Replace
+    }
 }
 
 # The status-bound debug probes carry the ticket id in source, and every probe gate matches the record's current id
@@ -131,7 +137,8 @@ function Update-RpProbes([hashtable] $Map, [switch] $Plan) {
     foreach ($k in $Map.Keys) { $formById[$k] = Get-TimberProbeFormRegexForId -Id $k }
     $files = 0
     foreach ($file in (Get-ProbeSourceFile -SourceRoots $roots)) {
-        $text = Read-RpText $file.FullName
+        $doc = Get-FileDoTextExact -Path $file.FullName
+        $text = $doc.Text
         if ([string]::IsNullOrEmpty($text)) { continue }
         $mentioned = @($Map.Keys | Where-Object { $text.Contains($_) })
         if ($mentioned.Count -eq 0) { continue }
@@ -159,7 +166,7 @@ function Update-RpProbes([hashtable] $Map, [switch] $Plan) {
         foreach ($e in @($edits | Sort-Object -Property at -Descending)) {
             $text = $text.Substring(0, $e.at) + $e.newId + $text.Substring($e.at + $e.oldId.Length)
         }
-        Write-RpText $file.FullName $text
+        Write-RpText $file.FullName $text -HasBom ([bool]$doc.HasBom)
     }
     return $files
 }
@@ -187,11 +194,11 @@ if (-not $DryRun) {
     $home_ = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
     $cache = if ($home_) { Join-Path $home_ '.claude/plugins/cache/sza-unified-rules/sza' } else { '' }
     if ($cache -and (Test-Path -LiteralPath $cache -PathType Container)) {
-        $newest = Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue |
+        $newest = Get-FileDoChildDirectories -Path $cache | ForEach-Object { [IO.DirectoryInfo]::new($_) } |
             Where-Object { $v = $null; [version]::TryParse($_.Name, [ref]$v) } |
             Sort-Object -Property @{ Expression = { [version]$_.Name }; Descending = $true } | Select-Object -First 1
         $reader = if ($newest) { Join-Path $newest.FullName 'tools/harness/_profile.ps1' } else { '' }
-        if (-not $reader -or -not (Test-Path -LiteralPath $reader -PathType Leaf) -or -not ([IO.File]::ReadAllText($reader).Contains('legacyTicketIdPatterns'))) {
+        if (-not $reader -or -not (Test-Path -LiteralPath $reader -PathType Leaf) -or -not (Get-FileDoText -Path $reader).Contains('legacyTicketIdPatterns')) {
             $name = if ($newest) { $newest.Name } else { 'none' }
             Stop-Rename "the installed sza plugin ($name) predates TASK-FLOW 0.37 and would refuse this repository's ledger after the rename; install the canon release that ships rename-prefix.ps1 first (claude plugin update sza@sza-unified-rules)."
         }
@@ -220,7 +227,7 @@ $pqOverride = $null
 $regFile = Join-Path $portfolioRoot 'repos.json'
 if (Test-Path -LiteralPath $regFile -PathType Leaf) {
     try {
-        $regDoc = Get-Content -LiteralPath $regFile -Raw | ConvertFrom-Json
+        $regDoc = Get-FileDoText -Path $regFile | ConvertFrom-Json
         # TASK-FLOW 0.37 B(3): the queue file of rule 44 honours registry paths.portfolioQueue (CANONR-0195 G7).
         $pathsProp = $regDoc.PSObject.Properties['paths']
         if ($pathsProp -and $pathsProp.Value -and $pathsProp.Value.PSObject.Properties['portfolioQueue']) {
@@ -243,7 +250,7 @@ function Get-RpRepoPrefixes([string] $RepoPath) {
     $out = @()
     $prof = Join-Path $RepoPath '.sza-profile.json'
     if (-not (Test-Path -LiteralPath $prof -PathType Leaf)) { return $out }
-    try { $doc = Get-Content -LiteralPath $prof -Raw | ConvertFrom-Json } catch { return $out }
+    try { $doc = Get-FileDoText -Path $prof | ConvertFrom-Json } catch { return $out }
     $g = $doc.PSObject.Properties['grammar']
     if (-not $g -or -not $g.Value) { return $out }
     $pats = @()
@@ -300,7 +307,7 @@ foreach ($x in $renames) {
 }
 
 # The profile: the declared spec-file pattern, if any, must carry the old shape so both can be written into it.
-$profileDoc = Get-Content -LiteralPath $profileFile -Raw | ConvertFrom-Json -AsHashtable
+$profileDoc = Get-FileDoText -Path $profileFile | ConvertFrom-Json -AsHashtable
 if (-not $profileDoc.Contains('grammar') -or $null -eq $profileDoc['grammar']) { $profileDoc['grammar'] = [ordered]@{} }
 $grammar = $profileDoc['grammar']
 $declaredFilePattern = if ($grammar.Contains('specFilePattern')) { [string]$grammar['specFilePattern'] } else { '' }
@@ -349,19 +356,20 @@ function Get-RpSpecFiles([string] $RepoRoot, [string[]] $Dirs) {
         if (-not $d) { continue }
         $full = if ([IO.Path]::IsPathRooted($d)) { $d } else { Join-Path $RepoRoot $d }
         if (-not (Test-Path -LiteralPath $full -PathType Container)) { continue }
-        foreach ($f in [IO.Directory]::EnumerateFiles($full, '*.md', [IO.SearchOption]::AllDirectories)) { if (-not $out.Contains($f)) { $out.Add($f) } }
+        foreach ($f in (Get-FileDoChildFiles -Path $full -Filter '*.md' -Recurse -IncludeHidden | ForEach-Object { $_.FullName })) { if (-not $out.Contains($f)) { $out.Add($f) } }
     }
     return ,$out.ToArray()
 }
 
 $changedFiles = 0
 function Update-RpFile([string] $Path, [scriptblock] $Convert) {
-    $text = Read-RpText $Path
+    $doc = Get-FileDoTextExact -Path $Path
+    $text = $doc.Text
     $new = & $Convert $text
     if ($new -ceq $text) { return }
     $script:changedFiles++
     if ($DryRun) { Write-Rp "  would rewrite $Path" 'DarkGray'; return }
-    Write-RpText $Path $new
+    Write-RpText $Path $new -HasBom ([bool]$doc.HasBom)
 }
 
 if ($renames.Count -eq 0 -and $DryRun) { Exit-CatalogLock; exit 0 }
@@ -383,7 +391,7 @@ if ($DryRun) {
     Update-RpLauncher -Plan
 } else {
     $json = $profileDoc | ConvertTo-Json -Depth 32
-    [IO.File]::WriteAllText($profileFile, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $profileFile -Content ($json + [Environment]::NewLine) -Replace
     # The grammar this process validates against is the new one from here on.
     $Script:SzaProfileCache = $null
     $script:FilePattern = [string](Get-SzaProfileValue 'grammar.specFilePattern')
@@ -435,7 +443,7 @@ if ($AllRepos) {
             $pf = Join-Path $r.path '.sza-profile.json'
             if (Test-Path -LiteralPath $pf -PathType Leaf) {
                 try {
-                    $pp = (Get-Content -LiteralPath $pf -Raw | ConvertFrom-Json).paths
+                    $pp = (Get-FileDoText -Path $pf | ConvertFrom-Json).paths
                     if ($pp) { $dirs = @($dirs + @([string]$pp.specsDir, [string]$pp.specArchiveDir) | Where-Object { $_ } | Select-Object -Unique) }
                 } catch { }
             }

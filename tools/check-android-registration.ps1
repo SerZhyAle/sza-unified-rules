@@ -35,6 +35,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 function Stop-Unjudged {
     param([string]$Message)
     Write-Host "check-android-registration: COULD NOT JUDGE - $Message"
@@ -50,7 +52,7 @@ if ($recordArgs.Count -eq 0) { Stop-Unjudged '-Record names no file' }
 $apks = [System.Collections.Generic.List[string]]::new()
 foreach ($a in $apkArgs) {
     if (Test-Path -LiteralPath $a -PathType Container) {
-        $found = @(Get-ChildItem -LiteralPath $a -Filter '*.apk' -File | Sort-Object Name)
+        $found = @(Get-FileDoChildFiles -Path $a -Filter '*.apk' | Sort-Object Name)
         if ($found.Count -eq 0) { Stop-Unjudged "no .apk file in folder $a" }
         foreach ($f in $found) { $apks.Add($f.FullName) }
     }
@@ -61,7 +63,7 @@ foreach ($a in $apkArgs) {
 $recordLines = [System.Collections.Generic.List[string]]::new()
 foreach ($r in $recordArgs) {
     if (-not (Test-Path -LiteralPath $r -PathType Leaf)) { Stop-Unjudged "no such record file: $r" }
-    foreach ($l in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $r).Path)) { $recordLines.Add($l) }
+    foreach ($l in @(Get-FileDoTextLines -Path (Resolve-Path -LiteralPath $r).Path)) { $recordLines.Add($l) }
 }
 
 function Find-SdkTool {
@@ -85,9 +87,8 @@ else {
         if (-not $s) { continue }
         $bt = Join-Path $s 'build-tools'
         if (-not (Test-Path -LiteralPath $bt -PathType Container)) { continue }
-        $toolDirs += @(Get-ChildItem -LiteralPath $bt -Directory |
-                Sort-Object { $v = $null; if ([version]::TryParse(($_.Name -replace '-.*$', ''), [ref]$v)) { $v } else { [version]'0.0' } } -Descending |
-                ForEach-Object FullName)
+        $toolDirs += @(Get-FileDoChildDirectories -Path $bt |
+                Sort-Object { $n = [IO.Path]::GetFileName($_); $v = $null; if ([version]::TryParse(($n -replace '-.*$', ''), [ref]$v)) { $v } else { [version]'0.0' } } -Descending)
     }
 }
 $aapt2 = $null; $apksigner = $null

@@ -88,7 +88,7 @@ try {
         Assert-That ($big.code -eq 0) "exit $($big.code)"
         Assert-That (($big.out | ConvertFrom-Json).hookSpecificOutput.additionalContext.Contains('over the 20000 budget')) "out: $($big.out)"
     }
-    Run-Case '3 powershell reminder and host-GUI refusal' {
+    Run-Case '3 powershell reminder, own-programs guard and host-GUI refusal' {
         $copy = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'Copy-Item a b -Recurse' } $project)
         Assert-That ($copy.code -eq 0 -and $copy.out.Contains('additionalContext') -and $copy.out -match '(?i)filedo') "out: $($copy.out)"
         $quiet = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'git log -1' } $project)
@@ -97,6 +97,27 @@ try {
         Assert-That ($guiDeny.code -eq 2 -and $guiDeny.err.Contains('guard-host-gui')) "gui deny: $($guiDeny.code) $($guiDeny.err)"
         $stageAllow = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'pwsh -NoProfile -File tools/harness/devices/windows-stage.ps1 run -Base . -Push bin -Command ".\FileDo.exe --selftest"' } $project)
         Assert-That ($stageAllow.code -eq 0 -and -not $stageAllow.err) "stage allow: $($stageAllow.code) $($stageAllow.err)"
+
+        $guardProj = Join-Path $scratch 'guard-project'
+        $guardBin = Join-Path $scratch 'guard-bin'
+        New-Item -ItemType Directory -Path $guardProj, $guardBin -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $guardProj '.sza-profile.json'), '{ "ownProgramsGuard": true }')
+        [IO.File]::WriteAllText((Join-Path $guardBin 'filedo.exe'), '')
+        $savedPath = $env:PATH
+        $savedGuard = $env:SZA_OWN_PROGRAMS_GUARD
+        try {
+            $env:PATH = $guardBin
+            $env:SZA_OWN_PROGRAMS_GUARD = $null
+            $guardDeny = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'du -sh .' } $guardProj)
+            Assert-That ($guardDeny.code -eq 2 -and $guardDeny.err.Contains('filedo sizes <dir> --json')) "guard deny: $($guardDeny.code) $($guardDeny.err)"
+            $env:SZA_OWN_PROGRAMS_GUARD = '0'
+            $guardOff = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'du -sh .' } $guardProj)
+            Assert-That ($guardOff.code -eq 0 -and -not $guardOff.err) "guard off: $($guardOff.code) $($guardOff.err)"
+        }
+        finally {
+            $env:PATH = $savedPath
+            $env:SZA_OWN_PROGRAMS_GUARD = $savedGuard
+        }
     }
     Run-Case '4 everything else is allowed and silent' {
         foreach ($text in @((New-Call 'read_file' @{ path = 'CLAUDE.md' } $project), (New-Call 'search' @{ pattern = 'x' } $project), 'not json', '')) {

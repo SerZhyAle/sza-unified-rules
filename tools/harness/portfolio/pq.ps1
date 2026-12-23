@@ -614,7 +614,7 @@ function Invoke-PqAgents {
         if ($names.Count -gt 0 -or $Release) { Write-PqError 'ArgumentConflict' 'agents -Settings/-Apply takes no -Order or -Release'; return 2 }
         if ($Apply) {
             if (-not [IO.File]::Exists($Apply)) { Write-PqError 'ApplyFileMissing' "no settings file '$Apply'"; return 2 }
-            try { $edit = [IO.File]::ReadAllText($Apply) | ConvertFrom-Json -Depth 12 }
+            try { $edit = Get-FileDoText -Path $Apply | ConvertFrom-Json -Depth 12 }
             catch { Write-PqError 'ApplyFileInvalid' "the settings file is not JSON: $($_.Exception.Message)"; return 2 }
             $r = Set-PqAgentSettings -Settings $edit -Log
             if (-not $r.ok) { Write-PqError $r.error $r.message; return 2 }
@@ -1127,7 +1127,7 @@ function Invoke-PqTail {
     if (-not $tx.ok) { "cannot follow yet: $($tx.why)"; return 3 }
     $n = if ($Last -gt 0) { $Last } else { 10 }
     # The first screen: the last n records worth showing, read from the tail of the file.
-    $len = [IO.FileInfo]::new($tx.path).Length
+    $len = (Get-FileDoFileInfo -Path $tx.path).SizeBytes
     $start = [Math]::Max(0, $len - 131072)
     $first = Read-PqTail -Path $tx.path -Offset $start
     $shown = [Collections.Generic.List[string]]::new()
@@ -1166,7 +1166,7 @@ function Invoke-PqStatus {
     $workers = [Collections.Generic.List[object]]::new()
     $runDir = Join-Path $root 'run'
     if ([IO.Directory]::Exists($runDir)) {
-        $wFiles = [IO.Directory]::GetFiles($runDir, 'worker-*.json')
+        $wFiles = [string[]]@(Get-FileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })
         [Array]::Sort($wFiles, [StringComparer]::Ordinal)
         foreach ($wf in $wFiles) {
             $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
@@ -1534,7 +1534,7 @@ function Read-PqCliEvents([switch]$Today, [string]$EventName) {
         $dates = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($d in -1, 0, 1) { $null = $dates.Add($now.AddDays($d).UtcDateTime.ToString('yyyy-MM-dd')) }
         foreach ($date in $dates) {
-            foreach ($f in [IO.Directory]::GetFiles($logDir, 'events-' + $date + '.*.jsonl')) {
+            foreach ($f in (Get-FileDoChildFiles -Path $logDir -Filter ('events-' + $date + '.*.jsonl') -IncludeHidden | ForEach-Object { $_.FullName })) {
                 foreach ($e in (Read-PqDay -Path $f -EventName $EventName).events) {
                     $ts = [DateTimeOffset]::MinValue
                     if ([DateTimeOffset]::TryParse([string]$e.ts, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$ts) -and $ts.LocalDateTime.Date -eq $localToday) {
@@ -1912,7 +1912,7 @@ $verbs = [ordered]@{
 if ($Help -or -not $Verb) {
     # ABOUT-PAGE rule 2: the running version from the tree's own version file; a tree without one prints none.
     $versionFile = Join-Path $PSScriptRoot '..' '..' '..' 'CANON_VERSION'
-    if (Test-Path -LiteralPath $versionFile -PathType Leaf) { "pq $([IO.File]::ReadAllText($versionFile).Trim())" }
+    if (Test-Path -LiteralPath $versionFile -PathType Leaf) { "pq $((Get-FileDoText -Path $versionFile).Trim())" }
     Get-Help $PSCommandPath -Detailed | Out-String
     if (-not $Help) { exit 2 }
     exit 0

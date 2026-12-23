@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast regression suite for CANONR-0243:
@@ -246,6 +246,7 @@ if ($mode -eq 'pq') {
             $psi.RedirectStandardError = $true
             $psi.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
             $psi.Environment['SZA_PORTFOLIO_ROOT'] = $using:portfolio
+            $psi.Environment['FILEDO_CLI_STATS_LOG'] = 'off'
             $psi.Environment['SZA_INBOX_ROOT'] = $using:inboxRoot
             $psi.Environment['SZA_PROJECT_ROOT'] = $using:app.path
             $psi.Environment['PQ_SCRIPT'] = $using:pqScript

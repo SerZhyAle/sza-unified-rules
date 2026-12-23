@@ -135,7 +135,7 @@ try {
     if (-not (Test-Path -LiteralPath $registryPath)) {
         throw "Registry not found: $registryPath"
     }
-    $records = @(Get-Content -LiteralPath $registryPath -Encoding utf8 | Where-Object { $_.Trim() } |
+    $records = @(Get-FileDoTextLines -Path $registryPath | Where-Object { $_.Trim() } |
         ForEach-Object { $_ | ConvertFrom-Json })
     # HARNESS-PROFILE rule 18: the local corpus's registry joins the facets when it is declared and
     # present, and is passed over in silence when a clone does not carry it. Its records print with
@@ -146,7 +146,7 @@ try {
             Join-Path $RepoRoot ($localValue -replace '/', [IO.Path]::DirectorySeparatorChar)
         }
         if (Test-Path -LiteralPath $localPath -PathType Leaf) {
-            $records += @(Get-Content -LiteralPath $localPath -Encoding utf8 | Where-Object { $_.Trim() } |
+            $records += @(Get-FileDoTextLines -Path $localPath | Where-Object { $_.Trim() } |
                 ForEach-Object { $_ | ConvertFrom-Json } |
                 ForEach-Object { $_ | Add-Member -NotePropertyName '__local' -NotePropertyValue $true -PassThru })
         }

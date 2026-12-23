@@ -72,7 +72,7 @@ switch ($Task) {
         )
         Write-Host "Published to $PublishDir" -ForegroundColor Green
 
-        $exe = Get-Item (Join-Path $PublishDir 'PQShell.exe') -ErrorAction SilentlyContinue
+        $exe = Get-FileDoFileInfo -Path (Join-Path $PublishDir 'PQShell.exe')
         if (-not $exe) {
             throw "Publish reported success but PQShell.exe was not found in $PublishDir"
         }
@@ -83,7 +83,7 @@ switch ($Task) {
             # file and the next launch gets the new one.
             if (Test-Path $previous) { Remove-FileDoItem -Path $previous -Permanent -IgnoreErrors }
             try {
-                Copy-FileDoItem -Source $exe.FullName -Destination $target -Replace -Permanent
+                Copy-FileDoItem -Source $exe.Path -Destination $target -Replace -Permanent
                 Write-Host "Copied PQShell.exe -> $DeployDir" -ForegroundColor Green
             }
             catch {
@@ -91,7 +91,7 @@ switch ($Task) {
                 if (-not (Test-Path $target)) { throw }
                 try { Move-FileDoItem -Source $target -Destination $previous -Replace -Permanent }
                 catch { throw "PQShell.exe in $DeployDir is in use and cannot be renamed aside: close the panel and publish again ($($copyError.Exception.Message))" }
-                Copy-FileDoItem -Source $exe.FullName -Destination $target -Replace -Permanent
+                Copy-FileDoItem -Source $exe.Path -Destination $target -Replace -Permanent
                 Write-Host "PQShell.exe was running: copied the new build, the old one stays as PQShell.exe.old. Restart the panel to pick it up." -ForegroundColor Yellow
             }
         }

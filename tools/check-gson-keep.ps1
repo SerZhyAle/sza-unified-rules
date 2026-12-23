@@ -55,7 +55,7 @@ function Test-OldGson {
 
 function Get-StrippedText {
     param([string]$Path, [string]$Style)
-    $t = [IO.File]::ReadAllText($Path)
+    $t = Get-FileDoText -Path $Path -PreserveEol
     if ($Style -eq 'pro') { return [regex]::Replace($t, '(?m)#.*$', '') }
     if ($Style -eq 'toml') { return [regex]::Replace($t, '(?m)^\s*#.*$', '') }
     return [regex]::Replace($t, '/\*[\s\S]*?\*/|(?m)//.*$', '')
@@ -64,9 +64,9 @@ function Get-StrippedText {
 function Find-Files {
     param([string]$Dir, [string[]]$Patterns, [int]$Depth = 0)
     foreach ($p in $Patterns) {
-        foreach ($f in [IO.Directory]::EnumerateFiles($Dir, $p)) { $f }
+        foreach ($f in @(Get-FileDoChildFiles -Path $Dir -Filter $p -IncludeHidden)) { $f.FullName }
     }
-    foreach ($sub in [IO.Directory]::EnumerateDirectories($Dir)) {
+    foreach ($sub in @(Get-FileDoChildDirectories -Path $Dir -IncludeHidden)) {
         if ($excluded.Contains([IO.Path]::GetFileName($sub))) { continue }
         Find-Files -Dir $sub -Patterns $Patterns -Depth ($Depth + 1)
     }
@@ -104,7 +104,7 @@ function Find-Modules {
         $modules.Add($Dir); return
     }
     if ($Depth -ge 3) { return }
-    foreach ($sub in [IO.Directory]::EnumerateDirectories($Dir)) {
+    foreach ($sub in @(Get-FileDoChildDirectories -Path $Dir -IncludeHidden)) {
         if ($excluded.Contains([IO.Path]::GetFileName($sub))) { continue }
         Find-Modules -Dir $sub -Depth ($Depth + 1)
     }
@@ -136,8 +136,8 @@ foreach ($m in $modules) {
     }
 }
 $rootKeeps = $false
-foreach ($f in @([IO.Directory]::EnumerateFiles($Root, '*.pro'))) {
-    if ((Get-StrippedText $f 'pro') -match '(?m)^\s*-keep[a-z]*\b[^\r\n]*\bcom\.google\.gson\.reflect\.TypeToken\b') { $rootKeeps = $true }
+foreach ($f in @(Get-FileDoChildFiles -Path $Root -Filter '*.pro' -IncludeHidden)) {
+    if ((Get-StrippedText $f.FullName 'pro') -match '(?m)^\s*-keep[a-z]*\b[^\r\n]*\bcom\.google\.gson\.reflect\.TypeToken\b') { $rootKeeps = $true }
 }
 
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -150,7 +150,7 @@ foreach ($m in $modules) {
     if (-not $oldHere) { continue }
     $usesTypeToken = $false
     $srcDir = Join-Path $m 'src'
-    foreach ($ss in [IO.Directory]::EnumerateDirectories($srcDir)) {
+    foreach ($ss in @(Get-FileDoChildDirectories -Path $srcDir -IncludeHidden)) {
         if ([IO.Path]::GetFileName($ss) -match '^(?:test|androidTest)(?:$|[A-Z])') { continue }
         foreach ($f in @(Find-Files -Dir $ss -Patterns @('*.kt', '*.java'))) {
             if ((Get-StrippedText $f 'gradle') -match '\bTypeToken\b') { $usesTypeToken = $true; break }

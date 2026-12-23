@@ -735,7 +735,7 @@ Public Class FormNewSpec
                         SetStatus("The clipboard image could not be read. Copy the screenshot again.", isError:=True)
                         Return
                     End If
-                    Directory.CreateDirectory(_pasteDir)
+                    FileDoCli.CreateDirectory(_pasteDir, permanent:=True)
                     Dim baseName = $"screenshot-{Date.Now:yyyyMMdd-HHmmss}"
                     Dim target = Path.Combine(_pasteDir, baseName & ".png")
                     Dim n = 2
@@ -858,7 +858,7 @@ Public Class FormNewSpec
         tipDialog?.Dispose()
         MyBase.OnFormClosed(e)
         Try
-            If Directory.Exists(_pasteDir) Then Directory.Delete(_pasteDir, recursive:=True)
+            If Directory.Exists(_pasteDir) Then FileDoCli.DeletePath(_pasteDir, permanent:=True, noUndo:=True)
         Catch ex As IOException
             Diagnostics.Debug.WriteLine($"FormNewSpec: could not remove {_pasteDir}: {ex.Message}")
         Catch ex As UnauthorizedAccessException

@@ -530,14 +530,14 @@ function Invoke-LeaseSweep {
         each foreign drop in the chat through New-LeaseDropRecord.
     #>
     $removed = @()
-    foreach ($file in (Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $leaseDir -Filter '*.json')) {
         $lease = Read-Lease -Path $file.FullName
         if ($null -eq $lease) {
             # Grace window against catching a file mid-write: the writer renames into place, but a
             # reader that arrives between create and rename would otherwise delete a valid lease.
             $ageSeconds = ((Get-Date) - $file.LastWriteTime).TotalSeconds
             if ($ageSeconds -gt 60) {
-                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+                Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
                 $removed += (New-LeaseDropRecord -TicketId $file.BaseName)
             }
             continue
@@ -547,7 +547,7 @@ function Invoke-LeaseSweep {
         if ($liveness -eq 'undetermined') { continue }
         $ageMinutes = Get-LeaseAgeMinutes -Lease $lease
         if ($liveness -eq 'foreign-stale' -or $ageMinutes -gt $timings.TicketCeilingMinutes) {
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
             $removed += (New-LeaseDropRecord -TicketId ([string]$lease.id) -HolderSessionId ([string]$lease.sessionId))
         }
     }
@@ -556,7 +556,7 @@ function Invoke-LeaseSweep {
 
 function Get-LiveLeases {
     $out = @()
-    foreach ($file in (Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $leaseDir -Filter '*.json')) {
         $lease = Read-Lease -Path $file.FullName
         if ($null -eq $lease) { continue }
         $ownReservation = Test-LeaseIsPassReservation -Lease $lease
@@ -698,7 +698,7 @@ function Update-LeaseHeartbeat {
         [string]$OnlyId
     )
 
-    foreach ($file in (Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+    foreach ($file in (Get-FileDoChildFiles -Path $leaseDir -Filter '*.json')) {
         $lease = Read-Lease -Path $file.FullName
         if ($null -eq $lease -or [string]$lease.sessionId -ne $SessionId) { continue }
         if (-not [string]::IsNullOrWhiteSpace($OnlyId) -and [string]$lease.id -ne $OnlyId) { continue }
@@ -884,21 +884,13 @@ switch ($Verb) {
             }
             elseif ($lease.pid -and ([string]$lease.host -eq $env:COMPUTERNAME -or [string]::IsNullOrWhiteSpace([string]$lease.host))) {
                 try {
-                    $proc = Get-Process -Id ([int]$lease.pid) -ErrorAction Stop
-                    $started = $null
-                    $unreadable = $false
-                    try { $started = $proc.StartTime } catch { $started = $null }
-                    if ($null -eq $started) {
-                        try {
-                            $cim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$([int]$lease.pid)" -Property CreationDate -ErrorAction Stop
-                            if ($null -eq $cim) { $started = [datetime]::MaxValue }
-                            elseif ($null -ne $cim.CreationDate) { $started = [DateTime]$cim.CreationDate }
-                            else { $unreadable = $true }
+                    $procs = @(Get-FileDoProcesses -ProcessId ([int]$lease.pid))
+                    if ($procs.Count -gt 0) {
+                        $started = if ($null -ne $procs[0].StartedAtUtc) { $procs[0].StartedAtUtc.ToLocalTime() } else { $null }
+                        $unreadable = ($null -eq $started)
+                        if ($unreadable -or ($writtenAt -eq [datetime]::MinValue -or $started -le $writtenAt.AddMinutes(1))) {
+                            $processAlive = $true
                         }
-                        catch { $unreadable = $true }
-                    }
-                    if ($unreadable -or ($null -ne $started -and ($writtenAt -eq [datetime]::MinValue -or $started -le $writtenAt.AddMinutes(1)))) {
-                        $processAlive = $true
                     }
                 } catch { }
             }
@@ -940,7 +932,7 @@ switch ($Verb) {
 
         $forced = ($liveness -eq 'foreign-live') -and -not $handoffProof
         $viaHandoff = $handoffProof -and ($liveness -eq 'foreign-live')
-        Remove-Item -LiteralPath $path -Force
+        Remove-FileDoItem -Path $path -Permanent -NoUndo
         [void](Send-AgentChatMessage -Kind ticket -Ticket $Id -Note "released $Id$(if ($forced) { ' (forced)' })$(if ($viaHandoff) { ' (via handoff)' })")
         Sync-LeaseQueueVisibility
         if ($Json) { [pscustomobject]@{ outcome = 'released'; id = $Id; forced = $forced; viaHandoff = $viaHandoff } | ConvertTo-Json -Compress }
@@ -994,7 +986,7 @@ switch ($Verb) {
         $liveTickets = @(Get-LiveRunTicketIds)
         $dropped = @()
         $kept = @()
-        foreach ($file in (Get-ChildItem -LiteralPath $leaseDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+        foreach ($file in (Get-FileDoChildFiles -Path $leaseDir -Filter '*.json')) {
             $lease = Read-Lease -Path $file.FullName
             $id = if ($null -ne $lease) { [string]$lease.id } else { $file.BaseName }
 
@@ -1036,7 +1028,7 @@ switch ($Verb) {
                 $kept += [pscustomobject]@{ id = $id; reason = $keepReason }
                 continue
             }
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            Remove-FileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
             $why = if ($Force) { 'forced' }
                 elseif ($null -eq $lease) { 'unreadable' }
                 else {

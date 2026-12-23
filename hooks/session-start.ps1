@@ -26,6 +26,18 @@ adopter. It can never block a session.
 param([ValidateSet('All', 'Invariants', 'TypeMemory')][string]$Part = 'All')
 $ErrorActionPreference = 'Stop'
 
+$fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+if ($script:HasFileDoCli) { . $fdCli }
+
+function Read-SessionText([string]$Path) {
+    if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        return (Get-FileDoText -Path $Path -PreserveEol)
+    }
+    return (Get-Content -LiteralPath $Path -Raw -Encoding utf8)
+}
+
 try {
     $raw = [Console]::In.ReadToEnd()
     $cwd = $null
@@ -63,9 +75,20 @@ try {
             if ($convId -and $txPath -and $txPath -notmatch '[\\/]antigravity-cli[\\/]') {
                 $slug = [regex]::Replace([string]$dir, '[^A-Za-z0-9]', '-').ToLowerInvariant()
                 $occDir = Join-Path ([Environment]::GetFolderPath('UserProfile')) ".gemini\sza-occupancy\$slug"
-                if (-not [IO.Directory]::Exists($occDir)) { $null = [IO.Directory]::CreateDirectory($occDir) }
+                if ($script:HasFileDoCli) {
+                    $WarningPreference = 'SilentlyContinue'
+                    New-FileDoDirectory -Path $occDir -Permanent
+                } elseif (-not [IO.Directory]::Exists($occDir)) {
+                    $null = [IO.Directory]::CreateDirectory($occDir)
+                }
                 $occJson = ([ordered]@{ transcript = $txPath; workspace = $dir } | ConvertTo-Json -Compress)
-                [IO.File]::WriteAllText((Join-Path $occDir "$convId.json"), $occJson, (New-Object System.Text.UTF8Encoding $false))
+                $occFile = Join-Path $occDir "$convId.json"
+                if ($script:HasFileDoCli) {
+                    $WarningPreference = 'SilentlyContinue'
+                    Set-FileDoText -Path $occFile -Content $occJson -Replace
+                } else {
+                    [IO.File]::WriteAllText($occFile, $occJson, (New-Object System.Text.UTF8Encoding $false))
+                }
             }
         } catch { }
     }
@@ -75,21 +98,43 @@ try {
     $pluginRoot = Split-Path $PSScriptRoot -Parent
     $invariants = Join-Path $pluginRoot 'rules/INVARIANTS.md'
     if (-not (Test-Path -LiteralPath $invariants)) {
-        $hookDirItem = Get-Item -LiteralPath $PSScriptRoot -Force -ErrorAction SilentlyContinue
-        if ($hookDirItem -and $hookDirItem.Target) {
-            $realRoot = Split-Path (@($hookDirItem.Target)[0]) -Parent
+        $linkTarget = ''
+        $usedFileDoInfo = $false
+        if ($script:HasFileDoCli) {
+            $WarningPreference = 'SilentlyContinue'
+            $infoRes = Invoke-FileDoJson -Operation 'info' -Arguments @($PSScriptRoot, 'info') -AllowExitCodes @(0, 11)
+            if ($infoRes.Available) {
+                $usedFileDoInfo = $true
+                if ($infoRes.Ok -and $infoRes.Json.data -and $infoRes.Json.data.PSObject.Properties['isLink'] -and $infoRes.Json.data.isLink -and $infoRes.Json.data.linkTarget) {
+                    $linkTarget = [string]$infoRes.Json.data.linkTarget
+                }
+            }
+        }
+        if (-not $usedFileDoInfo) {
+            $hookDirItem = Get-Item -LiteralPath $PSScriptRoot -Force -ErrorAction SilentlyContinue
+            if ($hookDirItem -and $hookDirItem.Target) { $linkTarget = [string](@($hookDirItem.Target)[0]) }
+        }
+        if ($linkTarget) {
+            $realRoot = Split-Path $linkTarget -Parent
             $invariants = Join-Path $realRoot 'rules/INVARIANTS.md'
+            if (-not $script:HasFileDoCli) {
+                $realFdCli = Join-Path $realRoot 'tools/harness/lib/filedo-cli.ps1'
+                if ([IO.File]::Exists($realFdCli)) {
+                    . $realFdCli
+                    $script:HasFileDoCli = $true
+                }
+            }
         }
     }
     if (-not (Test-Path -LiteralPath $invariants)) { exit 0 }
 
-    $text = Get-Content -LiteralPath $invariants -Raw
+    $text = Read-SessionText $invariants
 
     $overlay = ''
     $model = ''
     $parsed = $null
     try {
-        $parsed = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
+        $parsed = (Read-SessionText $stamp) | ConvertFrom-Json
         if ($parsed.overlay) { $overlay = " Overlay $($parsed.overlay -join ',')." }
         if ($parsed.canon -and $parsed.canon.model) { $model = " Consumption model: $($parsed.canon.model)." }
     }
@@ -106,12 +151,19 @@ try {
         $typesDir = Join-Path $memRoot 'types'
         if ($parsed -and (Test-Path -LiteralPath $typesDir)) {
             $have = @{ overlay = @($parsed.overlay); channels = @($parsed.channels); site = @($parsed.site.kind); role = @($parsed.role) }
-            foreach ($t in Get-ChildItem -LiteralPath $typesDir -Directory | Sort-Object Name) {
+            $typeDirs = if ($script:HasFileDoCli) {
+                $WarningPreference = 'SilentlyContinue'
+                @(Get-FileDoChildDirectories -Path $typesDir | Sort-Object { [IO.Path]::GetFileName($_) })
+            } else {
+                @(Get-ChildItem -LiteralPath $typesDir -Directory | Sort-Object Name | ForEach-Object FullName)
+            }
+            foreach ($tPath in $typeDirs) {
                 try {
-                    $spec = Join-Path $t.FullName 'type.json'
-                    $index = Join-Path $t.FullName 'MEMORY.md'
+                    $tName = [IO.Path]::GetFileName($tPath)
+                    $spec = Join-Path $tPath 'type.json'
+                    $index = Join-Path $tPath 'MEMORY.md'
                     if (-not (Test-Path -LiteralPath $spec) -or -not (Test-Path -LiteralPath $index)) { continue }
-                    $def = Get-Content -LiteralPath $spec -Raw | ConvertFrom-Json
+                    $def = (Read-SessionText $spec) | ConvertFrom-Json
                     $hit = $false
                     foreach ($key in 'overlay', 'channels', 'site', 'role') {
                         # An absent key reads as $null on both sides, and @($null) contains $null.
@@ -119,10 +171,10 @@ try {
                         if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
                     }
                     if (-not $hit) { continue }
-                    $lines = (Get-Content -LiteralPath $index -Raw -Encoding utf8).TrimEnd()
+                    $lines = (Read-SessionText $index).TrimEnd()
                     if (-not $lines) { continue }
-                    $typeMemory += "`n## Type memory: $($t.Name) - $($def.title)`nFiles in ``$($t.FullName)``; read one before acting on its line.`n$lines`n"
-                    $typeNames += "`n## Type memory: $($t.Name) - $($def.title)`nFiles in ``$($t.FullName)``; index ``$index``.`n"
+                    $typeMemory += "`n## Type memory: $tName - $($def.title)`nFiles in ``$tPath``; read one before acting on its line.`n$lines`n"
+                    $typeNames += "`n## Type memory: $tName - $($def.title)`nFiles in ``$tPath``; index ``$index``.`n"
                 }
                 catch { }
             }
@@ -143,7 +195,13 @@ The lines below are the hard invariants; everything else lives in the reference 
         $running = $null
         if ([version]::TryParse((Split-Path $pluginRoot -Leaf), [ref]$running)) {
             $newest = $running
-            foreach ($d in [IO.Directory]::GetDirectories((Split-Path $pluginRoot -Parent))) {
+            $siblings = if ($script:HasFileDoCli) {
+                $WarningPreference = 'SilentlyContinue'
+                @(Get-FileDoChildDirectories -Path (Split-Path $pluginRoot -Parent) -IncludeHidden)
+            } else {
+                @([IO.Directory]::GetDirectories((Split-Path $pluginRoot -Parent)))
+            }
+            foreach ($d in $siblings) {
                 $v = $null
                 if ([version]::TryParse([IO.Path]::GetFileName($d), [ref]$v) -and $v -gt $newest) { $newest = $v }
             }

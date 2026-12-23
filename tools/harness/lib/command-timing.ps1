@@ -10,6 +10,9 @@
 #>
 
 . (Join-Path $PSScriptRoot 'function-check.ps1')
+if (-not (Test-SzaFunction New-FileDoDirectory)) {
+    . (Join-Path $PSScriptRoot 'filedo-cli.ps1')
+}
 function Get-SzaCommandTimingDepth {
     $val = [AppDomain]::CurrentDomain.GetData('SzaCommandTimingDepth')
     if ($null -eq $val) { return 0 }
@@ -111,7 +114,7 @@ function Complete-SzaCommandTiming {
         if (-not [string]::IsNullOrWhiteSpace($env:SZA_CMD_TIMINGS_PATH)) {
             $dir = [IO.Path]::GetDirectoryName($path)
             if ($dir -and -not [IO.Directory]::Exists($dir)) {
-                [void][IO.Directory]::CreateDirectory($dir)
+                New-FileDoDirectory -Path $dir -Permanent
             }
         }
         $repoName = if (-not [string]::IsNullOrWhiteSpace($Repo)) { $Repo } else { [string]$Timer.repo }

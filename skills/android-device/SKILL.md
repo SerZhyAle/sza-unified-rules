@@ -32,7 +32,8 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
    - Use `-NoIdle` (or `screens.<name>.noIdle: true`) on screens with ticking readouts where `uiautomator` refuses idle.
 4. **Close and restore:** run `state-check` (alias `restore`) on both pass and failure paths. It restores density, size,
    font scale, rotation, locales, night mode, and DataStore files, removes test files created via `push`, and releases
-   the run-owned lease.
+   the run-owned lease; an emulator is shut down first, to free this PC's memory (`-KeepLease` keeps both). An emulator
+   you claimed yourself goes down with `device-lease.ps1 -Verb Release`. Never leave one running after the work.
 
 ## Rules that stay in force
 

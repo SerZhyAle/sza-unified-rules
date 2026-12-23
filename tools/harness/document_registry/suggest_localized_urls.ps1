@@ -23,7 +23,7 @@ function Get-PermalinkFromFile {
     param([string]$FilePath)
     if (-not (Test-Path -LiteralPath $FilePath)) { return $null }
     try {
-        $lines = Get-Content -LiteralPath $FilePath -Encoding utf8 -TotalCount 200
+        $lines = @(Get-FileDoTextLines -Path $FilePath -Head 200)
     } catch { return $null }
     if ($lines.Count -eq 0) { return $null }
     if ($lines[0].Trim() -ne '---') { return $null }
@@ -44,7 +44,7 @@ function Get-PermalinkFromFile {
 
 $registryPath = (Join-Path $RepoRoot (Get-SzaPath 'documentRegistry' -Relative))
 if (-not (Test-Path -LiteralPath $registryPath)) { Write-Error "Registry not found: $registryPath" -ErrorAction Continue; exit 2 }
-$records = @(Get-Content -LiteralPath $registryPath -Encoding utf8 | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+$records = @(Get-FileDoTextLines -Path $registryPath | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
 
 $suggestions = @{}
 foreach ($record in $records) {
@@ -55,9 +55,9 @@ foreach ($record in $records) {
     foreach ($p in @($record.paths)) {
         $pattern = Join-Path $RepoRoot $p
         $files = @()
-        try { $files = Get-ChildItem -Path $pattern -File -ErrorAction SilentlyContinue } catch { }
+        try { $files = @(Get-FileDoPatternFiles -Pattern $pattern) } catch { }
         if (-not $files -or $files.Count -eq 0) {
-            try { $files = Get-ChildItem -Path $pattern -File -Recurse -ErrorAction SilentlyContinue } catch { }
+            try { $files = @(Get-FileDoPatternFiles -Pattern $pattern -Recurse) } catch { }
         }
         foreach ($f in $files) {
             $perm = Get-PermalinkFromFile -FilePath $f.FullName

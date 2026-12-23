@@ -44,6 +44,7 @@
 # Names that are NEVER the host: the walk continues past them. Shells, terminals and interpreters
 # are all started fresh per command by some runtime, so none of them outlives a session.
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Get-SzaHarnessScript 'lib/filedo-cli.ps1')
 $Script:AgentHostPassThroughNames = @(
     'pwsh', 'powershell', 'powershell_ise', 'cmd', 'conhost', 'openconsole', 'windowsterminal',
     'bash', 'sh', 'zsh', 'dash', 'mintty', 'git', 'winpty', 'wsl', 'wslhost', 'busybox',
@@ -312,7 +313,7 @@ function Get-AgentIdentityRuntime {
     if (-not [string]::IsNullOrWhiteSpace($explicit)) { return $explicit.Trim() }
     if (-not [string]::IsNullOrWhiteSpace($env:CLAUDECODE)) { return 'claude-code' }
     if (-not [string]::IsNullOrWhiteSpace($env:GEMINI_CLI)) { return 'gemini' }
-    $names = @(Get-ChildItem Env: -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $names = @(Get-FileDoEnvNames -Scope 'process')
     if (@($names | Where-Object { $_ -like 'CODEX_*' }).Count -gt 0) { return 'codex' }
     if (@($names | Where-Object { $_ -like 'COPILOT_*' }).Count -gt 0) { return 'copilot' }
     return 'unknown'
@@ -409,7 +410,10 @@ function Get-AgentIdentity {
     if ([string]::IsNullOrWhiteSpace($hostName)) { $hostName = [Environment]::MachineName }
     if ([string]::IsNullOrWhiteSpace($hostName)) { $hostName = 'unknown' }
     $parentPid = 0
-    try { $parentPid = [int](Get-Process -Id $PID -ErrorAction Stop).Parent.Id } catch { $parentPid = 0 }
+    try {
+        $selfProcs = @(Get-FileDoProcesses -ProcessId $PID)
+        if ($selfProcs.Count -gt 0) { $parentPid = [int]$selfProcs[0].ParentProcessId }
+    } catch { $parentPid = 0 }
 
     return [pscustomobject]@{
         id         = $id

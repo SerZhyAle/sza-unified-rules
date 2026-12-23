@@ -19,6 +19,9 @@
 . (Join-Path $PSScriptRoot '_blocker-links.ps1')
 . (Join-Path $PSScriptRoot '_owner-gate.ps1')
 . (Join-Path $PSScriptRoot '_release-prep.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-FileDoFileTime')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 function Get-AutoSkipField {
     # One field of a catalog record, $null when the record does not carry it.
@@ -111,7 +114,7 @@ function Read-AutoSkipSpecText {
     # always did by failing on it.
     param([Parameter(Mandatory)][string] $Path)
     if (-not [IO.File]::Exists($Path)) { return $null }
-    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $text = Get-FileDoText -Path $Path
     if ($text.Length -eq 0) { return $null }
     return $text
 }

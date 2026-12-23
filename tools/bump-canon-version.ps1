@@ -32,6 +32,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+
+function Read-VersionText([string]$Path) {
+    if (Test-Path -LiteralPath 'function:Get-FileDoText') { return (Get-FileDoText -Path $Path -PreserveEol) }
+    return [System.IO.File]::ReadAllText($Path)
+}
+
+function Write-VersionText([string]$Path, [string]$Content) {
+    if (Test-Path -LiteralPath 'function:Set-FileDoText') { Set-FileDoText -Path $Path -Content $Content -Replace; return }
+    [System.IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 function Fail([string]$text, [int]$code) {
     Write-Host "bump-canon-version: $text" -ForegroundColor Red
     exit $code
@@ -46,7 +59,7 @@ $museFile   = Join-Path $Root '.muse-plugin/plugin.json'
 if (-not (Test-Path -LiteralPath $canonFile))  { Fail 'CANON_VERSION is missing - cannot verify' 2 }
 if (-not (Test-Path -LiteralPath $pluginFile)) { Fail '.claude-plugin/plugin.json is missing - cannot verify' 2 }
 
-$canonText = ([System.IO.File]::ReadAllText($canonFile)).Trim()
+$canonText = (Read-VersionText $canonFile).Trim()
 if ($canonText -notmatch '^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$') {
     Fail "CANON_VERSION does not parse as yyyy.MM.dd.N: '$canonText'" 2
 }
@@ -56,7 +69,7 @@ function Get-PluginVersion([string]$y, [string]$mo, [string]$d, [int]$n) {
     '{0}.{1}{2}.{3}' -f $y, [int]$mo, $d, $n
 }
 
-$pluginText = [System.IO.File]::ReadAllText($pluginFile)
+$pluginText = Read-VersionText $pluginFile
 if ($pluginText -notmatch '"version"\s*:\s*"([^"]+)"') {
     Fail 'plugin.json carries no "version" field - cannot verify' 2
 }
@@ -96,9 +109,8 @@ if ($DryRun) {
 
 # CANON_VERSION is a bare version with no trailing newline; keep that byte shape so the file's diff is
 # the version and nothing else.
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 try {
-    [System.IO.File]::WriteAllText($canonFile, $nextCanon, $utf8NoBom)
+    Write-VersionText $canonFile $nextCanon
 } catch {
     Fail "could not write CANON_VERSION: $($_.Exception.Message)" 1
 }
@@ -108,7 +120,7 @@ try {
 $updated = [regex]::Replace($pluginText, '("version"\s*:\s*")[^"]+(")', "`${1}$nextPlugin`${2}", 1)
 if ($updated -eq $pluginText) { Fail 'the plugin.json version line did not change - refusing to report a bump that did not happen' 1 }
 try {
-    [System.IO.File]::WriteAllText($pluginFile, $updated, $utf8NoBom)
+    Write-VersionText $pluginFile $updated
 } catch {
     Fail "could not write plugin.json: $($_.Exception.Message)" 1
 }
@@ -116,11 +128,11 @@ try {
 # The Muse Code manifest mirrors the plugin version; check-rules.ps1 refuses a pair that drifted apart. A tree
 # without that manifest has nothing to mirror.
 if (Test-Path -LiteralPath $museFile) {
-    $museText = [System.IO.File]::ReadAllText($museFile)
+    $museText = Read-VersionText $museFile
     $museUpdated = [regex]::Replace($museText, '("version"\s*:\s*")[^"]+(")', "`${1}$nextPlugin`${2}", 1)
     if ($museUpdated -eq $museText) { Fail 'the .muse-plugin/plugin.json version line did not change - refusing to report a bump that did not happen' 1 }
     try {
-        [System.IO.File]::WriteAllText($museFile, $museUpdated, $utf8NoBom)
+        Write-VersionText $museFile $museUpdated
     } catch {
         Fail "could not write .muse-plugin/plugin.json: $($_.Exception.Message)" 1
     }

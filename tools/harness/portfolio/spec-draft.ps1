@@ -193,12 +193,14 @@ $ErrorActionPreference = 'Stop'
 
 $pq = if ($env:SZA_PQ_SCRIPT) { $env:SZA_PQ_SCRIPT } else { Join-Path $PSScriptRoot 'pq.ps1' }
 $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$pwshExe = (Get-Process -Id $PID).Path
+if (-not (Test-Path -LiteralPath 'Function:\Get-FileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+$selfProc = Get-FileDoProcesses -ProcessId $PID | Select-Object -First 1
+$pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
 
 # TASK-FLOW 0.78 section 54 item A: the `**Verify:**` line of rule 62, under the Complexity line of a captured spec.
 function Add-DraftVerifyLine([string] $SpecPath, [string] $Level) {
     if (-not $Level -or -not [IO.File]::Exists($SpecPath)) { return }
-    $text = [IO.File]::ReadAllText($SpecPath)
+    $text = Get-FileDoText -Path $SpecPath -PreserveEol
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $line = "**Verify:** $Level - set at capture"
     $head = $null
@@ -207,12 +209,12 @@ function Add-DraftVerifyLine([string] $SpecPath, [string] $Level) {
         if ($m.Success) { $head = $m; break }
     }
     if ([regex]::IsMatch($text, '(?m)^\*\*Verify:\*\*') -or $null -eq $head) { return }
-    [IO.File]::WriteAllText($SpecPath, $text.Insert($head.Index + $head.Length, "$eol$line"), [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $SpecPath -Content $text.Insert($head.Index + $head.Length, "$eol$line") -Replace
 }
 # -ReleasePrep: the `**Stage:** release-prep` header line. Written here, after the capture, so that a project's own
 # capture script needs no switch of its own.
 function Add-DraftStageLine([string] $SpecPath) {
-    $text = [IO.File]::ReadAllText($SpecPath)
+    $text = Get-FileDoText -Path $SpecPath -PreserveEol
     $section = [regex]::Match($text, '(?m)^##\s')
     $header = if ($section.Success) { $text.Substring(0, $section.Index) } else { $text }
     if ($header -match '(?m)^\*\*Stage:\*\*[ \t]*release-prep[ \t]*\r?$') { return }
@@ -223,7 +225,7 @@ function Add-DraftStageLine([string] $SpecPath) {
         if ($m.Success) { $head = $m; break }
     }
     $at = if ($head) { $head.Index + $head.Length } else { $header.TrimEnd().Length }
-    [IO.File]::WriteAllText($SpecPath, $text.Insert($at, "$eol**Stage:** release-prep"), [Text.UTF8Encoding]::new($false))
+    Set-FileDoText -Path $SpecPath -Content $text.Insert($at, "$eol**Stage:** release-prep") -Replace
 }
 . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
 . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1')
@@ -396,10 +398,9 @@ function Add-DraftParentBlockers([string] $File, [string[]] $Pairs, [string] $Na
     # One `Blocker: <key>:<id>` line per child, inserted before a closing Blocked-tickets or Last-Audit block (they
     # stay last, TASK-FLOW rule 69), else at the end. A pair the spec already names is not written twice. The BOM,
     # the line ending and every byte outside the inserted block are kept. Returns the number of lines written.
-    $bytes = [IO.File]::ReadAllBytes($File)
-    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    $skipBytes = if ($bom) { 3 } else { 0 }
-    $text = [Text.UTF8Encoding]::new($false).GetString($bytes, $skipBytes, $bytes.Length - $skipBytes)
+    $exact = Get-FileDoTextExact -Path $File
+    $bom = $exact.HasBom
+    $text = $exact.Text
     $new = @($Pairs | Where-Object { $text -notmatch ('(?im)^[ \t]*Blocker:[ \t]*' + [regex]::Escape($_) + '[ \t]*\r?$') })
     if ($new.Count -eq 0) { return 0 }
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
@@ -409,7 +410,13 @@ function Add-DraftParentBlockers([string] $File, [string[]] $Pairs, [string] $Na
     $lead = if ($before.Length -eq 0 -or $before -match '\n\r?\n\z') { '' } elseif ($before.EndsWith("`n")) { $eol } else { $eol + $eol }
     $block = $lead + "Campaign '$Name' - children filed $(Get-Date -Format 'yyyy-MM-dd') by spec-draft.ps1; this ticket waits on each:" + $eol + $eol +
         (@($new | ForEach-Object { "Blocker: $_" }) -join $eol) + $eol + $(if ($closing.Success) { $eol } else { '' })
-    [IO.File]::WriteAllText($File, $text.Insert($at, $block), [Text.UTF8Encoding]::new($bom))
+    $updated = $text.Insert($at, $block)
+    if ($bom) {
+        [IO.File]::WriteAllText($File, $updated, [Text.UTF8Encoding]::new($true))
+    }
+    else {
+        Set-FileDoText -Path $File -Content $updated -Replace
+    }
     return $new.Count
 }
 
@@ -448,7 +455,7 @@ else {
         if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
         $regFile = Get-PqPath -Kind registry
         if ([IO.File]::Exists($regFile)) {
-            $registry = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($regFile, [Text.Encoding]::UTF8)) -DateKind String
+            $registry = ConvertFrom-Json -InputObject (Get-FileDoText -Path $regFile) -DateKind String
             $repos = @(Get-Prop $registry 'repos' @())
         }
     }
@@ -463,7 +470,7 @@ if ($TrackingTicket) {
     if (($TrackingTicket -split ':', 2)[0] -ine $canon.key) { Stop-Draft 2 '-TrackingTicket must name a ticket in the canon' }
     $trackingRef = Resolve-DraftParent $TrackingTicket $repos
     try {
-        $checkBody = [IO.File]::ReadAllText($trackingRef.file)
+        $checkBody = Get-FileDoText -Path $trackingRef.file -PreserveEol
         $checklist = @(Read-CampaignTable $checkBody)
     }
     catch { Stop-Draft 2 $_.Exception.Message }
@@ -485,7 +492,7 @@ if ($isBatch) {
     }
     $batchRaw = if ($BatchFile) {
         if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-Draft 2 "-BatchFile '$BatchFile' does not exist" }
-        [IO.File]::ReadAllText((Resolve-Path -LiteralPath $BatchFile).Path, [Text.Encoding]::UTF8)
+        Get-FileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path -PreserveEol
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-Draft 2 'batch input is empty' }
     try {
@@ -537,7 +544,7 @@ if ($isBatch) {
         if (-not (Test-Path -LiteralPath $pFile -PathType Leaf)) {
             Stop-Draft 2 "batch item [$bi]: $tRoot has no .sza-profile.json (batch mode requires task-flow ledger)"
         }
-        $tProf = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($pFile)) -DateKind String
+        $tProf = ConvertFrom-Json -InputObject (Get-FileDoText -Path $pFile) -DateKind String
         $tJournalRel = [string](Get-Prop (Get-Prop $tProf 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
         if (-not (Test-Path -LiteralPath (Join-Path $tRoot $tJournalRel) -PathType Leaf)) {
             Stop-Draft 2 "batch item [$bi]: $tRoot has no ticket ledger at $tJournalRel"
@@ -548,7 +555,7 @@ if ($isBatch) {
         if ($hasItemText -eq [bool]$pTextFile) { Stop-Draft 2 "batch item [$bi]: give exactly one of text and textFile" }
         $pText = if ($pTextFile) {
             if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-Draft 2 "batch item [$bi]: textFile '$pTextFile' does not exist" }
-            [IO.File]::ReadAllText((Resolve-Path -LiteralPath $pTextFile).Path, [Text.Encoding]::UTF8)
+            Get-FileDoText -Path (Resolve-Path -LiteralPath $pTextFile).Path -PreserveEol
         } else { [string]$it.text }
         if ([string]::IsNullOrWhiteSpace($pText)) { Stop-Draft 2 "batch item [$bi]: text is empty" }
 
@@ -639,7 +646,7 @@ if ($isBatch) {
                     foreach ($itemObj in $grp.items) {
                         $tmpTxt = [IO.Path]::GetTempFileName()
                         try {
-                            [IO.File]::WriteAllText($tmpTxt, [string]$itemObj.text, [Text.UTF8Encoding]::new($false))
+                            Set-FileDoText -Path $tmpTxt -Content ([string]$itemObj.text) -Replace
                             $cArgs = @('-NoProfile', '-File', $ownCap, '-Slug', $itemObj.slug, '-TextFile', $tmpTxt, '-Priority', "$($itemObj.priority)")
                             if ($itemObj.Contains('complexity')) { $cArgs += @('-Complexity', $itemObj.complexity) }
                             $ownItem = Invoke-OwnCapture $cArgs
@@ -648,7 +655,7 @@ if ($isBatch) {
                             $foundId = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match $tIdPattern }) | Select-Object -Last 1
                             $idsOut.Add($foundId)
                         } finally {
-                            if (Test-Path -LiteralPath $tmpTxt) { Remove-Item -LiteralPath $tmpTxt -Force -ErrorAction SilentlyContinue }
+                            if (Test-Path -LiteralPath $tmpTxt) { Remove-FileDoItem -Path $tmpTxt -Permanent -NoUndo -IgnoreErrors }
                         }
                     }
                 } else {
@@ -703,7 +710,7 @@ if (-not $TextFile -or -not (Test-Path -LiteralPath $TextFile -PathType Leaf)) {
     Stop-Draft 2 "-TextFile '$TextFile' does not exist - write the owner's words to a UTF-8 file and pass it"
 }
 $textFull = (Resolve-Path -LiteralPath $TextFile).Path
-$ownerText = [IO.File]::ReadAllText($textFull, [Text.Encoding]::UTF8)
+$ownerText = Get-FileDoText -Path $textFull -PreserveEol
 if ([string]::IsNullOrWhiteSpace($ownerText)) {
     Stop-Draft 2 'the text is empty - a ticket with no words has nothing to be worked from'
 }
@@ -912,7 +919,7 @@ if ($ReleasePrep) {
     $role = [string](Get-Prop $rec 'role' '')
     $stamp = Join-Path $root '.sza-canon.json'
     if (-not $role -and (Test-Path -LiteralPath $stamp -PathType Leaf)) {
-        $role = [string](Get-Prop (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($stamp))) 'role' '')
+        $role = [string](Get-Prop (ConvertFrom-Json -InputObject (Get-FileDoText -Path $stamp)) 'role' '')
     }
     if ($role -cin @('portfolio', 'canon-home')) {
         Stop-Draft 2 "-ReleasePrep is refused: $(if ($rec) { $rec.key } else { Split-Path -Leaf $root }) has no releases (role $role)"
@@ -953,7 +960,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
 
     $ownTemplate = Join-Path $planDir 'TICKET_TEMPLATE.md'
     $templatePath = if (Test-Path -LiteralPath $ownTemplate -PathType Leaf) { $ownTemplate } else { Join-Path $harness 'scaffold/templates/ticket-template.md' }
-    $template = [IO.File]::ReadAllText($templatePath)
+    $template = Get-FileDoText -Path $templatePath -PreserveEol
     if (-not $template.Contains('{{TEXT}}')) { Stop-Draft 2 "the ticket template $templatePath has no {{TEXT}} token, so the owner's words would be lost" }
 
     # The numbering is read from the tickets already there: PLAN/ and its closed-work folders, files and folders alike
@@ -964,10 +971,10 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
         $dirs = @()
         if (Test-Path -LiteralPath $planDir -PathType Container) {
             $dirs += $planDir
-            $dirs += @(Get-ChildItem -LiteralPath $planDir -Directory -Force | Where-Object { $_.Name -match ('^(done|' + [regex]::Escape($archiveName) + ')$') } | ForEach-Object { $_.FullName })
+            $dirs += @(Get-FileDoChildDirectories -Path $planDir -IncludeHidden | Where-Object { [IO.Path]::GetFileName($_) -match ('^(done|' + [regex]::Escape($archiveName) + ')$') })
         }
         $existing = @(foreach ($d in $dirs) {
-            foreach ($e in Get-ChildItem -LiteralPath $d -Force) {
+            foreach ($e in (Get-FileDoChildItems -Path $d -IncludeHidden)) {
                 $m = [regex]::Match($e.Name, '^(?<p>[A-Za-z]+-?)(?<n>\d{2,6})_')
                 if ($m.Success) { [pscustomobject]@{ prefix = $m.Groups['p'].Value; digits = $m.Groups['n'].Value; item = $e } }
             }
@@ -990,7 +997,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     if ($DedupQuery) {
         $hits = [Collections.Generic.List[object]]::new()
         foreach ($t in @($state.existing | Where-Object { $_.item -is [IO.FileInfo] -and $_.item.Extension -ieq '.md' })) {
-            $head = @(Get-Content -LiteralPath $t.item.FullName -TotalCount 60 -ErrorAction SilentlyContinue)
+            $head = try { @(Get-FileDoTextLines -Path $t.item.FullName -Head 60) } catch { @() }
             if (("$($t.item.BaseName)`n" + ($head -join "`n")).IndexOf($DedupQuery, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
             $statusLine = @($head | Where-Object { $_ -match '^\*\*Status:\*\*' }) | Select-Object -First 1
             $status = if ($statusLine) { ([string]$statusLine -replace '^\*\*Status:\*\*\s*', '').Trim() } else { '?' }
@@ -1030,11 +1037,11 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
             $approvalNote = "APPROVE: $approvalSummaryText"
             $body = Set-DraftApprovalBody -Body $body -Summary $approvalSummaryText -Note $approvalNote -Today $today -Newline $eol
         }
-        if (-not (Test-Path -LiteralPath $planDir -PathType Container)) { New-Item -ItemType Directory -Path $planDir -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $planDir -PathType Container)) { New-FileDoDirectory -Path $planDir -Permanent }
         try {
             $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $fileFull -Newline $eol
-            $body = Add-DraftOwnerText -Body $body -Value ([IO.File]::ReadAllText($textFull, [Text.Encoding]::UTF8) + $attachmentBlock)
-            [IO.File]::WriteAllText($fileFull, $body, [Text.UTF8Encoding]::new($false))
+            $body = Add-DraftOwnerText -Body $body -Value ((Get-FileDoText -Path $textFull -PreserveEol) + $attachmentBlock)
+            Set-FileDoText -Path $fileFull -Content $body -Replace
             Add-DraftVerifyLine $fileFull $Verify
             if ($ReleasePrep) { Add-DraftStageLine $fileFull }
         }
@@ -1048,7 +1055,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     Write-Host ("drafted {0}:{1} file={2} priority=- pq=no-task-flow" -f $label, $id, $fileRel)
     exit 0
 }
-$profile = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profileFile)) -DateKind String
+$profile = ConvertFrom-Json -InputObject (Get-FileDoText -Path $profileFile) -DateKind String
 $journalRel = [string](Get-Prop (Get-Prop $profile 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
 if (-not (Test-Path -LiteralPath (Join-Path $root $journalRel) -PathType Leaf)) {
     Stop-Draft 2 "$root has no ticket ledger at $journalRel - run the task-flow-init skill there first"
@@ -1150,7 +1157,7 @@ foreach ($l in $lines) {
     Write-Host $l
 }
 if ($attachAfter) {
-    try { Add-DraftAttachmentLinks -Paths $attachmentPaths -SpecPath (Join-Path $root $fileRel) -RequestText ([IO.File]::ReadAllText($textFull, [Text.Encoding]::UTF8)) }
+    try { Add-DraftAttachmentLinks -Paths $attachmentPaths -SpecPath (Join-Path $root $fileRel) -RequestText (Get-FileDoText -Path $textFull -PreserveEol) }
     catch { Stop-Draft 1 "ticket ${id} ($fileRel) was captured but its attachments were not linked: $($_.Exception.Message); copy the files into $([IO.Path]::GetFileNameWithoutExtension($fileRel))/attachments/ beside the spec and link them in section 0 by hand" }
 }
 

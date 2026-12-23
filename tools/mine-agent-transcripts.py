@@ -16,11 +16,60 @@ Exit codes: 0 report written; 1 error; 2 cannot verify (root missing/empty).
 """
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import re
 import sys
 from collections import Counter, defaultdict
+
+
+def _load_filedo_cli():
+    mod = sys.modules.get("sza_filedo_cli")
+    if mod is not None:
+        return mod
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "filedo_cli.py")
+    if not os.path.isfile(helper):
+        return None
+    spec = importlib.util.spec_from_file_location("sza_filedo_cli", helper)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["sza_filedo_cli"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fd_read_text(path, encoding="utf-8"):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.read_text(path, encoding=encoding)
+    with open(path, "r", encoding=encoding) as fh:
+        return fh.read()
+
+
+def _fd_mkdir(path):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.mkdir(path, permanent=True)
+        return
+    os.makedirs(path, exist_ok=True)
+
+
+def _fd_write_text(path, content, encoding="utf-8"):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        fd.write_text(path, content, replace=True, encoding=encoding, newline=None)
+        return
+    with open(path, "w", encoding=encoding) as fh:
+        fh.write(content)
+
+
+def _fd_file_size(path):
+    fd = _load_filedo_cli()
+    if fd is not None:
+        return fd.file_size(path)
+    return os.path.getsize(path)
 
 CORRECTION = re.compile(
     r"(?i)\b(нет,|не так|стоп|неверно|неправильно|опять|снова|я же (сказал|просил)|"
@@ -71,25 +120,33 @@ def discover_sessions(root, by_project=False, since=None):
         except ValueError:
             since_epoch = None
     found = []
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for fn in filenames:
-            if not fn.endswith(".jsonl"):
-                continue
-            path = os.path.join(dirpath, fn)
-            # A file last written before the window holds no record inside it.
-            if since_epoch is not None:
-                try:
-                    if os.path.getmtime(path) < since_epoch:
-                        continue
-                except OSError:
+    fd = _load_filedo_cli()
+    if fd is not None:
+        candidates = (str(p) for p in fd.list_files(root, name="*.jsonl", recurse=True))
+    else:
+        candidates = (
+            os.path.join(dirpath, fn)
+            for dirpath, _dirnames, filenames in os.walk(root)
+            for fn in filenames
+        )
+    for path in candidates:
+        fn = os.path.basename(path)
+        if not fn.endswith(".jsonl"):
+            continue
+        # A file last written before the window holds no record inside it.
+        if since_epoch is not None:
+            try:
+                if os.path.getmtime(path) < since_epoch:
                     continue
-            rel = os.path.relpath(path, root).replace("\\", "/")
-            project = os.path.basename(os.path.normpath(root))
-            inner = rel
-            if by_project and "/" in rel:
-                project, inner = rel.split("/", 1)
-            tier = "nested" if "/" in inner else "main"
-            found.append((path, rel[:-6], tier, project))
+            except OSError:
+                continue
+        rel = os.path.relpath(path, root).replace("\\", "/")
+        project = os.path.basename(os.path.normpath(root))
+        inner = rel
+        if by_project and "/" in rel:
+            project, inner = rel.split("/", 1)
+        tier = "nested" if "/" in inner else "main"
+        found.append((path, rel[:-6], tier, project))
     return found
 
 
@@ -101,8 +158,7 @@ def read_spawn_meta(path):
     """
     meta = path[:-len(".jsonl")] + ".meta.json"
     try:
-        with open(meta, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = json.loads(_fd_read_text(meta, encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -301,7 +357,7 @@ class Aggregate:
 
 
 def scan_session(agg, path, sid, tier, since, until, project=""):
-    s = agg.session(sid, os.path.getsize(path), tier)
+    s = agg.session(sid, _fd_file_size(path), tier)
     if tier == "nested":
         meta = read_spawn_meta(path)
         named = "inherited" if meta.get("modelNotNamed") else ("named" if meta else "no-meta")
@@ -508,15 +564,19 @@ def main(argv):
         scan_session(agg, path, sid, tier, args.since, args.until, project)
 
     tot, res = build_result(agg)
-    os.makedirs(args.out, exist_ok=True)
-    with open(os.path.join(args.out, "transcript_metrics.json"), "w",
-              encoding="utf-8") as f:
-        json.dump(res, f, ensure_ascii=False, indent=1)
+    _fd_mkdir(args.out)
+    _fd_write_text(
+        os.path.join(args.out, "transcript_metrics.json"),
+        json.dumps(res, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
 
     lines = render_digest(agg, tot)
-    with open(os.path.join(args.out, "transcript_digest.txt"), "w",
-              encoding="utf-8") as f:
-        f.write("\n".join(lines))
+    _fd_write_text(
+        os.path.join(args.out, "transcript_digest.txt"),
+        "\n".join(lines),
+        encoding="utf-8",
+    )
     print("\n".join(lines[:80]))
     return 0
 

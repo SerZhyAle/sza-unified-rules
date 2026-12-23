@@ -38,7 +38,7 @@ atomically (`-Any`). Pass `-Stage <name>` to target one stage by `name`, `ssh`, 
 `check` is read-only and takes no lease. For a pool it probes every stage and exits 0 if at least one is ready,
 1 if reachable but none ready, or 2 if all are unreachable. For one stage, exit 0 is ready; 1 names what `setup`
 must fix; 2 means the stage does not answer - run `up`, which starts its VM (`vm` in `stage.json`) and reboots a
-guest left at the sign-in screen. `run` and `setup` start a stage that is off by themselves. Only when `up` fails
+guest left at the sign-in screen. `run` and `setup` start a stage that is off or asleep by themselves. Only when `up` fails
 too is the check recorded as not run.
 
 `check` reports the signed-in desktop's real size and DPI, a locked or disconnected session, and an attached viewer
@@ -71,6 +71,9 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" run -Base
 - Without `-Out`, pulled items land in `temp\stage\<job>`; `-Out .` puts them where a local run would.
 - The stage has no repository, toolchain or secrets: push what the script reads, and never push a key, a token or
   personal data.
+- **The stage goes to sleep when its lease ends** - after a `run` or `setup` without `-Hold`, and at `release` - because an
+  awake one holds this PC's memory. It wakes with its session in place, in about 20 seconds. For several calls in a row
+  pass `-Hold` on each and end with `release`. `up` leaves it awake: for SSH work use `up -Hold`, then `release`.
 - A GUI program has no exit code unless the command starts it with `Start-Process -Wait -PassThru`.
 
 ## Step 3 - Look
@@ -83,7 +86,7 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" shot -Pro
 ```
 
 `shot` without `-Process` takes the whole screen. Before the next build is pushed, stop the program with another `run`
-(`Stop-Process -Name app`). End with `release` - it gives the stage back to other sessions.
+(`Stop-Process -Name app`). End with `release`, on the failure path too - it puts the stage to sleep and gives it back.
 
 ## Release pre-flight gate
 
@@ -97,7 +100,7 @@ checks) on the stage machine via this tool ([RELEASE_AND_DISTRIBUTION.md](../../
   blocks the tag; never fall back to the owner's desktop.
 - Record the stage machine name, screen size, display scale, commands, exit codes, pulled evidence, and
   fresh-vs-carried scope in the pre-flight verdict.
-- Finish every release run with `release` so the stage returns to other sessions.
+- Finish every release run with `release`, so the stage sleeps and returns to other sessions.
 
 ## What a stage result proves
 

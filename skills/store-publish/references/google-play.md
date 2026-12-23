@@ -140,8 +140,8 @@ family notices come last because a notice names URLs that must already answer.
      as well. (filler_mob, 2026-11-13: the `.git` folder had no commit.)
    - **Transient index lock.** Right after `git add -A` on a Windows checkout, `git commit` can fail once with
      `Unable to create .git/index.lock: File exists`; a second later the lock was gone and the same commit succeeded
-     (filler_mob, 2026-11-13). Look at the lock first: its age, and whether a git process is alive (`Get-Process git` in the
-     PowerShell tool). Retry once. Never delete the lock blindly, because a live process may own it.
+     (filler_mob, 2026-11-13). Look at the lock first: its age, and whether a git process is alive (`filedo query processes --name git.exe --json` in the
+     PowerShell tool; native fallback when FileDO is absent: `Get-Process git`). Retry once. Never delete the lock blindly, because a live process may own it.
 5. `gh repo create <owner>/<Name> --public --description "<category-first description>" --source . --remote origin`, then
    `git push -u origin main`. **`--homepage "https://<owner>.github.io/<Name>/"` only when the landing already answers
    200** (the Pages site root answers 404 until a landing exists, section 2); otherwise leave the homepage empty and set it
