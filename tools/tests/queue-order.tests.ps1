@@ -109,11 +109,11 @@ Test-Case 'one list: blockers first, then ready rows by project, waiting rows la
         [pscustomobject]@{ key = 'b:1'; repo = 'b'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 0; blocked = $false })
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{}
     Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:1 b a:1 a:2') "project order is $(Get-OrderKeys $rows $r)"
-    # A pinned row stays first: its own blocker is not moved above it (its wait is the lift's), and is counted.
+    # A pinned row takes its own blocker with it, directly above (TASK-FLOW 0.84 section 59 item B).
     $rows = New-Rows @('a:1', 'b:1', 'c:9!')
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'c:9' = @('b:1') }
-    Assert-That ((Get-OrderKeys $rows $r) -ceq 'c:9 b:1 a:1') "pinned order is $(Get-OrderKeys $rows $r)"
-    Assert-That ($r.violations -eq 1) "pinned violations $($r.violations)"
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:1 c:9 a:1') "pinned order is $(Get-OrderKeys $rows $r)"
+    Assert-That ($r.violations -eq 0) "pinned violations $($r.violations)"
 }
 
 Test-Case 'arranging an arranged order changes nothing; a release that holds another project goes up after its fixes' {

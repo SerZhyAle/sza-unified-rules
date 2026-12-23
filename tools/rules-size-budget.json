@@ -43,7 +43,7 @@
     {"file":"skills/spec-all/SKILL.md","bytes":12806,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/spec-draft/SKILL.md","bytes":15155,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
     {"file":"skills/spec-next/SKILL.md","bytes":3835,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
-    {"file":"skills/spec-quiz/SKILL.md","bytes":22212,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
+    {"file":"skills/spec-quiz/SKILL.md","bytes":22671,"date":"2026-12-23","reason":"CANONR-0723: a sitting never builds a ticket, itself or by a subagent"},
     {"file":"skills/spec-to-audit/SKILL.md","bytes":15377,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
     {"file":"skills/sq/SKILL.md","bytes":583,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/store-publish/SKILL.md","bytes":24613,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},

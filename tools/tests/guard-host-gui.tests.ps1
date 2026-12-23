@@ -12,7 +12,7 @@
          observed FILEDO-0776 run-selftests.ps1 and generic temp/verify.ps1 shapes), while allowing harmless
          non-GUI temp scripts and checked-in tools/tests/ suites.
       4. Allows windows-stage.ps1 delegations, read-only/search/VCS commands, normal build.ps1 without -SelfTest,
-         heredoc mentions, malformed/empty JSON (fail-open), and explicit SZA_ALLOW_HOST_GUI=1 / SZA_HOOKS_OFF=1.
+         heredoc mentions, console python self-tests, malformed/empty JSON (fail-open), and explicit SZA_ALLOW_HOST_GUI=1 / SZA_HOOKS_OFF=1.
 
     Exit codes: 0 all passed; 1 assertion failed.
 #>
@@ -175,6 +175,32 @@ try {
             Assert-That ($r.code -eq 0 -and -not $r.err) "SZA_HOOKS_OFF=1: $($r.code) $($r.err)"
         }
         finally { $env:SZA_HOOKS_OFF = $null }
+    }
+    Run-Case '8 console python self-test is allowed; GUI or unreadable python self-test is refused' {
+        $soak = Join-Path $scratch 'soak'
+        New-Item -ItemType Directory -Path $soak -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $soak 'run_soak.py'), "# no tkinter here`nimport ctypes`nprint('ok')`n")
+        [IO.File]::WriteAllText((Join-Path $soak 'gui.py'), "import tkinter`n")
+
+        foreach ($cmd in @(
+            'py -3 soak/run_soak.py --self-test > log 2>&1',
+            'python soak/run_soak.py --self-test && git status',
+            'cd soak && py -3 run_soak.py --self-test'
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"
+        }
+        foreach ($cmd in @(
+            'py -3 soak/gui.py --self-test',
+            'py -3 soak/missing.py --self-test',
+            'py -3 -m app --self-test',
+            'py -3 -c "run()" soak/run_soak.py --self-test',
+            'cd elsewhere && py -3 soak/run_soak.py --self-test',
+            'py -3 soak/run_soak.py --self-test && .\FileDo.exe --selftest'
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code)"
+        }
     }
 }
 finally {

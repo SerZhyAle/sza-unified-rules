@@ -177,9 +177,19 @@ function Resolve-SpecBlockers {
     }
 }
 
+function Get-SpecNotBefore {
+    # The first day a ticket may be worked: its own line 'Not before: YYYY-MM-DD' (TASK-FLOW 0.83 section 58), '' when
+    # it has none. Only a line of that form counts: the free-text 'on or after <date>' of an owner act
+    # (portfolio/lib/owner-act-class.ps1) is prose in a spec body and would hold tickets that merely mention a date.
+    param([AllowNull()][AllowEmptyString()][string] $SpecText)
+    $m = [regex]::Match([string]$SpecText, '(?m)^(?:\*\*)?Not before:(?:\*\*)?[ \t]*(\d{4}-\d\d-\d\d)\b')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
+}
+
 function Get-SpecAutoSkip {
     # The verdict. AutoSkip is $null (offer it) or one of: tier-5-epic, owner-gate, blocker-not-verified,
-    # blocker-unresolvable, blocker-cross-repo, stage-release-prep, stage-after-release - never research-heavy (see the note at the end). AutoSkipReason is the
+    # blocker-unresolvable, blocker-cross-repo, not-before, stage-release-prep, stage-after-release - never research-heavy (see the note at the end). AutoSkipReason is the
     # human-readable detail. The other fields are the inputs the verdict was reached from, returned so preview.ps1
     # prints exactly what was judged: Frontmatter, Tier, DependsOn, QualifiedBlockers, OwnerGate.
     #
@@ -259,6 +269,15 @@ function Get-SpecAutoSkip {
         elseif ($qualifiedBlockers.Count -gt 0 -and $env:SZA_PQ_PICKER -cne '1') {
             $autoSkip = 'blocker-cross-repo'
             $autoSkipReason = 'Depends on cross-repo ' + ($qualifiedBlockers -join ', ')
+        }
+    }
+    if (-not $autoSkip) {
+        # A dated ticket is not offered before its day, so no pass is spent on it and nothing raises its grade.
+        $notBefore = Get-SpecNotBefore -SpecText $SpecText
+        $today = (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        if ($notBefore -and [string]::CompareOrdinal($notBefore, $today) -gt 0) {
+            $autoSkip = 'not-before'
+            $autoSkipReason = "Not before $notBefore"
         }
     }
     if (-not $autoSkip -and $null -ne $ReleasePrepState) {

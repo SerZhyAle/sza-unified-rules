@@ -12,6 +12,7 @@
      6. A local Implemented or Archived blocker releases its dependents, old accept lines and at: fields being inert;
         an Implemented blocker with an unfinished tactical plan still holds (TASK-FLOW 0.54).
      7. The qualified resolver releases on Implemented with no line in the waiting spec and holds on an unfinished one.
+     8. A 'Not before: YYYY-MM-DD' line holds a ticket until that day; a past day or today releases it.
     Throwaway projects built by hand and four child processes started together; no real repository, registry, queue file
     or lease is touched, and no environment variable of this process is changed. -KeepScratch leaves the folder. #>
 [CmdletBinding()]
@@ -113,12 +114,19 @@ try {
         if ($id -ne 'S0003') { Add-Content $path "**Accepts Implemented:** other:S0010, $blocker" }
     }
 
+    $dated = New-Project 'dated' @(
+        [pscustomobject]@{ id = 'S0001'; status = 'Draft' }, [pscustomobject]@{ id = 'S0002'; status = 'Draft' },
+        [pscustomobject]@{ id = 'S0003'; status = 'Draft' })
+    $days = @{ S0001 = '2099-01-01'; S0002 = '2020-01-01'; S0003 = (Get-Date -Format 'yyyy-MM-dd') }
+    foreach ($id in $days.Keys) { Add-Content (Join-Path $dated "PLAN/${id}_draft.md") "**Not before:** $($days[$id])" }
+
     # One wave keeps the suite inside the five-second line.
     $wave = [ordered]@{
         attended = Start-Tool $mixed $preflight @('-NoDrift', '-Format', 'json')
         picker   = Start-Tool $mixed $preflight @('-NoDrift', '-Format', 'json') '1'
         finished = Start-Tool $finished $preflight @('-NoDrift', '-Format', 'json')
         named    = Start-Tool $named $preamble @('-Id', 'S0001', '-Reason', 'picker-eligibility')
+        dated    = Start-Tool $dated $preflight @('-NoDrift', '-Format', 'json') '1'
         dependencies = Start-Tool $dependencies $preflight @('-NoDrift', '-Format', 'json') '1'
     }
     $got = [ordered]@{}
@@ -159,6 +167,12 @@ try {
         $held = @($p.auto_skipped | Where-Object reason -eq 'blocker-not-verified' | ForEach-Object { $_.id } | Sort-Object)
         Assert-That (($held -join ',') -ceq 'S0009') "expected only the unfinished plan to hold; held $($held -join ',')"
         Assert-That ($p.selected.id -ceq 'S0002') "expected to select the first released dependent; selected $($p.selected.id)"
+    }
+    Test-Case 'a Not before day in the future holds the ticket; a past day or today does not' {
+        $p = Read-Payload $got.dated
+        $held = @($p.auto_skipped | Where-Object reason -eq 'not-before' | ForEach-Object { $_.id })
+        Assert-That (($held -join ',') -ceq 'S0001') "expected only S0001 to be held; held '$($held -join ',')'"
+        Assert-That ($p.selected.id -ceq 'S0002') "expected S0002; selected $($p.selected.id)"
     }
     Test-Case 'in-process rank matches the child verdict and observes the next repository and ledger edit' {
         . (Join-Path $harness 'portfolio/lib/picker.ps1')

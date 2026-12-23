@@ -116,6 +116,7 @@ went unprotected. Now [`hooks/`](hooks/README.md) carries them:
 | `session-start` | `SessionStart` | injects | the hard invariants (adopting repos only) |
 | `guard-bash` | `PreToolUse` Bash | refuses | five things Bash on Windows cannot run - a `find` that is disk-wide or unbounded outside the project, a `.ps1` or a `Verb-Noun` cmdlet in command-head position, an interpreter that resolves nowhere, the `& { .. }` idiom - plus the slash argument MSYS corrupts silently and a heredoc body over 15 lines |
 | `guard-fire-and-forget` | `PreToolUse` Bash | refuses | backgrounding a gate, a closure facade or a catalog mutator - a verdict nobody waits for |
+| `guard-agent-model` | `PreToolUse` Agent, Workflow | refuses, warns | a subagent that would build a ticket on Opus or Fable; warns on any other spawn that inherits one |
 | `guard-uncapped-read` | `PreToolUse` Read | rewrites | an uncapped read of a file over 500 lines: windowed, with a notice saying so |
 | `on-user-prompt` | `UserPromptSubmit` | warns, nudges | context past 250k/400k; a micro-task reaching for the full pipeline |
 

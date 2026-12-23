@@ -65,7 +65,7 @@
 #       (source import) or queue.row (kind unregistered), then Repair-PqTicketFileRefs for the same repositories, each
 #       rewrite recorded as ticket.relinked or queue.row (kind unrelinked), then Sync-PqQueueFile from
 #       Get-PqQueueSources under the machine-wide sync lock; the result carries registered and relinked. Under the
-#       registry's queueOrder list a sync that added a row then arranges the file by dependency (TASK-FLOW 0.68 section 44
+#       registry's queueOrder list a sync that added a row, or parked one as BlockByOtherTask (0.84), then arranges the file by dependency (TASK-FLOW 0.68 section 44
 #       item D, Invoke-PqSyncArrange) and the result carries arranged.
 #   Sync-PqQueueFile -Path -Sources <IDictionary> [-Log] [-BeforeRename <sb>]
 #       keeps the file the way a repository's plan tool keeps its RELEASE_QUEUE.md: a <repo>:<id> row whose ticket is
@@ -1060,7 +1060,7 @@ function Sync-PqRegisteredQueues {
             $result.unreadable = $unreadable
             $result.registered = $registered.ToArray()
             $result.relinked = $relinked.ToArray()
-            if ($result.ok -and [int]$result.added -gt 0 -and [string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list') {
+            if ($result.ok -and ([int]$result.added -gt 0 -or [int]$result.parked -gt 0) -and [string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list') {
                 $result.arranged = Invoke-PqSyncArrange -Path $Path -Registry $Registry -Log:$Log
             }
             if ($result.ok -or $result.error -cne 'QueueChangedOnDisk') { return $result }
@@ -1115,7 +1115,7 @@ function Format-PqQueueTicketLine([string]$Repo, $Row, [string]$Comment) {
 
 function Sync-PqQueueFile {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][Collections.IDictionary]$Sources, [switch]$Log, [scriptblock]$BeforeRename)
-    $stats = @{ added = 0; updated = 0; removed = 0 }
+    $stats = @{ added = 0; updated = 0; removed = 0; parked = 0 }
     $queued = [ordered]@{}
     foreach ($k in $Sources.Keys) {
         if ($null -eq $Sources[$k]) { continue }
@@ -1141,7 +1141,11 @@ function Sync-PqQueueFile {
             $at = $lines[$i].IndexOf('#')
             $comment = if ($at -ge 0) { Compress-PqQueueComment $lines[$i].Substring($at).TrimEnd() } else { $null }
             $new = Format-PqQueueTicketLine $p.repo $map[$p.id] $comment
-            if ($new -cne $lines[$i]) { $lines[$i] = $new; $stats.updated++; $changed = $true }
+            if ($new -cne $lines[$i]) {
+                # A row that has just started to wait: its blockers may stand below it (TASK-FLOW 0.84 section 59 item C).
+                if (($new -split '#', 2)[0] -cmatch '\sBlockByOtherTask\b' -and ($lines[$i] -split '#', 2)[0] -cnotmatch '\sBlockByOtherTask\b') { $stats.parked++ }
+                $lines[$i] = $new; $stats.updated++; $changed = $true
+            }
         }
         # The last active row of every repository in the reader's order (package, then line), and the end of the active part.
         $last = @{}
@@ -1181,7 +1185,7 @@ function Sync-PqQueueFile {
         foreach ($x in @($inserts | Sort-Object -Property @{ Expression = { $_.at }; Descending = $true })) { $lines.InsertRange($x.at, $x.lines) }
         return $changed
     }
-    $r.added = $stats.added; $r.updated = $stats.updated; $r.removed = $stats.removed
+    $r.added = $stats.added; $r.updated = $stats.updated; $r.removed = $stats.removed; $r.parked = $stats.parked
     return $r
 }
 

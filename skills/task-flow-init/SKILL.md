@@ -111,9 +111,9 @@ pwsh -NoProfile -File "<root>/tools/harness/spec_catalog/capture-draft.ps1" -Slu
   say which ticket it was; `-AllowClosedDuplicate` only when the owner says the old defect really came back.
 - Each call creates the row **and** the spec file. A row without its file is a malformed ticket; if the call
   reports that, fix it before creating the next.
-- The plan tool appends a queue row per ticket in creation order and **never reorders**. The order the owner
-  wants is written by moving lines in the queue file (a bare number is a package, `--` is unscheduled);
-  priority only orders what the queue file does not list. Ask the owner for the order; do not infer it.
+- The plan tool appends a queue row per ticket and **never reorders** (split parts aside, TASK-FLOW 0.84). Set the
+  owner's order by moving lines in the queue file (a bare number is a package, `--` is unscheduled);
+  priority only orders unlisted rows. Ask the owner for the order; do not infer it.
 
 ## Step 4 - Rehearse (the gate before any unattended run)
 

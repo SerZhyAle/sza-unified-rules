@@ -410,6 +410,68 @@ function Read-ReleaseReady {
     return ,$lines
 }
 
+# -- The parts of a split ticket (TASK-FLOW 0.84 section 59 item A) ---------------------------------
+
+function Move-SplitPartsAboveParent {
+    # A part of a ticket is one whose ledger `origin` is that ticket and that its Blocker: tokens or Depends-on line
+    # name. While the ticket waits (BlockByOtherTask), parts standing below its row move to directly above it, in their
+    # order and into its package. Nothing else is moved: a release ticket that waits on half the queue keeps the
+    # owner's layout. Changes -Lines in place; returns the number of rows moved.
+    param([Parameter(Mandatory)][AllowEmptyCollection()] $Lines, [Parameter(Mandatory)][hashtable] $ById)
+
+    $field = { param($r, $n) $p = $r.PSObject.Properties[$n]; if ($p) { [string]$p.Value } else { '' } }
+    $partsOf = @{}
+    foreach ($id in $ById.Keys) {
+        $origin = (& $field $ById[$id] 'origin') -replace '^.*:', ''
+        if (-not $origin -or $origin -ceq $id -or -not $ById.ContainsKey($origin)) { continue }
+        if ((& $field $ById[$origin] 'status') -cne 'BlockByOtherTask') { continue }
+        if (-not $partsOf.ContainsKey($origin)) { $partsOf[$origin] = New-Object System.Collections.Generic.HashSet[string] }
+        $null = $partsOf[$origin].Add([string]$id)
+    }
+    if ($partsOf.Count -eq 0) { return 0 }
+
+    . (Join-Path $PSScriptRoot '_blocker-links.ps1')
+    foreach ($parent in @($partsOf.Keys)) {
+        $spec = ''
+        $file = & $field $ById[$parent] 'file'
+        if ($file) {
+            $path = Resolve-SpecPath $file
+            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $spec = [IO.File]::ReadAllText($path) }
+        }
+        $note = & $field $ById[$parent] 'statusNote'
+        $named = @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $parent)
+        # The note's tokens of a local id are read above; a Depends-on or section 10 name is in the same answer.
+        $partsOf[$parent].IntersectWith([string[]]$named)
+    }
+
+    # A part may itself be split: repeat until a whole round moves nothing. origin is a tree, so this ends.
+    $moved = 0
+    for ($round = 0; $round -le $partsOf.Count; $round++) {
+        $movedNow = 0
+        foreach ($parent in @($partsOf.Keys | Sort-Object)) {
+            $at = -1
+            for ($i = 0; $i -lt $Lines.Count; $i++) {
+                if ($Lines[$i].Kind -eq 'ticket' -and $Lines[$i].Id -ceq $parent) { $at = $i; break }
+            }
+            if ($at -lt 0) { continue }
+            $below = New-Object System.Collections.Generic.List[object]
+            for ($i = $at + 1; $i -lt $Lines.Count; $i++) {
+                if ($Lines[$i].Kind -eq 'ticket' -and $partsOf[$parent].Contains([string]$Lines[$i].Id)) { $below.Add($Lines[$i]) }
+            }
+            foreach ($row in $below) {
+                $null = $Lines.Remove($row)
+                $row.Release = $Lines[$at].Release
+                $Lines.Insert($at, $row)
+                $at++
+                $movedNow++
+            }
+        }
+        $moved += $movedNow
+        if ($movedNow -eq 0) { break }
+    }
+    return $moved
+}
+
 # -- The reconciliation every ledger write runs (Write-Catalog) -------------------------------------
 
 function Update-ReleasePlan {
@@ -417,7 +479,8 @@ function Update-ReleasePlan {
     # journal write and writes nothing itself; Complete-ReleasePlan writes the queue file afterwards.
     #
     # Invariants:
-    #   - never reorders rows and never changes a row's package,
+    #   - never reorders rows and never changes a row's package, except that the parts of a waiting split ticket move
+    #     above it (Move-SplitPartsAboveParent),
     #   - moves the `changed` stamp ONLY when the status actually moved,
     #   - a status change across the ready boundary moves the row to the other side, keeping its place when it can,
     #   - drops a row whose ticket left the active journal (archived or deleted),
@@ -484,6 +547,7 @@ function Update-ReleasePlan {
     }
 
     Add-ReleaseLines -Target $keptQueue -Additions $toQueue
+    $null = Move-SplitPartsAboveParent -Lines $keptQueue -ById $byId
     Add-ReadyRows -Target $keptReady -Additions $toReady
 
     $kept = Set-PackageFields -ById $byId -Lines $keptReady

@@ -142,8 +142,9 @@ pq order rank                              # back to the project order; the file
   comes after every row. A held, frozen (stopped), disabled or occupied project is passed over with its rows, as before.
   A worker takes the first row it may work whose project has a free worker; the registry's `fill` is not read.
 - **The arrangement - one list, not project blocks.** `pq arrange`, `pq order list`, `pq rank`, **Open Portfolio
-  Queue** and a sync that adds a row sort the file into four bands, a blank line between them: rows marked `# pin`
-  (what `pq pin` writes); blockers that wait on nothing, the heaviest first ("frees N"), from every project; tickets
+  Queue**, `pq pin`, and a sync that adds a row or parks one as `BlockByOtherTask` sort the file into four bands, a
+  blank line between them: rows marked `# pin` (what `pq pin` writes) with everything they wait on, each blocker
+  directly above the row that waits (TASK-FLOW 0.84); blockers that wait on nothing, the heaviest first ("frees N"), from every project; tickets
   ready to work, by project rank, a project's release rows after its other ready rows; tickets that wait (an unreleased
   blocker, or `BlockQuestions` / `BlockExternal`), by project rank. Never a ticket above one it waits on; equal rows
   keep your order, so arranging an arranged file changes nothing; a dependency cycle is left as found and named, and

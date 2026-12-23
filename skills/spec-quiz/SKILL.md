@@ -190,6 +190,8 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   `Approved`, or `Tactical`: a headless `pq` worker has no browser or device and will bounce the ticket back to
   `BlockQuestions`. When the sitting cannot execute the action (no browser, no device, missing console session),
   leave the `DO:` unmarked and keep the ticket in `BlockQuestions` with the note narrowed to that `DO:`.
+  A `DO:` is never a code change: work that needs source edits, a build or a test of the ticket is not executed in
+  the sitting and not handed to a subagent - write that under the line, mark it ` - dropped`, and leave it to `pq`.
 - **After each round**, check the chosen options against the owner's standing rules (the project's `CLAUDE.md`
   "Owner decisions", the canon's hard invariants). Where one contradicts the choice, show the collision once with
   both outcomes and let the owner pick.
@@ -253,6 +255,8 @@ that lifting a hold is the owner's call.
   (S0039); this skill lists them on request and changes one only on the owner's word.
 - Move a ticket that is not in `BlockQuestions`, or move one more than a single level.
 - Write code, run a build or a test, commit, push, start `pq`, lift a hold, or register a project.
+- Build, fix, verify or audit a ticket, itself or through a subagent; a `DO:` act (browser, console, desk, device)
+  is none of these. A subagent never builds a ticket on Opus ([AI_USAGE.md](../../rules/AI_USAGE.md) section 3).
 - Edit `spec-catalog.jsonl`, the queue files, or another project's files outside the tickets it was asked about and
   the tickets a shared item names.
 - Continue into the restored ticket's pipeline: that is a separate, explicit request.

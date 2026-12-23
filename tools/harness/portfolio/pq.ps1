@@ -394,6 +394,8 @@ function Invoke-PqQueueWriter([string]$Which) {
         Write-PqError $r.error $message
         return 2
     }
+    # TASK-FLOW 0.84 section 59 item C: a pin takes what the ticket waits on with it, so the file is arranged now.
+    if ($Which -ceq 'pin' -and (Get-PqQueueOrder $read.registry) -ceq 'list') { $null = Invoke-PqSyncArrange -Path $qp -Registry $read.registry -Log }
     if ($r.error -ceq 'NotHeld') { "$Target is not held" }
     elseif ($r.changed) {
         if ($Which -ceq 'hold' -and $null -ne $tq -and $null -eq $tq.id) {

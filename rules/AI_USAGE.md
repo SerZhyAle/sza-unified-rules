@@ -182,7 +182,10 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
   session's default, which is the most expensive tier. The remedy is therefore not "pin the agent" but
   "name the tier at the call site, or route through a purpose-defined agent that already pins one".
   Mechanical work - search, lookup, doc reading, running a gate and reporting its verdict - names a light
-  tier; the expensive tier is for deep design and for writing code. And give every project-defined agent
+  tier; the expensive tier is for deep design. **Never build a ticket with a subagent on Opus** (owner order
+  2026-12-23): leave the ticket to the `pq` robots, or name `model: sonnet` in the call, whatever the agent type -
+  the call's model wins over a definition's pin. Four unpinned spawns of one attended session took an estimated
+  15% of that day's Claude spend. The robots' own strong routes are not touched by this; `guard-agent-model` refuses such a spawn. And give every project-defined agent
   an explicit pin, for the same reason a script lists its exit codes: the default is invisible, and
   nobody audits an invisible default. **No saving is claimed.** What is measured, on one machine's mined
   telemetry over 2026-08-03..2026-08-17 (1 150 sessions, ~54 700 requests): the unpinnable built-in was

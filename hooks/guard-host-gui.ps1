@@ -18,6 +18,7 @@ What it refuses:
      path call runs it; a path named as an argument of another command (cp, rm, python) is allowed.
 
 What it allows (load-bearing):
+  - A console self-test: python running a readable .py file that names no GUI toolkit (CANONR-0722).
   - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host).
   - Read-only / search / VCS / formatting commands (`git`, `rg`, `grep`, `echo`, `cat`, etc.).
   - Checked-in test suites under `tools/tests/` or `hooks/tests/` and normal builds without `-SelfTest`.
@@ -131,8 +132,30 @@ $reWindowShow = '(?i)(?:New-Object\s+[''"]?(?:System\.Windows\.Forms\.(?:Form|Ap
 $reSelfTestCall = '(?i)(?:\[[^\]]*SelfTest[^\]]*\]::\w+\s*\(|\bSelfTest[A-Za-z0-9_]*\.(?:Run|Execute|Main)\s*\(|GetType\s*\(\s*[''"][^''"]*SelfTest[^''"]*[''"]\s*\))'
 $reScriptGuiBody = '(?i)(?:PresentationFramework|PresentationCore|System\.Windows\.Forms|\.\s*ShowDialog\s*\(|Application\]::Run\s*\(|MessageBox\]::Show\s*\(|\[[^\]]*SelfTest[^\]]*\]::\w+\s*\(|\bSelfTest[A-Za-z0-9_]*\.(?:Run|Execute|Main)\s*\(|GetType\s*\(\s*[''"][^''"]*SelfTest[^''"]*[''"]\s*\)|(?:^|[\s"''])(?:--self-?test|-selftest)(?=$|[\s"'']))'
 
+$rePythonGuiBody = '(?i)(?:\b(?:tkinter|turtle|customtkinter|PyQt\d|PySide\d|wx|pygame|kivy|flet|webview|pyautogui|pywinauto|win32gui|win32ui|clr)\b|\buser32\b|PresentationFramework|System\.Windows)'
+
+# A console self-test: python runs a readable .py file that names no GUI toolkit (CANONR-0722). Anything
+# else (-c, -m, a missing or oversized file, a flag before the script) stays refused.
+function Test-ConsolePythonSelfTest([string]$segment, [string]$dir) {
+    $m = [regex]::Match($segment, '(?i)^(?:[^\s"'']*[\\/])?(?:py|python(?:\d+(?:\.\d+)?)?)(?:\.exe)?(?:\s+-(?:\d+(?:\.\d+)?|[uBIEsOq]+|[XW]\s+[^\s"'']+))*\s+(?:"([^"]+\.py)"|''([^'']+\.py)''|([^\s"''-][^\s"'']*\.py))(?=\s|$)')
+    if (-not $m.Success) { return $false }
+    if ($segment.Substring(0, $m.Length) -match $reSelfTestFlag) { return $false }
+    try {
+        $path = ConvertFrom-MsysPath (@($m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value | Where-Object { $_ })[0])
+        if (-not [IO.Path]::IsPathRooted($path)) {
+            if (-not $dir) { return $false }
+            $path = [IO.Path]::GetFullPath($path, (ConvertFrom-MsysPath $dir))
+        }
+        if (-not [IO.File]::Exists($path) -or [IO.FileInfo]::new($path).Length -gt 524288) { return $false }
+        $body = [regex]::Replace([IO.File]::ReadAllText($path), '(?m)^\s*#.*$', '')
+        return ($body -notmatch $rePythonGuiBody)
+    }
+    catch { return $false }
+}
+
 $stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
 
+$runDir = $cwd
 foreach ($seg in (Split-UnquotedSegments $scanned)) {
     if ([string]::IsNullOrWhiteSpace($seg)) { continue }
     $s = $seg.Trim().TrimStart('(', '{', ' ')
@@ -151,13 +174,29 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
     if ($head -eq '') { continue }
 
     $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
+
+    # Follow a directory change so a later relative script path is read from where it will run.
+    if ($leaf -in @('cd', 'pushd', 'set-location', 'sl')) {
+        $target = [regex]::Match($s, '^\S+\s+(?:/d\s+|-(?:Literal)?Path\s+)?(?:"([^"]+)"|''([^'']+)''|([^\s"''-]\S*))\s*$')
+        $next = ''
+        if ($target.Success) {
+            try {
+                $next = ConvertFrom-MsysPath (@($target.Groups[1].Value, $target.Groups[2].Value, $target.Groups[3].Value | Where-Object { $_ })[0])
+                if (-not [IO.Path]::IsPathRooted($next)) { $next = if ($runDir) { [IO.Path]::GetFullPath($next, (ConvertFrom-MsysPath $runDir)) } else { '' } }
+            }
+            catch { $next = '' }
+        }
+        $runDir = $next
+        continue
+    }
+
     if ($readOnlyHeads -contains $leaf) { continue }
 
     # Delegating through windows-stage.ps1 executes on STAGING/STAGING2, never on the host desktop.
     if ($s -match '(?i)(?:^|[\s"''])[^\s"'']*windows-stage\.ps1(?:[\s"'']|$)') { continue }
 
     # Check 1: direct --selftest / -SelfTest / /selftest flag on the host.
-    if ($s -match $reSelfTestFlag) {
+    if ($s -match $reSelfTestFlag -and -not (Test-ConsolePythonSelfTest ($tokens[$i..($tokens.Count - 1)] -join ' ') $runDir)) {
         Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running GUI --selftest / -SelfTest directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
     }
 

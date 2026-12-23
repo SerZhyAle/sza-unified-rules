@@ -14,7 +14,7 @@
 #       and 52). A former id resolves to its row through the ticket's spec file. blocked: the keys with any unreleased
 #       blocker (a row or not) and those in BlockQuestions or BlockExternal.
 #   Get-PqDependencyOrder -Rows <@{ key; repo; kind; pinned; release; [repoOrder]; [blocked] }[] in reader order> -Edges
-#       pure: @{ order = int[] (indexes into -Rows); bands = int[] (per order place); weights = @{ key -> n };
+#       pure (a pin passes to the pinned row's blockers, 0.84): @{ order = int[] (indexes into -Rows); bands = int[] (per order place); weights = @{ key -> n };
 #       cycles = string[]; violations = n }. Item D, one list across projects: band 0 pinned rows in their order; band 1
 #       blockers that wait on nothing, the heavier first, then by project (repoOrder); band 2 ready rows by project,
 #       inside one the release rows (after the project's ready rows) and then the head rows last; band 3 waiting rows by
@@ -227,18 +227,27 @@ function Get-PqDependencyOrder {
     # Weight: how many rows a row holds back, directly or through others (the result's weights, the rows a row frees).
     $weight = Get-PqReachCounts $n $holdsOf
 
+    # TASK-FLOW 0.84 section 59 item B: a pin passes to every row a pinned row waits on, directly or through others.
+    $isPinned = [bool[]]::new($n)
+    $todo = [Collections.Generic.Queue[int]]::new()
+    for ($i = 0; $i -lt $n; $i++) {
+        if ([string]$Rows[$i].kind -ceq 'ticket' -and [bool](Get-PqOrderRowField $Rows[$i] 'pinned' $false)) { $isPinned[$i] = $true; $todo.Enqueue($i) }
+    }
+    $pinRoots = [int[]]$todo.ToArray()
+    while ($todo.Count -gt 0) {
+        foreach ($b in $blockersOf[$todo.Dequeue()]) { if (-not $isPinned[$b]) { $isPinned[$b] = $true; $todo.Enqueue($b) } }
+    }
+
     # Item D: the band of each row - 0 pinned, 1 a blocker that waits on nothing, 2 a row ready to work, 3 a waiting row
     # (an unreleased blocker among the rows, or one the caller names in `blocked`: a blocker that is no row,
     # BlockQuestions, BlockExternal) - and its key inside the band: blockers the heavier first, then by project; ready
     # and waiting rows by project, inside one project the release rows last and the head rows after them; ties in the
     # current order.
-    $isPinned = [bool[]]::new($n)
     $band = [int[]]::new($n)
     $keyOf = [object[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
         $row = $Rows[$i]
         $isTicket = ([string]$row.kind -ceq 'ticket')
-        $isPinned[$i] = ($isTicket -and [bool](Get-PqOrderRowField $row 'pinned' $false))
         $repoOrd = [long](Get-PqOrderRowField $row 'repoOrder' 0)
         $sub = if (-not $isTicket) { 2 } elseif ([bool](Get-PqOrderRowField $row 'release' $false)) { 1 } else { 0 }
         $waits = ($isTicket -and ($blockersOf[$i].Count -gt 0 -or [bool](Get-PqOrderRowField $row 'blocked' $false)))
@@ -273,7 +282,7 @@ function Get-PqDependencyOrder {
         }
     }
 
-    # Kahn: pinned rows first in their order; then always the least key among the rows whose blockers are placed. The
+    # Kahn: pinned rows first, each directly after what it waits on and otherwise in their order; then always the least key among the rows whose blockers are placed. The
     # current order breaks ties, so a placed order is its own result: arranging an arranged file changes nothing.
     $left = [int[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
@@ -282,7 +291,19 @@ function Get-PqDependencyOrder {
     }
     $placed = [bool[]]::new($n)
     $seq = [Collections.Generic.List[int]]::new()
-    for ($i = 0; $i -lt $n; $i++) { if ($isPinned[$i]) { $seq.Add($i); $placed[$i] = $true } }
+    # The pinned band, depth first from the pinned rows in their order: a row's blockers go right before it. Edges inside
+    # a cycle are gone, so the walk ends; an arranged band is already in this order and comes back unchanged.
+    $walk = [Collections.Generic.Stack[int]]::new()
+    foreach ($root in $pinRoots) {
+        $walk.Push($root)
+        while ($walk.Count -gt 0) {
+            $v = $walk.Peek()
+            if ($placed[$v]) { $null = $walk.Pop(); continue }
+            $open = @($blockersOf[$v] | Where-Object { -not $placed[$_] } | Sort-Object -Descending)
+            if ($open.Count -eq 0) { $null = $walk.Pop(); $placed[$v] = $true; $seq.Add($v); continue }
+            foreach ($b in $open) { $walk.Push($b) }
+        }
+    }
     while ($seq.Count -lt $n) {
         $pick = -1; $loose = -1
         for ($i = 0; $i -lt $n; $i++) {

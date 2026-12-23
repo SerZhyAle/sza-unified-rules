@@ -352,7 +352,7 @@ $rankedLive = New-Object System.Collections.Generic.List[object]
 foreach ($r in $ranked) {
     if ($skipCache.Contains($r.id)) {
         $cachedReason = [string]$skipCache[$r.id].reason
-        if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'stage-*') {
+        if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'not-before*' -or $cachedReason -like 'stage-*') {
             $skipCacheOverriddenIds += $r.id
         }
         else {

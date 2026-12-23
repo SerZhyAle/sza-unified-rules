@@ -174,7 +174,7 @@ function Invoke-SpecNextRankProjection {
         $rid = [string]$r.id
         if ($skipCache.Contains($rid)) {
             $cachedReason = [string]$skipCache[$rid].reason
-            if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'stage-*') {
+            if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'not-before*' -or $cachedReason -like 'stage-*') {
                 $skipCacheOverriddenIds.Add($rid)
             } else {
                 $skipCachedIds.Add($rid)
