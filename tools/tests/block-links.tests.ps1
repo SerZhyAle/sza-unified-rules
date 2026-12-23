@@ -17,6 +17,8 @@
       6. The fixed `**Depends on:**` reader stops at the end of its line and does not read a following bullet list.
       7. An unchanged local blocker keeps its dependent parked through a sweep; an explicit check
          honors Implemented opt-in, and a later blocker move clears the park status and releases the dependent.
+      8. A blocker that releases nothing reads none of its 50 waiting tickets and answers in under 5 seconds.
+      9. A releasing move frees every waiting ticket of another repository in one pass, each to its own `was`.
 
     Spawns about ten pwsh processes.
     -KeepScratch leaves the repositories for inspection.
@@ -172,6 +174,32 @@ $l = "**Depends on:**`n`n- S0291 one`n- S0292 two`n`n**Blocks:** S0240`n"
         $file = Get-ChildItem -LiteralPath $root -Recurse -Filter 'S0001_t.md' | Select-Object -First 1
         $spec = [IO.File]::ReadAllText($file.FullName)
         Assert-That ($spec -match '\| released: [\d-]+ -> Draft') $spec
+    }
+
+    Run-Case 'a blocker that releases nothing answers once for 50 waiting tickets, under 5 seconds' {
+        $root = Join-Path $scratch 'many'
+        $lines = (1..50 | ForEach-Object { "- Blocks: rb:S$($_ + 1000) | was: Draft | since: 2026-12-23" }) -join "`n"
+        New-Repo $root @(@{ id = 'S0001'; status = 'In Progress'; extra = "`n## Blocked tickets`n`n$lines`n" })
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-In $root $links @('-Release', '-Id', 'S0001')
+        $timer.Stop()
+        Assert-That ($r.code -eq 0 -and $r.output -match 'left blocked: 50\.') $r.output
+        Assert-That (@($r.output -split '\r?\n').Count -eq 1) $r.output
+        Assert-That ($timer.Elapsed.TotalSeconds -lt 5) "took $($timer.Elapsed.TotalSeconds) s"
+    }
+
+    Run-Case 'a releasing move frees both waiting tickets of another repository, each to its was' {
+        New-Repo $repoA @(@{ id = 'S0001'; status = 'Draft' })
+        New-Repo $repoB @(@{ id = 'S0002'; status = 'Draft' }, @{ id = 'S0003'; status = 'Tactical' })
+        foreach ($id in 'S0002', 'S0003') {
+            $r = Invoke-In $repoB $update @('-Id', $id, '-Status', 'BlockByOtherTask', '-StatusNote', 'Blocker: ra:S0001')
+            Assert-That ($r.code -eq 0) $r.output
+        }
+        $r = Invoke-In $repoA $update @('-Id', 'S0001', '-Status', 'Archived', '-StatusNote', 'not needed: fixture')
+        Assert-That ($r.code -eq 0) $r.output
+        Assert-That ((Get-Status $repoB 'S0002') -ceq 'Draft' -and (Get-Status $repoB 'S0003') -ceq 'Tactical') $r.output
+        $spec = [IO.File]::ReadAllText((Get-ChildItem -LiteralPath $repoA -Recurse -Filter 'S0001_t.md' | Select-Object -First 1).FullName)
+        Assert-That (([regex]::Matches($spec, '\| released: ')).Count -eq 2) $spec
     }
 }
 finally {

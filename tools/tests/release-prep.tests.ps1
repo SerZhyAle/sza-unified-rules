@@ -8,7 +8,8 @@
       1. release-prep ticket: held when state missing, offered when open, held again when closed, skip-cache override.
       2. after-release ticket: offered before window-freeze (closed, runs, fixes), held in window-freeze/docs/gate,
          offered again when closed directly and after lift (which strips **Stage:** after-release only).
-      3. Another project in the sandbox registry is unaffected; body prose **Stage:** does not hold an ordinary ticket.
+      3. Another project in the sandbox registry is unaffected; body prose **Stage:** does not hold an ordinary ticket;
+         a spec file with CRLF line endings (BB0001) is held like an LF one.
       4. Named ticket always runs: spec-preamble (session) and Get-PqNextRank -NamedTicket (pq -Ticket) bypass stage holds.
       5. Missing state -> ordinary work without warning; corrupt JSON / bad phase / non-bool open -> ordinary work with warning.
       6. ship-package.ps1 closes open state on publish (not on -DryRun) and removes after-release headers.
@@ -74,7 +75,9 @@ function New-SandboxRepo([string]$Dir, [string]$Prefix, [object[]]$Tickets, [str
         $file = "PLAN/$($t.id)_$($t.slug).md"
         $stageLine = if ($t.stage) { "**Stage:** $($t.stage)`n" } else { '' }
         $body = if ($t.body) { $t.body } else { "## 0. Owner request`n`nBody.`n" }
-        Write-Utf8 (Join-Path $Dir $file) "# $($t.id)_$($t.slug)`n`n**Status:** $($t.status)`n${stageLine}`n$body"
+        $specText = "# $($t.id)_$($t.slug)`n`n**Status:** $($t.status)`n${stageLine}`n$body"
+        if ($t.crlf) { $specText = $specText.Replace("`n", "`r`n") }
+        Write-Utf8 (Join-Path $Dir $file) $specText
         ([ordered]@{ id = $t.id; name = $t.slug; status = $t.status; priority = $t.pri; file = $file; created = '2026-12-23'; updated = '2026-12-23 00:00' } | ConvertTo-Json -Compress)
     }
     Write-Utf8 (Join-Path $Dir 'PLAN/spec-catalog.jsonl') (($rows -join "`n") + "`n")
@@ -128,7 +131,7 @@ try {
     ) "current-next-release: 2`n`n## 2`n- AA0001`n- AA0002`n- AA0003`n"
 
     $repoB = New-SandboxRepo (Join-Path $scratch 'repo-b') 'BB' @(
-        [pscustomobject]@{ id = 'BB0001'; slug = 'other-rp';   status = 'Draft'; pri = 90; stage = 'release-prep' }
+        [pscustomobject]@{ id = 'BB0001'; slug = 'other-rp';   status = 'Draft'; pri = 90; stage = 'release-prep'; crlf = $true }
         [pscustomobject]@{ id = 'BB0002'; slug = 'other-ar';   status = 'Draft'; pri = 80; stage = 'after-release' }
         [pscustomobject]@{ id = 'BB0003'; slug = 'other-work'; status = 'Draft'; pri = 50; stage = '' }
     )

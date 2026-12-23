@@ -41,6 +41,10 @@ must fix; 2 means the stage does not answer - run `up`, which starts its VM (`vm
 guest left at the sign-in screen. `run` and `setup` start a stage that is off by themselves. Only when `up` fails
 too is the check recorded as not run.
 
+`check` reports the signed-in desktop's real size and DPI, a locked or disconnected session, and an attached viewer
+(Hyper-V enhanced session or RDP). Any of the last three is not ready, and `setup`, `run` and `shot` stop with exit 2:
+close the viewer, then `up` reboots to an active console session.
+
 `setup` sets the screen size and the scale and installs PowerShell 7; add a runtime the product needs with
 `-Package <winget id>` (for example `Microsoft.DotNet.DesktopRuntime.10`). It is safe to repeat.
 

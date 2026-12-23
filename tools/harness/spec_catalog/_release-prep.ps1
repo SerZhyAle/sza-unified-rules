@@ -234,7 +234,7 @@ function Get-SpecStage {
     param([AllowNull()][AllowEmptyString()][string]$SpecText)
     $header = Get-SpecHeaderBlock -SpecText $SpecText
     if (-not $header) { return '' }
-    $m = [regex]::Match($header, '(?m)^\*\*Stage:\*\*[ \t]*([^\r\n]+?)[ \t]*$')
+    $m = [regex]::Match($header, '(?m)^\*\*Stage:\*\*[ \t]*([^\r\n]+?)[ \t]*\r?$')
     if ($m.Success) { return $m.Groups[1].Value.Trim().ToLowerInvariant() }
     $ym = [regex]::Match($header, '(?s)^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)')
     if ($ym.Success) {

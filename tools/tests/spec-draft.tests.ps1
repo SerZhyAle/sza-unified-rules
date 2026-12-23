@@ -130,6 +130,8 @@ try {
         $updateScript = Join-Path $harness 'spec_catalog\update.ps1'
         $update = Invoke-Script $updateScript @('-Id', 'S0001', '-Status', 'In Progress') $repoLife @{ SZA_PROJECT_ROOT = $repoLife }
         Assert-That ($update.code -eq 0 -and (Get-Content $queueFile -Raw) -match 'repo-life:S0001_lifecycle[^\r\n]*In Progress') "status update: $($update.output)"
+        # The closing gate (TASK-FLOW 0.72) refuses a ticket that carries no audit verdict.
+        Add-Content -LiteralPath (Join-Path $repoLife 'PLAN\S0001_lifecycle.md') -Value "`n## Last Audit`n`n- ``pwsh -NoProfile -File fixture.ps1`` exit 0" -Encoding utf8
         $update = Invoke-Script $updateScript @('-Id', 'S0001', '-Status', 'Implemented') $repoLife @{ SZA_PROJECT_ROOT = $repoLife }
         Assert-That ($update.code -eq 0 -and (Get-Content $queueFile -Raw) -notmatch 'repo-life:S0001') "last completion: $($update.output)"
         $update = Invoke-Script $updateScript @('-Id', 'S0001', '-Status', 'Broken') $repoLife @{ SZA_PROJECT_ROOT = $repoLife }
@@ -147,10 +149,12 @@ try {
         Move-Item -LiteralPath $localQueue -Destination "$localQueue.test-backup"
         try {
             $update = Invoke-Script $updateScript @('-Id', 'S0001', '-Status', 'Broken') $repoLife @{ SZA_PROJECT_ROOT = $repoLife }
-            Assert-That ($update.code -eq 0 -and $update.output -match 'portfolio queue not refreshed') "missing local queue was not reported: $($update.output)"
+            Assert-That ($update.code -eq 0 -and $update.output -match 'release queue: no file at') "missing local queue was not reported: $($update.output)"
+            # With no local queue file the projection reads the ledger, so the portfolio row is current.
+            Assert-That ((Get-Content $queueFile -Raw) -match 'repo-life:S0001_lifecycle[^\r\n]*Broken') "ledger projection: $($update.output)"
         } finally { Move-Item -LiteralPath "$localQueue.test-backup" -Destination $localQueue -Force }
         $repair = Invoke-Script (Join-Path $harness 'spec_catalog\release-queue.ps1') @('-Reconcile') $repoLife @{ SZA_PROJECT_ROOT = $repoLife }
-        Assert-That ($repair.code -eq 0 -and (Get-Content $queueFile -Raw) -match 'repo-life:S0001_lifecycle[^\r\n]*Broken') "local repair: $($repair.output)"
+        Assert-That ($repair.code -eq 0 -and (Get-Content $localQueue -Raw) -match 'S0001_lifecycle[^\r\n]*Broken') "local repair: $($repair.output)"
     }
 
     Run-Case '1 words verbatim, ledger and queue rows, exact result line' {
@@ -192,7 +196,7 @@ try {
         $ledgerBefore = Get-LedgerCount $repoA
         $f = Write-Text 'owner5.txt' 'Held project ticket.'
         $r = Invoke-Draft @('-Project', 'repo-a', '-Slug', 'held-one', '-TextFile', $f)
-        Assert-That ($r.code -eq 0 -and $r.last -match 'pq=held-by-queue ') "verdict: $($r.last) | $($r.output)"
+        Assert-That ($r.code -eq 0 -and $r.last -match 'pq=held-by-queue$') "verdict: $($r.last) | $($r.output)"
         Assert-That ($r.stdout -match "NOT dispatched - repo-a sits under 'hold'") "no hold sentence: $($r.stdout)"
         Assert-That ((Get-LedgerCount $repoA) -gt $ledgerBefore) 'the ticket was not captured'
         $f = Write-Text 'owner6.txt' 'Held and pinned.'
@@ -258,7 +262,7 @@ exit 0
         $r = Invoke-Draft @('-Project', $repoWords, '-Slug', 'graded', '-TextFile', $f, '-Complexity', '7 pinned - three gates')
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
         $called = [IO.File]::ReadAllText((Join-Path $utils 'stub-called.txt'))
-        Assert-That ($called -ceq 'hard - three gates (grade 7 pinned)') "stub saw: $called"
+        Assert-That ($called -ceq 'hard - three gates (grade 75 pinned)') "stub saw: $called"
     }
 
     Run-Case '8 refusals exit 2 and create nothing; -WhatIf creates nothing' {
@@ -361,9 +365,9 @@ exit 0
         $f = Write-Text 'owner-16.txt' $tricky
         $shot = Write-Text 'shot16.png' 'png'
         $ledger = Get-LedgerCount $repoNoText
-        foreach ($extra in @($null, @('-Attach', $shot))) {
+        foreach ($extra in @(@(), @('-Attach', $shot))) {
             $r = Invoke-Draft (@('-Project', 'repo-no-text-token', '-Slug', 'tokenless-capture', '-TextFile', $f) + $extra)
-            $with = if ($null -eq $extra) { ' no' } else { ' ' + ($extra -join ' ') }
+            $with = if (-not $extra.Count) { ' no' } else { ' ' + ($extra -join ' ') }
             Assert-That ($r.code -eq 2) "with$with -Attach: expected exit 2, got $($r.code): $($r.output)"
             Assert-That ($r.output -match [regex]::Escape('{{TEXT}}') -and $r.output -match "owner's words would be lost") "no lost-words refusal: $($r.output)"
         }

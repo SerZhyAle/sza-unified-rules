@@ -13,7 +13,9 @@
     exit 2; 8 check is ready at the configured screen and not ready at another; 9 a -Pull outside the work folder is
     refused; 10 setup -Scale reboots only when the applied scale differs, check is not ready at a left-over scale and
     setup puts it back; 11 with `vm` in the config a stage that is off is started and a guest at the sign-in screen is
-    rebooted (SZA_STAGE_HYPERV stubs Hyper-V).
+    rebooted (SZA_STAGE_HYPERV stubs Hyper-V); 12 an attached viewer is not ready and stops setup, run and shot; 13 a
+    locked or disconnected session is named, stops run and shot and is rebooted by up; 14 a healthy shot reports the
+    desktop size and DPI.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -54,7 +56,7 @@ $line = $args -join ' '
 if ($line -match 'shutdown /r') {
     $command = Join-Path $seen 'command.ps1'
     if ((Test-Path -LiteralPath $command) -and (Get-Content -LiteralPath $command -Raw) -match '-Dpi (\d+)') { $control.dpi = [int]$Matches[1] }
-    $control.boot++; $control.session = 1
+    $control.boot++; $control.session = 1; $control.sessionState = ''
     Set-Content -LiteralPath (Join-Path $seen 'control.json') -Value ($control | ConvertTo-Json -Compress)
     exit 0
 }
@@ -62,16 +64,24 @@ function ConvertTo-Fake([string]$Path) { $Path.Replace('C:/SzaStage', $fake) }
 if ($line -match 'New-Item .* -Path (\S+)') { $null = New-Item -ItemType Directory -Force -Path (ConvertTo-Fake $Matches[1]); exit 0 }
 if ($line -match 'Remove-Item .* -LiteralPath (\S+)') { Remove-Item -LiteralPath (ConvertTo-Fake $Matches[1]) -Recurse -Force; exit 0 }
 if ($line -match '-File (\S+)/check\.ps1') {
-    'SZA-STAGE-RESULT {"computer":"STUB","session":' + $control.session + ',"width":' + $control.width + ',"height":1080,"dpi":' + $control.dpi + ',"boot":"' + $control.boot + '","pwsh":true,"freeGB":10}'
+    $desktop = if ($control.sessionState) { '"sessionState":"' + $control.sessionState + '",' } else { '' }
+    if ($control.viewer) { $desktop += '"viewer":true,' }
+    'SZA-STAGE-RESULT {' + $desktop + '"computer":"STUB","session":' + $control.session + ',"width":' + $control.width + ',"height":1080,"dpi":' + $control.dpi + ',"boot":"' + $control.boot + '","pwsh":true,"freeGB":10}'
     exit 0
 }
 if ($line -match '-File (\S+)/driver\.ps1') {
     $job = ConvertTo-Fake $Matches[1]
     Copy-Item -Path (Join-Path $job '*') -Destination $seen -Force
+    $refusal = if ($control.sessionState) { "session-$($control.sessionState)" } elseif ($control.viewer) { 'viewer-attached' }
+    if ($refusal) { 'SZA-STAGE-RESULT {"state":"' + $refusal + '","width":2390,"height":1344,"dpi":168}'; exit 0 }
     if ($control.state -in @('no-session', 'no-pwsh')) { 'SZA-STAGE-RESULT {"state":"' + $control.state + '"}'; exit 0 }
     $out = Join-Path $job 'out'
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $out 'pull/out')
     Set-Content -LiteralPath (Join-Path $out 'log.txt') -Value 'stub log line'
+    if (Test-Path -LiteralPath (Join-Path $job 'shot.ps1')) {
+        Set-Content -LiteralPath (Join-Path $out 'pull/shot.png') -Value 'png'
+        Add-Content -LiteralPath (Join-Path $out 'log.txt') -Value 'shot: 1920x1080 at 100% (dpi 96)'
+    }
     if (-not $control.missing) { Set-Content -LiteralPath (Join-Path $out 'pull/out/result.txt') -Value 'from the stage' }
     [IO.Compression.ZipFile]::CreateFromDirectory($out, (Join-Path $job 'out.zip'))
     $missing = if ($control.missing) { '["out/result.txt"]' } else { '[]' }
@@ -94,8 +104,8 @@ for ($i = 0; $i -lt $paths.Count - 1; $i++) { Copy-Item -LiteralPath $paths[$i] 
 exit 0
 '@
 
-function Set-Control([string]$State = 'done', [int]$Exit = 0, [bool]$Missing = $false, [bool]$Unreachable = $false, [int]$Width = 1920, [int]$Session = 1) {
-    $control = [ordered]@{ state = $State; exit = $Exit; missing = $Missing; unreachable = $Unreachable; width = $Width; session = $Session; dpi = 96; boot = 1 }
+function Set-Control([string]$State = 'done', [int]$Exit = 0, [bool]$Missing = $false, [bool]$Unreachable = $false, [int]$Width = 1920, [int]$Session = 1, [string]$SessionState = '', [bool]$Viewer = $false) {
+    $control = [ordered]@{ state = $State; exit = $Exit; missing = $Missing; unreachable = $Unreachable; width = $Width; session = $Session; sessionState = $SessionState; viewer = $Viewer; dpi = 96; boot = 1 }
     [IO.File]::WriteAllText((Join-Path $seen 'control.json'), ($control | ConvertTo-Json -Compress), $utf8)
     foreach ($name in 'calls.txt', 'command.ps1', 'vm.txt', 'started') { Remove-Item -LiteralPath (Join-Path $seen $name) -ErrorAction SilentlyContinue }
 }
@@ -235,6 +245,36 @@ try {
         $r = Invoke-Tool -Verb up -Arguments @{}
         Assert-That ($r.Code -eq 0 -and $r.Text -like '*session 1*' -and (Get-RebootCount) -eq 1) "sign-in screen: $($r.Code) $($r.Text)"
         Assert-That (-not (Test-Path -LiteralPath (Join-Path $seen 'vm.txt'))) 'a running machine is not powered'
+    }
+    Run-Case '12. an attached viewer is not ready and stops setup, run and shot' {
+        Set-Control -Viewer $true
+        $r = Invoke-Tool -Verb check -Arguments @{}
+        Assert-That ($r.Code -eq 1 -and $r.Text -like '*viewer attached*' -and $r.Text -like '*1920x1080 at 100%*') "check: $($r.Code) $($r.Text)"
+        $picture = Join-Path $scratch 'refused.png'
+        foreach ($case in @(@{ Verb = 'setup'; Arguments = @{ Scale = 150 } }, @{ Verb = 'run'; Arguments = $job }, @{ Verb = 'shot'; Arguments = @{ Out = $picture } })) {
+            $r = Invoke-Tool -Verb $case.Verb -Arguments $case.Arguments
+            Assert-That ($r.Code -eq 2 -and $r.Text -like '*viewer is attached*' -and $r.Text -like '*2390x1344 at 175%, dpi 168*') "$($case.Verb): $($r.Code) $($r.Text)"
+        }
+        Assert-That (-not (Test-Path -LiteralPath $picture) -and (Get-RebootCount) -eq 0) 'no picture and no reboot'
+    }
+    Run-Case '13. a locked or disconnected session is named, stops run and shot, and up reboots it' {
+        foreach ($state in 'locked', 'disconnected') {
+            Set-Control -SessionState $state
+            $r = Invoke-Tool -Verb check -Arguments @{}
+            Assert-That ($r.Code -eq 1 -and $r.Text -like "*session is $state*") "check: $($r.Code) $($r.Text)"
+            foreach ($verb in 'run', 'shot') {
+                $r = Invoke-Tool -Verb $verb -Arguments $(if ($verb -eq 'run') { $job } else { @{} })
+                Assert-That ($r.Code -eq 2 -and $r.Text -like "*session is $state*") "${verb}: $($r.Code) $($r.Text)"
+            }
+            $r = Invoke-Tool -Verb up -Arguments @{}
+            Assert-That ($r.Code -eq 0 -and (Get-RebootCount) -eq 1) "up: $($r.Code) $($r.Text)"
+        }
+    }
+    Run-Case '14. a healthy shot reports the desktop size and DPI' {
+        Set-Control
+        $picture = Join-Path $scratch 'healthy.png'
+        $r = Invoke-Tool -Verb shot -Arguments @{ Out = $picture }
+        Assert-That ($r.Code -eq 0 -and (Test-Path -LiteralPath $picture) -and $r.Text -like '*1920x1080 at 100% (dpi 96)*') "shot: $($r.Code) $($r.Text)"
     }
 }
 finally {

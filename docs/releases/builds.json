@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1223.1",
-      "builtAt": "2026-12-23T01:10:28+01:00",
-      "note": "CANONR-0706, CANONR-0708, CANONR-0709, CANONR-0710, CANONR-0711, CANONR-0712, CANONR-0716"
+      "version": "2026.1223.2",
+      "builtAt": "2026-12-23T02:18:23+01:00",
+      "note": "CANONR-0688, CANONR-0698, CANONR-0700, CANONR-0703, CANONR-0705, CANONR-0713, CANONR-0715, CANONR-0717, CANONR-0718, CANONR-0719"
     }
   ]
 }

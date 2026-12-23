@@ -31,9 +31,12 @@
               Check every ticket the blocker's open lines name; release each one whose blockers are all released,
               close the line of each one that is free or no longer blocked. update.ps1, bulk-update.ps1,
               close.ps1 and archive.ps1 call this after every status move of a ticket whose spec has open lines.
+              While the blocker itself releases nothing, no waiting ticket is read: one line gives their number.
+              The waiting tickets of another repository are checked by one process per repository.
       -Check  -Id <waiting> [-Was <status>]
               Release one waiting ticket of THIS repository if nothing holds it any more. A session that removed a
               Blocker: token by hand (the dependency ended for a reason no status shows) runs this.
+              -Id and -Was also take comma-separated lists, matched by position (-Release uses this).
       -Sweep  [-AllRepos] [-CheckExternal]
               Every BlockByOtherTask ticket of this repository (or of every registered repository): write the
               missing back-links, then -Check it. How tickets blocked before rule 69 join it. With
@@ -59,7 +62,7 @@
     could not be written, or (-Link, -Entry, -Sweep) a dependency cycle was found - reported, the rest still processed; 2 = bad invocation or unknown ticket.
 
     Compatible with PowerShell 7+. Prints plain lines; -Check also prints one machine line
-    `BLOCKLINKS-RESULT <json>` for the parent -Release that launched it in another repository.
+    `BLOCKLINKS-RESULT <json>` per ticket for the parent -Release that launched it in another repository.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -157,6 +160,19 @@ $script:SelfKey = Get-BlKeyForRoot $script:SelfRoot
 
 # ---------------------------------------------------------------- records of this and of other repositories
 
+# The lines of another repository's ledger, read once until the file changes (a release rewrites it).
+$script:LedgerLines = @{}
+function Get-BlLedgerLines([string] $File) {
+    $info = [IO.FileInfo]::new($File)
+    $stamp = "$($info.LastWriteTimeUtc.Ticks):$($info.Length)"
+    $hit = $script:LedgerLines[$File]
+    if (-not $hit -or $hit.stamp -cne $stamp) {
+        $hit = @{ stamp = $stamp; lines = [IO.File]::ReadAllLines($File) }
+        $script:LedgerLines[$File] = $hit
+    }
+    return , $hit.lines
+}
+
 # A record of another repository, read straight from its ledger and archive (rule 11) - never through this
 # process's profile cache, which belongs to this repository. -> @{ id; status; statusNote; file (absolute) } or $null.
 function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
@@ -181,9 +197,9 @@ function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
         foreach ($rel in @($journal, $archive)) {
             $file = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $Root $rel }
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
-            # ReadAllLines: a foreach over ReadLines left by return keeps the foreign ledger open, and the child update.ps1
+            # All lines at once: a foreach over ReadLines left by return keeps the foreign ledger open, and the child update.ps1
             # this process starts in that repository is then refused its write.
-            foreach ($line in [IO.File]::ReadAllLines($file)) {
+            foreach ($line in (Get-BlLedgerLines $file)) {
                 if ($line.IndexOf($(if ($byAlias) { $alias } else { $needle }), [StringComparison]::Ordinal) -lt 0) { continue }
                 try { $row = $line | ConvertFrom-Json } catch { continue }
                 if ($byAlias) {
@@ -500,29 +516,51 @@ function Invoke-BlRelease([string] $TicketId) {
     if (-not $rec) { Write-BlLine "$TicketId is not in this repository's ledger." 'Red'; return 2 }
     $open = @(Get-BlOpenLines $rec.file)
     if ($open.Count -eq 0) { return 0 }
+    # Every waiting ticket names this blocker, so while it releases nothing none of them needs reading.
+    if (-not (Test-BlockerReleased -Status $rec.status -Id $rec.id -File $rec.file)) {
+        Write-BlLine "$($rec.id) is $($rec.status) and releases nothing; waiting tickets left blocked: $($open.Count)."
+        return 0
+    }
     $rc = 0
+    # The waiting tickets of other repositories, grouped: one process, and one read of each ledger, per repository.
+    $foreign = [ordered]@{}
     foreach ($l in $open) {
-        $k = $null; $i = $l.ref
-        if ($l.ref.Contains(':')) { $k, $i = $l.ref -split ':', 2 }
-        $local = (-not $k) -or ($script:SelfKey -and $k -ceq $script:SelfKey)
-        if ($local) {
-            $res = Invoke-BlCheck $i $l.was
+        if (-not $l.ref.Contains(':')) { continue }
+        $k, $i = $l.ref -split ':', 2
+        if ($script:SelfKey -and $k -ceq $script:SelfKey) { continue }
+        if (-not $foreign.Contains($k)) { $foreign[$k] = [Collections.Generic.List[object]]::new() }
+        $foreign[$k].Add([pscustomobject]@{ ref = $l.ref; id = $i; was = [string]$l.was })
+    }
+    $checked = @{}
+    $unchecked = @{}
+    foreach ($k in $foreign.Keys) {
+        $root = Get-BlRepoPath $k
+        if (-not $root) {
+            foreach ($w in $foreign[$k]) { $unchecked[$w.ref] = "no registered repository '$k'" }
+            continue
         }
-        else {
-            $root = Get-BlRepoPath $k
-            if (-not $root) { Write-BlLine "$($l.ref): no registered repository '$k'; line left open." 'Yellow'; $rc = 1; continue }
-            $argv = @('-NoProfile', '-File', $PSCommandPath, '-Check', '-Id', $i)
-            if ($l.was) { $argv += @('-Was', $l.was) }
-            if ($DryRun) { $argv += '-DryRun' }
-            $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH
-            try {
-                $env:SZA_PROJECT_ROOT = $root; $env:SZA_PROFILE_PATH = $null
-                $out = & $script:PwshExe @argv 2>&1 | Out-String
-            } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile }
-            $m = [regex]::Match($out, 'BLOCKLINKS-RESULT (\{.*\})')
-            if (-not $m.Success) { Write-BlLine "$($l.ref): the check in $root gave no result; line left open. $($out.Trim())" 'Yellow'; $rc = 1; continue }
-            $res = $m.Groups[1].Value | ConvertFrom-Json
+        $argv = @('-NoProfile', '-File', $PSCommandPath, '-Check', '-Id', (@($foreign[$k] | ForEach-Object { $_.id }) -join ','))
+        $was = @($foreign[$k] | ForEach-Object { $_.was }) -join ','
+        if ($was) { $argv += @('-Was', $was) }
+        if ($DryRun) { $argv += '-DryRun' }
+        $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH
+        try {
+            $env:SZA_PROJECT_ROOT = $root; $env:SZA_PROFILE_PATH = $null
+            $out = & $script:PwshExe @argv 2>&1 | Out-String
+        } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile }
+        $byId = @{}
+        foreach ($m in [regex]::Matches($out, 'BLOCKLINKS-RESULT (\{.*\})')) {
+            $one = $m.Groups[1].Value | ConvertFrom-Json
+            $byId[[string]$one.id] = $one
         }
+        foreach ($w in $foreign[$k]) {
+            if ($byId.ContainsKey($w.id)) { $checked[$w.ref] = $byId[$w.id] }
+            else { $unchecked[$w.ref] = "the check in $root gave no result; $($out.Trim())" }
+        }
+    }
+    foreach ($l in $open) {
+        if ($unchecked.ContainsKey($l.ref)) { Write-BlLine "$($l.ref): $($unchecked[$l.ref]); line left open." 'Yellow'; $rc = 1; continue }
+        $res = if ($checked.ContainsKey($l.ref)) { $checked[$l.ref] } else { Invoke-BlCheck ($l.ref -replace '^[^:]*:', '') $l.was }
         switch ($res.state) {
             'released' {
                 Write-BlLine "$($l.ref) released: $($res.message)" 'Green'
@@ -744,11 +782,17 @@ if ($Sweep) {
     exit $rc
 }
 if ($Check) {
-    $res = Invoke-BlCheck $Id $Was
-    $color = switch ($res.state) { 'released' { 'Green' } 'held' { 'Gray' } 'not-blocked' { 'Gray' } default { 'Yellow' } }
-    Write-BlLine "$($res.state): $($res.message)" $color
-    Write-Output ('BLOCKLINKS-RESULT ' + ($res | ConvertTo-Json -Compress -Depth 4))
-    if ($res.state -in @('refused')) { exit 1 }
-    if ($res.state -eq 'missing') { exit 2 }
-    exit 0
+    $ids = @($Id -split ',')
+    $wasList = @("$Was" -split ',')
+    $rc = 0
+    for ($n = 0; $n -lt $ids.Count; $n++) {
+        $res = Invoke-BlCheck $ids[$n] $(if ($n -lt $wasList.Count) { $wasList[$n] } else { '' })
+        $color = switch ($res.state) { 'released' { 'Green' } 'held' { 'Gray' } 'not-blocked' { 'Gray' } default { 'Yellow' } }
+        Write-BlLine "$($res.state): $($res.message)" $color
+        $res | Add-Member -NotePropertyName id -NotePropertyValue $ids[$n]
+        Write-Output ('BLOCKLINKS-RESULT ' + ($res | ConvertTo-Json -Compress -Depth 4))
+        if ($res.state -eq 'refused' -and $rc -eq 0) { $rc = 1 }
+        if ($res.state -eq 'missing') { $rc = 2 }
+    }
+    exit $rc
 }

@@ -131,9 +131,204 @@ function ConvertFrom-PqLastJsonLine([string]$Text, [switch]$Array) {
 
 $script:PqPreflightModule = $null
 $script:PqPreflightModuleRoot = ''
+# Single shared entry list loaded once into the in-process preflight module and watched by Get-PqCodeFiles (CANONR-0719).
+$script:PqPreflightEntryPaths = @(
+    '_profile.ps1'
+    'spec_catalog\_lib.ps1'
+    'spec_catalog\_auto-skip.ps1'
+    'batch\_idle-runs.ps1'
+    'spec_catalog\_portfolio-order.ps1'
+    'spec_catalog\_rank-projection.ps1'
+)
+# Per-(file, mtimeTicks, harnessRoot) cache of direct top-level dot-source targets so repeated loop polls skip re-parsing.
+$script:PqDotSourceCache = @{}
+
+function Resolve-PqAstPathExpr {
+    param(
+        $Expr,
+        [Parameter(Mandatory)][string]$FileDir,
+        [Parameter(Mandatory)][string]$HarnessRoot,
+        [Parameter(Mandatory)][hashtable]$Vars
+    )
+    if ($null -eq $Expr) { return $null }
+    if ($Expr -is [System.Management.Automation.Language.PipelineAst]) {
+        if ($Expr.PipelineElements.Count -ne 1) { return $null }
+        return (Resolve-PqAstPathExpr -Expr $Expr.PipelineElements[0] -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars)
+    }
+    if ($Expr -is [System.Management.Automation.Language.ParenExpressionAst]) {
+        return (Resolve-PqAstPathExpr -Expr $Expr.Pipeline -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars)
+    }
+    if ($Expr -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        return (Resolve-PqAstPathExpr -Expr $Expr.Expression -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars)
+    }
+    if ($Expr -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+        return [string]$Expr.Value
+    }
+    if ($Expr -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $name = [string]$Expr.VariablePath.UserPath
+        if ($Vars.ContainsKey($name)) { return [string]$Vars[$name] }
+        return $null
+    }
+    if ($Expr -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+        $text = [string]$Expr.Extent.Text
+        if ($text.Length -lt 2) { return $null }
+        $baseOffset = $Expr.Extent.StartOffset + 1
+        $inner = $text.Substring(1, $text.Length - 2)
+        $nested = @($Expr.NestedExpressions | Sort-Object { $_.Extent.StartOffset } -Descending)
+        foreach ($ne in $nested) {
+            $val = Resolve-PqAstPathExpr -Expr $ne -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars
+            if ($null -eq $val) { return $null }
+            $start = $ne.Extent.StartOffset - $baseOffset
+            $len = $ne.Extent.EndOffset - $ne.Extent.StartOffset
+            if ($start -lt 0 -or ($start + $len) -gt $inner.Length) { return $null }
+            $inner = $inner.Substring(0, $start) + $val + $inner.Substring($start + $len)
+        }
+        return $inner
+    }
+    if ($Expr -is [System.Management.Automation.Language.CommandAst]) {
+        $cmdName = $Expr.GetCommandName()
+        if ($cmdName -ieq 'Join-Path') {
+            $parts = [Collections.Generic.List[string]]::new()
+            for ($i = 1; $i -lt $Expr.CommandElements.Count; $i++) {
+                $el = $Expr.CommandElements[$i]
+                if ($el -is [System.Management.Automation.Language.CommandParameterAst]) { continue }
+                $val = Resolve-PqAstPathExpr -Expr $el -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars
+                if ([string]::IsNullOrEmpty($val)) { return $null }
+                $parts.Add($val)
+            }
+            if ($parts.Count -lt 2) { return $null }
+            $p = $parts[0]
+            for ($i = 1; $i -lt $parts.Count; $i++) { $p = Join-Path $p $parts[$i] }
+            return $p
+        }
+        if ($cmdName -ieq 'Get-SzaHarnessScript') {
+            for ($i = 1; $i -lt $Expr.CommandElements.Count; $i++) {
+                $el = $Expr.CommandElements[$i]
+                if ($el -is [System.Management.Automation.Language.CommandParameterAst]) { continue }
+                $val = Resolve-PqAstPathExpr -Expr $el -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars
+                if (-not [string]::IsNullOrEmpty($val)) { return (Join-Path $HarnessRoot $val) }
+                return $null
+            }
+            return $null
+        }
+        if ($cmdName -ieq 'Split-Path') {
+            $isParent = $true
+            $target = $null
+            for ($i = 1; $i -lt $Expr.CommandElements.Count; $i++) {
+                $el = $Expr.CommandElements[$i]
+                if ($el -is [System.Management.Automation.Language.CommandParameterAst]) {
+                    if ($el.ParameterName -ine 'Parent' -and $el.ParameterName -ine 'Path' -and $el.ParameterName -ine 'LiteralPath') { $isParent = $false }
+                    continue
+                }
+                if ($null -eq $target) {
+                    $target = Resolve-PqAstPathExpr -Expr $el -FileDir $FileDir -HarnessRoot $HarnessRoot -Vars $Vars
+                }
+            }
+            if ($isParent -and -not [string]::IsNullOrEmpty($target)) { return (Split-Path -Parent $target) }
+            return $null
+        }
+    }
+    return $null
+}
+
+function Get-PqDirectDotSourcePaths {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string]$HarnessRoot
+    )
+    if (-not [IO.File]::Exists($FilePath)) { return [string[]]@() }
+    $full = [IO.Path]::GetFullPath($FilePath)
+    $ticks = [IO.File]::GetLastWriteTimeUtc($full).Ticks
+    $cacheKey = "$full|$HarnessRoot"
+    if ($script:PqDotSourceCache.ContainsKey($cacheKey)) {
+        $entry = $script:PqDotSourceCache[$cacheKey]
+        if ($entry.ticks -eq $ticks) { return [string[]]@($entry.refs) }
+    }
+    $refs = [Collections.Generic.List[string]]::new()
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$tokens, [ref]$errors)
+    if ($null -ne $ast) {
+        $fileDir = Split-Path -Parent $full
+        $vars = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        $vars['PSScriptRoot'] = $fileDir
+        $vars['SzaHarnessRoot'] = $HarnessRoot
+        $vars['Script:SzaHarnessRoot'] = $HarnessRoot
+        $vars['Root'] = $HarnessRoot
+        $vars['HarnessRoot'] = $HarnessRoot
+        $assigns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $false)
+        foreach ($a in $assigns) {
+            if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $resolved = Resolve-PqAstPathExpr -Expr $a.Right -FileDir $fileDir -HarnessRoot $HarnessRoot -Vars $vars
+                if (-not [string]::IsNullOrEmpty($resolved)) {
+                    $vars[[string]$a.Left.VariablePath.UserPath] = $resolved
+                }
+            }
+        }
+        $dots = $ast.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and
+            $n.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot
+        }, $false)
+        foreach ($cmd in $dots) {
+            if ($cmd.CommandElements.Count -lt 1) { continue }
+            $resolved = Resolve-PqAstPathExpr -Expr $cmd.CommandElements[0] -FileDir $fileDir -HarnessRoot $HarnessRoot -Vars $vars
+            if ([string]::IsNullOrEmpty($resolved)) { continue }
+            try {
+                $target = if ([IO.Path]::IsPathRooted($resolved)) { [IO.Path]::GetFullPath($resolved) }
+                else { [IO.Path]::GetFullPath((Join-Path $fileDir $resolved)) }
+                if (-not $refs.Contains($target)) { $refs.Add($target) }
+            }
+            catch { }
+        }
+    }
+    $refArr = [string[]]@($refs)
+    $script:PqDotSourceCache[$cacheKey] = @{ ticks = $ticks; refs = $refArr }
+    return $refArr
+}
+
+# Every file loaded by Get-PqPreflightModule: the shared entry list plus all transitive top-level dot-sources,
+# unioned with the live module's loaded function files when initialized for the same harness root (CANONR-0719).
+function Get-PqPreflightCodeFiles {
+    param([string]$HarnessRoot = '')
+    $HarnessRoot = [IO.Path]::GetFullPath((Get-PqHarnessRoot $HarnessRoot)).TrimEnd('\', '/')
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $result = [Collections.Generic.List[string]]::new()
+    $queue = [Collections.Generic.Queue[string]]::new()
+    foreach ($rel in $script:PqPreflightEntryPaths) {
+        $p = [IO.Path]::GetFullPath((Join-Path $HarnessRoot $rel))
+        if ([IO.File]::Exists($p) -and $seen.Add($p)) {
+            $result.Add($p)
+            $queue.Enqueue($p)
+        }
+    }
+    while ($queue.Count -gt 0) {
+        $cur = $queue.Dequeue()
+        foreach ($dep in (Get-PqDirectDotSourcePaths -FilePath $cur -HarnessRoot $HarnessRoot)) {
+            if ([IO.File]::Exists($dep) -and $seen.Add($dep)) {
+                $result.Add($dep)
+                $queue.Enqueue($dep)
+            }
+        }
+    }
+    if ($null -ne $script:PqPreflightModule -and $script:PqPreflightModuleRoot -ieq $HarnessRoot) {
+        try {
+            $loaded = & $script:PqPreflightModule {
+                Get-ChildItem Function:\ | ForEach-Object { $_.ScriptBlock.File } | Where-Object { $_ }
+            }
+            foreach ($lf in @($loaded)) {
+                $p = [IO.Path]::GetFullPath([string]$lf)
+                if ([IO.File]::Exists($p) -and $seen.Add($p)) { $result.Add($p) }
+            }
+        }
+        catch { }
+    }
+    return [string[]]@($result)
+}
 
 function Get-PqPreflightModule([string]$HarnessRoot, [string]$InitRepoPath = '') {
-    if ($null -ne $script:PqPreflightModule -and $script:PqPreflightModuleRoot -ieq $HarnessRoot) {
+    $normRoot = [IO.Path]::GetFullPath($HarnessRoot).TrimEnd('\', '/')
+    if ($null -ne $script:PqPreflightModule -and $script:PqPreflightModuleRoot -ieq $normRoot) {
         return $script:PqPreflightModule
     }
     $prevRoot = [Environment]::GetEnvironmentVariable('SZA_PROJECT_ROOT')
@@ -143,19 +338,16 @@ function Get-PqPreflightModule([string]$HarnessRoot, [string]$InitRepoPath = '')
             [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $InitRepoPath)
             [Environment]::SetEnvironmentVariable('SZA_PROFILE_PATH', $null)
         }
-        $mod = New-Module -ArgumentList $HarnessRoot -ScriptBlock {
-            param($Root)
+        $mod = New-Module -ArgumentList @($normRoot, $script:PqPreflightEntryPaths) -ScriptBlock {
+            param($Root, $EntryPaths)
             $SzaReuseProfile = $true
-            . (Join-Path $Root '_profile.ps1')
-            . (Join-Path $Root 'spec_catalog\_lib.ps1')
-            . (Join-Path $Root 'spec_catalog\_auto-skip.ps1')
-            . (Join-Path $Root 'batch\_idle-runs.ps1')
-            . (Join-Path $Root 'spec_catalog\_portfolio-order.ps1')
-            . (Join-Path $Root 'spec_catalog\_rank-projection.ps1')
+            foreach ($rel in $EntryPaths) {
+                . (Join-Path $Root $rel)
+            }
             Export-ModuleMember -Function Invoke-SpecNextRankProjection
         }
         $script:PqPreflightModule = $mod
-        $script:PqPreflightModuleRoot = $HarnessRoot
+        $script:PqPreflightModuleRoot = $normRoot
         return $mod
     }
     finally {

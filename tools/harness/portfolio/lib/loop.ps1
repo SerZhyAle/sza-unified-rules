@@ -1829,16 +1829,33 @@ function Get-PqCodeFiles {
         [string]$HarnessLibDir = ''
     )
     if (-not $PortfolioDir) { $PortfolioDir = Split-Path $PSScriptRoot -Parent }
-    if (-not $HarnessLibDir) { $HarnessLibDir = [IO.Path]::GetFullPath((Join-Path $PortfolioDir '..\lib')) }
+    $harnessRoot = [IO.Path]::GetFullPath((Join-Path $PortfolioDir '..'))
+    if (-not $HarnessLibDir) { $HarnessLibDir = Join-Path $harnessRoot 'lib' }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $files = [Collections.Generic.List[string]]::new()
     $pqFile = Join-Path $PortfolioDir 'pq.ps1'
-    if ([IO.File]::Exists($pqFile)) { $files.Add($pqFile) }
+    if ([IO.File]::Exists($pqFile)) {
+        $full = [IO.Path]::GetFullPath($pqFile)
+        if ($seen.Add($full)) { $files.Add($full) }
+    }
     $portfolioLib = Join-Path $PortfolioDir 'lib'
     if ([IO.Directory]::Exists($portfolioLib)) {
-        foreach ($f in [IO.Directory]::GetFiles($portfolioLib, '*.ps1')) { $files.Add($f) }
+        foreach ($f in [IO.Directory]::GetFiles($portfolioLib, '*.ps1')) {
+            $full = [IO.Path]::GetFullPath($f)
+            if ($seen.Add($full)) { $files.Add($full) }
+        }
     }
     if ([IO.Directory]::Exists($HarnessLibDir)) {
-        foreach ($f in [IO.Directory]::GetFiles($HarnessLibDir, '*.ps1')) { $files.Add($f) }
+        foreach ($f in [IO.Directory]::GetFiles($HarnessLibDir, '*.ps1')) {
+            $full = [IO.Path]::GetFullPath($f)
+            if ($seen.Add($full)) { $files.Add($full) }
+        }
+    }
+    if (Test-SzaFunction Get-PqPreflightCodeFiles) {
+        foreach ($f in @(Get-PqPreflightCodeFiles -HarnessRoot $harnessRoot)) {
+            $full = [IO.Path]::GetFullPath($f)
+            if ($seen.Add($full)) { $files.Add($full) }
+        }
     }
     return [string[]]@($files)
 }

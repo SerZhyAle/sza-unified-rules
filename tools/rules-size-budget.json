@@ -48,6 +48,6 @@
     {"file":"skills/sq/SKILL.md","bytes":583,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/store-publish/SKILL.md","bytes":24613,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/task-flow-init/SKILL.md","bytes":12322,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
-    {"file":"skills/windows-stage/SKILL.md","bytes":6672,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"}
+    {"file":"skills/windows-stage/SKILL.md","bytes":6974,"date":"2026-12-23","reason":"CANONR-0705: check reports desktop size, DPI, session state and viewer"}
   ]
 }

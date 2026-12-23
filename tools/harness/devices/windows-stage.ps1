@@ -130,6 +130,98 @@ $bootSeconds = 240
 
 # ---- guest scripts: Windows PowerShell 5.1 compatible, copied to the stage and run by path ----
 
+# Prefixed to the driver and the check: what the desktop really is, whoever is looking at it.
+$desktopScript = @'
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class SzaWts {
+  [StructLayout(LayoutKind.Sequential)] struct SessionInfo { public int Id; public IntPtr Station; public int State; }
+  public class Session { public int Id; public int State; public int Flags; public int Protocol; public string Station; public string User; public int Width; public int Height; }
+  [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+  [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int infoClass, out IntPtr buffer, out int bytes);
+  [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
+  static IntPtr Query(int id, int infoClass, int size) {
+    IntPtr buffer; int bytes;
+    if (!WTSQuerySessionInformationW(IntPtr.Zero, id, infoClass, out buffer, out bytes)) return IntPtr.Zero;
+    if (bytes < size) { WTSFreeMemory(buffer); return IntPtr.Zero; }
+    return buffer;
+  }
+  static string Text(int id, int infoClass) {
+    IntPtr b = Query(id, infoClass, 2);
+    if (b == IntPtr.Zero) return "";
+    string value = Marshal.PtrToStringUni(b); WTSFreeMemory(b); return value;
+  }
+  public static Session[] List() {
+    IntPtr info; int count;
+    if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out info, out count)) throw new System.ComponentModel.Win32Exception();
+    var list = new List<Session>();
+    int step = Marshal.SizeOf(typeof(SessionInfo));
+    for (int i = 0; i < count; i++) {
+      var raw = (SessionInfo)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * step), typeof(SessionInfo));
+      var s = new Session { Id = raw.Id, State = raw.State, Flags = -1, User = Text(raw.Id, 5), Station = Text(raw.Id, 6) };
+      if (s.Id == 0 || s.User.Length == 0) continue;
+      IntPtr b = Query(s.Id, 16, 2);
+      if (b != IntPtr.Zero) { s.Protocol = Marshal.ReadInt16(b); WTSFreeMemory(b); }
+      b = Query(s.Id, 15, 8);
+      if (b != IntPtr.Zero) { s.Width = Marshal.ReadInt32(b); s.Height = Marshal.ReadInt32(b, 4); WTSFreeMemory(b); }
+      // WTSINFOEX: level, padding, then session id, state and flags (0 locked, 1 unlocked).
+      b = Query(s.Id, 25, 20);
+      if (b != IntPtr.Zero) { if (Marshal.ReadInt32(b) == 1) s.Flags = Marshal.ReadInt32(b, 16); WTSFreeMemory(b); }
+      list.Add(s);
+    }
+    WTSFreeMemory(info);
+    return list.ToArray();
+  }
+}
+"@
+function Get-SzaSession {
+    $all = @([SzaWts]::List())
+    $pick = @(@($all | Where-Object { $_.State -eq 0 }) + @($all | Where-Object { $_.State -eq 4 })) | Select-Object -First 1
+    if (-not $pick) { return @{ session = 0; sessionState = 'none'; viewer = $false; clientWidth = 0; clientHeight = 0 } }
+    $logon = Get-Process -Name LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $pick.Id }
+    $state = if ($pick.State -eq 4) { 'disconnected' } elseif ($pick.Flags -eq 0 -or $logon) { 'locked' } else { 'active' }
+    $viewer = $pick.State -eq 0 -and ($pick.Protocol -eq 2 -or $pick.Station -like 'RDP-*')
+    return @{ session = $pick.Id; sessionState = $state; viewer = [bool]$viewer; clientWidth = $pick.Width; clientHeight = $pick.Height }
+}
+# SSH has no desktop, so a short headless task asks from inside the signed-in session; $null when it cannot.
+function Get-SzaDisplay([string]$Dir) {
+    $id = [guid]::NewGuid().ToString('N')
+    $out = Join-Path $Dir "desktop-$id.txt"
+    $quoted = $out.Replace("'", "''")
+    $code = @(
+        "Add-Type -Namespace Sza -Name Gdi -MemberDefinition '[DllImport(""user32.dll"")] public static extern bool SetProcessDPIAware(); [DllImport(""user32.dll"")] public static extern int GetSystemMetrics(int i); [DllImport(""user32.dll"")] public static extern System.IntPtr GetDC(System.IntPtr h); [DllImport(""gdi32.dll"")] public static extern int GetDeviceCaps(System.IntPtr dc, int i);'"
+        '[void][Sza.Gdi]::SetProcessDPIAware()'
+        '$text = ''{0} {1} {2}'' -f [Sza.Gdi]::GetSystemMetrics(0), [Sza.Gdi]::GetSystemMetrics(1), [Sza.Gdi]::GetDeviceCaps([Sza.Gdi]::GetDC([IntPtr]::Zero), 88)'
+        "Set-Content -LiteralPath '$quoted.tmp' -Value `$text"
+        "Move-Item -LiteralPath '$quoted.tmp' -Destination '$quoted'"
+    ) -join "`n"
+    $name = "sza-stage-desktop-$id"
+    try {
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+        $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -EncodedCommand $encoded"
+        $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+        Start-ScheduledTask -TaskName $name
+        $begin = Get-Date
+        while (-not (Test-Path -LiteralPath $out)) {
+            if (((Get-Date) - $begin).TotalSeconds -gt 15) { return $null }
+            Start-Sleep -Milliseconds 200
+        }
+        $parts = (Get-Content -LiteralPath $out -Raw).Trim() -split ' '
+        return @{ width = [int]$parts[0]; height = [int]$parts[1]; dpi = [int]$parts[2] }
+    }
+    catch { return $null }
+    finally {
+        Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $out, "$out.tmp" -Force -ErrorAction SilentlyContinue
+    }
+}
+
+'@
+
 # Runs over SSH (no desktop): prepares the work folder, runs job.ps1 in the console session, packs the outputs.
 $driverScript = @'
 $ErrorActionPreference = 'Stop'
@@ -143,6 +235,14 @@ try {
         Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -gt 0 })) {
         Write-Result @{ state = 'no-session' }; return
+    }
+    $desktop = Get-SzaSession
+    $refusal = if ($desktop.sessionState -in 'locked', 'disconnected') { "session-$($desktop.sessionState)" } elseif ($desktop.viewer) { 'viewer-attached' }
+    if ($refusal) {
+        $answer = @{ state = $refusal }
+        $display = if ($desktop.sessionState -eq 'active') { Get-SzaDisplay $dir }
+        if ($display) { $answer.width = $display.width; $answer.height = $display.height; $answer.dpi = $display.dpi }
+        Write-Result $answer; return
     }
     # PowerShell 7 comes as an MSI under Program Files or as a package with an alias on the user's PATH.
     $pwsh = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
@@ -253,6 +353,8 @@ public static class SzaShot {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int index);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT r, int size);
@@ -287,7 +389,8 @@ else {
     $graphics.Dispose()
 }
 $bitmap.Save((Join-Path (Get-Location).Path $Out), [Drawing.Imaging.ImageFormat]::Png)
-"shot: $($bitmap.Width)x$($bitmap.Height)"
+$dpi = [SzaShot]::GetDeviceCaps([SzaShot]::GetDC([IntPtr]::Zero), 88)
+"shot: $([SzaShot]::GetSystemMetrics(0))x$([SzaShot]::GetSystemMetrics(1)) at $([int]($dpi * 100 / 96))% (dpi $dpi)"
 $bitmap.Dispose()
 '@
 
@@ -347,18 +450,28 @@ $checkScript = @'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-$session = Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -gt 0 } | Select-Object -First 1
-$video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizontalResolution } | Select-Object -First 1
-$applied = (Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop\WindowMetrics' -ErrorAction SilentlyContinue).AppliedDPI
+$desktop = Get-SzaSession
+$display = if ($desktop.sessionState -eq 'active') { Get-SzaDisplay $PSScriptRoot }
+if (-not $display) {
+    $width = $desktop.clientWidth; $height = $desktop.clientHeight
+    if (-not $width -or -not $height) {
+        $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizontalResolution } | Select-Object -First 1
+        $width = [int]$video.CurrentHorizontalResolution; $height = [int]$video.CurrentVerticalResolution
+    }
+    $applied = (Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop\WindowMetrics' -ErrorAction SilentlyContinue).AppliedDPI
+    $display = @{ width = $width; height = $height; dpi = if ($applied) { [int]$applied } else { 96 } }
+}
 $answer = @{
-    dpi      = if ($applied) { [int]$applied } else { 96 }
-    boot     = [string](Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks
-    computer = $env:COMPUTERNAME
-    session  = if ($session) { $session.SessionId } else { 0 }
-    width    = [int]$video.CurrentHorizontalResolution
-    height   = [int]$video.CurrentVerticalResolution
-    pwsh     = [bool]((Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')) -or (Get-Command -Name pwsh.exe -CommandType Application -ErrorAction SilentlyContinue))
-    freeGB   = [math]::Round((Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free / 1GB, 1)
+    dpi          = $display.dpi
+    boot         = [string](Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks
+    computer     = $env:COMPUTERNAME
+    session      = $desktop.session
+    sessionState = $desktop.sessionState
+    viewer       = $desktop.viewer
+    width        = $display.width
+    height       = $display.height
+    pwsh         = [bool]((Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')) -or (Get-Command -Name pwsh.exe -CommandType Application -ErrorAction SilentlyContinue))
+    freeGB       = [math]::Round((Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free / 1GB, 1)
 }
 Write-Output ('SZA-STAGE-RESULT ' + (ConvertTo-Json -InputObject $answer -Compress))
 '@
@@ -486,7 +599,7 @@ function Read-StageProbe($Stage) {
     if ($made.Code -ne 0) { return $null }
     [void](New-Item -ItemType Directory -Force -Path $localDir)
     $script = Join-Path $localDir 'check.ps1'
-    [IO.File]::WriteAllText($script, $checkScript, [Text.UTF8Encoding]::new($true))
+    [IO.File]::WriteAllText($script, ($desktopScript + $checkScript), [Text.UTF8Encoding]::new($true))
     $null = & $scpExe -q -o BatchMode=yes -o ConnectTimeout=8 $script "$($Stage.Ssh):$toolDir/check.ps1" 2>&1
     if ($LASTEXITCODE -ne 0) { return $null }
     $result = Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$toolDir/check.ps1")
@@ -504,7 +617,7 @@ function Wait-Stage($Stage, [string]$OldBoot) {
         $probe = Read-StageProbe $Stage
         if ($probe -and [string]$probe.boot -ne $OldBoot) {
             $last = $probe
-            if ($probe.session -gt 0) { return $probe }
+            if ($probe.session -gt 0 -and (Get-SessionState $probe) -notin 'locked', 'disconnected') { return $probe }
         }
         if ((Get-Date) -ge $deadline) { return $last }
         Start-Sleep -Seconds 5
@@ -557,8 +670,9 @@ function Start-Stage($Stage) {
         }
         if (-not $probe) { Stop-Stage 2 "the stage is unreachable after a start and a restart of VM $($Stage.Vm)" }
     }
-    if ($probe.session -le 0) { $probe = Restart-StageGuest $Stage ([string]$probe.boot) }
+    if ($probe.session -le 0 -or (Get-SessionState $probe) -in 'locked', 'disconnected') { $probe = Restart-StageGuest $Stage ([string]$probe.boot) }
     if ($probe.session -le 0) { Stop-Stage 2 'nobody is signed in at the stage console after a reboot' }
+    if ((Get-SessionState $probe) -in 'locked', 'disconnected') { Stop-Stage 2 "the stage session is still $(Get-SessionState $probe) after a reboot" }
     return $probe
 }
 
@@ -613,7 +727,7 @@ function Invoke-StageJob {
         $files.Add($zipPath)
     }
     foreach ($name in $Extra.Keys) { & $write $name $Extra[$name] }
-    & $write 'driver.ps1' $driverScript
+    & $write 'driver.ps1' ($desktopScript + $driverScript)
     & $write 'job.ps1' $jobScript
     $quotedWork = $workPath.Replace("'", "''")
     $quotedJob = $remoteJob.Replace("'", "''")
@@ -663,11 +777,41 @@ function Show-StageLog($Job, [string]$LogDir) {
     }
 }
 
+# Older answers carry neither property: an active session with no viewer.
+function Get-SessionState($Answer) {
+    if ($Answer.PSObject.Properties['sessionState'] -and $Answer.sessionState) { return [string]$Answer.sessionState }
+    return 'active'
+}
+function Test-Viewer($Answer) { return [bool]($Answer.PSObject.Properties['viewer'] -and $Answer.viewer) }
+
+function Get-StageProblems($Entry, $Answer) {
+    if ($Answer.session -le 0) { 'nobody is signed in at the console' }
+    $state = Get-SessionState $Answer
+    if ($state -in 'locked', 'disconnected') { "the session is $state (run up)" }
+    if (Test-Viewer $Answer) { 'a viewer is attached to the desktop (close it, then run up)' }
+    if ($Answer.width -ne $Entry.Width -or $Answer.height -ne $Entry.Height) { "screen is $($Answer.width)x$($Answer.height), not $($Entry.Width)x$($Entry.Height) (run setup)" }
+    if (-not $Answer.pwsh) { 'PowerShell 7 is missing (run setup)' }
+    $percent = [int]([int]$Answer.dpi * 100 / 96)
+    if ($percent -ne 100) { "scale is $percent%, not 100% (run setup)" }
+}
+
+function Format-StageLine($Entry, $Answer) {
+    $percent = [int]([int]$Answer.dpi * 100 / 96)
+    $state = Get-SessionState $Answer
+    $extra = if ($state -in 'locked', 'disconnected') { ", session $state" } else { '' }
+    if (Test-Viewer $Answer) { $extra += ', viewer attached' }
+    return "windows-stage: [$($Entry.Name)] $($Answer.computer) screen $($Answer.width)x$($Answer.height) at $percent%, session $($Answer.session)$extra, free $($Answer.freeGB) GB"
+}
+
 # A job that did not run to its end is "could not verify".
 function Assert-StageAnswer($Answer) {
+    $size = if ($Answer.PSObject.Properties['width'] -and $Answer.width) { " (desktop $($Answer.width)x$($Answer.height) at $([int]([int]$Answer.dpi * 100 / 96))%, dpi $($Answer.dpi))" } else { '' }
     switch ($Answer.state) {
         'done' { return }
         'no-session' { Stop-Stage 2 'nobody is signed in at the stage console' }
+        'session-locked' { Stop-Stage 2 "the stage session is locked$size; run up" }
+        'session-disconnected' { Stop-Stage 2 "the stage session is disconnected$size; run up" }
+        'viewer-attached' { Stop-Stage 2 "a viewer is attached to the stage (Hyper-V enhanced session or RDP)$size; close it, then run up" }
         'no-pwsh' { Stop-Stage 2 'PowerShell 7 is not installed on the stage: run setup, or pass -Shell powershell' }
         'timeout' { Stop-Stage 2 "the command passed the time limit of $TimeoutSeconds s and was stopped" }
         'not-started' { Stop-Stage 2 'the task did not start: the console session belongs to another user' }
@@ -726,14 +870,9 @@ if ($Verb -eq 'check') {
             $hint = if ($entry.Vm) { ': run up' } else { '' }
             Stop-Stage 2 "[$($entry.Name)] the stage is unreachable$hint"
         }
-        $problems = @()
-        if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
-        if ($answer.width -ne $entry.Width -or $answer.height -ne $entry.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($entry.Width)x$($entry.Height) (run setup)" }
-        if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
-        $percent = [int]([int]$answer.dpi * 100 / 96)
-        if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
+        $problems = @(Get-StageProblems $entry $answer)
         $leaseState = Invoke-DeviceLease -Verb Status -Id $entry.Key -Holder $Holder
-        Write-Output "windows-stage: [$($entry.Name)] $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB"
+        Write-Output (Format-StageLine $entry $answer)
         Write-Output $leaseState.Text
         if ($problems.Count -gt 0) { Stop-Stage 1 ('not ready: ' + ($problems -join '; ')) }
         Stop-Stage 0 'windows-stage: ready'
@@ -751,14 +890,9 @@ if ($Verb -eq 'check') {
             continue
         }
         $reachable++
-        $problems = @()
-        if ($answer.session -le 0) { $problems += 'nobody is signed in at the console' }
-        if ($answer.width -ne $entry.Width -or $answer.height -ne $entry.Height) { $problems += "screen is $($answer.width)x$($answer.height), not $($entry.Width)x$($entry.Height) (run setup)" }
-        if (-not $answer.pwsh) { $problems += 'PowerShell 7 is missing (run setup)' }
-        $percent = [int]([int]$answer.dpi * 100 / 96)
-        if ($percent -ne 100) { $problems += "scale is $percent%, not 100% (run setup)" }
+        $problems = @(Get-StageProblems $entry $answer)
         $stateText = if ($problems.Count -eq 0) { 'ready' } else { 'not ready: ' + ($problems -join '; ') }
-        Write-Output "windows-stage: [$($entry.Name)] $($answer.computer) screen $($answer.width)x$($answer.height) at $percent%, session $($answer.session), free $($answer.freeGB) GB ($stateText)"
+        Write-Output "$(Format-StageLine $entry $answer) ($stateText)"
         Write-Output $leaseState.Text
         if ($problems.Count -eq 0) { $readyNames.Add($entry.Name) }
     }
@@ -823,7 +957,10 @@ try {
         else {
             [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target))
             Copy-FileDoItem -Source $picture -Destination $target -Replace -Permanent
-            Write-Output "windows-stage: [$($selected.Name)] shot $target"
+            $log = Join-Path $job.Results 'log.txt'
+            $shotLine = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding utf8 | Where-Object { $_ -like 'shot: *' } | Select-Object -Last 1 }
+            $size = if ($shotLine) { " (desktop $($shotLine.Substring(6)))" } else { '' }
+            Write-Output "windows-stage: [$($selected.Name)] shot $target$size"
         }
     }
     elseif ($Verb -eq 'up') {
