@@ -472,5 +472,24 @@ Portable gotchas for *shipping* a compiled native binary to end users, not just 
 - **Multi-module repo cache key.** When a repo has several `go.mod`, list *every* `go.sum` in the CI
   cache-dependency path, or the key falls back to the root module and silently misses on every run.
 
+## 17. Backward compatibility with shipped versions and builds
+
+The owner's order of 2026-12-23, binding every project: a new version or build stays compatible with **every**
+earlier one that reached a user or a device - store, test track, sideload or the owner's own machines.
+
+- **What keeps working:** data, settings, databases and caches an older build wrote (upgraded in place, no
+  reset, no re-entry); files it exported or backed up; the network protocol and API **in both directions** while
+  an older peer can still be running; CLI commands, flags, exit codes and JSON fields; deep links, URLs and
+  public identifiers; pairings, grants and permissions.
+- **Add, do not reshape.** A new field is optional with a written default. A rename or format change ships a
+  migration that reads every earlier shape, not only the last one - a user may skip any number of versions.
+- **Prove it at the change.** A change to a stored or exchanged shape states what the oldest shipped build's
+  data or peer does with it, and carries a check against the old shape (slower than 5 s: a `RELEASE` item).
+- **A break is the owner's decision alone.** An agent that cannot keep compatibility asks before building the
+  break. An approved break is recorded dated in the ticket, and the old shape is refused with one clear message,
+  never a crash or silent loss.
+
+Shapes shared between products are contracts and also follow [CONTRACTS.md](CONTRACTS.md) §5.
+
 See also: [AI_USAGE.md](AI_USAGE.md) for how an agent should *operate* while following these, and
 [REPOSITORY_LAYOUT.md](REPOSITORY_LAYOUT.md) for where the artifacts live.

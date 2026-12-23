@@ -23,8 +23,9 @@ Ordered by cost of violation. The pointer after each line is the doc that expand
 5. **Block the release on a red - or missing - pre-flight**: the ship step takes a written PASS/FAIL naming
    the version it judged as its input, and a FAIL or no verdict at all stops it.
    ([TESTING_AND_QA](TESTING_AND_QA.md) §5, [RELEASE_AND_DISTRIBUTION](RELEASE_AND_DISTRIBUTION.md) §2)
-6. Prove every package/store release by **updating a real prior install**, not only by a fresh install.
-   ([RELEASE_AND_DISTRIBUTION](RELEASE_AND_DISTRIBUTION.md) §6)
+6. Keep **backward compatibility** with every earlier shipped version and build - a break is the owner's
+   decision alone - and prove every package/store release by **updating a real prior install**, not only by a
+   fresh install. ([DEVELOPMENT](DEVELOPMENT.md) §17, [RELEASE_AND_DISTRIBUTION](RELEASE_AND_DISTRIBUTION.md) §6)
 7. Claim nothing **done, fixed, or passing** without a fresh command run, its exit code, and its output cited.
    ([TESTING_AND_QA](TESTING_AND_QA.md) §1, [DEVELOPMENT](DEVELOPMENT.md) §5)
 8. Derive the **version** mechanically, never hand-bump it, keep its shape frozen for the product's life, and

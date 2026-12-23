@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1223.3",
-      "builtAt": "2026-12-23T03:04:15+01:00",
-      "note": "CANONR-0720, CANONR-0722, CANONR-0723, CANONR-0724"
+      "version": "2026.1223.4",
+      "builtAt": "2026-12-23T03:34:16+01:00",
+      "note": "CANONR-0725: Amend CLI-EVENT-STREAM for backup partial cleanup"
     }
   ]
 }
