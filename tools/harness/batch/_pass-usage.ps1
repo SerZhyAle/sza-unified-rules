@@ -245,12 +245,21 @@ function Get-CodexPassUsage {
     $header = [regex]::Match([string]$LogBody, '(?m)^OpenAI Codex v[^\n]*\n(?:(?!session id:)[^\n]*\n){0,15}?session id: ([0-9a-fA-F-]{36})\s*$')
     if (-not $header.Success -or -not (Test-Path -LiteralPath $SessionsRoot -PathType Container)) { return $null }
     $id = $header.Groups[1].Value
-    $file = @(Get-ChildItem -LiteralPath $SessionsRoot -Filter "rollout-*-$id.jsonl" -File -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1
+    $file = $null
+    try {
+        $opts = [System.IO.EnumerationOptions]::new()
+        $opts.RecurseSubdirectories = $true
+        $opts.IgnoreInaccessible = $true
+        foreach ($path in [System.IO.Directory]::EnumerateFiles($SessionsRoot, "rollout-*-$id.jsonl", $opts)) {
+            $file = $path
+            break
+        }
+    } catch { return $null }
     if ($null -eq $file) { return $null }
     $total = $null
     $model = ''
     $seen = [Collections.Generic.HashSet[int64]]::new()
-    $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
+    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
     try {
         $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
         while ($null -ne ($line = $reader.ReadLine())) {

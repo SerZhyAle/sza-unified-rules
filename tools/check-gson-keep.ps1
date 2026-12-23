@@ -37,6 +37,8 @@ if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
+
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $excluded = [System.Collections.Generic.HashSet[string]]::new(
     [string[]]@('.git', '.gradle', '.idea', '.kotlin', 'build', 'buildSrc', 'build-logic', 'temp', 'PLAN',
@@ -72,9 +74,9 @@ function Find-Files {
 
 # Version catalog: does it declare Gson below 2.11?
 $catalogOld = $false
-foreach ($toml in @(Get-ChildItem -LiteralPath $Root -Recurse -Filter '*.toml' -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -notmatch '[\\/](\.git|build|\.gradle|node_modules)[\\/]' })) {
-    $text = Get-StrippedText $toml.FullName 'toml'
+foreach ($toml in @(Find-FileDoFile -Root $Root -Name '*.toml' |
+        Where-Object { $_ -notmatch '[\\/](\.git|build|\.gradle|node_modules)[\\/]' })) {
+    $text = Get-StrippedText $toml 'toml'
     $versions = @{}
     $vm = [regex]::Match($text, '(?ms)^\[versions\]\s*(.*?)(?=^\[|\z)')
     if ($vm.Success) {

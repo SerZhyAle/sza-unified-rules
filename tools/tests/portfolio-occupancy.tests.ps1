@@ -129,6 +129,17 @@ try {
     }
     Write-Host " PASS" -ForegroundColor Green
 
+    # Case 3b (TASK-FLOW 0.85 section 60): yieldToOwner false - the owner's live session holds no repository
+    Write-Host "Case 3b: yieldToOwner false ignores the owner's transcript..." -NoNewline
+    $noYield = @{ occupiedMinutes = 5; yieldToOwner = $false }
+    if ((Get-PqRepoOccupancy -Repo $repoRec -Registry $noYield -NoLease).occupied) {
+        throw "Expected occupied=false for a manual transcript when yieldToOwner is false"
+    }
+    if (-not (Get-PqRepoOccupancy -Repo $repoRec -Registry @{ occupiedMinutes = 5; yieldToOwner = $true } -NoLease).occupied) {
+        throw "Expected occupied=true for a manual transcript when yieldToOwner is true"
+    }
+    Write-Host " PASS" -ForegroundColor Green
+
     # Case 4: Occupancy check applies to concurrent repositories too
     Write-Host "Case 4: Occupancy check applies to concurrent repositories..." -NoNewline
     $concurrentRepoRec = @{ key = 'demo-conc'; path = $fakeRepoPath; concurrent = $true }
@@ -189,7 +200,7 @@ try {
     if ($loopContent -notmatch '-SkipTranscript:\$namedRepo') {
         throw "loop.ps1 does not pass -SkipTranscript for the repository a -Repo worker names"
     }
-    if ($loopContent -notmatch 'if \(\$null -eq \$named -and -not \$OnlyRepo\)\s*\{\s*\$ownerIn') {
+    if ($loopContent -notmatch 'if \((?:-not \$rerankAfterSkip -and )?\$null -eq \$named -and -not \$OnlyRepo\)\s*\{\s*\$ownerIn') {
         throw "loop.ps1 still reads every repository's transcripts in a -Repo worker"
     }
     Write-Host " PASS" -ForegroundColor Green

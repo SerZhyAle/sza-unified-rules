@@ -1,4 +1,4 @@
-# spec-next-session.ps1 - Persistent round state for /spec-next and /spec-do (S1339)
+﻿# spec-next-session.ps1 - Persistent round state for /spec-next and /spec-do (S1339)
 #
 # Problem this solves:
 #   /spec-next accumulates context across many rounds. `processed`, the
@@ -190,10 +190,17 @@ function Write-State($state) {
 }
 
 function Get-SessionTranscript([string]$SessionId) {
-    if (-not $SessionId) { return $null }
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
     $projectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
-    return Get-ChildItem -Path $projectsRoot -Recurse -Filter "$SessionId.jsonl" -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+    if (-not [System.IO.Directory]::Exists($projectsRoot)) { return $null }
+    $fileName = "$SessionId.jsonl"
+    try {
+        foreach ($dir in [System.IO.Directory]::EnumerateDirectories($projectsRoot)) {
+            $candidate = [System.IO.Path]::Combine($dir, $fileName)
+            if ([System.IO.File]::Exists($candidate)) { return [System.IO.FileInfo]::new($candidate) }
+        }
+    } catch { }
+    return $null
 }
 
 function New-OwnerStamp {

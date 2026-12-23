@@ -2077,6 +2077,7 @@ function Start-PqLoop {
     $lastFp = $null
     $ledgerWatched = $false
     $settling = $false
+    $settlePolls = 0
     $quietPolls = 0
     $pollStats = New-PqPollStats
     $waitSaid = ''
@@ -2340,6 +2341,7 @@ function Start-PqLoop {
                     # own changes never look like the owner's.
                     $lastFp = Get-PqFingerprint -Registry $Registry -PathsCache $pathsCache -Extra (Get-PqDropFingerprint $drops)
                     $settling = $false
+                    $settlePolls = 0
                     $quietPolls = 0
                     # Rule 59 (S0082): the first turn looks at every ledger once - a baseline where no look was saved, the
                     # moves made while no robot ran where one was.
@@ -2682,8 +2684,16 @@ function Start-PqLoop {
                             if (@($cmp.files) -contains 'ledger' -or @($cmp.files) -contains 'archive') {
                                 $null = Invoke-PqLedgerWatch -Registry $Registry -Log $log -Run $runId -Worker $slot -Repos @($cmp.repos) -PathsCache $pathsCache
                             }
-                            continue
+                            # Robots at work write their ledgers every minute, so a quiet poll may never come and a free
+                            # worker would wait for ever: after three changing polls in a row it ranks anyway.
+                            if (++$settlePolls -lt 3) { continue }
+                            $settlePolls = 0
+                            $settling = $false
+                            $trigger = 'change'
+                            Add-PqPollStat -Stats $pollStats -Log $log -Rerank
+                            break
                         }
+                        $settlePolls = 0
                         if ($settling) {
                             $settling = $false
                             $trigger = 'change'

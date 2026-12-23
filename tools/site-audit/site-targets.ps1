@@ -17,8 +17,9 @@
     refusal), and <n> is one more than the highest run of that date, so the name of a deleted run is never reused. git
     must ignore the whole folder: on a site served from the repository root every tracked file is published, so a
     report in a tracked folder is one `git add -A` away from the public site. A target whose run folder git would
-    track is refused and listed under "refused", never written. This script writes nothing but the -OutFile; the
-    workflow's agents create the folders.
+    track is refused and listed under "refused", never written. Each resolved run folder is claimed here with a
+    .claim marker (only after git check-ignore confirms the folder is ignored), so two concurrent resolutions never
+    receive the same folder; refused targets create nothing.
 
     The previous run is the newest earlier run folder that holds a report.md or an imported baseline.md: prevDir
     names the folder and prevFile the file the report stage compares with, report.md first. A run that also holds the
@@ -100,10 +101,20 @@ $pluginRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $targets = [System.Collections.Generic.List[object]]::new()
 $refused = [System.Collections.Generic.List[object]]::new()
 
+$claimedDirs = [System.Collections.Generic.List[object]]::new()
+
+function Remove-ClaimedDirs {
+    foreach ($cl in $claimedDirs) {
+        try { if (Test-Path -LiteralPath $cl.claim -PathType Leaf) { Remove-Item -LiteralPath $cl.claim -Force -ErrorAction Stop } } catch { }
+        try { if (Test-Path -LiteralPath $cl.dir -PathType Container) { [IO.Directory]::Delete($cl.dir, $false) } } catch { }
+    }
+    $claimedDirs.Clear()
+}
+
 function Write-Refusal([string]$Message) { [Console]::Error.WriteLine("site-targets: $Message") }
 function Write-Refused { foreach ($r in $refused) { Write-Refusal "refused $($r.key): $($r.reason)" } }
 # Every exit after the targets are weighed lists the refusals so far: the reason a target fell is never lost.
-function Exit-Run([int]$Code) { Write-Refused; exit $Code }
+function Exit-Run([int]$Code) { if ($Code -ne 0) { Remove-ClaimedDirs }; Write-Refused; exit $Code }
 function Add-Refusal([string]$Key, $RepoPath, [string]$Reason) { $refused.Add([pscustomobject]@{ key = $Key; repo = $RepoPath; reason = $Reason }) }
 
 # A relative path is taken from the current location, as Test-Path takes it, never from the process folder: a call
@@ -217,8 +228,10 @@ function Get-RunSortKey([string]$Name) {
 }
 
 # One more than the highest run of the date, never the first free name: a deleted run's name, reused, would sort
-# before the runs that followed it and break the previous-run chain.
-function Get-RunName([string]$RepoRoot, [string]$RunRel) {
+# before the runs that followed it and break the previous-run chain. Claim the folder with a CreateNew marker file
+# only after git check-ignore confirms the folder is ignored, so concurrent resolutions never share a folder and
+# nothing is created in a folder git would track.
+function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
     $base = Join-Path $RepoRoot $RunRel
     $max = 0
     if (Test-Path -LiteralPath $base -PathType Container) {
@@ -231,10 +244,36 @@ function Get-RunName([string]$RepoRoot, [string]$RunRel) {
         }
     }
     $n = $max + 1
-    $name = if ($n -eq 1) { $Date } else { "${Date}_$n" }
-    # Past six digits a name is no run, so it is not counted above: never hand out one that exists all the same.
-    while (Test-Path -LiteralPath (Join-Path $base $name)) { $n++; $name = "${Date}_$n" }
-    return $name
+    while ($true) {
+        $name = if ($n -eq 1) { $Date } else { "${Date}_$n" }
+        $dir = Join-Path $base $name
+        # Past six digits a name is no run, so it is not counted above: never hand out one that exists all the same.
+        if (Test-Path -LiteralPath $dir) { $n++; continue }
+        if (-not (Test-Ignored $RepoRoot "$RunRel/$name/")) {
+            return [pscustomobject]@{ run = $name; dir = $null; claim = $null; refused = $true }
+        }
+        try {
+            [IO.Directory]::CreateDirectory($dir) | Out-Null
+        }
+        catch [IO.IOException] {
+            if (Test-Path -LiteralPath $dir -PathType Leaf) { $n++; continue }
+            throw
+        }
+        $claim = Join-Path $dir '.claim'
+        try {
+            $fs = [IO.File]::Open($claim, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try {
+                $bytes = [Text.UTF8Encoding]::new($false).GetBytes("$PID $([DateTimeOffset]::UtcNow.ToString('o'))`n")
+                $fs.Write($bytes, 0, $bytes.Length)
+            }
+            finally { $fs.Dispose() }
+            return [pscustomobject]@{ run = $name; dir = $dir; claim = $claim; refused = $false }
+        }
+        catch [IO.IOException] {
+            if (Test-Path -LiteralPath $claim -PathType Leaf) { $n++; continue }
+            throw
+        }
+    }
 }
 
 # The newest earlier run that left a report.md (or an imported baseline.md) behind: its folder and that file. One that
@@ -383,11 +422,13 @@ foreach ($c in $candidates) {
     if (-not $base) { Add-Refusal $c.key $top 'no CNAME in the served root and no GitHub origin remote: the base URL cannot be derived'; continue }
     if ($seenUrl.ContainsKey($base.url)) { Add-Refusal $c.key $top "same URL as $($seenUrl[$base.url]): $($base.url)"; continue }
     $runRel = "$tempDir/site-audit"
-    $run = Get-RunName $top $runRel
-    if (-not (Test-Ignored $top "$runRel/$run/")) {
-        Add-Refusal $c.key $top "git would track $runRel/$run/ - add $tempDir/ to .gitignore first; a report in a tracked folder of a served site gets published"
+    $claimed = New-RunFolder $top $runRel
+    if ($claimed.refused) {
+        Add-Refusal $c.key $top "git would track $runRel/$($claimed.run)/ - add $tempDir/ to .gitignore first; a report in a tracked folder of a served site gets published"
         continue
     }
+    $claimedDirs.Add($claimed)
+    $run = $claimed.run
     $seenUrl[$base.url] = $c.key
     $tempDirOf[$c.key] = $tempDir
     $prev = Get-PreviousRun $top $runRel $run

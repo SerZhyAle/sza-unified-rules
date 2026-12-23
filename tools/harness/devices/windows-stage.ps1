@@ -31,7 +31,11 @@
     run     - push -Push (relative to -Base, layout kept), run -Command in the desktop session with the work folder as
               the current directory, copy -Pull back under -Out. A program the command starts keeps running.
     shot    - a PNG of the whole stage screen, or of the main window of -Process.
-    release - give back the stage lease this session holds.
+    release - put the stage to sleep and give back the lease this session holds.
+
+    A stage with a `vm` is saved when its lease ends - at release, and after a run or setup without -Hold - because an
+    awake one holds this PC's memory. The next call wakes it with its session and programs in place. Use -Hold for
+    several calls in a row, so it does not sleep and wake between them.
 
 .PARAMETER Command
     The PowerShell command line of run, for example "& .\scripts\Capture.ps1 -OutDir out". The command's exit code is
@@ -53,7 +57,11 @@
     A named work folder on the stage that stays between calls; default a per-call folder removed after the call.
 
 .PARAMETER Hold
-    Keep the stage lease and the work folder after run, for a program left running for later shots.
+    Keep the stage lease and the work folder after run, for a program left running for later shots or for the next
+    call. End the series with release.
+
+.PARAMETER KeepRunning
+    release, run, setup: do not put the stage to sleep: the owner is using it, or another session takes it next.
 
 .PARAMETER Shell
     run: pwsh or powershell (Windows PowerShell 5.1); default pwsh when the stage has it.
@@ -102,6 +110,7 @@ param(
     [ValidateSet('', 'pwsh', 'powershell')][string]$Shell = '',
     [switch]$Elevated,
     [switch]$Hold,
+    [switch]$KeepRunning,
     [string]$Process = '',
     [ValidateSet(100, 125, 150, 175, 200)][int]$Scale = 100,
     [string[]]$Package = @(),
@@ -119,6 +128,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
+. (Join-Path $PSScriptRoot '_device-rest.ps1')
 # Local copies and temp removal go through FileDO; the guest scripts below run on the stage and stay native.
 . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 
@@ -589,6 +599,7 @@ function New-StageDirectory($Stage, [string]$Remote) {
         [void](Start-Stage $Stage)
         $result = Invoke-StageSsh $Stage $make
     }
+    if ($result.Code -ne 0 -and $Stage.Vm -and $Verb -eq 'shot') { Stop-Stage 2 'the stage is unreachable, likely asleep: a shot never wakes it. Start the program with run -Hold, then shoot' }
     if ($result.Code -ne 0) { Stop-Stage 2 "the stage is unreachable (ssh exit $($result.Code)): $(($result.Lines | Select-Object -Last 3) -join ' | ')" }
 }
 
@@ -632,28 +643,9 @@ function Restart-StageGuest($Stage, [string]$OldBoot) {
     return $probe
 }
 
-# Starts or hard-restarts the stage's Hyper-V machine on this PC. Hyper-V needs administrator rights, taken here.
+# Starts or hard-restarts the stage's Hyper-V machine on this PC.
 function Set-StageVm($Stage, [string]$Action) {
-    if ($env:SZA_STAGE_HYPERV) { $null = & $env:SZA_STAGE_HYPERV $Stage.Vm $Action; return }
-    [void](New-Item -ItemType Directory -Force -Path $localDir)
-    $script = Join-Path $localDir 'vm.ps1'
-    $result = Join-Path $localDir 'vm.txt'
-    $quoted = $result.Replace("'", "''")
-    Set-Content -LiteralPath $script -Encoding utf8BOM -Value @"
-`$ErrorActionPreference = 'Stop'
-try {
-    `$vm = Get-VM -Name '$($Stage.Vm)'
-    if ('$Action' -eq 'restart') { Restart-VM -VM `$vm -Force }
-    elseif (`$vm.State -eq 'Paused') { Resume-VM -VM `$vm }
-    elseif (`$vm.State -ne 'Running') { Start-VM -VM `$vm }
-    Set-Content -LiteralPath '$quoted' -Value 'ok'
-}
-catch { Set-Content -LiteralPath '$quoted' -Value "`$_" }
-"@
-    try { Start-Process -FilePath pwsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "`"$script`"" }
-    catch { Stop-Stage 2 "no administrator rights to $Action VM $($Stage.Vm): $($_.Exception.Message)" }
-    $answer = if (Test-Path -LiteralPath $result) { (Get-Content -LiteralPath $result -Raw).Trim() } else { 'no answer' }
-    Remove-Item -LiteralPath $result -ErrorAction SilentlyContinue
+    $answer = Invoke-StageVm -Vm $Stage.Vm -Action $Action
     if ($answer -ne 'ok') { Stop-Stage 2 "Hyper-V could not $Action VM $($Stage.Vm): $answer" }
 }
 
@@ -811,7 +803,7 @@ function Assert-StageAnswer($Answer) {
         'no-session' { Stop-Stage 2 'nobody is signed in at the stage console' }
         'session-locked' { Stop-Stage 2 "the stage session is locked$size; run up" }
         'session-disconnected' { Stop-Stage 2 "the stage session is disconnected$size; run up" }
-        'viewer-attached' { Stop-Stage 2 "a viewer is attached to the stage (Hyper-V enhanced session or RDP)$size; close it, then run up" }
+        'viewer-attached' { $script:viewerSeen = $true; Stop-Stage 2 "a viewer is attached to the stage (Hyper-V enhanced session or RDP)$size; close it, then run up" }
         'no-pwsh' { Stop-Stage 2 'PowerShell 7 is not installed on the stage: run setup, or pass -Shell powershell' }
         'timeout' { Stop-Stage 2 "the command passed the time limit of $TimeoutSeconds s and was stopped" }
         'not-started' { Stop-Stage 2 'the task did not start: the console session belongs to another user' }
@@ -838,8 +830,21 @@ foreach ($item in $Pull) {
     if ([IO.Path]::IsPathRooted($item) -or $item -match '(^|[\\/])\.\.([\\/]|$)') { Stop-Stage 2 "-Pull '$item' must be relative to the work folder" }
 }
 
+# Saves the machines of the stages whose lease is about to end. Somebody looking at the desktop keeps it awake.
+$script:viewerSeen = $false
+function Suspend-Stage([object[]]$Entry) {
+    if ($KeepRunning -or $script:viewerSeen) { return }
+    foreach ($item in @($Entry | Where-Object { $_ -and $_.Vm })) {
+        $answer = Invoke-StageVm -Vm $item.Vm -Action save
+        if ($answer -eq 'ok') { Write-Output "windows-stage: [$($item.Name)] asleep" }
+        elseif ($answer -eq 'viewer') { Write-Output "windows-stage: [$($item.Name)] left running: a Hyper-V window shows it" }
+        else { Write-Output "windows-stage: [$($item.Name)] left running: $answer" }
+    }
+}
+
 if ($Verb -eq 'release') {
     if ($Stage -or $candidates.Count -eq 1) {
+        Suspend-Stage @(Find-OwnHeldStages $candidates)
         $released = Invoke-DeviceLease -Verb Release -Id $candidates[0].Key -Holder $Holder
     }
     else {
@@ -848,6 +853,7 @@ if ($Verb -eq 'release') {
             Write-Output 'device-lease: this session holds no stage lease.'
             exit 0
         }
+        Suspend-Stage $owned
         $released = Invoke-DeviceLease -Verb Release -Id @($owned | ForEach-Object Key) -Holder $Holder
     }
     Write-Output $released.Text
@@ -1004,6 +1010,10 @@ try {
 }
 finally {
     Remove-FileDoItem -Path $localDir -Permanent -IgnoreErrors
-    if ($fresh -and -not $Hold -and $null -ne $selected) { [void](Invoke-DeviceLease -Verb Release -Id $selected.Key -Holder $Holder) }
+    if ($fresh -and -not $Hold -and $null -ne $selected) {
+        # up wakes the stage for what comes next, so it alone leaves it awake.
+        try { if ($Verb -ne 'up') { Suspend-Stage $selected } }
+        finally { [void](Invoke-DeviceLease -Verb Release -Id $selected.Key -Holder $Holder) }
+    }
 }
 exit $code

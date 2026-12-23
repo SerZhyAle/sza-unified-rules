@@ -229,6 +229,7 @@ only its own `ui-state.json` and `provider-limits-ui.json` layout state.
 | Part | Does |
 | --- | --- |
 | Start / Stop / Force Kill | `pq start` in a terminal of its own, `pq stop`, `pq stop -Kill`; Stop and Force Kill run at once, also while another command of the panel is still running, and Force Kill always asks first |
+| Charts / Stats | **Charts** (`Ctrl+G`) updates and opens `pq charts`; **Stats** (`Ctrl+T`) runs `pq project-stats -NoOpen -Json` and opens the project statistics page |
 | Pause / Resume / Report / Problems | `pq pause`, `pq resume`, `pq report -Days 1`, `pq problems`, the output in the console; Pause and Resume toggle with the live `PAUSE` state in the banner, and all four run at once as Stop does |
 | the project list (**Projects** tab) | in project order, with the **Rel** column beside **Project** showing each project's `current-next-release` number (`-` when absent); **▲ / ▼** move the selected project (`pq rank -Order ..`), **Queue ▾** on the row under the header holds **Sort Queue** (`pq arrange`), **Preview Plan** and **Open Portfolio Queue**; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
 | Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
@@ -316,6 +317,16 @@ review, what changed, where a release ledger is behind a store, and what was not
 no longer shows it. The run record `<portfolioRoot>/daily-watch-run.json` feeds the `Daily watch` line of `pq brief`:
 the time of the last run, its counts and the parts it could not read; after 26 hours the line says that the routine
 did not run. The routine publishes nothing, answers nobody and confirms no ledger version.
+
+`pq project-stats` (`-Json`, `-NoOpen`) collects today's statistics of every registered project into
+`<portfolioRoot>/reports/project-stats-history.json` and renders `project-stats.html` beside it; without `-Json`
+or `-NoOpen` it opens the page: a sortable table, a ranking and a daily trend of the chosen figure, a release timeline.
+`python tools/project-stats.py --backfill <YYYY-MM-DD>` also rebuilds the ticket numbers of earlier days from the dates
+in the local ticket ledgers; files and lines have no past values. The daily collection does not depend on running robots: the same installer registers it as
+
+```powershell
+pwsh -NoProfile -File install-daily-routine.ps1 -TaskName 'SZA project stats' -ScriptPath <this folder>/project-stats-daily.ps1
+```
 
 `pq status` shows new packets, filed tickets waiting for the drain and their oldest age. The summary sits on
 the machine's own portfolio: against an overridden `SZA_PORTFOLIO_ROOT` the machine-wide spool belongs to the
@@ -443,8 +454,10 @@ loop:  stop files? -> end (see Stopping); paused? -> wait; end time (-Until) rea
 empty: wait, see Waiting
 ```
 
-- **The robot yields to you.** In a repository that is not `concurrent`, a pass is not started while a session of yours is
-  live there: a Claude Code transcript of that repository written within `occupiedMinutes` (registry, 3 minutes here; the
+- **The robot yields to you**, unless the registry says `"yieldToOwner": false`: then your session transcripts hold no
+  repository and your ticket lease holds only its ticket (locks and holds still hold the repository), and a pass may edit
+  the tree you are working in. By default, in a
+  repository that is not `concurrent`, a pass is not started while a session of yours is live there: a Claude Code transcript of that repository written within `occupiedMinutes` (registry, 3 minutes here; the
   shipped default is 10) that is not one of `pq`'s own passes, or a live ticket lease whose holder is not a `pq` pass. The
   worker prints `repository <key> is occupied (transcript, 55 s ago) - the robot waits for the owner`, takes the next
   repository of the rank, and prints `is free again` when it offers a ticket there and the owner has gone. The transcripts
@@ -979,7 +992,7 @@ ledger, archive, ticket queue, ready and done files, the names of the files in i
 not a change, a claim or a release is), its shared stop file, and the spec file of every ticket it has dropped; and the
 registry, `PORTFOLIO_QUEUE.md`, the folder of provider holds and the resource tokens. A change is acted on after one more
 quiet poll (you who just captured a Draft may still be editing it), so a ticket is taken within about two polls of its
-change. With no change a rank still runs every tenth poll, because some eligibility is a matter of time (a provider's limit,
+change; while busy robots keep every poll changing, the rank runs after the third changing poll. With no change a rank still runs every tenth poll, because some eligibility is a matter of time (a provider's limit,
 your occupancy window), and every poll while the worker itself holds something back for a moment. The worker says why it
 waits, once per change: `waiting for tickets (poll 60s) - nothing offerable: held 2, frozen 1, occupied 1, dropped 2`. Three
 of those words say why a whole project is not worked: `held` - the registry's `hold` flag or a row under `hold` in

@@ -314,6 +314,10 @@ function Get-PqRepoOccupancy {
     $path = [string]$Repo.path
     $minutes = [int](Get-PqValue $Registry 'occupiedMinutes' 10)
     $own = Get-PqPassSessions
+    # TASK-FLOW 0.85 section 60: the owner regulates their own sessions; a lock still occupies the repository, a lease
+    # only the ticket it names.
+    $yield = (Get-PqValue $Registry 'yieldToOwner' $true) -ne $false
+    if (-not $yield) { $SkipTranscript = $true }
 
     $dir = if ($SkipTranscript) { $null } else { Get-PqTranscriptDir $path }
     if ($null -ne $dir) {
@@ -391,6 +395,7 @@ function Get-PqRepoOccupancy {
                         $live = [string](Get-PqValue $lease 'liveness' '')
                         if ($live -cnotin @('foreign-live', 'undetermined')) { continue }
                         if (Test-PqLeaseIsPass $lease $own) { continue }
+                        if (-not $yield -and [string](Get-PqValue $lease 'id' '') -cne $TicketId) { continue }
                         $quiet = Get-PqValue $lease 'lastSeenMinutes'
                         $age = if ($null -ne $quiet) { [int]([double]$quiet * 60) } else { 0 }
                         return @{ occupied = $true; by = 'lease'; holderKind = $(if ($live -ceq 'undetermined') { 'unknown' } else { 'manual' }); ageSeconds = $age; freeInSeconds = 0; detail = [string](Get-PqValue $lease 'id' '') }

@@ -210,6 +210,10 @@ function Test-PqRegistry {
         $v = $Registry.occupiedMinutes
         if (-not (Test-PqIntValue $v) -or $v -lt 1) { & $add 'OccupiedMinutesRange' 'occupiedMinutes' "occupiedMinutes '$v' is not an integer of at least 1" }
     }
+    if (Test-PqHasKey $Registry 'yieldToOwner') {
+        $v = $Registry.yieldToOwner
+        if ($v -isnot [bool]) { & $add 'YieldToOwnerInvalid' 'yieldToOwner' "yieldToOwner '$v' is not true or false" }
+    }
     if (Test-PqHasKey $Registry 'pollSeconds') {
         $v = $Registry.pollSeconds
         if (-not (Test-PqIntValue $v) -or $v -lt 1) { & $add 'PollSecondsRange' 'pollSeconds' "pollSeconds '$v' is not an integer of at least 1" }

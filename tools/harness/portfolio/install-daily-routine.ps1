@@ -121,8 +121,9 @@ try {
         $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At $At -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours $RepeatHours)).Repetition
     }
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-    $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force -Description `
-        "Daily read-only watch: store consoles, reviews, ratings, crashes, forum threads, release probes and external waits (CANONR-0409, CANONR-0425)."
+    $description = if ($PSBoundParameters.ContainsKey('ScriptPath')) { "Daily run of $(Split-Path -Leaf $targetScript)." }
+    else { 'Daily read-only watch: store consoles, reviews, ratings, crashes, forum threads, release probes and external waits (CANONR-0409, CANONR-0425).' }
+    $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force -Description $description
     Write-Host "install-daily-routine: task '$TaskName' registered - $when"
     Write-Host "install-daily-routine: manual test run:"
     Write-Host "  pwsh -NoProfile -File `"$targetScript`""

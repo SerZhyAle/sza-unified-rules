@@ -240,11 +240,11 @@ try {
         Set-Control -Unreachable $true
         $r = Invoke-Tool -Verb run -Arguments $job
         Assert-That ($r.Code -eq 0) "run against a stage that is off: $($r.Code) $($r.Text)"
-        Assert-That ((Get-Content -LiteralPath (Join-Path $seen 'vm.txt')) -ceq 'STUBVM start') 'the machine is started once'
+        Assert-That ((@(Get-Content -LiteralPath (Join-Path $seen 'vm.txt')) -join ',') -ceq 'STUBVM start,STUBVM save') 'the machine is started once and saved when the run ends'
         Set-Control -Session 0
         $r = Invoke-Tool -Verb up -Arguments @{}
         Assert-That ($r.Code -eq 0 -and $r.Text -like '*session 1*' -and (Get-RebootCount) -eq 1) "sign-in screen: $($r.Code) $($r.Text)"
-        Assert-That (-not (Test-Path -LiteralPath (Join-Path $seen 'vm.txt'))) 'a running machine is not powered'
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $seen 'vm.txt'))) 'a running machine is not powered, and up leaves it awake'
     }
     Run-Case '12. an attached viewer is not ready and stops setup, run and shot' {
         Set-Control -Viewer $true
@@ -256,6 +256,7 @@ try {
             Assert-That ($r.Code -eq 2 -and $r.Text -like '*viewer is attached*' -and $r.Text -like '*2390x1344 at 175%, dpi 168*') "$($case.Verb): $($r.Code) $($r.Text)"
         }
         Assert-That (-not (Test-Path -LiteralPath $picture) -and (Get-RebootCount) -eq 0) 'no picture and no reboot'
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $seen 'vm.txt'))) 'a watched desktop is not put to sleep'
     }
     Run-Case '13. a locked or disconnected session is named, stops run and shot, and up reboots it' {
         foreach ($state in 'locked', 'disconnected') {
@@ -275,6 +276,22 @@ try {
         $picture = Join-Path $scratch 'healthy.png'
         $r = Invoke-Tool -Verb shot -Arguments @{ Out = $picture }
         Assert-That ($r.Code -eq 0 -and (Test-Path -LiteralPath $picture) -and $r.Text -like '*1920x1080 at 100% (dpi 96)*') "shot: $($r.Code) $($r.Text)"
+    }
+    Run-Case '15. a held stage stays awake until release, -KeepRunning skips the sleep, a failed save still frees the lease' {
+        $vmLog = Join-Path $seen 'vm.txt'
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments ($job + @{ Hold = $true })
+        Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $vmLog)) "a held stage must stay awake: $($r.Text)"
+        $r = Invoke-Tool -Verb release -Arguments @{}
+        Assert-That ($r.Code -eq 0 -and (Get-Content -LiteralPath $vmLog) -ceq 'STUBVM save' -and -not (Test-Path -LiteralPath $leaseFile)) "release: $($r.Code) $($r.Text)"
+        Set-Control
+        $r = Invoke-Tool -Verb release -Arguments @{}
+        Assert-That (-not (Test-Path -LiteralPath $vmLog)) 'a release of nothing touches no machine'
+        $r = Invoke-Tool -Verb run -Arguments ($job + @{ KeepRunning = $true })
+        Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $vmLog) -and -not (Test-Path -LiteralPath $leaseFile)) "-KeepRunning: $($r.Code) $($r.Text)"
+        [IO.File]::WriteAllText($env:SZA_STAGE_HYPERV, "'save refused'", $utf8)
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*left running: save refused*' -and -not (Test-Path -LiteralPath $leaseFile)) "failed save: $($r.Code) $($r.Text)"
     }
 }
 finally {

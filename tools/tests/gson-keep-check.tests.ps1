@@ -20,6 +20,10 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $gate = Join-Path $repoRoot 'tools\check-gson-keep.ps1'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("gson-keep-" + [guid]::NewGuid().ToString('N'))
 $script:Failed = 0
+# Fixtures of a few files: the native name search is faster there, and the filedo one has its cases in
+# filedo-cli.tests.ps1 (CANONR-0738).
+$savedNoService = $env:FILEDO_CLI_NO_SERVICE
+$env:FILEDO_CLI_NO_SERVICE = '1'
 
 function New-Fixture {
     param([string]$Name, [string]$GsonVersion, [bool]$UsesTypeToken, [bool]$Keep)
@@ -65,6 +69,7 @@ try {
     Assert-Case 'bad root -> 2' ($r.Code -eq 2) "code=$($r.Code)"
 }
 finally {
+    $env:FILEDO_CLI_NO_SERVICE = $savedNoService
     if (-not $KeepScratch -and (Test-Path $scratch)) { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
 

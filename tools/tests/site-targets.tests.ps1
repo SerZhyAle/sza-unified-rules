@@ -37,6 +37,8 @@
          that is a junction (a symbolic link off Windows) still gives the registry key.
      17. A relative -Baseline and -OutFile follow the current location; an -OutFile git would track is exit 2 and
          not written; -Date must be a real date.
+     18. Four concurrent resolutions of the same repository receive four distinct run folders, each claimed with a
+         .claim marker, and all compare against the earlier run that actually has report.md.
 #>
 [CmdletBinding()]
 param([switch] $KeepScratch)
@@ -113,6 +115,8 @@ try {
     # Delta: an earlier run left a report. Echo-Site: runs _2 to _10 on the same date, and a later date.
     $delta = New-Repo 'Delta' 'https://github.com/SerZhyAle/Delta.git' $product
     New-Runs $delta @('2026-05-01\report.md')
+    $race = New-Repo 'Race' 'https://github.com/SerZhyAle/Race.git' $product
+    New-Runs $race @('2026-05-01\report.md')
     $echoRepo = New-Repo 'Echo-Site' 'https://github.com/SerZhyAle/Echo-Site.git' $product
     New-Item -ItemType Directory -Path (Join-Path $echoRepo 'docs') | Out-Null
     foreach ($n in @($date) + @(2..10 | ForEach-Object { "${date}_$_" }) + @('2026-05-05', 'notes')) {
@@ -197,31 +201,41 @@ try {
     #   reg = SZA_PORTFOLIO_ROOT, make = a report.md written BEFORE the step, the one trace a finished run leaves for
     #   the next, cmd = a -Command line run instead of the script, for an in-process call
     $groups = [ordered]@{
-        cname     = @( @{ a = @('-Repo', (Join-Path $charlie 'docs')); w = $scratch; reg = $regAll } )
+        race1     = @( @{ a = @('-Repo', $race); w = $scratch; reg = $regNone } )
+        race2     = @( @{ a = @('-Repo', $race); w = $scratch; reg = $regNone } )
+        race3     = @( @{ a = @('-Repo', $race); w = $scratch; reg = $regNone } )
+        race4     = @( @{ a = @('-Repo', $race); w = $scratch; reg = $regNone } )
+        allflow   = @(
+            @{ a = @('-Repo', (Join-Path $charlie 'docs')); w = $scratch; reg = $regAll },
+            @{ a = @('-All', '-PortfolioKey', 'tracked'); w = $scratch; reg = $regAll },
+            @{ a = @('-All', '-OutFile', $allFile); w = $scratch; reg = $regAll }
+        )
         ghroot    = @( @{ a = @('-Repo', $alpha); w = $scratch; reg = $regAll } )
         ghdocs    = @( @{ a = @('-Repo', $bravo); w = $scratch; reg = $regNone } )
         usersite  = @( @{ a = @('-Repo', $userSite); w = $scratch; reg = $regAll } )
         none      = @( @{ a = @('-Repo', $quiet); w = $scratch; reg = $regAll } )
         noroot    = @( @{ a = @('-Repo', $noRoot); w = $scratch; reg = $regNone } )
         tracked   = @( @{ a = @('-Repo', $tracked, '-OutFile', $trackedFile); w = $scratch; reg = $regAll } )
-        all       = @( @{ a = @('-All', '-OutFile', $allFile); w = $scratch; reg = $regAll } )
         dupe      = @( @{ a = @('-All'); w = $scratch; reg = $regDupe } )
         again     = @(
             @{ a = @('-Repo', $delta); w = $scratch; reg = $regNone },
             @{ a = @('-Repo', $delta); w = $scratch; reg = $regNone; make = (Join-Path $delta "temp\site-audit\$date\report.md") }
         )
+        ext       = @(
+            @{ a = @('-All', '-Url', 'https://Example.ORG/start,http://other.example.net,https://serzhyale.github.io/Alpha-Site'); w = $scratch; reg = $regExt },
+            @{ a = @('-Repo', $hub, '-Url', 'https://example.org/,https://example.org/en/,http://LOCALHOST:8080/,https://example.net/docs/index.html'); w = $scratch; reg = $regExt }
+        )
         many      = @( @{ a = @(); w = (Join-Path $echoRepo 'docs'); reg = $regNone } )
-        ext       = @( @{ a = @('-All', '-Url', 'https://Example.ORG/start,http://other.example.net,https://serzhyale.github.io/Alpha-Site'); w = $scratch; reg = $regExt } )
         modes     = @( @{ a = @('-Repo', $alpha, '-Mode', 'prepublish', '-Lens', 'robot,i18n', '-Baseline', $baseline); w = $scratch; reg = $regAll } )
         capitals  = @( @{ a = @('-Repo', $alpha, '-Mode', 'Prepublish', '-Lens', 'Robot,robot'); w = $scratch; reg = $regAll } )
         badlens   = @( @{ a = @('-Repo', $alpha, '-Lens', 'robot,seo'); w = $scratch; reg = $regAll } )
         broken    = @( @{ a = @('-All'); w = $scratch; reg = $regBroken }, @{ a = @('-Repo', $broken); w = $scratch; reg = $regBroken } )
-        urls      = @( @{ a = @('-Repo', $hub, '-Url', 'https://example.org/,https://example.org/en/,http://LOCALHOST:8080/,https://example.net/docs/index.html'); w = $scratch; reg = $regExt } )
         urlquery  = @( @{ a = @('-Repo', $tracked, '-Url', 'https://example.net/?lang=ru'); w = $scratch; reg = $regAll } )
         urlnorepo = @( @{ a = @('-Repo', $tracked, '-Url', 'https://example.org/'); w = $scratch; reg = $regAll } )
-        pkey      = @( @{ a = @('-All', '-PortfolioKey', 'tracked'); w = $scratch; reg = $regAll } )
-        edge      = @( @{ a = @('-All'); w = $scratch; reg = $regEdge } )
-        lensrun   = @( @{ a = @('-Repo', $golf, '-Lens', 'robot'); w = $scratch; reg = $regEdge } )
+        edge      = @(
+            @{ a = @('-All'); w = $scratch; reg = $regEdge },
+            @{ a = @('-Repo', $golf, '-Lens', 'robot'); w = $scratch; reg = $regEdge }
+        )
         regbad    = @(
             @{ a = @('-All'); w = $scratch; reg = $regBad },
             @{ cmd = "Set-Location -LiteralPath '$relDir'; & '$script_' -Date $date -Repo '$alpha' -Baseline base.md -OutFile rel-out.json; exit `$LASTEXITCODE"; w = $scratch; reg = $regBad }
@@ -276,7 +290,7 @@ try {
     }
 
     Run-Case '1 a CNAME in the served root gives https://<cname>/' {
-        $t = Get-Target (Get-Doc 'cname') 'charlie'
+        $t = Get-Target (Get-Doc 'allflow' 0) 'charlie'
         Assert-That ($t.url -ceq 'https://docs.example.org/') "url $($t.url) (docs/CNAME, not the root CNAME)"
         Assert-That ($t.cname -ceq 'docs.example.org') "cname $($t.cname)"
         Assert-That ($t.siteRoot -ceq 'docs') "siteRoot $($t.siteRoot)"
@@ -315,7 +329,7 @@ try {
         Assert-That (-not (Test-Path -LiteralPath (Join-Path $tracked 'temp'))) 'a temp folder was created'
     }
     Run-Case '6 -All walks the registry and skips the repositories with no site block' {
-        $s = $results['all'][0]
+        $s = $results['allflow'][2]
         Assert-That ($s.code -eq 0) "exit $($s.code): $($s.err.Trim())"
         Assert-That ($s.out.Trim() -ceq "site-targets: 4 target(s), 1 refused -> $allFile") "stdout: $($s.out.Trim())"
         $bytes = [IO.File]::ReadAllBytes($allFile)
@@ -325,6 +339,8 @@ try {
         Assert-That ((Get-Keys $d.refused) -ceq 'tracked' -and $s.err.Contains('refused tracked:')) "refused: $(Get-Keys $d.refused); stderr: $($s.err.Trim())"
         $t = Get-Target $d 'bravo'
         Assert-That ($t.url -ceq 'https://serzhyale.github.io/BravoDocs/') "bravo (the registry key): url $($t.url)"
+        $tc = Get-Target $d 'charlie'
+        Assert-That ($tc.run -ceq "${date}_2") "charlie after failed -PortfolioKey: run $($tc.run) (expected ${date}_2, not ${date}_3)"
     }
     Run-Case '7 two repositories with the same URL: the first is kept' {
         $d = Get-Doc 'dupe'
@@ -387,8 +403,8 @@ try {
         Assert-That ($s.code -eq 3 -and $s.err.Contains('refused broken: the stamp .sza-canon.json is not valid JSON')) "-Repo alone: exit $($s.code) $($s.err.Trim())"
     }
     Run-Case '12 -Url: one URL per host, a port in the folder name, a page cut to its folder; a query is exit 2' {
-        $d = Get-Doc 'urls'
-        $runDir = Join-Path (Top 'Hub') "temp\site-audit\$date"
+        $d = Get-Doc 'ext' 1
+        $runDir = Join-Path (Top 'Hub') "temp\site-audit\${date}_2"
         Assert-That ((Get-Keys $d.targets) -ceq 'hub,example.org,localhost_8080,example.net') "targets: $(Get-Keys $d.targets)"
         $t = Get-Target $d 'example.org'
         Assert-That ($t.url -ceq 'https://example.org/' -and (Test-SamePath $t.outDir (Join-Path $runDir 'external\example.org'))) "example.org: url $($t.url), outDir $($t.outDir)"
@@ -407,8 +423,8 @@ try {
         $t = Get-Target $d 'golf'
         Assert-That ($t.run -ceq "${date}_4") "golf: run $($t.run) (one after _3: the plain date is gone, _2 failed, _99999999999 is no run)"
         Assert-That ((Test-SamePath $t.prevDir (Join-Path $base '2026-05-02')) -and (Test-SamePath $t.prevFile (Join-Path $base '2026-05-02\report.md'))) "golf full run: prevDir $($t.prevDir), prevFile $($t.prevFile) (the newest run with every lens report, not the robot-only _3)"
-        $t = Get-Target (Get-Doc 'lensrun') 'golf'
-        Assert-That ($t.run -ceq "${date}_4" -and (Test-SamePath $t.prevFile (Join-Path $base "${date}_3\report.md"))) "golf robot run: run $($t.run), prevFile $($t.prevFile) (the newest run that holds robot.md)"
+        $t = Get-Target (Get-Doc 'edge' 1) 'golf'
+        Assert-That ($t.run -ceq "${date}_5" -and (Test-SamePath $t.prevFile (Join-Path $base "${date}_3\report.md"))) "golf robot run: run $($t.run), prevFile $($t.prevFile) (the newest run that holds robot.md, skipping empty claimed ${date}_4)"
         $base = Join-Path (Top 'Hotel') 'temp\site-audit'
         $t = Get-Target $d 'hotel'
         Assert-That ((Test-SamePath $t.prevDir (Join-Path $base '2026-05-01')) -and (Test-SamePath $t.prevFile (Join-Path $base '2026-05-01\baseline.md'))) "hotel: prevDir $($t.prevDir), prevFile $($t.prevFile) (a baseline is a whole audit; the newer run holds only robot.md)"
@@ -443,7 +459,7 @@ try {
         $s = $results['urlnorepo'][0]
         Assert-That ($s.code -eq 3 -and -not $s.out.Trim()) "-Url with no target left: exit $($s.code), stdout '$($s.out.Trim())'"
         Assert-That ($s.err.Contains('-Url https://example.org/ needs a repository target') -and $s.err.Contains("refused tracked: git would track temp/site-audit/$date/")) "-Url with no target left: stderr $($s.err.Trim())"
-        $s = $results['pkey'][0]
+        $s = $results['allflow'][1]
         Assert-That ($s.code -eq 2 -and $s.err.Contains("-PortfolioKey 'tracked' is not among the targets") -and $s.err.Contains('refused tracked: git would track')) "-PortfolioKey of a refused target: exit $($s.code) $($s.err.Trim())"
     }
     Run-Case '16 an unreadable registry is exit 2 under -All, a note under -Repo; a linked registry path keeps its key' {
@@ -452,7 +468,7 @@ try {
         $s = $results['regbad'][1]
         Assert-That ($s.code -eq 0 -and $s.err.Contains('note: no registry key (RegistryNotJson') -and $s.err.Contains('named after its folder: alpha-site')) "-Repo: exit $($s.code) $($s.err.Trim())"
         # -Repo names Golf-Site and the registry the link to it: found by the folder git reports, not the folder name.
-        $t = Get-Target (Get-Doc 'lensrun') 'golf'
+        $t = Get-Target (Get-Doc 'edge' 1) 'golf'
         Assert-That (Test-SamePath $t.repo (Top 'Golf-Site')) "golf through the link: repo $($t.repo)"
     }
     Run-Case '17 relative -Baseline and -OutFile follow the current location; a tracked -OutFile and a false -Date are exit 2' {
@@ -467,6 +483,21 @@ try {
         Assert-That ($s.code -eq 2 -and $s.err.Contains('git would track it') -and -not (Test-Path -LiteralPath $trackedOut)) "-OutFile in a tracked folder: exit $($s.code) $($s.err.Trim())"
         $s = $results['baddate'][0]
         Assert-That ($s.code -eq 2 -and $s.err.Contains("got '2026-13-45'")) "-Date 2026-13-45: exit $($s.code) $($s.err.Trim())"
+    }
+    Run-Case '18 concurrent resolutions of the same repository receive distinct claimed folders' {
+        $base = Join-Path (Top 'Race') 'temp\site-audit'
+        $prevExpected = Join-Path $base '2026-05-01'
+        $got = foreach ($g in @('race1', 'race2', 'race3', 'race4')) { Get-Target (Get-Doc $g) 'race' }
+        $runs = @($got | ForEach-Object { $_.run } | Sort-Object)
+        $expect = @($date, "${date}_2", "${date}_3", "${date}_4") | Sort-Object
+        Assert-That ((($runs -join ',') -ceq ($expect -join ','))) "runs: $($runs -join ', ') (expected $($expect -join ', '))"
+        $dirs = @($got | ForEach-Object { [IO.Path]::GetFullPath($_.outDir).ToLowerInvariant() } | Select-Object -Unique)
+        Assert-That ($dirs.Count -eq 4) "expected 4 distinct outDirs, got $($dirs.Count)"
+        foreach ($t in $got) {
+            Assert-That (Test-Path -LiteralPath $t.outDir -PathType Container) "missing outDir $($t.outDir)"
+            Assert-That (Test-Path -LiteralPath (Join-Path $t.outDir '.claim') -PathType Leaf) "missing .claim in $($t.outDir)"
+            Assert-That ((Test-SamePath $t.prevDir $prevExpected) -and (Test-SamePath $t.prevFile (Join-Path $prevExpected 'report.md'))) "run $($t.run): prevDir $($t.prevDir), prevFile $($t.prevFile)"
+        }
     }
 }
 finally {

@@ -43,8 +43,11 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('sza-filedo-cli-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $savedDisable = $env:FILEDO_CLI_DISABLE
 $savedLog = $env:FILEDO_CLI_FRICTION_LOG
+$savedStatsLog = $env:FILEDO_CLI_STATS_LOG
+$statsLog = Join-Path $scratch 'stats.jsonl'
 Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue
+$env:FILEDO_CLI_STATS_LOG = $statsLog
 Reset-FileDoCliCache
 
 try {
@@ -174,6 +177,15 @@ try {
     # 999999 is no multiple of 4, so Windows never gave it to a process.
     Check 'Wait-FileDoPid on a gone process is satisfied' (Wait-FileDoPid -ProcessId 999999 -Timeout '2s')
 
+    # 8b. Name search: the answer of Get-ChildItem -Recurse -Filter, hidden entries left out (CANONR-0738)
+    $findDir = Join-Path $scratch 'find'
+    foreach ($d in 'a', 'hid') { [void][IO.Directory]::CreateDirectory((Join-Path $findDir $d)) }
+    foreach ($n in 'top.toml', 'a\deep.toml', 'a\other.txt', 'hid\inside.toml', 'secret.toml') { [IO.File]::WriteAllText((Join-Path $findDir $n), 'x') }
+    [IO.File]::SetAttributes((Join-Path $findDir 'hid'), [IO.FileAttributes]'Directory, Hidden')
+    [IO.File]::SetAttributes((Join-Path $findDir 'secret.toml'), [IO.FileAttributes]::Hidden)
+    $findWant = @((Join-Path $findDir 'a\deep.toml'), (Join-Path $findDir 'top.toml')) -join '|'
+    Check 'Find-FileDoFile matches Get-ChildItem' ((@(Find-FileDoFile -Root $findDir -Name '*.toml' | Sort-Object) -join '|') -eq $findWant)
+
     # 9. Delete
     Remove-FileDoItem -Path $movedFile -Permanent
     Check 'Remove-FileDoItem deletes file' (-not (Test-Path -LiteralPath $movedFile))
@@ -217,11 +229,22 @@ try {
     $null = Invoke-FileDoReplaceText -Path @($f2) -OldFile $newTxt -NewFile $oldTxt -Expect '1'
     Check 'Fallback Invoke-FileDoReplaceText restores file' ([IO.File]::ReadAllText($f2) -eq "beta-content`n")
     Check 'Fallback Test-FileDoProcessRunning detects pwsh' (Test-FileDoProcessRunning -Name 'pwsh')
+    Check 'Fallback Find-FileDoFile matches' ((@(Find-FileDoFile -Root $findDir -Name '*.toml' | Sort-Object) -join '|') -eq $findWant)
     Remove-FileDoItem -Path $fbMove -Permanent
     Check 'Fallback Remove-FileDoItem deletes file' (-not (Test-Path -LiteralPath $fbMove))
+
+    # 12. Stats telemetry (CANONR-0751)
+    $statRows = @(Get-Content -LiteralPath $statsLog | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    Check 'FILEDO_CLI_STATS_LOG receives probe row' (@($statRows | Where-Object { $_.step -eq 'probe' -and $_.way -eq 'filedo' }).Count -eq 1)
+    Check 'Test-FileDoProcessRunning logs filedo and fallback' (
+        (@($statRows | Where-Object { $_.step -eq 'process-running' -and $_.way -eq 'filedo' }).Count -ge 1) -and
+        (@($statRows | Where-Object { $_.step -eq 'process-running' -and $_.way -eq 'fallback' -and $_.reason -eq 'disabled' }).Count -ge 1)
+    )
+    Check 'FILEDO_CLI_STATS_LOG records fallback reason disabled' (@($statRows | Where-Object { $_.step -eq 'hash' -and $_.way -eq 'fallback' -and $_.reason -eq 'disabled' }).Count -ge 1)
 } finally {
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
     if ($null -ne $savedLog) { $env:FILEDO_CLI_FRICTION_LOG = $savedLog } else { Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue }
+    if ($null -ne $savedStatsLog) { $env:FILEDO_CLI_STATS_LOG = $savedStatsLog } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
     Reset-FileDoCliCache
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }

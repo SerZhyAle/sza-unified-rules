@@ -14,6 +14,7 @@ Partial Class MainForm
     Private _isRefreshing As Boolean = False
     Private _isCliBusy As Boolean = False
     Private _isChartsBusy As Boolean = False
+    Private _isStatsBusy As Boolean = False
     Private _pauseToggleBusy As Boolean = False
     Private _boldRepos As Font
     Private _boldWorkers As Font
@@ -285,6 +286,7 @@ Partial Class MainForm
                                     End Sub
         AddHandler btnReport.Click, AddressOf BtnReport_Click
         AddHandler btnCharts.Click, AddressOf BtnCharts_Click
+        AddHandler btnStats.Click, AddressOf BtnStats_Click
         AddHandler btnProblems.Click, AddressOf BtnProblems_Click
         AddHandler btnAnswer.Click, AddressOf BtnAnswer_Click
         AddHandler btnNewSpec.Click, Sub() ShowNewSpec(SelectedRepoKey())
@@ -371,6 +373,9 @@ Partial Class MainForm
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.G Then
             btnCharts.PerformClick()
+            e.Handled = True
+        ElseIf e.Control AndAlso e.KeyCode = Keys.T Then
+            btnStats.PerformClick()
             e.Handled = True
         End If
     End Sub
@@ -1112,6 +1117,49 @@ Partial Class MainForm
         Finally
             _isChartsBusy = False
             If Not IsDisposed Then btnCharts.Enabled = True
+        End Try
+    End Sub
+
+    Private Async Sub BtnStats_Click(sender As Object, e As EventArgs)
+        If _isStatsBusy Then Return
+        _isStatsBusy = True
+        btnStats.Enabled = False
+        Try
+            LogConsole("Collecting project statistics ('pq project-stats')..")
+            Dim res = Await PqCli.RunSilentAsync("project-stats", "-NoOpen", "-Json")
+            If IsDisposed Then Return
+            If Not res.Success Then
+                LogConsole($"Project statistics failed: {res.Message}")
+                Return
+            End If
+            Dim htmlPath = ""
+            Dim projects = 0
+            Dim skipped = 0
+            Try
+                Using doc = System.Text.Json.JsonDocument.Parse(res.Output)
+                    Dim root = doc.RootElement
+                    Dim prop As System.Text.Json.JsonElement
+                    If root.TryGetProperty("report", prop) Then htmlPath = If(prop.GetString(), "")
+                    If root.TryGetProperty("projects", prop) Then projects = prop.GetArrayLength()
+                    If root.TryGetProperty("skipped", prop) Then skipped = prop.GetArrayLength()
+                End Using
+            Catch ex As Exception
+                LogConsole($"Project statistics output could not be parsed: {ex.Message}")
+                Return
+            End Try
+            If String.IsNullOrEmpty(htmlPath) Then
+                LogConsole("Project statistics did not return an HTML path.")
+                Return
+            End If
+            Dim openErr = PqCli.OpenFileWithDefaultApp(htmlPath)
+            If openErr IsNot Nothing Then
+                LogConsole($"Cannot open project statistics ({htmlPath}): {openErr}")
+            Else
+                LogConsole($"Opened project statistics: {htmlPath} ({projects} projects, {skipped} skipped)")
+            End If
+        Finally
+            _isStatsBusy = False
+            If Not IsDisposed Then btnStats.Enabled = True
         End Try
     End Sub
 

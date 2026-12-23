@@ -16,6 +16,7 @@ Partial Class MainForm
     Friend btnResume As Button
     Friend btnReport As Button
     Friend btnCharts As Button
+    Friend btnStats As Button
     Friend btnProblems As Button
     Friend btnAnswer As Button
     Friend btnNewSpec As Button
@@ -100,6 +101,7 @@ Partial Class MainForm
         Me.btnResume = New Button()
         Me.btnReport = New Button()
         Me.btnCharts = New Button()
+        Me.btnStats = New Button()
         Me.btnProblems = New Button()
         Me.btnAnswer = New Button()
         Me.btnNewSpec = New Button()
@@ -252,6 +254,13 @@ Partial Class MainForm
         Me.btnCharts.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnCharts, "Updates and opens the interactive HTML charts of providers, models, projects, daily timeline, and status-change success ('pq charts') (Ctrl+G)")
 
+        Me.btnStats.Name = "btnStats"
+        Me.btnStats.Text = "📐 St&ats"
+        Me.btnStats.Size = New Size(95, 36)
+        Me.btnStats.AccessibleName = "Project Statistics"
+        Me.btnStats.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnStats, "Collects today's statistics of every registered project and opens the HTML page ('pq project-stats') (Ctrl+T)")
+
         Me.btnProblems.Name = "btnProblems"
         Me.btnProblems.Text = "⚠ Problems"
         Me.btnProblems.Size = New Size(100, 36)
@@ -335,7 +344,7 @@ Partial Class MainForm
         Me.btnMore.AccessibleRole = AccessibleRole.ButtonMenu
         Me.tipMain.SetToolTip(Me.btnMore, "Register a repository, Doctor, Guide, About")
 
-        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnProviders, Me.btnLimits, Me.btnMore})
+        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnStats, Me.btnProviders, Me.btnLimits, Me.btnMore})
 
         ' One row of equal-height buttons, each as wide as its caption; a wider left margin separates the groups.
         For Each barButton In Me.pnlTopActions.Controls.OfType(Of Button)()
@@ -718,10 +727,11 @@ Partial Class MainForm
         Me.btnProblems.TabIndex = 8
         Me.btnReport.TabIndex = 9
         Me.btnCharts.TabIndex = 10
-        Me.btnProviders.TabIndex = 11
-        Me.btnLimits.TabIndex = 12
-        Me.btnMore.TabIndex = 13
-        Me.btnTheme.TabIndex = 14
+        Me.btnStats.TabIndex = 11
+        Me.btnProviders.TabIndex = 12
+        Me.btnLimits.TabIndex = 13
+        Me.btnMore.TabIndex = 14
+        Me.btnTheme.TabIndex = 15
         Me.txtSteer.TabIndex = 13
         Me.btnPin.TabIndex = 14
         Me.btnRunNow.TabIndex = 15

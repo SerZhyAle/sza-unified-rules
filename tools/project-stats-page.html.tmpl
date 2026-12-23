@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project statistics</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f6f9; --surface: #ffffff; --surface-2: #f0f3f7; --border: #d8dee6; --fg: #1b2430; --muted: #5a6676;
+  --accent: #0969da; --accent-soft: #e7f1fc; --grid: #e5e9f0; --track: #dbe7f6;
+  --series-1: #257de0; --series-2: #f47230; --shadow: 0 1px 3px rgba(16,24,40,.08);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117; --surface: #161b22; --surface-2: #1f2630; --border: #30363d; --fg: #e6edf3; --muted: #9aa6b4;
+  --accent: #58a6ff; --accent-soft: #1a2c44; --grid: #272e38; --track: #22344c;
+  --series-1: #338ced; --series-2: #e76624; --shadow: 0 1px 3px rgba(0,0,0,.4);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    color-scheme: dark;
+    --bg: #0d1117; --surface: #161b22; --surface-2: #1f2630; --border: #30363d; --fg: #e6edf3; --muted: #9aa6b4;
+    --accent: #58a6ff; --accent-soft: #1a2c44; --grid: #272e38; --track: #22344c;
+    --series-1: #338ced; --series-2: #e76624; --shadow: 0 1px 3px rgba(0,0,0,.4);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 13.5px/1.45 'Segoe UI', system-ui, sans-serif; }
+h1 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
+h2 { margin: 0; font-size: 15px; }
+button, select, input { font: inherit; font-size: 12.5px; color: var(--fg); }
+select, input[type=search], .btn {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px;
+}
+button { cursor: pointer; }
+.btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bar { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: var(--shadow); }
+.bar > div { max-width: 1480px; margin: 0 auto; padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.bar h1 { margin-right: auto; }
+.muted, label { color: var(--muted); font-size: 12px; }
+label { display: inline-flex; gap: 6px; align-items: center; }
+main { max-width: 1480px; margin: 0 auto; padding: 16px 20px 40px; display: grid; gap: 16px; }
+main > * { min-width: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); gap: 10px; }
+.tile {
+  text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px;
+}
+.tile:hover { border-color: var(--accent); }
+.tile[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.tile span { color: var(--muted); font-size: 12px; }
+.tile strong { font-size: 23px; line-height: 1.2; font-weight: 650; margin-top: auto; }
+.tile small { font-size: 12px; font-weight: 400; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px 16px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 16px; }
+.pair > * { min-width: 0; }
+.head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 12px; }
+.head h2 { margin-right: auto; }
+.key { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
+.key i { width: 10px; height: 10px; border-radius: 50%; }
+.lane { display: grid; grid-template-columns: 116px 1fr; align-items: center; height: 24px; border-radius: 5px; }
+.lane.ranked { grid-template-columns: 116px 1fr 86px; }
+.lane:hover, .lane:focus-visible { background: var(--surface-2); }
+.lane > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 4px; }
+.lane > .value { text-align: right; padding-right: 4px; font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 100%; }
+.track > * { position: absolute; top: 50%; transform: translateY(-50%); }
+.fill { left: 0; height: 14px; border-radius: 0 4px 4px 0; background: var(--series-1); min-width: 2px; }
+.life, .public { height: 4px; border-radius: 2px; background: var(--track); }
+.public { background: var(--series-1); opacity: .45; }
+.dot { width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--surface); }
+.c0 { background: var(--muted); } .c1 { background: var(--series-1); } .c2 { background: var(--series-2); }
+.lanes { position: relative; }
+.ticks { position: absolute; inset: 0 8px 0 116px; pointer-events: none; }
+.ticks i { position: absolute; top: 0; bottom: 20px; width: 1px; background: var(--grid); }
+.ticks span { position: absolute; bottom: 0; transform: translateX(-50%); color: var(--muted); font-size: 11px; white-space: nowrap; }
+#timeline .track { margin-right: 8px; }
+#timeline .lanes { padding-bottom: 24px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+thead th { position: relative; padding: 0; vertical-align: bottom; background: var(--surface); border-bottom-color: var(--border); }
+tbody th, tfoot th, thead th:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; }
+tbody th { font-weight: 400; }
+tbody th b { font-weight: 600; }
+.sort { width: 100%; border: 0; background: none; padding: 6px 12px 6px 10px; text-align: inherit; color: var(--muted); font-weight: 600; font-size: 12px; white-space: normal; }
+.sort:hover, [aria-sort] .sort { color: var(--fg); }
+.sort::after { content: '\2195'; opacity: .35; margin-left: 4px; }
+[aria-sort=ascending] .sort::after { content: '\2191'; opacity: 1; color: var(--accent); }
+[aria-sort=descending] .sort::after { content: '\2193'; opacity: 1; color: var(--accent); }
+.grip { position: absolute; right: 0; top: 4px; bottom: 4px; width: 7px; cursor: col-resize; border-right: 2px solid transparent; touch-action: none; }
+thead tr:hover .grip { border-right-color: var(--border); }
+thead tr .grip:hover { border-right-color: var(--accent); }
+tbody tr:hover > * { background: var(--surface-2); }
+tfoot th, tfoot td { font-weight: 650; border-top: 1px solid var(--border); border-bottom: 0; }
+.path, .tag { color: var(--muted); font-size: 11.5px; }
+.path { overflow: hidden; text-overflow: ellipsis; }
+.meter { display: inline-block; width: 44px; height: 4px; border-radius: 2px; background: var(--track); margin-right: 7px; vertical-align: middle; overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 2px; background: var(--series-1); }
+svg { display: block; width: 100%; overflow: visible; }
+svg text { font-size: 11px; fill: var(--muted); }
+.cross { stroke: var(--muted); stroke-width: 1; }
+.small { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px 20px; margin-top: 18px; }
+.small figure { margin: 0; min-width: 0; }
+.small figcaption { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
+.small figcaption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; font-weight: 600; }
+#tip {
+  position: fixed; z-index: 50; pointer-events: none; max-width: 340px; background: var(--surface); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 8px 11px; font-size: 12.5px;
+}
+#tip div { display: flex; justify-content: space-between; gap: 18px; }
+#tip div span { color: var(--muted); }
+details summary { cursor: pointer; font-weight: 600; }
+details p { max-width: 96ch; }
+</style>
+</head>
+<body>
+<div class="bar"><div>
+  <h1>Project statistics</h1>
+  <span class="muted">@@DAY@@, <span id="count"></span></span>
+  <input type="search" id="search" placeholder="Find a project" aria-label="Find a project">
+  <label><input type="checkbox" id="hideEmpty"> Hide projects without code</label>
+  <button type="button" class="btn" id="theme"></button>
+</div></div>
+<main>
+<div class="tiles" id="tiles" role="group" aria-label="Figure shown in the charts"></div>
+<div class="pair">
+  <section class="panel" id="ranking">
+    <div class="head"><h2></h2><label>Order <select id="rankOrder">
+      <option value="desc">Largest first</option><option value="asc">Smallest first</option><option value="name">By name</option>
+    </select></label></div>
+    <div class="lanes"></div>
+  </section>
+  <section class="panel" id="timeline">
+    <div class="head"><h2>Timeline</h2>
+      <span class="key"><i class="c0"></i>Created</span><span class="key"><i class="c1"></i>First publication</span>
+      <span class="key"><i class="c2"></i>Last publication</span>
+      <label>Order <select id="timeOrder">
+        <option value="oldest">Oldest first</option><option value="newest">Newest first</option>
+        <option value="recent">Recently published first</option><option value="stale">Longest since publication first</option>
+        <option value="name">By name</option>
+      </select></label></div>
+    <div class="lanes"></div>
+  </section>
+</div>
+<section class="panel" id="trend">
+  <div class="head"><h2></h2>
+    <label><input type="checkbox" id="zero"> Scale from zero</label>
+    <label>Period <select id="range">
+      <option value="30">30 days</option><option value="90">90 days</option><option value="365">Year</option><option value="0">All</option>
+    </select></label>
+    <label>Order <select id="smallOrder">
+      <option value="desc">Largest first</option><option value="change">Biggest change first</option><option value="name">By name</option>
+    </select></label></div>
+  <div id="total"></div>
+  <p class="muted" id="rebuilt" hidden></p>
+  <div class="small"></div>
+</section>
+<section class="panel"><div class="head"><h2>Projects</h2></div>@@TABLE@@</section>
+<details class="panel"><summary>How the numbers are made</summary>@@NOTE@@</details>
+</main>
+<div id="tip" role="status" hidden></div>
+<script type="application/json" id="stats-data">@@DATA@@</script>
+<script>
+(() => {
+'use strict';
+const $ = (selector, root = document) => root.querySelector(selector);
+const data = JSON.parse($('#stats-data').textContent);
+const { days, projects } = data;
+const labels = Object.fromEntries(data.metrics);
+const byKey = new Map(projects.map(p => [p.key, p]));
+const DAY = 864e5;
+const time = days.map(d => Date.parse(d));
+const DATES = ['created', 'firstPublished', 'lastPublished'];
+const STORE = 'sza-project-stats';
+
+// ---- State, kept between visits where the browser allows it
+const state = {
+  metric: 'ticketsTotal', sortCol: 'codeLines', sortDir: -1, rankOrder: 'desc', timeOrder: 'oldest', smallOrder: 'desc',
+  range: '90', zero: false, hideEmpty: false, theme: 'auto', widths: null,
+};
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE)) || {};
+  for (const k of Object.keys(state)) if (k in saved) state[k] = saved[k];
+} catch { /* no storage: defaults */ }
+if (!labels[state.metric]) state.metric = 'ticketsTotal';
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { /* not kept */ } };
+
+// ---- Formatting
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const full = v => v == null ? '-' : Math.round(v).toLocaleString('en-US');
+const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const short = v => v == null ? '-' : Math.abs(v) < 10000 ? full(v) : compactFormat.format(v);
+const signed = (v, format = short) => (v > 0 ? '+' : v < 0 ? '-' : '') + format(Math.abs(v));
+const dateLabel = (t, options) => new Date(t).toLocaleDateString('en-US', { ...options, timeZone: 'UTC' });
+const monthOf = t => dateLabel(t, { month: 'short', year: 'numeric' });
+const dayOf = t => dateLabel(t, { month: 'short', day: 'numeric' });
+const known = values => values.filter(v => v != null);
+const sum = values => known(values).length ? known(values).reduce((a, b) => a + b, 0) : null;
+
+// A cost total across different currencies would be meaningless.
+const currencies = list => [...new Set(list.filter(p => p.values.cost != null).map(p => p.currency))];
+const addable = (metric, list) => metric !== 'cost' || currencies(list).length < 2;
+const unit = (metric, list) => metric === 'cost' && currencies(list).length === 1 ? ' ' + currencies(list)[0] : '';
+
+function visible() {
+  const words = $('#search').value.trim().toLowerCase();
+  return projects.filter(p => (!words || `${p.key} ${p.path}`.toLowerCase().includes(words))
+    && !(state.hideEmpty && !p.values.codeFiles));
+}
+
+// Unknown values always go last, whatever the direction.
+function ordered(list, value, dir) {
+  return list.slice().sort((a, b) => {
+    const x = value(a), y = value(b);
+    if (x == null || y == null) return (x == null) - (y == null) || a.key.localeCompare(b.key);
+    return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir || a.key.localeCompare(b.key);
+  });
+}
+
+// ---- Tooltip
+const tip = $('#tip');
+function showTip(title, rows, x, y) {
+  tip.innerHTML = `<b>${esc(title)}</b>` + rows.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join('');
+  tip.hidden = false;
+  const box = tip.getBoundingClientRect();
+  tip.style.left = Math.max(4, x + 14 + box.width > innerWidth ? x - box.width - 14 : x + 14) + 'px';
+  tip.style.top = Math.max(4, Math.min(y + 14, innerHeight - box.height - 6)) + 'px';
+}
+const hideTip = () => { tip.hidden = true; };
+function laneTips(host, describe) {
+  const at = (event, x, y) => {
+    const lane = event.target.closest('.lane');
+    if (!lane) return hideTip();
+    const p = byKey.get(lane.dataset.key), box = lane.getBoundingClientRect();
+    showTip(p.key, describe(p), x ?? box.left + 116, y ?? box.bottom - 10);
+  };
+  host.addEventListener('pointermove', e => at(e, e.clientX, e.clientY));
+  host.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) at(e); });
+  host.addEventListener('pointerleave', hideTip);
+  host.addEventListener('focusout', hideTip);
+}
+
+// ---- Tiles: the figures, and the choice of what the charts show
+// The first day from `from` on which any of the projects has the figure.
+const firstKnown = (id, list, from) => days.findIndex((_, i) => time[i] >= from && list.some(p => p.series[id][i] != null));
+function drawTiles(list) {
+  $('#tiles').innerHTML = data.metrics.map(([id, label]) => {
+    const value = addable(id, list) ? sum(list.map(p => p.values[id])) : null;
+    let change = '';
+    const base = firstKnown(id, list, time.at(-1) - 30 * DAY);
+    if (value != null && base >= 0 && base < days.length - 1) {
+      // A project created after the base day grew from zero; one merely without data then is left out.
+      const delta = sum(list.map(p => {
+        const before = p.series[id][base] ?? (p.created > days[base] ? 0 : null);
+        return before == null || p.values[id] == null ? null : p.values[id] - before;
+      }));
+      change = `<span>${delta ? signed(delta) : 'No change'} since ${esc(dayOf(time[base]))}</span>`;
+    }
+    const currency = esc(unit(id, list));
+    return `<button type="button" class="tile" data-metric="${id}" aria-pressed="${id === state.metric}" title="${full(value)}${currency}">`
+      + `<span>${esc(label)}</span><strong>${short(value)}<small>${currency}</small></strong>${change}</button>`;
+  }).join('');
+}
+
+// ---- Ranking
+const noMatch = '<p class="muted">No project matches.</p>';
+function drawRanking(list) {
+  const m = state.metric, value = p => p.values[m];
+  $('#ranking h2').textContent = labels[m] + ' by project';
+  const rows = state.rankOrder === 'name' ? ordered(list, p => p.key, 1) : ordered(list, value, state.rankOrder === 'asc' ? 1 : -1);
+  const peak = Math.max(...known(list.map(value)), 0) || 1;
+  $('#ranking .lanes').innerHTML = rows.map(p =>
+    `<div class="lane ranked" tabindex="0" data-key="${esc(p.key)}"><span class="name">${esc(p.key)}</span>`
+    + `<div class="track">${value(p) > 0 ? `<div class="fill" style="width:${value(p) / peak * 100}%"></div>` : ''}</div>`
+    + `<span class="value">${full(value(p))}</span></div>`).join('') || noMatch;
+}
+laneTips($('#ranking .lanes'), p => {
+  const m = state.metric, list = visible(), own = p.values[m];
+  const all = addable(m, list) ? sum(list.map(q => q.values[m])) : null;
+  const rows = [[labels[m], full(own) + (m === 'cost' && own != null ? ' ' + p.currency : '')]];
+  if (all && own != null) rows.push(['Share of the shown projects', (own / all * 100).toFixed(1) + '%']);
+  return rows;
+});
+
+// ---- Timeline
+function drawTimeline(list) {
+  const host = $('#timeline .lanes');
+  if (!list.length) { host.innerHTML = noMatch; return; }
+  const orders = {
+    oldest: ['created', 1], newest: ['created', -1], recent: ['lastPublished', -1], stale: ['lastPublished', 1], name: ['key', 1],
+  };
+  const [field, dir] = orders[state.timeOrder] || orders.oldest;
+  const end = time.at(-1);
+  const start = Math.min(...known(list.flatMap(p => DATES.map(d => p[d]))).map(d => Date.parse(d)), end - DAY);
+  const at = t => (Math.min(t, end) - start) / (end - start) * 100;
+  const months = [], cursor = new Date(start);
+  cursor.setUTCDate(1);
+  for (;;) {
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    if (+cursor >= end) break;
+    months.push(+cursor);
+  }
+  const step = Math.ceil(months.length / Math.max(2, Math.floor((host.clientWidth - 124) / 74))) || 1;
+  const ticks = months.filter((_, i) => i % step === 0).map(t =>
+    `<i style="left:${at(t)}%"></i>${at(t) > 4 && at(t) < 96 ? `<span style="left:${at(t)}%">${monthOf(t)}</span>` : ''}`).join('');
+  const band = (cls, a, b) => a == null || b == null ? ''
+    : `<div class="${cls}" style="left:${at(a)}%;width:${Math.max(0, at(b) - at(a))}%"></div>`;
+  host.innerHTML = `<div class="ticks">${ticks}</div>` + ordered(list, p => p[field], dir).map(p => {
+    const marks = DATES.map(d => p[d] ? Date.parse(p[d]) : null);
+    const begin = known(marks).length ? Math.min(...known(marks)) : null;
+    return `<div class="lane" tabindex="0" data-key="${esc(p.key)}"><span class="name">${esc(p.key)}</span><div class="track">`
+      + band('life', begin, end) + band('public', marks[1], marks[2])
+      + marks.map((t, i) => t == null ? '' : `<div class="dot c${i}" style="left:${at(t)}%"></div>`).join('') + '</div></div>';
+  }).join('');
+}
+laneTips($('#timeline .lanes'), p => {
+  const ago = d => { const n = Math.round((time.at(-1) - Date.parse(d)) / DAY); return n > 0 ? `, ${n} d ago` : ''; };
+  return ['Created', 'First publication', 'Last publication'].map((label, i) => {
+    const d = p[DATES[i]];
+    return [label, d ? d + ago(d) : '-'];
+  });
+});
+
+// ---- Table: order, filter, totals, column widths
+const table = $('#projects'), heads = [...table.tHead.rows[0].cells];
+const cell = (p, col) => col === 'key' || DATES.includes(col) ? p[col] : p.values[col];
+if (!heads.some(h => h.dataset.col === state.sortCol)) state.sortCol = 'codeLines';
+const rowOf = new Map([...table.tBodies[0].rows].map(r => [r.dataset.key, r]));
+function drawTable(list) {
+  const shown = new Set(list);
+  for (const h of heads) {
+    if (h.dataset.col === state.sortCol) h.setAttribute('aria-sort', state.sortDir > 0 ? 'ascending' : 'descending');
+    else h.removeAttribute('aria-sort');
+  }
+  for (const p of ordered(projects, p => cell(p, state.sortCol), state.sortDir)) {
+    const row = rowOf.get(p.key);
+    row.hidden = !shown.has(p);
+    table.tBodies[0].append(row);
+  }
+  for (const td of document.querySelectorAll('#totals [data-col]')) {
+    const col = td.dataset.col;
+    if (col === 'closedShare') {
+      const both = list.filter(p => p.values.ticketsOpen != null);
+      const every = sum(both.map(p => p.values.ticketsTotal));
+      td.textContent = every ? Math.floor(sum(both.map(p => p.values.ticketsClosed)) / every * 100) + '%' : '-';
+    } else td.textContent = addable(col, list) ? full(sum(list.map(p => p.values[col]))) : '-';
+  }
+}
+table.tHead.addEventListener('click', e => {
+  if (!e.target.closest('.sort')) return;
+  const col = e.target.closest('th').dataset.col;
+  if (state.sortCol === col) state.sortDir = -state.sortDir;
+  else { state.sortCol = col; state.sortDir = col === 'key' ? 1 : -1; }
+  save();
+  drawTable(visible());
+});
+function applyWidths() {
+  const w = state.widths, fixed = Array.isArray(w) && w.length === heads.length;
+  heads.forEach((h, i) => { h.style.width = fixed ? w[i] + 'px' : ''; });
+  table.style.tableLayout = fixed ? 'fixed' : '';
+  table.style.width = fixed ? w.reduce((a, b) => a + b, 0) + 'px' : '';
+}
+heads.forEach((h, i) => {
+  const grip = $('.grip', h);
+  grip.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const from = e.clientX, widths = heads.map(x => x.offsetWidth);
+    const move = ev => {
+      state.widths = widths.map((w, j) => j === i ? Math.max(48, w + ev.clientX - from) : w);
+      applyWidths();
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', () => { grip.removeEventListener('pointermove', move); save(); }, { once: true });
+  });
+  grip.addEventListener('dblclick', () => { state.widths = null; applyWidths(); save(); });
+});
+
+// ---- Trend
+function niceTicks(lo, hi) {
+  const raw = (hi - lo) / 4, power = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 5, 10].map(n => n * power).find(n => n >= raw));
+  const out = [];
+  for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) out.push(v);
+  return out;
+}
+// One style per axis: in full, in thousands or in millions.
+function tickLabel(v, step, peak) {
+  if (peak >= 1e6 && step >= 1e4) return (v / 1e6).toLocaleString('en-US') + 'M';
+  if (peak >= 1e4 && step >= 100) return (v / 1e3).toLocaleString('en-US') + 'K';
+  return full(v);
+}
+function lineChart(host, title, values, range, height, axes) {
+  const points = range.filter(i => values[i] != null);
+  if (!points.length) { host.innerHTML = '<p class="muted">Unknown</p>'; return; }
+  const width = Math.max(host.clientWidth, 120), pad = axes ? [10, 16, 24, 62] : [7, 6, 7, 6];
+  let lo = Math.min(...points.map(i => values[i])), hi = Math.max(...points.map(i => values[i]));
+  if (state.zero) lo = Math.min(0, lo);
+  if (lo === hi) { const d = Math.max(1, Math.abs(hi) * .01); hi += d; lo -= d; }
+  const ticks = axes ? niceTicks(lo, hi) : [];
+  if (axes) { lo = ticks[0]; hi = ticks.at(-1); }
+  const t0 = time[range[0]], span = time[range.at(-1)] - t0;
+  const X = i => span ? pad[3] + (width - pad[1] - pad[3]) * (time[i] - t0) / span : width / 2;
+  const Y = v => pad[0] + (height - pad[0] - pad[2]) * (1 - (v - lo) / (hi - lo));
+  let body = ticks.map(v => `<line x1="${pad[3]}" x2="${width - pad[1]}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/>`
+    + `<text x="${pad[3] - 8}" y="${Y(v) + 4}" text-anchor="end">${tickLabel(v, ticks[1] - ticks[0], hi)}</text>`).join('');
+  if (axes) {
+    const count = Math.min(range.length, Math.max(2, Math.floor(width / 130)));
+    const marks = new Set(Array.from({ length: count }, (_, n) => range[Math.round(n * (range.length - 1) / Math.max(1, count - 1))]));
+    for (const i of marks) {
+      const anchor = i === range.at(-1) && span ? 'end' : 'middle';
+      body += `<text x="${X(i)}" y="${height - 6}" text-anchor="${anchor}">${(span > 400 * DAY ? monthOf : dayOf)(time[i])}</text>`;
+    }
+  }
+  const path = points.map(i => `${X(i).toFixed(1)},${Y(values[i]).toFixed(1)}`).join(' ');
+  const floor = height - pad[2], end = points.at(-1);
+  body += `<polygon points="${X(points[0])},${floor} ${path} ${X(end)},${floor}" fill="var(--series-1)" opacity=".1"/>`
+    + `<polyline points="${path}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+    + `<line class="cross" y1="${pad[0]}" y2="${floor}" visibility="hidden"/>`
+    + `<circle cx="${X(end)}" cy="${Y(values[end])}" r="4" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/>`;
+  host.innerHTML = `<svg viewBox="0 0 ${width} ${height}" height="${height}" tabindex="0" role="img" `
+    + `aria-label="${esc(`${title}: ${full(values[end])}`)}">${body}</svg>`;
+
+  const svg = $('svg', host), cross = $('.cross', svg), dot = $('circle', svg);
+  let now = points.length - 1;
+  const place = i => { dot.setAttribute('cx', X(i)); dot.setAttribute('cy', Y(values[i])); };
+  const mark = n => {
+    now = Math.max(0, Math.min(points.length - 1, n));
+    const i = points[now], previous = points[now - 1], box = svg.getBoundingClientRect();
+    cross.setAttribute('x1', X(i));
+    cross.setAttribute('x2', X(i));
+    cross.setAttribute('visibility', 'visible');
+    place(i);
+    const rows = [[days[i], full(values[i])]];
+    if (previous != null) rows.push([`Since ${days[previous]}`, signed(values[i] - values[previous], full)]);
+    showTip(title, rows, box.left + X(i), box.top + Y(values[i]));
+  };
+  const leave = () => { hideTip(); cross.setAttribute('visibility', 'hidden'); place(end); now = points.length - 1; };
+  svg.addEventListener('pointermove', e => {
+    const x = e.clientX - svg.getBoundingClientRect().left;
+    mark(points.reduce((best, i, n) => Math.abs(X(i) - x) < Math.abs(X(points[best]) - x) ? n : best, 0));
+  });
+  svg.addEventListener('pointerleave', leave);
+  svg.addEventListener('focus', () => { if (svg.matches(':focus-visible')) mark(now); });
+  svg.addEventListener('blur', leave);
+  svg.addEventListener('keydown', e => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (move) { e.preventDefault(); mark(now + move); }
+  });
+}
+function drawTrend(list) {
+  const m = state.metric, host = $('#total'), grid = $('#trend .small');
+  $('#trend h2').textContent = labels[m] + ' by day';
+  const n = Number(state.range), first = firstKnown(m, list, n ? time.at(-1) - n * DAY : -Infinity);
+  const range = first < 0 ? [] : days.map((_, i) => i).slice(first);
+  const enough = range.length > 1;
+  for (const l of document.querySelectorAll('#trend label')) l.hidden = !enough;
+  $('#rebuilt').hidden = !data.rebuilt || !m.startsWith('tickets');
+  if (data.rebuilt) {
+    $('#rebuilt').textContent = `${data.rebuilt[0]} to ${data.rebuilt[1]} is rebuilt from the created and closed dates in the ticket ledgers.`;
+  }
+  grid.innerHTML = '';
+  if (!list.length) { host.innerHTML = noMatch; return; }
+  if (!enough) {
+    host.innerHTML = `<p class="muted">${first < 0 ? 'Unknown for these projects.'
+      : `Collected since ${esc(days[first])}. The chart appears after the second daily collection.`}</p>`;
+    return;
+  }
+  if (addable(m, list)) lineChart(host, 'All shown projects', days.map((_, i) => sum(list.map(p => p.series[m][i]))), range, 260, true);
+  else host.innerHTML = '<p class="muted">No total: the projects use different currencies.</p>';
+  const change = p => { const v = known(range.map(i => p.series[m][i])); return v.length ? v.at(-1) - v[0] : null; };
+  const orders = { desc: p => p.series[m].at(-1), change: p => change(p) == null ? null : Math.abs(change(p)), name: p => p.key };
+  const boxes = ordered(list, orders[state.smallOrder] || orders.name, state.smallOrder === 'name' ? 1 : -1).map(p => {
+    const figure = document.createElement('figure');
+    figure.innerHTML = `<figcaption><b>${esc(p.key)}</b>${short(p.series[m].at(-1))}`
+      + `<span class="muted">${change(p) ? signed(change(p)) : ''}</span></figcaption><div></div>`;
+    grid.append(figure);
+    return [p, figure.lastChild];
+  });
+  for (const [p, box] of boxes) lineChart(box, p.key, p.series[m], range, 64, false);
+}
+
+// ---- Wiring
+function draw() {
+  const list = visible();
+  $('#count').textContent = list.length === projects.length ? `${list.length} projects` : `${list.length} of ${projects.length} projects`;
+  hideTip();
+  drawTiles(list);
+  drawRanking(list);
+  drawTimeline(list);
+  drawTable(list);
+  drawTrend(list);
+}
+$('#tiles').addEventListener('click', e => {
+  const tile = e.target.closest('.tile');
+  if (!tile) return;
+  state.metric = tile.dataset.metric;
+  save();
+  draw();
+  $(`.tile[data-metric="${state.metric}"]`).focus({ preventScroll: true });
+});
+$('#search').addEventListener('input', draw);
+for (const id of ['rankOrder', 'timeOrder', 'smallOrder', 'range', 'zero', 'hideEmpty']) {
+  const input = $('#' + id), prop = input.type === 'checkbox' ? 'checked' : 'value', initial = input[prop];
+  input[prop] = state[id];
+  if (input[prop] === '') input[prop] = state[id] = initial;
+  input.addEventListener('change', () => { state[id] = input[prop]; save(); draw(); });
+}
+const themes = ['auto', 'light', 'dark'];
+function applyTheme() {
+  if (!themes.includes(state.theme)) state.theme = 'auto';
+  document.documentElement.dataset.theme = state.theme;
+  $('#theme').textContent = 'Theme: ' + state.theme;
+}
+$('#theme').addEventListener('click', () => {
+  state.theme = themes[(themes.indexOf(state.theme) + 1) % themes.length];
+  applyTheme();
+  save();
+});
+let timer;
+addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(draw, 120); });
+applyTheme();
+applyWidths();
+draw();
+})();
+</script>
+</body>
+</html>

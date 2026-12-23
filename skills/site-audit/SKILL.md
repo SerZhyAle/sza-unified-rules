@@ -74,9 +74,9 @@ The scratchpad is shared by sessions and subagents: use only the path the script
 
 A key from `pq list` resolves to its path first (`pwsh -NoProfile -File "<root>/tools/harness/portfolio/pq.ps1" list`).
 The script reads each repository's `.sza-canon.json` `site` block, derives the base URL (the `CNAME` in the served
-root, else `https://<owner>.github.io/<repo>/` from the origin remote), picks a fresh run folder and the previous run,
-and **refuses a run folder git would track** - on a site served from the repository root, every tracked file is
-published ([SITE_CONFIGURATION.md](../../rules/SITE_CONFIGURATION.md) §1). It creates nothing.
+root, else `https://<owner>.github.io/<repo>/` from the origin remote), picks and claims a fresh run folder and the
+previous run, and **refuses a run folder git would track** - on a site served from the repository root, every tracked
+file is published ([SITE_CONFIGURATION.md](../../rules/SITE_CONFIGURATION.md) §1).
 
 | Exit | Meaning | What to do |
 | --- | --- | --- |

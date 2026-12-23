@@ -75,6 +75,10 @@ function Get-PqFingerprint {
         $parts["$k/ledger"] = Get-PqFileStamp $rp.Ledger
         $parts["$k/archive"] = Get-PqFileStamp $rp.Archive
         $parts["$k/queue"] = Get-PqFileStamp $rp.Queue
+        # Opening or moving release preparation changes what is offerable (TASK-FLOW section 57) and touches no other
+        # watched file; it counts as a change of the queue, so `poll.change` keeps its names.
+        $prep = Get-PqFileStamp (Join-Path (Split-Path -Parent ([string]$rp.Queue)) 'release-prep.json')
+        if ($prep -cne '-') { $parts["$k/queue"] += "|$prep" }
         $parts["$k/ready"] = Get-PqFileStamp $rp.Ready
         $parts["$k/done"] = Get-PqFileStamp $rp.Done
         $parts["$k/leases"] = Get-PqDirNamesStamp $rp.LeasesDir '*.json'

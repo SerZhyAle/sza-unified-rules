@@ -20,7 +20,8 @@
     an unlabeled caller is its own holder; 18 release is holder-checked (-Id exit 4, -All keeps the other holder's),
     Status shows the label and the heartbeat is the holder's own; 19 a lease file without the field is unlabeled and the
     forced release takes every holder; 20 SZA_DEVICE_HOLDER is the default, -Holder wins, an invalid label exits 1
-    (bad-holder) and writes nothing, the CLI forwards -Holder.
+    (bad-holder) and writes nothing, the CLI forwards -Holder; 21 the CLI release shuts the emulator down and saves the
+    stage VM it owns, leaves both with -KeepRunning, and Rest skips a held target.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -45,7 +46,7 @@ $transcripts = Join-Path $profileDir '.claude\projects\p'
 New-Item -ItemType Directory -Path $portfolio, $projA, $projB, $transcripts | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $saved = @{}
-foreach ($name in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_DEVICE_HOLDER') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+foreach ($name in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_DEVICE_HOLDER', 'SZA_STAGE_HYPERV', 'SZA_STAGE_CONFIG', 'SZA_ANDROID_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 
 function Use-Session([string] $Session, [string] $Project) {
     $env:SZA_AGENT_ID = $Session
@@ -374,6 +375,48 @@ try {
         $code = $LASTEXITCODE
         $obj = ($json -join '') | ConvertFrom-Json
         Assert-That ($code -eq 3 -and $obj.heldByHolder -ceq 'env-a') "the CLI must forward -Holder: $code $($json -join '')"
+    }
+    Run-Case '21. a CLI release puts the owned emulator and stage VM to rest, and nothing else' {
+        Use-Session 'sess-R' $projA
+        $env:SZA_DEVICE_HOLDER = $null
+        $env:SZA_STAGE_CONFIG = $null
+        $cli = Join-Path $harness 'devices\device-lease.ps1'
+        $global:SzaRestLog = [Collections.Generic.List[string]]::new()
+        $global:SzaRestEmulators = [Collections.Generic.List[string]]::new()
+        function global:Invoke-RestStubAdb {
+            $global:LASTEXITCODE = 0
+            if ($args[0] -eq 'devices') { 'List of devices attached'; "PHONE1`tdevice"; foreach ($e in $global:SzaRestEmulators) { "$e`tdevice" }; return }
+            if ("$args" -match '^-s (\S+) emu avd name$') { if ($Matches[1] -eq 'emulator-5554') { 'Rest_A' } else { 'Rest_B' }; 'OK'; return }
+            if ("$args" -match '^-s (\S+) emu kill$') { $global:SzaRestLog.Add("kill $($Matches[1])"); [void]$global:SzaRestEmulators.Remove($Matches[1]) }
+        }
+        $env:SZA_ANDROID_ADB = 'function:Invoke-RestStubAdb'
+        $env:SZA_STAGE_HYPERV = Join-Path $scratch 'hyperv-stub.ps1'
+        [IO.File]::WriteAllText($env:SZA_STAGE_HYPERV, '$global:SzaRestLog.Add("$args")', $utf8)
+        [IO.File]::WriteAllText((Join-Path $portfolio 'stage.json'), '{"stages":[{"ssh":"s1","leaseKey":"node:S1","vm":"VM1"},{"ssh":"s2","leaseKey":"node:S2","vm":"VM2"},{"ssh":"pc","leaseKey":"node:PC"}]}', $utf8)
+        try {
+            $global:SzaRestEmulators.AddRange([string[]]@('emulator-5554', 'emulator-5556'))
+            $null = & $cli -Verb Claim -Id 'avd:Rest_B,node:S1,node:PC,PHONE1'
+            Seed-Lease 'node:S2' 'sess-other' 1 1 $true
+            $out = @(& $cli -Verb Release -All) -join "`n"
+            Assert-That ($LASTEXITCODE -eq 0 -and $out -like '*released*') "release: $LASTEXITCODE $out"
+            Assert-That ((@($global:SzaRestLog | Sort-Object) -join ',') -ceq 'kill emulator-5556,VM1 save') "only the owned targets rest: $($global:SzaRestLog -join ',')"
+            $global:SzaRestLog.Clear()
+            $null = & $cli -Verb Release -Id 'node:S2'
+            Assert-That ($LASTEXITCODE -eq 4 -and $global:SzaRestLog.Count -eq 0) 'a refused release must not touch the target'
+            $null = & $cli -Verb Claim -Id 'avd:Rest_A,node:S1'
+            $null = & $cli -Verb Release -All -KeepRunning
+            Assert-That ($LASTEXITCODE -eq 0 -and $global:SzaRestLog.Count -eq 0) '-KeepRunning must leave the targets up'
+            $out = @(& $cli -Verb Rest) -join "`n"
+            Assert-That ($LASTEXITCODE -eq 0 -and ($global:SzaRestLog -join ',') -ceq 'VM1 save' -and $out -like '*node:S2 is in use*') "Rest: $($global:SzaRestLog -join ',') $out"
+            Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile 'node:S1'))) 'Rest leaves no lease behind'
+            $global:SzaRestLog.Clear()
+            $json = (@(& $cli -Verb Release -All -OwnerSessionId 'sess-other' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($json.outcome -ceq 'released' -and ($global:SzaRestLog -join ',') -ceq 'VM2 save' -and @($json.rested).Count -eq 1) "a finished session's stage must sleep: $($global:SzaRestLog -join ',')"
+        }
+        finally {
+            Remove-Item function:global:Invoke-RestStubAdb
+            Remove-Variable -Scope Global -Name SzaRestLog, SzaRestEmulators
+        }
     }
 }
 finally {

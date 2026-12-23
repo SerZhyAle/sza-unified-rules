@@ -143,6 +143,8 @@
                                                    update the incremental usage history and render an offline HTML
                                                    dashboard of providers, models, projects, daily timeline, and
                                                    status-change success (-Since persists in history; 'all' clears it)
+    pq project-stats [-Json] [-NoOpen]             collect today's statistics of every registered project into the
+                                                   daily history and render the offline HTML report
 
     start uses registry pollSeconds (60 by default); -PollSeconds overrides it. Each repository needs an
     explicit permissionMode, in its own record or inherited from the registry, before unattended work starts.
@@ -1852,6 +1854,27 @@ function Invoke-PqCharts {
     return $LASTEXITCODE
 }
 
+function Invoke-PqProjectStats {
+    $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\project-stats.py'))
+    if (-not [IO.File]::Exists($script)) {
+        Write-PqError 'ProjectStatsMissing' "statistics collector not found at $script"
+        return 2
+    }
+    $pyCmd = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $pyCmd) {
+        Write-PqError 'ProjectStatsMissing' 'python executable not found on PATH'
+        return 2
+    }
+    $root = Get-PqRoot
+    $pyArgs = @($script, '--portfolio-root', $root)
+    if ($Json) { $pyArgs += '--json' }
+    # The router reads the output as the exit code's companion, so the collector's lines are passed through.
+    & $pyCmd.Source @pyArgs
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -and -not $NoOpen -and -not $Json) { Start-Process -FilePath (Join-Path $root 'reports\project-stats.html') }
+    return $code
+}
+
 # The replay of the route breaker (TASK-FLOW 0.75 section 51), read-only. A day with no time as -Until means its end.
 function Invoke-PqBreaker {
     $from = [datetime]::MinValue
@@ -1881,7 +1904,7 @@ $verbs = [ordered]@{
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
     rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
-    report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; breaker = { Invoke-PqBreaker }; analyze = $null; improve = $null
+    report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; 'project-stats' = { Invoke-PqProjectStats }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; breaker = { Invoke-PqBreaker }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }
     brief = { . (Join-Path $lib 'brief.ps1'); Invoke-PqBrief }
 }

@@ -21,10 +21,13 @@
     Claim   - take the target. Atomic; idempotent for a lease this session already owns. Several keys are taken all or
               none; with -Any the first free key is taken.
     Release - give it back. Owner-checked: a lease of a live foreign session is refused. -All gives back every lease of
-              this session.
+              this session. First the target gives this PC's memory back: an emulator is shut down, a stage VM of
+              stage.json is saved (its session resumes at the next start). -KeepRunning skips that.
     List    - the keys of the live leases, one per line (or a JSON array under -Json). Filtered when -Id/-Node is passed.
     Status  - who holds what: key, session, project, last activity, reason. Filtered when -Id/-Node is passed.
     Sweep   - drop stale leases and report which went.
+    Rest    - shut down or save targets nobody holds, without having driven them: -Id, or every stage VM without one. A
+              target a live session holds is skipped. An emulator is touched only when -Id names it.
 
 .PARAMETER Id
     The key or keys, comma separated: emulator-5554, RFCR110NBQJ, 192.168.1.5:5555, avd:Pixel_9, node:W25, browser:lab.
@@ -54,6 +57,9 @@
 .PARAMETER Reason
     Free text kept in the lease and shown by Status; name the scenario or the ticket.
 
+.PARAMETER KeepRunning
+    Release only. Leave the emulator or the stage VM running: the owner is using it, or another session takes it next.
+
 .PARAMETER Json
     Print the machine-readable result instead of the text.
 
@@ -80,7 +86,7 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
-    [Parameter(Position = 0, Mandatory, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')][ValidateSet('Claim', 'Release', 'List', 'Status', 'Sweep')][string]$Verb,
+    [Parameter(Position = 0, Mandatory, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')][ValidateSet('Claim', 'Release', 'List', 'Status', 'Sweep', 'Rest')][string]$Verb,
     [Parameter(Position = 1)][string[]]$Id,
     [string]$NodeMap = '',
     [string[]]$Node = @(),
@@ -89,6 +95,7 @@ param(
     [Parameter(Position = 2)][string]$Reason = 'device-lease',
     [string]$OwnerSessionId = '',
     [string]$Holder = '',
+    [switch]$KeepRunning,
     [switch]$Json,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
@@ -98,8 +105,38 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
+. (Join-Path $PSScriptRoot '_device-rest.ps1')
 
+# The leases this Release is about to give back; what it would refuse is not listed, so it is never put to rest.
+function Get-ReleasingKeys {
+    $leases = @(Get-DeviceLeases -Holder $Holder)
+    if ($OwnerSessionId) { return @($leases | Where-Object { $All -and $_.sessionId -ceq $OwnerSessionId } | ForEach-Object id) }
+    $mine = @($leases | Where-Object { $_.mine } | ForEach-Object id)
+    if ($All) { return $mine }
+    $asked = @(Split-DeviceLeaseIds (@($Id) + @((Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node).ids)))
+    return @($mine | Where-Object { $asked -contains $_ })
+}
+
+$rested = @()
 try {
+    if ($Verb -eq 'Rest') {
+        $nodes = Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node
+        if (-not $nodes.ok) { throw $nodes.message }
+        $keys = @(Split-DeviceLeaseIds (@($Id) + @($nodes.ids)))
+        if ($keys.Count -eq 0) { $keys = @(Get-DeviceRestStages | ForEach-Object Key) }
+        $code = 0
+        $lines = foreach ($key in $keys) {
+            $claim = Invoke-DeviceLease -Verb Claim -Id $key -Reason 'device-rest' -Holder $Holder
+            if ($claim.Exit -eq 3) { "device-rest: $key is in use, left alone."; continue }
+            if ($claim.Exit -ne 0) { $claim.Text; $code = 1; continue }
+            try { Invoke-DeviceRest $key }
+            finally { if ($claim.Outcome -eq 'claimed') { [void](Invoke-DeviceLease -Verb Release -Id $key -Holder $Holder) } }
+        }
+        if ($Json) { [pscustomobject]@{ outcome = 'rest'; ids = $keys; rested = @($lines) } | ConvertTo-Json -Depth 4 -Compress }
+        else { $lines }
+        exit $code
+    }
+    if ($Verb -eq 'Release' -and -not $KeepRunning) { $rested = @(Invoke-DeviceRest (Get-ReleasingKeys)) }
     $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId -Holder $Holder
 }
 catch {
@@ -108,9 +145,13 @@ catch {
 }
 
 if ($Json) {
+    if ($rested.Count -gt 0 -and $null -ne $result.Data) { $result.Data | Add-Member -NotePropertyName rested -NotePropertyValue $rested -Force }
     if ($null -eq $result.Data) { [pscustomobject]@{ outcome = $result.Outcome; message = $result.Text } | ConvertTo-Json -Compress }
     elseif ($Verb -in @('List', 'Status')) { ConvertTo-Json -InputObject @($result.Data) -Depth 4 -Compress }
     else { $result.Data | ConvertTo-Json -Depth 4 -Compress }
 }
-elseif ($result.Text) { Write-Output $result.Text }
+else {
+    $rested
+    if ($result.Text) { Write-Output $result.Text }
+}
 exit $result.Exit

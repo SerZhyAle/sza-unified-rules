@@ -17,7 +17,8 @@
         devices are preferred over emulators on automatic selection.
       - Full state restoration: `state-begin` snapshots display density/size, font scale, rotation lock,
         system/app locales, night mode, and declared DataStore files; `push` tracks newly added test
-        files; `state-check` / `restore` puts every drifted setting back and removes tracked test files.
+        files; `state-check` / `restore` puts every drifted setting back and removes tracked test files,
+        then shuts down the emulator whose lease the run took (`-KeepLease` keeps both).
       - Protected-phone guard: `wipe-data` and `uninstall` refuse with exit 5 on protected serials even
         when `-Yes` is passed.
 
@@ -285,7 +286,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
-. (Join-Path $PSScriptRoot '_android-core.ps1')
+. (Join-Path $PSScriptRoot '_device-rest.ps1')
 . (Join-Path $PSScriptRoot '_android-ui.ps1')
 . (Join-Path $PSScriptRoot '_android-state.ps1')
 . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
@@ -1782,7 +1783,10 @@ switch ($Verb.ToLowerInvariant()) {
         if (-not $KeepLease -and $ownedLeases.Count -gt 0) {
             $script:autoLeaseKeys = @($script:autoLeaseKeys + $ownedLeases | Select-Object -Unique)
         }
-        if ($Json) { Emit-Ok @{ id = $id; journal = $path; hadJournal = $hadJournal; restored = $drift } }
+        # The run is over: its emulator gives this PC's memory back while the lease still keeps siblings off it.
+        $rested = @(if (-not $KeepLease -and $ownedLeases.Count -gt 0) { Invoke-DeviceRest $ownedLeases })
+        if ($Json) { Emit-Ok @{ id = $id; journal = $path; hadJournal = $hadJournal; restored = $drift; rested = $rested } }
+        foreach ($line in $rested) { Write-InfoLine $line 'Green' }
         Write-InfoLine "STATE RESTORED ($($drift.Count) change(s)) on $id" 'Green'
         Release-RunOwnedLeases
         exit 0

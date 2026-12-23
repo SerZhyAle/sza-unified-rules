@@ -368,10 +368,14 @@ function Get-AgentSessionTranscriptPath {
 
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
     $projectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
-    if (-not (Test-Path -LiteralPath $projectsRoot)) { return $null }
-    $match = Get-ChildItem -Path $projectsRoot -Recurse -Filter "$SessionId.jsonl" -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($match) { return $match.FullName }
+    if (-not [System.IO.Directory]::Exists($projectsRoot)) { return $null }
+    $fileName = "$SessionId.jsonl"
+    try {
+        foreach ($dir in [System.IO.Directory]::EnumerateDirectories($projectsRoot)) {
+            $candidate = [System.IO.Path]::Combine($dir, $fileName)
+            if ([System.IO.File]::Exists($candidate)) { return $candidate }
+        }
+    } catch { }
     return $null
 }
 
