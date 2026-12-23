@@ -1,0 +1,7 @@
+[31;1mStart-Process: [0mC:\SzaStage\jobs\20261223-052644-fdd062\command.ps1:7
+[36;1mLine |[0m
+[36;1m[36;1m   7 | [0m [36;1mStart-Process ':TEMP\x'[0m
+[36;1m     | [31;1m ~~~~~~~~~~~~~~~~~~~~~~~[0m
+[36;1m[31;1m[31;1m[36;1m     | [31;1mThis command cannot be run due to the error: An error occurred trying to start process ':TEMP\x' with working[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m     | [31;1mdirectory 'C:\SzaStage\jobs\20261223-052644-fdd062\work'. The system cannot find the file specified.[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[0m

@@ -165,38 +165,21 @@ if (Test-Path $dataFile) {
         if ($obj.PSObject.Properties.Name -contains 'gate' -and
             -not [string]::IsNullOrWhiteSpace("$($obj.gate)")) {
             $gateRaw = "$($obj.gate)".Trim()
-            $gateTerms = @($gateRaw -split '\+' | ForEach-Object { $_.Trim() })
-            $unknownTerms = @($gateTerms | Where-Object { $_ -and -not $matrixFlags.ContainsKey($_) })
-            if ($matrixFlags.Count -eq 0) {
-                $errors.Add("L${lineNo}: record names gate '$gateRaw' but the flavor matrix could not be read")
-            }
-            elseif ($gateRaw -cnotmatch '^[A-Z][A-Z0-9_]*(?:\+[A-Z][A-Z0-9_]*)*$') {
-                # Case-sensitively, because the matrix lookup below is a PowerShell hashtable and so
-                # is not: 'support_cast' would find SUPPORT_CAST's row and pass a check the schema's
-                # own pattern rejects, which is the silent switch-off this field exists to prevent.
-                $errors.Add("L${lineNo}: gate '$gateRaw' is not a flag name, or flag names joined by '+' (see $(Get-SzaPath 'allFeaturesSchema' -Relative))")
-            }
-            elseif (@($gateTerms | Sort-Object -Unique).Count -ne $gateTerms.Count) {
-                # A repeated term narrows nothing, so it is never what the author meant - it hides a
-                # second flag that was mistyped into a copy of the first.
-                $errors.Add("L${lineNo}: gate '$gateRaw' repeats a flag; each term must name a different flag")
-            }
-            elseif ($unknownTerms.Count -gt 0) {
-                # An unknown name is an error rather than a skip: a typo would otherwise turn the
-                # check off for that record and look exactly like a record that passed.
-                $errors.Add("L${lineNo}: gate '$gateRaw' names [$($unknownTerms -join ', ')], not a flag in $matrixLabel")
+            $parsedGate = Resolve-FeatureGateShape -Gate $gateRaw -ValidDimensions $validFlavors
+            if (-not $parsedGate.Valid) {
+                $errors.Add("L${lineNo}: $($parsedGate.Error)")
             }
             else {
-                $expectedSet = @($matrixFlags[$gateTerms[0]])
-                foreach ($term in $gateTerms) {
-                    $row = $matrixFlags[$term]
-                    $expectedSet = @($expectedSet | Where-Object { $row -contains $_ })
+                $resolved = Resolve-FeatureGateExpectedSet -ParsedGate $parsedGate -MatrixFlags $matrixFlags -MatrixLabel $matrixLabel -GateRaw $gateRaw
+                if (-not $resolved.Valid) {
+                    $errors.Add("L${lineNo}: $($resolved.Error)")
                 }
-                $expected = @($expectedSet | Sort-Object)
-                $actual = @($obj.$dimensionName | Sort-Object)
-                if (($expected -join ',') -ne ($actual -join ',')) {
-                    $shape = if ($gateTerms.Count -gt 1) { " (intersection of the named rows)" } else { "" }
-                    $errors.Add("L${lineNo}: $dimensionName disagrees with gate '$gateRaw'$shape - expected [$($expected -join ', ')], recorded [$($actual -join ', ')]")
+                else {
+                    $expected = @($resolved.Expected | Sort-Object -CaseSensitive)
+                    $actual = @($obj.$dimensionName | Sort-Object -CaseSensitive)
+                    if (($expected -join ',') -cne ($actual -join ',')) {
+                        $errors.Add("L${lineNo}: $dimensionName disagrees with gate '$gateRaw'$($resolved.Shape) - expected [$($expected -join ', ')], recorded [$($actual -join ', ')]")
+                    }
                 }
             }
         }
@@ -204,11 +187,11 @@ if (Test-Path $dataFile) {
             # Unexplained flavor set (S1934) - counted, not refused: 242 records predate the rule.
             # An ungated record may claim the full six (nothing narrows it) or exactly some flag's
             # row (that flag narrows it). Anything else names a reach the build does not produce.
-            $actualSet = ($obj.$dimensionName | Sort-Object) -join ','
-            $explained = ($actualSet -eq (($allFlavors | Sort-Object) -join ','))
+            $actualSet = ($obj.$dimensionName | Sort-Object -CaseSensitive) -join ','
+            $explained = ($actualSet -ceq (($allFlavors | Sort-Object -CaseSensitive) -join ','))
             if (-not $explained) {
                 foreach ($row in $matrixFlags.Values) {
-                    if ((($row | Sort-Object) -join ',') -eq $actualSet) { $explained = $true; break }
+                    if ((($row | Sort-Object -CaseSensitive) -join ',') -ceq $actualSet) { $explained = $true; break }
                 }
             }
             if (-not $explained) { $unexplained.Add("$($obj.id) [$actualSet]") | Out-Null }

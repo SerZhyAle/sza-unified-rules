@@ -32,7 +32,9 @@ param(
     # deliberately without a default: an absent `gate` asserts "behind no flag", so a default would
     # turn that assertion into a guess. When present, validate.ps1 requires `flavors` to equal the
     # flag's row in docs/FLAVOR_MATRIX.md. S1982: flags joined by '+' mean the capability needs all
-    # of them at once, and `flavors` must then equal the intersection of their rows.
+    # of them at once, and `flavors` must then equal the intersection of their rows. CANONR-0729:
+    # `edition:<name>` (or comma-separated edition names) declares an edition-only capability that
+    # has no feature flag, and `flavors` must equal the named edition set.
     [Parameter(Mandatory = $false, ParameterSetName = 'Add')] [string]$Gate = "",
     # S2090: which WEAR-module variants the capability exists in. Optional, and omitting it asserts
     # "every watch build" - so naming both is refused rather than accepted as a synonym. Unrelated to
@@ -133,45 +135,43 @@ if (-not [string]::IsNullOrWhiteSpace($Spec)) {
     $specVal = $specT
 }
 
-# S1982: mirror the schema's `gate` shape here, so a mistyped flag fails at authoring time instead
-# of surfacing in whatever ticket next runs the closure gate. Semantics stay in validate.ps1, the
-# only place that reads docs/FLAVOR_MATRIX.md: whether the flag exists, and whether `flavors` equal
-# its row - or, for a conjunction, the intersection of the named rows.
+# S1982 / CANONR-0729: validate the gate shape (BuildConfig flag(s) joined by '+' or edition-only
+# `edition:<name>[,<name>...]`) through the shared helper so authoring and validation never drift.
 $gateN = $Gate.Trim()
+$parsedGate = $null
 if ($gateN) {
-    if ($gateN -cnotmatch '^[A-Z][A-Z0-9_]*(?:\+[A-Z][A-Z0-9_]*)*$') {
-        Fail "Invalid -Gate '$gateN'. Expected a BuildConfig flag, or flags joined by '+' when the capability needs all of them at once."
-    }
-    $gateTerms = @($gateN -split '\+')
-    if (@($gateTerms | Sort-Object -Unique).Count -ne $gateTerms.Count) {
-        Fail "Invalid -Gate '$gateN'. A repeated flag narrows nothing - the second term is meant to be a different flag."
-    }
+    $parsedGate = Resolve-FeatureGateShape -Gate $gateN -ValidDimensions $validFlavors
+    if (-not $parsedGate.Valid) { Fail $parsedGate.Error }
 }
 
 # Judge the proposed record against the same matrix the inventory gate reads.
 $matrixRel = [string](Get-SzaProfileValue 'paths.featureMatrix')
+$matrixFlags = @{}
 if ($matrixRel) {
     $matrixFlags = Get-FlavorMatrixFlags -MatrixPath (Join-Path $repoRoot $matrixRel)
     if ($matrixFlags.Count -eq 0 -or @(Get-FlavorMatrixColumns -RepoRoot $repoRoot).Count -eq 0) {
         Fail "Cannot read the declared feature matrix '$matrixRel'. Regenerate it before recording a capability."
     }
-    $actualSet = (@($flavorList | Sort-Object) -join ',')
-    if ($gateN) {
-        $terms = @($gateN -split '\+')
-        foreach ($term in $terms) {
-            if (-not $matrixFlags.ContainsKey($term)) { Fail "Unknown gate '$term'. Choose a flag from $matrixRel." }
-        }
-        $expectedSet = @($matrixFlags[$terms[0]])
-        foreach ($term in $terms) { $row = $matrixFlags[$term]; $expectedSet = @($expectedSet | Where-Object { $row -contains $_ }) }
-        $expected = (@($expectedSet | Sort-Object) -join ',')
-        if ($actualSet -ne $expected) { Fail "Flavors disagree with gate '$gateN'. Use [$expected] from $matrixRel." }
-    } elseif ($actualSet -ne (@($validFlavors | Sort-Object) -join ',')) {
-        $matches = @($matrixFlags.Keys | Where-Object { (@($matrixFlags[$_] | Sort-Object) -join ',') -eq $actualSet })
-        if ($matches.Count -eq 0) { Fail "Flavors are unexplained. Use the full dimension or a flag row from $matrixRel, and supply -Gate when needed." }
+}
+
+$actualSet = (@($flavorList | Sort-Object -CaseSensitive) -join ',')
+if ($parsedGate) {
+    if ($parsedGate.Kind -eq 'flag' -and -not $matrixRel) {
+        Fail "A flag gate requires a feature matrix. Configure paths.featureMatrix before recording this capability."
+    }
+    $resolved = Resolve-FeatureGateExpectedSet -ParsedGate $parsedGate -MatrixFlags $matrixFlags -MatrixLabel $matrixRel -GateRaw $gateN
+    if (-not $resolved.Valid) { Fail $resolved.Error }
+    $expected = (@($resolved.Expected | Sort-Object -CaseSensitive) -join ',')
+    if ($actualSet -cne $expected) {
+        $from = if ($parsedGate.Kind -eq 'flag') { " from $matrixRel" } else { '' }
+        Fail "Flavors disagree with gate '$gateN'. Use [$expected]$from."
+    }
+} elseif ($matrixRel) {
+    if ($actualSet -cne (@($validFlavors | Sort-Object -CaseSensitive) -join ',')) {
+        $matches = @($matrixFlags.Keys | Where-Object { (@($matrixFlags[$_] | Sort-Object -CaseSensitive) -join ',') -ceq $actualSet })
+        if ($matches.Count -eq 0) { Fail "Flavors are unexplained. Use the full dimension, a flag row from $matrixRel, or -Gate 'edition:<name>' for an edition-only capability." }
         if ($matches.Count -gt 1) { Fail "Flavors match multiple flag rows [$($matches -join ', ')]. Supply -Gate with the actual flag from $matrixRel." }
     }
-} elseif ($gateN) {
-    Fail "A gate requires a feature matrix. Configure paths.featureMatrix before recording this capability."
 }
 
 # EN-only inventory: reject non-ASCII in name/description

@@ -303,3 +303,120 @@ function Get-FlavorMatrixFlags {
     }
     return $flags
 }
+
+function Resolve-FeatureGateShape {
+    <#
+    .SYNOPSIS
+        Parse and validate a record's `gate` value: either BuildConfig flag(s) joined by '+' or
+        an edition-only gate `edition:<name>[,<name>...]` (CANONR-0729).
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Gate,
+        [AllowEmptyCollection()][string[]]$ValidDimensions = @()
+    )
+
+    $gateN = $Gate.Trim()
+    if ($gateN -imatch '^edition:') {
+        if ($gateN -cnotmatch '^edition:([A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+)*)$') {
+            return [pscustomobject]@{
+                Valid = $false; Kind = $null; Terms = @()
+                Error = "Invalid gate '$gateN'. Expected 'edition:<name>' (or comma-separated names) using lowercase 'edition:' prefix."
+            }
+        }
+        $edTerms = @($Matches[1] -split ',')
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($t in $edTerms) {
+            if (-not $seen.Add($t)) {
+                return [pscustomobject]@{
+                    Valid = $false; Kind = $null; Terms = @()
+                    Error = "Invalid gate '$gateN'. A repeated edition narrows nothing - each edition must appear once."
+                }
+            }
+        }
+        if ($ValidDimensions.Count -gt 0) {
+            $unknown = @($edTerms | Where-Object { $ValidDimensions -cnotcontains $_ })
+            if ($unknown.Count -gt 0) {
+                return [pscustomobject]@{
+                    Valid = $false; Kind = $null; Terms = @()
+                    Error = "Invalid gate '$gateN'. Unknown edition [$($unknown -join ', ')]. Allowed: $($ValidDimensions -join ', ')."
+                }
+            }
+            if ($edTerms.Count -eq $ValidDimensions.Count) {
+                return [pscustomobject]@{
+                    Valid = $false; Kind = $null; Terms = @()
+                    Error = "Invalid gate '$gateN'. Naming every value of the dimension is redundant - omit the gate instead."
+                }
+            }
+        }
+        return [pscustomobject]@{ Valid = $true; Kind = 'edition'; Terms = $edTerms; Error = $null }
+    }
+
+    if ($gateN -cmatch '^[A-Z][A-Z0-9_]*(?:\+[A-Z][A-Z0-9_]*)*$') {
+        $flagTerms = @($gateN -split '\+')
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($t in $flagTerms) {
+            if (-not $seen.Add($t)) {
+                return [pscustomobject]@{
+                    Valid = $false; Kind = $null; Terms = @()
+                    Error = "Invalid gate '$gateN'. A repeated flag narrows nothing - each term must name a different flag."
+                }
+            }
+        }
+        return [pscustomobject]@{ Valid = $true; Kind = 'flag'; Terms = $flagTerms; Error = $null }
+    }
+
+    return [pscustomobject]@{
+        Valid = $false; Kind = $null; Terms = @()
+        Error = "Invalid gate '$gateN'. Expected a BuildConfig flag (or flags joined by '+'), or 'edition:<name>' (comma-separated for multiple editions)."
+    }
+}
+
+function Resolve-FeatureGateExpectedSet {
+    <#
+    .SYNOPSIS
+        Compute the expected dimension values implied by a parsed gate (flag row/intersection or
+        edition-only list).
+    #>
+    param(
+        [Parameter(Mandatory)][pscustomobject]$ParsedGate,
+        [hashtable]$MatrixFlags = @{},
+        [string]$MatrixLabel = 'the feature matrix',
+        [string]$GateRaw = ''
+    )
+
+    if ($ParsedGate.Kind -eq 'edition') {
+        return [pscustomobject]@{
+            Valid    = $true
+            Expected = @($ParsedGate.Terms)
+            Shape    = ' (edition-only)'
+            Error    = $null
+        }
+    }
+
+    $label = if ($GateRaw) { $GateRaw } else { ($ParsedGate.Terms -join '+') }
+    if ($MatrixFlags.Count -eq 0) {
+        return [pscustomobject]@{
+            Valid    = $false; Expected = @(); Shape = ''
+            Error    = "record names gate '$label' but $MatrixLabel could not be read"
+        }
+    }
+    $unknown = @($ParsedGate.Terms | Where-Object { -not $MatrixFlags.ContainsKey($_) })
+    if ($unknown.Count -gt 0) {
+        return [pscustomobject]@{
+            Valid    = $false; Expected = @(); Shape = ''
+            Error    = "gate '$label' names [$($unknown -join ', ')], not a flag in $MatrixLabel"
+        }
+    }
+    $expectedSet = @($MatrixFlags[$ParsedGate.Terms[0]])
+    foreach ($term in $ParsedGate.Terms) {
+        $row = $MatrixFlags[$term]
+        $expectedSet = @($expectedSet | Where-Object { $row -contains $_ })
+    }
+    $shape = if ($ParsedGate.Terms.Count -gt 1) { ' (intersection of the named rows)' } else { '' }
+    return [pscustomobject]@{
+        Valid    = $true
+        Expected = @($expectedSet)
+        Shape    = $shape
+        Error    = $null
+    }
+}

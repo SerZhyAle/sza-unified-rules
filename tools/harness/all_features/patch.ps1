@@ -125,16 +125,11 @@ try {
         foreach ($f in $flavors) { if ($validFlavors -notcontains $f) { Fail "Invalid flavor '$f'. Allowed: $($validFlavors -join ', ')." } }
         if ((Test-NonAscii $name) -or (Test-NonAscii $desc)) { Fail "EN-only: non-ASCII in name/description." }
         if ($specVal -and -not (Test-SzaTicketId "$specVal")) { Fail "Invalid spec '$specVal'." }
-        # S1982: same shape check add.ps1 applies, so a gate cannot enter the inventory through the
-        # patch path unchecked. The flag's existence and the flavors it implies stay with validate.ps1.
+        # S1982 / CANONR-0729: same gate shape check add.ps1 applies, so a gate cannot enter the
+        # inventory through the patch path unchecked (and edition-only gates survive patching).
         if ($gateVal) {
-            if ("$gateVal" -cnotmatch '^[A-Z][A-Z0-9_]*(?:\+[A-Z][A-Z0-9_]*)*$') {
-                Fail "Invalid gate '$gateVal'. Expected a BuildConfig flag, or flags joined by '+' when the capability needs all of them at once."
-            }
-            $gateTerms = @("$gateVal" -split '\+')
-            if (@($gateTerms | Sort-Object -Unique).Count -ne $gateTerms.Count) {
-                Fail "Invalid gate '$gateVal'. A repeated flag narrows nothing - the second term is meant to be a different flag."
-            }
+            $parsedGate = Resolve-FeatureGateShape -Gate "$gateVal" -ValidDimensions $validFlavors
+            if (-not $parsedGate.Valid) { Fail $parsedGate.Error }
         }
 
         $writeId = if ($NewId) { $NewId.Trim() } else { $idN }

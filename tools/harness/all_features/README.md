@@ -61,6 +61,9 @@ ratchet reads.
 
 Before writing, `add.ps1` checks the proposed reach against the configured matrix. An ungated
 record must name the full dimension or exactly one flag row; a set shared by several rows needs
-`-Gate` to name the actual flag. A gated set must match the named row or intersection. A declared
+`-Gate` to name the actual flag. A gated set must match the named row or intersection. For an
+edition-only capability that has no feature flag, pass `-Gate "edition:<name>"` (or comma-separated
+edition names, excluding the full dimension) with matching dimension values; `add.ps1`, `patch.ps1`,
+and `validate.ps1` all accept it and exclude it from the unexplained-reach ratchet. A declared
 unreadable matrix is refused. `close-and-log.ps1` runs this check before changing the ticket status.
 `validate.ps1 -Gate` prints errors while keeping successful checks quiet.

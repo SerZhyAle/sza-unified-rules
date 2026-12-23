@@ -230,6 +230,17 @@ try {
         Assert-That ($bad -match 'Build exited 2' -and $bad -match 'phone/Gadget\.kt') "the failed build printed no report: $bad"
         Assert-That (-not (Test-LockFile 'Build.Phone')) 'the failed build did not release'
     }
+
+    # CANONR-0730: a caller that has run no native command has no $global:LASTEXITCODE at all.
+    Run-Case 'release: an unset last exit code never throws' {
+        Remove-LockFiles
+        foreach ($exitArgs in @{}, @{ ExitCode = 2 }) {
+            Write-LockFile -Domain 'Build.Phone' -HolderPid $PID -ProcStart (Get-Process -Id $PID).StartTime.Ticks -Session 'lock-build-order-self'
+            Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction Ignore
+            Exit-AgentLock -Name 'Build' -Domains @('Build.Phone') @exitArgs 6>$null
+            Assert-That (-not (Test-LockFile 'Build.Phone')) "not released ($($exitArgs.Count) extra argument(s))"
+        }
+    }
 }
 finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }

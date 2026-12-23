@@ -116,7 +116,8 @@ Delete every listed file with `Remove-Item -Force` without printing the matched 
 
 ## 4. Ticket templates and sequential filing
 
-Write each ticket body to a UTF-8 file in the session scratch folder (never inline on the command line).
+Write each ticket body to a UTF-8 file in the session scratch folder (never inline on the command line), named
+`<key>-<slug>.txt`: sessions and subagents share that folder, and a generic name lets one run file another's text.
 
 ### Bugfix (`Draft`, priority `90`)
 
@@ -144,8 +145,8 @@ File sequentially so ledger/catalog writes never race:
 $sd = '<resolved-plugin-root>/tools/harness/portfolio/spec-draft.ps1'
 $dir = '<scratch-tickets-dir>'
 $calls = @(
-    @{ Slug = 'bugfix-example'; File = "$dir\bug1.txt"; Priority = 90 },
-    @{ Slug = 'ux-example'; File = "$dir\ux1.txt"; Priority = 50 }
+    @{ Slug = 'bugfix-example'; File = "$dir\<key>-bugfix-example.txt"; Priority = 90 },
+    @{ Slug = 'ux-example'; File = "$dir\<key>-ux-example.txt"; Priority = 50 }
 )
 $failed = 0
 foreach ($c in $calls) {

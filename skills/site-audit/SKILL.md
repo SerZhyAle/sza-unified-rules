@@ -66,8 +66,11 @@ commands below.
 ## Step 1 - Resolve the targets
 
 ```powershell
-pwsh -NoProfile -File "<root>/tools/site-audit/site-targets.ps1" [-Repo <path> | -All] [-Url <url>,<url>] [-Lens <l>,<l>] [-Mode prepublish] [-Baseline <file>] -OutFile "<scratchpad>/site-audit-args.json"
+$argsFile = "<scratchpad>/site-audit-args-$(New-Guid).json"
+pwsh -NoProfile -File "<root>/tools/site-audit/site-targets.ps1" [-Repo <path> | -All] [-Url <url>,<url>] [-Lens <l>,<l>] [-Mode prepublish] [-Baseline <file>] -OutFile $argsFile
 ```
+
+The scratchpad is shared by sessions and subagents: use only the path the script printed.
 
 A key from `pq list` resolves to its path first (`pwsh -NoProfile -File "<root>/tools/harness/portfolio/pq.ps1" list`).
 The script reads each repository's `.sza-canon.json` `site` block, derives the base URL (the `CNAME` in the served
@@ -88,7 +91,7 @@ sites (`--all` over the portfolio is several dozen agents).
 ## Step 2 - Run the workflow
 
 Call the **Workflow** tool with `scriptPath` = `<root>/skills/site-audit/site-audit.workflow.js` and `args` = the
-content of the JSON file from Step 1, passed as an object, not as a string. The owner invoking this skill is the
+content of the file Step 1 printed, passed as an object, not as a string. The owner invoking this skill is the
 opt-in to that orchestration. Wait for the completion notice; do not poll.
 
 Then save the reports. The harness refuses report files from subagents, so the report and portfolio stages return

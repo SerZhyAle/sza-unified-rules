@@ -63,10 +63,10 @@
 .PARAMETER OutFile
     Write the JSON there instead of to stdout; a relative path is taken from the current location. The file names
     absolute local paths, so inside a git working tree it must be a path git ignores (exit 2 otherwise): the
-    scratchpad is the place for it.
+    scratchpad is the place for it, under a name of its own per call: an existing file is replaced without a word.
 
 .EXAMPLE
-    pwsh -NoProfile -File tools/site-audit/site-targets.ps1 -All -Url https://example.org/ -OutFile <scratchpad>/site-audit-args.json
+    pwsh -NoProfile -File tools/site-audit/site-targets.ps1 -All -Url https://example.org/ -OutFile <scratchpad>/site-audit-args-<unique>.json
 
 Exit codes:
   0  at least one target resolved (refused ones, if any, are listed)

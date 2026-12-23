@@ -2222,7 +2222,9 @@ function Exit-AgentLock {
         [Nullable[int]]$ExitCode = $null
     )
 
-    $observedExit = if ($PSBoundParameters.ContainsKey('ExitCode')) { $ExitCode } else { $global:LASTEXITCODE }
+    # CANONR-0730: unset until the process runs a native command, and a strict-mode read of it throws.
+    $lastExit = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
+    $observedExit = if ($PSBoundParameters.ContainsKey('ExitCode')) { $ExitCode } else { $lastExit }
     $resolved = @(if ($Domains) { Sort-AgentLockDomains -Domain $Domains }
 
                 else { Resolve-AgentLockDomains -Name $Name })
@@ -2242,9 +2244,8 @@ function Exit-AgentLock {
         }
         if ($ownBuilds.Count -gt 0 -and $buildSince -gt 0) {
             # The report runs git; the caller's last exit code is its own and must survive it.
-            $callerLastExit = $global:LASTEXITCODE
             Write-AgentBuildEditReport -BuildDomains $ownBuilds -AcquiredAtMs $buildSince -ExitCode ([int]$observedExit)
-            $global:LASTEXITCODE = $callerLastExit
+            $global:LASTEXITCODE = $lastExit
         }
     }
     $heldBefore = @($resolved | Where-Object { (Get-AgentLockStatus -Name $_).Exists })
