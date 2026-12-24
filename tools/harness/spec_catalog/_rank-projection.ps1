@@ -213,6 +213,13 @@ function Invoke-SpecNextRankProjection {
         Get-IdleRunMap -OnlyId $liveIds.ToArray()
     } else { @{} }
 
+    # The candidate specs, read with one call before the walk opens them (CANONR-0818).
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        Add-SzaFileDoTextCache -Path @(foreach ($cand in $rankedLive) {
+                if ($cand.file) { [IO.Path]::Combine([string]$projectRoot, [string]$cand.file) }
+            })
+    }
+
     foreach ($cand in $rankedLive) {
         $selecting = ($null -eq $selected) -and ($MaxScan -le 0 -or $scan -lt $MaxScan)
         if (-not $selecting -and -not $CompleteScan) { break }

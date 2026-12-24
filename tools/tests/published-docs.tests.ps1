@@ -28,15 +28,17 @@ try {
             publishedDocs = @{ paths = @('site/', 'README*.md', 'PLAN/', 'temp/', 'CLAUDE.md', 'docs/contracts/'); scripts = @('tools/shot.ps1') } } | ConvertTo-Json -Depth 4)
     Write-Utf8 (Join-Path $scratch 'site/style.css') 'body {}'
     Write-Utf8 (Join-Path $scratch 'site/assets/sza-kit.css') 'body {}'
+    Write-Utf8 (Join-Path $scratch 'site/sibling.md') '# Sibling'
     Write-Utf8 (Join-Path $scratch 'site/check.ps1') 'exit 0'
-    $rows = foreach ($id in 'S0001', 'S0002', 'S0003', 'S0004', 'S0005') {
+    $rows = foreach ($id in 'S0001', 'S0002', 'S0003', 'S0004', 'S0005', 'S0006') {
         $file = "PLAN/${id}_case.md"
+        $stageLine = if ($id -eq 'S0006') { "**Stage:** release-prep-docs`n" } else { '' }
         $extra = switch ($id) {
-            'S0003' { "`n## Last Audit`n`n- ``site/assets/sza-kit.css:4`` and ``site/style.css`` changed.`n- ``pwsh -File site/check.ps1`` - exit 0`n" }
+            'S0003' { "`n## Last Audit`n`n- ``site/assets/sza-kit.css:4`` and ``site/style.css`` changed (sibling record ``site/sibling.md`` unchanged).`n- Unchanged: ``site/sibling.md```n- ``site/sibling.md`` (sibling record, not edited)`n- ``pwsh -File site/check.ps1`` - exit 0`n`n### Risks / untested edge cases`n- Sibling doc ``site/sibling.md`` was not re-checked.`n`n### Criteria coverage`n- EXEMPT: ``site/sibling.md`` | out of scope`n" }
             'S0005' { "`n## Last Audit`n`n- ``site/style.css:1`` changed.`n" }
             default { '' }
         }
-        Write-Utf8 (Join-Path $scratch $file) "# ${id}_case`n`n**Status:** In Progress`n$extra"
+        Write-Utf8 (Join-Path $scratch $file) "# ${id}_case`n`n**Status:** In Progress`n$stageLine$extra"
         @{ id = $id; name = "${id}_case"; status = 'In Progress'; priority = 50; file = $file } | ConvertTo-Json -Compress
     }
     Write-Utf8 (Join-Path $scratch 'PLAN/spec-catalog.jsonl') (($rows -join "`n") + "`n")
@@ -78,12 +80,13 @@ try {
     }
 
     $u3 = Get-ReleaseNoteChangedFiles -Id 'S0003' -SpecPath (Join-Path $scratch 'PLAN/S0003_case.md') -Root $scratch
-    Assert 'union keeps both sources and ignores exit check lines' (
+    Assert 'union keeps both sources and ignores exit check lines and sibling/risk/exempt notes' (
         $u3.source -eq 'pass result, audit file references' -and
         ($u3.files -contains 'PLAN/S0003_case.md') -and
         ($u3.files -contains 'site/assets/sza-kit.css') -and
         ($u3.files -contains 'site/style.css') -and
-        ($u3.files -notcontains 'site/check.ps1')
+        ($u3.files -notcontains 'site/check.ps1') -and
+        ($u3.files -notcontains 'site/sibling.md')
     )
     $u4 = Get-ReleaseNoteChangedFiles -Id 'S0004' -SpecPath (Join-Path $scratch 'PLAN/S0004_case.md') -Root $scratch
     Assert 'multi-pass union lists both pass files' (
@@ -115,7 +118,28 @@ try {
     $null = Add-ReleasePrepDocsAllowance -SpecsDir $specs -Id 'S0001' -Words 'fix the page now'
     Assert 'allowance opens the named ticket' ((Get-Gate 'S0001') -eq 0)
     Assert 'allowance opens only that ticket' (-not (Get-PublishedDocsOpening -TicketId 'S0002').open)
-    Assert 'preamble line says CLOSED' ((Get-PublishedDocsLine -TicketId 'S0002') -like 'documentation: CLOSED*Release note*')
+    Assert 'preamble line says CLOSED and recommends release-prep-docs' (
+        (Get-PublishedDocsLine -TicketId 'S0002') -like 'documentation: CLOSED*Release note*release-prep-docs*'
+    )
+
+    # CANONR-0812: release-prep-docs stage hold aligns with Get-PublishedDocsOpening (closed, runs, fixes -> held; window-freeze/docsAllowed -> open).
+    $stClosed = Read-ReleasePrepState -SpecsDir $specs
+    $hClosed = Test-SpecStageHold -Stage 'release-prep-docs' -State $stClosed -TicketId 'S0006'
+    Assert 'release-prep-docs held when closed' ($null -ne $hClosed -and $hClosed.reason -ceq 'stage-release-prep-docs')
+    $null = Open-ReleasePrepState -SpecsDir $specs -Phase 'runs'
+    $stRuns = Read-ReleasePrepState -SpecsDir $specs
+    $hRuns = Test-SpecStageHold -Stage 'release-prep-docs' -State $stRuns -TicketId 'S0006'
+    Assert 'release-prep-docs held in phase runs' ($null -ne $hRuns -and $hRuns.reason -ceq 'stage-release-prep-docs')
+    Assert 'release-prep still offered in phase runs' ($null -eq (Test-SpecStageHold -Stage 'release-prep' -State $stRuns -TicketId 'S0006'))
+    $heldRuns = Get-ReleasePrepHeldCounts -SpecsDir $specs -ProjectRoot $scratch -Records @([pscustomobject]@{ id = 'S0006'; status = 'In Progress'; file = 'PLAN/S0006_case.md' }) -State $stRuns
+    Assert 'held counts include release-prep-docs in phase runs' ($heldRuns.releasePrep -eq 1 -and ($heldRuns.releasePrepIds -ccontains 'S0006'))
+    $null = Add-ReleasePrepDocsAllowance -SpecsDir $specs -Id 'S0006' -Words 'owner allows docs now'
+    $stAllowed = Read-ReleasePrepState -SpecsDir $specs
+    Assert 'release-prep-docs offered in runs when in docsAllowed' ($null -eq (Test-SpecStageHold -Stage 'release-prep-docs' -State $stAllowed -TicketId 'S0006'))
+    $null = Set-ReleasePrepPhase -SpecsDir $specs -Phase 'window-freeze'
+    $stFreeze = Read-ReleasePrepState -SpecsDir $specs
+    Assert 'release-prep-docs offered in window-freeze' ($null -eq (Test-SpecStageHold -Stage 'release-prep-docs' -State $stFreeze -TicketId 'S0002'))
+    $null = Close-ReleasePrepState -SpecsDir $specs -ProjectRoot $scratch
 
     Write-Utf8 (Join-Path $scratch '.sza-profile.json') '{"version":"1","projectName":"p"}'
     Reset-SzaProfileCache

@@ -220,6 +220,7 @@ try {
                 catch { Write-Host "watch-inbox: usage charts not refreshed ($($_.Exception.Message))" }
             }
             $waitSeconds = Get-InboxResidentWaitSeconds -Packets $pass.remaining -PollSeconds $PollSeconds
+            if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
             $ev = Wait-Event -SourceIdentifier "$watchPrefix.*" -Timeout $waitSeconds
             if ($null -ne $ev) {
                 $null = Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue
@@ -240,6 +241,7 @@ catch {
     exit 1
 }
 finally {
+    try { if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient } } catch { }
     try { if ($null -ne $log) { $null = Close-PqLog -Log $log } } catch { }
     try { if ($held -and -not $watcherLock.SafeWaitHandle.IsClosed) { $watcherLock.ReleaseMutex() } } catch { }
     $watcherLock.Dispose()

@@ -51,7 +51,7 @@ function Get-PublishedDocsOpening {
 }
 
 function Get-PublishedDocsAdvice {
-    return "Write the facts into the '## Release note' section of the ticket instead; a ticket that is only documentation gets '**Stage:** release-prep' and is put back. Only the owner opens documentation for one ticket (release-prep.ps1 allow -Id <id> -Note '<owner words>')."
+    return "Write the facts into the '## Release note' section of the ticket instead; a ticket that is only documentation gets '**Stage:** release-prep-docs' (held until window-freeze) and is put back. Only the owner opens documentation for one ticket (release-prep.ps1 allow -Id <id> -Note '<owner words>')."
 }
 
 function Get-PublishedDocsLine {

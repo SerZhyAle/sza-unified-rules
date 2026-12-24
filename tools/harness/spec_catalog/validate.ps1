@@ -248,6 +248,11 @@ if ($badSource.Count -gt 0) {
        not read - many predate the rule. #>
 $vocabulary = @(Get-SzaProfileValue 'grammar.statusVocabulary')
 $headerDrift = New-Object System.Collections.Generic.List[string]
+if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+    Add-SzaFileDoTextCache -Path @(foreach ($r in $records) {
+            if ($r.status -ne 'Archived' -and $r.file) { Join-Path $repoRoot $r.file }
+        })
+}
 foreach ($r in $records) {
     if ($r.status -eq 'Archived') { continue }
     $headerStatus = Get-SpecHeaderStatus -Path (Join-Path $repoRoot $r.file) -Vocabulary $vocabulary

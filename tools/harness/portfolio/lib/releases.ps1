@@ -12,6 +12,21 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
     $order = @(Get-PqRepoOrder $Registry)
     if ($PSBoundParameters.ContainsKey('Only')) { $order = @($order | Where-Object { @($Only) -ccontains [string]$_.key }) }
     $rows = [System.Collections.Generic.List[object]]::new()
+    # Every repository's profile, then every ledger file, with one call each (CANONR-0818).
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        $keys = @($order | ForEach-Object { [string]$_.key })
+        $repoPaths = @(foreach ($r in @($Registry.repos)) {
+                $p = [string](Get-PqValue $r 'path')
+                if ($keys -ccontains [string](Get-PqValue $r 'key') -and $p -and [IO.Directory]::Exists($p)) { $p }
+            })
+        Add-SzaFileDoTextCache -Path @(foreach ($p in $repoPaths) { Join-Path $p '.sza-profile.json' })
+        Add-SzaFileDoTextCache -Path @(foreach ($p in $repoPaths) {
+                try {
+                    $files = Get-RlFiles (Resolve-RlDirForRepo $p)
+                    $files.Channels; $files.Builds; $files.History
+                } catch { }
+            })
+    }
     foreach ($o in $order) {
         $repo = @($Registry.repos) | Where-Object { [string](Get-PqValue $_ 'key') -ceq $o.key } | Select-Object -First 1
         if ($null -eq $repo) { continue }

@@ -212,6 +212,7 @@ function Get-PqRank {
         # ticket rows in `walk` with title/status/priority without adding disk I/O to Get-PqRank.
         [hashtable]$TicketSnapshots = $null
     )
+    if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $headRefused = [Collections.Generic.List[object]]::new()
     $lifts = [Collections.Generic.List[object]]::new()
     $namedMode = $false

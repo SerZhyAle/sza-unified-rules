@@ -20,6 +20,7 @@
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Join-Path $PSScriptRoot '_limit-tail.ps1')
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
@@ -163,16 +164,20 @@ function Read-TranscriptLastAssistant {
         $window = [int64]262144
         while ($true) {
             $start = [Math]::Max([int64]0, $length - $window)
-            [void]$stream.Seek($start, [System.IO.SeekOrigin]::Begin)
-            $size = [int]($length - $start)
-            $buffer = New-Object byte[] $size
-            $read = 0
-            while ($read -lt $size) {
-                $n = $stream.Read($buffer, $read, $size - $read)
-                if ($n -le 0) { break }
-                $read += $n
+            $text = Read-SzaFileDoTailText -Path $Path -Start $start -Length $length
+            if ($null -eq $text) {
+                [void]$stream.Seek($start, [System.IO.SeekOrigin]::Begin)
+                $size = [int]($length - $start)
+                $buffer = New-Object byte[] $size
+                $read = 0
+                while ($read -lt $size) {
+                    $n = $stream.Read($buffer, $read, $size - $read)
+                    if ($n -le 0) { break }
+                    $read += $n
+                }
+                $text = [System.Text.Encoding]::UTF8.GetString($buffer, 0, $read)
             }
-            $lines = @([System.Text.Encoding]::UTF8.GetString($buffer, 0, $read) -split "`r?`n")
+            $lines = @($text -split "`r?`n")
             # A window that starts mid-file starts mid-line; that first line is never trusted.
             if ($start -gt 0 -and $lines.Count -gt 0) { $lines = @($lines | Select-Object -Skip 1) }
 

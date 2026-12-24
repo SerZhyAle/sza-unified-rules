@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1223.8",
-      "builtAt": "2026-12-23T23:48:16+01:00",
-      "note": "CANONR-0776, CANONR-0778, CANONR-0782, CANONR-0789, CANONR-0790, CANONR-0791, CANONR-0793, CANONR-0794, CANONR-0795, CANONR-0796, CANONR-0797, CANONR-0798, CANONR-0799, CANONR-0800, CANONR-0801, CANONR-0802, CANONR-0803, CANONR-0804, CANONR-0805, CANONR-0806, CANONR-0807, CANONR-0808, CANONR-0809, CANONR-0810, CANONR-0811: Namespace harness FileDO helper and check collisions"
+      "version": "2026.1224.1",
+      "builtAt": "2026-12-24T01:48:30+01:00",
+      "note": "CANONR-0539, CANONR-0812, CANONR-0813, CANONR-0814, CANONR-0815, CANONR-0816, CANONR-0817, CANONR-0818, CANONR-0819, CANONR-0820, CANONR-0821, CANONR-0822, CANONR-0823, CANONR-0824: Older-Android Play bundle rules and campaign tracking"
     }
   ]
 }

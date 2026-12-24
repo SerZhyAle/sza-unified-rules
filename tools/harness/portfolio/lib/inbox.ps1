@@ -157,6 +157,15 @@ function Get-PqInboxCounts($Rows) {
     $counts = [ordered]@{}
     foreach ($label in $script:PqInboxKinds.Keys) { $counts[$label] = 0 }
     $approvals = 0
+    # The specs Test-PqRowHasOpenApproval opens, read with one call (CANONR-0818).
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        Add-SzaFileDoTextCache -Path @(foreach ($row in @($Rows)) {
+                if ($null -eq $row -or [string]$row.status -cne 'BlockQuestions') { continue }
+                $root = [string](Get-PqRowProp $row 'root' '')
+                $fileRel = [string](Get-PqRowProp $row 'file' '')
+                if ($root -and $fileRel) { try { Resolve-PqRepoPathValue $root $fileRel } catch { } }
+            })
+    }
     foreach ($row in @($Rows)) {
         foreach ($label in $script:PqInboxKinds.Keys) {
             if ($row.status -ceq $script:PqInboxKinds[$label].status) {
@@ -299,6 +308,7 @@ function Get-PqLiftTarget {
 # -Compact: keep only owner question tickets and chain roots alongside the counts.
 function Get-PqInbox {
     param([Parameter(Mandatory)]$Registry, $Held, [switch]$Compact)
+    if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $gathered = Get-PqInboxRows $Registry
     $rows = @($gathered.rows)
     $byPair = @{}

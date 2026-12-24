@@ -125,10 +125,29 @@ function Get-ReleaseNoteChangedFiles {
 
     $fromAudit = $false
     $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern (Get-AuditSectionHeadingPattern))
+    $skipSubheading = $false
+    $pathPattern = '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?'
+    $negTerms = '(?:unchanged|untouched|sibling(?:\s+record)?|not\s+(?:edited|changed|modified|touched)|no\s+changes?\s+(?:to|in))'
     foreach ($item in $section) {
+        $text = [string]$item.Text
+        if ($text -match '^###+\s+(.*)$') {
+            $sub = $Matches[1].Trim()
+            $skipSubheading = ($sub -match '^(?i)(?:Checks\s+run|Risks\b|Action\s+items|Manual\b)')
+            continue
+        }
+        if ($skipSubheading) { continue }
         # An executed-check line names the script that ran, not a file the ticket changed.
-        if ($item.Text -match '\bexit(?:\s+code)?\s*[:=]?\s*\d') { continue }
-        foreach ($m in [regex]::Matches($item.Text, '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?')) {
+        if ($text -match '\bexit(?:\s+code)?\s*[:=]?\s*\d') { continue }
+        # Exempt criteria or lines explicitly marking unchanged/sibling records do not list changed files.
+        if ($text -match "^\s*(?:[-*+]\s*)?(?:\*\*)?(?i)(?:EXEMPT\s*:|$negTerms\b)") { continue }
+        $scanText = [regex]::Replace($text, "\([^)]*\b(?i)$negTerms\b[^)]*\)", {
+            param($pm)
+            if ([regex]::IsMatch($pm.Value, $pathPattern)) { return '' }
+            return $pm.Value
+        })
+        $scanText = [regex]::Replace($scanText, "(?:[;,]|--?)\s*(?:\*\*)?\b(?i)$negTerms\b.*$", '')
+        if ($scanText -match "\b(?i)$negTerms\b" -and $scanText -notmatch '\b(?i)(?:changed|edited|modified|updated|affected|added|removed|fixed)\b') { continue }
+        foreach ($m in [regex]::Matches($scanText, $pathPattern)) {
             $rel = ConvertTo-ReleaseNoteRelativePath -Path $m.Groups[1].Value -Root $Root
             if ($rel -and (Test-Path -LiteralPath (Join-Path $Root $rel) -PathType Leaf)) {
                 $files.Add($rel); $fromAudit = $true

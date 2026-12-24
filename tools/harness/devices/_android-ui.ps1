@@ -496,8 +496,7 @@ function Get-AndroidCliPath {
     $override = $env:SZA_ANDROID_CLI
     if ($override -eq 'off') { return $null }
     if ($override) { return $(if (Test-Path -LiteralPath $override -PathType Leaf) { $override } else { $null }) }
-    $cmd = Get-Command 'android' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    return $(if ($cmd) { $cmd.Source } else { $null })
+    return (Find-SzaFileDoProgram -Name 'android')
 }
 
 function Read-AndroidUiTreeViaCli {

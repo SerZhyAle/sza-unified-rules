@@ -66,7 +66,7 @@ function Get-DeviceRestStages {
 
 function Stop-LeasedEmulator([string]$Key) {
     # adb would start its server only to answer "nothing"; no emulator process means nothing to stop.
-    if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses | Where-Object { $_.Name -like 'qemu-system-*' }).Count -eq 0)) { return }
+    if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses -Name 'qemu-system-*').Count -eq 0)) { return }
     $adb = Find-AndroidAdb
     if (-not $adb) { return "device-rest: $Key left running: adb not found." }
     $serial = @(Get-AndroidOnlineDevices -AdbPath $adb | Where-Object { $_ -match '^emulator-\d+$' } | Where-Object {

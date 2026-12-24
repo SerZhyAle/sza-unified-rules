@@ -225,5 +225,5 @@ When another product asks about a shared contract, answer in a dated `RESPONSE` 
 - **Never run a git command in the catalog from a product session.** Its history is written by the canon
   session alone (`_meta\RULES.md` section 6); a change there that you did not make is a sibling's work.
 - **Never edit a contract this product does not own** - sealed, draft or not. Write
-  `PROPOSAL-<date>-<topic>.md` beside it in its domain folder and leave the contract untouched. The one exception
-  is the canon's consolidation round above.
+  `PROPOSAL-<date>-<topic>.md` (`**Status:** proposed`) beside it in its domain folder and leave the contract
+  untouched. Only the round above may.

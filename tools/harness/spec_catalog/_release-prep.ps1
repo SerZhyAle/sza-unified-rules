@@ -247,7 +247,8 @@ function Test-SpecStageHold {
     # Absent or unknown Stage values mean ordinary work (no hold).
     param(
         [AllowNull()][AllowEmptyString()][string]$Stage,
-        [AllowNull()]$State
+        [AllowNull()]$State,
+        [AllowNull()][string]$TicketId = ''
     )
     if ($null -eq $State -or [string]::IsNullOrWhiteSpace($Stage)) { return $null }
     $s = $Stage.Trim().ToLowerInvariant()
@@ -256,6 +257,30 @@ function Test-SpecStageHold {
             reason = 'stage-release-prep'
             detail = 'Held for release preparation (project is in ordinary work; an explicit id always runs)'
         }
+    }
+    if ($s -ceq 'release-prep-docs') {
+        if (-not [bool](Get-ReleasePrepProp $State 'freezeActive' $false)) {
+            $allowed = $false
+            if (-not [string]::IsNullOrWhiteSpace($TicketId)) {
+                foreach ($a in @(Get-ReleasePrepProp $State 'docsAllowed' @())) {
+                    if ($a -and [string](Get-ReleasePrepProp $a 'id' '') -ieq $TicketId) { $allowed = $true; break }
+                }
+            }
+            if (-not $allowed) {
+                $open = [bool](Get-ReleasePrepProp $State 'open' $false)
+                $phase = [string](Get-ReleasePrepProp $State 'phase' '')
+                $detail = if ($open) {
+                    "Held for release preparation documentation (phase '$phase', before window-freeze; an explicit id or release-prep allow runs)"
+                } else {
+                    'Held for release preparation documentation (project is in ordinary work; an explicit id or release-prep allow runs)'
+                }
+                return [PSCustomObject]@{
+                    reason = 'stage-release-prep-docs'
+                    detail = $detail
+                }
+            }
+        }
+        return $null
     }
     if ($s -ceq 'after-release' -and [bool](Get-ReleasePrepProp $State 'freezeActive' $false)) {
         $phase = [string](Get-ReleasePrepProp $State 'phase' '')
@@ -416,28 +441,24 @@ function Get-ReleasePrepHeldCounts {
     )
     $rpIds = [Collections.Generic.List[string]]::new()
     $arIds = [Collections.Generic.List[string]]::new()
-    $open = [bool](Get-ReleasePrepProp $State 'open' $false)
-    $freeze = [bool](Get-ReleasePrepProp $State 'freezeActive' $false)
-    if (-not $open -or $freeze) {
-        foreach ($rec in @($Records)) {
-            if ($null -eq $rec) { continue }
-            $status = [string](Get-ReleasePrepProp $rec 'status' '')
-            if ($script:ReleasePrepEligibleStatuses -cnotcontains $status) { continue }
-            $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
-            if (-not $fileRel) { continue }
-            $full = if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel }
-            if (-not [IO.File]::Exists($full)) { continue }
-            try {
-                $header = Read-SpecHeaderForStage -Path $full
-                $stage = Get-SpecStage -SpecText $header
-                $hold = Test-SpecStageHold -Stage $stage -State $State
-                if ($null -eq $hold) { continue }
-                $id = [string](Get-ReleasePrepProp $rec 'id' '')
-                if ($hold.reason -ceq 'stage-release-prep') { $rpIds.Add($id) }
-                elseif ($hold.reason -ceq 'stage-after-release') { $arIds.Add($id) }
-            }
-            catch { }
+    foreach ($rec in @($Records)) {
+        if ($null -eq $rec) { continue }
+        $status = [string](Get-ReleasePrepProp $rec 'status' '')
+        if ($script:ReleasePrepEligibleStatuses -cnotcontains $status) { continue }
+        $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
+        if (-not $fileRel) { continue }
+        $full = if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel }
+        if (-not [IO.File]::Exists($full)) { continue }
+        try {
+            $header = Read-SpecHeaderForStage -Path $full
+            $stage = Get-SpecStage -SpecText $header
+            $id = [string](Get-ReleasePrepProp $rec 'id' '')
+            $hold = Test-SpecStageHold -Stage $stage -State $State -TicketId $id
+            if ($null -eq $hold) { continue }
+            if ($hold.reason -ceq 'stage-release-prep' -or $hold.reason -ceq 'stage-release-prep-docs') { $rpIds.Add($id) }
+            elseif ($hold.reason -ceq 'stage-after-release') { $arIds.Add($id) }
         }
+        catch { }
     }
     return [PSCustomObject]@{
         releasePrep     = $rpIds.Count

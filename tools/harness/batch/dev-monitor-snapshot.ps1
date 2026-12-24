@@ -83,6 +83,14 @@ function Read-DevMonitorTailLines {
     $stream = $null
     $reader = $null
     try {
+        $length = [IO.FileInfo]::new((ConvertTo-SzaFileDoFullPath $Path)).Length
+        $start = [Math]::Max([long]0, $length - $MaxBytes)
+        $tail = Read-SzaFileDoTailText -Path $Path -Start $start -Length $length
+        if ($null -ne $tail) {
+            $lines = @($tail -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($start -gt 0 -and $lines.Count -gt 0) { $lines = @($lines | Select-Object -Skip 1) }
+            return $lines
+        }
         $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
         $start = [Math]::Max(0, $stream.Length - $MaxBytes)
         [void]$stream.Seek($start, [System.IO.SeekOrigin]::Begin)

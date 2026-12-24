@@ -533,7 +533,7 @@ function Reclaim-PqDeadWorker($WorkerState, [int]$Slot, [string]$Root) {
             profileHash = ''
         }
         $runsJsonl = Join-Path $Root 'runs.jsonl'
-        [IO.File]::AppendAllText($runsJsonl, (($orphanRow | ConvertTo-Json -Compress) + "`n"), [Text.Encoding]::UTF8)
+        Add-SzaFileDoText -Path $runsJsonl -Content (($orphanRow | ConvertTo-Json -Compress) + "`n")
 
         $orphanLog = Open-PqLog -Writer "w$Slot" -Run $run
         try {
@@ -860,7 +860,8 @@ function Set-PqRepoLockPass([string]$LockFile, [int]$PassPid) {
         $state = Read-PqState $LockFile
         if ($null -eq $state -or (Get-PqValue $state 'pid' 0) -ne $PID) { return }
         $p = Get-Process -Id $PassPid -ErrorAction SilentlyContinue
-        if ($null -eq $p) { return }
+        # A protected process (a reused PID) exposes no StartTime.
+        if ($null -eq $p -or $null -eq $p.StartTime) { return }
         $obj = [ordered]@{
             pid = $state.pid
             startedAt = $state.startedAt
@@ -2686,6 +2687,7 @@ function Start-PqLoop {
                         $consoleWaitLine = "waiting for tickets (poll ${poll}s) - nothing offerable: $waitSummary"
                     }
                     $null = Write-PqEvent -Log $log -Ev 'wait.enter' -Run $runId -Worker $slot -D ([ordered]@{ open = 0; why = $whyCounts })
+                    if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                     if (-not $waiting -or $consoleWaitLine -cne $waitSaid) {
                         Write-Host $consoleWaitLine
                         $waiting = $true
@@ -2934,6 +2936,7 @@ function Start-PqLoop {
                             $noAgentSaid = $noAgentKey
                         }
                         try { $host.UI.RawUI.WindowTitle = "pq $slot - waiting ($primaryBusy, $(Format-PqWaitOrdinal $posNow) in line)" } catch { }
+                        if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                         $waitSw = [Diagnostics.Stopwatch]::StartNew()
                         $slotFreed = $false
                         while ($waitSw.Elapsed.TotalSeconds -lt 30) {
@@ -2976,6 +2979,7 @@ function Start-PqLoop {
                         Write-Host "ticket $repoKey`:$ticketId - no provider of the order may take it now ($noAgentWhy); checking again every 30 s"
                         $noAgentSaid = $noAgentKey
                     }
+                    if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                     for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Start-Sleep -Seconds 1 }
                     try { Update-PqWorkerSeen -Slot $slot } catch { }
                     continue
@@ -3206,6 +3210,7 @@ function Start-PqLoop {
                         Concurrent        = $(if ($isConcurrent) { 1 } else { 0 })
                     }
                 } else { @{} }
+                if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                 $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -Agent $agentName -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
                 $passSw.Stop()
                 $elapsedSec = [Math]::Round($passSw.ElapsedMilliseconds / 1000, 1)
@@ -3281,7 +3286,7 @@ function Start-PqLoop {
                 }
                 $runsJsonl = Join-Path $root 'runs.jsonl'
                 Invoke-PqStateLock {
-                    [IO.File]::AppendAllText($runsJsonl, (($runRow | ConvertTo-Json -Compress) + "`n"), [Text.Encoding]::UTF8)
+                    Add-SzaFileDoText -Path $runsJsonl -Content (($runRow | ConvertTo-Json -Compress) + "`n")
                 }
                 $passCount++
 
@@ -3515,6 +3520,7 @@ function Start-PqLoop {
                         outcome = 'provider-error'
                     })
                     Write-Host "provider error on $agentName (streak $pStreak) - sleeping ${pSleep}s before retrying ticket" -ForegroundColor DarkYellow
+                    if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                     Start-Sleep -Seconds $pSleep
                 } else {
                     if ($script:PqProviderStreaks.ContainsKey($agentName)) { $script:PqProviderStreaks[$agentName] = 0 }
@@ -3597,6 +3603,7 @@ function Start-PqLoop {
                 }
                 Write-Host "turn failed: $errText$dropPart - the loop goes on in $retryIn s"
                 $waiting = $false
+                if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                 for ($w = 0; $w -lt $retryIn -and -not [IO.File]::Exists($stopPath); $w++) { Start-Sleep -Seconds 1 }
             }
         }
@@ -3638,6 +3645,7 @@ function Start-PqLoop {
         try { $null = Write-PqPollSummary -Stats $pollStats -Log $log } catch { }
         Remove-PqWorkerState -Slot $slot
         try { $null = Close-PqLog -Log $log } catch { }
+        try { if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient } } catch { }
         try { $host.UI.RawUI.WindowTitle = "pq - stopped" } catch { }
         Write-Host "pq stopped: passes=$passCount exit=$exitCode"
     }

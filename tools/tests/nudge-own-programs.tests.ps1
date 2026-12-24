@@ -201,6 +201,14 @@ $cases = @(
     @{ name = 'guard allows SAM hive';        json = (Claude-CwdPayload 'Get-ChildItem C:\hives\SAM -Recurse' $pilotDir 'PowerShell');    expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows SYSTEM hive';     json = (Claude-CwdPayload 'Get-ChildItem C:\hives\SYSTEM -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows SOFTWARE hive';   json = (Claude-CwdPayload 'Get-ChildItem C:\hives\SOFTWARE -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows env provider';    json = (Claude-CwdPayload 'Get-ChildItem env: -Filter SZA*' $pilotDir 'PowerShell');        expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows cert provider';   json = (Claude-CwdPayload 'Get-ChildItem cert:\LocalMachine\My -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows alias provider';  json = (Claude-CwdPayload 'Get-ChildItem alias: -Recurse' $pilotDir 'PowerShell');          expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows function provider'; json = (Claude-CwdPayload 'Get-ChildItem function: -Recurse' $pilotDir 'PowerShell');     expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows variable provider'; json = (Claude-CwdPayload 'Get-ChildItem variable: -Recurse' $pilotDir 'PowerShell');     expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows wsman provider';  json = (Claude-CwdPayload 'Get-ChildItem wsman: -Recurse' $pilotDir 'PowerShell');          expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows Environment::';   json = (Claude-CwdPayload 'Get-ChildItem Microsoft.PowerShell.Core\Environment:: -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard refuses $env: walk';     json = (Claude-CwdPayload 'Get-ChildItem $env:TEMP -Recurse' $pilotDir 'PowerShell');       expectExit = 2; contain = 'filedo list <dir> --type all --json'; pathOverride = $fakeBinWith }
     @{ name = 'guard allows Get-VM';          json = (Claude-CwdPayload 'Get-VM' $pilotDir 'PowerShell');                                 expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows rg search';       json = (Claude-CwdPayload 'rg -n foo src/' $pilotDir);                                      expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows gci|Select-Str';  json = (Claude-CwdPayload 'Get-ChildItem src -Recurse | Select-String foo' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }

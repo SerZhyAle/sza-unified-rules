@@ -217,6 +217,17 @@ try {
     Check 'Get-SzaFileDoProcesses missing pid is empty' (@(Get-SzaFileDoProcesses -ProcessId 999999).Count -eq 0)
     $envNames = @(Get-SzaFileDoEnvNames -Scope 'process')
     Check 'Get-SzaFileDoEnvNames returns PATH' ($envNames -contains 'PATH' -or $envNames -contains 'Path')
+    # Program lookup and wildcard process names (CANONR-0817)
+    $progDir = Join-Path $scratch 'prog-0817'
+    [void][IO.Directory]::CreateDirectory($progDir)
+    $progCmd = Join-Path $progDir 'szaprog0817.cmd'
+    [IO.File]::WriteAllText($progCmd, "@echo off`r`n")
+    $savedPath = $env:PATH
+    $env:PATH = "$progDir$([IO.Path]::PathSeparator)$savedPath"
+    Check 'Find-SzaFileDoProgram answers the program that runs' ((Find-SzaFileDoProgram -Name 'szaprog0817') -ieq $progCmd)
+    Check 'Find-SzaFileDoProgram absent program is null' ($null -eq (Find-SzaFileDoProgram -Name 'szaprog0817-absent'))
+    $env:PATH = $savedPath
+    Check 'Get-SzaFileDoProcesses wildcard name finds self' (@(Get-SzaFileDoProcesses -Name 'pws*' | Where-Object ProcessId -EQ $PID).Count -eq 1)
 
     # 8d. mkdir, info, and read-text helpers (CANONR-0753)
     $mkDir = Join-Path $scratch 'mk\nested'
@@ -397,6 +408,12 @@ try {
     Check 'Fallback Get-SzaFileDoProcesses -ProcessId -Details finds self' ($fbSelf.Count -eq 1 -and $fbSelf[0].ProcessId -eq $PID -and [bool]$fbSelf[0].Path -and $null -ne $fbSelf[0].StartedAtUtc -and $null -ne $fbSelf[0].CPU)
     $fbEnv = @(Get-SzaFileDoEnvNames -Scope 'process')
     Check 'Fallback Get-SzaFileDoEnvNames returns PATH' ($fbEnv -contains 'PATH' -or $fbEnv -contains 'Path')
+    $env:PATH = "$progDir$([IO.Path]::PathSeparator)$savedPath"
+    Check 'Fallback Find-SzaFileDoProgram answers the program that runs' ((Find-SzaFileDoProgram -Name 'szaprog0817') -ieq $progCmd)
+    Check 'Fallback Find-SzaFileDoProgram absent program is null' ($null -eq (Find-SzaFileDoProgram -Name 'szaprog0817-absent'))
+    $env:PATH = $savedPath
+    Check 'Fallback Get-SzaFileDoProcesses wildcard name finds self' (@(Get-SzaFileDoProcesses -Name 'pws*' | Where-Object ProcessId -EQ $PID).Count -eq 1)
+    Check 'Fallback Get-SzaFileDoProcesses wildcard -Details finds self' (@(Get-SzaFileDoProcesses -Name 'pws*' -Details | Where-Object ProcessId -EQ $PID).Count -eq 1)
     $fbMkDir = Join-Path $scratch 'fb-mk\nested'
     New-SzaFileDoDirectory -Path $fbMkDir -Permanent
     Check 'Fallback New-SzaFileDoDirectory creates nested dir' (Test-Path -LiteralPath $fbMkDir -PathType Container)
@@ -630,6 +647,56 @@ try {
     $disRes = Resolve-SzaFileDoCli
     Check 'Probe cache honours disabled cache and FILEDO_CLI_DISABLE=1' ($null -eq $disRes -and -not (Test-Path -LiteralPath $offCache))
     Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+
+    # CANONR-0815: the short command list first, the full one only when exit 10 refuses it. Stub FileDO.
+    if ($env:OS -eq 'Windows_NT') {
+        $savedExe = $env:FILEDO_CLI_EXE
+        $env:FILEDO_CLI_STATS_LOG = Join-Path $scratch 'probe-stats-0815.jsonl'
+        try {
+            $manifest = '{"families":[{"operations":[{"name":"query x","options":["nohist"]}]}],"commands":[{"name":"version"}]}'
+            foreach ($mode in @('short', 'refused')) {
+                $stub = Join-Path $scratch "stub-$mode.cmd"
+                $calls = Join-Path $scratch "stub-$mode.calls"
+                $compact = if ($mode -eq 'refused') { 'echo {"exitCode":10}& exit /b 10' } else { "echo $manifest& exit /b 0" }
+                [IO.File]::WriteAllText($stub, "@echo off`r`n>>`"$calls`" echo %*`r`nif `"%2`"==`"--compact`" ($compact)`r`necho $manifest`r`n")
+                $env:FILEDO_CLI_EXE = $stub
+                $env:FILEDO_CLI_PROBE_CACHE = Join-Path $scratch "stub-$mode.tsv"
+                $warn = $null
+                Reset-SzaFileDoCliCache
+                $first = Resolve-SzaFileDoCli -WarningVariable warn 3>$null
+                Reset-SzaFileDoCliCache
+                $second = Resolve-SzaFileDoCli
+                $seen = @(Get-Content -LiteralPath $calls | ForEach-Object { $_.Trim() })
+                $want = if ($mode -eq 'refused') { 'commands --compact --json|commands --json' } else { 'commands --compact --json' }
+                Check "Probe asks the short list first, cache repeats no call ($mode)" (
+                    $null -ne $first -and $first.Ops.Count -eq 2 -and $first.NoHistOps.Count -eq 1 -and
+                    $null -ne $second -and $second.Ops.Count -eq 2 -and -not $warn -and (($seen -join '|') -ceq $want)
+                ) "calls=$($seen -join '|') warn=$warn"
+            }
+            # CANONR-0817: a wildcard name goes to FileDO only when its list has `wait --name`.
+            $answer = '{"exitCode":0,"data":{"processes":[{"pid":1,"name":"qemu-system-x86_64.exe"},{"pid":2,"name":"other.exe"}]}}'
+            foreach ($mode in @('older', 'newer')) {
+                $waitOpt = if ($mode -eq 'newer') { '--name' } else { '--pid' }
+                $list = '{"families":[{"operations":[{"name":"query processes","options":["--name"]},{"name":"wait","options":["' + $waitOpt + '"]}]}]}'
+                $stub = Join-Path $scratch "stub-wild-$mode.cmd"
+                $calls = Join-Path $scratch "stub-wild-$mode.calls"
+                [IO.File]::WriteAllText($stub, "@echo off`r`n>>`"$calls`" echo %*`r`nif `"%1`"==`"commands`" (echo $list& exit /b 0)`r`necho $answer`r`n")
+                $env:FILEDO_CLI_EXE = $stub
+                $env:FILEDO_CLI_PROBE_CACHE = '0'
+                Reset-SzaFileDoCliCache
+                $found = @(Get-SzaFileDoProcesses -Name 'qemu-system-*')
+                $query = @(Get-Content -LiteralPath $calls | Where-Object { $_ -like 'query processes*' })
+                $passed = "$query" -like '*--name qemu-system-`*.exe*'
+                $ok = if ($mode -eq 'newer') { $passed } else { -not ("$query" -like '*--name*') -and $found.Count -eq 1 -and $found[0].ProcessId -eq 1 }
+                Check "Wildcard process name ($mode FileDO list)" ($query.Count -eq 1 -and $ok) "query=$query found=$($found.Count)"
+            }
+        } finally {
+            if ($null -ne $savedExe) { $env:FILEDO_CLI_EXE = $savedExe } else { Remove-Item Env:FILEDO_CLI_EXE -ErrorAction SilentlyContinue }
+            $env:FILEDO_CLI_STATS_LOG = $statsLog
+            $env:FILEDO_CLI_PROBE_CACHE = '0'
+            Reset-SzaFileDoCliCache
+        }
+    }
 
     # CANONR-0808: many listings in one call. The chain answer is stubbed: no installed build declares --with-data yet.
     $setA = Join-Path $scratch 'set-a'

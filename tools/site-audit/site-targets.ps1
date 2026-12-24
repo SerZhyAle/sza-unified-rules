@@ -108,7 +108,7 @@ $claimedDirs = [System.Collections.Generic.List[object]]::new()
 function Remove-ClaimedDirs {
     foreach ($cl in $claimedDirs) {
         try { if (Test-Path -LiteralPath $cl.claim -PathType Leaf) { Remove-SzaFileDoItem -Path $cl.claim -Permanent -NoUndo } } catch { }
-        try { if (Test-Path -LiteralPath $cl.dir -PathType Container) { [IO.Directory]::Delete($cl.dir, $false) } } catch { }
+        try { if (Test-Path -LiteralPath $cl.dir -PathType Container) { $null = Remove-SzaFileDoEmptyDirectory -Path $cl.dir } } catch { }
     }
     $claimedDirs.Clear()
 }

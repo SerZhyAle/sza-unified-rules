@@ -488,7 +488,7 @@ function Get-PqAutoSkipReason($Payload, [string]$Id) {
 }
 
 function Test-PqStageSkipReason([string]$Reason) {
-    return ($Reason -ceq 'stage-release-prep' -or $Reason -ceq 'stage-after-release')
+    return ($Reason -ceq 'stage-release-prep' -or $Reason -ceq 'stage-release-prep-docs' -or $Reason -ceq 'stage-after-release')
 }
 
 function Get-PqPayloadList($Payload, [string]$Name) {
@@ -704,6 +704,8 @@ function Get-PqLedgerStatuses {
                     if ($SkipArchive) { $RankSnapshots[$archiveKey] = $paths.Archive }
                     else { $RankSnapshots.Remove($archiveKey) }
                 }
+                # The blocker walk takes this snapshot over, so its spec files are read here (CANONR-0818).
+                if ($null -ne $paths -and (Test-SzaFunction Add-PqSnapshotSpecCache)) { Add-PqSnapshotSpecCache $snap }
                 $map = [hashtable]::new([StringComparer]::Ordinal)
                 foreach ($id in @($snap.tickets.Keys)) { $map[[string]$id] = [string]$snap.tickets[$id].status }
                 # TASK-FLOW 0.37: a queue row by an old id reads its ticket's status, not unknownTicket (CANONR-0195 G3).

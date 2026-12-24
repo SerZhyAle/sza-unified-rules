@@ -192,7 +192,7 @@ function Get-SpecNotBefore {
 
 function Get-SpecAutoSkip {
     # The verdict. AutoSkip is $null (offer it) or one of: tier-5-epic, owner-gate, blocker-not-verified,
-    # blocker-unresolvable, blocker-cross-repo, not-before, stage-release-prep, stage-after-release - never research-heavy (see the note at the end). AutoSkipReason is the
+    # blocker-unresolvable, blocker-cross-repo, not-before, stage-release-prep, stage-release-prep-docs, stage-after-release - never research-heavy (see the note at the end). AutoSkipReason is the
     # human-readable detail. The other fields are the inputs the verdict was reached from, returned so preview.ps1
     # prints exactly what was judged: Frontmatter, Tier, DependsOn, QualifiedBlockers, OwnerGate.
     #
@@ -284,7 +284,7 @@ function Get-SpecAutoSkip {
         }
     }
     if (-not $autoSkip -and $null -ne $ReleasePrepState) {
-        $stageHold = Test-SpecStageHold -Stage (Get-SpecStage -SpecText $SpecText) -State $ReleasePrepState
+        $stageHold = Test-SpecStageHold -Stage (Get-SpecStage -SpecText $SpecText) -State $ReleasePrepState -TicketId ([string](Get-AutoSkipField $Record 'id'))
         if ($null -ne $stageHold) {
             $autoSkip = $stageHold.reason
             $autoSkipReason = $stageHold.detail

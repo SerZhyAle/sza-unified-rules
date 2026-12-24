@@ -94,6 +94,13 @@ function Read-SpecLines([string] $Path) {
     return @()
 }
 
+# The specs both walks below open, read with one call (CANONR-0818).
+if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+    Add-SzaFileDoTextCache -Path @(foreach ($t in $tickets.Values) {
+            if ($t.file -and @('BlockByOtherTask', 'BlockQuestions', 'BlockExternal', 'BlockNeedUserTest') -ccontains $t.status) { $t.file }
+        })
+}
+
 # Open blockers of every BlockByOtherTask ticket.
 $blockedBy = @{}
 foreach ($t in $tickets.Values) {

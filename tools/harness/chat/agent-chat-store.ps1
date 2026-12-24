@@ -383,8 +383,12 @@ function Find-AgentChatAdb {
         $candidate = Join-Path $base 'platform-tools\adb.exe'
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
-    $cmd = Get-Command adb -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
+    if (-not (Test-SzaFunction Find-SzaFileDoProgram)) {
+        . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+    }
+    $onPath = Find-SzaFileDoProgram -Name 'adb'
+    if ($onPath) { return $onPath }
     return $null
 }
 

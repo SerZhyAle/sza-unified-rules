@@ -76,10 +76,12 @@ $script:PqFastFailureSeconds = 120
 # The route breaker: a failing agent and model is skipped for a time (TASK-FLOW 0.75; CANONR-0672).
 . (Join-Path $PSScriptRoot 'breaker.ps1')
 function Get-PqTicketLevelInfo {
-    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
+    # CANONR-0823: a caller that loops over tickets passes its Get-PqLedgerSnapshot; without it each call reads the
+    # whole ledger and archive again.
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId, $Snapshot = $null)
     $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; grade = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
     try {
-        $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
+        $snap = if ($null -ne $Snapshot) { $Snapshot } else { Get-PqLedgerSnapshot -RepoPath $RepoPath }
         # An old id (formerIds) or the owner's short number names the same ticket (TASK-FLOW 0.37).
         $current = Resolve-PqSnapshotTicketId $snap $TicketId
         if (-not $current) { $info.why = 'noFile'; return $info }

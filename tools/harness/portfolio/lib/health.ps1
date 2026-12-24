@@ -167,7 +167,11 @@ function Get-PqSessionHarnessRoot([string]$EnvRoot = $env:SZA_HARNESS_ROOT, [str
 function Get-PqHarnessDiffCount([string]$Own, [string]$Other) {
     $res = @{ differ = 0; total = 0 }
     $ownFull = [IO.Path]::GetFullPath($Own).TrimEnd('\', '/')
-    foreach ($f in @(Get-SzaFileDoChildFiles -Path $ownFull -Filter '*.ps1' -Recurse -IncludeHidden)) {
+    $scripts = @(Get-SzaFileDoChildFiles -Path $ownFull -Filter '*.ps1' -Recurse -IncludeHidden)
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        Add-SzaFileDoTextCache -Path @(foreach ($f in $scripts) { $f.FullName; Join-Path $Other $f.FullName.Substring($ownFull.Length + 1) })
+    }
+    foreach ($f in $scripts) {
         $res.total++
         $twin = Join-Path $Other $f.FullName.Substring($ownFull.Length + 1)
         try {

@@ -55,6 +55,11 @@ function Write-PqBriefQuestions($Questions, $Registry) {
     $regularCount = 0
     $approvalTotal = 0
     $approvalByRepo = [ordered]@{}
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        Add-SzaFileDoTextCache -Path @(foreach ($ticket in @($Questions.tickets)) {
+                if ($ticket.file) { try { Resolve-PqRepoPathValue $paths[$ticket.repo] $ticket.file } catch { } }
+            })
+    }
     foreach ($ticket in $Questions.tickets) {
         $pair = "$($ticket.repo):$($ticket.id)"
         $lines = @()

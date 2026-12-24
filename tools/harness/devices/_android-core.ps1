@@ -32,8 +32,8 @@ function Find-AndroidAdb {
             if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
         }
     }
-    $onPath = Get-Command adb -ErrorAction SilentlyContinue
-    if ($onPath) { return $onPath.Source }
+    $onPath = Find-SzaFileDoProgram -Name 'adb'
+    if ($onPath) { return $onPath }
 
     if ($env:LOCALAPPDATA) {
         $known = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
@@ -446,7 +446,7 @@ function Resolve-AndroidApkPath {
         if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
             return @{ ok = $false; path = $null; error = "APK not found at '$resolved'" }
         }
-        return @{ ok = $true; path = (Resolve-Path -LiteralPath $resolved).Path; error = $null }
+        return @{ ok = $true; path = (Resolve-SzaFileDoRealPath -Path $resolved); error = $null }
     }
     if ($null -eq $ModuleEntry) {
         return @{ ok = $false; path = $null; error = 'no APK directory configured in .sza-profile.json android.modules; pass -Apk <path>' }

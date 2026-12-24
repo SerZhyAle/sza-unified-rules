@@ -64,6 +64,7 @@ function Get-PqQueueRowSlug([string]$Line) {
 function Get-PqQueueDependencies {
     param([Parameter(Mandatory)]$Registry, [AllowEmptyCollection()][string[]]$Keys = @(), [hashtable]$Snapshots = $null)
     $snaps = if ($null -ne $Snapshots) { $Snapshots } else { @{} }
+    if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $edges = @{}
     $unreadable = [Collections.Generic.List[string]]::new()
     $byKey = @{}

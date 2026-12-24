@@ -247,7 +247,7 @@ try {
         $top = & git rev-parse --show-toplevel 2>$null
         $RepoRoot = if ($LASTEXITCODE -eq 0 -and $top) { $top.Trim() } else { (Get-Location).Path }
     }
-    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $RepoRoot = Resolve-SzaFileDoRealPath -Path $RepoRoot
     if (-not (Test-Path -LiteralPath $RepoRoot)) { throw "repo root '$RepoRoot' does not exist" }
 
     $findings = New-Object System.Collections.Generic.List[object]

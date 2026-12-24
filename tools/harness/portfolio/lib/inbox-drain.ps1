@@ -101,7 +101,11 @@ function Get-InboxDonePackets {
     $doneDir = Join-Path $Root 'done'
     if (-not [IO.Directory]::Exists($doneDir)) { return @() }
     $list = [Collections.Generic.List[object]]::new()
-    foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $doneDir -IncludeHidden)) {
+    $dirs = @(Get-SzaFileDoChildDirectories -Path $doneDir -IncludeHidden)
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        Add-SzaFileDoTextCache -Path @(foreach ($dir in $dirs) { Join-Path $dir 'result.json' })
+    }
+    foreach ($dir in $dirs) {
         $resultPath = Join-Path $dir 'result.json'
         if (-not [IO.File]::Exists($resultPath)) { continue }
         try { $result = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $resultPath) -AsHashtable -DateKind String } catch { throw "InboxResultUnreadable: $resultPath" }

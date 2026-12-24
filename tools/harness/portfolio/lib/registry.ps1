@@ -865,6 +865,24 @@ function Set-PqQueueOrder {
     return @{ ok = $true; changed = $true; error = $null; message = $null; hash = $w.hash }
 }
 
+# The small files an all-projects walk opens once or more per repository, read with one FileDO call (CANONR-0818).
+# The shipped default paths (PqRepoDefaults of ledger-watch.ps1): a repository that keeps them elsewhere is read
+# the single way.
+function Add-PqRepoStateCache($Registry) {
+    if (-not (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache')) { return }
+    $defaults = Get-Variable -Name PqRepoDefaults -ValueOnly -ErrorAction Ignore
+    if ($null -eq $defaults) { return }
+    $paths = $defaults.paths
+    $names = @('.sza-profile.json', '.sza-canon.json', [string]$paths['journal'], [string]$paths['releaseQueue'],
+        [string]$paths['skipCache'], [IO.Path]::Combine([string]$paths['specsDir'], 'release-prep.json'),
+        [IO.Path]::Combine([string]$paths['tempDir'], 'release-plan-imported.json'))
+    Add-SzaFileDoTextCache -Path @(foreach ($repo in @($Registry.repos)) {
+            $root = [string]$repo.path
+            if (-not $root -or -not [IO.Directory]::Exists($root)) { continue }
+            foreach ($name in $names) { if ($name) { [IO.Path]::Combine($root, $name) } }
+        })
+}
+
 function Get-PqRepoOrder($Registry) {
     $i = 0
     $all = @(foreach ($r in @($Registry.repos)) {

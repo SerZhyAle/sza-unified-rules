@@ -1,7 +1,7 @@
 """Shared FileDO CLI wrapper for Python tools with probing, telemetry, and native fallbacks.
 
 Python counterpart to tools/harness/lib/filedo-cli.ps1 (CANONR-0786).
-Probes ``filedo commands --json`` once per process, appends ``nohist`` only on
+Probes ``filedo commands --compact --json`` (else the full list) once per process, appends ``nohist`` only on
 operations that advertise it in ``commands --json``, appends ``--json``, passes
 stdin as raw bytes on Windows so LF is never translated to CRLF, honors
 ``FILEDO_CLI_DISABLE=1`` and ``FILEDO_CLI_NO_SERVICE=1``, records per-call
@@ -192,7 +192,7 @@ def _run_raw(exe: str, argv: list[str], input_bytes: bytes | None = None) -> tup
 
 
 def resolve() -> dict[str, Any] | None:
-    """Probe ``filedo commands --json`` once per process and return cached metadata."""
+    """Probe the FileDO command list once per process and return cached metadata."""
     global _PROBED, _CACHE, _FALLBACK_REASON
     if os.environ.get("FILEDO_CLI_DISABLE") == "1":
         _FALLBACK_REASON = "disabled"
@@ -211,19 +211,26 @@ def resolve() -> dict[str, Any] | None:
         return None
 
     try:
-        code, out, err = _run_raw(exe, ["commands", "--json"])
+        # The short list first (CANONR-0815). A FileDO without the option refuses it with exit 10,
+        # which is an expected answer and not friction.
+        probe_args = ["commands", "--compact", "--json"]
+        code, out, err = _run_raw(exe, probe_args)
+        if code == 10:
+            probe_args = ["commands", "--json"]
+            code, out, err = _run_raw(exe, probe_args)
         text = out.strip()
         if code != 0 or not text:
             friction = f"friction on 'commands --json': exit={code}"
             hint = "Ensure 'filedo commands --json' returns exit 0 and valid JSON."
             sys.stderr.write(f"[filedo-cli] {friction} | fix: {hint}\n")
-            _write_friction("commands", ["commands", "--json"], code, friction, hint, out + err)
+            _write_friction("commands", probe_args, code, friction, hint, out + err)
             _FALLBACK_REASON = "probe-failed"
             write_stat("probe", "fallback", (time.perf_counter() - t0) * 1000.0, code, "probe-failed", "commands")
             return None
         manifest = json.loads(text)
         ops: set[str] = set()
         no_hist: set[str] = set()
+        options: dict[str, set[str]] = {}
         for fam in manifest.get("families") or []:
             if not isinstance(fam, dict):
                 continue
@@ -233,8 +240,10 @@ def resolve() -> dict[str, Any] | None:
                 op_name = str(op["name"]).lower()
                 ops.add(op_name)
                 opts = op.get("options") or []
-                if isinstance(opts, list) and "nohist" in opts:
-                    no_hist.add(op_name)
+                if isinstance(opts, list):
+                    options[op_name] = {str(o) for o in opts}
+                    if "nohist" in opts:
+                        no_hist.add(op_name)
         for cmd in manifest.get("commands") or []:
             if isinstance(cmd, dict) and cmd.get("name"):
                 ops.add(str(cmd["name"]).lower())
@@ -247,7 +256,7 @@ def resolve() -> dict[str, Any] | None:
         write_stat("probe", "fallback", (time.perf_counter() - t0) * 1000.0, -1, "probe-error", "commands")
         return None
 
-    _CACHE = {"exe": exe, "ops": ops, "no_hist_ops": no_hist}
+    _CACHE = {"exe": exe, "ops": ops, "no_hist_ops": no_hist, "options": options}
     write_stat("probe", "filedo", (time.perf_counter() - t0) * 1000.0, 0, "", "commands")
     return _CACHE
 
@@ -255,6 +264,12 @@ def resolve() -> dict[str, Any] | None:
 def has_operation(name: str) -> bool:
     cli = resolve()
     return cli is not None and name.lower() in cli["ops"]
+
+
+def has_option(operation: str, option: str) -> bool:
+    """Whether the command list declares ``option`` for ``operation``."""
+    cli = resolve()
+    return cli is not None and option in cli["options"].get(operation.lower(), ())
 
 
 def _parse_last_json(out: str, err: str) -> tuple[dict[str, Any] | None, str | None, str]:
@@ -683,6 +698,10 @@ def delete(
 def touch(path: str | os.PathLike[str], create: bool = False) -> None:
     full = _full(path)
     if create and not os.path.exists(full):
+        if has_option("touch", "--create"):
+            res = invoke_json("touch", ["touch", full, "--create", "--permanent"], step="touch-create")
+            if res["ok"]:
+                return
         write_text(full, "", replace=False, newline="\n")
         return
     t0 = time.perf_counter()

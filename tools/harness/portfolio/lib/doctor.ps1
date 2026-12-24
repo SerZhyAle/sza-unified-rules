@@ -224,11 +224,19 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
             $workable = 0
             $capture = 0
             $missing = [Collections.Generic.List[string]]::new()
+            if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+                Add-SzaFileDoTextCache -Path @(foreach ($t in $snap.tickets.Values) {
+                        $st = [string]$t.status
+                        if ($t.file -and @('Verified', 'Archived') -notcontains $st -and -not $st.StartsWith('Block')) {
+                            try { Resolve-PqRepoPathValue $snap.root ([string]$t.file) } catch { }
+                        }
+                    })
+            }
             foreach ($id in @($snap.tickets.Keys)) {
                 $st = [string]$snap.tickets[$id].status
                 if (@('Verified', 'Archived') -contains $st -or $st.StartsWith('Block')) { continue }
                 $workable++
-                $li = Get-PqTicketLevelInfo -RepoPath $p -TicketId ([string]$id)
+                $li = Get-PqTicketLevelInfo -RepoPath $p -TicketId ([string]$id) -Snapshot $snap
                 if ($li.captureDefault) { $capture++; continue }
                 if ($li.level) { continue }
                 $missing.Add(('{0} ({1})' -f $id, $li.why))

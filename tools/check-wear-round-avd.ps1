@@ -91,8 +91,8 @@ function Resolve-AdbExecutable {
         if (Test-Path -LiteralPath $ExplicitPath -PathType Leaf) { return $ExplicitPath }
         return ''
     }
-    $cmd = Get-Command adb -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
+    $onPath = Find-SzaFileDoProgram -Name 'adb'
+    if ($onPath) { return $onPath }
     foreach ($rootEnv in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk'))) {
         if ([string]::IsNullOrWhiteSpace($rootEnv)) { continue }
         $cand = Join-Path $rootEnv 'platform-tools\adb.exe'
