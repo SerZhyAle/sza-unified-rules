@@ -110,6 +110,10 @@ A blocker releases its dependents from `Implemented` on (`Implemented`, `Verifie
 tactical plan, or `Archived`). The dependent's spec needs no line for it, and a back-link records no blocker status
 (TASK-FLOW 0.54). An `**Accepts Implemented:**` line or an `at:` field an older file carries is ignored.
 
+A dependent may ask for more with one line of its own spec (TASK-FLOW 0.86): `**Wait until:** implemented` is not
+released by a `BlockNeedUserTest` blocker; `**Wait until:** published` waits until the blocker's row records a shipment
+with a release version (`shipments`). It applies to every blocker of that ticket; `Archived` releases either way.
+
 ---
 
 ## Archive split

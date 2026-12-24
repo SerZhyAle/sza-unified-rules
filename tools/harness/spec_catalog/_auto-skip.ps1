@@ -168,10 +168,11 @@ function Resolve-SpecBlockers {
                 id     = $dep
                 status = (Get-AutoSkipField $depRec 'status')
                 file   = (Get-AutoSkipField $depRec 'file')
+                published = (Test-RowPublished -Row $depRec)
             }
         }
         else {
-            $dependsOn += [PSCustomObject]@{ id = $dep; status = '?'; file = $null }
+            $dependsOn += [PSCustomObject]@{ id = $dep; status = '?'; file = $null; published = $false }
         }
     }
     return [PSCustomObject]@{
@@ -224,8 +225,9 @@ function Get-SpecAutoSkip {
     $autoSkip = $null
     $autoSkipReason = $null
     $tierVal = if ($Frontmatter['Tier']) { $Frontmatter['Tier'] } else { '' }
+    $waitFor = Get-SpecWaitFor -SpecText $SpecText
     $unverifiedBlockers = @($dependsOn | Where-Object {
-            -not (Test-BlockerReleased -Status ([string]$_.status) -Id ([string]$_.id) -File ([string]$_.file))
+            -not (Test-BlockerReleased -Status ([string]$_.status) -Id ([string]$_.id) -File ([string]$_.file) -WaitFor $waitFor -Published ([bool]$_.published))
         })
     if ($tierVal -match '^\s*5') {
         $autoSkip = 'tier-5-epic'

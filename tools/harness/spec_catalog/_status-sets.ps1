@@ -137,6 +137,28 @@ function Test-BlockerPlanComplete {
     return ([int]$parts[0] -ge [int]$parts[1])
 }
 
+function Get-SpecWaitFor {
+    # What the WAITING ticket asks of its blockers, from its own spec line 'Wait until: implemented|published'
+    # (TASK-FLOW 0.86 section 61); '' when it has none.
+    param([AllowNull()][AllowEmptyString()][string] $SpecText)
+    $m = [regex]::Match([string]$SpecText, '(?m)^(?:\*\*)?Wait until:(?:\*\*)?[ \t]*(implemented|published)\b',
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
+    return ''
+}
+
+function Test-RowPublished {
+    # A ledger row is published when a recorded shipment names a release version.
+    param([AllowNull()] $Row)
+    if ($null -eq $Row) { return $false }
+    $p = $Row.PSObject.Properties['shipments']
+    if ($null -eq $p) { return $false }
+    foreach ($s in @($p.Value)) {
+        if ($null -ne $s -and $s.PSObject.Properties['version'] -and [string]$s.version) { return $true }
+    }
+    return $false
+}
+
 function Test-BlockerReleased {
     # The whole test: has this blocker stopped holding its dependents back?
     #
@@ -148,10 +170,15 @@ function Test-BlockerReleased {
     param(
         [Parameter(Mandatory)][string] $Status,
         [Parameter(Mandatory)][string] $Id,
-        [string] $File
+        [string] $File,
+        # The waiting ticket's Get-SpecWaitFor answer and the blocker's Test-RowPublished answer.
+        [string] $WaitFor = '',
+        [bool] $Published = $false
     )
 
     if ($Status -eq 'Archived') { return $true }
     if (-not (Test-ReleaseReadyStatus -Status $Status)) { return $false }
+    if ($WaitFor -eq 'implemented' -and $Status -eq 'BlockNeedUserTest') { return $false }
+    if ($WaitFor -eq 'published' -and -not $Published) { return $false }
     return (Test-BlockerPlanComplete -Id $Id -File $File)
 }

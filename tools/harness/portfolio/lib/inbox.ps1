@@ -234,7 +234,9 @@ function Get-PqInboxLocalHold($ByKey, $Snaps, [string] $RepoKey, [string] $Id) {
         if (-not $val -or $val -ceq $Id) { continue }
         $b = Get-PqXrepoTicket $ByKey[$RepoKey] $val $Snaps
         if ($null -eq $b) { return "$RepoKey`:$val" }
-        $released = & $script:PqStatusSets { param($s, $i, $f) Test-BlockerReleased -Status $s -Id $i -File $f } $b.status $val $b.file
+        $waitFor = & $script:PqStatusSets { param($x) Get-SpecWaitFor -SpecText $x } $spec
+        $published = if ($waitFor -ceq 'published') { Test-PqXrepoPublished $b.root $b.id $Snaps } else { $false }
+        $released = & $script:PqStatusSets { param($s, $i, $f, $w, $p) Test-BlockerReleased -Status $s -Id $i -File $f -WaitFor $w -Published $p } $b.status $val $b.file $waitFor $published
         if (-not $released) { return "$RepoKey`:$val" }
     }
     return $null

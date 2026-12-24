@@ -108,7 +108,11 @@ function Get-PqQueueDependencies {
             try { $bt = Get-PqXrepoTicket $byKey[$bk] $bi $snaps } catch { $bt = $null }
             if ($null -eq $bt) { continue }
             $released = $false
-            try { $released = [bool](& $script:PqStatusSets { param($s, $i, $f) Test-BlockerReleased -Status $s -Id $i -File $f } $bt.status $bi $bt.file) } catch { $released = $false }
+            try {
+                $waitFor = & $script:PqStatusSets { param($x) Get-SpecWaitFor -SpecText $x } $spec
+                $published = if ($waitFor -ceq 'published') { Test-PqXrepoPublished $bt.root $bt.id $snaps } else { $false }
+                $released = [bool](& $script:PqStatusSets { param($s, $i, $f, $w, $p) Test-BlockerReleased -Status $s -Id $i -File $f -WaitFor $w -Published $p } $bt.status $bi $bt.file $waitFor $published)
+            } catch { $released = $false }
             if ($released) { continue }
             # An unreleased blocker makes the row wait, also when the blocker is no row of the file.
             if (-not $blocked.Contains($k)) { $blocked.Add($k) }

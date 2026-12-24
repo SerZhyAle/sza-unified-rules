@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1224.4",
-      "builtAt": "2026-12-24T20:31:49+01:00",
-      "note": "consolidation-2026-12-24, CANONR-0750, CANONR-0832..0837: contract round"
+      "version": "2026.1224.5",
+      "builtAt": "2026-12-24T20:43:45+01:00",
+      "note": "CANONR-0838, CANONR-0839"
     }
   ]
 }

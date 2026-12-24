@@ -207,7 +207,7 @@ function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
                 } elseif ([string](Get-BlProp $row 'id') -cne $TicketId) { continue }
                 $f = [string](Get-BlProp $row 'file')
                 $abs = if (-not $f) { $null } elseif ([IO.Path]::IsPathRooted($f)) { $f } else { Join-Path $Root ($f -replace '/', '\') }
-                return [pscustomobject]@{ id = [string](Get-BlProp $row 'id'); status = [string](Get-BlProp $row 'status'); statusNote = [string](Get-BlProp $row 'statusNote'); file = $abs }
+                return [pscustomobject]@{ id = [string](Get-BlProp $row 'id'); status = [string](Get-BlProp $row 'status'); statusNote = [string](Get-BlProp $row 'statusNote'); file = $abs; published = (Test-RowPublished -Row $row) }
             }
         }
     }
@@ -219,7 +219,7 @@ function Read-BlLocalRecord([string] $TicketId) {
     if (-not $r) { return $null }
     $f = [string](Get-BlProp $r 'file')
     $abs = if ($f) { Resolve-SpecPath -PathRef $f } else { $null }
-    return [pscustomobject]@{ id = [string]$r.id; status = [string]$r.status; statusNote = [string](Get-BlProp $r 'statusNote'); file = $abs }
+    return [pscustomobject]@{ id = [string]$r.id; status = [string]$r.status; statusNote = [string](Get-BlProp $r 'statusNote'); file = $abs; published = (Test-RowPublished -Row $r) }
 }
 
 function Read-BlText([string] $File) {
@@ -231,13 +231,14 @@ function Read-BlText([string] $File) {
 # -Key/-Root name the repository that holds $Record when it is not this one.
 function Get-BlBlockersOf($Record, [string] $Key = $script:SelfKey, [string] $Root = $script:SelfRoot) {
     $spec = Read-BlText $Record.file
+    $waitFor = Get-SpecWaitFor -SpecText $spec
     $out = @()
     $foreign = (ConvertTo-BlPathKey $Root) -ne (ConvertTo-BlPathKey $script:SelfRoot)
     $grammar = @{}
     if ($foreign) { $grammar.TicketIdFragment = Get-BlockRepoIdFragment $Root }
     foreach ($b in @(Get-BlockerLinks -SpecText $spec -StatusNote $Record.statusNote -SelfId $Record.id @grammar)) {
         $rec = if ($foreign) { Read-BlForeignRecord $Root $b } else { Read-BlLocalRecord $b }
-        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $b -File $rec.file } else { $false }
+        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $b -File $rec.file -WaitFor $waitFor -Published $rec.published } else { $false }
         $why = if ($rec) { "$b is $($rec.status)" } else { "$b is in neither the ledger nor the archive" }
         $out += [pscustomobject]@{ ref = $b; key = $Key; id = $b; root = $Root; record = $rec; released = [bool]$rel; why = $why }
     }
@@ -246,7 +247,7 @@ function Get-BlBlockersOf($Record, [string] $Key = $script:SelfKey, [string] $Ro
         if ($Key -and $k -ceq $Key -and $i -ceq $Record.id) { continue }
         if ($script:SelfKey -and $k -ceq $script:SelfKey) {
             $rec = Read-BlLocalRecord $i
-            $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file } else { $false }
+            $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file -WaitFor $waitFor -Published $rec.published } else { $false }
             $why = if ($rec) { "$i is $($rec.status)" } else { "$i is in neither the ledger nor the archive" }
             $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $script:SelfRoot; record = $rec; released = [bool]$rel; why = $why }
             continue
@@ -258,7 +259,7 @@ function Get-BlBlockersOf($Record, [string] $Key = $script:SelfKey, [string] $Ro
         }
         $rec = Read-BlForeignRecord $at $i
         # Test-BlockerReleased resolves a relative plan path against THIS project; the foreign file is absolute.
-        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file } else { $false }
+        $rel = if ($rec) { Test-BlockerReleased -Status $rec.status -Id $i -File $rec.file -WaitFor $waitFor -Published $rec.published } else { $false }
         $why = if ($rec) { "$pair is $($rec.status)" } else { "$pair is in neither its ledger nor its archive" }
         $out += [pscustomobject]@{ ref = $pair; key = $k; id = $i; root = $at; record = $rec; released = [bool]$rel; why = $why }
     }
