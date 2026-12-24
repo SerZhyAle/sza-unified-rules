@@ -37,6 +37,7 @@
 #>
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 . (Get-SzaHarnessScript 'locks/agent-identity.ps1')
 
 $Script:AgentChatSchema = 1
@@ -384,7 +385,6 @@ function Find-AgentChatAdb {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
     if (-not (Test-SzaFunction Find-SzaFileDoProgram)) {
-        . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
         . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
     }
     $onPath = Find-SzaFileDoProgram -Name 'adb'

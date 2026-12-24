@@ -11,8 +11,10 @@
          skipped malformed lines, and -Repo/-Step filters.
       4. report text mode exits 0 and prints step names.
       5. measure -Step hash -Runs 2 -Json matches both ways and leaves the live log untouched.
-      6. measure -Step process-running -Runs 2 -Json matches both ways.
+      6. measure -Step process-running and query-processes-details match both ways.
       7. measure -Step first-use -Runs 1 -Json reports dotSourceMs, probeMs, and both totals.
+      8. report on untimed rows, the log cap and compact, recorded measures that add no log rows,
+         a moved helper step both ways, and a step with no native twin.
 
     Exit codes: 0 all passed; 1 assertion failed.
 #>
@@ -127,6 +129,11 @@ try {
     $mpObj = @($mpOut | ConvertFrom-Json)[0]
     Check 'measure process-running runs both ways and matches' ($mpCode -eq 0 -and $mpObj.sameResult -eq $true -and $mpObj.filedoErrors -eq 0 -and $mpObj.nativeErrors -eq 0) "code=$mpCode out=$mpOut"
 
+    $mdOut = (& $statsScript measure -Step query-processes-details -Runs 1 -Json 2>&1 | Out-String)
+    $mdCode = $LASTEXITCODE
+    $mdObj = @($mdOut | ConvertFrom-Json)[0]
+    Check 'measure query-processes-details runs both ways and finds its own row' ($mdCode -eq 0 -and $mdObj.sameResult -eq $true -and $mdObj.sampleFileDo -eq '1:True' -and $mdObj.filedoErrors -eq 0 -and $mdObj.nativeErrors -eq 0) "code=$mdCode out=$mdOut"
+
     # 6. measure first-use
     $mfOut = (& $statsScript measure -Step first-use -Runs 1 -Json 2>&1 | Out-String)
     $mfCode = $LASTEXITCODE
@@ -184,7 +191,49 @@ try {
         $invRow.exitCode -eq -1 -and
         $invRow.reason -eq 'disabled'
     ) "row=$($invRow | ConvertTo-Json -Compress)"
+
+    # 9. Cap, rotation, history, allowed exit codes, oversized segment, recorded measures (CANONR-0834)
+    $capLog = Join-Path $scratch 'capped.jsonl'
+    $env:FILEDO_CLI_STATS_LOG = $capLog
+    $env:FILEDO_CLI_STATS_MAX_BYTES = '2000'
+    for ($i = 0; $i -lt 60; $i++) { Write-SzaFileDoStatRecord -Step 'read-text-set' -Way 'filedo' -Ms 10 -ExitCode 10 -Repo 'repoA' }
+    $capOut = (& $statsScript report -LogPath $capLog -Json 2>&1 | Out-String)
+    $capObj = $capOut | ConvertFrom-Json
+    Check 'capped log rotates, keeps every row in history, allowed exit is no error' (
+        (Get-Item -LiteralPath $capLog).Length -lt 2400 -and (Test-Path -LiteralPath "$capLog.history.json") -and
+        $capObj.totalRows -eq 60 -and $capObj.steps[0].filedoErrors -eq 0 -and [double]$capObj.steps[0].filedo.medianMs -eq 10.0
+    ) "out=$capOut"
+
+    $bigLog = Join-Path $scratch 'big.jsonl'
+    [IO.File]::WriteAllText($bigLog, ((($untimedLines[0] + "`n") * 40)), [Text.UTF8Encoding]::new($false))
+    $bigObj = (& $statsScript report -LogPath $bigLog -Json 2>&1 | Out-String) | ConvertFrom-Json
+    $null = & $statsScript compact -LogPath $bigLog 6>&1
+    $doneObj = (& $statsScript report -LogPath $bigLog -Json 2>&1 | Out-String) | ConvertFrom-Json
+    Check 'oversized log is set aside by report and folded by compact' (
+        $bigObj.totalRows -eq 0 -and @($bigObj.unfolded).Count -eq 1 -and $doneObj.totalRows -eq 40 -and @($doneObj.unfolded).Count -eq 0
+    ) "before=$($bigObj.totalRows) after=$($doneObj.totalRows)"
+    Remove-Item Env:FILEDO_CLI_STATS_MAX_BYTES -ErrorAction SilentlyContinue
+
+    $recLog = Join-Path $scratch 'recorded.jsonl'
+    $null = & $statsScript measure -Step hash -Runs 1 -Record -LogPath $recLog -Json 2>&1
+    $recObj = (& $statsScript report -LogPath $recLog -Step hash -Json 2>&1 | Out-String) | ConvertFrom-Json
+    Check 'report shows recorded measure timings for a step' (
+        [double]$recObj.steps[0].measured.filedoMedianMs -gt 0 -and [double]$recObj.steps[0].measured.nativeMedianMs -gt 0
+    )
+    Check 'measure -Record adds no rows to the log' (-not (Test-Path -LiteralPath $recLog) -and $recObj.totalRows -eq 0)
+
+    # 10. A moved helper step measured both ways, and a step with no native twin (CANONR-0835)
+    $rxOut = (& $statsScript measure -Step read-text-exact -Runs 1 -Json 2>&1 | Out-String)
+    $rxCode = $LASTEXITCODE
+    $rxObj = @($rxOut | ConvertFrom-Json)[0]
+    Check 'measure read-text-exact runs both ways and matches' ($rxCode -eq 0 -and $rxObj.sameResult -eq $true -and $rxObj.filedoErrors -eq 0 -and $rxObj.nativeErrors -eq 0) "code=$rxCode out=$rxOut"
+
+    $twinLog = Join-Path $scratch 'no-twin.jsonl'
+    [IO.File]::WriteAllText($twinLog, ($untimedLines[0].Replace('"step":"read-text"', '"step":"list-set"') + "`n"), [Text.UTF8Encoding]::new($false))
+    $twinText = & pwsh -NoProfile -File $statsScript report -LogPath $twinLog 2>&1 | Out-String
+    Check 'report names a step with no native twin' ($twinText -match 'no-twin list-set: ') "out=$twinText"
 } finally {
+    Remove-Item Env:FILEDO_CLI_STATS_MAX_BYTES -ErrorAction SilentlyContinue
     if ($null -ne $savedStats) { $env:FILEDO_CLI_STATS_LOG = $savedStats } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
     if ($null -ne $savedPortfolio) { $env:SZA_PORTFOLIO_ROOT = $savedPortfolio } else { Remove-Item Env:SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue }
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }

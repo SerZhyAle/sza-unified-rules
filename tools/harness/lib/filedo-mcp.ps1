@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Resident `filedo mcp` stdio client for single-file read-text calls (CANONR-0822).
+    Resident `filedo mcp` stdio client for single-file read-text calls and listings (CANONR-0822, CANONR-0833).
 
 .DESCRIPTION
     Dot-sourced by tools/harness/lib/filedo-cli.ps1. Keeps at most one resident `filedo mcp`
     child process per PowerShell process (stored in $global:SzaFileDoMcpClient so repeated
-    dot-sources share it). Starts lazily once the process reaches the single-read threshold
+    dot-sources share it). Starts lazily once the process reaches the read-and-list threshold
     (default 4, overridable via FILEDO_CLI_MCP_AFTER; opt-out via FILEDO_CLI_MCP=0 or
     FILEDO_CLI_DISABLE=1). Works under both PowerShell 7 (pwsh) and Windows PowerShell 5.1,
     safe under Set-StrictMode -Version Latest, and falls back to one-shot CLI on any error.
@@ -177,16 +177,9 @@ function Start-SzaFileDoMcpClient {
     }
 }
 
-function Invoke-SzaFileDoMcpReadText {
-    param(
-        [Parameter(Mandatory)][string]$FullPath,
-        [int]$Head = 0,
-        [int]$Tail = 0,
-        [long]$Offset = -1,
-        [long]$MaxBytes = 0,
-        [int[]]$AllowExitCodes = @(0),
-        [int]$TimeoutMs = 15000
-    )
+# The resident client for one more call, or $null when the call goes to the one-shot CLI. Single reads and
+# listings share one count towards the threshold.
+function Get-SzaFileDoMcpClient {
     $threshold = Resolve-SzaFileDoMcpThreshold
     if ($threshold -le 0) {
         Close-SzaFileDoMcpClient
@@ -225,37 +218,32 @@ function Invoke-SzaFileDoMcpReadText {
         $client = Start-SzaFileDoMcpClient -Exe $cli.Exe
         if ($null -eq $client) {
             $global:SzaFileDoMcpBrokenExe = $cli.Exe
-            Write-Warning "[filedo-cli] resident 'filedo mcp' failed to start; falling back to one-shot read-text"
+            Write-Warning "[filedo-cli] resident 'filedo mcp' failed to start; falling back to the one-shot CLI"
             return $null
         }
         $global:SzaFileDoMcpClient = $client
     }
 
-    $inv = [Globalization.CultureInfo]::InvariantCulture
-    $reqId = [int]$client.NextId
-    $client.NextId = $reqId + 1
+    return $client
+}
 
-    $sb = [Text.StringBuilder]::new($FullPath.Length + 160)
-    [void]$sb.Append('{"jsonrpc":"2.0","id":').Append($reqId.ToString($inv))
-    [void]$sb.Append(',"method":"tools/call","params":{"name":"read_text","arguments":{"files":[{"path":')
-    [void]$sb.Append((ConvertTo-SzaFileDoJsonString $FullPath))
-    [void]$sb.Append('}]')
-    if ($Head -gt 0) {
-        [void]$sb.Append(',"head":').Append($Head.ToString($inv))
-    } elseif ($Tail -gt 0) {
-        [void]$sb.Append(',"tail":').Append($Tail.ToString($inv))
-    }
-    if ($Offset -ge 0) {
-        [void]$sb.Append(',"offset":"').Append($Offset.ToString($inv)).Append('"')
-    }
-    if ($MaxBytes -gt 0) {
-        [void]$sb.Append(',"max-bytes":"').Append($MaxBytes.ToString($inv)).Append('"')
-    }
-    [void]$sb.Append('}}}')
+# One tools/call of the resident client: the raw answer line and its parsed CLI envelope, or $null (the client is
+# then closed and not started again for this executable).
+function Invoke-SzaFileDoMcpTool {
+    param(
+        [Parameter(Mandatory)][hashtable]$Client,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$ArgumentsJson,
+        [int]$TimeoutMs = 15000
+    )
+    $reqId = [int]$Client.NextId
+    $Client.NextId = $reqId + 1
+    $request = '{"jsonrpc":"2.0","id":' + $reqId.ToString([Globalization.CultureInfo]::InvariantCulture) +
+        ',"method":"tools/call","params":{"name":"' + $Name + '","arguments":' + $ArgumentsJson + '}}'
 
     $resp = $null
     try {
-        $client.Stdin.WriteLine($sb.ToString())
+        $client.Stdin.WriteLine($request)
         $resp = Read-SzaFileDoMcpResponse -Process $client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
     } catch {
         $resp = $null
@@ -263,7 +251,7 @@ function Invoke-SzaFileDoMcpReadText {
 
     if ($null -eq $resp -or $resp.Json.PSObject.Properties['error'] -or -not $resp.Json.PSObject.Properties['result'] -or $null -eq $resp.Json.result) {
         Close-SzaFileDoMcpClient
-        $global:SzaFileDoMcpBrokenExe = $cli.Exe
+        $global:SzaFileDoMcpBrokenExe = [string]$client.Exe
         return $null
     }
 
@@ -280,19 +268,86 @@ function Invoke-SzaFileDoMcpReadText {
 
     if ($null -eq $parsed -or -not $parsed.PSObject.Properties['exitCode']) {
         Close-SzaFileDoMcpClient
-        $global:SzaFileDoMcpBrokenExe = $cli.Exe
+        $global:SzaFileDoMcpBrokenExe = [string]$client.Exe
         return $null
     }
+
+    return [pscustomobject]@{ Line = $resp.Line; Parsed = $parsed }
+}
+
+function Invoke-SzaFileDoMcpList {
+    param(
+        [Parameter(Mandatory)][string]$FullPath,
+        [int]$Depth = 0,
+        [string]$Filter = '',
+        [Parameter(Mandatory)][ValidateSet('file', 'dir', 'all')][string]$Type,
+        [int]$TimeoutMs = 60000
+    )
+    $client = Get-SzaFileDoMcpClient
+    if ($null -eq $client) { return $null }
+
+    $json = '{"path":' + (ConvertTo-SzaFileDoJsonString $FullPath)
+    if ($Depth -gt 0) { $json += ',"depth":' + $Depth.ToString([Globalization.CultureInfo]::InvariantCulture) }
+    if ($Filter -and $Filter -ne '*') { $json += ',"name":[' + (ConvertTo-SzaFileDoJsonString $Filter) + ']' }
+    $json += ',"type":"' + $Type + '"}'
+
+    $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'list' -ArgumentsJson $json -TimeoutMs $TimeoutMs
+    # Any other exit code is left to the one-shot CLI, which reports the friction.
+    if ($null -eq $answer -or @(0, 11) -notcontains [int]$answer.Parsed.exitCode) { return $null }
+    return [pscustomobject]@{
+        Available = $true
+        Ok        = $true
+        ExitCode  = [int]$answer.Parsed.exitCode
+        Json      = $answer.Parsed
+        Raw       = $answer.Line
+        Via       = 'mcp'
+    }
+}
+
+function Invoke-SzaFileDoMcpReadText {
+    param(
+        [Parameter(Mandatory)][string]$FullPath,
+        [int]$Head = 0,
+        [int]$Tail = 0,
+        [long]$Offset = -1,
+        [long]$MaxBytes = 0,
+        [int[]]$AllowExitCodes = @(0),
+        [int]$TimeoutMs = 15000
+    )
+    $client = Get-SzaFileDoMcpClient
+    if ($null -eq $client) { return $null }
+
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $sb = [Text.StringBuilder]::new($FullPath.Length + 100)
+    [void]$sb.Append('{"files":[{"path":')
+    [void]$sb.Append((ConvertTo-SzaFileDoJsonString $FullPath))
+    [void]$sb.Append('}]')
+    if ($Head -gt 0) {
+        [void]$sb.Append(',"head":').Append($Head.ToString($inv))
+    } elseif ($Tail -gt 0) {
+        [void]$sb.Append(',"tail":').Append($Tail.ToString($inv))
+    }
+    if ($Offset -ge 0) {
+        [void]$sb.Append(',"offset":"').Append($Offset.ToString($inv)).Append('"')
+    }
+    if ($MaxBytes -gt 0) {
+        [void]$sb.Append(',"max-bytes":"').Append($MaxBytes.ToString($inv)).Append('"')
+    }
+    [void]$sb.Append('}')
+
+    $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'read_text' -ArgumentsJson $sb.ToString() -TimeoutMs $TimeoutMs
+    if ($null -eq $answer) { return $null }
+    $parsed = $answer.Parsed
 
     $exitCode = [int]$parsed.exitCode
     $friction = $null
     $fixHint = $null
     if ($AllowExitCodes -notcontains $exitCode) {
-        $msg = if ($parsed.PSObject.Properties['message'] -and $parsed.message) { [string]$parsed.message } else { $resp.Line }
+        $msg = if ($parsed.PSObject.Properties['message'] -and $parsed.message) { [string]$parsed.message } else { $answer.Line }
         $friction = "Command 'read-text' exited $($exitCode): $msg"
-        $fixHint = Get-SzaFileDoFrictionFixHint -Operation 'read-text' -ExitCode $exitCode -FrictionText $friction -RawText $resp.Line
+        $fixHint = Get-SzaFileDoFrictionFixHint -Operation 'read-text' -ExitCode $exitCode -FrictionText $friction -RawText $answer.Line
         Write-Warning "[filedo-cli] $friction | fix: $fixHint"
-        Write-SzaFileDoFrictionRecord -Operation 'read-text' -Arguments @('read-text', $FullPath) -ExitCode $exitCode -Friction $friction -FixHint $fixHint -RawTail $resp.Line
+        Write-SzaFileDoFrictionRecord -Operation 'read-text' -Arguments @('read-text', $FullPath) -ExitCode $exitCode -Friction $friction -FixHint $fixHint -RawTail $answer.Line
     }
 
     $ok = ($AllowExitCodes -contains $exitCode)
@@ -301,7 +356,7 @@ function Invoke-SzaFileDoMcpReadText {
         Ok        = $ok
         ExitCode  = $exitCode
         Json      = $parsed
-        Raw       = $resp.Line
+        Raw       = $answer.Line
         Friction  = $friction
         FixHint   = $fixHint
         Via       = 'mcp'

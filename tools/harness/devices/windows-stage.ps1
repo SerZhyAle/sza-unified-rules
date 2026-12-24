@@ -33,6 +33,10 @@
     shot    - a PNG of the whole stage screen, or of the main window of -Process.
     release - put the stage to sleep and give back the lease this session holds.
 
+    A stage under the owner's hold (a lease of its leaseKey with the session id 'owner-hold') is never contacted by any
+    verb, check included: it is reported as skipped with the hold's reason. When no other stage is selected the call
+    answers 3.
+
     A stage with a `vm` is saved when its lease ends - at release, and after a run or setup without -Hold - because an
     awake one holds this PC's memory. The next call wakes it with its session and programs in place. Use -Hold for
     several calls in a row, so it does not sleep and wake between them.
@@ -817,6 +821,15 @@ $Holder = Resolve-DeviceLeaseHolder $Holder
 if (-not (Test-DeviceLeaseHolder $Holder)) { Stop-Stage 2 "-Holder '$Holder' must be a plain label (letters, digits and . _ : -, at most 64)" }
 $pool = @(Get-StagePool)
 $candidates = @(Resolve-StageCandidates $pool $Stage)
+# A stage under the owner's hold is left out before any verb can contact it, read-only verbs included.
+$free = [Collections.Generic.List[object]]::new()
+foreach ($entry in $candidates) {
+    $ownerHold = Get-DeviceOwnerHold $entry.Key
+    if ($null -eq $ownerHold) { $free.Add($entry) }
+    else { Write-Output "windows-stage: [$($entry.Name)] skipped, not contacted: owner hold ($($ownerHold.reason))" }
+}
+if ($free.Count -eq 0) { Stop-Stage 3 'every selected stage is under an owner hold' }
+$candidates = @($free.ToArray())
 $baseDir = if ($Base) { [IO.Path]::GetFullPath($Base, (Get-Location).ProviderPath) } else { (Get-Location).ProviderPath }
 $jobId = '{0:yyyyMMdd-HHmmss}-{1}' -f (Get-Date), ([guid]::NewGuid().ToString('N').Substring(0, 6))
 $stageTemp = Join-Path (Join-Path $baseDir 'temp') 'stage'
@@ -844,7 +857,8 @@ function Suspend-Stage([object[]]$Entry) {
 }
 
 if ($Verb -eq 'release') {
-    if ($Stage -or $candidates.Count -eq 1) {
+    # The configured pool size decides, not what the owner hold left: a pool never releases by key blindly.
+    if ($Stage -or $pool.Count -eq 1) {
         Suspend-Stage @(Find-OwnHeldStages $candidates)
         $released = Invoke-DeviceLease -Verb Release -Id $candidates[0].Key -Holder $Holder
     }

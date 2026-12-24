@@ -231,6 +231,35 @@ try {
     $cEnd = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
     Check 'entire parity sweep used one resident MCP child' ($mcpPidFirst -gt 0 -and $null -ne $cEnd -and $cEnd.Process.Id -eq $mcpPidFirst)
 
+    # 4b. CANONR-0833: folder listings use the resident client and answer as the one-shot CLI does
+    if (Test-SzaFileDoService) {
+        $listDir = Join-Path $scratch 'list'
+        [void][IO.Directory]::CreateDirectory((Join-Path $listDir 'sub'))
+        [IO.File]::WriteAllText((Join-Path $listDir 'STOP'), 'x')
+        [IO.File]::WriteAllText((Join-Path $listDir 'other.txt'), 'x')
+        $listAll = {
+            @(
+                (@(Get-SzaFileDoChildFiles -Path $listDir -Filter 'STOP*') | ForEach-Object Name) -join ','
+                (@(Get-SzaFileDoChildDirectories -Path $listDir) | Split-Path -Leaf) -join ','
+                (@(Get-SzaFileDoChildItems -Path $listDir) | ForEach-Object Name | Sort-Object) -join ','
+            ) -join '|'
+        }
+        $listLog = Join-Path $scratch 'list-stats.jsonl'
+        $env:FILEDO_CLI_STATS_LOG = $listLog
+        $env:FILEDO_CLI_MCP = '0'
+        Reset-SzaFileDoCliCache
+        $listCli = & $listAll
+        Remove-Item Env:FILEDO_CLI_MCP
+        $env:FILEDO_CLI_MCP_AFTER = '1'
+        Reset-SzaFileDoCliCache
+        $listMcp = & $listAll
+        $rows = @(Read-StatsRows $listLog)
+        Check 'listings: resident answers equal one-shot answers' ($listCli -ceq 'STOP|sub|other.txt,STOP,sub' -and $listMcp -ceq $listCli) "cli=$listCli mcp=$listMcp"
+        Check 'listings: the three resident calls are recorded as mcp' (@($rows | Where-Object { $_.PSObject.Properties['reason'] -and $_.reason -eq 'mcp' }).Count -eq 3)
+        Reset-SzaFileDoCliCache
+        $env:FILEDO_CLI_STATS_LOG = $savedStats
+    }
+
     # 5. Opt-outs: FILEDO_CLI_MCP=0 closes open client; FILEDO_CLI_DISABLE=1 falls back natively
     $optLog = Join-Path $scratch 'opt-stats.jsonl'
     $env:FILEDO_CLI_STATS_LOG = $optLog

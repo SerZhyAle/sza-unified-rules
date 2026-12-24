@@ -142,6 +142,17 @@ function Write-SzaFileDoStatRecord {
             ',"repo":' + (ConvertTo-SzaFileDoJsonString $repoName) +
             ',"pid":' + $PID.ToString($inv) + '}' + [Environment]::NewLine
         $utf8 = [Text.UTF8Encoding]::new($false)
+        $cap = [long]0
+        if (-not ([long]::TryParse([string]$env:FILEDO_CLI_STATS_MAX_BYTES, [ref]$cap) -and $cap -gt 0)) { $cap = [long](4MB) }
+        $current = [IO.FileInfo]::new($logPath)
+        if ($current.Exists -and $current.Length -ge $cap) {
+            try {
+                . (Join-Path $PSScriptRoot 'filedo-stats-store.ps1')
+                Invoke-SzaStatsRotation $logPath
+            } catch {
+                # A failed rotation must not lose the row below.
+            }
+        }
         for ($attempt = 0; $attempt -lt 2; $attempt++) {
             try {
                 [IO.File]::AppendAllText($logPath, $line, $utf8)
@@ -1611,6 +1622,25 @@ function ConvertFrom-SzaFileDoIsoUtc {
     }
 }
 
+# `filedo list` of one folder through the resident `filedo mcp`, else as its own process (CANONR-0833).
+function Invoke-SzaFileDoList {
+    param(
+        [Parameter(Mandatory)][string]$FullPath,
+        [int]$Depth = 0,
+        [string]$Filter = '',
+        [Parameter(Mandatory)][string]$Type
+    )
+    if (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpList') {
+        $res = Invoke-SzaFileDoMcpList -FullPath $FullPath -Depth $Depth -Filter $Filter -Type $Type
+        if ($null -ne $res) { return $res }
+    }
+    $argsList = @('list', $FullPath)
+    if ($Depth -gt 0) { $argsList += @('--depth', "$Depth") }
+    if ($Filter -and $Filter -ne '*') { $argsList += @('--name', $Filter) }
+    $argsList += @('--type', $Type)
+    return Invoke-SzaFileDoJson -Operation 'list' -Arguments $argsList -AllowExitCodes @(0, 11) -NoStat
+}
+
 function Get-SzaFileDoChildFiles {
     <#
     .SYNOPSIS
@@ -1643,20 +1673,8 @@ function Get-SzaFileDoChildFiles {
             $reason = Get-SzaFileDoFallbackReason 'op-missing'
         } else {
             try {
-                $argsList = New-Object System.Collections.Generic.List[string]
-                [void]$argsList.Add('list')
-                [void]$argsList.Add($full)
-                if (-not $Recurse) {
-                    [void]$argsList.Add('--depth')
-                    [void]$argsList.Add('1')
-                }
-                if ($Filter -and $Filter -ne '*') {
-                    [void]$argsList.Add('--name')
-                    [void]$argsList.Add($Filter)
-                }
-                [void]$argsList.Add('--type')
-                [void]$argsList.Add('file')
-                $res = Invoke-SzaFileDoJson -Operation 'list' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 11) -NoStat
+                $depth = if ($Recurse) { 0 } else { 1 }
+                $res = Invoke-SzaFileDoList -FullPath $full -Depth $depth -Filter $Filter -Type 'file'
                 if ($res.Available -and $res.ExitCode -eq 11) {
                     $way = 'filedo'
                     $exitCode = 11
@@ -1665,6 +1683,7 @@ function Get-SzaFileDoChildFiles {
                 if ($res.Ok -and $res.ExitCode -eq 0 -and -not $res.Json.data.truncated -and -not $res.Json.data.incomplete -and [int]$res.Json.numbers.unreadableEntries -eq 0) {
                     $way = 'filedo'
                     $exitCode = 0
+                    if ($res.PSObject.Properties['Via']) { $reason = 'mcp' }
                     $rootLength = $full.TrimEnd('\', '/').Length
                     $hidden = @{}
                     $found = New-Object System.Collections.Generic.List[object]
@@ -1722,18 +1741,7 @@ function Get-SzaFileDoChildDirectories {
             $reason = Get-SzaFileDoFallbackReason 'op-missing'
         } else {
             try {
-                $argsList = New-Object System.Collections.Generic.List[string]
-                [void]$argsList.Add('list')
-                [void]$argsList.Add($full)
-                [void]$argsList.Add('--depth')
-                [void]$argsList.Add('1')
-                if ($Filter -and $Filter -ne '*') {
-                    [void]$argsList.Add('--name')
-                    [void]$argsList.Add($Filter)
-                }
-                [void]$argsList.Add('--type')
-                [void]$argsList.Add('dir')
-                $res = Invoke-SzaFileDoJson -Operation 'list' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 11) -NoStat
+                $res = Invoke-SzaFileDoList -FullPath $full -Depth 1 -Filter $Filter -Type 'dir'
                 if ($res.Available -and $res.ExitCode -eq 11) {
                     $way = 'filedo'
                     $exitCode = 11
@@ -1742,6 +1750,7 @@ function Get-SzaFileDoChildDirectories {
                 if ($res.Ok -and $res.ExitCode -eq 0 -and -not $res.Json.data.truncated -and -not $res.Json.data.incomplete -and [int]$res.Json.numbers.unreadableEntries -eq 0) {
                     $way = 'filedo'
                     $exitCode = 0
+                    if ($res.PSObject.Properties['Via']) { $reason = 'mcp' }
                     $rootLength = $full.TrimEnd('\', '/').Length
                     $hidden = @{}
                     $found = New-Object System.Collections.Generic.List[string]
@@ -2321,18 +2330,7 @@ function Get-SzaFileDoChildItems {
             $reason = Get-SzaFileDoFallbackReason 'op-missing'
         } else {
             try {
-                $argsList = New-Object System.Collections.Generic.List[string]
-                [void]$argsList.Add('list')
-                [void]$argsList.Add($full)
-                [void]$argsList.Add('--depth')
-                [void]$argsList.Add('1')
-                if ($Filter -and $Filter -ne '*') {
-                    [void]$argsList.Add('--name')
-                    [void]$argsList.Add($Filter)
-                }
-                [void]$argsList.Add('--type')
-                [void]$argsList.Add('all')
-                $res = Invoke-SzaFileDoJson -Operation 'list' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 11) -NoStat
+                $res = Invoke-SzaFileDoList -FullPath $full -Depth 1 -Filter $Filter -Type 'all'
                 if ($res.Available -and $res.ExitCode -eq 11) {
                     $way = 'filedo'
                     $exitCode = 11
@@ -2341,6 +2339,7 @@ function Get-SzaFileDoChildItems {
                 if ($res.Ok -and $res.ExitCode -eq 0 -and -not $res.Json.data.truncated -and -not $res.Json.data.incomplete -and [int]$res.Json.numbers.unreadableEntries -eq 0) {
                     $way = 'filedo'
                     $exitCode = 0
+                    if ($res.PSObject.Properties['Via']) { $reason = 'mcp' }
                     $rootLength = $full.TrimEnd('\', '/').Length
                     $hidden = @{}
                     $found = New-Object System.Collections.Generic.List[object]

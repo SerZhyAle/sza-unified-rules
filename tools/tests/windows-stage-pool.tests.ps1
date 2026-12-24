@@ -8,7 +8,8 @@
     Cases: 1 pool auto-claims a free stage and exits 3 when all are held; 2 session affinity keeps run, shot and
     release on the held stage; 3 explicit -Stage selects one stage and refuses an unknown name; 4 multi-stage check
     probes every stage and returns 0/1/2; 5 two -Holder labels of one session take separate stages, a third is refused
-    (exit 3 naming a holder), release drops only the caller's stage and a bad label exits 2 before any stage call.
+    (exit 3 naming a holder), release drops only the caller's stage and a bad label exits 2 before any stage call;
+    6 an owner-held stage is skipped by every verb without a single stage call and keeps its hold file.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -218,6 +219,25 @@ try {
         Assert-That ($r.Code -eq 2 -and (Get-CallCount) -eq 0) "bad label: $($r.Code) $($r.Text)"
         $r = Invoke-Tool -Verb release -Arguments @{ Holder = 'agent-a' }
         Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $lease1)) "release of agent-a: $($r.Code) $($r.Text)"
+    }
+    Run-Case '6. an owner-held stage is never contacted, check and up included' {
+        Set-Control
+        $env:SZA_AGENT_ID = 'sess-A'
+        $future = 4102444800000
+        $hold = [ordered]@{ schema = 1; id = 'node:stub1'; sessionId = 'owner-hold'; holder = ''; project = 'owner'; host = 'x'; pid = 0; reason = 'OWNER HOLD test'; claimedAt = $future; lastSeenAt = $future; transcriptPath = '' }
+        [IO.File]::WriteAllText($lease1, ($hold | ConvertTo-Json -Compress), $utf8)
+        foreach ($verb in 'check', 'up', 'run') {
+            Set-Control
+            $arguments = if ($verb -eq 'run') { $job + @{ Stage = 'stub1' } } else { @{ Stage = 'stub1' } }
+            $r = Invoke-Tool -Verb $verb -Arguments $arguments
+            Assert-That ($r.Code -eq 3 -and $r.Text -like '*stub1] skipped*OWNER HOLD test*' -and (Get-CallCount) -eq 0) "held ${verb}: $($r.Code) $($r.Text)"
+        }
+        Set-Control
+        $r = Invoke-Tool -Verb check -Arguments @{}
+        $calls = Get-Content -LiteralPath (Join-Path $seen 'calls.txt')
+        Assert-That ($r.Code -eq 0 -and $r.Text -like '*stub1] skipped*' -and @($calls | Where-Object { $_ -match '\bstub1\b' }).Count -eq 0) "pool check: $($r.Code) $($r.Text)"
+        Assert-That (Test-Path -LiteralPath $lease1) 'the hold file must stay'
+        Remove-Item -LiteralPath $lease1
     }
 }
 finally {

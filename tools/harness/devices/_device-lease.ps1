@@ -178,6 +178,16 @@ function Remove-DeviceLeasesForSession([string]$SessionId) {
     return @($released)
 }
 
+# The owner's own hold on a target: a lease written by hand under the session id 'owner-hold'. It means "do not touch",
+# so a tool that would contact the target, even read-only, asks this first. Returns the lease, or $null.
+function Get-DeviceOwnerHold([string]$Id) {
+    $path = Get-DeviceLeasePath $Id
+    if (-not [IO.File]::Exists($path)) { return $null }
+    $lease = Read-DeviceLease $path
+    if ($null -eq $lease -or [string]$lease.sessionId -ne 'owner-hold') { return $null }
+    return $lease
+}
+
 # Drops a lease whose session went quiet, or that passed the absolute ceiling whatever its liveness (a transcript that
 # keeps growing while the target was abandoned). 'undetermined' is skipped: it means THIS caller has no identity, so mine
 # and theirs cannot be told apart and a removal would be a guess.

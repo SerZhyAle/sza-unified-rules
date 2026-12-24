@@ -9,6 +9,13 @@
     each step's FileDO and fallback call counts, timings (min/median/p95/max ms), non-zero exit
     counts, and fallback reasons.
 
+    The log is bounded (lib/filedo-stats-store.ps1): older rows live on as per-step totals in
+    `<log>.history.json`, which `report` includes. `compact` folds segments too large to parse on a
+    caller's time. `measure -Record` also keeps each step's latest two-way medians in
+    `<log>.measures.json`, which `report` shows beside the live timings; a measure never adds rows to
+    the log. A step with no native twin is shown as `no-twin`, with the reason under the table. Exit
+    codes a step allows are not counted as errors.
+
     `measure` benchmarks one helper step (or `all`) both ways on demand (alternating FileDO and
     FILEDO_CLI_DISABLE=1) over isolated scratch fixtures without doubling live calls. Pass -Fresh
     to run each measurement in a fresh pwsh process so dot-source and capability-probe costs are
@@ -20,7 +27,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('report', 'measure')]
+    [ValidateSet('report', 'measure', 'compact')]
     [string]$Action = 'report',
 
     [string]$LogPath = '',
@@ -29,7 +36,10 @@ param(
     [ValidateSet(
         '', 'first-use', 'probe', 'hash', 'hash-dir', 'copy', 'move', 'delete',
         'process-running', 'find-file', 'zip', 'archive-list', 'archive-text',
-        'wait-pid', 'wait-path', 'text-info', 'replace-text', 'all'
+        'wait-pid', 'wait-path', 'text-info', 'replace-text',
+        'info', 'list-dirs', 'list-files', 'list-files-recurse', 'list-items', 'mkdir', 'query-env', 'query-processes', 'query-processes-details',
+        'read-text','read-text-exact', 'read-text-exact-meta', 'read-text-head', 'read-text-offset', 'read-text-raw',
+        'touch', 'write-text', 'archive-extract', 'read-text-tail', 'all'
     )]
     [string]$Step = '',
 
@@ -47,6 +57,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $helperPath = Join-Path $PSScriptRoot 'lib\filedo-cli.ps1'
+$storePath = Join-Path $PSScriptRoot 'lib\filedo-stats-store.ps1'
 if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
     Write-Error "filedo-stats: missing helper $helperPath"
     exit 2
@@ -83,8 +94,56 @@ function Format-Ms($Value) {
     return ([double]$Value).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Get-HistogramSummary($Histogram) {
+    $keys = @($Histogram.Keys | Sort-Object)
+    $count = 0
+    foreach ($k in $keys) { $count += $Histogram[$k] }
+    if ($count -eq 0) { return (Get-StatsSummary -Values @()) }
+    $at = {
+        param([int]$Index)
+        $seen = 0
+        foreach ($k in $keys) {
+            $seen += $Histogram[$k]
+            if ($Index -lt $seen) { return [double]$k }
+        }
+    }
+    $percentile = {
+        param([double]$Fraction)
+        $pos = ($count - 1) * $Fraction
+        $lo = & $at ([int][Math]::Floor($pos))
+        $hi = & $at ([int][Math]::Ceiling($pos))
+        return [Math]::Round($lo + ($hi - $lo) * ($pos - [Math]::Floor($pos)), 2)
+    }
+    return [ordered]@{
+        count    = $count
+        minMs    = [Math]::Round([double]$keys[0], 2)
+        medianMs = & $percentile 0.5
+        p95Ms    = & $percentile 0.95
+        maxMs    = [Math]::Round([double]$keys[$keys.Count - 1], 2)
+    }
+}
+
+# Steps that `measure` cannot run both ways.
+$script:NoNativeTwin = @{
+    'list'             = 'raw FileDO call; its caller owns the native way'
+    'list-files-batch' = 'PQShell batch listing, not a step of this helper'
+    'list-set'         = 'batch of listings in one FileDO chain; natively each listing is its own step'
+    'read-text-set'    = 'cache filler; natively the files are read one by one'
+    'write-text-atomic' = 'written by the Python helper only'
+}
+
+function Read-Measures([string]$Path) {
+    $map = @{}
+    $file = "$Path.measures.json"
+    if ([IO.File]::Exists($file)) {
+        foreach ($p in ([IO.File]::ReadAllText($file) | ConvertFrom-Json).PSObject.Properties) { $map[$p.Name] = $p.Value }
+    }
+    return $map
+}
+
 function Invoke-Report {
     . $helperPath
+    . $storePath
     $path = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-SzaFileDoStatsLogPath }
     if ([string]::IsNullOrWhiteSpace($path)) {
         if ($Json) {
@@ -94,102 +153,118 @@ function Invoke-Report {
         }
         return
     }
-    if (-not [IO.File]::Exists($path)) {
-        if ($Json) {
-            [ordered]@{ logPath = $path; totalRows = 0; skippedLines = 0; steps = @() } | ConvertTo-Json -Depth 5
-        } else {
-            Write-Host "filedo-stats report: log not found ($path) - 0 rows"
-        }
-        return
+
+    $agg = New-SzaStatsAggregate
+    $measures = @{}
+    $unfolded = @()
+    if ([IO.Directory]::Exists([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)))) {
+        Invoke-SzaStatsRotation $path
+        Add-SzaStatsHistory $agg $path
+        Add-SzaStatsFile $agg "$path.1"
+        Add-SzaStatsFile $agg $path
+        $measures = Read-Measures $path
+        $unfolded = @(Get-SzaStatsUnfolded $path)
     }
 
-    $rows = New-Object System.Collections.Generic.List[object]
-    $skipped = 0
-    foreach ($line in [IO.File]::ReadLines($path, [Text.UTF8Encoding]::new($false))) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try {
-            $obj = $line | ConvertFrom-Json
-            if (-not $obj.PSObject.Properties['step'] -or -not $obj.PSObject.Properties['way']) {
-                $skipped++
-                continue
-            }
-            if ($Repo -and [string]$obj.repo -ine $Repo) { continue }
-            if ($Step -and [string]$obj.step -ine $Step) { continue }
-            [void]$rows.Add($obj)
-        } catch {
-            $skipped++
-        }
+    $byStep = @{}
+    $totalRows = 0
+    foreach ($e in $agg.Entries.Values) {
+        if ($Repo -and $e.repo -ine $Repo) { continue }
+        if ($Step -and $e.step -ine $Step) { continue }
+        $totalRows += $e.rows
+        if (-not $byStep.ContainsKey($e.step)) { $byStep[$e.step] = New-Object System.Collections.Generic.List[object] }
+        $byStep[$e.step].Add($e)
+    }
+    foreach ($name in $measures.Keys) {
+        if ((-not $Step -or $name -ieq $Step) -and -not $byStep.ContainsKey($name)) { $byStep[$name] = New-Object System.Collections.Generic.List[object] }
     }
 
-    $grouped = @($rows | Group-Object { [string]$_.step } | Sort-Object Name)
     $stepsOut = New-Object System.Collections.Generic.List[object]
-    foreach ($g in $grouped) {
-        $fdMs = New-Object System.Collections.Generic.List[double]
-        $fbMs = New-Object System.Collections.Generic.List[double]
-        $fbCount = 0
-        $fbUntimed = 0
-        $fdErr = 0
-        $fbErr = 0
-        $reasons = [ordered]@{}
-        foreach ($r in $g.Group) {
-            $hasMs = $r.PSObject.Properties['ms'] -and $null -ne $r.ms
-            $code = if ($r.PSObject.Properties['exitCode']) { [int]$r.exitCode } else { 0 }
-            if ([string]$r.way -eq 'filedo') {
-                $ms = if ($hasMs) { [double]$r.ms } else { 0.0 }
-                [void]$fdMs.Add($ms)
-                if ($code -ne 0) { $fdErr++ }
-            } else {
-                $fbCount++
-                $isAvailCheck = ($code -eq -1 -and [string]$r.step -ne 'probe')
-                if ($hasMs -and -not $isAvailCheck) {
-                    [void]$fbMs.Add([double]$r.ms)
-                } else {
-                    $fbUntimed++
-                }
-                if ($code -ne 0) { $fbErr++ }
-                $why = if ($r.PSObject.Properties['reason'] -and $r.reason) { [string]$r.reason } else { 'unknown' }
-                if ($reasons.Contains($why)) { $reasons[$why] = [int]$reasons[$why] + 1 } else { $reasons[$why] = 1 }
+    foreach ($name in @($byStep.Keys | Sort-Object)) {
+        $total = New-SzaStatsAggregate
+        $t = Get-SzaStatsEntry $total $name ''
+        foreach ($e in $byStep[$name]) {
+            foreach ($n in 'rows', 'fbCount', 'fbUntimed', 'fdErr', 'fbErr') { $t[$n] += $e[$n] }
+            foreach ($n in 'fd', 'fb') {
+                foreach ($pair in $e[$n].GetEnumerator()) { Add-SzaStatsValue $t[$n] $pair.Key $pair.Value }
             }
+            foreach ($r in $e.reasons.Keys) { $t.reasons[$r] = $e.reasons[$r] + [int]$t.reasons[$r] }
         }
-        $fdSum = Get-StatsSummary -Values $fdMs.ToArray()
-        $fbSum = Get-StatsSummary -Values $fbMs.ToArray()
+        $fdSum = Get-HistogramSummary $t.fd
+        $fbSum = Get-HistogramSummary $t.fb
         $ratio = if ($null -ne $fdSum.medianMs -and $null -ne $fbSum.medianMs -and $fbSum.medianMs -gt 0) {
             [Math]::Round($fdSum.medianMs / $fbSum.medianMs, 2)
         } else { $null }
         [void]$stepsOut.Add([ordered]@{
-            step            = [string]$g.Name
-            total           = $g.Count
+            step            = [string]$name
+            total           = $t.rows
             filedoCount     = $fdSum.count
-            filedoErrors    = $fdErr
+            filedoErrors    = $t.fdErr
             filedo          = $fdSum
-            fallbackCount   = $fbCount
-            fallbackUntimed = $fbUntimed
-            fallbackErrors  = $fbErr
+            fallbackCount   = $t.fbCount
+            fallbackUntimed = $t.fbUntimed
+            fallbackErrors  = $t.fbErr
             fallback        = $fbSum
             ratio           = $ratio
-            fallbackReasons = $reasons
+            fallbackReasons = $t.reasons
+            measured        = $measures[$name]
+            noNativeTwin    = $script:NoNativeTwin[$name]
         })
     }
 
     $result = [ordered]@{
         logPath      = $path
-        totalRows    = $rows.Count
-        skippedLines = $skipped
+        totalRows    = $totalRows
+        skippedLines = $agg.Skipped
+        unfolded     = @($unfolded)
         steps        = $stepsOut.ToArray()
     }
     if ($Json) {
         $result | ConvertTo-Json -Depth 6
         return
     }
-    Write-Host "filedo-stats report: $path ($($rows.Count) rows, $skipped skipped)"
+    if (-not [IO.File]::Exists($path) -and $totalRows -eq 0) {
+        Write-Host "filedo-stats report: log not found ($path) - 0 rows"
+    } else {
+        Write-Host "filedo-stats report: $path ($totalRows rows, $($agg.Skipped) skipped)"
+    }
+    if ($unfolded.Count) { Write-Host "  $($unfolded.Count) oversized segment(s) not included - run: filedo-stats.ps1 compact" }
     if ($stepsOut.Count -eq 0) { return }
-    Write-Host ('{0,-18} {1,6} {2,9} {3,9} {4,9} {5,6} {6,9} {7,9} {8,6}  {9}' -f 'step', 'fd#', 'fd-med', 'fd-p95', 'fd-max', 'fdErr', 'fb#', 'fb-med', 'ratio', 'fallback-reasons')
+    Write-Host ('{0,-18} {1,7} {2,9} {3,9} {4,9} {5,6} {6,7} {7,9} {8,6} {9,9} {10,9}  {11}' -f 'step', 'fd#', 'fd-med', 'fd-p95', 'fd-max', 'fdErr', 'fb#', 'fb-med', 'ratio', 'meas-fd', 'meas-nat', 'fallback-reasons')
     foreach ($s in $stepsOut) {
         $whyText = (@($s.fallbackReasons.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ',')
-        Write-Host ('{0,-18} {1,6} {2,9} {3,9} {4,9} {5,6} {6,9} {7,9} {8,6}  {9}' -f `
+        $mfd = if ($s.measured) { $s.measured.filedoMedianMs } else { $null }
+        $mnat = if ($s.measured) { $s.measured.nativeMedianMs } else { $null }
+        $mfdText = if ($s.noNativeTwin) { 'no-twin' } else { Format-Ms $mfd }
+        $mnatText = if ($s.noNativeTwin) { 'no-twin' } else { Format-Ms $mnat }
+        Write-Host ('{0,-18} {1,7} {2,9} {3,9} {4,9} {5,6} {6,7} {7,9} {8,6} {9,9} {10,9}  {11}' -f `
             $s.step, $s.filedoCount, (Format-Ms $s.filedo.medianMs), (Format-Ms $s.filedo.p95Ms), (Format-Ms $s.filedo.maxMs),
-            $s.filedoErrors, $s.fallbackCount, (Format-Ms $s.fallback.medianMs), (Format-Ms $s.ratio), $whyText)
+            $s.filedoErrors, $s.fallbackCount, (Format-Ms $s.fallback.medianMs), (Format-Ms $s.ratio), $mfdText, $mnatText, $whyText)
     }
+    foreach ($s in $stepsOut) {
+        if ($s.noNativeTwin) { Write-Host "  no-twin $($s.step): $($s.noNativeTwin)" }
+    }
+}
+
+function Invoke-Compact {
+    . $helperPath
+    . $storePath
+    $path = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-SzaFileDoStatsLogPath }
+    if ([string]::IsNullOrWhiteSpace($path)) { Write-Host 'filedo-stats compact: no stats log configured'; return }
+    Invoke-SzaStatsRotation $path
+    $done = 0
+    foreach ($segment in @(Get-SzaStatsUnfolded $path)) {
+        $lock = Lock-SzaStatsLog $path
+        if ($null -eq $lock) { Write-Host 'filedo-stats compact: log is locked by another process'; exit 1 }
+        try {
+            Save-SzaStatsHistory $path $segment
+            [IO.File]::Delete($segment)
+            $done++
+        } finally {
+            $lock.Dispose()
+        }
+    }
+    Write-Host "filedo-stats compact: $done segment(s) folded into $path.history.json"
 }
 
 function Invoke-FreshPwshMeasure([string]$ScriptText, [bool]$DisableFileDo, [string]$StatsTarget) {
@@ -356,6 +431,73 @@ function Get-MeasureCommand([string]$StepName, [string]$Scratch, [int]$Iter, [st
             [IO.File]::WriteAllText($rtTmp, "beta-content`n", [Text.UTF8Encoding]::new($false))
             return "`$r = Invoke-SzaFileDoReplaceText -Path @($(Quote-PsLiteral $rtTmp)) -OldFile $(Quote-PsLiteral $oldFile) -NewFile $(Quote-PsLiteral $newFile) -Expect '1' -DryRun; [string](`$r.dryRun)"
         }
+        'info' {
+            return "`$i = Get-SzaFileDoFileInfo -Path $(Quote-PsLiteral $f1); [string]`$i.SizeBytes"
+        }
+        'list-dirs' {
+            return "(@(Get-SzaFileDoChildDirectories -Path $(Quote-PsLiteral $srcDir)) | Sort-Object) -join '|'"
+        }
+        'list-files' {
+            return "(@(Get-SzaFileDoChildFiles -Path $(Quote-PsLiteral $srcDir)) | ForEach-Object FullName | Sort-Object) -join '|'"
+        }
+        'list-files-recurse' {
+            return "(@(Get-SzaFileDoChildFiles -Path $(Quote-PsLiteral $srcDir) -Recurse) | ForEach-Object FullName | Sort-Object) -join '|'"
+        }
+        'list-items' {
+            return "(@(Get-SzaFileDoChildItems -Path $(Quote-PsLiteral $srcDir)) | ForEach-Object FullName | Sort-Object) -join '|'"
+        }
+        'mkdir' {
+            $mk = Quote-PsLiteral (Join-Path $Scratch "mkdir-$tag")
+            return "New-SzaFileDoDirectory -Path $mk -Permanent; [string][IO.Directory]::Exists($mk)"
+        }
+        'query-env' {
+            # The two ways differ by FILEDO_CLI_DISABLE itself.
+            return "(@(Get-SzaFileDoEnvNames) | Where-Object { `$_ -notlike 'FILEDO_CLI_*' } | Sort-Object) -join '|'"
+        }
+        'query-processes' {
+            return "[string](@(Get-SzaFileDoProcesses -Name $(Quote-PsLiteral $procName)).Count -gt 0)"
+        }
+        'query-processes-details' {
+            # The process set and the readable paths differ between the ways, so only the own row is compared.
+            return "`$me = @(Get-SzaFileDoProcesses -Details).Where({ `$_.ProcessId -eq `$PID }); `"`$(`$me.Count):`$([bool]`$me[0].Path)`""
+        }
+        'read-text' {
+            return "(Get-SzaFileDoTextLines -Path $(Quote-PsLiteral $f1)) -join '|'"
+        }
+        'read-text-head' {
+            return "(Get-SzaFileDoTextLines -Path $(Quote-PsLiteral $f1) -Head 1) -join '|'"
+        }
+        'read-text-tail' {
+            return "(Get-SzaFileDoTextLines -Path $(Quote-PsLiteral $f1) -Tail 1) -join '|'"
+        }
+        'archive-extract' {
+            $xd = Join-Path $Scratch "extract-$tag"
+            return "Expand-SzaFileDoZip -Path $(Quote-PsLiteral $zipPath) -Destination $(Quote-PsLiteral $xd); [IO.File]::ReadAllText($(Quote-PsLiteral (Join-Path $xd 'alpha.txt')))"
+        }
+        'read-text-raw' {
+            return "Get-SzaFileDoText -Path $(Quote-PsLiteral $f1)"
+        }
+        'read-text-exact' {
+            return "Get-SzaFileDoText -Path $(Quote-PsLiteral $f1) -PreserveEol"
+        }
+        'read-text-exact-meta' {
+            return "`$r = Get-SzaFileDoTextExact -Path $(Quote-PsLiteral $f1); `"`$(`$r.Text)|`$(`$r.HasBom)|`$(`$r.LineEndings)`""
+        }
+        'read-text-offset' {
+            # The helper answers $null without FileDO, and its caller then reads the tail itself.
+            $p = Quote-PsLiteral $f1
+            return "`$t = Read-SzaFileDoTailText -Path $p -Start 0 -Length ([IO.FileInfo]::new($p).Length); if (`$null -eq `$t) { `$t = [IO.File]::ReadAllText($p) }; `$t"
+        }
+        'touch' {
+            $tt = Join-Path $Scratch "touch-$tag.txt"
+            [IO.File]::WriteAllText($tt, "touch-payload`n", [Text.UTF8Encoding]::new($false))
+            $q = Quote-PsLiteral $tt
+            return "Set-SzaFileDoFileTime -Path $q -LastWriteTimeUtc ([datetime]::new(2020, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)) -Permanent -NoUndo; [IO.File]::GetLastWriteTimeUtc($q).ToString('o')"
+        }
+        'write-text' {
+            $wt = Quote-PsLiteral (Join-Path $Scratch "write-$tag.txt")
+            return "Set-SzaFileDoText -Path $wt -Content 'written-content'; [IO.File]::ReadAllText($wt)"
+        }
         default {
             throw "Unsupported measure step: $StepName"
         }
@@ -465,11 +607,11 @@ function Invoke-Measure {
         Write-Host 'filedo-stats measure: -Step is required (e.g. first-use, hash, process-running, all)' -ForegroundColor Red
         exit 2
     }
-    $statsTarget = '0'
+    # Benchmark calls never reach the log; -Record only writes the medians beside it.
+    $recordPath = ''
     if ($Record) {
         . $helperPath
-        $resolved = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-SzaFileDoStatsLogPath }
-        if (-not [string]::IsNullOrWhiteSpace($resolved)) { $statsTarget = $resolved }
+        $recordPath = if (-not [string]::IsNullOrWhiteSpace($LogPath)) { $LogPath } else { Resolve-SzaFileDoStatsLogPath }
     }
 
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ('sza-filedo-measure-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -487,7 +629,10 @@ function Invoke-Measure {
         [IO.Compression.ZipFile]::CreateFromDirectory($srcDir, (Join-Path $scratch 'sample.zip'))
 
         $stepList = if ($Step -eq 'all') {
-            @('first-use', 'probe', 'hash', 'hash-dir', 'copy', 'move', 'delete', 'process-running', 'find-file', 'zip', 'archive-list', 'archive-text', 'wait-pid', 'wait-path', 'text-info', 'replace-text')
+            @('first-use', 'probe', 'hash', 'hash-dir', 'copy', 'move', 'delete', 'process-running', 'find-file', 'zip', 'archive-list', 'archive-text', 'wait-pid', 'wait-path', 'text-info', 'replace-text',
+                'info', 'list-dirs', 'list-files', 'list-files-recurse', 'list-items', 'mkdir', 'query-env', 'query-processes', 'query-processes-details',
+                'read-text', 'read-text-exact', 'read-text-exact-meta', 'read-text-head', 'read-text-offset', 'read-text-raw',
+                'touch', 'write-text', 'archive-extract', 'read-text-tail')
         } else {
             @($Step)
         }
@@ -495,9 +640,21 @@ function Invoke-Measure {
         $results = New-Object System.Collections.Generic.List[object]
         $hadError = $false
         foreach ($s in $stepList) {
-            $m = Invoke-StepMeasure -StepName $s -Scratch $scratch -StatsTarget $statsTarget
+            $m = Invoke-StepMeasure -StepName $s -Scratch $scratch -StatsTarget '0'
             [void]$results.Add($m)
             if ($m.filedoErrors -gt 0 -or $m.nativeErrors -gt 0 -or -not $m.sameResult) { $hadError = $true }
+        }
+
+        if ($recordPath) {
+            $measures = Read-Measures $recordPath
+            foreach ($r in $results) {
+                $measures[[string]$r.step] = [ordered]@{
+                    filedoMedianMs = $r.filedoMedianMs; nativeMedianMs = $r.nativeMedianMs; ratio = $r.ratio
+                    runs = $r.runs; sameResult = $r.sameResult; recordedUtc = [DateTime]::UtcNow.ToString('o')
+                }
+            }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($recordPath)))
+            [IO.File]::WriteAllText("$recordPath.measures.json", ($measures | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
         }
 
         if ($Json) {
@@ -521,6 +678,8 @@ function Invoke-Measure {
 
 if ($Action -eq 'report') {
     Invoke-Report
+} elseif ($Action -eq 'compact') {
+    Invoke-Compact
 } else {
     Invoke-Measure
 }

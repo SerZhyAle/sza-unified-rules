@@ -52,8 +52,9 @@ its embedded manifest. For a window executable in PowerShell (such as `FastMedia
 pipe the call (`| Out-String`) so PowerShell waits for stdout and preserves the exit code, or follow the
 guide's console-companion instructions. If the lister or registry is
 unavailable, inspect these interfaces directly. Use the command's synopsis, arguments, risk,
-cold-start and response, rather than guessing from its name. See APP-COMMANDS rules 13, 18 and 20
-and section 7 item R for the contract.
+cold-start and response, rather than guessing from its name. To ask only whether a copy takes a command,
+`can <command> [<option>..]` answers in one line where the product has it (exit 0 yes, 1 no; any other
+exit: read `commands --json`). See APP-COMMANDS rules 13, 18 and 20, section 7 item R and section 18.
 
 A remote-only manifest - no `exe`, every verb `remote` - belongs to a product with no command line (an
 Android app): the lister shows its verbs, but there is no `docs/CLI.md` to read and nothing to run on this
