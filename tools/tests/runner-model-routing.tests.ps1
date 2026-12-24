@@ -372,7 +372,7 @@ try {
         Assert-That ($aWith.args -match ('--mcp-config ' + [regex]::Escape($filedoMcp))) "filedo MCP config was not passed: $($aWith.args)"
         Assert-That (Test-Path -LiteralPath $filedoMcp -PathType Leaf) "filedo MCP config not on disk: $filedoMcp"
         $mcpDoc = Get-Content -LiteralPath $filedoMcp -Raw | ConvertFrom-Json
-        Assert-That ($mcpDoc.mcpServers.filedo.command -ceq 'filedo' -and (@($mcpDoc.mcpServers.filedo.args) -join ',') -ceq 'mcp') 'filedo MCP config contents mismatch'
+        Assert-That ($mcpDoc.mcpServers.filedo.command -ceq 'filedo' -and (@($mcpDoc.mcpServers.filedo.args) -join ',') -ceq 'mcp' -and $mcpDoc.mcpServers.filedo.alwaysLoad -is [bool] -and $mcpDoc.mcpServers.filedo.alwaysLoad) 'filedo MCP config contents mismatch'
 
         $pWithout = New-TestProject 'p-trial-filedo-off'
         $idWithout = Add-Ticket $pWithout 'task-trial-filedo-off'

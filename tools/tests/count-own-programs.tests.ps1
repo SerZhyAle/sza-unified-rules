@@ -285,6 +285,27 @@ try {
         Assert ($j.totals.fallbackReason.present -eq 3 -and $j.totals.fallbackReason.missing -eq 2) "fallback reason counts wrong: $($j.totals.fallbackReason | ConvertTo-Json -Compress)"
     }
 
+    Test-Case '8b. fallback marker calls are counted, with a reason or bare' {
+        $mkHome = Join-Path $scratch 'mk-home'
+        $commands = @(
+            'du -sh . # filedo: refused exit 12'
+            'SZA_OWN_PROGRAMS_FALLBACK=no-command du -sh .'
+            'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .'
+            'du -sh . # filedo:'
+            'echo "# filedo: refused"'
+        )
+        $n = 0
+        $lines = @(foreach ($c in $commands) {
+            $n++
+            @{ type = 'assistant'; timestamp = '2026-12-15T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; id = "mk$n"; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
+        }) -join "`n"
+        Write-Utf8 (Join-Path $mkHome '.claude/projects/demo/mk.jsonl') ($lines + "`n")
+        $out = (& python $counter --home $mkHome --agents claude --since 2026-12-15 --until 2026-12-15 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "mk exit $LASTEXITCODE : $out"
+        $m = ($out | ConvertFrom-Json).totals.fallbackMarker
+        Assert ($m.calls -eq 4 -and $m.withReason -eq 2 -and $m.bare -eq 2) "marker counts wrong: $($m | ConvertTo-Json -Compress)"
+    }
+
     Test-Case '9. placebo split, --baseline comparison and privacy invariant' {
         $plHome = Join-Path $scratch 'pl-home'
         $baseLines = @(
@@ -448,6 +469,50 @@ try {
         Assert ($j.byKind.file_ops.own -eq 1) "file_ops can mismatch: $($j.byKind.file_ops | ConvertTo-Json -Compress)"
         Assert ($j.byKind.sys_query.own -eq 1 -and $j.byKind.sys_query.bypass -eq 1) "sys_query mismatch: $($j.byKind.sys_query | ConvertTo-Json -Compress)"
         Assert ($j.totals.own -eq 9 -and $j.totals.bypass -eq 8) "totals mismatch: own=$($j.totals.own) bypass=$($j.totals.bypass)"
+    }
+    Test-Case '14. CANONR-0856 interactive vs robot session separation and --session-kind filtering' {
+        $skHome = Join-Path $scratch 'sk-home'
+        # Claude robot (entrypoint sdk-cli) + Claude interactive (entrypoint cli)
+        $cRobot = @(
+            '{"type":"user","entrypoint":"sdk-cli","timestamp":"2026-12-24T10:00:00Z","message":{"content":"<command-name>/sza:spec-to-audit</command-name>"}}'
+            '{"type":"assistant","timestamp":"2026-12-24T10:00:01Z","message":{"content":[{"type":"tool_use","id":"cr1","name":"Bash","input":{"command":"cp a b"}}]}}'
+        ) -join "`n"
+        $cChat = @(
+            '{"type":"user","entrypoint":"cli","timestamp":"2026-12-24T10:01:00Z","message":{"content":"please copy this file"}}'
+            '{"type":"assistant","timestamp":"2026-12-24T10:01:01Z","message":{"content":[{"type":"tool_use","id":"cc1","name":"Bash","input":{"command":"filedo copy a b"}}]}}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $skHome '.claude/projects/P--WEB-demo/robot.jsonl') ($cRobot + "`n")
+        Write-Utf8 (Join-Path $skHome '.claude/projects/P--WEB-demo/chat.jsonl') ($cChat + "`n")
+
+        # Gemini/AGY robot (USER_INPUT with lease prompt) + AGY interactive (USER_INPUT chat with JSON-escaped CommandLine)
+        $gRobot = @(
+            '{"type":"USER_INPUT","created_at":"2026-12-24T10:02:00Z","content":"<USER_REQUEST>\nYou have no slash commands. Your ticket lease for DEMO-1 is already reserved under id abc.\n</USER_REQUEST>"}'
+            '{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T10:02:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"du -sh .\""}}]}'
+        ) -join "`n"
+        $gChat = @(
+            '{"type":"USER_INPUT","created_at":"2026-12-24T10:03:00Z","content":"<USER_REQUEST>\nCheck folder sizes.\n</USER_REQUEST>"}'
+            '{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T10:03:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"filedo sizes \\\"P:\\\\demo\\\" --json\""}}]}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $skHome '.gemini/antigravity-cli/brain/g-rob/.system_generated/logs/transcript.jsonl') ($gRobot + "`n")
+        Write-Utf8 (Join-Path $skHome '.gemini/antigravity-cli/brain/g-chat/.system_generated/logs/transcript.jsonl') ($gChat + "`n")
+
+        $outAll = (& python $counter --home $skHome --agents claude,gemini --since 2026-12-24 --until 2026-12-24 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "sk all exit $LASTEXITCODE : $outAll"
+        $ja = $outAll | ConvertFrom-Json
+        Assert ($ja.sessionKindFilter -eq 'all') "expected filter=all"
+        Assert ($ja.bySessionKind.interactive.sessions -eq 2 -and $ja.bySessionKind.interactive.own -eq 2 -and $ja.bySessionKind.interactive.bypass -eq 0 -and $ja.bySessionKind.interactive.sharePct -eq 100.0) "interactive breakdown wrong: $($ja.bySessionKind.interactive | ConvertTo-Json -Compress)"
+        Assert ($ja.bySessionKind.robot.sessions -eq 2 -and $ja.bySessionKind.robot.own -eq 0 -and $ja.bySessionKind.robot.bypass -eq 2 -and $ja.bySessionKind.robot.sharePct -eq 0.0) "robot breakdown wrong: $($ja.bySessionKind.robot | ConvertTo-Json -Compress)"
+        Assert ($ja.bySessionKind.interactive.byAgent.claude.own -eq 1 -and $ja.bySessionKind.interactive.byAgent.gemini.own -eq 1) "per-agent interactive wrong"
+
+        $outInt = (& python $counter --home $skHome --agents claude,gemini --since 2026-12-24 --until 2026-12-24 --session-kind interactive --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "sk interactive exit $LASTEXITCODE : $outInt"
+        $ji = $outInt | ConvertFrom-Json
+        Assert ($ji.sessionKindFilter -eq 'interactive' -and $ji.totalShellCalls -eq 2 -and $ji.totals.own -eq 2 -and $ji.totals.bypass -eq 0) "filtered interactive wrong"
+
+        $outRob = (& python $counter --home $skHome --agents claude,gemini --since 2026-12-24 --until 2026-12-24 --session-kind robot --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "sk robot exit $LASTEXITCODE : $outRob"
+        $jr = $outRob | ConvertFrom-Json
+        Assert ($jr.sessionKindFilter -eq 'robot' -and $jr.totalShellCalls -eq 2 -and $jr.totals.own -eq 0 -and $jr.totals.bypass -eq 2) "filtered robot wrong"
     }
 }
 finally {

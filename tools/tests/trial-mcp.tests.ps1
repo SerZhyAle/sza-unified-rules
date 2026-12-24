@@ -81,6 +81,7 @@ try {
         Assert-That ($doc.mcpServers.filedo.type -ceq 'stdio') "type=$($doc.mcpServers.filedo.type)"
         Assert-That ($doc.mcpServers.filedo.command -ceq 'filedo') "command=$($doc.mcpServers.filedo.command)"
         Assert-That ((@($doc.mcpServers.filedo.args) -join ',') -ceq 'mcp') "args=$(@($doc.mcpServers.filedo.args) -join ',')"
+        Assert-That ($doc.mcpServers.filedo.alwaysLoad -is [bool] -and $doc.mcpServers.filedo.alwaysLoad) "alwaysLoad=$($doc.mcpServers.filedo.alwaysLoad)"
     }
 
     Test-Case 'filedo on PATH with repo .mcp.json returns repo config first and filedo second without editing .mcp.json' {

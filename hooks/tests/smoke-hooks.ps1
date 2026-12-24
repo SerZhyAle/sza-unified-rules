@@ -493,7 +493,7 @@ try {
     Invoke-Case 'guard: Security log allowed'             'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-WinEvent -LogName Security -MaxEvents 5"') 0 -MustBeSilent
     Invoke-Case 'guard: HKLM hive allowed'                'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-ChildItem HKLM:\SOFTWARE -Recurse"') 0 -MustBeSilent
     Invoke-Case 'guard: Get-VM allowed'                   'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-VM"') 0 -MustBeSilent
-    Invoke-Case 'guard: fallback env allowed'             'nudge-own-programs.ps1' (Bash-Payload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .') 0 -MustContain 'filedo sizes'
+    Invoke-Case 'guard: fallback env allowed'             'nudge-own-programs.ps1' (Bash-Payload 'SZA_OWN_PROGRAMS_FALLBACK=refused du -sh .') 0 -MustContain 'filedo sizes'
     $stageRun = 'pwsh -NoProfile -File P:/canon/tools/harness/devices/windows-stage.ps1 run -Work kit -Hold -Command '
     Invoke-Case 'guard: stage -Command Get-WinEvent allowed' 'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"Get-WinEvent -FilterHashtable @{LogName=''Application'';ProviderName=''.NET Runtime''} -MaxEvents 1"')) 0 -MustBeSilent
     Invoke-Case 'guard: stage -Command CIM and list allowed' 'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"Get-CimInstance Win32_Process; Get-ChildItem state -Recurse -File"')) 0 -MustBeSilent

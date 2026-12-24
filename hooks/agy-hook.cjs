@@ -211,14 +211,21 @@ function mayBeGuarded(cmd) {
       path.join(__dirname, '..', 'tools', 'own-programs-families.json');
     const spec = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     const heads = new Set();
+    const triggers = [];
     for (const fam of spec.families) {
       if (fam.guard !== true) continue;
       for (const rule of fam.guardRules || []) {
+        if (rule.agyTriggerRegex) {
+          triggers.push(new RegExp(String(rule.agyTriggerRegex), 'is'));
+          continue;
+        }
         for (const h of rule.heads || []) heads.add(String(h).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       }
     }
-    if (heads.size === 0) return false;
-    return new RegExp(`(?<![\\w-])(?:${[...heads].join('|')})(?:\\.exe)?(?![\\w-])`, 'i').test(cmd);
+    if (heads.size > 0 && new RegExp(`(?<![\\w-])(?:${[...heads].join('|')})(?:\\.exe)?(?![\\w-])`, 'i').test(cmd)) {
+      return true;
+    }
+    return triggers.some(rx => rx.test(cmd));
   } catch {
     return false;
   }

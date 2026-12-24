@@ -5,7 +5,8 @@ Gemini/Antigravity, Vibe, Copilot, Cline and ZCode over a date window, loads
 step-family rules from tools/own-programs-families.json, and reports
 own-program adoption by step kind, agent and project, along with hard failure
 rates, elapsed timing (median/p90), throwaway scripts, fallback-reason
-compliance (OWN_PROGRAMS_FIRST.md section 1 item 2), placebo split, and
+compliance (OWN_PROGRAMS_FIRST.md section 1 item 2), calls that used the
+fallback marker, placebo split, and
 optional baseline comparison (CANONR-0427, CANONR-0485, CANONR-0486).
 
 Usage:
@@ -29,6 +30,13 @@ import re
 import sys
 
 ALL_AGENTS = ("claude", "codex", "gemini", "vibe", "copilot", "cline", "zcode")
+SESSION_KINDS = ("interactive", "robot")
+ROBOT_PROMPT_RE = re.compile(
+    r"(?:SZA_PASS_LEASE|Your ticket lease for \S+ is already reserved|You have no slash commands\.|Read the prepared ticket context at\s+\")",
+    re.IGNORECASE,
+)
+CLAUDE_ROBOT_ENTRYPOINTS = frozenset(("sdk-cli",))
+CLAUDE_INTERACTIVE_ENTRYPOINTS = frozenset(("cli", "claude-vscode", "claude-desktop"))
 
 
 def _load_filedo_cli():
@@ -193,6 +201,12 @@ def parse_args(argv):
     p.add_argument("--until", default=None, help="Inclusive YYYY-MM-DD upper bound.")
     p.add_argument("--home", default=None, help="User home directory (default: current user's home).")
     p.add_argument("--agents", default=None, help="Comma-separated agent list to scan.")
+    p.add_argument(
+        "--session-kind",
+        choices=("all", "interactive", "robot"),
+        default="all",
+        help="Filter report to interactive chats, robot passes, or all sessions (default: all).",
+    )
     p.add_argument("--families", default=None, help="Path to own-programs-families.json.")
     p.add_argument("--placebo-split", default=None, help="Split timestamp YYYY-MM-DD[THH:MM] inside the window.")
     p.add_argument("--baseline", default=None, help="Earlier JSON report path for baseline comparison.")
@@ -333,6 +347,26 @@ def has_fallback_reason(text, cfg):
     return bool(rx.search(text))
 
 
+FALLBACK_ENV_RE = re.compile(
+    r"(?i)(?:^|[;\s&|])(?:\$env:)?SZA_OWN_PROGRAMS_FALLBACK\s*=\s*['\"]?([\w-]+)['\"]?(?=\s|;|$)"
+)
+FALLBACK_COMMENT_RE = re.compile(r"(?im)(?:^|(?<=\s))#\s*(?:filedo|cyrflip|fallback)\s*:[^\n]*")
+QUOTED_RE = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"")
+FALLBACK_REASONS = ("no-command", "refused", "not-running")
+
+
+def fallback_marker(cmd, cfg):
+    """None when the command carries no fallback marker, else True if it states a reason."""
+    # A quoted assignment value is kept; any other quoted text is data, not a marker.
+    text = re.sub(r"(SZA_OWN_PROGRAMS_FALLBACK\s*=\s*)['\"]([\w-]+)['\"]", r"\1\2", cmd)
+    text = QUOTED_RE.sub(" ", text)
+    values = [m.group(1).lower() for m in FALLBACK_ENV_RE.finditer(text)]
+    comments = [m.group(0) for m in FALLBACK_COMMENT_RE.finditer(text)]
+    if not values and not comments:
+        return None
+    return any(v in FALLBACK_REASONS for v in values) or any(has_fallback_reason(c, cfg) for c in comments)
+
+
 def content_to_text(content):
     if isinstance(content, str):
         return content
@@ -356,11 +390,67 @@ def parse_exit_code(text, is_err):
     return -1 if is_err else 0
 
 
+def _is_robot_text(text):
+    return bool(text and ROBOT_PROMPT_RE.search(text))
+
+
+def _decode_json_quoted(value):
+    if isinstance(value, str) and value.startswith('"') and value.endswith('"') and len(value) >= 2:
+        try:
+            decoded = json.loads(value)
+            if isinstance(decoded, str):
+                return decoded
+        except (ValueError, TypeError):
+            pass
+    return value.strip('"') if isinstance(value, str) else value
+
+
+def detect_session_kind(path, agent):
+    """Classify a session transcript as 'robot' (pq/headless pass) or 'interactive'."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for idx, line in enumerate(fh):
+                if idx >= 60:
+                    break
+                obj = safe_json_loads(line)
+                if not isinstance(obj, dict):
+                    continue
+                if agent == "claude":
+                    ep = str(obj.get("entrypoint") or "").strip().lower()
+                    if ep in CLAUDE_ROBOT_ENTRYPOINTS:
+                        return "robot"
+                    if obj.get("type") == "user" and isinstance(obj.get("message"), dict):
+                        txt = content_to_text(obj["message"].get("content"))
+                        if _is_robot_text(txt):
+                            return "robot"
+                        if ep in CLAUDE_INTERACTIVE_ENTRYPOINTS or txt.strip():
+                            return "interactive"
+                elif agent == "codex":
+                    pl = obj.get("payload") if obj.get("type") == "response_item" else None
+                    if isinstance(pl, dict) and pl.get("type") == "message" and pl.get("role") == "user":
+                        txt = content_to_text(pl.get("content"))
+                        if txt.strip() and "<environment_context>" not in txt and not txt.lstrip().startswith("# AGENTS.md"):
+                            return "robot" if _is_robot_text(txt) else "interactive"
+                elif agent == "copilot":
+                    if obj.get("type") == "user.message" and isinstance(obj.get("data"), dict):
+                        txt = str(obj["data"].get("content") or "")
+                        if txt.strip():
+                            return "robot" if _is_robot_text(txt) else "interactive"
+                elif obj.get("type") in ("USER_INPUT", "user") or obj.get("role") == "user":
+                    txt = obj.get("text") or content_to_text(obj.get("content"))
+                    if isinstance(txt, str) and txt.strip():
+                        return "robot" if _is_robot_text(txt) else "interactive"
+    except OSError:
+        return "interactive"
+    return "interactive"
+
+
 class Collector:
     """Aggregates deduplicated shell calls, failures, timings, scripts, and reasons."""
 
-    def __init__(self, cfg, agents):
+    def __init__(self, cfg, agents, session_kind_filter="all"):
         self.cfg = cfg
+        self.session_kind_filter = None if session_kind_filter == "all" else session_kind_filter
         self.seen_ids = set()
         self.duplicate_calls = 0
         self.records = []
@@ -368,8 +458,22 @@ class Collector:
         self.throwaway_text_edit = 0
         self.throwaway_by_project = {}
         self.agent_shell_calls = {a: 0 for a in agents}
+        self.sessions_by_kind = {k: 0 for k in SESSION_KINDS}
+        self.sessions_by_agent_kind = {a: {k: 0 for k in SESSION_KINDS} for a in agents}
         self.pending = {}
         self.pending_reason_records = []
+
+    def accepts_session(self, session_kind):
+        return self.session_kind_filter is None or session_kind == self.session_kind_filter
+
+    def record_session(self, agent, session_kind):
+        if session_kind not in SESSION_KINDS:
+            session_kind = "interactive"
+        if not self.accepts_session(session_kind):
+            return
+        self.sessions_by_kind[session_kind] += 1
+        if agent in self.sessions_by_agent_kind:
+            self.sessions_by_agent_kind[agent][session_kind] += 1
 
     def claim_id(self, call_id):
         if call_id and isinstance(call_id, str):
@@ -379,7 +483,9 @@ class Collector:
             self.seen_ids.add(call_id)
         return True
 
-    def record_throwaway(self, project, text_edit):
+    def record_throwaway(self, project, text_edit, session_kind="interactive"):
+        if not self.accepts_session(session_kind):
+            return
         self.throwaway_total += 1
         if text_edit:
             self.throwaway_text_edit += 1
@@ -388,7 +494,11 @@ class Collector:
         if text_edit:
             row["textEditOnly"] += 1
 
-    def record_shell(self, agent, project, tier, ts_dt, cmd, pre_text, call_id=None):
+    def record_shell(self, agent, project, tier, ts_dt, cmd, pre_text, call_id=None, session_kind="interactive"):
+        if session_kind not in SESSION_KINDS:
+            session_kind = "interactive"
+        if not self.accepts_session(session_kind):
+            return
         self.agent_shell_calls[agent] += 1
         own_k, bypass_k = classify_command(cmd, self.cfg)
         reason_ok = False
@@ -399,10 +509,12 @@ class Collector:
             "agent": agent,
             "project": project,
             "tier": tier,
+            "sessionKind": session_kind,
             "ts": ts_dt,
             "own": tuple(sorted(own_k)),
             "bypass": tuple(sorted(bypass_k)),
             "reasonPresent": reason_ok,
+            "marker": fallback_marker(cmd, self.cfg),
             "isErr": False,
             "exitCode": 0,
             "elapsedMs": None,
@@ -448,6 +560,11 @@ def scan_claude(home, since_str, until_str, since_epoch, collector):
         folder = rel.split("/", 1)[0] if "/" in rel else os.path.basename(root_trim)
         project = normalize_project_label(folder)
         tier = "subagent" if "/subagents/" in rel else "main"
+        session_kind = detect_session_kind(path, "claude")
+        if tier == "main":
+            collector.record_session("claude", session_kind)
+        if not collector.accepts_session(session_kind):
+            continue
         turn_texts = []
         collector.clear_post_reason_window()
         try:
@@ -512,7 +629,7 @@ def scan_claude(home, since_str, until_str, since_epoch, collector):
                             inp = item.get("input") or {}
                             cmd = inp.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                collector.record_shell("claude", project, tier, ts_dt, cmd, pre_text, call_id)
+                                collector.record_shell("claude", project, tier, ts_dt, cmd, pre_text, call_id, session_kind)
                         elif name in ("Write", "write_file", "create_file"):
                             if not collector.claim_id(call_id):
                                 continue
@@ -521,7 +638,7 @@ def scan_claude(home, since_str, until_str, since_epoch, collector):
                             body = inp.get("content")
                             is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
                             if is_ts:
-                                collector.record_throwaway(project, is_te)
+                                collector.record_throwaway(project, is_te, session_kind)
 
                     if msg_texts:
                         turn_texts.extend(msg_texts)
@@ -534,6 +651,10 @@ def scan_claude(home, since_str, until_str, since_epoch, collector):
 def scan_codex(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".codex", "sessions")
     for path in iter_jsonl_files(root, since_epoch):
+        session_kind = detect_session_kind(path, "codex")
+        collector.record_session("codex", session_kind)
+        if not collector.accepts_session(session_kind):
+            continue
         project = "(codex)"
         turn_texts = []
         collector.clear_post_reason_window()
@@ -596,7 +717,7 @@ def scan_codex(home, since_str, until_str, since_epoch, collector):
                             cmd = args.get("cmd") or args.get("command")
                             if isinstance(cmd, str) and cmd.strip():
                                 p = project_from_cwd(args.get("workdir"), project)
-                                collector.record_shell("codex", p, "main", ts_dt, cmd, pre_text, cid)
+                                collector.record_shell("codex", p, "main", ts_dt, cmd, pre_text, cid, session_kind)
                     elif ptype == "custom_tool_call" and name in ("exec", "exec_command", "shell"):
                         if not collector.claim_id(cid):
                             continue
@@ -605,7 +726,7 @@ def scan_codex(home, since_str, until_str, since_epoch, collector):
                             m = CODEX_CMD_RE.search(raw_in)
                             cmd = (m.group(1) if m.group(1) is not None else m.group(2)) if m else raw_in
                             if cmd and cmd.strip():
-                                collector.record_shell("codex", project, "main", ts_dt, cmd, pre_text, cid)
+                                collector.record_shell("codex", project, "main", ts_dt, cmd, pre_text, cid, session_kind)
                     elif ptype == "function_call" and name in ("write_file", "create_file"):
                         if not collector.claim_id(cid):
                             continue
@@ -617,7 +738,7 @@ def scan_codex(home, since_str, until_str, since_epoch, collector):
                             body = args.get("content")
                             is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
                             if is_ts:
-                                collector.record_throwaway(project, is_te)
+                                collector.record_throwaway(project, is_te, session_kind)
         except OSError:
             continue
 
@@ -641,12 +762,16 @@ def scan_gemini(home, since_str, until_str, since_epoch, collector):
                     continue
             except OSError:
                 continue
+        session_kind = detect_session_kind(path, "gemini")
+        collector.record_session("gemini", session_kind)
+        if not collector.accepts_session(session_kind):
+            continue
         turn_texts = []
         collector.clear_post_reason_window()
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "run_command" not in line and "run_shell_command" not in line and "write_to_file" not in line and "text" not in line:
+                    if "run_command" not in line and "run_shell_command" not in line and "write_to_file" not in line and "text" not in line and "USER_INPUT" not in line:
                         continue
                     obj = safe_json_loads(line)
                     if not isinstance(obj, dict):
@@ -657,7 +782,7 @@ def scan_gemini(home, since_str, until_str, since_epoch, collector):
                     ts_dt = parse_iso_timestamp(ts_str)
                     txt = obj.get("text") or content_to_text(obj.get("content"))
                     role = obj.get("role")
-                    if role == "user":
+                    if role == "user" or obj.get("type") == "USER_INPUT":
                         turn_texts.clear()
                         collector.clear_post_reason_window()
                     elif txt:
@@ -682,8 +807,11 @@ def scan_gemini(home, since_str, until_str, since_epoch, collector):
                                 continue
                             cmd = args.get("CommandLine") or args.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                proj = project_from_cwd(args.get("Cwd") or args.get("cwd"), default_proj)
-                                collector.record_shell("gemini", proj, "main", ts_dt, cmd.strip('"'), pre_text, cid)
+                                cmd_clean = _decode_json_quoted(cmd)
+                                proj = project_from_cwd(
+                                    _decode_json_quoted(args.get("Cwd") or args.get("cwd") or ""), default_proj
+                                )
+                                collector.record_shell("gemini", proj, "main", ts_dt, cmd_clean, pre_text, cid, session_kind)
                                 if tc.get("exit_code") is not None or tc.get("is_error") is not None:
                                     code = int(tc.get("exit_code") or 0)
                                     is_err = bool(tc.get("is_error") or code != 0)
@@ -691,11 +819,11 @@ def scan_gemini(home, since_str, until_str, since_epoch, collector):
                         elif tname in ("write_to_file", "write_file"):
                             if not collector.claim_id(cid):
                                 continue
-                            fp = args.get("TargetFile") or args.get("file_path") or args.get("path")
+                            fp = _decode_json_quoted(args.get("TargetFile") or args.get("file_path") or args.get("path") or "")
                             body = args.get("CodeContent") or args.get("content")
                             is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
                             if is_ts:
-                                collector.record_throwaway(default_proj, is_te)
+                                collector.record_throwaway(default_proj, is_te, session_kind)
         except OSError:
             continue
 
@@ -703,6 +831,10 @@ def scan_gemini(home, since_str, until_str, since_epoch, collector):
 def scan_vibe(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".vibe", "logs", "session")
     for path in iter_jsonl_files(root, since_epoch, filename_filter="messages.jsonl", max_depth=2):
+        session_kind = detect_session_kind(path, "vibe")
+        collector.record_session("vibe", session_kind)
+        if not collector.accepts_session(session_kind):
+            continue
         turn_texts = []
         collector.clear_post_reason_window()
         try:
@@ -748,7 +880,7 @@ def scan_vibe(home, since_str, until_str, since_epoch, collector):
                                 continue
                             cmd = args.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                collector.record_shell("vibe", proj, "main", ts_dt, cmd, pre_text, cid)
+                                collector.record_shell("vibe", proj, "main", ts_dt, cmd, pre_text, cid, session_kind)
                         elif fname in ("write_file", "create_file"):
                             if not collector.claim_id(cid):
                                 continue
@@ -756,7 +888,7 @@ def scan_vibe(home, since_str, until_str, since_epoch, collector):
                             body = args.get("content")
                             is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
                             if is_ts:
-                                collector.record_throwaway(proj, is_te)
+                                collector.record_throwaway(proj, is_te, session_kind)
         except OSError:
             continue
 
@@ -764,6 +896,10 @@ def scan_vibe(home, since_str, until_str, since_epoch, collector):
 def scan_copilot(home, since_str, until_str, since_epoch, collector):
     root = os.path.join(home, ".copilot", "session-state")
     for path in iter_jsonl_files(root, since_epoch, filename_filter="events.jsonl", max_depth=2):
+        session_kind = detect_session_kind(path, "copilot")
+        collector.record_session("copilot", session_kind)
+        if not collector.accepts_session(session_kind):
+            continue
         project = "copilot"
         turn_texts = []
         collector.clear_post_reason_window()
@@ -811,7 +947,7 @@ def scan_copilot(home, since_str, until_str, since_epoch, collector):
                                 continue
                             cmd = args.get("command")
                             if isinstance(cmd, str) and cmd.strip():
-                                collector.record_shell("copilot", project, "main", ts_dt, cmd, pre_text, cid)
+                                collector.record_shell("copilot", project, "main", ts_dt, cmd, pre_text, cid, session_kind)
                         elif tname in ("create", "write_file", "create_file"):
                             if not collector.claim_id(cid):
                                 continue
@@ -819,7 +955,7 @@ def scan_copilot(home, since_str, until_str, since_epoch, collector):
                             body = args.get("file_text") or args.get("content")
                             is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
                             if is_ts:
-                                collector.record_throwaway(project, is_te)
+                                collector.record_throwaway(project, is_te, session_kind)
         except OSError:
             continue
 
@@ -827,6 +963,10 @@ def scan_copilot(home, since_str, until_str, since_epoch, collector):
 def scan_generic_jsonl(agent, root, since_str, until_str, since_epoch, collector):
     shell_names = ("Bash", "PowerShell", "bash", "powershell", "shell", "execute_command", "run_command")
     for path in iter_jsonl_files(root, since_epoch, max_depth=3):
+        session_kind = detect_session_kind(path, agent)
+        collector.record_session(agent, session_kind)
+        if not collector.accepts_session(session_kind):
+            continue
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
@@ -850,7 +990,7 @@ def scan_generic_jsonl(agent, root, since_str, until_str, since_epoch, collector
                             continue
                         cmd = inp.get("command") or inp.get("CommandLine")
                         if isinstance(cmd, str) and cmd.strip():
-                            collector.record_shell(agent, proj, "main", ts_dt, cmd, "", cid)
+                            collector.record_shell(agent, proj, "main", ts_dt, cmd, "", cid, session_kind)
                     elif name in ("Write", "write_file", "write_to_file", "create_file"):
                         if not collector.claim_id(cid):
                             continue
@@ -858,7 +998,7 @@ def scan_generic_jsonl(agent, root, since_str, until_str, since_epoch, collector
                         body = inp.get("content")
                         is_ts, is_te = is_throwaway_script(fp, body, collector.cfg["throwaway"])
                         if is_ts:
-                            collector.record_throwaway(proj, is_te)
+                            collector.record_throwaway(proj, is_te, session_kind)
         except OSError:
             continue
 
@@ -1057,7 +1197,7 @@ def main(argv=None):
     until_str = until_date.strftime("%Y-%m-%d")
     since_epoch = datetime.datetime(since_date.year, since_date.month, since_date.day).timestamp()
 
-    collector = Collector(cfg, agents)
+    collector = Collector(cfg, agents, session_kind_filter=args.session_kind)
     for agent in agents:
         SCANNERS[agent](home, since_str, until_str, since_epoch, collector)
 
@@ -1074,14 +1214,29 @@ def main(argv=None):
     own_recs_all = []
     byp_recs_all = []
     tiers = {"main": 0, "subagent": 0}
+    sk_buckets = {
+        k: {
+            "shellCalls": 0,
+            "own": 0,
+            "bypass": 0,
+            "byAgent": {a: {"shellCalls": 0, "own": 0, "bypass": 0} for a in agents},
+        }
+        for k in SESSION_KINDS
+    }
 
     for r in collector.records:
         tiers[r["tier"]] = tiers.get(r["tier"], 0) + 1
+        sk = r.get("sessionKind", "interactive")
+        sb = sk_buckets[sk]
+        sb["shellCalls"] += 1
+        sb["byAgent"][r["agent"]]["shellCalls"] += 1
         proj = r["project"]
         p_bucket = by_project_recs.setdefault(proj, {"shellCalls": 0, "own": [], "bypass": []})
         p_bucket["shellCalls"] += 1
 
         if r["own"]:
+            sb["own"] += 1
+            sb["byAgent"][r["agent"]]["own"] += 1
             own_recs_all.append(r)
             by_agent_recs[r["agent"]]["own"].append(r)
             p_bucket["own"].append(r)
@@ -1089,6 +1244,8 @@ def main(argv=None):
                 if k in kind_own_recs:
                     kind_own_recs[k].append(r)
         elif r["bypass"]:
+            sb["bypass"] += 1
+            sb["byAgent"][r["agent"]]["bypass"] += 1
             byp_recs_all.append(r)
             by_agent_recs[r["agent"]]["bypass"].append(r)
             p_bucket["bypass"].append(r)
@@ -1103,6 +1260,12 @@ def main(argv=None):
 
     reason_present = sum(1 for r in byp_recs_all if r["reasonPresent"])
     reason_missing = total_bypass - reason_present
+    markers = [r["marker"] for r in collector.records if r["marker"] is not None]
+    marker_counts = {
+        "calls": len(markers),
+        "withReason": sum(1 for m in markers if m),
+        "bare": sum(1 for m in markers if not m),
+    }
 
     by_kind = {}
     for k in step_kinds:
@@ -1187,10 +1350,32 @@ def main(argv=None):
             sys.stderr.write(f"count-own-programs: {b_err}\n")
             return 2
 
+    by_session_kind = {}
+    for sk in SESSION_KINDS:
+        sb = sk_buckets[sk]
+        by_session_kind[sk] = {
+            "sessions": collector.sessions_by_kind[sk],
+            "shellCalls": sb["shellCalls"],
+            "own": sb["own"],
+            "bypass": sb["bypass"],
+            "sharePct": pct(sb["own"], sb["own"] + sb["bypass"]),
+            "byAgent": {
+                a: {
+                    "sessions": collector.sessions_by_agent_kind[a][sk],
+                    "shellCalls": sb["byAgent"][a]["shellCalls"],
+                    "own": sb["byAgent"][a]["own"],
+                    "bypass": sb["byAgent"][a]["bypass"],
+                    "sharePct": pct(sb["byAgent"][a]["own"], sb["byAgent"][a]["own"] + sb["byAgent"][a]["bypass"]),
+                }
+                for a in agents
+            },
+        }
+
     report = {
         "schema": 2,
         "generatedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "period": {"since": since_str, "until": until_str, "days": window_days},
+        "sessionKindFilter": args.session_kind,
         "totalShellCalls": total_shell,
         "tiers": tiers,
         "duplicateCallsDropped": collector.duplicate_calls,
@@ -1207,6 +1392,7 @@ def main(argv=None):
                 "missing": reason_missing,
                 "missingPct": pct(reason_missing, total_bypass),
             },
+            "fallbackMarker": marker_counts,
             "throwawayScripts": {
                 "total": collector.throwaway_total,
                 "textEditOnly": collector.throwaway_text_edit,
@@ -1214,6 +1400,7 @@ def main(argv=None):
         },
         "byKind": by_kind,
         "byAgent": by_agent,
+        "bySessionKind": by_session_kind,
         "byProject": by_project,
         "placebo": placebo,
     }
@@ -1257,6 +1444,12 @@ def main(argv=None):
         row = report["byAgent"][a]
         print(f"  {a:<10} {row['shellCalls']:>7} {row['own']:>6} {row['bypass']:>8} {row['sharePct']:>6.1f}%")
     print("")
+    print("By session kind:")
+    print(f"  {'kind':<12} {'sess':>6} {'shell':>7} {'own':>6} {'bypass':>8} {'share':>7}")
+    for sk in SESSION_KINDS:
+        row = report["bySessionKind"][sk]
+        print(f"  {sk:<12} {row['sessions']:>6} {row['shellCalls']:>7} {row['own']:>6} {row['bypass']:>8} {row['sharePct']:>6.1f}%")
+    print("")
     print("By project:")
     if by_project:
         print(f"  {'project':<26} {'shell':>7} {'own':>6} {'bypass':>8} {'share':>7} {'no-why':>7} {'scripts':>7}")
@@ -1291,6 +1484,10 @@ def main(argv=None):
         f"Fallback reasons & throwaway scripts: reason-present={reason_present} "
         f"reason-missing={reason_missing} ({report['totals']['fallbackReason']['missingPct']:.1f}%); "
         f"throwaway-scripts={collector.throwaway_total} (text-edit-only={collector.throwaway_text_edit})"
+    )
+    print(
+        f"Fallback marker: calls={marker_counts['calls']} with-reason={marker_counts['withReason']} "
+        f"bare={marker_counts['bare']}"
     )
     drift_txt = f"{placebo['driftPoints']:.1f} pts" if placebo["driftPoints"] is not None else "n/a"
     print(

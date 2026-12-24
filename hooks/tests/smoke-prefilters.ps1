@@ -293,12 +293,22 @@ Assert-Case 'tar archive command'             $ownPat (Json 'tar -czf out.tar.gz
 Assert-Case 'Compress-Archive command'        $ownPat (Json 'pwsh -Command "Compress-Archive a b.zip"') 'match'
 Assert-Case 'du size command'                 $ownPat (Json 'du -sh .') 'match'
 Assert-Case 'ls -la listing command'          $ownPat (Json 'ls -la') 'match'
+Assert-Case 'plain ls alone'                              $ownPat (Json 'ls') 'match'
+Assert-Case 'plain ls dir'                                $ownPat (Json 'ls src') 'match'
+Assert-Case 'ls before semicolon'                         $ownPat (Json 'ls;echo x') 'match'
+Assert-Case 'ls after &&'                                 $ownPat (Json 'cd src && ls') 'match'
+Assert-Case 'ls on a new line'                            $ownPat (Json "echo x`nls") 'match'
+Assert-Case 'pwsh quoted ls'                              $ownPat (Json 'pwsh -Command "ls"') 'match'
 Assert-Case 'Get-ChildItem command'           $ownPat (Json 'pwsh -Command "Get-ChildItem src"') 'match'
 Assert-Case 'rm delete command'               $ownPat (Json 'rm -rf tmp') 'match'
 Assert-Case 'mv move command'                 $ownPat (Json 'mv a b') 'match'
 Assert-Case 'Remove-Item command'             $ownPat (Json 'pwsh -Command "Remove-Item x"') 'match'
 Assert-Case 'sed -i replace command'          $ownPat (Json "sed -i 's/a/b/g' f.txt") 'match'
 Assert-Case 'Set-Content replace command'     $ownPat (Json "pwsh -Command `"(Get-Content f) -replace 'a','b' | Set-Content f`"") 'match'
+Assert-Case 'PS lowercase writealltext'       $ownPat (Json "[io.file]::writealltext('f.txt', [io.file]::readalltext('f.txt').Replace('a','b'))") 'match'
+Assert-Case 'PS .Replace( call'               $ownPat (Json "pwsh -Command `"`$s.Replace('a','b')`"") 'match'
+Assert-Case 'Python re.sub write command'     $ownPat (Json "python -c `"import re; open('f','w').write(re.sub('a','b',open('f').read()))`"") 'match'
+Assert-Case 'Python write_text command'       $ownPat (Json "python -c `"from pathlib import Path; p=Path('f'); p.write_text(p.read_text())`"") 'match'
 Assert-Case 'sleep wait command'              $ownPat (Json 'sleep 5') 'match'
 Assert-Case 'Start-Sleep command'             $ownPat (Json 'pwsh -Command "Start-Sleep -Seconds 2"') 'match'
 Assert-Case 'tasklist process query'          $ownPat (Json 'tasklist') 'match'
@@ -338,7 +348,12 @@ else {
     Assert-Case 'PS Get-WinEvent'                 $psOwnPat (Json 'Get-WinEvent -LogName Application') 'match'
     Assert-Case 'PS Get-EventLog'                 $psOwnPat (Json 'Get-EventLog -LogName System') 'match'
     Assert-Case 'PS wevtutil qe'                  $psOwnPat (Json 'wevtutil qe System /c:5') 'match'
+    Assert-Case 'PS re.sub write'                 $psOwnPat (Json "python -c `"import re; open('f','w').write(re.sub('a','b',open('f').read()))`"") 'match'
+    Assert-Case 'PS write_text'                   $psOwnPat (Json "python -c `"from pathlib import Path; p=Path('f'); p.write_text(p.read_text())`"") 'match'
+    Assert-Case 'PS writealltext lower'           $psOwnPat (Json "[io.file]::writealltext('f.txt', [io.file]::readalltext('f.txt').Replace('a','b'))") 'match'
     Assert-Case 'PS git status skip'              $psOwnPat (Json 'git status') 'nomatch'
+    Assert-Case 'PS python script skip'           $psOwnPat (Json 'python tools/docs/check-documents.py') 'nomatch'
+    Assert-Case 'PS python print skip'            $psOwnPat (Json 'python -c "print(1)"') 'nomatch'
 }
 
 # Named FileDO family cases required by CANONR-0851.
@@ -450,6 +465,8 @@ Write-Host '--- nudge-own-programs pre-filter (must SKIP: ordinary commands) ---
 foreach ($skip in @(
     'git status',
     'npm test',
+    'git ls-files',
+    'echo tools false also pulls',
     'rg foo',
     'node x.js',
     'rg -n pattern src/',
@@ -467,7 +484,9 @@ foreach ($skip in @(
     'Get-Item . | where { $_.Exists }',
     'dir C:\x',
     'sc start svc',
-    'reg add HKCU\Demo'
+    'reg add HKCU\Demo',
+    'python tools/docs/check-documents.py',
+    'python -c "print(1)"'
 )) {
     Assert-Case "skip Bash: $skip" $ownPat (Json $skip) 'nomatch'
     if ($psOwnPat -and $skip -in @('git status', 'npm test', 'rg foo', 'node x.js')) {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Single canon source of truth for own-programs-first step families, read by hooks/nudge-own-programs.ps1 and tools/count-own-programs.py (OWN_PROGRAMS_FIRST.md section 2). Families or guardRules marked guard:true are enforced when guard mode is enabled (default off; per-project .sza-profile.json ownProgramsGuard:true or SZA_OWN_PROGRAMS_GUARD=1); an optional guardStage:'pilot' on a family or guardRule restricts refusal to projects whose .sza-profile.json also sets ownProgramsGuardPilot:true (advisory elsewhere); includes the FILEDO-0946 CLI batch (CANONR-0831). New owner programs join only through a canon ticket; projects add none.",
+  "note": "Single canon source of truth for own-programs-first step families, read by hooks/nudge-own-programs.ps1 and tools/count-own-programs.py (OWN_PROGRAMS_FIRST.md section 2). Families or guardRules marked guard:true are enforced when guard mode is enabled (default off; per-project .sza-profile.json ownProgramsGuard:true or SZA_OWN_PROGRAMS_GUARD=1); an optional guardStage:'pilot' on a family or guardRule restricts refusal to projects whose .sza-profile.json also sets ownProgramsGuardPilot:true (advisory elsewhere); an optional mcpHint on a guardRule (or rule-less family) names the matching filedo MCP tool first when MCP is available in the session; includes the FILEDO-0946 CLI batch (CANONR-0831). New owner programs join only through a canon ticket; projects add none.",
   "guardExcludeRegex": "(?i)(?:\\b(?:HKLM|HKCU|HKCR|HKU|HKCC):|\\bRegistry::|(?<![\\w$])(?:env|cert|alias|function|variable|wsman):(?=[\\\\/\\s'\"]|$)|\\b(?:Environment|Certificate|Alias|Function|Variable|WSMan)::|\\b(?:NTUSER\\.DAT|UsrClass\\.dat)\\b|[\\\\/]config[\\\\/](?:sam|system|software|security|default)\\b|\\b(?:Get-VM|Get-VMNetworkAdapter|Get-VMSwitch|Get-VMHost|Hyper-V|Msvm_)\\b|\\b(?:LastWriteTime|CreationTime|LastAccessTime)(?:Utc)?\\b|\\.ToFileTime(?:Utc)?\\(|\\bmtime\\b|\\b-newermt\\b|\\bst_mtime\\b|\\b-mmin\\b|\\bsub[- ]?second\\b|\\bstat\\b[^;&|\\n]*%(?:y|Y|z)|\\bquery\\s+past\\b|(?<=[A-Za-z0-9_])\\.+(?=[\\\\/\"'\\s;&|)]|$)|(?:^|[\\s=,(])\"(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^\"$%;|&()]*[^\\s\"$%:;|&=()]+[ ]+\"(?=$|[\\s;&|),])|(?:^|[\\s=,(])'(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^'$%;|&()]*[^\\s'$%:;|&=()]+[ ]+'(?=$|[\\s;&|),]))",
   "programs": {
     "filedo": {
@@ -29,7 +29,7 @@
     "write-host",
     "write-output"
   ],
-  "fallbackReasonPattern": "(?i)(?:\\bno\\s+matching\\s+command\\b|\\bswitch-off\\b|\\bexit\\s*12\\b|нет\\s+подходящей\\s+команд|не\\s+запущен|(?:\\b(?:filedo|cyrflip|fastmediasortercompanion|share\\s*manager|agent-client|own[-\\s]*program|fallback)\\b|сво[ейяю]\\s+программ)[^\\n]{0,140}?(?:no\\s+matching|lacks?|missing|unsupported|not\\s+supported|refused?|switch[-\\s]*off|exit\\s*12|not\\s+running|unavailable|not\\s+installed|not\\s+found|отсутств|не\\s+поддержива|отказ|выключ|не\\s+запущ|недоступ|не\\s+установ))",
+  "fallbackReasonPattern": "(?i)(?:\\bno\\s+matching\\s+command\\b|\\bswitch-off\\b|\\bexit\\s*12\\b|нет\\s+подходящей\\s+команд|не\\s+запущен|(?:\\b(?:filedo|cyrflip|fastmediasortercompanion|share\\s*manager|agent-client|own[-\\s]*program|fallback)\\b|сво[ейяю]\\s+программ)[^\\n]{0,140}?(?:no\\s+matching|lacks?|missing|unsupported|not\\s+supported|no[-\\s]command|refused?|switch[-\\s]*off|exit\\s*12|not[-\\s]+running|unavailable|not\\s+installed|not\\s+found|отсутств|не\\s+поддержива|отказ|выключ|не\\s+запущ|недоступ|не\\s+установ))",
   "throwawayScript": {
     "extensions": [".ps1", ".py", ".js", ".mjs", ".sh", ".cmd", ".bat"],
     "pathFragments": ["/scratchpad/", "/temp/", "/tmp/", "/scratch"],
@@ -96,7 +96,6 @@
       "id": "compare_hash",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:compare|cmp|hash|checksum|rehash|check)\\b",
       "bypassHeads": ["sha256sum", "sha1sum", "sha512sum", "md5sum", "cksum", "get-filehash"],
       "bypassConditional": [
@@ -110,80 +109,94 @@
           "heads": ["sha256sum"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sha256sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
           "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?sha256sum(?:\\.exe)?\\b",
-          "guardHint": "filedo hash <path> --json"
+          "guardHint": "filedo hash <path> --json",
+          "mcpHint": "filedo MCP checksum(path=<path>)"
         },
         {
           "heads": ["sha1sum"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sha1sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
           "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?sha1sum(?:\\.exe)?\\b",
-          "guardHint": "filedo hash <path> --algo sha1 --json"
+          "guardHint": "filedo hash <path> --algo sha1 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha1\")"
         },
         {
           "heads": ["sha512sum"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sha512sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
           "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?sha512sum(?:\\.exe)?\\b",
-          "guardHint": "filedo hash <path> --algo sha512 --json"
+          "guardHint": "filedo hash <path> --algo sha512 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha512\")"
         },
         {
           "heads": ["md5sum"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:md5sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
           "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?md5sum(?:\\.exe)?\\b",
-          "guardHint": "filedo hash <path> --algo md5 --json"
+          "guardHint": "filedo hash <path> --algo md5 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"md5\")"
         },
         {
           "heads": ["get-filehash"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA1['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?SHA1['\"]?)\\s*$",
           "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
-          "guardHint": "filedo hash <path> --algo sha1 --json"
+          "guardHint": "filedo hash <path> --algo sha1 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha1\")"
         },
         {
           "heads": ["get-filehash"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA384['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?SHA384['\"]?)\\s*$",
           "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
-          "guardHint": "filedo hash <path> --algo sha384 --json"
+          "guardHint": "filedo hash <path> --algo sha384 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha384\")"
         },
         {
           "heads": ["get-filehash"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA512['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?SHA512['\"]?)\\s*$",
           "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
-          "guardHint": "filedo hash <path> --algo sha512 --json"
+          "guardHint": "filedo hash <path> --algo sha512 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha512\")"
         },
         {
           "heads": ["get-filehash"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?MD5['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?MD5['\"]?)\\s*$",
           "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
-          "guardHint": "filedo hash <path> --algo md5 --json"
+          "guardHint": "filedo hash <path> --algo md5 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"md5\")"
         },
         {
           "heads": ["get-filehash"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA256['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)(?:\\s+-Algorithm\\s+['\"]?SHA256['\"]?)?)\\s*$",
           "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
-          "guardHint": "filedo hash <path> --json"
+          "guardHint": "filedo hash <path> --json",
+          "mcpHint": "filedo MCP checksum(path=<path>)"
         },
         {
           "heads": ["certutil"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+SHA256\\s*$",
-          "guardHint": "filedo hash <path> --json"
+          "guardHint": "filedo hash <path> --json",
+          "mcpHint": "filedo MCP checksum(path=<path>)"
         },
         {
           "heads": ["certutil"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+SHA384\\s*$",
-          "guardHint": "filedo hash <path> --algo sha384 --json"
+          "guardHint": "filedo hash <path> --algo sha384 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha384\")"
         },
         {
           "heads": ["certutil"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+SHA512\\s*$",
-          "guardHint": "filedo hash <path> --algo sha512 --json"
+          "guardHint": "filedo hash <path> --algo sha512 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha512\")"
         },
         {
           "heads": ["certutil"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+MD5\\s*$",
-          "guardHint": "filedo hash <path> --algo md5 --json"
+          "guardHint": "filedo hash <path> --algo md5 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"md5\")"
         },
         {
           "heads": ["certutil"],
           "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)(?:\\s+SHA1)?\\s*$",
-          "guardHint": "filedo hash <path> --algo sha1 --json"
+          "guardHint": "filedo hash <path> --algo sha1 --json",
+          "mcpHint": "filedo MCP checksum(path=<path>, algo=\"sha1\")"
         },
         {
           "heads": ["cksum"],
@@ -197,7 +210,6 @@
       "id": "archive_backup",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:backup|restore|archive|secure|unsecure|reveal|fdsec)\\b",
       "bypassHeads": ["tar", "zip", "unzip", "7z", "7za", "compress-archive", "expand-archive"],
       "guardRules": [
@@ -247,51 +259,61 @@
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?1['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?d['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type dir --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=1, type=\"dir\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?1['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?f['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type file --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=1, type=\"file\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?1['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type all --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=1, type=\"all\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?[2-9]\\d*['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?d['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --depth <N> --type dir --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth <N> --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=<N>, type=\"dir\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?[2-9]\\d*['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?f['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --depth <N> --type file --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth <N> --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=<N>, type=\"file\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?[2-9]\\d*['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --depth <N> --type all --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth <N> --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=<N>, type=\"all\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-type\\s+['\"]?d['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --type dir --json"
+          "guardHint": "filedo list <dir> --name <glob> --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], type=\"dir\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)^(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-type\\s+['\"]?f['\"]?(?:\\s|$))",
-          "guardHint": "filedo list <dir> --name <glob> --type file --json"
+          "guardHint": "filedo list <dir> --name <glob> --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], type=\"file\")"
         },
         {
           "heads": ["find"],
           "regex": "(?i)(?:^|\\s)-i?name\\s+",
-          "guardHint": "filedo list <dir> --name <glob> --type all --json"
+          "guardHint": "filedo list <dir> --name <glob> --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], type=\"all\")"
         },
         {
           "heads": ["du"],
-          "guardHint": "filedo sizes <dir> --json"
+          "guardHint": "filedo sizes <dir> --json",
+          "mcpHint": "filedo MCP sizes(path=<dir>)"
         },
         {
           "heads": ["get-childitem", "gci"],
@@ -303,52 +325,62 @@
           "heads": ["get-childitem", "gci"],
           "unitRegex": "(?i)\\|\\s*(?:Measure-Object|measure)\\b[^;\\n]*\\b(?:-Sum|Length)\\b",
           "excludeRegex": "(?i)(?:^|\\s)-(?:Filter|Include)\\b",
-          "guardHint": "filedo sizes <dir> --json"
+          "guardHint": "filedo sizes <dir> --json",
+          "mcpHint": "filedo MCP sizes(path=<dir>)"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)(?=.*(?:^|\\s)-(?:Filter|Include)\\b)",
-          "guardHint": "filedo list <dir> --name <glob> --type dir --json"
+          "guardHint": "filedo list <dir> --name <glob> --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], type=\"dir\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Filter|Include)\\b)",
-          "guardHint": "filedo list <dir> --name <glob> --type file --json"
+          "guardHint": "filedo list <dir> --name <glob> --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], type=\"file\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-(?:Filter|Include)\\b)",
-          "guardHint": "filedo list <dir> --name <glob> --type all --json"
+          "guardHint": "filedo list <dir> --name <glob> --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], type=\"all\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)",
-          "guardHint": "filedo list <dir> --type dir --json"
+          "guardHint": "filedo list <dir> --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, type=\"dir\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-File\\b)",
-          "guardHint": "filedo list <dir> --type file --json"
+          "guardHint": "filedo list <dir> --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, type=\"file\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)(?:^|\\s)-Recurse\\b",
-          "guardHint": "filedo list <dir> --type all --json"
+          "guardHint": "filedo list <dir> --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, type=\"all\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Filter\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)",
-          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type dir --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=1, type=\"dir\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)^(?=.*(?:^|\\s)-Filter\\b)(?=.*(?:^|\\s)-File\\b)",
-          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type file --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=1, type=\"file\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "regex": "(?i)(?:^|\\s)-Filter\\b",
-          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type all --json"
+          "guardHint": "filedo list <dir> --name <glob> --depth 1 --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, name=[<glob>], depth=1, type=\"all\")"
         },
         {
           "heads": ["dir"],
@@ -359,17 +391,59 @@
         {
           "heads": ["dir"],
           "regex": "(?i)^(?=.*(?:^|\\s)/s(?:\\s|$))(?=.*(?:^|\\s)/a:?-d(?:\\s|$))",
-          "guardHint": "filedo list <dir> --type file --json"
+          "guardHint": "filedo list <dir> --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, type=\"file\")"
         },
         {
           "heads": ["dir"],
           "regex": "(?i)^(?=.*(?:^|\\s)/s(?:\\s|$))(?=.*(?:^|\\s)/a:?d(?:\\s|$))",
-          "guardHint": "filedo list <dir> --type dir --json"
+          "guardHint": "filedo list <dir> --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, type=\"dir\")"
         },
         {
           "heads": ["dir"],
           "regex": "(?i)(?:^|\\s)/s(?:\\s|$)",
-          "guardHint": "filedo list <dir> --type all --json (or filedo sizes <dir> --json)"
+          "guardHint": "filedo list <dir> --type all --json (or filedo sizes <dir> --json)",
+          "mcpHint": "filedo MCP list(path=<dir>, type=\"all\") (or sizes(path=<dir>))"
+        },
+        {
+          "heads": [
+            "ls"
+          ],
+          "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*ls(?:\\.exe)?(?:\\s+(?-i:-[1al]+))*(?:\\s+(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?\\s*$",
+          "guardStage": "pilot",
+          "guardHint": "filedo list <dir> --depth 1 --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"all\")"
+        },
+        {
+          "heads": [
+            "get-childitem",
+            "gci"
+          ],
+          "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*(?:Get-ChildItem|gci)(?:\\s+-File(?:\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?|\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)\\s+-File)\\s*$",
+          "guardStage": "pilot",
+          "guardHint": "filedo list <dir> --depth 1 --type file --json",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"file\")"
+        },
+        {
+          "heads": [
+            "get-childitem",
+            "gci"
+          ],
+          "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*(?:Get-ChildItem|gci)(?:\\s+-(?:Directory|Dir)(?:\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?|\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)\\s+-(?:Directory|Dir))\\s*$",
+          "guardStage": "pilot",
+          "guardHint": "filedo list <dir> --depth 1 --type dir --json",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"dir\")"
+        },
+        {
+          "heads": [
+            "get-childitem",
+            "gci"
+          ],
+          "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?\\s*$",
+          "guardStage": "pilot",
+          "guardHint": "filedo list <dir> --depth 1 --type all --json",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"all\")"
         }
       ],
       "hookHint": "listing/sizes: 'filedo list <dir> --json' or 'filedo sizes <dir> --json'"
@@ -454,12 +528,14 @@
         {
           "heads": ["sed"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\")){2,}(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
-          "guardHint": "filedo replace-text <file>.. --pairs <pairs.json> --json"
+          "guardHint": "filedo replace-text <file>.. --pairs <pairs.json> --json",
+          "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old,new,expect},..])"
         },
         {
           "heads": ["sed"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\"|(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\s]+/[^&\\\\/\\s]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\s]+\\|[^&\\\\|\\s]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\s]+#[^&\\\\#\\s]+#g))(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
-          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json"
+          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json",
+          "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:\"all\"}])"
         },
         {
           "heads": ["sed"],
@@ -479,7 +555,35 @@
         {
           "heads": ["perl"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:perl(?:\\.exe)?)\\s+(?:-pi|-ip|-p\\s+-i|-i\\s+-p)\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\r\\n]+/[^$@\\\\&%/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\r\\n]+\\|[^$@\\\\&%\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\r\\n]+#[^$@\\\\&%#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\r\\n]+/[^$@\\\\&%/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\r\\n]+\\|[^$@\\\\&%\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\r\\n]+#[^$@\\\\&%#\\r\\n]+#g)\"|(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\s]+/[^$@\\\\&%/\\s]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\s]+\\|[^$@\\\\&%\\|\\s]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\s]+#[^$@\\\\&%#\\s]+#g))(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
-          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json"
+          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json",
+          "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:\"all\"}])"
+        },
+        {
+          "heads": ["set-content", "writealltext"],
+          "evaluator": "readReplaceWrite",
+          "variant": "literal",
+          "guardStage": "pilot",
+          "agyTriggerRegex": "^(?=.*(?:\\bget-content\\b|\\bgc\\b|readalltext))(?=.*(?:-(?:i|c)?replace\\b|\\.replace\\s*\\())(?=.*(?:\\bset-content\\b|writealltext))",
+          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json",
+          "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:\"all\"}]) (takes quotes and Cyrillic without temporary files)"
+        },
+        {
+          "heads": ["set-content", "writealltext"],
+          "evaluator": "readReplaceWrite",
+          "variant": "caseInsensitive",
+          "guardStage": "pilot",
+          "agyTriggerRegex": "^(?=.*(?:\\bget-content\\b|\\bgc\\b|readalltext))(?=.*-(?:i)?replace\\b)(?=.*(?:\\bset-content\\b|writealltext))",
+          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --regex --expect all --json (prefix old with (?i))",
+          "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:\"(?i)<old>\", new:<new>, expect:\"all\"}], regex=true) (takes quotes and Cyrillic without temporary files)"
+        },
+        {
+          "heads": ["python", "python3", "py"],
+          "evaluator": "readReplaceWrite",
+          "variant": "literal",
+          "guardStage": "pilot",
+          "agyTriggerRegex": "^(?=.*\\b(?:python3?|py)(?:\\.exe)?\\b)(?=.*(?:\\.replace\\s*\\(|\\bre\\.sub\\s*\\())(?=.*(?:write_text\\s*\\(|\\.write\\s*\\())",
+          "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json",
+          "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:\"all\"}]) (takes quotes and Cyrillic without temporary files)"
         }
       ],
       "hookUnitWriteReplace": true,
@@ -494,7 +598,6 @@
       "id": "wait_poll",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:wait|wait-for|waitfor)\\b",
       "bypassHeads": ["sleep", "start-sleep"],
       "bypassConditional": [
@@ -602,18 +705,21 @@
         {
           "heads": ["get-ciminstance", "get-wmiobject", "gwmi"],
           "regex": "(?i)\\bWin32_Process\\b",
-          "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json"
+          "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json",
+          "mcpHint": "filedo MCP processes(name=[<exe>], pid=[<N>], details=true)"
         },
         {
           "heads": ["wmic"],
           "regex": "(?i)(?:^|\\s)process(?:\\s|$)",
-          "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json"
+          "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json",
+          "mcpHint": "filedo MCP processes(name=[<exe>], pid=[<N>], details=true)"
         },
         {
           "heads": ["get-process", "gps"],
           "unitRegex": "(?i)(?:-IncludeUserName\\b|\\|\\s*(?:Select-Object|select|Format-List|fl)\\b[^;\\n]*(?:\\*|\\b(?:CommandLine|Path|StartTime|MainModule|Modules|UserName|Company|FileVersion|ProductVersion|Description|WorkingSet)\\b))",
           "excludeRegex": "(?i)(?:\\|\\s*Stop-Process\\b|\\.WaitForExit\\b|\\.Kill\\s*\\()",
-          "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json"
+          "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json",
+          "mcpHint": "filedo MCP processes(name=[<exe>], pid=[<N>], details=true)"
         }
       ],
       "hookHint": "system/process/OS queries: 'filedo query system|cpu|memory|processes|drives|devices|path|env|apps|registry|services|tasks|events --json'"
@@ -648,7 +754,6 @@
       "id": "data_ops",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+data\\s+(?:validate|get|query|append|patch)\\b",
       "bypassHeads": ["jq"],
       "bypassConditional": [
@@ -688,7 +793,6 @@
       "id": "fs_meta",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:unblock|link|prune)\\b",
       "bypassHeads": ["unblock-file", "mklink", "get-authenticodesignature"],
       "bypassConditional": [
@@ -735,7 +839,6 @@
       "id": "net_fetch",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:query\\s+(?:ports|adapters|dns)|probe(?:-port)?|fetch\\s+(?:check|get))\\b",
       "bypassHeads": [
         "netstat",
@@ -789,7 +892,6 @@
       "id": "lock_watch",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:lock\\s+(?:acquire|status|release)|watch|tail)\\b",
       "guardRules": [
         {

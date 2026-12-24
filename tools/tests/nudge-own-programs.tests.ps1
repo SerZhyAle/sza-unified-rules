@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast tests for hooks/nudge-own-programs.ps1 covering FileDO 1.1 step kinds across Claude Code and Antigravity payloads.
@@ -44,8 +44,9 @@ $customFamiliesJson = @{
 } | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText($customFamilies, $customFamiliesJson, [System.Text.UTF8Encoding]::new($false))
 $missingFamilies = Join-Path ([IO.Path]::GetTempPath()) ('sza-families-missing-' + [guid]::NewGuid().ToString('N'))
-# Stand-in for User scope (SZA_USER_ENV_FILE): absent by default, so the machine's own switches never leak in.
+# Stand-in for User scope (SZA_USER_ENV_FILE) and MCP user config (SZA_MCP_CONFIG_FILE): absent by default, so host config never leaks in.
 $noUserScope = Join-Path ([IO.Path]::GetTempPath()) ('sza-userscope-missing-' + [guid]::NewGuid().ToString('N'))
+$noMcpConfig = Join-Path ([IO.Path]::GetTempPath()) ('sza-mcpconfig-missing-' + [guid]::NewGuid().ToString('N'))
 
 # Isolated temp dirs for per-project pilot switch and PATH-absent filedo checks.
 $tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ('sza-nudge-guard-' + [guid]::NewGuid().ToString('N'))
@@ -56,9 +57,14 @@ $pilotOptInSub = Join-Path $pilotOptInDir 'sub'
 $pilotOnlyDir = Join-Path $tmpRoot 'pilot-only'
 $pilotBadTypeDir = Join-Path $tmpRoot 'pilot-badtype'
 $otherDir = Join-Path $tmpRoot 'other'
+$mcpRepoDir = Join-Path $tmpRoot 'mcp-repo'
+$mcpRepoSub = Join-Path $mcpRepoDir 'sub'
+$mcpProjDir = Join-Path $tmpRoot 'mcp-proj'
+$mcpProjSub = Join-Path $mcpProjDir 'sub'
+$mcpProjSib = Join-Path $tmpRoot 'mcp-proj-sib'
 $fakeBinWith = Join-Path $tmpRoot 'bin-with'
 $fakeBinEmpty = Join-Path $tmpRoot 'bin-empty'
-foreach ($d in @($pilotSub, $pilotOptInSub, $pilotOnlyDir, $pilotBadTypeDir, $otherDir, $fakeBinWith, $fakeBinEmpty)) {
+foreach ($d in @($pilotSub, $pilotOptInSub, $pilotOnlyDir, $pilotBadTypeDir, $otherDir, $mcpRepoSub, $mcpProjSub, $mcpProjSib, $fakeBinWith, $fakeBinEmpty)) {
     [void][IO.Directory]::CreateDirectory($d)
 }
 [IO.File]::WriteAllText((Join-Path $pilotDir '.sza-profile.json'), '{"version":"1","ownProgramsGuard":true}', [System.Text.UTF8Encoding]::new($false))
@@ -66,7 +72,22 @@ foreach ($d in @($pilotSub, $pilotOptInSub, $pilotOnlyDir, $pilotBadTypeDir, $ot
 [IO.File]::WriteAllText((Join-Path $pilotOnlyDir '.sza-profile.json'), '{"version":"1","ownProgramsGuardPilot":true}', [System.Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $pilotBadTypeDir '.sza-profile.json'), '{"version":"1","ownProgramsGuard":true,"ownProgramsGuardPilot":"true"}', [System.Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $otherDir '.sza-profile.json'), '{"version":"1"}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $mcpRepoDir '.sza-profile.json'), '{"version":"1","ownProgramsGuard":true,"ownProgramsGuardPilot":true}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $mcpRepoDir '.mcp.json'), '{"mcpServers":{"filedo":{"command":"filedo","args":["mcp"]}}}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $mcpProjDir '.sza-profile.json'), '{"version":"1","ownProgramsGuard":true,"ownProgramsGuardPilot":true}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $mcpProjSib '.sza-profile.json'), '{"version":"1","ownProgramsGuard":true,"ownProgramsGuardPilot":true}', [System.Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $fakeBinWith 'filedo.exe'), '', [System.Text.UTF8Encoding]::new($false))
+$mcpUserWith = Join-Path $tmpRoot 'mcp-user-with.json'
+$mcpUserOther = Join-Path $tmpRoot 'mcp-user-other.json'
+$mcpUserNull = Join-Path $tmpRoot 'mcp-user-null.json'
+$mcpUserBad = Join-Path $tmpRoot 'mcp-user-bad.json'
+$mcpUserProj = Join-Path $tmpRoot 'mcp-user-proj.json'
+$mcpProjKey = $mcpProjDir.Replace('\', '/')
+[IO.File]::WriteAllText($mcpUserWith, '{"mcpServers":{"filedo":{"command":"filedo","args":["mcp"]}}}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($mcpUserOther, '{"mcpServers":{"other":{"command":"other"}}}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($mcpUserNull, '{"mcpServers":{"filedo":null}}', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($mcpUserBad, '{not valid json', [System.Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($mcpUserProj, ('{"projects":{"P:/CaseDup":{},"p:/CaseDup":{},"' + $mcpProjKey + '":{"mcpServers":{"filedo":{"command":"filedo","args":["mcp"]}}}}}'), [System.Text.UTF8Encoding]::new($false))
 
 # Custom families table covering pilot-stage family, rule-level pilot override, enforced override, and unknown stage.
 $pilotFamilies = Join-Path $tmpRoot 'pilot-families.json'
@@ -287,6 +308,67 @@ $cases = @(
     @{ name = 'guard wmic process refuses';   json = (Claude-Payload 'wmic process get name,commandline');                                expectExit = 2; contain = 'filedo query processes';                 guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'guard advisory cp stays warn'; json = (Claude-Payload 'cp -r src dst');                                                    expectWarn = $true; contain = 'filedo copy';                          guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'guard gci plain stays warn';   json = (Claude-CwdPayload 'Get-ChildItem src' $otherDir 'PowerShell');                       expectWarn = $true; contain = 'filedo list';                          guard = '1'; pathOverride = $fakeBinWith }
+    # Pilot-stage plain one-folder ls / gci (CANONR-0863).
+    @{ name = '0863 refuses ls'; json = (Claude-CwdPayload 'ls' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses ls dir'; json = (Claude-CwdPayload 'ls src' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses ls -la dir'; json = (Claude-CwdPayload 'ls -la src/' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses ls -1 -a quoted'; json = (Claude-CwdPayload 'ls -1 -a "C:\my dir"' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses ls .claude'; json = (Claude-CwdPayload 'ls .claude' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses ls after cd'; json = (Claude-CwdPayload 'cd src && ls' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses pwsh -c ls'; json = (Claude-CwdPayload 'pwsh -NoProfile -Command "ls src"' $pilotOptInDir 'Bash'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses gci'; json = (Claude-CwdPayload 'gci' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses gci dir'; json = (Claude-CwdPayload 'Get-ChildItem src' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses gci -LiteralPath'; json = (Claude-CwdPayload 'Get-ChildItem -LiteralPath "C:\my dir"' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses gci -File'; json = (Claude-CwdPayload 'Get-ChildItem src -File' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type file --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 refuses gci -Dir -Path'; json = (Claude-CwdPayload 'gci -Dir -Path src' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo list <dir> --depth 1 --type dir --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ssh SZAMEDIA ls C:/x'; json = (Claude-CwdPayload 'ssh SZAMEDIA ls C:/x' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows adb shell ls /sdcard'; json = (Claude-CwdPayload 'adb shell ls /sdcard' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows adb shell ''cd /sdcard && ls'''; json = (Claude-CwdPayload 'adb shell ''cd /sdcard && ls''' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows wsb exec --id 1 -c ls'; json = (Claude-CwdPayload 'wsb exec --id 1 -c ls' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows pwsh -File tools/windows-stage.ps1 run -Command "gci C:/x"'; json = (Claude-CwdPayload 'pwsh -File tools/windows-stage.ps1 run -Command "gci C:/x"' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows fms-agent run SZAMEDIA ls'; json = (Claude-CwdPayload 'fms-agent run SZAMEDIA ls' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls | head -5'; json = (Claude-CwdPayload 'ls | head -5' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci src | Select-Object Name'; json = (Claude-CwdPayload 'gci src | Select-Object Name' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci src | Where-Object Length'; json = (Claude-CwdPayload 'gci src | Where-Object Length' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci src | ForEach-Object Name'; json = (Claude-CwdPayload 'gci src | ForEach-Object Name' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci src | Sort-Object Name'; json = (Claude-CwdPayload 'gci src | Sort-Object Name' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci | Select-String x'; json = (Claude-CwdPayload 'gci | Select-String x' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls > out.txt'; json = (Claude-CwdPayload 'ls > out.txt' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls 2>/dev/null'; json = (Claude-CwdPayload 'ls 2>/dev/null' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows for f in $(ls src); do echo $f; done'; json = (Claude-CwdPayload 'for f in $(ls src); do echo $f; done' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Env:'; json = (Claude-CwdPayload 'gci Env:' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci HKLM:\SOFTWARE'; json = (Claude-CwdPayload 'gci HKLM:\SOFTWARE' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci HKCU:\Software'; json = (Claude-CwdPayload 'gci HKCU:\Software' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Cert:\'; json = (Claude-CwdPayload 'gci Cert:\' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Alias:'; json = (Claude-CwdPayload 'gci Alias:' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Function:'; json = (Claude-CwdPayload 'gci Function:' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Variable:'; json = (Claude-CwdPayload 'gci Variable:' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci WSMan:'; json = (Claude-CwdPayload 'gci WSMan:' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Registry::HKEY_USERS'; json = (Claude-CwdPayload 'gci Registry::HKEY_USERS' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci Environment::'; json = (Claude-CwdPayload 'gci Environment::' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls *.ps1'; json = (Claude-CwdPayload 'ls *.ps1' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci src/*'; json = (Claude-CwdPayload 'gci src/*' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls a b'; json = (Claude-CwdPayload 'ls a b' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci a,b'; json = (Claude-CwdPayload 'gci a,b' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls -R src'; json = (Claude-CwdPayload 'ls -R src' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls -lt'; json = (Claude-CwdPayload 'ls -lt' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls -lS'; json = (Claude-CwdPayload 'ls -lS' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls -d src'; json = (Claude-CwdPayload 'ls -d src' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci -Depth 1'; json = (Claude-CwdPayload 'gci -Depth 1' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci -Exclude x'; json = (Claude-CwdPayload 'gci -Exclude x' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci -Attributes Hidden'; json = (Claude-CwdPayload 'gci -Attributes Hidden' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci -Force'; json = (Claude-CwdPayload 'gci -Force' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci -Hidden'; json = (Claude-CwdPayload 'gci -Hidden' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows gci -Name'; json = (Claude-CwdPayload 'gci -Name' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls notes.txt'; json = (Claude-CwdPayload 'ls notes.txt' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls "C:\tmp\bad."'; json = (Claude-CwdPayload 'ls "C:\tmp\bad."' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls "C:\tmp\bad "'; json = (Claude-CwdPayload 'ls "C:\tmp\bad "' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls /proc'; json = (Claude-CwdPayload 'ls /proc' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls $HOME'; json = (Claude-CwdPayload 'ls $HOME' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows git ls-files'; json = (Claude-CwdPayload 'git ls-files' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 allows ls filedo absent'; json = (Claude-CwdPayload 'ls' $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinEmpty }
+    @{ name = '0863 ls non-pilot only warns'; json = (Claude-CwdPayload 'ls src' $otherDir); expectExit = 0; expectWarn = $true; contain = 'filedo list'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0863 names MCP list first'; json = (Claude-CwdPayload 'ls src' $pilotOptInDir); expectExit = 2; contain = 'filedo MCP list(path=<dir>, depth=1, type="all")'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'guard agy deny payload';       json = (Agy-CwdPayload 'du -sh .' $otherDir);                                               expectAgyDeny = $true; contain = 'filedo sizes <dir> --json';       guard = '1'; pathOverride = $fakeBinWith; agy = $true }
     # Proven-unequal and non-FileDO steps never refuse (exit 0).
     @{ name = 'guard allows trailing dot';    json = (Claude-CwdPayload 'Get-ChildItem "C:\tmp\bad." -Recurse' $pilotDir 'PowerShell');  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
@@ -328,7 +410,11 @@ $cases = @(
     @{ name = 'SZA_OWN_PROGRAMS_GUARD=on';    json = (Claude-CwdPayload 'du -sh .' $otherDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = 'on'; pathOverride = $fakeBinWith }
     @{ name = 'SZA_OWN_PROGRAMS_GUARD=true';  json = (Claude-CwdPayload 'du -sh .' $otherDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = 'true'; pathOverride = $fakeBinWith }
     @{ name = 'SZA_NO_OWN_PROGRAMS_GUARD=1';  json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectWarn = $true; contain = 'filedo sizes'; noGuard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'inline fallback env allows';   json = (Claude-CwdPayload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .' $pilotDir);                 expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
+    @{ name = 'inline fallback env allows';   json = (Claude-CwdPayload 'SZA_OWN_PROGRAMS_FALLBACK=refused du -sh .' $pilotDir);           expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
+    @{ name = 'bare inline marker refused';   json = (Claude-CwdPayload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .' $pilotDir);                 expectExit = 2; contain = 'no-command|refused|not-running'; pathOverride = $fakeBinWith }
+    @{ name = 'bare comment marker refused';  json = (Claude-CwdPayload 'du -sh . # filedo:' $pilotDir);                                   expectExit = 2; contain = 'a bare marker is refused'; pathOverride = $fakeBinWith }
+    @{ name = 'no-command comment allows';    json = (Claude-CwdPayload 'du -sh . # filedo: no-command' $pilotDir);                        expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
+    @{ name = 'not-running comment allows';   json = (Claude-CwdPayload 'du -sh . # filedo: not-running' $pilotDir);                       expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
     @{ name = 'SZA_HOOKS_OFF=1 disables all'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 0; expectWarn = $false; hooksOff = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nudge off keeps active guard'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; envOff = '1'; pathOverride = $fakeBinWith }
     # User-scope fallback of the two guard switches (CANONR-0842).
@@ -574,11 +660,76 @@ $cases = @(
     @{ name = 'tx pass perl regex capture';   json = (Claude-CwdPayload 'perl -pi -e ''s/(foo)/[$1]/g'' f.txt' $pilotOptInDir);            expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass perl backslash rep';   json = (Claude-CwdPayload "perl -pi -e 's/foo/a\\nb/g' f.txt" $pilotOptInDir);              expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass perl -lpi flag';       json = (Claude-CwdPayload "perl -lpi -e 's/foo/bar/g' f.txt" $pilotOptInDir);               expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'tx pass python write_text';    json = (Claude-CwdPayload "python -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'tx pass pwsh Set-Content';     json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'a','b' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'tx pass pwsh WriteAllText';    json = (Claude-CwdPayload "File::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'tx pass pwsh IO.File WriteAll'; json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'tx pass pwsh Sys.IO WriteAll'; json = (Claude-CwdPayload "[System.IO.File]::WriteAllText('f.txt', [System.IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
+    # Read-replace-write pilot rules (CANONR-0864): refuse proven-equal single-command PS/Python scripts in pilot only.
+    @{ name = '0864 pilot py write_text';     json = (Claude-CwdPayload "python -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot pwsh Set-Content';  json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'a','b' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --regex --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot pwsh WriteAllText'; json = (Claude-CwdPayload "File::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot pwsh IO.File WA';   json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot pwsh Sys.IO WA';    json = (Claude-CwdPayload "[System.IO.File]::WriteAllText('f.txt', [System.IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot ps -Raw .Replace';  json = (Claude-CwdPayload "(Get-Content -Raw f.txt).Replace('foo','bar') | Set-Content f.txt -NoNewline" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot ps multi-clause';   json = (Claude-CwdPayload "`$t = [IO.File]::ReadAllText('f.txt'); [IO.File]::WriteAllText('f.txt', `$t.Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot ps -creplace lit';  json = (Claude-CwdPayload "(Get-Content f.txt) -creplace 'foo','bar' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot ps gc alias';       json = (Claude-CwdPayload "(gc -LiteralPath 'f.txt' -Raw) -replace 'Привет','Пока' | Set-Content -LiteralPath 'f.txt'" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --regex --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot ps WA -replace';    json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', ([IO.File]::ReadAllText('f.txt') -replace 'foo','bar'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --regex --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot ps str select';     json = (Claude-CwdPayload "(Get-Content f.txt -Raw).Replace('select','choose') | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot pwsh -c unwrap';    json = (Claude-CwdPayload 'pwsh -NoProfile -Command "[IO.File]::WriteAllText(''f.txt'', [IO.File]::ReadAllText(''f.txt'').Replace(''a'',''b''))"' $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot py open .replace';  json = (Claude-CwdPayload "python -c `"open('f.txt','w').write(open('f.txt').read().replace('a','b'))`"" $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot py3 with open';     json = (Claude-CwdPayload "python3 -c `"with open('f.txt') as f: s=f.read(); with open('f.txt','w') as f: f.write(s.replace('a','b'))`"" $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot py -3 re.sub lit';  json = (Claude-CwdPayload "py -3 -c `"import re; p='f.txt'; open(p,'w').write(re.sub('foo','bar',open(p).read()))`"" $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot py cyrillic quote'; json = (Claude-CwdPayload 'python -c "from pathlib import Path; p=Path(''f.txt''); p.write_text(p.read_text(encoding=''utf-8'').replace(''Привет \"мир\"'', \"Пока ''мир''\"))"' $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot py str for word';   json = (Claude-CwdPayload "python -c `"p='f.txt'; open(p,'w').write(open(p).read().replace('waiting for x','done'))`"" $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot py esc quotes';     json = (Claude-CwdPayload 'python -c "p=\"f.txt\"; open(p,\"w\").write(open(p).read().replace(\"a\",\"b\"))"' $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 pilot agy deny py';       json = (Agy-CwdPayload "python -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectAgyDeny = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = '0864 pilot agy deny ps';       json = (Agy-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir); expectAgyDeny = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = '0864 non-pilot ps warns';      json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 non-pilot py warns';      json = (Claude-CwdPayload "python -c `"p.write_text(p.read_text().replace('a','b'))`"" $otherDir); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 mcp ps literal first';    json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'quotes and Cyrillic without temporary files'; orderBefore = @('filedo MCP replace_text(', 'filedo replace-text <file>..'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 mcp ps -replace regex';   json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'foo','bar' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'regex=true'; orderBefore = @('filedo MCP replace_text(', 'filedo replace-text <file>..'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 mcp py re.sub first';     json = (Claude-CwdPayload "python -c `"import re; p='f.txt'; open(p,'w').write(re.sub('foo','bar',open(p).read()))`"" $pilotOptInDir); expectExit = 2; contain = 'quotes and Cyrillic without temporary files'; orderBefore = @('filedo MCP replace_text(', 'filedo replace-text <file>..'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    # False-stop probes that MUST pass (exit 0) in pilot mode.
+    @{ name = '0864 allows ssh remote';       json = (Claude-CwdPayload 'ssh STAGING "python3 -c \"p=open(''f'').read(); open(''f'',''w'').write(p.replace(''a'',''b''))\""' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows adb shell';        json = (Claude-CwdPayload 'adb shell "python3 -c \"p=open(''f'').read(); open(''f'',''w'').write(p.replace(''a'',''b''))\""' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows wsb exec';         json = (Claude-CwdPayload 'wsb exec --command "(Get-Content f.txt) -replace ''a'',''b'' | Set-Content f.txt"' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows stage -Command';   json = (Claude-CwdPayload 'pwsh -File tools/harness/devices/windows-stage.ps1 run -Command "(Get-Content f.txt) -replace ''a'',''b'' | Set-Content f.txt"' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows fms-agent run';    json = (Claude-CwdPayload 'fms-agent run SZAMEDIA "device exec" --args "{\"command\":\"python -c ''open(f,w).write(open(f).read().replace(a,b))''\"}"' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows filedo absent';    json = (Claude-CwdPayload "python -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinEmpty }
+    @{ name = '0864 allows fallback cmt';     json = (Claude-CwdPayload "python -c `"p.write_text(p.read_text().replace('a','b'))`" # filedo: refused zero matches" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows GUARD=0 off';      json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '0'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps stdout only';   json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'a','b'" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps pipe select';   json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'a','b' | Select-Object -First 5" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps diff output';   json = (Claude-CwdPayload "(Get-Content in.txt) -replace 'a','b' | Set-Content out.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps WA diff out';   json = (Claude-CwdPayload "[IO.File]::WriteAllText('out.txt', [IO.File]::ReadAllText('in.txt').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps Where-Object';  json = (Claude-CwdPayload "(Get-Content f.txt | Where-Object { `$_ -ne '' }) -replace 'a','b' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps ForEach-Obj';   json = (Claude-CwdPayload "Get-Content f.txt | ForEach-Object { `$_ -replace 'a','b' } | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps regex dot';     json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'a.*b','x' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps backref';       json = (Claude-CwdPayload "(Get-Content f.txt) -replace '(foo)','[`$1]' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps callback';      json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'foo', { `$_.Value.ToUpper() } | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps 3arg Replace';  json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b',[StringComparison]::OrdinalIgnoreCase))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps WA 3arg enc';   json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt').Replace('a','b'), [Text.Encoding]::Unicode)" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps RA 2arg enc';   json = (Claude-CwdPayload "[IO.File]::WriteAllText('f.txt', [IO.File]::ReadAllText('f.txt', [Text.Encoding]::UTF8).Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps -Encoding';     json = (Claude-CwdPayload "(Get-Content f.txt) -replace 'a','b' | Set-Content f.txt -Encoding Unicode" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps -TotalCount';   json = (Claude-CwdPayload "(Get-Content f.txt -TotalCount 5) -replace 'a','b' | Set-Content f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps Env: drive';    json = (Claude-CwdPayload "(Get-Content Env:FOO) -replace 'a','b' | Set-Content Env:FOO" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps HKCU: drive';   json = (Claude-CwdPayload "(Get-Content HKCU:\Software\Demo) -replace 'a','b' | Set-Content HKCU:\Software\Demo" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps TestDrive:';    json = (Claude-CwdPayload "(Get-Content TestDrive:\f.txt) -replace 'a','b' | Set-Content TestDrive:\f.txt" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps trailing dot';  json = (Claude-CwdPayload "[IO.File]::WriteAllText('C:\tmp\bad.', [IO.File]::ReadAllText('C:\tmp\bad.').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows ps trail space';   json = (Claude-CwdPayload "[IO.File]::WriteAllText('C:\tmp\bad ', [IO.File]::ReadAllText('C:\tmp\bad ').Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py stdout print';  json = (Claude-CwdPayload "python -c `"print(open('f.txt').read().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py diff output';   json = (Claude-CwdPayload "python -c `"from pathlib import Path; Path('out.txt').write_text(Path('in.txt').read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py derived path';  json = (Claude-CwdPayload "python -c `"p='f.txt'; open(p+'.bak','w').write(open(p).read().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py replace cnt';   json = (Claude-CwdPayload "python -c `"open('f.txt','w').write(open('f.txt').read().replace('a','b',1))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py re.sub regex';  json = (Claude-CwdPayload "python -c `"import re; p='f.txt'; open(p,'w').write(re.sub(r'a\db','x',open(p).read()))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py re.sub bkref';  json = (Claude-CwdPayload "python -c `"import re; p='f.txt'; open(p,'w').write(re.sub(r'(foo)',r'[\1]',open(p).read()))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py re.sub flags';  json = (Claude-CwdPayload "python -c `"import re; p='f.txt'; open(p,'w').write(re.sub('foo','bar',open(p).read(),flags=re.I))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py re.sub count';  json = (Claude-CwdPayload "python -c `"import re; p='f.txt'; open(p,'w').write(re.sub('foo','bar',open(p).read(),count=1))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py re.sub lambda'; json = (Claude-CwdPayload "python -c `"import re; p='f.txt'; open(p,'w').write(re.sub('foo',lambda m: m.group(0).upper(),open(p).read()))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py append mode';   json = (Claude-CwdPayload "python -c `"open('f.txt','a').write(open('f.txt').read().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py binary mode';   json = (Claude-CwdPayload "python -c `"open('f.txt','wb').write(open('f.txt','rb').read().replace(b'a',b'b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py cp1251 enc';    json = (Claude-CwdPayload "python -c `"p='f.txt'; open(p,'w',encoding='cp1251').write(open(p,encoding='cp1251').read().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py newline arg';   json = (Claude-CwdPayload "python -c `"p='f.txt'; open(p,'w',newline='\n').write(open(p).read().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py loop';          json = (Claude-CwdPayload "python -c `"for p in ['a','b']: open(p,'w').write(open(p).read().replace('x','y'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py script -c';     json = (Claude-CwdPayload "python script.py -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0864 allows py trailing dot';  json = (Claude-CwdPayload "python -c `"p=r'C:\tmp\bad.'; open(p,'w').write(open(p).read().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass trailing dot file';    json = (Claude-CwdPayload 'sed -i ''s/foo/bar/g'' "C:\tmp\bad."' $pilotOptInDir);            expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass trailing space file';  json = (Claude-CwdPayload 'perl -pi -e ''s/foo/bar/g'' "C:\tmp\bad "' $pilotOptInDir);       expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass stage -Command';       json = (Claude-CwdPayload 'pwsh -NoProfile -File tools/harness/devices/windows-stage.ps1 run -Command "sed -i ''s/a/b/g'' f.txt"' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
@@ -599,7 +750,7 @@ $cases = @(
     @{ name = 'ch pilot Get-FileHash MD5 r';  json = (Claude-CwdPayload 'Get-FileHash -Algorithm MD5 a.txt' $pilotOptInDir 'PowerShell');  expectExit = 2; contain = 'filedo hash <path> --algo md5 --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ch pilot certutil SHA256';     json = (Claude-CwdPayload 'certutil -hashfile a.txt SHA256' $pilotOptInDir);                 expectExit = 2; contain = 'filedo hash <path> --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ch pilot certutil default';    json = (Claude-CwdPayload 'certutil -hashfile a.txt' $pilotOptInDir);                        expectExit = 2; contain = 'filedo hash <path> --algo sha1 --json'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'ch non-pilot sha256sum warns'; json = (Claude-CwdPayload 'sha256sum a.txt' $pilotDir);                                      expectExit = 0; expectWarn = $true; contain = 'filedo hash'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'ch non-pilot sha256sum ref';   json = (Claude-CwdPayload 'sha256sum a.txt' $pilotDir);                                      expectExit = 2; expectWarn = $true; contain = 'filedo hash'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ch pass pipe sha256sum';       json = (Claude-CwdPayload "printf 'hi' | sha256sum" $pilotOptInDir);                         expectExit = 0; expectWarn = $true; contain = 'filedo hash'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ch pass pipe md5sum file';     json = (Claude-CwdPayload 'cat a.txt | md5sum a.txt' $pilotOptInDir);                        expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ch pass sha256sum stdin -';    json = (Claude-CwdPayload 'sha256sum -' $pilotOptInDir);                                     expectExit = 0; expectWarn = $true; contain = 'filedo hash'; guard = '1'; pathOverride = $fakeBinWith }
@@ -617,7 +768,7 @@ $cases = @(
     @{ name = 'wp pilot Start-Sleep -Sec';    json = (Claude-CwdPayload 'Start-Sleep -Seconds 2' $pilotOptInDir 'PowerShell');             expectExit = 2; contain = 'filedo wait --for <dur> --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'wp pilot Start-Sleep -Ms';     json = (Claude-CwdPayload 'Start-Sleep -Milliseconds 200' $pilotOptInDir 'PowerShell');      expectExit = 2; contain = 'filedo wait --for <dur> --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'wp pilot Start-Sleep pos';     json = (Claude-CwdPayload 'Start-Sleep 1' $pilotOptInDir 'PowerShell');                      expectExit = 2; contain = 'filedo wait --for <dur> --json'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'wp non-pilot sleep warns';     json = (Claude-CwdPayload 'sleep 2' $pilotDir);                                              expectExit = 0; expectWarn = $true; contain = 'filedo wait'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'wp non-pilot sleep ref';       json = (Claude-CwdPayload 'sleep 2' $pilotDir);                                              expectExit = 2; expectWarn = $true; contain = 'filedo wait'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'wp pass sleep 0';              json = (Claude-CwdPayload 'sleep 0' $pilotOptInDir);                                         expectExit = 0; expectWarn = $true; contain = 'filedo wait'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'wp pass sleep 0s';             json = (Claude-CwdPayload 'sleep 0s' $pilotOptInDir);                                        expectExit = 0; expectWarn = $true; contain = 'filedo wait'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'wp pass sleep infinity';       json = (Claude-CwdPayload 'sleep infinity' $pilotOptInDir);                                  expectExit = 0; expectWarn = $true; contain = 'filedo wait'; guard = '1'; pathOverride = $fakeBinWith }
@@ -627,7 +778,7 @@ $cases = @(
     # data_ops pilot rules (CANONR-0854)
     @{ name = 'do pilot Add-Content jsonl';   json = (Claude-CwdPayload "Add-Content log.jsonl '{`"id`":2}'" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = "filedo data append <file.jsonl> --record '<json>' --json"; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'do pilot ac -LiteralPath';     json = (Claude-CwdPayload "ac -LiteralPath a.jsonl -Value '{`"k`":`"v`"}'" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = "filedo data append <file.jsonl> --record '<json>' --json"; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'do non-pilot ac warns';        json = (Claude-CwdPayload "Add-Content log.jsonl '{`"id`":2}'" $pilotDir 'PowerShell');      expectExit = 0; expectWarn = $true; contain = 'filedo data'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'do non-pilot ac ref';          json = (Claude-CwdPayload "Add-Content log.jsonl '{`"id`":2}'" $pilotDir 'PowerShell');      expectExit = 2; expectWarn = $true; contain = 'filedo data'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'do pass Add-Content raw text'; json = (Claude-CwdPayload "Add-Content log.jsonl 'not-json'" $pilotOptInDir 'PowerShell');   expectExit = 0; expectWarn = $true; contain = 'filedo data'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'do pass Add-Content var';      json = (Claude-CwdPayload 'Add-Content log.jsonl $row' $pilotOptInDir 'PowerShell');         expectExit = 0; expectWarn = $true; contain = 'filedo data'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'do pass Add-Content Encoding'; json = (Claude-CwdPayload "Add-Content log.jsonl '{`"id`":2}' -Encoding UTF8" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo data'; guard = '1'; pathOverride = $fakeBinWith }
@@ -644,7 +795,7 @@ $cases = @(
     @{ name = 'fm pilot mklink file sym';     json = (Claude-CwdPayload 'mklink slink.txt a.txt' $pilotOptInDir);                          expectExit = 2; contain = 'filedo link <new-link> <target> --symlink --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'fm pilot New-Item Junction';   json = (Claude-CwdPayload 'New-Item -ItemType Junction -Path j1 -Target t1' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo link <new-link> <target> --junction --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'fm pilot ni SymbolicLink';     json = (Claude-CwdPayload 'ni -ItemType SymbolicLink -Path s1 -Value t1' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo link <new-link> <target> --symlink --json'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'fm non-pilot Unblock warns';   json = (Claude-CwdPayload 'Unblock-File app.zip' $pilotDir 'PowerShell');                    expectExit = 0; expectWarn = $true; contain = 'filedo unblock'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'fm non-pilot Unblock ref';     json = (Claude-CwdPayload 'Unblock-File app.zip' $pilotDir 'PowerShell');                    expectExit = 2; expectWarn = $true; contain = 'filedo unblock'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'fm pass Unblock glob';         json = (Claude-CwdPayload 'Unblock-File *.zip' $pilotOptInDir 'PowerShell');                 expectExit = 0; expectWarn = $true; contain = 'filedo unblock'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'fm pass Unblock pipe';         json = (Claude-CwdPayload 'Get-ChildItem *.zip | Unblock-File' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'filedo unblock|link|prune'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'fm pass mklink /h hardlink';   json = (Claude-CwdPayload 'mklink /h hl.txt a.txt' $pilotOptInDir);                          expectExit = 0; expectWarn = $true; contain = 'filedo unblock|link|prune'; guard = '1'; pathOverride = $fakeBinWith }
@@ -660,7 +811,7 @@ $cases = @(
     @{ name = 'nf pilot curl --location';     json = (Claude-CwdPayload 'curl --location --output "out file.bin" https://example.com/a.bin' $pilotOptInDir); expectExit = 2; contain = 'filedo fetch get <url> <dst> --replace --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nf pilot iwr -OutFile';        json = (Claude-CwdPayload 'Invoke-WebRequest -Uri http://127.0.0.1:8080/ok -OutFile dl.txt' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo fetch get <url> <dst> --replace --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nf pilot agy deny netstat';    json = (Agy-CwdPayload 'netstat -ano' $pilotOptInDir);                                       expectAgyDeny = $true; contain = 'filedo query ports --json'; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
-    @{ name = 'nf non-pilot netstat warns';   json = (Claude-CwdPayload 'netstat -ano' $pilotDir);                                         expectExit = 0; expectWarn = $true; contain = 'filedo query ports'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'nf non-pilot netstat ref';     json = (Claude-CwdPayload 'netstat -ano' $pilotDir);                                         expectExit = 2; expectWarn = $true; contain = 'filedo query ports'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nf pass curl no -L';           json = (Claude-CwdPayload 'curl -sS -o dl.txt http://127.0.0.1:8080/ok' $pilotOptInDir);     expectExit = 0; expectWarn = $true; contain = 'filedo fetch'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nf pass curl -L -o -';         json = (Claude-CwdPayload 'curl -sSL -o - http://127.0.0.1:8080/ok' $pilotOptInDir);         expectExit = 0; expectWarn = $true; contain = 'filedo fetch'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nf pass curl -L -H header';    json = (Claude-CwdPayload "curl -sSL -H 'X-Test: 1' -o dl.txt http://127.0.0.1:8080/ok" $pilotOptInDir); expectExit = 0; expectWarn = $true; contain = 'filedo fetch'; guard = '1'; pathOverride = $fakeBinWith }
@@ -690,7 +841,7 @@ $cases = @(
     @{ name = 'ab pilot Expand named';        json = (Claude-CwdPayload 'Expand-Archive -Force -LiteralPath "my a.zip" out' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo archive extract'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ab pilot tar -tzf';            json = (Claude-CwdPayload 'tar -tzf a.tar.gz' $pilotOptInDir);                               expectExit = 2; contain = 'filedo archive list <tar.gz> --json'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ab pilot tar tf tgz';          json = (Claude-CwdPayload 'tar tf a.tgz' $pilotOptInDir);                                    expectExit = 2; contain = 'filedo archive list'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'ab non-pilot tar warns';       json = (Claude-CwdPayload 'tar -tzf a.tar.gz' $pilotDir);                                    expectExit = 0; expectWarn = $true; contain = 'archives/backups'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'ab non-pilot tar ref';         json = (Claude-CwdPayload 'tar -tzf a.tar.gz' $pilotDir);                                    expectExit = 2; expectWarn = $true; contain = 'filedo archive list'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ab pass Expand no -Force';     json = (Claude-CwdPayload 'Expand-Archive a.zip -DestinationPath out' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'archives/backups'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ab pass Compress-Archive';     json = (Claude-CwdPayload 'Compress-Archive -Path src -DestinationPath a.zip' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $true; contain = 'archives/backups'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'ab pass tar -xzf';             json = (Claude-CwdPayload 'tar -xzf a.tar.gz -C out' $pilotOptInDir);                        expectExit = 0; expectWarn = $true; contain = 'archives/backups'; guard = '1'; pathOverride = $fakeBinWith }
@@ -699,6 +850,7 @@ $cases = @(
     @{ name = 'lw pilot tail -n 0 -F';        json = (Claude-CwdPayload 'tail -n 0 -F g.log' $pilotOptInDir);                              expectExit = 2; contain = 'filedo tail <file> --quiet'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'lw pilot gc -Wait -Tail 0';    json = (Claude-CwdPayload 'Get-Content g.log -Wait -Tail 0' $pilotOptInDir 'PowerShell');    expectExit = 2; contain = 'filedo tail <file> --quiet'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'lw pilot gc -Wait';            json = (Claude-CwdPayload 'Get-Content g.log -Wait' $pilotOptInDir 'PowerShell');            expectExit = 2; contain = 'filedo tail <file> --from-start --quiet'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'lw non-pilot tail ref';        json = (Claude-CwdPayload 'tail -n 0 -F g.log' $pilotDir);                                   expectExit = 2; expectWarn = $true; contain = 'filedo tail <file> --quiet'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'lw pass tail -f';              json = (Claude-CwdPayload 'tail -f g.log' $pilotOptInDir);                                   expectExit = 0; expectWarn = $true; contain = 'locks/watch/tail'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'lw pass tail in pipe';         json = (Claude-CwdPayload 'tail -n 0 -F g.log | grep x' $pilotOptInDir);                     expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'lw pass gc -Wait -Tail 5';     json = (Claude-CwdPayload 'Get-Content g.log -Wait -Tail 5' $pilotOptInDir 'PowerShell');    expectExit = 0; expectWarn = $true; contain = 'locks/watch/tail'; guard = '1'; pathOverride = $fakeBinWith }
@@ -708,9 +860,87 @@ $cases = @(
     @{ name = 'pr pass RunAs';                json = (Claude-CwdPayload 'Start-Process pwsh -Verb RunAs -Wait' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'pr pass window program';       json = (Claude-CwdPayload 'Start-Process notepad' $pilotOptInDir 'PowerShell');              expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'pr pass timeout cmd';          json = (Claude-CwdPayload 'timeout 30s make test' $pilotOptInDir);                           expectExit = 0; expectWarn = $true; contain = 'filedo run'; guard = '1'; pathOverride = $fakeBinWith }
+    # MCP-first guard refusal hints (CANONR-0862): MCP function first + CLI second when available; CLI only otherwise.
+    @{ name = 'mcp user du sizes first';      json = (Claude-CwdPayload 'du -sh .' $pilotOptInDir);                                         expectExit = 2; contain = "use 'filedo MCP sizes(path=<dir>)' (or CLI 'filedo sizes <dir> --json')"; orderBefore = @('filedo MCP sizes(path=<dir>)', 'filedo sizes <dir> --json'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user find list first';     json = (Claude-CwdPayload 'find . -maxdepth 1 -type f -name "*.go"' $pilotOptInDir);          expectExit = 2; contain = 'filedo MCP list(path=<dir>, name=[<glob>], depth=1, type="file")'; orderBefore = @('filedo MCP list(', 'filedo list <dir>'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user gci rec first';       json = (Claude-CwdPayload 'Get-ChildItem src -Recurse -File' $pilotOptInDir 'PowerShell');    expectExit = 2; contain = 'filedo MCP list(path=<dir>, type="file")'; orderBefore = @('filedo MCP list(', 'filedo list <dir>'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user dir /s first';        json = (Claude-CwdPayload 'dir /s C:\proj' $pilotOptInDir);                                   expectExit = 2; contain = 'filedo MCP list(path=<dir>, type="all") (or sizes(path=<dir>))'; orderBefore = @('filedo MCP list(', 'filedo list <dir> --type all --json'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user cp cli only';        json = (Claude-CwdPayload 'cp a.txt b.txt' $pilotOptInDir);                                   expectExit = 2; contain = 'filedo copy <src> <dst> replace --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user cp -n cli only';      json = (Claude-CwdPayload 'cp -n a.txt b.txt' $pilotOptInDir);                                expectExit = 2; contain = 'filedo copy <src> <dst> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user mv cli only';        json = (Claude-CwdPayload 'mv a.txt b.txt' $pilotOptInDir);                                   expectExit = 2; contain = 'filedo move <src>.. <dst> --replace --yes --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user Move-Item cli only';     json = (Claude-CwdPayload 'Move-Item a.txt b.txt' $pilotOptInDir 'PowerShell');               expectExit = 2; contain = 'filedo move <src>.. <dst> --yes --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user sha256sum first';     json = (Claude-CwdPayload 'sha256sum a.txt' $pilotOptInDir);                                  expectExit = 2; contain = 'filedo MCP checksum(path=<path>)'; orderBefore = @('filedo MCP checksum(', 'filedo hash <path> --json'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user gfh SHA384 first';    json = (Claude-CwdPayload 'Get-FileHash -LiteralPath a.txt -Algorithm SHA384' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo MCP checksum(path=<path>, algo="sha384")'; orderBefore = @('filedo MCP checksum(', 'filedo hash <path> --algo sha384 --json'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user sed lit first';       json = (Claude-CwdPayload "sed -i 's/foo/bar/g' f.txt" $pilotOptInDir);                      expectExit = 2; contain = 'filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:"all"}])'; orderBefore = @('filedo MCP replace_text(', 'filedo replace-text <file>..'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user sed pairs first';     json = (Claude-CwdPayload "sed -i -e 's/a/X/g' -e 's/c/Z/g' f.txt" $pilotOptInDir);          expectExit = 2; contain = 'filedo MCP replace_text(paths=[<file>..], pairs=[{old,new,expect},..])'; orderBefore = @('filedo MCP replace_text(', 'filedo replace-text <file>.. --pairs'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user perl first';          json = (Claude-CwdPayload "perl -pi -e 's/foo/bar/g' f.txt" $pilotOptInDir);                expectExit = 2; contain = 'filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:"all"}])'; orderBefore = @('filedo MCP replace_text(', 'filedo replace-text <file>..'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp user Win32_Process first'; json = (Claude-CwdPayload 'Get-CimInstance Win32_Process' $pilotOptInDir 'PowerShell');      expectExit = 2; contain = 'filedo MCP processes(name=[<exe>], pid=[<N>], details=true)'; orderBefore = @('filedo MCP processes(', 'filedo query processes'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp proj + case-dup keys';     json = (Claude-CwdPayload 'du -sh .' $mcpProjSub);                                            expectExit = 2; contain = 'filedo MCP sizes(path=<dir>)'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $mcpUserProj; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp proj sibling no match';    json = (Claude-CwdPayload 'du -sh .' $mcpProjSib);                                            expectExit = 2; contain = 'filedo sizes <dir> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserProj; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp repo .mcp.json parent';    json = (Claude-CwdPayload 'du -sh .' $mcpRepoSub);                                            expectExit = 2; contain = 'filedo MCP sizes(path=<dir>)'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $noMcpConfig; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp trial context on path';    json = (Claude-CwdPayload 'du -sh .' $pilotOptInDir);                                         expectExit = 2; contain = 'filedo MCP sizes(path=<dir>)'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $noMcpConfig; trialContext = '1'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp absent cli only';          json = (Claude-CwdPayload 'du -sh .' $pilotOptInDir);                                         expectExit = 2; contain = 'filedo sizes <dir> --json'; notContain = 'filedo MCP'; mcpConfig = $noMcpConfig; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp other server cli only';    json = (Claude-CwdPayload 'du -sh .' $pilotOptInDir);                                         expectExit = 2; contain = 'filedo sizes <dir> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserOther; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp null entry cli only';      json = (Claude-CwdPayload 'du -sh .' $pilotOptInDir);                                         expectExit = 2; contain = 'filedo sizes <dir> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserNull; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp bad json fails soft';      json = (Claude-CwdPayload 'du -sh .' $pilotOptInDir);                                         expectExit = 2; contain = 'filedo sizes <dir> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserBad; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp agy user cfg first';       json = (Agy-CwdPayload 'du -sh .' $pilotOptInDir);                                            expectAgyDeny = $true; contain = 'filedo MCP sizes(path=<dir>)'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = 'mcp agy repo .mcp.json';       json = (Agy-CwdPayload 'du -sh .' $mcpRepoSub);                                               expectAgyDeny = $true; contain = 'filedo MCP sizes(path=<dir>)'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $noMcpConfig; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = 'mcp agy absent ignores trial'; json = (Agy-CwdPayload 'du -sh .' $pilotOptInDir);                                            expectAgyDeny = $true; contain = 'filedo sizes <dir> --json'; notContain = 'filedo MCP'; mcpConfig = $noMcpConfig; trialContext = '1'; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = 'mcp nomap WinEvent cli only';  json = (Claude-CwdPayload 'Get-WinEvent -LogName Application -MaxEvents 10' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo query events --log <name>'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap sleep cli only';     json = (Claude-CwdPayload 'sleep 2' $pilotOptInDir);                                          expectExit = 2; contain = 'filedo wait --for <dur> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap rm perm cli only';   json = (Claude-CwdPayload 'rm a.txt' $pilotOptInDir);                                         expectExit = 2; contain = 'filedo delete <target>.. --permanent --yes --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap xcopy /s cli only';  json = (Claude-CwdPayload 'xcopy /s /i /q C:\src C:\dst' $pilotOptInDir);                     expectExit = 2; contain = 'filedo copy <src> <dst> --no-keep-empty-dirs --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap sed 2d cli only';    json = (Claude-CwdPayload "sed -i '2d' f.txt" $pilotOptInDir);                               expectExit = 2; contain = 'filedo replace-text <file>.. --delete-lines <from>-<to> --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap mv -n cli only';     json = (Claude-CwdPayload 'mv -n a.txt dst/' $pilotOptInDir);                                 expectExit = 2; contain = 'filedo move <src>.. <dst> --on-conflict keep --yes --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap handle cli only';    json = (Claude-CwdPayload 'handle.exe app.log' $pilotOptInDir);                               expectExit = 2; contain = 'filedo holders <file|folder>'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp nomap netstat cli only';   json = (Claude-CwdPayload 'netstat -ano' $pilotOptInDir);                                     expectExit = 2; contain = 'filedo query ports --json'; notContain = 'filedo MCP'; mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'mcp mixed du + WinEvent';      json = (Claude-CwdPayload 'du -sh .; Get-WinEvent -LogName Application -MaxEvents 1' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo query events --log <name>'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $mcpUserWith; guard = '1'; pathOverride = $fakeBinWith }
+    # Clause-scoped usedPrograms (CANONR-0866): unrelated ;/&&/\n clauses still refuse; || and failure if/else fallbacks pass.
+    @{ name = '0866 agy repro filedo; gci';   json = (Agy-CwdPayload 'filedo ls PLAN/ --json 2>$null | Out-Null; Get-ChildItem PLAN/ -Filter "FILEDO-1407*" -Recurse | Select-Object FullName' $pilotOptInDir); expectAgyDeny = $true; contain = 'filedo list <dir> --name <glob> --type all --json'; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = '0866 filedo; echo; WinEvent';  json = (Claude-CwdPayload 'filedo list "C:\ProgramData\FastMediaSorterCompanion" --name "*.log" --type f --json; echo "---"; Get-WinEvent -FilterHashtable @{LogName=''Application''; Id=100}' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo query events --log <name>'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 WinEvent; echo; filedo';  json = (Claude-CwdPayload 'Get-WinEvent -FilterHashtable @{LogName=''Application''; Id=100}; echo "---"; filedo list temp/spec-queue --name "*1234*" --type f --json' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo query events --log <name>'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 filedo && du refuses';    json = (Claude-CwdPayload 'filedo sizes . --json && du -sh .' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 if eq 0 du refuses';      json = (Claude-CwdPayload 'filedo sizes . --json; if ($LASTEXITCODE -eq 0) { du -sh . }' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 after if block refuses';  json = (Claude-CwdPayload 'filedo sizes . --json; if ($LASTEXITCODE -ne 0) { echo fallback }; du -sh .' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 else of ne 0 refuses';    json = (Claude-CwdPayload 'filedo sizes . --json; if ($LASTEXITCODE -ne 0) { echo fallback } else { du -sh . }' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 || then ; du refuses';    json = (Claude-CwdPayload 'filedo sizes . --json || echo fail; du -sh .' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 || brace then ; refuses'; json = (Claude-CwdPayload 'filedo sizes . --json || { echo fail; }; du -sh .' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 bare if ne 0 refuses';    json = (Claude-CwdPayload 'if ($LASTEXITCODE -ne 0) { du -sh . }' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 newline sep refuses';     json = (Claude-CwdPayload "filedo sizes . --json`ndu -sh ." $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 du && filedo refuses';    json = (Claude-CwdPayload 'du -sh . && filedo sizes . --json' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 du || filedo refuses';    json = (Claude-CwdPayload 'du -sh . || filedo sizes . --json' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 echo breaks if chain';    json = (Claude-CwdPayload 'filedo sizes . --json; echo ok; if ($LASTEXITCODE -ne 0) { du -sh . }' $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 dup key covered+raw';     json = (Claude-CwdPayload 'filedo sizes . --json || du -sh .; du -sh other' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 ; pwsh -c du refuses';    json = (Claude-CwdPayload 'filedo sizes . --json; pwsh -NoProfile -Command "du -sh ."' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 pwsh -c filedo; du ref';  json = (Claude-CwdPayload 'pwsh -NoProfile -Command "filedo sizes . --json; du -sh ."' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 cyrflip || du refuses';   json = (Claude-CwdPayload 'cyrflip window list --json || du -sh .' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 filedo; py rrw refuses';  json = (Claude-CwdPayload "filedo list . --json; python -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 2; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 filedo; ps rrw refuses';  json = (Claude-CwdPayload "filedo list . --json; `$t = [IO.File]::ReadAllText('f.txt'); [IO.File]::WriteAllText('f.txt', `$t.Replace('a','b'))" $pilotOptInDir 'PowerShell'); expectExit = 2; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 advisory filedo; cp';     json = (Claude-CwdPayload 'filedo list . --json; cp a.txt b.txt' $otherDir); expectExit = 0; expectWarn = $true; contain = 'filedo copy'; pathOverride = $fakeBinWith }
+    @{ name = '0866 bash after fi refuses';   json = (Claude-CwdPayload 'if ! filedo sizes . --json; then echo fail; fi; du -sh .' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 bash if then ok refuses'; json = (Claude-CwdPayload 'if filedo sizes . --json; then du -sh .; fi' $pilotOptInDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow || brace fallback'; json = (Claude-CwdPayload 'filedo sizes . --json || { echo fail; du -sh .; }' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow chained ||';        json = (Claude-CwdPayload 'filedo sizes . --json || echo fail || du -sh .' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow agy || fallback';   json = (Agy-CwdPayload 'filedo sizes . --json || du -sh .' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith; agy = $true }
+    @{ name = '0866 allow if ne 0';           json = (Claude-CwdPayload 'filedo list src --json; if ($LASTEXITCODE -ne 0) { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow if gt 0';           json = (Claude-CwdPayload 'filedo list src --json; if ($LASTEXITCODE -gt 0) { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow if -not $?';        json = (Claude-CwdPayload 'filedo list src --json; if (-not $?) { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow if !$?';            json = (Claude-CwdPayload 'filedo list src --json; if (!$?) { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow if eq 0 else';      json = (Claude-CwdPayload 'filedo list src --json; if ($LASTEXITCODE -eq 0) { echo ok } else { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow if $? else';        json = (Claude-CwdPayload 'filedo list src --json; if ($?) { echo ok } else { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow $out = filedo if';  json = (Claude-CwdPayload '$out = filedo list src --json; if ($LASTEXITCODE -ne 0) { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow multiline if ne 0'; json = (Claude-CwdPayload "filedo list src --json`nif (`$LASTEXITCODE -ne 0) {`n    Get-ChildItem src -Recurse`n}" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow pipe Out-Null if';  json = (Claude-CwdPayload 'filedo list src --json 2>$null | Out-Null; if ($LASTEXITCODE -ne 0) { Get-ChildItem src -Recurse }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow nested if in fall'; json = (Claude-CwdPayload 'filedo list src --json; if ($LASTEXITCODE -ne 0) { if ($true) { Get-ChildItem src -Recurse } }' $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow bash if ! then';    json = (Claude-CwdPayload 'if ! filedo sizes . --json; then du -sh .; fi' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow bash if else';      json = (Claude-CwdPayload 'if filedo sizes . --json; then echo ok; else du -sh .; fi' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow || pwsh -c du';     json = (Claude-CwdPayload 'filedo sizes . --json || pwsh -NoProfile -Command "du -sh ."' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow if ne 0 ps rrw';    json = (Claude-CwdPayload "filedo replace-text f.txt --old a --new b --json; if (`$LASTEXITCODE -ne 0) { `$t = [IO.File]::ReadAllText('f.txt'); [IO.File]::WriteAllText('f.txt', `$t.Replace('a','b')) }" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 allow || py rrw';         json = (Claude-CwdPayload "filedo replace-text f.txt --old a --new b --json || python -c `"p.write_text(p.read_text().replace('a','b'))`"" $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = '0866 hash Security stays ok';  json = (Claude-CwdPayload "filedo list . --json; Get-WinEvent -FilterHashtable @{ProviderName='x'; LogName='Security'}" $pilotOptInDir 'PowerShell'); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
 )
 
-$envNames = @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT', 'SZA_USER_ENV_FILE', 'PATH')
+$envNames = @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT', 'SZA_USER_ENV_FILE', 'SZA_MCP_CONFIG_FILE', 'SZA_PQ_TRIAL_CONTEXT', 'PATH')
 
 function Invoke-HookInProcess($c) {
     Set-StrictMode -Off
@@ -730,6 +960,8 @@ function Invoke-HookInProcess($c) {
         if ($c.ContainsKey('fallback')) { [Environment]::SetEnvironmentVariable('SZA_OWN_PROGRAMS_FALLBACK', [string]$c.fallback) }
         if ($c.ContainsKey('ticketSource')) { [Environment]::SetEnvironmentVariable('SZA_TICKET_SOURCE', [string]$c.ticketSource) }
         [Environment]::SetEnvironmentVariable('SZA_USER_ENV_FILE', $(if ($c.ContainsKey('userScope')) { [string]$c.userScope } else { $noUserScope }))
+        [Environment]::SetEnvironmentVariable('SZA_MCP_CONFIG_FILE', $(if ($c.ContainsKey('mcpConfig')) { [string]$c.mcpConfig } else { $noMcpConfig }))
+        if ($c.ContainsKey('trialContext')) { [Environment]::SetEnvironmentVariable('SZA_PQ_TRIAL_CONTEXT', [string]$c.trialContext) }
         if ($c.ContainsKey('pathOverride')) { [Environment]::SetEnvironmentVariable('PATH', [string]$c.pathOverride) }
         [Console]::SetIn([IO.StringReader]::new([string]$c.json))
         [Console]::SetOut($stdout)
@@ -758,10 +990,11 @@ foreach ($c in $cases) {
 }
 $procSmoke = @(
     @{ name = 'proc smoke guard exit 2';      json = (Claude-CwdPayload 'du -sh .' $pilotDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; pathOverride = $fakeBinWith }
+    @{ name = 'proc smoke mcp-first exit 2';  json = (Claude-CwdPayload 'du -sh .' $pilotDir); expectExit = 2; contain = 'filedo MCP sizes(path=<dir>)'; orderBefore = @('filedo MCP sizes(', 'filedo sizes <dir> --json'); mcpConfig = $mcpUserWith; pathOverride = $fakeBinWith }
     @{ name = 'proc smoke user-scope guard';  json = (Claude-CwdPayload 'du -sh .' $otherDir); expectExit = 2; contain = 'filedo sizes <dir> --json'; userScope = $userGuardOn; pathOverride = $fakeBinWith }
     @{ name = 'proc smoke allow exit 0';      json = (Claude-CwdPayload 'git status' $pilotDir); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
 )
-$procResults = $procSmoke | ForEach-Object -ThrottleLimit 3 -Parallel {
+$procResults = $procSmoke | ForEach-Object -ThrottleLimit 4 -Parallel {
     $c = $_
     $psi = [Diagnostics.ProcessStartInfo]::new($using:pwshExe)
     $psi.ArgumentList.Add('-NoProfile')
@@ -774,10 +1007,11 @@ $procResults = $procSmoke | ForEach-Object -ThrottleLimit 3 -Parallel {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     $psi.StandardOutputEncoding = $utf8
     $psi.StandardErrorEncoding = $utf8
-    foreach ($k in @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT')) {
+    foreach ($k in @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'SZA_PQ_TRIAL_CONTEXT', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT')) {
         $psi.Environment.Remove($k) | Out-Null
     }
     $psi.Environment['SZA_USER_ENV_FILE'] = if ($c.ContainsKey('userScope')) { [string]$c.userScope } else { [string]$using:noUserScope }
+    $psi.Environment['SZA_MCP_CONFIG_FILE'] = if ($c.ContainsKey('mcpConfig')) { [string]$c.mcpConfig } else { [string]$using:noMcpConfig }
     if ($c.ContainsKey('pathOverride')) { $psi.Environment['PATH'] = [string]$c.pathOverride }
 
     $proc = [Diagnostics.Process]::Start($psi)
@@ -813,10 +1047,30 @@ foreach ($r in $results) {
         if ($r.stderr -notmatch [regex]::Escape($c.contain)) {
             $err = "expected stderr containing '$($c.contain)' | actual: $($r.stderr)"
         }
+        elseif ($c.ContainsKey('notContain') -and $r.stderr -match [regex]::Escape($c.notContain)) {
+            $err = "expected stderr NOT containing '$($c.notContain)' | actual: $($r.stderr)"
+        }
+        elseif ($c.ContainsKey('orderBefore')) {
+            $pFirst = $r.stderr.IndexOf([string]$c.orderBefore[0], [StringComparison]::Ordinal)
+            $pSecond = $r.stderr.IndexOf([string]$c.orderBefore[1], [StringComparison]::Ordinal)
+            if ($pFirst -lt 0 -or $pSecond -lt 0 -or $pFirst -ge $pSecond) {
+                $err = "expected '$($c.orderBefore[0])' before '$($c.orderBefore[1])' | actual: $($r.stderr)"
+            }
+        }
     }
     elseif ($isAgyDeny) {
         if ($r.stdout -notmatch '"decision":"deny"' -or $r.stdout -notmatch [regex]::Escape($c.contain)) {
             $err = "expected agy deny containing '$($c.contain)' | actual: $($r.stdout)"
+        }
+        elseif ($c.ContainsKey('notContain') -and $r.stdout -match [regex]::Escape($c.notContain)) {
+            $err = "expected agy deny NOT containing '$($c.notContain)' | actual: $($r.stdout)"
+        }
+        elseif ($c.ContainsKey('orderBefore')) {
+            $pFirst = $r.stdout.IndexOf([string]$c.orderBefore[0], [StringComparison]::Ordinal)
+            $pSecond = $r.stdout.IndexOf([string]$c.orderBefore[1], [StringComparison]::Ordinal)
+            if ($pFirst -lt 0 -or $pSecond -lt 0 -or $pFirst -ge $pSecond) {
+                $err = "expected '$($c.orderBefore[0])' before '$($c.orderBefore[1])' | actual: $($r.stdout)"
+            }
         }
     }
     elseif ($isAgy) {
@@ -837,7 +1091,7 @@ foreach ($r in $results) {
                 $err = "expected warning containing '$($c.contain)' | actual: $($r.stdout)"
             }
         }
-        else {
+        elseif (-not $c.ContainsKey('anyStdout')) {
             if (-not [string]::IsNullOrWhiteSpace($r.stdout)) {
                 $err = "expected empty stdout | actual: $($r.stdout)"
             }

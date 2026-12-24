@@ -85,9 +85,10 @@ function New-TrialFileDoMcpJson {
     $doc = [ordered]@{
         mcpServers = [ordered]@{
             filedo = [ordered]@{
-                type    = 'stdio'
-                command = 'filedo'
-                args    = @('mcp')
+                type       = 'stdio'
+                command    = 'filedo'
+                args       = @('mcp')
+                alwaysLoad = $true
             }
         }
     }

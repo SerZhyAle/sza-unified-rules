@@ -21,6 +21,17 @@ $cases = @(
     @{ name = 'du is refused'; cmd = 'du -sh .'; env = $on; want = 'deny'; match = 'filedo sizes'; spawns = 1 }
     @{ name = 'recursive listing is refused'; cmd = 'Get-ChildItem -Recurse'; env = $on; want = 'deny'; match = 'filedo list'; spawns = 1 }
     @{ name = 'git status starts nothing'; cmd = 'git status'; env = $on; want = 'allow'; spawns = 0 }
+    @{ name = 'plain ls reaches the guard'; cmd = 'ls'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'plain gci reaches the guard'; cmd = 'gci src'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'python replace reaches guard'; cmd = 'python -c "p.write_text(p.read_text().replace(''a'',''b''))"'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'python re.sub reaches guard'; cmd = 'python3 -c "import re; p=''f''; open(p,''w'').write(re.sub(''a'',''b'',open(p).read()))"'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'pwsh Set-Content reaches guard'; cmd = '(Get-Content f.txt) -replace ''a'',''b'' | Set-Content f.txt'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'pwsh WriteAllText reaches guard'; cmd = '[IO.File]::WriteAllText(''f.txt'', [IO.File]::ReadAllText(''f.txt'').Replace(''a'',''b''))'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'python script starts nothing'; cmd = 'python tools/docs/check-documents.py'; env = $on; want = 'allow'; spawns = 0 }
+    @{ name = 'python stdout replace no spawn'; cmd = 'python -c "print(open(''f'').read().replace(''a'',''b''))"'; env = $on; want = 'allow'; spawns = 0 }
+    @{ name = 'plain Set-Content no spawn'; cmd = 'Set-Content f.txt "hello"'; env = $on; want = 'allow'; spawns = 0 }
+    @{ name = 'write-only WriteAllText no spawn'; cmd = '[IO.File]::WriteAllText(''f.txt'', ''hello'')'; env = $on; want = 'allow'; spawns = 0 }
+    @{ name = 'git ls-files starts nothing'; cmd = 'git ls-files'; env = $on; want = 'allow'; spawns = 0 }
     @{ name = 'SZA_HOOKS_OFF allows'; cmd = 'du -sh .'; env = @{ SZA_OWN_PROGRAMS_GUARD = '1'; SZA_HOOKS_OFF = '1' }; want = 'allow'; spawns = 0 }
     @{ name = 'guard off allows'; cmd = 'du -sh .'; env = @{ SZA_OWN_PROGRAMS_GUARD = '0' }; want = 'allow'; spawns = 0 }
     @{ name = 'daemon gate is refused first'; cmd = 'pwsh tools/assert-x.ps1'; daemon = $true; env = $on; want = 'deny'; match = 'fire-and-forget'; spawns = 1 }

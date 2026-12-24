@@ -240,7 +240,7 @@ $env:SZA_NO_RUNG_NUDGE = '1'      # keep the context warning, drop the rung nudg
 $env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'  # silence the FileDO / CyrFlip own-programs reminder (keeps an active guard)
 $env:SZA_OWN_PROGRAMS_GUARD = '1'     # enable guard mode globally ('0'/'off'/'false' turns it off everywhere, over .sza-profile.json)
 $env:SZA_NO_OWN_PROGRAMS_GUARD = '1'  # disable guard mode everywhere (wins over .sza-profile.json and SZA_OWN_PROGRAMS_GUARD=1)
-$env:SZA_OWN_PROGRAMS_FALLBACK = '1'  # allow one command after a FileDO refusal (or add '# filedo: <reason>')
+$env:SZA_OWN_PROGRAMS_FALLBACK = 'refused'  # no-command|refused|not-running (or add '# filedo: <reason>' to the command)
 $env:SZA_ALLOW_HOST_GUI = '1'         # allow a host GUI selftest/harness check (owner's explicit word only)
 ```
 

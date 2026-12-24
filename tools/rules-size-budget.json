@@ -11,7 +11,7 @@
     {"file":"INVARIANTS.md","bytes":6850,"date":"2026-12-24","reason":"CANONR-0852: Working stance bullet Own programs first (FileDO)"},
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"OWN_PROGRAMS_FIRST.md","bytes":26908,"date":"2026-12-24","reason":"CANONR-0846: section 6 pilot-stage guardStage and ownProgramsGuardPilot profile key"},
+    {"file":"OWN_PROGRAMS_FIRST.md","bytes":27992,"date":"2026-12-25","reason":"CANONR-0864: section 6 names the pilot read-replace-write PowerShell and Python guard rules and what passes; prior CANONR-0859"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":32199,"date":"2026-12-22","reason":"CANONR-0539: versionCode order is per bundle family, the older-Android bundle sits below the phone family"},
     {"file":"PROMOTION.md","bytes":31753,"date":"2026-12-22","reason":"CANONR-0683: Hsoub I/O venue row (no generated text) and removal from auto-reply authority; prior CANONR-0665 storefront search-card lead and hero Slot 1 screenshot rules"},
     {"file":"README.md","bytes":15100,"date":"2026-12-13","reason":"CANONR-0427: add OWN_PROGRAMS_FIRST.md row to the document index"},

@@ -16,8 +16,9 @@ tools/own-programs-families.json, naming the exact FileDO replacement command. A
 advisory). Never refuses:
   - proven-unequal or non-FileDO steps (guardExcludeRegex / rule excludeRegex);
   - when filedo is absent from PATH (fast PATH scan, not Get-Command);
-  - after a FileDO refusal / explicit fallback signal (filedo in same command, SZA_OWN_PROGRAMS_FALLBACK=1,
-    or a '# ...' comment matching fallbackReasonPattern);
+  - after a FileDO refusal / explicit fallback signal (filedo in same command, an inline
+    SZA_OWN_PROGRAMS_FALLBACK=no-command|refused|not-running, or a '# ...' comment matching
+    fallbackReasonPattern; a bare marker such as an inline '=1' does not pass);
   - advisory-only families (they keep emitting non-blocking reminders).
 
 Canon home: OWN_PROGRAMS_FIRST.md section 6. Shared family table: tools/own-programs-families.json.
@@ -32,7 +33,10 @@ Fail-open on any parse error. Switches:
   SZA_NO_OWN_PROGRAMS_GUARD=1                 = disables guard everywhere (wins over .sza-profile.json)
   SZA_OWN_PROGRAMS_GUARD=1|on|true            = enables guard globally
   SZA_NO_OWN_PROGRAMS_NUDGE=1                 = silences advisory reminders (does not disable an active guard)
-  SZA_OWN_PROGRAMS_FALLBACK=1                 = per-command fallback pass-through after FileDO refusal
+  SZA_OWN_PROGRAMS_FALLBACK=<reason>          = per-command fallback pass-through; inline in the command the value
+                                                is no-command, refused or not-running (the process environment also
+                                                accepts 1|true|on)
+  SZA_MCP_CONFIG_FILE                         = test stand-in overriding user MCP config (~/.claude.json / mcp_config.json)
 The two guard switches (SZA_OWN_PROGRAMS_GUARD, SZA_NO_OWN_PROGRAMS_GUARD) are also read from User scope when
 the process has no value, so they reach agents whose launcher started before the switch was set; a non-empty
 process value wins. Every other switch comes from the process environment only.
@@ -137,10 +141,56 @@ function Remove-QuotedStrings([string]$text) {
     return $sb.ToString()
 }
 
-function Split-UnquotedClauses([string]$text) {
-    $clauses = New-Object System.Collections.Generic.List[string]
+function Get-IfCondKind([string]$cond) {
+    if ([string]::IsNullOrWhiteSpace($cond)) { return 'other' }
+    $c = $cond.Trim()
+    while ($c.StartsWith('(') -and $c.EndsWith(')')) {
+        $depth = 0; $wrapsAll = $true
+        for ($i = 0; $i -lt $c.Length; $i++) {
+            if ($c[$i] -eq '(') { $depth++ }
+            elseif ($c[$i] -eq ')') { $depth-- }
+            if ($depth -eq 0 -and $i -lt ($c.Length - 1)) { $wrapsAll = $false; break }
+        }
+        if (-not $wrapsAll) { break }
+        $c = $c.Substring(1, $c.Length - 2).Trim()
+    }
+    $parts = $c -split '(?i)\s+-or\s+'
+    if ($parts.Count -gt 1) {
+        $allFail = $true; $allOk = $true
+        foreach ($p in $parts) {
+            $k = Get-IfCondKind $p
+            if ($k -ne 'fail') { $allFail = $false }
+            if ($k -ne 'ok') { $allOk = $false }
+        }
+        if ($allFail) { return 'fail' }
+        if ($allOk) { return 'ok' }
+        return 'other'
+    }
+    $andParts = $c -split '(?i)\s+-and\s+'
+    if ($andParts.Count -gt 1) {
+        foreach ($p in $andParts) {
+            $k = Get-IfCondKind $p
+            if ($k -eq 'fail') { return 'fail' }
+            if ($k -eq 'ok') { return 'ok' }
+        }
+        return 'other'
+    }
+    $failAtom = '(?:\$LASTEXITCODE\s*(?:-ne\s*0|-gt\s*0|-ge\s*1)\b|0\s*(?:-ne|-lt)\s*\$LASTEXITCODE\b|1\s*-le\s*\$LASTEXITCODE\b|\$LASTEXITCODE\b(?!\s*(?:-eq|-le|-lt)\b)|(?:-not\s+|!\s*)\$\?(?!\w)|\$\?\s*-eq\s*\$false\b|\$false\s*-eq\s*\$\?(?!\w)|\$\?\s*-ne\s*\$true\b|\$true\s*-ne\s*\$\?(?!\w))'
+    $okAtom = '(?:\$LASTEXITCODE\s*-eq\s*0\b|0\s*-eq\s*\$LASTEXITCODE\b|(?:-not\s+|!\s*)\$LASTEXITCODE\b|\$\?(?!\w)(?!\s*-(?:eq|ne)\s*\$(?:false|true)\b)|\$\?\s*-eq\s*\$true\b|\$true\s*-eq\s*\$\?(?!\w)|\$\?\s*-ne\s*\$false\b|\$false\s*-ne\s*\$\?(?!\w))'
+    if ($c -match "(?i)^$failAtom$") { return 'fail' }
+    if ($c -match "(?i)^$okAtom$") { return 'ok' }
+    return 'other'
+}
+
+function Split-UnitControlFlow([string]$text) {
+    if ($text.IndexOfAny([char[]]@(';', "`n", '&', '|', '{', '}')) -lt 0) {
+        return ,([object[]]@([pscustomobject]@{ kind = 'clause'; sep = ''; text = $text }))
+    }
+    $events = New-Object System.Collections.Generic.List[object]
     $sb = New-Object System.Text.StringBuilder
+    $braceKinds = New-Object System.Collections.Generic.Stack[string]
     $inS = $false; $inD = $false
+    $pendingSep = ''
     $len = $text.Length
     for ($idx = 0; $idx -lt $len; $idx++) {
         $ch = $text[$idx]
@@ -148,19 +198,164 @@ function Split-UnquotedClauses([string]$text) {
         if ($inD) { if ($ch -eq '"') { $inD = $false }; [void]$sb.Append($ch); continue }
         if ($ch -eq "'") { $inS = $true; [void]$sb.Append($ch); continue }
         if ($ch -eq '"') { $inD = $true; [void]$sb.Append($ch); continue }
+        if ($ch -eq '#' -and ($idx -eq 0 -or [char]::IsWhiteSpace($text[$idx - 1]))) {
+            while ($idx -lt $len -and $text[$idx] -ne "`n") {
+                [void]$sb.Append($text[$idx])
+                $idx++
+            }
+            if ($idx -lt $len) { $idx-- }
+            continue
+        }
+
+        $inOpaqueBrace = ($braceKinds.Count -gt 0 -and $braceKinds.Peek() -in @('hash', 'script'))
+
+        if ($ch -eq '@' -and ($idx + 1) -lt $len -and $text[$idx + 1] -eq '{') {
+            $braceKinds.Push('hash')
+            [void]$sb.Append('@{')
+            $idx++
+            continue
+        }
+        if ($ch -eq '{') {
+            if ($inOpaqueBrace) {
+                $braceKinds.Push('script')
+                [void]$sb.Append($ch)
+                continue
+            }
+            $hdr = $sb.ToString().Trim()
+            if ($hdr -match '(?is)^if\s*\((.+)\)$') {
+                $cond = $Matches[1]
+                [void]$sb.Clear()
+                $braceKinds.Push('control')
+                [void]$events.Add([pscustomobject]@{ kind = 'open'; block = 'if'; cond = $cond; sep = $pendingSep })
+                $pendingSep = '{'
+                continue
+            }
+            if ($hdr -match '(?is)^elseif\s*\((.+)\)$') {
+                $cond = $Matches[1]
+                [void]$sb.Clear()
+                $braceKinds.Push('control')
+                [void]$events.Add([pscustomobject]@{ kind = 'open'; block = 'elseif'; cond = $cond; sep = $pendingSep })
+                $pendingSep = '{'
+                continue
+            }
+            if ($hdr -match '(?i)^else$') {
+                [void]$sb.Clear()
+                $braceKinds.Push('control')
+                [void]$events.Add([pscustomobject]@{ kind = 'open'; block = 'else'; cond = ''; sep = $pendingSep })
+                $pendingSep = '{'
+                continue
+            }
+            if ($hdr -eq '' -and $pendingSep -eq '||') {
+                [void]$sb.Clear()
+                $braceKinds.Push('control')
+                [void]$events.Add([pscustomobject]@{ kind = 'open'; block = 'or'; cond = ''; sep = $pendingSep })
+                $pendingSep = '{'
+                continue
+            }
+            $braceKinds.Push('script')
+            [void]$sb.Append($ch)
+            continue
+        }
+        if ($ch -eq '}') {
+            if ($braceKinds.Count -gt 0) {
+                $top = $braceKinds.Pop()
+                if ($top -eq 'control') {
+                    $t = $sb.ToString()
+                    [void]$sb.Clear()
+                    if (-not [string]::IsNullOrWhiteSpace($t)) {
+                        [void]$events.Add([pscustomobject]@{ kind = 'clause'; sep = $pendingSep; text = $t })
+                    }
+                    [void]$events.Add([pscustomobject]@{ kind = 'close' })
+                    $pendingSep = '}'
+                    continue
+                }
+            }
+            [void]$sb.Append($ch)
+            continue
+        }
+        if ($inOpaqueBrace) {
+            [void]$sb.Append($ch)
+            continue
+        }
         if ($ch -eq ';' -or $ch -eq "`n") {
-            [void]$clauses.Add($sb.ToString()); [void]$sb.Clear(); continue
+            $t = $sb.ToString()
+            [void]$sb.Clear()
+            if (-not [string]::IsNullOrWhiteSpace($t)) {
+                [void]$events.Add([pscustomobject]@{ kind = 'clause'; sep = $pendingSep; text = $t })
+            }
+            $pendingSep = [string]$ch
+            continue
         }
         if ($ch -eq '&' -and ($idx + 1) -lt $len -and $text[$idx + 1] -eq '&') {
-            [void]$clauses.Add($sb.ToString()); [void]$sb.Clear(); $idx++; continue
+            $t = $sb.ToString()
+            [void]$sb.Clear()
+            if (-not [string]::IsNullOrWhiteSpace($t)) {
+                [void]$events.Add([pscustomobject]@{ kind = 'clause'; sep = $pendingSep; text = $t })
+            }
+            $pendingSep = '&&'
+            $idx++
+            continue
         }
         if ($ch -eq '|' -and ($idx + 1) -lt $len -and $text[$idx + 1] -eq '|') {
-            [void]$clauses.Add($sb.ToString()); [void]$sb.Clear(); $idx++; continue
+            $t = $sb.ToString()
+            [void]$sb.Clear()
+            if (-not [string]::IsNullOrWhiteSpace($t)) {
+                [void]$events.Add([pscustomobject]@{ kind = 'clause'; sep = $pendingSep; text = $t })
+            }
+            $pendingSep = '||'
+            $idx++
+            continue
         }
         [void]$sb.Append($ch)
     }
-    [void]$clauses.Add($sb.ToString())
-    return $clauses
+    $tail = $sb.ToString()
+    if (-not [string]::IsNullOrWhiteSpace($tail)) {
+        [void]$events.Add([pscustomobject]@{ kind = 'clause'; sep = $pendingSep; text = $tail })
+    }
+    return $events
+}
+
+function New-ProgramSet($source = $null) {
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $source) {
+        foreach ($p in $source) {
+            if ($null -ne $p) { [void]$set.Add([string]$p) }
+        }
+    }
+    return ,$set
+}
+
+function Get-ClauseUsedPrograms([string]$clauseText) {
+    $used = New-ProgramSet
+    foreach ($seg in (Split-UnquotedSegments $clauseText)) {
+        if ([string]::IsNullOrWhiteSpace($seg)) { continue }
+        $s = $seg.Trim().TrimStart('(', '{', ' ')
+        if ($s -eq '') { continue }
+        $tokens = @($s -split '\s+' | Where-Object { $_ -ne '' })
+        if ($tokens.Count -eq 0) { continue }
+        $i = 0
+        while ($i -lt $tokens.Count -and ($tokens[$i] -match '^[A-Za-z_]\w*=' -or $prefixTokens -contains $tokens[$i])) { $i++ }
+        if ($i -ge $tokens.Count) { continue }
+        # Recognize PowerShell variable capture of an own-program call: $out = filedo ...
+        if ($tokens[$i] -match '^\$[A-Za-z_]\w*$' -and ($i + 1) -lt $tokens.Count -and $tokens[$i + 1] -eq '=') {
+            $rhsIdx = $i + 2
+            while ($rhsIdx -lt $tokens.Count -and $prefixTokens -contains $tokens[$rhsIdx]) { $rhsIdx++ }
+            if ($rhsIdx -lt $tokens.Count -and -not ($tokens[$rhsIdx].StartsWith("'") -or $tokens[$rhsIdx].StartsWith('"'))) {
+                $rhsLeaf = ([IO.Path]::GetFileName($tokens[$rhsIdx].Trim('"', "'"))).ToLowerInvariant() -replace '\.exe$', ''
+                if ($leafToProgram.ContainsKey($rhsLeaf)) { [void]$used.Add($leafToProgram[$rhsLeaf]) }
+            }
+            continue
+        }
+        $rawHead = $tokens[$i]
+        if ($rawHead.StartsWith("'") -or $rawHead.StartsWith('"')) { continue }
+        $head = $rawHead.Trim('"', "'")
+        if ($head -eq '') { continue }
+        $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
+        if ($leafToProgram.ContainsKey($leaf)) {
+            [void]$used.Add($leafToProgram[$leaf])
+        }
+    }
+    return ,$used
 }
 
 function Get-UnquotedComments([string]$text) {
@@ -267,6 +462,87 @@ function Test-ExeOnPath([string]$Name) {
     return $false
 }
 
+function Find-NearestFileUp([string]$Start, [string]$FileName) {
+    if ([string]::IsNullOrWhiteSpace($Start) -or [string]::IsNullOrWhiteSpace($FileName)) { return $null }
+    try {
+        $d = [IO.Path]::GetFullPath($Start)
+        if ([IO.File]::Exists($d)) { $d = [IO.Path]::GetDirectoryName($d) }
+        while ($d) {
+            $candidate = Join-Path $d $FileName
+            if ([IO.File]::Exists($candidate)) { return $candidate }
+            $parent = [IO.Path]::GetDirectoryName($d)
+            if (-not $parent -or $parent -eq $d) { break }
+            $d = $parent
+        }
+    } catch { }
+    return $null
+}
+
+function Normalize-ConfigPath([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    try { return ([IO.Path]::GetFullPath($Path)).Replace('\', '/').TrimEnd('/') } catch { return $Path.Replace('\', '/').TrimEnd('/') }
+}
+
+function Test-McpConfigHasServer([string]$Path, [string]$ServerName, [string]$Cwd = '') {
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return $false }
+    try {
+        # Direct read only: never spawn filedo.exe from a PreToolUse refusal check.
+        $text = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false))
+        if ([string]::IsNullOrWhiteSpace($text) -or $text.IndexOf($ServerName, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+        # -AsHashtable handles case-variant keys in ~/.claude.json project maps.
+        $doc = $text | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        if ($doc -isnot [Collections.IDictionary]) { return $false }
+        if ($doc.ContainsKey('mcpServers') -and $doc['mcpServers'] -is [Collections.IDictionary]) {
+            foreach ($k in $doc['mcpServers'].Keys) {
+                if ([string]$k -ieq $ServerName -and $doc['mcpServers'][$k] -is [Collections.IDictionary]) { return $true }
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Cwd) -and $doc.ContainsKey('projects') -and $doc['projects'] -is [Collections.IDictionary]) {
+            $normCwd = Normalize-ConfigPath $Cwd
+            if ($normCwd) {
+                foreach ($projKey in $doc['projects'].Keys) {
+                    $normKey = ([string]$projKey).Replace('\', '/').TrimEnd('/')
+                    if (-not $normKey) { continue }
+                    if (-not ($normCwd.Equals($normKey, [StringComparison]::OrdinalIgnoreCase) -or $normCwd.StartsWith($normKey + '/', [StringComparison]::OrdinalIgnoreCase))) { continue }
+                    $projVal = $doc['projects'][$projKey]
+                    if ($projVal -is [Collections.IDictionary] -and $projVal.ContainsKey('mcpServers') -and $projVal['mcpServers'] -is [Collections.IDictionary]) {
+                        foreach ($k in $projVal['mcpServers'].Keys) {
+                            if ([string]$k -ieq $ServerName -and $projVal['mcpServers'][$k] -is [Collections.IDictionary]) { return $true }
+                        }
+                    }
+                }
+            }
+        }
+    } catch { }
+    return $false
+}
+
+function Test-ProgramMcpAvailable([string]$Program, [string]$Cwd, [bool]$OnPath) {
+    if ([string]::IsNullOrWhiteSpace($Program)) { return $false }
+    $repoMcp = Find-NearestFileUp $Cwd '.mcp.json'
+    if ($repoMcp -and (Test-McpConfigHasServer -Path $repoMcp -ServerName $Program)) {
+        return $true
+    }
+    $override = [Environment]::GetEnvironmentVariable('SZA_MCP_CONFIG_FILE')
+    if ($script:isAgy) {
+        $agyCfg = if (-not [string]::IsNullOrWhiteSpace($override)) {
+            $override
+        } else {
+            Join-Path ([Environment]::GetFolderPath('UserProfile')) '.gemini/antigravity/mcp_config.json'
+        }
+        return (Test-McpConfigHasServer -Path $agyCfg -ServerName $Program)
+    }
+    if ([Environment]::GetEnvironmentVariable('SZA_PQ_TRIAL_CONTEXT') -ceq '1') {
+        return ($Program -ieq 'filedo' -and $OnPath)
+    }
+    $claudeCfg = if (-not [string]::IsNullOrWhiteSpace($override)) {
+        $override
+    } else {
+        Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude.json'
+    }
+    return (Test-McpConfigHasServer -Path $claudeCfg -ServerName $Program -Cwd $Cwd)
+}
+
 function Extract-PwshCommandBody([string]$seg) {
     $m = [regex]::Match($seg, '(?i)(?:^|\s)-(?:command|c)\s+(?:"((?:[^"\\]|\\.)*)"|''([^'']*)''|(.+))$')
     if (-not $m.Success) { return $null }
@@ -279,6 +555,442 @@ function Extract-PwshCommandBody([string]$seg) {
     if ($m.Groups[2].Success) { return $m.Groups[2].Value }
     if ($m.Groups[3].Success) { return $m.Groups[3].Value }
     return $null
+}
+
+function Normalize-RrwTarget([string]$raw) {
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    $t = $raw.Trim()
+    if ($t -match '^Path\((.+)\)$' -or $t -match '^pathlib\.Path\((.+)\)$') {
+        $t = $Matches[1].Trim()
+    }
+    if ($t -match '^[rRuU]?''([^'']+)''$') {
+        $t = $Matches[1]
+    } elseif ($t -match '^[rRuU]?"([^"]+)"$') {
+        if ($Matches[1] -match '[\$`]') { return $null }
+        $t = $Matches[1]
+    } elseif ($t -match '^\$[A-Za-z_]\w*$') {
+        return ('var:' + $t.ToLowerInvariant())
+    } elseif ($t -match '^[A-Za-z_]\w*$') {
+        return ('var:' + $t.ToLowerInvariant())
+    } elseif ($t -match '[\*\?\[\]\(\)\$`]') {
+        return $null
+    }
+    if ([string]::IsNullOrWhiteSpace($t)) { return $null }
+    if ($t -match '(?<![\w$])[A-Za-z]{2,}:(?!:)') { return $null }
+    $t = $t.Replace('/', '\') -replace '^\.\\', ''
+    return $t.ToLowerInvariant()
+}
+
+function Read-QuotedLiteral([string]$text, [int]$start, [bool]$isPython) {
+    $len = $text.Length
+    $pos = $start
+    while ($pos -lt $len -and [char]::IsWhiteSpace($text[$pos])) { $pos++ }
+    if ($pos -ge $len) { return $null }
+    $rawPrefix = $false
+    if ($isPython -and ($text[$pos] -in @('r', 'R', 'u', 'U')) -and ($pos + 1) -lt $len -and ($text[$pos + 1] -in @("'", '"'))) {
+        $rawPrefix = ($text[$pos] -in @('r', 'R'))
+        $pos++
+    }
+    if ($pos -ge $len) { return $null }
+    $q = $text[$pos]
+    if ($q -ne "'" -and $q -ne '"') { return $null }
+    if ($isPython -and ($pos + 2) -lt $len -and $text[$pos + 1] -eq $q -and $text[$pos + 2] -eq $q) { return $null }
+    $pos++
+    $sb = New-Object System.Text.StringBuilder
+    $hasDollar = $false
+    $hasBacktick = $false
+    $hasBackslash = $false
+    while ($pos -lt $len) {
+        $ch = $text[$pos]
+        if ($isPython) {
+            if ($ch -eq '\') {
+                if ($pos + 1 -ge $len) { return $null }
+                $nxt = $text[$pos + 1]
+                if ($nxt -eq $q -and -not $rawPrefix) {
+                    [void]$sb.Append($nxt)
+                } else {
+                    $hasBackslash = $true
+                    [void]$sb.Append($ch)
+                    [void]$sb.Append($nxt)
+                }
+                $pos += 2
+                continue
+            }
+            if ($ch -eq $q) {
+                return [pscustomobject]@{ value = $sb.ToString(); endPos = ($pos + 1); quote = $q; raw = $rawPrefix; hasDollar = $false; hasBacktick = $false; hasBackslash = $hasBackslash }
+            }
+            [void]$sb.Append($ch)
+            $pos++
+            continue
+        }
+        if ($q -eq "'") {
+            if ($ch -eq "'" -and ($pos + 1) -lt $len -and $text[$pos + 1] -eq "'") {
+                [void]$sb.Append("'")
+                $pos += 2
+                continue
+            }
+            if ($ch -eq "'") {
+                return [pscustomobject]@{ value = $sb.ToString(); endPos = ($pos + 1); quote = $q; raw = $false; hasDollar = $false; hasBacktick = $false; hasBackslash = $false }
+            }
+            [void]$sb.Append($ch)
+            $pos++
+            continue
+        }
+        if ($ch -eq '`') {
+            $hasBacktick = $true
+            if ($pos + 1 -ge $len) { return $null }
+            [void]$sb.Append($ch)
+            [void]$sb.Append($text[$pos + 1])
+            $pos += 2
+            continue
+        }
+        if ($ch -eq '$') { $hasDollar = $true }
+        if ($ch -eq '"') {
+            return [pscustomobject]@{ value = $sb.ToString(); endPos = ($pos + 1); quote = $q; raw = $false; hasDollar = $hasDollar; hasBacktick = $hasBacktick; hasBackslash = $false }
+        }
+        [void]$sb.Append($ch)
+        $pos++
+    }
+    return $null
+}
+
+function Split-CallArgs([string]$text, [int]$openParenIdx, [bool]$isPython) {
+    $len = $text.Length
+    if ($openParenIdx -lt 0 -or $openParenIdx -ge $len -or $text[$openParenIdx] -ne '(') { return $null }
+    $args = New-Object System.Collections.Generic.List[string]
+    $depth = 1
+    $inS = $false; $inD = $false
+    $start = $openParenIdx + 1
+    for ($i = $start; $i -lt $len; $i++) {
+        $ch = $text[$i]
+        if ($inS) {
+            if ($isPython -and $ch -eq '\') { $i++; continue }
+            if (-not $isPython -and $ch -eq "'" -and ($i + 1) -lt $len -and $text[$i + 1] -eq "'") { $i++; continue }
+            if ($ch -eq "'") { $inS = $false }
+            continue
+        }
+        if ($inD) {
+            if ($isPython -and $ch -eq '\') { $i++; continue }
+            if (-not $isPython -and $ch -eq '`') { $i++; continue }
+            if ($ch -eq '"') { $inD = $false }
+            continue
+        }
+        if ($ch -eq "'") { $inS = $true; continue }
+        if ($ch -eq '"') { $inD = $true; continue }
+        if ($ch -in @('(', '[', '{')) { $depth++; continue }
+        if ($ch -in @(')', ']', '}')) {
+            $depth--
+            if ($depth -eq 0) {
+                if ($ch -ne ')') { return $null }
+                $tail = $text.Substring($start, $i - $start).Trim()
+                if ($tail -ne '' -or $args.Count -gt 0) { $args.Add($tail) }
+                return [pscustomobject]@{ args = $args.ToArray(); endPos = ($i + 1) }
+            }
+            continue
+        }
+        if ($ch -eq ',' -and $depth -eq 1) {
+            $args.Add($text.Substring($start, $i - $start).Trim())
+            $start = $i + 1
+        }
+    }
+    return $null
+}
+
+function Test-PlainLiteralPattern([string]$val) {
+    if ([string]::IsNullOrEmpty($val)) { return $false }
+    return ($val -notmatch '[.*+?^${}()|[\]\\]')
+}
+
+function Extract-PythonInlineCode([string]$seg) {
+    $m = [regex]::Match($seg, '(?i)^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:(?:sudo|time|nice|command|env|builtin|exec|\\)\s+)*(?:\S*[\\/])?(?:python3?|py)(?:\.exe)?(?:\s+(?:-[BuEsSIOvqbd]|-3(?:\.\d+)?|-W\s*\S+|-X\s*\S+))*\s+-c\s+')
+    if (-not $m.Success) { return $null }
+    $pos = $m.Index + $m.Length
+    if ($pos -ge $seg.Length) { return $null }
+    $q = $seg[$pos]
+    if ($q -eq "'") {
+        $end = $seg.IndexOf("'", $pos + 1)
+        if ($end -lt 0) { return $null }
+        return $seg.Substring($pos + 1, $end - $pos - 1)
+    }
+    if ($q -eq '"') {
+        $sb = New-Object System.Text.StringBuilder
+        for ($i = $pos + 1; $i -lt $seg.Length; $i++) {
+            $ch = $seg[$i]
+            if ($ch -eq '\' -and ($i + 1) -lt $seg.Length -and ($seg[$i + 1] -in @('"', '\'))) {
+                [void]$sb.Append($seg[$i + 1])
+                $i++
+                continue
+            }
+            if ($ch -eq '"') { return $sb.ToString() }
+            [void]$sb.Append($ch)
+        }
+        return $null
+    }
+    return $null
+}
+
+function Get-ReadReplaceWritePsMatch([string[]]$Clauses, [string]$GlobalExcludeRx) {
+    if ($null -eq $Clauses -or $Clauses.Count -eq 0) { return $null }
+    $joined = ($Clauses -join "`n")
+    if ($joined -notmatch '(?i)(?:\bget-content\b|\bgc\b|readalltext)') { return $null }
+    if ($joined -notmatch '(?i)(?:\bset-content\b|writealltext)') { return $null }
+    if ($joined -notmatch '(?i)(?:-(?:i|c)?replace\b|\.replace\s*\()') { return $null }
+    if ($GlobalExcludeRx -and ($joined -match $GlobalExcludeRx)) { return $null }
+    $unquotedJoined = Remove-QuotedStrings $joined
+    # Allow pipelines/loops/transforms that filedo replace-text does not reproduce identically.
+    if ($unquotedJoined -match '(?i)\b(?:foreach-object|foreach|where-object|where|select-object|select|sort-object|sort|group-object|measure-object|add-content|out-file)\b') { return $null }
+    if ($unquotedJoined -match '(?i)-(?:TotalCount|First|Tail|ReadCount|Stream|Wait|Filter|Include|Exclude|Encoding|AsByteStream|Append|WhatIf|Confirm|PassThru)\b') { return $null }
+
+    $readTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $writeTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $writeHead = 'set-content'
+
+    # Collect ReadAllText targets (single-arg only; 2-arg explicit encoding passes).
+    foreach ($rm in [regex]::Matches($joined, '(?i)(?:\[System\.IO\.File\]|\[IO\.File\]|\bFile)::ReadAllText\s*\(')) {
+        $parsed = Split-CallArgs $joined ($rm.Index + $rm.Length - 1) $false
+        if ($null -eq $parsed -or $parsed.args.Count -ne 1) { return $null }
+        $t = Normalize-RrwTarget $parsed.args[0]
+        if (-not $t) { return $null }
+        [void]$readTargets.Add($t)
+    }
+
+    # Collect WriteAllText targets (2-arg only; 3-arg explicit encoding passes).
+    foreach ($wm in [regex]::Matches($joined, '(?i)(?:\[System\.IO\.File\]|\[IO\.File\]|\bFile)::WriteAllText\s*\(')) {
+        $parsed = Split-CallArgs $joined ($wm.Index + $wm.Length - 1) $false
+        if ($null -eq $parsed -or $parsed.args.Count -ne 2) { return $null }
+        $t = Normalize-RrwTarget $parsed.args[0]
+        if (-not $t) { return $null }
+        [void]$writeTargets.Add($t)
+        $writeHead = 'writealltext'
+    }
+
+    # Collect Get-Content / gc targets.
+    foreach ($gm in [regex]::Matches($joined, '(?i)(?:^|[;\n(]\s*|\|\s*)(?:get-content|gc)\s+(?:-(?:Raw|NoNewline)\s+)*(?:-(?:Literal)?Path\s+)?(?:"[^"]+"|''[^'']+''|[^-\s|;)\]]+)')) {
+        $argM = [regex]::Match($gm.Value, '(?i)(?:get-content|gc)\s+(?:-(?:Raw|NoNewline)\s+)*(?:-(?:Literal)?Path\s+)?(.+)$')
+        if (-not $argM.Success) { continue }
+        $t = Normalize-RrwTarget $argM.Groups[1].Value
+        if (-not $t) { return $null }
+        [void]$readTargets.Add($t)
+    }
+
+    # Collect Set-Content targets.
+    foreach ($sm in [regex]::Matches($joined, '(?i)(?:^|[;\n(]\s*|\|\s*)set-content\s+(?:-(?:NoNewline|Force)\s+)*(?:-(?:Literal)?Path\s+)?(?:"[^"]+"|''[^'']+''|[^-\s|;)\]]+)')) {
+        $argM = [regex]::Match($sm.Value, '(?i)set-content\s+(?:-(?:NoNewline|Force)\s+)*(?:-(?:Literal)?Path\s+)?(.+)$')
+        if (-not $argM.Success) { continue }
+        $t = Normalize-RrwTarget $argM.Groups[1].Value
+        if (-not $t) { return $null }
+        [void]$writeTargets.Add($t)
+        $writeHead = 'set-content'
+    }
+
+    if ($readTargets.Count -eq 0 -or $writeTargets.Count -eq 0) { return $null }
+    $sameTarget = $false
+    foreach ($rt in $readTargets) {
+        if ($writeTargets.Contains($rt)) { $sameTarget = $true; break }
+    }
+    if (-not $sameTarget) { return $null }
+
+    # Every replacement in the script must be proven-equal literal replacement.
+    $replaceCount = 0
+    $hasCaseInsensitive = $false
+
+    foreach ($dm in [regex]::Matches($joined, '(?i)\.Replace\s*\(')) {
+        $parsed = Split-CallArgs $joined ($dm.Index + $dm.Length - 1) $false
+        if ($null -eq $parsed -or $parsed.args.Count -ne 2) { return $null }
+        $a1 = Read-QuotedLiteral $parsed.args[0] 0 $false
+        $a2 = Read-QuotedLiteral $parsed.args[1] 0 $false
+        if ($null -eq $a1 -or $null -eq $a2) { return $null }
+        if ($a1.hasDollar -or $a1.hasBacktick -or $a2.hasDollar -or $a2.hasBacktick) { return $null }
+        if ($a1.endPos -ne $parsed.args[0].Length -or $a2.endPos -ne $parsed.args[1].Length) { return $null }
+        if ([string]::IsNullOrEmpty($a1.value)) { return $null }
+        $replaceCount++
+    }
+
+    foreach ($opm in [regex]::Matches($joined, '(?i)-(?:(i)|(c))?replace\s+')) {
+        $isCaseSensitive = $opm.Groups[2].Success
+        $pos = $opm.Index + $opm.Length
+        $a1 = Read-QuotedLiteral $joined $pos $false
+        if ($null -eq $a1 -or $a1.hasDollar -or $a1.hasBacktick) { return $null }
+        $cpos = $a1.endPos
+        while ($cpos -lt $joined.Length -and [char]::IsWhiteSpace($joined[$cpos])) { $cpos++ }
+        if ($cpos -ge $joined.Length -or $joined[$cpos] -ne ',') { return $null }
+        $a2 = Read-QuotedLiteral $joined ($cpos + 1) $false
+        if ($null -eq $a2 -or $a2.hasDollar -or $a2.hasBacktick) { return $null }
+        if (-not (Test-PlainLiteralPattern $a1.value)) { return $null }
+        if (-not $isCaseSensitive -and ($a1.value -match '\p{L}')) { $hasCaseInsensitive = $true }
+        $replaceCount++
+    }
+
+    if ($replaceCount -eq 0) { return $null }
+    return [pscustomobject]@{
+        head    = $writeHead
+        variant = $(if ($hasCaseInsensitive) { 'caseInsensitive' } else { 'literal' })
+    }
+}
+
+function Get-ReadReplaceWritePyMatch([string]$Code, [string]$Head, [string]$GlobalExcludeRx) {
+    if ([string]::IsNullOrWhiteSpace($Code)) { return $null }
+    if ($Code -notmatch '(?i)(?:\.replace\s*\(|\bre\.sub\s*\()') { return $null }
+    if ($Code -notmatch '(?i)(?:write_text\s*\(|\.write\s*\()') { return $null }
+    if ($Code -notmatch '(?i)(?:read_text\s*\(|\.read\s*\()') { return $null }
+    if ($GlobalExcludeRx -and ($Code -match $GlobalExcludeRx)) { return $null }
+    $unquotedCode = Remove-QuotedStrings $Code
+    # Allow loops, multi-file walks, stdin/stdout, callbacks, compiled regexes, and subn.
+    if ($unquotedCode -match '(?i)\b(?:for|while|lambda|sys\.stdin|sys\.stdout|glob|rglob|os\.walk|re\.compile|re\.subn)\b') { return $null }
+    if ($unquotedCode -match '(?i)\bnewline\s*=') { return $null }
+
+    $readTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $writeTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    # Check each `with open(...) as fh:` block slice so reused handle names (e.g. `as f:` twice) do not collide.
+    $withMatches = [regex]::Matches($Code, '\bwith\s+open\s*\(')
+    for ($wi = 0; $wi -lt $withMatches.Count; $wi++) {
+        $wm = $withMatches[$wi]
+        $parsed = Split-CallArgs $Code ($wm.Index + $wm.Length - 1) $true
+        if ($null -eq $parsed -or $parsed.args.Count -lt 1) { return $null }
+        $blockEnd = if (($wi + 1) -lt $withMatches.Count) { $withMatches[$wi + 1].Index } else { $Code.Length }
+        $tail = $Code.Substring($parsed.endPos, $blockEnd - $parsed.endPos)
+        if ($tail -notmatch '^\s*as\s+([A-Za-z_]\w*)\b') { return $null }
+        $handle = $Matches[1]
+        $mode = 'r'
+        if ($parsed.args.Count -gt 1) {
+            foreach ($arg in $parsed.args[1..($parsed.args.Count - 1)]) {
+                if ($arg -match '^\s*encoding\s*=\s*(.+)$') {
+                    $encLit = Read-QuotedLiteral $Matches[1].Trim() 0 $true
+                    if ($null -eq $encLit -or $encLit.value.ToLowerInvariant() -notin @('utf-8', 'utf8', 'utf-8-sig')) { return $null }
+                } elseif ($arg -match '^\s*mode\s*=\s*(.+)$') {
+                    $mLit = Read-QuotedLiteral $Matches[1].Trim() 0 $true
+                    if ($null -eq $mLit) { return $null }
+                    $mode = $mLit.value
+                } elseif ($arg -match '^\s*[''"]' -and $arg -notmatch '=') {
+                    $mLit = Read-QuotedLiteral $arg 0 $true
+                    if ($null -eq $mLit) { return $null }
+                    $mode = $mLit.value
+                }
+            }
+        }
+        if ($mode -match '[bax+]') { return $null }
+        $t = Normalize-RrwTarget $parsed.args[0]
+        if (-not $t) { return $null }
+        if ($tail -match ("\b" + [regex]::Escape($handle) + "\.read\s*\(\s*\)")) {
+            if ($mode -eq 'r') { [void]$readTargets.Add($t) } else { return $null }
+        }
+        if ($tail -match ("\b" + [regex]::Escape($handle) + "\.write\s*\(")) {
+            if ($mode -eq 'w') { [void]$writeTargets.Add($t) } else { return $null }
+        }
+    }
+
+    # Check direct Path/var .read_text(...) and .write_text(...)
+    foreach ($rm in [regex]::Matches($Code, '(?:pathlib\.)?Path\s*\([^)]+\)\.read_text\s*\(|\b([A-Za-z_]\w*)\.read_text\s*\(')) {
+        $parenIdx = $Code.IndexOf('(', $rm.Index + $rm.Value.LastIndexOf('read_text'))
+        $parsed = Split-CallArgs $Code $parenIdx $true
+        if ($null -eq $parsed) { return $null }
+        foreach ($arg in $parsed.args) {
+            if ($arg -match '^\s*encoding\s*=\s*(.+)$') {
+                $encLit = Read-QuotedLiteral $Matches[1].Trim() 0 $true
+                if ($null -eq $encLit -or $encLit.value.ToLowerInvariant() -notin @('utf-8', 'utf8', 'utf-8-sig')) { return $null }
+            } else {
+                return $null
+            }
+        }
+        $prefix = $rm.Value -replace '\.read_text\s*\($', ''
+        $t = Normalize-RrwTarget $prefix
+        if (-not $t) { return $null }
+        [void]$readTargets.Add($t)
+    }
+
+    foreach ($wm in [regex]::Matches($Code, '(?:pathlib\.)?Path\s*\([^)]+\)\.write_text\s*\(|\b([A-Za-z_]\w*)\.write_text\s*\(')) {
+        $parenIdx = $Code.IndexOf('(', $wm.Index + $wm.Value.LastIndexOf('write_text'))
+        $parsed = Split-CallArgs $Code $parenIdx $true
+        if ($null -eq $parsed -or $parsed.args.Count -lt 1) { return $null }
+        if ($parsed.args.Count -gt 1) {
+            foreach ($arg in $parsed.args[1..($parsed.args.Count - 1)]) {
+                if ($arg -match '^\s*encoding\s*=\s*(.+)$') {
+                    $encLit = Read-QuotedLiteral $Matches[1].Trim() 0 $true
+                    if ($null -eq $encLit -or $encLit.value.ToLowerInvariant() -notin @('utf-8', 'utf8', 'utf-8-sig')) { return $null }
+                } else {
+                    return $null
+                }
+            }
+        }
+        $prefix = $wm.Value -replace '\.write_text\s*\($', ''
+        $t = Normalize-RrwTarget $prefix
+        if (-not $t) { return $null }
+        [void]$writeTargets.Add($t)
+    }
+
+    # Check open(...).read(...) and open(...).write(...)
+    foreach ($om in [regex]::Matches($Code, '\bopen\s*\(')) {
+        $parsed = Split-CallArgs $Code ($om.Index + $om.Length - 1) $true
+        if ($null -eq $parsed -or $parsed.args.Count -lt 1) { return $null }
+        $tail = $Code.Substring($parsed.endPos)
+        if ($tail -notmatch '^\s*\.(read|write)\s*\(') { continue }
+        $op = $Matches[1]
+        $opParenIdx = $parsed.endPos + $tail.IndexOf('(')
+        $opArgs = Split-CallArgs $Code $opParenIdx $true
+        if ($null -eq $opArgs) { return $null }
+        if ($op -eq 'read' -and $opArgs.args.Count -ne 0) { return $null }
+        if ($op -eq 'write' -and $opArgs.args.Count -ne 1) { return $null }
+        $mode = 'r'
+        if ($parsed.args.Count -gt 1) {
+            foreach ($arg in $parsed.args[1..($parsed.args.Count - 1)]) {
+                if ($arg -match '^\s*encoding\s*=\s*(.+)$') {
+                    $encLit = Read-QuotedLiteral $Matches[1].Trim() 0 $true
+                    if ($null -eq $encLit -or $encLit.value.ToLowerInvariant() -notin @('utf-8', 'utf8', 'utf-8-sig')) { return $null }
+                } elseif ($arg -match '^\s*mode\s*=\s*(.+)$') {
+                    $mLit = Read-QuotedLiteral $Matches[1].Trim() 0 $true
+                    if ($null -eq $mLit) { return $null }
+                    $mode = $mLit.value
+                } elseif ($arg -match '^\s*[''"]' -and $arg -notmatch '=') {
+                    $mLit = Read-QuotedLiteral $arg 0 $true
+                    if ($null -eq $mLit) { return $null }
+                    $mode = $mLit.value
+                }
+            }
+        }
+        if ($mode -match '[bax+]') { return $null }
+        $t = Normalize-RrwTarget $parsed.args[0]
+        if (-not $t) { return $null }
+        if ($op -eq 'read' -and $mode -eq 'r') { [void]$readTargets.Add($t) }
+        elseif ($op -eq 'write' -and $mode -eq 'w') { [void]$writeTargets.Add($t) }
+        else { return $null }
+    }
+
+    if ($readTargets.Count -eq 0 -or $writeTargets.Count -eq 0) { return $null }
+    $sameTarget = $false
+    foreach ($rt in $readTargets) {
+        if ($writeTargets.Contains($rt)) { $sameTarget = $true; break }
+    }
+    if (-not $sameTarget) { return $null }
+
+    # Every .replace / re.sub call must be a proven-equal global literal replacement.
+    $replaceCount = 0
+    foreach ($dm in [regex]::Matches($Code, '\.replace\s*\(')) {
+        $parsed = Split-CallArgs $Code ($dm.Index + $dm.Length - 1) $true
+        if ($null -eq $parsed -or $parsed.args.Count -ne 2) { return $null }
+        $a1 = Read-QuotedLiteral $parsed.args[0] 0 $true
+        $a2 = Read-QuotedLiteral $parsed.args[1] 0 $true
+        if ($null -eq $a1 -or $null -eq $a2) { return $null }
+        if ($a1.endPos -ne $parsed.args[0].Length -or $a2.endPos -ne $parsed.args[1].Length) { return $null }
+        if ([string]::IsNullOrEmpty($a1.value)) { return $null }
+        $replaceCount++
+    }
+
+    foreach ($rm in [regex]::Matches($Code, '\bre\.sub\s*\(')) {
+        $parsed = Split-CallArgs $Code ($rm.Index + $rm.Length - 1) $true
+        if ($null -eq $parsed -or $parsed.args.Count -ne 3) { return $null }
+        $a1 = Read-QuotedLiteral $parsed.args[0] 0 $true
+        $a2 = Read-QuotedLiteral $parsed.args[1] 0 $true
+        if ($null -eq $a1 -or $null -eq $a2) { return $null }
+        if ($a1.endPos -ne $parsed.args[0].Length -or $a2.endPos -ne $parsed.args[1].Length) { return $null }
+        if ($a1.hasBackslash -or $a2.hasBackslash) { return $null }
+        if (-not (Test-PlainLiteralPattern $a1.value)) { return $null }
+        if ([string]::IsNullOrWhiteSpace($parsed.args[2])) { return $null }
+        $replaceCount++
+    }
+
+    if ($replaceCount -eq 0) { return $null }
+    return [pscustomobject]@{ head = $Head; variant = 'literal' }
 }
 
 try {
@@ -347,20 +1059,20 @@ $scanned = Remove-HeredocBodies $cmd
 $prefixTokens = @('sudo', 'time', 'nice', 'command', 'env', 'builtin', 'exec', '\')
 
 $hasFallbackSignal = (
-    (([string]$env:SZA_OWN_PROGRAMS_FALLBACK).Trim() -in @('1', 'true', 'TRUE', 'on', 'ON')) -or
-    ($scanned -match '(?im)(?:^|[;\s&|])(?:\$env:)?SZA_OWN_PROGRAMS_FALLBACK\s*=\s*[''"]?(?:1|true|on)[''"]?(?:\s|;|$)') -or
+    (([string]$env:SZA_OWN_PROGRAMS_FALLBACK).Trim() -in @('1', 'true', 'on', 'no-command', 'refused', 'not-running')) -or
+    ($scanned -match '(?im)(?:^|[;\s&|])(?:\$env:)?SZA_OWN_PROGRAMS_FALLBACK\s*=\s*[''"]?(?:no-command|refused|not-running)[''"]?(?:\s|;|$)') -or
     ($fallbackRx -and ((Get-UnquotedComments $scanned) -match $fallbackRx))
 )
 
-$usedPrograms = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $hitsByProgram = [ordered]@{}
 $guardHits = [System.Collections.Generic.List[object]]::new()
 $seenGuardKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-function Add-FamilyHit($fam) {
+function Add-FamilyHit($fam, $covered = $null) {
     $hint = if ($null -ne $fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
     if ([string]::IsNullOrWhiteSpace($hint)) { return }
     $prog = if ($null -ne $fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
+    if ($null -ne $covered -and $covered.Contains($prog)) { return }
     if (-not $hitsByProgram.Contains($prog)) {
         $hitsByProgram[$prog] = [System.Collections.Generic.List[string]]::new()
     }
@@ -369,35 +1081,154 @@ function Add-FamilyHit($fam) {
     }
 }
 
-function Add-GuardHit([string]$prog, [string]$head, [string]$gHint) {
+function Add-GuardHit([string]$prog, [string]$head, [string]$gHint, [string]$mHint = '', $covered = $null) {
     if ([string]::IsNullOrWhiteSpace($gHint)) { return }
-    $key = "$prog|$head|$gHint"
+    if ($null -ne $covered -and $covered.Contains($prog)) { return }
+    $key = "$prog|$head|$gHint|$mHint"
     if ($seenGuardKeys.Add($key)) {
-        $guardHits.Add([pscustomobject]@{ program = $prog; head = $head; hint = $gHint })
+        $guardHits.Add([pscustomobject]@{ program = $prog; head = $head; hint = $gHint; mcpHint = $mHint })
     }
 }
 
-$units = New-Object System.Collections.Generic.Queue[string]
-$units.Enqueue($scanned)
+$units = New-Object System.Collections.Generic.Queue[object]
+$units.Enqueue([pscustomobject]@{ text = $scanned; inherited = (New-ProgramSet) })
 $seenUnits = 0
 
+$rrwSkipHeads = @('ssh', 'scp', 'sftp', 'adb', 'wsb', 'fms-agent', 'enter-pssession', 'new-pssession', 'invoke-command', 'icm', 'python', 'python3', 'py', 'node', 'perl', 'sed', 'rg', 'grep', 'egrep', 'fgrep', 'git', 'echo', 'printf', 'write-host', 'write-output', 'select-string', 'sls')
+
 while ($units.Count -gt 0 -and $seenUnits -lt 8) {
-    $unit = $units.Dequeue()
+    $unitItem = $units.Dequeue()
+    $unit = [string]$unitItem.text
+    $unitInherited = $unitItem.inherited
     $seenUnits++
     $unitWriteHead = $false
+    $unitWriteCovered = $null
     $unitReplaceExpr = (Remove-QuotedStrings $unit) -match '(?i)(?:-replace|\.Replace\s*\()'
+    $execPsClauses = [System.Collections.Generic.List[object]]::new()
+    $pyInlineMatches = [System.Collections.Generic.List[object]]::new()
 
-    foreach ($clause in (Split-UnquotedClauses $unit)) {
+    $controlStack = New-Object System.Collections.Generic.Stack[object]
+    $bashIfStack = New-Object System.Collections.Generic.Stack[object]
+    $lastClosedIfFrame = $null
+    $lastClausePrograms = New-ProgramSet
+    $orChainPrograms = New-ProgramSet
+
+    foreach ($ev in (Split-UnitControlFlow $unit)) {
+        if ($ev.kind -eq 'open') {
+            $block = [string]$ev.block
+            if ($block -eq 'if') {
+                $condKind = Get-IfCondKind ([string]$ev.cond)
+                $src = New-ProgramSet $lastClausePrograms
+                $thenP = if ($condKind -eq 'fail') { New-ProgramSet $src } else { New-ProgramSet }
+                $elseP = if ($condKind -eq 'ok') { New-ProgramSet $src } else { New-ProgramSet }
+                $controlStack.Push([pscustomobject]@{ block = 'if'; progs = $thenP; elseProgs = $elseP; srcProgs = $src })
+                $lastClosedIfFrame = $null
+            }
+            elseif ($block -eq 'elseif') {
+                $condKind = Get-IfCondKind ([string]$ev.cond)
+                $src = if ($null -ne $lastClosedIfFrame -and $null -ne $lastClosedIfFrame.srcProgs) { New-ProgramSet $lastClosedIfFrame.srcProgs } else { New-ProgramSet }
+                $thenP = if ($condKind -eq 'fail') { New-ProgramSet $src } else { New-ProgramSet }
+                $elseP = if ($condKind -eq 'ok') { New-ProgramSet $src } else { New-ProgramSet }
+                $controlStack.Push([pscustomobject]@{ block = 'if'; progs = $thenP; elseProgs = $elseP; srcProgs = $src })
+                $lastClosedIfFrame = $null
+            }
+            elseif ($block -eq 'else') {
+                $elseP = if ($null -ne $lastClosedIfFrame) { New-ProgramSet $lastClosedIfFrame.elseProgs } else { New-ProgramSet }
+                $src = if ($null -ne $lastClosedIfFrame -and $null -ne $lastClosedIfFrame.srcProgs) { New-ProgramSet $lastClosedIfFrame.srcProgs } else { New-ProgramSet }
+                $controlStack.Push([pscustomobject]@{ block = 'else'; progs = $elseP; elseProgs = (New-ProgramSet); srcProgs = $src })
+                $lastClosedIfFrame = $null
+            }
+            elseif ($block -eq 'or') {
+                $controlStack.Push([pscustomobject]@{ block = 'or'; progs = (New-ProgramSet $orChainPrograms); elseProgs = (New-ProgramSet); srcProgs = (New-ProgramSet) })
+                $lastClosedIfFrame = $null
+            }
+            $lastClausePrograms = New-ProgramSet
+            continue
+        }
+        if ($ev.kind -eq 'close') {
+            if ($controlStack.Count -gt 0) {
+                $popped = $controlStack.Pop()
+                if ($popped.block -eq 'if') { $lastClosedIfFrame = $popped } else { $lastClosedIfFrame = $null }
+            }
+            $lastClausePrograms = New-ProgramSet
+            $orChainPrograms = New-ProgramSet
+            continue
+        }
+
+        $clause = [string]$ev.text
+        $sep = [string]$ev.sep
         if ([string]::IsNullOrWhiteSpace($clause)) { continue }
+        $lastClosedIfFrame = $null
+
+        # Handle bash if [! ] cmd; then ...; else ...; fi blocks.
+        $trimClause = $clause.Trim()
+        if ($trimClause -match '^(?i)fi(?:\s|$)') {
+            if ($bashIfStack.Count -gt 0) { [void]$bashIfStack.Pop() }
+            $lastClausePrograms = New-ProgramSet
+            $orChainPrograms = New-ProgramSet
+            continue
+        }
+        if ($bashIfStack.Count -gt 0 -and $trimClause -match '^(?i)then(?:\s+|$)(.*)$') {
+            $bashIfStack.Peek().active = 'then'
+            $clause = $Matches[1]
+            $trimClause = $clause.Trim()
+            if ([string]::IsNullOrWhiteSpace($clause)) { continue }
+        }
+        elseif ($bashIfStack.Count -gt 0 -and $trimClause -match '^(?i)else(?:\s+|$)(.*)$') {
+            $bashIfStack.Peek().active = 'else'
+            $clause = $Matches[1]
+            $trimClause = $clause.Trim()
+            if ([string]::IsNullOrWhiteSpace($clause)) { continue }
+        }
+        if ($trimClause -match '^(?i)if\s+(!\s+)?(.+)$' -and $trimClause -notmatch '^(?i)if\s*\(') {
+            $neg = [bool]$Matches[1]
+            $condText = $Matches[2]
+            $condProgs = Get-ClauseUsedPrograms $condText
+            $thenP = if ($neg) { New-ProgramSet $condProgs } else { New-ProgramSet }
+            $elseP = if ($neg) { New-ProgramSet } else { New-ProgramSet $condProgs }
+            $bashIfStack.Push([pscustomobject]@{ active = 'cond'; thenProgs = $thenP; elseProgs = $elseP })
+            $clause = $condText
+        }
+
+        $clauseUsed = Get-ClauseUsedPrograms $clause
+        $clauseCovered = New-ProgramSet $unitInherited
+        foreach ($p in $clauseUsed) { [void]$clauseCovered.Add($p) }
+        if ($sep -eq '||') {
+            foreach ($p in $orChainPrograms) { [void]$clauseCovered.Add($p) }
+        }
+        else {
+            $orChainPrograms = New-ProgramSet
+        }
+        foreach ($frame in $controlStack) {
+            foreach ($p in $frame.progs) { [void]$clauseCovered.Add($p) }
+        }
+        foreach ($bframe in $bashIfStack) {
+            if ($bframe.active -eq 'then') {
+                foreach ($p in $bframe.thenProgs) { [void]$clauseCovered.Add($p) }
+            }
+            elseif ($bframe.active -eq 'else') {
+                foreach ($p in $bframe.elseProgs) { [void]$clauseCovered.Add($p) }
+            }
+        }
+        foreach ($p in $clauseUsed) { [void]$orChainPrograms.Add($p) }
+        $lastClausePrograms = New-ProgramSet $clauseUsed
+
         $clauseGlobalExcluded = ($globalGuardExcludeRx -and ($clause -match $globalGuardExcludeRx))
+        $clauseFirstHead = $null
+        $clauseIsPwshFile = $false
 
         foreach ($seg in (Split-UnquotedSegments $clause)) {
             if ([string]::IsNullOrWhiteSpace($seg)) { continue }
             $s = $seg.Trim().TrimStart('(', '{', ' ')
             if ($s -eq '') { continue }
 
-            if ($s -match '(?i)(?:\[System\.IO\.File\]|\[IO\.File\]|\bFile)::WriteAllText\b') {
+            if (-not $clauseGlobalExcluded -and $s -match '(?i)(?:\[System\.IO\.File\]|\[IO\.File\]|\bFile)::WriteAllText\b') {
                 $unitWriteHead = $true
+                $unitWriteCovered = if ($null -eq $unitWriteCovered) { New-ProgramSet $clauseCovered } else {
+                    $inter = New-ProgramSet
+                    foreach ($p in $unitWriteCovered) { if ($clauseCovered.Contains($p)) { [void]$inter.Add($p) } }
+                    $inter
+                }
             }
 
             $tokens = @($s -split '\s+' | Where-Object { $_ -ne '' })
@@ -413,18 +1244,43 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
             if ($head -eq '') { continue }
 
             $leaf = ([IO.Path]::GetFileName($head)).ToLowerInvariant() -replace '\.exe$', ''
+            if ($null -eq $clauseFirstHead) {
+                $clauseFirstHead = $leaf
+                if ($leaf -in @('pwsh', 'powershell') -and $s -match '(?i)(?:^|\s)-f(?:i|il|ile)?\s|\.ps1["'']?(?:\s|$)') {
+                    $clauseIsPwshFile = $true
+                }
+            }
+
             if ($leafToProgram.ContainsKey($leaf)) {
-                [void]$usedPrograms.Add($leafToProgram[$leaf])
                 continue
             }
 
             if ($leaf -in @('pwsh', 'powershell')) {
                 $inner = Extract-PwshCommandBody $s
-                if (-not [string]::IsNullOrWhiteSpace($inner)) { $units.Enqueue($inner) }
+                if (-not [string]::IsNullOrWhiteSpace($inner)) {
+                    $units.Enqueue([pscustomobject]@{ text = $inner; inherited = (New-ProgramSet $clauseCovered) })
+                }
                 continue
             }
 
-            if ($leaf -eq 'set-content') { $unitWriteHead = $true }
+            if (-not $clauseGlobalExcluded -and $leaf -eq 'set-content') {
+                $unitWriteHead = $true
+                $unitWriteCovered = if ($null -eq $unitWriteCovered) { New-ProgramSet $clauseCovered } else {
+                    $inter = New-ProgramSet
+                    foreach ($p in $unitWriteCovered) { if ($clauseCovered.Contains($p)) { [void]$inter.Add($p) } }
+                    $inter
+                }
+            }
+
+            if ($leaf -in @('python', 'python3', 'py') -and -not $clauseGlobalExcluded -and $clauseFirstHead -notin @('ssh', 'scp', 'sftp', 'adb', 'wsb', 'fms-agent', 'enter-pssession', 'new-pssession', 'invoke-command', 'icm') -and -not $clauseIsPwshFile) {
+                $pyCode = Extract-PythonInlineCode $s
+                if (-not [string]::IsNullOrWhiteSpace($pyCode)) {
+                    $pyMatch = Get-ReadReplaceWritePyMatch -Code $pyCode -Head $leaf -GlobalExcludeRx $globalGuardExcludeRx
+                    if ($null -ne $pyMatch) {
+                        $pyInlineMatches.Add([pscustomobject]@{ head = $pyMatch.head; variant = $pyMatch.variant; covered = (New-ProgramSet $clauseCovered) })
+                    }
+                }
+            }
 
             $unquotedSeg = $null
             $isAddTypeUser32 = $null
@@ -442,6 +1298,7 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 $guardRuleExcluded = $false
                 if ($famGuard -and $null -ne $fam.PSObject.Properties['guardRules'] -and $null -ne $fam.guardRules) {
                     foreach ($rule in @($fam.guardRules)) {
+                        if ($null -ne $rule.PSObject.Properties['evaluator'] -and $rule.evaluator) { continue }
                         $rHeads = @($rule.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
                         if ($rHeads -notcontains $leaf) { continue }
                         $ruleOk = $true
@@ -461,9 +1318,10 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                         $ruleStage = if ($null -ne $rule.PSObject.Properties['guardStage'] -and $rule.guardStage) { ([string]$rule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
                         if (Test-GuardStageActive $ruleStage $pilotActive) {
                             $gHint = if ($null -ne $rule.PSObject.Properties['guardHint'] -and $rule.guardHint) { [string]$rule.guardHint } else { $hint }
-                            Add-GuardHit $prog $leaf $gHint
+                            $mHint = if ($null -ne $rule.PSObject.Properties['mcpHint'] -and $rule.mcpHint) { [string]$rule.mcpHint } else { '' }
+                            Add-GuardHit $prog $leaf $gHint $mHint $clauseCovered
                         } else {
-                            Add-FamilyHit $fam
+                            Add-FamilyHit $fam $clauseCovered
                         }
                         break
                     }
@@ -527,10 +1385,61 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                     if ($famGuard -and -not $guardRuleMatched -and ($null -eq $fam.PSObject.Properties['guardRules'] -or $null -eq $fam.guardRules)) {
                         if (Test-GuardStageActive $famStage $pilotActive) {
                             $gHint = if ($null -ne $fam.PSObject.Properties['guardHint'] -and $fam.guardHint) { [string]$fam.guardHint } else { $hint }
-                            Add-GuardHit $prog $leaf $gHint
+                            $mHint = if ($null -ne $fam.PSObject.Properties['mcpHint'] -and $fam.mcpHint) { [string]$fam.mcpHint } else { '' }
+                            Add-GuardHit $prog $leaf $gHint $mHint $clauseCovered
                         }
                     }
-                    Add-FamilyHit $fam
+                    Add-FamilyHit $fam $clauseCovered
+                }
+            }
+        }
+
+        if ($null -ne $clauseFirstHead -and -not $clauseIsPwshFile -and $rrwSkipHeads -notcontains $clauseFirstHead -and -not $leafToProgram.ContainsKey($clauseFirstHead) -and -not $clauseGlobalExcluded) {
+            $execPsClauses.Add([pscustomobject]@{ text = $clause; covered = (New-ProgramSet $clauseCovered) })
+        }
+    }
+
+    $rrwMatches = [System.Collections.Generic.List[object]]::new()
+    foreach ($pm in $pyInlineMatches) { $rrwMatches.Add($pm) }
+    if ($execPsClauses.Count -gt 0) {
+        $psTexts = @($execPsClauses | ForEach-Object { [string]$_.text })
+        $psMatch = Get-ReadReplaceWritePsMatch -Clauses $psTexts -GlobalExcludeRx $globalGuardExcludeRx
+        if ($null -ne $psMatch) {
+            $psCovered = New-ProgramSet $execPsClauses[0].covered
+            for ($ci = 1; $ci -lt $execPsClauses.Count; $ci++) {
+                $nextCov = New-ProgramSet
+                foreach ($p in $psCovered) {
+                    if ($execPsClauses[$ci].covered.Contains($p)) { [void]$nextCov.Add($p) }
+                }
+                $psCovered = $nextCov
+            }
+            $rrwMatches.Add([pscustomobject]@{ head = $psMatch.head; variant = $psMatch.variant; covered = $psCovered })
+        }
+    }
+    if ($rrwMatches.Count -gt 0) {
+        foreach ($fam in $families) {
+            $famGuard = ($null -ne $fam.PSObject.Properties['guard'] -and $fam.guard -is [bool] -and $fam.guard)
+            if (-not $famGuard -or $null -eq $fam.PSObject.Properties['guardRules']) { continue }
+            $famStage = if ($null -ne $fam.PSObject.Properties['guardStage'] -and $fam.guardStage) { ([string]$fam.guardStage).Trim().ToLowerInvariant() } else { '' }
+            $prog = if ($null -ne $fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
+            $hint = if ($null -ne $fam.PSObject.Properties['hookHint']) { [string]$fam.hookHint } else { '' }
+            foreach ($rm in $rrwMatches) {
+                $targetRule = $null
+                foreach ($rule in @($fam.guardRules)) {
+                    if ($rule.PSObject.Properties['evaluator'] -and [string]$rule.evaluator -eq 'readReplaceWrite') {
+                        $rHeads = @($rule.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                        $rVar = if ($rule.PSObject.Properties['variant'] -and $rule.variant) { [string]$rule.variant } else { 'literal' }
+                        if (($rHeads -contains $rm.head) -and $rVar -eq $rm.variant) { $targetRule = $rule; break }
+                    }
+                }
+                if ($null -eq $targetRule) { continue }
+                $ruleStage = if ($null -ne $targetRule.PSObject.Properties['guardStage'] -and $targetRule.guardStage) { ([string]$targetRule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
+                if (Test-GuardStageActive $ruleStage $pilotActive) {
+                    $gHint = if ($null -ne $targetRule.PSObject.Properties['guardHint'] -and $targetRule.guardHint) { [string]$targetRule.guardHint } else { $hint }
+                    $mHint = if ($null -ne $targetRule.PSObject.Properties['mcpHint'] -and $targetRule.mcpHint) { [string]$targetRule.mcpHint } else { '' }
+                    Add-GuardHit $prog $rm.head $gHint $mHint $rm.covered
+                } else {
+                    Add-FamilyHit $fam $rm.covered
                 }
             }
         }
@@ -539,13 +1448,13 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
     if ($unitWriteHead -and $unitReplaceExpr) {
         foreach ($fam in $families) {
             if ($null -ne $fam.PSObject.Properties['hookUnitWriteReplace'] -and $fam.hookUnitWriteReplace) {
-                Add-FamilyHit $fam
+                Add-FamilyHit $fam $unitWriteCovered
             }
         }
     }
 }
 
-$activeGuardHits = @($guardHits | Where-Object { -not $usedPrograms.Contains($_.program) })
+$activeGuardHits = @($guardHits)
 if ($guardActive -and -not $hasFallbackSignal -and $activeGuardHits.Count -gt 0) {
     $progChecks = @{}
     $runnableHits = New-Object System.Collections.Generic.List[object]
@@ -556,8 +1465,20 @@ if ($guardActive -and -not $hasFallbackSignal -and $activeGuardHits.Count -gt 0)
         if ($progChecks[$gh.program]) { $runnableHits.Add($gh) }
     }
     if ($runnableHits.Count -gt 0) {
-        $parts = @($runnableHits | ForEach-Object { "use '$($_.hint)' instead of '$($_.head)'" } | Select-Object -Unique)
-        $msg = "REFUSED (sza own-programs-first, OWN_PROGRAMS_FIRST.md section 6): $($parts -join '; '). Fallback only if the program lacks the step, refuses, or is unavailable (pass '# filedo: <reason>' or SZA_OWN_PROGRAMS_FALLBACK=1; ticket slowness or defects). Disable guard: SZA_OWN_PROGRAMS_GUARD=0 or SZA_HOOKS_OFF=1."
+        $mcpChecks = @{}
+        foreach ($gh in $runnableHits) {
+            if ($gh.mcpHint -and -not $mcpChecks.ContainsKey($gh.program)) {
+                $mcpChecks[$gh.program] = (Test-ProgramMcpAvailable -Program $gh.program -Cwd $cwd -OnPath $true)
+            }
+        }
+        $parts = @($runnableHits | ForEach-Object {
+            if ($_.mcpHint -and $mcpChecks.ContainsKey($_.program) -and $mcpChecks[$_.program]) {
+                "use '$($_.mcpHint)' (or CLI '$($_.hint)') instead of '$($_.head)'"
+            } else {
+                "use '$($_.hint)' instead of '$($_.head)'"
+            }
+        } | Select-Object -Unique)
+        $msg = "REFUSED (sza own-programs-first, OWN_PROGRAMS_FIRST.md section 6): $($parts -join '; '). Fallback only with its reason: end the command with '# $($runnableHits[0].program): no-command|refused|not-running <detail>' (no matching command, refused, or not running; a bare marker is refused). Ticket slowness or defects."
         Deny $msg
     }
     # Guarded program is absent from PATH: pass silently instead of refusing or nagging.
@@ -568,7 +1489,7 @@ if ($nudgeOff) { Allow }
 
 $activePrograms = [System.Collections.Generic.List[string]]::new()
 foreach ($prog in $hitsByProgram.Keys) {
-    if (-not $usedPrograms.Contains($prog) -and $hitsByProgram[$prog].Count -gt 0) {
+    if ($hitsByProgram[$prog].Count -gt 0) {
         $activePrograms.Add($prog)
     }
 }

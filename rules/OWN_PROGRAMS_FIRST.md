@@ -153,7 +153,8 @@ then the native tool (with a one-line fallback reason per §1 item 2):
   "mcpServers": {
     "filedo": {
       "command": "filedo",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "alwaysLoad": true
     },
     "fms-agent": {
       "command": "fms-agent",
@@ -162,6 +163,8 @@ then the native tool (with a one-line fallback reason per §1 item 2):
   }
 }
 ```
+
+`"alwaysLoad": true` tells Claude Code to load `filedo` tools eagerly rather than only naming them.
 
 ## 6. Measuring compliance and reminders
 
@@ -176,11 +179,11 @@ then the native tool (with a one-line fallback reason per §1 item 2):
   also sets `"ownProgramsGuardPilot": true`; elsewhere it stays an advisory reminder. In guard mode it exits `2` (Antigravity:
   JSON `deny`) naming the FileDO replacement with matching `--depth`/`--type` flags (`find -name`/`-iname`,
   `Get-ChildItem`/`gci` `-Recurse`, `-Filter` or unfiltered size sums, `du`, `dir /s` without extra `/a` filters,
-  `Get-WinEvent`, `Get-EventLog`, `wevtutil qe`, process details, `handle`/`openfiles`, and the proven-equal forms of copy, delete/move and in-place `sed`/`perl`); other families still warn. It skips
+  `Get-WinEvent`, `Get-EventLog`, `wevtutil qe`, a plain one-folder `ls`/`gci` (pilot stage; `--type all`, since `list` shows only files by default; pipes, redirects, wildcards, other flags, variables and file names pass), process details, `handle`/`openfiles`, and the proven-equal forms of copy, delete/move, in-place `sed`/`perl`, and single-command read-replace-write PowerShell (`.Replace`/`-replace` with `Set-Content`/`WriteAllText`) and Python (`.replace`/`re.sub` with `write_text`/`.write`) scripts (pilot stage; read-only/stdout pipes, derived outputs, complex regex, callbacks/flags, count limits, non-UTF-8/binary/append modes, and non-filesystem PSDrives pass)); other families still warn. When a matched `guardRule` declares `mcpHint` and `filedo` MCP is available (repo `.mcp.json`, `~/.claude.json`, `~/.gemini/antigravity/mcp_config.json`, or `SZA_PQ_TRIAL_CONTEXT=1` with `filedo` on `PATH`), the refusal names the MCP function first and the CLI second (`SZA_MCP_CONFIG_FILE` overrides the user config in tests). It skips
   exclusions (`-not`/`!`/`-o`/`-prune`/`-newer`/`-size`/`-path`, non-recursive `-Include`, `-Depth`, multi-path or
   wildcard `gci`, `dir /s /ar|/ah|..`, §3 items, `query past`), absent `filedo` on `PATH` (fast scan, not
-  `Get-Command`), and fallback signals (`filedo .. || ..`, `SZA_OWN_PROGRAMS_FALLBACK=1`, `# ..` matching
-  `fallbackReasonPattern`). Off switches win over any profile: `SZA_HOOKS_OFF=1`,
+  `Get-Command`), and fallback signals (`filedo .. || ..`, `SZA_OWN_PROGRAMS_FALLBACK=no-command|refused|not-running`,
+  `# ..` matching `fallbackReasonPattern`; a bare marker is refused, and the refusal names no off switch). Off switches win over any profile: `SZA_HOOKS_OFF=1`,
   `SZA_OWN_PROGRAMS_GUARD=0|off|false`, or `SZA_NO_OWN_PROGRAMS_GUARD=1`.
 - **Rolling a switch out:** the two guard switches are read from User scope when the hook's process has no value
   (a non-empty process value wins), so a running launcher needs no restart. Every other hook switch comes from the
@@ -191,7 +194,8 @@ then the native tool (with a one-line fallback reason per §1 item 2):
   own-program vs native calls across Claude Code, Codex, Gemini/Antigravity, Vibe, Copilot, Cline and ZCode
   transcripts by step kind, agent and project (including CyrFlip's UI and Windows-settings families). It tracks hard failure
   rate (`is_error`, separating FileDO exit 1/2 verdicts), median/p90 elapsed time per way, throwaway scripts,
-  and how often covered native calls omit the one-line fallback reason of §1 item 2. With `--write-portfolio`
+  how often covered native calls omit the one-line fallback reason of §1 item 2, and how many calls used the
+  fallback marker (with a reason or bare). With `--write-portfolio`
   it writes a dated `own-programs-adoption.json` snapshot in the portfolio root; `pq status` and `pq brief`
   read that dated snapshot (listing zero-adoption projects first) and never scan transcripts themselves.
 
