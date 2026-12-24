@@ -396,7 +396,7 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
             $s = $seg.Trim().TrimStart('(', '{', ' ')
             if ($s -eq '') { continue }
 
-            if ($s -match '(?i)\b(?:\[System\.IO\.File\]|\[IO\.File\]|File)::WriteAllText\b') {
+            if ($s -match '(?i)(?:\[System\.IO\.File\]|\[IO\.File\]|\bFile)::WriteAllText\b') {
                 $unitWriteHead = $true
             }
 

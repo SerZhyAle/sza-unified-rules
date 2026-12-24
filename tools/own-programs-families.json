@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "note": "Single canon source of truth for own-programs-first step families, read by hooks/nudge-own-programs.ps1 and tools/count-own-programs.py (OWN_PROGRAMS_FIRST.md section 2). Families or guardRules marked guard:true are enforced when guard mode is enabled (default off; per-project .sza-profile.json ownProgramsGuard:true or SZA_OWN_PROGRAMS_GUARD=1); an optional guardStage:'pilot' on a family or guardRule restricts refusal to projects whose .sza-profile.json also sets ownProgramsGuardPilot:true (advisory elsewhere); includes the FILEDO-0946 CLI batch (CANONR-0831). New owner programs join only through a canon ticket; projects add none.",
-  "guardExcludeRegex": "(?i)(?:\\b(?:HKLM|HKCU|HKCR|HKU|HKCC):|\\bRegistry::|(?<![\\w$])(?:env|cert|alias|function|variable|wsman):(?=[\\\\/\\s'\"]|$)|\\b(?:Environment|Certificate|Alias|Function|Variable|WSMan)::|\\b(?:NTUSER\\.DAT|UsrClass\\.dat)\\b|[\\\\/]config[\\\\/](?:sam|system|software|security|default)\\b|\\b(?:Get-VM|Get-VMNetworkAdapter|Get-VMSwitch|Get-VMHost|Hyper-V|Msvm_)\\b|\\b(?:LastWriteTime|CreationTime|LastAccessTime)(?:Utc)?\\b|\\.ToFileTime(?:Utc)?\\(|\\bmtime\\b|\\b-newermt\\b|\\bst_mtime\\b|\\b-mmin\\b|\\bsub[- ]?second\\b|\\bstat\\b[^;&|\\n]*%(?:y|Y|z)|\\bquery\\s+past\\b|(?<=[A-Za-z0-9_])\\.+(?=[\\\\/\"'\\s;&|)]|$)|\"(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^\"$%;|&()]*[^\\s\"$%:;|&=()]+[ ]+\"|'(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^'$%;|&()]*[^\\s'$%:;|&=()]+[ ]+')",
+  "guardExcludeRegex": "(?i)(?:\\b(?:HKLM|HKCU|HKCR|HKU|HKCC):|\\bRegistry::|(?<![\\w$])(?:env|cert|alias|function|variable|wsman):(?=[\\\\/\\s'\"]|$)|\\b(?:Environment|Certificate|Alias|Function|Variable|WSMan)::|\\b(?:NTUSER\\.DAT|UsrClass\\.dat)\\b|[\\\\/]config[\\\\/](?:sam|system|software|security|default)\\b|\\b(?:Get-VM|Get-VMNetworkAdapter|Get-VMSwitch|Get-VMHost|Hyper-V|Msvm_)\\b|\\b(?:LastWriteTime|CreationTime|LastAccessTime)(?:Utc)?\\b|\\.ToFileTime(?:Utc)?\\(|\\bmtime\\b|\\b-newermt\\b|\\bst_mtime\\b|\\b-mmin\\b|\\bsub[- ]?second\\b|\\bstat\\b[^;&|\\n]*%(?:y|Y|z)|\\bquery\\s+past\\b|(?<=[A-Za-z0-9_])\\.+(?=[\\\\/\"'\\s;&|)]|$)|(?:^|[\\s=,(])\"(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^\"$%;|&()]*[^\\s\"$%:;|&=()]+[ ]+\"(?=$|[\\s;&|),])|(?:^|[\\s=,(])'(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^'$%;|&()]*[^\\s'$%:;|&=()]+[ ]+'(?=$|[\\s;&|),]))",
   "programs": {
     "filedo": {
       "label": "FileDO",
@@ -41,7 +41,6 @@
       "id": "copy",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:copy|cp|fastcopy|synccopy|balanced|maxcopy|smartcopy|safecopy|offload|mirror)\\b",
       "bypassHeads": ["cp", "xcopy", "robocopy", "copy-item"],
       "guardRules": [
@@ -96,6 +95,8 @@
     {
       "id": "compare_hash",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:compare|cmp|hash|checksum|rehash|check)\\b",
       "bypassHeads": ["sha256sum", "sha1sum", "sha512sum", "md5sum", "cksum", "get-filehash"],
       "bypassConditional": [
@@ -104,13 +105,115 @@
           "regex": "(?i)(?:^|\\s)-hashfile(?:\\s|$)"
         }
       ],
+      "guardRules": [
+        {
+          "heads": ["sha256sum"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sha256sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
+          "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?sha256sum(?:\\.exe)?\\b",
+          "guardHint": "filedo hash <path> --json"
+        },
+        {
+          "heads": ["sha1sum"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sha1sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
+          "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?sha1sum(?:\\.exe)?\\b",
+          "guardHint": "filedo hash <path> --algo sha1 --json"
+        },
+        {
+          "heads": ["sha512sum"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sha512sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
+          "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?sha512sum(?:\\.exe)?\\b",
+          "guardHint": "filedo hash <path> --algo sha512 --json"
+        },
+        {
+          "heads": ["md5sum"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:md5sum(?:\\.exe)?)(?:\\s+(?:-[bt]|--binary|--text))?\\s+(?!-)(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s*$)",
+          "excludeRegex": "(?i)\\|\\s*(?:\\S*[\\\\/])?md5sum(?:\\.exe)?\\b",
+          "guardHint": "filedo hash <path> --algo md5 --json"
+        },
+        {
+          "heads": ["get-filehash"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA1['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?SHA1['\"]?)\\s*$",
+          "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
+          "guardHint": "filedo hash <path> --algo sha1 --json"
+        },
+        {
+          "heads": ["get-filehash"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA384['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?SHA384['\"]?)\\s*$",
+          "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
+          "guardHint": "filedo hash <path> --algo sha384 --json"
+        },
+        {
+          "heads": ["get-filehash"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA512['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?SHA512['\"]?)\\s*$",
+          "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
+          "guardHint": "filedo hash <path> --algo sha512 --json"
+        },
+        {
+          "heads": ["get-filehash"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?MD5['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s+-Algorithm\\s+['\"]?MD5['\"]?)\\s*$",
+          "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
+          "guardHint": "filedo hash <path> --algo md5 --json"
+        },
+        {
+          "heads": ["get-filehash"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*get-filehash\\s+(?:-Algorithm\\s+['\"]?SHA256['\"]?\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)|(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)(?:\\s+-Algorithm\\s+['\"]?SHA256['\"]?)?)\\s*$",
+          "excludeRegex": "(?i)\\|\\s*get-filehash\\b",
+          "guardHint": "filedo hash <path> --json"
+        },
+        {
+          "heads": ["certutil"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+SHA256\\s*$",
+          "guardHint": "filedo hash <path> --json"
+        },
+        {
+          "heads": ["certutil"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+SHA384\\s*$",
+          "guardHint": "filedo hash <path> --algo sha384 --json"
+        },
+        {
+          "heads": ["certutil"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+SHA512\\s*$",
+          "guardHint": "filedo hash <path> --algo sha512 --json"
+        },
+        {
+          "heads": ["certutil"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)\\s+MD5\\s*$",
+          "guardHint": "filedo hash <path> --algo md5 --json"
+        },
+        {
+          "heads": ["certutil"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?certutil(?:\\.exe)?\\s+-hashfile\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?][^\\s*?]*)(?:\\s+SHA1)?\\s*$",
+          "guardHint": "filedo hash <path> --algo sha1 --json"
+        },
+        {
+          "heads": ["cksum"],
+          "excludeRegex": "\\S",
+          "guardHint": null
+        }
+      ],
       "hookHint": "checksums: 'filedo hash <path> [--expect <hex>] --json' or 'filedo compare <a> <b> --strict --by-hash --json'"
     },
     {
       "id": "archive_backup",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:backup|restore|archive|secure|unsecure|reveal|fdsec)\\b",
       "bypassHeads": ["tar", "zip", "unzip", "7z", "7za", "compress-archive", "expand-archive"],
+      "guardRules": [
+        {
+          "heads": ["expand-archive"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*expand-archive(?=.*\\s-Force(?:\\s|$))(?:\\s+-Force)*\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?\"'][^\\s,*?]*)(?:\\s+-Force)*\\s+(?:-DestinationPath\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?\"'][^\\s,*?]*)(?:\\s+-Force)*\\s*$",
+          "excludeRegex": "[|<>]",
+          "guardHint": "filedo archive extract <zip> to <dir> --replace --json"
+        },
+        {
+          "heads": ["tar"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:tar(?:\\.exe)?)\\s+-?tz?f\\s+(?:\"[^\"*?]+\\.(?:tar\\.gz|tgz)\"|'[^'*?]+\\.(?:tar\\.gz|tgz)'|[^-\\s*?\"'][^\\s*?]*\\.(?:tar\\.gz|tgz))\\s*$)",
+          "excludeRegex": "[|<>]",
+          "guardHint": "filedo archive list <tar.gz> --json"
+        }
+      ],
       "hookHint": "archives/backups: 'filedo backup' / 'filedo restore' / 'filedo secure'"
     },
     {
@@ -275,7 +378,6 @@
       "id": "delete_move",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:delete|del|rm|move|mv|undo)\\b",
       "bypassHeads": ["del", "rmdir", "erase", "remove-item", "mv", "move", "move-item", "ren", "rename-item"],
       "bypassHeadsRequireArg": ["rm"],
@@ -333,7 +435,6 @@
       "id": "text_ops",
       "program": "filedo",
       "guard": true,
-      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:replace-text|text-replace|treplace|text-info|textinfo|tinfo)\\b",
       "bypassConditional": [
         {
@@ -352,32 +453,32 @@
       "guardRules": [
         {
           "heads": ["sed"],
-          "regex": "^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\")){2,}(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$",
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\")){2,}(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --pairs <pairs.json> --json"
         },
         {
           "heads": ["sed"],
-          "regex": "^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\"|(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\s]+/[^&\\\\/\\s]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\s]+\\|[^&\\\\|\\s]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\s]+#[^&\\\\#\\s]+#g))(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$",
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\"|(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\s]+/[^&\\\\/\\s]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\s]+\\|[^&\\\\|\\s]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\s]+#[^&\\\\#\\s]+#g))(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json"
         },
         {
           "heads": ["sed"],
-          "regex": "^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'[1-9]\\d*(?:,[1-9]\\d*)?d'|\"[1-9]\\d*(?:,[1-9]\\d*)?d\"|[1-9]\\d*(?:,[1-9]\\d*)?d)(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$",
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'[1-9]\\d*(?:,[1-9]\\d*)?d'|\"[1-9]\\d*(?:,[1-9]\\d*)?d\"|[1-9]\\d*(?:,[1-9]\\d*)?d)(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --delete-lines <from>-<to> --json"
         },
         {
           "heads": ["sed"],
-          "regex": "^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'[1-9]\\d*a[^\\\\'\\r\\n]+'|\"[1-9]\\d*a[^\\\\\"\\r\\n]+\"|[1-9]\\d*a[^\\\\'\"\\s]+)(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$",
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'[1-9]\\d*a[^\\\\'\\r\\n]+'|\"[1-9]\\d*a[^\\\\\"\\r\\n]+\"|[1-9]\\d*a[^\\\\'\"\\s]+)(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --insert-after <N> --new-file <f> --json"
         },
         {
           "heads": ["sed"],
-          "regex": "^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'[1-9]\\d*i[^\\\\'\\r\\n]+'|\"[1-9]\\d*i[^\\\\\"\\r\\n]+\"|[1-9]\\d*i[^\\\\'\"\\s]+)(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$",
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e)?\\s+(?:'[1-9]\\d*i[^\\\\'\\r\\n]+'|\"[1-9]\\d*i[^\\\\\"\\r\\n]+\"|[1-9]\\d*i[^\\\\'\"\\s]+)(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --insert-before <N> --new-file <f> --json"
         },
         {
           "heads": ["perl"],
-          "regex": "^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:perl(?:\\.exe)?)\\s+(?:-pi|-ip|-p\\s+-i|-i\\s+-p)\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\r\\n]+/[^$@\\\\&%/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\r\\n]+\\|[^$@\\\\&%\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\r\\n]+#[^$@\\\\&%#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\r\\n]+/[^$@\\\\&%/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\r\\n]+\\|[^$@\\\\&%\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\r\\n]+#[^$@\\\\&%#\\r\\n]+#g)\"|(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\s]+/[^$@\\\\&%/\\s]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\s]+\\|[^$@\\\\&%\\|\\s]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\s]+#[^$@\\\\&%#\\s]+#g))(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$",
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:perl(?:\\.exe)?)\\s+(?:-pi|-ip|-p\\s+-i|-i\\s+-p)\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\r\\n]+/[^$@\\\\&%/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\r\\n]+\\|[^$@\\\\&%\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\r\\n]+#[^$@\\\\&%#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\r\\n]+/[^$@\\\\&%/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\r\\n]+\\|[^$@\\\\&%\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\r\\n]+#[^$@\\\\&%#\\r\\n]+#g)\"|(?:s/[^.*^$\\[\\]\\\\()+?{}|@%/\\s]+/[^$@\\\\&%/\\s]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|@%\\s]+\\|[^$@\\\\&%\\|\\s]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|@%#\\s]+#[^$@\\\\&%#\\s]+#g))(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json"
         }
       ],
@@ -392,12 +493,31 @@
     {
       "id": "wait_poll",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:wait|wait-for|waitfor)\\b",
       "bypassHeads": ["sleep", "start-sleep"],
       "bypassConditional": [
         {
           "heads": ["timeout"],
           "regex": "(?i)(?:^|\\s)/t(?:\\s|$)"
+        }
+      ],
+      "guardRules": [
+        {
+          "heads": ["sleep"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sleep(?:\\.exe)?)\\s+(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*)(?:[smhd])?\\s*$)",
+          "guardHint": "filedo wait --for <dur> --json"
+        },
+        {
+          "heads": ["start-sleep"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*start-sleep\\s+(?:(?:-s(?:econds)?|-m(?:illiseconds|s)?)\\s+)?(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*)\\s*$",
+          "guardHint": "filedo wait --for <dur> --json"
+        },
+        {
+          "heads": ["timeout"],
+          "excludeRegex": "\\S",
+          "guardHint": null
         }
       ],
       "hookHint": "waiting: 'filedo wait <path> --exists|--absent|--stable|--unlocked|--contains <text> --timeout <dur> --json' or '--pid <N>'"
@@ -522,17 +642,27 @@
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+process\\s+(?:stop|watch)\\b",
       "bypassHeads": ["stop-process", "spps", "taskkill"],
       "bypassHeadsRequireArg": ["kill"],
-      "hookHint": "process stop/watch: 'filedo process stop --pid <N> [--tree] [--force] --json' or 'filedo process watch (--pid <N>|--name <exe>) --json'"
+      "hookHint": "process stop/watch: 'filedo process stop --pid <N> --name <exe> [--tree] [--force] --json' or'filedo process watch (--pid <N>|--name <exe>) --json'"
     },
     {
       "id": "data_ops",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+data\\s+(?:validate|get|query|append|patch)\\b",
       "bypassHeads": ["jq"],
       "bypassConditional": [
         {
           "heads": ["add-content", "ac"],
           "regex": "(?i)\\.jsonl\\b"
+        }
+      ],
+      "guardRules": [
+        {
+          "heads": ["add-content", "ac"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:add-content|ac)\\s+(?:(?:-LiteralPath|-Path)\\s+)?(?:\"[^\"*?]+\\.jsonl\"|'[^'*?]+\\.jsonl'|[^-,\\s*?]+\\.jsonl)\\s+(?:-Value\\s+)?(?:'\\s*\\{\\s*(?:\"[^'\\r\\n]+\"\\s*:|\\})[^'\\r\\n]*\\}\\s*'|\"\\s*\\{\\s*(?:\\\\\"[^\"\\r\\n]+\\\\\"\\s*:|\\})[^\"\\r\\n]*\\}\\s*\")\\s*$",
+          "excludeRegex": "(?i)\\|\\s*(?:add-content|ac)\\b",
+          "guardHint": "filedo data append <file.jsonl> --record '<json>' --json"
         }
       ],
       "counterExtraRegex": [
@@ -557,6 +687,8 @@
     {
       "id": "fs_meta",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:unblock|link|prune)\\b",
       "bypassHeads": ["unblock-file", "mklink", "get-authenticodesignature"],
       "bypassConditional": [
@@ -569,11 +701,41 @@
           "regex": "(?i)^(?=.*(?:^|\\s)-mtime\\b)(?=.*(?:^|\\s)-delete\\b)"
         }
       ],
+      "guardRules": [
+        {
+          "heads": ["unblock-file"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*unblock-file\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?][^\\s,*?]*)\\s*$",
+          "excludeRegex": "(?i)\\|\\s*unblock-file\\b",
+          "guardHint": "filedo unblock <file> --yes --json"
+        },
+        {
+          "heads": ["mklink"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?mklink\\s+/j\\s+(?:\"[^\"]+\"|'[^']+'|[^/\\s]\\S*)\\s+(?:\"[^\"]+\"|'[^']+'|[^/\\s]\\S*)\\s*$",
+          "guardHint": "filedo link <new-link> <target> --junction --json"
+        },
+        {
+          "heads": ["mklink"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?mklink\\s+(?:/d\\s+)?(?:\"[^\"]+\"|'[^']+'|[^/\\s]\\S*)\\s+(?:\"[^\"]+\"|'[^']+'|[^/\\s]\\S*)\\s*$",
+          "guardHint": "filedo link <new-link> <target> --symlink --json"
+        },
+        {
+          "heads": ["new-item", "ni"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:new-item|ni)\\b(?=.*(?:^|\\s)-ItemType\\s+['\"]?Junction['\"]?(?:\\s|$))(?=.*(?:^|\\s)-(?:Literal)?Path\\s+)(?=.*(?:^|\\s)-(?:Target|Value)\\s+)(?!.*(?:^|\\s)-(?:Force|WhatIf|Confirm|Credential|UseTransaction|OutVariable|ErrorAction|EA)\\b)(?!.*[*?])",
+          "guardHint": "filedo link <new-link> <target> --junction --json"
+        },
+        {
+          "heads": ["new-item", "ni"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:new-item|ni)\\b(?=.*(?:^|\\s)-ItemType\\s+['\"]?SymbolicLink['\"]?(?:\\s|$))(?=.*(?:^|\\s)-(?:Literal)?Path\\s+)(?=.*(?:^|\\s)-(?:Target|Value)\\s+)(?!.*(?:^|\\s)-(?:Force|WhatIf|Confirm|Credential|UseTransaction|OutVariable|ErrorAction|EA)\\b)(?!.*[*?])",
+          "guardHint": "filedo link <new-link> <target> --symlink --json"
+        }
+      ],
       "hookHint": "unblock/links/prune: 'filedo unblock|link|prune .. --json' (file metadata: 'filedo <target> info --json')"
     },
     {
       "id": "net_fetch",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:query\\s+(?:ports|adapters|dns)|probe(?:-port)?|fetch\\s+(?:check|get))\\b",
       "bypassHeads": [
         "netstat",
@@ -599,12 +761,56 @@
           "regex": "(?i)(?:^|\\s)(?:-O\\b|--output-document\\b|https?://)"
         }
       ],
+      "guardRules": [
+        {
+          "heads": ["netstat"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?netstat(?:\\.exe)?(?:\\s+-[ao]+)*\\s+-[ao]*n[ao]*(?:\\s+-[ao]+)*\\s*$",
+          "guardHint": "filedo query ports --json"
+        },
+        {
+          "heads": ["test-netconnection", "tnc"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:test-netconnection|tnc)\\s+(?=.*(?:^|\\s)-Port\\s+\\d+\\b)(?!.*(?:^|\\s)-(?:TraceRoute|DiagnoseRouting|InformationLevel|ConstrainInterface|ConstrainSourceAddress|CommonTCPPort|Hops)\\b)(?:-ComputerName\\s+\\S+\\s+-Port\\s+\\d+|-Port\\s+\\d+\\s+-ComputerName\\s+\\S+|[^-\\s]\\S*\\s+-Port\\s+\\d+)\\s*$",
+          "guardHint": "filedo probe <host:port> --json"
+        },
+        {
+          "heads": ["curl"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:curl(?:\\.exe)?)(?=.*(?:^|\\s)(?:-[sSf]*L[sSf]*|--location)(?:\\s|$))(?=.*(?:^|\\s)(?:-[sSfL]*o|--output)\\s+(?!-(?:\\s|$))(?:\"[^\"]+\"|'[^']+'|[^-\\s]\\S*))(?=.*https?://)(?:\\s+(?:-[sSfL]+|--silent|--show-error|--fail|--location|(?:-[sSfL]*o|--output)\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s]\\S*)|(?:\"https?://[^\"]+\"|'https?://[^']+'|https?://\\S+)))+\\s*$)",
+          "guardHint": "filedo fetch get <url> <dst> --replace --json"
+        },
+        {
+          "heads": ["invoke-webrequest", "iwr"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:invoke-webrequest|iwr)(?=.*(?:^|\\s)-OutFile\\s+)(?=.*https?://)(?:\\s+(?:(?:-Uri\\s+)?(?:\"https?://[^\"]+\"|'https?://[^']+'|https?://\\S+)|-OutFile\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s]\\S*)|-UseBasicParsing))+\\s*$",
+          "guardHint": "filedo fetch get <url> <dst> --replace --json"
+        }
+      ],
       "hookHint": "network/ports/DNS/downloads: 'filedo query ports|adapters|dns --json', 'filedo probe <host:port> --json', 'filedo fetch check|get <url> [<dst>] --json'"
     },
     {
       "id": "lock_watch",
       "program": "filedo",
+      "guard": true,
+      "guardStage": "pilot",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:lock\\s+(?:acquire|status|release)|watch|tail)\\b",
+      "guardRules": [
+        {
+          "heads": ["tail"],
+          "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:tail(?:\\.exe)?)\\s+(?:-n\\s*0\\s+-F|-F\\s+-n\\s*0)\\s+(?:\"[^\"*?]+\"|'[^'*?]+'|[^-\\s*?\"'][^\\s*?]*)\\s*$)",
+          "excludeRegex": "[|<>]",
+          "guardHint": "filedo tail <file> --quiet"
+        },
+        {
+          "heads": ["get-content", "gc"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:get-content|gc)(?=.*\\s-Wait(?:\\s|$))(?=.*\\s-Tail\\s+0(?:\\s|$))(?:\\s+(?:-Wait|-Tail\\s+0))*\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?\"'][^\\s,*?]*)(?:\\s+(?:-Wait|-Tail\\s+0))*\\s*$",
+          "excludeRegex": "[|<>]",
+          "guardHint": "filedo tail <file> --quiet"
+        },
+        {
+          "heads": ["get-content", "gc"],
+          "regex": "(?i)^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:get-content|gc)(?=.*\\s-Wait(?:\\s|$))(?:\\s+-Wait)*\\s+(?:-(?:Literal)?Path\\s+)?(?:\"[^\"*?]+\"|'[^'*?]+'|[^-,\\s*?\"'][^\\s,*?]*)(?:\\s+-Wait)*\\s*$",
+          "excludeRegex": "[|<>]",
+          "guardHint": "filedo tail <file> --from-start --quiet"
+        }
+      ],
       "bypassConditional": [
         {
           "heads": ["tail"],

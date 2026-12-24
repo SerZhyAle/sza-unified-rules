@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1224.6",
-      "builtAt": "2026-12-24T22:55:31+01:00",
-      "note": "CANONR-0840, CANONR-0842, CANONR-0843, CANONR-0846, CANONR-0847, CANONR-0848, CANONR-0851, CANONR-0852, CANONR-0853"
+      "version": "2026.1224.7",
+      "builtAt": "2026-12-24T23:27:50+01:00",
+      "note": "CANONR-0850: enforce copy, delete/move, text-edit guard rules everywhere"
     }
   ]
 }
