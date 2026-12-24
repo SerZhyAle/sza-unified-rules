@@ -25,6 +25,7 @@
 if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
+. (Join-Path $PSScriptRoot 'probe-candidates.ps1')
 Set-StrictMode -Version Latest
 
 # S2402: the three regexes are the project's (probes.* in the profile). The names keep their
@@ -162,7 +163,8 @@ function Find-TicketProbesInSource {
         $probeRxById[$oneId] = Get-TimberProbeFormRegexForId -Id $oneId
     }
     $openerRx = Get-TimberOpenerRegex
-    foreach ($file in (Get-ProbeSourceFile -SourceRoots $SourceRoots)) {
+    $sources = @(Get-ProbeSourceFile -SourceRoots $SourceRoots)
+    foreach ($file in (Select-SzaProbeCandidateFile -Files $sources -Id $ids -SourceRoots $SourceRoots)) {
         $content = Get-SzaFileDoText -Path $file.FullName -PreserveEol
         if ([string]::IsNullOrEmpty($content)) { continue }
         $mentioned = @($ids | Where-Object { $content.Contains($_) })
@@ -208,7 +210,8 @@ function Test-TicketProbeInSource {
     $hits = [System.Collections.Generic.List[object]]::new()
     $openerRx = Get-TimberOpenerRegex
     $probeRx = Get-TimberProbeFormRegexForId -Id $Id
-    foreach ($file in (Get-ProbeSourceFile -SourceRoots $SourceRoots)) {
+    $sources = @(Get-ProbeSourceFile -SourceRoots $SourceRoots)
+    foreach ($file in (Select-SzaProbeCandidateFile -Files $sources -Id $Id -SourceRoots $SourceRoots)) {
         $content = Get-SzaFileDoText -Path $file.FullName -PreserveEol
         if ([string]::IsNullOrEmpty($content)) { continue }
         # Cheap reject before the per-call reconstruction: a file with no mention of the id at

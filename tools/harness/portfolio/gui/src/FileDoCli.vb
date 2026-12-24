@@ -4,6 +4,7 @@ Option Strict On
 Imports System.Diagnostics
 Imports System.Globalization
 Imports System.Runtime.InteropServices
+Imports System.Text.RegularExpressions
 Imports System.Threading
 
 ''' <summary>
@@ -707,6 +708,218 @@ Public NotInheritable Class FileDoCli
             WriteStatRecord("delete", "delete", way, sw.Elapsed.TotalMilliseconds, exitCode, reason)
         End Try
     End Sub
+
+    Private Shared Function NormalizeDirPath(dirPath As String) As String
+        Dim full = Path.GetFullPath(dirPath)
+        Dim root = Path.GetPathRoot(full)
+        If Not String.IsNullOrEmpty(root) AndAlso String.Equals(full, root, StringComparison.OrdinalIgnoreCase) Then
+            Return full
+        End If
+        Return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+    End Function
+
+    Public Shared Function BatchKey(dirPath As String, Optional filter As String = "*") As String
+        Dim normDir = NormalizeDirPath(dirPath)
+        Dim pat = If(String.IsNullOrEmpty(filter), "*", filter)
+        Return normDir & "|" & pat
+    End Function
+
+    Private Shared Function CompileFilterRegex(pattern As String) As Regex
+        If String.IsNullOrEmpty(pattern) OrElse pattern = "*" Then Return Nothing
+        Dim rx = "^" & Regex.Escape(pattern).Replace("\*", ".*").Replace("\?", ".") & "$"
+        Return New Regex(rx, RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+    End Function
+
+    Private Shared Function NativeListChildFiles(normDir As String, pattern As String) As String()
+        If Not Directory.Exists(normDir) Then Return Array.Empty(Of String)()
+        Return Directory.GetFiles(normDir, pattern)
+    End Function
+
+    ' Lists direct child files for many (directory, glob) requests in one `filedo list --items-from` call.
+    ' Falls back to ListChildFiles per request on builds without --items-from, and per root to native
+    ' Directory.GetFiles when a root is neither "listed" nor "missing" in data.roots.
+    Public Shared Function ListChildFilesBatch(requests As IEnumerable(Of KeyValuePair(Of String, String))) As Dictionary(Of String, String())
+        Dim output As New Dictionary(Of String, String())(StringComparer.OrdinalIgnoreCase)
+        Dim uniqueDirs As New List(Of String)()
+        Dim seenDirs As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim uniquePatterns As New List(Of String)()
+        Dim seenPatterns As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim items As New List(Of KeyValuePair(Of String, String))()
+        Dim seenItems As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+        If requests IsNot Nothing Then
+            For Each req In requests
+                If String.IsNullOrWhiteSpace(req.Key) Then Continue For
+                Dim normDir As String
+                Try
+                    normDir = NormalizeDirPath(req.Key)
+                Catch
+                    Continue For
+                End Try
+                Dim pat = If(String.IsNullOrEmpty(req.Value), "*", req.Value)
+                Dim key = normDir & "|" & pat
+                If seenItems.Add(key) Then
+                    items.Add(New KeyValuePair(Of String, String)(normDir, pat))
+                End If
+                If seenDirs.Add(normDir) Then uniqueDirs.Add(normDir)
+                If seenPatterns.Add(pat) Then uniquePatterns.Add(pat)
+            Next
+        End If
+
+        If items.Count = 0 Then Return output
+        If uniqueDirs.Count = 1 Then
+            For Each item In items
+                output(item.Key & "|" & item.Value) = ListChildFiles(item.Key, item.Value)
+            Next
+            Return output
+        End If
+
+        Dim sw = Stopwatch.StartNew()
+        Dim way = "fallback"
+        Dim exitCode = 0
+        Dim reason = ""
+        Try
+            If Not IsServiceRunning() Then
+                reason = "no-service"
+            Else
+                Dim cache = ResolveCli()
+                If cache Is Nothing OrElse Not cache.Ops.Contains("list") Then
+                    reason = GetFallbackReason("op-missing")
+                ElseIf Not HasOption(cache, "list", "--items-from") Then
+                    sw.Stop()
+                    For Each item In items
+                        output(item.Key & "|" & item.Value) = ListChildFiles(item.Key, item.Value)
+                    Next
+                    Return output
+                Else
+                    Dim listFile = ""
+                    Try
+                        listFile = Path.GetTempFileName()
+                        File.WriteAllLines(listFile, uniqueDirs, Utf8NoBom)
+                        Dim args As New List(Of String) From {"list", "--items-from", listFile, "--depth", "1"}
+                        If Not seenPatterns.Contains("*") Then
+                            For Each pat In uniquePatterns
+                                args.Add("--name")
+                                args.Add(pat)
+                            Next
+                        End If
+                        args.Add("--type")
+                        args.Add("file")
+                        Dim res = InvokeJson(cache, "list", args, New Integer() {0, 11})
+                        exitCode = res.ExitCode
+                        Using doc = res.Json
+                            Dim dataEl As JsonElement
+                            Dim rootsEl As JsonElement
+                            Dim okPayload = res.Ok AndAlso doc IsNot Nothing AndAlso
+                                            doc.RootElement.ValueKind = JsonValueKind.Object AndAlso
+                                            doc.RootElement.TryGetProperty("data", dataEl) AndAlso
+                                            dataEl.ValueKind = JsonValueKind.Object AndAlso
+                                            Not GetBoolProp(dataEl, "truncated") AndAlso
+                                            dataEl.TryGetProperty("roots", rootsEl) AndAlso
+                                            rootsEl.ValueKind = JsonValueKind.Array
+                            If okPayload Then
+                                Dim rootStatus As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+                                For Each r In rootsEl.EnumerateArray()
+                                    Dim rp = GetStrProp(r, "path")
+                                    If rp.Length = 0 Then Continue For
+                                    Try
+                                        rootStatus(NormalizeDirPath(rp)) = GetStrProp(r, "status")
+                                    Catch
+                                    End Try
+                                Next
+
+                                Dim filesByRoot As New Dictionary(Of String, List(Of String))(StringComparer.OrdinalIgnoreCase)
+                                Dim filesEl As JsonElement
+                                If dataEl.TryGetProperty("files", filesEl) AndAlso filesEl.ValueKind = JsonValueKind.Array Then
+                                    For Each entry In filesEl.EnumerateArray()
+                                        Dim eRoot = GetStrProp(entry, "root")
+                                        Dim rel = GetStrProp(entry, "path")
+                                        If eRoot.Length = 0 OrElse rel.Length = 0 Then Continue For
+                                        Dim normRoot As String
+                                        Try
+                                            normRoot = NormalizeDirPath(eRoot)
+                                        Catch
+                                            Continue For
+                                        End Try
+                                        Dim bucket As List(Of String) = Nothing
+                                        If Not filesByRoot.TryGetValue(normRoot, bucket) Then
+                                            bucket = New List(Of String)()
+                                            filesByRoot(normRoot) = bucket
+                                        End If
+                                        bucket.Add(Path.GetFullPath(Path.Combine(normRoot, rel)))
+                                    Next
+                                End If
+
+                                Dim regexCache As New Dictionary(Of String, Regex)(StringComparer.OrdinalIgnoreCase)
+                                For Each pat In uniquePatterns
+                                    regexCache(pat) = CompileFilterRegex(pat)
+                                Next
+
+                                way = "filedo"
+                                For Each item In items
+                                    Dim key = item.Key & "|" & item.Value
+                                    Dim st As String = Nothing
+                                    If rootStatus.TryGetValue(item.Key, st) Then
+                                        If String.Equals(st, "missing", StringComparison.OrdinalIgnoreCase) Then
+                                            output(key) = Array.Empty(Of String)()
+                                            Continue For
+                                        End If
+                                        If String.Equals(st, "listed", StringComparison.OrdinalIgnoreCase) Then
+                                            Dim bucket As List(Of String) = Nothing
+                                            If Not filesByRoot.TryGetValue(item.Key, bucket) Then
+                                                output(key) = Array.Empty(Of String)()
+                                                Continue For
+                                            End If
+                                            Dim rx = regexCache(item.Value)
+                                            If rx Is Nothing Then
+                                                output(key) = bucket.ToArray()
+                                            Else
+                                                Dim matched As New List(Of String)()
+                                                For Each f In bucket
+                                                    If rx.IsMatch(Path.GetFileName(f)) Then matched.Add(f)
+                                                Next
+                                                output(key) = matched.ToArray()
+                                            End If
+                                            Continue For
+                                        End If
+                                    End If
+                                    output(key) = NativeListChildFiles(item.Key, item.Value)
+                                    reason = "partial-root-fallback"
+                                Next
+                                Return output
+                            End If
+                            reason = If(res.Ok, "partial-result", "filedo-failed")
+                        End Using
+                    Catch ex As Exception
+                        reason = "error"
+                        Debug.WriteLine($"[filedo-cli] batch list fell back to native: {ex.Message}")
+                    Finally
+                        If listFile.Length > 0 AndAlso File.Exists(listFile) Then
+                            Try
+                                File.Delete(listFile)
+                            Catch
+                            End Try
+                        End If
+                    End Try
+                End If
+            End If
+
+            way = "fallback"
+            exitCode = 0
+            For Each item In items
+                Dim key = item.Key & "|" & item.Value
+                If Not output.ContainsKey(key) Then
+                    output(key) = NativeListChildFiles(item.Key, item.Value)
+                End If
+            Next
+            Return output
+        Finally
+            If sw.IsRunning Then
+                sw.Stop()
+                WriteStatRecord("list-files-batch", "list", way, sw.Elapsed.TotalMilliseconds, exitCode, reason)
+            End If
+        End Try
+    End Function
 
     ' Mirrors Directory.GetFiles(dirPath, filter) including hidden files, gated on filedoserv (FILEDO-1094/FILEDO-1108).
     Public Shared Function ListChildFiles(dirPath As String, Optional filter As String = "*") As String()

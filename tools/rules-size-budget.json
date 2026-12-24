@@ -11,7 +11,7 @@
     {"file":"INVARIANTS.md","bytes":6560,"date":"2026-12-23","reason":"owner order 2026-12-23: invariant 6 requires backward compatibility"},
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"OWN_PROGRAMS_FIRST.md","bytes":23153,"date":"2026-12-23","reason":"CANONR-0761: document configurable guard mode in section 6 (per-project pilot switch, proven-unequal exclusions, fallback pass-through, global off switch)"},
+    {"file":"OWN_PROGRAMS_FIRST.md","bytes":25988,"date":"2026-12-24","reason":"CANONR-0831: add FILEDO-0946 CLI verbs to section 2 table, clarify registry hives in section 3, and document new families in section 6"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":32199,"date":"2026-12-22","reason":"CANONR-0539: versionCode order is per bundle family, the older-Android bundle sits below the phone family"},
     {"file":"PROMOTION.md","bytes":31753,"date":"2026-12-22","reason":"CANONR-0683: Hsoub I/O venue row (no generated text) and removal from auto-reply authority; prior CANONR-0665 storefront search-card lead and hero Slot 1 screenshot rules"},
     {"file":"README.md","bytes":15100,"date":"2026-12-13","reason":"CANONR-0427: add OWN_PROGRAMS_FIRST.md row to the document index"},

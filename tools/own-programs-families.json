@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Single canon source of truth for own-programs-first step families, read by hooks/nudge-own-programs.ps1 and tools/count-own-programs.py (OWN_PROGRAMS_FIRST.md section 2). Families or guardRules marked guard:true are enforced when guard mode is enabled (default off; per-project .sza-profile.json ownProgramsGuard:true or SZA_OWN_PROGRAMS_GUARD=1); keep open to future filedo:FILEDO-0964 rows. New owner programs join only through a canon ticket; projects add none.",
+  "note": "Single canon source of truth for own-programs-first step families, read by hooks/nudge-own-programs.ps1 and tools/count-own-programs.py (OWN_PROGRAMS_FIRST.md section 2). Families or guardRules marked guard:true are enforced when guard mode is enabled (default off; per-project .sza-profile.json ownProgramsGuard:true or SZA_OWN_PROGRAMS_GUARD=1); includes the FILEDO-0946 CLI batch (CANONR-0831). New owner programs join only through a canon ticket; projects add none.",
   "guardExcludeRegex": "(?i)(?:\\b(?:HKLM|HKCU|HKCR|HKU|HKCC):|\\bRegistry::|(?<![\\w$])(?:env|cert|alias|function|variable|wsman):(?=[\\\\/\\s'\"]|$)|\\b(?:Environment|Certificate|Alias|Function|Variable|WSMan)::|\\b(?:NTUSER\\.DAT|UsrClass\\.dat)\\b|[\\\\/]config[\\\\/](?:sam|system|software|security|default)\\b|\\b(?:Get-VM|Get-VMNetworkAdapter|Get-VMSwitch|Get-VMHost|Hyper-V|Msvm_)\\b|\\b(?:LastWriteTime|CreationTime|LastAccessTime)(?:Utc)?\\b|\\.ToFileTime(?:Utc)?\\(|\\bmtime\\b|\\b-newermt\\b|\\bst_mtime\\b|\\b-mmin\\b|\\bsub[- ]?second\\b|\\bstat\\b[^;&|\\n]*%(?:y|Y|z)|\\bquery\\s+past\\b|(?<=[A-Za-z0-9_])\\.+(?=[\\\\/\"'\\s;&|)]|$)|\"(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^\"$%;|&()]*[^\\s\"$%:;|&=()]+[ ]+\"|'(?:[A-Za-z]:[\\\\/]|[\\.\\\\/])?[^'$%;|&()]*[^\\s'$%:;|&=()]+[ ]+')",
   "programs": {
     "filedo": {
@@ -273,7 +273,7 @@
       "id": "sys_query",
       "program": "filedo",
       "guard": true,
-      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+query\\b",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+query\\s+(?!ports\\b|adapters\\b|dns\\b)",
       "bypassHeads": [
         "get-process",
         "gps",
@@ -287,6 +287,10 @@
         "get-computerinfo",
         "get-winevent",
         "get-eventlog",
+        "get-service",
+        "get-scheduledtask",
+        "get-appxpackage",
+        "get-counter",
         "tasklist",
         "wmic",
         "systeminfo",
@@ -307,8 +311,29 @@
         {
           "heads": ["wevtutil"],
           "regex": "(?i)(?:^|\\s)(?:qe|query-events)(?:\\s|$)"
+        },
+        {
+          "heads": ["sc"],
+          "regex": "(?i)(?:^|\\s)query(?:ex)?(?:\\s|$)"
+        },
+        {
+          "heads": ["schtasks"],
+          "regex": "(?i)(?:^|\\s)/query(?:\\s|$)"
+        },
+        {
+          "heads": ["winget"],
+          "regex": "(?i)(?:^|\\s)list(?:\\s|$)"
+        },
+        {
+          "heads": ["reg"],
+          "regex": "(?i)(?:^|\\s)query\\s+(?!['\"]?(?:HKLM|HKEY_LOCAL_MACHINE)[\\\\/](?:SAM|SECURITY)\\b)"
+        },
+        {
+          "heads": ["get-command", "gcm"],
+          "regex": "(?i)^(?!.*(?:^|\\s)-CommandType\\s+['\"]?(?:Function|Cmdlet|Alias)\\b)"
         }
       ],
+      "bypassPatterns": ["(?i)(?:^|[;&|\\n(]\\s*)where\\.exe\\s+"],
       "guardRules": [
         {
           "heads": ["get-winevent", "get-eventlog"],
@@ -338,7 +363,128 @@
           "guardHint": "filedo query processes [--name <exe>] [--pid <N>] --details --json"
         }
       ],
-      "hookHint": "system/process/drive/device queries: 'filedo query system|cpu|processes|drives|devices --json'"
+      "hookHint": "system/process/OS queries: 'filedo query system|cpu|memory|processes|drives|devices|path|env|apps|registry|services|tasks|events --json'"
+    },
+    {
+      "id": "proc_run",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+run\\b",
+      "bypassHeads": ["start-job", "wait-job", "receive-job"],
+      "bypassConditional": [
+        {
+          "heads": ["start-process", "saps"],
+          "regex": "(?i)(?:^|\\s)-(?:Wait|PassThru|RedirectStandardOutput|RedirectStandardError)\\b"
+        },
+        {
+          "heads": ["timeout"],
+          "regex": "(?i)^(?=.*(?:^|\\s)\\d+[smhd]?\\s+\\S)(?!.*(?:^|\\s)/t(?:\\s|$))"
+        }
+      ],
+      "bypassExcludeRegex": "(?i)(?:^|\\s)-Verb\\s+['\"]?RunAs\\b",
+      "hookHint": "command runner/timeout/log capture: 'filedo run [--timeout <dur>] [--log <path>] [--lock <file>] --json -- <program> [args..]'"
+    },
+    {
+      "id": "proc_manage",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+process\\s+(?:stop|watch)\\b",
+      "bypassHeads": ["stop-process", "spps", "taskkill"],
+      "bypassHeadsRequireArg": ["kill"],
+      "hookHint": "process stop/watch: 'filedo process stop --pid <N> [--tree] [--force] --json' or 'filedo process watch (--pid <N>|--name <exe>) --json'"
+    },
+    {
+      "id": "data_ops",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+data\\s+(?:validate|get|query|append|patch)\\b",
+      "bypassHeads": ["jq"],
+      "bypassConditional": [
+        {
+          "heads": ["add-content", "ac"],
+          "regex": "(?i)\\.jsonl\\b"
+        }
+      ],
+      "counterExtraRegex": [
+        "(?i)(?:Get-Content|gc|cat)\\s+[^;&|\\n]*\\.(?:json|jsonl|xml|ini)\\b[^;\\n]*\\|\\s*ConvertFrom-Json\\b"
+      ],
+      "hookHint": "JSON/JSONL/XML/INI data: 'filedo data validate|get|query|append|patch <file> .. --json'"
+    },
+    {
+      "id": "file_holders",
+      "program": "filedo",
+      "guard": true,
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+holders\\b",
+      "bypassHeads": ["handle", "handle64", "openfiles"],
+      "guardRules": [
+        {
+          "heads": ["handle", "handle64", "openfiles"],
+          "guardHint": "filedo holders <file|folder> [--max-files <N>] --json"
+        }
+      ],
+      "hookHint": "open file handles: 'filedo holders <file|folder> [--max-files <N>] --json'"
+    },
+    {
+      "id": "fs_meta",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:unblock|link|prune)\\b",
+      "bypassHeads": ["unblock-file", "mklink", "get-authenticodesignature"],
+      "bypassConditional": [
+        {
+          "heads": ["new-item", "ni"],
+          "regex": "(?i)(?:^|\\s)-ItemType\\s+['\"]?(?:Junction|SymbolicLink|HardLink)\\b"
+        },
+        {
+          "heads": ["find"],
+          "regex": "(?i)^(?=.*(?:^|\\s)-mtime\\b)(?=.*(?:^|\\s)-delete\\b)"
+        }
+      ],
+      "hookHint": "unblock/links/prune: 'filedo unblock|link|prune .. --json' (file metadata: 'filedo <target> info --json')"
+    },
+    {
+      "id": "net_fetch",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:query\\s+(?:ports|adapters|dns)|probe(?:-port)?|fetch\\s+(?:check|get))\\b",
+      "bypassHeads": [
+        "netstat",
+        "get-nettcpconnection",
+        "ipconfig",
+        "get-netadapter",
+        "nslookup",
+        "resolve-dnsname",
+        "test-netconnection",
+        "tnc"
+      ],
+      "bypassConditional": [
+        {
+          "heads": ["curl"],
+          "regex": "(?i)(?:^|\\s)(?:-[a-zA-Z]*[oO]\\b|--output\\b)"
+        },
+        {
+          "heads": ["invoke-webrequest", "iwr"],
+          "regex": "(?i)(?:^|\\s)-OutFile\\b"
+        },
+        {
+          "heads": ["wget"],
+          "regex": "(?i)(?:^|\\s)(?:-O\\b|--output-document\\b|https?://)"
+        }
+      ],
+      "hookHint": "network/ports/DNS/downloads: 'filedo query ports|adapters|dns --json', 'filedo probe <host:port> --json', 'filedo fetch check|get <url> [<dst>] --json'"
+    },
+    {
+      "id": "lock_watch",
+      "program": "filedo",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:lock\\s+(?:acquire|status|release)|watch|tail)\\b",
+      "bypassConditional": [
+        {
+          "heads": ["tail"],
+          "regex": "(?i)(?:^|\\s)(?:-[a-zA-Z]*f\\b|--follow\\b)"
+        },
+        {
+          "heads": ["get-content", "gc", "cat"],
+          "regex": "(?i)(?:^|\\s)-Wait\\b"
+        }
+      ],
+      "bypassPatterns": ["(?i)\\bFileSystemWatcher\\b"],
+      "hookSkipUiHeads": true,
+      "hookHint": "locks/watch/tail: 'filedo lock acquire|status|release <file> --json', 'filedo watch <dir> --json', 'filedo tail <file> --json'"
     },
     {
       "id": "window_find_wait",
@@ -446,7 +592,7 @@
     {
       "id": "file_ops",
       "program": "filedo",
-      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:info|clean|wipe|vd|hist|speed|test|fill|cd|probe|recover|from)\\b|\\bfiledo(?:\\.exe)?\\s+\\S+\\s+(?:info|short|wipe|clean|speed|test|fill|cd|probe|recover)\\b",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:info|can|copies|clean|wipe|vd|hist|speed|test|fill|cd|recover|from)\\b|\\bfiledo(?:\\.exe)?\\s+\\S+\\s+(?:info|short|health|wipe|clean|speed|test|fill|cd|probe|recover)\\b",
       "hookHint": null
     }
   ]

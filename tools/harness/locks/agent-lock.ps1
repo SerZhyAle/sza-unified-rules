@@ -409,7 +409,7 @@ function Get-AgentSessionTranscriptLastWrite {
     $dir = Split-Path -Parent $TranscriptPath
     $base = [System.IO.Path]::GetFileNameWithoutExtension($TranscriptPath)
     if (-not [string]::IsNullOrWhiteSpace($dir) -and -not [string]::IsNullOrWhiteSpace($base)) {
-        $subagentDir = Join-Path (Join-Path $dir $base) 'subagents'
+        $subagentDir = [System.IO.Path]::Combine([System.IO.Path]::Combine($dir, $base), 'subagents')
         if (Test-Path -LiteralPath $subagentDir) {
             try {
                 $newest = Get-SzaFileDoChildFiles -Path $subagentDir -Filter '*.jsonl' -Recurse |

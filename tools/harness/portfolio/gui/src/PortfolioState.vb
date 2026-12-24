@@ -978,15 +978,47 @@ Public Class PortfolioState
         Return "pass"
     End Function
 
+    Private Shared Function GetListedFiles(listings As Dictionary(Of String, String()), dirPath As String, pattern As String) As String()
+        If listings IsNot Nothing Then
+            Dim hit As String() = Nothing
+            If listings.TryGetValue(FileDoCli.BatchKey(dirPath, pattern), hit) Then Return hit
+        End If
+        Return FileDoCli.ListChildFiles(dirPath, pattern)
+    End Function
+
+    Private Shared Sub AddRepoRunRequests(requests As List(Of KeyValuePair(Of String, String)), queue As QueueSnapshot)
+        If queue Is Nothing Then queue = ReadQueue()
+        Dim heldKeys As New HashSet(Of String)(queue.Held.Where(Function(r) r.Id Is Nothing).Select(Function(r) r.Repo), StringComparer.Ordinal)
+        Dim reg = GetCachedRegistry()
+        For Each item In reg.Repos
+            If Not item.Enabled OrElse item.RegistryHold OrElse heldKeys.Contains(item.Key) Then Continue For
+            Dim prof = GetCachedProfile(item.Path)
+            Dim runsDir = ResolveRepoFile(item.Path, prof.QueueRunsDir)
+            If runsDir <> "" Then requests.Add(New KeyValuePair(Of String, String)(runsDir, "runs-*.jsonl"))
+        Next
+    End Sub
+
+    ' Prefetches STOP*, worker-*.json, and active repos' runs-*.jsonl folders with one `filedo list --items-from` call.
+    Public Shared Function ListRefreshFiles(Optional queue As QueueSnapshot = Nothing) As Dictionary(Of String, String())
+        Dim requests As New List(Of KeyValuePair(Of String, String))()
+        Dim root = PortfolioRoot
+        If Not String.IsNullOrWhiteSpace(root) Then
+            requests.Add(New KeyValuePair(Of String, String)(root, "STOP*"))
+            requests.Add(New KeyValuePair(Of String, String)(Path.Combine(root, "run"), "worker-*.json"))
+        End If
+        AddRepoRunRequests(requests, queue)
+        Return FileDoCli.ListChildFilesBatch(requests)
+    End Function
+
     ' STOP and targeted STOP-* JSON files written by 'pq stop', plus PAUSE written by 'pq pause'.
-    Public Shared Function GetStopInfo() As StopInfo
+    Public Shared Function GetStopInfo(Optional listings As Dictionary(Of String, String()) = Nothing) As StopInfo
         Dim info As New StopInfo()
         Dim root = PortfolioRoot
-        If Not Directory.Exists(root) Then Return info
+        If listings Is Nothing AndAlso Not Directory.Exists(root) Then Return info
 
         info.Paused = File.Exists(Path.Combine(root, "PAUSE"))
         Try
-            For Each file In FileDoCli.ListChildFiles(root, "STOP*")
+            For Each file In GetListedFiles(listings, root, "STOP*")
                 Dim name = Path.GetFileName(file)
                 If String.Equals(name, "STOP", StringComparison.Ordinal) Then
                     info.Present = True
@@ -1247,7 +1279,15 @@ Public Class PortfolioState
         Dim snap As New ProviderLimitsSnapshot With {.ReadAt = DateTime.Now}
         Dim nowUtc = DateTimeOffset.UtcNow
         Dim reg = GetCachedRegistry()
-        Dim stopInfo = GetStopInfo()
+        Dim root = PortfolioRoot
+        Dim listings As Dictionary(Of String, String()) = Nothing
+        If Not String.IsNullOrWhiteSpace(root) Then
+            listings = FileDoCli.ListChildFilesBatch({
+                New KeyValuePair(Of String, String)(root, "STOP*"),
+                New KeyValuePair(Of String, String)(Path.Combine(root, "run"), "worker-*.json")
+            })
+        End If
+        Dim stopInfo = GetStopInfo(listings)
         Dim agentStops As New Dictionary(Of String, String)(StringComparer.Ordinal)
         For Each ts In stopInfo.TargetStops
             If String.Equals(ts.Kind, "agent", StringComparison.Ordinal) Then
@@ -1255,7 +1295,7 @@ Public Class PortfolioState
             End If
         Next
 
-        Dim workers = GetActiveWorkers()
+        Dim workers = GetActiveWorkers(listings)
         Dim liveByAgent As New Dictionary(Of String, List(Of String))(StringComparer.Ordinal)
         For Each w In workers
             If Not w.Alive OrElse String.IsNullOrWhiteSpace(w.Agent) Then Continue For
@@ -1623,7 +1663,7 @@ Public Class PortfolioState
     ' result is cached until a journal
     ' or the profile changes. The lift is asked on every call, because an edit of a spec file changes neither. Empty for
     ' a repository without journals.
-    Public Shared Function GetIdleHeldIds(repoPath As String) As HashSet(Of String)
+    Public Shared Function GetIdleHeldIds(repoPath As String, Optional listings As Dictionary(Of String, String()) = Nothing) As HashSet(Of String)
         Dim result As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         If String.IsNullOrWhiteSpace(repoPath) Then Return result
         Try
@@ -1637,9 +1677,12 @@ Public Class PortfolioState
             If outcomes.Contains(IdleCeilingKin(0)) Then outcomes = outcomes.Union(IdleCeilingKin).ToArray()
 
             Dim runsDir = ResolveRepoFile(repoPath, runsRel)
-            If runsDir = "" OrElse Not Directory.Exists(runsDir) Then Return result
-            Dim files = FileDoCli.ListChildFiles(runsDir, "runs-*.jsonl")
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase)
+            If runsDir = "" OrElse (listings Is Nothing AndAlso Not Directory.Exists(runsDir)) Then Return result
+            Dim files = GetListedFiles(listings, runsDir, "runs-*.jsonl")
+            If files.Length > 1 Then
+                files = DirectCast(files.Clone(), String())
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase)
+            End If
 
             Dim sig As New StringBuilder()
             sig.Append(runsDir).Append("#"c).Append(threshold).Append("#"c).Append(String.Join(",", outcomes))
@@ -1777,9 +1820,14 @@ Public Class PortfolioState
 
     ' ---- registry ----
 
-    Public Shared Function GetRepos(Optional queue As QueueSnapshot = Nothing) As List(Of RepoInfo)
+    Public Shared Function GetRepos(Optional queue As QueueSnapshot = Nothing, Optional listings As Dictionary(Of String, String()) = Nothing) As List(Of RepoInfo)
         Dim list As New List(Of RepoInfo)()
         If queue Is Nothing Then queue = ReadQueue()
+        If listings Is Nothing Then
+            Dim requests As New List(Of KeyValuePair(Of String, String))()
+            AddRepoRunRequests(requests, queue)
+            listings = FileDoCli.ListChildFilesBatch(requests)
+        End If
 
         Dim heldKeys As New HashSet(Of String)(queue.Held.Where(Function(r) r.Id Is Nothing).Select(Function(r) r.Repo), StringComparer.Ordinal)
         Dim counts = queue.Rows.Concat(queue.Held.Where(Function(r) r.Id IsNot Nothing)).GroupBy(Function(r) r.Repo).ToDictionary(Function(g) g.Key, Function(g) g.Count(), StringComparer.Ordinal)
@@ -1813,7 +1861,7 @@ Public Class PortfolioState
             Dim n As Integer
             If counts.TryGetValue(r.Key, n) Then r.QueuedRows = n
             If r.Enabled AndAlso Not r.IsHeld Then
-                r.IdleIds = GetIdleHeldIds(r.Path)
+                r.IdleIds = GetIdleHeldIds(r.Path, listings)
                 For Each row In runnable(r.Key)
                     If r.IdleIds.Contains(row.Id) Then r.IdleRows += 1 Else r.RunnableRows += 1
                 Next
@@ -1845,12 +1893,12 @@ Public Class PortfolioState
 
     ' ---- run/worker-<k>.json ----
 
-    Public Shared Function GetActiveWorkers() As List(Of WorkerInfo)
+    Public Shared Function GetActiveWorkers(Optional listings As Dictionary(Of String, String()) = Nothing) As List(Of WorkerInfo)
         Dim list As New List(Of WorkerInfo)()
         Dim runDir = Path.Combine(PortfolioRoot, "run")
-        If Not Directory.Exists(runDir) Then Return list
+        If listings Is Nothing AndAlso Not Directory.Exists(runDir) Then Return list
 
-        For Each file In FileDoCli.ListChildFiles(runDir, "worker-*.json")
+        For Each file In GetListedFiles(listings, runDir, "worker-*.json")
             Dim match = Regex.Match(Path.GetFileName(file), "^worker-(\d+)\.json$")
             If Not match.Success Then Continue For
             Try

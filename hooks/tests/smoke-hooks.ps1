@@ -173,7 +173,7 @@ $savedHome = $env:HOME
 try {
     Ensure-SmokeDir (Join-Path $fakeHome 'bin')
     $env:HOME = $fakeHome
-    foreach ($interp in @('python3', 'node')) {
+    foreach ($interp in @('python3', 'node', 'npm', 'npx')) {
         $resolved = Get-Command -Name $interp -ErrorAction SilentlyContinue
         $expect = if ($resolved) { 0 } else { 2 }
         $label = if ($resolved) { "$interp resolves - allowed" } else { "$interp resolves nowhere - refused" }
@@ -187,6 +187,13 @@ try {
     $alive = (Join-Path $PSHOME 'pwsh.exe') -replace '\\', '/'
     Write-SmokeUtf8 $shim "#!/usr/bin/env bash`nexec `"$alive`" `"`$@`"`n"
     Invoke-Case 'python after | - working shim'      'guard-bash.ps1' (Bash-Payload 'ls | python -V') 0
+    foreach ($tool in @('npm', 'npx')) {
+        $toolShim = Join-Path $fakeHome "bin/$tool"
+        Write-SmokeUtf8 $toolShim "#!/usr/bin/env bash`nexec /c/sza-no-such-dir/$tool `"`$@`"`n"
+        Invoke-Case "$tool dead shim target - refused" 'guard-bash.ps1' (Bash-Payload "cd x && $tool install") 2 -MustContain 'resolves to nothing'
+        Write-SmokeUtf8 $toolShim "#!/usr/bin/env bash`nexec `"$alive`" `"`$@`"`n"
+        Invoke-Case "$tool working shim - allowed"     'guard-bash.ps1' (Bash-Payload "$tool install") 0
+    }
 }
 finally {
     $env:HOME = $savedHome

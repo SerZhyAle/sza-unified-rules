@@ -57,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "input=$(cat); case \"$input\" in *find*|*.ps1*|*[a-z]-[A-Z]*|*'& {'*|*'&{'*|*python*|*node*|*'<<'*|*'\"/'*|*\"'/\"*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-bash.ps1\" ;; esac",
+            "command": "input=$(cat); case \"$input\" in *find*|*.ps1*|*[a-z]-[A-Z]*|*'& {'*|*'&{'*|*python*|*node*|*npm*|*npx*|*'<<'*|*'\"/'*|*\"'/\"*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-bash.ps1\" ;; esac",
             "shell": "bash",
             "timeout": 10
           },

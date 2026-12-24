@@ -230,6 +230,45 @@ $cases = @(
     @{ name = 'inline fallback env allows';   json = (Claude-CwdPayload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .' $pilotDir);                 expectWarn = $true; contain = 'filedo sizes'; pathOverride = $fakeBinWith }
     @{ name = 'SZA_HOOKS_OFF=1 disables all'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 0; expectWarn = $false; hooksOff = '1'; pathOverride = $fakeBinWith }
     @{ name = 'nudge off keeps active guard'; json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 2; contain = 'filedo sizes <dir> --json'; envOff = '1'; pathOverride = $fakeBinWith }
+    # FILEDO-0946 batch families (CANONR-0831): advisory reminders, exclusions, and file_holders guard.
+    @{ name = '0946 Start-Job warns';         json = (Claude-CwdPayload 'Start-Job { 1 }' $otherDir 'PowerShell');                         expectWarn = $true;  contain = 'filedo run';          agy = $false }
+    @{ name = '0946 Start-Process -Wait';     json = (Claude-CwdPayload 'Start-Process tool.exe -Wait' $otherDir 'PowerShell');            expectWarn = $true;  contain = 'filedo run';          agy = $false }
+    @{ name = '0946 Start-Process RunAs ok';  json = (Claude-CwdPayload 'Start-Process pwsh -Verb RunAs -Wait' $otherDir 'PowerShell');    expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 gnu timeout warns';       json = (Claude-Payload 'timeout 30s make test');                                             expectWarn = $true;  contain = 'filedo run';          agy = $false }
+    @{ name = '0946 filedo run silent';       json = (Claude-Payload 'filedo run --timeout 30s --json -- make test');                      expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 Stop-Process warns';      json = (Claude-CwdPayload 'Stop-Process -Id 1234' $otherDir 'PowerShell');                   expectWarn = $true;  contain = 'filedo process stop'; agy = $false }
+    @{ name = '0946 taskkill warns';          json = (Claude-Payload 'taskkill /pid 1234 /f');                                             expectWarn = $true;  contain = 'filedo process stop'; agy = $false }
+    @{ name = '0946 filedo process silent';   json = (Claude-Payload 'filedo process stop --pid 1234 --json');                             expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 jq warns';                json = (Claude-Payload "jq '.version' package.json");                                        expectWarn = $true;  contain = 'filedo data';         agy = $false }
+    @{ name = '0946 Add-Content jsonl warns'; json = (Claude-CwdPayload 'Add-Content log.jsonl "{}"' $otherDir 'PowerShell');              expectWarn = $true;  contain = 'filedo data';         agy = $false }
+    @{ name = '0946 filedo data silent';      json = (Claude-Payload 'filedo data get package.json version --json');                       expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 guard handle refuses';    json = (Claude-CwdPayload 'handle.exe app.log' $pilotDir);                                   expectExit = 2; contain = 'filedo holders <file|folder>'; pathOverride = $fakeBinWith }
+    @{ name = '0946 guard openfiles refuses'; json = (Claude-CwdPayload 'openfiles /query' $pilotDir);                                     expectExit = 2; contain = 'filedo holders <file|folder>'; pathOverride = $fakeBinWith }
+    @{ name = '0946 handle warns non-guard';  json = (Claude-CwdPayload 'handle.exe app.log' $otherDir);                                   expectWarn = $true;  contain = 'filedo holders';      pathOverride = $fakeBinWith }
+    @{ name = '0946 handle absent filedo ok'; json = (Claude-CwdPayload 'handle.exe app.log' $pilotDir);                                   expectExit = 0; expectWarn = $false;                  pathOverride = $fakeBinEmpty }
+    @{ name = '0946 filedo holders silent';   json = (Claude-CwdPayload 'filedo holders app.log --json' $pilotDir);                        expectExit = 0; expectWarn = $false;                  pathOverride = $fakeBinWith }
+    @{ name = '0946 Unblock-File warns';      json = (Claude-CwdPayload 'Unblock-File app.zip' $otherDir 'PowerShell');                    expectWarn = $true;  contain = 'filedo unblock';      agy = $false }
+    @{ name = '0946 mklink warns';            json = (Claude-Payload 'mklink /J dst src');                                                 expectWarn = $true;  contain = 'filedo unblock|link|prune'; agy = $false }
+    @{ name = '0946 New-Item Junction warns'; json = (Claude-CwdPayload 'New-Item -ItemType Junction -Path a -Target b' $otherDir 'PowerShell'); expectWarn = $true; contain = 'filedo unblock|link|prune'; agy = $false }
+    @{ name = '0946 find mtime delete warns'; json = (Claude-CwdPayload 'find logs -mtime +7 -delete' $pilotDir);                          expectExit = 0; expectWarn = $true; contain = 'filedo unblock|link|prune'; pathOverride = $fakeBinWith }
+    @{ name = '0946 Get-Service warns';       json = (Claude-CwdPayload 'Get-Service wuauserv' $pilotDir 'PowerShell');                    expectExit = 0; expectWarn = $true; contain = 'filedo query'; pathOverride = $fakeBinWith }
+    @{ name = '0946 sc query warns';          json = (Claude-Payload 'sc query wuauserv');                                                 expectWarn = $true;  contain = 'filedo query';        agy = $false }
+    @{ name = '0946 schtasks /query warns';   json = (Claude-Payload 'schtasks /query /fo list');                                          expectWarn = $true;  contain = 'filedo query';        agy = $false }
+    @{ name = '0946 winget list warns';       json = (Claude-Payload 'winget list');                                                       expectWarn = $true;  contain = 'filedo query';        agy = $false }
+    @{ name = '0946 where.exe warns';         json = (Claude-Payload 'where.exe git');                                                     expectWarn = $true;  contain = 'filedo query';        agy = $false }
+    @{ name = '0946 ps where alias silent';   json = (Claude-CwdPayload 'Get-Item . | where { $_.Exists }' $otherDir 'PowerShell');        expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 reg query key warns';     json = (Claude-Payload 'reg query HKCU\Software\Demo');                                      expectWarn = $true;  contain = 'filedo query';        agy = $false }
+    @{ name = '0946 reg query SAM silent';    json = (Claude-Payload 'reg query HKLM\SAM');                                                expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 netstat warns';           json = (Claude-Payload 'netstat -ano');                                                      expectWarn = $true;  contain = 'filedo query ports';  agy = $false }
+    @{ name = '0946 nslookup warns';          json = (Claude-Payload 'nslookup example.com');                                              expectWarn = $true;  contain = 'filedo query ports';  agy = $false }
+    @{ name = '0946 curl -o warns';           json = (Claude-Payload 'curl -o out.zip https://example.com/a.zip');                         expectWarn = $true;  contain = 'filedo fetch';        agy = $false }
+    @{ name = '0946 curl api silent';         json = (Claude-Payload 'curl https://example.com/api');                                      expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 filedo query ports ok';   json = (Claude-Payload 'filedo query ports --listen --json');                                expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 tail -f warns';           json = (Claude-Payload 'tail -f app.log');                                                   expectWarn = $true;  contain = 'filedo tail';         agy = $false }
+    @{ name = '0946 Get-Content -Wait warns'; json = (Claude-CwdPayload 'Get-Content app.log -Wait' $otherDir 'PowerShell');               expectWarn = $true;  contain = 'filedo tail';         agy = $false }
+    @{ name = '0946 FileSystemWatcher warns'; json = (Claude-CwdPayload 'New-Object IO.FileSystemWatcher' $otherDir 'PowerShell');         expectWarn = $true;  contain = 'filedo watch';        agy = $false }
+    @{ name = '0946 rg FileSystemWatcher ok'; json = (Claude-Payload 'rg FileSystemWatcher src/');                                         expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 filedo lock silent';      json = (Claude-Payload 'filedo lock acquire a.lock --json');                                 expectWarn = $false; contain = '';                    agy = $false }
 )
 
 $envNames = @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT', 'PATH')

@@ -17,6 +17,7 @@
 if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
+. (Join-Path $PSScriptRoot 'probe-candidates.ps1')
 Set-StrictMode -Version Latest
 
 function Get-SanitizedTimberCall {
@@ -95,7 +96,11 @@ function ConvertTo-ProbeTemplate {
 
 function Get-TimberProbeTemplates {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string[]] $SourceRoots)
+    param(
+        [Parameter(Mandatory)][string[]] $SourceRoots,
+        # The tickets the caller will look up; only files that mention one of them are read.
+        [string[]] $Id = @()
+    )
 
     # S2402: both shapes are the project's (probes.openerRegex / probes.templateRegex).
     $opener = [regex]([string](Get-SzaProfileValue 'probes.openerRegex'))
@@ -108,6 +113,10 @@ function Get-TimberProbeTemplates {
         $files = @(Get-SzaFileDoChildFiles -Path $root -Recurse |
             Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
             Where-Object { $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin)[\\/]' })
+        if ($Id.Count -gt 0) {
+            # Ticket lookups compare with -eq, which ignores case, so the filter does too.
+            $files = @(Select-SzaProbeCandidateFile -Files $files -Id $Id -SourceRoots $root -IgnoreCase)
+        }
         foreach ($file in $files) {
             $content = Get-SzaFileDoText -Path $file.FullName -PreserveEol
             if ([string]::IsNullOrEmpty($content)) { continue }
@@ -174,7 +183,7 @@ function Test-TicketAcceptanceProbeNote {
         [Parameter(Mandatory)][string[]] $SourceRoots
     )
 
-    $templates = Get-TimberProbeTemplates -SourceRoots $SourceRoots
+    $templates = Get-TimberProbeTemplates -SourceRoots $SourceRoots -Id $Ticket
     $results = [System.Collections.Generic.List[object]]::new()
     foreach ($marker in [regex]::Matches($StatusNote, '(?im)^\s*Probe\s+(?<kind>literal|template|none)\s*:\s*(?<value>.+?)\s*$')) {
         $kind = $marker.Groups['kind'].Value.ToLowerInvariant()
@@ -208,8 +217,9 @@ function Test-TicketAcceptanceProbeContracts {
         [Parameter(Mandatory)][string[]] $SourceRoots
     )
 
-    $templates = Get-TimberProbeTemplates -SourceRoots $SourceRoots
-    $contracts = Get-TicketAcceptanceProbeContracts -CatalogPath $CatalogPath
+    $contracts = @(Get-TicketAcceptanceProbeContracts -CatalogPath $CatalogPath)
+    $wanted = @($contracts | Where-Object { $_.Kind -ne 'none' } | ForEach-Object { $_.Ticket } | Select-Object -Unique)
+    $templates = if ($wanted.Count -gt 0) { @(Get-TimberProbeTemplates -SourceRoots $SourceRoots -Id $wanted) } else { @() }
     $results = [System.Collections.Generic.List[object]]::new()
     foreach ($contract in $contracts) {
         if ($contract.Kind -eq 'none') {

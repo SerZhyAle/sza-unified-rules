@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1224.1",
-      "builtAt": "2026-12-24T01:48:30+01:00",
-      "note": "CANONR-0539, CANONR-0812, CANONR-0813, CANONR-0814, CANONR-0815, CANONR-0816, CANONR-0817, CANONR-0818, CANONR-0819, CANONR-0820, CANONR-0821, CANONR-0822, CANONR-0823, CANONR-0824: Older-Android Play bundle rules and campaign tracking"
+      "version": "2026.1224.2",
+      "builtAt": "2026-12-24T11:13:34+01:00",
+      "note": "CANONR-0825, CANONR-0826, CANONR-0827, CANONR-0828, CANONR-0829, CANONR-0830, CANONR-0831"
     }
   ]
 }

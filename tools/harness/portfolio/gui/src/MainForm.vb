@@ -471,11 +471,12 @@ Partial Class MainForm
         _isRefreshing = True
 
         Try
-            Dim stopInfo = PortfolioState.GetStopInfo()
-            Dim workers = PortfolioState.GetActiveWorkers()
-            Dim liveCount = workers.Where(Function(w) w.Alive).Count()
             Dim queue = PortfolioState.ReadQueue()
-            Dim repos = PortfolioState.GetRepos(queue)
+            Dim listings = PortfolioState.ListRefreshFiles(queue)
+            Dim stopInfo = PortfolioState.GetStopInfo(listings)
+            Dim workers = PortfolioState.GetActiveWorkers(listings)
+            Dim liveCount = workers.Where(Function(w) w.Alive).Count()
+            Dim repos = PortfolioState.GetRepos(queue, listings)
             _repos = repos
             Dim isDarkNow = ThemeService.IsDark
             Dim themeSame = _lastGridThemeDark.HasValue AndAlso _lastGridThemeDark.Value = isDarkNow

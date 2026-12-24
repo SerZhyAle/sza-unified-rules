@@ -407,6 +407,48 @@ try {
         Assert ($j.byKind.list_size.bypass -eq 2) "expected list_size bypass=2, got $($j.byKind.list_size.bypass)"
         Assert ($j.byKind.sys_query.bypass -eq 3 -and $j.byKind.sys_query.own -eq 1) "expected sys_query bypass=3 own=1, got $($j.byKind.sys_query | ConvertTo-Json -Compress)"
     }
+    Test-Case '13. CANONR-0831 FILEDO-0946 batch families (own vs bypass and exclusions)' {
+        $bHome = Join-Path $scratch 'batch0946-home'
+        $cmds = @(
+            'filedo run --timeout 30s --json -- make test'
+            'Start-Job { 1 }'
+            'Start-Process pwsh -Verb RunAs -Wait'
+            'filedo process stop --pid 1234 --json'
+            'taskkill /pid 1234 /f'
+            'filedo data get a.json version --json'
+            "jq '.version' a.json"
+            'filedo holders app.log --json'
+            'handle.exe app.log'
+            'filedo prune logs --older 7d --json'
+            'Unblock-File app.zip'
+            'filedo query ports --listen --json'
+            'netstat -ano'
+            'curl https://example.com/api'
+            'filedo tail app.log --json'
+            'tail -f app.log'
+            'filedo can run --json'
+            'filedo query env --json'
+            'where.exe git'
+            'reg query HKLM\SAM'
+        )
+        $lines = foreach ($c in $cmds) {
+            @{ timestamp = '2026-12-24T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
+        }
+        Write-Utf8 (Join-Path $bHome '.claude/projects/demo/b0946.jsonl') (($lines -join "`n") + "`n")
+        $out = (& python $counter --home $bHome --agents claude --since 2026-12-24 --until 2026-12-24 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "batch0946 exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.byKind.proc_run.own -eq 1 -and $j.byKind.proc_run.bypass -eq 1) "proc_run mismatch: $($j.byKind.proc_run | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.proc_manage.own -eq 1 -and $j.byKind.proc_manage.bypass -eq 1) "proc_manage mismatch: $($j.byKind.proc_manage | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.data_ops.own -eq 1 -and $j.byKind.data_ops.bypass -eq 1) "data_ops mismatch: $($j.byKind.data_ops | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.file_holders.own -eq 1 -and $j.byKind.file_holders.bypass -eq 1) "file_holders mismatch: $($j.byKind.file_holders | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.fs_meta.own -eq 1 -and $j.byKind.fs_meta.bypass -eq 1) "fs_meta mismatch: $($j.byKind.fs_meta | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.net_fetch.own -eq 1 -and $j.byKind.net_fetch.bypass -eq 1) "net_fetch mismatch: $($j.byKind.net_fetch | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.lock_watch.own -eq 1 -and $j.byKind.lock_watch.bypass -eq 1) "lock_watch mismatch: $($j.byKind.lock_watch | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.file_ops.own -eq 1) "file_ops can mismatch: $($j.byKind.file_ops | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.sys_query.own -eq 1 -and $j.byKind.sys_query.bypass -eq 1) "sys_query mismatch: $($j.byKind.sys_query | ConvertTo-Json -Compress)"
+        Assert ($j.totals.own -eq 9 -and $j.totals.bypass -eq 8) "totals mismatch: own=$($j.totals.own) bypass=$($j.totals.bypass)"
+    }
 }
 finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

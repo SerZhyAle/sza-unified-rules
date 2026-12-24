@@ -242,7 +242,7 @@ function Test-BashResolves([string]$name, [int]$depth = 0) {
                 if ($win -notmatch '^[A-Za-z]:') { return $true }     # /usr/bin/.. - visible to MSYS only
                 return (Test-Path -LiteralPath $win)
             }
-            if (@('py', 'python', 'python3', 'node') -notcontains $target) { return $true }
+            if (@('py', 'python', 'python3', 'node', 'npm', 'npx') -notcontains $target) { return $true }
             if ($depth -ge 3) { return $false }                      # shims that only call each other
             return (Test-BashResolves $target ($depth + 1))
         }
@@ -308,7 +308,7 @@ $psVerbs = @(
 # Interpreter NAMES that Git Bash does not ship, so a miss here is a genuine "not installed on this
 # machine" and not a PATH difference between the two shells. Deliberately short: perl, awk, sed and tclsh
 # DO ship with Git for Windows under /usr/bin, are invisible to Get-Command, and would be false blocks.
-$fragileInterpreters = @('python', 'python3', 'node')
+$fragileInterpreters = @('python', 'python3', 'node', 'npm', 'npx')
 # POSIX first path segments that are real locations under MSYS, not commands. `/c`, `/d`.. are the MSYS
 # drive roots, and a single letter is always one.
 $posixRoots = @(

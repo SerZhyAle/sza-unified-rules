@@ -39,6 +39,7 @@
       21 FormProviderLimits separate modeless subscriptions and limits window: local/merged pool readers, provider-limits-ui.json state persistence, resizable grid/details layout, lifecycle, MainForm Ctrl+L wiring, and zero ... (CANONR-0663)
       22 FormNewSpec plain-language novice copy, friendly attachment filenames with hover full-path tooltips and real-path passing, and full error view/copy actions (CANONR-0662)
       23 All PQShell child windows (and inline Error Details) are resizable (FormBorderStyle.Sizable), suspend layout before AutoScaleMode, avoid fixed dialog sizing/editor caps, and clamp to the working area
+      24 PQShell batches STOP*, worker-*.json, and active repos' runs-*.jsonl into one filedo list --items-from call per refresh with per-root status handling and older-build fallback (CANONR-0826)
 #>
 [CmdletBinding()]
 param(
@@ -1270,6 +1271,47 @@ try {
             'FormNewSpec pnlType must dock Fill with WrapContents = True'
         Assert-That ($mLblAtt.Success -and $mLblAtt.Value.Contains('.AutoSize = True') -and -not $mLblAtt.Value.Contains('.Height = 24')) `
             'FormNewSpec lblAttach must use AutoSize = True instead of fixed Height = 24'
+    }
+
+    Run-Case '24. PQShell batches refresh directory listings into one filedo list --items-from call (CANONR-0826)' {
+        $fdVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FileDoCli.vb') -Raw
+
+        Assert-That ($fdVb.Contains('Public Shared Function ListChildFilesBatch(') -and
+                     $fdVb.Contains('Public Shared Function BatchKey(') -and
+                     $fdVb.Contains('HasOption(cache, "list", "--items-from")') -and
+                     $fdVb.Contains('"--items-from", listFile, "--depth", "1"') -and
+                     $fdVb.Contains('args.Add("--name")') -and
+                     $fdVb.Contains('args.Add("--type")') -and
+                     $fdVb.Contains('args.Add("file")') -and
+                     $fdVb.Contains('New Integer() {0, 11}') -and
+                     $fdVb.Contains('dataEl.TryGetProperty("roots", rootsEl)') -and
+                     $fdVb.Contains('"missing"') -and
+                     $fdVb.Contains('"listed"') -and
+                     $fdVb.Contains('File.Delete(listFile)')) `
+            'FileDoCli.ListChildFilesBatch must use --items-from, --depth 1, repeated --name, --type file, exit {0,11}, data.roots listed/missing, and delete listFile'
+
+        Assert-That ($psVb.Contains('Public Shared Function ListRefreshFiles(') -and
+                     $psVb.Contains('Private Shared Sub AddRepoRunRequests(') -and
+                     $psVb.Contains('Private Shared Function GetListedFiles(') -and
+                     $psVb.Contains('Public Shared Function GetStopInfo(Optional listings') -and
+                     $psVb.Contains('Public Shared Function GetActiveWorkers(Optional listings') -and
+                     $psVb.Contains('Public Shared Function GetIdleHeldIds(repoPath As String, Optional listings') -and
+                     $psVb.Contains('Public Shared Function GetRepos(Optional queue As QueueSnapshot = Nothing, Optional listings')) `
+            'PortfolioState must expose ListRefreshFiles and accept optional listings across GetStopInfo/GetActiveWorkers/GetIdleHeldIds/GetRepos'
+
+        $directListCalls = [regex]::Matches($psVb, 'FileDoCli\.ListChildFiles\(').Count
+        Assert-That ($directListCalls -eq 1) "PortfolioState must route list calls through GetListedFiles (expected 1 direct call, found $directListCalls)"
+
+        Assert-That ($psVb.Contains('listings = FileDoCli.ListChildFilesBatch({') -and
+                     $psVb.Contains('Dim stopInfo = GetStopInfo(listings)') -and
+                     $psVb.Contains('Dim workers = GetActiveWorkers(listings)')) `
+            'PortfolioState.GetProviderLimitsLocalSnapshot must batch STOP* and worker-*.json'
+
+        Assert-That ($mfVb.Contains('Dim listings = PortfolioState.ListRefreshFiles(queue)') -and
+                     $mfVb.Contains('Dim stopInfo = PortfolioState.GetStopInfo(listings)') -and
+                     $mfVb.Contains('Dim workers = PortfolioState.GetActiveWorkers(listings)') -and
+                     $mfVb.Contains('Dim repos = PortfolioState.GetRepos(queue, listings)')) `
+            'MainForm.RefreshAll must call ListRefreshFiles once and pass listings to GetStopInfo, GetActiveWorkers, and GetRepos'
     }
 }
 finally {

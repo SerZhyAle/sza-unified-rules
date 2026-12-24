@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "sza",
   "displayName": "SZA canon",
-  "version": "2026.1224.1",
+  "version": "2026.1224.2",
   "description": "The SZA portfolio canon for Muse Code: the working skills, the hard invariants at session start, and the tool-call guards that apply there. Muse selects this manifest over .claude-plugin/plugin.json.",
   "compat": { "source": "native", "manifestDir": ".muse-plugin" },
   "capabilities": {
