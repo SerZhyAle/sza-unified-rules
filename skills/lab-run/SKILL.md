@@ -1,6 +1,7 @@
 ---
 name: lab-run
 description: 'Run a cross-device lab scenario: lease nodes, record steps, measure, novice-lexicon scan, file findings. Triggers: exchange lab, «запусти сценарий лабы», «прогони сценарий».'
+disable-model-invocation: true
 ---
 
 # Lab run - execute one cross-device scenario, measure, and file findings

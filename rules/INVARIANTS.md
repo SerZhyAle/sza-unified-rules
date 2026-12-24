@@ -64,6 +64,10 @@ Ordered by cost of violation. The pointer after each line is the doc that expand
   run on the owner's computer.
   ([TESTING_AND_QA](TESTING_AND_QA.md) §2)
 
+- **Own programs first (FileDO).** Prefer `filedo` MCP tools, then `filedo` CLI (`--json`), over native
+  Windows commands for files, disks and system facts; when a command is absent, refuses or is stopped, fall
+  back with a one-line reason. ([OWN_PROGRAMS_FIRST](OWN_PROGRAMS_FIRST.md))
+
 These sit here rather than in the list because they cost nothing irreversible - they cost every session a
 turn and the owner's attention, and a reference doc never reaches the session to stop it.
 

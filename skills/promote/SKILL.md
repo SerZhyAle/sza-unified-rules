@@ -1,6 +1,7 @@
 ---
 name: promote
 description: 'Plan free product promotion: SEO, indexing, directories, forum threads and comments. Triggers: advertise, «реклама», «продвижение», «4pda», «обнови темы на форумах».'
+disable-model-invocation: true
 ---
 
 # Promote - make a finished product findable without spending money

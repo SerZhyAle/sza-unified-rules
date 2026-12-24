@@ -1,6 +1,7 @@
 ---
 name: spec-next
 description: 'Work the next eligible ticket in the current or named project queue. Triggers: /spec-next, /sn, next ticket, «возьми следующий тикет», «что дальше по очереди».'
+disable-model-invocation: true
 ---
 
 # Spec next - /spec-all on the head of the queue

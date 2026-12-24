@@ -1,6 +1,7 @@
 ---
 name: task-flow-init
 description: 'Set up a project ticket ledger, queue, template, and R0 backlog runner. Triggers: task queue, «настрой задачи для проекта», «очередь задач», «раннер R0».'
+disable-model-invocation: true
 ---
 
 # Task flow init - day 0 of a project's tickets and its R0 runner

@@ -145,7 +145,8 @@ Because every agent has a shell, the CLI commands in §2 work with zero provider
 support MCP can additionally connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
 `APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction; known debt: installed FileDO does not
 list `filedo mcp` in its command manifest yet, `filedo:FILEDO-1118`) and the enrolled agent-client as stdio MCP
-servers:
+servers. When `filedo` MCP tools are available in the session, use them first, then the `filedo` CLI (`--json`),
+then the native tool (with a one-line fallback reason per §1 item 2):
 
 ```json
 {
@@ -170,7 +171,9 @@ servers:
   enabled). By default it emits a non-blocking one-line reminder on covered FileDO, CyrFlip, or remote-device families
   (stage, lab and git hosts stay quiet; `SZA_NO_OWN_PROGRAMS_NUDGE=1` silences reminders). Guard mode is opt-in per
   project via `.sza-profile.json` (`"ownProgramsGuard": true`, resolved at the nearest profile above `cwd`, defaulting
-  off for pilot rollout) or globally via `SZA_OWN_PROGRAMS_GUARD=1|on|true`. In guard mode it exits `2` (Antigravity:
+  off for pilot rollout) or globally via `SZA_OWN_PROGRAMS_GUARD=1|on|true`. A family or `guardRule` declaring
+  `"guardStage": "pilot"` (default `"enforced"`) refuses only when the guard is active and the nearest `.sza-profile.json`
+  also sets `"ownProgramsGuardPilot": true`; elsewhere it stays an advisory reminder. In guard mode it exits `2` (Antigravity:
   JSON `deny`) naming the FileDO replacement with matching `--depth`/`--type` flags (`find -name`/`-iname`,
   `Get-ChildItem`/`gci` `-Recurse`, `-Filter` or unfiltered size sums, `du`, `dir /s` without extra `/a` filters,
   `Get-WinEvent`, `Get-EventLog`, `wevtutil qe`, process details, `handle`/`openfiles` -> `filedo holders`); advisory-only families (including `proc_run`, `proc_manage`, `data_ops`, `fs_meta`, `net_fetch`, `lock_watch`) still warn. It skips
@@ -179,6 +182,10 @@ servers:
   `Get-Command`), and fallback signals (`filedo .. || ..`, `SZA_OWN_PROGRAMS_FALLBACK=1`, `# ..` matching
   `fallbackReasonPattern`). Off switches win over any profile: `SZA_HOOKS_OFF=1`,
   `SZA_OWN_PROGRAMS_GUARD=0|off|false`, or `SZA_NO_OWN_PROGRAMS_GUARD=1`.
+- **Rolling a switch out:** the two guard switches are read from User scope when the hook's process has no value
+  (a non-empty process value wins), so a running launcher needs no restart. Every other hook switch comes from the
+  process environment only. A rollout of any hook switch is proven with a new session whose parent environment does
+  not carry the variable: a command the switch governs must show the new verdict there.
 - **Count across agents and report to portfolio status:** run `python tools/count-own-programs.py --days 7`
   (or `--since YYYY-MM-DD`, `--placebo-split`, `--baseline <json>`, `--write-portfolio`, `--json`) to report
   own-program vs native calls across Claude Code, Codex, Gemini/Antigravity, Vibe, Copilot, Cline and ZCode

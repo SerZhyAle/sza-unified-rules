@@ -62,10 +62,12 @@ function New-Call([string] $Tool, [hashtable] $ToolInput, [string] $Cwd) {
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('muse-plugin-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $saved = @{}
-foreach ($name in 'SZA_HOOKS_OFF', 'MUSE_PLUGIN_ROOT', 'SZA_MEMORY_ROOT') {
+foreach ($name in 'SZA_HOOKS_OFF', 'MUSE_PLUGIN_ROOT', 'SZA_MEMORY_ROOT', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_USER_ENV_FILE') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
+# An absent stand-in keeps the machine's User-scope guard switches out of every case.
+$env:SZA_USER_ENV_FILE = Join-Path $scratch 'no-user-scope.json'
 
 try {
     # An adopting repository with a rules file just under the hard limit.

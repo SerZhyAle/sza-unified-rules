@@ -1,6 +1,7 @@
 ---
 name: sq
 description: 'Short alias for /spec-quiz (PQShell shortcut). Use only on /sq or /sza:sq; other wording uses spec-quiz.'
+disable-model-invocation: true
 ---
 
 # sq - /spec-quiz, short

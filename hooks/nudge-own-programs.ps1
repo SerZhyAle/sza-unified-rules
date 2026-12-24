@@ -10,7 +10,10 @@ Windows-settings patterns (CyrFlip), or reaches another machine by ssh, scp or a
 
 Guard mode (opt-in per project via .sza-profile.json "ownProgramsGuard": true, or globally via
 SZA_OWN_PROGRAMS_GUARD=1|on|true): refuses only proven-equal guarded families/rules declared in
-tools/own-programs-families.json, naming the exact FileDO replacement command. Never refuses:
+tools/own-programs-families.json, naming the exact FileDO replacement command. A family or guardRule with
+"guardStage": "pilot" refuses only when the guard is active and the nearest .sza-profile.json also sets
+"ownProgramsGuardPilot": true; elsewhere it stays an advisory reminder (an unknown guardStage fails closed to
+advisory). Never refuses:
   - proven-unequal or non-FileDO steps (guardExcludeRegex / rule excludeRegex);
   - when filedo is absent from PATH (fast PATH scan, not Get-Command);
   - after a FileDO refusal / explicit fallback signal (filedo in same command, SZA_OWN_PROGRAMS_FALLBACK=1,
@@ -30,6 +33,9 @@ Fail-open on any parse error. Switches:
   SZA_OWN_PROGRAMS_GUARD=1|on|true            = enables guard globally
   SZA_NO_OWN_PROGRAMS_NUDGE=1                 = silences advisory reminders (does not disable an active guard)
   SZA_OWN_PROGRAMS_FALLBACK=1                 = per-command fallback pass-through after FileDO refusal
+The two guard switches (SZA_OWN_PROGRAMS_GUARD, SZA_NO_OWN_PROGRAMS_GUARD) are also read from User scope when
+the process has no value, so they reach agents whose launcher started before the switch was set; a non-empty
+process value wins. Every other switch comes from the process environment only.
 
 Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
   0  allow (or Antigravity JSON decision allow/deny)
@@ -196,21 +202,52 @@ function Find-ProfileRoot([string]$Start) {
     return $null
 }
 
-function Test-GuardEnabled([string]$Cwd) {
-    $noGuard = [string]$env:SZA_NO_OWN_PROGRAMS_GUARD
-    if ($noGuard.Trim() -in @('1', 'true', 'TRUE', 'on', 'ON', 'yes', 'YES')) { return $false }
-    $guardEnv = ([string]$env:SZA_OWN_PROGRAMS_GUARD).Trim().ToLowerInvariant()
-    if ($guardEnv -in @('0', 'off', 'false', 'no')) { return $false }
-    if ($guardEnv -in @('1', 'on', 'true', 'yes')) { return $true }
+# A program that was running before a switch was set keeps its old environment, and so does
+# everything it starts: an empty process value falls back to the User-scope one.
+# SZA_USER_ENV_FILE names a JSON object that stands in for User scope (tests never write it).
+function Get-SwitchValue([string]$Name) {
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    try {
+        $standIn = [Environment]::GetEnvironmentVariable('SZA_USER_ENV_FILE')
+        if (-not $standIn) {
+            $value = [Environment]::GetEnvironmentVariable($Name, 'User')
+        } elseif ([IO.File]::Exists($standIn)) {
+            $prop = ((Read-HookUtf8 $standIn) | ConvertFrom-Json).PSObject.Properties[$Name]
+            if ($prop) { $value = $prop.Value }
+        }
+    } catch { }
+    return ([string]$value).Trim()
+}
+
+function Get-GuardState([string]$Cwd) {
+    $state = @{ enabled = $false; pilot = $false }
+    $noGuard = Get-SwitchValue 'SZA_NO_OWN_PROGRAMS_GUARD'
+    if ($noGuard -in @('1', 'true', 'TRUE', 'on', 'ON', 'yes', 'YES')) { return $state }
+    $guardEnv = (Get-SwitchValue 'SZA_OWN_PROGRAMS_GUARD').ToLowerInvariant()
+    if ($guardEnv -in @('0', 'off', 'false', 'no')) { return $state }
+    $envEnabled = ($guardEnv -in @('1', 'on', 'true', 'yes'))
+    $state.enabled = $envEnabled
     $root = Find-ProfileRoot $Cwd
-    if (-not $root) { return $false }
+    if (-not $root) { return $state }
     try {
         $profilePath = Join-Path $root '.sza-profile.json'
         $prof = (Read-HookUtf8 $profilePath) | ConvertFrom-Json
-        if ($null -ne $prof -and $null -ne $prof.PSObject.Properties['ownProgramsGuard']) {
-            return ($prof.ownProgramsGuard -is [bool] -and $prof.ownProgramsGuard)
+        if ($null -ne $prof) {
+            if (-not $envEnabled -and $null -ne $prof.PSObject.Properties['ownProgramsGuard']) {
+                $state.enabled = ($prof.ownProgramsGuard -is [bool] -and $prof.ownProgramsGuard)
+            }
+            if ($state.enabled -and $null -ne $prof.PSObject.Properties['ownProgramsGuardPilot']) {
+                $state.pilot = ($prof.ownProgramsGuardPilot -is [bool] -and $prof.ownProgramsGuardPilot)
+            }
         }
     } catch { }
+    return $state
+}
+
+function Test-GuardStageActive([string]$Stage, [bool]$PilotActive) {
+    if ([string]::IsNullOrWhiteSpace($Stage) -or $Stage -eq 'enforced') { return $true }
+    if ($Stage -eq 'pilot') { return $PilotActive }
     return $false
 }
 
@@ -233,6 +270,9 @@ function Test-ExeOnPath([string]$Name) {
 function Extract-PwshCommandBody([string]$seg) {
     $m = [regex]::Match($seg, '(?i)(?:^|\s)-(?:command|c)\s+(?:"((?:[^"\\]|\\.)*)"|''([^'']*)''|(.+))$')
     if (-not $m.Success) { return $null }
+    # After -File or a script path, -Command belongs to that script: its text may run on another
+    # machine (windows-stage.ps1 run), so it is not read here.
+    if ($seg.Substring(0, $m.Index) -match '(?i)(?:^|\s)-f(?:i|il|ile)?\s|\.ps1["'']?(?:\s|$)') { return $null }
     if ($m.Groups[1].Success) {
         return ($m.Groups[1].Value -replace '\\"', '"' -replace '\\\\', '\')
     }
@@ -268,7 +308,9 @@ try {
 
 if ([string]::IsNullOrWhiteSpace($cmd)) { Allow }
 
-$guardActive = Test-GuardEnabled $cwd
+$guardState = Get-GuardState $cwd
+$guardActive = [bool]$guardState.enabled
+$pilotActive = [bool]$guardState.pilot
 $nudgeOff = ($env:SZA_NO_OWN_PROGRAMS_NUDGE -in @('1', 'true', 'TRUE', 'on', 'ON'))
 if (-not $guardActive -and $nudgeOff) { Allow }
 
@@ -392,6 +434,7 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 if ([string]::IsNullOrWhiteSpace($hint)) { continue }
                 $prog = if ($null -ne $fam.PSObject.Properties['program'] -and $fam.program) { [string]$fam.program } else { 'filedo' }
                 $famGuard = ($null -ne $fam.PSObject.Properties['guard'] -and $fam.guard -is [bool] -and $fam.guard)
+                $famStage = if ($null -ne $fam.PSObject.Properties['guardStage'] -and $fam.guardStage) { ([string]$fam.guardStage).Trim().ToLowerInvariant() } else { '' }
                 $famGuardExcl = ($null -ne $fam.PSObject.Properties['guardExcludeRegex'] -and $fam.guardExcludeRegex -and ($clause -match [string]$fam.guardExcludeRegex))
 
                 # Evaluate guard rules first so proven-unequal exclusions silence both refusal and misleading nudges.
@@ -415,8 +458,13 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                             $guardRuleExcluded = $true
                             break
                         }
-                        $gHint = if ($null -ne $rule.PSObject.Properties['guardHint'] -and $rule.guardHint) { [string]$rule.guardHint } else { $hint }
-                        Add-GuardHit $prog $leaf $gHint
+                        $ruleStage = if ($null -ne $rule.PSObject.Properties['guardStage'] -and $rule.guardStage) { ([string]$rule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
+                        if (Test-GuardStageActive $ruleStage $pilotActive) {
+                            $gHint = if ($null -ne $rule.PSObject.Properties['guardHint'] -and $rule.guardHint) { [string]$rule.guardHint } else { $hint }
+                            Add-GuardHit $prog $leaf $gHint
+                        } else {
+                            Add-FamilyHit $fam
+                        }
                         break
                     }
                 }
@@ -477,8 +525,10 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 if ($matched) {
                     if ($famGuard -and ($clauseGlobalExcluded -or $famGuardExcl)) { continue }
                     if ($famGuard -and -not $guardRuleMatched -and ($null -eq $fam.PSObject.Properties['guardRules'] -or $null -eq $fam.guardRules)) {
-                        $gHint = if ($null -ne $fam.PSObject.Properties['guardHint'] -and $fam.guardHint) { [string]$fam.guardHint } else { $hint }
-                        Add-GuardHit $prog $leaf $gHint
+                        if (Test-GuardStageActive $famStage $pilotActive) {
+                            $gHint = if ($null -ne $fam.PSObject.Properties['guardHint'] -and $fam.guardHint) { [string]$fam.guardHint } else { $hint }
+                            Add-GuardHit $prog $leaf $gHint
+                        }
                     }
                     Add-FamilyHit $fam
                 }

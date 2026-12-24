@@ -1,6 +1,7 @@
 ---
 name: caveman
 description: 'Terse caveman mode for chat, reviews, and commits until stopped. Triggers: /caveman, be brief, «кратко», «по делу», «без воды».'
+disable-model-invocation: true
 ---
 
 # Caveman - terse mode

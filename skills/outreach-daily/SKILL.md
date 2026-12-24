@@ -1,6 +1,7 @@
 ---
 name: outreach-daily
 description: 'Daily outreach pass over store reviews, forum threads, promos, and release posts via the shared registry. Triggers: outreach daily, «ежедневный проход», «отзывы и форумы».'
+disable-model-invocation: true
 ---
 
 # Outreach Daily - portfolio monitoring, triage, and routed actions

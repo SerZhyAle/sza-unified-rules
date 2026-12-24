@@ -118,8 +118,14 @@ function Invoke-PendingCases {
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('set -f')
     foreach ($item in $script:pendingCases) {
-        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($item.payload))
-        $lines.Add("input=`$(printf '%s' '$b64' | base64 -d)")
+        if ($item.payload -match '[\r\n]') {
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($item.payload))
+            $lines.Add("input=`$(printf '%s' '$b64' | base64 -d)")
+        }
+        else {
+            $sq = $item.payload.Replace("'", "'\''")
+            $lines.Add("input='$sq'")
+        }
         $lines.Add("case `"`$input`" in $($item.pattern)) echo '$($item.idx):match' ;; *) echo '$($item.idx):nomatch' ;; esac")
     }
     $tmp = [System.IO.Path]::GetTempFileName() + '.sh'
@@ -320,11 +326,14 @@ Assert-Case 'Invoke-Command remote session'   $ownPat (Json 'pwsh -Command "Invo
 # PowerShell matcher registration for nudge-own-programs.ps1 (CANONR-0761).
 $psOwnGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
 $psOwn = @($psOwnGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*nudge-own-programs.ps1*' })
+$psOwnPat = $null
 if ($psOwn.Count -eq 0) { $failures++; Write-Host 'FAIL: no PowerShell-matcher registration invokes nudge-own-programs.ps1' }
 else {
     Write-Host 'PASS: nudge-own-programs is registered under the PowerShell matcher'
     $psOwnPat = Get-CasePattern ([string]$psOwn[0].command)
     if (-not $psOwnPat) { Cannot-Verify 'could not recover the case pattern from the PowerShell nudge-own-programs registration' }
+    if ($ownPat -cne $psOwnPat) { $failures++; Write-Host 'FAIL: Bash and PowerShell nudge-own-programs pre-filters differ' }
+    else { Write-Host 'PASS: Bash and PowerShell nudge-own-programs pre-filters match' }
     Assert-Case 'PS Get-ChildItem -Recurse'       $psOwnPat (Json 'Get-ChildItem src -Recurse') 'match'
     Assert-Case 'PS Get-WinEvent'                 $psOwnPat (Json 'Get-WinEvent -LogName Application') 'match'
     Assert-Case 'PS Get-EventLog'                 $psOwnPat (Json 'Get-EventLog -LogName System') 'match'
@@ -332,14 +341,139 @@ else {
     Assert-Case 'PS git status skip'              $psOwnPat (Json 'git status') 'nomatch'
 }
 
+# Named FileDO family cases required by CANONR-0851.
+foreach ($named in @(
+    'handle64 x',
+    'openfiles',
+    'gwmi Win32_Process',
+    'dir C:\x /s',
+    'taskkill /pid 1',
+    'Stop-Process -Id 1',
+    'jq . a.json',
+    'netstat -ano',
+    'Get-Content a.log -Wait',
+    'schtasks /query',
+    'where.exe git',
+    'New-Object IO.FileSystemWatcher'
+)) {
+    Assert-Case "named Bash: $named" $ownPat (Json $named) 'match'
+    if ($psOwnPat) { Assert-Case "named PS: $named" $psOwnPat (Json $named) 'match' }
+}
+
+# Generated coverage for every head in tools/own-programs-families.json (CANONR-0851).
+$familiesPath = Join-Path $repoRoot 'tools/own-programs-families.json'
+if (-not (Test-Path -LiteralPath $familiesPath)) { Cannot-Verify 'tools/own-programs-families.json is missing' }
+try { $familySpec = (Read-PrefilterUtf8 $familiesPath) | ConvertFrom-Json -Depth 12 }
+catch { Cannot-Verify "tools/own-programs-families.json is not valid JSON: $_" }
+
+function Get-FamilySampleCommand([string]$famId, [string]$head, [string]$source) {
+    $h = $head.ToLowerInvariant()
+    switch ($h) {
+        'certutil'           { return 'certutil -hashfile a.txt SHA256' }
+        'ls'                 { return 'ls -la' }
+        'dir'                { return 'dir C:\x /s' }
+        'find'               { return 'find . -name x' }
+        'sed'                { return "sed -i 's/a/b/' f.txt" }
+        'perl'               { return "perl -pi -e 's/a/b/' f.txt" }
+        'python'             { return 'python -c "a.replace(''x'',''y''); open(''z'',''w'').write(a)"' }
+        'python3'            { return 'python3 -c "a.replace(''x'',''y''); open(''z'',''w'').write(a)"' }
+        'py'                 { return 'py -c "a.replace(''x'',''y''); open(''z'',''w'').write(a)"' }
+        'timeout'            { if ($famId -eq 'proc_run') { return 'timeout 30s make test' } return 'timeout /t 5' }
+        'pnputil'            { return 'pnputil /enum-devices' }
+        'wevtutil'           { return 'wevtutil qe System /c:5' }
+        'sc'                 { return 'sc query wuauserv' }
+        'schtasks'           { return 'schtasks /query' }
+        'winget'             { return 'winget list' }
+        'reg'                { return 'reg query HKCU\Software\Demo' }
+        'get-command'        { return 'get-command git' }
+        'gcm'                { return 'gcm git' }
+        'start-process'      { return 'start-process tool.exe -Wait' }
+        'saps'               { return 'saps tool.exe -Wait' }
+        'add-content'        { return 'add-content a.jsonl "{}"' }
+        'ac'                 { return 'ac a.jsonl "{}"' }
+        'new-item'           { return 'new-item -ItemType Junction -Path a -Target b' }
+        'ni'                 { return 'ni -ItemType Junction -Path a -Target b' }
+        'curl'               { return 'curl -o out.zip https://example.com/a.zip' }
+        'invoke-webrequest'  { return 'invoke-webrequest https://example.com/a.zip -OutFile out.zip' }
+        'iwr'                { return 'iwr https://example.com/a.zip -OutFile out.zip' }
+        'wget'               { return 'wget -O out.zip https://example.com/a.zip' }
+        'tail'               { return 'tail -f app.log' }
+        'get-content'        { return 'get-content a.log -Wait' }
+        'gc'                 { return 'gc a.log -Wait' }
+        'cat'                { return 'cat a.log -Wait' }
+        'ffmpeg'             { return 'ffmpeg -f gdigrab -i desktop out.mp4' }
+        'nircmd'             { return 'nircmd setsysvolume 32768' }
+        'invoke-command'     { return 'invoke-command -ComputerName SZAMEDIA { 1 }' }
+        'icm'                { return 'icm -ComputerName SZAMEDIA { 1 }' }
+        'copy-item'          { if ($famId -eq 'exchange_schedule') { return 'copy-item -FromSession $s a.log .' } return 'copy-item a b' }
+        'cpi'                { return 'cpi -FromSession $s a.log .' }
+        'get-ciminstance'    { return 'get-ciminstance Win32_Process' }
+        'get-wmiobject'      { return 'get-wmiobject Win32_Process' }
+        'gwmi'               { return 'gwmi Win32_Process' }
+        'wmic'               { return 'wmic process get name' }
+        'get-process'        { if ($source -eq 'guardRules') { return 'get-process | select Name,Path' } return 'get-process' }
+        'gps'                { if ($source -eq 'guardRules') { return 'gps | select Name,Path' } return 'gps' }
+        default              { return "$head x" }
+    }
+}
+
+$seenFamilyHeads = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($fam in @($familySpec.families)) {
+    $famId = [string]$fam.id
+    $entries = [System.Collections.Generic.List[object]]::new()
+    if ($fam.PSObject.Properties['bypassHeads'] -and $fam.bypassHeads) {
+        foreach ($h in @($fam.bypassHeads)) { $entries.Add([pscustomobject]@{ head = [string]$h; src = 'bypassHeads' }) }
+    }
+    if ($fam.PSObject.Properties['bypassHeadsRequireArg'] -and $fam.bypassHeadsRequireArg) {
+        foreach ($h in @($fam.bypassHeadsRequireArg)) { $entries.Add([pscustomobject]@{ head = [string]$h; src = 'bypassHeadsRequireArg' }) }
+    }
+    if ($fam.PSObject.Properties['bypassConditional'] -and $fam.bypassConditional) {
+        foreach ($cond in @($fam.bypassConditional)) {
+            foreach ($h in @($cond.heads)) { $entries.Add([pscustomobject]@{ head = [string]$h; src = 'bypassConditional' }) }
+        }
+    }
+    if ($fam.PSObject.Properties['guardRules'] -and $fam.guardRules) {
+        foreach ($rule in @($fam.guardRules)) {
+            foreach ($h in @($rule.heads)) { $entries.Add([pscustomobject]@{ head = [string]$h; src = 'guardRules' }) }
+        }
+    }
+    foreach ($e in $entries) {
+        $sample = Get-FamilySampleCommand $famId $e.head $e.src
+        $key = "$($e.head)|$sample"
+        if (-not $seenFamilyHeads.Add($key)) { continue }
+        Assert-Case "fam Bash $($e.src): $($e.head)" $ownPat (Json $sample) 'match'
+        if ($psOwnPat) { Assert-Case "fam PS $($e.src): $($e.head)" $psOwnPat (Json $sample) 'match' }
+    }
+}
+
 Write-Host '--- nudge-own-programs pre-filter (must SKIP: ordinary commands) ---'
-Assert-Case 'git status'                      $ownPat (Json 'git status') 'nomatch'
-Assert-Case 'rg search'                       $ownPat (Json 'rg -n pattern src/') 'nomatch'
-Assert-Case 'filedo copy'                     $ownPat (Json 'filedo copy src dst') 'nomatch'
-Assert-Case 'filedo query system'             $ownPat (Json 'filedo query system --json') 'nomatch'
-Assert-Case 'CyrFlip screenshot window'       $ownPat (Json 'CyrFlip.exe screenshot window --window-title Demo --out a.png') 'nomatch'
-Assert-Case 'pwsh check-rules script'         $ownPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
-Assert-Case 'fms-agent run'                   $ownPat (Json 'fms-agent run SZAMEDIA device status --json') 'nomatch'
+foreach ($skip in @(
+    'git status',
+    'npm test',
+    'rg foo',
+    'node x.js',
+    'rg -n pattern src/',
+    'filedo copy src dst',
+    'filedo query system --json',
+    'CyrFlip.exe screenshot window --window-title Demo --out a.png',
+    'pwsh -NoProfile -File tools/check-rules.ps1',
+    'fms-agent run SZAMEDIA device status --json',
+    'echo action package script unit skill regex parent desktop concat handle_error',
+    'Get-Content a.log',
+    'New-Item a.txt',
+    'Add-Content a.log hi',
+    'tail -n 20',
+    'echo --timeout 30',
+    'Get-Item . | where { $_.Exists }',
+    'dir C:\x',
+    'sc start svc',
+    'reg add HKCU\Demo'
+)) {
+    Assert-Case "skip Bash: $skip" $ownPat (Json $skip) 'nomatch'
+    if ($psOwnPat -and $skip -in @('git status', 'npm test', 'rg foo', 'node x.js')) {
+        Assert-Case "skip PS: $skip" $psOwnPat (Json $skip) 'nomatch'
+    }
+}
 
 # ------------------------------------------------------- the host-GUI guard: match => the hook runs
 

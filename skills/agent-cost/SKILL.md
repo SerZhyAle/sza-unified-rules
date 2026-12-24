@@ -1,6 +1,7 @@
 ---
 name: agent-cost
 description: 'Measure agent cost from transcripts: tokens, context growth, tool failures, compaction. Triggers: «сколько стоит», «расход токенов», «замерь процесс».'
+disable-model-invocation: true
 ---
 
 # Agent cost - measure before you rule

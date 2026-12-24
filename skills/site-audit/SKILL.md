@@ -1,6 +1,7 @@
 ---
 name: site-audit
 description: 'Audit published sites or site changes: indexing, SEO, locales, release facts, UX. Triggers: /site-audit, «аудит сайта», «проверь сайт», «проверь все сайты».'
+disable-model-invocation: true
 ---
 
 # Site audit - what a robot and a visitor meet on a published site

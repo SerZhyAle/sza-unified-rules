@@ -445,6 +445,14 @@ finally {
 }
 
 Write-Host '--- nudge-own-programs (canon OWN_PROGRAMS_FIRST.md section 6) ---'
+# The machine's own guard switches must not decide the verdicts: clear the process values and
+# point the User-scope stand-in at a file that does not exist.
+$prevUserEnvFile = $env:SZA_USER_ENV_FILE
+$prevOwnGuard = $env:SZA_OWN_PROGRAMS_GUARD
+$prevNoGuard = $env:SZA_NO_OWN_PROGRAMS_GUARD
+$env:SZA_USER_ENV_FILE = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-no-user-scope-' + [guid]::NewGuid().ToString('N'))
+$env:SZA_OWN_PROGRAMS_GUARD = $null
+$env:SZA_NO_OWN_PROGRAMS_GUARD = $null
 Invoke-Case 'cp -r - warns (exit 0)'                  'nudge-own-programs.ps1' (Bash-Payload 'cp -r src dst') 0 -MustContain 'filedo copy'
 Invoke-Case 'sha256sum - warns (exit 0)'              'nudge-own-programs.ps1' (Bash-Payload 'sha256sum app.zip') 0 -MustContain 'filedo hash'
 Invoke-Case 'tar -czf - warns (exit 0)'               'nudge-own-programs.ps1' (Bash-Payload 'tar -czf out.tar.gz dir') 0 -MustContain 'filedo backup'
@@ -465,8 +473,6 @@ Invoke-Case 'git rm - silent'                         'nudge-own-programs.ps1' (
 Invoke-Case 'cp inside quotes - silent'               'nudge-own-programs.ps1' (Bash-Payload 'echo "cp a b"') 0 -MustBeSilent
 Invoke-Case 'git status - silent'                     'nudge-own-programs.ps1' (Bash-Payload 'git status') 0 -MustBeSilent
 $prevOwnOff = $env:SZA_NO_OWN_PROGRAMS_NUDGE
-$prevOwnGuard = $env:SZA_OWN_PROGRAMS_GUARD
-$prevNoGuard = $env:SZA_NO_OWN_PROGRAMS_GUARD
 $prevPath = $env:PATH
 $guardSmokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-guard-smoke-' + [guid]::NewGuid().ToString('N'))
 try {
@@ -488,8 +494,12 @@ try {
     Invoke-Case 'guard: HKLM hive allowed'                'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-ChildItem HKLM:\SOFTWARE -Recurse"') 0 -MustBeSilent
     Invoke-Case 'guard: Get-VM allowed'                   'nudge-own-programs.ps1' (Bash-Payload 'pwsh -NoProfile -Command "Get-VM"') 0 -MustBeSilent
     Invoke-Case 'guard: fallback env allowed'             'nudge-own-programs.ps1' (Bash-Payload 'SZA_OWN_PROGRAMS_FALLBACK=1 du -sh .') 0 -MustContain 'filedo sizes'
+    $stageRun = 'pwsh -NoProfile -File P:/canon/tools/harness/devices/windows-stage.ps1 run -Work kit -Hold -Command '
+    Invoke-Case 'guard: stage -Command Get-WinEvent allowed' 'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"Get-WinEvent -FilterHashtable @{LogName=''Application'';ProviderName=''.NET Runtime''} -MaxEvents 1"')) 0 -MustBeSilent
+    Invoke-Case 'guard: stage -Command CIM and list allowed' 'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"Get-CimInstance Win32_Process; Get-ChildItem state -Recurse -File"')) 0 -MustBeSilent
+    Invoke-Case 'guard: command after stage run refused'  'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"x"; Get-ChildItem PLAN -Recurse -Filter y')) 2 -MustContain 'filedo'
     $env:SZA_OWN_PROGRAMS_GUARD = $null
-    $pilotPayload = (@{ tool_name = 'Bash'; cwd = (Join-Path $guardSmokeRoot 'pilot'); tool_input = @{ command = 'du -sh .' } } | ConvertTo-Json -Compress)
+    $pilotPayload =(@{ tool_name = 'Bash'; cwd = (Join-Path $guardSmokeRoot 'pilot'); tool_input = @{ command = 'du -sh .' } } | ConvertTo-Json -Compress)
     Invoke-Case 'guard: pilot profile refused (exit 2)'   'nudge-own-programs.ps1' $pilotPayload 2 -MustContain 'filedo sizes <dir> --json'
     $env:PATH = $guardSmokeEmpty
     Invoke-Case 'guard: filedo absent allowed'            'nudge-own-programs.ps1' $pilotPayload 0 -MustBeSilent
@@ -505,6 +515,7 @@ finally {
     if ($null -eq $prevNoGuard) { Remove-Item Env:SZA_NO_OWN_PROGRAMS_GUARD -ErrorAction SilentlyContinue }
     else { $env:SZA_NO_OWN_PROGRAMS_GUARD = $prevNoGuard }
     $env:PATH = $prevPath
+    $env:SZA_USER_ENV_FILE = $prevUserEnvFile
     Remove-SmokePath $guardSmokeRoot
 }
 

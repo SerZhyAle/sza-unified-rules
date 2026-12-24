@@ -1,6 +1,7 @@
 ---
 name: feature-to-site
 description: 'Propagate a feature to app strings, ledger, READMEs, site, support, store listings, and hub in all locales. Triggers: /docs-sync, «обнови документацию», «напиши справку».'
+disable-model-invocation: true
 ---
 
 # Feature to site - the ship-together fan-out

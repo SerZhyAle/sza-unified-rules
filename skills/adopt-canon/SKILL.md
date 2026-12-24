@@ -1,6 +1,7 @@
 ---
 name: adopt-canon
 description: 'Adopt or re-sync SZA Unified Rules in a repo: stamp, canon pointer, drift, contrib record. Triggers: «прими канон», «синхронизируй канон».'
+disable-model-invocation: true
 ---
 
 # Adopt the canon in this repository
