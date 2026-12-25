@@ -175,7 +175,7 @@ try {
     $buildInfo = $null
     $tokenWaited = [int]0
     if ($DeliverOnly) {
-        foreach ($a in @($Artifact)) { if (-not [IO.File]::Exists($a)) { throw "ArtifactMissing: $a" } }
+        foreach ($a in @($Artifact)) { if (-not [IO.File]::Exists($a)) { throw "ArtifactMissing: $a" } } # native-guard: per-item loop, the wrapper costs about 21 ms per call
         $artifacts = [string[]]@($Artifact | ForEach-Object { [IO.Path]::GetFullPath($_) })
     }
     else {

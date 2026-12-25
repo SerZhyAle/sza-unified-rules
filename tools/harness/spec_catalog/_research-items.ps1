@@ -101,7 +101,7 @@ function Get-SpecSectionLines {
     )
     if ($PSCmdlet.ParameterSetName -eq 'Path') {
         $abs = Resolve-ResearchSpecPath -PathRef $Path
-        if (-not (Test-Path -LiteralPath $abs -PathType Leaf)) { return @() }
+        if (-not (Test-SzaFileDoPath -Path $abs -PathType Leaf)) { return @() }
         # UTF-8 read preserves Russian prose on offending lines.
         $Lines = @(Get-SzaFileDoTextLines -Path $abs)
     }

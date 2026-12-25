@@ -84,7 +84,7 @@ if (-not $Prefix -or $Prefix -cnotmatch '^[A-Z][A-Z0-9]{5}$') {
 
 $root = Get-SzaProjectRoot
 $profileFile = Join-Path $root '.sza-profile.json'
-if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) { Stop-Rename "$root has no .sza-profile.json; the new id shape is written there." }
+if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) { Stop-Rename "$root has no .sza-profile.json; the new id shape is written there." }
 
 # The R0 launcher of the scaffold (init-task-flow.ps1, r0.ps1 in the root) carries the id shape as a rendered literal,
 # the default of its -IdRegex parameter; it is re-rendered from the profile's grammar after every change of it
@@ -92,7 +92,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) { Stop-Rename "$r
 $launcherFile = Join-Path $root 'r0.ps1'
 $launcherLine = [regex]::new('(?m)^(?<head>[ \t]*\[string\][ \t]+\$IdRegex[ \t]*=[ \t]*)''(?:[^'']|'''')*''')
 function Update-RpLauncher([switch] $Plan) {
-    if (-not (Test-Path -LiteralPath $launcherFile -PathType Leaf)) { return }
+    if (-not (Test-SzaFileDoPath -Path $launcherFile -PathType Leaf)) { return }
     $doc = Get-SzaFileDoTextExact -Path $launcherFile
     $text = $doc.Text
     if (-not $launcherLine.IsMatch($text)) { return }
@@ -101,11 +101,7 @@ function Update-RpLauncher([switch] $Plan) {
     $new = $launcherLine.Replace($text, { param($m) $m.Groups['head'].Value + $literal }, 1)
     if ($new -ceq $text) { return }
     if ($Plan) { Write-Rp "  would set the -IdRegex default of $launcherFile to $literal" 'DarkGray'; return }
-    if ($doc.HasBom) {
-        [IO.File]::WriteAllText($launcherFile, $new, [Text.UTF8Encoding]::new($true))
-    } else {
-        Set-SzaFileDoText -Path $launcherFile -Content $new -Replace
-    }
+    Set-SzaFileDoText -Path $launcherFile -Content $new -Replace -Bom:([bool]$doc.HasBom)
     Write-Rp "the -IdRegex default of $launcherFile is now $literal" 'Green'
 }
 
@@ -116,11 +112,7 @@ function Read-RpText([string] $Path) {
 }
 function Write-RpText([string] $Path, [string] $Text, [nullable[bool]] $HasBom = $null) {
     $bom = if ($null -ne $HasBom) { [bool]$HasBom } else { [bool](Get-SzaFileDoTextExact -Path $Path).HasBom }
-    if ($bom) {
-        [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($true))
-    } else {
-        Set-SzaFileDoText -Path $Path -Content $Text -Replace
-    }
+    Set-SzaFileDoText -Path $Path -Content $Text -Replace -Bom:$bom
 }
 
 # The status-bound debug probes carry the ticket id in source, and every probe gate matches the record's current id
@@ -193,12 +185,12 @@ if ($old.prefix -ceq $newPrefix) {
 if (-not $DryRun) {
     $home_ = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
     $cache = if ($home_) { Join-Path $home_ '.claude/plugins/cache/sza-unified-rules/sza' } else { '' }
-    if ($cache -and (Test-Path -LiteralPath $cache -PathType Container)) {
+    if ($cache -and (Test-SzaFileDoPath -Path $cache -PathType Container)) {
         $newest = Get-SzaFileDoChildDirectories -Path $cache | ForEach-Object { [IO.DirectoryInfo]::new($_) } |
             Where-Object { $v = $null; [version]::TryParse($_.Name, [ref]$v) } |
             Sort-Object -Property @{ Expression = { [version]$_.Name }; Descending = $true } | Select-Object -First 1
         $reader = if ($newest) { Join-Path $newest.FullName 'tools/harness/_profile.ps1' } else { '' }
-        if (-not $reader -or -not (Test-Path -LiteralPath $reader -PathType Leaf) -or -not (Get-SzaFileDoText -Path $reader).Contains('legacyTicketIdPatterns')) {
+        if (-not $reader -or -not (Test-SzaFileDoPath -Path $reader -PathType Leaf) -or -not (Get-SzaFileDoText -Path $reader).Contains('legacyTicketIdPatterns')) {
             $name = if ($newest) { $newest.Name } else { 'none' }
             Stop-Rename "the installed sza plugin ($name) predates TASK-FLOW 0.37 and would refuse this repository's ledger after the rename; install the canon release that ships rename-prefix.ps1 first (claude plugin update sza@sza-unified-rules)."
         }
@@ -225,7 +217,7 @@ $portfolioRoot = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else {
 $registry = @()
 $pqOverride = $null
 $regFile = Join-Path $portfolioRoot 'repos.json'
-if (Test-Path -LiteralPath $regFile -PathType Leaf) {
+if (Test-SzaFileDoPath -Path $regFile -PathType Leaf) {
     try {
         $regDoc = Get-SzaFileDoText -Path $regFile | ConvertFrom-Json
         # TASK-FLOW 0.37 B(3): the queue file of rule 44 honours registry paths.portfolioQueue (CANONR-0195 G7).
@@ -249,7 +241,7 @@ foreach ($r in $registry) { if ((ConvertTo-RpPathKey $r.path) -eq (ConvertTo-RpP
 function Get-RpRepoPrefixes([string] $RepoPath) {
     $out = @()
     $prof = Join-Path $RepoPath '.sza-profile.json'
-    if (-not (Test-Path -LiteralPath $prof -PathType Leaf)) { return $out }
+    if (-not (Test-SzaFileDoPath -Path $prof -PathType Leaf)) { return $out }
     try { $doc = Get-SzaFileDoText -Path $prof | ConvertFrom-Json } catch { return $out }
     $g = $doc.PSObject.Properties['grammar']
     if (-not $g -or -not $g.Value) { return $out }
@@ -301,9 +293,30 @@ foreach ($r in $records) {
 $idMap = @{}
 foreach ($x in $renames) { $idMap[$x.oldId.ToUpperInvariant()] = $x.newId }
 
-foreach ($x in $renames) {
-    if ($x.oldFile -ne $x.newFile -and (Test-Path -LiteralPath $x.newFile)) { Stop-Rename "$($x.newFile) exists already; nothing was changed." }
-    if ((Test-Path -LiteralPath $x.oldDir -PathType Container) -and (Test-Path -LiteralPath $x.newDir)) { Stop-Rename "$($x.newDir) exists already; nothing was changed." }
+if ($renames.Count -gt 0) {
+    $anyTargets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $dirTargets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($x in $renames) {
+        if ($x.oldFile -ne $x.newFile) { [void]$anyTargets.Add($x.newFile) }
+        [void]$dirTargets.Add($x.oldDir)
+        [void]$anyTargets.Add($x.newDir)
+    }
+    $anyMap = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($anyTargets.Count -gt 0) {
+        $anyArr = [string[]]@($anyTargets)
+        $anyFlags = @(Test-SzaFileDoPaths -Path $anyArr)
+        for ($i = 0; $i -lt $anyArr.Count; $i++) { $anyMap[$anyArr[$i]] = [bool]$anyFlags[$i] }
+    }
+    $dirMap = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($dirTargets.Count -gt 0) {
+        $dirArr = [string[]]@($dirTargets)
+        $dirFlags = @(Test-SzaFileDoPaths -Path $dirArr -PathType Container)
+        for ($i = 0; $i -lt $dirArr.Count; $i++) { $dirMap[$dirArr[$i]] = [bool]$dirFlags[$i] }
+    }
+    foreach ($x in $renames) {
+        if ($x.oldFile -ne $x.newFile -and $anyMap[$x.newFile]) { Stop-Rename "$($x.newFile) exists already; nothing was changed." }
+        if ($dirMap[$x.oldDir] -and $anyMap[$x.newDir]) { Stop-Rename "$($x.newDir) exists already; nothing was changed." }
+    }
 }
 
 # The profile: the declared spec-file pattern, if any, must carry the old shape so both can be written into it.
@@ -352,10 +365,12 @@ function Convert-RpBaseNames([string] $Text) {
 }
 function Get-RpSpecFiles([string] $RepoRoot, [string[]] $Dirs) {
     $out = [System.Collections.Generic.List[string]]::new()
-    foreach ($d in $Dirs) {
-        if (-not $d) { continue }
-        $full = if ([IO.Path]::IsPathRooted($d)) { $d } else { Join-Path $RepoRoot $d }
-        if (-not (Test-Path -LiteralPath $full -PathType Container)) { continue }
+    $fullDirs = [string[]]@($Dirs | Where-Object { $_ } | ForEach-Object { if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $RepoRoot $_ } })
+    if ($fullDirs.Count -eq 0) { return ,$out.ToArray() }
+    $dirFlags = @(Test-SzaFileDoPaths -Path $fullDirs -PathType Container)
+    for ($di = 0; $di -lt $fullDirs.Count; $di++) {
+        if (-not $dirFlags[$di]) { continue }
+        $full = $fullDirs[$di]
         foreach ($f in (Get-SzaFileDoChildFiles -Path $full -Filter '*.md' -Recurse -IncludeHidden | ForEach-Object { $_.FullName })) { if (-not $out.Contains($f)) { $out.Add($f) } }
     }
     return ,$out.ToArray()
@@ -402,8 +417,8 @@ if ($DryRun) {
 # 2. spec files and folders
 if (-not $DryRun) {
     foreach ($x in $renames) {
-        if ($x.oldFile -ne $x.newFile -and (Test-Path -LiteralPath $x.oldFile -PathType Leaf)) { Move-PathWithRetry -Source $x.oldFile -Destination $x.newFile }
-        if ($x.oldDir -ne $x.newDir -and (Test-Path -LiteralPath $x.oldDir -PathType Container)) { Move-PathWithRetry -Source $x.oldDir -Destination $x.newDir -Directory }
+        if ($x.oldFile -ne $x.newFile -and (Test-SzaFileDoPath -Path $x.oldFile -PathType Leaf)) { Move-PathWithRetry -Source $x.oldFile -Destination $x.newFile }
+        if ($x.oldDir -ne $x.newDir -and (Test-SzaFileDoPath -Path $x.oldDir -PathType Container)) { Move-PathWithRetry -Source $x.oldDir -Destination $x.newDir -Directory }
     }
 }
 
@@ -415,13 +430,13 @@ foreach ($f in (Get-RpSpecFiles $root $specDirs)) {
 # the queue file; the finished side and the shipment history are ledger fields (TASK-FLOW 0.52), and the files an
 # older tool kept them in are read by former id and never written
 foreach ($p in @((Get-ReleaseQueuePath))) {
-    if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { Update-RpFile $p { param($t) Convert-RpBaseNames $t } }
+    if ($p -and (Test-SzaFileDoPath -Path $p -PathType Leaf)) { Update-RpFile $p { param($t) Convert-RpBaseNames $t } }
 }
 # this repository's rows of the portfolio queue file
 $pqFile = if (-not $pqOverride) { Join-Path $portfolioRoot 'PORTFOLIO_QUEUE.md' }
           elseif ([IO.Path]::IsPathFullyQualified($pqOverride)) { $pqOverride }
           else { Join-Path $portfolioRoot $pqOverride }
-if ($selfKey -and (Test-Path -LiteralPath $pqFile -PathType Leaf)) {
+if ($selfKey -and (Test-SzaFileDoPath -Path $pqFile -PathType Leaf)) {
     Update-RpFile $pqFile {
         param($t)
         foreach ($x in $renames) {
@@ -436,12 +451,18 @@ if ($AllRepos) {
     if (-not $selfKey) {
         Write-Rp "this repository is not in the portfolio registry $regFile; no other repository names it by key." 'Yellow'
     } else {
-        foreach ($r in $registry) {
-            if ($r.key -ceq $selfKey -or -not (Test-Path -LiteralPath $r.path -PathType Container)) { continue }
+        $otherRepos = @($registry | Where-Object { $_.key -cne $selfKey })
+        $otherPaths = [string[]]@($otherRepos | ForEach-Object { [string]$_.path })
+        $otherExists = if ($otherPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $otherPaths -PathType Container) } else { @() }
+        $liveRepos = @(for ($ri = 0; $ri -lt $otherRepos.Count; $ri++) { if ($otherExists[$ri]) { $otherRepos[$ri] } })
+        $pfPaths = [string[]]@($liveRepos | ForEach-Object { Join-Path $_.path '.sza-profile.json' })
+        $pfExists = if ($pfPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $pfPaths -PathType Leaf) } else { @() }
+        for ($ri = 0; $ri -lt $liveRepos.Count; $ri++) {
+            $r = $liveRepos[$ri]
             # The canon defaults come from _profile.ps1's table, the one place they are written.
             $dirs = @([string]$Script:SzaProfileDefaults.paths.specsDir, [string]$Script:SzaProfileDefaults.paths.specArchiveDir)
-            $pf = Join-Path $r.path '.sza-profile.json'
-            if (Test-Path -LiteralPath $pf -PathType Leaf) {
+            $pf = $pfPaths[$ri]
+            if ($pfExists[$ri]) {
                 try {
                     $pp = (Get-SzaFileDoText -Path $pf | ConvertFrom-Json).paths
                     if ($pp) { $dirs = @($dirs + @([string]$pp.specsDir, [string]$pp.specArchiveDir) | Where-Object { $_ } | Select-Object -Unique) }

@@ -112,13 +112,7 @@ function ConvertTo-PqQueueCut([string]$Text) {
 }
 
 function Read-PqQueueBytes([string]$Path) {
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-    try {
-        $ms = [IO.MemoryStream]::new()
-        $fs.CopyTo($ms)
-        return , $ms.ToArray()
-    }
-    finally { $fs.Dispose() }
+    return , (Read-SzaFileDoBytes -Path $Path)
 }
 
 # Bytes -> @{ lines (no terminators); bom; eol; final (the text ended with a line terminator) }.
@@ -161,7 +155,7 @@ function Get-PqQueueLine([string]$Line) {
 function Read-PqQueueFile {
     param([Parameter(Mandatory)][string]$Path, [string[]]$KnownRepos, [scriptblock]$TicketLookup)
     $result = @{ rows = @(); held = @(); bad = @(); hash = $null; bom = $false; eol = "`n"; present = $false }
-    if (-not [IO.File]::Exists($Path)) { return $result }
+    if (-not [IO.File]::Exists($Path)) { return $result } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     $bytes = Read-PqQueueBytes $Path
     $result.present = $true
     $result.hash = Get-PqQueueHash $bytes
@@ -234,7 +228,7 @@ function Get-PqQueueIdleRows([string]$Path) {
     # line - a row's `text` from Read-PqQueueFile is cut at 80 characters, short of the marker. Never writes; an absent
     # or unreadable file is an empty list. Callers wrap the call in @().
     $out = [Collections.Generic.List[object]]::new()
-    if (-not $Path -or -not [IO.File]::Exists($Path)) { return $out.ToArray() }
+    if (-not $Path -or -not [IO.File]::Exists($Path)) { return $out.ToArray() } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     try { $lines = (Split-PqQueueText (Read-PqQueueBytes $Path)).lines } catch { return $out.ToArray() }
     $inHold = $false
     foreach ($line in $lines) {
@@ -313,7 +307,7 @@ function Write-PqQueueText {
 
 function Write-PqQueueTextLocked {
     param([string]$Path, [scriptblock]$Edit, [switch]$Log, [scriptblock]$BeforeRename)
-    if (-not [IO.File]::Exists($Path)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
+    if (-not [IO.File]::Exists($Path)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     $bytes = Read-PqQueueBytes $Path
     $before = Get-PqQueueHash $bytes
     $split = Split-PqQueueText $bytes
@@ -328,17 +322,17 @@ function Write-PqQueueTextLocked {
     $dir = Split-Path -Parent $Path
     $temp = Join-Path $dir ('.' + (Split-Path -Leaf $Path) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
     try {
-        [IO.File]::WriteAllBytes($temp, $body)
+        $null = New-SzaFileDoTextFile -Path $temp -Content $text -Bom:$split.bom
         if ($BeforeRename) { $null = & $BeforeRename }
-        $now = if ([IO.File]::Exists($Path)) { Get-PqQueueHash (Read-PqQueueBytes $Path) } else { $null }
+        $now = if ([IO.File]::Exists($Path)) { Get-PqQueueHash (Read-PqQueueBytes $Path) } else { $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         if ($now -cne $before) {
-            [IO.File]::Delete($temp)
+            Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo
             return @{ ok = $false; changed = $false; error = 'QueueChangedOnDisk'; message = "$Path changed on disk since it was read; nothing written"; hash = $now }
         }
-        [IO.File]::Move($temp, $Path, $true)
+        Move-SzaFileDoReplace -Source $temp -Destination $Path
     }
     catch {
-        if ([IO.File]::Exists($temp)) { try { [IO.File]::Delete($temp) } catch { } }
+        if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         return @{ ok = $false; changed = $false; error = 'QueueWriteFailed'; message = $_.Exception.Message; hash = $before }
     }
     $hash = Get-PqQueueHash $body
@@ -359,7 +353,7 @@ function Add-PqQueuePin {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Ticket, [string[]]$KnownRepos, [switch]$Log, [scriptblock]$BeforeRename)
     $t = ConvertTo-PqQueueTarget $Ticket
     if ($null -eq $t -or $null -eq $t.id) { return @{ ok = $false; changed = $false; error = 'TargetInvalid'; message = "'$Ticket' is not <repoKey>:<id>"; hash = $null } }
-    if (-not [IO.File]::Exists($Path)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
     if (-not (Test-PqQueueKnown $t $KnownRepos $PSBoundParameters.ContainsKey('KnownRepos'))) { return @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($t.repo)' in the registry"; hash = $null } }
     $rowText = "$($t.repo):$($t.id)"
     return (Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
@@ -398,7 +392,7 @@ function Set-PqQueueHold {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Target, [string[]]$KnownRepos, [switch]$Log, [scriptblock]$BeforeRename)
     $t = ConvertTo-PqQueueTarget $Target
     if ($null -eq $t) { return @{ ok = $false; changed = $false; error = 'TargetInvalid'; message = "'$Target' is not <repoKey>, <repoKey>:* or <repoKey>:<id>"; hash = $null } }
-    if (-not [IO.File]::Exists($Path)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
     if (-not (Test-PqQueueKnown $t $KnownRepos $PSBoundParameters.ContainsKey('KnownRepos'))) { return @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($t.repo)' in the registry"; hash = $null } }
     return (Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
             param($lines)
@@ -545,7 +539,7 @@ function Sort-PqQueueByRank {
 
 function Initialize-PqQueueFile {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Registry, [switch]$Log)
-    if ([IO.File]::Exists($Path)) { return @{ ok = $true; changed = $false; status = 'exists'; hash = (Get-PqQueueHash (Read-PqQueueBytes $Path)) } }
+    if ((Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $true; changed = $false; status = 'exists'; hash = (Get-PqQueueHash (Read-PqQueueBytes $Path)) } }
     $i = 0
     $repos = @(foreach ($r in @($Registry.repos)) {
             $rank = if ($null -ne $r.PSObject.Properties['rank'] -and $null -ne $r.rank) { [long]$r.rank } else { 100 }
@@ -561,18 +555,19 @@ function Initialize-PqQueueFile {
     $lines.Add('')
     $lines.Add('1')
     foreach ($r in @($repos | Sort-Object -Stable -Property rank, index)) { $lines.Add("$($r.key)  # role: $($r.role)") }
-    $body = [Text.UTF8Encoding]::new($false).GetBytes(([string]::Join("`n", $lines) + "`n"))
+    $text = [string]::Join("`n", $lines) + "`n"
+    $body = [Text.UTF8Encoding]::new($false).GetBytes($text)
     $dir = Split-Path -Parent $Path
-    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { $null = [IO.Directory]::CreateDirectory($dir) }
     $temp = Join-Path $dir ('.' + (Split-Path -Leaf $Path) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
     try {
-        [IO.File]::WriteAllBytes($temp, $body)
-        # File.Move without overwrite: a file that appeared meanwhile is never replaced.
-        [IO.File]::Move($temp, $Path, $false)
+        $null = New-SzaFileDoTextFile -Path $temp -Content $text
+        # A move without -Replace: a file that appeared meanwhile is never replaced.
+        Move-SzaFileDoItem -Source $temp -Destination $Path
     }
     catch {
-        if ([IO.File]::Exists($temp)) { try { [IO.File]::Delete($temp) } catch { } }
-        if ([IO.File]::Exists($Path)) { return @{ ok = $true; changed = $false; status = 'exists'; hash = (Get-PqQueueHash (Read-PqQueueBytes $Path)) } }
+        if ((Test-SzaFileDoPath -Path $temp -PathType Leaf -DotNet)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if ((Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $true; changed = $false; status = 'exists'; hash = (Get-PqQueueHash (Read-PqQueueBytes $Path)) } }
         return @{ ok = $false; changed = $false; status = 'failed'; error = 'QueueWriteFailed'; message = $_.Exception.Message; hash = $null }
     }
     $hash = Get-PqQueueHash $body
@@ -608,8 +603,8 @@ function Get-PqDefaultReleaseQueue { return [string](Get-PqProfileDefaults).path
 # A repository's .sza-profile.json, parsed, or $null when it has none or it cannot be read.
 function Read-PqRepoProfile([string]$RepoPath) {
     $file = Join-Path $RepoPath '.sza-profile.json'
-    if (-not [IO.File]::Exists($file)) { return $null }
-    try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file)) -DateKind String) } catch { return $null }
+    if (-not [IO.File]::Exists($file)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    try { return (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String) } catch { return $null }
 }
 
 # One profile key with the harness default behind it ('paths', 'journal'), the way the harness itself reads it.
@@ -635,16 +630,16 @@ function Get-PqTicketQueuePath($Repo) {
     if ($null -ne $Repo.PSObject.Properties['releaseQueue'] -and $Repo.releaseQueue) {
         $p = [string]$Repo.releaseQueue
         $full = if ([IO.Path]::IsPathFullyQualified($p)) { $p } else { Join-Path $repoPath $p }
-        if ([IO.File]::Exists($full)) { return [IO.Path]::GetFullPath($full) }
+        if ([IO.File]::Exists($full)) { return [IO.Path]::GetFullPath($full) } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     }
     $prof = Read-PqRepoProfile $repoPath
     if ($null -ne $prof) {
         $queue = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'releaseQueue' -Profile $prof
-        if ([IO.File]::Exists($queue)) { return $queue }
+        if ([IO.File]::Exists($queue)) { return $queue } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         # A repository with a ledger and no harness queue file at the profile's path is read from its ledger: the
         # owner's own tables beside it (a RELEASE_QUEUE.md of another shape) are not the ticket list.
         $journal = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'journal' -Profile $prof
-        if ([IO.File]::Exists($journal)) { return $journal }
+        if ([IO.File]::Exists($journal)) { return $journal } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     }
     # No other file name is guessed: a repository that keeps its queue under another name says so in its profile
     # (paths.releaseQueue), so pq and the repository's own tools read the same file.
@@ -667,7 +662,7 @@ function Get-PqTicketIdShapes([string]$RepoPath) {
 
 function Read-PqTicketQueueRows {
     param([Parameter(Mandatory)][string]$Path, [string]$RepoPath)
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
 
     if ($Path.EndsWith('.jsonl', [StringComparison]::OrdinalIgnoreCase)) {
         $out = [Collections.Generic.List[object]]::new()
@@ -788,7 +783,7 @@ function Read-PqTicketQueueRows {
             $specPath = $null
             if ($link) {
                 $cand = Join-Path $dir $link
-                if ([IO.File]::Exists($cand)) { $specPath = $cand }
+                if ([IO.File]::Exists($cand)) { $specPath = $cand } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             }
             if (-not $specPath) {
                 $candFiles = @(Get-SzaFileDoChildFiles -Path $dir -Filter "$id*.md")
@@ -799,7 +794,7 @@ function Read-PqTicketQueueRows {
             }
 
             if ($specPath) {
-                $firstLines = [IO.File]::ReadAllLines($specPath) | Select-Object -First 20
+                $firstLines = @(Get-SzaFileDoTextLines -Path $specPath -Head 20)
                 foreach ($fl in $firstLines) {
                     if ($fl -match '(?i)\*\*status:\*\*\s*(?<fs>[^\r\n]+)') {
                         $fStatus = $Matches['fs'].Trim()
@@ -812,7 +807,7 @@ function Read-PqTicketQueueRows {
             if ($status -in $closedStatuses) { continue }
             $token = $token -replace '\s+', '_'
             if ($seenIds.Add($id)) {
-                $mtime = if ($specPath) { (Get-Item $specPath).LastWriteTime.ToString('yy-MM-dd HH:mm') } else { '' }
+                $mtime = if ($specPath) { (Get-SzaFileDoLastWriteTimeUtc -Path $specPath).ToLocalTime().ToString('yy-MM-dd HH:mm') } else { '' }
                 $tail = if ($mtime -and $status) { "$mtime  $status" } elseif ($status) { $status } else { 'Draft' }
                 $out.Add([ordered]@{ id = $id; token = $token; tail = $tail; unscheduled = $unscheduled })
             }
@@ -825,16 +820,16 @@ function Read-PqTicketQueueRows {
             if ($link -match '(?i)(done|archive)/') { continue }
 
             $specPath = Join-Path $dir $link
-            if (-not [IO.File]::Exists($specPath)) {
+            if (-not [IO.File]::Exists($specPath)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 $specPath = Join-Path $parentDir $link
             }
-            if (-not [IO.File]::Exists($specPath)) { continue }
+            if (-not [IO.File]::Exists($specPath)) { continue } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
 
             $token = [IO.Path]::GetFileNameWithoutExtension($link)
             $id = if ($token -match "^(?<id>(?:$idShapes|\d{2,}))") { $Matches['id'] } else { $token }
 
             $status = 'Draft'
-            $firstLines = [IO.File]::ReadAllLines($specPath) | Select-Object -First 20
+            $firstLines = @(Get-SzaFileDoTextLines -Path $specPath -Head 20)
             foreach ($fl in $firstLines) {
                 if ($fl -match '(?i)\*\*status:\*\*\s*(?<fs>[^\r\n]+)') {
                     $fStatus = $Matches['fs'].Trim()
@@ -846,7 +841,7 @@ function Read-PqTicketQueueRows {
             if ($status -in $closedStatuses) { continue }
             $token = $token -replace '\s+', '_'
             if ($seenIds.Add($id)) {
-                $mtime = (Get-Item $specPath).LastWriteTime.ToString('yy-MM-dd HH:mm')
+                $mtime = (Get-SzaFileDoLastWriteTimeUtc -Path $specPath).ToLocalTime().ToString('yy-MM-dd HH:mm')
                 $tail = "$mtime  $status"
                 $out.Add([ordered]@{ id = $id; token = $token; tail = $tail; unscheduled = $unscheduled })
             }
@@ -857,13 +852,14 @@ function Read-PqTicketQueueRows {
     $specDirs = @($dir)
     if ((Split-Path -Leaf $dir) -in @('docs', 'DEV')) {
         $candPlan = Join-Path (Split-Path -Parent $dir) 'PLAN'
-        if ([IO.Directory]::Exists($candPlan)) { $specDirs += $candPlan }
+        if ([IO.Directory]::Exists($candPlan)) { $specDirs += $candPlan } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     }
     foreach ($sd in $specDirs) {
         $candFiles = @(Get-SzaFileDoChildFiles -Path $sd -Filter '*.md' | Where-Object {
             $_.Name -notmatch '(?i)^(README|INDEX|TICKET_TEMPLATE|release[-_]queue)\.md$' -and
             $_.FullName -notmatch '[\\/](done|archive)[\\/]'
         })
+        Add-SzaFileDoTextCache -Path @($candFiles | ForEach-Object { $_.FullName })
         foreach ($cf in $candFiles) {
             $fn = [IO.Path]::GetFileNameWithoutExtension($cf.Name)
             $mId = [regex]::Match($fn, "^(?<id>(?:$idShapes|\d+))(?:[_-]|\b)")
@@ -871,7 +867,7 @@ function Read-PqTicketQueueRows {
             if ($seenIds.Contains($cid)) { continue }
 
             $cStatus = 'Draft'
-            $firstLines = [IO.File]::ReadAllLines($cf.FullName) | Select-Object -First 20
+            $firstLines = @(Get-SzaFileDoTextLines -Path $cf.FullName -Head 20)
             $foundStatus = $false
             foreach ($fl in $firstLines) {
                 if ($fl -match '(?i)\*\*status:\*\*\s*(?<fs>[^\r\n]+)') {
@@ -912,18 +908,21 @@ function Register-PqTicketFiles {
     $prof = Read-PqRepoProfile $repoPath
     if ($null -eq $prof) { return $out.ToArray() }
     $journal = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'journal' -Profile $prof
-    if (-not [IO.File]::Exists($journal)) { return $out.ToArray() }
+    if (-not [IO.File]::Exists($journal)) { return $out.ToArray() } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     $specsRel = ([string](Get-PqRepoProfileValue -RepoPath $repoPath -Section 'paths' -Key 'specsDir' -Profile $prof)).Replace('\', '/').TrimEnd('/')
     $specsDir = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'specsDir' -Profile $prof
-    if (-not [IO.Directory]::Exists($specsDir)) { return $out.ToArray() }
+    if (-not [IO.Directory]::Exists($specsDir)) { return $out.ToArray() } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     $idCore = ([string](Get-PqRepoProfileValue -RepoPath $repoPath -Section 'grammar' -Key 'ticketIdPattern' -Profile $prof)).TrimStart('^').TrimEnd('$')
     $vocab = @(Get-PqRepoProfileValue -RepoPath $repoPath -Section 'grammar' -Key 'statusVocabulary' -Profile $prof) | Sort-Object { $_.Length } -Descending
 
     $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($k in 'journal', 'journalArchive', 'burnedIds') {
-        $f = Get-PqRepoProfilePath -RepoPath $repoPath -Key $k -Profile $prof
-        if (-not [IO.File]::Exists($f)) { continue }
-        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f), '"id"\s*:\s*"(?<id>[^"]+)"')) { $null = $known.Add($m.Groups['id'].Value) }
+    $ledgers = @(foreach ($k in 'journal', 'journalArchive', 'burnedIds') {
+            $f = Get-PqRepoProfilePath -RepoPath $repoPath -Key $k -Profile $prof
+            if ([IO.File]::Exists($f)) { $f } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+        })
+    Add-SzaFileDoTextCache -Path $ledgers
+    foreach ($f in $ledgers) {
+        foreach ($m in [regex]::Matches((Get-SzaFileDoText -Path $f), '"id"\s*:\s*"(?<id>[^"]+)"')) { $null = $known.Add($m.Groups['id'].Value) }
     }
     $rx = [regex]::new("^(?<id>$idCore)_(?<slug>.+)\.md$")
     foreach ($fi in [IO.DirectoryInfo]::new($specsDir).GetFiles('*.md')) {
@@ -935,7 +934,7 @@ function Register-PqTicketFiles {
         $refusedKey = "$($fi.FullName)|$($fi.LastWriteTimeUtc.Ticks)"
         if ($script:PqRegisterRefused.Contains($refusedKey)) { continue }
         $status = 'Draft'
-        foreach ($line in (Get-Content -LiteralPath $fi.FullName -TotalCount 40 -Encoding UTF8)) {
+        foreach ($line in @(Get-SzaFileDoTextLines -Path $fi.FullName -Head 40)) {
             $sm = [regex]::Match($line, '^\*\*Status:\*\*\s*(?<v>.*)$')
             if (-not $sm.Success) { continue }
             $v = $sm.Groups['v'].Value
@@ -979,24 +978,24 @@ function Repair-PqTicketFileRefs {
     $prof = Read-PqRepoProfile $repoPath
     if ($null -eq $prof) { return $out.ToArray() }
     $journal = Get-PqRepoProfilePath -RepoPath $repoPath -Key 'journal' -Profile $prof
-    if (-not [IO.File]::Exists($journal)) { return $out.ToArray() }
+    if (-not (Test-SzaFileDoPath -Path $journal -PathType Leaf -DotNet)) { return $out.ToArray() }
     $dirs = @(foreach ($k in 'specsDir', 'specArchiveDir') {
             $v = [string](Get-PqRepoProfileValue -RepoPath $repoPath -Section 'paths' -Key $k -Profile $prof)
             if ($v) { $v.Replace('\', '/').TrimEnd('/') }
         }) | Select-Object -Unique
     if (@($dirs).Count -lt 2) { return $out.ToArray() }
-    $journalStamp = [IO.File]::GetLastWriteTimeUtc($journal).Ticks
-    foreach ($line in [IO.File]::ReadAllLines($journal)) {
+    $journalStamp = (Get-SzaFileDoLastWriteTimeUtc -Path $journal).Ticks
+    foreach ($line in @(Get-SzaFileDoTextLines -Path $journal)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try { $rec = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
         $id = [string]$rec.id
         $from = ([string]$rec.file).Replace('\', '/')
         if (-not $id -or -not $from -or [IO.Path]::IsPathFullyQualified($from)) { continue }
-        if ([IO.File]::Exists((Join-Path $repoPath $from))) { continue }
+        if ([IO.File]::Exists((Join-Path $repoPath $from))) { continue } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         $leaf = [IO.Path]::GetFileName($from)
         $found = @(foreach ($d in $dirs) {
                 $c = "$d/$leaf"
-                if ($c -cne $from -and [IO.File]::Exists((Join-Path $repoPath $c))) { $c }
+                if ($c -cne $from -and [IO.File]::Exists((Join-Path $repoPath $c))) { $c } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             })
         if ($found.Count -ne 1) { continue }
         $to = $found[0]

@@ -273,7 +273,7 @@ function Get-PqRegistryOrFail {
 # The registry when one exists (for -KnownRepos and paths.portfolioQueue), else $null.
 function Read-PqRegistryIfAny {
     $p = Get-PqPath -Kind registry
-    if (-not [IO.File]::Exists($p)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $p -PathType Leaf -DotNet)) { return $null }
     $read = Read-PqRegistry -Path $p
     if (-not $read.ok) { return $null }
     return $read.registry
@@ -339,7 +339,7 @@ function Invoke-PqList {
 function Get-PqQueueHeldRepoKeys($Registry) {
     try {
         $qp = Get-PqQueuePath $Registry
-        if (-not [IO.File]::Exists($qp)) { return @() }
+        if (-not [IO.File]::Exists($qp)) { return @() } # native-guard: repeated by the status watch loop
         return @(Get-PqQueueHeldRepos (Read-PqQueueFile -Path $qp))
     }
     catch { return @() }
@@ -437,7 +437,7 @@ function Invoke-PqRank {
         # it by rank (0.13) and then arranges it by dependency.
         if ($r.changed -and (Get-PqQueueOrder $read.registry) -ceq 'list') {
             $qp = Get-PqQueuePath $read.registry
-            if ([IO.File]::Exists($qp)) {
+            if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) {
                 $null = Open-PqLog -Writer cli
                 $keys = [string[]]@(Get-PqRepoOrder $read.registry | ForEach-Object { $_.key })
                 $g = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
@@ -613,7 +613,7 @@ function Invoke-PqAgents {
     if ($Settings -or $Apply) {
         if ($names.Count -gt 0 -or $Release) { Write-PqError 'ArgumentConflict' 'agents -Settings/-Apply takes no -Order or -Release'; return 2 }
         if ($Apply) {
-            if (-not [IO.File]::Exists($Apply)) { Write-PqError 'ApplyFileMissing' "no settings file '$Apply'"; return 2 }
+            if (-not (Test-SzaFileDoPath -Path $Apply -PathType Leaf -DotNet)) { Write-PqError 'ApplyFileMissing' "no settings file '$Apply'"; return 2 }
             try { $edit = Get-SzaFileDoText -Path $Apply | ConvertFrom-Json -Depth 12 }
             catch { Write-PqError 'ApplyFileInvalid' "the settings file is not JSON: $($_.Exception.Message)"; return 2 }
             $r = Set-PqAgentSettings -Settings $edit -Log
@@ -727,7 +727,7 @@ function Invoke-PqOrder {
         $read = Get-PqRegistryOrFail
         if ($null -eq $read) { return 2 }
         $qp = Get-PqQueuePath $read.registry
-        if ([IO.File]::Exists($qp)) {
+        if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) {
             $d = Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log
             Format-PqDependencyArrange $d 'arranged'
             if ($d.ok -and $d.Contains('projectRows') -and [int]$d.projectRows -gt 0) {
@@ -778,7 +778,7 @@ function Invoke-PqQueue {
         if (-not $NoOpen -and $r.status -ceq 'written') { Open-PqEditor $qp }
         return 0
     }
-    if (-not [IO.File]::Exists($qp)) { Write-PqError 'QueueFileMissing' "run 'pq queue -Init'"; return 2 }
+    if (-not (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet)) { Write-PqError 'QueueFileMissing' "run 'pq queue -Init'"; return 2 }
     # Bring the file up to date before the owner sees it: new tickets added, changed and status current, then the rows
     # in the order of work, so the file reads like the project list of PQ Control Panel (rule 44).
     if ($null -ne $registry) {
@@ -817,7 +817,7 @@ function Invoke-PqTickets {
     if (-not $Target) {
         foreach ($r in $repos) {
             $qp = Get-PqTicketQueuePath $r
-            '{0}  {1}  {2}' -f $r.key, $(if ([IO.File]::Exists($qp)) { 'file   ' } else { 'MISSING' }), $qp
+            '{0}  {1}  {2}' -f $r.key, $(if ([IO.File]::Exists($qp)) { 'file   ' } else { 'MISSING' }), $qp # native-guard: per-item loop, the wrapper costs about 21 ms per call
         }
         if ($repos.Count -eq 0) { 'no repositories registered' }
         return 0
@@ -825,7 +825,7 @@ function Invoke-PqTickets {
     $repo = @($repos | Where-Object { [string]$_.key -ceq $Target }) | Select-Object -First 1
     if ($null -eq $repo) { Write-PqError 'UnknownRepoKey' "no repository '$Target' in the registry"; return 2 }
     $qp = Get-PqTicketQueuePath $repo
-    if (-not [IO.File]::Exists($qp)) { Write-PqError 'TicketQueueMissing' "no ticket queue file at $qp"; return 2 }
+    if (-not (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet)) { Write-PqError 'TicketQueueMissing' "no ticket queue file at $qp"; return 2 }
     if ($NoOpen) { $qp; return 0 }
     Open-PqEditor $qp
     return 0
@@ -1068,7 +1068,7 @@ function Invoke-PqStop {
     }
     $stopped = [Collections.Generic.List[string]]::new()
     Invoke-PqStateLock {
-        [IO.File]::WriteAllText($file, (($stopObj | ConvertTo-Json)), [Text.Encoding]::UTF8)
+        Set-SzaFileDoTextAtomic -Path $file -Content ($stopObj | ConvertTo-Json) -Bom
     }
     foreach ($w in $workers) {
         if (-not $w.key) { continue }
@@ -1153,7 +1153,7 @@ function Invoke-PqTail {
 function Invoke-PqStatus {
     $root = Get-PqRoot
     $stopFile = Join-Path $root 'STOP'
-    $stopPresent = [IO.File]::Exists($stopFile)
+    $stopPresent = [IO.File]::Exists($stopFile) # native-guard: repeated by the status watch loop
     $stopLevel = $null
     if ($stopPresent) {
         try {
@@ -1165,7 +1165,7 @@ function Invoke-PqStatus {
 
     $workers = [Collections.Generic.List[object]]::new()
     $runDir = Join-Path $root 'run'
-    if ([IO.Directory]::Exists($runDir)) {
+    if ([IO.Directory]::Exists($runDir)) { # native-guard: repeated by the status watch loop
         $wFiles = [string[]]@(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })
         [Array]::Sort($wFiles, [StringComparer]::Ordinal)
         foreach ($wf in $wFiles) {
@@ -1242,7 +1242,7 @@ function Invoke-PqStatus {
             $waiting = Get-PqInboxCounts -Rows $waitRows.rows
             try {
                 $qpHeld = Get-PqQueuePath $reg
-                $queueHeldRows = @(if ([IO.File]::Exists($qpHeld)) { (Read-PqQueueFile -Path $qpHeld).held })
+                $queueHeldRows = @(if ([IO.File]::Exists($qpHeld)) { (Read-PqQueueFile -Path $qpHeld).held }) # native-guard: repeated by the status watch loop
                 $heldBlockers = @(Get-PqHeldBlockers -Registry $reg -Rows $waitRows.rows -QueueHeld $queueHeldRows)
             } catch { }
             # CANONR-0392: repositories with 10 or more Implemented tickets since their last build, from the same rows.
@@ -1544,7 +1544,7 @@ function Read-PqCliEvents([switch]$Today, [string]$EventName) {
             foreach ($f in @(Read-PqDayFiles -Root $root -Date $date -EventName $EventName)) { foreach ($e in $f.day.events) { $events.Add($e) } }
         }
     }
-    elseif ([IO.Directory]::Exists($logDir)) {
+    elseif (Test-SzaFileDoPath -Path $logDir -PathType Container -DotNet) {
         # "Today" is the local day (S0025); the files stay named by their UTC date (rule 54), and a local day can
         # span two of them, so the neighbouring dates are read too and the events are kept by their own ts.
         $now = [DateTimeOffset]::Now
@@ -1743,7 +1743,7 @@ function Invoke-PqProblems {
         $regHold = Read-PqRegistryIfAny
         if ($null -ne $regHold) {
             $qpHold = Get-PqQueuePath $regHold
-            if ([IO.File]::Exists($qpHold)) {
+            if (Test-SzaFileDoPath -Path $qpHold -PathType Leaf -DotNet) {
                 foreach ($s in @(Get-PqStaleHoldLines -Queue (Read-PqQueueFile -Path $qpHold) -Registry $regHold)) {
                     $spoolLines += "stale hold: $($s.repo) (line $($s.line)) says '$($s.reason)' but $($s.queuePath) exists - pq release $($s.repo) if the hold has no other reason"
                 }
@@ -1852,7 +1852,7 @@ function Invoke-PqCompare {
 
 function Invoke-PqCharts {
     $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\pq-usage-charts.py'))
-    if (-not [IO.File]::Exists($script)) {
+    if (-not (Test-SzaFileDoPath -Path $script -PathType Leaf -DotNet)) {
         Write-PqError 'ChartsMissing' "chart generator not found at $script"
         return 2
     }
@@ -1874,7 +1874,7 @@ function Invoke-PqCharts {
 
 function Invoke-PqProjectStats {
     $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\project-stats.py'))
-    if (-not [IO.File]::Exists($script)) {
+    if (-not (Test-SzaFileDoPath -Path $script -PathType Leaf -DotNet)) {
         Write-PqError 'ProjectStatsMissing' "statistics collector not found at $script"
         return 2
     }
@@ -1930,7 +1930,7 @@ $verbs = [ordered]@{
 if ($Help -or -not $Verb) {
     # ABOUT-PAGE rule 2: the running version from the tree's own version file; a tree without one prints none.
     $versionFile = Join-Path $PSScriptRoot '..' '..' '..' 'CANON_VERSION'
-    if (Test-Path -LiteralPath $versionFile -PathType Leaf) { "pq $((Get-SzaFileDoText -Path $versionFile).Trim())" }
+    if (Test-SzaFileDoPath -Path $versionFile -PathType Leaf) { "pq $((Get-SzaFileDoText -Path $versionFile).Trim())" }
     Get-Help $PSCommandPath -Detailed | Out-String
     if (-not $Help) { exit 2 }
     exit 0

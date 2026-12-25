@@ -65,7 +65,7 @@ function Write-PqBriefQuestions($Questions, $Registry) {
         $lines = @()
         try {
             $file = Resolve-PqRepoPathValue $paths[$ticket.repo] $ticket.file
-            if ($ticket.file -and [IO.File]::Exists($file)) { $lines = @(Get-SzaFileDoTextLines -Path $file) }
+            if ($ticket.file -and [IO.File]::Exists($file)) { $lines = @(Get-SzaFileDoTextLines -Path $file) } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         }
         catch { }
         $src = Get-OpenQuizItemSources -Note $ticket.note -Updated $ticket.updated -Lines $lines -IncludeCurrentBlock
@@ -234,13 +234,13 @@ function Format-PqDailyWatchRunLines($Record, [datetime]$Now) {
 function Write-PqBriefDailyWatch {
     try {
         $runPath = Join-Path (Get-PqRoot) 'daily-watch-run.json'
-        if ([IO.File]::Exists($runPath)) {
+        if (Test-SzaFileDoPath -Path $runPath -PathType Leaf -DotNet) {
             $record = (Get-SzaFileDoText -Path $runPath) | ConvertFrom-Json -Depth 20 -DateKind String
             $lines = @(Format-PqDailyWatchRunLines $record (Get-Date))
             if ($lines.Count) { return $lines }
         }
         $path = Join-Path (Get-PqRoot) 'daily-watch-state.json'
-        if (-not [IO.File]::Exists($path)) { return }
+        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return }
         $state = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json -Depth 10
         $line = Format-PqDailyWatchBriefLine $state
         if ($line) { $line }

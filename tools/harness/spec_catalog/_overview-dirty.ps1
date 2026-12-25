@@ -20,7 +20,7 @@ function Get-OverviewDirtyMarkerPath {
 
 function Read-OverviewDirtyMarker {
     param([string] $Path = (Get-OverviewDirtyMarkerPath))
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return $null }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return $null }
     try {
         $raw = Get-SzaFileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
@@ -46,7 +46,7 @@ function Set-OverviewDirtyMarker {
         }
         if (-not $NeedsLocal -and -not $NeedsPortfolio) { return }
         $dir = [IO.Path]::GetDirectoryName($Path)
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         $payload = ([ordered]@{
             schema         = 1
             repoRoot       = $script:RepoRoot
@@ -67,7 +67,7 @@ function Clear-OverviewDirtyMarker {
         [switch] $PortfolioOnly,
         [string] $Path = (Get-OverviewDirtyMarkerPath)
     )
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return }
     try {
         if (-not $LocalOnly -and -not $PortfolioOnly) {
             Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
@@ -108,7 +108,7 @@ function Repair-PendingOverviewRefresh {
     if ($script:OverviewRepairRunning) { return }
     if ($env:SZA_PQ_IN_SYNC -eq '1' -or (Get-SzaEnv 'SKIP_RELEASE_QUEUE')) { return }
     $markerPath = Get-OverviewDirtyMarkerPath
-    if (-not [IO.File]::Exists($markerPath)) { return }
+    if (-not (Test-SzaFileDoPath -Path $markerPath -PathType Leaf -DotNet)) { return }
     $marker = Read-OverviewDirtyMarker -Path $markerPath
     if ($null -eq $marker) { return }
 

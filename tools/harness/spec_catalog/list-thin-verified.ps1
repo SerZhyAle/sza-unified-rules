@@ -23,7 +23,10 @@ param(
 )
 
 if ($Root) {
-    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPaths')) {
+        . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+    }
+    if (-not (Test-SzaFileDoPath -Path $Root -PathType Container)) {
         Write-Error "-Root is not a folder: $Root" -ErrorAction Continue
         exit 2
     }

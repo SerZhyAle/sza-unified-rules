@@ -9,12 +9,13 @@ function Resolve-DraftAttachments([string] $Attach) {
     foreach ($part in ($Attach -split ';')) {
         if ([string]::IsNullOrWhiteSpace($part)) { continue }
         $path = [IO.Path]::GetFullPath($part.Trim())
-        if ([IO.Directory]::Exists($path)) { throw "attachment '$path' is a folder; attach the files inside it" }
-        if (-not [IO.File]::Exists($path)) { throw "attachment '$path' does not exist" }
+        if ([IO.Directory]::Exists($path)) { throw "attachment '$path' is a folder; attach the files inside it" } # native-guard: loop site, a wrapper call costs about 21 ms per pass
+        if (-not [IO.File]::Exists($path)) { throw "attachment '$path' does not exist" } # native-guard: loop site, a wrapper call costs about 21 ms per pass
         foreach ($seen in $paths) {
             if ([string]::Equals($seen, $path, [StringComparison]::OrdinalIgnoreCase)) { throw "attachment '$path' is given twice" }
         }
         try {
+            # native-guard: readability probe under a share mode, no FileDO operation (filedo:FILEDO-1081)
             $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
             $stream.Dispose()
         }
@@ -38,7 +39,7 @@ function Copy-DraftAttachments([string[]] $Paths, [string] $SpecPath, [string] $
             $name = '{0:D2}__{1}' -f $n, $base
             $destination = Join-Path $dir $name
             $n++
-        } while ([IO.File]::Exists($destination))
+        } while ([IO.File]::Exists($destination)) # native-guard: loop site, a wrapper call costs about 21 ms per pass
         try { Copy-SzaFileDoItem -Source $path -Destination $destination -Permanent }
         catch { throw "could not copy '$path' to '$destination': $($_.Exception.Message)" }
         $label = $base.Replace('\', '\\').Replace('[', '\[').Replace(']', '\]')
@@ -67,7 +68,7 @@ function Add-DraftOwnerText([string] $Body, [string] $Value) {
 # after the first verbatim copy of the request text, so the text itself is never touched.
 function Add-DraftAttachmentLinks([string[]] $Paths, [string] $SpecPath, [string] $RequestText) {
     if (-not $Paths.Count) { return }
-    if (-not [IO.File]::Exists($SpecPath)) { throw "the spec file $SpecPath does not exist" }
+    if (-not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf -DotNet)) { throw "the spec file $SpecPath does not exist" }
     $body = Get-SzaFileDoText -Path $SpecPath -PreserveEol
     $request = $RequestText.TrimEnd()
     $at = if ($request) { $body.IndexOf($request, [StringComparison]::Ordinal) } else { -1 }

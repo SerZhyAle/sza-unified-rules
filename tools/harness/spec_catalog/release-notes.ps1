@@ -15,7 +15,7 @@ param([string] $Release = '')
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_release-note.ps1')
 
-if (-not (Test-Path -LiteralPath (Get-ReleaseQueuePath))) {
+if (-not (Test-SzaFileDoPath -Path (Get-ReleaseQueuePath))) {
     Write-Output "release-notes: no queue file at $(Get-SzaPath 'releaseQueue' -Relative)"; exit 2
 }
 $package = if ($Release) { $Release } else { [string](Get-CurrentRelease) }
@@ -40,9 +40,18 @@ $nowFalse = [Collections.Generic.List[string]]::new()
 $surfaces = [ordered]@{}
 $invisible = [Collections.Generic.List[string]]::new()
 $missing = [Collections.Generic.List[string]]::new()
-foreach ($id in @($ids.Keys | Sort-Object)) {
-    $path = if ($files.ContainsKey($id)) { Resolve-SpecPath -PathRef $files[$id] }
-    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing.Add("$id (no spec file)"); continue }
+$sortedIds = @($ids.Keys | Sort-Object)
+$idPaths = @($sortedIds | ForEach-Object { if ($files.ContainsKey($_)) { Resolve-SpecPath -PathRef $files[$_] } else { '' } })
+$nonEmptyPaths = [string[]]@($idPaths | Where-Object { $_ } | Select-Object -Unique)
+$pathExists = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+if ($nonEmptyPaths.Count -gt 0) {
+    $flags = @(Test-SzaFileDoPaths -Path $nonEmptyPaths -PathType Leaf)
+    for ($pi = 0; $pi -lt $nonEmptyPaths.Count; $pi++) { $pathExists[$nonEmptyPaths[$pi]] = [bool]$flags[$pi] }
+}
+for ($ii = 0; $ii -lt $sortedIds.Count; $ii++) {
+    $id = $sortedIds[$ii]
+    $path = $idPaths[$ii]
+    if (-not $path -or -not $pathExists[$path]) { $missing.Add("$id (no spec file)"); continue }
     $note = Get-ReleaseNote -SpecPath $path
     if ($null -ne $note.none) { $invisible.Add("$id - $($note.none)"); continue }
     if (-not $note.present) { $missing.Add($id); continue }

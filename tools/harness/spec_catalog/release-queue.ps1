@@ -131,7 +131,7 @@ $queuePath = Get-ReleaseQueuePath
 # A listing of a plan file that does not exist yet is an empty listing (TASK-FLOW rules 15 and 35), the
 # way every write path already treats it. The other actions need the file to act on or to compare with,
 # so they keep saying "cannot verify".
-if (-not (Test-Path $queuePath) -and @('List', 'Show', 'SyncLeases') -notcontains $PSCmdlet.ParameterSetName) {
+if (-not (Test-SzaFileDoPath -Path $queuePath) -and @('List', 'Show', 'SyncLeases') -notcontains $PSCmdlet.ParameterSetName) {
     Write-Error "Release queue not found: $queuePath" -ErrorAction Continue
     exit 2
 }
@@ -145,7 +145,7 @@ function Get-ActiveTicketLeases {
     $leaseScript = (Get-SzaHarnessScript 'locks/ticket-lease.ps1')
     $fixturePath = (Get-SzaEnv 'TICKET_LEASE_STATUS_FIXTURE')
     if (-not [string]::IsNullOrWhiteSpace($fixturePath)) {
-        if (-not (Test-Path -LiteralPath $fixturePath)) {
+        if (-not (Test-SzaFileDoPath -Path $fixturePath)) {
             throw "Ticket lease fixture not found: $fixturePath"
         }
         $raw = Get-SzaFileDoText -Path $fixturePath
@@ -165,11 +165,11 @@ switch ($PSCmdlet.ParameterSetName) {
     'SyncLeases' {
         # CANONR-0394: refresh only the live `[taken ...]` markers in PLAN/RELEASE_QUEUE.md (and the portfolio
         # projection when the queue file changed), without rewriting spec-catalog.jsonl.
-        if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE') -or -not (Test-Path -LiteralPath $queuePath)) { exit 0 }
+        if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE') -or -not (Test-SzaFileDoPath -Path $queuePath)) { exit 0 }
         $changed = $false
         Enter-CatalogLock
         try {
-            if (Test-Path -LiteralPath $queuePath) {
+            if (Test-SzaFileDoPath -Path $queuePath) {
                 $before = Get-SzaFileDoText -Path $queuePath -PreserveEol
                 $lines = Read-ReleaseQueue
                 $after = Format-ReleaseFilePayload -Lines $lines -RefreshLeases

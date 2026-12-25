@@ -119,7 +119,7 @@ function Invoke-PqClaudeWeeklyProbe {
 }
 
 function Read-PqWeeklyCache([string]$File) {
-    if (-not [IO.File]::Exists($File)) { return $null }
+    if (-not [IO.File]::Exists($File)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $c = Read-PqState $File
     if ($null -eq $c) { return $null }
     try {
@@ -145,11 +145,12 @@ function Get-PqClaudeWeekly {
         return $true
     }
     if (& $fresh $cache) { return $cache }
-    if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     # One probe at a time: the marker is created exclusively; one older than the probe's own limit is a dead probe's.
     $marker = Join-Path $dir 'claude-weekly.probing'
     $taken = $null
     for ($try = 0; $try -lt 2 -and $null -eq $taken; $try++) {
+        # native-guard: the create-new marker is a handle held for the whole probe
         try { $taken = [IO.File]::Open($marker, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
         catch {
             try {
@@ -174,7 +175,7 @@ function Get-PqClaudeWeekly {
         if ($ok) { $row.used = [double]$r.used; $row.resetsAtUnix = ([DateTimeOffset]$r.resetsAt).ToUnixTimeSeconds() }
         $tmp = "$file.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content ($row | ConvertTo-Json -Compress) -Replace
-        [IO.File]::Move($tmp, $file, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $file
         return @{ ok = $ok; used = $(if ($ok) { [double]$r.used } else { $null }); resetsAt = $(if ($ok) { [DateTimeOffset]$r.resetsAt } else { $null }); readAt = $Now; why = $why }
     }
     finally {

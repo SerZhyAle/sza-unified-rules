@@ -34,11 +34,11 @@ $sourceDir  = (Get-SzaPath 'migrateDoneDir')
 $targetDir  = (Get-SzaPath 'specArchiveDir')
 $archiveJournal = Get-ArchivePath
 
-if (-not (Test-Path -LiteralPath $archiveJournal)) {
+if (-not (Test-SzaFileDoPath -Path $archiveJournal)) {
     Write-Error "Archive journal not found: $archiveJournal" -ErrorAction Continue
     exit 2
 }
-if (-not (Test-Path -LiteralPath $sourceDir)) {
+if (-not (Test-SzaFileDoPath -Path $sourceDir)) {
     Write-Error "Source directory not found: $sourceDir (nothing to migrate)." -ErrorAction Continue
     exit 2
 }
@@ -60,24 +60,43 @@ $repointed = 0
 $already  = 0
 $missing  = New-Object System.Collections.Generic.List[string]
 
-if ($Apply -and -not (Test-Path -LiteralPath $targetDir)) {
+if ($Apply -and -not (Test-SzaFileDoPath -Path $targetDir)) {
     New-SzaFileDoDirectory -Path $targetDir -Permanent
 }
 
+$archiveRelPrefix = (Get-SzaPath 'specArchiveDir' -Relative) + '/*'
+$allCheckPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$recordPaths = [Collections.Generic.List[object]]::new()
 foreach ($r in $records) {
     $leaf = Split-Path -Path ([string]$r.file) -Leaf
     $stem = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
-
     $targetFile = Join-Path $targetDir $leaf
     $sourceFile = Join-Path $sourceDir $leaf
+    [void]$allCheckPaths.Add($targetFile)
+    [void]$allCheckPaths.Add($sourceFile)
+    $recordPaths.Add([pscustomobject]@{ Record = $r; Leaf = $leaf; Stem = $stem; TargetFile = $targetFile; SourceFile = $sourceFile })
+}
+$pathExistsMap = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+if ($allCheckPaths.Count -gt 0) {
+    $checkArr = [string[]]@($allCheckPaths)
+    $checkFlags = @(Test-SzaFileDoPaths -Path $checkArr)
+    for ($ci = 0; $ci -lt $checkArr.Count; $ci++) { $pathExistsMap[$checkArr[$ci]] = [bool]$checkFlags[$ci] }
+}
+
+foreach ($item in $recordPaths) {
+    $r = $item.Record
+    $leaf = $item.Leaf
+    $stem = $item.Stem
+    $targetFile = $item.TargetFile
+    $sourceFile = $item.SourceFile
 
     # Already migrated: record points into the archive and the file is there.
-    if (([string]$r.file) -like ((Get-SzaPath 'specArchiveDir' -Relative) + '/*') -and (Test-Path -LiteralPath $targetFile)) {
+    if (([string]$r.file) -like $archiveRelPrefix -and $pathExistsMap[$targetFile]) {
         $already++
         continue
     }
 
-    if (-not (Test-Path -LiteralPath $sourceFile)) {
+    if (-not $pathExistsMap[$sourceFile]) {
         # The artefact is gone (swept long ago). Nothing to move and no honest path to
         # record - leave the stale reference rather than inventing one that also fails.
         $missing.Add(('{0} ({1})' -f $r.id, $leaf))
@@ -89,7 +108,7 @@ foreach ($r in $records) {
         # The tactical folder travels with its spec; it carries the phase files and their
         # verification, which is most of what makes a closed ticket worth keeping.
         $sourceTactical = Join-Path $sourceDir $stem
-        if (Test-Path -LiteralPath $sourceTactical -PathType Container) {
+        if (Test-SzaFileDoPath -Path $sourceTactical -PathType Container) {
             Move-SzaFileDoItem -Source $sourceTactical -Destination (Join-Path $targetDir $stem) -Replace -Permanent
         }
         $r.file = (Get-SzaPath 'specArchiveDir' -Relative) + '/' + $leaf

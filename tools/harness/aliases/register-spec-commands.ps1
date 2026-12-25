@@ -126,6 +126,7 @@ function Stop-Register([int] $Code, [string] $Message) {
 function Find-ProjectUpward([string] $Start) {
     $dir = [IO.DirectoryInfo]::new($Start)
     while ($null -ne $dir) {
+        # native-guard: upward directory walk loop (~20 ms/call vs <0.01 ms native)
         if ([IO.File]::Exists((Join-Path $dir.FullName '.sza-profile.json'))) { return $dir.FullName }
         $dir = $dir.Parent
     }
@@ -154,7 +155,7 @@ if ($All) {
 foreach ($p in $Project) {
     $hit = $registry | Where-Object { [string]$_.key -eq $p } | Select-Object -First 1
     if ($hit) { $targets.Add([pscustomobject]@{ Key = [string]$hit.key; Path = [string]$hit.path }) }
-    elseif (Test-Path -LiteralPath $p -PathType Container) { $targets.Add([pscustomobject]@{ Key = (Split-Path -Leaf $p); Path = (Resolve-SzaFileDoRealPath -Path $p) }) }
+    elseif (Test-SzaFileDoPath -Path $p -PathType Container) { $targets.Add([pscustomobject]@{ Key = (Split-Path -Leaf $p); Path = (Resolve-SzaFileDoRealPath -Path $p) }) }
     else { Stop-Register 2 "unknown project '$p' (not a registered key, not a folder)." }
 }
 if ($targets.Count -eq 0 -and -not $All) {
@@ -165,8 +166,11 @@ if ($targets.Count -eq 0 -and -not $All) {
 
 $totalWrote = 0; $totalSame = 0; $totalKept = 0; $totalDrift = 0; $missing = 0
 
+$targetPresent = @(if ($targets.Count) { Test-SzaFileDoPaths -Path @($targets | ForEach-Object { $_.Path }) -PathType Container })
+$targetIndex = -1
 foreach ($t in $targets) {
-    if (-not (Test-Path -LiteralPath $t.Path -PathType Container)) {
+    $targetIndex++
+    if (-not $targetPresent[$targetIndex]) {
         Write-Host ("{0,-14} MISSING folder {1}" -f $t.Key, $t.Path)
         $missing++
         continue
@@ -176,6 +180,7 @@ foreach ($t in $targets) {
     foreach ($row in $table) {
         $file = Join-Path $dir "$($row.Name).md"
         $body = New-ForwarderBody $row
+        # native-guard: per-project per-command loop (8 calls/project; ~20 ms/call vs <0.01 ms native)
         if ([IO.File]::Exists($file)) {
             $current = Get-SzaFileDoText -Path $file -PreserveEol
             $head = @($current -split "`n" | Select-Object -First 14)
@@ -183,7 +188,7 @@ foreach ($t in $targets) {
             if (($current -replace "`r`n", "`n") -eq $body) { $same++; continue }
         }
         if ($Check) { $drift += $row.Name; continue }
-        if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         Set-SzaFileDoText -Path $file -Content $body -Replace
         $wrote++
     }

@@ -203,10 +203,17 @@ function Invoke-StoreCli {
     $ErrorActionPreference = 'Continue'
     $output = @()
     $code = 0
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    $prevConsoleOut = [Console]::OutputEncoding
+    $prevConsoleIn = [Console]::InputEncoding
     try {
+        # CANONR-0899: the listing is non-Latin text. With an OEM console code page the CLI's UTF-8
+        # bytes are decoded wrongly, so the read-back differs and existing copy would be re-sent broken.
+        [Console]::OutputEncoding = $utf8
+        [Console]::InputEncoding = $utf8
         $global:LASTEXITCODE = 0
         if ($hasStdin) {
-            $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+            $OutputEncoding = $utf8
             $output = @($StdinText | & $bin @Arguments 2>&1 | ForEach-Object { "$_" })
         } else {
             $output = @(& $bin @Arguments 2>&1 | ForEach-Object { "$_" })
@@ -215,6 +222,8 @@ function Invoke-StoreCli {
     } finally {
         $ErrorActionPreference = $prevEap
         if ($hasStdin) { $OutputEncoding = $prevOutEnc }
+        [Console]::OutputEncoding = $prevConsoleOut
+        [Console]::InputEncoding = $prevConsoleIn
     }
     return @{ Text = ($output -join "`n"); ExitCode = $code }
 }
@@ -320,7 +329,7 @@ function Resolve-StoreListingPayload {
     $perLocale = [ordered]@{}
     $sourceTag = ''
     if ($ListingJsonPath) {
-        if (-not (Test-Path -LiteralPath $ListingJsonPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $ListingJsonPath -PathType Leaf)) {
             return @{ Ok = $false; Error = "listing JSON not found: $ListingJsonPath" }
         }
         $sourceTag = $ListingJsonPath
@@ -346,7 +355,7 @@ function Resolve-StoreListingPayload {
             if ($entry.Count -gt 0) { $perLocale[$normLocale] = $entry }
         }
     } elseif ($ListingDirPath) {
-        if (-not (Test-Path -LiteralPath $ListingDirPath -PathType Container)) {
+        if (-not (Test-SzaFileDoPath -Path $ListingDirPath -PathType Container)) {
             return @{ Ok = $false; Error = "listing directory not found: $ListingDirPath" }
         }
         $sourceTag = $ListingDirPath
@@ -457,7 +466,7 @@ function Resolve-StoreListingPayload {
 
 function Read-StoreEvidenceIds {
     param([string]$Path)
-    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    if (-not $Path -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return @() }
     $ids = [System.Collections.Generic.List[string]]::new()
     foreach ($line in (Get-SzaFileDoTextLines -Path $Path)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
@@ -486,7 +495,7 @@ function Write-StoreEvidenceRecord {
     )
     if (-not $Path) { return }
     $parent = Split-Path -Parent $Path
-    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+    if ($parent -and -not (Test-SzaFileDoPath -Path $parent)) {
         New-SzaFileDoDirectory -Path $parent -Permanent
     }
     $record = [ordered]@{
@@ -644,7 +653,7 @@ function Invoke-StoreSubmission {
     $identityName = $null
     $identityPublisher = $null
     if ($IdentityFile) {
-        if (-not (Test-Path -LiteralPath $IdentityFile -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $IdentityFile -PathType Leaf)) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'identity-file' }
             Write-Output "$($ProductName): the product's identity file is missing; the channel reads the Store ID from it (rule 19)."
             return 1
@@ -679,7 +688,7 @@ function Invoke-StoreSubmission {
     Set-SubmissionResult @{ storeId = $StoreId }
 
     # Validate package archive (rules 1-3, 23(c)).
-    if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $Package -PathType Leaf)) {
         Set-SubmissionResult @{ mode = 'refused'; refusal = 'signed-package' }
         Write-Output "$($ProductName): the package to upload is missing: $Package."
         return 1

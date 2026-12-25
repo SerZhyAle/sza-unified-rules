@@ -88,15 +88,17 @@ function Emit-Verdict {
 function Resolve-AdbExecutable {
     param([string]$ExplicitPath)
     if (-not [string]::IsNullOrWhiteSpace($ExplicitPath)) {
-        if (Test-Path -LiteralPath $ExplicitPath -PathType Leaf) { return $ExplicitPath }
+        if (Test-SzaFileDoPath -Path $ExplicitPath -PathType Leaf) { return $ExplicitPath }
         return ''
     }
     $onPath = Find-SzaFileDoProgram -Name 'adb'
     if ($onPath) { return $onPath }
-    foreach ($rootEnv in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk'))) {
-        if ([string]::IsNullOrWhiteSpace($rootEnv)) { continue }
-        $cand = Join-Path $rootEnv 'platform-tools\adb.exe'
-        if (Test-Path -LiteralPath $cand -PathType Leaf) { return $cand }
+    $cands = @(foreach ($rootEnv in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk'))) {
+            if (-not [string]::IsNullOrWhiteSpace($rootEnv)) { Join-Path $rootEnv 'platform-tools\adb.exe' }
+        })
+    $isFile = @(Test-SzaFileDoPaths -Path $cands -PathType Leaf)
+    for ($i = 0; $i -lt $cands.Count; $i++) {
+        if ($isFile[$i]) { return $cands[$i] }
     }
     return ''
 }
@@ -165,7 +167,7 @@ try {
             }
             $iniPath = Join-Path (Join-Path $rootDir "$AvdName.avd") 'config.ini'
         }
-        if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $iniPath -PathType Leaf)) {
             Emit-Verdict -Verdict 'COULD NOT VERIFY' -ExitCode 2 -Detail "config.ini not found: $iniPath" -Extra @{ mode = 'static'; configIni = $iniPath }
         }
 

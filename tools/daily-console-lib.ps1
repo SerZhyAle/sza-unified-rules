@@ -33,7 +33,7 @@ function Get-DcProp {
 function Read-DcJson {
     # A JSON file as an object, $null when it is absent or does not parse. Dates stay the strings that were written.
     param([string] $Path)
-    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    if (-not $Path -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return $null }
     try { return ((Get-SzaFileDoText -Path $Path -PreserveEol) | ConvertFrom-Json -Depth 30 -DateKind String) }
     catch { return $null }
 }
@@ -41,7 +41,7 @@ function Read-DcJson {
 function Write-DcJson {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Value)
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     Set-SzaFileDoText -Path $Path -Content (($Value | ConvertTo-Json -Depth 30) + "`n") -Replace
 }
 
@@ -62,7 +62,7 @@ function Get-DcMailLaunchArguments {
     # other means: no settings file is read, only the search is allowed while nobody answers a permission question, and the
     # guard refuses every call but the one query. Without the guard file there is no run.
     param([Parameter(Mandatory)][string] $Schema, [string] $Model = 'sonnet', [double] $MaxBudgetUsd = 3)
-    if (-not [IO.File]::Exists($script:DcMailGuard)) { throw "the mail guard is missing: $($script:DcMailGuard)" }
+    if (-not (Test-SzaFileDoPath -Path $script:DcMailGuard -PathType Leaf -DotNet)) { throw "the mail guard is missing: $($script:DcMailGuard)" }
     $quote = { param($S) "'" + ([string]$S).Replace("'", "'\''") + "'" }
     $command = "pwsh -NoProfile -NonInteractive -File $(& $quote $script:DcMailGuard.Replace('\', '/')) -Tool $(& $quote $script:DcMailTool) -Query $(& $quote $script:DcMailQuery)"
     $settings = @{ hooks = @{ PreToolUse = @(@{ matcher = '*'; hooks = @(@{ type = 'command'; timeout = 30; command = $command }) }) } } | ConvertTo-Json -Depth 8 -Compress
@@ -486,7 +486,7 @@ function Find-DcTickets {
     # The whole title is tried first, then the part after its last colon ("Watch shapes"). A console finding that a ticket
     # already handles is not news, so it is never reported without this look.
     param([Parameter(Mandatory)][string] $SpecRoot, [Parameter(Mandatory)][string] $Title, [int] $Max = 3)
-    if (-not [IO.Directory]::Exists($SpecRoot)) { return [object[]]@() }
+    if (-not (Test-SzaFileDoPath -Path $SpecRoot -PathType Container -DotNet)) { return [object[]]@() }
     $phrases = @($Title.Trim())
     $tail = ($Title -split ':')[-1].Trim()
     if ($tail.Length -ge 8 -and $tail -cne $phrases[0]) { $phrases += $tail }
@@ -878,14 +878,14 @@ function Sync-DcOutreachRegistry {
         return [ordered]@{ enabled = $false; path = ''; dryRun = [bool]$DryRun; total = 0; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = '' }
     }
     $storageLib = Join-Path $PSScriptRoot 'harness/outreach/_storage.ps1'
-    if (-not [IO.File]::Exists($storageLib)) {
+    if (-not (Test-SzaFileDoPath -Path $storageLib -PathType Leaf -DotNet)) {
         return [ordered]@{ enabled = $true; path = $RegistryPath; dryRun = [bool]$DryRun; total = $Records.Count; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = "Missing outreach storage library: $storageLib" }
     }
     try {
         . $storageLib
         $sources = $null
         if ($SourcesPath) {
-            if (-not [IO.File]::Exists($SourcesPath)) {
+            if (-not (Test-SzaFileDoPath -Path $SourcesPath -PathType Leaf -DotNet)) {
                 return [ordered]@{ enabled = $true; path = $RegistryPath; dryRun = [bool]$DryRun; total = $Records.Count; merged = 0; rejected = 0; unavailable = 0; accessRestricted = 0; hasUnverifiedSources = $false; error = "Sources file not found: $SourcesPath" }
             }
             $sourcesRaw = Get-SzaFileDoText -Path $SourcesPath -PreserveEol | ConvertFrom-Json -Depth 16

@@ -134,7 +134,7 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path 
 function Get-PqRegistryHash {
     param([string]$Path)
     if (-not $Path) { $Path = Get-PqPath -Kind registry }
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     return (Get-SzaFileDoSha256 -Path $Path)
 }
 
@@ -145,7 +145,7 @@ function New-PqProblem([string]$Name, [string]$Where, [string]$Message) {
 function Get-PqDeclaredLockDomains {
     param([Parameter(Mandatory)][string]$RepoPath)
     $file = Join-Path $RepoPath '.sza-profile.json'
-    if (-not [IO.File]::Exists($file)) { return 0 }
+    if (-not [IO.File]::Exists($file)) { return 0 } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     try { $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String }
     catch { throw "ProfileUnreadable: $file" }
     if (-not (Test-PqObjectValue $doc)) { throw "ProfileUnreadable: $file" }
@@ -509,7 +509,7 @@ function Test-PqRegistry {
 function Get-PqRepoPortfolioOverride {
     param([Parameter(Mandatory)][string]$RepoPath)
     $file = Join-Path $RepoPath '.sza-profile.json'
-    if (-not [IO.File]::Exists($file)) { return $null }
+    if (-not [IO.File]::Exists($file)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     try { $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String } catch { return $null }
     if (-not (Test-PqObjectValue $doc)) { return $null }
     $portfolio = Get-PqValue $doc 'portfolio'
@@ -669,7 +669,7 @@ function Read-PqRegistry {
     param([string]$Path, [scriptblock]$ProfileReader)
     if (-not $Path) { $Path = Get-PqPath -Kind registry }
     $result = @{ ok = $false; registry = $null; document = $null; errors = @(); warnings = @(); hash = $null; path = $Path }
-    if (-not [IO.File]::Exists($Path)) {
+    if (-not [IO.File]::Exists($Path)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $result.errors = @(New-PqProblem 'RegistryMissing' '$' "no registry at $Path")
         return $result
     }
@@ -703,11 +703,11 @@ function Write-PqRegistry {
     $temp = "$Path.tmp"
     $dir = Split-Path -Parent $Path
     try {
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         Set-SzaFileDoText -Path $temp -Content $json -Replace
     }
     catch {
-        if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if (Test-SzaFileDoPath -Path $temp -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
         return @{ ok = $false; error = 'RegistryWriteFailed'; message = "cannot write $temp - $($_.Exception.Message)"; hash = (Get-PqRegistryHash -Path $Path) }
     }
     if ($PSBoundParameters.ContainsKey('ExpectedHash')) {
@@ -717,7 +717,7 @@ function Write-PqRegistry {
             return @{ ok = $false; error = 'RegistryChangedOnDisk'; message = "$Path changed on disk since it was read; nothing written"; hash = $now }
         }
     }
-    try { [IO.File]::Move($temp, $Path, $true) }
+    try { Move-SzaFileDoReplace -Source $temp -Destination $Path }
     catch {
         try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { }
         return @{ ok = $false; error = 'RegistryWriteFailed'; message = "cannot replace $Path - $($_.Exception.Message)"; hash = (Get-PqRegistryHash -Path $Path) }
@@ -755,7 +755,7 @@ function Write-PqLibEvent([string]$Ev, $D) {
 }
 
 function Read-PqRegistryForWrite([string]$RegistryPath) {
-    if (-not [IO.File]::Exists($RegistryPath)) {
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf -DotNet)) {
         return @{ ok = $true; document = [pscustomobject][ordered]@{ schemaVersion = '1.0'; repos = @() }; hash = $null; fresh = $true }
     }
     $read = Read-PqRegistry -Path $RegistryPath
@@ -783,7 +783,7 @@ function Add-PqRepo {
     $full = ConvertTo-PqFullPath $Path
     $stampFile = Join-Path $full '.sza-canon.json'
     $stamp = $null
-    if ([IO.File]::Exists($stampFile)) {
+    if (Test-SzaFileDoPath -Path $stampFile -PathType Leaf -DotNet) {
         try { $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $stampFile) -DateKind String } catch { $stamp = $null }
     }
     if (-not (Test-PqObjectValue $stamp)) { return (& $fail 'StampMissing' "no readable .sza-canon.json in $full") }
@@ -824,7 +824,7 @@ function Set-PqRepoHold {
         [string]$RegistryPath
     )
     if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
-    if (-not [IO.File]::Exists($RegistryPath)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
     $cur = Read-PqRegistryForWrite $RegistryPath
     if (-not $cur.ok) { return @{ ok = $false; changed = $false; error = $cur.error; message = $cur.message; hash = (Get-PqRegistryHash -Path $RegistryPath) } }
     $repo = @($cur.document.repos) | Where-Object { (Get-PqValue $_ 'key') -ceq $Key } | Select-Object -First 1
@@ -853,7 +853,7 @@ function Set-PqQueueOrder {
         [string]$RegistryPath
     )
     if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
-    if (-not [IO.File]::Exists($RegistryPath)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
     $cur = Read-PqRegistryForWrite $RegistryPath
     if (-not $cur.ok) { return @{ ok = $false; changed = $false; error = $cur.error; message = $cur.message; hash = (Get-PqRegistryHash -Path $RegistryPath) } }
     $doc = $cur.document
@@ -878,7 +878,7 @@ function Add-PqRepoStateCache($Registry) {
         [IO.Path]::Combine([string]$paths['tempDir'], 'release-plan-imported.json'))
     Add-SzaFileDoTextCache -Path @(foreach ($repo in @($Registry.repos)) {
             $root = [string]$repo.path
-            if (-not $root -or -not [IO.Directory]::Exists($root)) { continue }
+            if (-not $root -or -not [IO.Directory]::Exists($root)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             foreach ($name in $names) { if ($name) { [IO.Path]::Combine($root, $name) } }
         })
 }
@@ -901,7 +901,7 @@ function Set-PqRepoRank {
         [string]$RegistryPath
     )
     if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
-    if (-not [IO.File]::Exists($RegistryPath)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
     $cur = Read-PqRegistryForWrite $RegistryPath
     if (-not $cur.ok) { return @{ ok = $false; changed = $false; error = $cur.error; message = $cur.message; hash = (Get-PqRegistryHash -Path $RegistryPath) } }
     $repo = @($cur.document.repos) | Where-Object { (Get-PqValue $_ 'key') -ceq $Key } | Select-Object -First 1
@@ -922,7 +922,7 @@ function Set-PqRepoOrder {
         [string]$RegistryPath
     )
     if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
-    if (-not [IO.File]::Exists($RegistryPath)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'RegistryMissing'; message = "no registry at $RegistryPath"; hash = $null } }
     $cur = Read-PqRegistryForWrite $RegistryPath
     if (-not $cur.ok) { return @{ ok = $false; changed = $false; error = $cur.error; message = $cur.message; hash = (Get-PqRegistryHash -Path $RegistryPath) } }
     $records = @($cur.document.repos)

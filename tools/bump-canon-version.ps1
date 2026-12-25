@@ -33,7 +33,14 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+}
 
 function Read-VersionText([string]$Path) {
     if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
@@ -51,13 +58,13 @@ function Fail([string]$text, [int]$code) {
 }
 
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
-if (-not (Test-Path -LiteralPath $Root)) { Fail "root not found: $Root" 2 }
+if (-not (Test-SzaFileDoPath -Path $Root)) { Fail "root not found: $Root" 2 }
 
 $canonFile  = Join-Path $Root 'CANON_VERSION'
 $pluginFile = Join-Path $Root '.claude-plugin/plugin.json'
 $museFile   = Join-Path $Root '.muse-plugin/plugin.json'
-if (-not (Test-Path -LiteralPath $canonFile))  { Fail 'CANON_VERSION is missing - cannot verify' 2 }
-if (-not (Test-Path -LiteralPath $pluginFile)) { Fail '.claude-plugin/plugin.json is missing - cannot verify' 2 }
+if (-not (Test-SzaFileDoPath -Path $canonFile))  { Fail 'CANON_VERSION is missing - cannot verify' 2 }
+if (-not (Test-SzaFileDoPath -Path $pluginFile)) { Fail '.claude-plugin/plugin.json is missing - cannot verify' 2 }
 
 $canonText = (Read-VersionText $canonFile).Trim()
 if ($canonText -notmatch '^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$') {
@@ -103,7 +110,7 @@ $nextPlugin = Get-PluginVersion $parts[0] $parts[1] $parts[2] $nextSerial
 if ($DryRun) {
     Write-Host "bump-canon-version: DRY RUN - would write CANON_VERSION $canonText -> $nextCanon" -ForegroundColor Yellow
     Write-Host "bump-canon-version: DRY RUN - would write plugin.json  $pluginCurrent -> $nextPlugin" -ForegroundColor Yellow
-    if (Test-Path -LiteralPath $museFile) { Write-Host "bump-canon-version: DRY RUN - would write the Muse manifest -> $nextPlugin" -ForegroundColor Yellow }
+    if (Test-SzaFileDoPath -Path $museFile) { Write-Host "bump-canon-version: DRY RUN - would write the Muse manifest -> $nextPlugin" -ForegroundColor Yellow }
     exit 0
 }
 
@@ -127,7 +134,7 @@ try {
 
 # The Muse Code manifest mirrors the plugin version; check-rules.ps1 refuses a pair that drifted apart. A tree
 # without that manifest has nothing to mirror.
-if (Test-Path -LiteralPath $museFile) {
+if (Test-SzaFileDoPath -Path $museFile) {
     $museText = Read-VersionText $museFile
     $museUpdated = [regex]::Replace($museText, '("version"\s*:\s*")[^"]+(")', "`${1}$nextPlugin`${2}", 1)
     if ($museUpdated -eq $museText) { Fail 'the .muse-plugin/plugin.json version line did not change - refusing to report a bump that did not happen' 1 }

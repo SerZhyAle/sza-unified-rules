@@ -191,7 +191,7 @@ if ([string]::IsNullOrWhiteSpace($root)) {
 $leaseDir = Join-Path $root (Get-SzaPath 'leasesDir' -Relative)
 # List and Status are reads: a read-only caller (spec-next-preflight.ps1, the portfolio picker) must not create
 # the directory; every listing below tolerates its absence.
-if ($Verb -notin @('List', 'Status') -and -not (Test-Path -LiteralPath $leaseDir)) {
+if ($Verb -notin @('List', 'Status') -and -not (Test-SzaFileDoPath -Path $leaseDir)) {
     New-Item -ItemType Directory -Path $leaseDir -Force | Out-Null
 }
 
@@ -206,7 +206,7 @@ function Get-LeasePath {
 
 function Read-Lease {
     param([Parameter(Mandatory)][string]$Path)
-    try { return (Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json) }
+    try { return (Get-SzaFileDoText -Path $Path | ConvertFrom-Json) }
     catch { return $null }
 }
 
@@ -225,7 +225,7 @@ function Save-TicketLeaseHandoff {
     )
     # Under the same root as the leases above, so the test seam moves both.
     $dir = Join-Path $root (Get-SzaPath 'leaseHandoffDir' -Relative)
-    if (-not (Test-Path -LiteralPath $dir)) {
+    if (-not (Test-SzaFileDoPath -Path $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -237,10 +237,7 @@ function Save-TicketLeaseHandoff {
         createdAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         reason    = $Reason
     } | ConvertTo-Json -Compress
-    $staging = "$path.tmp-$PID"
-    Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM
-    # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-    Move-Item -LiteralPath $staging -Destination $path -Force
+    Set-SzaFileDoTextAtomic -Path $path -Content $body
     return $path
 }
 
@@ -258,8 +255,8 @@ function Read-TicketLeaseHandoff {
     # Not Mandatory on purpose: the verbs pass their possibly-empty -Id / -Handoff straight
     # through, and an empty value must degrade to "$null, nothing adopted", not fail binding.
     if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($TicketId)) { return $null }
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    try { $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+    if (-not (Test-SzaFileDoPath -Path $Path)) { return $null }
+    try { $raw = Get-SzaFileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop }
     catch { return $null }
     if ($null -eq $raw) { return $null }
     if ([string]$raw.id -ne $TicketId) { return $null }
@@ -673,15 +670,11 @@ function Write-LeaseFile {
         transcriptPath = (Get-AgentSessionTranscriptPath -SessionId $SessionId)
     }
     $text = ($payload | ConvertTo-Json -Depth 4 -Compress)
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    # CreateNew makes "does it exist" and "create it" one filesystem call, so two sessions racing
-    # for one ticket cannot both win. The IOException below is the loser, not a fault.
-    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-    try {
-        $bytes = $utf8NoBom.GetBytes($text)
-        $stream.Write($bytes, 0, $bytes.Length)
+    # Create-new makes "does it exist" and "create it" one call, so two sessions racing for one
+    # ticket cannot both win. The IOException below is the loser, not a fault.
+    if (-not (New-SzaFileDoTextFile -Path $Path -Content $text)) {
+        throw [System.IO.IOException]::new("The lease file '$Path' already exists.")
     }
-    finally { $stream.Dispose() }
 }
 
 function Update-LeaseHeartbeat {
@@ -719,10 +712,7 @@ function Update-LeaseHeartbeat {
                 $found = Get-AgentSessionTranscriptPath -SessionId $SessionId
                 if ($found) { $lease | Add-Member -NotePropertyName 'transcriptPath' -NotePropertyValue $found -Force }
             }
-            $staging = "$($file.FullName).tmp-$PID"
-            Set-Content -LiteralPath $staging -Value ($lease | ConvertTo-Json -Depth 4 -Compress) -Encoding utf8NoBOM -ErrorAction Stop
-            # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-            Move-Item -LiteralPath $staging -Destination $file.FullName -Force -ErrorAction Stop
+            Set-SzaFileDoTextAtomic -Path $file.FullName -Content ($lease | ConvertTo-Json -Depth 4 -Compress)
         }
         catch {
             # A missed refresh costs a delay, never a stuck ticket - the next verb retries.
@@ -747,9 +737,9 @@ function Sync-LeaseQueueVisibility {
         } catch { return }
     }
     $planFile = Get-SzaPath 'releaseQueue'
-    if ([string]::IsNullOrWhiteSpace($planFile) -or -not [System.IO.File]::Exists($planFile)) { return }
+    if ([string]::IsNullOrWhiteSpace($planFile) -or -not (Test-SzaFileDoPath -Path $planFile -PathType Leaf -DotNet)) { return }
     $queueScript = Get-SzaHarnessScript 'spec_catalog/release-queue.ps1'
-    if ([string]::IsNullOrWhiteSpace($queueScript) -or -not [System.IO.File]::Exists($queueScript)) { return }
+    if ([string]::IsNullOrWhiteSpace($queueScript) -or -not (Test-SzaFileDoPath -Path $queueScript -PathType Leaf -DotNet)) { return }
     try {
         & { Set-StrictMode -Off; & $queueScript -SyncLeases *> $null }
     } catch { }
@@ -786,7 +776,7 @@ switch ($Verb) {
         if (-not $Json) { Write-LeaseDropNotice -Records $sweptForClaim }
         $path = Get-LeasePath -TicketId $Id
 
-        if (Test-Path -LiteralPath $path) {
+        if (Test-SzaFileDoPath -Path $path) {
             $existing = Read-Lease -Path $path
             if ($null -ne $existing -and [string]$existing.sessionId -eq $effectiveSessionId) {
                 # Re-claiming our own lease is a no-op, so a resumed round does not fight itself.
@@ -853,7 +843,7 @@ switch ($Verb) {
             exit 1
         }
         $path = Get-LeasePath -TicketId $Id
-        if (-not (Test-Path -LiteralPath $path)) {
+        if (-not (Test-SzaFileDoPath -Path $path)) {
             if ($Json) { [pscustomobject]@{ outcome = 'absent'; id = $Id } | ConvertTo-Json -Compress }
             else { Write-Host "ticket-lease: $Id holds no lease." -ForegroundColor DarkGray }
             exit 0

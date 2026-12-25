@@ -216,7 +216,7 @@ function Invoke-PqRaterRecord($Rater, [string]$Prompt, [string]$WorkingDirectory
     $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
     $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
-    if ($WorkingDirectory -and [IO.Directory]::Exists($WorkingDirectory)) { $psi.WorkingDirectory = $WorkingDirectory }
+    if ($WorkingDirectory -and (Test-SzaFileDoPath -Path $WorkingDirectory -PathType Container -DotNet)) { $psi.WorkingDirectory = $WorkingDirectory }
     $env_ = Get-PqValue $Rater 'env'
     if ($null -ne $env_) {
         foreach ($p in $env_.PSObject.Properties) { $psi.Environment[[string]$p.Name] = Expand-PqRaterValue ([string]$p.Value) }
@@ -321,11 +321,11 @@ function Set-PqSpecComplexity([string]$SpecPath, [string]$Line, [switch]$AllowPi
     $enc = [Text.UTF8Encoding]::new($bom)
     # Rater and escalation complexity rewrites are robot self-writes and must not bump mtime to lift idle/thrash/quarantine holds (TASK-FLOW 0.59).
     $stamp = $null
-    try { if ([IO.File]::Exists($SpecPath)) { $stamp = [IO.File]::GetLastWriteTimeUtc($SpecPath) } } catch { $stamp = $null }
+    try { if (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf -DotNet) { $stamp = Get-SzaFileDoLastWriteTimeUtc $SpecPath } } catch { $stamp = $null }
     $tmp = "$SpecPath.rate.tmp"
-    if ($bom) { [IO.File]::WriteAllText($tmp, $outText, $enc) }
+    if ($bom) { Set-SzaFileDoText -Path $tmp -Content $outText -Bom -Replace }
     else { Set-SzaFileDoText -Path $tmp -Content $outText -Replace }
-    Move-Item -LiteralPath $tmp -Destination $SpecPath -Force
+    Move-SzaFileDoReplace -Source $tmp -Destination $SpecPath
     if ($null -ne $stamp) { try { Set-SzaFileDoFileTime -Path $SpecPath -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
     return $true
 }

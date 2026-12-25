@@ -9,6 +9,9 @@
 # still passes it through a JSON round trip, so its shape (frontmatter as an object, not a dictionary) is exactly the
 # shape it always parsed out of the child's output.
 
+if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPaths')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 . (Join-Path $PSScriptRoot '_auto-skip.ps1')
 . (Join-Path $PSScriptRoot '_research-items.ps1')
 
@@ -20,7 +23,11 @@ function Get-SpecProbeTagCount {
     Push-Location -LiteralPath $Root
     try {
         $probeRx = (Get-SzaProbeFormRegexForId -Id $Id).ToString() -replace '^\^', ''
-        $probeRoots = @((Get-SzaProfileValue 'probes.sourceRoots') | ForEach-Object { [string]$_ } | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
+        $probeRootRels = @((Get-SzaProfileValue 'probes.sourceRoots') | ForEach-Object { [string]$_ })
+        $probeRootExists = if ($probeRootRels.Count -gt 0) {
+            @(Test-SzaFileDoPaths -Path ([string[]]@($probeRootRels | ForEach-Object { Join-Path $Root $_ })))
+        } else { @() }
+        $probeRoots = @(for ($ri = 0; $ri -lt $probeRootRels.Count; $ri++) { if ($probeRootExists[$ri]) { $probeRootRels[$ri] } })
         $probeExts = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { [string]$_ })
         $rgExe = Get-Command rg -ErrorAction SilentlyContinue
         if ($rgExe -and $probeRoots.Count -gt 0) {
@@ -78,7 +85,7 @@ function Get-SpecPreview {
     }
 
     # 5. Tactical folder.
-    $tacticalFolder = Test-Path -LiteralPath ($SpecPath -replace '\.md$', '') -PathType Container
+    $tacticalFolder = (Test-SzaFileDoPath -Path ($SpecPath -replace '\.md$', '') -PathType Container)
 
     # 6. Last Audit block present? Read through the pattern the closing gate uses (S2298), not a literal
     # '## Last Audit': live specs number their headings, and `## 6. Last Audit` is a real spelling on disk. The flag

@@ -1,15 +1,20 @@
 <#
 .SYNOPSIS
-    Resident `filedo mcp` stdio client for single-file read-text calls and listings (CANONR-0822, CANONR-0833).
+    Resident `filedo mcp` stdio client for single-file read-text calls, listings and existence checks
+    (CANONR-0822, CANONR-0833, CANONR-0894).
 
 .DESCRIPTION
     Dot-sourced by tools/harness/lib/filedo-cli.ps1. Keeps at most one resident `filedo mcp`
     child process per PowerShell process (stored in $global:SzaFileDoMcpClient so repeated
     dot-sources share it). Starts lazily once the process reaches the read-and-list threshold
-    (default 4, overridable via FILEDO_CLI_MCP_AFTER; opt-out via FILEDO_CLI_MCP=0 or
+    (default 12, overridable via FILEDO_CLI_MCP_AFTER; opt-out via FILEDO_CLI_MCP=0 or
     FILEDO_CLI_DISABLE=1). Works under both PowerShell 7 (pwsh) and Windows PowerShell 5.1,
     safe under Set-StrictMode -Version Latest, and falls back to one-shot CLI on any error.
 #>
+
+# A server start costs about 45 ms and each later call saves about 5 ms: short scripts stay one-shot.
+# Global: a child script that inherits these functions has a script scope of its own.
+$global:SzaFileDoMcpAfter = 12
 
 function Resolve-SzaFileDoMcpThreshold {
     if ($env:FILEDO_CLI_DISABLE -eq '1') { return 0 }
@@ -27,7 +32,7 @@ function Resolve-SzaFileDoMcpThreshold {
             return $parsed
         }
     }
-    return 4
+    return $global:SzaFileDoMcpAfter
 }
 
 function Close-SzaFileDoMcpClient {
@@ -273,6 +278,67 @@ function Invoke-SzaFileDoMcpTool {
     }
 
     return [pscustomobject]@{ Line = $resp.Line; Parsed = $parsed }
+}
+
+# Whether the resident server advertises a tool, from one `tools/list` kept on the client. A failed listing
+# closes the client, as a failed tool call does.
+function Test-SzaFileDoMcpToolListed {
+    param(
+        [Parameter(Mandatory)][hashtable]$Client,
+        [Parameter(Mandatory)][string]$Name,
+        [int]$TimeoutMs = 5000
+    )
+    if (-not $Client.ContainsKey('Tools')) {
+        $reqId = [int]$Client.NextId
+        $Client.NextId = $reqId + 1
+        $names = $null
+        try {
+            $Client.Stdin.WriteLine('{"jsonrpc":"2.0","id":' + $reqId.ToString([Globalization.CultureInfo]::InvariantCulture) + ',"method":"tools/list","params":{}}')
+            $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
+            if ($null -ne $resp -and -not $resp.Json.PSObject.Properties['error']) {
+                $names = @($resp.Json.result.tools | ForEach-Object { [string]$_.name })
+            }
+        } catch {
+            $names = $null
+        }
+        if ($null -eq $names) {
+            Close-SzaFileDoMcpClient
+            $global:SzaFileDoMcpBrokenExe = [string]$Client.Exe
+            return $false
+        }
+        $Client['Tools'] = $names
+    }
+    return ($Client['Tools'] -ccontains $Name)
+}
+
+# One `exists` call of the resident client for one or more full paths, or $null when the call goes to the one-shot
+# CLI: below the threshold, opted out, a FileDO that does not list `exists`, or an answer without `data.paths`.
+function Invoke-SzaFileDoMcpExists {
+    param(
+        [Parameter(Mandatory)][string[]]$Paths,
+        [switch]$Resolve,
+        [int]$TimeoutMs = 15000
+    )
+    $client = Get-SzaFileDoMcpClient
+    if ($null -eq $client -or -not (Test-SzaFileDoMcpToolListed -Client $client -Name 'exists')) { return $null }
+
+    $json = '{"paths":[' + [string]::Join(',', [string[]]@($Paths | ForEach-Object { ConvertTo-SzaFileDoJsonString $_ })) + ']'
+    if ($Resolve) { $json += ',"resolve":true' }
+    $json += '}'
+
+    $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'exists' -ArgumentsJson $json -TimeoutMs $TimeoutMs
+    if ($null -eq $answer) { return $null }
+    $parsed = $answer.Parsed
+    if (@(0, 2, 11, 12, 14, 15, 16) -notcontains [int]$parsed.exitCode) { return $null }
+    if (-not $parsed.PSObject.Properties['data'] -or $null -eq $parsed.data -or -not $parsed.data.PSObject.Properties['paths']) { return $null }
+    return [pscustomobject]@{
+        Available = $true
+        Ok        = $true
+        ExitCode  = [int]$parsed.exitCode
+        Json      = $parsed
+        Raw       = $answer.Line
+        Via       = 'mcp'
+    }
 }
 
 function Invoke-SzaFileDoMcpList {

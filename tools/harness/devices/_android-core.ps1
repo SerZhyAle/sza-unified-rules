@@ -23,21 +23,20 @@ function Find-AndroidAdb {
             if (Test-SzaFunction $fnName) { return $fnName }
             return $null
         }
-        if (Test-Path -LiteralPath $override -PathType Leaf) { return $override }
+        if (Test-SzaFileDoPath -Path $override -PathType Leaf) { return $override }
         return $null
     }
-    foreach ($root in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)) {
-        if ($root) {
-            $candidate = Join-Path $root 'platform-tools\adb.exe'
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-        }
+    $candidates = @(@($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT) | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'platform-tools\adb.exe' })
+    $found = @(if ($candidates.Count) { Test-SzaFileDoPaths -Path $candidates -PathType Leaf })
+    for ($i = 0; $i -lt $candidates.Count; $i++) {
+        if ($found[$i]) { return $candidates[$i] }
     }
     $onPath = Find-SzaFileDoProgram -Name 'adb'
     if ($onPath) { return $onPath }
 
     if ($env:LOCALAPPDATA) {
         $known = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-        if (Test-Path -LiteralPath $known -PathType Leaf) { return $known }
+        if (Test-SzaFileDoPath -Path $known -PathType Leaf) { return $known }
     }
     return $null
 }
@@ -332,7 +331,7 @@ function Get-AndroidProtectedSerials {
     if (Test-SzaFunction Get-PqRoot) {
         try {
             $protFile = Join-Path (Get-PqRoot) 'protected-devices.json'
-            if (Test-Path -LiteralPath $protFile -PathType Leaf) {
+            if (Test-SzaFileDoPath -Path $protFile -PathType Leaf) {
                 $doc = (Get-SzaFileDoText -Path $protFile) | ConvertFrom-Json
                 foreach ($s in @($doc.serials)) {
                     $t = [string]$s
@@ -443,7 +442,7 @@ function Resolve-AndroidApkPath {
     )
     if (-not [string]::IsNullOrWhiteSpace($ExplicitApk)) {
         $resolved = if ([System.IO.Path]::IsPathRooted($ExplicitApk)) { $ExplicitApk } else { Join-Path $RepoRoot $ExplicitApk }
-        if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $resolved -PathType Leaf)) {
             return @{ ok = $false; path = $null; error = "APK not found at '$resolved'" }
         }
         return @{ ok = $true; path = (Resolve-SzaFileDoRealPath -Path $resolved); error = $null }
@@ -461,7 +460,7 @@ function Resolve-AndroidApkPath {
     }
     $relDir = $tpl.Replace('{flavor}', $Flavor).TrimStart('\', '/')
     $fullDir = Join-Path $RepoRoot $relDir
-    if (-not (Test-Path -LiteralPath $fullDir -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $fullDir -PathType Container)) {
         return @{ ok = $false; path = $null; error = "APK output directory not found: $fullDir (build first or pass -Apk <path>)" }
     }
     $apks = @(Get-SzaFileDoChildFiles -Path $fullDir -Filter '*.apk')

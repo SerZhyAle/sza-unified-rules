@@ -5,7 +5,14 @@ ASCII only and no API newer than .NET Framework 4.x: check-compliance.ps1 -Print
 
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildFiles')) {
     $szaFileDoLib = Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1'
+    # native-guard: runs before the library is loaded
     if (Test-Path -LiteralPath $szaFileDoLib -PathType Leaf) { . $szaFileDoLib }
+    else {
+        function Test-SzaFileDoPath {
+            param([string]$Path, [string]$PathType = 'Any')
+            Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+        }
+    }
     Remove-Variable -Name szaFileDoLib -ErrorAction SilentlyContinue
 }
 

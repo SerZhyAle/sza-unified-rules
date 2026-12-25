@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Verifies tools/harness/lib/filedo-mcp.ps1 wired through tools/harness/lib/filedo-cli.ps1:
-      1. Lazy promotion threshold (default 4): reads 1-3 stay one-shot CLI with no child process;
+      1. Lazy promotion threshold (default 12): reads 1-11 stay one-shot CLI with no child process;
          read 4 starts one resident `filedo mcp` reused across subsequent reads (`reason: "mcp"`).
       2. Exact parity with one-shot CLI across 12 file shapes, non-ASCII path, missing file,
          -Head/-Tail, -MaxBytes, and Read-SzaFileDoTailText (offset).
@@ -116,30 +116,30 @@ try {
     }
     $pathMap['absent.md'] = Join-Path $scratch 'absent.md'
 
-    # 1. Default threshold = 4: first 3 reads stay CLI, 4th starts resident MCP, 5th-6th reuse same PID
+    # 1. Default threshold = 12: first 11 reads stay CLI, 12th starts resident MCP, 13th-14th reuse same PID
     $threshLog = Join-Path $scratch 'thresh-stats.jsonl'
     $env:FILEDO_CLI_STATS_LOG = $threshLog
     Reset-SzaFileDoCliCache
     $lfPath = $pathMap['lf.md']
-    for ($i = 1; $i -le 3; $i++) {
+    for ($i = 1; $i -le 11; $i++) {
         $txt = Get-SzaFileDoText -Path $lfPath
         Check "threshold read #$i returns text" ($txt -ceq "one`ntwo`nthree")
     }
     $clientBefore = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
     $rowsBefore = @(Read-StatsRows $threshLog | Where-Object { $_.operation -eq 'read-text' })
-    Check 'no MCP client started for reads 1..3' ($null -eq $clientBefore)
-    Check 'reads 1..3 logged as one-shot CLI (reason empty)' ($rowsBefore.Count -eq 3 -and (@($rowsBefore | Where-Object { $_.reason -eq 'mcp' }).Count -eq 0))
+    Check 'no MCP client started for reads 1..11' ($null -eq $clientBefore)
+    Check 'reads 1..11 logged as one-shot CLI (reason empty)' ($rowsBefore.Count -eq 11 -and (@($rowsBefore | Where-Object { $_.reason -eq 'mcp' }).Count -eq 0))
 
     $null = Get-SzaFileDoText -Path $lfPath
     $client4 = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
-    Check 'read #4 starts resident MCP client' ($null -ne $client4 -and -not $client4.Process.HasExited)
+    Check 'read #12 starts resident MCP client' ($null -ne $client4 -and -not $client4.Process.HasExited)
     $pid4 = $client4.Process.Id
     $null = Get-SzaFileDoText -Path $lfPath
     $null = Get-SzaFileDoText -Path $lfPath
     $client6 = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
-    Check 'reads #5..#6 reuse same MCP child PID' ($null -ne $client6 -and $client6.Process.Id -eq $pid4)
+    Check 'reads #13..#14 reuse same MCP child PID' ($null -ne $client6 -and $client6.Process.Id -eq $pid4)
     $rowsAfter = @(Read-StatsRows $threshLog | Where-Object { $_.operation -eq 'read-text' })
-    Check 'reads #4..#6 logged with way=filedo reason=mcp' ((@($rowsAfter | Where-Object { $_.way -eq 'filedo' -and $_.reason -eq 'mcp' }).Count) -eq 3)
+    Check 'reads #12..#14 logged with way=filedo reason=mcp' ((@($rowsAfter | Where-Object { $_.way -eq 'filedo' -and $_.reason -eq 'mcp' }).Count) -eq 3)
 
     # 2. Shared $global: handle across nested dot-source under StrictMode
     $nestedScript = Join-Path $scratch 'nested-read.ps1'
@@ -259,6 +259,43 @@ try {
         Reset-SzaFileDoCliCache
         $env:FILEDO_CLI_STATS_LOG = $savedStats
     }
+
+    # 4c. CANONR-0894: existence checks use the resident client when it lists `exists`, else the one-shot CLI
+    $exDir = Join-Path $scratch 'exists'
+    [void][IO.Directory]::CreateDirectory((Join-Path $exDir 'sub'))
+    $exPaths = @($lfPath, $exDir, (Join-Path $exDir 'absent'), $pathMap['кириллица [1] ёж.md'], '~', ' ', (Join-Path $exDir 'sub'))
+    $exAll = {
+        @(
+            foreach ($type in 'Any', 'Leaf', 'Container') {
+                (@(Test-SzaFileDoPaths -Path $exPaths -PathType $type) -join ',')
+                (@($exPaths | ForEach-Object { Test-SzaFileDoPath -Path $_ -PathType $type }) -join ',')
+            }
+            Test-SzaFileDoPath -Path $lfPath -Resolve
+        ) -join '|'
+    }
+    $exWant = @(
+        foreach ($type in 'Any', 'Leaf', 'Container') {
+            $row = @($exPaths | ForEach-Object { Test-Path -LiteralPath $_ -PathType $type }) -join ','
+            $row
+            $row
+        }
+        $true
+    ) -join '|'
+    $exLog = Join-Path $scratch 'exists-stats.jsonl'
+    $env:FILEDO_CLI_STATS_LOG = $exLog
+    $env:FILEDO_CLI_MCP_AFTER = '1'
+    Reset-SzaFileDoCliCache
+    $exGot = & $exAll
+    Check 'exists: answers equal Test-Path' ($exGot -ceq $exWant) "want=$exWant got=$exGot"
+    $exClient = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
+    $listed = $null -ne $exClient -and (Test-SzaFileDoMcpToolListed -Client $exClient -Name 'exists')
+    $exRows = @(Read-StatsRows $exLog | Where-Object { $_.operation -eq 'exists' -and $_.reason -eq 'mcp' })
+    Check 'exists: resident rows exactly when the server lists the tool' (($exRows.Count -gt 0) -eq $listed) "listed=$listed rows=$($exRows.Count)"
+    Check 'exists: the resident client survives the checks' ($null -ne $exClient -and -not $exClient.Process.HasExited)
+    $env:FILEDO_CLI_MCP = '0'
+    Check 'exists: FILEDO_CLI_MCP=0 answers the same without a client' ((& $exAll) -ceq $exWant -and $null -eq $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient'))
+    Remove-Item Env:FILEDO_CLI_MCP
+    Write-Host "filedo-mcp: exists listed by the server: $listed"
 
     # 5. Opt-outs: FILEDO_CLI_MCP=0 closes open client; FILEDO_CLI_DISABLE=1 falls back natively
     $optLog = Join-Path $scratch 'opt-stats.jsonl'

@@ -55,7 +55,7 @@ if (-not $record) {
 }
 
 $specPath = Resolve-SpecPath -PathRef $record.file
-if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }
@@ -106,7 +106,7 @@ function Get-RepeatedHeading {
 $files = New-Object System.Collections.Generic.List[string]
 $files.Add($specPath)
 $folder = [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.')
-if (Test-Path -LiteralPath $folder -PathType Container) {
+if (Test-SzaFileDoPath -Path $folder -PathType Container) {
     foreach ($f in (Get-SzaFileDoChildFiles -Path $folder -Filter '*.md' -Recurse | Sort-Object FullName)) {
         $files.Add($f.FullName)
     }

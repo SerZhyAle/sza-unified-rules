@@ -411,9 +411,8 @@
             "ls"
           ],
           "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*ls(?:\\.exe)?(?:\\s+(?-i:-[1al]+))*(?:\\s+(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?\\s*$",
-          "guardStage": "pilot",
-          "guardHint": "filedo list <dir> --depth 1 --type all --json",
-          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"all\")"
+          "guardHint": "filedo list <dir> --depth 1 --type all --json (one file: filedo file <path> info --json)",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"all\") (one file: file_info(path=<path>))"
         },
         {
           "heads": [
@@ -421,9 +420,8 @@
             "gci"
           ],
           "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*(?:Get-ChildItem|gci)(?:\\s+-File(?:\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?|\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)\\s+-File)\\s*$",
-          "guardStage": "pilot",
-          "guardHint": "filedo list <dir> --depth 1 --type file --json",
-          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"file\")"
+          "guardHint": "filedo list <dir> --depth 1 --type file --json (one file: filedo file <path> info --json)",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"file\") (one file: file_info(path=<path>))"
         },
         {
           "heads": [
@@ -431,7 +429,6 @@
             "gci"
           ],
           "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*(?:Get-ChildItem|gci)(?:\\s+-(?:Directory|Dir)(?:\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?|\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)\\s+-(?:Directory|Dir))\\s*$",
-          "guardStage": "pilot",
           "guardHint": "filedo list <dir> --depth 1 --type dir --json",
           "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"dir\")"
         },
@@ -441,9 +438,8 @@
             "gci"
           ],
           "unitRegex": "(?i)^(?!.*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?[\"']?\\s*$)(?!.*\\s[\"']\\s*$)(?!.*\\s[\"']?/(?:proc|dev|sys)(?![\\w-]))\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Literal)?Path\\s+)?(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))?\\s*$",
-          "guardStage": "pilot",
-          "guardHint": "filedo list <dir> --depth 1 --type all --json",
-          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"all\")"
+          "guardHint": "filedo list <dir> --depth 1 --type all --json (one file: filedo file <path> info --json)",
+          "mcpHint": "filedo MCP list(path=<dir>, depth=1, type=\"all\") (one file: file_info(path=<path>))"
         }
       ],
       "hookHint": "listing/sizes: 'filedo list <dir> --json' or 'filedo sizes <dir> --json'"
@@ -562,7 +558,6 @@
           "heads": ["set-content", "writealltext"],
           "evaluator": "readReplaceWrite",
           "variant": "literal",
-          "guardStage": "pilot",
           "agyTriggerRegex": "^(?=.*(?:\\bget-content\\b|\\bgc\\b|readalltext))(?=.*(?:-(?:i|c)?replace\\b|\\.replace\\s*\\())(?=.*(?:\\bset-content\\b|writealltext))",
           "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json",
           "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:\"all\"}]) (takes quotes and Cyrillic without temporary files)"
@@ -571,7 +566,6 @@
           "heads": ["set-content", "writealltext"],
           "evaluator": "readReplaceWrite",
           "variant": "caseInsensitive",
-          "guardStage": "pilot",
           "agyTriggerRegex": "^(?=.*(?:\\bget-content\\b|\\bgc\\b|readalltext))(?=.*-(?:i)?replace\\b)(?=.*(?:\\bset-content\\b|writealltext))",
           "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --regex --expect all --json (prefix old with (?i))",
           "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:\"(?i)<old>\", new:<new>, expect:\"all\"}], regex=true) (takes quotes and Cyrillic without temporary files)"
@@ -580,7 +574,6 @@
           "heads": ["python", "python3", "py"],
           "evaluator": "readReplaceWrite",
           "variant": "literal",
-          "guardStage": "pilot",
           "agyTriggerRegex": "^(?=.*\\b(?:python3?|py)(?:\\.exe)?\\b)(?=.*(?:\\.replace\\s*\\(|\\bre\\.sub\\s*\\())(?=.*(?:write_text\\s*\\(|\\.write\\s*\\())",
           "guardHint": "filedo replace-text <file>.. --old-file <f> --new-file <f> --expect all --json",
           "mcpHint": "filedo MCP replace_text(paths=[<file>..], pairs=[{old:<old>, new:<new>, expect:\"all\"}]) (takes quotes and Cyrillic without temporary files)"

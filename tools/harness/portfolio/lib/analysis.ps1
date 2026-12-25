@@ -56,7 +56,7 @@ function Read-PqStandaloneRuns {
         $why = [string](Get-PqValue $src 'why' '')
         $path = [string](Get-PqValue $src 'path' '')
         if ($why) { $result.unreadable.Add([ordered]@{ repo = $key; why = $why }); continue }
-        if (-not $path -or -not [IO.File]::Exists($path)) { continue }
+        if (-not $path -or -not [IO.File]::Exists($path)) { continue } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         try { $rows = @(Read-PqRunFile -Path $path -Since $Since) }
         catch { $result.unreadable.Add([ordered]@{ repo = $key; why = $_.Exception.Message }); continue }
         $result.read.Add($key)
@@ -70,25 +70,19 @@ function Read-PqStandaloneRuns {
     return $result
 }
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 function Read-PqRunFile {
     param([Parameter(Mandatory)][string]$Path, [datetime]$Since = [datetime]::MinValue)
     $rows = [Collections.Generic.List[object]]::new()
-    if (-not [IO.File]::Exists($path)) { return @() }
-    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-        try {
-            while ($null -ne ($line = $reader.ReadLine())) {
+    if (-not [IO.File]::Exists($path)) { return @() } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    foreach ($line in (Get-SzaFileDoTextLines -Path $path)) {
                 if (-not $line.Trim()) { continue }
                 try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
                 $at = [datetime]::MinValue
                 if ([datetime]::TryParse([string](Get-PqValue $row 'finishedAt' ''), [ref]$at) -and $at -lt $Since) { continue }
                 $rows.Add($row)
-            }
-        }
-        finally { $reader.Dispose() }
     }
-    finally { $stream.Dispose() }
     return @($rows)
 }
 
@@ -419,14 +413,10 @@ function Get-PqReport {
 function Read-PqCommandTimings {
     param([Parameter(Mandatory)][string]$Root, [datetime]$Since = [datetime]::MinValue)
     $path = Join-Path $Root 'cmd-timings.jsonl'
-    if (-not [IO.File]::Exists($path)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return @() }
     $sinceUtc = $Since.ToUniversalTime()
     $rows = [Collections.Generic.List[object]]::new()
-    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-        try {
-            while ($null -ne ($line = $reader.ReadLine())) {
+    foreach ($line in (Get-SzaFileDoTextLines -Path $path)) {
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
                 try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
                 $cmd = [string](Get-PqValue $row 'cmd' '')
@@ -436,11 +426,7 @@ function Read-PqCommandTimings {
                     [datetime]::TryParse([string](Get-PqValue $row 'ts' ''), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$at) -and
                     $at -lt $sinceUtc) { continue }
                 $rows.Add($row)
-            }
-        }
-        finally { $reader.Dispose() }
     }
-    finally { $stream.Dispose() }
     return @($rows)
 }
 

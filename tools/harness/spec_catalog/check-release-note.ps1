@@ -19,7 +19,7 @@ if (-not (Test-ReleaseNoteGate)) { Write-Output "PASS $Id (release-note gate not
 $record = Find-Record -Id $Id
 if (-not $record) { Write-Output "FAIL $Id - no record in the spec catalog."; exit 2 }
 $specPath = Resolve-SpecPath -PathRef $record.file
-if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { Write-Output "FAIL $Id - spec file not found: $specPath"; exit 2 }
+if (-not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) { Write-Output "FAIL $Id - spec file not found: $specPath"; exit 2 }
 
 $note = Get-ReleaseNote -SpecPath $specPath
 if ($null -ne $note.none) { Write-Output "PASS $Id (release note: None - $($note.none))"; exit 0 }

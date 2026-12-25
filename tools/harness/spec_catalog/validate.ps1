@@ -115,10 +115,12 @@ if ($orphans.Count -gt 0) {
 $workDoneStatuses = @('Verified', 'Implemented')
 $missingActive = New-Object System.Collections.Generic.List[string]   # in-flight -> FAIL
 $missingDone   = New-Object System.Collections.Generic.List[string]   # work-done -> WARN
-foreach ($r in $records) {
-    if ($r.status -eq 'Archived') { continue }
-    $path = Join-Path $repoRoot $r.file
-    if (-not (Test-Path -LiteralPath $path)) {
+$nonArchived = @($records | Where-Object { $_.status -ne 'Archived' })
+$nonArchivedPaths = [string[]]@($nonArchived | ForEach-Object { Join-Path $repoRoot $_.file })
+$nonArchivedExists = if ($nonArchivedPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $nonArchivedPaths) } else { @() }
+for ($ri = 0; $ri -lt $nonArchived.Count; $ri++) {
+    $r = $nonArchived[$ri]
+    if (-not $nonArchivedExists[$ri]) {
         if ($workDoneStatuses -contains $r.status) {
             $missingDone.Add(('{0} [{1}] ({2})' -f $r.id, $r.status, $r.file))
         } else {
@@ -211,10 +213,13 @@ try {
 #     the level steers a model choice, it does not make the ledger wrong. Same window and encoding as the
 #     runner's reader (Get-TicketComplexity in batch/run-spec-queue.ps1).
 $unassessed = New-Object System.Collections.Generic.List[string]
-foreach ($r in $records) {
-    if ($r.status -ne 'Approved') { continue }
-    $specPath = Join-Path $repoRoot $r.file
-    if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { continue }
+$approved = @($records | Where-Object { $_.status -eq 'Approved' })
+$approvedPaths = [string[]]@($approved | ForEach-Object { Join-Path $repoRoot $_.file })
+$approvedExists = if ($approvedPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $approvedPaths -PathType Leaf) } else { @() }
+for ($ai = 0; $ai -lt $approved.Count; $ai++) {
+    if (-not $approvedExists[$ai]) { continue }
+    $r = $approved[$ai]
+    $specPath = $approvedPaths[$ai]
     foreach ($line in @(Get-SzaFileDoTextLines -Path $specPath -Head 40)) {
         if ($line -match '^\*\*Complexity:\*\*') {
             if ($line -match '^\*\*Complexity:\*\*\s*.*not assessed at capture') { $unassessed.Add($r.id) }

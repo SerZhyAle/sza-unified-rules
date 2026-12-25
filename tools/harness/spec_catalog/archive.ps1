@@ -89,7 +89,7 @@ $doneDir = if (Get-SzaEnv 'SPEC_CATALOG_DIR') {
 } else {
     [System.IO.Path]::GetFullPath((Get-SzaPath 'specArchiveDir')).TrimEnd('\', '/')
 }
-if (-not (Test-Path $doneDir)) {
+if (-not (Test-SzaFileDoPath -Path $doneDir)) {
     New-SzaFileDoDirectory -Path $doneDir -Permanent
 }
 $doneLabel = if ($doneDir.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -141,8 +141,10 @@ foreach ($oneId in $ids) {
     $doneFallbackSpecFile = Join-Path $doneDir "${oneId}_${slug}.md"
 
     $specFile = $null
-    foreach ($candidate in @($recordFilePath, $fallbackSpecFile, $doneRecordSpecFile, $doneFallbackSpecFile) | Select-Object -Unique) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $specFile = $candidate; break }
+    $candidates = [string[]]@(@($recordFilePath, $fallbackSpecFile, $doneRecordSpecFile, $doneFallbackSpecFile) | Select-Object -Unique)
+    $candidateExists = @(Test-SzaFileDoPaths -Path $candidates -PathType Leaf)
+    for ($ci = 0; $ci -lt $candidates.Count; $ci++) {
+        if ($candidateExists[$ci]) { $specFile = $candidates[$ci]; break }
     }
 
     $searchDirs = @(([System.IO.Path]::GetDirectoryName($recordFilePath)), $planDir) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
@@ -267,7 +269,7 @@ if ($plans.Count -gt 0) {
                     $specFileName = Split-Path -Path $plan.SpecFile -Leaf
                     $dstSpec = Join-Path $doneDir $specFileName
                     if (-not (Test-SamePath $plan.SpecFile $dstSpec)) {
-                        if (Test-Path -LiteralPath $dstSpec) {
+                        if (Test-SzaFileDoPath -Path $dstSpec) {
                             throw "not moved: $doneLabel$specFileName already exists"
                         }
                         Move-PathWithRetry -Source $plan.SpecFile -Destination $dstSpec
@@ -283,7 +285,7 @@ if ($plans.Count -gt 0) {
                     $tacticalDirName = Split-Path -Path $tacticalDir -Leaf
                     $dstTactical = Join-Path $doneDir $tacticalDirName
                     if (-not (Test-SamePath $tacticalDir $dstTactical)) {
-                        if (Test-Path -LiteralPath $dstTactical) {
+                        if (Test-SzaFileDoPath -Path $dstTactical) {
                             throw "not moved: $doneLabel$tacticalDirName/ already exists"
                         }
                         Move-PathWithRetry -Source $tacticalDir -Destination $dstTactical -Directory

@@ -162,7 +162,7 @@ if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q
 
 if ($NewStatus -eq 'BlockQuestions') {
     $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
-    if (Test-Path -LiteralPath $specPath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $specPath -PathType Leaf) {
         $specLines = @(Get-SzaFileDoTextLines -Path $specPath)
         $blocks = @(Get-QuizQuestionBlocks -Lines $specLines)
         $current = Get-QuizNewestOpenBlock $blocks
@@ -267,7 +267,7 @@ foreach ($clause in ($note -split '[;\r\n]|\.\s')) {
 $specText = ''
 try {
     $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
-    if (Test-Path -LiteralPath $specPath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $specPath -PathType Leaf) {
         $specText = Get-SzaFileDoText -Path $specPath -PreserveEol
     }
     else {

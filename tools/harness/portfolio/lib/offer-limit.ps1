@@ -42,7 +42,7 @@ function ConvertTo-PqRowTime([string]$Text) {
 function Get-PqSpecOwnerHash([string]$SpecPath) {
     if ([string]::IsNullOrWhiteSpace($SpecPath)) { return '' }
     try {
-        if (-not [IO.File]::Exists($SpecPath)) { return '' }
+        if (-not [IO.File]::Exists($SpecPath)) { return '' } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $raw = Get-SzaFileDoText -Path $SpecPath -NormalizeEol
         $lines = $raw.Split("`n")
         $kept = [Collections.Generic.List[string]]::new()
@@ -73,7 +73,7 @@ function Read-PqQuarantineState([string]$Root) {
     $state = @{ entries = [ordered]@{}; released = [ordered]@{} }
     try {
         $file = Get-PqQuarantineFile -Root $Root
-        if (-not [IO.File]::Exists($file)) { return $state }
+        if (-not [IO.File]::Exists($file)) { return $state } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $raw = Get-SzaFileDoText -Path $file
         if ([string]::IsNullOrWhiteSpace($raw)) { return $state }
         $obj = ConvertFrom-Json -InputObject $raw -DateKind String -ErrorAction Stop
@@ -95,12 +95,12 @@ function Write-PqQuarantineState([string]$Root, $State) {
     $writer = {
         $file = Get-PqQuarantineFile -Root $Root
         $dir = Split-Path -Parent $file
-        if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         while ($State.released.Count -gt 500) { $State.released.RemoveAt(0) }
         $payload = [ordered]@{ entries = $State.entries; released = $State.released }
         $tmp = "$file.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content (ConvertTo-Json -InputObject $payload -Depth 6 -Compress) -Replace
-        [IO.File]::Move($tmp, $file, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $file
     }
     try {
         if ((Test-SzaFunction Invoke-PqStateLock)) { Invoke-PqStateLock $writer }
@@ -141,19 +141,16 @@ function Get-PqStuckOffers {
 function Read-PqRecentRuns {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][datetime]$Since, [Parameter(Mandatory)][datetime]$Until)
     $rows = [Collections.Generic.List[object]]::new()
-    if (-not [IO.File]::Exists($Path)) { return @() }
+    if (-not [IO.File]::Exists($Path)) { return @() } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $text = ''
     $cut = $false
-    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-    try {
-        if ($stream.Length -eq 0) { return @() }
-        $windowBytes = [long][Math]::Max(1024, $script:PqOfferTailBytes)
-        while ($true) {
-            $cut = $stream.Length -gt $windowBytes
-            if ($cut) { $null = $stream.Seek(-$windowBytes, 'End') }
-            else { $null = $stream.Seek(0, 'Begin') }
-            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true, 4096, $true)
-            try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    $length = [IO.FileInfo]::new($Path).Length
+    if ($length -eq 0) { return @() }
+    $windowBytes = [long][Math]::Max(1024, $script:PqOfferTailBytes)
+    while ($true) {
+            $cut = $length -gt $windowBytes
+            $from = if ($cut) { $length - $windowBytes } else { [long]0 }
+            $text = [Text.Encoding]::UTF8.GetString((Read-SzaFileDoBytes -Path $Path -Offset $from))
             if (-not $cut) { break }
             $linesCheck = $text.Split("`n")
             $earliest = [datetime]::MaxValue
@@ -168,10 +165,8 @@ function Read-PqRecentRuns {
                 catch { continue }
             }
             if ($earliest -lt $Since) { break }
-            $windowBytes = [long][Math]::Min($stream.Length, $windowBytes * 2)
-        }
+            $windowBytes = [long][Math]::Min($length, $windowBytes * 2)
     }
-    finally { $stream.Dispose() }
     $lines = $text.Split("`n")
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $days = @(for ($d = $Since.Date.AddDays(-1); $d -le $Until.Date.AddDays(1); $d = $d.AddDays(1)) { $d.ToString('yyyy-MM-dd', $inv) })
@@ -310,11 +305,11 @@ function Get-PqQuarantineEval {
 
 function Test-PqSpecOwnerEdited {
     param([string]$SpecFile, [string]$SinceIso, [string]$StoredHash = '')
-    if ([string]::IsNullOrWhiteSpace($SpecFile) -or -not [IO.File]::Exists($SpecFile)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($SpecFile) -or -not [IO.File]::Exists($SpecFile)) { return $false } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $since = ConvertTo-PqRowTime $SinceIso
     if ($since -eq [datetime]::MinValue) { return $false }
     try {
-        $written = [IO.File]::GetLastWriteTime($SpecFile)
+        $written = (Get-SzaFileDoLastWriteTimeUtc $SpecFile).ToLocalTime()
         if ($written -le $since.AddSeconds($script:PqOfferLiftGraceSeconds)) { return $false }
         if (-not [string]::IsNullOrWhiteSpace($StoredHash)) {
             $curHash = Get-PqSpecOwnerHash -SpecPath $SpecFile
@@ -526,7 +521,7 @@ function Get-PqThrashHeld {
             $eHash = [string](Get-PqValue $e 'specHash' '')
             if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $eNewest -StoredHash $eHash) {
                 $fi = Get-SzaFileDoFileInfo -Path $specFile
-                $written = if ($null -ne $fi -and $null -ne $fi.ModTimeUtc) { $fi.ModTimeUtc.ToLocalTime() } else { [IO.File]::GetLastWriteTime($specFile) }
+                $written = if ($null -ne $fi -and $null -ne $fi.ModTimeUtc) { $fi.ModTimeUtc.ToLocalTime() } else { [IO.File]::GetLastWriteTime($specFile) } # native-guard: fallback when FileDO info gives no time
                 $qState.entries.Remove($k)
                 if ($curKey -cne $k -and $qState.entries.Contains($curKey)) { $qState.entries.Remove($curKey) }
                 $qState.released[$curKey] = $written.ToString("yyyy-MM-dd'T'HH:mm:ss", $inv)
@@ -630,7 +625,7 @@ function Get-PqThrashHeld {
                 $storedHash = $eval.newestSpecHash
                 if (Test-PqSpecOwnerEdited -SpecFile $specFile -SinceIso $eval.newest -StoredHash $storedHash) {
                     $fi = Get-SzaFileDoFileInfo -Path $specFile
-                    $written = if ($null -ne $fi -and $null -ne $fi.ModTimeUtc) { $fi.ModTimeUtc.ToLocalTime() } else { [IO.File]::GetLastWriteTime($specFile) }
+                    $written = if ($null -ne $fi -and $null -ne $fi.ModTimeUtc) { $fi.ModTimeUtc.ToLocalTime() } else { [IO.File]::GetLastWriteTime($specFile) } # native-guard: fallback when FileDO info gives no time
                     $qState.released[$k] = $written.ToString("yyyy-MM-dd'T'HH:mm:ss", $inv)
                     $dirty = $true
                     continue

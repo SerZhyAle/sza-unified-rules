@@ -83,7 +83,7 @@ function Invoke-StorePreflight {
         }
     }
     if ($IdentityFile) {
-        if (-not (Test-Path -LiteralPath $IdentityFile)) {
+        if (-not (Test-SzaFileDoPath -Path $IdentityFile)) {
             Set-StoreEvidence @{ mode = 'refused'; refusal = 'identity-file'; detail = "the product's identity file is missing: $IdentityFile" }
             Write-Output "$($Product): the product's identity file is missing; the channel reads the Store ID from it (rule 19)."
             return 1
@@ -125,7 +125,7 @@ function Invoke-StorePreflight {
         $candidateVersion = $parsed
     }
     if ($PackagePath) {
-        if (-not (Test-Path -LiteralPath $PackagePath)) {
+        if (-not (Test-SzaFileDoPath -Path $PackagePath)) {
             Set-StoreEvidence @{ mode = 'refused'; refusal = 'signed-package'; detail = "the package to stage is missing: $PackagePath" }
             Write-Output "$($Product): the package to stage is missing."
             return 1

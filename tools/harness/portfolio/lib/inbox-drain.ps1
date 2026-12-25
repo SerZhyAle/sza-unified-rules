@@ -50,7 +50,7 @@ function New-InboxDrainState {
 function Read-InboxDrainState {
     param([Parameter(Mandatory)][string]$Root)
     $path = Get-InboxDrainStatePath $Root
-    if (-not [IO.File]::Exists($path)) { return (New-InboxDrainState) }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return (New-InboxDrainState) }
     try { $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String }
     catch { throw "InboxDrainStateUnreadable: $path" }
     if ($doc -isnot [Collections.IDictionary] -or $doc['schemaVersion'] -ne 1 -or $doc['packets'] -isnot [Collections.IDictionary]) { throw "InboxDrainStateUnreadable: $path" }
@@ -81,7 +81,7 @@ function Write-InboxDrainState {
     $json = (ConvertTo-Json -InputObject $State -Depth 10).Replace("`r`n", "`n") + "`n"
     $tmp = "$path.$PID.tmp"
     Set-SzaFileDoText -Path $tmp -Content $json -Replace
-    [IO.File]::Move($tmp, $path, $true)
+    Move-SzaFileDoReplace -Source $tmp -Destination $path
     return $path
 }
 
@@ -99,7 +99,7 @@ function Get-InboxManifestKeys([string]$PacketPath) {
 function Get-InboxDonePackets {
     param([Parameter(Mandatory)][string]$Root)
     $doneDir = Join-Path $Root 'done'
-    if (-not [IO.Directory]::Exists($doneDir)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $doneDir -PathType Container -DotNet)) { return @() }
     $list = [Collections.Generic.List[object]]::new()
     $dirs = @(Get-SzaFileDoChildDirectories -Path $doneDir -IncludeHidden)
     if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
@@ -107,7 +107,7 @@ function Get-InboxDonePackets {
     }
     foreach ($dir in $dirs) {
         $resultPath = Join-Path $dir 'result.json'
-        if (-not [IO.File]::Exists($resultPath)) { continue }
+        if (-not [IO.File]::Exists($resultPath)) { continue } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         try { $result = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $resultPath) -AsHashtable -DateKind String } catch { throw "InboxResultUnreadable: $resultPath" }
         if ($result -isnot [Collections.IDictionary] -or $result['tickets'] -isnot [array]) { throw "InboxResultUnreadable: $resultPath" }
         $list.Add([pscustomobject]@{
@@ -178,7 +178,7 @@ function ConvertFrom-InboxPqResult {
 function Set-InboxResultExecution {
     param([Parameter(Mandatory)][string]$PacketPath, [Parameter(Mandatory)]$Executions)
     $path = Join-Path $PacketPath 'result.json'
-    if (-not [IO.File]::Exists($path)) { return $false }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return $false }
     try {
         $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String
         $rows = @(foreach ($t in @($Executions.Keys)) {
@@ -192,7 +192,7 @@ function Set-InboxResultExecution {
         $json = (ConvertTo-Json -InputObject $doc -Depth 8).Replace("`r`n", "`n") + "`n"
         $tmp = "$path.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content $json -Replace
-        [IO.File]::Move($tmp, $path, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $path
         return $true
     }
     catch { return $false }
@@ -230,7 +230,7 @@ function Get-InboxDrainSummary {
 function Add-InboxResultBuild {
     param([Parameter(Mandatory)][string]$PacketPath, [Parameter(Mandatory)]$Build)
     $path = Join-Path $PacketPath 'result.json'
-    if (-not [IO.File]::Exists($path)) { return $false }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return $false }
     try {
         $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String
         $rows = @()
@@ -241,7 +241,7 @@ function Add-InboxResultBuild {
         $json = (ConvertTo-Json -InputObject $doc -Depth 8).Replace("`r`n", "`n") + "`n"
         $tmp = "$path.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content $json -Replace
-        [IO.File]::Move($tmp, $path, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $path
         return $true
     }
     catch { return $false }

@@ -13,6 +13,7 @@ if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { exit 0 }
 function Find-ProfileRoot([string] $Start) {
     $d = $Start
     while ($d) {
+        # native-guard: runs before the library is loaded
         if (Test-Path -LiteralPath (Join-Path $d '.sza-profile.json') -PathType Leaf) { return $d }
         $d = [IO.Path]::GetDirectoryName($d)
     }
@@ -33,7 +34,7 @@ try {
     $env:SZA_PROJECT_ROOT = $root
     $harness = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness'
     $fdCli = Join-Path $harness 'lib/filedo-cli.ps1'
-    $script:HasFileDoCli = [IO.File]::Exists($fdCli)
+    $script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
     if ($script:HasFileDoCli) { . $fdCli }
     . (Join-Path $harness '_profile.ps1')
     . (Join-Path $harness 'spec_catalog/_published-docs.ps1')
@@ -56,7 +57,7 @@ try {
         if (-not $id) { continue }
         if ($env:SZA_PASS_TICKET) { if ($env:SZA_PASS_TICKET -ieq $id) { exit 0 }; continue }
         $journal = Get-SzaPath 'journal'
-        if (-not [IO.File]::Exists($journal)) { continue }
+        if (-not [IO.File]::Exists($journal)) { continue } # native-guard: hook hot path, the wrapper costs about 21 ms per call
         $journalLines = if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
             Get-SzaFileDoTextLines -Path $journal

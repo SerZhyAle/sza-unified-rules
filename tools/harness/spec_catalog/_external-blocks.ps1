@@ -605,7 +605,7 @@ function Invoke-ExtBlockProbe {
     param([Parameter(Mandatory)]$Target)
     $stubFile = [string]$env:SZA_EXT_BLOCKS_STUB
     if ($stubFile) {
-        if (-not (Test-Path -LiteralPath $stubFile -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $stubFile -PathType Leaf)) {
             return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
                     -Reason "stub file '$stubFile' does not exist")
         }
@@ -722,7 +722,7 @@ function Add-ExtBlockSpecNote {
         [string]$PreviousNote = '',
         [switch]$DryRun
     )
-    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return 'missing' }
+    if (-not (Test-SzaFileDoPath -Path $File -PathType Leaf)) { return 'missing' }
     $full = [IO.Path]::GetFullPath($File)
     $bytesKey = [Text.Encoding]::UTF8.GetBytes($full.ToLowerInvariant())
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytesKey))
@@ -779,16 +779,11 @@ function Add-ExtBlockSpecNote {
 
         $newText = ($lines.ToArray() -join $nl)
         $tmp = "$full.extblocks.tmp"
-        if ($bom) {
-            $outBytes = [Text.UTF8Encoding]::new($true).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($newText)
-            [IO.File]::WriteAllBytes($tmp, [byte[]]$outBytes)
-        } else {
-            Set-SzaFileDoText -Path $tmp -Content $newText -Replace
-        }
+        Set-SzaFileDoText -Path $tmp -Content $newText -Replace -Bom:([bool]$bom)
         if (Test-SzaFunction Move-ReplaceFile) {
             Move-ReplaceFile -Source $tmp -Destination $full
         } else {
-            [IO.File]::Move($tmp, $full, $true)
+            Move-SzaFileDoReplace -Source $tmp -Destination $full
         }
         return 'written'
     } finally {

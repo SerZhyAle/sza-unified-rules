@@ -29,6 +29,9 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $adapter = Join-Path $repo 'hooks\muse-tool-call.ps1'
 $sessionStart = Join-Path $repo 'hooks\session-start.ps1'
 
+# Functions lifted out of a script by its syntax tree need the path wrapper the script itself loads.
+. (Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1')
+
 $run = 0; $passed = 0; $failed = 0
 function Assert-That([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
 function Run-Case([string] $Name, [scriptblock] $Body) {

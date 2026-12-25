@@ -66,7 +66,7 @@ if ([string]::IsNullOrWhiteSpace($TaskName) -or $At -notmatch '^(?:[01]\d|2[0-3]
 }
 
 $pqScript = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'pq.ps1'))
-if (-not $Uninstall -and -not [IO.File]::Exists($pqScript)) {
+if (-not $Uninstall -and -not [IO.File]::Exists($pqScript)) { # native-guard: runs before the library is loaded
     [Console]::Error.WriteLine("install-weekly-charts: pq.ps1 not found ($pqScript)")
     exit 1
 }
@@ -101,7 +101,7 @@ $argument = "--headless `"$pwshExe`" -NoProfile -File `"$pqScript`" charts -NoOp
 $when = if ($Daily) { "daily at $At" } else { "weekly on $DayOfWeek at $At" }
 . (Join-Path $PSScriptRoot 'lib/paths.ps1')
 $workDir = Split-Path -Parent $pqScript
-try { $pqRoot = Get-PqRoot; if ([IO.Directory]::Exists($pqRoot)) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside pq.ps1' }
+try { $pqRoot = Get-PqRoot; if (Test-SzaFileDoPath -Path $pqRoot -PathType Container -DotNet) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside pq.ps1' }
 
 if ($DryRun) {
     Write-Host "install-weekly-charts: -DryRun - would register '$TaskName' ${when}: conhost $argument (in $workDir)"

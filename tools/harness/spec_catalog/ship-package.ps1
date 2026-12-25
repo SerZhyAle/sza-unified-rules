@@ -41,7 +41,7 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
 $pwsh = if ([Environment]::ProcessPath) { [Environment]::ProcessPath } else { 'pwsh' }
 $queueTool = Join-Path $PSScriptRoot 'release-queue.ps1'
 $archiveTool = Join-Path $PSScriptRoot 'archive.ps1'
-if (-not (Test-Path -LiteralPath (Get-ReleaseQueuePath))) {
+if (-not (Test-SzaFileDoPath -Path (Get-ReleaseQueuePath))) {
     Write-Output "ship-package: no queue file at $(Get-SzaPath 'releaseQueue' -Relative) - nothing shipped"; exit 2
 }
 $fileMarker = [string](Get-CurrentRelease)

@@ -32,7 +32,7 @@ function Get-PqRepoSpecHomeFindings {
     }
 
     $specsSubDirs = @()
-    if ($distinctHomes -and [IO.Directory]::Exists($specsDir)) {
+    if ($distinctHomes -and [IO.Directory]::Exists($specsDir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         $specsSubDirs = @(foreach ($dp in @(Get-SzaFileDoChildDirectories -Path $specsDir -IncludeHidden)) {
             $d = [IO.DirectoryInfo]::new($dp)
             $dNorm = $d.FullName.TrimEnd('\', '/')
@@ -57,14 +57,14 @@ function Get-PqRepoSpecHomeFindings {
             } else {
                 [IO.Path]::GetFullPath((Join-Path $RepoPath ($fileRel -replace '/', '\')))
             }
-            $fileExists = [IO.File]::Exists($fileAbs)
+            $fileExists = [IO.File]::Exists($fileAbs) # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             if (-not $fileExists) {
                 $leaf = [IO.Path]::GetFileName($fileAbs)
                 $relinkable = $false
                 if ($distinctHomes -and $leaf) {
                     $parent = ([IO.Path]::GetDirectoryName($fileAbs)).TrimEnd('\', '/')
                     $otherDir = if ($parent -ieq $specsDir) { $archiveDir } elseif ($parent -ieq $archiveDir) { $specsDir } else { '' }
-                    if ($otherDir -and [IO.File]::Exists((Join-Path $otherDir $leaf))) {
+                    if ($otherDir -and [IO.File]::Exists((Join-Path $otherDir $leaf))) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                         $relinkable = $true
                         $relinkableCount++
                     }
@@ -154,11 +154,11 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     $k = [string]$Repo.key
     $p = [string]$Repo.path
     $add = { param($v, $check, $detail) $Out.Add("$v $k $check - $detail") }
-    if (-not [IO.Directory]::Exists($p)) { & $add 'FAIL' 'path' "$p does not exist"; return }
+    if (-not [IO.Directory]::Exists($p)) { & $add 'FAIL' 'path' "$p does not exist"; return } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     & $add 'PASS' 'path' $p
     # stamp: the checks of check-compliance.ps1 that need no canon digest.
     $stampFile = Join-Path $p '.sza-canon.json'
-    if (-not [IO.File]::Exists($stampFile)) { & $add 'FAIL' 'stamp' 'no .sza-canon.json' }
+    if (-not [IO.File]::Exists($stampFile)) { & $add 'FAIL' 'stamp' 'no .sza-canon.json' } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     else {
         $stamp = $null
         try { $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $stampFile) -DateKind String } catch { }
@@ -185,7 +185,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     }
     # profile: R37, ready needs a profile. Read with ConvertFrom-Json, never through _profile.ps1 (one project per process).
     $profileFile = Join-Path $p '.sza-profile.json'
-    if (-not [IO.File]::Exists($profileFile)) { & $add 'FAIL' 'profile' 'no .sza-profile.json' }
+    if (-not [IO.File]::Exists($profileFile)) { & $add 'FAIL' 'profile' 'no .sza-profile.json' } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     else {
         $prof = $null
         try { $prof = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String } catch { }
@@ -196,7 +196,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
             if ($carrier) { & $add 'FAIL' 'profile' $carrier } else { & $add 'PASS' 'profile' "version $(Get-PqValue $prof 'version' '1.0')" }
             # CANONR-0688, HARNESS-PROFILE rule 22: compiled sources need the command or a written reason.
             . (Join-Path $PSScriptRoot '..\..\..\lib\compiled-sources.ps1')
-            if (-not (Test-SzaCompileCheckDeclared $prof) -and [IO.Directory]::Exists((Join-Path $p '.git'))) {
+            if (-not (Test-SzaCompileCheckDeclared $prof) -and [IO.Directory]::Exists((Join-Path $p '.git'))) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 $compiled = Get-SzaCompiledSource -Files @(& git -c core.quotepath=false -C $p ls-files 2>$null)
                 if ($compiled) { & $add 'WARN' 'compile-check' "compiled sources (e.g. $compiled) but no commands.compileCheck and no commands.compileCheckSkipReason" }
             }
@@ -252,7 +252,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
             # CANONR-0430: warn when existing BlockExternal tickets wait on an owner click/sign-in/DO instead of BlockQuestions.
             if (-not (Test-SzaFunction Get-BlockExternalOwnerAction)) {
                 $ownerHelper = Join-Path $harness 'spec_catalog\_block-external-owner.ps1'
-                if ([IO.File]::Exists($ownerHelper)) { . $ownerHelper }
+                if ([IO.File]::Exists($ownerHelper)) { . $ownerHelper } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             }
             if ((Test-SzaFunction Get-BlockExternalOwnerAction)) {
                 $misplacedExt = [Collections.Generic.List[string]]::new()
@@ -308,7 +308,7 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     # main session has (AI_USAGE.md section 3: route a subagent to a tier deliberately). Read-only frontmatter scan.
     try {
         $agentsDir = Join-Path $p '.claude\agents'
-        if ([IO.Directory]::Exists($agentsDir)) {
+        if ([IO.Directory]::Exists($agentsDir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             $unpinned = [Collections.Generic.List[string]]::new()
             foreach ($af in @(Get-SzaFileDoChildFiles -Path $agentsDir -Filter '*.md')) {
                 $txt = Get-SzaFileDoText -Path $af.FullName
@@ -328,9 +328,9 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
     # r0.cmd, or a root a.ps1 that declares an r0 target - the text is matched, never run. A repository whose
     # launcher is the third shape was reported as having none.
     $launcher = ''
-    if ([IO.File]::Exists((Join-Path $p 'r0.ps1'))) { $launcher = 'r0.ps1' }
-    elseif ([IO.File]::Exists((Join-Path $p 'r0.cmd'))) { $launcher = 'r0.cmd' }
-    elseif ([IO.File]::Exists((Join-Path $p 'a.ps1'))) {
+    if ([IO.File]::Exists((Join-Path $p 'r0.ps1'))) { $launcher = 'r0.ps1' } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    elseif ([IO.File]::Exists((Join-Path $p 'r0.cmd'))) { $launcher = 'r0.cmd' } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    elseif ([IO.File]::Exists((Join-Path $p 'a.ps1'))) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         try { if ((Get-SzaFileDoText -Path (Join-Path $p 'a.ps1')) -match "'r0'\s*=\s*@\{") { $launcher = 'a.ps1 (r0 target)' } }
         catch { $launcher = '' }
     }
@@ -363,7 +363,7 @@ function Invoke-PqDoctorRepos {
 
     $pending = [Collections.Generic.Queue[object]]::new()
     foreach ($r in @($Repos)) {
-        if (-not [IO.Directory]::Exists([string]$r.path)) {
+        if (-not [IO.Directory]::Exists([string]$r.path)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             & $Emit "FAIL $($r.key) path - $($r.path) does not exist"
         }
         else {
@@ -424,7 +424,7 @@ function Get-PqDoctorBlockerLines($Registry) {
     if ($null -eq (Get-Variable -Name PqStatusSets -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'xrepo.ps1') }
     try {
         $qp = Get-PqQueuePath $Registry
-        $queueHeld = @(if ([IO.File]::Exists($qp)) { (Read-PqQueueFile -Path $qp).held })
+        $queueHeld = @(if ((Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet)) { (Read-PqQueueFile -Path $qp).held })
         $rows = (Get-PqInboxRows $Registry -WaitingOnly).rows
         $held = @(Get-PqHeldBlockers -Registry $Registry -Rows $rows -QueueHeld $queueHeld)
     }
@@ -469,7 +469,7 @@ function Invoke-PqDoctor {
 
     $registry = if ($read.ok) { $read.registry } else { $null }
     $qp = Get-PqQueuePath $registry
-    if (-not [IO.File]::Exists($qp)) { & $emit "WARN queue - no $qp; run 'pq queue -Init'" }
+    if (-not (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet)) { & $emit "WARN queue - no $qp; run 'pq queue -Init'" }
     else {
         $a = @{ Path = $qp }
         if ($null -ne $registry) { $a.KnownRepos = Get-PqKnownKeys $registry }

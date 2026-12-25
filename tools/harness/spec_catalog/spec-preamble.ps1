@@ -83,7 +83,7 @@ if ($null -eq $record) {
 # TASK-FLOW 0.37: a former id found its record; the lease and drift-check act on the current id (CANONR-0195 G5).
 $Id = [string]$record.id
 $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
-$specExists = Test-Path -LiteralPath $specPath -PathType Leaf
+$specExists = (Test-SzaFileDoPath -Path $specPath -PathType Leaf)
 $lastAudit = $false
 if ($specExists) {
     # Answered by the same code as the closing gate and preview.ps1, never by a second pattern of
@@ -95,7 +95,7 @@ if ($specExists) {
 }
 $tacticalDir = [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.')
 $phaseCount = 0
-$tacticalExists = Test-Path -LiteralPath $tacticalDir -PathType Container
+$tacticalExists = (Test-SzaFileDoPath -Path $tacticalDir -PathType Container)
 if ($tacticalExists) {
     $phaseCount = @(Get-SzaFileDoChildFiles -Path $tacticalDir -Filter 'PHASE_*.md').Count
 }
@@ -209,13 +209,13 @@ if ($Json) {
         if (-not $specExists) {
             Write-Host ("  ticket:   {0} is MISSING on disk - nothing to print" -f $specPath)
         } else {
-            $specBytes = (Get-Item -LiteralPath $specPath).Length
+            $specBytes = (Get-SzaFileDoFileInfo -Path $specPath).SizeBytes
             $limitBytes = [long]$PrintTicketMaxKB * 1KB
             if ($specBytes -gt $limitBytes) {
                 Write-Host ("  ticket:   {0} ({1} bytes) is above {2} KB - not printed; open it by path" -f $specPath, $specBytes, $PrintTicketMaxKB)
             } else {
                 Write-Host ("----- ticket {0} -----" -f $record.file)
-                Get-Content -LiteralPath $specPath -Raw | Write-Host
+                Get-SzaFileDoText -Path $specPath -PreserveEol | Write-Host
                 Write-Host ("----- end ticket {0} -----" -f $Id)
             }
         }

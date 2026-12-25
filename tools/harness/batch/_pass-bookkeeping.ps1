@@ -18,7 +18,7 @@ function Write-UnreservedLaunch([string]$Id, [string]$Instance, [string]$RunDir,
     try {
         New-SzaFileDoDirectory -Path $RunDir -Permanent
         $line = [ordered]@{ ev = 'launch.unreserved'; ts = [DateTimeOffset]::UtcNow.ToString('o'); id = $Id; instance = $Instance; reason = $Reason } | ConvertTo-Json -Compress
-        Add-Content -LiteralPath (Join-Path $RunDir 'unreserved-launches.jsonl') -Value $line -Encoding utf8
+        Add-SzaFileDoText -Path (Join-Path $RunDir 'unreserved-launches.jsonl') -Content ($line + [Environment]::NewLine) -NoBom
     } catch {
         Write-Warning "run-spec-queue: could not record the unreserved launch of ${Id} - $($_.Exception.Message)"
     }
@@ -162,7 +162,7 @@ function Get-CrossAuditLastAuditLines {
     if ($PSBoundParameters.ContainsKey('SpecLines')) {
         $lines = @($SpecLines)
     } elseif ($SpecPath) {
-        if (-not [IO.File]::Exists($SpecPath)) { return [string[]]@() }
+        if (-not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf -DotNet)) { return [string[]]@() }
         try {
             $lines = @(Get-SzaFileDoTextLines -Path $SpecPath)
         } catch {
@@ -252,7 +252,7 @@ function ConvertTo-CrossAuditRelPath([string]$Path) {
 }
 
 function Get-GitDirtyPaths([string]$RepoRoot) {
-    if ([string]::IsNullOrWhiteSpace($RepoRoot) -or -not [IO.Directory]::Exists($RepoRoot)) { return [string[]]@() }
+    if ([string]::IsNullOrWhiteSpace($RepoRoot) -or -not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container -DotNet)) { return [string[]]@() }
     $proc = $null
     try {
         $psi = [Diagnostics.ProcessStartInfo]::new('git')
@@ -349,7 +349,7 @@ function Test-CrossAuditReadOnlyClean {
     $filesToCheck = $null
     if ($PSBoundParameters.ContainsKey('ResultFiles')) {
         $filesToCheck = @($ResultFiles)
-    } elseif ($ResultPath -and [IO.File]::Exists($ResultPath)) {
+    } elseif ($ResultPath -and (Test-SzaFileDoPath -Path $ResultPath -PathType Leaf -DotNet)) {
         try {
             $parsed = Get-SzaFileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
             if ($parsed -isnot [Collections.IDictionary] -or -not $parsed.Contains('files') -or $parsed['files'] -isnot [array]) {
@@ -418,7 +418,7 @@ function Clear-PassBookkeeping([string]$Root, $Pass) {
         $directory = [IO.Path]::GetDirectoryName($preamble)
         Remove-SzaFileDoItem -Path $preamble -Permanent -NoUndo
         Remove-SzaFileDoItem -Path (Join-Path $Root $Pass.result) -Permanent -NoUndo
-        if ([IO.Directory]::Exists($directory) -and @(Get-SzaFileDoChildItems -Path $directory -IncludeHidden).Count -eq 0) {
+        if ((Test-SzaFileDoPath -Path $directory -PathType Container -DotNet) -and @(Get-SzaFileDoChildItems -Path $directory -IncludeHidden).Count -eq 0) {
             Remove-SzaFileDoItem -Path $directory -Permanent -NoUndo
         }
     } catch {
@@ -432,7 +432,7 @@ function Complete-PassBookkeeping([string]$Id, [string]$StatusBefore, $Record, [
 
     $devLogs = @()
     $resultInvalid = $false
-    if ([IO.File]::Exists($ResultPath)) {
+    if (Test-SzaFileDoPath -Path $ResultPath -PathType Leaf -DotNet) {
         try {
             $result = Get-SzaFileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
             if ($result -isnot [System.Collections.IDictionary] -or
@@ -473,7 +473,7 @@ function Save-PassSnapshot([string]$Root, [string]$Id, $Pass) {
         if (@($config['afterPassOff']) -contains (Split-Path -Leaf $Root)) { return }
         $mark = (Split-Path -Leaf (Split-Path -Parent $Pass.result)) -replace '^pass-', ''
         $label = "$Id-$($mark.Substring(0, [Math]::Min(8, $mark.Length)))"
-        $force = [IO.File]::Exists((Join-Path $Root $Pass.result))
+        $force = (Test-SzaFileDoPath -Path (Join-Path $Root $Pass.result) -PathType Leaf -DotNet)
         $r = New-SzaTreeSnapshot -RepoRoot $Root -Label $label -Force:$force -KeepDays $config['keepDays'] -TimeoutSeconds 60
         if ($r.state -ceq 'failed') { Write-Warning "run-spec-queue: no snapshot after $Id - $($r.message)" }
         elseif ($r.state -ceq 'created') { Write-Host "  run-spec-queue: snapshot $($r.ref) ($($r.seconds) s)" -ForegroundColor DarkGray }
@@ -496,7 +496,7 @@ function Update-PassLeaseHeartbeat([string]$Id, [string]$LeaseScript, [string]$L
     $prior = $env:SZA_PASS_LEASE
     try {
         $leasePath = Join-Path $LeaseDir "$Id.json"
-        if (-not (Test-Path -LiteralPath $leasePath)) { return }
+        if (-not (Test-SzaFileDoPath -Path $leasePath)) { return }
         if ([string](Get-SzaFileDoText -Path $leasePath | ConvertFrom-Json).sessionId -ne [string]$Reservation.session_id) { return }
         $env:SZA_PASS_LEASE = "${Id}:$($Reservation.session_id)"
         & $LeaseScript -Verb Claim -Id $Id *> $null
@@ -509,7 +509,7 @@ function Update-PassLeaseHeartbeat([string]$Id, [string]$LeaseScript, [string]$L
 }
 
 function Release-PassLease([string]$Id, [string]$LeaseScript, $Reservation) {
-    if (-not (Test-Path -LiteralPath $LeaseScript)) { return }
+    if (-not (Test-SzaFileDoPath -Path $LeaseScript)) { return }
     try {
         $releaseArgs = @{ Verb = 'Release'; Id = $Id; Force = $true }
         if ($Reservation.session_id) { $releaseArgs.ExpectedSessionId = [string]$Reservation.session_id }
@@ -521,7 +521,7 @@ function Release-PassLease([string]$Id, [string]$LeaseScript, $Reservation) {
         }
         # Re-render only when a status write left this lease's marker in the plan.
         $planFile = Get-SzaPath 'releaseQueue'
-        if ($planFile -and [IO.File]::Exists($planFile) -and
+        if ($planFile -and (Test-SzaFileDoPath -Path $planFile -PathType Leaf -DotNet) -and
             (@(Get-SzaFileDoTextLines -Path $planFile) | Where-Object { $_.StartsWith($Id) -and $_.Contains('[taken') } | Select-Object -First 1)) {
             & pwsh -NoProfile -File (Get-SzaHarnessScript 'spec_catalog/release-queue.ps1') -Reconcile *> $null
             if ($LASTEXITCODE -eq 1) {

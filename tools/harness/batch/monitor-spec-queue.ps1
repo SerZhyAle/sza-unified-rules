@@ -80,7 +80,7 @@ if ($Help) {
 $ErrorActionPreference = 'Stop'
 
 $tempDir = (Join-Path $RepoRoot (Get-SzaPath 'tempDir' -Relative))
-if (-not (Test-Path -LiteralPath $tempDir)) {
+if (-not (Test-SzaFileDoPath -Path $tempDir)) {
     Write-Host "monitor-spec-queue: $(Get-SzaPath 'tempDir' -Relative)/ not found under $RepoRoot." -ForegroundColor Red
     exit 2
 }

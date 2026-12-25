@@ -33,7 +33,7 @@ param(
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
 $ErrorActionPreference = "Stop"
-trap { Write-Error $_; exit 1 }
+trap { Write-Error $_ -ErrorAction Continue; exit 1 }
 
 # S2090: the wear module's own dimension. Deliberately a separate list from the phone's - the watch
 # declares two of those six names and nothing says the two sets must move together.
@@ -78,7 +78,7 @@ $allFlavors = $validFlavors
 $validWearFlavors = if ($secondary) { @($secondary.Values) } else { @() }
 $required += $dimensionName
 
-if (Test-Path $dataFile) {
+if (Test-SzaFileDoPath -Path $dataFile) {
     $lineNo = 0
     foreach ($raw in @(Get-SzaFileDoTextLines -Path $dataFile)) {
         $lineNo++
@@ -250,7 +250,7 @@ if (-not $NoLegal) {
             Write-Host "ALL_FEATURES: ungated-$dimensionName ratchet SKIPPED - paths.allFeaturesFlavorsBaseline is unset" -ForegroundColor Yellow
         }
     }
-    elseif (-not (Test-Path -LiteralPath $baselineFile)) {
+    elseif (-not (Test-SzaFileDoPath -Path $baselineFile)) {
         Write-Host "ALL_FEATURES: ungated-$dimensionName ratchet COULD NOT RUN - the profile declares a baseline that does not exist ($baselineFile)" -ForegroundColor Red
         Write-Host "  Create it with the current count, or clear paths.allFeaturesFlavorsBaseline to declare no ratchet." -ForegroundColor Red
         exit 2

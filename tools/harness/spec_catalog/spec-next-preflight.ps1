@@ -134,7 +134,7 @@ else { . (Join-Path $PSScriptRoot '_spec-preview.ps1') }
    order of its rows in the portfolio queue file; the plan files order only the tickets that file does not name. #>
 . (Join-Path $PSScriptRoot '_portfolio-order.ps1')
 
-$pwshExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
+$pwshExe = if (Test-SzaFileDoPath -Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
     "$env:ProgramFiles\PowerShell\7\pwsh.exe"
 } else {
     'pwsh'
@@ -257,7 +257,7 @@ $skipRaw = $null
 $skipCacheText = $null
 try {
     $skipCacheFile = Get-SzaPath 'skipCache'
-    $skipCacheText = if (Test-Path -LiteralPath $skipCacheFile -PathType Leaf) { [string](Get-SzaFileDoText -Path $skipCacheFile) } else { '' }
+    $skipCacheText = if (Test-SzaFileDoPath -Path $skipCacheFile -PathType Leaf) { [string](Get-SzaFileDoText -Path $skipCacheFile) } else { '' }
 } catch {
     $skipCacheText = $null
 }
@@ -296,7 +296,7 @@ try {
 } catch {
     $leaseFilesPresent = $true
 }
-if ($leaseFilesPresent -and (Test-Path -LiteralPath $leasePath)) {
+if ($leaseFilesPresent -and (Test-SzaFileDoPath -Path $leasePath)) {
     $leaseRaw = $null
     try { $leaseRaw = & { Set-StrictMode -Off; & $leasePath -Verb Status -Json } 2>$null }
     catch { $leaseRaw = $null }
@@ -383,7 +383,7 @@ function Invoke-CandidateClaim {
         else - the store could not be written, or the lease script is missing).
     #>
     param([Parameter(Mandatory)][string]$Id)
-    if (-not (Test-Path -LiteralPath $leasePath)) {
+    if (-not (Test-SzaFileDoPath -Path $leasePath)) {
         return [PSCustomObject]@{ outcome = 'claim-error'; exit_code = $null; session_id = $null; handoff_path = $null; held_by = $null; detail = "lease script missing: $leasePath" }
     }
     $raw = @(& $pwshExe -NoProfile -File $leasePath -Verb Claim -Id $Id -Reason $Reason -Json 2>$null)
@@ -419,7 +419,7 @@ function Get-CandidateVerdict {
         $id = [string]$Candidate.id
         if (-not (Test-SzaTicketId $id)) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
         $specPath = Join-Path $projectRoot $Candidate.file
-        if (-not (Test-Path -LiteralPath $specPath)) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
+        if (-not (Test-SzaFileDoPath -Path $specPath)) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
         $specText = Read-AutoSkipSpecText -Path $specPath
         if ($null -eq $specText) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
         $v = Get-SpecAutoSkip -Record $Candidate -SpecText $specText -SelfId $id -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState
@@ -565,7 +565,7 @@ if ($selected -and -not $RankProjection) {
         $specRoot = (Get-SzaProjectRoot)
         $indexRel = ($selected.file -replace '\.md$', '') + '/INDEX.md'
         $indexPath = Join-Path $specRoot $indexRel
-        if (Test-Path -LiteralPath $indexPath) {
+        if (Test-SzaFileDoPath -Path $indexPath) {
             $indexText = Get-SzaFileDoText -Path $indexPath
             $updatedMatch = [regex]::Match($indexText, '(?m)^\*\*Last updated:\*\*\s*(\d{4}-\d{2}-\d{2})')
             $phasesMatch = [regex]::Match($indexText, '(?m)^\*\*Phases:\*\*\s*(\d+)\s*/\s*(\d+)\s*done')
@@ -574,16 +574,17 @@ if ($selected -and -not $RankProjection) {
             # The plan's own last-write time, not the `Last updated:` text: plan-tick.ps1 rewrites
             # this file on every step it ticks, so the file time tracks real plan activity and cannot
             # be left behind by a hand edit that forgot the header.
-            $planWrittenAt = (Get-Item -LiteralPath $indexPath).LastWriteTimeUtc
+            $planWrittenAt = Get-SzaFileDoLastWriteTimeUtc -Path $indexPath
 
             # The newest write among the sources actually carrying this ticket's inline markers. Only
             # those files matter: an unrelated source edited today says nothing about this plan.
             $markedWrittenAt = $null
             if ($drift -and $drift.code_markers) {
-                foreach ($markerFile in @($drift.code_markers | ForEach-Object { $_.file } | Sort-Object -Unique)) {
-                    $markerPath = Join-Path $specRoot $markerFile
-                    if (Test-Path -LiteralPath $markerPath) {
-                        $written = (Get-Item -LiteralPath $markerPath).LastWriteTimeUtc
+                $markerPaths = [string[]]@($drift.code_markers | ForEach-Object { $_.file } | Sort-Object -Unique | ForEach-Object { Join-Path $specRoot $_ })
+                $markerExists = if ($markerPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $markerPaths) } else { @() }
+                for ($mi = 0; $mi -lt $markerPaths.Count; $mi++) {
+                    if ($markerExists[$mi]) {
+                        $written = Get-SzaFileDoLastWriteTimeUtc -Path $markerPaths[$mi]
                         if (-not $markedWrittenAt -or $written -gt $markedWrittenAt) { $markedWrittenAt = $written }
                     }
                 }

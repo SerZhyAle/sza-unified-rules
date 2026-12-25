@@ -63,7 +63,7 @@ $ErrorActionPreference = 'Stop'
 
 $commandsDir = (Get-SzaPath 'commandsDir')
 
-if (-not (Test-Path -LiteralPath $commandsDir)) {
+if (-not (Test-SzaFileDoPath -Path $commandsDir)) {
     Write-Error "commands directory not found: $commandsDir" -ErrorAction Continue
     exit 2
 }
@@ -121,9 +121,13 @@ typed a shortcut, not a new instruction.
 
 $expected = @{}
 $ownerOf = @{}
+$canonicalFiles = @($aliasTable | ForEach-Object { Join-Path $commandsDir "$($_.canonical).md" })
+$canonicalPresent = @(Test-SzaFileDoPaths -Path $canonicalFiles)
+$rowIndex = -1
 foreach ($row in $aliasTable) {
-    $canonicalFile = Join-Path $commandsDir "$($row.canonical).md"
-    if (-not (Test-Path -LiteralPath $canonicalFile)) {
+    $rowIndex++
+    $canonicalFile = $canonicalFiles[$rowIndex]
+    if (-not $canonicalPresent[$rowIndex]) {
         Write-Error "table row '$($row.canonical)' has no command file: $canonicalFile" -ErrorAction Continue
         exit 2
     }
@@ -138,10 +142,14 @@ foreach ($row in $aliasTable) {
 $written = 0
 $drift = @()
 
-foreach ($alias in ($expected.Keys | Sort-Object)) {
+$aliasNames = @($expected.Keys | Sort-Object)
+$aliasPresent = @(if ($aliasNames.Count) { Test-SzaFileDoPaths -Path @($aliasNames | ForEach-Object { Join-Path $commandsDir "$_.md" }) })
+$aliasIndex = -1
+foreach ($alias in $aliasNames) {
+    $aliasIndex++
     $path = Join-Path $commandsDir "$alias.md"
     $body = $expected[$alias]
-    $current = if (Test-Path -LiteralPath $path) {
+    $current = if ($aliasPresent[$aliasIndex]) {
         Get-SzaFileDoText -Path $path -PreserveEol
     } else { $null }
 

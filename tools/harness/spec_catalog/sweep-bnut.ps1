@@ -21,7 +21,7 @@ try {
     $env:SZA_PROJECT_ROOT = (Resolve-Path -LiteralPath $Root -ErrorAction Stop).ProviderPath
     . (Join-Path $PSScriptRoot '_lib.ps1')
     . (Join-Path $PSScriptRoot 'lib/device-check.ps1')
-    if (-not (Test-Path -LiteralPath (Get-CatalogPath) -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path (Get-CatalogPath) -PathType Leaf)) {
         Write-Error "Catalog not found: $(Get-CatalogPath)" -ErrorAction Continue
         exit 2
     }

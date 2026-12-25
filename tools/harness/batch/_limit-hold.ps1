@@ -131,10 +131,14 @@ function Find-ChildTranscript {
         $configDir = Join-Path $homeDir '.claude'
     }
     $projects = Join-Path $configDir 'projects'
-    if (-not (Test-Path -LiteralPath $projects -PathType Container)) { return $null }
-    foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $projects)) {
-        $candidate = Join-Path $dir ("{0}.jsonl" -f $SessionId)
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    if (-not (Test-SzaFileDoPath -Path $projects -PathType Container)) { return $null }
+    $candidates = @(foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $projects)) {
+            Join-Path $dir ("{0}.jsonl" -f $SessionId)
+        })
+    if ($candidates.Count -eq 0) { return $null }
+    $found = @(Test-SzaFileDoPaths -Path $candidates -PathType Leaf)
+    for ($i = 0; $i -lt $candidates.Count; $i++) {
+        if ($found[$i]) { return $candidates[$i] }
     }
     return $null
 }
@@ -291,7 +295,7 @@ function Get-LimitSignal {
         [string] $Pattern = ''
     )
 
-    if (-not [string]::IsNullOrWhiteSpace($TranscriptPath) -and (Test-Path -LiteralPath $TranscriptPath -PathType Leaf)) {
+    if (-not [string]::IsNullOrWhiteSpace($TranscriptPath) -and (Test-SzaFileDoPath -Path $TranscriptPath -PathType Leaf)) {
         $record = Read-TranscriptLastAssistant -Path $TranscriptPath
         if ($null -eq $record) { return $null }
 
@@ -360,7 +364,7 @@ function Get-ProviderErrorSignal {
         $ExitCode = $null
     )
 
-    if (-not [string]::IsNullOrWhiteSpace($TranscriptPath) -and (Test-Path -LiteralPath $TranscriptPath -PathType Leaf)) {
+    if (-not [string]::IsNullOrWhiteSpace($TranscriptPath) -and (Test-SzaFileDoPath -Path $TranscriptPath -PathType Leaf)) {
         $record = Read-TranscriptLastAssistant -Path $TranscriptPath
         if ($null -ne $record) {
             $apiError = [string](Get-LimitJsonProperty $record 'apiError')
@@ -402,7 +406,7 @@ function Read-LimitHold {
         or the new one and never half of one.
     #>
     param([Parameter(Mandatory)][string] $Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return $null }
     $data = $null
     try { $data = Get-SzaFileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
     if ($null -eq $data) { return $null }
@@ -544,10 +548,10 @@ function Write-LimitHold {
             $temp = $null
             try {
                 $dir = Split-Path -Parent $Path
-                if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+                if (-not (Test-SzaFileDoPath -Path $dir -PathType Container)) { New-SzaFileDoDirectory -Path $dir -Permanent }
                 $temp = "{0}.{1}.tmp" -f $Path, $PID
                 Set-SzaFileDoText -Path $temp -Content ($record | ConvertTo-Json -Compress) -Replace
-                [System.IO.File]::Move($temp, $Path, $true)
+                Move-SzaFileDoReplace -Source $temp -Destination $Path
                 $written = $true
             } catch {
                 if ($null -ne $temp) { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors }
@@ -597,8 +601,10 @@ function Wait-LimitHold {
             }
             return $true
         }
-        foreach ($stop in $StopFile) {
-            if (-not [string]::IsNullOrWhiteSpace($stop) -and (Test-Path -LiteralPath $stop)) { return $false }
+        $stops = @($StopFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($stops.Count -gt 0) {
+            $stopHits = @(Test-SzaFileDoPaths -Path $stops)
+            if ($stopHits -contains $true) { return $false }
         }
         if (-not $announced) {
             $announced = $true

@@ -71,6 +71,7 @@ $ErrorActionPreference = 'Stop'
 $prevProjectRoot = $env:SZA_PROJECT_ROOT
 $restoreProjectRoot = $false
 if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
+    # native-guard: runs before the FileDO library loads
     if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
         Write-Error "clean-temp: RepoRoot '$RepoRoot' does not exist." -ErrorAction Continue
         exit 2
@@ -108,7 +109,7 @@ try {
     $skippedList = [System.Collections.Generic.List[string]]::new()
     $errorList = [System.Collections.Generic.List[string]]::new()
 
-    if (-not (Test-Path -LiteralPath $tempDir -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $tempDir -PathType Container)) {
         $emptyResult = [ordered]@{
             repoRoot = Get-SzaProjectRoot
             tempDir  = $tempDir
@@ -207,7 +208,7 @@ try {
     # Build ticket id matcher and live ticket set from the catalog journal.
     $liveIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $journalPath = Get-SzaPath 'journal'
-    if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $journalPath -PathType Leaf) {
         foreach ($line in @(Get-SzaFileDoTextLines -Path $journalPath)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try {
@@ -264,11 +265,11 @@ try {
                 $pfRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza\portfolio'
             }
         }
-        if (-not [string]::IsNullOrWhiteSpace($pfRoot) -and [IO.File]::Exists((Join-Path $pfRoot 'runs.jsonl'))) {
+        if (-not [string]::IsNullOrWhiteSpace($pfRoot) -and (Test-SzaFileDoPath -Path (Join-Path $pfRoot 'runs.jsonl') -PathType Leaf -DotNet)) {
             try {
                 if (-not (Test-SzaFunction Invoke-PqUsageFlush)) {
                     $eventsLib = Join-Path $PSScriptRoot '..\portfolio\lib\events.ps1'
-                    if ([IO.File]::Exists($eventsLib)) { . $eventsLib }
+                    if (Test-SzaFileDoPath -Path $eventsLib -PathType Leaf -DotNet) { . $eventsLib }
                 }
                 if ((Test-SzaFunction Invoke-PqUsageFlush)) {
                     $null = Invoke-PqUsageFlush -Root $pfRoot
@@ -343,7 +344,7 @@ try {
 
     foreach ($bucket in $bucketNames) {
         $bucketDir = Join-Path $tempDir $bucket
-        if (-not (Test-Path -LiteralPath $bucketDir -PathType Container)) { continue }
+        if (-not (Test-SzaFileDoPath -Path $bucketDir -PathType Container)) { continue }
         foreach ($item in @(Get-SzaFileDoChildItems -Path $bucketDir -IncludeHidden)) {
             $subRel = "$bucket/$($item.Name)"
             $isProtectedSub = $false
@@ -379,7 +380,7 @@ try {
             continue
         }
         try {
-            if (-not (Test-Path -LiteralPath $targetDir)) {
+            if (-not (Test-SzaFileDoPath -Path $targetDir)) {
                 New-SzaFileDoDirectory -Path $targetDir -Permanent
             }
             Move-SzaFileDoItem -Source $entry.Source -Destination $targetPath -Replace -Permanent
@@ -401,7 +402,7 @@ try {
     }
 
     # Stage 2 & Stage 3: Compress archive folders > CompressAfterDays; delete archive zips > DeleteAfterDays.
-    if (Test-Path -LiteralPath $archiveRoot -PathType Container) {
+    if (Test-SzaFileDoPath -Path $archiveRoot -PathType Container) {
         foreach ($dir in @(Get-SzaFileDoChildItems -Path $archiveRoot -IncludeHidden | Where-Object { $_.PSIsContainer })) {
             if ($dir.Name -eq $Stamp) { continue }
             $stampDate = Get-StampDate -Name $dir.Name -Fallback $dir.LastWriteTime

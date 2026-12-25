@@ -55,7 +55,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
 $ErrorActionPreference = "Stop"
-trap { Write-Error $_; exit 1 }
+trap { Write-Error $_ -ErrorAction Continue; exit 1 }
 
 # S2090: the wear module's own dimension, deliberately a separate list from the phone's. S2402:
 # declared by the profile (inventory.secondary), absent in a project with one dimension; read

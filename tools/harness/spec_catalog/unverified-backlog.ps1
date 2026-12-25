@@ -61,7 +61,7 @@ if ($Help) {
 . (Join-Path $PSScriptRoot '_lib.ps1')
 
 $catalogPath = Get-CatalogPath
-if (-not (Test-Path -LiteralPath $catalogPath)) {
+if (-not (Test-SzaFileDoPath -Path $catalogPath)) {
     Write-Error "unverified-backlog: catalog journal not found at $catalogPath - cannot verify." -ErrorAction Continue
     exit 2
 }
@@ -86,9 +86,10 @@ $ratio = if ($verifiedCount -gt 0) { [math]::Round($blockedCount / $verifiedCoun
 $tagLines = $null
 $tagFiles = $null
 if ($IncludeTags) {
-    $roots = @(Get-SzaProfileValue 'probes.sourceRoots') |
-        ForEach-Object { Join-Path $script:RepoRoot ([string]$_ -replace '/', '\') } |
-        Where-Object { Test-Path -LiteralPath $_ }
+    $rootCandidates = [string[]]@(Get-SzaProfileValue 'probes.sourceRoots' |
+        ForEach-Object { Join-Path $script:RepoRoot ([string]$_ -replace '/', '\') })
+    $rootFlags = if ($rootCandidates.Count -gt 0) { @(Test-SzaFileDoPaths -Path $rootCandidates) } else { @() }
+    $roots = @(for ($ri = 0; $ri -lt $rootCandidates.Count; $ri++) { if ($rootFlags[$ri]) { $rootCandidates[$ri] } })
     $includes = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { '*' + [string]$_ })
     $tagRegex = [string](Get-SzaProfileValue 'probes.tagRegex')
     $includePatterns = @($includes | ForEach-Object { [Management.Automation.WildcardPattern]::new($_, 'IgnoreCase') })

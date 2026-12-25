@@ -51,7 +51,7 @@ if (-not $record) {
 
 $repoRoot = (Get-SzaProjectRoot)
 $specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-Path $specPath)) {
+if (-not (Test-SzaFileDoPath -Path $specPath)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }

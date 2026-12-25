@@ -474,7 +474,7 @@ function Invoke-RlProbePlay {
     if (-not (Test-RlApplicationId $appId)) { return (New-RlProbeResult -Ok $false -Reason "'$appId' in channels.json is not an application id") }
     $track = [string](Get-RlProp $Spec 'track'); if (-not $track) { $track = 'production' }
     $keyFile = [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
-    if (-not $keyFile -or -not (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+    if (-not $keyFile -or -not (Test-SzaFileDoPath -Path $keyFile -PathType Leaf)) {
         return (New-RlProbeResult -Ok $false -Reason 'no Play Developer API credential (SZA_PLAY_SERVICE_ACCOUNT_JSON names no file)')
     }
     $base = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$appId"
@@ -546,7 +546,7 @@ function Invoke-RlProbePlayLifecycle {
     if (-not (Test-RlApplicationId $appId)) { return (New-RlProbeResult -Ok $false -Reason "'$appId' in channels.json is not an application id") }
     $track = [string](Get-RlProp $Spec 'track'); if (-not $track) { $track = 'production' }
     $keyFile = [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
-    if (-not $keyFile -or -not (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+    if (-not $keyFile -or -not (Test-SzaFileDoPath -Path $keyFile -PathType Leaf)) {
         return (New-RlProbeResult -Ok $false -Reason 'no Play Developer API credential (SZA_PLAY_SERVICE_ACCOUNT_JSON names no file)')
     }
     $base = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$appId"

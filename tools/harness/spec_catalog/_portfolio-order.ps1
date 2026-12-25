@@ -21,7 +21,7 @@ function Get-PortfolioQueueOrder {
         if ([string]::IsNullOrWhiteSpace($root)) { $root = [string]$env:SZA_PORTFOLIO_ROOT }
         if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path (Join-Path $env:USERPROFILE '.sza') 'portfolio' }
         $registryFile = Join-Path $root 'repos.json'
-        if (-not [IO.File]::Exists($registryFile)) { return $out }
+        if (-not (Test-SzaFileDoPath -Path $registryFile -PathType Leaf -DotNet)) { return $out }
         $registry = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $registryFile)
         $reposProp = $registry.PSObject.Properties['repos']
         if ($null -eq $reposProp) { return $out }
@@ -38,7 +38,7 @@ function Get-PortfolioQueueOrder {
         if ($null -ne $override -and $override.Value) {
             $out.file = if ([IO.Path]::IsPathFullyQualified([string]$override.Value)) { [string]$override.Value } else { Join-Path $root ([string]$override.Value) }
         }
-        if (-not [IO.File]::Exists($out.file)) { return $out }
+        if (-not (Test-SzaFileDoPath -Path $out.file -PathType Leaf -DotNet)) { return $out }
         # FileDO read-text opens shared so a sync renaming the file is not blocked.
         $text = Get-SzaFileDoText -Path $out.file
         $rows = [Collections.Generic.List[object]]::new()

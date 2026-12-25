@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1225.4",
-      "builtAt": "2026-12-25T02:22:49+01:00",
-      "note": "CANONR-0877, CANONR-0878: FileDO wave 3 process and sleep steps"
+      "version": "2026.1225.5",
+      "builtAt": "2026-12-25T11:20:23+01:00",
+      "note": "CANONR-0858, CANONR-0865, CANONR-0868, CANONR-0875, CANONR-0876, CANON.."
     }
   ]
 }

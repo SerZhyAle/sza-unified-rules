@@ -89,23 +89,23 @@ function Read-Memory([string]$file) {
 }
 
 function Get-MemoryFiles([string]$dir) {
-    if (-not (Test-Path -LiteralPath $dir)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $dir)) { return @() }
     @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.md' | Where-Object Name -ne 'MEMORY.md')
 }
 
 function Get-AllFolders {
     $list = New-Object System.Collections.Generic.List[object]
     $projects = Join-Path (Get-ClaudeHome) 'projects'
-    if (Test-Path -LiteralPath $projects) {
+    if (Test-SzaFileDoPath -Path $projects) {
         foreach ($p in Get-SzaFileDoChildDirectories -Path $projects) {
             $m = Join-Path $p 'memory'
             if ((Get-MemoryFiles $m).Count -gt 0) { $list.Add([pscustomobject]@{ Label = [IO.Path]::GetFileName($p); Dir = $m; Kind = 'project' }) }
         }
     }
     $root = Get-MemoryRoot
-    if (Test-Path -LiteralPath $root) { $list.Add([pscustomobject]@{ Label = 'global'; Dir = $root; Kind = 'global' }) }
+    if (Test-SzaFileDoPath -Path $root) { $list.Add([pscustomobject]@{ Label = 'global'; Dir = $root; Kind = 'global' }) }
     $types = Join-Path $root 'types'
-    if (Test-Path -LiteralPath $types) {
+    if (Test-SzaFileDoPath -Path $types) {
         foreach ($t in Get-SzaFileDoChildDirectories -Path $types) { $list.Add([pscustomobject]@{ Label = "type:$([IO.Path]::GetFileName($t))"; Dir = $t; Kind = 'type' }) }
     }
     $list
@@ -166,7 +166,7 @@ function Find-WiderMatch([string]$file) {
 
 # Notes anywhere below a memory folder, state/ included; the indexes are not notes.
 function Get-NoteCount([string]$dir) {
-    if (-not (Test-Path -LiteralPath $dir)) { return 0 }
+    if (-not (Test-SzaFileDoPath -Path $dir)) { return 0 }
     @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.md' -Recurse | Where-Object Name -notin 'MEMORY.md', 'INDEX.md').Count
 }
 
@@ -183,7 +183,7 @@ function Get-SessionDir($transcripts) {
 
 function Get-EmptyAdopters {
     $projects = Join-Path (Get-ClaudeHome) 'projects'
-    if (-not (Test-Path -LiteralPath $projects)) { return }
+    if (-not (Test-SzaFileDoPath -Path $projects)) { return }
     $since = (Get-Date).AddDays(-$ActiveDays)
     $repos = @{}
     foreach ($p in Get-SzaFileDoChildDirectories -Path $projects) {
@@ -209,7 +209,7 @@ function Get-EmptyAdopters {
 
 function Get-IndexLines([string]$dir) {
     $idx = Join-Path $dir 'MEMORY.md'
-    if (-not (Test-Path -LiteralPath $idx)) { return , @() }
+    if (-not (Test-SzaFileDoPath -Path $idx)) { return , @() }
     , @(Get-SzaFileDoTextLines -Path $idx)
 }
 
@@ -226,7 +226,7 @@ function Test-NestedTarget([string]$dir, [string]$target) {
     $full = [IO.Path]::GetFullPath((Join-Path $dir $target))
     $rootFull = [IO.Path]::GetFullPath($dir).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     if (-not $full.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    return [IO.File]::Exists($full)
+    return [IO.File]::Exists($full) # native-guard: runs once per index link
 }
 
 # What an index line's target stands for in this folder: a file name or a nested path that exists, else $null. A link
@@ -276,7 +276,7 @@ function Sync-Index([string]$dir) {
         $out.Add((New-IndexLine (Read-Memory $f.FullName))); $added++
     }
     while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
-    if ($files.Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $dir 'MEMORY.md'))) {
+    if ($files.Count -gt 0 -or (Test-SzaFileDoPath -Path (Join-Path $dir 'MEMORY.md'))) {
         Set-SzaFileDoText -Path (Join-Path $dir 'MEMORY.md') -Content (($out -join "`n") + "`n") -Replace
     }
     [pscustomobject]@{ Folder = $dir; Added = $added; Dropped = $dropped; Lines = $out.Count; Refused = $refused.ToArray() }
@@ -299,7 +299,7 @@ function Resolve-TargetDir([string]$scope) {
     if ($scope -eq 'global') { return $root }
     if ($scope -match '^type:([a-z0-9-]+)$') {
         $dir = Join-Path (Join-Path $root 'types') $Matches[1]
-        if (-not (Test-Path -LiteralPath (Join-Path $dir 'type.json'))) { throw "type '$($Matches[1])' has no type.json in $dir - create it first" }
+        if (-not (Test-SzaFileDoPath -Path (Join-Path $dir 'type.json'))) { throw "type '$($Matches[1])' has no type.json in $dir - create it first" }
         return $dir
     }
     throw "scope must be global or type:<tag>, got '$scope'"
@@ -314,8 +314,8 @@ function Find-Stamp([string]$start) {
     $dir = $start
     while ($dir) {
         $candidate = Join-Path $dir '.sza-canon.json'
-        if (Test-Path -LiteralPath $candidate) { return $candidate }
-        if (Test-Path -LiteralPath (Join-Path $dir '.git')) { return $null }
+        if (Test-SzaFileDoPath -Path $candidate) { return $candidate }
+        if (Test-SzaFileDoPath -Path (Join-Path $dir '.git')) { return $null }
         $parent = Split-Path $dir -Parent
         if (-not $parent -or $parent -eq $dir) { return $null }
         $dir = $parent
@@ -332,10 +332,14 @@ function Get-MatchingTypes([string]$stampFile) {
         role     = @($stamp.role)
     }
     $types = Join-Path (Get-MemoryRoot) 'types'
-    if (-not (Test-Path -LiteralPath $types)) { return @() }
-    foreach ($t in (Get-SzaFileDoChildDirectories -Path $types | Sort-Object { [IO.Path]::GetFileName($_) })) {
+    if (-not (Test-SzaFileDoPath -Path $types)) { return @() }
+    $typeDirs = @(Get-SzaFileDoChildDirectories -Path $types | Sort-Object { [IO.Path]::GetFileName($_) })
+    $specThere = @(Test-SzaFileDoPaths -Path @($typeDirs | ForEach-Object { Join-Path $_ 'type.json' }))
+    $typeIndex = -1
+    foreach ($t in $typeDirs) {
+        $typeIndex++
         $spec = Join-Path $t 'type.json'
-        if (-not (Test-Path -LiteralPath $spec)) { continue }
+        if (-not $specThere[$typeIndex]) { continue }
         $def = Get-SzaFileDoText -Path $spec -PreserveEol | ConvertFrom-Json
         $hit = $false
         foreach ($key in 'overlay', 'channels', 'site', 'role') {
@@ -379,7 +383,7 @@ switch ($Command) {
         $target = Join-Path $targetDir "$slug.md"
         $toRetire = New-Object System.Collections.Generic.List[string]
         $touched = @{}
-        if (Test-Path -LiteralPath $target) {
+        if (Test-SzaFileDoPath -Path $target) {
             foreach ($p in $Path) { $toRetire.Add((Resolve-SzaFileDoRealPath -Path $p)) }
         } else {
             Move-SzaFileDoItem -Source $first -Destination $target -Permanent
@@ -412,7 +416,7 @@ switch ($Command) {
             $files = Get-MemoryFiles $f.Dir
             # The index is the part every session loads (AI_USAGE.md section 4): 8,000 characters.
             $idxFile = Join-Path $f.Dir 'MEMORY.md'
-            if (Test-Path -LiteralPath $idxFile) { $len = (Get-SzaFileDoText -Path $idxFile -PreserveEol).Length; if ($len -gt 8000) { $big.Add([pscustomobject]@{ Folder = $f.Label; Characters = $len }) } }
+            if (Test-SzaFileDoPath -Path $idxFile) { $len = (Get-SzaFileDoText -Path $idxFile -PreserveEol).Length; if ($len -gt 8000) { $big.Add([pscustomobject]@{ Folder = $f.Label; Characters = $len }) } }
             $present = @{}
             foreach ($file in $files) { $present[$file.Name] = $file }
             $listed = @{}

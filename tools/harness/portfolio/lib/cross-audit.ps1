@@ -93,7 +93,7 @@ function Get-PqLastAuditSectionLines {
         $lines = @($SpecLines)
     }
     elseif ($SpecPath) {
-        if (-not [IO.File]::Exists($SpecPath)) { return [string[]]@() }
+        if (-not [IO.File]::Exists($SpecPath)) { return [string[]]@() } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         try {
             $text = Read-PqTextShared $SpecPath
             if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
@@ -146,7 +146,7 @@ function Read-PqCrossAuditState {
     $target = if ($Path) { $Path } else { Get-PqPath -Kind crossAudit }
     $entries = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
     $empty = [ordered]@{ schemaVersion = '1.0'; entries = $entries }
-    if (-not [IO.File]::Exists($target)) { return $empty }
+    if (-not [IO.File]::Exists($target)) { return $empty } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $doc = Read-PqState $target
     if (-not (Test-PqObjectValue $doc)) { return $empty }
     $rawEntries = Get-PqValue $doc 'entries'
@@ -222,7 +222,7 @@ function Write-PqCrossAuditState {
 
         $payload = [ordered]@{ schemaVersion = $schemaVer; entries = $outEntries }
         $dir = Split-Path -Parent $target
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         $json = (ConvertTo-Json -InputObject $payload -Depth 12).Replace("`r`n", "`n") + "`n"
         $tmp = "$target.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content $json -Replace
@@ -343,7 +343,7 @@ function Get-PqPendingCrossAudits {
 function Get-PqCrossAuditSummary {
     param([string]$Path = '')
     $target = if ($Path) { $Path } else { Get-PqPath -Kind crossAudit }
-    $present = [IO.File]::Exists($target)
+    $present = [IO.File]::Exists($target) # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $state = if ($present) { Read-PqCrossAuditState -Path $target } else { @{ schemaVersion = '1.0'; entries = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal) } }
     $pending = [Collections.Generic.List[object]]::new()
     $skipped = [Collections.Generic.List[object]]::new()
@@ -446,7 +446,7 @@ function Test-PqCrossAuditQualifies {
         if ($PSBoundParameters.ContainsKey('AuditLines')) {
             $lines = @($AuditLines)
         }
-        elseif ($SpecPath -and [IO.File]::Exists($SpecPath)) {
+        elseif ($SpecPath -and [IO.File]::Exists($SpecPath)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $lines = @(Get-PqLastAuditSectionLines -SpecPath $SpecPath)
         }
         if ($null -ne $lines) {

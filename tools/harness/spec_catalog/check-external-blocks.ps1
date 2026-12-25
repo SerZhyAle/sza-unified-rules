@@ -43,7 +43,7 @@ if ($Id -and $AllRepos) {
 }
 
 $script:PwshExe = [Environment]::ProcessPath
-if (-not $script:PwshExe -or -not (Test-Path -LiteralPath $script:PwshExe)) { $script:PwshExe = 'pwsh' }
+if (-not $script:PwshExe -or -not (Test-SzaFileDoPath -Path $script:PwshExe)) { $script:PwshExe = 'pwsh' }
 
 function Write-EbLine([string]$Text, [string]$Color = 'Gray') {
     if (-not $Json) { Write-Host "check-external-blocks: $Text" -ForegroundColor $Color }
@@ -59,7 +59,7 @@ function Get-EbRegistry {
     $root = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza\portfolio' }
     $file = Join-Path $root 'repos.json'
     $repos = @()
-    if (Test-Path -LiteralPath $file -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $file -PathType Leaf) {
         try {
             $doc = (Get-SzaFileDoText -Path $file) | ConvertFrom-Json
             foreach ($r in @($doc.repos)) {
@@ -78,8 +78,12 @@ function Get-EbRegistry {
 if ($AllRepos) {
     $rc = 0
     $allResults = [System.Collections.Generic.List[object]]::new()
-    foreach ($r in (Get-EbRegistry)) {
-        if (-not (Test-Path -LiteralPath $r.path -PathType Container)) {
+    $ebRepos = @(Get-EbRegistry)
+    $ebPaths = [string[]]@($ebRepos | ForEach-Object { [string]$_.path })
+    $ebExists = if ($ebPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $ebPaths -PathType Container) } else { @() }
+    for ($ei = 0; $ei -lt $ebRepos.Count; $ei++) {
+        $r = $ebRepos[$ei]
+        if (-not $ebExists[$ei]) {
             Write-EbLine "$($r.key): folder missing, skipped." 'Yellow'
             continue
         }
@@ -305,7 +309,7 @@ foreach ($rec in $recordsToCheck) {
         }
 
         $specPath = if ([string](Get-ExtProp $rec 'file')) { Resolve-SpecPath -PathRef ([string]$rec.file) } else { '' }
-        if ($specPath -and (Test-Path -LiteralPath $specPath -PathType Leaf)) {
+        if ($specPath -and (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
             [void](Add-ExtBlockSpecNote -File $specPath -HeadingDate $today -SourceText $sources `
                     -StateText $states -LabelsText $labels -Reason $flatReason -PreviousNote $note)
         }

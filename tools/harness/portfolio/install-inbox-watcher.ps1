@@ -63,11 +63,11 @@ $ErrorActionPreference = 'Stop'
 
 $watchScript = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'watch-inbox.ps1'))
 $drainScript = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'drain-inbox.ps1'))
-if ($RepeatMinutes -lt 1 -or $TaskName -eq $DrainTaskName -or -not [IO.File]::Exists($drainScript)) {
+if ($RepeatMinutes -lt 1 -or $TaskName -eq $DrainTaskName -or -not [IO.File]::Exists($drainScript)) { # native-guard: runs before the library is loaded
     [Console]::Error.WriteLine('install-inbox-watcher: invalid interval or task names, or drain-inbox.ps1 is missing')
     exit 2
 }
-if (-not [IO.File]::Exists($watchScript)) {
+if (-not [IO.File]::Exists($watchScript)) { # native-guard: runs before the library is loaded
     [Console]::Error.WriteLine("install-inbox-watcher: watch-inbox.ps1 is not beside this script ($watchScript)")
     exit 1
 }

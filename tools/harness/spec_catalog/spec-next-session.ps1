@@ -119,7 +119,7 @@ if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
 
 $root = (Get-SzaProjectRoot)
 $tempDir = (Get-SzaPath 'tempDir')
-if (-not (Test-Path $tempDir)) {
+if (-not (Test-SzaFileDoPath -Path $tempDir)) {
     New-SzaFileDoDirectory -Path $tempDir -Permanent
 }
 # S1437: the round state is per SESSION, so two pickers can run at once. Before this it was one
@@ -147,11 +147,11 @@ function Import-ResumableSessionState {
         its own round, not an orphan. Newest adoptable file wins when several qualify.
         Only ever runs when this session has no state of its own, so it cannot clobber live state.
     #>
-    if (Test-Path -LiteralPath $statePath) { return $false }
+    if (Test-SzaFileDoPath -Path $statePath) { return $false }
 
-    $candidates = @()
-    if (Test-Path -LiteralPath $legacyStatePath) { $candidates += (Get-Item -LiteralPath $legacyStatePath) }
-    $candidates += @(Get-SzaFileDoChildFiles -Path $tempDir -Filter 'spec-next-session.*.json')
+    # One listing covers the legacy single file and the per-session files.
+    $candidates = @(Get-SzaFileDoChildFiles -Path $tempDir -Filter 'spec-next-session*.json' |
+            Where-Object { $_.Name -match '^spec-next-session(\..+)?\.json$' })
 
     $adoptable = @()
     foreach ($c in $candidates) {
@@ -167,6 +167,7 @@ function Import-ResumableSessionState {
     $winner = ($adoptable | Sort-Object LastWriteTime -Descending)[0]
     try {
         # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
+        # native-guard: one rename call decides the race (filedo:FILEDO-1476)
         Move-Item -LiteralPath $winner.FullName -Destination $statePath -Force
         return $true
     }
@@ -177,7 +178,7 @@ function Import-ResumableSessionState {
 }
 
 function Read-State {
-    if (-not (Test-Path $statePath)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $statePath)) { return $null }
     try {
         $raw = Get-SzaFileDoText -Path $statePath
         if (-not $raw -or $raw.Trim() -eq '') { return $null }
@@ -197,12 +198,12 @@ function Write-State($state) {
 function Get-SessionTranscript([string]$SessionId) {
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
     $projectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
-    if (-not [System.IO.Directory]::Exists($projectsRoot)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $projectsRoot -PathType Container -DotNet)) { return $null }
     $fileName = "$SessionId.jsonl"
     try {
         foreach ($dir in (Get-SzaFileDoChildDirectories -Path $projectsRoot -IncludeHidden)) {
             $candidate = [System.IO.Path]::Combine($dir, $fileName)
-            if ([System.IO.File]::Exists($candidate)) { return [System.IO.FileInfo]::new($candidate) }
+            if ([System.IO.File]::Exists($candidate)) { return [System.IO.FileInfo]::new($candidate) } # native-guard: loop site, a wrapper call costs about 21 ms per pass
         }
     } catch { }
     return $null
@@ -304,16 +305,20 @@ function Get-ContextCheck([int]$ThresholdOverride, [bool]$ThresholdExplicit) {
         return [PSCustomObject]@{ ok = $false; reason = "no transcript file for session $sessionId" }
     }
     $tokens = $null
-    foreach ($line in [System.IO.File]::ReadLines($transcript.FullName)) {
-        try {
-            $obj = $line | ConvertFrom-Json -ErrorAction Stop
+    # The newest record is near the end: the tail first, the whole transcript only when the tail has none.
+    foreach ($tail in 200, 0) {
+        foreach ($line in Get-SzaFileDoTextLines -Path $transcript.FullName -Tail $tail) {
+            try {
+                $obj = $line | ConvertFrom-Json -ErrorAction Stop
+            }
+            catch {
+                continue
+            }
+            if ($obj.type -eq 'assistant' -and $null -ne $obj.message.usage.cache_read_input_tokens) {
+                $tokens = [int64]$obj.message.usage.cache_read_input_tokens
+            }
         }
-        catch {
-            continue
-        }
-        if ($obj.type -eq 'assistant' -and $null -ne $obj.message.usage.cache_read_input_tokens) {
-            $tokens = [int64]$obj.message.usage.cache_read_input_tokens
-        }
+        if ($null -ne $tokens) { break }
     }
     if ($null -eq $tokens) {
         return [PSCustomObject]@{ ok = $false; reason = 'no assistant usage record yet - session just started' }
@@ -481,7 +486,7 @@ switch ($Verb) {
             Write-Error "spec-next-session: no session state - run -Verb Init first" -ErrorAction Continue
             exit 1
         }
-        $pwshExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
+        $pwshExe = if (Test-SzaFileDoPath -Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
             "$env:ProgramFiles\PowerShell\7\pwsh.exe"
         }
         else {

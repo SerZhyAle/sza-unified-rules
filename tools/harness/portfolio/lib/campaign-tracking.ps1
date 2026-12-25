@@ -74,10 +74,10 @@ function Write-CampaignTable([string] $Path, $Rows, [switch] $Create, [string] $
             $pattern = [regex]::new('(?m)^## Campaign checklist\r?\n(?:\r?\n)?(?:\|[^\r\n]*(?:\r?\n|\z))+')
             $updated = $pattern.Replace($body, [Text.RegularExpressions.MatchEvaluator]{ param($match) $table + $eol }, 1)
         }
-        if ($read.HasBom) { [IO.File]::WriteAllText($temporary, $updated, $encoding) }
+        if ($read.HasBom) { Set-SzaFileDoText -Path $temporary -Content $updated -Bom -Replace }
         else { Set-SzaFileDoText -Path $temporary -Content $updated -Replace }
         if ((Get-SzaFileDoText -Path $Path -PreserveEol) -cne $body) { throw 'The spec changed while checks ran. Retry the check.' }
-        [IO.File]::Move($temporary, $Path, $true)
+        Move-SzaFileDoReplace -Source $temporary -Destination $Path
     }
     finally {
         try { Remove-SzaFileDoItem -Path $temporary -Permanent -NoUndo -IgnoreErrors }

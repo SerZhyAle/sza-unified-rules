@@ -95,7 +95,7 @@ if ($verbs -cnotcontains $Verb) { Stop-Rl 2 "unknown verb '$Verb' (one of: $($ve
 # ---- where ----
 
 if ($RepoRoot) {
-    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) { Stop-Rl 2 "-RepoRoot '$RepoRoot' is not a directory" }
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) { Stop-Rl 2 "-RepoRoot '$RepoRoot' is not a directory" }
     $root = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
     $dir = Resolve-RlDirForRepo $root
 } else {
@@ -139,15 +139,17 @@ function ConvertTo-RlPublicState($S) {
 
 function Get-RlStampChannels {
     $stampPath = Join-Path $root '.sza-canon.json'
-    if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $stampPath -PathType Leaf)) { return @() }
     try { $s = ConvertFrom-RlJson (Get-SzaFileDoText -Path $stampPath) } catch { return @() }
     return [string[]]@(@(Get-RlProp $s 'channels') | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
 }
 
 function Find-RlWingetId {
-    foreach ($folder in 'winget', 'publishing/winget', 'packaging/winget') {
-        $p = Join-Path $root $folder
-        if (-not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+    $folders = @('winget', 'publishing/winget', 'packaging/winget' | ForEach-Object { Join-Path $root $_ })
+    $present = @(Test-SzaFileDoPaths -Path $folders -PathType Container)
+    for ($i = 0; $i -lt $folders.Count; $i++) {
+        $p = $folders[$i]
+        if (-not $present[$i]) { continue }
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $p -Filter '*.yaml' -Recurse | Select-Object -First 40)) {
             $m = Select-String -LiteralPath $f.FullName -Pattern '^\s*PackageIdentifier:\s*([\w.\-]+)' | Select-Object -First 1
             if ($m) { return $m.Matches[0].Groups[1].Value }
@@ -158,7 +160,7 @@ function Find-RlWingetId {
 
 if ($Verb -ceq 'init') {
     $files = Get-RlFiles $dir
-    if (Test-Path -LiteralPath $files.Channels -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $files.Channels -PathType Leaf) {
         Write-Output "release-ledger: $relDir/channels.json exists and is left as it is"
         exit 0
     }
@@ -194,7 +196,7 @@ if ($Verb -ceq 'init') {
     }
     if ($DryRun) { $doc | ConvertTo-Json -Depth 10; exit 0 }
     try {
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if (-not (Test-SzaFileDoPath -Path $dir -PathType Container)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         Write-RlText -Path $files.Channels -Text (($doc | ConvertTo-Json -Depth 10) + "`n")
     } catch { Stop-Rl 1 "channels.json was not written: $($_.Exception.Message)" }
     Write-RlRenderOrStop
@@ -218,7 +220,7 @@ if ($Verb -ceq 'build') {
     if ($Artifact) {
         $full = if ([IO.Path]::IsPathRooted($Artifact)) { $Artifact } else { Join-Path $root $Artifact }
         $build.artifact = ConvertTo-RlRepoPath -RepoRoot $root -Path $Artifact
-        if (Test-Path -LiteralPath $full -PathType Leaf) { $build.sha256 = Get-SzaFileDoSha256 -Path $full }
+        if (Test-SzaFileDoPath -Path $full -PathType Leaf) { $build.sha256 = Get-SzaFileDoSha256 -Path $full }
     }
     if ($Note) { $build.note = $Note }
     try { Set-RlBuild -Dir $dir -Build $build } catch { Stop-Rl 1 "builds.json was not written: $($_.Exception.Message)" }

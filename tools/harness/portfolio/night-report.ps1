@@ -83,14 +83,14 @@ function Get-ErrorLines([string]$Path) {
 function Get-CheckTicket([string]$Root, [string]$Name) {
     $specs = 'PLAN'
     $profilePath = Join-Path $Root '.sza-profile.json'
-    if ([IO.File]::Exists($profilePath)) {
+    if (Test-SzaFileDoPath -Path $profilePath -PathType Leaf -DotNet) {
         $declared = (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profilePath)).paths.specsDir
         if ($declared) { $specs = [string]$declared }
     }
     $pattern = '^' + [regex]::Escape($Name) + '(-\d+)?$'
     foreach ($file in 'spec-catalog-archive.jsonl', 'spec-catalog.jsonl') {
         $path = Join-Path $Root $specs $file
-        if (-not [IO.File]::Exists($path)) { continue }
+        if (-not [IO.File]::Exists($path)) { continue } # native-guard: per-item loop, the wrapper costs about 21 ms per call
         foreach ($line in (Get-SzaFileDoTextLines -Path $path)) {
             if (-not $line.Contains($Name)) { continue }
             $row = ConvertFrom-Json -InputObject $line
@@ -132,7 +132,7 @@ $failures = @()
 if ($Verdict -ceq 'red') {
     if (-not $Check -or $Check -cnotmatch '^[a-z0-9][a-z0-9_-]*$') { Stop-Report 2 'a red verdict needs -Check <kebab-case name>' }
     $source = if ($FailureFile) { $FailureFile } else { $LogFile }
-    if (-not $source -or -not [IO.File]::Exists($source)) { Stop-Report 2 'a red verdict needs an existing -FailureFile or -LogFile' }
+    if (-not $source -or -not (Test-SzaFileDoPath -Path $source -PathType Leaf -DotNet)) { Stop-Report 2 'a red verdict needs an existing -FailureFile or -LogFile' }
     $failures = @(if ($FailureFile) { Get-SzaFileDoTextLines -Path $FailureFile | ForEach-Object Trim | Where-Object { $_ } | Sort-Object -CaseSensitive -Unique }
         else { Get-ErrorLines $LogFile })
     if (-not $failures.Count) { Stop-Report 2 "no failing item in $source" }
@@ -140,7 +140,7 @@ if ($Verdict -ceq 'red') {
         $repos = (Find-PqRegisteredRepo -ProjectRoot $PSScriptRoot).registry.repos
         $ProjectRoot = [string](@($repos | Where-Object { [string]$_.key -ceq $Project }) | Select-Object -First 1).path
     }
-    if (-not $ProjectRoot -or -not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) { Stop-Report 2 "no project folder for '$Project'" }
+    if (-not $ProjectRoot -or -not (Test-SzaFileDoPath -Path $ProjectRoot -PathType Container)) { Stop-Report 2 "no project folder for '$Project'" }
 }
 
 # The verdict is stored before any ticket work, so a failed filing still shows the red night.
@@ -170,7 +170,7 @@ if ($open) {
     $gone = @($before | Where-Object { $_ -cnotin $failures })
     if ($new.Count -or $gone.Count) {
         $spec = Join-Path $ProjectRoot ([string]$open.file)
-        if (-not [IO.File]::Exists($spec)) { Stop-Report 1 "$ticket is open but its spec file is missing: $spec" }
+        if (-not (Test-SzaFileDoPath -Path $spec -PathType Leaf -DotNet)) { Stop-Report 1 "$ticket is open but its spec file is missing: $spec" }
         Add-TicketNote $spec (@("### Night run ${at}: the failing list changed", '', "New: $($new.Count), gone: $($gone.Count). Failing now ($($failures.Count)):", '', $fence) + $failures + @($fence))
         $said = "$ticket updated"
     }

@@ -184,7 +184,7 @@ if (-not $SkipFuncLog -and $FuncOp -ne '') {
 }
 
 $root = (Get-SzaProjectRoot)
-$pwshExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
+$pwshExe = if (Test-SzaFileDoPath -Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
     "$env:ProgramFiles\PowerShell\7\pwsh.exe"
 } else {
     'pwsh'
@@ -331,7 +331,7 @@ if (-not $SkipCatalogSync) {
         }
         $hookLeaf = Split-Path $hookScript -Leaf
         Step "post-close $hookLeaf" {
-            if (-not (Test-Path -LiteralPath $hookPath)) { throw "hook script not found: $hookPath" }
+            if (-not (Test-SzaFileDoPath -Path $hookPath)) { throw "hook script not found: $hookPath" }
             & $pwshExe -NoProfile -File $hookPath @hookArgs | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "$hookLeaf exited $LASTEXITCODE" }
         }

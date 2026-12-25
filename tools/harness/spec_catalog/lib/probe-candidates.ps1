@@ -26,7 +26,8 @@ function Select-SzaProbeCandidateFile {
         [switch] $IgnoreCase
     )
     if ($Files.Count -eq 0) { return @() }
-    $roots = @($SourceRoots | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { ConvertTo-SzaFileDoFullPath $_ })
+    $rootFlags = if ($SourceRoots.Count -gt 0) { @(Test-SzaFileDoPaths -Path $SourceRoots) } else { @() }
+    $roots = @(for ($ri = 0; $ri -lt $SourceRoots.Count; $ri++) { if ($rootFlags[$ri]) { ConvertTo-SzaFileDoFullPath $SourceRoots[$ri] } })
     if ($roots.Count -eq 0 -or -not (Test-SzaFileDoCliOperation 'find-text')) { return $Files }
 
     $argsList = [System.Collections.Generic.List[string]]::new()

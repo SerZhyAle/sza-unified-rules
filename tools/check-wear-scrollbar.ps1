@@ -92,7 +92,7 @@ function Find-CandidateModuleDirs {
         [AllowEmptyCollection()][System.Collections.Generic.List[string]]$Result
     )
     $srcPath = Join-Path $Dir 'src'
-    if (Test-Path -LiteralPath $srcPath -PathType Container) {
+    if (Test-SzaFileDoPath -Path $srcPath -PathType Container) {
         $Result.Add($Dir)
         return
     }
@@ -108,7 +108,7 @@ function Get-StoreSourceSets {
     param([Parameter(Mandatory)][string]$ModuleDir)
     $srcDir = Join-Path $ModuleDir 'src'
     $list = [System.Collections.Generic.List[string]]::new()
-    if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
+    if (-not (Test-SzaFileDoPath -Path $srcDir -PathType Container)) { return $list }
     $dirs = @(Get-SzaFileDoChildDirectories -Path $srcDir -IncludeHidden | Sort-Object {
         $n = [System.IO.Path]::GetFileName($_)
         if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
@@ -124,9 +124,11 @@ function Get-StoreSourceSets {
 function Test-WatchModule {
     param([AllowEmptyCollection()][string[]]$SourceSets)
     $hasWatchFeature = $false
-    foreach ($ss in $SourceSets) {
-        $mp = Join-Path $ss 'AndroidManifest.xml'
-        if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
+    $manifests = @(foreach ($ss in $SourceSets) { Join-Path $ss 'AndroidManifest.xml' })
+    $manifestIsFile = @(Test-SzaFileDoPaths -Path $manifests -PathType Leaf)
+    for ($i = 0; $i -lt $manifests.Count; $i++) {
+        $mp = $manifests[$i]
+        if (-not $manifestIsFile[$i]) { continue }
         try {
             [xml]$doc = Get-SzaFileDoText -Path $mp -PreserveEol
         }
@@ -270,8 +272,12 @@ function Test-WearModuleScrollbar {
     $ktEntries = [System.Collections.Generic.List[object]]::new()
     $xmlFiles = [System.Collections.Generic.List[string]]::new()
 
-    foreach ($ss in $SourceSets) {
-        if (Test-Path -LiteralPath $ss -PathType Container) {
+    $setList = @($SourceSets)
+    $setIsDir = @(Test-SzaFileDoPaths -Path $setList -PathType Container)
+    $resIsDir = @(Test-SzaFileDoPaths -Path @($setList | ForEach-Object { Join-Path $_ 'res' }) -PathType Container)
+    for ($si = 0; $si -lt $setList.Count; $si++) {
+        $ss = $setList[$si]
+        if ($setIsDir[$si]) {
             foreach ($kf in (@(Get-SzaFileDoChildFiles -Path $ss -Filter '*.kt' -Recurse -IncludeHidden | ForEach-Object FullName) | Sort-Object)) {
                 $raw = Get-SzaFileDoText -Path $kf -PreserveEol
                 $clean = Remove-KotlinCommentsAndStrings -Text $raw
@@ -293,7 +299,7 @@ function Test-WearModuleScrollbar {
         }
 
         $resDir = Join-Path $ss 'res'
-        if (Test-Path -LiteralPath $resDir -PathType Container) {
+        if ($resIsDir[$si]) {
             foreach ($sub in (@(Get-SzaFileDoChildDirectories -Path $resDir -Filter 'layout*' -IncludeHidden) | Sort-Object)) {
                 foreach ($xf in (@(Get-SzaFileDoChildFiles -Path $sub -Filter '*.xml' -IncludeHidden | ForEach-Object FullName) | Sort-Object)) {
                     $xmlFiles.Add($xf)
@@ -444,7 +450,7 @@ function Test-WearModuleScrollbar {
 
 try {
     $resolvedRoot = if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
-        if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+        if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
             throw "RepoRoot not found: $RepoRoot"
         }
         (Resolve-SzaFileDoRealPath -Path $RepoRoot)

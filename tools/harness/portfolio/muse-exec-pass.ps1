@@ -55,9 +55,9 @@ function Find-Muse {
     if ($Exe) { return $Exe }
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\muse'
     $state = Join-Path $dir '.muse-version'
-    if (Test-Path -LiteralPath $state) {
+    if (Test-SzaFileDoPath -Path $state) {
         $bin = Join-Path $dir "muse-bin-$((Get-SzaFileDoText -Path $state).Trim()).exe"
-        if (Test-Path -LiteralPath $bin) { return $bin }
+        if (Test-SzaFileDoPath -Path $bin) { return $bin }
     }
     throw 'Muse Code not found: irm https://dev.meta.ai/install.ps1 | iex'
 }

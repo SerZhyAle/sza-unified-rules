@@ -94,7 +94,7 @@ function Get-DeviceLeaseProject {
 }
 
 function Read-DeviceLease([string]$Path) {
-    try { return (Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json) }
+    try { return (Get-SzaFileDoText -Path $Path | ConvertFrom-Json) }
     catch { return $null }
 }
 
@@ -166,7 +166,7 @@ function Remove-DeviceLeasesForSession([string]$SessionId) {
     $released = [Collections.Generic.List[string]]::new()
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return @() }
     $dir = Get-DeviceLeaseDir
-    if (-not [IO.Directory]::Exists($dir)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { return @() }
     foreach ($file in (Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease) { continue }
@@ -182,7 +182,7 @@ function Remove-DeviceLeasesForSession([string]$SessionId) {
 # so a tool that would contact the target, even read-only, asks this first. Returns the lease, or $null.
 function Get-DeviceOwnerHold([string]$Id) {
     $path = Get-DeviceLeasePath $Id
-    if (-not [IO.File]::Exists($path)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return $null }
     $lease = Read-DeviceLease $path
     if ($null -eq $lease -or [string]$lease.sessionId -ne 'owner-hold') { return $null }
     return $lease
@@ -194,7 +194,7 @@ function Get-DeviceOwnerHold([string]$Id) {
 function Invoke-DeviceLeaseSweep {
     $dir = Get-DeviceLeaseDir
     $removed = [Collections.Generic.List[string]]::new()
-    if (-not [IO.Directory]::Exists($dir)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { return @() }
     $timings = Get-AgentLockTimings -Name Device
     foreach ($file in (Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
@@ -230,7 +230,7 @@ function Get-DeviceLeases([string]$Holder = '') {
     $Holder = Resolve-DeviceLeaseHolder $Holder
     $dir = Get-DeviceLeaseDir
     $out = [Collections.Generic.List[object]]::new()
-    if (-not [IO.Directory]::Exists($dir)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { return @() }
     $timings = Get-AgentLockTimings -Name Device
     foreach ($file in (Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
@@ -271,27 +271,24 @@ function Write-DeviceLeaseFile([string]$Path, [string]$Id, [string]$SessionId, [
         lastSeenAt     = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         transcriptPath = (Get-AgentSessionTranscriptPath -SessionId $SessionId)
     }
-    $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($payload | ConvertTo-Json -Depth 4 -Compress))
-    # CreateNew makes "does it exist" and "create it" one filesystem call: two sessions racing for one target cannot both
-    # win, and the IOException is the loser, not a fault.
-    $stream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    # Create-new makes "does it exist" and "create it" one call: two sessions racing for one target cannot both win, and
+    # the IOException is the loser, not a fault.
+    if (-not (New-SzaFileDoTextFile -Path $Path -Content ($payload | ConvertTo-Json -Depth 4 -Compress))) {
+        throw [IO.IOException]::new("The lease file '$Path' already exists.")
+    }
 }
 
 # Every verb a session runs refreshes the leases its holder owns, so a holder that is plainly active is never judged
 # gone. Write-then-rename, best effort: a missed refresh costs a delay, never a stuck target.
 function Update-DeviceLeaseHeartbeat([string]$SessionId, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
-    if (-not [IO.Directory]::Exists($dir)) { return }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { return }
     foreach ($file in (Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease -or -not (Test-DeviceLeaseOwner $lease $SessionId $Holder)) { continue }
         try {
             $lease | Add-Member -NotePropertyName 'lastSeenAt' -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
-            $staging = "$($file.FullName).tmp-$PID"
-            Set-Content -LiteralPath $staging -Value ($lease | ConvertTo-Json -Depth 4 -Compress) -Encoding utf8NoBOM -ErrorAction Stop
-            # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-            Move-Item -LiteralPath $staging -Destination $file.FullName -Force -ErrorAction Stop
+            Set-SzaFileDoTextAtomic -Path $file.FullName -Content ($lease | ConvertTo-Json -Depth 4 -Compress)
         }
         catch { }
     }
@@ -300,9 +297,9 @@ function Update-DeviceLeaseHeartbeat([string]$SessionId, [string]$Holder = '') {
 # One key: claimed, already-mine, or lost (with the holder's record).
 function Request-DeviceLease([string]$Id, [string]$SessionId, [string]$Reason, [string]$Project, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
-    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { $null = [IO.Directory]::CreateDirectory($dir) }
     $path = Get-DeviceLeasePath $Id
-    if ([IO.File]::Exists($path)) {
+    if (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet) {
         $existing = Read-DeviceLease $path
         if ($null -ne $existing -and (Test-DeviceLeaseOwner $existing $SessionId $Holder)) { return @{ state = 'already-mine'; id = $Id; holder = $existing } }
     }
@@ -338,11 +335,11 @@ function Resolve-DeviceLeaseNodeKeys([string]$NodeMap, [string[]]$Node) {
     if ([string]::IsNullOrWhiteSpace($NodeMap)) {
         return @{ ok = $false; ids = @(); outcome = 'no-node-map'; message = 'device-lease: -NodeMap is required when -Node is used.' }
     }
-    if (-not [IO.File]::Exists($NodeMap)) {
+    if (-not (Test-SzaFileDoPath -Path $NodeMap -PathType Leaf -DotNet)) {
         return @{ ok = $false; ids = @(); outcome = 'bad-node-map'; message = "device-lease: node map not found: $NodeMap" }
     }
     try {
-        $raw = Get-Content -LiteralPath $NodeMap -Raw -ErrorAction Stop
+        $raw = Get-SzaFileDoText -Path $NodeMap
         $map = $raw | ConvertFrom-Json -Depth 16
     }
     catch {
@@ -507,6 +504,7 @@ function Invoke-DeviceLease {
             $siblingLabels = [Collections.Generic.List[string]]::new()
             foreach ($key in $ids) {
                 $path = Get-DeviceLeasePath $key
+                # native-guard: per-key Release loop (~20 ms/call vs <0.01 ms native)
                 if (-not [IO.File]::Exists($path)) { $absent.Add($key); continue }
                 $lease = Read-DeviceLease $path
                 $liveness = if ($null -ne $lease) { Get-DeviceLeaseLiveness $lease $timings.SessionStaleMinutes } else { 'foreign-stale' }

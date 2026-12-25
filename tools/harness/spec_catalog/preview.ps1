@@ -103,7 +103,7 @@ if (-not $rec) {
 }
 
 $specPath = Join-Path $root $rec.file
-if (-not (Test-Path -LiteralPath $specPath)) {
+if (-not (Test-SzaFileDoPath -Path $specPath)) {
     Write-Error "Spec file not found on disk: $($rec.file)" -ErrorAction Continue
     exit 2
 }

@@ -30,9 +30,9 @@ function Get-PqTranscriptDir([string]$RepoPath) {
     $profileDir = $env:USERPROFILE
     if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
     $base = Join-Path (Join-Path $profileDir '.claude') 'projects'
-    if (-not [IO.Directory]::Exists($base)) { return $null }
+    if (-not [IO.Directory]::Exists($base)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $dir = Join-Path $base ([regex]::Replace([string]$RepoPath, '[^A-Za-z0-9]', '-'))
-    if ([IO.Directory]::Exists($dir)) { return $dir }
+    if ([IO.Directory]::Exists($dir)) { return $dir } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     return $null
 }
 
@@ -40,9 +40,9 @@ function Get-PqAgyOccupancyDir([string]$RepoPath) {
     $profileDir = $env:USERPROFILE
     if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
     $base = Join-Path (Join-Path $profileDir '.gemini') 'sza-occupancy'
-    if (-not [IO.Directory]::Exists($base)) { return $null }
+    if (-not [IO.Directory]::Exists($base)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $dir = Join-Path $base ([regex]::Replace([string]$RepoPath, '[^A-Za-z0-9]', '-').ToLowerInvariant())
-    if ([IO.Directory]::Exists($dir)) { return $dir }
+    if ([IO.Directory]::Exists($dir)) { return $dir } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     return $null
 }
 
@@ -52,8 +52,8 @@ function Get-PqPassSessions {
     $set = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     try {
         $path = Get-PqPassSessionsPath
-        if ([IO.File]::Exists($path)) {
-            $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -DateKind String
+        if ([IO.File]::Exists($path)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -DateKind String
             foreach ($item in @($doc)) {
                 if ($null -eq $item) { continue }
                 foreach ($id in ([string]$item -split '\s+')) {
@@ -76,8 +76,8 @@ function Add-PqPassSessions([string[]]$Ids) {
             New-SzaFileDoDirectory -Path $dir -Permanent
             $all = [Collections.Generic.List[string]]::new()
             try {
-                if ([IO.File]::Exists($path)) {
-                    $existing = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -DateKind String
+                if ([IO.File]::Exists($path)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                    $existing = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -DateKind String
                     foreach ($item in @($existing)) {
                         if ($null -eq $item) { continue }
                         foreach ($id in ([string]$item -split '\s+')) {
@@ -94,8 +94,8 @@ function Add-PqPassSessions([string[]]$Ids) {
             }
             $keep = if ($all.Count -gt 200) { $all.GetRange($all.Count - 200, 200) } else { $all }
             $tmp = "$path.$PID.tmp"
-            [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject @($keep) -Compress), [Text.UTF8Encoding]::new($false))
-            [IO.File]::Move($tmp, $path, $true)
+            Set-SzaFileDoText -Path $tmp -Content (ConvertTo-Json -InputObject @($keep) -Compress) -Replace
+            Move-SzaFileDoReplace -Source $tmp -Destination $path
         }
     }
     catch { }
@@ -111,18 +111,10 @@ function Test-PqLeaseIsPass($Lease, $PassSessions) {
 
 function Test-PqTranscriptIsRobot([string]$FilePath) {
     try {
-        if (-not [IO.File]::Exists($FilePath)) { return $false }
-        $fs = [IO.File]::Open($FilePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-        try {
-            $buf = [byte[]]::new(1024)
-            $read = $fs.Read($buf, 0, 1024)
-            if ($read -le 0) { return $false }
-            $snippet = [Text.Encoding]::UTF8.GetString($buf, 0, $read)
-            return ($snippet.Contains('an unattended queue pass'))
-        }
-        finally {
-            $fs.Dispose()
-        }
+        if (-not [IO.File]::Exists($FilePath)) { return $false } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+        $buf = Read-SzaFileDoBytes -Path $FilePath -MaxBytes 1024
+        if ($buf.Length -le 0) { return $false }
+        return ([Text.Encoding]::UTF8.GetString($buf).Contains('an unattended queue pass'))
     }
     catch {
         return $false
@@ -137,9 +129,9 @@ function Get-PqRepoLocksDir([string]$RepoPath) {
         if ($d) { $rel = $d }
     }
     $profileFile = Join-Path $RepoPath '.sza-profile.json'
-    if ([IO.File]::Exists($profileFile)) {
+    if ([IO.File]::Exists($profileFile)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         try {
-            $p = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($profileFile)) -DateKind String
+            $p = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String
             $v = $p.paths.locksDir
             if ($v -is [string] -and $v) { $rel = $v }
         }
@@ -178,8 +170,8 @@ function Get-PqRepoPassIntervals([string]$RepoKey) {
     if (-not $root) { return @{ intervals = $intervals; runners = $runners } }
     try {
         $lf = Join-Path (Join-Path $root 'run') "repo-$RepoKey.lock"
-        if ([IO.File]::Exists($lf)) {
-            $st = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($lf)) -DateKind String
+        if ([IO.File]::Exists($lf)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $st = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $lf) -DateKind String
             $passPid = [int](Get-PqValue $st 'passPid' 0)
             $since = [string](Get-PqValue $st 'passStartedAt' '')
             if ($passPid -gt 0 -and $since) {
@@ -205,8 +197,8 @@ function Get-PqRepoPassIntervals([string]$RepoKey) {
     catch { }
     try {
         $runs = Join-Path $root 'runs.jsonl'
-        if ([IO.File]::Exists($runs)) {
-            $fs = [IO.FileStream]::new($runs, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        if ([IO.File]::Exists($runs)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $fs = [IO.FileStream]::new($runs, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
             try {
                 $take = [long][Math]::Min($fs.Length, 524288)
                 $null = $fs.Seek(-$take, [IO.SeekOrigin]::End)
@@ -266,7 +258,7 @@ function Test-PqLockIsPass([DateTime]$AcquiredUtc, [int]$ProcessId, [bool]$Alive
 function Get-PqRepoLockOccupancy([string]$RepoPath, [string]$RepoKey, [int]$Minutes, [bool]$Concurrent, [string]$TicketId) {
     if ($Concurrent -and -not $TicketId) { return $null }
     $dir = Get-PqRepoLocksDir $RepoPath
-    if (-not [IO.Directory]::Exists($dir)) { return $null }
+    if (-not [IO.Directory]::Exists($dir)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $files = @()
     try { $files = @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.LOCK' -IncludeHidden | ForEach-Object { $_.FullName }) } catch { return $null }
     if ($files.Count -eq 0) { return $null }
@@ -274,7 +266,7 @@ function Get-PqRepoLockOccupancy([string]$RepoPath, [string]$RepoKey, [int]$Minu
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     foreach ($f in $files) {
         $raw = $null
-        try { $raw = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($f)) -DateKind String } catch { continue }
+        try { $raw = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $f) -DateKind String } catch { continue }
         if ($null -eq $raw -or $raw -isnot [Management.Automation.PSCustomObject]) { continue }
         if ($null -eq $raw.acquiredAt -or $null -eq $raw.lockType) { continue }
         $acq = 0L
@@ -350,14 +342,14 @@ function Get-PqRepoOccupancy {
                 if ($own.Contains($sid)) { continue }
                 $txFile = $null
                 try {
-                    $meta = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($pf)) -DateKind String
+                    $meta = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $pf) -DateKind String
                     $txFile = [string]$meta.transcript
                 }
                 catch { continue }
-                $targetFile = if ($txFile -and [IO.File]::Exists($txFile)) { $txFile } else { $pf }
-                $t = [IO.File]::GetLastWriteTimeUtc($targetFile)
+                $targetFile = if ($txFile -and [IO.File]::Exists($txFile)) { $txFile } else { $pf } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                $t = Get-SzaFileDoLastWriteTimeUtc $targetFile
                 if ($t -lt $cutoff) { continue }
-                if ($txFile -and [IO.File]::Exists($txFile) -and (Test-PqTranscriptIsRobot $txFile)) { continue }
+                if ($txFile -and [IO.File]::Exists($txFile) -and (Test-PqTranscriptIsRobot $txFile)) { continue } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 if ($null -eq $agyNewest -or $t -gt $agyNewest) { $agyNewest = $t; $agyNewestId = "agy:$sid" }
             }
         }

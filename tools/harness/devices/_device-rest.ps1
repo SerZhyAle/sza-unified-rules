@@ -57,9 +57,9 @@ try {
 catch { Set-Content -LiteralPath '$quoted' -Value "`$_" }
 "@
     try {
-        [IO.File]::WriteAllText("$base.ps1", $body, [Text.UTF8Encoding]::new($true))
+        Set-SzaFileDoText -Path "$base.ps1" -Content $body -Replace -Bom
         Start-Process -FilePath pwsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "`"$base.ps1`""
-        if (Test-Path -LiteralPath "$base.txt") { return (Get-SzaFileDoText -Path "$base.txt").Trim() }
+        if (Test-SzaFileDoPath -Path "$base.txt") { return (Get-SzaFileDoText -Path "$base.txt").Trim() }
         return 'no answer'
     }
     catch { return "no administrator rights: $($_.Exception.Message)" }
@@ -71,7 +71,7 @@ catch { Set-Content -LiteralPath '$quoted' -Value "`$_" }
 
 function Get-DeviceRestStages {
     $path = if ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
-    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $path)) { return @() }
     try { $raw = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json } catch { return @() }
     $entries = if ($raw -isnot [array] -and $raw.PSObject.Properties['stages']) { @($raw.stages) } else { @($raw) }
     return @($entries | Where-Object { $_ -and $_.PSObject.Properties['vm'] -and $_.vm -and $_.PSObject.Properties['leaseKey'] } |

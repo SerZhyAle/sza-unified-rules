@@ -26,11 +26,11 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
 $skill = Join-Path $PluginRoot 'skills/spec-to-audit/SKILL.md'
-if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container) -or -not (Test-Path -LiteralPath $skill -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container) -or -not (Test-SzaFileDoPath -Path $skill -PathType Leaf)) {
     Write-Host "measure-regulation-cost: COULD NOT VERIFY (no folder '$RepoRoot' or no lifecycle skill under '$PluginRoot')"; exit 2
 }
 $RepoRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot).TrimEnd('\', '/')
-function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-SzaFileDoText -Path $Path -PreserveEol } else { '' } }
+function Read-Text([string]$Path) { if (Test-SzaFileDoPath -Path $Path -PathType Leaf) { Get-SzaFileDoText -Path $Path -PreserveEol } else { '' } }
 function Get-LinkTarget([string]$Path) {
     $res = Invoke-SzaFileDoJson -Operation 'info' -Arguments @((ConvertTo-SzaFileDoFullPath $Path), 'info') -AllowExitCodes @(0, 11) -Step 'info-link-target'
     if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0 -and $res.Json -and $res.Json.data) {
@@ -46,9 +46,14 @@ function Get-LinkTarget([string]$Path) {
 }
 function Read-SharedLines([string]$Path) {
     # FileShare ReadWrite, read whole and closed at once: live workers append to the run log and do not retry.
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    $stream = [IO.File]::Open((Resolve-SzaFileDoRealPath -Path $Path), 'Open', 'Read', 'ReadWrite')
-    try { return ([IO.StreamReader]::new($stream).ReadToEnd() -split "`r?`n") } finally { $stream.Dispose() }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return @() }
+    $real = Resolve-SzaFileDoRealPath -Path $Path
+    $length = [IO.FileInfo]::new($real).Length
+    $text = Read-SzaFileDoTailText -Path $real -Start 0 -Length $length
+    if ($null -ne $text) { return ($text -split "`r?`n") }
+    # native-guard: fallback when FileDO cannot answer
+    $stream = [IO.File]::Open($real, 'Open', 'Read', 'ReadWrite')
+    try { return ([IO.StreamReader]::new($stream).ReadToEnd() -split "`r?`n") } finally { $stream.Dispose() } # native-guard: same fallback
 }
 function Get-Median($Values) { $s = @($Values | Sort-Object); if ($s.Count -eq 0) { return 0 }; return $s[[int][Math]::Floor(($s.Count - 1) / 2)] }
 function Write-Row([string]$Item, [string]$Who, [int]$Chars) {
@@ -63,13 +68,13 @@ function Write-Group([string]$Name, $Values, [long]$All) {
 $prompt = if ((Read-Text (Join-Path $PluginRoot 'tools/harness/_profile.ps1')) -match "(?m)^\s*promptTemplate\s*=\s*'((?:[^']|'')*)'") { $Matches[1].Replace("''", "'") } else { '' }
 $header = if ((Read-Text (Join-Path $PluginRoot 'hooks/session-start.ps1')) -match '(?s)\$header = @"\r?\n(.*?)\r?\n"@') { $Matches[1] } else { '' }
 $invariantsPath = Join-Path $PluginRoot 'rules/INVARIANTS.md'
-if (-not (Test-Path -LiteralPath $invariantsPath -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $invariantsPath -PathType Leaf)) {
     $target = Get-LinkTarget $PSScriptRoot
     if ($target) {
         $invariantsPath = Join-Path (Split-Path $target -Parent) 'rules/INVARIANTS.md'
     }
 }
-$inject = if (Test-Path -LiteralPath (Join-Path $RepoRoot '.sza-canon.json')) { $header.Length + (Read-Text $invariantsPath).Length } else { 0 }
+$inject = if (Test-SzaFileDoPath -Path (Join-Path $RepoRoot '.sza-canon.json')) { $header.Length + (Read-Text $invariantsPath).Length } else { 0 }
 $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
 $listing = 0
 foreach ($s in (Get-SzaFileDoChildDirectories -Path (Join-Path $PluginRoot 'skills'))) {
@@ -80,7 +85,7 @@ $skillText = Read-Text $skill
 $rulesDir = Join-Path $RepoRoot '.claude/rules'
 $unscopedRuleCount = 0; $unscopedRuleChars = 0
 $scopedRuleCount = 0; $scopedRuleChars = 0
-if (Test-Path -LiteralPath $rulesDir -PathType Container) {
+if (Test-SzaFileDoPath -Path $rulesDir -PathType Container) {
     foreach ($rf in (Get-SzaFileDoChildFiles -Path $rulesDir -Filter '*.md' -Recurse | Sort-Object FullName)) {
         $rt = Read-Text $rf.FullName
         # The key counts only inside the first frontmatter block: no line starting with --- before it.
@@ -97,7 +102,7 @@ if (Test-Path -LiteralPath $rulesDir -PathType Container) {
 $memoryRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
 $typeIndexChars = 0
 $stampPath = Join-Path $RepoRoot '.sza-canon.json'
-if ((Test-Path -LiteralPath $stampPath -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $memoryRoot 'types') -PathType Container)) {
+if ((Test-SzaFileDoPath -Path $stampPath -PathType Leaf) -and (Test-SzaFileDoPath -Path (Join-Path $memoryRoot 'types') -PathType Container)) {
     try {
         $stamp = Read-Text $stampPath | ConvertFrom-Json
         $have = @{ overlay = @($stamp.overlay); channels = @($stamp.channels); site = @($stamp.site.kind); role = @($stamp.role) }
@@ -148,7 +153,7 @@ Write-Row 'TOTAL fixed, a Claude pass' 'sum' $fixedClaude
 Write-Row 'TOTAL fixed, a pass of another provider' 'sum' $fixedOther
 "== 2 WRITTEN: group | tickets | median chars | p90 chars | total chars | share (newest $Tickets files of $DoneDir) =="
 $done = Join-Path $RepoRoot $DoneDir
-$files = @(if (Test-Path -LiteralPath $done -PathType Container) { Get-SzaFileDoChildFiles -Path $done -Filter '*.md' | Sort-Object LastWriteTime -Descending | Select-Object -First $Tickets })
+$files = @(if (Test-SzaFileDoPath -Path $done -PathType Container) { Get-SzaFileDoChildFiles -Path $done -Filter '*.md' | Sort-Object LastWriteTime -Descending | Select-Object -First $Tickets })
 $groups = [ordered]@{ owner = @(); spec = @(); assumed = @(); questions = @(); audit = @(); other = @() }
 $evidence = @(); $allChars = 0L
 foreach ($f in $files) {

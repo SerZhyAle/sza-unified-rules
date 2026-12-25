@@ -259,6 +259,26 @@ try {
     Check 'Get-SzaFileDoChildItems skips hidden by default' ($mixedItems.Count -eq 2 -and (@($mixedItems | Where-Object { $_.PSIsContainer }).Count -eq 1)) (($mixedItems | ForEach-Object Name) -join ', ')
     Check 'Get-SzaFileDoChildItems -IncludeHidden includes hidden' ($mixedAll.Count -eq 4) (($mixedAll | ForEach-Object Name) -join ', ')
     Check 'Get-SzaFileDoChildItems -Filter matches' ($mixedFiltered.Count -eq 1 -and $mixedFiltered[0].Name -eq 'top.toml')
+    # CANONR-0916: the listed-entry pass answers the same compiled and interpreted - a gone entry is skipped,
+    # a folder is answered only for a mixed listing.
+    $listed = @(
+        @{ path = 'top.toml' }, @{ path = 'absent-0916.toml' },
+        @{ path = (Split-Path -Leaf @($mixedItems | Where-Object PSIsContainer)[0].FullName) }
+    ) | ForEach-Object { [pscustomobject]$_ }
+    $keptFast = $env:FILEDO_CLI_FAST
+    try {
+        foreach ($mode in '1', '0') {
+            $env:FILEDO_CLI_FAST = $mode
+            Remove-Variable -Scope Script -Name SzaFileDoFastType -ErrorAction SilentlyContinue
+            $onlyFiles = @(ConvertTo-SzaFileDoInfos -Root $findDir -Entries $listed)
+            $withDirs = @(ConvertTo-SzaFileDoInfos -Root $findDir -Entries $listed -MarkContainer)
+            Check "ConvertTo-SzaFileDoInfos files only (FILEDO_CLI_FAST=$mode)" ($onlyFiles.Count -eq 1 -and $onlyFiles[0] -is [IO.FileInfo] -and $onlyFiles[0].Name -ceq 'top.toml')
+            Check "ConvertTo-SzaFileDoInfos mixed (FILEDO_CLI_FAST=$mode)" ($withDirs.Count -eq 2 -and -not $withDirs[0].PSIsContainer -and $withDirs[1].PSIsContainer -and $withDirs[1] -is [IO.DirectoryInfo])
+        }
+    } finally {
+        $env:FILEDO_CLI_FAST = $keptFast
+        Remove-Variable -Scope Script -Name SzaFileDoFastType -ErrorAction SilentlyContinue
+    }
     $rawRead = Get-SzaFileDoText -Path $infoFile
     $twoNlFile = Join-Path $scratch 'two-nl-0763.txt'
     [IO.File]::WriteAllText($twoNlFile, "a`r`n`r`n", [Text.UTF8Encoding]::new($false))
@@ -624,9 +644,9 @@ try {
     $allFns = @($helperAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
     $badFns = @($allFns | Where-Object { $_.Name -notmatch '^[A-Za-z]+-SzaFileDo' } | ForEach-Object { $_.Name })
     $allScriptVars = @($helperAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.IsScript }, $true))
-    $badScriptVars = @($allScriptVars | Where-Object { $_.VariablePath.UserPath -notmatch '^script:SzaFileDoCli' } | ForEach-Object { $_.Extent.Text })
+    $badScriptVars = @($allScriptVars | Where-Object { $_.VariablePath.UserPath -notmatch '^script:SzaFileDo(Cli|FastType$)' } | ForEach-Object { $_.Extent.Text })
     Check 'AST guard: filedo-cli.ps1 parses cleanly and defines only *-SzaFileDo* functions' ($astErrors.Count -eq 0 -and $allFns.Count -gt 0 -and $badFns.Count -eq 0) ($badFns -join ', ')
-    Check 'AST guard: filedo-cli.ps1 references only $script:SzaFileDoCli* script variables' ($allScriptVars.Count -gt 0 -and $badScriptVars.Count -eq 0) ($badScriptVars -join ', ')
+    Check 'AST guard: filedo-cli.ps1 references only $script:SzaFileDoCli* and SzaFileDoFastType script variables' ($allScriptVars.Count -gt 0 -and $badScriptVars.Count -eq 0) ($badScriptVars -join ', ')
     Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 
     # 15. Persistent probe cache (CANONR-0777)
@@ -999,6 +1019,8 @@ try {
             $script:exCalls = [Collections.Generic.List[string]]::new()
             function Test-SzaFileDoCliOperation { $true }
             function Test-SzaFileDoCliOption { $true }
+            # The resident route is covered by filedo-mcp.tests.ps1; this block counts one-shot calls.
+            function Invoke-SzaFileDoMcpExists { $null }
             function Invoke-SzaFileDoJson {
                 param($Operation, $Arguments, $AllowExitCodes, $Step, [switch]$NoStat)
                 $script:exCalls.Add(($Arguments[0..1] -join ' '))
@@ -1011,6 +1033,22 @@ try {
             $null = Test-SzaFileDoPaths -Path $exMany
             Check 'Test-SzaFileDoPaths sends a long list through --items-from' ($script:exCalls.Count -eq 1 -and $script:exCalls[0] -ceq 'exists --items-from') ($script:exCalls -join '|')
         }
+
+        # -DotNet answers as [IO.File]::Exists / [IO.Directory]::Exists (CANONR-0905). The location differs from
+        # the process folder here, so the relative names must answer False.
+        $exNet = @($exAll) + @($null, "$exBox\file.txt\", "$exBox\dir\", "$exBox\file.txt`0")
+        foreach ($mode in 'filedo', 'fallback') {
+            if ($mode -eq 'fallback') { $env:FILEDO_CLI_DISABLE = '1'; Reset-SzaFileDoCliCache }
+            $diff = @(foreach ($p in $exNet) {
+                    foreach ($type in 'Leaf', 'Container') {
+                        $want = if ($type -eq 'Leaf') { [IO.File]::Exists($p) } else { [IO.Directory]::Exists($p) }
+                        $got = try { [bool](Test-SzaFileDoPath -Path $p -PathType $type -DotNet) } catch { "throw: $($_.Exception.Message)" }
+                        if ([string]$want -cne [string]$got) { "[$p] $type net=$want wrapper=$got" }
+                    }
+                })
+            Check "$mode -DotNet parity with the .NET existence calls" ($diff.Count -eq 0) ($diff -join '; ')
+        }
+        Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 
         $env:FILEDO_CLI_DISABLE = '1'
         Reset-SzaFileDoCliCache
@@ -1065,6 +1103,31 @@ try {
     ) "rewritten=$($done.rewritten) text=$afterText"
     Check 'Census -Rewrite lists a file with no library load' (@($done.needLoad) -contains 'tools/harness/spec_catalog/a.ps1')
 
+    # .NET existence checks are their own census kind (CANONR-0905); lib/filedo-fast-build.ps1 is wrapper-internal (CANONR-0900)
+    $netTree = Join-Path $scratch 'census-0905'
+    foreach ($d in 'tools', 'tools\harness\lib') { [void][IO.Directory]::CreateDirectory((Join-Path $netTree $d)) }
+    $netFile = Join-Path $netTree 'tools\n.ps1'
+    $netText = @(
+        'if ([IO.File]::Exists($a)) { 1 }'
+        'foreach ($i in $l) { $x = -not [System.IO.Directory]::Exists((Join-Path $i ''d'')) }'
+        '$y = [IO.File]::Exists($a.FullName) # native-guard: hot path'
+        '$s = ''[IO.File]::Exists guest'''
+        ''
+    ) -join "`n"
+    [IO.File]::WriteAllText($netFile, $netText)
+    [IO.File]::WriteAllText((Join-Path $netTree 'tools\harness\lib\filedo-fast-build.ps1'), "if ([IO.File]::Exists(`$a)) { 1 }`n")
+    $net = & $census -Root $netTree -Json | ConvertFrom-Json
+    $total = $net.layers | Where-Object layer -EQ 'total'
+    Check 'Census counts .NET existence checks as their own kind' (
+        $total.movable -eq 0 -and $total.dotnet -eq 2 -and $total.dotnetInLoop -eq 1 -and $total.kept -eq 1 -and
+        $total.wrapperInternal -eq 1 -and $total.inString -eq 1 -and
+        @($net.sites | Where-Object kind -EQ 'dotnet-movable').Count -eq 2
+    ) ($total | ConvertTo-Json -Compress)
+    $null = & $census -Root $netTree -Rewrite -Json
+    $wantText = $netText.Replace('if ([IO.File]::Exists($a))', 'if (Test-SzaFileDoPath -Path $a -PathType Leaf -DotNet)').
+        Replace('[System.IO.Directory]::Exists((Join-Path $i ''d''))', '(Test-SzaFileDoPath -Path (Join-Path $i ''d'') -PathType Container -DotNet)')
+    Check 'Census -Rewrite converts .NET checks with -DotNet' ([IO.File]::ReadAllText($netFile) -ceq $wantText) ([IO.File]::ReadAllText($netFile))
+
     # 12. Create-new, atomic replace and last write time, with and without FileDO (CANONR-0885)
     foreach ($mode in 'filedo', 'fallback') {
         if ($mode -eq 'fallback') { $env:FILEDO_CLI_DISABLE = '1' } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
@@ -1107,9 +1170,9 @@ try {
     Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
     Reset-SzaFileDoCliCache
 
-    # File-step census on a small tree (CANONR-0885)
+    # File-step census on a small tree (CANONR-0885); lib/filedo-fast-build.ps1 is wrapper-internal (CANONR-0922)
     $stepTree = Join-Path $scratch 'census-0885'
-    foreach ($d in 'tools\harness\locks', 'tools\harness\portfolio\lib', 'tests') { [void][IO.Directory]::CreateDirectory((Join-Path $stepTree $d)) }
+    foreach ($d in 'tools\harness\locks', 'tools\harness\portfolio\lib', 'tools\harness\lib', 'tests') { [void][IO.Directory]::CreateDirectory((Join-Path $stepTree $d)) }
     [IO.File]::WriteAllText((Join-Path $stepTree 'tools\harness\locks\a.ps1'), (@(
                 'Get-Content $a'
                 '[IO.File]::Move($a, $b) # native-guard: held handle'
@@ -1119,12 +1182,13 @@ try {
                 '''Get-Content in a string'''
             ) -join "`n"))
     [IO.File]::WriteAllText((Join-Path $stepTree 'tools\harness\portfolio\lib\events.ps1'), '"x" > $log; dir 2> $null')
+    [IO.File]::WriteAllText((Join-Path $stepTree 'tools\harness\lib\filedo-fast-build.ps1'), "[IO.File]::Move(`$a, `$b)`n")
     [IO.File]::WriteAllText((Join-Path $stepTree 'tests\t.ps1'), 'Get-Content $x')
     $stepCensus = Join-Path $repoRoot 'tools\census-file-steps.ps1'
     $steps = & $stepCensus -Root $stepTree -Json | ConvertFrom-Json
     $sum = $steps.layers | Where-Object layer -EQ 'total'
     Check 'File-step census sorts sites by kind and layer' (
-        $sum.movable -eq 4 -and $sum.kept -eq 1 -and $sum.beside -eq 1 -and $sum.nonFilesystem -eq 1 -and $sum.inLoop -eq 1 -and
+        $sum.movable -eq 4 -and $sum.kept -eq 1 -and $sum.beside -eq 1 -and $sum.nonFilesystem -eq 1 -and $sum.wrapperInternal -eq 1 -and $sum.inLoop -eq 1 -and
         ($steps.layers | Where-Object layer -EQ 'locks-devices').movable -eq 2 -and ($steps.layers | Where-Object layer -EQ 'pq-data').movable -eq 2
     ) ($sum | ConvertTo-Json -Compress)
     $one = & $stepCensus -Root $stepTree -Layer pq-data -Json | ConvertFrom-Json

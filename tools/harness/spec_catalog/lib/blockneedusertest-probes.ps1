@@ -106,8 +106,10 @@ function Get-ProbeSourceFile {
     # JS/Go/VB repo's probe gates pass vacuously.
     param([Parameter(Mandatory)][string[]] $SourceRoots)
     $extensions = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { ([string]$_).ToLowerInvariant() })
-    foreach ($root in $SourceRoots) {
-        if (-not (Test-Path -LiteralPath $root)) { continue }
+    $rootFlags = if ($SourceRoots.Count -gt 0) { @(Test-SzaFileDoPaths -Path $SourceRoots) } else { @() }
+    for ($ri = 0; $ri -lt $SourceRoots.Count; $ri++) {
+        if (-not $rootFlags[$ri]) { continue }
+        $root = $SourceRoots[$ri]
         Get-SzaFileDoChildFiles -Path $root -Recurse |
             Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
             Where-Object { $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin)[\\/]' }
@@ -246,7 +248,7 @@ function Get-ExcusedProbeTickets {
     $excused = [System.Collections.Generic.HashSet[string]]::new()
     # Comma for the same reason as the tail return below - and this is the branch that actually
     # crashed, because a project with no baseline file at all reaches it with the set still empty.
-    if (-not (Test-Path -LiteralPath $BaselinePath)) { return ,$excused }
+    if (-not (Test-SzaFileDoPath -Path $BaselinePath)) { return ,$excused }
     foreach ($line in @(Get-SzaFileDoTextLines -Path $BaselinePath)) {
         $trimmedLine = $line.Trim()
         if ($trimmedLine -eq '' -or $trimmedLine.StartsWith('#')) { continue }
@@ -273,7 +275,9 @@ function Get-ProbeSourceRoot {
     # refuse a close over a probe the tree gate is content with - and a gate that is stricter than
     # the rule it enforces is the one people route around.
     param([Parameter(Mandatory)][string] $RepoRoot)
-    return @(Get-SzaProfileValue 'probes.scanRoots') |
-        ForEach-Object { Join-Path $RepoRoot ([string]$_) } |
-        Where-Object { Test-Path -LiteralPath $_ }
+    $scanRoots = [string[]]@(Get-SzaProfileValue 'probes.scanRoots' |
+        ForEach-Object { Join-Path $RepoRoot ([string]$_) })
+    if ($scanRoots.Count -eq 0) { return @() }
+    $scanFlags = @(Test-SzaFileDoPaths -Path $scanRoots)
+    return @(for ($ri = 0; $ri -lt $scanRoots.Count; $ri++) { if ($scanFlags[$ri]) { $scanRoots[$ri] } })
 }

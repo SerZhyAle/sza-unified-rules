@@ -73,7 +73,7 @@ try {
     if (-not $RepoRoot) { $RepoRoot = if ($env:SZA_PROJECT_ROOT) { $env:SZA_PROJECT_ROOT } else { (Get-Location).Path } }
     $RepoRoot = [IO.Path]::GetFullPath((Resolve-SzaFileDoRealPath -Path $RepoRoot)).TrimEnd('\', '/')
     if (-not $CatalogRoot) { $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' } }
-    if (-not (Test-Path -LiteralPath $CatalogRoot)) { throw "contracts catalog not found at '$CatalogRoot'" }
+    if (-not (Test-SzaFileDoPath -Path $CatalogRoot)) { throw "contracts catalog not found at '$CatalogRoot'" }
     $CatalogRoot = [IO.Path]::GetFullPath((Resolve-SzaFileDoRealPath -Path $CatalogRoot)).TrimEnd('\', '/')
     if (-not $PortfolioRoot) {
         $PortfolioRoot = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT }
@@ -132,7 +132,7 @@ try {
     $applies = @($mine | Where-Object state -ne 'n/a' | ForEach-Object contract | Sort-Object -Unique)
     $pointersRel = $null
     $profilePath = Join-Path $RepoRoot '.sza-profile.json'
-    if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $profilePath -PathType Leaf) {
         try {
             $prof = Get-SzaFileDoText -Path $profilePath -PreserveEol | ConvertFrom-Json
             if ($prof.paths -and $prof.paths.PSObject.Properties['contractsDir'] -and
@@ -143,10 +143,10 @@ try {
         } catch { }
     }
     if (-not $pointersRel) {
-        $pointersRel = if (Test-Path -LiteralPath (Join-Path $RepoRoot 'dev/contracts') -PathType Container) { 'dev/contracts' } else { 'docs/contracts' }
+        $pointersRel = if (Test-SzaFileDoPath -Path (Join-Path $RepoRoot 'dev/contracts') -PathType Container) { 'dev/contracts' } else { 'docs/contracts' }
     }
     $pointers = Join-Path $RepoRoot $pointersRel
-    if (Test-Path -LiteralPath $pointers -PathType Container) {
+    if (Test-SzaFileDoPath -Path $pointers -PathType Container) {
         foreach ($file in Get-SzaFileDoChildFiles -Path $pointers -Filter '*.md') {
             $id = $file.BaseName
             if (-not $versions.ContainsKey($id)) { continue }
@@ -172,11 +172,14 @@ try {
     $listed = & git -C $RepoRoot ls-files -co --exclude-standard
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed in '$RepoRoot'" }
     $copies = 0
-    foreach ($path in $listed) {
+    $listedList = @($listed)
+    $listedExists = @(Test-SzaFileDoPaths -Path @(foreach ($path in $listedList) { Join-Path $RepoRoot $path }))
+    for ($li = 0; $li -lt $listedList.Count; $li++) {
+        $path = $listedList[$li]
         $name = ($path -split '/')[-1]
         if (-not $names.ContainsKey($name) -or $names[$name].Count -ne 1 -or $path -match '^(?:PLAN|temp)/') { continue }
         $full = Join-Path $RepoRoot $path
-        if (-not (Test-Path -LiteralPath $full)) { continue }
+        if (-not $listedExists[$li]) { continue }
         $copies++
         $source = $names[$name][0]
         if (Test-SameContent $full (Join-Path $CatalogRoot $source)) { continue }

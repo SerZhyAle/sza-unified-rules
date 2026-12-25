@@ -92,7 +92,7 @@ function Get-AppManifestFiles([string] $Root) {
     $docs = Join-Path $Root 'docs'
     $found = [Collections.Generic.List[object]]::new()
     $main = Join-Path $docs 'cli-commands.json'
-    if ([IO.File]::Exists($main)) { $found.Add(@{ program = ''; file = $main }) }
+    if (Test-SzaFileDoPath -Path $main -PathType Leaf -DotNet) { $found.Add(@{ program = ''; file = $main }) }
     $others = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)   # by name, ordinal: the order never depends on the culture
     try {
         foreach ($f in (Get-SzaFileDoChildFiles -Path $docs -Filter 'cli-commands.*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
@@ -110,7 +110,7 @@ function Get-AppManifestFiles([string] $Root) {
 $script:ManifestLimit = 1MB
 function Read-AppManifest([string] $file) {
     $res = [ordered]@{ state = 'none'; reason = ''; product = ''; exe = ''; cliVersion = ''; schemaVersion = $null; commands = @(); families = @() }
-    if (-not [IO.File]::Exists($file)) { return $res }
+    if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { return $res }
     $bad = { param($why) $res.state = 'invalid'; $res.reason = $why; return $res }
     try {
         $info = Get-SzaFileDoFileInfo -Path $file
@@ -220,7 +220,7 @@ $scope = [Collections.Generic.List[object]]::new()   # @{ key; root; rank }
 if ($Project) {
     $rec = @($repos | Where-Object { [string]$_.key -ieq $Project }) | Select-Object -First 1
     if ($rec) { $scope.Add(@{ key = [string]$rec.key; root = [string]$rec.path; rank = $rankOf[[string]$rec.key] }) }
-    elseif (Test-Path -LiteralPath $Project -PathType Container) {
+    elseif (Test-SzaFileDoPath -Path $Project -PathType Container) {
         $full = (Resolve-SzaFileDoRealPath -Path $Project)
         $scope.Add(@{ key = (Split-Path -Leaf $full); root = $full; rank = 0 })
     }
@@ -234,7 +234,7 @@ else {
 $records = [Collections.Generic.List[object]]::new()
 foreach ($s in @($scope | Sort-Object -Property { $_.rank })) {
     $new = { param([string] $program) [ordered]@{ repo = $s.key; program = $program; state = 'none'; path = $s.root; product = ''; exe = ''; cliVersion = ''; schemaVersion = $null; reason = ''; commands = @(); families = @() } }
-    if ([string]::IsNullOrWhiteSpace($s.root) -or -not [IO.Directory]::Exists($s.root)) {
+    if ([string]::IsNullOrWhiteSpace($s.root) -or -not [IO.Directory]::Exists($s.root)) { # native-guard: per-item loop, the wrapper costs about 21 ms per call
         $rec = & $new ''
         $rec.state = 'missing'
         $rec.reason = 'the registered folder is not there'

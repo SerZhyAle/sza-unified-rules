@@ -43,19 +43,19 @@ param(
     [switch] $Help
 )
 
+. (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '_record.ps1')
 # -RepoRoot names the repository to read, so that repository's own profile supplies paths.documentRegistry. Without
 # this pin the ambient project (the folder the script runs from, or SZA_PROJECT_ROOT) supplies the profile, and the
 # argument is only joined onto that project's relative path. Set for this process only; the profile is read once.
 if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
-    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
         Write-Error "-RepoRoot is not a folder: $RepoRoot" -ErrorAction Continue
         exit 2
     }
     $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
     $env:SZA_PROJECT_ROOT = $RepoRoot
 }
-. (Join-Path $PSScriptRoot '..\_profile.ps1')
-. (Join-Path $PSScriptRoot '_record.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
 
 if ($Help) {
@@ -132,7 +132,7 @@ function Resolve-FacetValue {
 
 try {
     $registryPath = Join-Path $RepoRoot (Get-SzaPath 'documentRegistry' -Relative)
-    if (-not (Test-Path -LiteralPath $registryPath)) {
+    if (-not (Test-SzaFileDoPath -Path $registryPath)) {
         throw "Registry not found: $registryPath"
     }
     $records = @(Get-SzaFileDoTextLines -Path $registryPath | Where-Object { $_.Trim() } |
@@ -145,7 +145,7 @@ try {
         $localPath = if ([IO.Path]::IsPathRooted($localValue)) { $localValue } else {
             Join-Path $RepoRoot ($localValue -replace '/', [IO.Path]::DirectorySeparatorChar)
         }
-        if (Test-Path -LiteralPath $localPath -PathType Leaf) {
+        if (Test-SzaFileDoPath -Path $localPath -PathType Leaf) {
             $records += @(Get-SzaFileDoTextLines -Path $localPath | Where-Object { $_.Trim() } |
                 ForEach-Object { $_ | ConvertFrom-Json } |
                 ForEach-Object { $_ | Add-Member -NotePropertyName '__local' -NotePropertyValue $true -PassThru })

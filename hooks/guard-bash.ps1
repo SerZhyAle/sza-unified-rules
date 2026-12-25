@@ -57,8 +57,12 @@ function Deny([string]$msg) { [Console]::Error.WriteLine($msg); exit 2 }
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
+else {
+    function Test-SzaFileDoPath([string]$Path, [string]$PathType = 'Any') { Test-Path -LiteralPath $Path -PathType $PathType } # native-guard: library absent
+    function Test-SzaFileDoPaths([string[]]$Path) { foreach ($p in $Path) { Test-Path -LiteralPath $p } } # native-guard: library absent
+}
 
 # --------------------------------------------------------------------------- shared parsing
 
@@ -169,9 +173,10 @@ function Test-ProjectPath([string]$word, [string]$cwd) {
         if ($homeDir -and $full -eq [System.IO.Path]::GetFullPath($homeDir).TrimEnd('\', '/')) { return $false }
         if (-not $absolute -and -not $climbs) { return $true }
         $dir = $base
-        while ($dir -and -not (Test-Path -LiteralPath ([System.IO.Path]::Combine($dir, '.git')))) {
-            $dir = [System.IO.Path]::GetDirectoryName($dir)
-        }
+        $ancestors = @(while ($dir) { $dir; $dir = [System.IO.Path]::GetDirectoryName($dir) })
+        $hasGit = @(Test-SzaFileDoPaths -Path @($ancestors | ForEach-Object { [System.IO.Path]::Combine($_, '.git') }))
+        $at = [Array]::IndexOf($hasGit, [object]$true)
+        $dir = if ($at -ge 0) { $ancestors[$at] } else { $null }
         if (-not $dir) { return $false }
         $root = $dir.TrimEnd('\', '/')
         $sep = [System.IO.Path]::DirectorySeparatorChar
@@ -196,7 +201,7 @@ function Test-KnownRootPath([string]$word, [string]$cwd) {
         $roots = @(if ($homeDir) { [System.IO.Path]::Combine($homeDir, '.claude', 'plugins', 'cache') })
         $portfolio = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { [System.IO.Path]::Combine([string]$env:USERPROFILE, '.sza', 'portfolio') }
         $registry = [System.IO.Path]::Combine($portfolio, 'repos.json')
-        if ([System.IO.File]::Exists($registry)) {
+        if ([System.IO.File]::Exists($registry)) { # native-guard: hook hot path, the wrapper costs about 21 ms per call
             try {
                 $regText = if ($script:HasFileDoCli) {
                     $WarningPreference = 'SilentlyContinue'
@@ -224,7 +229,7 @@ function Test-KnownRootPath([string]$word, [string]$cwd) {
 function Test-BashResolves([string]$name, [int]$depth = 0) {
     try {
         $shim = if ($homeDir) { [System.IO.Path]::Combine($homeDir, 'bin', $name) } else { $null }
-        if ($shim -and (Test-Path -LiteralPath $shim -PathType Leaf)) {
+        if ($shim -and (Test-SzaFileDoPath -Path $shim -PathType Leaf)) {
             $target = $null
             $shimLines = if ($script:HasFileDoCli) {
                 $WarningPreference = 'SilentlyContinue'
@@ -240,7 +245,7 @@ function Test-BashResolves([string]$name, [int]$depth = 0) {
             if ($target -match '[\\/]') {
                 $win = ConvertFrom-MsysPath $target
                 if ($win -notmatch '^[A-Za-z]:') { return $true }     # /usr/bin/.. - visible to MSYS only
-                return (Test-Path -LiteralPath $win)
+                return (Test-SzaFileDoPath -Path $win)
             }
             if (@('py', 'python', 'python3', 'node', 'npm', 'npx') -notcontains $target) { return $true }
             if ($depth -ge 3) { return $false }                      # shims that only call each other

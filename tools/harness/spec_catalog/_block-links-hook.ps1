@@ -23,7 +23,7 @@ function Invoke-BlockLinksHook {
     if ($env:SZA_BLOCK_LINKS -eq '0') { return }
     try {
         $tool = Join-Path $PSScriptRoot 'block-links.ps1'
-        if (-not (Test-Path -LiteralPath $tool)) { return }
+        if (-not (Test-SzaFileDoPath -Path $tool)) { return }
         $exe = [Environment]::ProcessPath
         if (-not $exe) { $exe = 'pwsh' }
         $moved = ($OldStatus -cne $NewStatus)
@@ -38,7 +38,7 @@ function Invoke-BlockLinksHook {
             $fileProp = $rec.PSObject.Properties['file']
             if ($null -eq $fileProp -or -not $fileProp.Value) { return }
             $path = Resolve-SpecPath -PathRef ([string]$fileProp.Value)
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+            if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { return }
             $text = Get-SzaFileDoText -Path $path
             # Cheap pre-check: an open line is a `- Blocks:` line without `released:` under the section heading.
             if ($text -notmatch '(?m)^##[ \t]+Blocked tickets[ \t]*\r?$') { return }

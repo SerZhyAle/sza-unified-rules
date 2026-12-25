@@ -110,7 +110,7 @@ try {
     $stageDir = $OutDir
     if (-not $stageDir) { $stageDir = Join-Path $repo.path (Join-Path 'temp' (Join-Path 'store-stage' $version)) }
     $stageDir = ConvertTo-PqFullPath $stageDir
-    if (-not [IO.Directory]::Exists($stageDir)) { New-SzaFileDoDirectory -Path $stageDir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $stageDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $stageDir -Permanent }
 
     $steps = [Collections.Generic.List[object]]::new()
     # Every row carries why (null for an ok step): a reader that prints the report never meets a missing key.
@@ -162,7 +162,7 @@ try {
     $msixHash = Get-PqFileSha256 $msixStaged
     $shaContent = "$msixHash  $(Split-Path -Leaf $msixStaged)"
     if ($shaContent -match '^[\x00-\x7F]*$') { Set-SzaFileDoText -Path "$msixStaged.sha256" -Content $shaContent -Replace }
-    else { [IO.File]::WriteAllText("$msixStaged.sha256", $shaContent, [Text.ASCIIEncoding]::new()) }
+    else { [IO.File]::WriteAllText("$msixStaged.sha256", $shaContent, [Text.ASCIIEncoding]::new()) } # native-guard: ASCII replacement of non-ASCII text, which FileDO refuses
     & $stepOk 'msix-stage' $null
 
     $identity = Read-PqMsixIdentity $msixStaged
@@ -180,7 +180,7 @@ try {
     $wackReportName = 'WACKReport.xml'
     $wackReport = Join-Path $stageDir $wackReportName
     $wackVerdict = $null
-    if ([IO.File]::Exists($wackReport)) {
+    if (Test-SzaFileDoPath -Path $wackReport -PathType Leaf -DotNet) {
         $wackVerdict = Read-PqWackVerdict $wackReport
         if ($null -eq $wackVerdict) { & $stepNote 'wack' 'a report is staged but OVERALL_RESULT did not parse - not a pass' }
         elseif ($wackVerdict -eq 'PASS') { & $stepOk 'wack' 'OVERALL_RESULT=PASS' }

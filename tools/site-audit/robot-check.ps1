@@ -223,7 +223,15 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$filedoCliLib = Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1'; if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+$filedoCliLib = Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1'
+# native-guard: runs before the library is loaded
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+}
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $fetchedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
@@ -256,11 +264,11 @@ if (-not $Out) { Write-Refusal '-Out is required: the JSON file to write'; exit 
 if ($Offline -and -not $HtmlFile) { Write-Refusal '-Offline needs -HtmlFile, the saved page to parse'; exit 2 }
 if ($HtmlFile -and -not $Offline) { Write-Refusal '-HtmlFile is parsed only with -Offline; add it, or drop -HtmlFile to fetch the live site'; exit 2 }
 if ($Offline -and $pageArgs.Count) { Write-Refusal '-Pages has no effect with -Offline, which parses one saved page'; exit 2 }
-if ($HtmlFile -and -not (Test-Path -LiteralPath $HtmlFile -PathType Leaf)) { Write-Refusal "saved page not found: $HtmlFile"; exit 2 }
+if ($HtmlFile -and -not (Test-SzaFileDoPath -Path $HtmlFile -PathType Leaf)) { Write-Refusal "saved page not found: $HtmlFile"; exit 2 }
 # -Out is a file on a file-system drive, checked before any request: not a folder, not Env: or another provider.
 $outPath = $null; $outProvider = $null
 try { $outDrive = $null; $outPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out, [ref]$outProvider, [ref]$outDrive) } catch { $outProvider = $null }
-if ($null -eq $outProvider -or $outProvider.Name -ne 'FileSystem' -or -not [IO.Path]::GetFileName($outPath) -or [IO.Path]::GetFileName($outPath).IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or (Test-Path -LiteralPath $outPath -PathType Container)) {
+if ($null -eq $outProvider -or $outProvider.Name -ne 'FileSystem' -or -not [IO.Path]::GetFileName($outPath) -or [IO.Path]::GetFileName($outPath).IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or (Test-SzaFileDoPath -Path $outPath -PathType Container)) {
     Write-Refusal "-Out must name a file on a file-system drive, got '$Out'"; exit 2
 }
 
@@ -1494,7 +1502,7 @@ $doc = [ordered]@{
 }
 $json = ConvertTo-Json -InputObject $doc -Depth 32
 $outDir = Split-Path -Parent $outPath
-if ($outDir) { if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $outDir -Permanent } elseif (-not (Test-Path -LiteralPath $outDir -PathType Container)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null } }
+if ($outDir) { if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $outDir -Permanent } elseif (-not (Test-SzaFileDoPath -Path $outDir -PathType Container)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null } }
 if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $outPath -Content $json -Replace } else { [IO.File]::WriteAllText($outPath, $json, [Text.UTF8Encoding]::new($false)) }
 if ($client) { $client.Dispose() }
 "robot-check: $($pagesOut.Count) page(s), $($errors.Count) error(s), $($doc.elapsedMs) ms -> $outPath"

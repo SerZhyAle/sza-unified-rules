@@ -112,7 +112,7 @@ $script:ActiveStatuses = @('Draft', 'Approved', 'Tactical', 'In Progress', 'Part
 $script:Failures = 0
 $script:Today = (Get-Date).ToString('yyyy-MM-dd')
 $script:PwshExe = [Environment]::ProcessPath
-if (-not $script:PwshExe -or -not (Test-Path -LiteralPath $script:PwshExe)) { $script:PwshExe = 'pwsh' }
+if (-not $script:PwshExe -or -not (Test-SzaFileDoPath -Path $script:PwshExe)) { $script:PwshExe = 'pwsh' }
 $script:SelfRoot = [IO.Path]::GetFullPath((Get-SzaProjectRoot))
 
 function Write-BlLine([string] $Text, [string] $Color = 'Gray') { Write-Host "block-links: $Text" -ForegroundColor $Color }
@@ -139,7 +139,7 @@ function Get-BlRegistry {
     $root = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza\portfolio' }
     $file = Join-Path $root 'repos.json'
     $repos = @()
-    if (Test-Path -LiteralPath $file -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $file -PathType Leaf) {
         try {
             $doc = Get-SzaFileDoText -Path $file | ConvertFrom-Json
             $script:RegistryDoc = $doc
@@ -188,7 +188,7 @@ function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
     $journal = [string]$Script:SzaProfileDefaults.paths.journal
     $archive = [string]$Script:SzaProfileDefaults.paths.journalArchive
     $profileFile = Join-Path $Root '.sza-profile.json'
-    if (Test-Path -LiteralPath $profileFile -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $profileFile -PathType Leaf) {
         try {
             $p = Get-SzaFileDoText -Path $profileFile | ConvertFrom-Json
             $paths = Get-BlProp $p 'paths'
@@ -201,10 +201,12 @@ function Read-BlForeignRecord([string] $Root, [string] $TicketId) {
     $needle = '"id":"' + $TicketId + '"'
     # TASK-FLOW 0.37: the second walk finds a ticket the prefix migration renamed, by its `formerIds`.
     $alias = '"' + $TicketId + '"'
+    $ledgerFiles = [string[]]@(@($journal, $archive) | ForEach-Object { if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $Root $_ } })
+    $ledgerExists = @(Test-SzaFileDoPaths -Path $ledgerFiles -PathType Leaf)
     foreach ($byAlias in @($false, $true)) {
-        foreach ($rel in @($journal, $archive)) {
-            $file = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $Root $rel }
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        for ($li = 0; $li -lt $ledgerFiles.Count; $li++) {
+            $file = $ledgerFiles[$li]
+            if (-not $ledgerExists[$li]) { continue }
             # All lines at once: a foreach over ReadLines left by return keeps the foreign ledger open, and the child update.ps1
             # this process starts in that repository is then refused its write.
             foreach ($line in (Get-BlLedgerLines $file)) {
@@ -231,7 +233,7 @@ function Read-BlLocalRecord([string] $TicketId) {
 }
 
 function Read-BlText([string] $File) {
-    if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return '' }
+    if (-not $File -or -not (Test-SzaFileDoPath -Path $File -PathType Leaf)) { return '' }
     try { return (Get-SzaFileDoText -Path $File) } catch { return '' }
 }
 
@@ -292,13 +294,8 @@ function Write-BlFile([string] $Path, $Doc, [string] $Text) {
     # portfolio drop, rule 43) must not spend a pass on it. Best effort - a time that cannot be read or set
     # leaves the write as it always was.
     $stamp = $null
-    try { if ([IO.File]::Exists($Path)) { $stamp = [IO.File]::GetLastWriteTimeUtc($Path) } } catch { $stamp = $null }
-    if ($Doc.bom) {
-        $bytes = [Text.UTF8Encoding]::new($true).GetPreamble() + [Text.UTF8Encoding]::new($false).GetBytes($Text)
-        [IO.File]::WriteAllBytes($tmp, [byte[]]$bytes)
-    } else {
-        Set-SzaFileDoText -Path $tmp -Content $Text -Replace
-    }
+    try { if (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet) { $stamp = Get-SzaFileDoLastWriteTimeUtc -Path $Path } } catch { $stamp = $null }
+    Set-SzaFileDoText -Path $tmp -Content $Text -Replace -Bom:([bool]$Doc.bom)
     Move-ReplaceFile -Source $tmp -Destination $Path
     if ($null -ne $stamp) { try { Set-SzaFileDoFileTime -Path $Path -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
 }
@@ -347,7 +344,7 @@ function ConvertFrom-BlLine([string] $Line) {
 
 # The open (not released) lines of a blocker's spec.
 function Get-BlOpenLines([string] $File) {
-    if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return @() }
+    if (-not $File -or -not (Test-SzaFileDoPath -Path $File -PathType Leaf)) { return @() }
     $doc = Read-BlFile $File
     $lines = $doc.text -split '\r?\n'
     $range = Get-BlSectionRange $lines
@@ -479,7 +476,7 @@ function Get-BlFallbackStatus($Record) {
     }
     if ($Record.file) {
         $folder = $Record.file -replace '\.md$', ''
-        if ($folder -ne $Record.file -and (Test-Path -LiteralPath (Join-Path $folder 'INDEX.md'))) { return 'Tactical' }
+        if ($folder -ne $Record.file -and (Test-SzaFileDoPath -Path (Join-Path $folder 'INDEX.md'))) { return 'Tactical' }
     }
     return 'Draft'
 }
@@ -716,8 +713,12 @@ if ($Sweep -and $AllRepos) {
     $rc = 0
     # A cross-repository cycle is found from every repository on it; print it once.
     $seenCycles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($r in (Get-BlRegistry)) {
-        if (-not (Test-Path -LiteralPath $r.path -PathType Container)) { Write-BlLine "$($r.key): folder missing, skipped." 'Yellow'; continue }
+    $blRepos = @(Get-BlRegistry)
+    $blPaths = [string[]]@($blRepos | ForEach-Object { [string]$_.path })
+    $blExists = if ($blPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $blPaths -PathType Container) } else { @() }
+    for ($bi = 0; $bi -lt $blRepos.Count; $bi++) {
+        $r = $blRepos[$bi]
+        if (-not $blExists[$bi]) { Write-BlLine "$($r.key): folder missing, skipped." 'Yellow'; continue }
         Write-BlLine "== $($r.key) ($($r.path))" 'Cyan'
         $argv = @('-NoProfile', '-File', $PSCommandPath, '-Sweep')
         if ($DryRun) { $argv += '-DryRun' }

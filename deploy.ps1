@@ -80,7 +80,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $filedoCliLib = Join-Path $root 'tools\harness\lib\filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 
 function Fail([string]$text, [int]$code) {
     Write-Host "deploy: $text" -ForegroundColor Red
@@ -113,7 +124,7 @@ function Test-ShipsToConsumers([string[]]$paths) {
 }
 
 # --- 0. The repo has to be a repo, with somewhere to push to. -------------------------------------
-if (-not (Test-Path -LiteralPath (Join-Path $root '.git'))) { Fail 'not a git repository' 2 }
+if (-not (Test-SzaFileDoPath -Path (Join-Path $root '.git'))) { Fail 'not a git repository' 2 }
 
 $branch = (git -C $root rev-parse --abbrev-ref HEAD 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $branch) { Fail 'cannot read the current branch' 2 }
@@ -124,7 +135,7 @@ if (-not $remote) { Fail 'no remote configured - nothing to push to' 2 }
 
 # --- 1. Gate. Not skippable. ----------------------------------------------------------------------
 $gate = Join-Path $root 'tools\check-rules.ps1'
-if (-not (Test-Path -LiteralPath $gate)) { Fail 'tools/check-rules.ps1 is missing - cannot verify' 2 }
+if (-not (Test-SzaFileDoPath -Path $gate)) { Fail 'tools/check-rules.ps1 is missing - cannot verify' 2 }
 
 Write-Host 'deploy: running tools/check-rules.ps1' -ForegroundColor Cyan
 & pwsh -NoProfile -File $gate
@@ -153,13 +164,17 @@ function Invoke-FastGateReport {
         @{ Name = 'assert-portable'; Script = 'tools\harness\assert-portable.ps1'; Tool = $Pwsh; Args = @('-NoProfile', '-File', '{script}') }
     )
     $report = @([pscustomobject]@{ name = 'check-rules'; code = $CanonCode; state = if ($CanonCode -eq 0) { 'ok' } else { 'red' }; why = '' })
+    $scriptThere = @(Test-SzaFileDoPaths -Path @($gates | ForEach-Object { Join-Path $Root $_.Script }))
+    $needsThere = -not $ContractsRoot -or (Test-SzaFileDoPath -Path $ContractsRoot)
+    $gateIndex = -1
     foreach ($gate in $gates) {
+        $gateIndex++
         $script = Join-Path $Root $gate.Script
         $why = ''
-        if (-not (Test-Path -LiteralPath $script)) { $why = "$($gate.Script) is missing" }
+        if (-not $scriptThere[$gateIndex]) { $why = "$($gate.Script) is missing" }
         elseif (-not $gate.Tool) { $why = $gate['ToolText'] }
         elseif (-not (Get-Command $gate.Tool -ErrorAction SilentlyContinue)) { $why = "'$($gate.Tool)' is not on PATH" }
-        elseif ($gate['Needs'] -and -not (Test-Path -LiteralPath $gate['Needs'])) { $why = $gate['NeedsText'] }
+        elseif ($gate['Needs'] -and -not $needsThere) { $why = $gate['NeedsText'] }
         if ($why) {
             $report += [pscustomobject]@{ name = $gate.Name; code = $null; state = 'unavailable'; why = $why }
             continue
@@ -196,7 +211,7 @@ if ($notGreen.Count -gt 0) {
 # A dry run also names the release suites that are behind the code (information only, no suite is run).
 if ($DryRun) {
     $tierScript = Join-Path $root 'tools\tests\run-tier.ps1'
-    if (Test-Path -LiteralPath $tierScript) {
+    if (Test-SzaFileDoPath -Path $tierScript) {
         Write-Host 'deploy: DRY RUN - release suites behind their last recorded pass (information, not a block)' -ForegroundColor Cyan
         & pwsh -NoProfile -File $tierScript -Stale
     }
@@ -251,7 +266,7 @@ function Invoke-ReleaseLedgerStep {
         [string]$Label = 'release-ledger'
     )
     $script = Join-Path $Root $ScriptRel
-    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $script -PathType Leaf)) {
         Write-Host "deploy: $Label skipped ($ScriptRel not found)" -ForegroundColor Yellow
         return 'missing'
     }
@@ -383,7 +398,7 @@ $tickets = @()
 if (Get-DeployChangeNote -Paths $changedPaths -Subjects $unpushed) {
     try {
         $journal = Join-Path $root 'PLAN\spec-catalog.jsonl'
-        $rows = @(if (Test-Path -LiteralPath $journal -PathType Leaf) {
+        $rows = @(if (Test-SzaFileDoPath -Path $journal -PathType Leaf) {
                 $journalLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $journal } else { Get-Content -LiteralPath $journal -Encoding utf8 }
                 $journalLines | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json }
             })
@@ -404,7 +419,7 @@ if ($NoVersionBump) {
     Write-Host 'deploy: nothing in this change set reaches a consumer - no version bump' -ForegroundColor Yellow
 } else {
     $bump = Join-Path $root 'tools\bump-canon-version.ps1'
-    if (-not (Test-Path -LiteralPath $bump)) { Fail 'tools/bump-canon-version.ps1 is missing - cannot verify the version pair' 2 }
+    if (-not (Test-SzaFileDoPath -Path $bump)) { Fail 'tools/bump-canon-version.ps1 is missing - cannot verify the version pair' 2 }
     if ($DryRun) { & pwsh -NoProfile -File $bump -DryRun } else { & pwsh -NoProfile -File $bump }
     $bumpCode = $LASTEXITCODE
     if ($bumpCode -ne 0) { Fail "the version bump failed (exit $bumpCode) - nothing was staged" $bumpCode }
@@ -513,7 +528,7 @@ function Update-PluginCache {
         [string]$Manual = 'claude plugin marketplace update sza-unified-rules; claude plugin update sza@sza-unified-rules',
         [switch]$Skip
     )
-    if (-not (Test-Path -LiteralPath $CacheRoot)) { return 'no-cache' }
+    if (-not (Test-SzaFileDoPath -Path $CacheRoot)) { return 'no-cache' }
     $pluginJsonPath = Join-Path $Root '.claude-plugin/plugin.json'
     $pluginText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $pluginJsonPath -PreserveEol } else { Get-Content -LiteralPath $pluginJsonPath -Raw }
     if ($pluginText -match '"version"\s*:\s*"([^"]+)"') { $pushed = $Matches[1] } else { return 'no-version' }
@@ -636,7 +651,7 @@ function Update-MusePlugin {
         }
         catch { '' }
     }
-    if (-not (Test-Path -LiteralPath $record)) { return 'not-installed' }
+    if (-not (Test-SzaFileDoPath -Path $record)) { return 'not-installed' }
     $held = & $installed
     if (-not $held) { return 'not-installed' }
     $pluginJsonPath = Join-Path $Root '.claude-plugin/plugin.json'
@@ -657,7 +672,7 @@ function Update-MusePlugin {
     }
     if (-not $Cli) {
         $state = Join-Path $AppRoot '.muse-version'
-        if (Test-Path -LiteralPath $state) {
+        if (Test-SzaFileDoPath -Path $state) {
             $stateText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $state -PreserveEol } else { Get-Content -LiteralPath $state -Raw }
             $Cli = Join-Path $AppRoot "muse-bin-$($stateText.Trim()).exe"
         }
@@ -693,7 +708,7 @@ function Sync-AgyPluginManifest {
     )
     if ($Skip) { return 'skipped' }
     $agyManifest = Join-Path $AgyPluginDir 'plugin.json'
-    if (-not (Test-Path -LiteralPath $agyManifest -PathType Leaf)) { return 'absent' }
+    if (-not (Test-SzaFileDoPath -Path $agyManifest -PathType Leaf)) { return 'absent' }
     try {
         $srcPath = Join-Path $Root '.claude-plugin/plugin.json'
         $srcText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $srcPath -PreserveEol } else { Get-Content -LiteralPath $srcPath -Raw }
@@ -707,7 +722,7 @@ function Sync-AgyPluginManifest {
             Write-Host "deploy: synced Antigravity sza plugin manifest to $pushed" -ForegroundColor Green
         }
         $canonSrc = Join-Path $Root 'CANON_VERSION'
-        if (Test-Path -LiteralPath $canonSrc -PathType Leaf) {
+        if (Test-SzaFileDoPath -Path $canonSrc -PathType Leaf) {
             $canonDst = Join-Path $AgyPluginDir 'CANON_VERSION'
             if (Test-Path -LiteralPath 'function:Copy-SzaFileDoItem') { Copy-SzaFileDoItem -Source $canonSrc -Destination $canonDst -Replace -Permanent }
             else { Copy-Item -LiteralPath $canonSrc -Destination $canonDst -Force }

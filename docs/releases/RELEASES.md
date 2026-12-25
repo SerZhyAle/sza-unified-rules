@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1225.2 | 2026-12-25 | - | [e0557e9](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1225.4 | 2026-12-25 | - | [421ab3e](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1225.4 | 2026-12-25 02:22:49+01:00 | - |
+| sza | default | release | 2026.1225.5 | 2026-12-25 11:20:23+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1225.4 | 2026-12-25 | 0 |
+| sza | default | 2026.1225.5 | 2026-12-25 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-25 02:23:36+01:00 | sza | marketplace | 2026.1225.4 | live | release | [421ab3e](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0877, CANONR-0878 |
 | 2026-12-25 01:44:50+01:00 | sza | marketplace | 2026.1225.2 | live | release | [e0557e9](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0869, CANONR-0870, CANONR-0871, CANONR-0872, CANONR-0873, CANONR-0874 |
 | 2026-12-25 00:45:25+01:00 | sza | marketplace | 2026.1225.1 | live | release | [aa1d517](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0844, CANONR-0845, CANONR-0850, CANONR-0856, CANONR-0859, CANONR-0860, CANONR-0861, CANONR-0862, CANONR-0863, CANONR-0864, CANONR-0866, CANONR-0867 |
 | 2026-12-24 23:28:00+01:00 | sza | marketplace | 2026.1224.7 | live | release | [e37bfe0](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0849, CANONR-0854, CANONR-0855, CANONR-0857 |

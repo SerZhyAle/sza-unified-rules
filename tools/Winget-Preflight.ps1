@@ -19,7 +19,14 @@ param(
 # anywhere; requests are HEAD, falling back to GET only when the server refuses HEAD.
 
 $filedoCliLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+}
 
 function Get-ManifestUrls([string]$Dir) {
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -65,7 +72,7 @@ function Get-PagesBuildType([string]$Repo) {
 function Invoke-WingetPreflight {
     param([string]$Dir, [string]$Repo, [string]$BuildType, [int]$Timeout)
     $checks = [System.Collections.Generic.List[object]]::new()
-    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) {
+    if (-not $Dir -or -not (Test-SzaFileDoPath -Path $Dir -PathType Container)) {
         $checks.Add([pscustomobject]@{ check = 'manifest'; target = "$Dir"; ok = $false; detail = 'manifest folder not found' })
     } else {
         $urls = @(Get-ManifestUrls $Dir)

@@ -5,7 +5,14 @@
 
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextInfo')) {
     $szaFileDoLib = Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1'
+    # native-guard: runs before the library is loaded
     if (Test-Path -LiteralPath $szaFileDoLib -PathType Leaf) { . $szaFileDoLib }
+    else {
+        function Test-SzaFileDoPath {
+            param([string]$Path, [string]$PathType = 'Any')
+            Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+        }
+    }
     Remove-Variable -Name szaFileDoLib -ErrorAction SilentlyContinue
 }
 
@@ -48,7 +55,7 @@ function Test-SzaSizeBudget {
         "the budget line has no date (YYYY-MM-DD): '$Date'"
     }
     if (-not "$Reason".Trim()) { 'the budget line has no reason' }
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { "the budget line names a file that does not exist"; return }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { "the budget line names a file that does not exist"; return }
     if ($limit -le 0) { return }
     $size = Get-SzaBudgetSize $Path
     if ($size -gt $limit) {

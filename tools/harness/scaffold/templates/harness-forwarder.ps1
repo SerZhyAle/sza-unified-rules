@@ -44,7 +44,9 @@ function Get-HarnessRoots {
     $home_ = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
     if (-not $home_) { return }
     $cache = Join-Path $home_ '.claude/plugins/cache/sza-unified-rules/sza'
+    # native-guard: runs in a consumer repository before the harness is located
     if (Test-Path -LiteralPath $cache) {
+        # native-guard: runs before the FileDO library can be found
         Get-ChildItem -LiteralPath $cache -Directory -ErrorAction SilentlyContinue |
             ForEach-Object {
                 $v = $null
@@ -56,12 +58,14 @@ function Get-HarnessRoots {
             ForEach-Object { Join-Path $_.Dir 'tools/harness' }
     }
     $agyHarness = Join-Path $home_ '.gemini/config/plugins/sza/tools/harness'
+    # native-guard: runs in a consumer repository before the harness is located
     if (Test-Path -LiteralPath $agyHarness) { $agyHarness }
 }
 
 $target = $null
 foreach ($root in Get-HarnessRoots) {
     $candidate = Join-Path $root "$scriptPath.ps1"
+    # native-guard: runs in a consumer repository before the harness is located
     if (Test-Path -LiteralPath $candidate) { $target = $candidate; break }
 }
 if (-not $target) {

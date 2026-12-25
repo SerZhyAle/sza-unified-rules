@@ -90,7 +90,7 @@ $guide = Join-Path $PSScriptRoot 'README.md'
 $workDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
 $pwshExe = Join-Path $PSHOME 'pwsh.exe'
 
-if (-not [IO.File]::Exists($pq)) {
+if (-not (Test-SzaFileDoPath -Path $pq -PathType Leaf -DotNet)) {
     [Console]::Error.WriteLine("install-shortcuts: pq.ps1 not found beside this script ($pq)")
     exit 2
 }
@@ -98,7 +98,7 @@ if (-not [IO.File]::Exists($pq)) {
 $folders = [Collections.Generic.List[object]]::new()
 if ($Where -ne 'Root') {
     if (-not $Desktop) { $Desktop = [Environment]::GetFolderPath('Desktop') }
-    if (-not $Desktop -or -not [IO.Directory]::Exists($Desktop)) {
+    if (-not $Desktop -or -not (Test-SzaFileDoPath -Path $Desktop -PathType Container -DotNet)) {
         [Console]::Error.WriteLine("install-shortcuts: no such folder '$Desktop'")
         exit 2
     }
@@ -106,7 +106,7 @@ if ($Where -ne 'Root') {
 }
 if ($Where -ne 'Desktop') {
     if (-not $RootDir) { $RootDir = $workDir }
-    if (-not [IO.Directory]::Exists($RootDir)) {
+    if (-not (Test-SzaFileDoPath -Path $RootDir -PathType Container -DotNet)) {
         [Console]::Error.WriteLine("install-shortcuts: no such folder '$RootDir'")
         exit 2
     }
@@ -117,7 +117,7 @@ if ($Where -ne 'Desktop') {
 $portfolioRoot = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza\portfolio' }
 $keys = [Collections.Generic.List[string]]::new()
 $registryFile = Join-Path $portfolioRoot 'repos.json'
-if ([IO.File]::Exists($registryFile)) {
+if (Test-SzaFileDoPath -Path $registryFile -PathType Leaf -DotNet) {
     try {
         $reg = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $registryFile) -DateKind String
         foreach ($r in @($reg.repos)) {
@@ -173,7 +173,7 @@ foreach ($folder in $folders) {
 
     foreach ($s in $set) {
         $lnk = Join-Path $dir0 ($s.Name + '.lnk')
-        $exists = [IO.File]::Exists($lnk)
+        $exists = [IO.File]::Exists($lnk) # native-guard: per-item loop, the wrapper costs about 21 ms per call
 
         if ($exists -and -not (Test-Ours $lnk)) {
             "skipped      $($s.Name).lnk ($($folder.Label)) - a shortcut of that name exists and is not a PQ one; left alone"
@@ -226,7 +226,7 @@ foreach ($folder in $folders) {
     foreach ($name in ($candidates | Sort-Object -Unique)) {
         if (-not $Remove -and $current -contains $name) { continue }
         $lnk = Join-Path $dir0 ($name + '.lnk')
-        if (-not [IO.File]::Exists($lnk) -or -not (Test-Ours $lnk)) { continue }
+        if (-not [IO.File]::Exists($lnk) -or -not (Test-Ours $lnk)) { continue } # native-guard: per-item loop, the wrapper costs about 21 ms per call
         if ($DryRun) { "would remove $name.lnk ($($folder.Label)) - no longer part of the set" }
         else { Remove-SzaFileDoItem -Path $lnk -Permanent; "removed      $name.lnk ($($folder.Label)) - no longer part of the set" }
         $counts.removed++

@@ -35,7 +35,7 @@ function Get-PqStopLevelRank([string]$Level) {
 function Get-PqStopFiles {
     $root = Get-PqRoot
     $list = [Collections.Generic.List[object]]::new()
-    if (-not [IO.Directory]::Exists($root)) { return @() }
+    if (-not [IO.Directory]::Exists($root)) { return @() } # native-guard: polled by wait loops
     foreach ($file in @(Get-SzaFileDoChildFiles -Path $root -Filter 'STOP*' -IncludeHidden | ForEach-Object FullName)) {
         $name = [IO.Path]::GetFileName($file)
         $kind = $null
@@ -77,7 +77,7 @@ function Get-PqApplicableStop {
 function Get-PqWorkerFiles {
     $runDir = Join-Path (Get-PqRoot) 'run'
     $out = [Collections.Generic.List[object]]::new()
-    if (-not [IO.Directory]::Exists($runDir)) { return @() }
+    if (-not [IO.Directory]::Exists($runDir)) { return @() } # native-guard: polled by wait loops
     foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
         $s = Read-PqState $wf
         if ($null -eq $s -or -not (Test-PqStateOwner $s)) { continue }
@@ -143,6 +143,7 @@ function Get-PqCarryStop {
 function Get-PqChangedSince {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][datetime]$Since)
     $out = [Collections.Generic.List[string]]::new()
+    $changed = [Collections.Generic.List[object]]::new()
     try {
         $raw = & git -C $RepoPath status --porcelain=v1 -z --untracked-files=all 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $raw) { return @() }
@@ -156,10 +157,12 @@ function Get-PqChangedSince {
             # A rename or copy entry is followed by its source path, which is not a change of its own.
             if ($code -match '[RC]') { $i++ }
             $full = Join-Path $RepoPath $rel
-            $hit = $true
-            if ([IO.File]::Exists($full)) { $hit = ([IO.File]::GetLastWriteTimeUtc($full) -ge $sinceUtc) }
-            elseif ([IO.Directory]::Exists($full)) { $hit = ([IO.Directory]::GetLastWriteTimeUtc($full) -ge $sinceUtc) }
-            if ($hit) { $out.Add($rel.Replace('\', '/').TrimEnd('/')) }
+            $changed.Add(@{ rel = $rel; full = [IO.Path]::GetFullPath($full).TrimEnd('\', '/') })
+        }
+        # One listing per folder, not one call per changed path. A path that is gone counts as changed.
+        $times = Get-SzaFileDoWriteTimeMap -Path @($changed | ForEach-Object { $_.full })
+        foreach ($c in $changed) {
+            if (-not $times.ContainsKey($c.full) -or $times[$c.full] -ge $sinceUtc) { $out.Add($c.rel.Replace('\', '/').TrimEnd('/')) }
         }
     }
     catch { return @() }
@@ -217,20 +220,20 @@ function Complete-PqStop {
 
 function Get-PqPausePath { return (Join-Path (Get-PqRoot) 'PAUSE') }
 
-function Test-PqPaused { return [IO.File]::Exists((Get-PqPausePath)) }
+function Test-PqPaused { return [IO.File]::Exists((Get-PqPausePath)) } # native-guard: polled by wait loops
 
 function Set-PqPause {
     $root = Initialize-PqRoot
     $obj = [ordered]@{ by = 'cli'; at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
     $path = Join-Path $root 'PAUSE'
-    $existed = [IO.File]::Exists($path)
+    $existed = (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)
     Set-SzaFileDoText -Path $path -Content ($obj | ConvertTo-Json -Compress) -Replace
     return (-not $existed)
 }
 
 function Clear-PqPause {
     $path = Get-PqPausePath
-    if (-not [IO.File]::Exists($path)) { return $false }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return $false }
     Remove-SzaFileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
     return $true
 }

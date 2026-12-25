@@ -79,7 +79,7 @@ function Test-AgentLockBuildHeldBySelf {
     $owner = ''
     $holderTicks = [int64]0
     try {
-        $raw = Get-Content -LiteralPath $Status.Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $raw = Get-SzaFileDoText -Path $Status.Path | ConvertFrom-Json -ErrorAction Stop
         $fields = @($raw.PSObject.Properties.Name)
         if ($fields -contains 'sessionId') { $owner = [string]$raw.sessionId }
         if ($fields -contains 'procStart') { $holderTicks = [int64]$raw.procStart }
@@ -99,7 +99,7 @@ function Get-AgentLockBuildOwner {
     #>
     param([Parameter(Mandatory)]$Status)
     try {
-        $raw = Get-Content -LiteralPath $Status.Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $raw = Get-SzaFileDoText -Path $Status.Path | ConvertFrom-Json -ErrorAction Stop
         if (@($raw.PSObject.Properties.Name) -contains 'sessionId') { return [string]$raw.sessionId }
     }
     catch { }
@@ -232,6 +232,7 @@ function Get-AgentBuildChangedPaths {
     if ($LASTEXITCODE -ne 0 -or -not $raw) { return @() }
     $fields = @(([string]($raw -join "`0")) -split "`0" | Where-Object { $_ })
     $out = @()
+    $changed = @()
     for ($i = 0; $i -lt $fields.Count; $i++) {
         $field = $fields[$i]
         if ($field.Length -lt 4) { continue }
@@ -240,11 +241,18 @@ function Get-AgentBuildChangedPaths {
         # A rename or copy carries its source path as the next field; skip it.
         if ($code -match '[RC]') { $i++ }
         if ($code -match 'D') { continue }
-        $full = Join-Path $Root $rel
-        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
-        $written = (Get-Item -LiteralPath $full).LastWriteTimeUtc
-        if ($written -lt $SinceUtc) { continue }
-        $out += [pscustomobject]@{ Path = $rel.Replace('\', '/'); WrittenUtc = $written }
+        $changed += [pscustomobject]@{ Rel = $rel; Full = (Join-Path $Root $rel) }
+    }
+    $isFile = @(if ($changed.Count) { Test-SzaFileDoPaths -Path @($changed | ForEach-Object { $_.Full }) -PathType Leaf })
+    $changed = @(for ($i = 0; $i -lt $changed.Count; $i++) {
+            if ($isFile[$i]) { [pscustomobject]@{ Rel = $changed[$i].Rel; Full = [IO.Path]::GetFullPath($changed[$i].Full) } }
+        })
+    # One listing per parent folder for the whole set.
+    $times = Get-SzaFileDoWriteTimeMap -Path ([string[]]@($changed | ForEach-Object { $_.Full }))
+    foreach ($item in $changed) {
+        $written = $times[$item.Full]
+        if ($null -eq $written -or $written -lt $SinceUtc) { continue }
+        $out += [pscustomobject]@{ Path = $item.Rel.Replace('\', '/'); WrittenUtc = $written }
     }
     return @($out | Sort-Object WrittenUtc)
 }

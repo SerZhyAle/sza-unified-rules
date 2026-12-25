@@ -29,12 +29,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+}
 # The default is built from code points: Windows PowerShell reads a script without a BOM as ANSI.
 if (-not $Project) { $Project = -join [char[]](0x440, 0x430, 0x431, 0x43E, 0x442, 0x430) }
 if (-not $ClaudeHome) { $ClaudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' } }
 $projects = Join-Path $ClaudeHome 'projects'
-if (-not (Test-Path -LiteralPath $projects)) { Write-Host "No Claude Code transcripts at $projects"; exit 2 }
+if (-not (Test-SzaFileDoPath -Path $projects)) { Write-Host "No Claude Code transcripts at $projects"; exit 2 }
 if (-not $Out) { $Out = Join-Path ([Environment]::GetFolderPath('Desktop')) ('claude-usage-{0}.json' -f (Get-Date -Format 'yyyyMMdd')) }
 
 # One response's usage is repeated on each of its content blocks, and a resumed session copies earlier records:
@@ -47,6 +54,7 @@ $files = if (Test-Path -LiteralPath 'function:Get-SzaFileDoChildFiles') {
     @(Get-ChildItem -LiteralPath $projects -Filter '*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
 }
 foreach ($file in $files) {
+    # native-guard: streams unbounded live transcripts line by line; FileDO read-text holds the whole text
     $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
     $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
     try {

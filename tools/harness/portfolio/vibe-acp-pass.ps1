@@ -55,13 +55,20 @@ $limitPattern = '(?i)budget exhausted|billing_|payment required|\b402\b|\b429\b|
 function Find-VibeAcp {
     if ($Exe) { return $Exe }
     if ($env:VIBE_ACP_EXE) { return $env:VIBE_ACP_EXE }
-    $found = foreach ($root in @('.vscode', '.vscode-insiders')) {
-        $ext = Join-Path $HOME "$root\extensions"
-        if (Test-Path -LiteralPath $ext) {
-            Get-SzaFileDoChildDirectories -Path $ext -Filter 'mistralai.mistral-vibe-code-*' |
-                ForEach-Object { Join-Path $_ 'bin\vibe-acp.exe' } | Where-Object { Test-Path -LiteralPath $_ } |
-                Get-Item
-        }
+    $extDirs = @('.vscode', '.vscode-insiders' | ForEach-Object { Join-Path $HOME "$_\extensions" })
+    $extExists = @(Test-SzaFileDoPaths -Path $extDirs)
+    $candidates = @(for ($i = 0; $i -lt $extDirs.Count; $i++) {
+            if ($extExists[$i]) {
+                Get-SzaFileDoChildDirectories -Path $extDirs[$i] -Filter 'mistralai.mistral-vibe-code-*' |
+                    ForEach-Object { Join-Path $_ 'bin\vibe-acp.exe' }
+            }
+        })
+    $found = @()
+    if ($candidates.Count -gt 0) {
+        $binExists = @(Test-SzaFileDoPaths -Path $candidates)
+        $found = @(for ($i = 0; $i -lt $candidates.Count; $i++) {
+                if ($binExists[$i]) { [pscustomobject]@{ FullName = $candidates[$i]; LastWriteTimeUtc = Get-SzaFileDoLastWriteTimeUtc $candidates[$i] } }
+            })
     }
     $best = @($found) | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
     if ($best) { return $best.FullName }

@@ -69,13 +69,13 @@ function Resolve-RelocatedLinkDestination {
     $resolvedOld = $null
     try {
         $candidate = [System.IO.Path]::GetFullPath((Join-Path $OldDir $pathPart))
-        if (Test-Path -LiteralPath $candidate) {
+        if (Test-SzaFileDoPath -Path $candidate) {
             $resolvedOld = $candidate
         } elseif (-not $isAngle -and $pathPart -match '%[0-9A-Fa-f]{2}') {
             $decoded = [System.Uri]::UnescapeDataString($pathPart)
             if ($decoded -ne $pathPart) {
                 $decodedCandidate = [System.IO.Path]::GetFullPath((Join-Path $OldDir $decoded))
-                if (Test-Path -LiteralPath $decodedCandidate) {
+                if (Test-SzaFileDoPath -Path $decodedCandidate) {
                     $resolvedOld = $decodedCandidate
                     $wasPercentEncoded = $true
                 }

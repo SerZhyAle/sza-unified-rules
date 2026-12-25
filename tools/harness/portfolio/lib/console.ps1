@@ -72,7 +72,7 @@ function Get-PqLiveTranscript {
         $dir = Get-PqTranscriptDir ([string]$Repo.path)
         if ($null -eq $dir) { return @{ ok = $false; path = $null; session = $sid; why = 'no transcript folder for this repository' } }
         $file = Join-Path $dir "$sid.jsonl"
-        if (-not [IO.File]::Exists($file)) { return @{ ok = $false; path = $file; session = $sid; why = 'the transcript is not written yet' } }
+        if (-not [IO.File]::Exists($file)) { return @{ ok = $false; path = $file; session = $sid; why = 'the transcript is not written yet' } } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         return @{ ok = $true; path = $file; session = $sid; why = $null }
     }
     catch { return @{ ok = $false; path = $null; session = ''; why = $_.Exception.Message } }
@@ -141,7 +141,7 @@ function Find-PqCodexRollout {
     if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
     $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $profileDir '.codex' }
     $base = Join-Path $codexHome 'sessions'
-    if (-not [IO.Directory]::Exists($base)) { return $null }
+    if (-not [IO.Directory]::Exists($base)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $sinceUtc = $Since.ToUniversalTime()
     # The day folder is the local or the UTC date, whichever the CLI uses; a pass may also cross midnight.
     $days = [Collections.Generic.HashSet[string]]::new()
@@ -150,17 +150,12 @@ function Find-PqCodexRollout {
     $found = [Collections.Generic.List[object]]::new()
     foreach ($d in $days) {
         $dir = Join-Path $base $d
-        if (-not [IO.Directory]::Exists($dir)) { continue }
+        if (-not [IO.Directory]::Exists($dir)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         foreach ($fi in @(Get-SzaFileDoChildFiles -Path $dir -Filter 'rollout-*.jsonl' -IncludeHidden)) {
             if ($fi.CreationTimeUtc -lt $sinceUtc.AddSeconds(-15)) { continue }
             try {
-                $stream = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
-                try {
-                    $bytes = [byte[]]::new([int][Math]::Min(262144, $stream.Length))
-                    $got = $stream.Read($bytes, 0, $bytes.Length)
-                }
-                finally { $stream.Dispose() }
-                $head = [Text.Encoding]::UTF8.GetString($bytes, 0, $got)
+                $bytes = Read-SzaFileDoBytes -Path $fi.FullName -MaxBytes 262144
+                $head = [Text.Encoding]::UTF8.GetString($bytes)
                 $nl = $head.IndexOf("`n")
                 $first = if ($nl -ge 0) { $head.Substring(0, $nl) } else { $head }
                 $meta = ConvertFrom-Json -InputObject $first -DateKind String
@@ -227,7 +222,7 @@ function Find-PqAgyTranscript {
         if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
         $BrainRoot = Join-Path $profileDir '.gemini\antigravity-cli\brain'
     }
-    if (-not [IO.Directory]::Exists($BrainRoot)) { return $null }
+    if (-not [IO.Directory]::Exists($BrainRoot)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $from = $Since.ToUniversalTime().AddSeconds(-15)
     $idPattern = '(?<![\w-])' + [regex]::Escape($TicketId) + '(?![\w-])'
     $normRoot = ([IO.Path]::GetFullPath($RepoPath)).Replace('\', '/').TrimEnd('/')
@@ -235,16 +230,11 @@ function Find-PqAgyTranscript {
     $found = [Collections.Generic.List[object]]::new()
     foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated\logs\transcript_full.jsonl'
-        if (-not [IO.File]::Exists($file)) { continue }
+        if (-not [IO.File]::Exists($file)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $fi = [IO.FileInfo]::new($file)
         if ($fi.LastWriteTimeUtc -lt $from) { continue }
         try {
-            $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
-            try {
-                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-                $firstLine = $reader.ReadLine()
-            }
-            finally { $stream.Dispose() }
+            $firstLine = Get-SzaFileDoTextLines -Path $file -Head 1 | Select-Object -First 1
             if (-not $firstLine) { continue }
             $first = ConvertFrom-Json -InputObject $firstLine -DateKind String
             if ([string](Get-PqValue $first 'type' '') -cne 'USER_INPUT') { continue }
@@ -344,16 +334,12 @@ function Step-PqPassFollower {
 function Read-PqTail {
     param([Parameter(Mandatory)][string]$Path, [long]$Offset = 0, [string]$Carry = '')
     $lines = [Collections.Generic.List[string]]::new()
-    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-    try {
-        if ($Offset -gt $stream.Length) { $Offset = 0; $Carry = '' }
-        $null = $stream.Seek($Offset, 'Begin')
-        $bytes = [byte[]]::new([Math]::Max(0, $stream.Length - $Offset))
-        $read = if ($bytes.Length -gt 0) { $stream.Read($bytes, 0, $bytes.Length) } else { 0 }
-        $text = $Carry + [Text.Encoding]::UTF8.GetString($bytes, 0, $read)
-        $newOffset = $Offset + $read
-    }
-    finally { $stream.Dispose() }
+    $length = [IO.FileInfo]::new($Path).Length
+    if ($Offset -gt $length) { $Offset = 0; $Carry = '' }
+    $bytes = if ($length -gt $Offset) { Read-SzaFileDoBytes -Path $Path -Offset $Offset } else { [byte[]]::new(0) }
+    $read = $bytes.Length
+    $text = $Carry + [Text.Encoding]::UTF8.GetString($bytes, 0, $read)
+    $newOffset = $Offset + $read
     $parts = $text -split "`n"
     # The last part has no line end yet: it is carried to the next read.
     for ($i = 0; $i -lt $parts.Count - 1; $i++) { if ($parts[$i].Trim()) { $lines.Add($parts[$i]) } }

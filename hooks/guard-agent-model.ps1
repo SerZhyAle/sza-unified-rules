@@ -42,8 +42,12 @@ if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { exit 0 }
 if ($env:SZA_TICKET_SOURCE -eq 'robot') { exit 0 }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
+else {
+    function Test-SzaFileDoPath([string]$Path, [string]$PathType = 'Any') { Test-Path -LiteralPath $Path -PathType $PathType } # native-guard: library absent
+    function Test-SzaFileDoPaths([string[]]$Path) { foreach ($p in $Path) { Test-Path -LiteralPath $p } } # native-guard: library absent
+}
 
 function Read-HookText([string]$Path) {
     if ($script:HasFileDoCli) {
@@ -73,7 +77,7 @@ function Get-DefinitionModel([string]$type, [string]$cwd) {
         $parts = $type.Split(':')
         $name = $parts[-1]
         $record = Join-Path $claude 'plugins/installed_plugins.json'
-        if (Test-Path -LiteralPath $record) {
+        if (Test-SzaFileDoPath -Path $record) {
             $plugins = ((Read-HookText $record) | ConvertFrom-Json).plugins
             foreach ($p in $plugins.PSObject.Properties) {
                 if ($p.Name.StartsWith($parts[0] + '@')) {
@@ -90,8 +94,10 @@ function Get-DefinitionModel([string]$type, [string]$cwd) {
         }
         $roots += Join-Path $claude 'agents'
     }
-    foreach ($root in $roots) {
-        if (-not (Test-Path -LiteralPath $root)) { continue }
+    $present = @(Test-SzaFileDoPaths -Path $roots)
+    for ($r = 0; $r -lt $roots.Count; $r++) {
+        if (-not $present[$r]) { continue }
+        $root = $roots[$r]
         $agentFiles = if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
             @(Get-SzaFileDoChildFiles -Path $root -Filter '*.md' -Recurse)
@@ -112,13 +118,23 @@ function Get-DefinitionModel([string]$type, [string]$cwd) {
 function Get-SessionModel($payload) {
     if ($payload.model -is [string] -and $payload.model) { return $payload.model }
     $path = [string]$payload.transcript_path
-    if (-not $path -or -not (Test-Path -LiteralPath $path)) { return '' }
-    $stream = [IO.FileStream]::new($path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $null = $stream.Seek([Math]::Max(0, $stream.Length - 262144), 'Begin')
-        $tail = [IO.StreamReader]::new($stream).ReadToEnd()
+    if (-not $path -or -not (Test-SzaFileDoPath -Path $path)) { return '' }
+    $tail = $null
+    if ($script:HasFileDoCli) {
+        $WarningPreference = 'SilentlyContinue'
+        $length = [IO.FileInfo]::new($path).Length
+        $tail = Read-SzaFileDoTailText -Path $path -Start ([Math]::Max([long]0, $length - 262144)) -Length $length
     }
-    finally { $stream.Dispose() }
+    if ($null -eq $tail) {
+        # native-guard: fallback when FileDO cannot answer
+        $stream = [IO.FileStream]::new($path, 'Open', 'Read', 'ReadWrite')
+        try {
+            $null = $stream.Seek([Math]::Max(0, $stream.Length - 262144), 'Begin')
+            # native-guard: fallback when FileDO cannot answer
+            $tail = [IO.StreamReader]::new($stream).ReadToEnd()
+        }
+        finally { $stream.Dispose() }
+    }
     $found = [regex]::Matches($tail, '"model":"(claude-[^"]+)"')
     if ($found.Count) { return $found[$found.Count - 1].Groups[1].Value }
     return ''

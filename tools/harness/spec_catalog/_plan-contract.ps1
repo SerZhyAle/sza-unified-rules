@@ -30,8 +30,15 @@ function Test-PlanFolderContract {
     param(
         [AllowEmptyCollection()][string[]] $Folders
     )
-    foreach ($folder in @($Folders)) {
-        if ([string]::IsNullOrWhiteSpace($folder) -or -not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
+    $folderList = @($Folders)
+    $folderCandidates = [string[]]@($folderList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $folderExists = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($folderCandidates.Count -gt 0) {
+        $folderFlags = @(Test-SzaFileDoPaths -Path $folderCandidates -PathType Container)
+        for ($fi = 0; $fi -lt $folderCandidates.Count; $fi++) { $folderExists[$folderCandidates[$fi]] = [bool]$folderFlags[$fi] }
+    }
+    foreach ($folder in $folderList) {
+        if ([string]::IsNullOrWhiteSpace($folder) -or -not $folderExists[$folder]) { continue }
         $files = @(Get-SzaFileDoChildFiles -Path $folder | Where-Object {
             $_.Name -imatch '^(?:PHASE_.*\.md|INDEX\.md)$'
         })

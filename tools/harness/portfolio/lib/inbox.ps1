@@ -63,9 +63,8 @@ function Get-PqRowProp($Object, [string] $Name, $Default = $null) {
 # half-written last line must not hide the rest.
 function Read-PqLedgerRows([string] $RepoPath, [string[]]$Status) {
     $paths = Get-PqRepoPaths -RepoPath $RepoPath
-    if (-not [IO.File]::Exists($paths.Ledger)) { return @() }
-    $fs = [IO.FileStream]::new($paths.Ledger, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-    try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() }
+    if (-not [IO.File]::Exists($paths.Ledger)) { return @() } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
+    $text = Get-SzaFileDoText -Path $paths.Ledger
     $rows = [Collections.Generic.List[object]]::new()
     $statusPattern = if ($Status) { [regex]::new('"(?:' + (($Status | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')"') }
     foreach ($raw in $text.TrimStart([char]0xFEFF).Split("`n")) {
@@ -99,9 +98,21 @@ function Get-PqInboxRows($Registry, [switch]$WaitingOnly) {
     $rows = [Collections.Generic.List[object]]::new()
     $skipped = [Collections.Generic.List[string]]::new()
     $status = if ($WaitingOnly) { [string[]]@($script:PqInboxKinds.Values | ForEach-Object { $_.status }) }
-    foreach ($r in @($Registry.repos)) {
+    # One batched existence check and read of every ledger; Read-PqLedgerRows then answers from the cache.
+    $repoList = @($Registry.repos)
+    $repoExists = if ($repoList.Count -gt 0) {
+        @(Test-SzaFileDoPaths -Path ([object[]]@($repoList | ForEach-Object { [string]$_.path })) -PathType Container)
+    } else { @() }
+    Add-SzaFileDoTextCache -Path @(for ($i = 0; $i -lt $repoList.Count; $i++) {
+            if ($repoExists[$i]) {
+                try { $ledger = (Get-PqRepoPaths -RepoPath ([string]$repoList[$i].path)).Ledger } catch { continue }
+                if ([IO.File]::Exists($ledger)) { $ledger } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
+            }
+        })
+    for ($i = 0; $i -lt $repoList.Count; $i++) {
+        $r = $repoList[$i]
         $key = [string]$r.key
-        if (-not (Test-Path -LiteralPath ([string]$r.path) -PathType Container)) { $skipped.Add("$key - folder missing"); continue }
+        if (-not $repoExists[$i]) { $skipped.Add("$key - folder missing"); continue }
         try {
             foreach ($row in @(Read-PqLedgerRows -RepoPath ([string]$r.path) -Status $status)) {
                 $rows.Add([pscustomobject]@{
@@ -150,7 +161,7 @@ function Test-PqRowHasOpenApproval($Row) {
     if ($root -and $fileRel) {
         try {
             $full = Resolve-PqRepoPathValue $root $fileRel
-            if ($full -and [IO.File]::Exists($full)) { $lines = @(Get-SzaFileDoTextLines -Path $full) }
+            if ($full -and [IO.File]::Exists($full)) { $lines = @(Get-SzaFileDoTextLines -Path $full) } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         }
         catch { }
     }
@@ -195,7 +206,7 @@ function Get-PqRepoTicketIdFragment($Repo, [hashtable]$Cache = $null) {
     $patterns = [Collections.Generic.List[string]]::new()
     $profileFile = Join-Path ([string]$Repo.path) '.sza-profile.json'
     $valid = $true
-    if ([IO.File]::Exists($profileFile)) {
+    if (Test-SzaFileDoPath -Path $profileFile -PathType Leaf -DotNet) {
         try {
             $profile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String -NoEnumerate
             $grammar = Get-PqLwField $profile 'grammar'
@@ -244,7 +255,12 @@ function Get-PqInboxLocalBlockers($ByKey, $Snaps, [string] $RepoKey, [string] $I
         $b = Get-PqXrepoTicket $ByKey[$RepoKey] $val $Snaps
         # The ticket's own id when it was read, so one named by a former id (TASK-FLOW 0.37) is still one node.
         if ($null -eq $b) { "$RepoKey`:$val" }
-        elseif (-not (Test-PqInboxReleased $b $val $Spec $Snaps)) { "$RepoKey`:$($b.id)" }
+        elseif (-not (Test-PqInboxReleased $b $val $Spec $Snaps)) {
+            $bid = if ($b -is [Collections.IDictionary]) {
+                if ($b.Contains('id') -and $b['id']) { [string]$b['id'] } else { $val }
+            } elseif ($b.PSObject.Properties['id'] -and $b.id) { [string]$b.id } else { $val }
+            "$RepoKey`:$bid"
+        }
     }
 }
 
@@ -469,7 +485,7 @@ function Get-PqInboxReport($Registry, [string]$QueuePath, [switch]$Compact) {
     $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $queueHeld = @()
     try {
-        if ([IO.File]::Exists($QueuePath)) {
+        if (Test-SzaFileDoPath -Path $QueuePath -PathType Leaf -DotNet) {
             $keys = @($Registry.repos | ForEach-Object { [string]$_.key })
             $queue = Read-PqQueueFile -Path $QueuePath -KnownRepos $keys
             $queueHeld = @($queue.held)

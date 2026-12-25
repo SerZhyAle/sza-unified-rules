@@ -36,6 +36,8 @@
 #   ownPrograms    own-programs-adoption.json (CANONR-0485: dated snapshot written by count-own-programs.py)
 #   crossAudit     run\cross-audit.json (TASK-FLOW 0.74 section 50 item A: cross-model audit state store)
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 function ConvertTo-PqFullPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     $rootPart = [IO.Path]::GetPathRoot($full)
@@ -52,7 +54,7 @@ function Find-PqGitAncestor([string]$Path) {
     $dir = [IO.DirectoryInfo]::new($Path)
     while ($null -ne $dir) {
         $candidate = Join-Path $dir.FullName '.git'
-        if ([IO.Directory]::Exists($candidate) -or [IO.File]::Exists($candidate)) { return $dir.FullName }
+        if ([IO.Directory]::Exists($candidate) -or [IO.File]::Exists($candidate)) { return $dir.FullName } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $dir = $dir.Parent
     }
     return $null
@@ -75,7 +77,7 @@ function Get-PqRoot {
 function Initialize-PqRoot {
     $root = Get-PqRoot
     foreach ($dir in @($root, (Join-Path $root 'log'))) {
-        if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+        if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     }
     return $root
 }
@@ -171,11 +173,11 @@ function Find-PqRegisteredRepo {
         [string]$RegistryPath
     )
     if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
-    if (-not [IO.File]::Exists($RegistryPath)) {
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf -DotNet)) {
         return @{ ok = $true; found = $false; repo = $null; registry = $null; queuePath = $null }
     }
     try {
-        $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($RegistryPath, [Text.Encoding]::UTF8)) -DateKind String
+        $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $RegistryPath) -DateKind String
     } catch {
         return @{ ok = $false; found = $false; error = "portfolio registry is unreadable: $RegistryPath" }
     }

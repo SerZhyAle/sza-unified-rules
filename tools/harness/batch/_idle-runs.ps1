@@ -116,7 +116,7 @@ function Get-IdleRunSpecHash {
     param([string] $SpecPath = '')
     if ([string]::IsNullOrWhiteSpace($SpecPath)) { return '' }
     try {
-        if (-not [IO.File]::Exists($SpecPath)) { return '' }
+        if (-not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf -DotNet)) { return '' }
         $raw = Get-SzaFileDoText -Path $SpecPath -NormalizeEol
         $lines = $raw.Split("`n")
         $kept = New-Object System.Collections.Generic.List[string]
@@ -167,24 +167,16 @@ function Get-IdleRunMap {
 
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
-    if (-not $runsDir -or -not (Test-Path -LiteralPath $runsDir)) { return $map }
+    if (-not $runsDir -or -not (Test-SzaFileDoPath -Path $runsDir)) { return $map }
 
     $policy = Get-IdleRunPolicy
     $byId = @{}
-    foreach ($file in (Get-SzaFileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl')) {
-        $stream = $null
-        $reader = $null
+    $journals = @(Get-SzaFileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl')
+    Add-SzaFileDoTextCache -Path ([string[]]@($journals | ForEach-Object { $_.FullName }))
+    foreach ($file in $journals) {
         $text = $null
-        try {
-            $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-            $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false), $true)
-            $text = $reader.ReadToEnd()
-        }
+        try { $text = Get-SzaFileDoText -Path $file.FullName -PreserveEol }
         catch { continue }
-        finally {
-            if ($null -ne $reader) { $reader.Dispose() }
-            elseif ($null -ne $stream) { $stream.Dispose() }
-        }
         if ([string]::IsNullOrEmpty($text)) { continue }
 
         if ($filtered) {
@@ -351,8 +343,8 @@ function Test-IdleRunLifted {
     $finished = ConvertTo-IdleRunDate $Series.LastFinishedAt
     if ($finished -eq [datetime]::MinValue) { return $false }
     try {
-        if (-not (Test-Path -LiteralPath $SpecPath -PathType Leaf)) { return $false }
-        $written = (Get-Item -LiteralPath $SpecPath -ErrorAction Stop).LastWriteTime
+        if (-not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf)) { return $false }
+        $written = (Get-SzaFileDoLastWriteTimeUtc -Path $SpecPath).ToLocalTime()
         if ($written -le $finished.AddSeconds($script:IdleRunLiftGraceSeconds)) { return $false }
         $shProp = $Series.PSObject.Properties['LastSpecHash']
         if ($shProp -and -not [string]::IsNullOrWhiteSpace([string]$shProp.Value)) {

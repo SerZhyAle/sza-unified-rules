@@ -63,7 +63,7 @@ function Get-LeanPluginList {
             $psi = [System.Diagnostics.ProcessStartInfo]::new()
             $psi.FileName = $ClaudePath
             foreach ($a in @('plugin', 'list', '--json')) { $psi.ArgumentList.Add($a) }
-            if ($WorkingDirectory -and (Test-Path -LiteralPath $WorkingDirectory -PathType Container)) { $psi.WorkingDirectory = $WorkingDirectory }
+            if ($WorkingDirectory -and (Test-SzaFileDoPath -Path $WorkingDirectory -PathType Container)) { $psi.WorkingDirectory = $WorkingDirectory }
             $psi.UseShellExecute = $false
             $psi.RedirectStandardInput = $true
             $psi.RedirectStandardOutput = $true
@@ -112,13 +112,23 @@ function Get-LeanSyncedSkillNames {
         $ConfigDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
     }
     $root = Join-Path $ConfigDir 'skills/synced'
-    if (-not (Test-Path -LiteralPath $root -PathType Container)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $root -PathType Container)) { return @() }
     $queries = @(foreach ($bucket in @(Get-SzaFileDoChildDirectories -Path $root)) { @{ Path = $bucket; Type = 'dir' } })
     $found = Get-SzaFileDoListingSet -Query $queries
-    $names = foreach ($skills in $found) {
+    $skillDirs = [Collections.Generic.List[string]]::new()
+    $manifestPaths = [Collections.Generic.List[string]]::new()
+    foreach ($skills in $found) {
         foreach ($skill in $skills) {
-            if (Test-Path -LiteralPath (Join-Path $skill 'SKILL.md') -PathType Leaf) { [IO.Path]::GetFileName($skill) }
+            $skillDirs.Add([string]$skill)
+            $manifestPaths.Add((Join-Path $skill 'SKILL.md'))
         }
+    }
+    $names = @()
+    if ($manifestPaths.Count -gt 0) {
+        $hasManifest = @(Test-SzaFileDoPaths -Path $manifestPaths.ToArray() -PathType Leaf)
+        $names = @(for ($i = 0; $i -lt $skillDirs.Count; $i++) {
+                if ($hasManifest[$i]) { [IO.Path]::GetFileName($skillDirs[$i]) }
+            })
     }
     return @($names | Sort-Object -Unique)
 }

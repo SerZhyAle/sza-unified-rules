@@ -122,7 +122,7 @@ function Invoke-SpecNextRankProjection {
     $skipCacheText = $null
     try {
         $skipCacheFile = Get-SzaPath 'skipCache'
-        $skipCacheText = if ([IO.File]::Exists($skipCacheFile)) { Get-SzaFileDoText -Path $skipCacheFile } else { '' }
+        $skipCacheText = if (Test-SzaFileDoPath -Path $skipCacheFile -PathType Leaf -DotNet) { Get-SzaFileDoText -Path $skipCacheFile } else { '' }
     } catch {
         $skipCacheText = $null
     }
@@ -150,11 +150,11 @@ function Invoke-SpecNextRankProjection {
         $leaseRoot = Get-SzaEnv 'TICKET_LEASE_ROOT'
         if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = $projectRoot }
         $leaseDirOnDisk = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
-        $leaseFilesPresent = [IO.Directory]::Exists($leaseDirOnDisk) -and (@(Get-SzaFileDoChildFiles -Path $leaseDirOnDisk -Filter '*.json' -IncludeHidden).Count -gt 0)
+        $leaseFilesPresent = (Test-SzaFileDoPath -Path $leaseDirOnDisk -PathType Container -DotNet) -and (@(Get-SzaFileDoChildFiles -Path $leaseDirOnDisk -Filter '*.json' -IncludeHidden).Count -gt 0)
     } catch {
         $leaseFilesPresent = $true
     }
-    if ($eligible.Count -gt 0 -and $leaseFilesPresent -and [IO.File]::Exists($leasePath)) {
+    if ($eligible.Count -gt 0 -and $leaseFilesPresent -and (Test-SzaFileDoPath -Path $leasePath -PathType Leaf -DotNet)) {
         $leaseRaw = $null
         try { $leaseRaw = & { Set-StrictMode -Off; & $leasePath -Verb Status -Json } 2>$null }
         catch { $leaseRaw = $null }
@@ -246,7 +246,7 @@ function Invoke-SpecNextRankProjection {
             if (-not (Test-SzaTicketId $cid)) { $verdictMalformed = $true }
             else {
                 $specPath = Join-Path $projectRoot ([string]$cand.file)
-                if (-not [IO.File]::Exists($specPath)) { $verdictMalformed = $true }
+                if (-not [IO.File]::Exists($specPath)) { $verdictMalformed = $true } # native-guard: loop site, a wrapper call costs about 21 ms per pass
                 else {
                     $specText = Read-AutoSkipSpecText -Path $specPath
                     if ($null -eq $specText) { $verdictMalformed = $true }

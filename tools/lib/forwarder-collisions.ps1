@@ -6,6 +6,22 @@
 #
 # Reads files only; never executes target or repository scripts.
 
+if (-not (Get-Command Test-SzaFileDoPath -ErrorAction SilentlyContinue)) {
+    $fileDoLib = Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1'
+    # native-guard: runs before the library is loaded
+    if (Test-Path -LiteralPath $fileDoLib -PathType Leaf) { . $fileDoLib }
+    else {
+        function Test-SzaFileDoPath {
+            param([string]$Path, [string]$PathType = 'Any')
+            Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+        }
+        function Test-SzaFileDoPaths {
+            param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+            foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+        }
+    }
+}
+
 $script:SzaHarnessRootSentinel = '__SZA_HARNESS_ROOT__'
 $script:SzaForwarderCueRegex = '(?i)SZA_HARNESS_ROOT|CLAUDE_PLUGIN_ROOT|tools[\\/]harness|plugins[\\/]cache|szaFwd|harness'
 $script:SzaFunctionCueRegex = '(?i)\b(function|filter)\b'
@@ -604,7 +620,7 @@ function Get-SzaParsedHarnessFile {
     $key = Get-SzaNormalizedFullPath $FullPath
     if (-not $key) { return $null }
     if ($Cache.ContainsKey($key)) { return $Cache[$key] }
-    if (-not (Test-Path -LiteralPath $key -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $key -PathType Leaf)) {
         $Cache[$key] = $null
         return $null
     }
@@ -640,7 +656,7 @@ function Get-SzaForwarderFunctionCollisions {
     )
     $normRepo = Get-SzaNormalizedFullPath $RepoRoot
     $normHarness = Get-SzaNormalizedFullPath $HarnessRoot
-    if (-not $normRepo -or -not $normHarness -or -not (Test-Path -LiteralPath $normHarness -PathType Container)) {
+    if (-not $normRepo -or -not $normHarness -or -not (Test-SzaFileDoPath -Path $normHarness -PathType Container)) {
         return @()
     }
     $ps1Files = @($TrackedFiles | Where-Object { $_ -and $_ -match '\.ps1$' })
@@ -653,11 +669,23 @@ function Get-SzaForwarderFunctionCollisions {
     $dotSourcedForwarders = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $projectScripts = [Collections.Generic.List[object]]::new()
 
+    # One FileDO call holds every script's text for both passes; without FileDO each pass reads natively.
+    $useFileDo = Test-Path -LiteralPath 'function:Add-SzaFileDoTextCache'
+    if ($useFileDo) {
+        Add-SzaFileDoTextCache -Path @(foreach ($rel in $ps1Files) { Get-SzaNormalizedFullPath (Join-Path $normRepo $rel) })
+    }
+
+    # One existence answer per script for both passes.
+    $scriptPaths = @(@(foreach ($rel in $ps1Files) { Get-SzaNormalizedFullPath (Join-Path $normRepo $rel) }) | Where-Object { $_ })
+    $scriptThere = @(Test-SzaFileDoPaths -Path $scriptPaths -PathType Leaf)
+    $isScriptFile = @{}
+    for ($i = 0; $i -lt $scriptPaths.Count; $i++) { $isScriptFile[$scriptPaths[$i]] = $scriptThere[$i] }
+
     foreach ($rel in $ps1Files) {
         $normRel = $rel.Replace('\', '/')
         $full = Get-SzaNormalizedFullPath (Join-Path $normRepo $rel)
-        if (-not $full -or -not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
-        $raw = try { [IO.File]::ReadAllText($full) } catch { continue }
+        if (-not $full -or -not $isScriptFile[$full]) { continue }
+        $raw = try { if ($useFileDo) { Get-SzaFileDoText -Path $full -PreserveEol } else { [IO.File]::ReadAllText($full) } } catch { continue }
 
         $hasFwdCue = ($raw -match $script:SzaForwarderCueRegex) -and (
             ($raw -match '(?m)(?:^|[;{])\s*\.\s+') -or ($raw -match '\.\s+\$')
@@ -676,7 +704,7 @@ function Get-SzaForwarderFunctionCollisions {
                 $resolvedTargets = [Collections.Generic.List[object]]::new()
                 foreach ($t in $targets) {
                     $cand = Get-SzaNormalizedFullPath (Join-Path $normHarness $t.TargetRel)
-                    if ($cand -and (Test-SzaPathUnderRoot -Path $cand -Root $normHarness) -and (Test-Path -LiteralPath $cand -PathType Leaf)) {
+                    if ($cand -and (Test-SzaPathUnderRoot -Path $cand -Root $normHarness) -and (Test-SzaFileDoPath -Path $cand -PathType Leaf)) {
                         $resolvedTargets.Add([pscustomobject]@{
                             TargetRel         = $t.TargetRel.Replace('\', '/')
                             TargetFull        = $cand
@@ -740,8 +768,8 @@ function Get-SzaForwarderFunctionCollisions {
             $normRel = $rel.Replace('\', '/')
             if ($forwarderRelSet.Contains($normRel)) { continue }
             $full = Get-SzaNormalizedFullPath (Join-Path $normRepo $rel)
-            if (-not $full -or -not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
-            $raw = try { [IO.File]::ReadAllText($full) } catch { continue }
+            if (-not $full -or -not $isScriptFile[$full]) { continue }
+            $raw = try { if ($useFileDo) { Get-SzaFileDoText -Path $full -PreserveEol } else { [IO.File]::ReadAllText($full) } } catch { continue }
             if ($raw -notmatch '\.\s+') { continue }
             $tokens = $null
             $errors = $null

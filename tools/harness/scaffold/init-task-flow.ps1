@@ -113,6 +113,7 @@ trap {
     exit 1
 }
 
+# native-guard: runs before the FileDO library loads
 if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
     Write-Host "init-task-flow: root '$Root' does not exist - create the project directory first." -ForegroundColor Red
     exit 2
@@ -137,18 +138,18 @@ function Note([string] $State, [string] $What) {
 }
 function Write-Utf8([string] $Path, [string] $Text) {
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if ($dir -and -not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     Set-SzaFileDoText -Path $Path -Content $Text -Replace
 }
 function Use-Directory([string] $Path) {
     $rel = [IO.Path]::GetRelativePath($Root, $Path).Replace('\', '/')
-    if (Test-Path -LiteralPath $Path -PathType Container) { Note 'exists' "$rel/"; return }
+    if (Test-SzaFileDoPath -Path $Path -PathType Container) { Note 'exists' "$rel/"; return }
     if ($PSCmdlet.ShouldProcess($Path, 'create directory')) { New-SzaFileDoDirectory -Path $Path -Permanent }
     Note 'created' "$rel/"
 }
 function Use-File([string] $Path, [string] $Text, [switch] $Replaceable) {
     $rel = [IO.Path]::GetRelativePath($Root, $Path).Replace('\', '/')
-    $present = Test-Path -LiteralPath $Path -PathType Leaf
+    $present = (Test-SzaFileDoPath -Path $Path -PathType Leaf)
     if ($present -and -not ($Replaceable -and $Force)) { Note 'exists' $rel; return }
     if ($PSCmdlet.ShouldProcess($Path, 'write file')) { Write-Utf8 $Path $Text }
     Note $(if ($present) { 'replaced' } else { 'created' }) $rel
@@ -156,7 +157,7 @@ function Use-File([string] $Path, [string] $Text, [switch] $Replaceable) {
 function ConvertTo-Literal([string] $Value) { return "'" + $Value.Replace("'", "''") + "'" }
 
 $profileCreated = $false
-if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $profilePath -PathType Leaf)) {
     if (-not $ProjectName) { $ProjectName = Split-Path -Leaf $Root }
     # The full runner behind r1-r3 reads runner.promptTemplate. Only a prompt the caller passed goes there, spelled
     # with the profile's {Id}; R0's own one-step default stays in the rendered launcher and never becomes the
@@ -182,7 +183,7 @@ try { $null = Get-SzaProfile } catch {
     Write-Host "init-task-flow: $($_.Exception.Message)" -ForegroundColor Red
     exit 2
 }
-if ($WhatIfPreference -and -not (Test-Path -LiteralPath $profilePath)) {
+if ($WhatIfPreference -and -not (Test-SzaFileDoPath -Path $profilePath)) {
     Write-Host 'init-task-flow: -WhatIf with no profile on disk prints the plan from the defaults; run it for real to create the profile.' -ForegroundColor Yellow
 }
 

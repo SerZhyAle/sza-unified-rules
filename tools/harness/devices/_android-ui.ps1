@@ -495,7 +495,7 @@ function Invoke-AndroidWithRotationLockKept {
 function Get-AndroidCliPath {
     $override = $env:SZA_ANDROID_CLI
     if ($override -eq 'off') { return $null }
-    if ($override) { return $(if (Test-Path -LiteralPath $override -PathType Leaf) { $override } else { $null }) }
+    if ($override) { return $(if (Test-SzaFileDoPath -Path $override -PathType Leaf) { $override } else { $null }) }
     return (Find-SzaFileDoProgram -Name 'android')
 }
 
@@ -525,7 +525,7 @@ function Read-AndroidUiTreeViaCli {
             return @{ ok = $false; xml = $null; idleRefusal = $true; cliBlocked = $true; raw = "android layout timed out after ${TimeoutMs}ms"; source = 'android-cli' }
         }
         [void]$proc.WaitForExit(100)
-        if (-not (Test-Path -LiteralPath $out -PathType Leaf)) { return $null }
+        if (-not (Test-SzaFileDoPath -Path $out -PathType Leaf)) { return $null }
         $xml = ConvertFrom-AndroidCliLayout -Json (Get-SzaFileDoText -Path $out)
         return @{ ok = $true; xml = $xml; idleRefusal = $false; cliBlocked = $false; raw = 'android layout --no-idle'; source = 'android-cli' }
     }
@@ -594,7 +594,7 @@ function Read-AndroidUiTreeOnce {
         try {
             & $AdbPath -s $Id pull $RemotePath $tempLocal 2>$null | Out-Null
             & $AdbPath -s $Id shell rm -f $RemotePath 2>$null | Out-Null
-            if (Test-Path -LiteralPath $tempLocal -PathType Leaf) {
+            if (Test-SzaFileDoPath -Path $tempLocal -PathType Leaf) {
                 $fileXml = Get-SzaFileDoText -Path $tempLocal -PreserveEol
                 if ($fileXml) {
                     return @{ ok = $true; xml = $fileXml; idleRefusal = $false; cliBlocked = $false; raw = $fileRes.Output; source = 'uiautomator' }

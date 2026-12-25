@@ -17,7 +17,7 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
         $keys = @($order | ForEach-Object { [string]$_.key })
         $repoPaths = @(foreach ($r in @($Registry.repos)) {
                 $p = [string](Get-PqValue $r 'path')
-                if ($keys -ccontains [string](Get-PqValue $r 'key') -and $p -and [IO.Directory]::Exists($p)) { $p }
+                if ($keys -ccontains [string](Get-PqValue $r 'key') -and $p -and [IO.Directory]::Exists($p)) { $p } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             })
         Add-SzaFileDoTextCache -Path @(foreach ($p in $repoPaths) { Join-Path $p '.sza-profile.json' })
         Add-SzaFileDoTextCache -Path @(foreach ($p in $repoPaths) {
@@ -36,10 +36,10 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
             builds = @(); lastBuild = $null; channels = @(); threads = @(); unpublished = @(); events = 0; warnings = @()
         }
         try {
-            if (-not [IO.Directory]::Exists($path)) { throw "the repository path does not exist" }
+            if (-not [IO.Directory]::Exists($path)) { throw "the repository path does not exist" } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             $dir = Resolve-RlDirForRepo $path
             $row.dir = ConvertTo-RlRepoPath -RepoRoot $path -Path $dir
-            if ([IO.Directory]::Exists($dir)) {
+            if ([IO.Directory]::Exists($dir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 $snap = Get-RlSnapshot $dir -ChannelsOnly:$ChannelsOnly
                 $row.hasLedger = $true
                 $row.builds = [object[]]$snap.builds
@@ -82,9 +82,10 @@ function Get-PqShipFigures {
             $records = $false
             $unshipped = 0; $oldest = ''
             foreach ($path in @($paths.Ledger, $paths.Archive)) {
-                if (-not [IO.File]::Exists($path)) { continue }
+                if (-not [IO.File]::Exists($path)) { continue } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 $live = $path -ceq $paths.Ledger
-                $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
+                # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
                 try { $text = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8).ReadToEnd() } finally { $stream.Dispose() }
                 foreach ($line in $text.TrimStart([char]0xFEFF).Split("`n")) {
                     if (-not $line.Trim()) { continue }

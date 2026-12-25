@@ -70,8 +70,11 @@ function Allow {
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
+else {
+    function Test-SzaFileDoPath([string]$Path, [string]$PathType = 'Any') { Test-Path -LiteralPath $Path -PathType $PathType } # native-guard: library absent
+}
 
 try {
     $raw = [Console]::In.ReadToEnd()
@@ -112,7 +115,7 @@ if ($ext -in @('.pdf', '.ipynb', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp
 
 $lineCount = 0
 try {
-    if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { Allow }
+    if (-not (Test-SzaFileDoPath -Path $filePath -PathType Leaf)) { Allow }
     $counted = $false
     if ($script:HasFileDoCli) {
         try {
@@ -129,6 +132,7 @@ try {
     if (-not $counted) {
         # Count without materialising the file as one string - this hook runs on every uncapped Read call and
         # must not itself become the cost it exists to remove.
+        # native-guard: streams the lines of an unbounded file in a PreToolUse hook; FileDO holds the whole text
         $reader = [System.IO.File]::OpenText($filePath)
         try {
             while ($null -ne $reader.ReadLine()) {

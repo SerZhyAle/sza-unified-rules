@@ -95,7 +95,7 @@ function Write-RlText {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
     $tmp = "$Path.tmp"
     Set-SzaFileDoText -Path $tmp -Content $Text.Replace("`r`n", "`n") -Replace
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    Move-SzaFileDoReplace -Source $tmp -Destination $Path
 }
 
 function Test-RlSchema {
@@ -131,7 +131,7 @@ function Resolve-RlDirForRepo {
     param([Parameter(Mandatory)][string]$RepoRoot)
     $rel = Get-RlDefaultDir
     $profilePath = Join-Path $RepoRoot '.sza-profile.json'
-    if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $profilePath -PathType Leaf) {
         try {
             $p = ConvertFrom-RlJson (Get-SzaFileDoText -Path $profilePath)
             $v = [string](Get-RlProp (Get-RlProp $p 'paths') 'releasesDir')
@@ -165,7 +165,7 @@ function Read-RlChannels {
     $f = Get-RlFiles $Dir
     $errors = [System.Collections.Generic.List[string]]::new()
     $out = [ordered]@{ exists = $false; packages = @(); packageTitles = @{}; channels = @(); errors = $errors; raw = $null }
-    if (-not (Test-Path -LiteralPath $f.Channels -PathType Leaf)) { return [pscustomobject]$out }
+    if (-not (Test-SzaFileDoPath -Path $f.Channels -PathType Leaf)) { return [pscustomobject]$out }
     $out.exists = $true
     try { $o = ConvertFrom-RlJson (Get-SzaFileDoText -Path $f.Channels) }
     catch { $errors.Add("channels.json does not parse: $($_.Exception.Message)"); return [pscustomobject]$out }
@@ -211,7 +211,7 @@ function Read-RlChannels {
 function Read-RlBuilds {
     param([Parameter(Mandatory)][string]$Dir)
     $f = Get-RlFiles $Dir
-    if (-not (Test-Path -LiteralPath $f.Builds -PathType Leaf)) { return [pscustomobject]@{ raw = $null; builds = @() } }
+    if (-not (Test-SzaFileDoPath -Path $f.Builds -PathType Leaf)) { return [pscustomobject]@{ raw = $null; builds = @() } }
     $o = ConvertFrom-RlJson (Get-SzaFileDoText -Path $f.Builds)
     Test-RlSchema $o 'builds.json'
     $rows = [object[]]@(@(Get-RlProp $o 'builds') | Where-Object { $null -ne $_ })
@@ -225,7 +225,7 @@ function Read-RlHistory {
     $f = Get-RlFiles $Dir
     $events = [System.Collections.Generic.List[object]]::new()
     $warnings = [System.Collections.Generic.List[string]]::new()
-    if (Test-Path -LiteralPath $f.History -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $f.History -PathType Leaf) {
         $n = 0
         foreach ($line in @(Get-SzaFileDoTextLines -Path $f.History)) {
             $n++
@@ -246,12 +246,13 @@ function Read-RlHistory {
 function Invoke-RlLocked {
     # The lock file is opened exclusively and deleted on close, so a crashed writer leaves nothing behind for git.
     param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][scriptblock]$Body, [int]$TimeoutSeconds = 15)
-    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { New-SzaFileDoDirectory -Path $Dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $Dir -PathType Container)) { New-SzaFileDoDirectory -Path $Dir -Permanent }
     $lockPath = (Get-RlFiles $Dir).Lock
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $fs = $null
     while ($null -eq $fs) {
         try {
+            # native-guard: a held handle is the lock, no FileDO operation (filedo:FILEDO-1081)
             $fs = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
         } catch {
             if ([DateTime]::UtcNow -gt $deadline) { throw "release-ledger: the ledger at '$Dir' stayed locked for $TimeoutSeconds s" }
@@ -291,10 +292,20 @@ function Add-RlEvents {
     Invoke-RlLocked -Dir $Dir -Body {
         $path = (Get-RlFiles $Dir).History
         $prefix = ''
-        $fi = if (Test-Path -LiteralPath $path -PathType Leaf) { Get-SzaFileDoFileInfo -Path $path } else { $null }
+        $fi = if (Test-SzaFileDoPath -Path $path -PathType Leaf) { Get-SzaFileDoFileInfo -Path $path } else { $null }
         if ($null -ne $fi -and $fi.SizeBytes -gt 0) {
-            $fs = [IO.File]::OpenRead($path)
-            try { $null = $fs.Seek(-1, [IO.SeekOrigin]::End); if ($fs.ReadByte() -ne 10) { $prefix = "`n" } } finally { $fs.Dispose() }
+            # --base64, not the text answer: that one drops the final line end this probe looks for.
+            $last = $null
+            if ((Test-SzaFileDoCliOption -Operation 'read-text' -Option '--base64') -and (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--offset')) {
+                $res = Invoke-SzaFileDoJson -Operation 'read-text' -Step 'read-text-offset' -AllowExitCodes @(0) `
+                    -Arguments @('read-text', (ConvertTo-SzaFileDoFullPath $path), '--offset', "$($fi.SizeBytes - 1)", '--base64')
+                if ($res.Ok -and $res.ExitCode -eq 0) { $last = @([Convert]::FromBase64String([string]$res.Json.data.base64))[-1] }
+            }
+            if ($null -eq $last) {
+                $fs = [IO.File]::OpenRead($path)
+                try { $null = $fs.Seek(-1, [IO.SeekOrigin]::End); $last = $fs.ReadByte() } finally { $fs.Dispose() }
+            }
+            if ($last -ne 10) { $prefix = "`n" }
         }
         $text = $prefix + (($Events | ForEach-Object { ([pscustomobject]$_ | ConvertTo-Json -Compress -Depth 10) }) -join "`n") + "`n"
         Add-SzaFileDoText -Path $path -Content $text -NoBom
@@ -479,7 +490,7 @@ function Get-RlSnapshot {
     # Everything a reader shows, from the three source files. History rows that name a key channels.json does
     # not declare are kept under that key as a manual channel: the history is never dropped for a config change.
     param([Parameter(Mandatory)][string]$Dir, [switch]$ChannelsOnly)
-    $exists = Test-Path -LiteralPath $Dir -PathType Container
+    $exists = (Test-SzaFileDoPath -Path $Dir -PathType Container)
     $ch = Read-RlChannels $Dir
     $builds = [object[]]@(if (-not $ChannelsOnly) { (Read-RlBuilds $Dir).builds })
     $hi = Read-RlHistory $Dir
@@ -617,10 +628,10 @@ function Write-RlRender {
     param([Parameter(Mandatory)][string]$Dir)
     $snap = Get-RlSnapshot $Dir
     $hist = Read-RlHistory $Dir
-    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { New-SzaFileDoDirectory -Path $Dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $Dir -PathType Container)) { New-SzaFileDoDirectory -Path $Dir -Permanent }
     $text = Format-RlMarkdown -Snapshot $snap -Events $hist.events
     $path = (Get-RlFiles $Dir).Render
-    if ((Test-Path -LiteralPath $path -PathType Leaf) -and ((Get-SzaFileDoText -Path $path -PreserveEol) -ceq $text)) { return $false }
+    if ((Test-SzaFileDoPath -Path $path -PathType Leaf) -and ((Get-SzaFileDoText -Path $path -PreserveEol) -ceq $text)) { return $false }
     Write-RlText -Path $path -Text $text
     return $true
 }

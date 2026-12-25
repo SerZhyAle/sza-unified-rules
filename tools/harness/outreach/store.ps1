@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 
 $sources = $null
 if (-not [string]::IsNullOrWhiteSpace($SourcesPath)) {
-    if (-not (Test-Path -LiteralPath $SourcesPath)) {
+    if (-not (Test-SzaFileDoPath -Path $SourcesPath)) {
         Write-Error "Sources file not found: $SourcesPath"
         exit 1
     }
@@ -48,7 +48,7 @@ $results = @()
 $hasErrors = $false
 
 if (-not [string]::IsNullOrWhiteSpace($InputPath)) {
-    if (-not (Test-Path -LiteralPath $InputPath)) {
+    if (-not (Test-SzaFileDoPath -Path $InputPath)) {
         Write-Error "Input file not found: $InputPath"
         exit 1
     }

@@ -113,7 +113,7 @@ function Find-AgySessionTranscript {
             $BrainRoot = Join-Path $HOME '.gemini/antigravity-cli/brain'
         }
     }
-    if (-not [System.IO.Directory]::Exists($BrainRoot)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $BrainRoot -PathType Container -DotNet)) { return $null }
 
     $hasSession = -not [string]::IsNullOrWhiteSpace($SessionId)
     $hasFallbackKey = (-not [string]::IsNullOrWhiteSpace($TicketId) -and -not [string]::IsNullOrWhiteSpace($RepoRoot))
@@ -130,6 +130,7 @@ function Find-AgySessionTranscript {
 
     foreach ($dir in (Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
         $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
+        # native-guard: per-session brain directory scan loop (hundreds of dirs; ~20 ms/call vs <0.01 ms native)
         if (-not [System.IO.File]::Exists($file)) { continue }
         $fi = [System.IO.FileInfo]::new($file)
         if ($fi.LastWriteTimeUtc -lt $from) { continue }
@@ -182,6 +183,7 @@ function Get-FileGrowthStamp {
         return [pscustomobject]@{ Exists = $false; Length = [long]-1; LastWriteUtc = $null }
     }
     try {
+        # native-guard: live runner wait-loop transcript poll (run-spec-queue.ps1:2446; ~20 ms/call vs <0.01 ms native)
         if (-not [System.IO.File]::Exists($Path)) {
             return [pscustomobject]@{ Exists = $false; Length = [long]-1; LastWriteUtc = $null }
         }

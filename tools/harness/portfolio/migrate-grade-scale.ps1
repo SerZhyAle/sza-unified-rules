@@ -65,7 +65,7 @@ $skipped = [Collections.Generic.List[string]]::new()
 function Get-OpenSpecFile([string]$RepoPath) {
     $repoProfile = Read-PqRepoProfile $RepoPath
     $specs = (Get-PqRepoProfilePath -RepoPath $RepoPath -Key 'specsDir' -Profile $repoProfile).TrimEnd('\', '/')
-    if (-not [IO.Directory]::Exists($specs)) { return }
+    if (-not (Test-SzaFileDoPath -Path $specs -PathType Container -DotNet)) { return }
     $archive = (Get-PqRepoProfilePath -RepoPath $RepoPath -Key 'specArchiveDir' -Profile $repoProfile).TrimEnd('\', '/')
     foreach ($file in (Get-SzaFileDoChildFiles -Path $specs -Filter '*.md' -IncludeHidden | ForEach-Object { $_.FullName })) {
         if ([IO.Path]::GetFileNameWithoutExtension($file) -match $ticketName) { $file }
@@ -101,11 +101,11 @@ $fileCount = 0
 foreach ($repo in @(Get-PqValue $document 'repos' @())) {
     $key = [string](Get-PqValue $repo 'key' '')
     $root = [string](Get-PqValue $repo 'path' '')
-    if (-not [IO.Directory]::Exists($root)) { $skipped.Add("${key}: no directory at $root"); continue }
+    if (-not [IO.Directory]::Exists($root)) { $skipped.Add("${key}: no directory at $root"); continue } # native-guard: per-item loop, the wrapper costs about 21 ms per call
     foreach ($file in @(Get-OpenSpecFile $root)) {
         $relative = [IO.Path]::GetRelativePath($root, $file).Replace('\', '/')
         try {
-            $stamp = [IO.File]::GetLastWriteTimeUtc($file)
+            $stamp = Get-SzaFileDoLastWriteTimeUtc $file
             $bytes = Read-SzaFileDoBytes -Path $file
             $hit = Find-OneDigitGrade $bytes
             if ($null -eq $hit) { continue }
@@ -115,8 +115,8 @@ foreach ($repo in @(Get-PqValue $document 'repos' @())) {
                 [Array]::Copy($bytes, 0, $new, 0, $hit.offset)
                 [Array]::Copy([Text.Encoding]::ASCII.GetBytes($grade), 0, $new, $hit.offset, 2)
                 [Array]::Copy($bytes, $hit.offset + 1, $new, $hit.offset + 2, $bytes.Length - $hit.offset - 1)
-                if ([IO.File]::GetLastWriteTimeUtc($file) -ne $stamp) { $skipped.Add("${key}: $relative changed while it was read"); continue }
-                [IO.File]::WriteAllBytes($file, $new)
+                if ((Get-SzaFileDoLastWriteTimeUtc $file) -ne $stamp) { $skipped.Add("${key}: $relative changed while it was read"); continue }
+                Set-SzaFileDoBytes -Path $file -Bytes $new
                 Set-SzaFileDoFileTime -Path $file -LastWriteTimeUtc $stamp -Permanent -NoUndo
             }
             Write-Output "${key}: $relative $($hit.digit) -> $grade"

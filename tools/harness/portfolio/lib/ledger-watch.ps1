@@ -186,11 +186,13 @@ function Get-PqSeconds($From, $To) {
     return [long][Math]::Max(0, [Math]::Floor(($To - $From).TotalSeconds))
 }
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 # ---- repository paths ----
 
 function Get-PqRepoPaths {
     param([string]$RepoPath)
-    if ([string]::IsNullOrWhiteSpace($RepoPath) -or -not (Test-Path -LiteralPath $RepoPath -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($RepoPath) -or -not (Test-SzaFileDoPath -Path $RepoPath -PathType Container)) {
         throw "RepoPathMissing: $RepoPath"
     }
     $root = (Resolve-Path -LiteralPath $RepoPath).Path
@@ -198,9 +200,9 @@ function Get-PqRepoPaths {
     if ($trimmed.Length -gt 0 -and $trimmed -notmatch '^[A-Za-z]:$') { $root = $trimmed }
     $profileFile = Join-Path $root '.sza-profile.json'
     $profile_ = $null
-    if (Test-Path -LiteralPath $profileFile -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $profileFile -PathType Leaf) {
         try {
-            $text = [IO.File]::ReadAllText($profileFile, [Text.Encoding]::UTF8)
+            $text = Get-SzaFileDoText -Path $profileFile
             $profile_ = ConvertFrom-Json -InputObject $text -DateKind String -NoEnumerate
         }
         catch { throw "ProfileUnreadable: $profileFile - $($_.Exception.Message)" }
@@ -238,10 +240,10 @@ function Get-PqRepoPaths {
 # ---- the snapshot ----
 
 function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$OnlyId) {
-    if (-not [IO.File]::Exists($Path)) { return }
+    if (-not [IO.File]::Exists($Path)) { return } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $bytes = $null
     try {
-        $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
         try {
             $ms = [IO.MemoryStream]::new()
             $fs.CopyTo($ms)
@@ -577,10 +579,11 @@ function Get-PqRobotFiled {
     $statusOf = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     foreach ($isArchive in @($false, $true)) {
         $path = if ($isArchive) { [string]$Paths.Archive } else { [string]$Paths.Ledger }
-        if (-not [IO.File]::Exists($path)) { continue }
+        if (-not [IO.File]::Exists($path)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $text = $null
         try {
-            $fs = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $fs = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
+            # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
             try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() }
         }
         catch { $result.ok = $false; return $result }

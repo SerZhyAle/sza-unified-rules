@@ -31,8 +31,19 @@ $ErrorActionPreference = 'Stop'
 
 # Standalone copies (e.g. size-budget/skill-frontmatter tests) omit tools/harness/lib/filedo-cli.ps1 and fall back natively.
 $fileDoLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
-$script:HasFileDo = Test-Path -LiteralPath $fileDoLib -PathType Leaf
+# native-guard: runs before the library is loaded
+$script:HasFileDo = (Test-Path -LiteralPath $fileDoLib -PathType Leaf)
 if ($script:HasFileDo) { . $fileDoLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 
 function Read-RuleText([string]$Path) {
     if ($script:HasFileDo) { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
@@ -198,12 +209,14 @@ function Test-MusePlugin {
     foreach ($path in $onDisk) { if ($listed -cnotcontains $path) { "the skill $path is not listed" } }
     foreach ($path in $listed) { if ($onDisk -cnotcontains $path) { "the listed skill $path does not exist" } }
 
-    foreach ($hook in @($muse.capabilities.hooks)) {
-        foreach ($arg in @($hook.command)) {
-            if ($arg -match '\.ps1$' -and -not (Test-Path -LiteralPath (Join-Path $RepoRoot $arg) -PathType Leaf)) {
-                "hook '$($hook.id)' names the missing script $arg"
+    $named = @(foreach ($hook in @($muse.capabilities.hooks)) {
+            foreach ($arg in @($hook.command)) {
+                if ($arg -match '\.ps1$') { [pscustomobject]@{ id = $hook.id; arg = $arg } }
             }
-        }
+        })
+    $namedIsFile = @(Test-SzaFileDoPaths -Path @($named | ForEach-Object { Join-Path $RepoRoot $_.arg }) -PathType Leaf)
+    for ($i = 0; $i -lt $named.Count; $i++) {
+        if (-not $namedIsFile[$i]) { "hook '$($named[$i].id)' names the missing script $($named[$i].arg)" }
     }
 }
 
@@ -215,7 +228,7 @@ function Get-TypeMemoryChars {
     $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude' }
     $memoryRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
     $typesDir = Join-Path $memoryRoot 'types'
-    if (-not (Test-Path -LiteralPath $typesDir -PathType Container)) { return 0 }
+    if (-not (Test-SzaFileDoPath -Path $typesDir -PathType Container)) { return 0 }
 
     $want = @{ overlay = @(); channels = @(); site = @(); role = @() }
     foreach ($spec in Get-RulePatternFiles (Join-Path $typesDir '*' 'type.json')) {
@@ -236,7 +249,7 @@ function Get-SessionStartSize {
     param([string]$RepoRoot, [string]$Part, [string]$ProjectDir, [string]$MemoryRoot)
 
     $hook = Join-Path $RepoRoot 'hooks/session-start.ps1'
-    if (-not (Test-Path -LiteralPath (Join-Path $ProjectDir '.sza-canon.json') -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path (Join-Path $ProjectDir '.sza-canon.json') -PathType Leaf)) {
         throw 'SessionStart budget requires the shipped adopter stamp template.'
     }
     $start = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
@@ -279,14 +292,14 @@ try {
     $coreDocs = @(Get-RuleFiles $root '*.md')
     $contribDir = Join-Path $root 'contrib'
     $contribDocs = @()
-    if (Test-Path -LiteralPath $contribDir) {
+    if (Test-SzaFileDoPath -Path $contribDir) {
         $contribDocs = @(Get-RuleFiles $contribDir '*.md')
     }
     # The frozen history of each record sits one folder down (rules/contrib/history/<project>.md) and is read
     # by no skill. It gets the same link check, so a moved rule doc cannot leave it with a dead link.
     $historyDir = Join-Path $contribDir 'history'
     $historyDocs = @()
-    if (Test-Path -LiteralPath $historyDir) {
+    if (Test-SzaFileDoPath -Path $historyDir) {
         $historyDocs = @(Get-RuleFiles $historyDir '*.md')
     }
     $violations = New-Object System.Collections.Generic.List[string]
@@ -319,16 +332,19 @@ try {
     foreach ($doc in (@($coreDocs) + $contribDocs + $historyDocs)) {
         $label = if ($doc.Directory.Name -eq 'history') { "history/$($doc.Name)" } else { $doc.Name }
         $lineNo = 0
+        $links = [System.Collections.Generic.List[object]]::new()
         foreach ($line in (Read-RuleLines $doc.FullName)) {
             $lineNo++
             foreach ($m in [regex]::Matches($line, '\[[^\]]*\]\(([^)\s]+)\)')) {
                 $target = $m.Groups[1].Value
                 if ($target -match '^(https?|mailto):' -or $target.StartsWith('#')) { continue }
                 $file = ($target -split '#')[0]
-                if (-not (Test-Path -LiteralPath (Join-Path $doc.DirectoryName $file))) {
-                    $violations.Add("$($label):$($lineNo): broken link -> $target")
-                }
+                $links.Add([pscustomobject]@{ line = $lineNo; target = $target; path = (Join-Path $doc.DirectoryName $file) })
             }
+        }
+        $linkExists = @(Test-SzaFileDoPaths -Path @($links | ForEach-Object { $_.path }))
+        for ($k = 0; $k -lt $links.Count; $k++) {
+            if (-not $linkExists[$k]) { $violations.Add("$($label):$($links[$k].line): broken link -> $($links[$k].target)") }
         }
     }
 
@@ -406,7 +422,7 @@ try {
     $budgetName = 'tools/rules-size-budget.json'
     $budgetPath = Join-Path $PSScriptRoot 'rules-size-budget.json'
     $budgetNote = "no size budget ($budgetName is absent)"
-    if (Test-Path -LiteralPath $budgetPath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $budgetPath -PathType Leaf) {
         . (Join-Path $PSScriptRoot 'lib/size-budget.ps1')
         $budgets = @(((Read-RuleText $budgetPath) | ConvertFrom-Json).budgets)
         foreach ($d in ($budgets | Group-Object file | Where-Object Count -gt 1)) {
@@ -430,7 +446,7 @@ try {
 
     # Check 8: the Muse Code package lists what is on disk and carries the version of the Claude one.
     $museNote = 'no Muse manifest (.muse-plugin/plugin.json is absent)'
-    if (Test-Path -LiteralPath (Join-Path $repoRoot '.muse-plugin/plugin.json') -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path (Join-Path $repoRoot '.muse-plugin/plugin.json') -PathType Leaf) {
         foreach ($problem in @(Test-MusePlugin -RepoRoot $repoRoot)) { $violations.Add(".muse-plugin/plugin.json: $problem") }
         $museNote = 'Muse manifest in step'
     }

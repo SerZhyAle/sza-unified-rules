@@ -41,14 +41,27 @@ try {
 
     if ($Query) {
         $likePattern = '*{0}*' -f [WildcardPattern]::Escape($Query)
+        $bodyExists = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($Body) {
+            $bodyPaths = [string[]]@($records |
+                Where-Object { $_.PSObject.Properties.Name -contains 'file' -and $_.file } |
+                ForEach-Object { Resolve-SpecPath -PathRef ([string]$_.file) } |
+                Select-Object -Unique)
+            if ($bodyPaths.Count -gt 0) {
+                $bodyFlags = @(Test-SzaFileDoPaths -WarningAction SilentlyContinue -Path $bodyPaths -PathType Leaf)
+                for ($bi = 0; $bi -lt $bodyPaths.Count; $bi++) { $bodyExists[$bodyPaths[$bi]] = [bool]$bodyFlags[$bi] }
+            }
+            # One FileDO read for all the ticket files; what it cannot hold is read one by one below.
+            Add-SzaFileDoTextCache -WarningAction SilentlyContinue -Path $bodyPaths
+        }
         $records = $records | Where-Object {
             if ($_.name -ilike $likePattern -or
                 ($_.PSObject.Properties.Name -contains 'title' -and $_.title -ilike $likePattern)) { return $true }
             if (-not $Body -or -not ($_.PSObject.Properties.Name -contains 'file') -or -not $_.file) { return $false }
             $specFile = Resolve-SpecPath -PathRef ([string]$_.file)
-            if (-not (Test-Path -LiteralPath $specFile -PathType Leaf)) { return $false }
-            # Read in-process: one filedo child per ticket is too slow, and read-text refuses a file with a NUL byte.
-            try { $text = [IO.File]::ReadAllText($specFile) }
+            if (-not $bodyExists.ContainsKey($specFile) -or -not $bodyExists[$specFile]) { return $false }
+            # Silent: a FileDO friction warning would break -Format json on stdout.
+            try { $text = Get-SzaFileDoText -Path $specFile -WarningAction SilentlyContinue }
             catch {
                 # stderr, so that -Format json stays a plain array on stdout.
                 [Console]::Error.WriteLine("note: skipped unreadable ticket file $($_.Exception.Message)")

@@ -52,13 +52,13 @@ $ErrorActionPreference = 'Stop'
 
 $root = (Get-SzaProjectRoot)
 $tempDir = (Get-SzaPath 'tempDir')
-if (-not (Test-Path $tempDir)) {
+if (-not (Test-SzaFileDoPath -Path $tempDir)) {
     New-SzaFileDoDirectory -Path $tempDir -Permanent
 }
 $cachePath = (Get-SzaPath 'skipCache')
 
 function Read-Cache {
-    if (-not (Test-Path $cachePath)) {
+    if (-not (Test-SzaFileDoPath -Path $cachePath)) {
         return @{}
     }
     try {

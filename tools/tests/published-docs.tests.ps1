@@ -141,6 +141,18 @@ try {
     Assert 'release-prep-docs offered in window-freeze' ($null -eq (Test-SpecStageHold -Stage 'release-prep-docs' -State $stFreeze -TicketId 'S0002'))
     $null = Close-ReleasePrepState -SpecsDir $specs -ProjectRoot $scratch
 
+    # CANONR-0898: split children of a docsAllowed ticket do not inherit the allowance; unheld ones are named.
+    $kids = @(
+        [pscustomobject]@{ id = 'S0002'; origin = 'S0001'; kind = 'split'; file = 'PLAN/S0002_case.md' }
+        [pscustomobject]@{ id = 'S0004'; origin = 'S0001'; kind = 'finding'; file = 'PLAN/S0004_case.md' }
+        [pscustomobject]@{ id = 'S0006'; origin = 'S0001'; kind = 'split'; file = 'PLAN/S0006_case.md' }
+    )
+    $parentAllowed = [pscustomobject]@{ freezeActive = $false; docsAllowed = @([pscustomobject]@{ id = 'S0001' }) }
+    $unheld = @(Get-ReleasePrepUnheldSplitChildren -ProjectRoot $scratch -Records $kids -State $parentAllowed -Id 'S0001')
+    Assert 'only the unheld split child is named' (($unheld -join ',') -ceq 'S0002')
+    $noAllow = [pscustomobject]@{ freezeActive = $false; docsAllowed = @() }
+    Assert 'no warning for a parent outside docsAllowed' (@(Get-ReleasePrepUnheldSplitChildren -ProjectRoot $scratch -Records $kids -State $noAllow -Id 'S0001').Count -eq 0)
+
     Write-Utf8 (Join-Path $scratch '.sza-profile.json') '{"version":"1","projectName":"p"}'
     Reset-SzaProfileCache
     Assert 'no release boundary declared: nothing adopted' (-not (Test-PublishedDocsAdopted))

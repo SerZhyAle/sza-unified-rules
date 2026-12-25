@@ -83,7 +83,20 @@ if ($TimeoutSec -lt 1) {
 
 $script:SwToolsDir = Split-Path -Parent $PSCommandPath
 $script:SwFileDoCli = Join-Path $script:SwToolsDir 'harness/lib/filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $script:SwFileDoCli -PathType Leaf) { . $script:SwFileDoCli }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any', [switch]$DotNet)
+        if ($DotNet -and $PathType -eq 'Leaf') { return [IO.File]::Exists($Path) } # native-guard: standalone copy without the library
+        if ($DotNet) { return [IO.Directory]::Exists($Path) } # native-guard: standalone copy without the library
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 $script:SwReleasesLib = Join-Path $script:SwToolsDir 'harness/releases/_lib.ps1'
 $script:SwReleasesProbes = Join-Path $script:SwToolsDir 'harness/releases/_probes.ps1'
 $script:SwPortfolioPaths = Join-Path $script:SwToolsDir 'harness/portfolio/lib/paths.ps1'
@@ -161,12 +174,12 @@ function Sync-SwOutreachRegistry {
     param([object[]] $Records = @(), [string] $RegistryPath = '', [string] $SourcesPath = '', [switch] $DryRun)
     if (-not $RegistryPath) { return [ordered]@{ enabled = $false; merged = 0; rejected = 0; error = '' } }
     $storageLib = Join-Path $script:SwToolsDir 'harness/outreach/_storage.ps1'
-    if (-not [IO.File]::Exists($storageLib)) { return [ordered]@{ enabled = $true; merged = 0; rejected = 0; error = 'Outreach storage library not found' } }
+    if (-not (Test-SzaFileDoPath -Path $storageLib -PathType Leaf -DotNet)) { return [ordered]@{ enabled = $true; merged = 0; rejected = 0; error = 'Outreach storage library not found' } }
     try {
         . $storageLib
         $sources = $null
         if ($SourcesPath) {
-            if (-not [IO.File]::Exists($SourcesPath)) { throw "Sources file not found: $SourcesPath" }
+            if (-not (Test-SzaFileDoPath -Path $SourcesPath -PathType Leaf -DotNet)) { throw "Sources file not found: $SourcesPath" }
             $sourceRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $SourcesPath -PreserveEol } else { Get-Content -LiteralPath $SourcesPath -Raw -Encoding UTF8 }
             $sourceDoc = $sourceRaw | ConvertFrom-Json -Depth 16
             $sources = if ($sourceDoc -is [array]) { @($sourceDoc) } elseif ($null -ne $sourceDoc.sources) { @($sourceDoc.sources) } else { @($sourceDoc) }
@@ -219,7 +232,7 @@ function Get-SwDiscoveredChannels {
     $addChannelsFromDir = {
         param([string] $RepoKey, [string] $LedgerDir)
         $chFile = Join-Path $LedgerDir 'channels.json'
-        if (-not [IO.File]::Exists($chFile)) { return }
+        if (-not [IO.File]::Exists($chFile)) { return } # native-guard: runs once per registry repo
         $parsed = Read-RlChannels $LedgerDir
         foreach ($c in @($parsed.channels)) {
             $kind = [string]$c.kind
@@ -248,13 +261,13 @@ function Get-SwDiscoveredChannels {
     }
 
     if ($FromRegistry) {
-        if (-not [IO.File]::Exists($script:SwPortfolioPaths) -or -not [IO.File]::Exists($script:SwPortfolioRegistry)) {
+        if (-not (Test-SzaFileDoPath -Path $script:SwPortfolioPaths -PathType Leaf -DotNet) -or -not (Test-SzaFileDoPath -Path $script:SwPortfolioRegistry -PathType Leaf -DotNet)) {
             throw 'store-watch: portfolio registry libraries not found beside tools/harness/portfolio/lib'
         }
         . $script:SwPortfolioPaths
         . $script:SwPortfolioRegistry
         $regPath = Get-PqPath -Kind registry
-        if (-not [IO.File]::Exists($regPath)) {
+        if (-not (Test-SzaFileDoPath -Path $regPath -PathType Leaf -DotNet)) {
             throw "store-watch: portfolio registry not found at $regPath"
         }
         $regRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $regPath -PreserveEol } else { [IO.File]::ReadAllText($regPath, [Text.UTF8Encoding]::new($false)) }
@@ -262,10 +275,10 @@ function Get-SwDiscoveredChannels {
         foreach ($repo in @(Get-SwProp $registry 'repos' @())) {
             $repoKey = [string](Get-SwProp $repo 'key' '')
             $repoPath = [string](Get-SwProp $repo 'path' '')
-            if (-not $repoKey -or -not $repoPath -or -not [IO.Directory]::Exists($repoPath)) { continue }
+            if (-not $repoKey -or -not $repoPath -or -not [IO.Directory]::Exists($repoPath)) { continue } # native-guard: per-repo loop
             try {
                 $dir = Resolve-RlDirForRepo $repoPath
-                if ([IO.Directory]::Exists($dir)) {
+                if ([IO.Directory]::Exists($dir)) { # native-guard: per-repo loop
                     & $addChannelsFromDir $repoKey $dir
                 }
             } catch {
@@ -274,9 +287,12 @@ function Get-SwDiscoveredChannels {
         }
     }
 
-    foreach ($cf in @($ExplicitChannelsFiles)) {
-        if ([string]::IsNullOrWhiteSpace($cf)) { continue }
-        if (-not (Test-Path -LiteralPath $cf -PathType Leaf)) {
+    $given = @(@($ExplicitChannelsFiles) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $givenThere = @(Test-SzaFileDoPaths -Path $given -PathType Leaf)
+    $givenIndex = -1
+    foreach ($cf in $given) {
+        $givenIndex++
+        if (-not $givenThere[$givenIndex]) {
             throw "store-watch: channels file not found: $cf"
         }
         $full = [IO.Path]::GetFullPath($cf)
@@ -494,7 +510,7 @@ function Get-SwCachedPlayToken {
     param([Parameter(Mandatory)][string] $Scope)
     if ($script:SwTokenCache.ContainsKey($Scope)) { return $script:SwTokenCache[$Scope] }
     $keyFile = [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
-    if (-not $keyFile -or -not (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+    if (-not $keyFile -or -not (Test-SzaFileDoPath -Path $keyFile -PathType Leaf)) {
         return $null
     }
     $tok = Get-RlGoogleAccessToken -KeyFile $keyFile -Scope $Scope
@@ -546,7 +562,7 @@ function Invoke-SwProbeChannel {
         'play' {
             $appId = $Channel.targetId
             $keyFile = [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
-            if (-not $keyFile -or -not (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+            if (-not $keyFile -or -not (Test-SzaFileDoPath -Path $keyFile -PathType Leaf)) {
                 $base.state = 'unverified'
                 $base.detail = 'SZA_PLAY_SERVICE_ACCOUNT_JSON not configured'
                 return [pscustomobject]$base
@@ -690,7 +706,7 @@ function Invoke-SwProbeChannel {
 function Get-SwSnapshotAnswered {
     # Review ids the console pass saw answered (the `answeredReviews` list of a Chrome snapshot).
     param([string] $SnapshotPath)
-    if ([string]::IsNullOrWhiteSpace($SnapshotPath) -or -not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) { return [string[]]@() }
+    if ([string]::IsNullOrWhiteSpace($SnapshotPath) -or -not (Test-SzaFileDoPath -Path $SnapshotPath -PathType Leaf)) { return [string[]]@() }
     $snapRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
     $snap = ConvertFrom-RlJson $snapRaw
     return [string[]]@(Get-SwProp $snap 'answeredReviews' @() | Where-Object { $_ } | ForEach-Object { [string]$_ })
@@ -772,7 +788,7 @@ function Merge-SwChromeSnapshot {
         [string] $SnapshotPath
     )
     if ([string]::IsNullOrWhiteSpace($SnapshotPath)) { return $Items }
-    if (-not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $SnapshotPath -PathType Leaf)) {
         throw "store-watch: Chrome snapshot file not found: $SnapshotPath"
     }
     $snapRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $SnapshotPath -PreserveEol } else { [IO.File]::ReadAllText($SnapshotPath, [Text.UTF8Encoding]::new($false)) }
@@ -918,7 +934,7 @@ if ($MyInvocation.InvocationName -ne '.') {
 
         $prevItems = @()
         $prevSnapJson = ''
-        if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
+        if (Test-SzaFileDoPath -Path $StatePath -PathType Leaf) {
             try {
                 $prevRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $StatePath -PreserveEol } else { [IO.File]::ReadAllText($StatePath, [Text.UTF8Encoding]::new($false)) }
                 $prevObj = ConvertFrom-RlJson $prevRaw
@@ -956,7 +972,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $stateSaved = $false
         if ($changed -and -not $DryRun) {
             $stateDir = Split-Path -Parent $StatePath
-            if ($stateDir -and -not [IO.Directory]::Exists($stateDir)) {
+            if ($stateDir -and -not (Test-SzaFileDoPath -Path $stateDir -PathType Container -DotNet)) {
                 if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $stateDir -Permanent }
                 else { $null = New-Item -ItemType Directory -Path $stateDir -Force }
             }

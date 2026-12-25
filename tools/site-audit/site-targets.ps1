@@ -107,8 +107,8 @@ $claimedDirs = [System.Collections.Generic.List[object]]::new()
 
 function Remove-ClaimedDirs {
     foreach ($cl in $claimedDirs) {
-        try { if (Test-Path -LiteralPath $cl.claim -PathType Leaf) { Remove-SzaFileDoItem -Path $cl.claim -Permanent -NoUndo } } catch { }
-        try { if (Test-Path -LiteralPath $cl.dir -PathType Container) { $null = Remove-SzaFileDoEmptyDirectory -Path $cl.dir } } catch { }
+        try { if (Test-SzaFileDoPath -Path $cl.claim -PathType Leaf) { Remove-SzaFileDoItem -Path $cl.claim -Permanent -NoUndo } } catch { }
+        try { if (Test-SzaFileDoPath -Path $cl.dir -PathType Container) { $null = Remove-SzaFileDoEmptyDirectory -Path $cl.dir } } catch { }
     }
     $claimedDirs.Clear()
 }
@@ -130,7 +130,7 @@ function Resolve-LocalPath([string]$Path) {
 }
 
 function Get-GitTop([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Path)) { return $null }
     $top = git -C $Path rev-parse --show-toplevel 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $top) { return $null }
     return [IO.Path]::GetFullPath($top)
@@ -157,7 +157,7 @@ function Test-Inside([string]$Root, [string]$Path) {
 
 function Get-SiteBlock([string]$RepoRoot) {
     $stamp = Join-Path $RepoRoot '.sza-canon.json'
-    if (-not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $stamp -PathType Leaf)) { return $null }
     # REPO-STAMP rule 2: a stamp that does not parse is reported, never read as one that declares nothing.
     $j = $null
     try { $j = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $stamp -PreserveEol) -DateKind String -NoEnumerate } catch { }
@@ -181,7 +181,7 @@ function Get-SiteBlock([string]$RepoRoot) {
 function Get-TempDir([string]$RepoRoot) {
     $dir = [string]$Script:SzaProfileDefaults.paths.tempDir
     $file = Join-Path $RepoRoot '.sza-profile.json'
-    if (Test-Path -LiteralPath $file -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $file -PathType Leaf) {
         $prof = $null
         try { $prof = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file -PreserveEol) -DateKind String -NoEnumerate } catch { }
         if ($prof -isnot [System.Management.Automation.PSCustomObject]) { throw 'the profile .sza-profile.json is not a JSON object' }
@@ -202,7 +202,7 @@ function Get-TempDir([string]$RepoRoot) {
 # CNAME in the served root first; the Pages address from the origin remote otherwise.
 function Get-BaseUrl([string]$RepoRoot, [string]$ServedRoot) {
     $cnameFile = Join-Path $ServedRoot 'CNAME'
-    if (Test-Path -LiteralPath $cnameFile -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $cnameFile -PathType Leaf) {
         $domain = ((Get-SzaFileDoTextLines -Path $cnameFile -Head 1 | Select-Object -First 1) ?? '').Trim().TrimEnd('/')
         if ($domain) {
             if ($domain -notmatch '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$') { throw "the CNAME in the served root holds '$domain', not a bare host name" }
@@ -236,7 +236,7 @@ function Get-RunSortKey([string]$Name) {
 function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
     $base = Join-Path $RepoRoot $RunRel
     $max = 0
-    if (Test-Path -LiteralPath $base -PathType Container) {
+    if (Test-SzaFileDoPath -Path $base -PathType Container) {
         $rx = '^' + [regex]::Escape($Date) + '(?:_(\d{1,6}))?$'
         foreach ($d in Get-SzaFileDoChildItems -Path $base -IncludeHidden) {
             if ($d.Name -match $rx) {
@@ -250,7 +250,7 @@ function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
         $name = if ($n -eq 1) { $Date } else { "${Date}_$n" }
         $dir = Join-Path $base $name
         # Past six digits a name is no run, so it is not counted above: never hand out one that exists all the same.
-        if (Test-Path -LiteralPath $dir) { $n++; continue }
+        if (Test-SzaFileDoPath -Path $dir) { $n++; continue }
         if (-not (Test-Ignored $RepoRoot "$RunRel/$name/")) {
             return [pscustomobject]@{ run = $name; dir = $null; claim = $null; refused = $true }
         }
@@ -258,21 +258,16 @@ function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
             New-SzaFileDoDirectory -Path $dir -Permanent
         }
         catch {
-            if (Test-Path -LiteralPath $dir -PathType Leaf) { $n++; continue }
+            if (Test-SzaFileDoPath -Path $dir -PathType Leaf) { $n++; continue }
             throw
         }
         $claim = Join-Path $dir '.claim'
         try {
-            $fs = [IO.File]::Open($claim, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-            try {
-                $bytes = [Text.UTF8Encoding]::new($false).GetBytes("$PID $([DateTimeOffset]::UtcNow.ToString('o'))`n")
-                $fs.Write($bytes, 0, $bytes.Length)
-            }
-            finally { $fs.Dispose() }
+            if (-not (New-SzaFileDoTextFile -Path $claim -Content "$PID $([DateTimeOffset]::UtcNow.ToString('o'))`n")) { $n++; continue }
             return [pscustomobject]@{ run = $name; dir = $dir; claim = $claim; refused = $false }
         }
         catch [IO.IOException] {
-            if (Test-Path -LiteralPath $claim -PathType Leaf) { $n++; continue }
+            if (Test-SzaFileDoPath -Path $claim -PathType Leaf) { $n++; continue }
             throw
         }
     }
@@ -283,7 +278,7 @@ function New-RunFolder([string]$RepoRoot, [string]$RunRel) {
 function Get-PreviousRun([string]$RepoRoot, [string]$RunRel, [string]$CurrentName, [string]$Sub = '') {
     $base = Join-Path $RepoRoot $RunRel
     $current = Get-RunSortKey $CurrentName
-    if (-not $current -or -not (Test-Path -LiteralPath $base -PathType Container)) { return $null }
+    if (-not $current -or -not (Test-SzaFileDoPath -Path $base -PathType Container)) { return $null }
     $runs = @(foreach ($d in Get-SzaFileDoChildDirectories -Path $base -IncludeHidden) {
             $k = Get-RunSortKey ([IO.Path]::GetFileName($d))
             if ($k -and $k -lt $current) { [pscustomobject]@{ key = $k; dir = $(if ($Sub) { Join-Path $d $Sub } else { $d }) } }
@@ -292,13 +287,13 @@ function Get-PreviousRun([string]$RepoRoot, [string]$RunRel, [string]$CurrentNam
     foreach ($r in @($runs | Sort-Object key -Descending)) {
         $report = Join-Path $r.dir 'report.md'
         $imported = Join-Path $r.dir 'baseline.md'
-        if (Test-Path -LiteralPath $report -PathType Leaf) {
+        if (Test-SzaFileDoPath -Path $report -PathType Leaf) {
             $found = [pscustomobject]@{ dir = $r.dir; file = $report }
-            $missing = @($needLenses | Where-Object { -not (Test-Path -LiteralPath (Join-Path $r.dir "$_.md") -PathType Leaf) })
-            if (-not $missing.Count) { return $found }
+            $lensThere = @(Test-SzaFileDoPaths -Path @($needLenses | ForEach-Object { Join-Path $r.dir "$_.md" }) -PathType Leaf)
+            if ($lensThere -notcontains $false) { return $found }
             if (-not $fallback) { $fallback = $found }
         }
-        elseif (Test-Path -LiteralPath $imported -PathType Leaf) { return [pscustomobject]@{ dir = $r.dir; file = $imported } }
+        elseif (Test-SzaFileDoPath -Path $imported -PathType Leaf) { return [pscustomobject]@{ dir = $r.dir; file = $imported } }
     }
     return $fallback
 }
@@ -309,12 +304,12 @@ if (-not [datetime]::TryParseExact($Date, 'yyyy-MM-dd', [cultureinfo]::Invariant
 }
 if ($Baseline) {
     try { $Baseline = Resolve-LocalPath $Baseline } catch { Write-Refusal "-Baseline: $($_.Exception.Message)"; exit 2 }
-    if (-not (Test-Path -LiteralPath $Baseline -PathType Leaf)) { Write-Refusal "baseline file not found: $Baseline"; exit 2 }
+    if (-not (Test-SzaFileDoPath -Path $Baseline -PathType Leaf)) { Write-Refusal "baseline file not found: $Baseline"; exit 2 }
 }
 if ($OutFile) {
     try { $OutFile = Resolve-LocalPath $OutFile } catch { Write-Refusal "-OutFile: $($_.Exception.Message)"; exit 2 }
     $outFolder = Split-Path -Parent $OutFile
-    if (-not (Test-Path -LiteralPath $outFolder -PathType Container)) { Write-Refusal "-OutFile: no folder $outFolder"; exit 2 }
+    if (-not (Test-SzaFileDoPath -Path $outFolder -PathType Container)) { Write-Refusal "-OutFile: no folder $outFolder"; exit 2 }
     # The file names absolute local paths: in a tracked folder of a served site it is one `git add -A` from the public.
     $outTop = Get-GitTop $outFolder
     if ($outTop -and -not (Test-Ignored $outFolder (Split-Path -Leaf $OutFile))) {
@@ -397,7 +392,7 @@ foreach ($c in $candidates) {
     $top = Get-GitTop $c.path
     if (-not $top) {
         # A registered folder git cannot open is reported when it declares a site; one that is gone is skipped.
-        if (Test-Path -LiteralPath $c.path -PathType Container) {
+        if (Test-SzaFileDoPath -Path $c.path -PathType Container) {
             $declares = $true
             try { $declares = $null -ne (Get-SiteBlock $c.path) } catch { }
             if ($declares) { Add-Refusal $c.key $c.path 'git cannot open the folder (no .git, or safe.directory refuses it)' }

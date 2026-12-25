@@ -248,7 +248,7 @@ if ($Redact) {
 
     Enter-DevLogLock
     try {
-        if (-not (Test-Path -LiteralPath $logFile -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $logFile -PathType Leaf)) {
             Write-Error "dev-log redact: changelog file not found ($(Get-SzaPath 'changelog' -Relative))." -ErrorAction Continue
             exit 2
         }
@@ -352,11 +352,11 @@ if ($Redact) {
         $newContent = ($lines -join $eol) + $(if ($hasTrailingEol) { $eol } else { '' })
         $tmpFile = "$logFile.redact.$([guid]::NewGuid().ToString('N')).tmp"
         try {
-            [System.IO.File]::WriteAllText($tmpFile, $newContent, $encoding)
+            Set-SzaFileDoText -Path $tmpFile -Content $newContent -Replace -Bom:($encoding.GetPreamble().Length -gt 0)
             $moved = $false
             for ($attempt = 1; $attempt -le 5; $attempt++) {
                 try {
-                    [System.IO.File]::Move($tmpFile, $logFile, $true)
+                    Move-SzaFileDoReplace -Source $tmpFile -Destination $logFile
                     $moved = $true
                     break
                 }
@@ -370,7 +370,7 @@ if ($Redact) {
             }
         }
         catch {
-            if (Test-Path -LiteralPath $tmpFile) { Remove-SzaFileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
+            if (Test-SzaFileDoPath -Path $tmpFile) { Remove-SzaFileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
             Write-Error "dev-log redact: write failed - $($_.Exception.Message)" -ErrorAction Continue
             exit 1
         }
@@ -399,7 +399,7 @@ Enter-DevLogLock
 try {
 
 # Create log file with header if it doesn't exist
-if (-not (Test-Path $logFile)) {
+if (-not (Test-SzaFileDoPath -Path $logFile)) {
     $header = @"
 # Development Changelog
 
@@ -412,7 +412,7 @@ Format: `| datetime | file | target | description |`
 |----------|------|--------|-------------|
 "@
     $logDir = Split-Path -Parent $logFile
-    if ($logDir -and -not (Test-Path -LiteralPath $logDir -PathType Container)) {
+    if ($logDir -and -not (Test-SzaFileDoPath -Path $logDir -PathType Container)) {
         New-SzaFileDoDirectory -Path $logDir -Permanent
     }
     Set-SzaFileDoText -Path $logFile -Content ($header + [Environment]::NewLine) -Replace
@@ -478,7 +478,7 @@ if (-not $AllowDuplicate) {
 $branchTag = "[branch: $Branch]"
 if (-not $isDuplicate) {
     $entry = "| $timestamp | ``$safeFile`` | ``$safeTarget`` | $safeDesc $branchTag |"
-    Add-Content -Path $logFile -Value $entry -Encoding UTF8
+    Add-SzaFileDoText -Path $logFile -Content ($entry + [Environment]::NewLine) -NoBom
 }
 
 }

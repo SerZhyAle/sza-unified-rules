@@ -33,7 +33,7 @@ function Find-SpecEvidenceLink {
             $target = $m.Groups[1].Value
             $relative = (($target -split '#')[0] -replace '\\', '/') -replace '^(\./)+', ''
             if ($relative.Contains('..') -or -not $relative.StartsWith($under, [StringComparison]::OrdinalIgnoreCase)) { continue }
-            if (Test-Path -LiteralPath (Join-Path $dir $relative) -PathType Leaf) { return $target }
+            if (Test-SzaFileDoPath -Path (Join-Path $dir $relative) -PathType Leaf) { return $target }
         }
     }
     return ''

@@ -40,6 +40,7 @@ function Test-TrialFileDoOnPath {
         if (-not $d) { continue }
         foreach ($ext in $exts) {
             try {
+                # native-guard: PATH scan loop (up to ~160 checks; ~20 ms/call vs <0.01 ms native)
                 if ([IO.File]::Exists((Join-Path $d ('filedo' + $ext)))) { return $true }
             } catch {
                 # Ignore malformed PATH entries.
@@ -60,7 +61,7 @@ function Test-TrialMcpConfigHasServer {
         [string] $ServerName = 'filedo'
     )
 
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return $false }
     try {
         $text = Get-SzaFileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($text)) { return $false }
@@ -116,7 +117,7 @@ function Resolve-TrialMcpConfigs {
 
     $configs = [System.Collections.Generic.List[string]]::new()
     $repoMcp = Join-Path $RepoRoot '.mcp.json'
-    $hasRepoMcp = Test-Path -LiteralPath $repoMcp -PathType Leaf
+    $hasRepoMcp = (Test-SzaFileDoPath -Path $repoMcp -PathType Leaf)
     if ($hasRepoMcp) {
         $configs.Add($repoMcp)
         if (Test-TrialMcpConfigHasServer -Path $repoMcp -ServerName 'filedo') {
@@ -146,8 +147,8 @@ function Resolve-TrialMcpConfigs {
     $safeId = if ([string]::IsNullOrWhiteSpace($TicketId)) { 'pass' } else { $TicketId }
     $filedoFile = Join-Path $RunDir ("{0}.filedo-mcp.json" -f $safeId)
     try {
-        if (-not (Test-Path -LiteralPath $RunDir -PathType Container)) {
-            if (Test-Path -LiteralPath $RunDir -PathType Leaf) {
+        if (-not (Test-SzaFileDoPath -Path $RunDir -PathType Container)) {
+            if (Test-SzaFileDoPath -Path $RunDir -PathType Leaf) {
                 throw "run directory path is an existing file: $RunDir"
             }
             New-SzaFileDoDirectory -Path $RunDir -Permanent

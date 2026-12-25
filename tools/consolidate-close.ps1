@@ -54,7 +54,17 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
-if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib } # native-guard: runs before the library is loaded
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 
 function Get-OptionalProp([object]$Obj, [string]$Name, $Default = $null) {
     if ($null -eq $Obj) { return $Default }
@@ -65,15 +75,13 @@ function Get-OptionalProp([object]$Obj, [string]$Name, $Default = $null) {
 
 function Get-NextConsolidationRel([string]$CatalogRootPath, [string]$DateStr) {
     $rel = "_meta/CONSOLIDATION-$DateStr.md"
-    if (-not (Test-Path -LiteralPath (Join-Path $CatalogRootPath ($rel -replace '/', '\')))) {
+    if (-not (Test-SzaFileDoPath -Path (Join-Path $CatalogRootPath ($rel -replace '/', '\')))) {
         return $rel
     }
-    foreach ($code in [int][char]'b'..[int][char]'z') {
-        $suffix = [char]$code
-        $cand = "_meta/CONSOLIDATION-$DateStr$suffix.md"
-        if (-not (Test-Path -LiteralPath (Join-Path $CatalogRootPath ($cand -replace '/', '\')))) {
-            return $cand
-        }
+    $cands = @(foreach ($code in [int][char]'b'..[int][char]'z') { "_meta/CONSOLIDATION-$DateStr$([char]$code).md" })
+    $taken = @(Test-SzaFileDoPaths -Path @($cands | ForEach-Object { Join-Path $CatalogRootPath ($_ -replace '/', '\') }))
+    for ($i = 0; $i -lt $cands.Count; $i++) {
+        if (-not $taken[$i]) { return $cands[$i] }
     }
     return "_meta/CONSOLIDATION-$DateStr-extra.md"
 }
@@ -119,7 +127,7 @@ function Escape-Cell([string]$Text) {
 }
 
 try {
-    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $ManifestPath -PathType Leaf)) {
         Write-Error "consolidate-close: manifest not found at '$ManifestPath'" -ErrorAction Continue
         exit 2
     }
@@ -128,13 +136,13 @@ try {
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
     }
-    if (-not (Test-Path -LiteralPath $CatalogRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $CatalogRoot -PathType Container)) {
         Write-Error "consolidate-close: contracts catalog not found at '$CatalogRoot'" -ErrorAction Continue
         exit 2
     }
     $CatalogRoot = (Resolve-SzaFileDoRealPath -Path $CatalogRoot)
 
-    if (-not (Test-Path -LiteralPath $CheckContractsScript -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $CheckContractsScript -PathType Leaf)) {
         Write-Error "consolidate-close: check-contracts script not found at '$CheckContractsScript'" -ErrorAction Continue
         exit 2
     }
@@ -179,11 +187,11 @@ try {
         }
     }
 
-    if ($owedList.Count -gt 0 -and -not $DryRun -and -not (Test-Path -LiteralPath $SpecDraftScript -PathType Leaf)) {
+    if ($owedList.Count -gt 0 -and -not $DryRun -and -not (Test-SzaFileDoPath -Path $SpecDraftScript -PathType Leaf)) {
         Write-Error "consolidate-close: spec-draft script not found at '$SpecDraftScript'" -ErrorAction Continue
         exit 2
     }
-    if ($Deploy -and -not $DryRun -and -not (Test-Path -LiteralPath $DeployScript -PathType Leaf)) {
+    if ($Deploy -and -not $DryRun -and -not (Test-SzaFileDoPath -Path $DeployScript -PathType Leaf)) {
         Write-Error "consolidate-close: deploy script not found at '$DeployScript'" -ErrorAction Continue
         exit 2
     }
@@ -214,7 +222,7 @@ try {
     }
 
     # 3. Trailing-whitespace check on P:\Contracts.
-    $hasGit = Test-Path -LiteralPath (Join-Path $CatalogRoot '.git')
+    $hasGit = (Test-SzaFileDoPath -Path (Join-Path $CatalogRoot '.git'))
     $diffCheckExit = 0
     if ($hasGit) {
         $dcOut = @(& git -C $CatalogRoot -c core.whitespace=cr-at-eol diff --check 2>&1)
@@ -281,7 +289,7 @@ try {
         }
         finally {
             $env:SZA_PROJECT_ROOT = $prevProjectRoot
-            if (Test-Path -LiteralPath $tmpFile) {
+            if (Test-SzaFileDoPath -Path $tmpFile) {
                 if (Test-Path -LiteralPath 'function:Remove-SzaFileDoItem') { Remove-SzaFileDoItem -Path $tmpFile -Permanent -NoUndo -IgnoreErrors }
                 else { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
             }

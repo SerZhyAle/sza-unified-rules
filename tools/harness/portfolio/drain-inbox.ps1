@@ -123,7 +123,7 @@ function Resolve-DrainScript([string]$Given, [string]$EnvName, [string]$Default)
     $v = $Given
     if (-not $v) { $v = [Environment]::GetEnvironmentVariable($EnvName) }
     if (-not $v) { $v = Join-Path $PSScriptRoot $Default }
-    if (-not [IO.File]::Exists($v)) { throw "ScriptMissing: $v" }
+    if (-not (Test-SzaFileDoPath -Path $v -PathType Leaf -DotNet)) { throw "ScriptMissing: $v" }
     return [IO.Path]::GetFullPath($v)
 }
 
@@ -268,7 +268,7 @@ try {
             continue
         }
         $repoRec = @($reg.registry.repos | Where-Object { [string]$_.key -ceq $key } | Select-Object -First 1)
-        if (@($repoRec).Count -eq 0 -or -not [IO.Directory]::Exists([string]$repoRec[0].path)) {
+        if (@($repoRec).Count -eq 0 -or -not [IO.Directory]::Exists([string]$repoRec[0].path)) { # native-guard: per-item loop, the wrapper costs about 21 ms per call
             $row['outcome'] = 'refused'
             $row['reason'] = "project '$key' is not registered on this PC"
         }

@@ -50,27 +50,33 @@ if ($apkArgs.Count -eq 0) { Stop-Unjudged '-Apk names no file or folder' }
 if ($recordArgs.Count -eq 0) { Stop-Unjudged '-Record names no file' }
 
 $apks = [System.Collections.Generic.List[string]]::new()
-foreach ($a in $apkArgs) {
-    if (Test-Path -LiteralPath $a -PathType Container) {
+$apkIsDir = @(Test-SzaFileDoPaths -Path @($apkArgs) -PathType Container)
+$apkIsFile = @(Test-SzaFileDoPaths -Path @($apkArgs) -PathType Leaf)
+for ($i = 0; $i -lt @($apkArgs).Count; $i++) {
+    $a = @($apkArgs)[$i]
+    if ($apkIsDir[$i]) {
         $found = @(Get-SzaFileDoChildFiles -Path $a -Filter '*.apk' | Sort-Object Name)
         if ($found.Count -eq 0) { Stop-Unjudged "no .apk file in folder $a" }
         foreach ($f in $found) { $apks.Add($f.FullName) }
     }
-    elseif (Test-Path -LiteralPath $a -PathType Leaf) { $apks.Add((Resolve-SzaFileDoRealPath -Path $a)) }
+    elseif ($apkIsFile[$i]) { $apks.Add((Resolve-SzaFileDoRealPath -Path $a)) }
     else { Stop-Unjudged "no such file or folder: $a" }
 }
 
 $recordLines = [System.Collections.Generic.List[string]]::new()
-foreach ($r in $recordArgs) {
-    if (-not (Test-Path -LiteralPath $r -PathType Leaf)) { Stop-Unjudged "no such record file: $r" }
+$recordIsFile = @(Test-SzaFileDoPaths -Path @($recordArgs) -PathType Leaf)
+for ($i = 0; $i -lt @($recordArgs).Count; $i++) {
+    $r = @($recordArgs)[$i]
+    if (-not $recordIsFile[$i]) { Stop-Unjudged "no such record file: $r" }
     foreach ($l in @(Get-SzaFileDoTextLines -Path (Resolve-SzaFileDoRealPath -Path $r))) { $recordLines.Add($l) }
 }
 
 function Find-SdkTool {
     param([string]$Dir, [string[]]$Names)
-    foreach ($n in $Names) {
-        $p = Join-Path $Dir $n
-        if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    $candidates = @(foreach ($n in $Names) { Join-Path $Dir $n })
+    $isFile = @(Test-SzaFileDoPaths -Path $candidates -PathType Leaf)
+    for ($i = 0; $i -lt $candidates.Count; $i++) {
+        if ($isFile[$i]) { return $candidates[$i] }
     }
     return $null
 }
@@ -83,10 +89,11 @@ else {
     $sdks = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)
     if ($env:LOCALAPPDATA) { $sdks += (Join-Path $env:LOCALAPPDATA 'Android/Sdk') }
     $sdks += @((Join-Path $HOME 'Android/Sdk'), (Join-Path $HOME 'Library/Android/sdk'))
-    foreach ($s in $sdks) {
-        if (-not $s) { continue }
-        $bt = Join-Path $s 'build-tools'
-        if (-not (Test-Path -LiteralPath $bt -PathType Container)) { continue }
+    $btDirs = @(foreach ($s in $sdks) { if ($s) { Join-Path $s 'build-tools' } })
+    $btExists = @(Test-SzaFileDoPaths -Path $btDirs -PathType Container)
+    for ($i = 0; $i -lt $btDirs.Count; $i++) {
+        $bt = $btDirs[$i]
+        if (-not $btExists[$i]) { continue }
         $toolDirs += @(Get-SzaFileDoChildDirectories -Path $bt |
                 Sort-Object { $n = [IO.Path]::GetFileName($_); $v = $null; if ([version]::TryParse(($n -replace '-.*$', ''), [ref]$v)) { $v } else { [version]'0.0' } } -Descending)
     }

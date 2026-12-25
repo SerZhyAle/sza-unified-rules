@@ -639,7 +639,7 @@ function Capture-DeviceScreenshot {
     }
     Invoke-Adb $Id @('pull', $remote, $local) | Out-Null
     Invoke-Adb $Id @('shell', 'rm', '-f', $remote) -AllowFail | Out-Null
-    if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { Fail 7 'screenshot pull produced no file' }
+    if (-not (Test-SzaFileDoPath -Path $local -PathType Leaf)) { Fail 7 'screenshot pull produced no file' }
 
     $winDump = (Invoke-Adb $Id @('shell', 'dumpsys', 'window') -AllowFail) -join "`n"
     $window = Get-AndroidFocusedWindowName $winDump
@@ -1562,7 +1562,7 @@ switch ($Verb.ToLowerInvariant()) {
         $isDir = $Matches['kind'] -like '*directory*'
         $localPath = if ($Local) { $Local } else { Join-Path (Get-ScratchDir) (Split-Path -Path $remotePath -Leaf) }
         Invoke-Adb $id @('pull', $remotePath, $localPath) | Out-Null
-        if (-not (Test-Path -LiteralPath $localPath)) { Fail 7 "pull of '$remotePath' produced no local file" }
+        if (-not (Test-SzaFileDoPath -Path $localPath)) { Fail 7 "pull of '$remotePath' produced no local file" }
         $localInfo = if ($isDir) { $null } else { Get-SzaFileDoFileInfo -Path $localPath }
         $bytes = if ($isDir -or $null -eq $localInfo) { 0 } else { $localInfo.SizeBytes }
         if ($Json) { Emit-Ok @{ id = $id; remote = $remotePath; file = $localPath; size = $bytes } }
@@ -1572,7 +1572,7 @@ switch ($Verb.ToLowerInvariant()) {
 
     'push' {
         if (-not $Local -or -not $Remote) { Fail 1 'push needs -Local <local> -Remote <remote>' }
-        if (-not (Test-Path -LiteralPath $Local)) { Fail 1 "local path '$Local' does not exist" }
+        if (-not (Test-SzaFileDoPath -Path $Local)) { Fail 1 "local path '$Local' does not exist" }
         $id = Select-TargetDevice -RequireLease
         $script:result.device = $id
         $journalPath = Get-StateJournalPath $id
@@ -1604,7 +1604,7 @@ switch ($Verb.ToLowerInvariant()) {
         if (-not $encoded) { Fail 7 'could not read settings.preferences_pb' }
         try { $bytes = [Convert]::FromBase64String(($encoded -join '')) }
         catch { Fail 7 "could not decode settings.preferences_pb from $pkg" }
-        [System.IO.File]::WriteAllBytes($local, $bytes)
+        Set-SzaFileDoBytes -Path $local -Bytes $bytes
         if ($Json) { Emit-Ok @{ id = $id; package = $pkg; file = $local } }
         Write-InfoLine "PREFS $local" 'Green'
         exit 0
@@ -1732,7 +1732,7 @@ switch ($Verb.ToLowerInvariant()) {
                 $saved = Get-StateDataStoreDir -JournalPath $path -Pkg $pkg
                 New-SzaFileDoDirectory -Path $saved -Permanent
                 foreach ($name in $snap.Bytes.Keys) {
-                    [System.IO.File]::WriteAllBytes((Join-Path $saved $name), $snap.Bytes[$name])
+                    Set-SzaFileDoBytes -Path (Join-Path $saved $name) -Bytes $snap.Bytes[$name]
                 }
                 Add-AndroidStateOriginal -Journal $journal -Key "datastore.$pkg" -Original ([ordered]@{ files = $snap.Files }) | Out-Null
                 $dsCount = $snap.Files.Count
@@ -1760,7 +1760,7 @@ switch ($Verb.ToLowerInvariant()) {
         $id = Select-TargetDevice -RequireLease:(-not $NoRestore)
         $script:result.device = $id
         $path = Get-StateJournalPath $id
-        $hadJournal = Test-Path -LiteralPath $path
+        $hadJournal = (Test-SzaFileDoPath -Path $path)
         $journal = Read-AndroidStateJournal -Path $path
         $ownedLeases = if ($null -ne $journal) { @($journal.leaseKeysOwned) } else { @() }
         $drift = @(Invoke-StateRestoreAll -Id $id -Path $path -ReportOnly:$NoRestore)

@@ -41,8 +41,12 @@ function Allow {
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
+else {
+    function Test-SzaFileDoPaths([string[]]$Path) { foreach ($p in $Path) { Test-Path -LiteralPath $p } } # native-guard: library absent
+    function Test-SzaFileDoPath([string]$Path, [string]$PathType = 'Any') { Test-Path -LiteralPath $Path -PathType $PathType } # native-guard: library absent
+}
 
 try {
     $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -64,14 +68,21 @@ try {
     $parentDir = if ($dir) { [IO.Path]::GetDirectoryName($dir) } else { $null }
     $isClaudeIndex = $leaf -eq 'MEMORY.md' -and $path -match '[\\/]\.claude[\\/].*memory[\\/]'
     $isRepoIndex = $leaf -eq 'MEMORY.md' -and
-        $dir -and ([IO.Path]::GetFileName($dir) -eq 'memory') -and
-        $parentDir -and (Test-Path -LiteralPath (Join-Path $parentDir '.sza-canon.json'))
+        $dir -and ([IO.Path]::GetFileName($dir) -eq 'memory') -and $parentDir
+    $isCore = $leaf -in @('CLAUDE.md', 'AGENTS.md', 'GEMINI.md') -and $dir
+    if (-not ($isClaudeIndex -or $isRepoIndex -or $isCore)) { Allow }
+
+    # The edited file and, outside the Claude memory folder, the stamp that puts it under the budget.
+    $asked = @($path)
+    if ($isRepoIndex) { $asked += Join-Path $parentDir '.sza-canon.json' }
+    elseif ($isCore) { $asked += Join-Path $dir '.sza-canon.json' }
+    $there = @(Test-SzaFileDoPaths -Path $asked)
+    $isRepoIndex = $isRepoIndex -and $there[1]
+    $isCore = $isCore -and $there[1]
     $isIndex = $isClaudeIndex -or $isRepoIndex
-    $isCore = $leaf -in @('CLAUDE.md', 'AGENTS.md', 'GEMINI.md') -and
-        $dir -and (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json'))
     if (-not ($isIndex -or $isCore)) { Allow }
 
-    $current = if (Test-Path -LiteralPath $path) {
+    $current = if ($there[0]) {
         if ($script:HasFileDoCli) {
             $WarningPreference = 'SilentlyContinue'
             Get-SzaFileDoText -Path $path -PreserveEol

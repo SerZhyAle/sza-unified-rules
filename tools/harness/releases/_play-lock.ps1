@@ -55,6 +55,7 @@ function Enter-RlPlayAppLock {
     try { New-SzaFileDoDirectory -Path ([IO.Path]::GetDirectoryName($path)) -Permanent }
     catch { return (& $refused "the lock folder cannot be created: $($_.Exception.Message)" $path) }
     $stream = $null
+    # native-guard: a held handle is the lock, no FileDO operation (filedo:FILEDO-1081)
     try { $stream = [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
     catch [System.IO.IOException] {
         # 32 is ERROR_SHARING_VIOLATION and 33 ERROR_LOCK_VIOLATION: somebody else holds it. Any other I/O error (a path

@@ -79,7 +79,7 @@ function Read-DevMonitorJson {
 function Read-DevMonitorTailLines {
     <# Read only the final bounded portion of an append-only text source. #>
     param([string]$Path, [int]$MaxBytes = 131072)
-    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $Path)) { return @() }
     $stream = $null
     $reader = $null
     try {
@@ -144,7 +144,7 @@ function Get-DevMonitorContextSignals {
     param([string]$RepoRoot)
     $dir = Join-Path $RepoRoot (Get-SzaPath 'contextSignalDir' -Relative)
     $out = @{}
-    if (-not (Test-Path -LiteralPath $dir)) { return $out }
+    if (-not (Test-SzaFileDoPath -Path $dir)) { return $out }
     foreach ($file in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
         $marker = Read-DevMonitorJson -Path $file.FullName
         if ($null -eq $marker) { continue }
@@ -206,7 +206,7 @@ function Get-DevMonitorTicketLastWrite {
         }
     }
     $scratch = Join-Path (Join-Path $RepoRoot (Get-SzaPath 'tempDir' -Relative)) $Id
-    if (Test-Path -LiteralPath $scratch) {
+    if (Test-SzaFileDoPath -Path $scratch) {
         $files += @(Get-SzaFileDoChildFiles -Path $scratch -Recurse)
     }
     if ($files.Count -eq 0) { return $null }
@@ -225,7 +225,7 @@ function Get-DevMonitorTicketTitle {
         $journalRel = Get-SzaPath 'journal' -Relative -ErrorAction SilentlyContinue
         if ($journalRel) {
             $jp = Join-Path $RepoRoot $journalRel
-            if (Test-Path -LiteralPath $jp) {
+            if (Test-SzaFileDoPath -Path $jp) {
                 foreach ($line in @(Get-SzaFileDoTextLines -Path $jp)) {
                     if ($line -match '"id"\s*:\s*"' + [regex]::Escape($Id) + '"') {
                         $rec = $line | ConvertFrom-Json
@@ -246,7 +246,7 @@ function Get-DevMonitorTicketTitle {
         $qRel = Get-SzaPath 'releaseQueue' -Relative -ErrorAction SilentlyContinue
         if ($qRel) {
             $qp = Join-Path $RepoRoot $qRel
-            if (Test-Path -LiteralPath $qp) {
+            if (Test-SzaFileDoPath -Path $qp) {
                 foreach ($line in @(Get-SzaFileDoTextLines -Path $qp)) {
                     if ($line -match [regex]::Escape($Id) + '_([a-z0-9][a-z0-9-]*)') {
                         return $Matches[1]
@@ -262,7 +262,7 @@ function Get-DevMonitorLeaseFiles {
     param([string]$RepoRoot)
     $dir = (Join-Path $RepoRoot (Get-SzaPath 'leasesDir' -Relative))
     $out = @()
-    if (-not (Test-Path -LiteralPath $dir)) { return $out }
+    if (-not (Test-SzaFileDoPath -Path $dir)) { return $out }
     foreach ($f in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' | Sort-Object Name)) {
         $lease = Read-DevMonitorJson -Path $f.FullName
         if ($null -eq $lease) { continue }
@@ -292,8 +292,10 @@ function Get-DevMonitorQueueTickets {
     $tickets = @()
     $dirs = @((Join-Path (Join-Path $RepoRoot (Get-SzaPath 'locksDir' -Relative)) "$($Domain.ToUpper()).QUEUE"))
     try { $dirs += (Join-Path (Join-Path $RepoRoot (Get-SzaPath 'locksDir' -Relative)) ((Get-AgentLockLegacyName -Name $Domain).ToUpper() + '.QUEUE')) } catch { }
-    foreach ($dir in $dirs) {
-        if (-not (Test-Path -LiteralPath $dir)) { continue }
+    $dirExists = @(Test-SzaFileDoPaths -Path $dirs)
+    for ($i = 0; $i -lt $dirs.Count; $i++) {
+        $dir = $dirs[$i]
+        if (-not $dirExists[$i]) { continue }
         foreach ($file in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
             $t = Read-DevMonitorJson -Path $file.FullName
             if ($null -eq $t) { continue }
@@ -315,17 +317,26 @@ function Get-DevMonitorQueueTickets {
 function Get-DevMonitorLocks {
     param([string]$RepoRoot)
     $out = @()
+    $locksDir = Join-Path $RepoRoot (Get-SzaPath 'locksDir' -Relative)
     $rows = @()
     foreach ($d in @(Get-AgentLockDomainTable)) { $rows += [pscustomobject]@{ Domain = $d.Domain; Legacy = $false } }
     # The pre-split files still hold every domain of their type until their owner releases them.
-    foreach ($legacy in @('Build', 'Code')) {
-        if (Test-Path -LiteralPath (Join-Path (Join-Path $RepoRoot (Get-SzaPath 'locksDir' -Relative)) "$($legacy.ToUpper()).LOCK")) {
+    $legacyNames = @('Build', 'Code')
+    $lockPaths = [Collections.Generic.List[string]]::new()
+    foreach ($r in $rows) { $lockPaths.Add((Join-Path $locksDir "$($r.Domain.ToUpper()).LOCK")) }
+    foreach ($legacy in $legacyNames) { $lockPaths.Add((Join-Path $locksDir "$($legacy.ToUpper()).LOCK")) }
+    $lockHeld = @(Test-SzaFileDoPaths -Path $lockPaths.ToArray())
+    $heldByPath = @{}
+    for ($i = 0; $i -lt $lockPaths.Count; $i++) { $heldByPath[$lockPaths[$i]] = [bool]$lockHeld[$i] }
+    foreach ($legacy in $legacyNames) {
+        $legacyPath = Join-Path $locksDir "$($legacy.ToUpper()).LOCK"
+        if ($heldByPath[$legacyPath]) {
             $rows += [pscustomobject]@{ Domain = $legacy; Legacy = $true }
         }
     }
     foreach ($r in $rows) {
-        $lockPath = Join-Path (Join-Path $RepoRoot (Get-SzaPath 'locksDir' -Relative)) "$($r.Domain.ToUpper()).LOCK"
-        $held = Test-Path -LiteralPath $lockPath
+        $lockPath = Join-Path $locksDir "$($r.Domain.ToUpper()).LOCK"
+        $held = [bool]$heldByPath[$lockPath]
         $body = if ($held) { Read-DevMonitorJson -Path $lockPath } else { $null }
         $acquired = ConvertFrom-DevMonitorEpoch (Get-DevMonitorProp $body 'acquiredAt')
         $queue = if ($r.Legacy) { @() } else { @(Get-DevMonitorQueueTickets -RepoRoot $RepoRoot -Domain $r.Domain) }
@@ -355,7 +366,7 @@ function Get-DevMonitorInstances {
     param([string]$RepoRoot, [int]$Tail)
     $out = @()
     $runDir = (Join-Path $RepoRoot (Get-SzaPath 'queueRunsDir' -Relative))
-    if (-not (Test-Path -LiteralPath $runDir)) { return $out }
+    if (-not (Test-SzaFileDoPath -Path $runDir)) { return $out }
     foreach ($j in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'runs-*.jsonl' | Sort-Object Name)) {
         $lines = @(Read-DevMonitorTailLines -Path $j.FullName)
         # Counts by regex, rows by parse: parsing three hundred rows to show five costs more than
@@ -409,7 +420,7 @@ function Get-DevMonitorLimitHold {
     #>
     param([string]$RepoRoot)
     $path = Get-LimitHoldPath -RepoRoot $RepoRoot
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { return $null }
     $state = Get-LimitHoldState -Path $path
     if ($state.Mode -eq 'none') { return $null }
     $until = $state.Until
@@ -433,7 +444,7 @@ function Get-DevMonitorStopFlags {
     param([string]$RepoRoot)
     $out = @()
     $tempDir = (Join-Path $RepoRoot (Get-SzaPath 'tempDir' -Relative))
-    if (-not (Test-Path -LiteralPath $tempDir)) { return $out }
+    if (-not (Test-SzaFileDoPath -Path $tempDir)) { return $out }
     $stopFlag = Join-Path $RepoRoot (Get-SzaPath 'queueStopFile' -Relative)
     foreach ($f in @(Get-SzaFileDoChildFiles -Path (Split-Path $stopFlag -Parent) -Filter ((Split-Path $stopFlag -Leaf) + '*'))) {
         $out += [pscustomobject][ordered]@{
@@ -489,7 +500,7 @@ function Get-DevMonitorNextUp {
     param([string]$RepoRoot, [int]$NextUp)
     $result = [pscustomobject][ordered]@{ package = $null; rows = @(); totalInPackage = 0 }
     $path = (Join-Path $RepoRoot (Get-SzaPath 'releaseQueue' -Relative))
-    if (-not (Test-Path -LiteralPath $path)) { return $result }
+    if (-not (Test-SzaFileDoPath -Path $path)) { return $result }
     $lines = @()
     try { $lines = @(Get-SzaFileDoTextLines -Path $path) } catch { return $result }
     $package = $null

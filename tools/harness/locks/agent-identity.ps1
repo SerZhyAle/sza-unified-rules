@@ -356,9 +356,9 @@ function Get-AgentNickname {
     $safe = ($Id -replace '[^A-Za-z0-9\-]', '-')
     $dir = Get-AgentNameDir
     $path = Join-Path $dir "$safe.json"
-    if (Test-Path -LiteralPath $path) {
+    if (Test-SzaFileDoPath -Path $path) {
         try {
-            $rec = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $rec = Get-SzaFileDoText -Path $path | ConvertFrom-Json -ErrorAction Stop
             $n = [string]$rec.PSObject.Properties['name'].Value
             if (-not [string]::IsNullOrWhiteSpace($n)) { return $n }
         }
@@ -366,19 +366,19 @@ function Get-AgentNickname {
     }
     if ($NoCreate) { return $null }
     try {
-        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if (-not (Test-SzaFileDoPath -Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         $name = New-AgentNickname
         $body = [ordered]@{ id = $Id; name = $name; takenAt = [DateTime]::UtcNow.ToString('o'); pid = $PID } | ConvertTo-Json -Compress
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
-        # CreateNew: two processes of one session resolving their identity at the same instant both
+        # Create-new: two processes of one session resolving their identity at the same instant both
         # try to take a name, and exactly one wins; the other reads the winner's file below.
-        $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
-        try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush() } finally { $fs.Close() }
+        if (-not (New-SzaFileDoTextFile -Path $path -Content $body)) {
+            throw [System.IO.IOException]::new("The name file '$path' already exists.")
+        }
         return $name
     }
     catch [System.IO.IOException] {
         try {
-            $rec = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $rec = Get-SzaFileDoText -Path $path | ConvertFrom-Json -ErrorAction Stop
             $n = [string]$rec.PSObject.Properties['name'].Value
             if (-not [string]::IsNullOrWhiteSpace($n)) { return $n }
         }

@@ -113,7 +113,7 @@ function Read-AutoSkipSpecText {
     # The spec body. $null for an empty file: the caller treats that as a spec it cannot preview, as preview.ps1
     # always did by failing on it.
     param([Parameter(Mandatory)][string] $Path)
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: called once per previewed spec, a wrapper call costs about 21 ms
     $text = Get-SzaFileDoText -Path $Path
     if ($text.Length -eq 0) { return $null }
     return $text

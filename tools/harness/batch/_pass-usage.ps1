@@ -131,24 +131,23 @@ function Get-PassUsage {
         then carries no usage, which reads as unknown.
     #>
     param([string] $TranscriptPath, [string] $SessionId, $Snapshot = (Read-PassPriceSnapshot))
-    if (-not $TranscriptPath -or -not (Test-Path -LiteralPath $TranscriptPath -PathType Leaf)) { return $null }
+    if (-not $TranscriptPath -or -not (Test-SzaFileDoPath -Path $TranscriptPath -PathType Leaf)) { return $null }
     $files = [Collections.Generic.List[string]]::new()
     $files.Add($TranscriptPath)
     $sessionDir = Join-Path (Split-Path -Parent $TranscriptPath) ([IO.Path]::GetFileNameWithoutExtension($TranscriptPath))
     $subDir = Join-Path $sessionDir 'subagents'
-    if (Test-Path -LiteralPath $subDir -PathType Container) {
+    if (Test-SzaFileDoPath -Path $subDir -PathType Container) {
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $subDir -Filter '*.jsonl' -Recurse)) { $files.Add($f.FullName) }
     }
 
     $complete = $true
     $hasDroppedOrCorrupt = $false
     $requests = [ordered]@{}
+    Add-SzaFileDoTextCache -Path ([string[]]@($files))
     foreach ($file in $files) {
         $lines = $null
         try {
-            $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
-            try { $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8); $lines = $reader.ReadToEnd() -split "`r?`n"; $reader.Dispose() }
-            finally { $stream.Dispose() }
+            $lines = (Get-SzaFileDoText -Path $file -PreserveEol) -split "`r?`n"
         } catch { $complete = $false; $hasDroppedOrCorrupt = $true; continue }
         foreach ($line in $lines) {
             if ($line -notmatch '"usage"' -or $line -notmatch '"type"\s*:\s*"assistant"') { continue }
@@ -248,7 +247,7 @@ function Get-CodexPassUsage {
     )
     # Anchored on the banner: the child's own answer and tool output may quote a "session id:" line.
     $header = [regex]::Match([string]$LogBody, '(?m)^OpenAI Codex v[^\n]*\n(?:(?!session id:)[^\n]*\n){0,15}?session id: ([0-9a-fA-F-]{36})\s*$')
-    if (-not $header.Success -or -not (Test-Path -LiteralPath $SessionsRoot -PathType Container)) { return $null }
+    if (-not $header.Success -or -not (Test-SzaFileDoPath -Path $SessionsRoot -PathType Container)) { return $null }
     $id = $header.Groups[1].Value
     $file = $null
     try {
@@ -261,24 +260,20 @@ function Get-CodexPassUsage {
     $total = $null
     $model = ''
     $seen = [Collections.Generic.HashSet[int64]]::new()
-    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
-    try {
-        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-        while ($null -ne ($line = $reader.ReadLine())) {
-            if ($line -notmatch '"type"\s*:\s*"(token_count|turn_context)"') { continue }
-            try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
-            $payload = Get-PassJsonProperty $rec 'payload'
-            if ([string](Get-PassJsonProperty $rec 'type') -eq 'turn_context') {
-                $m = [string](Get-PassJsonProperty $payload 'model')
-                if ($m) { $model = $m }
-                continue
-            }
-            $t = Get-PassJsonProperty (Get-PassJsonProperty $payload 'info') 'total_token_usage'
-            if ($null -eq $t) { continue }
-            $total = $t
-            $null = $seen.Add([int64](Get-PassJsonProperty $t 'total_tokens'))
+    foreach ($line in Get-SzaFileDoTextLines -Path $file) {
+        if ($line -notmatch '"type"\s*:\s*"(token_count|turn_context)"') { continue }
+        try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+        $payload = Get-PassJsonProperty $rec 'payload'
+        if ([string](Get-PassJsonProperty $rec 'type') -eq 'turn_context') {
+            $m = [string](Get-PassJsonProperty $payload 'model')
+            if ($m) { $model = $m }
+            continue
         }
-    } finally { $stream.Dispose() }
+        $t = Get-PassJsonProperty (Get-PassJsonProperty $payload 'info') 'total_token_usage'
+        if ($null -eq $t) { continue }
+        $total = $t
+        $null = $seen.Add([int64](Get-PassJsonProperty $t 'total_tokens'))
+    }
     if ($null -eq $total) { return $null }
     # Codex counts cached tokens inside input_tokens; this object keeps them apart, as for claude.
     $cacheRead = [int64](Get-PassJsonProperty $total 'cached_input_tokens')
@@ -319,7 +314,7 @@ function Get-GeminiPassUsage {
         $Snapshot = (Read-PassPriceSnapshot),
         [string] $SessionId = ''
     )
-    if (-not (Test-Path -LiteralPath $BrainRoot -PathType Container)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $BrainRoot -PathType Container)) { return $null }
     $hasSession = -not [string]::IsNullOrWhiteSpace($SessionId)
     $hasFallbackKey = (-not [string]::IsNullOrWhiteSpace($TicketId) -and -not [string]::IsNullOrWhiteSpace($RepoRoot))
     if (-not $hasSession -and -not $hasFallbackKey) { return $null }
@@ -330,41 +325,43 @@ function Get-GeminiPassUsage {
     $otherIdentityPattern = '(?:reserved under id|session id for [^\s]+ is) ([0-9a-fA-F-]{36})(?![\w-])'
     $bySession = [Collections.Generic.List[object]]::new()
     $byFallback = [Collections.Generic.List[object]]::new()
-    foreach ($dir in (Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
-        $file = Join-Path $dir '.system_generated/logs/transcript_full.jsonl'
-        if (-not [IO.File]::Exists($file) -or [IO.File]::GetLastWriteTimeUtc($file) -lt $from) { continue }
+    # One recursive listing for every session; only brain/<conversation>/.system_generated/logs counts.
+    $brain = ConvertTo-SzaFileDoFullPath $BrainRoot
+    foreach ($info in (Get-SzaFileDoChildFiles -Path $BrainRoot -Filter 'transcript_full.jsonl' -Recurse -IncludeHidden)) {
+        if ($info.LastWriteTimeUtc -lt $from) { continue }
+        $file = $info.FullName
+        $parts = [IO.Path]::GetRelativePath($brain, $file).Replace('\', '/').Split('/')
+        if ($parts.Count -ne 4 -or $parts[1] -ne '.system_generated' -or $parts[2] -ne 'logs') { continue }
+        $dir = Join-Path $brain $parts[0]
         try {
-            $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
-            try {
-                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-                $first = $reader.ReadLine() | ConvertFrom-Json -ErrorAction Stop
-                if ([string](Get-PassJsonProperty $first 'type') -ne 'USER_INPUT') { continue }
-                $created = Get-PassJsonProperty $first 'created_at'
-                if ($null -eq $created -or ([datetime]$created).ToUniversalTime() -lt $from) { continue }
-                $asked = ([string](Get-PassJsonProperty $first 'content')).Replace('\', '/')
-                $matchedSession = ($hasSession -and $asked -match $sessionPattern)
-                $matchedFallback = $false
-                if (-not $matchedSession -and $hasFallbackKey -and $asked -match $idPattern -and $asked -match $rootPattern) {
-                    if (-not $hasSession) {
+            $head = @(Get-SzaFileDoTextLines -Path $file -Head 1)
+            $first = $head | ConvertFrom-Json -ErrorAction Stop
+            if ([string](Get-PassJsonProperty $first 'type') -ne 'USER_INPUT') { continue }
+            $created = Get-PassJsonProperty $first 'created_at'
+            if ($null -eq $created -or ([datetime]$created).ToUniversalTime() -lt $from) { continue }
+            $asked = ([string](Get-PassJsonProperty $first 'content')).Replace('\', '/')
+            $matchedSession = ($hasSession -and $asked -match $sessionPattern)
+            $matchedFallback = $false
+            if (-not $matchedSession -and $hasFallbackKey -and $asked -match $idPattern -and $asked -match $rootPattern) {
+                if (-not $hasSession) {
+                    $matchedFallback = $true
+                } else {
+                    $idHit = [regex]::Match($asked, $otherIdentityPattern)
+                    if (-not $idHit.Success -or $idHit.Groups[1].Value -ieq $SessionId) {
                         $matchedFallback = $true
-                    } else {
-                        $idHit = [regex]::Match($asked, $otherIdentityPattern)
-                        if (-not $idHit.Success -or $idHit.Groups[1].Value -ieq $SessionId) {
-                            $matchedFallback = $true
-                        }
                     }
                 }
-                if (-not $matchedSession -and -not $matchedFallback) { continue }
-                $records = [Collections.Generic.List[object]]::new()
-                while ($null -ne ($line = $reader.ReadLine())) {
-                    if ($line -notmatch '"input_tokens"') { continue }
-                    try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
-                    if ($null -ne (Get-PassJsonProperty $rec 'input_tokens')) { $records.Add($rec) }
-                }
-                $entry = @{ id = Split-Path -Leaf $dir; records = $records }
-                if ($matchedSession) { $bySession.Add($entry) }
-                else { $byFallback.Add($entry) }
-            } finally { $stream.Dispose() }
+            }
+            if (-not $matchedSession -and -not $matchedFallback) { continue }
+            $records = [Collections.Generic.List[object]]::new()
+            foreach ($line in @(Get-SzaFileDoTextLines -Path $file | Select-Object -Skip 1)) {
+                if ($line -notmatch '"input_tokens"') { continue }
+                try { $rec = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+                if ($null -ne (Get-PassJsonProperty $rec 'input_tokens')) { $records.Add($rec) }
+            }
+            $entry = @{ id = Split-Path -Leaf $dir; records = $records }
+            if ($matchedSession) { $bySession.Add($entry) }
+            else { $byFallback.Add($entry) }
         } catch { continue }
     }
     if ($hasSession -and $bySession.Count -gt 0) { $found = $bySession } else { $found = $byFallback }

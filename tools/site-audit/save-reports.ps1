@@ -33,7 +33,14 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $filedoCliLib = Join-Path $PSScriptRoot '../harness/lib/filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+}
 
 $names = 'report.md', 'portfolio.md', 'robot.md', 'ux.md', 'release-facts.md', 'structured-data.md', 'i18n.md',
     'docs.md', 'prepublish.md'
@@ -56,14 +63,14 @@ function Test-RunFolder([string] $Dir) {
 
 function Test-Ignored([string] $Path) {
     $dir = Split-Path $Path -Parent
-    while ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) { $dir = Split-Path $dir -Parent }
+    while ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container)) { $dir = Split-Path $dir -Parent }
     if (-not $dir) { return $false }
     & git -C $dir check-ignore -q -- $Path 2>$null
     $LASTEXITCODE -eq 0
 }
 
 $outPath = [IO.Path]::GetFullPath($Output, (Get-Location).Path)
-if (-not (Test-Path -LiteralPath $outPath -PathType Leaf)) { Write-Error "save-reports: no such file: $outPath" -ErrorAction Continue; exit 2 }
+if (-not (Test-SzaFileDoPath -Path $outPath -PathType Leaf)) { Write-Error "save-reports: no such file: $outPath" -ErrorAction Continue; exit 2 }
 try {
     $rawJson = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $outPath -PreserveEol } else { Get-Content -LiteralPath $outPath -Raw }
     $json = $rawJson | ConvertFrom-Json -Depth 100
@@ -94,7 +101,7 @@ foreach ($i in $items) {
         elseif (-not (Test-RunFolder (Split-Path $full -Parent))) { 'not inside a site-audit run folder' }
         elseif (-not (Test-Ignored $full)) { 'git would track it' }
     if ($why) { $refused++; "save-reports: REFUSED $($i.what): $why - $full"; continue }
-    if ((Test-Path -LiteralPath $full) -and -not $Force) { "save-reports: kept   $($i.what): exists, -Force replaces it - $full"; continue }
+    if ((Test-SzaFileDoPath -Path $full) -and -not $Force) { "save-reports: kept   $($i.what): exists, -Force replaces it - $full"; continue }
     $parentDir = Split-Path $full -Parent
     if (Test-Path -LiteralPath 'function:New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $parentDir -Permanent }
     else { [IO.Directory]::CreateDirectory($parentDir) | Out-Null }

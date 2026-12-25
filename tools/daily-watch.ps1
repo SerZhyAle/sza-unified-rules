@@ -223,11 +223,11 @@ $anyChanged = $false
 
 # Where `pq brief` looks: the portfolio root, unless the caller names the files.
 $pqRoot = ''
-if ([IO.File]::Exists($pqPathsLib)) {
+if (Test-SzaFileDoPath -Path $pqPathsLib -PathType Leaf -DotNet) {
     try {
         . $pqPathsLib
         $pqRoot = [string](Get-PqRoot)
-        if (-not [IO.Directory]::Exists($pqRoot)) { $pqRoot = '' }
+        if (-not (Test-SzaFileDoPath -Path $pqRoot -PathType Container -DotNet)) { $pqRoot = '' }
     } catch { $pqRoot = '' }
 }
 if (-not $RunRecordPath) {
@@ -281,8 +281,8 @@ if ($null -ne $targets) {
         $costUsd += [double]$x.costUsd
         if ([string]$x.status -cne 'not-run' -and $g -cne 'mail') { $consoleReads++ }
     }
-    if (-not $StoreChromeSnapshotPath -and (Test-Path -LiteralPath $storeSnapshot -PathType Leaf)) { $StoreChromeSnapshotPath = $storeSnapshot }
-    if (-not $ForumChromeSnapshotPath -and (Test-Path -LiteralPath $forumSnapshot -PathType Leaf)) { $ForumChromeSnapshotPath = $forumSnapshot }
+    if (-not $StoreChromeSnapshotPath -and (Test-SzaFileDoPath -Path $storeSnapshot -PathType Leaf)) { $StoreChromeSnapshotPath = $storeSnapshot }
+    if (-not $ForumChromeSnapshotPath -and (Test-SzaFileDoPath -Path $forumSnapshot -PathType Leaf)) { $ForumChromeSnapshotPath = $forumSnapshot }
 }
 
 # 1. Store watch
@@ -478,7 +478,7 @@ $normCurrent = ([ordered]@{
 } | ConvertTo-Json -Depth 10 -Compress)
 
 $prevNorm = ''
-if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
+if (Test-SzaFileDoPath -Path $StatePath -PathType Leaf) {
     try {
         $prevObj = Get-SzaFileDoText -Path $StatePath -PreserveEol | ConvertFrom-Json -Depth 10
         $prevNorm = ([ordered]@{
@@ -494,7 +494,7 @@ if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
     }
 }
 
-$summaryChanged = ($anyChanged -or ($normCurrent -cne $prevNorm) -or -not (Test-Path -LiteralPath $StatePath -PathType Leaf))
+$summaryChanged = ($anyChanged -or ($normCurrent -cne $prevNorm) -or -not (Test-SzaFileDoPath -Path $StatePath -PathType Leaf))
 $summary.changed = $summaryChanged
 $stateSaved = $false
 $reportSaved = $false
@@ -628,14 +628,14 @@ function Sync-DwOutreachRegistry {
         return [ordered]@{ enabled = $false; path = ''; total = 0; merged = 0; rejected = 0; error = '' }
     }
     $storageLib = Join-Path $PSScriptRoot 'harness/outreach/_storage.ps1'
-    if (-not [IO.File]::Exists($storageLib)) {
+    if (-not (Test-SzaFileDoPath -Path $storageLib -PathType Leaf -DotNet)) {
         return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = "Missing outreach storage library: $storageLib" }
     }
     try {
         . $storageLib
         $sources = $null
         if ($SourcesPath) {
-            if (-not [IO.File]::Exists($SourcesPath)) {
+            if (-not (Test-SzaFileDoPath -Path $SourcesPath -PathType Leaf -DotNet)) {
                 return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = "Sources file not found: $SourcesPath" }
             }
             $sourcesRaw = Get-SzaFileDoText -Path $SourcesPath -PreserveEol | ConvertFrom-Json -Depth 16
@@ -685,7 +685,7 @@ $finished = Get-Date
 if (-not $DryRun) {
     if ($ReportPath) {
         $rDir = Split-Path -Parent $ReportPath
-        if ($rDir -and -not [IO.Directory]::Exists($rDir)) { New-SzaFileDoDirectory -Path $rDir -Permanent }
+        if ($rDir -and -not (Test-SzaFileDoPath -Path $rDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $rDir -Permanent }
         $text = Format-DwReport -Findings $findings -Gaps $gaps -Changes $changeLines -Behind $behind -Notes @(Get-DwNotes -Console $console -Now $started) `
             -Limits @(Get-DwLimits -ForumItems $forumItems -ByMail:([bool](Get-DcProp (Get-DcProp $targets 'mail') 'reddit' $false))) `
             -Now $started -Seconds ([int]($finished - $started).TotalSeconds) -CostUsd $costUsd
@@ -701,7 +701,7 @@ if (-not $DryRun) {
 
 if (-not $DryRun -and $summaryChanged) {
     $stDir = Split-Path -Parent $StatePath
-    if ($stDir -and -not [IO.Directory]::Exists($stDir)) { New-SzaFileDoDirectory -Path $stDir -Permanent }
+    if ($stDir -and -not (Test-SzaFileDoPath -Path $stDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $stDir -Permanent }
     $jsonText = ($summary | ConvertTo-Json -Depth 10) + "`n"
     Set-SzaFileDoText -Path $StatePath -Content $jsonText -Replace
     $stateSaved = $true
@@ -711,7 +711,7 @@ if (-not $DryRun -and $summaryChanged) {
     if (-not $targetPortfolioSummary -and $pqRoot) { $targetPortfolioSummary = Join-Path $pqRoot 'daily-watch-state.json' }
     if ($targetPortfolioSummary) {
         $pDir = Split-Path -Parent $targetPortfolioSummary
-        if ($pDir -and -not [IO.Directory]::Exists($pDir)) { New-SzaFileDoDirectory -Path $pDir -Permanent }
+        if ($pDir -and -not (Test-SzaFileDoPath -Path $pDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $pDir -Permanent }
         Set-SzaFileDoText -Path $targetPortfolioSummary -Content $jsonText -Replace
     }
 }

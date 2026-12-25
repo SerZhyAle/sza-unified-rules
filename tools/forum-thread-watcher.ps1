@@ -90,7 +90,20 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $filedoCliLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
+# native-guard: runs before the library is loaded
 if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any', [switch]$DotNet)
+        if ($DotNet -and $PathType -eq 'Leaf') { return [IO.File]::Exists($Path) } # native-guard: standalone copy without the library
+        if ($DotNet) { return [IO.Directory]::Exists($Path) } # native-guard: standalone copy without the library
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 
 function Get-OptionalPropValue {
     param(
@@ -490,7 +503,7 @@ function Sync-FtwOutreachRegistry {
 
     if (-not $RegistryPath) { return [ordered]@{ enabled = $false; path = ''; total = $Records.Count; merged = 0; rejected = 0; error = '' } }
     $storageLib = Join-Path $PSScriptRoot 'harness/outreach/_storage.ps1'
-    if (-not [IO.File]::Exists($storageLib)) { return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = 'Outreach storage library not found' } }
+    if (-not (Test-SzaFileDoPath -Path $storageLib -PathType Leaf -DotNet)) { return [ordered]@{ enabled = $true; path = $RegistryPath; total = $Records.Count; merged = 0; rejected = 0; error = 'Outreach storage library not found' } }
     try {
         . $storageLib
         $store = Read-OutreachStore -Path $RegistryPath
@@ -1166,7 +1179,7 @@ function Invoke-ForumThreadWatcher {
     $rawRecords = [System.Collections.Generic.List[object]]::new()
 
     if ($ReportPath) {
-        if (-not (Test-Path -LiteralPath $ReportPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $ReportPath -PathType Leaf)) {
             Write-Error "Report file not found: $ReportPath" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Report file not found: $ReportPath" }
         }
@@ -1174,9 +1187,12 @@ function Invoke-ForumThreadWatcher {
         foreach ($r in @(Read-ForumThreadsFromReport -Lines $repLines)) { $rawRecords.Add($r) }
     }
 
-    foreach ($lp in @($LedgerPath)) {
-        if ([string]::IsNullOrWhiteSpace($lp)) { continue }
-        if (-not (Test-Path -LiteralPath $lp -PathType Leaf)) {
+    $given = @(@($LedgerPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $givenThere = @(Test-SzaFileDoPaths -Path $given -PathType Leaf)
+    $givenIndex = -1
+    foreach ($lp in $given) {
+        $givenIndex++
+        if (-not $givenThere[$givenIndex]) {
             Write-Error "Ledger file not found: $lp" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Ledger file not found: $lp" }
         }
@@ -1184,9 +1200,12 @@ function Invoke-ForumThreadWatcher {
         foreach ($r in @(Read-ForumThreadsFromLedger -Lines $ledLines)) { $rawRecords.Add($r) }
     }
 
-    foreach ($cp in @($ChannelsJsonPath)) {
-        if ([string]::IsNullOrWhiteSpace($cp)) { continue }
-        if (-not (Test-Path -LiteralPath $cp -PathType Leaf)) {
+    $given = @(@($ChannelsJsonPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $givenThere = @(Test-SzaFileDoPaths -Path $given -PathType Leaf)
+    $givenIndex = -1
+    foreach ($cp in $given) {
+        $givenIndex++
+        if (-not $givenThere[$givenIndex]) {
             Write-Error "Channels file not found: $cp" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Channels file not found: $cp" }
         }
@@ -1195,7 +1214,7 @@ function Invoke-ForumThreadWatcher {
     }
 
     if ($ReleasesJsonPath) {
-        if (-not (Test-Path -LiteralPath $ReleasesJsonPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $ReleasesJsonPath -PathType Leaf)) {
             Write-Error "Releases JSON file not found: $ReleasesJsonPath" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Releases JSON file not found: $ReleasesJsonPath" }
         }
@@ -1205,7 +1224,7 @@ function Invoke-ForumThreadWatcher {
 
     if ($UsePqReleases) {
         $pqScript = Join-Path $PSScriptRoot 'harness/portfolio/pq.ps1'
-        if (-not (Test-Path -LiteralPath $pqScript -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $pqScript -PathType Leaf)) {
             Write-Error "Portfolio script not found: $pqScript" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Portfolio script not found: $pqScript" }
         }
@@ -1231,7 +1250,7 @@ function Invoke-ForumThreadWatcher {
 
     $chromeById = @{}
     if ($ChromeSnapshotPath) {
-        if (-not (Test-Path -LiteralPath $ChromeSnapshotPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $ChromeSnapshotPath -PathType Leaf)) {
             Write-Error "Chrome snapshot file not found: $ChromeSnapshotPath" -ErrorAction Continue
             return [pscustomobject]@{ exitCode = 2; error = "Chrome snapshot file not found: $ChromeSnapshotPath" }
         }
@@ -1338,7 +1357,7 @@ function Invoke-ForumThreadWatcher {
     $outreachResult = Sync-FtwOutreachRegistry -Records $outreachRecords -RegistryPath $outreachRegistryPath -DryRun:$DryRun
 
     $previous = $null
-    if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $StatePath -PathType Leaf) {
         try {
             $prevRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $StatePath -PreserveEol } else { [System.IO.File]::ReadAllText($StatePath, [System.Text.UTF8Encoding]::new($false)) }
             $previous = $prevRaw | ConvertFrom-Json

@@ -526,7 +526,7 @@ function ConvertTo-StageEntry($Cfg, [string]$Path, $Defaults) {
 
 function Get-StagePool {
     $path = if ($Config) { $Config } elseif ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
-    if (-not (Test-Path -LiteralPath $path)) { Stop-Stage 2 "no stage machine configured: write $path (see -Help)" }
+    if (-not (Test-SzaFileDoPath -Path $path)) { Stop-Stage 2 "no stage machine configured: write $path (see -Help)" }
     try { $raw = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json }
     catch { Stop-Stage 2 "$path is not valid JSON: $($_.Exception.Message)" }
     $defaults = @{ Root = ''; Width = 0; Height = 0 }
@@ -616,7 +616,7 @@ function Read-StageProbe($Stage) {
     if ($made.Code -ne 0) { return $null }
     New-SzaFileDoDirectory -Path $localDir -Permanent
     $script = Join-Path $localDir 'check.ps1'
-    [IO.File]::WriteAllText($script, ($desktopScript + $checkScript), [Text.UTF8Encoding]::new($true))
+    Set-SzaFileDoText -Path $script -Content ($desktopScript + $checkScript) -Replace -Bom
     $null = & $scpExe -q -o BatchMode=yes -o ConnectTimeout=8 $script "$($Stage.Ssh):$toolDir/check.ps1" 2>&1
     if ($LASTEXITCODE -ne 0) { return $null }
     $result = Invoke-StageSsh $Stage @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$toolDir/check.ps1")
@@ -679,14 +679,19 @@ function New-StagePushZip([string]$ZipPath, [string]$BaseDir, [string[]]$Items) 
     # Entry name -> source; [ordered] compares names without case, the first source of a name wins.
     $entries = [ordered]@{}
     $roots = [Collections.Generic.List[string]]::new()
+        $sources = @($Items | ForEach-Object { [IO.Path]::GetFullPath($_, $BaseDir) })
+        $present = @(if ($sources.Count) { Test-SzaFileDoPaths -Path $sources })
+        $leaf = @(if ($sources.Count) { Test-SzaFileDoPaths -Path $sources -PathType Leaf })
+        $index = -1
         foreach ($item in $Items) {
-            $source = [IO.Path]::GetFullPath($item, $BaseDir)
-            if (-not (Test-Path -LiteralPath $source)) { Stop-Stage 2 "push: not found: $item" }
+            $index++
+            $source = $sources[$index]
+            if (-not $present[$index]) { Stop-Stage 2 "push: not found: $item" }
             $relative = [IO.Path]::GetRelativePath($BaseDir, $source)
             if ($relative -eq '.') { $relative = '' }
             elseif ($relative -match '^\.\.([\\/]|$)' -or [IO.Path]::IsPathRooted($relative)) { $relative = Split-Path -Leaf $source }
             $roots.Add($relative)
-            $isFile = Test-Path -LiteralPath $source -PathType Leaf
+            $isFile = $leaf[$index]
             $files = if ($isFile) { @($source) } else { @(Get-SzaFileDoChildFiles -Path $source -Recurse -IncludeHidden | ForEach-Object FullName) }
             foreach ($file in $files) {
                 $name = if ($isFile) { $relative } else { Join-Path $relative ([IO.Path]::GetRelativePath($source, $file)) }
@@ -707,12 +712,11 @@ function Invoke-StageJob {
     New-SzaFileDoDirectory -Path $local -Permanent
     $remoteJob = "$($Stage.Root)/jobs/$JobId"
     $workPath = if ($WorkName) { "$($Stage.Root)/work/$WorkName" } else { "$remoteJob/work" }
-    $utf8Bom = [Text.UTF8Encoding]::new($true)
     $files = [Collections.Generic.List[string]]::new()
     $write = {
         param([string]$Name, [string]$Text)
         $path = Join-Path $local $Name
-        [IO.File]::WriteAllText($path, $Text, $utf8Bom)
+        Set-SzaFileDoText -Path $path -Content $Text -Replace -Bom
         $files.Add($path)
     }
 
@@ -971,7 +975,7 @@ try {
             -WorkName '' -ShellName 'powershell' -RunElevated $false -Keep $false -Extra @{ 'shot.ps1' = $shotScript }
         Assert-StageAnswer $job.Answer
         $picture = Join-Path (Join-Path $job.Results 'pull') 'shot.png'
-        if ($job.Answer.exit -ne 0 -or -not (Test-Path -LiteralPath $picture)) {
+        if ($job.Answer.exit -ne 0 -or -not (Test-SzaFileDoPath -Path $picture)) {
             Show-StageLog $job (Join-Path $stageTemp $jobId)
             $code = 1
         }
@@ -979,7 +983,7 @@ try {
             New-SzaFileDoDirectory -Path (Split-Path -Parent $target) -Permanent
             Copy-SzaFileDoItem -Source $picture -Destination $target -Replace -Permanent
             $log = Join-Path $job.Results 'log.txt'
-            $shotLine = if (Test-Path -LiteralPath $log) { Get-SzaFileDoTextLines -Path $log | Where-Object { $_ -like 'shot: *' } | Select-Object -Last 1 }
+            $shotLine = if (Test-SzaFileDoPath -Path $log) { Get-SzaFileDoTextLines -Path $log | Where-Object { $_ -like 'shot: *' } | Select-Object -Last 1 }
             $size = if ($shotLine) { " (desktop $($shotLine.Substring(6)))" } else { '' }
             Write-Output "windows-stage: [$($selected.Name)] shot $target$size"
         }

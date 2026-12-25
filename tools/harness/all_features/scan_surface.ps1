@@ -36,7 +36,7 @@ param(
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
 $ErrorActionPreference = "Stop"
-trap { Write-Error $_; exit 1 }
+trap { Write-Error $_ -ErrorAction Continue; exit 1 }
 
 $repoRoot = (Get-SzaProjectRoot)
 if ([string]::IsNullOrWhiteSpace($Module)) { $Module = [string](Get-SzaProfileValue 'modules.default') }
@@ -52,13 +52,13 @@ $catFile = Join-Path $repoRoot ($catTemplate.Replace('{Module}', $Module))
 $outDir = Join-Path (Get-SzaPath 'tempDir') 'scan_surface'
 $syncHint = [string](Get-SzaProfileValue 'hooks.moduleCatalogSync')
 
-if (-not (Test-Path $invFile)) { Write-Error "Inventory not found: $invFile"; exit 1 }
-if (-not (Test-Path $catFile)) {
+if (-not (Test-SzaFileDoPath -Path $invFile)) { Write-Error "Inventory not found: $invFile"; exit 1 }
+if (-not (Test-SzaFileDoPath -Path $catFile)) {
     $hint = if ($syncHint) { " - run: pwsh -NoProfile -File $syncHint -Module $Module" } else { '' }
     Write-Error "Catalog not found: $catFile$hint"
     exit 1
 }
-if (-not (Test-Path $outDir)) { New-SzaFileDoDirectory -Path $outDir -Permanent }
+if (-not (Test-SzaFileDoPath -Path $outDir)) { New-SzaFileDoDirectory -Path $outDir -Permanent }
 
 # --- Load inventory, group by area -------------------------------------------
 $invRecords = @(Get-SzaFileDoTextLines -Path $invFile |

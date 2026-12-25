@@ -18,7 +18,7 @@ function Read-OutreachStore {
         [string]$Path
     )
 
-    if (-not (Test-Path -LiteralPath $Path)) {
+    if (-not (Test-SzaFileDoPath -Path $Path)) {
         return [ordered]@{
             schema       = $script:OutreachSchemaVersion
             records      = @()
@@ -77,7 +77,7 @@ function Write-OutreachStore {
     )
 
     $dir = Split-Path -Parent $Path
-    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir)) {
+    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-SzaFileDoPath -Path $dir)) {
         New-SzaFileDoDirectory -Path $dir -Permanent
     }
 
@@ -85,10 +85,10 @@ function Write-OutreachStore {
     $tempPath = "$Path.tmp.$([System.Guid]::NewGuid().ToString('N'))"
     try {
         Set-SzaFileDoText -Path $tempPath -Content $json -Replace
-        Move-Item -LiteralPath $tempPath -Destination $Path -Force
+        Move-SzaFileDoReplace -Source $tempPath -Destination $Path
     }
     finally {
-        if (Test-Path -LiteralPath $tempPath) {
+        if (Test-SzaFileDoPath -Path $tempPath) {
             Remove-SzaFileDoItem -Path $tempPath -Permanent -NoUndo -IgnoreErrors
         }
     }

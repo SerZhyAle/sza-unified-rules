@@ -68,19 +68,24 @@ function Format-Pct([double]$Value) { return ($Value.ToString('0.0', $inv) + '%'
 $files = [System.Collections.Generic.List[string]]::new()
 # "pwsh -File" hands "a.aab,b.aab" over as one string: a value that is no path itself is split on commas.
 $tokens = [System.Collections.Generic.List[string]]::new()
-foreach ($raw in $Bundle) {
-    if ([string]::IsNullOrWhiteSpace($raw)) { continue }
-    if ((Test-Path -LiteralPath $raw) -or $raw -notmatch ',') { $tokens.Add($raw); continue }
+$rawList = @($Bundle | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+$rawExists = @(Test-SzaFileDoPaths -Path $rawList)
+for ($i = 0; $i -lt $rawList.Count; $i++) {
+    $raw = $rawList[$i]
+    if ($rawExists[$i] -or $raw -notmatch ',') { $tokens.Add($raw); continue }
     foreach ($piece in ($raw -split ',')) {
         $p = $piece.Trim().Trim('"').Trim("'")
         if ($p) { $tokens.Add($p) }
     }
 }
-foreach ($b in $tokens) {
-    if (Test-Path -LiteralPath $b -PathType Leaf) {
+$tokenIsFile = @(Test-SzaFileDoPaths -Path $tokens.ToArray() -PathType Leaf)
+$tokenIsDir = @(Test-SzaFileDoPaths -Path $tokens.ToArray() -PathType Container)
+for ($i = 0; $i -lt $tokens.Count; $i++) {
+    $b = $tokens[$i]
+    if ($tokenIsFile[$i]) {
         $files.Add((Resolve-SzaFileDoRealPath -Path $b))
     }
-    elseif (Test-Path -LiteralPath $b -PathType Container) {
+    elseif ($tokenIsDir[$i]) {
         $found = @(Get-SzaFileDoChildFiles -Path (Resolve-SzaFileDoRealPath -Path $b) -Filter '*.aab' -IncludeHidden | ForEach-Object FullName | Sort-Object)
         if ($found.Count -eq 0) {
             Write-Error "check-play-dex-coverage: no .aab file in $b" -ErrorAction Continue

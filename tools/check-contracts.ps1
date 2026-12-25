@@ -43,8 +43,19 @@ $ErrorActionPreference = 'Stop'
 
 # Standalone copies (e.g. size-budget.tests.ps1) omit tools/harness/lib/filedo-cli.ps1 and use the native fallback.
 $fileDoLib = Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1'
-$script:HasFileDo = Test-Path -LiteralPath $fileDoLib -PathType Leaf
+# native-guard: runs before the library is loaded
+$script:HasFileDo = (Test-Path -LiteralPath $fileDoLib -PathType Leaf)
 if ($script:HasFileDo) { . $fileDoLib }
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 
 function Read-ContractText([string]$Path) {
     if ($script:HasFileDo) { return (Get-SzaFileDoText -Path $Path -PreserveEol) }
@@ -71,7 +82,7 @@ try {
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
     }
-    if (-not (Test-Path -LiteralPath $CatalogRoot)) {
+    if (-not (Test-SzaFileDoPath -Path $CatalogRoot)) {
         throw "contracts catalog not found at '$CatalogRoot' (set -CatalogRoot or SZA_CONTRACTS_ROOT)"
     }
     $CatalogRoot = (Resolve-Path -LiteralPath $CatalogRoot).Path
@@ -100,8 +111,10 @@ try {
 
     $metaDir = Join-Path $CatalogRoot '_meta'
     $required = @('RULES.md', 'VERSIONING.md', 'REGISTRY.md', 'CONTRACT_TEMPLATE.md', 'PROJECT_PROMPT.md')
-    foreach ($name in $required) {
-        if (-not (Test-Path -LiteralPath (Join-Path $metaDir $name))) {
+    $metaExists = @(Test-SzaFileDoPaths -Path @(foreach ($name in $required) { Join-Path $metaDir $name }))
+    for ($ni = 0; $ni -lt $required.Count; $ni++) {
+        $name = $required[$ni]
+        if (-not $metaExists[$ni]) {
             Add-Finding -Id 'CTR-META' -Severity 'error' -Path "_meta/$name" -Message 'missing governance page'
         }
     }
@@ -221,7 +234,7 @@ try {
     $noteOver = 0
     $noteMax = 0
     $noteMaxRow = ''
-    if (Test-Path -LiteralPath $registryPath) {
+    if (Test-SzaFileDoPath -Path $registryPath) {
         . (Join-Path $PSScriptRoot 'lib/registry-tables.ps1')
         foreach ($row in Read-SzaRegistryTables $registryPath) {
             $cells = $row.cells
@@ -264,10 +277,12 @@ try {
         }
     }
 
-    foreach ($id in $registry.Keys) {
+    $folderIds = @($registry.Keys | Where-Object { $registry[$_].folder })
+    $folderExists = @(Test-SzaFileDoPaths -Path @(foreach ($id in $folderIds) { Join-Path $CatalogRoot $registry[$id].folder }))
+    for ($fi = 0; $fi -lt $folderIds.Count; $fi++) {
+        $id = $folderIds[$fi]
         $folder = $registry[$id].folder
-        if (-not $folder) { continue }
-        if (-not (Test-Path -LiteralPath (Join-Path $CatalogRoot $folder))) {
+        if (-not $folderExists[$fi]) {
             Add-Finding -Id 'CTR-FOLDER' -Severity 'error' -Path '_meta/REGISTRY.md' -Line $registry[$id].line `
                 -Message "contract '$id' points at '$folder', which does not exist"
         }
@@ -281,10 +296,12 @@ try {
 
     $domains = @(Get-ContractDirs $CatalogRoot |
                  Where-Object { $n = [IO.Path]::GetFileName($_); $n -ne '_meta' -and -not $n.StartsWith('.') })
-    foreach ($domain in $domains) {
+    $readmeExists = @(Test-SzaFileDoPaths -Path @(foreach ($domain in $domains) { Join-Path $domain 'README.md' }))
+    for ($do = 0; $do -lt $domains.Count; $do++) {
+        $domain = $domains[$do]
         $domainName = [IO.Path]::GetFileName($domain)
         $readme = Join-Path $domain 'README.md'
-        if (-not (Test-Path -LiteralPath $readme)) {
+        if (-not $readmeExists[$do]) {
             Add-Finding -Id 'CTR-BLOCK' -Severity 'error' -Path "$domainName/README.md" `
                 -Message 'domain folder has no README - nothing in it binds anyone'
             continue
@@ -353,13 +370,17 @@ try {
 
     # A registry row is declared either by a header block, or - for a supporting document that lives under
     # a domain contract - by being named in that domain's README. Anything else is a row nobody owns.
+    $unseenIds = @($registry.Keys | Where-Object { -not $seenIds.ContainsKey($_) -and $registry[$_].folder })
+    $unseenReadme = @{}
+    $unseenExists = @(Test-SzaFileDoPaths -Path @(foreach ($id in $unseenIds) { Join-Path (Join-Path $CatalogRoot $registry[$id].folder) 'README.md' }))
+    for ($ui = 0; $ui -lt $unseenIds.Count; $ui++) { $unseenReadme[$unseenIds[$ui]] = $unseenExists[$ui] }
     foreach ($id in $registry.Keys) {
         if ($seenIds.ContainsKey($id)) { continue }
         $folder = $registry[$id].folder
         $named = $false
         if ($folder) {
             $readme = Join-Path (Join-Path $CatalogRoot $folder) 'README.md'
-            if (Test-Path -LiteralPath $readme) {
+            if ($unseenReadme[$id]) {
                 $named = (Read-ContractText $readme) -match [regex]::Escape($id)
             }
         }
@@ -376,6 +397,7 @@ try {
     $openProposals = New-Object System.Collections.Generic.List[string]
     foreach ($doc in $docs) {
         $rel = Get-RelativePath $doc.FullName
+        $links = [System.Collections.Generic.List[object]]::new()
         # CTR-PROP rides on this loop: each file is read once, for its links and for its status line.
         $prop = $null
         if ($doc.Name -like 'PROPOSAL-*.md') {
@@ -405,8 +427,13 @@ try {
                 }
                 $file = ($target -split '#')[0]
                 if (-not $file) { continue }
-                $resolved = Join-Path $doc.DirectoryName $file
-                if (Test-Path -LiteralPath $resolved) { continue }
+                $links.Add([pscustomobject]@{ target = $target; file = $file; line = $lineNo; resolved = (Join-Path $doc.DirectoryName $file) })
+            }
+        }
+        $linkExists = @(Test-SzaFileDoPaths -Path @($links | ForEach-Object { $_.resolved }))
+        for ($k = 0; $k -lt $links.Count; $k++) {
+                if ($linkExists[$k]) { continue }
+                $target = $links[$k].target; $file = $links[$k].file; $lineNo = $links[$k].line; $resolved = $links[$k].resolved
                 # A link that leaves the catalog is debt the document's owner carries (RULES.md section 5
                 # wants a URL or a code span instead); a broken link INSIDE the catalog is this gate's job.
                 $full = ''
@@ -421,7 +448,6 @@ try {
                     Add-Finding -Id 'CTR-LINK' -Severity 'error' -Path $rel -Line $lineNo `
                         -Message "broken link -> $target"
                 }
-            }
         }
     }
 
@@ -456,7 +482,7 @@ try {
     $budgetName = '_meta/SIZE_BUDGET.md'
     $budgetRequired = 'task-flow/README.md'
     $budgetPath = Join-Path $metaDir 'SIZE_BUDGET.md'
-    if (Test-Path -LiteralPath $budgetPath) {
+    if (Test-SzaFileDoPath -Path $budgetPath) {
         . (Join-Path $PSScriptRoot 'lib/size-budget.ps1')
         $budgeted = @{}
         $lineNo = 0
@@ -483,7 +509,7 @@ try {
             Add-Finding -Id 'CTR-SIZE' -Severity 'error' -Path $budgetName -Message "$budgetRequired has no budget line"
         }
     }
-    elseif (Test-Path -LiteralPath (Join-Path $CatalogRoot $budgetRequired)) {
+    elseif (Test-SzaFileDoPath -Path (Join-Path $CatalogRoot $budgetRequired)) {
         Add-Finding -Id 'CTR-SIZE' -Severity 'warn' -Path $budgetName -Message "absent - $budgetRequired has no size budget"
     }
 
@@ -504,7 +530,7 @@ try {
     # CTR-LAG is informational like CTR-STALE: a product behind a contract is a spec to write, not a broken
     # catalog. The numbers come from contract-lag.ps1, the one program that reads the adoption cells.
     $lagScript = Join-Path $PSScriptRoot 'contract-lag.ps1'
-    if (Test-Path -LiteralPath $lagScript) {
+    if (Test-SzaFileDoPath -Path $lagScript) {
         $lagJson = & pwsh -NoProfile -File $lagScript -CatalogRoot $CatalogRoot -Json 2>$null
         if ($LASTEXITCODE -eq 0 -and $lagJson) {
             $lag = ($lagJson -join "`n") | ConvertFrom-Json

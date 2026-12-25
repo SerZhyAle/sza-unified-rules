@@ -358,10 +358,12 @@ function Get-LegacyPlanFingerprint {
     # What the two old files and the journal in use look like now. A change means an import is due.
     $parts = New-Object System.Collections.Generic.List[string]
     $parts.Add((Get-CatalogPath))
-    foreach ($path in @($script:ReleaseReadyPath, $script:ReleaseQueueDonePath)) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            $item = Get-Item -LiteralPath $path
-            $parts.Add(('{0}:{1}' -f $item.Length, $item.LastWriteTimeUtc.Ticks))
+    $legacyPaths = [string[]]@($script:ReleaseReadyPath, $script:ReleaseQueueDonePath)
+    $legacyExists = @(Test-SzaFileDoPaths -Path $legacyPaths -PathType Leaf)
+    for ($i = 0; $i -lt $legacyPaths.Count; $i++) {
+        $path = $legacyPaths[$i]
+        if ($legacyExists[$i]) {
+            $parts.Add(('{0}:{1}' -f (Get-SzaFileDoFileInfo -Path $path).SizeBytes, (Get-SzaFileDoLastWriteTimeUtc -Path $path).Ticks))
         } else { $parts.Add('-') }
     }
     return ($parts -join '|')
@@ -370,16 +372,17 @@ function Get-LegacyPlanFingerprint {
 function Test-LegacyPlanImported {
     # $true when nothing is left to import: no old file exists, or both are as the last persisted import saw them.
     # The stamp lives in the scratch directory; losing it costs one more idempotent read.
-    if (-not (Test-Path -LiteralPath $script:ReleaseReadyPath) -and -not (Test-Path -LiteralPath $script:ReleaseQueueDonePath)) { return $true }
+    $legacyAny = @(Test-SzaFileDoPaths -Path @($script:ReleaseReadyPath, $script:ReleaseQueueDonePath))
+    if (-not $legacyAny[0] -and -not $legacyAny[1]) { return $true }
     $stamp = Get-LegacyPlanStampPath
-    if (-not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $false }
+    if (-not (Test-SzaFileDoPath -Path $stamp -PathType Leaf)) { return $false }
     return ((Get-SzaFileDoText -Path $stamp).Trim() -ceq (Get-LegacyPlanFingerprint))
 }
 
 function Set-LegacyPlanImported {
     $stamp = Get-LegacyPlanStampPath
     $dir = Split-Path -Parent $stamp
-    if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     Set-SzaFileDoText -Path $stamp -Content (Get-LegacyPlanFingerprint) -Replace
 }
 
@@ -435,13 +438,24 @@ function Move-SplitPartsAboveParent {
     if ($partsOf.Count -eq 0) { return 0 }
 
     . (Join-Path $PSScriptRoot '_blocker-links.ps1')
+    $parentPaths = [ordered]@{}
     foreach ($parent in @($partsOf.Keys)) {
-        $spec = ''
         $file = & $field $ById[$parent] 'file'
         if ($file) {
             $path = Resolve-SpecPath $file
-            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $spec = Get-SzaFileDoText -Path $path }
+            if ($path) { $parentPaths[$parent] = $path }
         }
+    }
+    $parentExists = @{}
+    if ($parentPaths.Count -gt 0) {
+        $ppKeys = @($parentPaths.Keys)
+        $ppVals = [string[]]@($ppKeys | ForEach-Object { $parentPaths[$_] })
+        $ppFlags = @(Test-SzaFileDoPaths -Path $ppVals -PathType Leaf)
+        for ($i = 0; $i -lt $ppKeys.Count; $i++) { $parentExists[$ppKeys[$i]] = [bool]$ppFlags[$i] }
+    }
+    foreach ($parent in @($partsOf.Keys)) {
+        $spec = ''
+        if ($parentExists.ContainsKey($parent) -and $parentExists[$parent]) { $spec = Get-SzaFileDoText -Path $parentPaths[$parent] }
         $note = & $field $ById[$parent] 'statusNote'
         $named = @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $parent)
         # The note's tokens of a local id are read above; a Depends-on or section 10 name is in the same answer.
@@ -497,7 +511,7 @@ function Update-ReleasePlan {
     param([AllowEmptyCollection()][object[]] $Records = @())
 
     if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE')) { return $null }
-    if (-not (Test-Path $script:ReleaseQueuePath)) {
+    if (-not (Test-SzaFileDoPath -Path $script:ReleaseQueuePath)) {
         # S0102: still not an error - the journal write stands and no file is created - but it is said once
         # per process, because a profile naming a file nobody created read exactly like a reconciled queue.
         if (-not $script:ReleaseQueueMissingNoted) {
@@ -583,7 +597,7 @@ function Complete-ReleasePlan {
 
 function Save-LegacyPlanImport {
     # Persist a due import now, through the one write path. A caller that already holds the catalog lock keeps it.
-    if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE') -or -not (Test-Path $script:ReleaseQueuePath) -or (Test-LegacyPlanImported)) { return }
+    if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE') -or -not (Test-SzaFileDoPath -Path $script:ReleaseQueuePath) -or (Test-LegacyPlanImported)) { return }
     $held = $null -ne $script:CatalogMutex
     if (-not $held) { Enter-CatalogLock }
     try {

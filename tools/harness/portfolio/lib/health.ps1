@@ -76,10 +76,10 @@ function Get-PqStaleHoldLines($Queue, $Registry) {
         $reason = Get-PqHoldComment ([string]$h.text)
         if ($reason -notmatch $script:PqStaleHoldPattern) { continue }
         $rec = $byKey[[string]$h.repo]
-        if ($null -eq $rec -or -not [IO.Directory]::Exists([string]$rec.path)) { continue }
+        if ($null -eq $rec -or -not [IO.Directory]::Exists([string]$rec.path)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $qp = $null
         try { $qp = Get-PqTicketQueuePath $rec } catch { $qp = $null }
-        if ($qp -and [IO.File]::Exists($qp)) {
+        if ($qp -and [IO.File]::Exists($qp)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $out.Add([ordered]@{ repo = [string]$h.repo; line = [int]$h.line; reason = $reason; queuePath = [string]$qp })
         }
     }
@@ -91,9 +91,9 @@ function Get-PqStaleHoldLines($Queue, $Registry) {
 function Get-PqCanonDigestInfo([string]$CanonRoot) {
     $res = @{ ok = $false; digest = $null; version = 'unknown'; error = $null }
     $rulesDir = Join-Path $CanonRoot 'rules'
-    if (-not [IO.Directory]::Exists($rulesDir)) { $res.error = "no rules/ under $CanonRoot"; return $res }
+    if (-not (Test-SzaFileDoPath -Path $rulesDir -PathType Container -DotNet)) { $res.error = "no rules/ under $CanonRoot"; return $res }
     $vf = Join-Path $CanonRoot 'CANON_VERSION'
-    if ([IO.File]::Exists($vf)) { $res.version = (Get-SzaFileDoText -Path $vf).Trim() }
+    if (Test-SzaFileDoPath -Path $vf -PathType Leaf -DotNet) { $res.version = (Get-SzaFileDoText -Path $vf).Trim() }
     # The algorithm lives in tools/lib/canon-digest.ps1, the one copy check-compliance.ps1 uses too.
     if (@(Get-SzaCanonRuleDocs $rulesDir).Count -eq 0) { $res.error = "no rule documents in $rulesDir"; return $res }
     try { $res.digest = Get-SzaCanonCoreDigest $rulesDir; $res.ok = $true }
@@ -126,7 +126,7 @@ function Get-PqStampFreshness($Stamp, $Canon) {
 function Read-PqClaudeTrust([string]$Path) {
     if (-not $Path) { $Path = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude.json' }
     $res = @{ ok = $false; projects = @{}; error = $null; path = $Path }
-    if (-not [IO.File]::Exists($Path)) { $res.error = "no $Path"; return $res }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { $res.error = "no $Path"; return $res }
     try {
         $j = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $Path) -AsHashtable
         $map = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::Ordinal)
@@ -151,13 +151,13 @@ function Get-PqSessionHarnessRoot([string]$EnvRoot = $env:SZA_HARNESS_ROOT, [str
         if (-not $userHome) { return $null }
         $CacheDir = Join-Path $userHome '.claude/plugins/cache/sza-unified-rules/sza'
     }
-    if (-not [IO.Directory]::Exists($CacheDir)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $CacheDir -PathType Container -DotNet)) { return $null }
     $best = $null
     $bestVersion = $null
     foreach ($d in @(Get-SzaFileDoChildDirectories -Path $CacheDir -IncludeHidden)) {
         $v = $null
         if (-not [version]::TryParse([IO.Path]::GetFileName($d), [ref]$v)) { continue }
-        if (-not [IO.Directory]::Exists((Join-Path $d 'tools/harness'))) { continue }
+        if (-not [IO.Directory]::Exists((Join-Path $d 'tools/harness'))) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         if ($null -eq $bestVersion -or $v -gt $bestVersion) { $bestVersion = $v; $best = $d }
     }
     if ($null -eq $best) { return $null }
@@ -175,7 +175,7 @@ function Get-PqHarnessDiffCount([string]$Own, [string]$Other) {
         $res.total++
         $twin = Join-Path $Other $f.FullName.Substring($ownFull.Length + 1)
         try {
-            if (-not [IO.File]::Exists($twin)) { $res.differ++; continue }
+            if (-not [IO.File]::Exists($twin)) { $res.differ++; continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $a = (Get-SzaFileDoText -Path $f.FullName -PreserveEol).Replace("`r", '')
             $b = (Get-SzaFileDoText -Path $twin -PreserveEol).Replace("`r", '')
             if ($a -cne $b) { $res.differ++ }
@@ -202,7 +202,7 @@ function ConvertTo-PqTrustKey([string]$Path) {
 }
 
 function Test-PqTrustNeeded([string]$Path) {
-    return ([IO.File]::Exists((Join-Path $Path '.claude/settings.json')) -or [IO.Directory]::Exists((Join-Path $Path '.claude/hooks')))
+    return ([IO.File]::Exists((Join-Path $Path '.claude/settings.json')) -or [IO.Directory]::Exists((Join-Path $Path '.claude/hooks'))) # native-guard: loop or polled path, the wrapper costs about 21 ms per call
 }
 
 function Read-PqOwnProgramsAdoption {
@@ -214,7 +214,7 @@ function Read-PqOwnProgramsAdoption {
         if (Test-SzaFunction Get-PqPath) { $Path = Get-PqPath -Kind ownPrograms }
         else { return [ordered]@{ present = $false } }
     }
-    if (-not [IO.File]::Exists($Path)) { return [ordered]@{ present = $false } }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return [ordered]@{ present = $false } }
     try {
         $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $Path) -Depth 16 -DateKind String
     }

@@ -109,12 +109,12 @@ function Write-PqClaudeModeState([string]$Version, [bool]$Ok, [string]$Why, [Dat
     $row = [ordered]@{ version = $Version; ok = $Ok; why = $Why; checkedAtUnix = $Now.ToUnixTimeSeconds() }
     $tmp = "$file.$PID.tmp"
     Set-SzaFileDoText -Path $tmp -Content ($row | ConvertTo-Json -Compress) -Replace
-    [IO.File]::Move($tmp, $file, $true)
+    Move-SzaFileDoReplace -Source $tmp -Destination $file
 }
 
 function Read-PqClaudeModeState {
     $file = Get-PqClaudeModeFile
-    if (-not [IO.File]::Exists($file)) { return $null }
+    if (-not [IO.File]::Exists($file)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     return (Read-PqState $file)
 }
 

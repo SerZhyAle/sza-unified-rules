@@ -115,7 +115,7 @@ function Get-StepSite {
         $marks[$comment.Extent.StartLineNumber] = @{ Reason = $reason; Alone = $alone }
     }
 
-    $isWrapper = $File.Rel -match '(^|/)(lib/filedo-(cli|mcp|stats-store)|filedo-stats)\.ps1$'
+    $isWrapper = $File.Rel -match '(^|/)(lib/filedo-(cli|mcp|stats-store|fast-build)|filedo-stats)\.ps1$'
     $nodes = $ast.FindAll({ param($n)
             $n -is [Management.Automation.Language.CommandAst] -or
             $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -or

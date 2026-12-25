@@ -43,7 +43,7 @@ if (-not $record) {
 }
 
 $specPath = Resolve-SpecPath -PathRef $record.file
-if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }

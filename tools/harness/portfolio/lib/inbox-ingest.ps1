@@ -127,13 +127,13 @@ function Resolve-InboxSpecDraft {
     param([string]$SpecDraft)
     if ([string]::IsNullOrWhiteSpace($SpecDraft)) { $SpecDraft = $env:SZA_SPEC_DRAFT }
     if (-not [string]::IsNullOrWhiteSpace($SpecDraft)) {
-        if (-not [IO.File]::Exists($SpecDraft)) { throw "SpecDraftMissing: $SpecDraft" }
+        if (-not (Test-SzaFileDoPath -Path $SpecDraft -PathType Leaf -DotNet)) { throw "SpecDraftMissing: $SpecDraft" }
         return [IO.Path]::GetFullPath($SpecDraft)
     }
     $onPath = Get-Command -Name 'spec-draft.ps1' -CommandType ExternalScript -ErrorAction Ignore
     if ($null -ne $onPath) { return $onPath.Path }
     $beside = Join-Path (Split-Path -Parent $PSScriptRoot) 'spec-draft.ps1'
-    if ([IO.File]::Exists($beside)) { return $beside }
+    if (Test-SzaFileDoPath -Path $beside -PathType Leaf -DotNet) { return $beside }
     throw 'SpecDraftMissing: no spec-draft.ps1 (-SpecDraft, SZA_SPEC_DRAFT, PATH or beside the harness)'
 }
 
@@ -142,10 +142,10 @@ function Resolve-InboxSpecDraft {
 # refused -Attach costs a whole stopped capture otherwise).
 function Test-InboxProjectAcceptsAttach {
     param([string]$RepoPath)
-    if ([string]::IsNullOrWhiteSpace($RepoPath) -or -not [IO.Directory]::Exists($RepoPath)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($RepoPath) -or -not (Test-SzaFileDoPath -Path $RepoPath -PathType Container -DotNet)) { return $false }
     $own = Join-Path $RepoPath (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
-    $capture = if ([IO.File]::Exists($own)) { $own } else { Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) (Join-Path 'spec_catalog' 'capture-draft.ps1') }
-    if (-not [IO.File]::Exists($capture)) { return $false }
+    $capture = if (Test-SzaFileDoPath -Path $own -PathType Leaf -DotNet) { $own } else { Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) (Join-Path 'spec_catalog' 'capture-draft.ps1') }
+    if (-not (Test-SzaFileDoPath -Path $capture -PathType Leaf -DotNet)) { return $false }
     try { return (Get-Command -Name $capture -CommandType ExternalScript).Parameters.ContainsKey('Attach') }
     catch { return $false }
 }
@@ -161,11 +161,11 @@ function Find-InboxPacketTickets {
         [Parameter(Mandatory)][string]$Key,
         [Parameter(Mandatory)][string]$PacketId
     )
-    if ([string]::IsNullOrWhiteSpace($RootPath) -or -not [IO.Directory]::Exists($RootPath)) { throw "InboxDedupRootMissing: $RootPath" }
+    if ([string]::IsNullOrWhiteSpace($RootPath) -or -not (Test-SzaFileDoPath -Path $RootPath -PathType Container -DotNet)) { throw "InboxDedupRootMissing: $RootPath" }
     $specsDir = 'PLAN'
     $archiveDir = ''
     $profilePath = Join-Path $RootPath '.sza-profile.json'
-    if ([IO.File]::Exists($profilePath)) {
+    if (Test-SzaFileDoPath -Path $profilePath -PathType Leaf -DotNet) {
         try {
             $profile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profilePath) -AsHashtable -DateKind String
             if ($profile -isnot [Collections.IDictionary]) { throw 'profile is not an object' }
@@ -176,12 +176,12 @@ function Find-InboxPacketTickets {
         catch { throw "InboxDedupProfileUnreadable: $profilePath" }
     }
     $planDir = [IO.Path]::GetFullPath((Join-Path $RootPath $specsDir))
-    if (-not [IO.Directory]::Exists($planDir)) { throw "InboxDedupPlanMissing: $planDir" }
+    if (-not (Test-SzaFileDoPath -Path $planDir -PathType Container -DotNet)) { throw "InboxDedupPlanMissing: $planDir" }
     $scanRoots = @($planDir)
     if ($archiveDir) {
         $archivePath = [IO.Path]::GetFullPath((Join-Path $RootPath $archiveDir))
         $planPrefix = $planDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-        if ([IO.Directory]::Exists($archivePath) -and $archivePath -ine $planDir -and -not $archivePath.StartsWith($planPrefix, [StringComparison]::OrdinalIgnoreCase)) { $scanRoots += $archivePath }
+        if ((Test-SzaFileDoPath -Path $archivePath -PathType Container -DotNet) -and $archivePath -ine $planDir -and -not $archivePath.StartsWith($planPrefix, [StringComparison]::OrdinalIgnoreCase)) { $scanRoots += $archivePath }
     }
     $marker = 'Filed from phone packet ' + [regex]::Escape($PacketId) + '(?:, sent from [^\r\n]*)? by the PC inbox watcher \(S0046\)\.'
     $hits = [Collections.Generic.List[object]]::new()
@@ -207,7 +207,7 @@ function Get-InboxRepoSlug {
     if ([string]::IsNullOrWhiteSpace($RepoPath)) { return $null }
     try {
         $config = Join-Path (Join-Path $RepoPath '.git') 'config'
-        if (-not [IO.File]::Exists($config)) { return $null }
+        if (-not (Test-SzaFileDoPath -Path $config -PathType Leaf -DotNet)) { return $null }
         $inOrigin = $false
         foreach ($line in @(Get-SzaFileDoTextLines -Path $config)) {
             if ($line -match '^\s*\[') { $inOrigin = $line -cmatch '^\s*\[remote "origin"\]'; continue }

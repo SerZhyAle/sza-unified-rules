@@ -111,7 +111,7 @@ $script:PqStoreFrozenPublisher = 'CN=F98ACEDB-1E22-4C39-AF63-F9FCFE807DCD'
 $script:PqStoreFrozenPublisherDisplayName = 'SZA'
 
 function Read-PqDeliveryJson([string]$Path) {
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     try { return (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $Path) -AsHashtable -DateKind String) }
     catch { return $null }
 }
@@ -146,7 +146,7 @@ function Resolve-PqDeliveryRepo {
     foreach ($rec in @($registry.repos)) {
         if ([string]$rec.key -ceq $Project) {
             $path = [string]$rec.path
-            if (-not [IO.Directory]::Exists($path)) { return $null }
+            if (-not [IO.Directory]::Exists($path)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             return [pscustomobject]@{ key = [string]$rec.key; path = (ConvertTo-PqFullPath $path); record = $rec }
         }
     }
@@ -176,7 +176,7 @@ function Resolve-PqBuildCommand {
         $file = [string]$tokens[0]
         if ($RepoPath -and -not [IO.Path]::IsPathFullyQualified($file)) {
             $joined = Join-Path $RepoPath $file
-            if ([IO.File]::Exists($joined)) { $file = (ConvertTo-PqFullPath $joined) }
+            if ((Test-SzaFileDoPath -Path $joined -PathType Leaf -DotNet)) { $file = (ConvertTo-PqFullPath $joined) }
         }
         return @{ file = $file; args = [string[]]@($tokens | Select-Object -Skip 1); source = $Source }
     }
@@ -190,7 +190,7 @@ function Resolve-PqBuildCommand {
         $root = [IO.Path]::GetFullPath($RepoPath)
         foreach ($name in @('build.ps1')) {
             $candidate = Join-Path $root $name
-            if ([IO.File]::Exists($candidate)) {
+            if ([IO.File]::Exists($candidate)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 return @{ file = (ConvertTo-PqFullPath $candidate); args = [string[]]@(); source = "root $name" }
             }
         }
@@ -200,7 +200,7 @@ function Resolve-PqBuildCommand {
 
 function Get-PqRepoTagVersion {
     param([Parameter(Mandatory)][string]$RepoPath, [AllowEmptyString()][string]$TagRegex)
-    if ([string]::IsNullOrWhiteSpace($TagRegex) -or -not [IO.Directory]::Exists($RepoPath)) { return $null }
+    if ([string]::IsNullOrWhiteSpace($TagRegex) -or -not (Test-SzaFileDoPath -Path $RepoPath -PathType Container -DotNet)) { return $null }
     $tags = [string[]]@()
     try {
         # The version sort keeps numeric system parts ordered; a shaped stamp is numeric by construction.
@@ -221,7 +221,7 @@ function Get-PqRepoTagVersion {
 # The stamp a build put into the artifact itself. The SDK defaults are not stamps: a version is read, never guessed.
 function Get-PqArtifactStampVersion {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return $null }
     $shape = '^\d+(?:\.\d+){1,3}$'
     $degenerate = @('0.0', '0.0.0', '0.0.0.0', '1.0', '1.0.0', '1.0.0.0')
     $texts = @()
@@ -261,7 +261,7 @@ function Resolve-PqDeliveryVersion {
             $tokens = @(Split-PqCommandLine $command)
             $file = [string]$tokens[0]
             if (-not [IO.Path]::IsPathFullyQualified($file)) { $file = Join-Path $RepoPath $file }
-            if ([IO.File]::Exists($file)) {
+            if ((Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) {
                 $selfProc = @(Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1)
                 $selfExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { [string]$selfProc[0].Path } else { (Get-Process -Id $PID).Path }
                 $psi = [Diagnostics.ProcessStartInfo]::new($selfExe)
@@ -309,7 +309,7 @@ function Find-PqNewArtifacts {
     $added = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $add = {
         param([string]$File)
-        if (-not [IO.File]::Exists($File)) { return }
+        if (-not (Test-SzaFileDoPath -Path $File -PathType Leaf -DotNet)) { return }
         if (-not $added.Add([IO.Path]::GetFullPath($File))) { return }
         $info = [IO.FileInfo]::new($File)
         if ($info.LastWriteTimeUtc -lt $SinceUtc.AddSeconds(-2)) { return }
@@ -336,7 +336,7 @@ function Find-PqNewArtifacts {
             foreach ($entry in @(Get-SzaFileDoChildItems -Path $dir -IncludeHidden | ForEach-Object { $_.FullName })) {
                 $seen--
                 if ($seen -le 0) { break }
-                if ([IO.Directory]::Exists($entry)) {
+                if ([IO.Directory]::Exists($entry)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                     $name = Split-Path -Leaf $entry
                     if ($script:PqArtifactSkipDirs -ccontains $name) { continue }
                     if (-not $depth.Contains($entry)) {
@@ -355,7 +355,7 @@ function Find-PqNewArtifacts {
     foreach ($f in @($result)) {
         $name = Split-Path -Leaf $f
         if (-not $newest.Contains($name)) { $newest[$name] = $f; continue }
-        if ([IO.File]::GetLastWriteTimeUtc($f) -gt [IO.File]::GetLastWriteTimeUtc([string]$newest[$name])) { $newest[$name] = $f }
+        if ((Get-SzaFileDoLastWriteTimeUtc $f) -gt (Get-SzaFileDoLastWriteTimeUtc ([string]$newest[$name]))) { $newest[$name] = $f }
     }
     return [string[]](@($newest.Values) | Sort-Object -Property { [IO.Path]::GetFileName($_) }, [StringComparer]::Ordinal)
 }
@@ -400,12 +400,12 @@ function Copy-PqDeliveryArtifacts {
     Assert-PqSegment 'Key' $Key
     Assert-PqSegment 'Version' $Version
     $dir = Join-Path (Join-Path (ConvertTo-PqFullPath $Root) $Key) $Version
-    if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     $files = [Collections.Generic.List[string]]::new()
     $hashes = [Collections.Generic.List[string]]::new()
     foreach ($a in @($Artifacts)) {
         $src = [string]$a
-        if (-not [IO.File]::Exists($src)) { throw "ArtifactMissing: $src" }
+        if (-not [IO.File]::Exists($src)) { throw "ArtifactMissing: $src" } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         $name = Split-Path -Leaf $src
         $dest = Join-Path $dir $name
         Copy-SzaFileDoItem -Source $src -Destination $dest -Replace -Permanent
@@ -416,6 +416,7 @@ function Copy-PqDeliveryArtifacts {
             Set-SzaFileDoText -Path "$dest.sha256" -Content $sidecarText -Replace
         }
         else {
+            # native-guard: ASCII replacement of non-ASCII text, which FileDO refuses
             [IO.File]::WriteAllText("$dest.sha256", $sidecarText, [Text.ASCIIEncoding]::new())
         }
         $files.Add($dest)
@@ -428,16 +429,16 @@ function Set-PqDeliveryLatest {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][string]$Version)
     Assert-PqSegment 'Key' $Key
     $keyDir = Join-Path (ConvertTo-PqFullPath $Root) $Key
-    if (-not [IO.Directory]::Exists($keyDir)) { New-SzaFileDoDirectory -Path $keyDir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $keyDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $keyDir -Permanent }
     $tmp = Join-Path $keyDir "LATEST.$PID.tmp"
     Set-SzaFileDoText -Path $tmp -Content "$Version`n" -Replace
-    [IO.File]::Move($tmp, (Join-Path $keyDir 'LATEST'), $true)
+    Move-SzaFileDoReplace -Source $tmp -Destination (Join-Path $keyDir 'LATEST')
 }
 
 function Get-PqDeliveryLatest {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Key)
     $path = Join-Path (Join-Path (ConvertTo-PqFullPath $Root) $Key) 'LATEST'
-    if (-not [IO.File]::Exists($path)) { return $null }
+    if (-not [IO.File]::Exists($path)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     $v = (Get-SzaFileDoText -Path $path).Trim()
     if ([string]::IsNullOrWhiteSpace($v)) { return $null }
     return $v
@@ -490,15 +491,15 @@ function Set-PqTicketDeliveryNote {
     $own = Join-Path $RepoPath (Join-Path 'scripts' (Join-Path 'spec_catalog' 'update.ps1'))
     $tool = $UpdateScript
     if (-not $tool) {
-        if ([IO.File]::Exists($own)) { $tool = (ConvertTo-PqFullPath $own) }
+        if ((Test-SzaFileDoPath -Path $own -PathType Leaf -DotNet)) { $tool = (ConvertTo-PqFullPath $own) }
         else {
             # $PSScriptRoot here is the portfolio lib: four parents up is the canon working tree.
             $canonTool = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))) `
                 (Join-Path 'tools' (Join-Path 'harness' (Join-Path 'spec_catalog' 'update.ps1')))
-            if ([IO.File]::Exists($canonTool)) { $tool = (ConvertTo-PqFullPath $canonTool) }
+            if ((Test-SzaFileDoPath -Path $canonTool -PathType Leaf -DotNet)) { $tool = (ConvertTo-PqFullPath $canonTool) }
         }
     }
-    if (-not $tool -or -not [IO.File]::Exists($tool)) { return @{ ok = $false; error = 'no update.ps1 found for the project' } }
+    if (-not $tool -or -not (Test-SzaFileDoPath -Path $tool -PathType Leaf -DotNet)) { return @{ ok = $false; error = 'no update.ps1 found for the project' } }
     try {
         $selfProc = @(Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1)
         $selfExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { [string]$selfProc[0].Path } else { (Get-Process -Id $PID).Path }
@@ -533,7 +534,7 @@ function Get-PqStoreFrozenPublisherDisplayName { return $script:PqStoreFrozenPub
 function Get-PqStoreIdentity {
     param([Parameter(Mandatory)][string]$RepoPath)
     $file = Join-Path $RepoPath 'STORE_PUBLISHING.md'
-    if (-not [IO.File]::Exists($file)) { return @{ file = $null; identityName = $null; publisher = $null; publisherDisplayName = $null; publisherAssert = $null } }
+    if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { return @{ file = $null; identityName = $null; publisher = $null; publisherDisplayName = $null; publisherAssert = $null } }
     $rows = [ordered]@{}
     try {
         foreach ($line in @(Get-SzaFileDoTextLines -Path $file)) {
@@ -559,7 +560,7 @@ function Find-PqMsixBuildScript {
     param([Parameter(Mandatory)][string]$RepoPath)
     foreach ($rel in @('msix\build-msix.ps1', 'publishing\msix\build-msix.ps1')) {
         $candidate = Join-Path $RepoPath ($rel.Replace('\', [IO.Path]::DirectorySeparatorChar))
-        if ([IO.File]::Exists($candidate)) { return (ConvertTo-PqFullPath $candidate) }
+        if ([IO.File]::Exists($candidate)) { return (ConvertTo-PqFullPath $candidate) } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     }
     return $null
 }
@@ -573,7 +574,7 @@ function Find-PqListingSources {
     $found = [Collections.Generic.List[string]]::new()
     foreach ($rel in $rels) {
         $candidate = Join-Path $RepoPath ($rel.Replace('\', [IO.Path]::DirectorySeparatorChar))
-        if ([IO.File]::Exists($candidate) -or [IO.Directory]::Exists($candidate)) { $found.Add($rel.Replace('\', '/')) }
+        if ([IO.File]::Exists($candidate) -or [IO.Directory]::Exists($candidate)) { $found.Add($rel.Replace('\', '/')) } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     }
     return [string[]]$found.ToArray()
 }
@@ -606,7 +607,7 @@ function Get-PqStoreStagePlan {
         publisherDisplayNameAssert = $identity.publisherDisplayNameAssert
         listingSources    = $listing
         storePublishing   = [bool]$identity.file
-        thirdPartyNotices = [IO.File]::Exists((Join-Path $root 'THIRD-PARTY-NOTICES.txt'))
+        thirdPartyNotices = (Test-SzaFileDoPath -Path ((Join-Path $root 'THIRD-PARTY-NOTICES.txt')) -PathType Leaf -DotNet)
         manualUpload      = $true
     }
 }
@@ -614,7 +615,7 @@ function Get-PqStoreStagePlan {
 # Read the packed <Identity> element back out of a package (an MSIX is a zip; AppxManifest.xml is at its root).
 function Read-PqMsixIdentity {
     param([Parameter(Mandatory)][string]$MsixPath)
-    if (-not [IO.File]::Exists($MsixPath)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $MsixPath -PathType Leaf -DotNet)) { return $null }
     try {
         $text = Get-SzaFileDoZipEntryText -Path $MsixPath -Entry 'AppxManifest.xml'
         if ($null -eq $text) { return $null }
@@ -631,7 +632,7 @@ function Read-PqMsixIdentity {
 # The WACK verdict comes from the report, never from an exit code; an empty or advisory-only report is no pass.
 function Read-PqWackVerdict {
     param([Parameter(Mandatory)][string]$ReportPath)
-    if (-not [IO.File]::Exists($ReportPath)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $ReportPath -PathType Leaf -DotNet)) { return $null }
     try { $text = Get-SzaFileDoText -Path $ReportPath } catch { return $null }
     $m = [regex]::Match($text, 'OVERALL_RESULT\s*=\s*"(?<r>[A-Z]+)"')
     if (-not $m.Success) { return $null }

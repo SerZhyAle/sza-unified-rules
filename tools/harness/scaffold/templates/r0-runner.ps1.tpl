@@ -126,7 +126,7 @@ function Read-Lines([string]$Path) {
     if ($a -and -not $a.data.truncated -and -not $a.data.hasBroken -and $a.data.encoding.name -in @('utf-8', 'ascii')) {
         return ([string]$a.data.text) -split "`r?`n"
     }
-    return [IO.File]::ReadAllLines($Path)
+    return [IO.File]::ReadAllLines($Path) # native-guard: fallback when FileDO did not answer
 }
 
 function Get-Entries([string]$Path, [string]$Type, [string]$Filter = '*') {
@@ -139,12 +139,14 @@ function Get-Entries([string]$Path, [string]$Type, [string]$Filter = '*') {
     }
     $kind = @{}
     if ($Type -eq 'file') { $kind.File = $true } elseif ($Type -eq 'dir') { $kind.Directory = $true }
+    # native-guard: fallback when FileDO did not answer
     return @(Get-ChildItem -LiteralPath $Path -Filter $Filter -Force @kind | ForEach-Object FullName)
 }
 
 function Remove-Paths([string[]]$Paths) {
     if (-not $Paths) { return }
     if (Invoke-FileDo (@('delete') + $Paths + @('--permanent', '--yes'))) { return }
+    # native-guard: fallback when FileDO did not answer
     foreach ($p in $Paths) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
 }
 
@@ -161,6 +163,7 @@ function Find-Program([string]$Name) {
 
 function Read-Ledger {
     # One record per line; a line that is not an object is a fault, not something to skip.
+    # native-guard: generated script does not load the library
     if (-not (Test-Path -LiteralPath $journalPath)) { throw "ledger not found: $journalPath" }
     $records = @{}
     foreach ($line in Read-Lines $journalPath) {
@@ -174,6 +177,7 @@ function Read-Ledger {
 function Get-QueueOrder {
     # id -> sort key (package, line). Package heading = a line holding only a number or `--`.
     $order = @{}
+    # native-guard: generated script does not load the library
     if (-not (Test-Path -LiteralPath $queuePath)) { return $order }
     $package = [int]::MaxValue; $n = 0
     foreach ($line in Read-Lines $queuePath) {
@@ -220,17 +224,20 @@ if ($ranked.Count -eq 0) { Write-Host 'r0: no open ticket.'; exit 3 }
 
 # The one start step. Unconditional on purpose - the declaration is that nobody holds anything, so a stop
 # file found now was requested while no runner was alive and is stale.
+# native-guard: generated script does not load the library
 foreach ($sp in $stopPaths | Where-Object { Test-Path -LiteralPath $_ }) {
     Write-Host "r0: a stale stop file was found and removed: $sp" -ForegroundColor Yellow
     Remove-Paths @($sp)
 }
 foreach ($dir in $ClearOnStart) {
     $p = Join-Path $Root $dir
+    # native-guard: generated script does not load the library
     if (Test-Path -LiteralPath $p) { Remove-Paths (Get-Entries $p 'all') }
 }
 # Leftover locks and lock-wait entries, dropped without judging whether the holder is alive (rule 31):
 # every <NAME>.LOCK file in the locks directory and the contents of every <NAME>.QUEUE directory.
 $locksPath = if ($LocksDir) { Join-Path $Root $LocksDir } else { '' }
+# native-guard: generated script does not load the library
 if ($locksPath -and (Test-Path -LiteralPath $locksPath)) {
     foreach ($lock in Get-Entries $locksPath 'file' '*.LOCK') {
         Write-Host "r0: a leftover lock was removed: $([IO.Path]::GetFileName($lock))" -ForegroundColor Yellow
@@ -245,6 +252,7 @@ New-Item -ItemType Directory -Path $runsPath -Force | Out-Null
 $dropped = [System.Collections.Generic.List[string]]::new()
 $done = 0
 while ($true) {
+    # native-guard: generated script does not load the library
     $stop = @($stopPaths | Where-Object { Test-Path -LiteralPath $_ })
     if ($stop.Count -gt 0) {
         Write-Host 'r0: stop file found - finishing.'
@@ -285,6 +293,7 @@ while ($true) {
         finishedAt = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss')
     }
     $line = ($row | ConvertTo-Json -Compress) + "`n"
+    # native-guard: fallback when FileDO did not answer
     if (-not (Invoke-FileDo @('write-text', $runFile, '--append', '--text', $line))) { [IO.File]::AppendAllText($runFile, $line) }
     Write-Host ("r0: {0}{5} {1} -> {2}  {3} (exit {4})" -f $id, $before, $after, $outcome, $exit, $titlePart)
 

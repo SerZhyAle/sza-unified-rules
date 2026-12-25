@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Clear-SyncDirtyMarker([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return }
     try {
         $raw = Get-SzaFileDoText -Path $Path
         $obj = $raw | ConvertFrom-Json -ErrorAction Stop
@@ -32,7 +32,7 @@ function Clear-SyncDirtyMarker([string]$Path) {
         } | ConvertTo-Json -Compress)
         $tmp = "$Path.tmp-$PID"
         Set-SzaFileDoText -Path $tmp -Content $payload -Replace
-        [IO.File]::Move($tmp, $Path, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $Path
     } catch { }
 }
 
@@ -44,7 +44,7 @@ try {
         exit 0
     }
     $qp = [string]$lookup.queuePath
-    if (-not [IO.File]::Exists($qp)) {
+    if (-not (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet)) {
         throw "portfolio queue not found: $qp (run pq queue -Init)"
     }
     $result = Sync-PqRegisteredQueues -Path $qp -Registry $lookup.registry -Key ([string]$lookup.repo.key) -Fast:$Fast

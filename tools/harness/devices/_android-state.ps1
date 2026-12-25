@@ -123,7 +123,7 @@ function New-AndroidStateJournal {
 
 function Read-AndroidStateJournal {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Path)) { return $null }
     $raw = Get-SzaFileDoText -Path $Path
     $doc = $raw | ConvertFrom-Json -AsHashtable
     if (-not $doc.Contains('entries')) { $doc['entries'] = [ordered]@{} }
@@ -310,7 +310,7 @@ function Measure-AndroidLogFilterCoverage {
 
 function Read-AndroidStepCursor {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return @{ runStart = ''; lastStep = '' } }
+    if (-not (Test-SzaFileDoPath -Path $Path)) { return @{ runStart = ''; lastStep = '' } }
     try {
         $doc = (Get-SzaFileDoText -Path $Path) | ConvertFrom-Json
         return @{

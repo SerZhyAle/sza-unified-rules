@@ -59,7 +59,10 @@ if ($validVerbs -cnotcontains $v) {
 }
 
 if ($RepoRoot) {
-    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPaths')) {
+        . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+    }
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
         Stop-Rp 2 "-RepoRoot '$RepoRoot' is not a directory"
     }
     $env:SZA_PROJECT_ROOT = (Resolve-Path -LiteralPath $RepoRoot).Path
@@ -79,7 +82,7 @@ catch {
 function Read-RpCatalogRecords {
     $list = [Collections.Generic.List[object]]::new()
     $journalPath = Get-SzaPath 'journal'
-    if (-not [IO.File]::Exists($journalPath)) { return [object[]]@() }
+    if (-not (Test-SzaFileDoPath -Path $journalPath -PathType Leaf -DotNet)) { return [object[]]@() }
     try {
         $raw = Read-ReleasePrepSharedText -Path $journalPath
         foreach ($line in ($raw -split "`r?`n")) {

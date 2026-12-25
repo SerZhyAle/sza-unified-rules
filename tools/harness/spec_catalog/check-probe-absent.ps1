@@ -68,7 +68,7 @@ if (-not $record) {
 }
 
 $probeLib = (Get-SzaHarnessScript 'spec_catalog/lib/blockneedusertest-probes.ps1')
-if (-not (Test-Path -LiteralPath $probeLib)) {
+if (-not (Test-SzaFileDoPath -Path $probeLib)) {
     Write-Error "Probe helper not found at $probeLib." -ErrorAction Continue
     exit 2
 }

@@ -77,7 +77,7 @@ function Get-PqProviderWaiters {
         if ($kind -ceq 'worker' -and $target) { [void]$stopWorkerSlots.Add($target) }
     }
     $runDir = Join-Path (Get-PqRoot) 'run'
-    if (-not [IO.Directory]::Exists($runDir)) { return @() }
+    if (-not [IO.Directory]::Exists($runDir)) { return @() } # native-guard: wait loop, polled
     $waiters = [Collections.Generic.List[object]]::new()
     foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
         $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
@@ -163,7 +163,7 @@ function Set-PqWorkerWait {
             return ''
         }
         $wf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$Slot.json"
-        $existing = if ([IO.File]::Exists($wf)) { Read-PqState $wf } else { $null }
+        $existing = if ([IO.File]::Exists($wf)) { Read-PqState $wf } else { $null } # native-guard: wait loop, polled
         $effectiveSince = ''
         if ($Since -and $null -ne (ConvertTo-PqStateTime $Since)) {
             $effectiveSince = $Since
@@ -189,7 +189,7 @@ function Clear-PqWorkerWait {
     param([Parameter(Mandatory)][int]$Slot)
     Invoke-PqStateLock {
         $wf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$Slot.json"
-        if (-not [IO.File]::Exists($wf)) { return }
+        if (-not [IO.File]::Exists($wf)) { return } # native-guard: wait loop, polled
         $st = Read-PqState $wf
         if ($null -eq $st -or [int](Get-PqValue $st 'pid' 0) -ne $PID) { return }
         if ([string](Get-PqValue $st 'ticket' '') -or [string](Get-PqValue $st 'repository' '')) { return }

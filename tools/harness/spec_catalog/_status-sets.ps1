@@ -38,7 +38,7 @@ function Get-SpecHeaderStatus {
     # carries no such line or opens with no word of the vocabulary. The header is a rendering of the ledger row
     # (TASK-FLOW rule 4); this reads it only to report where the two differ.
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string[]] $Vocabulary)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return $null }
     $match = [regex]::Match((Get-SzaFileDoText -Path $Path), '(?m)^\*\*Status:\*\*\s*(?<status>[^\r\n]+)')
     if (-not $match.Success) { return $null }
     $raw = $match.Groups['status'].Value.Trim()
@@ -92,7 +92,7 @@ function Get-TacticalPhaseCounter {
     $folder = $path -replace '\.md$', ''
     if ($folder -eq $path) { return $null }
     $index = Join-Path $folder 'INDEX.md'
-    if (-not (Test-Path -LiteralPath $index)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $index)) { return $null }
 
     $text = try { Get-SzaFileDoText -Path $index } catch { '' }
     if (-not $text) { return $null }

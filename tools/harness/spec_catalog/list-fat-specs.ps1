@@ -30,7 +30,10 @@ param(
 )
 
 if ($Root) {
-    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPaths')) {
+        . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+    }
+    if (-not (Test-SzaFileDoPath -Path $Root -PathType Container)) {
         Write-Error "-Root is not a folder: $Root" -ErrorAction Continue
         exit 2
     }
@@ -52,9 +55,13 @@ try {
 
     $specs = 0
     $missing = 0
-    $fat = @(foreach ($row in @($rows)) {
-        $path = Resolve-SpecPath -PathRef ([string]$row.file)
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing++; continue }
+    $rowArr = @($rows)
+    $rowPaths = [string[]]@($rowArr | ForEach-Object { Resolve-SpecPath -PathRef ([string]$_.file) })
+    $rowExists = if ($rowPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $rowPaths -PathType Leaf) } else { @() }
+    $fat = @(for ($ri = 0; $ri -lt $rowArr.Count; $ri++) {
+        $row = $rowArr[$ri]
+        $path = $rowPaths[$ri]
+        if (-not $rowExists[$ri]) { $missing++; continue }
         $fi = Get-SzaFileDoFileInfo -Path $path
         if ($null -eq $fi) { $missing++; continue }
         $specs++

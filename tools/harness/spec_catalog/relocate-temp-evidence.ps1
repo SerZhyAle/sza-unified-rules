@@ -43,7 +43,7 @@ if (-not $record) { exit 0 }
 
 $repoRoot = (Get-SzaProjectRoot)
 $specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-Path -LiteralPath $specPath)) { exit 0 }
+if (-not (Test-SzaFileDoPath -Path $specPath)) { exit 0 }
 
 $maxBytes = 64KB
 $tempRel = (Get-SzaPath 'tempDir' -Relative).TrimEnd('/')
@@ -58,7 +58,7 @@ $attachDir = Join-Path $repoRoot ($attachDirRel -replace '/', [IO.Path]::Directo
 
 $targets = @($specPath)
 $specDir = Join-Path $repoRoot ($specDirRel -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (Test-Path -LiteralPath $specDir) {
+if (Test-SzaFileDoPath -Path $specDir) {
     foreach ($f in (Get-SzaFileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) { $targets += $f.FullName }
 }
 
@@ -74,7 +74,7 @@ function Get-AttachmentFor([string]$SourceFull) {
     $candidate = $name
     while ($true) {
         $candidateFull = Join-Path $attachDir $candidate
-        if (-not (Test-Path -LiteralPath $candidateFull)) {
+        if (-not (Test-SzaFileDoPath -Path $candidateFull)) {
             New-SzaFileDoDirectory -Path $attachDir -Permanent
             Copy-SzaFileDoItem -Source $SourceFull -Destination $candidateFull -Permanent
             break
@@ -106,7 +106,7 @@ foreach ($target in $targets) {
                 $trail = $m.Groups['rest'].Value.Substring($rest.Length)
                 $sourceRel = "$tempRel/$($m.Groups['owner'].Value)/$rest"
                 $sourceFull = Join-Path $repoRoot ($sourceRel -replace '/', [IO.Path]::DirectorySeparatorChar)
-                if (-not (Test-Path -LiteralPath $sourceFull -PathType Leaf)) { return $m.Value }
+                if (-not (Test-SzaFileDoPath -Path $sourceFull -PathType Leaf)) { return $m.Value }
                 $srcInfo = Get-SzaFileDoFileInfo -Path $sourceFull
                 if (-not $srcInfo -or $srcInfo.SizeBytes -gt $maxBytes) { return $m.Value }
                 $dest = Get-AttachmentFor $sourceFull

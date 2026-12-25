@@ -31,6 +31,9 @@ $ErrorActionPreference = 'Stop'
 
 $deploy = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\deploy.ps1'))
 
+# Functions lifted out of a script by its syntax tree need the path wrapper the script itself loads.
+. (Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1')
+
 $run = 0; $passed = 0; $failed = 0
 function Assert-That([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
 function Run-Case([string] $Name, [scriptblock] $Body) {

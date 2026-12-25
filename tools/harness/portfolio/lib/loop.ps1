@@ -149,7 +149,7 @@ function Get-PqNextRank {
     if ((Test-SzaFunction Get-PqPreflightModule)) {
         foreach ($r in @($Registry.repos)) {
             $rp = [string](Get-PqValue $r 'path' '')
-            if ($rp -and [IO.Directory]::Exists($rp)) {
+            if ($rp -and [IO.Directory]::Exists($rp)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 $null = Get-PqPreflightModule -HarnessRoot $HarnessRoot -InitRepoPath $rp
                 break
             }
@@ -179,7 +179,7 @@ function Get-PqStoppedRepos($Registry) {
     $stopped = [Collections.Generic.List[string]]::new()
     foreach ($r in @($Registry.repos)) {
         if ((Get-PqValue $r 'enabled' $false) -ne $true) { continue }
-        try { if ([IO.File]::Exists((Get-PqRepoPaths -RepoPath ([string]$r.path)).StopFile)) { $stopped.Add([string]$r.key) } }
+        try { if ([IO.File]::Exists((Get-PqRepoPaths -RepoPath ([string]$r.path)).StopFile)) { $stopped.Add([string]$r.key) } } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
         catch { }
     }
     return [string[]]@($stopped)
@@ -259,13 +259,13 @@ function Request-PqIntakeAnnounce([string[]]$Keys) {
             $record = Join-Path (Join-Path (Get-PqRoot) 'run') 'intake-announced.json'
             New-SzaFileDoDirectory -Path (Split-Path -Parent $record) -Permanent
             $told = [Collections.Generic.List[string]]::new()
-            if ([IO.File]::Exists($record)) { foreach ($t in @(Read-PqState $record)) { if ($t) { $told.Add([string]$t) } } }
+            if ((Test-SzaFileDoPath -Path $record -PathType Leaf -DotNet)) { foreach ($t in @(Read-PqState $record)) { if ($t) { $told.Add([string]$t) } } }
             $unseen = [string[]]@($want | Where-Object { -not $told.Contains($_) })
             if ($unseen.Count -gt 0) {
                 $told.AddRange($unseen)
                 if ($told.Count -gt 500) { $told.RemoveRange(0, $told.Count - 500) }
                 $tmp = "$record.$PID.tmp"
-                [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject @($told) -Compress), [Text.UTF8Encoding]::new($false))
+                Set-SzaFileDoText -Path $tmp -Content (ConvertTo-Json -InputObject @($told) -Compress) -Replace
                 Move-PqStateFile -TempPath $tmp -TargetPath $record
             }
             $unseen
@@ -320,9 +320,9 @@ function Test-PqStateOwner($State) {
 
 # Lock-free readers share ReadWrite|Delete (matching PQShell PortfolioState.vb) so atomic state-file replaces never collide.
 function Read-PqTextShared([string]$Path) {
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
     try {
-        $sr = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8)
+        $sr = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8) # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
         try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
     }
     finally { $fs.Dispose() }
@@ -350,7 +350,7 @@ function Move-PqStateFile {
     $lastEx = $null
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         try {
-            [IO.File]::Move($TempPath, $TargetPath, $true)
+            Move-SzaFileDoReplace -Source $TempPath -Destination $TargetPath
             return
         }
         catch {
@@ -407,7 +407,7 @@ function Get-PqOccupiedRepos($Registry, [switch]$ReadOnly) {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
-        if (-not [IO.Directory]::Exists($runDir)) { return [string[]]@() }
+        if (-not [IO.Directory]::Exists($runDir)) { return [string[]]@() } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         $byKey = @{}
         foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
         $occupied = [Collections.Generic.List[string]]::new()
@@ -447,7 +447,7 @@ function ConvertTo-PqStateTime([string]$Text) {
 function Get-PqLastBeat {
     param([Parameter(Mandatory)][string]$LogDir, [Parameter(Mandatory)][int]$Slot, [string]$Pass, [string]$Repo, [string]$Ticket, $Since)
     try {
-        if (-not [IO.Directory]::Exists($LogDir)) { return $null }
+        if (-not [IO.Directory]::Exists($LogDir)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         $files = [string[]]@(Get-SzaFileDoChildFiles -Path $LogDir -Filter "events-*.w$Slot.jsonl" -IncludeHidden | ForEach-Object { $_.FullName })
         [Array]::Sort($files, [StringComparer]::Ordinal)
         # A day file older than the day before the pass began cannot hold a beat of it.
@@ -481,8 +481,8 @@ function Get-PqDeadPassTimes {
     if ($null -eq $last -and $repo) {
         try {
             $lock = Join-Path (Join-Path $Root 'run') "repo-$repo.lock"
-            if ([IO.File]::Exists($lock) -and (Get-PqValue (Read-PqState $lock) 'pid' 0) -eq (Get-PqValue $WorkerState 'pid' -1)) {
-                $last = [DateTimeOffset]::new([IO.File]::GetLastWriteTimeUtc($lock), [TimeSpan]::Zero)
+            if ([IO.File]::Exists($lock) -and (Get-PqValue (Read-PqState $lock) 'pid' 0) -eq (Get-PqValue $WorkerState 'pid' -1)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                $last = [DateTimeOffset]::new((Get-SzaFileDoLastWriteTimeUtc $lock), [TimeSpan]::Zero)
             }
         }
         catch { }
@@ -561,7 +561,7 @@ function Remove-PqStaleWorkerFiles {
     $removed = [Collections.Generic.List[int]]::new()
     $root = Get-PqRoot
     $runDir = Join-Path $root 'run'
-    if (-not [IO.Directory]::Exists($runDir)) { return [int[]]@() }
+    if (-not [IO.Directory]::Exists($runDir)) { return [int[]]@() } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $max = [Math]::Max(1, [int](Get-PqValue $Registry 'maxWorkers' 1))
     $nowUtc = [DateTimeOffset]::UtcNow
     foreach ($wfi in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden)) {
@@ -623,7 +623,7 @@ function Update-PqWorkerSeen([int]$Slot) {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
         $wf = Join-Path $runDir "worker-$Slot.json"
-        if ([IO.File]::Exists($wf)) {
+        if ([IO.File]::Exists($wf)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
             $state = Read-PqState $wf
             if ($null -ne $state -and (Test-PqStateOwner $state)) {
                 $now = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
@@ -633,7 +633,7 @@ function Update-PqWorkerSeen([int]$Slot) {
                     $state | Add-Member -NotePropertyName 'seen' -NotePropertyValue $now
                 }
                 $tmp = "$wf.$PID.tmp"
-                [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
+                Set-SzaFileDoText -Path $tmp -Content ($state | ConvertTo-Json -Compress) -Bom -Replace
                 Move-PqStateFile -TempPath $tmp -TargetPath $wf
             }
         }
@@ -668,7 +668,7 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
             $obj.waitSince = if ($WaitSince) { $WaitSince } else { $now }
         }
         $tmp = "$wf.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
+        Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Bom -Replace
         Move-PqStateFile -TempPath $tmp -TargetPath $wf
     }
 }
@@ -683,7 +683,7 @@ function Set-PqWorkerPass([int]$Slot, [string]$Run, [string]$Pass, [string]$Stat
         $facts = [ordered]@{ run = $Run; pass = $Pass; passSince = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); statusBefore = $StatusBefore; model = $Model }
         foreach ($k in $facts.Keys) { $state | Add-Member -NotePropertyName $k -NotePropertyValue $facts[$k] -Force }
         $tmp = "$wf.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
+        Set-SzaFileDoText -Path $tmp -Content ($state | ConvertTo-Json -Compress) -Bom -Replace
         Move-PqStateFile -TempPath $tmp -TargetPath $wf
     }
 }
@@ -695,7 +695,7 @@ function Set-PqWorkerPass([int]$Slot, [string]$Run, [string]$Pass, [string]$Stat
 # every result: one told twice is better than one never told.
 function Read-PqSaid([string]$File) {
     $map = [ordered]@{}
-    if ([IO.File]::Exists($File)) {
+    if ([IO.File]::Exists($File)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         $state = Read-PqState $File
         if ($null -ne $state) { foreach ($p in $state.PSObject.Properties) { $map[$p.Name] = [string]$p.Value } }
     }
@@ -705,7 +705,7 @@ function Write-PqSaid([string]$File, $Map) {
     New-SzaFileDoDirectory -Path (Split-Path -Parent $File) -Permanent
     while ($Map.Count -gt 500) { $Map.RemoveAt(0) }
     $tmp = "$File.$PID.tmp"
-    [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $Map -Compress), [Text.UTF8Encoding]::new($false))
+    Set-SzaFileDoText -Path $tmp -Content (ConvertTo-Json -InputObject $Map -Compress) -Replace
     Move-PqStateFile -TempPath $tmp -TargetPath $File
 }
 function Request-PqSay([string]$Record, [string]$Key, [string]$Signature, [switch]$Prefix) {
@@ -844,7 +844,7 @@ function Lock-PqRepo([string]$RepoKey) {
             since = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         }
         $tmp = "$lf.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
+        Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Bom -Replace
         Move-PqStateFile -TempPath $tmp -TargetPath $lf
         return $lf
     }
@@ -866,7 +866,7 @@ function Set-PqRepoLockPass([string]$LockFile, [int]$PassPid) {
             passStartedAt = $p.Utc.ToString('o')
         }
         $tmp = "$LockFile.$PID.tmp"
-        [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
+        Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Bom -Replace
         Move-PqStateFile -TempPath $tmp -TargetPath $LockFile
     }
 }
@@ -897,7 +897,7 @@ function Remove-PqKilledPassLease {
     try {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $file = Join-Path $paths.LeasesDir "$TicketId.json"
-        if (-not [IO.File]::Exists($file)) { return $false }
+        if (-not [IO.File]::Exists($file)) { return $false } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         $lease = ConvertFrom-Json -InputObject (Read-PqTextShared $file)
         if ([string]$lease.reason -cne "run-spec-queue $Instance") { return $false }
         $script = Join-Path (Get-PqHarnessRoot $HarnessRoot) 'locks\ticket-lease.ps1'
@@ -1086,14 +1086,8 @@ function Read-PqPassOutcome {
     try {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $jf = Join-Path $paths.RunsDir "runs-$Instance.jsonl"
-        if ([IO.File]::Exists($jf)) {
-            $stream = [IO.File]::Open($jf, 'Open', 'Read', 'ReadWrite')
-            try {
-                $null = $stream.Seek($JournalOffset, 'Begin')
-                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-                try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            }
-            finally { $stream.Dispose() }
+        if ([IO.File]::Exists($jf)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $text = [Text.Encoding]::UTF8.GetString((Read-SzaFileDoBytes -Path $jf -Offset $JournalOffset)).TrimStart([char]0xFEFF)
             foreach ($line in $text -split "`n") {
                 if (-not $line.Trim()) { continue }
                 try {
@@ -1199,7 +1193,7 @@ function Get-PqDropMark {
         $specFile = ''
         if ($t.file) {
             $f = Resolve-PqRepoPathValue $snap.root ([string]$t.file)
-            if ([IO.File]::Exists($f)) { $specMtime = [IO.File]::GetLastWriteTimeUtc($f).ToString('o'); $specFile = $f }
+            if ([IO.File]::Exists($f)) { $specMtime = (Get-SzaFileDoLastWriteTimeUtc $f).ToString('o'); $specFile = $f } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         }
         # specFile is not part of the comparison (Get-PqDropChange); a waiting poll watches that file (Get-PqDropFingerprint).
         return [ordered]@{ status = [string]$t.status; updated = [string]$t.updated; specMtime = [string]$specMtime; specFile = $specFile }
@@ -1225,7 +1219,7 @@ function Get-PqCarriedDrops {
     param([Parameter(Mandatory)][string]$LogDir, [Parameter(Mandatory)][string]$Writer, [string]$SkipRun = '')
     $carried = @{}
     try {
-        if (-not [IO.Directory]::Exists($LogDir)) { return $carried }
+        if (-not [IO.Directory]::Exists($LogDir)) { return $carried } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         $files = [string[]]@(Get-SzaFileDoChildFiles -Path $LogDir -Filter "events-*.$Writer.jsonl" -IncludeHidden | ForEach-Object { $_.FullName })
         [Array]::Sort($files, [StringComparer]::Ordinal)
         $decided = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -1233,8 +1227,8 @@ function Get-PqCarriedDrops {
         $chainRun = ''
         $chainOk = $false
         for ($fi = $files.Length - 1; $fi -ge 0; $fi--) {
-            $fs = [IO.FileStream]::new($files[$fi], [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-            try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() }
+            $fs = [IO.FileStream]::new($files[$fi], [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
+            try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() } # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
             $lines = $text.Split("`n")
             for ($i = $lines.Length - 1; $i -ge 0; $i--) {
                 $line = $lines[$i]
@@ -1398,7 +1392,7 @@ function Get-PqLedgerWatchPath([string]$Key) {
 # $null when the file is absent or unreadable (the next look is then a baseline).
 function Read-PqLedgerWatch([string]$Path) {
     try {
-        if (-not [IO.File]::Exists($Path)) { return $null }
+        if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
         $o = (Read-PqTextShared $Path) | ConvertFrom-Json
         $tickets = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         foreach ($t in @($o.tickets)) {
@@ -1430,7 +1424,7 @@ function Save-PqLedgerWatch([string]$Path, $Snapshot, $EnteredAt) {
         enteredAt = @(foreach ($id in @($EnteredAt.Keys)) { [ordered]@{ id = $id; at = $EnteredAt[$id] } })
     }
     $tmp = "$Path.$PID.tmp"
-    [IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Compress -Depth 6), [Text.Encoding]::UTF8)
+    Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress -Depth 6) -Bom -Replace
     Move-PqStateFile -TempPath $tmp -TargetPath $Path
 }
 
@@ -1439,15 +1433,15 @@ function Save-PqLedgerWatch([string]$Path, $Snapshot, $EnteredAt) {
 # not JSON is skipped; a file that cannot be read returns $null (rule 59: the actor is then unknown, and counted).
 function Get-PqRepoRunnerRows([string]$RunsDir, [int]$TailBytes = 262144) {
     $rows = [Collections.Generic.List[object]]::new()
-    if (-not $RunsDir -or -not [IO.Directory]::Exists($RunsDir)) { return , $rows.ToArray() }
+    if (-not $RunsDir -or -not [IO.Directory]::Exists($RunsDir)) { return , $rows.ToArray() } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     try {
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $RunsDir -Filter 'runs-*.jsonl' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $instance = [IO.Path]::GetFileNameWithoutExtension($f).Substring(5)
-            $fs = [IO.FileStream]::new($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+            $fs = [IO.FileStream]::new($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
             try {
                 $start = [Math]::Max([long]0, $fs.Length - $TailBytes)
                 $null = $fs.Seek($start, [IO.SeekOrigin]::Begin)
-                $text = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8).ReadToEnd()
+                $text = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8).ReadToEnd() # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
             }
             finally { $fs.Dispose() }
             $lines = $text.Split("`n")
@@ -1760,7 +1754,7 @@ function Invoke-PqPostPassCrossAudit {
     $hasCompileCheck = $false
     try {
         $profilePath = Join-Path $RepoPath '.sza-profile.json'
-        if ([IO.File]::Exists($profilePath)) {
+        if ((Test-SzaFileDoPath -Path $profilePath -PathType Leaf -DotNet)) {
             $prof = Read-PqState $profilePath
             $cc = [string](Get-PqValue (Get-PqValue $prof 'commands' $null) 'compileCheck' '')
             $hasCompileCheck = (-not [string]::IsNullOrWhiteSpace($cc))
@@ -1848,18 +1842,18 @@ function Get-PqCodeFiles {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $files = [Collections.Generic.List[string]]::new()
     $pqFile = Join-Path $PortfolioDir 'pq.ps1'
-    if ([IO.File]::Exists($pqFile)) {
+    if ((Test-SzaFileDoPath -Path $pqFile -PathType Leaf -DotNet)) {
         $full = [IO.Path]::GetFullPath($pqFile)
         if ($seen.Add($full)) { $files.Add($full) }
     }
     $portfolioLib = Join-Path $PortfolioDir 'lib'
-    if ([IO.Directory]::Exists($portfolioLib)) {
+    if ((Test-SzaFileDoPath -Path $portfolioLib -PathType Container -DotNet)) {
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $portfolioLib -Filter '*.ps1' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $full = [IO.Path]::GetFullPath($f)
             if ($seen.Add($full)) { $files.Add($full) }
         }
     }
-    if ([IO.Directory]::Exists($HarnessLibDir)) {
+    if ((Test-SzaFileDoPath -Path $HarnessLibDir -PathType Container -DotNet)) {
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $HarnessLibDir -Filter '*.ps1' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $full = [IO.Path]::GetFullPath($f)
             if ($seen.Add($full)) { $files.Add($full) }
@@ -1880,11 +1874,9 @@ function Get-PqCodeMaxWriteTime {
         [string]$HarnessLibDir = ''
     )
     $maxTime = [DateTime]::MinValue
-    foreach ($f in (Get-PqCodeFiles -PortfolioDir $PortfolioDir -HarnessLibDir $HarnessLibDir)) {
-        if ([IO.File]::Exists($f)) {
-            $wt = [IO.File]::GetLastWriteTimeUtc($f)
-            if ($wt -gt $maxTime) { $maxTime = $wt }
-        }
+    $times = Get-SzaFileDoWriteTimeMap -Path @(Get-PqCodeFiles -PortfolioDir $PortfolioDir -HarnessLibDir $HarnessLibDir)
+    foreach ($wt in $times.Values) {
+        if ($wt -gt $maxTime) { $maxTime = $wt }
     }
     return $maxTime
 }
@@ -1898,7 +1890,7 @@ function Test-PqCodeSmokeLoad {
         [int]$TimeoutSeconds = 30
     )
     if (-not $Script) { $Script = Join-Path (Split-Path $PSScriptRoot -Parent) 'pq.ps1' }
-    if (-not [IO.File]::Exists($Script)) {
+    if (-not (Test-SzaFileDoPath -Path $Script -PathType Leaf -DotNet)) {
         return @{ ok = $false; exitCode = -1; error = "pq entrypoint missing: $Script" }
     }
     if (-not $Pwsh) {
@@ -2025,9 +2017,9 @@ function Start-PqLoop {
     $stopPath = Join-Path $root 'STOP'
     $slot = Invoke-PqStateLock {
         # An automatic start after a code change clears no stop: the loop reads it and ends (CANONR-0803).
-        if (-not $restarted -and [IO.File]::Exists($stopPath)) {
+        if (-not $restarted -and [IO.File]::Exists($stopPath)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
             $runDir = Join-Path $root 'run'
-            if ([IO.Directory]::Exists($runDir)) {
+            if ([IO.Directory]::Exists($runDir)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
                 foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
                     if (Test-PqStateOwner (Read-PqState $wf)) { return -1 }
                 }
@@ -2066,10 +2058,10 @@ function Start-PqLoop {
     $startD.watch = ($null -eq $named)
     $startD.detached = $(try { [Console]::IsOutputRedirected } catch { $false })
     $startHarness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
-    $startD.canon = $(try { ([IO.File]::ReadAllText((Join-Path $startHarness '..\..\CANON_VERSION'))).Trim() } catch { $null })
-    $startD.plugin = $(try { [string](ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $startHarness '..\..\.claude-plugin\plugin.json')))).version } catch { $null })
+    $startD.canon = $(try { (Get-SzaFileDoText -Path (Join-Path $startHarness '..\..\CANON_VERSION')).Trim() } catch { $null })
+    $startD.plugin = $(try { [string](ConvertFrom-Json (Get-SzaFileDoText -Path (Join-Path $startHarness '..\..\.claude-plugin\plugin.json'))).version } catch { $null })
     $startD.registryHash = $(try { Get-SzaFileDoSha256 -Path (Get-PqPath -Kind registry) } catch { $null })
-    $startD.queueHash = $(try { $qpStart = Get-PqQueuePath $Registry; if ([IO.File]::Exists($qpStart)) { Get-SzaFileDoSha256 -Path $qpStart } else { $null } } catch { $null })
+    $startD.queueHash = $(try { $qpStart = Get-PqQueuePath $Registry; if ([IO.File]::Exists($qpStart)) { Get-SzaFileDoSha256 -Path $qpStart } else { $null } } catch { $null }) # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $startD.host = Get-PqHostInfo
     if ($null -ne $named) { $startD.target = "ticket:$($named.repo):$($named.id)" }
     elseif ($OnlyRepo) { $startD.target = "repo:$OnlyRepo" }
@@ -2163,7 +2155,7 @@ function Start-PqLoop {
             # terminal would run it again past the ceiling; it keeps the code it loaded.
             $newestCodeTime = if ($null -eq $named -and $MaxTickets -le 0) { Get-PqCodeMaxWriteTime } else { $codeStartTime }
             # A pending STOP or stop of this worker wins over a restart: it is honoured below and the worker ends.
-            if ($newestCodeTime -gt $codeStartTime -and -not [IO.File]::Exists($stopPath) -and $null -eq (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) {
+            if ($newestCodeTime -gt $codeStartTime -and -not [IO.File]::Exists($stopPath) -and $null -eq (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 $nowUtc = [DateTime]::UtcNow
                 if ($newestCodeTime -ne $codeFailWriteTime -or $nowUtc -ge $codeFailNextRetryAt) {
                     $reload = Test-PqCodeReloadReady
@@ -2324,7 +2316,7 @@ function Start-PqLoop {
                         # A named start and a -Repo worker (S0027) sync the target project only (-Key): other projects' ledgers
                         # and rows are not touched; the target's own file->ledger registration (rule 65) still runs.
                         $syncKey = if ($null -ne $named) { [string]$named.repo } else { [string]$OnlyRepo }
-                        if ([IO.File]::Exists($qpSync)) {
+                        if ([IO.File]::Exists($qpSync)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($syncKey) { $null = Sync-PqRegisteredQueues -Path $qpSync -Registry $Registry -Key $syncKey -Log }
                             else { $null = Sync-PqRegisteredQueues -Path $qpSync -Registry $Registry -Log }
                         }
@@ -2443,7 +2435,7 @@ function Start-PqLoop {
                     $queueHeldRepos = @()
                     try {
                         $qpCa = Get-PqQueuePath $Registry
-                        if ([IO.File]::Exists($qpCa) -and (Test-SzaFunction Get-PqQueueHeldRepos)) {
+                        if ([IO.File]::Exists($qpCa) -and (Test-SzaFunction Get-PqQueueHeldRepos)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             $queueHeldRepos = @(Get-PqQueueHeldRepos (Read-PqQueueFile -Path $qpCa))
                         }
                     }
@@ -2696,12 +2688,12 @@ function Start-PqLoop {
                         $sliceEnd = $waitSw.ElapsedMilliseconds + $sliceMs
                         $interrupted = $false
                         while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
-                            if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break }
+                            if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                             $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
                             if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
                             else { Start-Sleep -Milliseconds $sliceWaitMs }
-                            if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break }
+                            if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                         }
                         if ($interrupted) { break }
@@ -2834,7 +2826,7 @@ function Start-PqLoop {
                     try {
                         $repoPaths = Get-PqRepoPaths -RepoPath $repoPath
                         $planDir = $repoPaths.SpecsDir
-                        if ([IO.Directory]::Exists($planDir)) {
+                        if ([IO.Directory]::Exists($planDir)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             $files = @(Get-SzaFileDoChildFiles -Path $planDir -Filter "$ticketId*.md" -IncludeHidden | ForEach-Object { $_.FullName })
                             if ($files.Length -gt 0) {
                                 # FileDO read-text / ReadAllLines closes the handle immediately so the robot's own
@@ -2942,13 +2934,13 @@ function Start-PqLoop {
                             $sliceEnd = $waitSw.ElapsedMilliseconds + $sliceMs
                             $stopFired = $false
                             while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
-                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) {
+                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                                     $stopFired = $true; break
                                 }
                                 $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
                                 if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
                                 else { Start-Sleep -Milliseconds $sliceWaitMs }
-                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) {
+                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                                     $stopFired = $true; break
                                 }
                             }
@@ -2980,7 +2972,7 @@ function Start-PqLoop {
                         $noAgentSaid = $noAgentKey
                     }
                     if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                    for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' }
+                    for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                     try { Update-PqWorkerSeen -Slot $slot } catch { }
                     continue
                 }
@@ -3032,7 +3024,7 @@ function Start-PqLoop {
                         $slotWaitAgents = @($agentName)
                         Write-Host "yielding $agentName slot to worker $($yieldCheck.senior.slot) (waiting since $($yieldCheck.senior.waitSince)) - waiting up to $($script:PqSlotYieldMaxSeconds) s"
                         $null = Invoke-PqSlotYieldWait -Agent $agentName -SelfSlot $slot -SeniorSlot $yieldCheck.senior.slot -AgentMax $agentMax -StopCheck {
-                            [IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)
+                            [IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until) # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                         }
                         try { Update-PqWorkerSeen -Slot $slot } catch { }
                         $turnPickerCache.Clear()
@@ -3095,7 +3087,7 @@ function Start-PqLoop {
                 }
 
                 # A stop may arrive while a repository's picker is running.
-                if ([IO.File]::Exists($stopPath)) {
+                if ([IO.File]::Exists($stopPath)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                     if ($null -ne $heldResources) { $null = Remove-PqResources -RepoKey $heldResourcesRepo -TicketId $heldResourcesId; $heldResources = $null }
                     if ($currentRepoLock) { Unlock-PqRepo -LockFile $currentRepoLock; $currentRepoLock = $null }
                     Set-PqWorkerState -Slot $slot
@@ -3144,11 +3136,11 @@ function Start-PqLoop {
                 $actualRunner = if ($RunnerScript) { $RunnerScript } elseif ($env:SZA_PQ_RUNNER_SCRIPT) { $env:SZA_PQ_RUNNER_SCRIPT } else { Join-Path $harness 'batch\run-spec-queue.ps1' }
                 $paths = Get-PqRepoPaths -RepoPath $repoPath
                 $journal = Join-Path $paths.RunsDir "runs-pq$slot.jsonl"
-                $journalOffset = if ([IO.File]::Exists($journal)) { $ji = Get-SzaFileDoFileInfo -Path $journal; if ($null -ne $ji) { $ji.SizeBytes } else { 0 } } else { 0 }
-                $canonVersion = ([IO.File]::ReadAllText((Join-Path $harness '..\..\CANON_VERSION'))).Trim()
-                $pluginVersion = (ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $harness '..\..\.claude-plugin\plugin.json')))).version
+                $journalOffset = if ([IO.File]::Exists($journal)) { $ji = Get-SzaFileDoFileInfo -Path $journal; if ($null -ne $ji) { $ji.SizeBytes } else { 0 } } else { 0 } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                $canonVersion = (Get-SzaFileDoText -Path (Join-Path $harness '..\..\CANON_VERSION')).Trim()
+                $pluginVersion = (ConvertFrom-Json (Get-SzaFileDoText -Path (Join-Path $harness '..\..\.claude-plugin\plugin.json'))).version
                 $profilePath = Join-Path $repoPath '.sza-profile.json'
-                $profileHash = if ([IO.File]::Exists($profilePath)) { Get-SzaFileDoSha256 -Path $profilePath } else { '' }
+                $profileHash = if ([IO.File]::Exists($profilePath)) { Get-SzaFileDoSha256 -Path $profilePath } else { '' } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 $passSw = [Diagnostics.Stopwatch]::StartNew()
                 $passBegan = [DateTime]::Now
                 $titlePart = if ($ticketTitle) { " - $ticketTitle" } else { '' }
@@ -3604,7 +3596,7 @@ function Start-PqLoop {
                 Write-Host "turn failed: $errText$dropPart - the loop goes on in $retryIn s"
                 $waiting = $false
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                for ($w = 0; $w -lt $retryIn -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' }
+                for ($w = 0; $w -lt $retryIn -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
             }
         }
         # A named start exits 0 only when its pass ran; any other ending (a reason above, STOP, the end time) is 3.

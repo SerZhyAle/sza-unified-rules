@@ -75,7 +75,7 @@ function Get-PqTicketVerify {
         $file = [string]$ticket.file
         if ($file) {
             $spec = Resolve-PqRepoPathValue $snap.root $file
-            if ([IO.File]::Exists($spec)) {
+            if (Test-SzaFileDoPath -Path $spec -PathType Leaf -DotNet) {
                 $headerLines = @(Get-SzaFileDoTextLines -Path $spec -Head 40)
                 foreach ($line in $headerLines) {
                     if ($line -match '^\*\*Verify:\*\*\s*([A-Za-z]+)') {
@@ -112,11 +112,11 @@ function Get-PqDeviceLeases {
     param([switch]$EmulatorOnly, [int]$TimeoutSeconds = 20)
     try {
         $dir = Get-PqDeviceLeaseDir
-        if (-not [IO.Directory]::Exists($dir) -or @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden).Count -eq 0) {
+        if (-not [IO.Directory]::Exists($dir) -or @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden).Count -eq 0) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             return @{ ok = $true; why = $null; leases = @() }
         }
         $tool = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\devices\device-lease.ps1'))
-        if (-not [IO.File]::Exists($tool)) { return @{ ok = $false; why = 'tool-missing'; leases = @() } }
+        if (-not [IO.File]::Exists($tool)) { return @{ ok = $false; why = 'tool-missing'; leases = @() } } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         # The picker's child runner starts the tool with the agent session variables removed (rule 29), so the reader never
         # speaks as the session that started the dispatcher and never refreshes that session's own leases by reading.
         # By both function and state (CANONR-0442, CANONR-0574): picker.ps1 keeps $script: state in the script scope
@@ -138,8 +138,8 @@ function Get-PqDeviceLeases {
 function Get-PqStageKeys {
     try {
         $path = if ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
-        if (-not [IO.File]::Exists($path)) { return @() }
-        $raw = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
+        if (-not [IO.File]::Exists($path)) { return @() } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        $raw = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path)
         $entries = if ($raw -isnot [array] -and $raw.PSObject.Properties['stages']) { @($raw.stages) } else { @($raw) }
         return @($entries | Where-Object { $null -ne $_ -and $_.PSObject.Properties['leaseKey'] } | ForEach-Object { [string]$_.leaseKey } | Where-Object { $_ })
     }
@@ -152,7 +152,7 @@ function Get-PqResourceHeld {
     $dir = Get-PqResourceTokenDir $Token
     $live = [Collections.Generic.List[object]]::new()
     $stale = [Collections.Generic.List[string]]::new()
-    if ([IO.Directory]::Exists($dir)) {
+    if ([IO.Directory]::Exists($dir)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $s = Read-PqState $f
             $alive = ($null -ne $s) -and (Test-PqProcessAlive ([int](Get-PqValue $s 'pid' 0)) (Get-PqValue $s 'procStart'))
@@ -223,8 +223,8 @@ function Request-PqResources {
                     at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
                 }
                 $tmp = "$file.$PID.tmp"
-                [IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-                [IO.File]::Move($tmp, $file, $true)
+                Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Replace
+                Move-SzaFileDoReplace -Source $tmp -Destination $file
             }
             foreach ($t in $tokens) {
                 $afterTake = @((Get-PqResourceHeld -Token $t).live).Count

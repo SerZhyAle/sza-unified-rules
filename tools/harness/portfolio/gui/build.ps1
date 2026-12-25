@@ -76,19 +76,19 @@ switch ($Task) {
         if (-not $exe) {
             throw "Publish reported success but PQShell.exe was not found in $PublishDir"
         }
-        if (Test-Path $DeployDir) {
+        if (Test-SzaFileDoPath -Path $DeployDir) {
             $target = Join-Path $DeployDir 'PQShell.exe'
             $previous = "$target.old"
             # A running exe cannot be overwritten but can be renamed: the open panel keeps running from the renamed
             # file and the next launch gets the new one.
-            if (Test-Path $previous) { Remove-SzaFileDoItem -Path $previous -Permanent -IgnoreErrors }
+            if (Test-SzaFileDoPath -Path $previous) { Remove-SzaFileDoItem -Path $previous -Permanent -IgnoreErrors }
             try {
                 Copy-SzaFileDoItem -Source $exe.Path -Destination $target -Replace -Permanent
                 Write-Host "Copied PQShell.exe -> $DeployDir" -ForegroundColor Green
             }
             catch {
                 $copyError = $_
-                if (-not (Test-Path $target)) { throw }
+                if (-not (Test-SzaFileDoPath -Path $target)) { throw }
                 try { Move-SzaFileDoItem -Source $target -Destination $previous -Replace -Permanent }
                 catch { throw "PQShell.exe in $DeployDir is in use and cannot be renamed aside: close the panel and publish again ($($copyError.Exception.Message))" }
                 Copy-SzaFileDoItem -Source $exe.Path -Destination $target -Replace -Permanent

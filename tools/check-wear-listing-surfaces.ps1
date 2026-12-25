@@ -208,7 +208,7 @@ function Find-CandidateModuleDirs {
         [AllowEmptyCollection()][System.Collections.Generic.List[string]]$Result
     )
     $srcPath = Join-Path $Dir 'src'
-    if (Test-Path -LiteralPath $srcPath -PathType Container) {
+    if (Test-SzaFileDoPath -Path $srcPath -PathType Container) {
         $Result.Add($Dir)
         return
     }
@@ -224,7 +224,7 @@ function Get-StoreSourceSets {
     param([Parameter(Mandatory)][string]$ModuleDir)
     $srcDir = Join-Path $ModuleDir 'src'
     $list = [System.Collections.Generic.List[string]]::new()
-    if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
+    if (-not (Test-SzaFileDoPath -Path $srcDir -PathType Container)) { return $list }
     $dirs = @(Get-SzaFileDoChildDirectories -Path $srcDir -IncludeHidden | Sort-Object {
         $n = [System.IO.Path]::GetFileName($_)
         if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
@@ -362,9 +362,11 @@ function Read-ManifestSurfaceInfo {
 
     $hasComplicationSlots = $false
     if ($kind -eq 'watchface' -and $SourceSets.Count -gt 0) {
-        foreach ($ss in $SourceSets) {
-            $rawDir = Join-Path $ss 'res\raw'
-            if (-not (Test-Path -LiteralPath $rawDir -PathType Container)) { continue }
+        $rawDirs = @(foreach ($ss in $SourceSets) { Join-Path $ss 'res\raw' })
+        $rawIsDir = @(Test-SzaFileDoPaths -Path $rawDirs -PathType Container)
+        for ($ri = 0; $ri -lt $rawDirs.Count; $ri++) {
+            $rawDir = $rawDirs[$ri]
+            if (-not $rawIsDir[$ri]) { continue }
             foreach ($xf in @(Get-SzaFileDoChildFiles -Path $rawDir -Filter '*.xml' -IncludeHidden)) {
                 $txt = Get-SzaFileDoText -Path $xf.FullName -PreserveEol
                 if ($txt -match '<ComplicationSlot\b') {
@@ -460,10 +462,13 @@ function Resolve-ListingsFromDir {
     )
     $entries = [System.Collections.Generic.List[object]]::new()
     if ($MdMode -ne 'watchface') {
-        foreach ($sub in (@(Get-SzaFileDoChildDirectories -Path $DirPath -IncludeHidden) | Sort-Object)) {
-            $fp = Join-Path $sub 'full_description.txt'
-            if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { $fp = Join-Path $sub 'listing.json' }
-            if (Test-Path -LiteralPath $fp -PathType Leaf) {
+        $subs = @(@(Get-SzaFileDoChildDirectories -Path $DirPath -IncludeHidden) | Sort-Object)
+        $textIsFile = @(Test-SzaFileDoPaths -Path @($subs | ForEach-Object { Join-Path $_ 'full_description.txt' }) -PathType Leaf)
+        $jsonIsFile = @(Test-SzaFileDoPaths -Path @($subs | ForEach-Object { Join-Path $_ 'listing.json' }) -PathType Leaf)
+        for ($si = 0; $si -lt $subs.Count; $si++) {
+            $sub = $subs[$si]
+            $fp = Join-Path $sub $(if ($textIsFile[$si]) { 'full_description.txt' } else { 'listing.json' })
+            if ($textIsFile[$si] -or $jsonIsFile[$si]) {
                 $loc = [System.IO.Path]::GetFileName($sub)
                 $rel = if ($RootDir) { ([IO.Path]::GetRelativePath($RootDir, $fp) -replace '\\', '/') } else { $fp }
                 $entries.Add([pscustomobject]@{
@@ -499,13 +504,17 @@ function Find-ListingEntries {
     $entries = [System.Collections.Generic.List[object]]::new()
 
     if ($ExplicitListingPaths.Count -gt 0) {
-        foreach ($lp in $ExplicitListingPaths) {
-            if (Test-Path -LiteralPath $lp -PathType Container) {
+        $lpList = @($ExplicitListingPaths)
+        $lpIsDir = @(Test-SzaFileDoPaths -Path $lpList -PathType Container)
+        $lpIsFile = @(Test-SzaFileDoPaths -Path $lpList -PathType Leaf)
+        for ($li = 0; $li -lt $lpList.Count; $li++) {
+            $lp = $lpList[$li]
+            if ($lpIsDir[$li]) {
                 foreach ($e in (Resolve-ListingsFromDir -DirPath $lp -RootDir $RootDir)) {
                     $entries.Add($e)
                 }
             }
-            elseif (Test-Path -LiteralPath $lp -PathType Leaf) {
+            elseif ($lpIsFile[$li]) {
                 $ext = [System.IO.Path]::GetExtension($lp).ToLowerInvariant()
                 if ($ext -eq '.md') {
                     foreach ($e in (Parse-ListingMarkdown -FilePath $lp -RootDir $RootDir)) {
@@ -531,16 +540,20 @@ function Find-ListingEntries {
     if ([string]::IsNullOrWhiteSpace($RootDir)) { return @() }
 
     if ($TargetKind -eq 'watchface') {
-        foreach ($relDir in @('play\watchface\listing', 'play\watchface')) {
-            $dir = Join-Path $RootDir $relDir
-            if (Test-Path -LiteralPath $dir -PathType Container) {
+        $faceDirs = @(foreach ($relDir in @('play\watchface\listing', 'play\watchface')) { Join-Path $RootDir $relDir })
+        $faceIsDir = @(Test-SzaFileDoPaths -Path $faceDirs -PathType Container)
+        for ($i = 0; $i -lt $faceDirs.Count; $i++) {
+            $dir = $faceDirs[$i]
+            if ($faceIsDir[$i]) {
                 $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir)
                 if ($found.Count -gt 0) { return $found }
             }
         }
-        foreach ($relDir in @('play\listing', 'publishing\play\listing', 'docs\play')) {
-            $dir = Join-Path $RootDir $relDir
-            if (Test-Path -LiteralPath $dir -PathType Container) {
+        $faceAppDirs = @(foreach ($relDir in @('play\listing', 'publishing\play\listing', 'docs\play')) { Join-Path $RootDir $relDir })
+        $faceAppIsDir = @(Test-SzaFileDoPaths -Path $faceAppDirs -PathType Container)
+        for ($i = 0; $i -lt $faceAppDirs.Count; $i++) {
+            $dir = $faceAppDirs[$i]
+            if ($faceAppIsDir[$i]) {
                 $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir -MdMode 'watchface')
                 if ($found.Count -gt 0) { return $found }
             }
@@ -549,16 +562,18 @@ function Find-ListingEntries {
     }
 
     # App target listing layouts in priority order.
-    foreach ($relDir in @('play\listing', 'publishing\play\listing')) {
-        $dir = Join-Path $RootDir $relDir
-        if (Test-Path -LiteralPath $dir -PathType Container) {
+    $appDirs = @(foreach ($relDir in @('play\listing', 'publishing\play\listing')) { Join-Path $RootDir $relDir })
+    $appIsDir = @(Test-SzaFileDoPaths -Path $appDirs -PathType Container)
+    for ($i = 0; $i -lt $appDirs.Count; $i++) {
+        $dir = $appDirs[$i]
+        if ($appIsDir[$i]) {
             $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir -MdMode 'app')
             if ($found.Count -gt 0) { return $found }
         }
     }
 
     $docsPlayDir = Join-Path $RootDir 'docs\play'
-    if (Test-Path -LiteralPath $docsPlayDir -PathType Container) {
+    if (Test-SzaFileDoPath -Path $docsPlayDir -PathType Container) {
         $mdFiles = @(Get-SzaFileDoChildFiles -Path $docsPlayDir -Filter 'PLAY_LISTING*.md' -IncludeHidden |
             ForEach-Object FullName |
             Where-Object { [System.IO.Path]::GetFileName($_) -notmatch '^PLAY_LISTING_WATCHFACE' } |
@@ -571,9 +586,11 @@ function Find-ListingEntries {
         if ($entries.Count -gt 0) { return @($entries) }
     }
 
-    foreach ($relDir in @('fastlane\metadata\android', 'meta\listing')) {
-        $dir = Join-Path $RootDir $relDir
-        if (Test-Path -LiteralPath $dir -PathType Container) {
+    $otherDirs = @(foreach ($relDir in @('fastlane\metadata\android', 'meta\listing')) { Join-Path $RootDir $relDir })
+    $otherIsDir = @(Test-SzaFileDoPaths -Path $otherDirs -PathType Container)
+    for ($i = 0; $i -lt $otherDirs.Count; $i++) {
+        $dir = $otherDirs[$i]
+        if ($otherIsDir[$i]) {
             $found = @(Resolve-ListingsFromDir -DirPath $dir -RootDir $RootDir -MdMode 'app')
             if ($found.Count -gt 0) { return $found }
         }
@@ -696,10 +713,11 @@ function Resolve-PlayApplicationId {
     }
 
     $channelsPath = ''
-    foreach ($rel in @('dev\releases\channels.json', 'docs\releases\channels.json')) {
-        $candidate = Join-Path $RootDir $rel
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            $channelsPath = $candidate
+    $candidates = @(foreach ($rel in @('dev\releases\channels.json', 'docs\releases\channels.json')) { Join-Path $RootDir $rel })
+    $isFile = @(Test-SzaFileDoPaths -Path $candidates -PathType Leaf)
+    for ($i = 0; $i -lt $candidates.Count; $i++) {
+        if ($isFile[$i]) {
+            $channelsPath = $candidates[$i]
             break
         }
     }
@@ -982,7 +1000,7 @@ try {
 
     $resolvedRoot = ''
     if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
-        if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+        if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
             throw "RepoRoot not found: $RepoRoot"
         }
         $resolvedRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
@@ -991,8 +1009,10 @@ try {
         $resolvedRoot = (Get-Location).Path
     }
 
-    foreach ($lp in $ListingPath) {
-        if (-not (Test-Path -LiteralPath $lp)) {
+    $lpExists = @(Test-SzaFileDoPaths -Path @($ListingPath))
+    for ($i = 0; $i -lt @($ListingPath).Count; $i++) {
+        $lp = @($ListingPath)[$i]
+        if (-not $lpExists[$i]) {
             throw "ListingPath not found: $lp"
         }
     }
@@ -1000,8 +1020,10 @@ try {
     $targets = [System.Collections.Generic.List[object]]::new()
 
     if ($ManifestPath.Count -gt 0) {
-        foreach ($mp in $ManifestPath) {
-            if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) {
+        $mpIsFile = @(Test-SzaFileDoPaths -Path @($ManifestPath) -PathType Leaf)
+        for ($i = 0; $i -lt @($ManifestPath).Count; $i++) {
+            $mp = @($ManifestPath)[$i]
+            if (-not $mpIsFile[$i]) {
                 throw "ManifestPath not found: $mp"
             }
             try {
@@ -1023,9 +1045,11 @@ try {
         foreach ($modDir in $candidateDirs) {
             $sourceSets = Get-StoreSourceSets -ModuleDir $modDir
             $manifestEntries = [System.Collections.Generic.List[object]]::new()
-            foreach ($ss in $sourceSets) {
-                $mp = Join-Path $ss 'AndroidManifest.xml'
-                if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
+            $manifests = @(foreach ($ss in $sourceSets) { Join-Path $ss 'AndroidManifest.xml' })
+            $manifestIsFile = @(Test-SzaFileDoPaths -Path $manifests -PathType Leaf)
+            for ($i = 0; $i -lt $manifests.Count; $i++) {
+                $mp = $manifests[$i]
+                if (-not $manifestIsFile[$i]) { continue }
                 try {
                     [xml]$doc = Get-SzaFileDoText -Path $mp -PreserveEol
                 }
@@ -1057,7 +1081,7 @@ try {
             else {
                 [string]$env:SZA_PLAY_SERVICE_ACCOUNT_JSON
             }
-            if ([string]::IsNullOrWhiteSpace($keyPath) -or -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+            if ([string]::IsNullOrWhiteSpace($keyPath) -or -not (Test-SzaFileDoPath -Path $keyPath -PathType Leaf)) {
                 throw "Play Developer API service account key not found (pass -ServiceAccountKey or set SZA_PLAY_SERVICE_ACCOUNT_JSON)."
             }
 

@@ -69,7 +69,7 @@ $repoRoot = Resolve-FeatureRepoRoot -ScriptDir $scriptDir
 $fileName = if ($NoLegal) { "ALL_FEATURES_noLegal.jsonl" } else { "ALL_FEATURES.jsonl" }
 $dataFile = Get-FeatureInventoryPath -RepoRoot $repoRoot -NoLegal:$NoLegal
 
-if (-not (Test-Path $dataFile)) {
+if (-not (Test-SzaFileDoPath -Path $dataFile)) {
     if (-not $Quiet) { Write-Host "[ALL_FEATURES] docs/$fileName does not exist - nothing to remove." -ForegroundColor DarkGray }
     exit 0
 }

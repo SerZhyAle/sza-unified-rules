@@ -30,7 +30,7 @@ function Get-PqFileStamp([string]$Path) {
 
 function Get-PqDirNamesStamp([string]$Dir, [string]$Filter = '*') {
     try {
-        if (-not $Dir -or -not [IO.Directory]::Exists($Dir)) { return '-' }
+        if (-not $Dir -or -not [IO.Directory]::Exists($Dir)) { return '-' } # native-guard: polled by wait loops
         $names = @(Get-SzaFileDoChildFiles -Path $Dir -Filter $Filter -IncludeHidden | ForEach-Object Name)
         [Array]::Sort($names, [StringComparer]::Ordinal)
         return ($names -join ',')

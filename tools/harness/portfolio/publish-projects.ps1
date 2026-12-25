@@ -88,7 +88,7 @@ $doc = [ordered]@{
 
 foreach ($dir in @('', 'new', 'processing', 'done', 'failed')) {
     $p = if ($dir) { Join-Path $InboxRoot $dir } else { $InboxRoot }
-    if (-not [IO.Directory]::Exists($p)) { New-SzaFileDoDirectory -Path $p -Permanent }
+    if (-not [IO.Directory]::Exists($p)) { New-SzaFileDoDirectory -Path $p -Permanent } # native-guard: per-item loop, the wrapper costs about 21 ms per call
 }
 
 $jsonPath = Join-Path $InboxRoot 'projects.json'
@@ -96,10 +96,10 @@ $json = (ConvertTo-Json -InputObject $doc -Depth 64).Replace("`r`n", "`n") + "`n
 $temp = "$jsonPath.tmp"
 try {
     Set-SzaFileDoText -Path $temp -Content $json -Replace
-    [IO.File]::Move($temp, $jsonPath, $true)
+    Move-SzaFileDoReplace -Source $temp -Destination $jsonPath
 }
 catch {
-    if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+    if (Test-SzaFileDoPath -Path $temp -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
     Stop-Publish 2 'WriteFailed' "cannot write $jsonPath - $($_.Exception.Message)"
 }
 

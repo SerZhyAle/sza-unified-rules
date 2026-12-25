@@ -38,7 +38,7 @@ function Resolve-SzaCommandTimingsPath {
         if ([string]::IsNullOrWhiteSpace($profileDir)) { return '' }
         $pqRoot = Join-Path (Join-Path $profileDir '.sza') 'portfolio'
     }
-    if (-not [IO.Directory]::Exists($pqRoot)) { return '' }
+    if (-not (Test-SzaFileDoPath -Path $pqRoot -PathType Container -DotNet)) { return '' }
     return (Join-Path $pqRoot 'cmd-timings.jsonl')
 }
 
@@ -50,7 +50,8 @@ function Start-SzaCommandTiming {
     $depth = (Get-SzaCommandTimingDepth) + 1
     Set-SzaCommandTimingDepth $depth
     if ($depth -gt 1) {
-        return [pscustomobject]@{ nested = $true; active = $false }
+        # Same shape as a top-level timer: StrictMode callers read .sw and .phases, and a nested call has no stopwatch.
+        return [pscustomobject]@{ nested = $true; active = $false; command = $Command; repo = $Repo; sw = $null; offsetMs = 0; phases = [ordered]@{} }
     }
     $timer = [pscustomobject]@{
         nested   = $false
@@ -113,7 +114,7 @@ function Complete-SzaCommandTiming {
         if ([string]::IsNullOrWhiteSpace($path)) { return }
         if (-not [string]::IsNullOrWhiteSpace($env:SZA_CMD_TIMINGS_PATH)) {
             $dir = [IO.Path]::GetDirectoryName($path)
-            if ($dir -and -not [IO.Directory]::Exists($dir)) {
+            if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) {
                 New-SzaFileDoDirectory -Path $dir -Permanent
             }
         }

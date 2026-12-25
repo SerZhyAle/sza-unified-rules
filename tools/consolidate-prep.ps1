@@ -42,11 +42,21 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $filedoCliLib = Join-Path $PSScriptRoot 'harness\lib\filedo-cli.ps1'
-if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib } # native-guard: runs before the library is loaded
+else {
+    function Test-SzaFileDoPath {
+        param([string]$Path, [string]$PathType = 'Any')
+        Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+    }
+    function Test-SzaFileDoPaths {
+        param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+        foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+    }
+}
 
 function Invoke-GitCatalogSnapshot {
     param([string]$RepoRoot, [string]$Message)
-    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))) {
+    if (-not (Test-SzaFileDoPath -Path (Join-Path $RepoRoot '.git'))) {
         return 'no-git'
     }
     for ($attempt = 0; $attempt -lt 2; $attempt++) {
@@ -95,19 +105,19 @@ try {
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
     }
-    if (-not (Test-Path -LiteralPath $CatalogRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $CatalogRoot -PathType Container)) {
         Write-Error "consolidate-prep: contracts catalog not found at '$CatalogRoot'" -ErrorAction Continue
         exit 2
     }
     $CatalogRoot = (Resolve-SzaFileDoRealPath -Path $CatalogRoot)
 
-    if (-not (Test-Path -LiteralPath $CanonRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $CanonRoot -PathType Container)) {
         Write-Error "consolidate-prep: canon root not found at '$CanonRoot'" -ErrorAction Continue
         exit 2
     }
     $CanonRoot = (Resolve-SzaFileDoRealPath -Path $CanonRoot)
 
-    if (-not (Test-Path -LiteralPath $CheckContractsScript -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $CheckContractsScript -PathType Leaf)) {
         Write-Error "consolidate-prep: check-contracts script not found at '$CheckContractsScript'" -ErrorAction Continue
         exit 2
     }
@@ -117,7 +127,7 @@ try {
     $snapshotState = 'skipped'
     if ($Acquire) {
         $lockScript = Join-Path $PSScriptRoot 'contracts-writer-lock.ps1'
-        if (-not (Test-Path -LiteralPath $lockScript -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $lockScript -PathType Leaf)) {
             Write-Error "consolidate-prep: lock script not found at '$lockScript'" -ErrorAction Continue
             exit 2
         }
@@ -161,7 +171,7 @@ try {
 
     $sizeBudgets = @{}
     $budgetFile = Join-Path $CatalogRoot '_meta\SIZE_BUDGET.md'
-    if (Test-Path -LiteralPath $budgetFile -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $budgetFile -PathType Leaf) {
         $budgetLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $budgetFile } else { Get-Content -LiteralPath $budgetFile }
         foreach ($line in $budgetLines) {
             if ($line -match '^\s*\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|') {
@@ -172,7 +182,7 @@ try {
 
     $fpMap = @{}
     $fpDir = Join-Path $CatalogRoot 'function-parity'
-    if (Test-Path -LiteralPath $fpDir -PathType Container) {
+    if (Test-SzaFileDoPath -Path $fpDir -PathType Container) {
         $fpFiles = if (Test-Path -LiteralPath 'function:Get-SzaFileDoChildFiles') {
             @(Get-SzaFileDoChildFiles -Path $fpDir -Filter 'family-*.md')
         } else {
@@ -229,7 +239,14 @@ try {
 
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
     $proposalsInfo = New-Object System.Collections.Generic.List[object]
-    foreach ($rel in $openProposalPaths) {
+    $openList = @($openProposalPaths)
+    $openIsFile = @(Test-SzaFileDoPaths -Path @($openList | ForEach-Object { Join-Path $CatalogRoot ($_ -replace '/', '\') }) -PathType Leaf)
+    $siblingKeys = @($blocksById.Keys)
+    $siblingAnswers = @(Test-SzaFileDoPaths -Path @($siblingKeys | ForEach-Object { Join-Path $CatalogRoot "$($blocksById[$_].domain)\$($blocksById[$_].id).md" }) -PathType Leaf)
+    $siblingIsFile = @{}
+    for ($i = 0; $i -lt $siblingKeys.Count; $i++) { $siblingIsFile[$siblingKeys[$i]] = $siblingAnswers[$i] }
+    for ($oi = 0; $oi -lt $openList.Count; $oi++) {
+        $rel = $openList[$oi]
         $full = Join-Path $CatalogRoot ($rel -replace '/', '\')
         $domain = ($rel -split '/')[0]
         $title = ''
@@ -241,7 +258,7 @@ try {
                 if (-not $mentionedIds.Contains($db.id)) { $mentionedIds.Add($db.id) }
             }
         }
-        if (Test-Path -LiteralPath $full -PathType Leaf) {
+        if ($openIsFile[$oi]) {
             $rawText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $full -PreserveEol } else { [IO.File]::ReadAllText($full, $utf8NoBom) }
             $lineEnding = if ($rawText.Contains("`r`n")) { 'CRLF' } else { 'LF' }
             if ($rawText -match '(?m)^#\s+(.+?)\s*$') { $title = $Matches[1] }
@@ -258,7 +275,7 @@ try {
             $b = $blocksById[$cid]
             $readmeRel = "$($b.domain)/README.md"
             $siblingRel = "$($b.domain)/$($b.id).md"
-            $siblingExists = Test-Path -LiteralPath (Join-Path $CatalogRoot ($siblingRel -replace '/', '\')) -PathType Leaf
+            $siblingExists = $siblingIsFile[$cid]
             $mirrors = @($readmeRel)
             if ($siblingExists) { $mirrors += $siblingRel }
 
@@ -294,12 +311,13 @@ try {
 
     $today = Get-Date -Format 'yyyy-MM-dd'
     $nextConsolidation = "_meta/CONSOLIDATION-$today.md"
-    if (Test-Path -LiteralPath (Join-Path $CatalogRoot ($nextConsolidation -replace '/', '\'))) {
+    if (Test-SzaFileDoPath -Path (Join-Path $CatalogRoot ($nextConsolidation -replace '/', '\'))) {
         $picked = $false
-        foreach ($code in [int][char]'b'..[int][char]'z') {
-            $suffix = [char]$code
-            $cand = "_meta/CONSOLIDATION-$today$suffix.md"
-            if (-not (Test-Path -LiteralPath (Join-Path $CatalogRoot ($cand -replace '/', '\')))) {
+        $cands = @(foreach ($code in [int][char]'b'..[int][char]'z') { "_meta/CONSOLIDATION-$today$([char]$code).md" })
+        $taken = @(Test-SzaFileDoPaths -Path @($cands | ForEach-Object { Join-Path $CatalogRoot ($_ -replace '/', '\') }))
+        for ($i = 0; $i -lt $cands.Count; $i++) {
+            $cand = $cands[$i]
+            if (-not $taken[$i]) {
                 $nextConsolidation = $cand
                 $picked = $true
                 break
@@ -310,11 +328,14 @@ try {
 
     $canonTickets = New-Object System.Collections.Generic.List[object]
     $ledgerFile = Join-Path $CanonRoot 'PLAN\spec-catalog.jsonl'
-    if (Test-Path -LiteralPath $ledgerFile -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $ledgerFile -PathType Leaf) {
         $ledgerLines = if (Test-Path -LiteralPath 'function:Get-SzaFileDoTextLines') { Get-SzaFileDoTextLines -Path $ledgerFile } else { Get-Content -LiteralPath $ledgerFile }
-        foreach ($line in $ledgerLines) {
-            if ([string]::IsNullOrWhiteSpace($line)) { continue }
-            $row = $line | ConvertFrom-Json
+        $ledgerRows = @(foreach ($line in $ledgerLines) { if (-not [string]::IsNullOrWhiteSpace($line)) { $line | ConvertFrom-Json } })
+        $specFiles = @($ledgerRows | Where-Object { $_.status -in @('Draft', 'BlockQuestions') -and $_.PSObject.Properties['file'] -and $_.file } | ForEach-Object { [string]$_.file })
+        $specAnswers = @(Test-SzaFileDoPaths -Path @($specFiles | ForEach-Object { Join-Path $CanonRoot ($_ -replace '/', '\') }) -PathType Leaf)
+        $specIsFile = @{}
+        for ($i = 0; $i -lt $specFiles.Count; $i++) { $specIsFile[$specFiles[$i]] = $specAnswers[$i] }
+        foreach ($row in $ledgerRows) {
             if ($row.status -notin @('Draft', 'BlockQuestions')) { continue }
             $statusNote = if ($row.PSObject.Properties['statusNote']) { [string]$row.statusNote } else { '' }
             $source = if ($row.PSObject.Properties['source']) { [string]$row.source } else { '' }
@@ -330,7 +351,7 @@ try {
             }
             elseif ($relFile) {
                 $specFull = Join-Path $CanonRoot ($relFile -replace '/', '\')
-                if (Test-Path -LiteralPath $specFull -PathType Leaf) {
+                if ($specIsFile[$relFile]) {
                     $specRaw = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $specFull -PreserveEol } else { [IO.File]::ReadAllText($specFull, $utf8NoBom) }
                     if ($specRaw -match 'no pass takes it by recommendation') {
                         $cls = 'campaign_or_scope'
@@ -352,7 +373,7 @@ try {
     }
 
     $deployPreview = $null
-    if (-not $SkipDeployPreview -and (Test-Path -LiteralPath (Join-Path $CanonRoot '.git'))) {
+    if (-not $SkipDeployPreview -and (Test-SzaFileDoPath -Path (Join-Path $CanonRoot '.git'))) {
         $pending = @(& git -C $CanonRoot status --porcelain 2>$null)
         if ($LASTEXITCODE -eq 0) {
             $changedFiles = @($pending | ForEach-Object { Get-PendingPathFromPorcelain $_ } | Where-Object { $_ })

@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
 
 $complianceScript = Join-Path $PSScriptRoot 'check-compliance.ps1'
-if (-not (Test-Path -LiteralPath $complianceScript -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $complianceScript -PathType Leaf)) {
     Write-Error "scan-repo-layout: missing $complianceScript" -ErrorAction Continue
     exit 2
 }
@@ -47,7 +47,7 @@ if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
         $portfolioRoot = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $HOME '.sza/portfolio' }
         $RegistryPath = Join-Path $portfolioRoot 'repos.json'
     }
-    if (-not (Test-Path -LiteralPath $RegistryPath -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $RegistryPath -PathType Leaf)) {
         Write-Error "scan-repo-layout: portfolio registry not found at $RegistryPath" -ErrorAction Continue
         exit 2
     }
@@ -63,8 +63,16 @@ if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
 }
 
 $rows = [System.Collections.Generic.List[object]]::new()
-foreach ($t in $targets) {
-    if (-not (Test-Path -LiteralPath $t.path -PathType Container)) {
+$targetList = @($targets)
+$dirAnswers = @(Test-SzaFileDoPaths -Path @(foreach ($t in $targetList) {
+            $t.path
+            Join-Path $t.path 'temp'
+            Join-Path $t.path '.secrets'
+            Join-Path $secretsRoot $t.key
+        }) -PathType Container)
+for ($ti = 0; $ti -lt $targetList.Count; $ti++) {
+    $t = $targetList[$ti]
+    if (-not $dirAnswers[4 * $ti]) {
         $rows.Add([ordered]@{
             key             = $t.key
             path            = $t.path
@@ -92,12 +100,12 @@ foreach ($t in $targets) {
     $lay08 = @($findings | Where-Object { $_.id -eq 'SZA-LAY08' })
 
     $tempPath = Join-Path $t.path 'temp'
-    $tempCount = if (Test-Path -LiteralPath $tempPath -PathType Container) {
+    $tempCount = if ($dirAnswers[4 * $ti + 1]) {
         @(Get-SzaFileDoChildItems -Path $tempPath -IncludeHidden).Count
     } else { 0 }
 
-    $hasLocalSecrets = Test-Path -LiteralPath (Join-Path $t.path '.secrets') -PathType Container
-    $hasVaultSecrets = Test-Path -LiteralPath (Join-Path $secretsRoot $t.key) -PathType Container
+    $hasLocalSecrets = $dirAnswers[4 * $ti + 2]
+    $hasVaultSecrets = $dirAnswers[4 * $ti + 3]
 
     $exNote = switch ($t.key) {
         'canon'       { 'canon-home role exempt for tools/, docs/contracts/, docs/releases/, docs/DOCUMENT_REGISTRY.jsonl' }

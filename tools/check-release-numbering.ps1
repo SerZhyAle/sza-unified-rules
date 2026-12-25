@@ -11,7 +11,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $compliance = Join-Path $PSScriptRoot 'check-compliance.ps1'
-if (-not (Test-Path -LiteralPath $compliance -PathType Leaf)) {
+if (-not (Test-Path -LiteralPath $compliance -PathType Leaf)) { # native-guard: one check, the library is not loaded here
     Write-Error "check-compliance.ps1 not found at $compliance" -ErrorAction Continue
     exit 2
 }

@@ -114,15 +114,14 @@ function Invoke-PqBreakerReplay {
     return @{ routes = $routes; trips = @($trips); held = $held; heldMinutes = [Math]::Round($heldMinutes) }
 }
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 # The run rows of <Root>\runs.jsonl, the file shared with the writers. Lines that do not parse are skipped.
 function Read-PqBreakerRows([string]$Root, [datetime]$Since = [datetime]::MinValue) {
     $path = Join-Path $Root 'runs.jsonl'
-    if (-not [IO.File]::Exists($path)) { return @() }
+    if (-not [IO.File]::Exists($path)) { return @() } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $rows = [Collections.Generic.List[object]]::new()
-    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-        while ($null -ne ($line = $reader.ReadLine())) {
+    foreach ($line in (Get-SzaFileDoTextLines -Path $path)) {
             if (-not $line.Trim()) { continue }
             # An old row is dropped on its text, before the parse that costs most of the read.
             $m = [regex]::Match($line, '"finishedAt":"([^"]+)"')
@@ -130,9 +129,7 @@ function Read-PqBreakerRows([string]$Root, [datetime]$Since = [datetime]::MinVal
             if ($m.Success -and [datetime]::TryParse($m.Groups[1].Value, [ref]$at) -and $at -lt $Since) { continue }
             try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
             $rows.Add($row)
-        }
     }
-    finally { $stream.Dispose() }
     return @($rows)
 }
 

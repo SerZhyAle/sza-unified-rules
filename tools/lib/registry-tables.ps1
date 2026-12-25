@@ -1,7 +1,18 @@
 # VERSIONING section 4 rule 1: table order is never part of the reader interface.
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextLines')) {
     $szaFileDoLib = Join-Path $PSScriptRoot '..\harness\lib\filedo-cli.ps1'
+    # native-guard: runs before the library is loaded
     if (Test-Path -LiteralPath $szaFileDoLib -PathType Leaf) { . $szaFileDoLib }
+    else {
+        function Test-SzaFileDoPath {
+            param([string]$Path, [string]$PathType = 'Any')
+            Test-Path -LiteralPath $Path -PathType $PathType # native-guard: standalone copy without the library
+        }
+        function Test-SzaFileDoPaths {
+            param([AllowEmptyCollection()][object[]]$Path, [string]$PathType = 'Any')
+            foreach ($p in $Path) { Test-SzaFileDoPath -Path $p -PathType $PathType }
+        }
+    }
     Remove-Variable -Name szaFileDoLib -ErrorAction SilentlyContinue
 }
 
@@ -64,9 +75,12 @@ function Read-SzaContractBlocks {
     }
     $domains = @($domainPaths | ForEach-Object { [pscustomobject]@{ Name = [IO.Path]::GetFileName($_); FullName = $_ } } |
                  Where-Object { $_.Name -ne '_meta' -and -not $_.Name.StartsWith('.') } | Sort-Object Name)
+    $readmeThere = @(Test-SzaFileDoPaths -Path @($domains | ForEach-Object { Join-Path $_.FullName 'README.md' }))
+    $domainIndex = -1
     foreach ($domain in $domains) {
+        $domainIndex++
         $readme = Join-Path $domain.FullName 'README.md'
-        if (-not (Test-Path -LiteralPath $readme)) { continue }
+        if (-not $readmeThere[$domainIndex]) { continue }
         $text = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText') {
             Get-SzaFileDoText -Path $readme -PreserveEol
         } else {

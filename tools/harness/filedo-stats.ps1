@@ -59,6 +59,7 @@ $ErrorActionPreference = 'Stop'
 
 $helperPath = Join-Path $PSScriptRoot 'lib\filedo-cli.ps1'
 $storePath = Join-Path $PSScriptRoot 'lib\filedo-stats-store.ps1'
+# native-guard: checks that the FileDO library itself is present, before it loads
 if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
     Write-Error "filedo-stats: missing helper $helperPath"
     exit 2
@@ -136,6 +137,7 @@ $script:NoNativeTwin = @{
 function Read-Measures([string]$Path) {
     $map = @{}
     $file = "$Path.measures.json"
+    # native-guard: wrapper would append telemetry rows to the stats log being reported
     if ([IO.File]::Exists($file)) {
         foreach ($p in ([IO.File]::ReadAllText($file) | ConvertFrom-Json).PSObject.Properties) { $map[$p.Name] = $p.Value }
     }
@@ -158,6 +160,7 @@ function Invoke-Report {
     $agg = New-SzaStatsAggregate
     $measures = @{}
     $unfolded = @()
+    # native-guard: wrapper would append telemetry rows to the stats log being reported
     if ([IO.Directory]::Exists([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)))) {
         Invoke-SzaStatsRotation $path
         Add-SzaStatsHistory $agg $path
@@ -224,6 +227,7 @@ function Invoke-Report {
         $result | ConvertTo-Json -Depth 6
         return
     }
+    # native-guard: wrapper would append telemetry rows to the stats log being reported
     if (-not [IO.File]::Exists($path) -and $totalRows -eq 0) {
         Write-Host "filedo-stats report: log not found ($path) - 0 rows"
     } else {

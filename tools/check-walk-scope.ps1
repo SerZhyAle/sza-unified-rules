@@ -243,7 +243,7 @@ function Get-ChangedStringKeys {
     $baseObj = Read-GitObjectText -Root $Root -Rev $BaseRev -RelPath $RelPath
     $headObj = if ($WorkingTree) {
         $diskPath = Join-Path $Root ($RelPath -replace '/', '\')
-        if (Test-Path -LiteralPath $diskPath -PathType Leaf) {
+        if (Test-SzaFileDoPath -Path $diskPath -PathType Leaf) {
             [pscustomobject]@{ Exists = $true; Text = (Get-SzaFileDoText -Path $diskPath -PreserveEol) }
         }
         else {
@@ -291,7 +291,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
         $RepoRoot = (Get-Location).Path
     }
-    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
         Fail-CouldNotVerify "RepoRoot does not exist: $RepoRoot"
     }
     $RepoRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
@@ -318,7 +318,7 @@ try {
 
     if (-not [string]::IsNullOrWhiteSpace($Config)) {
         $cfgPath = if ([IO.Path]::IsPathRooted($Config)) { $Config } else { Join-Path $RepoRoot $Config }
-        if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $cfgPath -PathType Leaf)) {
             Fail-CouldNotVerify "Config file not found: $Config"
         }
         try {

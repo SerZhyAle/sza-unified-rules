@@ -125,7 +125,7 @@ try {
         # text, which loses the project - a silent funnel to canon. Best effort, never fatal.
         try {
             $publish = Join-Path $PSScriptRoot 'publish-projects.ps1'
-            if ([IO.File]::Exists($publish)) {
+            if (Test-SzaFileDoPath -Path $publish -PathType Leaf -DotNet) {
                 $selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
                 $selfExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
                 $null = & $selfExe -NoProfile -File $publish -InboxRoot $root 2>&1

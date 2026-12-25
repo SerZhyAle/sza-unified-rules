@@ -58,7 +58,7 @@ if (-not $record) { Stop-CannotVerify "no catalog record" }
 
 $repoRoot = (Get-SzaProjectRoot)
 $specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-Path -LiteralPath $specPath)) { Stop-CannotVerify "spec file not on disk" }
+if (-not (Test-SzaFileDoPath -Path $specPath)) { Stop-CannotVerify "spec file not on disk" }
 
 $text = Get-SzaFileDoText -Path $specPath -PreserveEol
 
@@ -76,7 +76,7 @@ foreach ($placeholder in @(Get-SzaProfileValue 'inventory.noChangePlaceholders')
 if ($placeholderHit -or $section.Trim().Length -lt 20) { exit 0 }
 
 $inventoryPath = (Get-SzaPath 'allFeatures')
-if (-not (Test-Path -LiteralPath $inventoryPath)) { Stop-CannotVerify "$(Get-SzaPath 'allFeatures' -Relative) missing" }
+if (-not (Test-SzaFileDoPath -Path $inventoryPath)) { Stop-CannotVerify "$(Get-SzaPath 'allFeatures' -Relative) missing" }
 
 $matchIds = @($Id)
 $formerProp = $record.PSObject.Properties['formerIds']

@@ -42,9 +42,13 @@ try {
     $changedDash = 0
     $changedDots = 0
 
-    foreach ($f in ($tracked | Where-Object { $_ -match '\.md$' -and $_ -notmatch $skipRe })) {
+    $docs = @($tracked | Where-Object { $_ -match '\.md$' -and $_ -notmatch $skipRe })
+    $docThere = @(Test-SzaFileDoPaths -Path @($docs | ForEach-Object { Join-Path $RepoRoot $_ }))
+    $docIndex = -1
+    foreach ($f in $docs) {
+        $docIndex++
         $p = Join-Path $RepoRoot $f
-        if (-not (Test-Path -LiteralPath $p)) { continue }
+        if (-not $docThere[$docIndex]) { continue }
 
         # Never edit a render target: the next regeneration silently discards the fix, and the defect
         # lives in its source anyway.

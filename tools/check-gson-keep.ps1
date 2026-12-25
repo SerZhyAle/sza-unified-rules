@@ -29,7 +29,7 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     Write-Error "check-gson-keep: needs PowerShell 7+" -ErrorAction Continue
     exit 2
 }
-if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) {
+if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) { # native-guard: runs before the library is loaded
     Write-Error "check-gson-keep: -Root must name an existing directory" -ErrorAction Continue
     exit 2
 }
@@ -99,8 +99,8 @@ foreach ($toml in @(Find-SzaFileDoFile -Root $Root -Name '*.toml' |
 $modules = [System.Collections.Generic.List[string]]::new()
 function Find-Modules {
     param([string]$Dir, [int]$Depth)
-    if ((Test-Path -LiteralPath (Join-Path $Dir 'src') -PathType Container) -and
-        ((Test-Path -LiteralPath (Join-Path $Dir 'build.gradle.kts')) -or (Test-Path -LiteralPath (Join-Path $Dir 'build.gradle')))) {
+    if ((Test-SzaFileDoPath -Path (Join-Path $Dir 'src') -PathType Container) -and
+        ((Test-SzaFileDoPath -Path (Join-Path $Dir 'build.gradle.kts')) -or (Test-SzaFileDoPath -Path (Join-Path $Dir 'build.gradle')))) {
         $modules.Add($Dir); return
     }
     if ($Depth -ge 3) { return }
@@ -113,9 +113,10 @@ Find-Modules -Dir $Root -Depth 0
 
 function Get-GradleText {
     param([string]$Dir)
-    foreach ($n in 'build.gradle.kts', 'build.gradle') {
-        $p = Join-Path $Dir $n
-        if (Test-Path -LiteralPath $p -PathType Leaf) { return Get-StrippedText $p 'gradle' }
+    $gradleFiles = @(foreach ($n in 'build.gradle.kts', 'build.gradle') { Join-Path $Dir $n })
+    $gradleIsFile = @(Test-SzaFileDoPaths -Path $gradleFiles -PathType Leaf)
+    for ($i = 0; $i -lt $gradleFiles.Count; $i++) {
+        if ($gradleIsFile[$i]) { return Get-StrippedText $gradleFiles[$i] 'gradle' }
     }
     return ''
 }

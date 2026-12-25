@@ -110,7 +110,7 @@ if ([string]::IsNullOrWhiteSpace($env:CLAUDE_CODE_SESSION_ID)) {
     $env:CLAUDE_CODE_SESSION_ID = Get-AgentSessionId
 }
 
-$pwshExe = if (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
+$pwshExe = if (Test-SzaFileDoPath -Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
     "$env:ProgramFiles\PowerShell\7\pwsh.exe"
 } else {
     'pwsh'
@@ -124,9 +124,11 @@ $leaseScript = (Get-SzaHarnessScript 'locks/ticket-lease.ps1')
 $deviceScript = Get-SzaHook 'deviceReady'
 $deviceArgs = @((Get-SzaProfileValue 'hooks.deviceReadyArgs') | ForEach-Object { [string]$_ })
 
-foreach ($component in @($sessionScript, $selectionScript, $leaseScript) + @($deviceScript | Where-Object { $_ })) {
-    if (-not (Test-Path -LiteralPath $component)) {
-        Write-Error "session-bootstrap: component script not found: $component" -ErrorAction Continue
+$components = [string[]]@(@($sessionScript, $selectionScript, $leaseScript) + @($deviceScript | Where-Object { $_ }))
+$componentExists = @(Test-SzaFileDoPaths -Path $components)
+for ($ci = 0; $ci -lt $components.Count; $ci++) {
+    if (-not $componentExists[$ci]) {
+        Write-Error "session-bootstrap: component script not found: $($components[$ci])" -ErrorAction Continue
         exit 2
     }
 }
@@ -194,7 +196,7 @@ function Invoke-ComponentBounded {
             [void]$proc.WaitForExit(2000)
             $parts = New-Object System.Collections.Generic.List[string]
             foreach ($tmpOut in @($outFile, $errFile)) {
-                if ([IO.File]::Exists($tmpOut)) {
+                if ([IO.File]::Exists($tmpOut)) { # native-guard: loop site, a wrapper call costs about 21 ms per pass
                     try { [void]$parts.Add((Get-SzaFileDoText -Path $tmpOut -PreserveEol)) } catch { }
                 }
             }

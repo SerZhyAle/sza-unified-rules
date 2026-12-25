@@ -15,14 +15,17 @@ Exit codes: 0 always - a session start is never worth blocking.
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { exit 0 }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
+else {
+    function Test-SzaFileDoPath([string]$Path, [string]$PathType = 'Any') { Test-Path -LiteralPath $Path -PathType $PathType } # native-guard: library absent
+}
 
 try {
     $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude' }
     $memRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
     $index = Join-Path $memRoot 'MEMORY.md'
-    if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { exit 0 }
+    if (-not (Test-SzaFileDoPath -Path $index -PathType Leaf)) { exit 0 }
     $indexText = if ($script:HasFileDoCli) {
         $WarningPreference = 'SilentlyContinue'
         Get-SzaFileDoText -Path $index -PreserveEol

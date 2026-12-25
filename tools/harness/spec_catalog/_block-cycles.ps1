@@ -84,7 +84,7 @@ function Clear-BlockCycleNode($State, [string] $Node) {
 function Get-BlockRepoIdFragment([string] $Root) {
     $patterns = @([string]$Script:SzaProfileDefaults.grammar.ticketIdPattern)
     $file = Join-Path $Root '.sza-profile.json'
-    if (Test-Path -LiteralPath $file -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $file -PathType Leaf) {
         try {
             $doc = Get-SzaFileDoText -Path $file | ConvertFrom-Json
             $grammar = if ($doc.PSObject.Properties['grammar']) { $doc.grammar } else { $null }

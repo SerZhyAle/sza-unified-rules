@@ -98,6 +98,39 @@ try {
         $script:stubCase = 'unavail'
         $rUnavail = Stop-SzaFileDoProcess -ProcessId 999999 -Name 'pwsh.exe' -Tree -Force
         Check '2c. Stop-SzaFileDoProcess Available=$false falls through to native fallback' ($rUnavail.Ok -and $rUnavail.AlreadyGone -and $rUnavail.ExitCode -eq 11) "ok=$($rUnavail.Ok) exit=$($rUnavail.ExitCode)"
+        $script:stubCase = 'exit1_reason'
+        function Invoke-SzaFileDoJson {
+            param($Operation, $Arguments, $AllowExitCodes, $Step, [switch]$NoStat)
+            if ($script:stubCase -eq 'exit1_reason') {
+                return [pscustomobject]@{ Available = $true; Ok = $false; ExitCode = 1; Json = ('{"exitCode":1,"status":"refused","reason":"name-mismatch","data":{"refused":[]}}' | ConvertFrom-Json) }
+            }
+            return [pscustomobject]@{ Available = $true; Ok = $false; ExitCode = 12; Json = ('{"exitCode":12,"status":"refused","reason":"start-time-mismatch","data":{"refused":[]}}' | ConvertFrom-Json) }
+        }
+        $r1Reason = Stop-SzaFileDoProcess -ProcessId 42 -Name 'wrong.exe' -Force
+        Check '2d. Stop-SzaFileDoProcess exit 1 status=refused/reason=name-mismatch sets Refused=$true' (-not $r1Reason.Ok -and $r1Reason.Refused -and $r1Reason.ExitCode -eq 1) "exit=$($r1Reason.ExitCode) refused=$($r1Reason.Refused)"
+        $pGuard = Start-Sleeper
+        $script:stubCase = 'exit12_live'
+        $r12Live = Stop-SzaFileDoProcess -ProcessId $pGuard.Id -Name 'pwsh.exe' -Force
+        Check '2e. Stop-SzaFileDoProcess exit 12 start-time-mismatch never falls back to Stop-Process' (-not $r12Live.Ok -and $r12Live.Refused -and $r12Live.ExitCode -eq 12 -and -not $pGuard.HasExited) "exit=$($r12Live.ExitCode) exited=$($pGuard.HasExited)"
+        try { $pGuard.Kill($true); $null = $pGuard.WaitForExit(5000) } catch { }
+    }
+
+    # 2f-2h. Native fallback (FILEDO_CLI_DISABLE=1) checks -Name and -Started before stopping
+    $env:FILEDO_CLI_DISABLE = '1'
+    Reset-SzaFileDoCliCache
+    $pFbGuard = Start-Sleeper
+    try {
+        $fbWrongName = Stop-SzaFileDoProcess -ProcessId $pFbGuard.Id -Name 'wrong.exe' -Force
+        Check '2f. Fallback Stop-SzaFileDoProcess wrong -Name refuses without killing' (-not $fbWrongName.Ok -and $fbWrongName.Refused -and $fbWrongName.ExitCode -eq 12 -and -not $pFbGuard.HasExited) "exit=$($fbWrongName.ExitCode) exited=$($pFbGuard.HasExited)"
+        $fbWrongStart = Stop-SzaFileDoProcess -ProcessId $pFbGuard.Id -Started '2000-01-01T00:00:00Z' -Force
+        Check '2g. Fallback Stop-SzaFileDoProcess wrong -Started (no -Name) refuses without killing' (-not $fbWrongStart.Ok -and $fbWrongStart.Refused -and $fbWrongStart.ExitCode -eq 12 -and -not $pFbGuard.HasExited) "exit=$($fbWrongStart.ExitCode) exited=$($pFbGuard.HasExited)"
+        $matchStarted = $pFbGuard.StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $fbMatchDry = Stop-SzaFileDoProcess -ProcessId $pFbGuard.Id -Name 'pwsh.exe' -Started $matchStarted -DryRun
+        Check '2h. Fallback Stop-SzaFileDoProcess matching -Name and -Started passes dry-run' ($fbMatchDry.Ok -and -not $fbMatchDry.Refused -and $fbMatchDry.ExitCode -eq 0 -and -not $pFbGuard.HasExited) "exit=$($fbMatchDry.ExitCode) ok=$($fbMatchDry.Ok)"
+    } finally {
+        try { if (-not $pFbGuard.HasExited) { $pFbGuard.Kill($true); $null = $pFbGuard.WaitForExit(5000) } } catch { }
+        Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+        Reset-SzaFileDoCliCache
     }
 
     # 3. Complete-PqRepoChild / Stop-PqRepoChildTree live stop, fallback stop, and refusal non-bypass

@@ -50,7 +50,7 @@ if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
 if ($env:SZA_ALLOW_HOST_GUI -in @('1', 'true', 'TRUE')) { Allow }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
 
 function Get-HookFileLength([string]$Path) {
@@ -182,7 +182,7 @@ function Test-ConsolePythonSelfTest([string]$segment, [string]$dir) {
             if (-not $dir) { return $false }
             $path = [IO.Path]::GetFullPath($path, (ConvertFrom-MsysPath $dir))
         }
-        if (-not [IO.File]::Exists($path)) { return $false }
+        if (-not [IO.File]::Exists($path)) { return $false } # native-guard: hook hot path, the wrapper costs about 21 ms per call
         $len = Get-HookFileLength $path
         if ($len -lt 0 -or $len -gt 524288) { return $false }
         $body = [regex]::Replace((Read-HookText $path), '(?m)^\s*#.*$', '')
@@ -207,7 +207,7 @@ function Test-ConsolePowerShellSelfTest([string]$segment, [string]$dir) {
             if (-not $dir) { return $false }
             $path = [IO.Path]::GetFullPath($path, (ConvertFrom-MsysPath $dir))
         }
-        if (-not [IO.File]::Exists($path)) { return $false }
+        if (-not [IO.File]::Exists($path)) { return $false } # native-guard: hook hot path, the wrapper costs about 21 ms per call
         $len = Get-HookFileLength $path
         if ($len -lt 0 -or $len -gt 524288) { return $false }
         $body = [regex]::Replace((Read-HookText $path), '(?s)<#.*?#>', '')
@@ -299,7 +299,7 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
                 else {
                     [IO.Path]::GetFullPath($winPath)
                 }
-                if ([IO.File]::Exists($resolved)) {
+                if ([IO.File]::Exists($resolved)) { # native-guard: hook hot path, the wrapper costs about 21 ms per call
                     $len = Get-HookFileLength $resolved
                     if ($len -ge 0 -and $len -le 524288) {
                         $body = Read-HookText $resolved

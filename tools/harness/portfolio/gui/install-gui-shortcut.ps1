@@ -33,7 +33,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 
 $desktop = [Environment]::GetFolderPath('Desktop')
-if (-not $desktop -or -not [IO.Directory]::Exists($desktop)) {
+if (-not $desktop -or -not (Test-SzaFileDoPath -Path $desktop -PathType Container -DotNet)) {
     Write-Error "No desktop directory found."
     exit 2
 }
@@ -42,12 +42,12 @@ $deployRoot = if (-not [string]::IsNullOrWhiteSpace($env:SZA_DELIVERY_ROOT)) { [
 $deployExe = Join-Path $deployRoot 'PQShell.exe'
 $localExe = Join-Path $PSScriptRoot 'tmp\publish\PQShell.exe'
 
-$targetExe = if ([IO.File]::Exists($deployExe)) { $deployExe } else { $localExe }
+$targetExe = if (Test-SzaFileDoPath -Path $deployExe -PathType Leaf -DotNet) { $deployExe } else { $localExe }
 
 $shortcutPath = Join-Path $desktop 'PQ Control Panel.lnk'
 
 if ($Remove) {
-    if ([IO.File]::Exists($shortcutPath)) {
+    if (Test-SzaFileDoPath -Path $shortcutPath -PathType Leaf -DotNet) {
         if ($DryRun) {
             Write-Host "[dry-run] Would remove: $shortcutPath" -ForegroundColor Yellow
         }
@@ -58,7 +58,7 @@ if ($Remove) {
     }
 }
 else {
-    if (-not [IO.File]::Exists($targetExe)) {
+    if (-not (Test-SzaFileDoPath -Path $targetExe -PathType Leaf -DotNet)) {
         Write-Error "Target executable not found at $targetExe. Please run build.ps1 publish first."
         exit 2
     }

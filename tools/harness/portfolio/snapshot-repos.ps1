@@ -25,7 +25,7 @@ foreach ($repo in Get-PqSafetyNetRepos $read.registry $config) {
     $r = New-SzaTreeSnapshot -RepoRoot $repo.path -ForceInclude $extra -KeepDays $config['keepDays'] -TimeoutSeconds 300
     $line = '{0} {1} {2:0.00}s {3}{4}' -f $repo.key, $r.state, $r.seconds, $r.ref, $r.message
     $line
-    if ($r.state -cne 'unchanged') { Add-Content -LiteralPath $log -Value ('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $line) -Encoding utf8 }
+    if ($r.state -cne 'unchanged') { Add-SzaFileDoText -Path $log -Content (('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $line) + [Environment]::NewLine) -NoBom }
     if ($r.state -ceq 'failed') { $failed++ }
     elseif ($r.state -cne 'skipped') { $covered[$repo.key] = (Get-Date).ToString('s') }
 }

@@ -55,7 +55,7 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot 'lib/filedo-cli.ps1')
 }
 
-if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+if (-not (Test-SzaFileDoPath -Path $Root -PathType Container)) {
     Write-Host "assert-portable: root '$Root' does not exist" -ForegroundColor Red
     exit 2
 }

@@ -14,7 +14,7 @@ $script:PqNightRunningHours = 6   # a run started longer ago than this did not f
 function Read-PqNight {
     $path = Get-PqPath -Kind nightly
     $doc = $null
-    if ([IO.File]::Exists($path)) {
+    if ([IO.File]::Exists($path)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String
     }
     if ($null -eq $doc) { $doc = @{} }
@@ -37,7 +37,7 @@ function Update-PqNight([scriptblock]$Change) {
         & $Change $doc
         $temp = "$path.$PID.tmp"
         Set-SzaFileDoText -Path $temp -Content (ConvertTo-Json -InputObject $doc -Depth 8) -Replace
-        [IO.File]::Move($temp, $path, $true)
+        Move-SzaFileDoReplace -Source $temp -Destination $path
     }
     finally {
         if ($held) { $mutex.ReleaseMutex() }
@@ -75,7 +75,7 @@ function Get-PqNightRowState($Row, [DateTimeOffset]$Now) {
 
 # A project's own result file, read by the field names the runners already use.
 function Get-PqNightFileState([string]$Path, [DateTimeOffset]$Now) {
-    if (-not $Path -or -not [IO.File]::Exists($Path)) { return 'never ran (no result file)' }
+    if (-not $Path -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return 'never ran (no result file)' }
     try { $r = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $Path) -AsHashtable -DateKind String }
     catch { return 'result file is unreadable' }
     $at = $null

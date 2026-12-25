@@ -90,7 +90,7 @@ function Get-PqTicketLevelInfo {
         $file = [string]$snap.tickets[$TicketId].file
         if (-not $file) { $info.why = 'noFile'; return $info }
         $spec = Resolve-PqRepoPathValue $snap.root $file
-        if (-not [IO.File]::Exists($spec)) { $info.why = 'noFile'; return $info }
+        if (-not (Test-SzaFileDoPath -Path $spec -PathType Leaf -DotNet)) { $info.why = 'noFile'; return $info }
         $info.spec = $spec
         $raw = ''
         $head = @(Get-SzaFileDoTextLines -Path $spec -Head 40)
@@ -121,13 +121,13 @@ function Get-PqTicketLevel {
 function Get-PqRulesReminder {
     param([Parameter(Mandatory)]$Agent, [Parameter(Mandatory)][string]$RepoPath)
     $contractFile = [string](Get-PqValue $Agent 'contractFile' '')
-    $hasClaude = [IO.File]::Exists((Join-Path $RepoPath 'CLAUDE.md'))
-    $hasContract = [bool]($contractFile -and [IO.File]::Exists((Join-Path $RepoPath $contractFile)))
+    $hasClaude = (Test-SzaFileDoPath -Path (Join-Path $RepoPath 'CLAUDE.md') -PathType Leaf -DotNet)
+    $hasContract = [bool]($contractFile -and (Test-SzaFileDoPath -Path (Join-Path $RepoPath $contractFile) -PathType Leaf -DotNet))
     $rulesDir = Join-Path $RepoPath '.claude/rules'
     $hasAreaRules = $false
     # An unreadable or vanishing folder costs this sentence at most: it must never abort the agent pick.
     try {
-        if ([IO.Directory]::Exists($rulesDir)) {
+        if ((Test-SzaFileDoPath -Path $rulesDir -PathType Container -DotNet)) {
             $hasAreaRules = (@(Get-SzaFileDoChildFiles -Path $rulesDir -Filter '*.md' -Recurse -IncludeHidden).Count -gt 0)
         }
     }
@@ -151,7 +151,7 @@ function Get-PqRulesReminder {
 }
 
 function Get-PqCommandForwardTarget([string]$Path) {
-    if (-not $Path -or -not [IO.File]::Exists($Path)) { return $null }
+    if (-not $Path -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return $null }
     try {
         $lines = @(Get-SzaFileDoTextLines -Path $Path -Head 40)
         $idx = 0
@@ -180,7 +180,7 @@ function Get-PqAgentPrompt {
     $template = $null
     try {
         $profileFile = Join-Path $RepoPath '.sza-profile.json'
-        if ([IO.File]::Exists($profileFile)) {
+        if ((Test-SzaFileDoPath -Path $profileFile -PathType Leaf -DotNet)) {
             $p = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile)
             $runner = Get-PqValue $p 'runner'
             $template = [string](Get-PqValue $runner 'promptTemplate' '')
@@ -236,13 +236,13 @@ function Find-PqCommandFile([string]$Template, $Paths) {
         @((Join-Path $Paths.CommandsDir "$name.md"), (Join-Path $Paths.Root ".claude\skills\$name\SKILL.md"),
             (Join-Path $userDir "commands\$name.md"), (Join-Path $userDir "skills\$name\SKILL.md"))
     }
-    foreach ($c in $candidates) { if ([IO.File]::Exists($c)) { return [IO.Path]::GetFullPath($c) } }
+    foreach ($c in $candidates) { if ([IO.File]::Exists($c)) { return [IO.Path]::GetFullPath($c) } } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
     return $null
 }
 
 function Get-PqAgentHold([Parameter(Mandatory)][string]$Name) {
     $file = Get-PqPath -Kind hold -Agent $Name
-    if (-not [IO.File]::Exists($file)) { return $null }
+    if (-not [IO.File]::Exists($file)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     return (Read-PqState $file)
 }
 
@@ -316,7 +316,7 @@ function Set-PqAgentHold {
     $agentName = $Name
     $result = Invoke-PqStateLock {
         $dir = Split-Path -Parent $file
-        if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         $now = [DateTimeOffset]::UtcNow
         $old = Read-PqState $file
         $wasHeld = Test-PqAgentHeld $old $Record
@@ -350,7 +350,7 @@ function Set-PqAgentHold {
         }
         $tmp = "$file.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Replace
-        [IO.File]::Move($tmp, $file, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $file
         [pscustomobject]@{ until = $newUntil; resetSource = $newSource; started = (-not $wasHeld) }
     }
     if ($PassThru) { return $result }
@@ -379,7 +379,7 @@ function Set-PqAgentHoldFromPass {
 function Remove-PqAgentHold([Parameter(Mandatory)][string]$Name) {
     $file = Get-PqPath -Kind hold -Agent $Name
     Invoke-PqStateLock {
-        if ([IO.File]::Exists($file)) { Remove-SzaFileDoItem -Path $file -Permanent -NoUndo -IgnoreErrors; return $true }
+        if ((Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { Remove-SzaFileDoItem -Path $file -Permanent -NoUndo -IgnoreErrors; return $true }
         return $false
     }
 }
@@ -406,7 +406,7 @@ function Remove-PqAgentHoldAfterPass {
 # Live passes of one agent, from the other workers' state files (this worker is between passes when it asks).
 function Get-PqAgentLiveCount([Parameter(Mandatory)][string]$Name) {
     $runDir = Join-Path (Get-PqRoot) 'run'
-    if (-not [IO.Directory]::Exists($runDir)) { return 0 }
+    if (-not [IO.Directory]::Exists($runDir)) { return 0 } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $n = 0
     foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
         $s = Read-PqState $wf
@@ -514,18 +514,13 @@ function Test-PqOtherAgentCanTake($Registry, [string]$Name, [string]$Level, [int
 function Get-PqYieldedAgent([string]$Root, [string]$RepoKey, [string]$TicketId) {
     try {
         $path = Join-Path $Root 'runs.jsonl'
-        if (-not [IO.File]::Exists($path)) { return '' }
+        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return '' }
         $last = $null
-        $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
-        try {
-            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-            while ($null -ne ($line = $reader.ReadLine())) {
+        foreach ($line in (Get-SzaFileDoTextLines -Path $path)) {
                 if (-not $line.Contains("`"$TicketId`"")) { continue }
                 try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
                 if ([string](Get-PqValue $row 'repo' '') -ceq $RepoKey -and [string](Get-PqValue $row 'ticket' '') -ceq $TicketId) { $last = $row }
-            }
         }
-        finally { $stream.Dispose() }
         if ($null -ne $last -and [string](Get-PqValue $last 'outcome' '') -ceq 'self-yield') { return [string](Get-PqValue $last 'agent' '') }
     }
     catch { }
@@ -823,7 +818,7 @@ function Get-PqRunnerLimitUntil {
     try {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $file = Join-Path $paths.RunsDir $(if ($Agent -ceq 'claude') { 'limit-hold.json' } else { "limit-hold.$Agent.json" })
-        if (-not [IO.File]::Exists($file)) { return $null }
+        if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { return $null }
         $resets = Get-PqValue (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file)) 'resetsAt'
         if ($null -eq $resets) { return $null }
         $n = [int64]$resets
@@ -1024,10 +1019,10 @@ function Get-PqLogLimitReset {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $agentName = [string](Get-PqValue $Record 'name' '')
         $file = if ($agentName) { Join-Path $paths.RunsDir "$TicketId.$agentName.log" } else { $null }
-        if (-not $file -or -not [IO.File]::Exists($file)) {
+        if (-not $file -or -not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) {
             $file = Join-Path $paths.RunsDir "$TicketId.log"
         }
-        if (-not [IO.File]::Exists($file)) { return $null }
+        if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { return $null }
         $offset = [string](Get-PqValue (Get-PqValue $Record 'limitDetector') 'resetOffset' '')
         $read = ConvertFrom-PqLimitTextSource -Text (Get-LimitLogTail (Get-SzaFileDoText -Path $file)) -Offset $offset
         if ($null -eq $read) { return $null }
@@ -1046,10 +1041,10 @@ function Test-PqPassLogHasLimit {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $agentName = [string](Get-PqValue $Record 'name' '')
         $file = if ($agentName) { Join-Path $paths.RunsDir "$TicketId.$agentName.log" } else { $null }
-        if (-not $file -or -not [IO.File]::Exists($file)) {
+        if (-not $file -or -not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) {
             $file = Join-Path $paths.RunsDir "$TicketId.log"
         }
-        if (-not [IO.File]::Exists($file)) { return $false }
+        if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { return $false }
         $tail = Get-LimitLogTail (Get-SzaFileDoText -Path $file)
         return [bool]($tail -and ($tail -match $pattern))
     }
@@ -1103,12 +1098,12 @@ function Get-PqProviderAgents($Provider) {
 function Find-PqNpmBin([string]$Package, [string]$Bin) {
     foreach ($root in @($(if ($env:APPDATA) { Join-Path $env:APPDATA 'npm\node_modules' }))) {
         $pj = Join-Path $root "$Package\package.json"
-        if (-not $root -or -not [IO.File]::Exists($pj)) { continue }
+        if (-not $root -or -not [IO.File]::Exists($pj)) { continue } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
         try {
             $b = (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $pj)).bin
             $rel = if ($b -is [string]) { $b } else { [string](Get-PqValue $b $Bin) }
             $full = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $pj) $rel))
-            if ($rel -and [IO.File]::Exists($full)) { return $full }
+            if ($rel -and [IO.File]::Exists($full)) { return $full } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
         }
         catch { }
     }
@@ -1153,11 +1148,11 @@ function Find-PqProviderCli([string]$Id) {
             # Gemini is Antigravity CLI (agy): Google closed the Gemini CLI to personal Google sign-ins on 2026-06-18
             # ("This client is no longer supported for Gemini Code Assist for individuals").
             $exe = Find-PqApplication 'agy'
-            if (-not $exe -and $env:LOCALAPPDATA -and [IO.File]::Exists((Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'))) { $exe = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' }
+            if (-not $exe -and $env:LOCALAPPDATA -and (Test-SzaFileDoPath -Path (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe') -PathType Leaf -DotNet)) { $exe = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' }
             if (-not $exe) { return @{ found = $false; command = $null; prefix = @(); note = 'Antigravity CLI not found (irm https://antigravity.google/cli/install.ps1 | iex)' } }
             # A pass with no sign-in fails at once with no limit text: an ordinary failed pass, and a night of those
             # drops tickets. agy reuses the Antigravity sign-in; its state folder appears once it has run signed in.
-            if (-not ($env:USERPROFILE -and [IO.Directory]::Exists((Join-Path $env:USERPROFILE '.gemini\antigravity-cli')))) { return @{ found = $false; command = $null; prefix = @(); note = 'Antigravity CLI is not signed in: run "agy" once and sign in with Google' } }
+            if (-not ($env:USERPROFILE -and (Test-SzaFileDoPath -Path (Join-Path $env:USERPROFILE '.gemini\antigravity-cli') -PathType Container -DotNet))) { return @{ found = $false; command = $null; prefix = @(); note = 'Antigravity CLI is not signed in: run "agy" once and sign in with Google' } }
             return @{ found = $true; command = $exe; prefix = @(); note = '' }
         }
         'zai' {
@@ -1176,10 +1171,10 @@ function Find-PqProviderCli([string]$Id) {
             $acp = $null
             foreach ($root in @('.vscode', '.vscode-insiders')) {
                 $ext = Join-Path $HOME "$root\extensions"
-                if (-not [IO.Directory]::Exists($ext)) { continue }
+                if (-not [IO.Directory]::Exists($ext)) { continue } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $ext -Filter 'mistralai.mistral-vibe-code-*' -IncludeHidden)) {
                     $exe = Join-Path $dir 'bin\vibe-acp.exe'
-                    if ([IO.File]::Exists($exe) -and (-not $acp -or [IO.File]::GetLastWriteTimeUtc($exe) -gt [IO.File]::GetLastWriteTimeUtc($acp))) { $acp = $exe }
+                    if ([IO.File]::Exists($exe) -and (-not $acp -or (Get-SzaFileDoLastWriteTimeUtc $exe) -gt (Get-SzaFileDoLastWriteTimeUtc $acp))) { $acp = $exe } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 }
             }
             if (-not $acp) { $acp = Find-PqApplication 'vibe-acp' }
@@ -1193,9 +1188,9 @@ function Find-PqProviderCli([string]$Id) {
             $pwsh = Find-PqApplication 'pwsh'
             if (-not $pwsh) { return @{ found = $false; command = $null; prefix = @(); note = 'pwsh is not on PATH (the Muse client is a PowerShell script)' } }
             $home_ = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\muse' } else { '' }
-            if (-not ($home_ -and [IO.File]::Exists((Join-Path $home_ '.muse-version')))) { return @{ found = $false; command = $null; prefix = @(); note = 'Muse Code not found (irm https://dev.meta.ai/install.ps1 | iex)' } }
+            if (-not ($home_ -and (Test-SzaFileDoPath -Path (Join-Path $home_ '.muse-version') -PathType Leaf -DotNet))) { return @{ found = $false; command = $null; prefix = @(); note = 'Muse Code not found (irm https://dev.meta.ai/install.ps1 | iex)' } }
             $configHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME '.config' }
-            if (-not [IO.File]::Exists((Join-Path $configHome 'muse\auth.json'))) { return @{ found = $false; command = $null; prefix = @(); note = 'Muse Code is not signed in: run "muse login"' } }
+            if (-not (Test-SzaFileDoPath -Path (Join-Path $configHome 'muse\auth.json') -PathType Leaf -DotNet)) { return @{ found = $false; command = $null; prefix = @(); note = 'Muse Code is not signed in: run "muse login"' } }
             return @{ found = $true; command = $pwsh; prefix = @(); note = '' }
         }
         'gemini-plan' {
@@ -1205,7 +1200,7 @@ function Find-PqProviderCli([string]$Id) {
             $exe = Find-PqNpmBin '@opencode/cli' 'opencode'
             if (-not $exe) { return @{ found = $false; command = $null; prefix = @(); note = 'OpenCode 2 not found (npm install -g @opencode/cli)' } }
             $dataHome = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local\share' }
-            if (-not [IO.File]::Exists((Join-Path $dataHome 'opencode\opencode.db'))) { return @{ found = $false; command = $null; prefix = @(); note = 'OpenCode is not signed in: run "opencode auth login google-ai-plan"' } }
+            if (-not (Test-SzaFileDoPath -Path (Join-Path $dataHome 'opencode\opencode.db') -PathType Leaf -DotNet)) { return @{ found = $false; command = $null; prefix = @(); note = 'OpenCode is not signed in: run "opencode auth login google-ai-plan"' } }
             return @{ found = $true; command = $exe; prefix = @(); note = '' }
         }
     }

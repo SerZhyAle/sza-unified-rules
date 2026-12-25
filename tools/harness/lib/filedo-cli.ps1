@@ -15,6 +15,9 @@
     filedo-stats.jsonl under SZA_PORTFOLIO_ROOT or %USERPROFILE%\.sza\portfolio when
     that folder exists; set to 0/off/none/false to disable). Safe under Set-StrictMode,
     which a dot-sourcing script may set.
+    The hot path (cached probe, statistics row, read-text, write-text, move) runs compiled on Windows: filedo-fast.cs,
+    built once into %LOCALAPPDATA%\sza\filedo-fast. FILEDO_CLI_FAST=0 keeps everything in this script, and every
+    answer that is not a clean success is handled here either way (CANONR-0915).
 #>
 
 function Get-SzaFileDoScriptVar {
@@ -27,6 +30,8 @@ function Get-SzaFileDoScriptVar {
 function ConvertTo-SzaFileDoJsonString {
     param([AllowNull()][string]$Value)
     if ($null -eq $Value) { return '""' }
+    # Nearly every value needs no escaping; the per-character loop is slow while PowerShell interprets it.
+    if ($Value -notmatch '[\x00-\x1F"\\]') { return '"' + $Value + '"' }
     $sb = [Text.StringBuilder]::new($Value.Length + 2)
     [void]$sb.Append('"')
     for ($i = 0; $i -lt $Value.Length; $i++) {
@@ -62,6 +67,32 @@ if ($null -eq (Get-SzaFileDoScriptVar 'SzaFileDoCliCache')) {
 }
 if ($null -eq (Get-SzaFileDoScriptVar 'SzaFileDoCliFallbackReason')) {
     $script:SzaFileDoCliFallbackReason = ''
+}
+
+function Get-SzaFileDoFast {
+    # The compiled hot path as a type, or $null when it is off, not on Windows or could not be built.
+    $held = $ExecutionContext.SessionState.PSVariable.Get('script:SzaFileDoFastType')
+    if ($null -ne $held) { return $held.Value }
+    $script:SzaFileDoFastType = $null
+    try {
+        # Not `$env:`: its first use in a process costs about 10 ms.
+        $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
+        if (-not $local -or [Environment]::GetEnvironmentVariable('OS') -ne 'Windows_NT') { return $null }
+        $switch = [Environment]::GetEnvironmentVariable('FILEDO_CLI_FAST')
+        if ($switch -and $switch.Trim() -in @('0', 'off', 'none', 'false')) { return $null }
+        $source = [IO.FileInfo]::new("$PSScriptRoot\filedo-fast.cs")
+        if (-not $source.Exists) { return $null }
+        # Size and write time name the build, so an edited source is compiled again.
+        $dll = "$local\sza\filedo-fast\filedo-fast-$($source.Length)-$($source.LastWriteTimeUtc.Ticks).dll"
+        if (-not [IO.File]::Exists($dll)) {
+            if ([IO.File]::Exists("$dll.failed")) { return $null }
+            $null = & "$PSScriptRoot\filedo-fast-build.ps1" -Source $source.FullName -Output $dll
+        }
+        $script:SzaFileDoFastType = [Reflection.Assembly]::LoadFrom($dll).GetType('SzaFileDo.Fast')
+    } catch {
+        # Only speed is lost: this script does every step itself.
+    }
+    return $script:SzaFileDoFastType
 }
 
 function Reset-SzaFileDoCliCache {
@@ -121,6 +152,11 @@ function Write-SzaFileDoStatRecord {
     )
 
     try {
+        $fast = Get-SzaFileDoFast
+        if ($null -ne $fast) {
+            $fastMs = if ($null -eq $Ms) { [double]::NaN } else { [double]$Ms }
+            if ($fast::WriteStat($Step, $Operation, $Way, $fastMs, $ExitCode, $Reason, $Repo)) { return }
+        }
         $logPath = Resolve-SzaFileDoStatsLogPath
         if ([string]::IsNullOrWhiteSpace($logPath)) { return }
         if (-not [string]::IsNullOrWhiteSpace($env:FILEDO_CLI_STATS_LOG)) {
@@ -235,7 +271,7 @@ function Invoke-SzaFileDoExe {
     $saved = $null
     try {
         $saved = [Console]::OutputEncoding
-        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     } catch {
         $saved = $null
     }
@@ -296,11 +332,8 @@ function Resolve-SzaFileDoProbeCachePath {
         }
     }
     $keyText = if ($env:OS -eq 'Windows_NT') { $ExePath.ToLowerInvariant() } else { $ExePath }
-    $safe = $keyText
-    foreach ($ch in [IO.Path]::GetInvalidFileNameChars()) {
-        $safe = $safe.Replace($ch, [char]'_')
-    }
-    $safe = $safe.Replace([char]' ', [char]'_')
+    # One split and join: an interpreted loop over every invalid character costs more on first use.
+    $safe = [string]::Join('_', $keyText.Split([IO.Path]::GetInvalidFileNameChars())).Replace([char]' ', [char]'_')
     if ($safe.Length -gt 120) {
         $safe = $safe.Substring(0, 40) + '__' + $safe.Substring($safe.Length - 78)
     }
@@ -415,8 +448,10 @@ function Write-SzaFileDoProbeCache {
     }
 }
 
+# PowerShell compiles a whole function on its first call, so the functions a short script uses hold the fast path
+# only and leave the rest to a second function.
 function Resolve-SzaFileDoCli {
-    if ($env:FILEDO_CLI_DISABLE -eq '1') {
+    if ([Environment]::GetEnvironmentVariable('FILEDO_CLI_DISABLE') -eq '1') {
         $script:SzaFileDoCliFallbackReason = 'disabled'
         return $null
     }
@@ -428,9 +463,19 @@ function Resolve-SzaFileDoCli {
     $script:SzaFileDoCliProbed = $true
     $script:SzaFileDoCliCache = $null
     $script:SzaFileDoCliFallbackReason = ''
+    $fast = Get-SzaFileDoFast
+    if ($null -ne $fast) {
+        $script:SzaFileDoCliCache = $fast::Resolve()
+        if ($null -ne $script:SzaFileDoCliCache) { return $script:SzaFileDoCliCache }
+    }
+    return Find-SzaFileDoCli
+}
+
+function Find-SzaFileDoCli {
+    # Resolve-SzaFileDoCli without a compiled answer: finds the program, then reads the probe cache or probes it.
     $probeSw = [Diagnostics.Stopwatch]::StartNew()
 
-    $candidates = New-Object System.Collections.Generic.List[string]
+    $candidates = [System.Collections.Generic.List[string]]::new()
     if (-not [string]::IsNullOrWhiteSpace($env:FILEDO_CLI_EXE)) {
         [void]$candidates.Add($env:FILEDO_CLI_EXE)
     }
@@ -481,8 +526,8 @@ function Resolve-SzaFileDoCli {
         $cachePath = ''
     }
 
-    $ops = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    $noHistOps = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $ops = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $noHistOps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $options = @{}
     try {
         # The short list first (CANONR-0815). A FileDO without the option refuses it with exit 10,
@@ -604,7 +649,9 @@ function Invoke-SzaFileDoJson {
         [Parameter(Mandatory)][string[]]$Arguments,
         [int[]]$AllowExitCodes = @(0),
         [string]$Step = '',
-        [switch]$NoStat
+        [switch]$NoStat,
+        # A run of these arguments that already happened (ExitCode, Raw): it is judged, not repeated.
+        $Prior = $null
     )
     $sw = if (-not $NoStat) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
     $statStep = if (-not [string]::IsNullOrWhiteSpace($Step)) { $Step } else { $Operation }
@@ -626,7 +673,7 @@ function Invoke-SzaFileDoJson {
         }
     }
 
-    $argv = New-Object System.Collections.Generic.List[string]
+    $argv = [System.Collections.Generic.List[string]]::new()
     foreach ($a in $Arguments) {
         if ($null -ne $a -and $a -ne '') { [void]$argv.Add([string]$a) }
     }
@@ -637,8 +684,13 @@ function Invoke-SzaFileDoJson {
         [void]$argv.Add('--json')
     }
 
-    $rawLines = @(Invoke-SzaFileDoExe -Exe $cli.Exe -Arguments $argv.ToArray())
-    $exitCode = $LASTEXITCODE
+    if ($null -ne $Prior) {
+        $rawLines = $Prior.Raw.TrimEnd().Split([char]10)
+        $exitCode = $Prior.ExitCode
+    } else {
+        $rawLines = @(Invoke-SzaFileDoExe -Exe $cli.Exe -Arguments $argv.ToArray())
+        $exitCode = $LASTEXITCODE
+    }
     $rawText = if ($rawLines.Count -eq 0) { '' } else { [string]::Join("`n", $rawLines) }
     $lastLine = $null
     for ($i = $rawLines.Count - 1; $i -ge 0; $i--) {
@@ -758,14 +810,15 @@ function Get-SzaFileDoDirSha256Map {
             if (-not $res.Ok -or -not $res.Json.data) {
                 throw "filedo hash failed for folder '$Path' (exit $($res.ExitCode)): $($res.Friction)"
             }
+            # .NET calls only: a cmdlet per entry costs more than the hashing answer itself (CANONR-0916).
+            $sep = [IO.Path]::DirectorySeparatorChar
             foreach ($entry in @($res.Json.data.files)) {
                 if (-not $entry -or -not $entry.path -or -not $entry.hash) { continue }
-                $rel = ([string]$entry.path) -replace '\\', '/'
+                $rel = ([string]$entry.path).Replace([char]'\', [char]'/')
                 $hex = [string]$entry.hash
                 $hex = if ($Upper) { $hex.ToUpperInvariant() } else { $hex.ToLowerInvariant() }
                 $map[$rel] = $hex
-                $abs = [IO.Path]::GetFullPath((Join-Path $full ($rel -replace '/', '\')))
-                $map[$abs] = $hex
+                $map[[IO.Path]::GetFullPath([IO.Path]::Combine($full, $rel.Replace([char]'/', $sep)))] = $hex
             }
             return $map
         }
@@ -826,7 +879,7 @@ function Copy-SzaFileDoItem {
                 }
             }
 
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('copy')
             [void]$argsList.Add($srcFull)
             [void]$argsList.Add($dstFull)
@@ -890,7 +943,7 @@ function Move-SzaFileDoItem {
 
         if (Test-SzaFileDoCliOperation 'move') {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('move')
             [void]$argsList.Add($srcFull)
             [void]$argsList.Add($dstFull)
@@ -938,7 +991,7 @@ function Remove-SzaFileDoItem {
     try {
         if (Test-SzaFileDoCliOperation 'delete') {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('delete')
             [void]$argsList.Add($full)
             [void]$argsList.Add('--yes')
@@ -1275,7 +1328,11 @@ function Get-SzaFileDoZipEntryText {
             if (-not $stored) { return $null }
             $tmp = Join-Path ([IO.Path]::GetTempPath()) ('sza-zip-entry-' + [guid]::NewGuid().ToString('N'))
             try {
-                $res = Invoke-SzaFileDoJson -Operation 'archive extract' -Arguments @('archive', 'extract', $full, '--entry', $stored, '--out', $tmp) -NoStat
+                $argsList = @('archive', 'extract', $full, '--entry', $stored, '--out', $tmp)
+                if (Test-SzaFileDoCliOption -Operation 'archive extract' -Option '--permanent') {
+                    $argsList += '--permanent'
+                }
+                $res = Invoke-SzaFileDoJson -Operation 'archive extract' -Arguments $argsList -NoStat
                 $exitCode = $res.ExitCode
                 if (-not $res.Ok) {
                     throw "filedo archive extract failed for '$Entry' in '$Path' (exit $($res.ExitCode)): $($res.Friction)"
@@ -1333,7 +1390,7 @@ function Expand-SzaFileDoZip {
         }
         if (Test-SzaFileDoCliOperation 'archive extract') {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('archive')
             [void]$argsList.Add('extract')
             [void]$argsList.Add($srcFull)
@@ -1475,7 +1532,7 @@ function Get-SzaFileDoTextInfo {
     $reason = ''
     try {
         $full = ConvertTo-SzaFileDoFullPath $Path
-        $argsList = New-Object System.Collections.Generic.List[string]
+        $argsList = [System.Collections.Generic.List[string]]::new()
         [void]$argsList.Add('text-info')
         [void]$argsList.Add($full)
         if ($OnlyMixed) { [void]$argsList.Add('--only-mixed') }
@@ -1491,7 +1548,7 @@ function Get-SzaFileDoTextInfo {
         }
 
         $reason = Get-SzaFileDoFallbackReason 'op-missing'
-        $items = New-Object System.Collections.Generic.List[object]
+        $items = [System.Collections.Generic.List[object]]::new()
         $targets = if (Test-Path -LiteralPath $full -PathType Container) {
             @(Get-ChildItem -LiteralPath $full -Recurse -File)
         } elseif (Test-Path -LiteralPath $full -PathType Leaf) {
@@ -1542,7 +1599,7 @@ function Invoke-SzaFileDoReplaceText {
 
         if (Test-SzaFileDoCliOperation 'replace-text') {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('replace-text')
             foreach ($p in $Path) {
                 [void]$argsList.Add((ConvertTo-SzaFileDoFullPath $p))
@@ -1618,6 +1675,40 @@ function Test-SzaFileDoHiddenUnderRoot {
         $at = [IO.Path]::GetDirectoryName($at)
     }
     return $false
+}
+
+function ConvertTo-SzaFileDoInfos {
+    # Listed entries as [IO.FileInfo] (and [IO.DirectoryInfo] with -MarkContainer, which also sets PSIsContainer);
+    # one gone since it was listed is skipped. The per-entry pass runs compiled where it can: interpreted, it costs
+    # more than the listing itself (CANONR-0916).
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [AllowNull()]$Entries,
+        [switch]$SkipHidden,
+        [switch]$MarkContainer
+    )
+    $paths = [string[]]@(foreach ($entry in @($Entries)) { if ($entry -and $entry.path) { $entry.path } })
+    $fast = Get-SzaFileDoFast
+    $infos = if ($null -ne $fast) {
+        $fast::Infos($Root, $paths, [bool]$MarkContainer, [bool]$SkipHidden)
+    } else {
+        $rootLength = $Root.TrimEnd('\', '/').Length
+        $hidden = @{}
+        foreach ($path in $paths) {
+            $itemPath = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $path))
+            if ($SkipHidden -and (Test-SzaFileDoHiddenUnderRoot -Path $itemPath -RootLength $rootLength -Cache $hidden)) { continue }
+            try {
+                $info = [IO.FileInfo]::new($itemPath)
+                if ($MarkContainer -and -not $info.Exists) { $info = [IO.DirectoryInfo]::new($itemPath) }
+                if ($info.Exists) { $info }
+            } catch { }
+        }
+    }
+    if (-not $MarkContainer) { return $infos }
+    foreach ($info in $infos) {
+        $info.PSObject.Properties.Add([psnoteproperty]::new('PSIsContainer', $info -is [IO.DirectoryInfo]))
+        $info
+    }
 }
 
 function ConvertFrom-SzaFileDoIsoUtc {
@@ -1717,19 +1808,7 @@ function Get-SzaFileDoChildFiles {
                     $usedMcp = [bool]($res.PSObject.Properties['Via'] -and $res.Via -eq 'mcp')
                     if ($usedMcp) { $reason = 'mcp' }
                     $needHiddenCheck = (-not $IncludeHidden) -and ($usedMcp -or -not $hasExcludeHidden)
-                    $rootLength = $full.TrimEnd('\', '/').Length
-                    $hidden = @{}
-                    $found = New-Object System.Collections.Generic.List[object]
-                    foreach ($entry in @($res.Json.data.files)) {
-                        if (-not $entry -or -not $entry.path) { continue }
-                        $itemPath = [IO.Path]::GetFullPath([IO.Path]::Combine($full, [string]$entry.path))
-                        if ($needHiddenCheck -and (Test-SzaFileDoHiddenUnderRoot -Path $itemPath -RootLength $rootLength -Cache $hidden)) { continue }
-                        try {
-                            $fi = [IO.FileInfo]::new($itemPath)
-                            if ($fi.Exists) { [void]$found.Add($fi) }
-                        } catch { }
-                    }
-                    return $found.ToArray()
+                    return @(ConvertTo-SzaFileDoInfos -Root $full -Entries $res.Json.data.files -SkipHidden:$needHiddenCheck)
                 }
                 $reason = if ($res.Ok) { 'partial-result' } else { 'filedo-failed' }
             } catch {
@@ -1792,7 +1871,7 @@ function Get-SzaFileDoChildDirectories {
                     $needHiddenCheck = (-not $IncludeHidden) -and ($usedMcp -or -not $hasExcludeHidden)
                     $rootLength = $full.TrimEnd('\', '/').Length
                     $hidden = @{}
-                    $found = New-Object System.Collections.Generic.List[string]
+                    $found = [System.Collections.Generic.List[string]]::new()
                     foreach ($entry in @($res.Json.data.entries)) {
                         if (-not $entry -or -not $entry.path) { continue }
                         $dirPath = [IO.Path]::GetFullPath([IO.Path]::Combine($full, [string]$entry.path))
@@ -1810,7 +1889,7 @@ function Get-SzaFileDoChildDirectories {
         $way = 'fallback'
         $exitCode = 0
         $pattern = if ($Filter) { $Filter } else { '*' }
-        $out = New-Object System.Collections.Generic.List[string]
+        $out = [System.Collections.Generic.List[string]]::new()
         foreach ($dirPath in [IO.Directory]::EnumerateDirectories($full, $pattern)) {
             if (-not $IncludeHidden) {
                 try {
@@ -1885,7 +1964,7 @@ function Get-SzaFileDoProcesses {
     $reason = ''
     try {
         if (Test-SzaFileDoCliOperation 'query processes') {
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('query')
             [void]$argsList.Add('processes')
             if ($ProcessId -gt 0) {
@@ -1908,7 +1987,7 @@ function Get-SzaFileDoProcesses {
             if ($res.Available -and $res.Ok -and $null -ne $res.Json -and $res.Json.PSObject.Properties['data'] -and $null -ne $res.Json.data -and $res.Json.data.PSObject.Properties['processes']) {
                 $way = 'filedo'
                 $exitCode = $res.ExitCode
-                $items = New-Object System.Collections.Generic.List[object]
+                $items = [System.Collections.Generic.List[object]]::new()
                 foreach ($p in @($res.Json.data.processes)) {
                     if ($null -eq $p) { continue }
                     $props = $p.PSObject.Properties
@@ -1937,7 +2016,7 @@ function Get-SzaFileDoProcesses {
             $reason = Get-SzaFileDoFallbackReason 'op-missing'
         }
 
-        $items = New-Object System.Collections.Generic.List[object]
+        $items = [System.Collections.Generic.List[object]]::new()
         if ($ProcessId -gt 0) {
             $gp = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
             if ($null -eq $gp) { $exitCode = 0; return @() }
@@ -2105,7 +2184,7 @@ function New-SzaFileDoDirectory {
     try {
         if (Test-SzaFileDoCliOperation 'mkdir') {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('mkdir')
             [void]$argsList.Add($full)
             if ($Permanent) { [void]$argsList.Add('--permanent') }
@@ -2376,7 +2455,7 @@ function Get-SzaFileDoTextLines {
             }
             $usedMcp = ($null -ne $res)
             if (-not $usedMcp) {
-                $argsList = New-Object System.Collections.Generic.List[string]
+                $argsList = [System.Collections.Generic.List[string]]::new()
                 [void]$argsList.Add('read-text')
                 [void]$argsList.Add($full)
                 if ($Head -gt 0) {
@@ -2420,7 +2499,13 @@ function Get-SzaFileDoTextLines {
         if ($Tail -gt 0) {
             return [string[]]@(Get-Content -LiteralPath $full -Tail $Tail -Encoding UTF8)
         }
-        return [string[]][IO.File]::ReadAllLines($full, [Text.Encoding]::UTF8)
+        # Shared with a writer: the callers read logs a robot is still appending.
+        $reader = [IO.StreamReader]::new([IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite), [Text.Encoding]::UTF8)
+        try {
+            $all = [Collections.Generic.List[string]]::new()
+            while ($null -ne ($line = $reader.ReadLine())) { $all.Add($line) }
+            return [string[]]$all.ToArray()
+        } finally { $reader.Dispose() }
     } catch {
         if ($exitCode -eq 0) { $exitCode = 1 }
         if ($way -eq 'fallback' -and -not $reason) { $reason = 'error' }
@@ -2473,23 +2558,7 @@ function Get-SzaFileDoChildItems {
                     $usedMcp = [bool]($res.PSObject.Properties['Via'] -and $res.Via -eq 'mcp')
                     if ($usedMcp) { $reason = 'mcp' }
                     $needHiddenCheck = (-not $IncludeHidden) -and ($usedMcp -or -not $hasExcludeHidden)
-                    $rootLength = $full.TrimEnd('\', '/').Length
-                    $hidden = @{}
-                    $found = New-Object System.Collections.Generic.List[object]
-                    foreach ($entry in @($res.Json.data.entries)) {
-                        if (-not $entry -or -not $entry.path) { continue }
-                        $itemPath = [IO.Path]::GetFullPath([IO.Path]::Combine($full, [string]$entry.path))
-                        if ($needHiddenCheck -and (Test-SzaFileDoHiddenUnderRoot -Path $itemPath -RootLength $rootLength -Cache $hidden)) { continue }
-                        try {
-                            $isDir = ($entry.PSObject.Properties['isDir'] -and [bool]$entry.isDir)
-                            $info = if ($isDir) { [IO.DirectoryInfo]::new($itemPath) } else { [IO.FileInfo]::new($itemPath) }
-                            if ($info.Exists) {
-                                Add-Member -InputObject $info -NotePropertyName PSIsContainer -NotePropertyValue ([bool]$isDir) -Force
-                                [void]$found.Add($info)
-                            }
-                        } catch { }
-                    }
-                    return $found.ToArray()
+                    return @(ConvertTo-SzaFileDoInfos -Root $full -Entries $res.Json.data.entries -SkipHidden:$needHiddenCheck -MarkContainer)
                 }
                 $reason = if ($res.Ok) { 'partial-result' } else { 'filedo-failed' }
             } catch {
@@ -2558,15 +2627,17 @@ function Get-SzaFileDoListingSet {
                 $q = $Query[$i]
                 $isDir = $q['Type'] -eq 'dir'
                 $full = ConvertTo-SzaFileDoFullPath $q['Path']
+                if (-not $isDir) {
+                    $answers[$i] = @(ConvertTo-SzaFileDoInfos -Root $full -Entries $data.files -SkipHidden:(-not $q['IncludeHidden']))
+                    continue
+                }
                 $rootLength = $full.TrimEnd('\', '/').Length
                 $hidden = @{}
-                $answers[$i] = @(foreach ($entry in @(if ($isDir) { $data.entries } else { $data.files })) {
+                $answers[$i] = @(foreach ($entry in @($data.entries)) {
                         if (-not $entry -or -not $entry.path) { continue }
                         $itemPath = [IO.Path]::GetFullPath([IO.Path]::Combine($full, [string]$entry.path))
                         if (-not $q['IncludeHidden'] -and (Test-SzaFileDoHiddenUnderRoot -Path $itemPath -RootLength $rootLength -Cache $hidden)) { continue }
-                        if ($isDir) { $itemPath; continue }
-                        $info = [IO.FileInfo]::new($itemPath)
-                        if ($info.Exists) { $info }
+                        $itemPath
                     })
             }
             Write-SzaFileDoStatRecord -Step 'list-set' -Way 'filedo' -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $res.ExitCode -Operation 'chain'
@@ -2646,6 +2717,35 @@ function Get-SzaFileDoText {
         [switch]$StrictUtf8,
         [int]$MaxBytes = 0
     )
+    $prior = $null
+    $session = $ExecutionContext.SessionState.PSVariable
+    if ($MaxBytes -le 0 -and $null -eq $session.GetValue('global:SzaFileDoTextStore') -and $null -ne ($cli = Resolve-SzaFileDoCli) -and
+        $null -ne ($fast = Get-SzaFileDoFast)) {
+        # A plain read counts towards the resident server and goes to it once that is due.
+        $after = if ($PreserveEol -or $StrictUtf8) { 0 } else { $fast::McpThreshold([int]$session.GetValue('global:SzaFileDoMcpAfter')) }
+        $count = if ($after -gt 0) { [int]$session.GetValue('global:SzaFileDoSingleReadCount') + 1 } else { 0 }
+        if ($after -le 0 -or ($count -lt $after -and $null -eq $session.GetValue('global:SzaFileDoMcpClient'))) {
+            $prior = $fast::ReadText($cli, $PWD.ProviderPath, $Path, $PreserveEol, $NormalizeEol, $StrictUtf8)
+            if ($null -ne $prior) {
+                if ($after -gt 0) { $global:SzaFileDoSingleReadCount = $count }
+                if ($prior.Ok) { return $prior.Text }
+            }
+        }
+    }
+    return Read-SzaFileDoTextFull @PSBoundParameters -Prior $prior
+}
+
+function Read-SzaFileDoTextFull {
+    # Get-SzaFileDoText in full. -Prior is the fast path's run when its answer was not a clean success.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$NormalizeEol,
+        [switch]$PreserveEol,
+        [switch]$StrictUtf8,
+        [int]$MaxBytes = 0,
+        $Prior = $null
+    )
     $stored = if ($MaxBytes -le 0) { Get-SzaFileDoStoredText (ConvertTo-SzaFileDoFullPath $Path) }
     if ($null -ne $stored) {
         if ($PreserveEol) { return $stored.Text }
@@ -2677,12 +2777,12 @@ function Get-SzaFileDoText {
                 } catch { }
             }
             $res = $null
-            if (-not $useKeepEol -and -not $useEncoding -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpReadText')) {
+            if ($null -eq $prior -and -not $useKeepEol -and -not $useEncoding -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpReadText')) {
                 $res = Invoke-SzaFileDoMcpReadText -FullPath $full -MaxBytes $limit -AllowExitCodes @(0, 10, 11)
             }
             $usedMcp = ($null -ne $res)
             if (-not $usedMcp) {
-                $argsList = New-Object System.Collections.Generic.List[string]
+                $argsList = [System.Collections.Generic.List[string]]::new()
                 [void]$argsList.Add('read-text')
                 [void]$argsList.Add($full)
                 if ($hasOnly) {
@@ -2698,7 +2798,7 @@ function Get-SzaFileDoText {
                     [void]$argsList.Add('--max-bytes')
                     [void]$argsList.Add([string]$limit)
                 }
-                $res = Invoke-SzaFileDoJson -Operation 'read-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 10, 11) -NoStat
+                $res = Invoke-SzaFileDoJson -Operation 'read-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 10, 11) -NoStat -Prior $prior
             }
             $exitCode = $res.ExitCode
             if ($res.ExitCode -eq 11) {
@@ -2840,7 +2940,7 @@ function Get-SzaFileDoTextExact {
             }
             $usedMcp = ($null -ne $res)
             if (-not $usedMcp) {
-                $argsList = New-Object System.Collections.Generic.List[string]
+                $argsList = [System.Collections.Generic.List[string]]::new()
                 [void]$argsList.Add('read-text')
                 [void]$argsList.Add($full)
                 if ($hasOnly) {
@@ -2968,7 +3068,7 @@ function Set-SzaFileDoFileTime {
         $utc = $LastWriteTimeUtc.ToUniversalTime()
         if (Test-SzaFileDoCliOperation 'touch') {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('touch')
             [void]$argsList.Add($full)
             [void]$argsList.Add('--date')
@@ -2998,7 +3098,7 @@ function Set-SzaFileDoFileTime {
 function Format-SzaFileDoWindowsArg([string]$Arg) {
     if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
     if ($Arg -notmatch '[\s"]') { return $Arg }
-    $sb = New-Object System.Text.StringBuilder
+    $sb = [System.Text.StringBuilder]::new()
     [void]$sb.Append('"')
     $bs = 0
     for ($i = 0; $i -lt $Arg.Length; $i++) {
@@ -3049,6 +3149,8 @@ function Invoke-SzaFileDoStdin {
         [Parameter(Mandatory)][string[]]$Arguments,
         [AllowEmptyString()][Parameter(Mandatory)][string]$Content
     )
+    $fast = Get-SzaFileDoFast
+    if ($null -ne $fast -and $Exe.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { return $fast::Run($Exe, $Arguments, $Content) }
     $psi = [Diagnostics.ProcessStartInfo]::new($Exe)
     if ($psi.PSObject.Properties['ArgumentList']) {
         foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
@@ -3080,6 +3182,16 @@ function Invoke-SzaFileDoStdin {
     }
 }
 
+function Get-SzaFileDoLastLine([string]$Text) {
+    # Last non-blank line, trimmed, or $null. A loop: a cold pipeline costs more than the FileDO call.
+    $lines = $Text.Split([char]10)
+    for ($i = $lines.Length - 1; $i -ge 0; $i--) {
+        $t = $lines[$i].Trim()
+        if ($t) { return $t }
+    }
+    return $null
+}
+
 function Set-SzaFileDoText {
     <#
     .SYNOPSIS
@@ -3096,6 +3208,27 @@ function Set-SzaFileDoText {
         [string]$Encoding = 'utf-8',
         [switch]$Bom
     )
+    $prior = $null
+    if (-not $Bom -and -not $PSBoundParameters.ContainsKey('Encoding') -and $null -ne ($cli = Resolve-SzaFileDoCli) -and
+        $null -ne ($fast = Get-SzaFileDoFast)) {
+        $prior = $fast::WriteText($cli, $PWD.ProviderPath, $Path, $Content, $Replace, $Append)
+        if ($null -ne $prior -and $prior.Ok) { return }
+    }
+    Write-SzaFileDoTextFull @PSBoundParameters -Prior $prior
+}
+
+function Write-SzaFileDoTextFull {
+    # Set-SzaFileDoText in full. -Prior is the fast path's run when its answer was not a clean success.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [AllowEmptyString()][Parameter(Mandatory)][string]$Content,
+        [switch]$Replace,
+        [switch]$Append,
+        [string]$Encoding = 'utf-8',
+        [switch]$Bom,
+        $Prior = $null
+    )
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $way = 'fallback'
     $exitCode = 0
@@ -3111,7 +3244,7 @@ function Set-SzaFileDoText {
             ($isUtf8 -or $hasEncoding) -and (-not $Bom -or $hasBom))
         if ($canUseFileDo) {
             $way = 'filedo'
-            $argv = New-Object System.Collections.Generic.List[string]
+            $argv = [System.Collections.Generic.List[string]]::new()
             [void]$argv.Add('write-text')
             [void]$argv.Add($full)
             [void]$argv.Add('--stdin')
@@ -3125,11 +3258,11 @@ function Set-SzaFileDoText {
             if ($cli.NoHistOps.Contains('write-text')) { [void]$argv.Add('nohist') }
             [void]$argv.Add('--json')
 
-            $run = Invoke-SzaFileDoStdin -Exe $cli.Exe -Arguments $argv.ToArray() -Content $Content
+            $run = if ($null -ne $prior) { $prior } else { Invoke-SzaFileDoStdin -Exe $cli.Exe -Arguments $argv.ToArray() -Content $Content }
             $exitCode = $run.ExitCode
             $rawText = $run.Raw
 
-            $lastLine = @(($rawText -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -Last 1
+            $lastLine = Get-SzaFileDoLastLine $rawText
             $parsed = $null
             $parseErr = $null
             if ($lastLine -and $lastLine.StartsWith('{')) {
@@ -3176,13 +3309,79 @@ function Set-SzaFileDoText {
     }
 }
 
+function Set-SzaFileDoBytes {
+    <#
+    .SYNOPSIS
+        Writes exact bytes over -Path via `filedo write-text --stdin --base64 --replace`, falling back to
+        [IO.File]::WriteAllBytes. For a file with one writer; failures throw as the native call does.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [AllowEmptyCollection()][Parameter(Mandatory)][byte[]]$Bytes
+    )
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $way = 'fallback'
+    $exitCode = 0
+    $reason = ''
+    try {
+        $full = ConvertTo-SzaFileDoFullPath $Path
+        $cli = Resolve-SzaFileDoCli
+        if ($Bytes.Length -gt 0 -and $null -ne $cli -and $cli.Ops.Contains('write-text') -and
+            (Test-SzaFileDoCliOption -Operation 'write-text' -Option '--base64')) {
+            $way = 'filedo'
+            $argv = @('write-text', $full, '--stdin', '--base64', '--replace')
+            if ($cli.NoHistOps.Contains('write-text')) { $argv += 'nohist' }
+            $argv += '--json'
+            $run = Invoke-SzaFileDoStdin -Exe $cli.Exe -Arguments $argv -Content ([Convert]::ToBase64String($Bytes))
+            $exitCode = $run.ExitCode
+            if ($exitCode -ne 0) {
+                throw (New-SzaFileDoIoError -Message "filedo write-text failed for '$full' (exit $exitCode): $($run.Raw)" -ExitCode $exitCode -Reason $run.Raw)
+            }
+            return
+        }
+        $reason = Get-SzaFileDoFallbackReason 'op-missing'
+        [IO.File]::WriteAllBytes($full, $Bytes) # native-guard: the fallback of this wrapper
+    } catch {
+        if ($exitCode -eq 0) { $exitCode = 1 }
+        throw
+    } finally {
+        $sw.Stop()
+        Write-SzaFileDoStatRecord -Step 'write-bytes' -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation 'write-text'
+    }
+}
+
 function New-SzaFileDoIoError {
     # The exception type the native file call would raise for a FileDO failure.
     param([string]$Message, [int]$ExitCode, [string]$Reason = '')
     if ($ExitCode -eq 12 -or "$Reason $Message" -match '(?i)access.{0,3}denied|access is denied') {
         return [UnauthorizedAccessException]::new($Message)
     }
+    # ERROR_SHARING_VIOLATION, so a caller that retries a held target still sees it as one.
+    if ("$Reason $Message" -match '(?i)file-in-use|in use by another') { return [IO.IOException]::new($Message, -2147024864) }
     return [IO.IOException]::new($Message)
+}
+
+function Get-SzaFileDoWriteTimeMap {
+    # Full path -> LastWriteTimeUtc of each existing file or folder in -Path, one listing call per parent folder.
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([AllowEmptyCollection()][string[]]$Path = @())
+    $map = @{}
+    $full = @(foreach ($p in $Path) { if ($p) { ConvertTo-SzaFileDoFullPath $p } })
+    if (-not $full.Count) { return $map }
+    $parents = @($full | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Where-Object { $_ } | Sort-Object -Unique)
+    $listed = @{}
+    $queries = [hashtable[]]@(foreach ($dir in $parents) { @{ Path = $dir; IncludeHidden = $true } })
+    if ($queries.Count) {
+        $found = Get-SzaFileDoListingSet -Query $queries
+        foreach ($set in $found) { foreach ($info in @($set)) { if ($info) { $listed[$info.FullName] = $info.LastWriteTimeUtc } } }
+    }
+    foreach ($f in $full) {
+        if ($listed.ContainsKey($f)) { $map[$f] = $listed[$f] }
+        elseif ([IO.File]::Exists($f) -or [IO.Directory]::Exists($f)) { $map[$f] = Get-SzaFileDoLastWriteTimeUtc $f }
+    }
+    return $map
 }
 
 function New-SzaFileDoTextFile {
@@ -3226,7 +3425,7 @@ function New-SzaFileDoTextFile {
             $argv += '--json'
             $run = Invoke-SzaFileDoStdin -Exe $cli.Exe -Arguments $argv -Content $Content
             $exitCode = $run.ExitCode
-            $lastLine = @(($run.Raw -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -Last 1
+            $lastLine = Get-SzaFileDoLastLine $run.Raw
             $parsed = $null
             if ($lastLine -and $lastLine.StartsWith('{')) {
                 try { $parsed = $lastLine | ConvertFrom-Json } catch { $parsed = $null }
@@ -3277,6 +3476,22 @@ function Move-SzaFileDoReplace {
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$Destination
     )
+    $prior = $null
+    if ($null -ne ($cli = Resolve-SzaFileDoCli) -and $null -ne ($fast = Get-SzaFileDoFast)) {
+        $prior = $fast::MoveReplace($cli, $PWD.ProviderPath, $Source, $Destination)
+        if ($null -ne $prior -and $prior.Ok) { return }
+    }
+    Move-SzaFileDoReplaceFull -Source $Source -Destination $Destination -Prior $prior
+}
+
+function Move-SzaFileDoReplaceFull {
+    # Move-SzaFileDoReplace in full. -Prior is the fast path's run when its answer was not a clean success.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Destination,
+        $Prior = $null
+    )
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $way = 'fallback'
     $exitCode = 0
@@ -3286,7 +3501,7 @@ function Move-SzaFileDoReplace {
         $dst = ConvertTo-SzaFileDoFullPath $Destination
         # FileDO would move the source into an existing folder, and would create a missing parent.
         if ([IO.Directory]::Exists($dst)) { throw [UnauthorizedAccessException]::new("Access to the path '$dst' is denied.") }
-        if (-not [IO.File]::Exists($src)) { throw [IO.FileNotFoundException]::new("Could not find file '$src'.", $src) }
+        if ($null -eq $prior -and -not [IO.File]::Exists($src)) { throw [IO.FileNotFoundException]::new("Could not find file '$src'.", $src) }
         $parent = [IO.Path]::GetDirectoryName($dst)
         if ($parent -and -not [IO.Directory]::Exists($parent)) {
             throw [IO.DirectoryNotFoundException]::new("Could not find a part of the path '$dst'.")
@@ -3296,7 +3511,7 @@ function Move-SzaFileDoReplace {
             $way = 'filedo'
             $argv = @('move', $src, $dst, '--replace', '--permanent', '--yes')
             if (Test-SzaFileDoCliOption -Operation 'move' -Option '--no-undo') { $argv += '--no-undo' }
-            $res = Invoke-SzaFileDoJson -Operation 'move' -Arguments $argv -NoStat
+            $res = Invoke-SzaFileDoJson -Operation 'move' -Arguments $argv -NoStat -Prior $prior
             $exitCode = $res.ExitCode
             if (-not $res.Ok) {
                 $answer = if ($null -ne $res.Json -and $res.Json.PSObject.Properties['reason']) { [string]$res.Json.reason } else { '' }
@@ -3576,7 +3791,9 @@ function Read-SzaFileDoBytes {
     [OutputType([byte[]])]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [int]$MaxBytes = 0
+        [int]$MaxBytes = 0,
+        # Bytes from this position on, for a reader that follows a growing file.
+        [long]$Offset = 0
     )
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $way = 'fallback'
@@ -3584,7 +3801,9 @@ function Read-SzaFileDoBytes {
     $reason = ''
     try {
         $full = ConvertTo-SzaFileDoFullPath $Path
-        if (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--base64') {
+        if ((Test-SzaFileDoCliOption -Operation 'read-text' -Option '--base64') -and
+            ($Offset -le 0 -or (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--offset')) -and
+            ($MaxBytes -le 0 -or (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--length'))) {
             $way = 'filedo'
             $limit = [long]$MaxBytes
             if ($limit -le 0) {
@@ -3594,17 +3813,22 @@ function Read-SzaFileDoBytes {
                 } catch { }
             }
             $ms = [IO.MemoryStream]::new()
-            $offset = [long]0
+            $from = [Math]::Max([long]0, $Offset)
             $needFallback = $false
             try {
                 while ($true) {
-                    $argsList = New-Object System.Collections.Generic.List[string]
+                    $argsList = [System.Collections.Generic.List[string]]::new()
                     [void]$argsList.Add('read-text')
                     [void]$argsList.Add($full)
                     [void]$argsList.Add('--base64')
-                    if ($offset -gt 0) {
+                    if ($from -gt 0) {
                         [void]$argsList.Add('--offset')
-                        [void]$argsList.Add([string]$offset)
+                        [void]$argsList.Add([string]$from)
+                    }
+                    # --max-bytes refuses a longer file; --length takes its first bytes.
+                    if ($MaxBytes -gt 0) {
+                        [void]$argsList.Add('--length')
+                        [void]$argsList.Add([string]$MaxBytes)
                     }
                     if ($limit -gt 0) {
                         [void]$argsList.Add('--max-bytes')
@@ -3628,12 +3852,12 @@ function Read-SzaFileDoBytes {
                     if ($MaxBytes -gt 0) { break }
                     $eof = if ($d.PSObject.Properties['endOfFile']) { [bool]$d.endOfFile } else { $true }
                     if ($eof) { break }
-                    $nextOff = if ($d.PSObject.Properties['nextOffset']) { [long]$d.nextOffset } else { $offset }
-                    if ($nextOff -le $offset) {
+                    $nextOff = if ($d.PSObject.Properties['nextOffset']) { [long]$d.nextOffset } else { $from }
+                    if ($nextOff -le $from) {
                         $needFallback = $true
                         break
                     }
-                    $offset = $nextOff
+                    $from = $nextOff
                 }
                 if (-not $needFallback) {
                     return , $ms.ToArray()
@@ -3646,11 +3870,22 @@ function Read-SzaFileDoBytes {
         } else {
             $reason = if (Test-SzaFileDoCliOperation 'read-text') { 'option-missing' } else { Get-SzaFileDoFallbackReason 'op-missing' }
         }
-        $bytes = [IO.File]::ReadAllBytes($full)
-        if ($MaxBytes -gt 0 -and $bytes.Length -gt $MaxBytes) {
-            $slice = [byte[]]::new($MaxBytes)
-            [Array]::Copy($bytes, 0, $slice, 0, $MaxBytes)
-            $bytes = $slice
+        $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $start = [Math]::Min($stream.Length, [Math]::Max([long]0, $Offset))
+            $take = $stream.Length - $start
+            if ($MaxBytes -gt 0) { $take = [Math]::Min($take, [long]$MaxBytes) }
+            $null = $stream.Seek($start, [IO.SeekOrigin]::Begin)
+            $bytes = [byte[]]::new($take)
+            $got = 0
+            while ($got -lt $take) {
+                $n = $stream.Read($bytes, $got, $take - $got)
+                if ($n -le 0) { break }
+                $got += $n
+            }
+            if ($got -lt $take) { [Array]::Resize([ref]$bytes, $got) }
+        } finally {
+            $stream.Dispose()
         }
         $exitCode = 0
         return , $bytes
@@ -3735,9 +3970,29 @@ function Resolve-SzaFileDoExistsTarget {
 
 function Test-SzaFileDoNativePath {
     # The reference answer, on the caller's own value: the same errors for $null, the same array for a list.
-    param([AllowNull()][object]$Path, [string]$PathType = 'Any')
+    param([AllowNull()][object]$Path, [string]$PathType = 'Any', [switch]$DotNet)
+    if ($DotNet) {
+        # What [IO.File]::Exists and [IO.Directory]::Exists answer for the same argument.
+        $text = [string]$Path
+        if ($PathType -eq 'Leaf') { return [IO.File]::Exists($text) }
+        if ($PathType -eq 'Container') { return [IO.Directory]::Exists($text) }
+        return ([IO.File]::Exists($text) -or [IO.Directory]::Exists($text))
+    }
     if ($PathType -eq 'Any') { return Test-Path -LiteralPath $Path }
     return Test-Path -LiteralPath $Path -PathType $PathType
+}
+
+function Resolve-SzaFileDoDotNetTarget {
+    # The full path .NET would look at (process folder, '~' and PSDrives as plain text), or $null when .NET must
+    # answer itself: a blank or invalid string, a file path ending in a separator, an unsafe command line.
+    param([AllowNull()][object]$Path, [string]$PathType)
+    $text = [string]$Path
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    if ($PathType -eq 'Leaf' -and ($text.EndsWith('\') -or $text.EndsWith('/'))) { return $null }
+    try { $full = [IO.Path]::GetFullPath($text) } catch { return $null }
+    if ($full -ne $full.Trim() -or $full.IndexOfAny([char[]]@("`r", "`n", '"')) -ge 0) { return $null }
+    if ($full.EndsWith('\') -and $full.IndexOf(' ') -ge 0) { return $null }
+    return $full
 }
 
 function ConvertFrom-SzaFileDoExistsEntry {
@@ -3760,25 +4015,35 @@ function Test-SzaFileDoPath {
     .DESCRIPTION
         Whatever FileDO cannot answer the same way goes to Test-Path: $null (the same binding error), a list, a
         blank string, a non-filesystem drive, an 'unknown' or 'link' answer, and a machine without FileDO.
+        -DotNet answers as [IO.File]::Exists (Leaf) and [IO.Directory]::Exists (Container) do instead: the path is
+        the argument as a string, resolved from the process folder, and nothing raises.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][AllowEmptyCollection()][object]$Path,
         [ValidateSet('Any', 'Leaf', 'Container')][string]$PathType = 'Any',
-        [switch]$Resolve
+        [switch]$Resolve,
+        [switch]$DotNet
     )
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $way = 'fallback'
     $exitCode = 0
     $reason = ''
     try {
-        $full = Resolve-SzaFileDoExistsTarget $Path
+        $full = if ($DotNet) { Resolve-SzaFileDoDotNetTarget -Path $Path -PathType $PathType } else { Resolve-SzaFileDoExistsTarget $Path }
         if ($null -eq $full) {
             $reason = 'native-path'
         } elseif ((Test-SzaFileDoCliOperation 'exists') -and (-not $Resolve -or (Test-SzaFileDoCliOption -Operation 'exists' -Option '--resolve'))) {
-            $argsList = @('exists', $full)
-            if ($Resolve) { $argsList += '--resolve' }
-            $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat
+            $res = $null
+            if (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpExists') {
+                $res = Invoke-SzaFileDoMcpExists -Paths @($full) -Resolve:$Resolve
+                if ($null -ne $res) { $reason = 'mcp' }
+            }
+            if ($null -eq $res) {
+                $argsList = @('exists', $full)
+                if ($Resolve) { $argsList += '--resolve' }
+                $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat
+            }
             if ($res.Available -and $res.Json -and $res.Json.PSObject.Properties['data'] -and $res.Json.data -and $res.Json.data.PSObject.Properties['paths']) {
                 $answer = ConvertFrom-SzaFileDoExistsEntry -Entry (@($res.Json.data.paths) | Select-Object -First 1) -PathType $PathType
                 if ($null -ne $answer) {
@@ -3793,7 +4058,7 @@ function Test-SzaFileDoPath {
         } else {
             $reason = if (Test-SzaFileDoCliOperation 'exists') { 'option-missing' } else { Get-SzaFileDoFallbackReason 'op-missing' }
         }
-        return Test-SzaFileDoNativePath -Path $Path -PathType $PathType
+        return Test-SzaFileDoNativePath -Path $Path -PathType $PathType -DotNet:$DotNet
     } finally {
         $sw.Stop()
         Write-SzaFileDoStatRecord -Step 'exists' -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation 'exists'
@@ -3847,14 +4112,22 @@ function Test-SzaFileDoPaths {
                 $names = [string[]]$targets.GetRange($start, $end - $start).ToArray()
                 $listFile = ''
                 try {
-                    if ($useList) {
-                        $listFile = [IO.Path]::GetTempFileName()
-                        [IO.File]::WriteAllLines($listFile, $names, [Text.UTF8Encoding]::new($false))
-                        $argsList = [string[]]@('exists', '--items-from', $listFile)
-                    } else {
-                        $argsList = [string[]](@('exists') + $names)
+                    $res = $null
+                    # A list too long for one command line stays on the one-shot --items-from form.
+                    if (-not $useList -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpExists')) {
+                        $res = Invoke-SzaFileDoMcpExists -Paths $names
+                        if ($null -ne $res) { $reason = 'mcp' }
                     }
-                    $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat
+                    if ($null -eq $res) {
+                        if ($useList) {
+                            $listFile = [IO.Path]::GetTempFileName()
+                            [IO.File]::WriteAllLines($listFile, $names, [Text.UTF8Encoding]::new($false))
+                            $argsList = [string[]]@('exists', '--items-from', $listFile)
+                        } else {
+                            $argsList = [string[]](@('exists') + $names)
+                        }
+                        $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat
+                    }
                     $entries = @()
                     if ($res.Json -and $res.Json.PSObject.Properties['data'] -and $res.Json.data -and $res.Json.data.PSObject.Properties['paths']) {
                         $entries = @($res.Json.data.paths)
@@ -3897,8 +4170,10 @@ function Stop-SzaFileDoProcess {
     .DESCRIPTION
         FileDO requires `--name` or `--started` alongside `--pid` to guard against PID reuse. When only
         -ProcessId is supplied, the image name is looked up first; an already-gone process returns
-        `AlreadyGone = $true` with `ExitCode = 11`. Exit 12 (protected or another user) is never
-        bypassed via native kill.
+        `AlreadyGone = $true` with `ExitCode = 11`. Any answer from FileDO (including exit 12 refusals
+        with status `refused` / reason `name-mismatch` or `start-time-mismatch`, and legacy exit 1
+        refusals or identity mismatches) is never bypassed via native kill. When FileDO is unavailable,
+        the native path verifies `-Name` and/or `-Started` before stopping the process.
     #>
     [CmdletBinding()]
     param(
@@ -3930,7 +4205,7 @@ function Stop-SzaFileDoProcess {
         }
         $canWait = ([string]::IsNullOrWhiteSpace($Wait) -or (Test-SzaFileDoCliOption -Operation 'process stop' -Option '--wait'))
         if ((Test-SzaFileDoCliOperation 'process stop') -and $canWait) {
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('process')
             [void]$argsList.Add('stop')
             if ($ProcessId -gt 0) {
@@ -3958,8 +4233,10 @@ function Stop-SzaFileDoProcess {
                 $exitCode = $res.ExitCode
                 $data = if ($res.Json -and $res.Json.PSObject.Properties['data']) { $res.Json.data } else { $null }
                 $hasRefusedRows = ($null -ne $data -and $data.PSObject.Properties['refused'] -and @($data.refused).Count -gt 0)
+                $statusText = if ($res.Json -and $res.Json.PSObject.Properties['status']) { [string]$res.Json.status } else { '' }
+                $reasonText = if ($res.Json -and $res.Json.PSObject.Properties['reason']) { [string]$res.Json.reason } else { '' }
                 $msgText = if ($res.Json -and $res.Json.PSObject.Properties['message']) { [string]$res.Json.message } else { '' }
-                $isRefused = ($res.ExitCode -eq 12) -or ($res.ExitCode -eq 1 -and ($hasRefusedRows -or $msgText -match 'identity mismatch|refused'))
+                $isRefused = ($res.ExitCode -eq 12) -or ($res.ExitCode -eq 1 -and ($hasRefusedRows -or $statusText -ieq 'refused' -or $reasonText -match 'mismatch|refused' -or $msgText -match 'identity mismatch|refused'))
                 return [pscustomobject]@{
                     Ok          = ($res.ExitCode -eq 0 -or $res.ExitCode -eq 11)
                     AlreadyGone = ($res.ExitCode -eq 11)
@@ -3978,8 +4255,32 @@ function Stop-SzaFileDoProcess {
                 return [pscustomobject]@{ Ok = $true; AlreadyGone = $true; Refused = $false; ExitCode = 11; Data = $null }
             }
             if ($shortName -and ($proc.ProcessName -ine $shortName)) {
-                $exitCode = 11
-                return [pscustomobject]@{ Ok = $true; AlreadyGone = $true; Refused = $false; ExitCode = 11; Data = $null }
+                $exitCode = 12
+                $reason = 'name-mismatch'
+                return [pscustomobject]@{ Ok = $false; AlreadyGone = $false; Refused = $true; ExitCode = 12; Data = [pscustomobject]@{ reason = 'name-mismatch' } }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($Started)) {
+                $expectedStart = [DateTimeOffset]::MinValue
+                $actualStartUtc = $null
+                $parsedOk = [DateTimeOffset]::TryParse($Started, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$expectedStart)
+                if ($parsedOk) {
+                    try { $actualStartUtc = $proc.StartTime.ToUniversalTime() } catch { $actualStartUtc = $null }
+                }
+                $startMismatch = $true
+                if ($parsedOk -and $null -ne $actualStartUtc) {
+                    $expTicks = $expectedStart.UtcDateTime.Ticks
+                    $actTicks = $actualStartUtc.Ticks
+                    if (($expTicks % 10000000L) -eq 0L) {
+                        $startMismatch = (($actTicks - ($actTicks % 10000000L)) -ne $expTicks)
+                    } else {
+                        $startMismatch = ([Math]::Abs($actTicks - $expTicks) -gt 10000L)
+                    }
+                }
+                if ($startMismatch) {
+                    $exitCode = 12
+                    $reason = 'start-time-mismatch'
+                    return [pscustomobject]@{ Ok = $false; AlreadyGone = $false; Refused = $true; ExitCode = 12; Data = [pscustomobject]@{ reason = 'start-time-mismatch' } }
+                }
             }
             if ($DryRun) {
                 $exitCode = 0
@@ -4067,7 +4368,7 @@ function Add-SzaFileDoZipEntries {
         $canReplace = (-not $Replace -or (Test-SzaFileDoCliOption -Operation 'archive add' -Option '--replace'))
         if ($hasOp -and $canCreate -and $canRename -and $canReplace) {
             $way = 'filedo'
-            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList = [System.Collections.Generic.List[string]]::new()
             [void]$argsList.Add('archive')
             [void]$argsList.Add('add')
             [void]$argsList.Add($arcFull)
@@ -4137,7 +4438,7 @@ function New-SzaFileDoZipFromMap {
         if ($Replace -and [IO.File]::Exists($dstFull)) {
             Remove-SzaFileDoItem -Path $dstFull -Permanent -NoUndo
         }
-        $pairs = New-Object System.Collections.Generic.List[object]
+        $pairs = [System.Collections.Generic.List[object]]::new()
         $hasUnsafeDelim = $false
         foreach ($entryKey in $Entries.Keys) {
             $entryNorm = ([string]$entryKey) -replace '\\', '/'
@@ -4207,7 +4508,7 @@ function Get-SzaFileDoVms {
             if ($res.Available -and $res.Ok -and $res.Json -and $res.Json.data -and $res.Json.data.PSObject.Properties['guests']) {
                 $way = 'filedo'
                 $exitCode = $res.ExitCode
-                $out = New-Object System.Collections.Generic.List[object]
+                $out = [System.Collections.Generic.List[object]]::new()
                 foreach ($g in @($res.Json.data.guests)) {
                     if ($null -eq $g) { continue }
                     $gp = $g.PSObject.Properties
@@ -4231,7 +4532,7 @@ function Get-SzaFileDoVms {
         } else {
             $reason = Get-SzaFileDoFallbackReason 'op-missing'
         }
-        $out = New-Object System.Collections.Generic.List[object]
+        $out = [System.Collections.Generic.List[object]]::new()
         try {
             $vmArgs = @{}
             if (-not [string]::IsNullOrWhiteSpace($Name)) { $vmArgs['Name'] = $Name }
@@ -4257,9 +4558,8 @@ function Get-SzaFileDoVms {
     }
 }
 
-if (-not (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpReadText')) {
-    $szaFileDoMcpPath = Join-Path $PSScriptRoot 'filedo-mcp.ps1'
-    if ([IO.File]::Exists($szaFileDoMcpPath)) {
-        . $szaFileDoMcpPath
-    }
+# Loaded without asking whether it is there already: a cold Test-Path costs as much as the file.
+$szaFileDoMcpPath = "$PSScriptRoot\filedo-mcp.ps1"
+if ([IO.File]::Exists($szaFileDoMcpPath)) {
+    . $szaFileDoMcpPath
 }

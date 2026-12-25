@@ -210,7 +210,7 @@ try {
 
     if (-not $CanonRoot) {
         $CanonRoot = Split-Path $PSScriptRoot -Parent
-        if (-not (Test-Path -LiteralPath (Join-Path $CanonRoot 'rules'))) {
+        if (-not (Test-SzaFileDoPath -Path (Join-Path $CanonRoot 'rules'))) {
             $toolsDirTargets = @(Get-ComplianceLinkTarget -Path $PSScriptRoot)
             if ($toolsDirTargets.Count -gt 0 -and $toolsDirTargets[0]) {
                 $CanonRoot = Split-Path $toolsDirTargets[0] -Parent
@@ -218,7 +218,7 @@ try {
         }
     }
     $rulesDir = Join-Path $CanonRoot 'rules'
-    if (-not (Test-Path -LiteralPath $rulesDir)) { throw "canon rules/ not found under '$CanonRoot'" }
+    if (-not (Test-SzaFileDoPath -Path $rulesDir)) { throw "canon rules/ not found under '$CanonRoot'" }
 
     # The core digest covers the RULE DOCS ONLY. README.md, the contrib records and templates are
     # excluded on purpose: a change to one project's own record must never mark every repo stale.
@@ -226,7 +226,7 @@ try {
     . (Join-Path $PSScriptRoot 'lib/canon-digest.ps1')
 
     $canonVersionFile = Join-Path $CanonRoot 'CANON_VERSION'
-    $canonVersion = if (Test-Path -LiteralPath $canonVersionFile) {
+    $canonVersion = if (Test-SzaFileDoPath -Path $canonVersionFile) {
         (Get-SzaFileDoText -Path $canonVersionFile -PreserveEol).Trim()
     } else { 'unknown' }
     $canonDigest = Get-SzaCanonCoreDigest $rulesDir
@@ -248,7 +248,7 @@ try {
         $RepoRoot = if ($LASTEXITCODE -eq 0 -and $top) { $top.Trim() } else { (Get-Location).Path }
     }
     $RepoRoot = Resolve-SzaFileDoRealPath -Path $RepoRoot
-    if (-not (Test-Path -LiteralPath $RepoRoot)) { throw "repo root '$RepoRoot' does not exist" }
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot)) { throw "repo root '$RepoRoot' does not exist" }
 
     $findings = New-Object System.Collections.Generic.List[object]
     $script:Exemptions = @()
@@ -292,14 +292,14 @@ try {
     }
 
     function Join-RepoPath { param([string]$Relative) Join-Path $RepoRoot $Relative }
-    function Test-RepoPath { param([string]$Relative) Test-Path -LiteralPath (Join-RepoPath $Relative) }
+    function Test-RepoPath { param([string]$Relative) (Test-SzaFileDoPath -Path (Join-RepoPath $Relative)) }
 
     # Tracked files, when -RepoRoot is itself a git repository root. A plain directory nested
     # inside another repository (a new folder before git init, or a gitignored temp folder) is NOT
     # judged through the enclosing index: rev-parse --show-toplevel names that enclosing root, which
     # never equals the resolved -RepoRoot. Everything git-scoped stays skipped off-git, and the run
     # says so in fileSet instead of reporting "tracked" over zero files.
-    $isGit = Test-Path -LiteralPath (Join-Path $RepoRoot '.git')
+    $isGit = (Test-SzaFileDoPath -Path (Join-Path $RepoRoot '.git'))
     if (-not $isGit) {
         $gitTop = & git -C $RepoRoot rev-parse --show-toplevel 2>$null
         if ($LASTEXITCODE -eq 0 -and $gitTop) {
@@ -333,7 +333,7 @@ try {
     $stampPath = Join-RepoPath '.sza-canon.json'
     $stamp = $null
     $stampParsed = $false
-    if (-not (Test-Path -LiteralPath $stampPath)) {
+    if (-not (Test-SzaFileDoPath -Path $stampPath)) {
         Add-Finding -Id 'SZA-CANON01' -Severity 'error' -Path '.sza-canon.json' `
             -Message 'no canon adoption stamp' `
             -Fix 'Run the adopt-canon skill, or copy <canon>/templates/.sza-canon.json and fill it.'
@@ -478,7 +478,7 @@ try {
         # SZA-CANON06 - the contrib record resolves.
         if ($stamp.canon.contribRecord) {
             $rec = Join-Path $rulesDir $stamp.canon.contribRecord
-            if (-not (Test-Path -LiteralPath $rec)) {
+            if (-not (Test-SzaFileDoPath -Path $rec)) {
                 Add-Finding -Id 'SZA-CANON06' -Severity 'warn' -Path '.sza-canon.json' `
                     -Message "contribRecord '$($stamp.canon.contribRecord)' does not resolve under the canon" `
                     -Fix 'Create it from rules/contrib/TEMPLATE.md.'
@@ -490,7 +490,7 @@ try {
     if (Test-Enabled 'SZA-CANON05') {
         $canonDocNames = @(Get-SzaFileDoChildFiles -Path $rulesDir -Filter '*.md' | ForEach-Object { $_.Name })
         $guidesDir = Join-RepoPath 'docs/guides'
-        if (Test-Path -LiteralPath $guidesDir) {
+        if (Test-SzaFileDoPath -Path $guidesDir) {
             foreach ($copy in (Get-SzaFileDoChildFiles -Path $guidesDir -Filter '*.md')) {
                 if ($canonDocNames -notcontains $copy.Name) { continue }
                 # A short pointer stub is neither a mirror nor a copy: a few lines that link to the canon
@@ -794,14 +794,17 @@ try {
         $memCandidates = New-Object System.Collections.Generic.List[string]
         if (Test-RepoPath 'memory/MEMORY.md') { $memCandidates.Add('memory/MEMORY.md') }
         $agentMemDir = Join-RepoPath '.claude/agent-memory'
-        if (Test-Path -LiteralPath $agentMemDir -PathType Container) {
+        if (Test-SzaFileDoPath -Path $agentMemDir -PathType Container) {
             foreach ($m in @(Get-SzaFileDoChildFiles -Path $agentMemDir -Recurse -Filter 'MEMORY.md')) {
                 $memCandidates.Add([IO.Path]::GetRelativePath($RepoRoot, $m.FullName).Replace('\', '/'))
             }
         }
-        foreach ($f in ($memCandidates | Sort-Object -Unique)) {
-            $p = Join-RepoPath $f
-            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+        $memList = @($memCandidates | Sort-Object -Unique)
+        $memFull = @(foreach ($f in $memList) { Join-RepoPath $f })
+        $memIsFile = @(Test-SzaFileDoPaths -Path $memFull -PathType Leaf)
+        for ($mi = 0; $mi -lt $memList.Count; $mi++) {
+            $f = $memList[$mi]; $p = $memFull[$mi]
+            if (-not $memIsFile[$mi]) { continue }
             $memText = Get-SzaFileDoText -Path $p -PreserveEol
             $memLines = Get-ComplianceLineCount $memText
             $memChars = $memText.Length
@@ -833,9 +836,12 @@ try {
     # Local (`./`) and `docker://` references are not action pins and are skipped.
     if ($isGit -and (Test-Enabled 'SZA-CI01')) {
         $firstPartyOwners = @('actions', 'github')
-        foreach ($f in ($tracked | Where-Object { $_ -match '^\.github/workflows/[^/]+\.ya?ml$' })) {
-            $p = Join-RepoPath $f
-            if (-not (Test-Path -LiteralPath $p)) { continue }
+        $wfList = @($tracked | Where-Object { $_ -match '^\.github/workflows/[^/]+\.ya?ml$' })
+        $wfFull = @(foreach ($f in $wfList) { Join-RepoPath $f })
+        $wfExists = @(Test-SzaFileDoPaths -Path $wfFull)
+        for ($wi = 0; $wi -lt $wfList.Count; $wi++) {
+            $f = $wfList[$wi]; $p = $wfFull[$wi]
+            if (-not $wfExists[$wi]) { continue }
             $wfLines = @(Get-SzaFileDoTextLines -Path $p)
             $holdsToken = @($wfLines | Where-Object {
                 $_ -match '^\s*contents:\s*write\b' -or $_ -match '^[^#]*\$\{\{\s*secrets\.(?!GITHUB_TOKEN\b)'
@@ -862,9 +868,12 @@ try {
     # --------------------------------------------------------- group REL
 
     if ($isGit -and (Test-Enabled 'SZA-REL01')) {
-        foreach ($f in ($tracked | Where-Object { $_ -match '^scripts/release/.*\.(ps1|psm1|cmd|bat|sh|py)$' })) {
-            $path = Join-RepoPath $f
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $relScripts = @($tracked | Where-Object { $_ -match '^scripts/release/.*\.(ps1|psm1|cmd|bat|sh|py)$' })
+        $relFull = @(foreach ($f in $relScripts) { Join-RepoPath $f })
+        $relIsFile = @(Test-SzaFileDoPaths -Path $relFull -PathType Leaf)
+        for ($ri = 0; $ri -lt $relScripts.Count; $ri++) {
+            $f = $relScripts[$ri]; $path = $relFull[$ri]
+            if (-not $relIsFile[$ri]) { continue }
             $hit = Find-ComplianceTextMatches -Path $path -Pattern '(?<![\w-])(?:CONIN\$|Read-Host)(?![\w-])' -MaxMatches 1 | Select-Object -First 1
             if ($hit) {
                 Add-Finding -Id 'SZA-REL01' -Severity 'warn' -Path $f -Line $hit.LineNumber `
@@ -896,10 +905,10 @@ try {
             catch { }
         }
         $queueFull = Join-RepoPath $queueRel
-        if (Test-Path -LiteralPath $queueFull -PathType Leaf) {
+        if (Test-SzaFileDoPath -Path $queueFull -PathType Leaf) {
             $highestShipped = 0
             $doneFull = Join-RepoPath $doneRel
-            if (Test-Path -LiteralPath $doneFull -PathType Leaf) {
+            if (Test-SzaFileDoPath -Path $doneFull -PathType Leaf) {
                 foreach ($dl in (Get-SzaFileDoTextLines -Path $doneFull)) {
                     if ($dl -match '^##\s+release\s+(\d+)\b') {
                         $n = [int]$Matches[1]
@@ -907,9 +916,12 @@ try {
                     }
                 }
             }
-            foreach ($jRel in @($journalRelRel, $archiveRelRel)) {
-                $jFull = Join-RepoPath $jRel
-                if (-not (Test-Path -LiteralPath $jFull -PathType Leaf)) { continue }
+            $journals = @(foreach ($jRel in @($journalRelRel, $archiveRelRel)) { Join-RepoPath $jRel })
+            $journalIsFile = @(Test-SzaFileDoPaths -Path $journals -PathType Leaf)
+            for ($ji = 0; $ji -lt $journals.Count; $ji++) {
+                $jFull = $journals[$ji]
+                $jRel = @($journalRelRel, $archiveRelRel)[$ji]
+                if (-not $journalIsFile[$ji]) { continue }
                 foreach ($jl in (Get-SzaFileDoTextLines -Path $jFull)) {
                     if ($jl -notmatch '"shipments"\s*:') { continue }
                     try {
@@ -1059,9 +1071,12 @@ try {
                 # Bounded search: markdown directly under the hook homes, docs/ and the repo root. The
                 # heading is the anchor, not the filename - see the note above.
                 $candidates = New-Object System.Collections.Generic.List[string]
-                foreach ($dir in @('hooks', '.claude/hooks', 'docs', '.')) {
-                    $full = Join-RepoPath $dir
-                    if (-not (Test-Path -LiteralPath $full -PathType Container)) { continue }
+                $homeDirs = @('hooks', '.claude/hooks', 'docs', '.')
+                $homeFull = @(foreach ($dir in $homeDirs) { Join-RepoPath $dir })
+                $homeIsDir = @(Test-SzaFileDoPaths -Path $homeFull -PathType Container)
+                for ($hi = 0; $hi -lt $homeDirs.Count; $hi++) {
+                    $dir = $homeDirs[$hi]; $full = $homeFull[$hi]
+                    if (-not $homeIsDir[$hi]) { continue }
                     foreach ($f in (Get-SzaFileDoChildFiles -Path $full -Filter '*.md')) {
                         $rel = if ($dir -eq '.') { $f.Name } else { "$dir/$($f.Name)" }
                         $candidates.Add($rel)
@@ -1127,7 +1142,7 @@ try {
         switch ("$shape") {
             '1' {
                 $cl = Join-RepoPath 'CHANGELOG.md'
-                if (-not (Test-Path -LiteralPath $cl)) {
+                if (-not (Test-SzaFileDoPath -Path $cl)) {
                     Add-Finding -Id 'SZA-LAY02' -Severity 'error' -Path 'CHANGELOG.md' `
                         -Message 'ledgerShape 1 declared but no root CHANGELOG.md' -Fix 'Add it, or declare another shape.'
                 }
@@ -1157,7 +1172,7 @@ try {
                 }
                 $wf = Join-RepoPath '.github/workflows'
                 $hasAuto = $false
-                if (Test-Path -LiteralPath $wf) {
+                if (Test-SzaFileDoPath -Path $wf) {
                     $hasAuto = @(Get-SzaFileDoChildFiles -Path $wf -Filter '*.yml' |
                         Where-Object { (Get-SzaFileDoText -Path $_.FullName -PreserveEol) -match 'generate_release_notes' }).Count -gt 0
                 }
@@ -1171,7 +1186,7 @@ try {
     }
 
     $docsDir = Join-RepoPath 'docs'
-    if ((Test-Path -LiteralPath $docsDir) -and
+    if ((Test-SzaFileDoPath -Path $docsDir) -and
         (@(Get-SzaFileDoChildFiles -Path $docsDir -Filter '*.md').Count -ge 3) -and
         -not (Test-RepoPath 'docs/README.md')) {
         Add-Finding -Id 'SZA-LAY03' -Severity 'warn' -Path 'docs/README.md' `
@@ -1339,7 +1354,7 @@ try {
             }
         }
         $planPath = Join-RepoPath 'PLAN'
-        if (Test-Path -LiteralPath $planPath -PathType Container) {
+        if (Test-SzaFileDoPath -Path $planPath -PathType Container) {
             foreach ($pd in @(Get-SzaFileDoChildDirectories -Path $planPath -IncludeHidden | ForEach-Object { [IO.DirectoryInfo]::new($_) })) {
                 if ($pd.Name -ceq 'archive' -or ($pd.Name -ieq 'done' -and $pd.Name -cne 'DONE')) {
                     Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "PLAN/$($pd.Name)/" `
@@ -1380,9 +1395,12 @@ try {
             }
         }
         if ($lay07Role -ne 'canon-home') {
-            foreach ($legacyGlue in @('docs/contracts', 'docs/releases', 'releases', 'docs/DOCUMENT_REGISTRY.jsonl', 'DOCUMENT_REGISTRY.jsonl')) {
+            $glueList = @('docs/contracts', 'docs/releases', 'releases', 'docs/DOCUMENT_REGISTRY.jsonl', 'DOCUMENT_REGISTRY.jsonl')
+            $glueIsDir = @(Test-SzaFileDoPaths -Path @(foreach ($g in $glueList) { Join-RepoPath $g }) -PathType Container)
+            for ($gl = 0; $gl -lt $glueList.Count; $gl++) {
+                $legacyGlue = $glueList[$gl]
                 if (Test-RepoPath $legacyGlue) {
-                    $dispPath = if ((Test-Path -LiteralPath (Join-RepoPath $legacyGlue) -PathType Container)) { "$legacyGlue/" } else { $legacyGlue }
+                    $dispPath = if ($glueIsDir[$gl]) { "$legacyGlue/" } else { $legacyGlue }
                     Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path $dispPath `
                         -Message "legacy portfolio glue '$dispPath' outside dev/ (REPO-LAYOUT 0.13 rule 9)" `
                         -Fix 'Move local portfolio glue under dev/ (dev/contracts/, dev/releases/, dev/DOCUMENT_REGISTRY.jsonl) and update .sza-profile.json.'
@@ -1421,7 +1439,7 @@ try {
     # PowerShell scripts also define. Advisory; skips silently for canon-home, when no forwarders exist,
     # or when <CanonRoot>/tools/harness is absent.
     $prof02HarnessRoot = Join-Path $CanonRoot 'tools/harness'
-    if ($isGit -and $lay07Role -ne 'canon-home' -and (Test-Enabled 'SZA-PROF02') -and (Test-Path -LiteralPath $prof02HarnessRoot -PathType Container)) {
+    if ($isGit -and $lay07Role -ne 'canon-home' -and (Test-Enabled 'SZA-PROF02') -and (Test-SzaFileDoPath -Path $prof02HarnessRoot -PathType Container)) {
         . (Join-Path $PSScriptRoot 'lib/forwarder-collisions.ps1')
         $fwdCollisions = @(Get-SzaForwarderFunctionCollisions -RepoRoot $RepoRoot -TrackedFiles $tracked -HarnessRoot $prof02HarnessRoot)
         foreach ($col in $fwdCollisions) {
@@ -1499,9 +1517,12 @@ try {
     $contractDocItems = @()
     if ((Test-Enabled 'SZA-CTR01') -or (Test-Enabled 'SZA-CTR03')) {
         $seenCtrRel = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($cr in $contractRoots) {
-            $crFull = Join-RepoPath $cr
-            if (-not (Test-Path -LiteralPath $crFull -PathType Container)) { continue }
+        $crList = @($contractRoots)
+        $crPaths = @(foreach ($cr in $crList) { Join-RepoPath $cr })
+        $crIsDir = @(Test-SzaFileDoPaths -Path $crPaths -PathType Container)
+        for ($ci = 0; $ci -lt $crList.Count; $ci++) {
+            $cr = $crList[$ci]; $crFull = $crPaths[$ci]
+            if (-not $crIsDir[$ci]) { continue }
             foreach ($doc in @(Get-SzaFileDoChildFiles -Path $crFull -Filter '*.md')) {
                 $relPath = "$cr/$($doc.Name)"
                 if ($seenCtrRel.Add($relPath)) {
@@ -1558,7 +1579,7 @@ try {
     }
     $commandDocs = Join-RepoPath 'docs'
     $commandManifests = @()
-    if (Test-Path -LiteralPath $commandDocs -PathType Container) {
+    if (Test-SzaFileDoPath -Path $commandDocs -PathType Container) {
         $commandManifests = @(Get-SzaFileDoChildFiles -Path $commandDocs | Where-Object {
             $_.Name -cmatch '^cli-commands(\.[a-z][a-z0-9-]*)?\.json$' -and
                 (-not $isGit -or $tracked -contains "docs/$($_.Name)") -and
@@ -1616,7 +1637,7 @@ try {
 
         $gi = Join-RepoPath '.gitignore'
         if (Test-Enabled 'SZA-SEC02') {
-        if (Test-Path -LiteralPath $gi) {
+        if (Test-SzaFileDoPath -Path $gi) {
             $giText = Get-SzaFileDoText -Path $gi -PreserveEol
             $missing = @('*.pfx', '*.snk', '*.jks', '*.keystore', '.env', 'token', 'secret') |
                 Where-Object { $giText -notmatch [regex]::Escape($_) }
@@ -1671,12 +1692,13 @@ try {
         $vendorAllow = $vendorDefault + $(if ($stamp -and $stamp.vendorAllow) { @($stamp.vendorAllow) } else { @() })
         $binRe = '\.(exe|dll|msi|msix|appx|aab|apk|zip|7z)$'
         $sec03Hits = New-Object System.Collections.Generic.List[string]
+        $giExists = Test-SzaFileDoPath -Path $gi
         foreach ($f in ($tracked | Where-Object { $_ -match $binRe })) {
             $exempt = $false
             foreach ($allow in $vendorAllow) { if ($f -like $allow -or $f -like "*/$allow") { $exempt = $true; break } }
             if ($exempt) { continue }
             $hasWhy = $false
-            if (Test-Path -LiteralPath $gi) {
+            if ($giExists) {
                 $giLines = @(Get-SzaFileDoTextLines -Path $gi)
                 for ($i = 0; $i -lt $giLines.Count; $i++) {
                     if ($giLines[$i] -match '^!' ) {
@@ -1723,9 +1745,12 @@ try {
         # constant, and flagging it teaches the owner to ignore this check.
         $vendorPathRe = '(^|/)(node_modules|packages|vendor|third_party|Pods|\.nuget)/'
         $textExt = '\.(md|ps1|yml|yaml|json|cs|vb|go|kt|bat|js|ts|html)$'
-        foreach ($f in ($tracked | Where-Object { $_ -match $textExt -and $_ -notmatch $vendorPathRe })) {
-            $p = Join-RepoPath $f
-            if (-not (Test-Path -LiteralPath $p)) { continue }
+        $scanList = @($tracked | Where-Object { $_ -match $textExt -and $_ -notmatch $vendorPathRe })
+        $scanFull = @(foreach ($f in $scanList) { Join-RepoPath $f })
+        $scanExists = @(Test-SzaFileDoPaths -Path $scanFull)
+        for ($si = 0; $si -lt $scanList.Count; $si++) {
+            $f = $scanList[$si]; $p = $scanFull[$si]
+            if (-not $scanExists[$si]) { continue }
             $content = Get-ComplianceTextOrEmpty -Path $p
             if (-not $content) { continue }
             foreach ($re in $credRes) {
@@ -1892,10 +1917,12 @@ try {
         }
 
         # Pairs a repo maintains byte-identical by hand, declared in the stamp so the gate can enforce it.
-        foreach ($pair in @($stamp.byteIdenticalPairs | Where-Object { $_ })) {
-            if (@($pair).Count -ne 2) { continue }
+        $pairs = @($stamp.byteIdenticalPairs | Where-Object { $_ -and @($_).Count -eq 2 })
+        $pairExists = @(Test-SzaFileDoPaths -Path @(foreach ($pair in $pairs) { Join-RepoPath $pair[0]; Join-RepoPath $pair[1] }))
+        for ($pi2 = 0; $pi2 -lt $pairs.Count; $pi2++) {
+            $pair = $pairs[$pi2]
             $a = Join-RepoPath $pair[0]; $b = Join-RepoPath $pair[1]
-            if (-not (Test-Path -LiteralPath $a) -or -not (Test-Path -LiteralPath $b)) {
+            if (-not $pairExists[2 * $pi2] -or -not $pairExists[2 * $pi2 + 1]) {
                 Add-Finding -Id 'SZA-LAY06' -Severity 'error' -Path $pair[0] -Message "declared byte-identical pair is missing a file" -Fix 'Fix the stamp or restore the file.'
                 continue
             }
@@ -1918,9 +1945,12 @@ try {
         # or vendored files. Planning trees, dev logs and agent/skill definitions are specs, so they are
         # out of scope here; including them buries the real hits under internal churn.
         $skipRe = '(^|/)(PLAN/|tasks/|docs/specifications/|specs?/|DEV/|dev-notes/|\.claude/|\.agents/|\.github/prompts/|temp/|tmp/|node_modules|packages/|vendor/|third_party/)|THIRD.?PARTY'
-        foreach ($f in ($tracked | Where-Object { $_ -match '\.md$' -and $_ -notmatch $skipRe })) {
-            $p = Join-RepoPath $f
-            if (-not (Test-Path -LiteralPath $p)) { continue }
+        $mdList = @($tracked | Where-Object { $_ -match '\.md$' -and $_ -notmatch $skipRe })
+        $mdFull = @(foreach ($f in $mdList) { Join-RepoPath $f })
+        $mdExists = @(Test-SzaFileDoPaths -Path $mdFull)
+        for ($di = 0; $di -lt $mdList.Count; $di++) {
+            $f = $mdList[$di]; $p = $mdFull[$di]
+            if (-not $mdExists[$di]) { continue }
             # A mirror renders from the canon and a render target renders from its own source; in both
             # cases the defect belongs to the source, and reporting the copy sends the fix to the file
             # that gets overwritten.

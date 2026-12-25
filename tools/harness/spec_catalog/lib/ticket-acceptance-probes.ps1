@@ -109,7 +109,10 @@ function Get-TimberProbeTemplates {
     $extensions = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { ([string]$_).ToLowerInvariant() })
     $results = [System.Collections.Generic.List[object]]::new()
 
-    foreach ($root in $SourceRoots | Where-Object { Test-Path -LiteralPath $_ }) {
+    $rootFlags = if ($SourceRoots.Count -gt 0) { @(Test-SzaFileDoPaths -Path $SourceRoots) } else { @() }
+    for ($ri = 0; $ri -lt $SourceRoots.Count; $ri++) {
+        if (-not $rootFlags[$ri]) { continue }
+        $root = $SourceRoots[$ri]
         $files = @(Get-SzaFileDoChildFiles -Path $root -Recurse |
             Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
             Where-Object { $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin)[\\/]' })
@@ -145,7 +148,7 @@ function Get-TicketAcceptanceProbeContracts {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $CatalogPath)
 
-    if (-not (Test-Path -LiteralPath $CatalogPath)) { throw "Spec catalog not found: $CatalogPath" }
+    if (-not (Test-SzaFileDoPath -Path $CatalogPath)) { throw "Spec catalog not found: $CatalogPath" }
     $contracts = [System.Collections.Generic.List[object]]::new()
     foreach ($line in @(Get-SzaFileDoTextLines -Path $CatalogPath)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }

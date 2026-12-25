@@ -96,7 +96,7 @@ function Find-CandidateModuleDirs {
         [System.Collections.Generic.List[string]]$Result
     )
     $srcPath = Join-Path $Dir 'src'
-    if (Test-Path -LiteralPath $srcPath -PathType Container) {
+    if (Test-SzaFileDoPath -Path $srcPath -PathType Container) {
         $Result.Add($Dir)
         return
     }
@@ -112,7 +112,7 @@ function Get-NonTestSourceSets {
     param([Parameter(Mandatory)][string]$ModuleDir)
     $srcDir = Join-Path $ModuleDir 'src'
     $list = [System.Collections.Generic.List[string]]::new()
-    if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) { return $list }
+    if (-not (Test-SzaFileDoPath -Path $srcDir -PathType Container)) { return $list }
     $dirs = @(Get-SzaFileDoChildDirectories -Path $srcDir -IncludeHidden | Sort-Object {
         $n = [System.IO.Path]::GetFileName($_)
         if ($n -eq 'main') { '0_' + $n } else { '1_' + $n }
@@ -130,9 +130,11 @@ function Resolve-ModuleNamespace {
         [Parameter(Mandatory)][string]$ModuleDir,
         [System.Xml.XmlDocument[]]$ManifestXmls
     )
-    foreach ($gradleName in @('build.gradle.kts', 'build.gradle')) {
-        $gp = Join-Path $ModuleDir $gradleName
-        if (Test-Path -LiteralPath $gp -PathType Leaf) {
+    $gradleFiles = @(foreach ($n in @('build.gradle.kts', 'build.gradle')) { Join-Path $ModuleDir $n })
+    $gradleIsFile = @(Test-SzaFileDoPaths -Path $gradleFiles -PathType Leaf)
+    for ($i = 0; $i -lt $gradleFiles.Count; $i++) {
+        $gp = $gradleFiles[$i]
+        if ($gradleIsFile[$i]) {
             $clean = Remove-CodeComments (Get-SzaFileDoText -Path $gp -PreserveEol)
             $m = [regex]::Match($clean, '\bnamespace\s*(?:=|\s)\s*["'']([^"'']+)["'']')
             if ($m.Success) { return $m.Groups[1].Value.Trim() }
@@ -153,7 +155,7 @@ function Resolve-WearMinSdk {
     )
     $tomlPath = Join-Path $RootDir 'gradle\libs.versions.toml'
     $tomlVersionsText = ''
-    if (Test-Path -LiteralPath $tomlPath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $tomlPath -PathType Leaf) {
         $tomlRaw = Get-SzaFileDoText -Path $tomlPath -PreserveEol
         $vm = [regex]::Match($tomlRaw, '(?ms)^\[versions\]\s*(.*?)(?=^\[|\z)')
         if ($vm.Success) {
@@ -161,9 +163,13 @@ function Resolve-WearMinSdk {
         }
     }
 
-    foreach ($gradleName in @('build.gradle.kts', 'build.gradle')) {
-        $gp = Join-Path $ModuleDir $gradleName
-        if (-not (Test-Path -LiteralPath $gp -PathType Leaf)) { continue }
+    $gradleNames = @('build.gradle.kts', 'build.gradle')
+    $gradleFiles = @(foreach ($n in $gradleNames) { Join-Path $ModuleDir $n })
+    $gradleIsFile = @(Test-SzaFileDoPaths -Path $gradleFiles -PathType Leaf)
+    for ($i = 0; $i -lt $gradleFiles.Count; $i++) {
+        $gradleName = $gradleNames[$i]
+        $gp = $gradleFiles[$i]
+        if (-not $gradleIsFile[$i]) { continue }
         $clean = Remove-CodeComments (Get-SzaFileDoText -Path $gp -PreserveEol)
         $mInt = [regex]::Match($clean, '\bminSdk(?:Version)?\s*(?:=|\()?\s*(\d+)\b')
         if ($mInt.Success) {
@@ -212,9 +218,11 @@ function Find-WearModules {
         $manifestDocs = [System.Collections.Generic.List[object]]::new()
         $hasWatchFeature = $false
 
-        foreach ($ssDir in $sourceSets) {
-            $mp = Join-Path $ssDir 'AndroidManifest.xml'
-            if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { continue }
+        $manifests = @(foreach ($ssDir in $sourceSets) { Join-Path $ssDir 'AndroidManifest.xml' })
+        $manifestIsFile = @(Test-SzaFileDoPaths -Path $manifests -PathType Leaf)
+        for ($mi = 0; $mi -lt $manifests.Count; $mi++) {
+            $mp = $manifests[$mi]
+            if (-not $manifestIsFile[$mi]) { continue }
             try {
                 [xml]$doc = Get-SzaFileDoText -Path $mp -PreserveEol
             }
@@ -354,9 +362,11 @@ function Get-ModuleResources {
     $vApis = [System.Collections.Generic.HashSet[int]]::new()
     [void]$vApis.Add(31)
 
-    foreach ($ssDir in $SourceSets) {
-        $resDir = Join-Path $ssDir 'res'
-        if (-not (Test-Path -LiteralPath $resDir -PathType Container)) { continue }
+    $resDirs = @(foreach ($ssDir in $SourceSets) { Join-Path $ssDir 'res' })
+    $resIsDir = @(Test-SzaFileDoPaths -Path $resDirs -PathType Container)
+    for ($ri = 0; $ri -lt $resDirs.Count; $ri++) {
+        $resDir = $resDirs[$ri]
+        if (-not $resIsDir[$ri]) { continue }
 
         foreach ($sub in @(Get-SzaFileDoChildDirectories -Path $resDir -IncludeHidden)) {
             $folderName = [System.IO.Path]::GetFileName($sub)
@@ -792,22 +802,22 @@ function Find-ActivitySourceFile {
     $simpleName = $parts[-1]
     $pkgRel = if ($parts.Count -gt 1) { ($parts[0..($parts.Count - 2)] -join [IO.Path]::DirectorySeparatorChar) } else { '' }
 
-    foreach ($ssDir in $SourceSets) {
-        foreach ($langDir in @('kotlin', 'java')) {
-            $base = Join-Path $ssDir $langDir
-            if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
+    $bases = @(foreach ($ssDir in $SourceSets) { foreach ($langDir in @('kotlin', 'java')) { Join-Path $ssDir $langDir } })
+    $baseIsDir = @(Test-SzaFileDoPaths -Path $bases -PathType Container)
+    $liveBases = @(for ($i = 0; $i -lt $bases.Count; $i++) { if ($baseIsDir[$i]) { $bases[$i] } })
+    $cands = @(foreach ($base in $liveBases) {
             $dir = if ($pkgRel) { Join-Path $base $pkgRel } else { $base }
-            foreach ($ext in @('.kt', '.java')) {
-                $cand = Join-Path $dir ($simpleName + $ext)
-                if (Test-Path -LiteralPath $cand -PathType Leaf) { return $cand }
-            }
-        }
+            foreach ($ext in @('.kt', '.java')) { Join-Path $dir ($simpleName + $ext) }
+        })
+    $candIsFile = @(Test-SzaFileDoPaths -Path $cands -PathType Leaf)
+    for ($i = 0; $i -lt $cands.Count; $i++) {
+        if ($candIsFile[$i]) { return $cands[$i] }
     }
 
     foreach ($ssDir in $SourceSets) {
         foreach ($langDir in @('kotlin', 'java')) {
             $base = Join-Path $ssDir $langDir
-            if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
+            if ($liveBases -cnotcontains $base) { continue }
             foreach ($f in @(Get-SzaFileDoChildFiles -Path $base -Recurse -IncludeHidden | ForEach-Object FullName)) {
                 if ($f -notmatch '\.(?:kt|java)$') { continue }
                 $txt = Get-SzaFileDoText -Path $f -PreserveEol
@@ -1176,7 +1186,7 @@ try {
         $top = & git rev-parse --show-toplevel 2>$null
         $RepoRoot = if ($LASTEXITCODE -eq 0 -and $top) { $top.Trim() } else { (Get-Location).Path }
     }
-    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
         Write-Error "check-wear-splash: RepoRoot does not exist: $RepoRoot" -ErrorAction Continue
         exit 2
     }

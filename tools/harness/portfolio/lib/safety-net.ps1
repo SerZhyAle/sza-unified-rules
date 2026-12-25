@@ -13,7 +13,7 @@ function Get-PqSafetyNetConfig([string]$Root) {
     if (-not $Root) { $Root = Get-PqRoot }
     $config = @{}
     $path = Join-Path $Root 'safety-net.json'
-    if ([IO.File]::Exists($path)) {
+    if (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet) {
         try { $config = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
         catch { $config = @{ error = "$path is not JSON" } }
     }
@@ -66,18 +66,23 @@ function New-SzaTreeSnapshot {
     }
     $index = $null
     try {
-        if (-not [IO.Directory]::Exists($RepoRoot)) { return & $done 'skipped' $null 'folder is missing' }
+        if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container -DotNet)) { return & $done 'skipped' $null 'folder is missing' }
         $dir = Invoke-SzaSnapshotGit $RepoRoot @('rev-parse', '--absolute-git-dir')
         if ($dir.code -ne 0) { return & $done 'skipped' $null 'not a git repository' }
         $index = Join-Path ([IO.Path]::GetTempPath()) "sza-snapshot-$PID-$([guid]::NewGuid().ToString('N')).index"
         $real = Join-Path $dir.out 'index'
-        if ([IO.File]::Exists($real)) { Copy-SzaFileDoItem -Source $real -Destination $index -Replace -Permanent }
+        if (Test-SzaFileDoPath -Path $real -PathType Leaf -DotNet) { Copy-SzaFileDoItem -Source $real -Destination $index -Replace -Permanent }
 
         # A file another process holds is left out of this snapshot; the others are still taken.
         $null = Invoke-SzaSnapshotGit $RepoRoot @('add', '-A', '--ignore-errors') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
-        foreach ($extra in @($ForceInclude)) {
-            if ($extra -and (Test-Path -LiteralPath (Join-Path $RepoRoot $extra))) {
-                $null = Invoke-SzaSnapshotGit $RepoRoot @('add', '-f', '-A', '--ignore-errors', '--', $extra) -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+        $extraNames = @($ForceInclude | Where-Object { $_ })
+        if ($extraNames.Count -gt 0) {
+            $extraPaths = @($extraNames | ForEach-Object { Join-Path $RepoRoot $_ })
+            $extraExists = @(Test-SzaFileDoPaths -Path $extraPaths)
+            for ($i = 0; $i -lt $extraNames.Count; $i++) {
+                if ($extraExists[$i]) {
+                    $null = Invoke-SzaSnapshotGit $RepoRoot @('add', '-f', '-A', '--ignore-errors', '--', $extraNames[$i]) -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+                }
             }
         }
         $tree = Invoke-SzaSnapshotGit $RepoRoot @('write-tree') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
@@ -136,7 +141,7 @@ function Get-PqSafetyNetSeen([string]$Root) {
     if (-not $Root) { $Root = Get-PqRoot }
     $path = Join-Path $Root 'safety-net-seen.json'
     $seen = @{}
-    if ([IO.File]::Exists($path)) {
+    if (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet) {
         try { $seen = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { $seen = @{} }
     }
     return $seen
@@ -174,13 +179,13 @@ function Get-PqSafetyNetLines {
     $max = [double]$config['maxAgeDays']
     $backupDir = [string]$config['backupDir']
     if (-not $backupDir) { 'NOTE safety-net - no backupDir in safety-net.json; whole backups are not checked' }
-    elseif (-not [IO.Directory]::Exists($backupDir)) { "WARN safety-net backup - $backupDir does not exist"; $backupDir = '' }
+    elseif (-not (Test-SzaFileDoPath -Path $backupDir -PathType Container -DotNet)) { "WARN safety-net backup - $backupDir does not exist"; $backupDir = '' }
     $seen = Get-PqSafetyNetSeen $Root
     $age = { param([datetime]$t) '{0:0.0} days old ({1:yyyy-MM-dd HH:mm})' -f ($Now - $t).TotalDays, $t }
 
     foreach ($repo in Get-PqSafetyNetRepos $Registry $config) {
-        if (-not [IO.Directory]::Exists($repo.path)) { continue }
-        if ([IO.Directory]::Exists((Join-Path $repo.path '.git'))) {
+        if (-not [IO.Directory]::Exists($repo.path)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        if ([IO.Directory]::Exists((Join-Path $repo.path '.git'))) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $snap = Get-SzaSnapshotNewest $repo.path
             if ($null -eq $snap) { "WARN $($repo.key) snapshot - none" }
             else {

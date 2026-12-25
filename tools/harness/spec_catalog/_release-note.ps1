@@ -108,11 +108,14 @@ function Get-ReleaseNoteChangedFiles {
     $files = [Collections.Generic.List[string]]::new()
 
     $dir = Join-Path (Get-SzaPath 'tempDir') $Id
-    if (Test-Path -LiteralPath $dir -PathType Container) {
+    if (Test-SzaFileDoPath -Path $dir -PathType Container) {
         $fromPass = $false
-        foreach ($pass in @(Get-SzaFileDoChildDirectories -Path $dir -Filter 'pass-*')) {
-            $result = Join-Path $pass 'result.json'
-            if (-not (Test-Path -LiteralPath $result -PathType Leaf)) { continue }
+        $passDirs = @(Get-SzaFileDoChildDirectories -Path $dir -Filter 'pass-*')
+        $resultPaths = [string[]]@($passDirs | ForEach-Object { Join-Path $_ 'result.json' })
+        $resultExists = if ($resultPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $resultPaths -PathType Leaf) } else { @() }
+        for ($pi = 0; $pi -lt $resultPaths.Count; $pi++) {
+            if (-not $resultExists[$pi]) { continue }
+            $result = $resultPaths[$pi]
             try { $json = Get-SzaFileDoText -Path $result | ConvertFrom-Json } catch { continue }
             if (-not $json -or -not $json.PSObject.Properties['files']) { continue }
             foreach ($f in @($json.files)) {
@@ -128,6 +131,7 @@ function Get-ReleaseNoteChangedFiles {
     $skipSubheading = $false
     $pathPattern = '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?'
     $negTerms = '(?:unchanged|untouched|sibling(?:\s+record)?|not\s+(?:edited|changed|modified|touched)|no\s+changes?\s+(?:to|in))'
+    $candidateRels = [Collections.Generic.List[string]]::new()
     foreach ($item in $section) {
         $text = [string]$item.Text
         if ($text -match '^###+\s+(.*)$') {
@@ -149,9 +153,19 @@ function Get-ReleaseNoteChangedFiles {
         if ($scanText -match "\b(?i)$negTerms\b" -and $scanText -notmatch '\b(?i)(?:changed|edited|modified|updated|affected|added|removed|fixed)\b') { continue }
         foreach ($m in [regex]::Matches($scanText, $pathPattern)) {
             $rel = ConvertTo-ReleaseNoteRelativePath -Path $m.Groups[1].Value -Root $Root
-            if ($rel -and (Test-Path -LiteralPath (Join-Path $Root $rel) -PathType Leaf)) {
-                $files.Add($rel); $fromAudit = $true
-            }
+            if ($rel) { $candidateRels.Add($rel) }
+        }
+    }
+    if ($candidateRels.Count -gt 0) {
+        $uniqueCandidates = [string[]]@($candidateRels | Select-Object -Unique)
+        $absCandidates = [string[]]@($uniqueCandidates | ForEach-Object { Join-Path $Root $_ })
+        $candidateFlags = @(Test-SzaFileDoPaths -Path $absCandidates -PathType Leaf)
+        $existsSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        for ($ci = 0; $ci -lt $uniqueCandidates.Count; $ci++) {
+            if ($candidateFlags[$ci]) { [void]$existsSet.Add($uniqueCandidates[$ci]) }
+        }
+        foreach ($rel in $candidateRels) {
+            if ($existsSet.Contains($rel)) { $files.Add($rel); $fromAudit = $true }
         }
     }
     if ($fromAudit) { $sources.Add('audit file references') }

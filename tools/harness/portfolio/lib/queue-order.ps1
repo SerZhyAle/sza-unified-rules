@@ -427,7 +427,7 @@ function Sort-PqQueueByDependency {
 
 function Invoke-PqDependencyArrange {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Registry, [switch]$Log)
-    if (-not [IO.File]::Exists($Path)) { return @{ ok = $false; changed = $false; moved = 0; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; moved = 0; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
     $q = Read-PqQueueFile -Path $Path
     $keys = [string[]]@(@($q.rows) | Where-Object { $_.kind -ceq 'ticket' } | ForEach-Object { "$($_.repo):$($_.id)" })
     $deps = Get-PqQueueDependencies -Registry $Registry -Keys $keys

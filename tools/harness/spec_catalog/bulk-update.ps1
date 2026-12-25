@@ -40,7 +40,7 @@ Repair-PendingOverviewRefresh
 
 if ($PSCmdlet.ParameterSetName -in @('BatchFile', 'BatchJson')) {
     $batchRaw = if ($PSCmdlet.ParameterSetName -eq 'BatchFile') {
-        if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $BatchFile -PathType Leaf)) {
             Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 2
             Write-Error "Batch file '$BatchFile' does not exist." -ErrorAction Continue
             exit 2
@@ -179,7 +179,7 @@ if ($PSCmdlet.ParameterSetName -in @('BatchFile', 'BatchJson')) {
         $oldRecords = @{}
         $oldArchiveRecords = @{}
         $checkerPath = Join-Path $PSScriptRoot 'check-owner-inputs.ps1'
-        $hasOwnerChecker = Test-Path -LiteralPath $checkerPath
+        $hasOwnerChecker = (Test-SzaFileDoPath -Path $checkerPath)
         $fixedKeys = @('id','name','status','priority','tier','file','created','updated')
         $pendingUpdates = New-Object System.Collections.Generic.List[object]
 
@@ -358,7 +358,7 @@ if ($PSCmdlet.ParameterSetName -in @('BatchFile', 'BatchJson')) {
                 Set-StrictMode -Off
                 if (-not (Test-SzaFunction New-AgentChatMessage)) {
                     $lockLib = Get-SzaHarnessScript 'locks/agent-lock.ps1'
-                    if (Test-Path -LiteralPath $lockLib) { . $lockLib }
+                    if (Test-SzaFileDoPath -Path $lockLib) { . $lockLib }
                 }
                 if (Test-SzaFunction New-AgentChatMessage) {
                     foreach ($cn in $chatNotes) {

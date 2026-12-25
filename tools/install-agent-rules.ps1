@@ -45,7 +45,7 @@ if ([string]::IsNullOrWhiteSpace($HomeDir)) {
     Write-Error 'install-agent-rules: -HomeDir is empty - cannot verify' -ErrorAction Continue
     exit 2
 }
-if (-not (Test-Path -LiteralPath $TemplatePath -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $TemplatePath -PathType Leaf)) {
     Write-Error "install-agent-rules: template not found at '$TemplatePath' - cannot verify" -ErrorAction Continue
     exit 2
 }
@@ -105,7 +105,7 @@ $updatedCount = 0
 
 foreach ($t in ($Targets | Select-Object -Unique)) {
     $filePath = $targetPath[$t]
-    if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $filePath -PathType Leaf)) {
         $newText = "# Global agent rules`n`n$canonical`n"
         if ($Check) {
             Write-Host ("DRIFT   {0,-14} {1} (missing file)" -f $t, $filePath)
@@ -118,7 +118,7 @@ foreach ($t in ($Targets | Select-Object -Unique)) {
         else {
             try {
                 $parent = Split-Path -Parent $filePath
-                if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+                if ($parent -and -not (Test-SzaFileDoPath -Path $parent -PathType Container)) {
                     New-SzaFileDoDirectory -Path $parent -Permanent
                 }
                 Set-SzaFileDoText -Path $filePath -Content $newText -Replace

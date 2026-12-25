@@ -106,14 +106,16 @@ try {
     # S2402: the source trees and the file types are the project's (probes.sourceRoots and
     # probes.sourceExtensions in the profile). Roots that do not exist are skipped, not errors.
     $scanRootsRel = @((Get-SzaProfileValue 'probes.sourceRoots') | ForEach-Object { [string]$_ })
-    $scanRoots = @($scanRootsRel | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    $scanRootAbs = [string[]]@($scanRootsRel | ForEach-Object { Join-Path $root $_ })
+    $scanRootExists = if ($scanRootAbs.Count -gt 0) { @(Test-SzaFileDoPaths -Path $scanRootAbs) } else { @() }
+    $scanRoots = @(for ($ri = 0; $ri -lt $scanRootsRel.Count; $ri++) { if ($scanRootExists[$ri]) { $scanRootAbs[$ri] } })
     $scanIncludes = @((Get-SzaProfileValue 'probes.sourceExtensions') | ForEach-Object { '*' + [string]$_ })
     $markers = @()
 
     # Use ripgrep when it is on PATH (much faster on Windows); otherwise walk the tree in-process.
     $rgExe = Get-Command rg -ErrorAction SilentlyContinue
     if ($scanRoots.Count -gt 0 -and $rgExe) {
-        $rgRoots = @($scanRootsRel | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) })
+        $rgRoots = @(for ($ri = 0; $ri -lt $scanRootsRel.Count; $ri++) { if ($scanRootExists[$ri]) { $scanRootsRel[$ri] } })
         $rgOut = & rg --no-heading --line-number --color=never $markerRegex @rgRoots 2>$null
         if ($rgOut) {
             $markers = @($rgOut | ForEach-Object {

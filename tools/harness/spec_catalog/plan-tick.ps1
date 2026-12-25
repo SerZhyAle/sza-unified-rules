@@ -240,7 +240,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
     if ($Target -eq 'Index') {
         if ($planFolder) {
             $indexCandidate = Join-Path $planFolder.FullName 'INDEX.md'
-            if (Test-Path -LiteralPath $indexCandidate) {
+            if (Test-SzaFileDoPath -Path $indexCandidate) {
                 $indexBody = Get-SzaFileDoTextLines -Path $indexCandidate
                 $boxSurface = [PSCustomObject]@{
                     Path  = $indexCandidate
@@ -481,7 +481,7 @@ $indexFile = if ($planFolder) { Join-Path $planFolder.FullName 'INDEX.md' } else
 $indexLines = $null
 $indexRowNumber = -1
 $reconciledIndex = $false
-if ($indexFile -and (Test-Path -LiteralPath $indexFile)) {
+if ($indexFile -and (Test-SzaFileDoPath -Path $indexFile)) {
     $indexLines = Get-SzaFileDoTextLines -Path $indexFile
     for ($i = 0; $i -lt $indexLines.Length; $i++) {
         $cells = $indexLines[$i] -split '\|'

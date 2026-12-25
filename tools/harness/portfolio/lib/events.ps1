@@ -139,6 +139,8 @@
 # count is exact), and explained is true only when the line after the break is log.error whose d.dropped equals
 # count (rule 55).
 
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoDirSha256Map')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+
 . (Join-Path $PSScriptRoot 'paths.ps1')
 
 if ($null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { $script:PqLogs = [ordered]@{} }
@@ -270,53 +272,44 @@ function Get-PqLineSeq([byte[]]$Buffer, [int]$Offset, [int]$Count) {
 # reader with FileShare.ReadWrite; the writer's own handle is opened after it.
 function Get-PqFileTail([string]$Path) {
     $tail = @{ Seq = [long]0; NeedsLf = $false }
-    if (-not [IO.File]::Exists($Path)) { return $tail }
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-    try {
-        $pos = $fs.Length
-        if ($pos -eq 0) { return $tail }
-        $fs.Position = $pos - 1
-        $tail.NeedsLf = ($fs.ReadByte() -ne 10)
-        $carry = [byte[]]::new(0)
-        $beforeAnyLf = $true    # the segment after the last LF of the file is never a complete line
-        while ($true) {
-            $size = [int][Math]::Min([long]4096, $pos)
-            $start = $pos - $size
-            $buf = [byte[]]::new($size + $carry.Length)
-            $fs.Position = $start
-            $read = 0
-            while ($read -lt $size) {
-                $n = $fs.Read($buf, $read, $size - $read)
-                if ($n -le 0) { break }
-                $read += $n
+    if (-not [IO.File]::Exists($Path)) { return $tail } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    $pos = [IO.FileInfo]::new($Path).Length
+    if ($pos -eq 0) { return $tail }
+    $carry = [byte[]]::new(0)
+    $beforeAnyLf = $true    # the segment after the last LF of the file is never a complete line
+    $first = $true
+    while ($true) {
+        $size = [int][Math]::Min([long]4096, $pos)
+        $start = $pos - $size
+        $chunk = Read-SzaFileDoBytes -Path $Path -Offset $start -MaxBytes $size
+        if ($first) { $tail.NeedsLf = ($chunk.Length -eq 0 -or $chunk[$chunk.Length - 1] -ne 10); $first = $false }
+        $buf = [byte[]]::new($size + $carry.Length)
+        [Array]::Copy($chunk, 0, $buf, 0, [Math]::Min($chunk.Length, $size))
+        [Array]::Copy($carry, 0, $buf, $size, $carry.Length)
+        $end = $buf.Length
+        $i = $buf.Length - 1
+        while ($i -ge 0) {
+            $i = [Array]::LastIndexOf($buf, [byte]10, $i)
+            if ($i -lt 0) { break }
+            if (-not $beforeAnyLf) {
+                $seq = Get-PqLineSeq $buf ($i + 1) ($end - $i - 1)
+                if ($seq -gt 0) { $tail.Seq = $seq; return $tail }
             }
-            [Array]::Copy($carry, 0, $buf, $size, $carry.Length)
-            $end = $buf.Length
-            $i = $buf.Length - 1
-            while ($i -ge 0) {
-                $i = [Array]::LastIndexOf($buf, [byte]10, $i)
-                if ($i -lt 0) { break }
-                if (-not $beforeAnyLf) {
-                    $seq = Get-PqLineSeq $buf ($i + 1) ($end - $i - 1)
-                    if ($seq -gt 0) { $tail.Seq = $seq; return $tail }
-                }
-                $beforeAnyLf = $false
-                $end = $i
-                $i--
-            }
-            if ($start -eq 0) {
-                if (-not $beforeAnyLf) {
-                    $seq = Get-PqLineSeq $buf 0 $end
-                    if ($seq -gt 0) { $tail.Seq = $seq }
-                }
-                return $tail
-            }
-            $carry = [byte[]]::new($end)
-            [Array]::Copy($buf, 0, $carry, 0, $end)
-            $pos = $start
+            $beforeAnyLf = $false
+            $end = $i
+            $i--
         }
+        if ($start -eq 0) {
+            if (-not $beforeAnyLf) {
+                $seq = Get-PqLineSeq $buf 0 $end
+                if ($seq -gt 0) { $tail.Seq = $seq }
+            }
+            return $tail
+        }
+        $carry = [byte[]]::new($end)
+        [Array]::Copy($buf, 0, $carry, 0, $end)
+        $pos = $start
     }
-    finally { $fs.Dispose() }
 }
 
 # ---- redaction (rule 56) ----
@@ -485,7 +478,7 @@ function Test-PqSharingViolation($ErrorRecord) {
 # none keeps it to itself, so a sharing violation of this probe is the evidence. Readers alone let it open.
 function Test-PqOtherWriter([string]$Path) {
     try {
-        $probe = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $probe = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read) # native-guard: live-writer probe holds a handle; FileDO has no operation
         $probe.Dispose()
         return $false
     }
@@ -516,7 +509,7 @@ function Open-PqStream($h) {
         $null = Initialize-PqRoot
         $h.Path = Get-PqPath -Kind events -Date $h.Date -Token $h.Token
         try {
-            $stream = [IO.FileStream]::new($h.Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+            $stream = [IO.FileStream]::new($h.Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::Read) # native-guard: long-lived event append stream; FileDO holds no handle
         }
         catch {
             if (-not $h.Owned -and (Test-PqSharingViolation $_) -and (Test-PqOtherWriter $h.Path)) {
@@ -876,14 +869,8 @@ function Test-PqEnvelope {
 
 function Read-PqDay {
     param([string]$Path, [string]$EventName)
-    if (-not [IO.File]::Exists($Path)) { return @{ events = [object[]]@(); bad = 0; unsupported = 0; partial = $null; gaps = [object[]]@() } }
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-    try {
-        $ms = [IO.MemoryStream]::new()
-        $fs.CopyTo($ms)
-        $bytes = $ms.ToArray()
-    }
-    finally { $fs.Dispose() }
+    if (-not [IO.File]::Exists($Path)) { return @{ events = [object[]]@(); bad = 0; unsupported = 0; partial = $null; gaps = [object[]]@() } } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    $bytes = Read-SzaFileDoBytes -Path $Path
     return (ConvertFrom-PqDayBytes -Bytes $bytes -Name ([IO.Path]::GetFileName($Path)) -EventName $EventName)
 }
 
@@ -997,28 +984,18 @@ function Get-PqLogDates {
     param([Parameter(Mandatory)][string]$Root)
     $dates = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     $logDir = Join-Path $Root 'log'
-    if ([IO.Directory]::Exists($logDir)) {
-        foreach ($f in [IO.Directory]::GetFiles($logDir, 'events-*.jsonl')) {
-            if ([IO.Path]::GetFileName($f) -cmatch $script:PqDayFileName) { [void]$dates.Add($Matches[1]) }
+    if ([IO.Directory]::Exists($logDir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $logDir -Filter 'events-*.jsonl' -IncludeHidden)) {
+            if ($f.Name -cmatch $script:PqDayFileName) { [void]$dates.Add($Matches[1]) }
         }
     }
     $archive = Get-PqArchiveDir $Root
-    if ([IO.Directory]::Exists($archive)) {
-        foreach ($f in [IO.Directory]::GetFiles($archive, 'events-*.zip')) {
-            if ([IO.Path]::GetFileName($f) -cmatch '^events-(\d{4}-\d{2}-\d{2})\.zip$') { [void]$dates.Add($Matches[1]) }
+    if ([IO.Directory]::Exists($archive)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $archive -Filter 'events-*.zip' -IncludeHidden)) {
+            if ($f.Name -cmatch '^events-(\d{4}-\d{2}-\d{2})\.zip$') { [void]$dates.Add($Matches[1]) }
         }
     }
     return [string[]]@($dates)
-}
-
-function Read-PqZipEntry($Entry) {
-    $in = $Entry.Open()
-    try {
-        $ms = [IO.MemoryStream]::new()
-        $in.CopyTo($ms)
-        return , $ms.ToArray()
-    }
-    finally { $in.Dispose() }
 }
 
 function Read-PqDayFiles {
@@ -1026,24 +1003,22 @@ function Read-PqDayFiles {
     $found = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
     $pattern = '^events-' + [regex]::Escape($Date) + '\.[^.\\/]+\.jsonl$'
     $logDir = Join-Path $Root 'log'
-    if ([IO.Directory]::Exists($logDir)) {
-        foreach ($f in [IO.Directory]::GetFiles($logDir, "events-$Date.*.jsonl")) {
-            $name = [IO.Path]::GetFileName($f)
-            if ($name -cmatch $pattern) { $found[$name] = @{ name = $name; day = (Read-PqDay -Path $f -EventName $EventName) } }
+    if ([IO.Directory]::Exists($logDir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+        foreach ($f in @(Get-SzaFileDoChildFiles -Path $logDir -Filter "events-$Date.*.jsonl" -IncludeHidden)) {
+            $name = $f.Name
+            if ($name -cmatch $pattern) { $found[$name] = @{ name = $name; day = (Read-PqDay -Path $f.FullName -EventName $EventName) } }
         }
     }
     $zipFile = Join-Path (Get-PqArchiveDir $Root) "events-$Date.zip"
-    if ([IO.File]::Exists($zipFile)) {
+    if ([IO.File]::Exists($zipFile)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         try {
-            $zip = [IO.Compression.ZipFile]::OpenRead($zipFile)
-            try {
-                foreach ($entry in $zip.Entries) {
-                    $name = $entry.FullName
-                    if ($name -cnotmatch $pattern -or $found.ContainsKey($name)) { continue }
-                    $found[$name] = @{ name = $name; day = (ConvertFrom-PqDayBytes -Bytes (Read-PqZipEntry $entry) -Name $name -EventName $EventName) }
-                }
+            $listed = @(Get-SzaFileDoZipEntry -Path $zipFile)
+            foreach ($entry in $listed) {
+                $name = $entry.Name
+                if ($name -cnotmatch $pattern -or $found.ContainsKey($name)) { continue }
+                $bytes = [Text.Encoding]::UTF8.GetBytes([string](Get-SzaFileDoZipEntryText -Path $zipFile -Entry $name -Listed $listed))
+                $found[$name] = @{ name = $name; day = (ConvertFrom-PqDayBytes -Bytes $bytes -Name $name -EventName $EventName) }
             }
-            finally { $zip.Dispose() }
         }
         catch {
             $name = [IO.Path]::GetFileName($zipFile)
@@ -1056,7 +1031,7 @@ function Read-PqDayFiles {
 # The bytes of a closed file, or $null while a writer holds it (a writer has write access, which this share refuses).
 function Read-PqClosedFile([string]$Path) {
     try {
-        $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read) # native-guard: live-writer probe holds a handle; FileDO has no operation
         try {
             $ms = [IO.MemoryStream]::new()
             $fs.CopyTo($ms)
@@ -1074,11 +1049,12 @@ function Invoke-PqLogArchive {
     $held = $false
     try {
         $logDir = Join-Path $Root 'log'
-        if (-not [IO.Directory]::Exists($logDir)) { return $done }
+        if (-not (Test-SzaFileDoPath -Path $logDir -PathType Container -DotNet)) { return $done }
         $cut = (Get-PqNow).UtcDateTime.Date.AddDays(-$KeepDays).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
         $byDay = [ordered]@{}
-        foreach ($f in [IO.Directory]::GetFiles($logDir, 'events-*.jsonl')) {
-            if ([IO.Path]::GetFileName($f) -cnotmatch $script:PqDayFileName) { continue }
+        foreach ($item in @(Get-SzaFileDoChildFiles -Path $logDir -Filter 'events-*.jsonl' -IncludeHidden)) {
+            $f = $item.FullName
+            if ($item.Name -cnotmatch $script:PqDayFileName) { continue }
             $date = $Matches[1]
             if ([string]::CompareOrdinal($date, $cut) -ge 0) { continue }
             if (-not $byDay.Contains($date)) { $byDay[$date] = [Collections.Generic.List[string]]::new() }
@@ -1095,7 +1071,7 @@ function Invoke-PqLogArchive {
         $null = [IO.Directory]::CreateDirectory($archive)
         foreach ($date in @($byDay.Keys)) {
             $zipFile = Join-Path $archive "events-$date.zip"
-            $tmp = "$zipFile.$PID.tmp"
+            $tmp = "$zipFile.$PID.tmp.zip"    # archive add reads the format from the extension
             try {
                 $take = [ordered]@{}
                 foreach ($f in $byDay[$date]) {
@@ -1103,35 +1079,31 @@ function Invoke-PqLogArchive {
                     if ($null -ne $bytes) { $take[$f] = $bytes }
                 }
                 if ($take.Count -eq 0) { continue }
-                if ([IO.File]::Exists($zipFile)) { [IO.File]::Copy($zipFile, $tmp, $true) }
-                $zip = [IO.Compression.ZipFile]::Open($tmp, [IO.Compression.ZipArchiveMode]::Update)
-                try {
-                    foreach ($f in @($take.Keys)) {
-                        $name = [IO.Path]::GetFileName($f)
-                        if ($null -ne $zip.GetEntry($name)) { continue }
-                        $out = $zip.CreateEntry($name).Open()
-                        try { $out.Write($take[$f], 0, $take[$f].Length) } finally { $out.Dispose() }
-                    }
-                }
-                finally { $zip.Dispose() }
-                [IO.File]::Move($tmp, $zipFile, $true)
+                if ([IO.File]::Exists($zipFile)) { Copy-SzaFileDoItem -Source $zipFile -Destination $tmp -Replace -Permanent } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+                $exists = [IO.File]::Exists($tmp) # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+                $held = @(if ($exists) { Get-SzaFileDoZipEntry -Path $tmp | ForEach-Object { $_.Name } })
+                $add = @($take.Keys | Where-Object { $held -cnotcontains [IO.Path]::GetFileName($_) })
+                if ($add.Count -gt 0) { Add-SzaFileDoZipEntries -ArchivePath $tmp -Path $add -Create:(-not $exists) }
+                Move-SzaFileDoReplace -Source $tmp -Destination $zipFile
                 $moved = 0
-                $zip = [IO.Compression.ZipFile]::OpenRead($zipFile)
+                $check = Join-Path ([IO.Path]::GetTempPath()) ('sza-pq-archive-' + [guid]::NewGuid().ToString('N'))
                 try {
+                    Expand-SzaFileDoZip -Path $zipFile -Destination $check
+                    $hashes = Get-SzaFileDoDirSha256Map -Path $check
                     foreach ($f in @($take.Keys)) {
-                        $entry = $zip.GetEntry([IO.Path]::GetFileName($f))
                         $now = Read-PqClosedFile $f
-                        if ($null -eq $entry -or $null -eq $now) { continue }
+                        $held = $hashes[[IO.Path]::GetFileName($f)]
+                        if ($null -eq $held -or $null -eq $now) { continue }
                         # A name the archive already held with other bytes keeps its plain file, which readers prefer.
-                        if (-not [Linq.Enumerable]::SequenceEqual([byte[]](Read-PqZipEntry $entry), [byte[]]$now)) { continue }
-                        try { [IO.File]::Delete($f); $moved++ } catch { }
+                        if ($held -cne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$now)).ToLowerInvariant()) { continue }
+                        try { Remove-SzaFileDoItem -Path $f -Permanent -NoUndo; $moved++ } catch { }
                     }
                 }
-                finally { $zip.Dispose() }
+                finally { Remove-SzaFileDoItem -Path $check -Permanent -NoUndo -IgnoreErrors }
                 if ($moved -gt 0) { $done.days++; $done.files += $moved }
             }
             catch { }
-            finally { if ([IO.File]::Exists($tmp)) { try { [IO.File]::Delete($tmp) } catch { } } }
+            finally { if ([IO.File]::Exists($tmp)) { try { Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } catch { } } } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         }
     }
     catch { }
@@ -1154,38 +1126,38 @@ function Invoke-PqUsageFlush {
         [switch]$OncePerUtcDay,
         [switch]$IfChanged
     )
-    if ([string]::IsNullOrWhiteSpace($Root) -or -not [IO.File]::Exists((Join-Path $Root 'runs.jsonl'))) {
+    if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-SzaFileDoPath -Path ((Join-Path $Root 'runs.jsonl')) -PathType Leaf -DotNet)) {
         return @{ ran = $false; ok = $true; reason = 'no-runs' }
     }
     $utcDay = Get-PqUtcDate (Get-PqNow)
     $reportsDir = Join-Path $Root 'reports'
     $stampPath = Join-Path $reportsDir '.last-flush-utc-day'
-    if ($OncePerUtcDay -and [IO.File]::Exists($stampPath)) {
+    if ($OncePerUtcDay -and (Test-SzaFileDoPath -Path $stampPath -PathType Leaf -DotNet)) {
         try {
-            if ([IO.File]::ReadAllText($stampPath).Trim() -ceq $utcDay) {
+            if (([string](Get-SzaFileDoText -Path $stampPath)).Trim() -ceq $utcDay) {
                 return @{ ran = $false; ok = $true; reason = 'already-today' }
             }
         }
         catch { }
     }
     $report = Join-Path $reportsDir 'pq-usage-charts.html'
-    if ($IfChanged -and [IO.File]::Exists($report)) {
-        $since = [IO.File]::GetLastWriteTimeUtc($report).AddSeconds(-30)
-        $newer = @('runs.jsonl', 'PORTFOLIO_QUEUE.md' | Where-Object { [IO.File]::GetLastWriteTimeUtc((Join-Path $Root $_)) -gt $since })
+    if ($IfChanged -and (Test-SzaFileDoPath -Path $report -PathType Leaf -DotNet)) {
+        $since = (Get-SzaFileDoLastWriteTimeUtc -Path $report).AddSeconds(-30)
+        $newer = @('runs.jsonl', 'PORTFOLIO_QUEUE.md' | Where-Object { (Get-SzaFileDoLastWriteTimeUtc -Path (Join-Path $Root $_)) -gt $since })
         if ($newer.Count -eq 0) { return @{ ran = $false; ok = $true; reason = 'unchanged' } }
     }
     $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\pq-usage-charts.py'))
     $py = if (Test-Path -LiteralPath 'Function:\Find-SzaFileDoProgram') { Find-SzaFileDoProgram -Name python }
         else { (Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
-    if (-not [IO.File]::Exists($script) -or $null -eq $py) {
+    if (-not (Test-SzaFileDoPath -Path $script -PathType Leaf -DotNet) -or $null -eq $py) {
         return @{ ran = $false; ok = $false; reason = 'missing-tool' }
     }
     try {
         $null = & $py $script --portfolio-root $Root --json *>$null
         $code = $LASTEXITCODE
         if ($code -eq 0) {
-            if (-not [IO.Directory]::Exists($reportsDir)) { $null = [IO.Directory]::CreateDirectory($reportsDir) }
-            [IO.File]::WriteAllText($stampPath, $utcDay, [Text.UTF8Encoding]::new($false))
+            if (-not (Test-SzaFileDoPath -Path $reportsDir -PathType Container -DotNet)) { $null = [IO.Directory]::CreateDirectory($reportsDir) }
+            Set-SzaFileDoTextAtomic -Path $stampPath -Content $utcDay
             return @{ ran = $true; ok = $true; exitCode = 0; reason = 'flushed' }
         }
         return @{ ran = $true; ok = $false; exitCode = $code; reason = "exit-$code" }

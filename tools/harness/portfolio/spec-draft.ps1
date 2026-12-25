@@ -199,7 +199,7 @@ $pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { 
 
 # TASK-FLOW 0.78 section 54 item A: the `**Verify:**` line of rule 62, under the Complexity line of a captured spec.
 function Add-DraftVerifyLine([string] $SpecPath, [string] $Level) {
-    if (-not $Level -or -not [IO.File]::Exists($SpecPath)) { return }
+    if (-not $Level -or -not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf -DotNet)) { return }
     $text = Get-SzaFileDoText -Path $SpecPath -PreserveEol
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $line = "**Verify:** $Level - set at capture"
@@ -236,8 +236,20 @@ function Add-DraftStageLine([string] $SpecPath) {
 
 $cmdTimer = Start-SzaCommandTiming -Command 'spec-draft'
 
+function Complete-DraftTiming([int] $Code) {
+    if ($null -eq $script:cmdTimer) { return }
+    $timer = $script:cmdTimer
+    $script:cmdTimer = $null
+    Complete-SzaCommandTiming -Timer $timer -ExitCode $Code
+}
+
+trap {
+    Complete-DraftTiming 1
+    break
+}
+
 function Stop-Draft([int] $Code, [string] $Message) {
-    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $Code
+    Complete-DraftTiming $Code
     Write-Host "spec-draft: $Message" -ForegroundColor Red
     exit $Code
 }
@@ -367,7 +379,7 @@ function Invoke-OwnCapture([string[]] $CaptureArgs) {
 function Get-DraftQueueHeldKeys($Registry) {
     try {
         $path = Get-PqPath -Kind queue -Override ([string](Get-Prop (Get-Prop $Registry 'paths') 'portfolioQueue' ''))
-        if (-not [IO.File]::Exists($path)) { return @() }
+        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return @() }
         return @(@((Read-PqQueueFile -Path $path).held) | Where-Object { [string]$_.kind -ceq 'head' } | ForEach-Object { [string]$_.repo })
     }
     catch { return @() }
@@ -400,7 +412,7 @@ function Resolve-DraftParent([string] $Pair, $Repos) {
     if ([string]$snap.tickets[$id].status -ceq 'Archived') { Stop-Draft 2 "-Parent: $($rec.key):$id is archived and cannot wait for anything" }
     $rel = [string]$snap.tickets[$id].file
     $file = if ($rel) { Resolve-PqRepoPathValue $snap.root $rel } else { '' }
-    if (-not $file -or -not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Draft 2 "-Parent: the spec file of $($rec.key):$id is missing ($rel)" }
+    if (-not $file -or -not (Test-SzaFileDoPath -Path $file -PathType Leaf)) { Stop-Draft 2 "-Parent: the spec file of $($rec.key):$id is missing ($rel)" }
     return [pscustomobject]@{ pair = "$($rec.key):$id"; file = $file }
 }
 
@@ -422,7 +434,7 @@ function Add-DraftParentBlockers([string] $File, [string[]] $Pairs, [string] $Na
         (@($new | ForEach-Object { "Blocker: $_" }) -join $eol) + $eol + $(if ($closing.Success) { $eol } else { '' })
     $updated = $text.Insert($at, $block)
     if ($bom) {
-        [IO.File]::WriteAllText($File, $updated, [Text.UTF8Encoding]::new($true))
+        Set-SzaFileDoText -Path $File -Content $updated -Bom -Replace
     }
     else {
         Set-SzaFileDoText -Path $File -Content $updated -Replace
@@ -443,7 +455,7 @@ elseif ($Tracking) {
 }
 elseif ($hasNeedsWork -or $Check) { Stop-Draft 2 '-NeedsWork and -Check require tracking mode' }
 if ($Check) {
-    if ([IO.Path]::GetExtension($Check) -ine '.ps1' -or -not (Test-Path -LiteralPath $Check -PathType Leaf)) {
+    if ([IO.Path]::GetExtension($Check) -ine '.ps1' -or -not (Test-SzaFileDoPath -Path $Check -PathType Leaf)) {
         Stop-Draft 2 "-Check '$Check' must name an existing PowerShell script"
     }
     $Check = (Resolve-SzaFileDoRealPath -Path $Check)
@@ -464,7 +476,7 @@ else {
     try {
         if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
         $regFile = Get-PqPath -Kind registry
-        if ([IO.File]::Exists($regFile)) {
+        if (Test-SzaFileDoPath -Path $regFile -PathType Leaf -DotNet) {
             $registry = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $regFile) -DateKind String
             $repos = @(Get-Prop $registry 'repos' @())
         }
@@ -486,12 +498,15 @@ if ($TrackingTicket) {
     catch { Stop-Draft 2 $_.Exception.Message }
     if ($WhatIfPreference) {
         Write-Host "spec-draft: -WhatIf - would check $($checklist.Count) row(s) in $($trackingRef.pair)"
+        Complete-DraftTiming 0
         exit 0
     }
     $checkFailed = Update-CampaignChecks $checklist $repos $pwshExe $Check
     try { Write-CampaignTable $trackingRef.file $checklist -ExpectedBody $checkBody }
     catch { Stop-Draft 1 "could not write $($trackingRef.pair): $($_.Exception.Message)" }
-    exit $(if ($checkFailed) { 1 } else { 0 })
+    $trackingExit = if ($checkFailed) { 1 } else { 0 }
+    Complete-DraftTiming $trackingExit
+    exit $trackingExit
 }
 $isBatch = ($BatchFile -ne '' -or $BatchJson -ne '')
 if ($isBatch) {
@@ -501,7 +516,7 @@ if ($isBatch) {
         Stop-Draft 2 '-BatchFile/-BatchJson cannot be combined with -TextFile, -Projects, -AllEnabled, -Tracking, -TrackingTicket, -Pin, -DedupQuery or -Parent'
     }
     $batchRaw = if ($BatchFile) {
-        if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-Draft 2 "-BatchFile '$BatchFile' does not exist" }
+        if (-not (Test-SzaFileDoPath -Path $BatchFile -PathType Leaf)) { Stop-Draft 2 "-BatchFile '$BatchFile' does not exist" }
         Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $BatchFile) -PreserveEol
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-Draft 2 'batch input is empty' }
@@ -520,13 +535,62 @@ if ($isBatch) {
     $defaultProjectRoot = $null
     if (-not $Project) {
         $dir = (Get-Location).Path
+        $ancestors = [Collections.Generic.List[string]]::new()
+        $markerPaths = [Collections.Generic.List[string]]::new()
         while ($dir) {
-            if ((Test-Path -LiteralPath (Join-Path $dir '.sza-profile.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json') -PathType Leaf)) { $defaultProjectRoot = $dir; break }
+            $ancestors.Add($dir)
+            $markerPaths.Add((Join-Path $dir '.sza-profile.json'))
+            $markerPaths.Add((Join-Path $dir '.sza-canon.json'))
             $pdir = Split-Path -Parent $dir
             if (-not $pdir -or $pdir -eq $dir) { break }
             $dir = $pdir
         }
+        if ($markerPaths.Count -gt 0) {
+            $markerExists = @(Test-SzaFileDoPaths -Path $markerPaths.ToArray() -PathType Leaf)
+            for ($i = 0; $i -lt $ancestors.Count; $i++) {
+                if ($markerExists[2 * $i] -or $markerExists[2 * $i + 1]) { $defaultProjectRoot = $ancestors[$i]; break }
+            }
+        }
     }
+
+    $containerSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $leafSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($defaultProjectRoot) {
+        [void]$containerSet.Add($defaultProjectRoot)
+        [void]$leafSet.Add((Join-Path $defaultProjectRoot '.sza-profile.json'))
+    }
+    foreach ($it in $batchList) {
+        if ($null -eq $it -or $it -is [string] -or $it -is [ValueType]) { continue }
+        $pa = if ($it.PSObject.Properties['project'] -and -not [string]::IsNullOrWhiteSpace([string]$it.project)) { [string]$it.project } else { $Project }
+        if ($pa) {
+            $mr = @($repos | Where-Object { [string]$_.key -ieq $pa }) | Select-Object -First 1
+            if ($mr) {
+                $mp = [string]$mr.path
+                if ($mp) {
+                    [void]$containerSet.Add($mp)
+                    [void]$leafSet.Add((Join-Path $mp '.sza-profile.json'))
+                }
+            } else {
+                [void]$containerSet.Add($pa)
+            }
+        }
+        if ($it.PSObject.Properties['textFile'] -and -not [string]::IsNullOrWhiteSpace([string]$it.textFile)) {
+            [void]$leafSet.Add([string]$it.textFile)
+        }
+    }
+    $containerMap = @{}
+    if ($containerSet.Count -gt 0) {
+        $cArr = [string[]]@($containerSet)
+        $cFlags = @(Test-SzaFileDoPaths -Path $cArr -PathType Container)
+        for ($ci = 0; $ci -lt $cArr.Count; $ci++) { $containerMap[$cArr[$ci]] = [bool]$cFlags[$ci] }
+    }
+    $leafMap = @{}
+    if ($leafSet.Count -gt 0) {
+        $lArr = [string[]]@($leafSet)
+        $lFlags = @(Test-SzaFileDoPaths -Path $lArr -PathType Leaf)
+        for ($li = 0; $li -lt $lArr.Count; $li++) { $leafMap[$lArr[$li]] = [bool]$lFlags[$li] }
+    }
+    $journalMap = @{}
 
     $groups = [ordered]@{}
     $orderedBatch = New-Object System.Collections.Generic.List[object]
@@ -539,24 +603,28 @@ if ($isBatch) {
         if ($projArg) {
             $tRec = @($repos | Where-Object { [string]$_.key -ieq $projArg }) | Select-Object -First 1
             if ($tRec) { $tRoot = [string]$tRec.path }
-            elseif (Test-Path -LiteralPath $projArg -PathType Container) { $tRoot = (Resolve-SzaFileDoRealPath -Path $projArg) }
+            elseif ($(if ($containerMap.ContainsKey($projArg)) { $containerMap[$projArg] } else { Test-SzaFileDoPath -Path $projArg -PathType Container })) { $tRoot = (Resolve-SzaFileDoRealPath -Path $projArg) }
             else { Stop-Draft 2 "batch item [$bi]: unknown project '$projArg' (registered: $keys)" }
         } else {
             if (-not $defaultProjectRoot) { Stop-Draft 2 "batch item [$bi]: no project given and none found at $((Get-Location).Path)" }
             $tRoot = $defaultProjectRoot
         }
-        if (-not (Test-Path -LiteralPath $tRoot -PathType Container)) { Stop-Draft 2 "batch item [$bi]: project folder '$tRoot' does not exist" }
+        $tRootExists = if ($containerMap.ContainsKey($tRoot)) { $containerMap[$tRoot] } else { $e = Test-SzaFileDoPath -Path $tRoot -PathType Container; $containerMap[$tRoot] = $e; $e }
+        if (-not $tRootExists) { Stop-Draft 2 "batch item [$bi]: project folder '$tRoot' does not exist" }
         if (-not $tRec) {
             $rk = ConvertTo-PathKey $tRoot
             $tRec = @($repos | Where-Object { (ConvertTo-PathKey ([string]$_.path)) -ceq $rk }) | Select-Object -First 1
         }
         $pFile = Join-Path $tRoot '.sza-profile.json'
-        if (-not (Test-Path -LiteralPath $pFile -PathType Leaf)) {
+        $pFileExists = if ($leafMap.ContainsKey($pFile)) { $leafMap[$pFile] } else { $e = Test-SzaFileDoPath -Path $pFile -PathType Leaf; $leafMap[$pFile] = $e; $e }
+        if (-not $pFileExists) {
             Stop-Draft 2 "batch item [$bi]: $tRoot has no .sza-profile.json (batch mode requires task-flow ledger)"
         }
         $tProf = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $pFile) -DateKind String
         $tJournalRel = [string](Get-Prop (Get-Prop $tProf 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
-        if (-not (Test-Path -LiteralPath (Join-Path $tRoot $tJournalRel) -PathType Leaf)) {
+        $tJournalPath = Join-Path $tRoot $tJournalRel
+        $tJournalExists = if ($journalMap.ContainsKey($tJournalPath)) { $journalMap[$tJournalPath] } else { $e = Test-SzaFileDoPath -Path $tJournalPath -PathType Leaf; $journalMap[$tJournalPath] = $e; $e }
+        if (-not $tJournalExists) {
             Stop-Draft 2 "batch item [$bi]: $tRoot has no ticket ledger at $tJournalRel"
         }
 
@@ -564,7 +632,8 @@ if ($isBatch) {
         $pTextFile = if ($it.PSObject.Properties['textFile']) { [string]$it.textFile } else { '' }
         if ($hasItemText -eq [bool]$pTextFile) { Stop-Draft 2 "batch item [$bi]: give exactly one of text and textFile" }
         $pText = if ($pTextFile) {
-            if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-Draft 2 "batch item [$bi]: textFile '$pTextFile' does not exist" }
+            $tfExists = if ($leafMap.ContainsKey($pTextFile)) { $leafMap[$pTextFile] } else { Test-SzaFileDoPath -Path $pTextFile -PathType Leaf }
+            if (-not $tfExists) { Stop-Draft 2 "batch item [$bi]: textFile '$pTextFile' does not exist" }
             Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $pTextFile) -PreserveEol
         } else { [string]$it.text }
         if ([string]::IsNullOrWhiteSpace($pText)) { Stop-Draft 2 "batch item [$bi]: text is empty" }
@@ -625,7 +694,7 @@ if ($isBatch) {
 
     if ($WhatIfPreference) {
         Write-Host "spec-draft: -WhatIf - $($orderedBatch.Count) ticket(s) validated across $($groups.Count) project(s); nothing was created"
-        Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+        Complete-DraftTiming 0
         exit 0
     }
 
@@ -635,6 +704,12 @@ if ($isBatch) {
     if ($multiGroup -or $NoQueueReport) { $env:SZA_PQ_NO_PROJECTION = '1' }
     $groupResults = @{}
     $registeredTargets = New-Object System.Collections.Generic.List[object]
+    $ownCapMap = @{}
+    $ownCapPaths = [string[]]@($groups.Keys | ForEach-Object { Join-Path $groups[$_].root (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1')) } | Sort-Object -Unique)
+    if ($ownCapPaths.Count -gt 0) {
+        $ownCapFlags = @(Test-SzaFileDoPaths -Path $ownCapPaths -PathType Leaf)
+        for ($oi = 0; $oi -lt $ownCapPaths.Count; $oi++) { $ownCapMap[$ownCapPaths[$oi]] = [bool]$ownCapFlags[$oi] }
+    }
     try {
         foreach ($gk in $groups.Keys) {
             $grp = $groups[$gk]
@@ -645,7 +720,7 @@ if ($isBatch) {
             $tSpecTemplate = [string](Get-Prop $tGrammar 'specFileTemplate' $script:PqRepoDefaults.grammar.specFileTemplate)
 
             $ownCap = Join-Path $rRoot (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
-            $useOwn = Test-Path -LiteralPath $ownCap -PathType Leaf
+            $useOwn = [bool]$ownCapMap[$ownCap]
             $capScript = Join-Path $harness 'spec_catalog/capture-draft.ps1'
             $batchJsonStr = ConvertTo-Json -InputObject @($grp.items.ToArray()) -Compress -Depth 5
             $env:SZA_PROJECT_ROOT = $rRoot
@@ -665,7 +740,7 @@ if ($isBatch) {
                             $foundId = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match $tIdPattern }) | Select-Object -Last 1
                             $idsOut.Add($foundId)
                         } finally {
-                            if (Test-Path -LiteralPath $tmpTxt) { Remove-SzaFileDoItem -Path $tmpTxt -Permanent -NoUndo -IgnoreErrors }
+                            if (Test-SzaFileDoPath -Path $tmpTxt) { Remove-SzaFileDoItem -Path $tmpTxt -Permanent -NoUndo -IgnoreErrors }
                         }
                     }
                 } else {
@@ -696,7 +771,7 @@ if ($isBatch) {
         } else {
             if (-not (Test-SzaFunction Sync-PqRegisteredQueues) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
             $qp = Get-PqQueuePath $registry
-            if ([IO.File]::Exists($qp)) {
+            if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) {
                 foreach ($rt in ($registeredTargets | Sort-Object key -Unique)) {
                     $null = Sync-PqRegisteredQueues -Path $qp -Registry $registry -Key ([string]$rt.key) -Fast
                 }
@@ -712,11 +787,11 @@ if ($isBatch) {
         $v = if ($NoQueueReport) { 'deferred' } elseif ($null -eq $gr.rec) { 'unregistered' } else { Get-DraftVerdict $gr.rec $heldKeys }
         Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4}" -f $gr.label, $tid, $fRel, $ob.priority, $v)
     }
-    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    Complete-DraftTiming 0
     exit 0
 }
 
-if (-not $TextFile -or -not (Test-Path -LiteralPath $TextFile -PathType Leaf)) {
+if (-not $TextFile -or -not (Test-SzaFileDoPath -Path $TextFile -PathType Leaf)) {
     Stop-Draft 2 "-TextFile '$TextFile' does not exist - write the owner's words to a UTF-8 file and pass it"
 }
 $textFull = (Resolve-SzaFileDoRealPath -Path $TextFile)
@@ -805,6 +880,7 @@ else {
         if ($outside.Count) { Stop-Draft 2 "work keys outside the campaign: $($outside -join ', ')" }
         if ($WhatIfPreference) {
             Write-Host "spec-draft: -WhatIf - would capture one checklist in $($canon.key) for $($targets -join ', ')"
+            Complete-DraftTiming 0
             exit 0
         }
         $checklist = @(foreach ($key in $targets) {
@@ -867,7 +943,9 @@ else {
     finally { $env:SZA_PQ_NO_PROJECTION = $savedNoProjection; $env:SZA_TICKET_SOURCE = $savedSource }
     if ($WhatIfPreference) {
         Write-Host "spec-draft: -WhatIf - $($targets.Count) target(s) checked ($($targets -join ', ')); nothing was created"
-        exit $(if ($failed.Count) { 1 } else { 0 })
+        $campaignWhatIfExit = if ($failed.Count) { 1 } else { 0 }
+        Complete-DraftTiming $campaignWhatIfExit
+        exit $campaignWhatIfExit
     }
     if ($trackingRef -or @($rows | Where-Object { $_.pq -ceq 'deferred' }).Count) {
         $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
@@ -896,7 +974,9 @@ else {
         Write-Host "spec-draft: NOT done - $($failed -join '; '); $retry" -ForegroundColor Red
     }
     Write-Host ("campaign {0}: {1} drafted, {2} failed{3}" -f $Slug, $rows.Count, $failed.Count, $(if ($parentRef) { ", parent $($parentRef.pair)" } else { '' }))
-    exit $(if ($failed.Count) { 1 } else { 0 })
+    $campaignExit = if ($failed.Count) { 1 } else { 0 }
+    Complete-DraftTiming $campaignExit
+    exit $campaignExit
 }
 
 # ---- 2. the project ----
@@ -906,20 +986,30 @@ $root = $null
 if ($Project) {
     $rec = @($repos | Where-Object { [string]$_.key -ieq $Project }) | Select-Object -First 1
     if ($rec) { $root = [string]$rec.path }
-    elseif (Test-Path -LiteralPath $Project -PathType Container) { $root = (Resolve-SzaFileDoRealPath -Path $Project) }
+    elseif (Test-SzaFileDoPath -Path $Project -PathType Container) { $root = (Resolve-SzaFileDoRealPath -Path $Project) }
     else { Stop-Draft 2 "unknown project '$Project' - neither a registered key nor a folder (registered: $keys)" }
 }
 else {
     $dir = (Get-Location).Path
+    $ancestors = [Collections.Generic.List[string]]::new()
+    $markerPaths = [Collections.Generic.List[string]]::new()
     while ($dir) {
-        if ((Test-Path -LiteralPath (Join-Path $dir '.sza-profile.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json') -PathType Leaf)) { $root = $dir; break }
+        $ancestors.Add($dir)
+        $markerPaths.Add((Join-Path $dir '.sza-profile.json'))
+        $markerPaths.Add((Join-Path $dir '.sza-canon.json'))
         $parent = Split-Path -Parent $dir
         if (-not $parent -or $parent -eq $dir) { break }
         $dir = $parent
     }
+    if ($markerPaths.Count -gt 0) {
+        $markerExists = @(Test-SzaFileDoPaths -Path $markerPaths.ToArray() -PathType Leaf)
+        for ($i = 0; $i -lt $ancestors.Count; $i++) {
+            if ($markerExists[2 * $i] -or $markerExists[2 * $i + 1]) { $root = $ancestors[$i]; break }
+        }
+    }
     if (-not $root) { Stop-Draft 2 "no project here - no .sza-profile.json or .sza-canon.json at or above $((Get-Location).Path). Pass -Project <key|path> (registered: $keys)" }
 }
-if (-not (Test-Path -LiteralPath $root -PathType Container)) { Stop-Draft 2 "project folder '$root' does not exist" }
+if (-not (Test-SzaFileDoPath -Path $root -PathType Container)) { Stop-Draft 2 "project folder '$root' does not exist" }
 if (-not $rec) {
     $rootKey = ConvertTo-PathKey $root
     $rec = @($repos | Where-Object { (ConvertTo-PathKey ([string]$_.path)) -ceq $rootKey }) | Select-Object -First 1
@@ -928,7 +1018,7 @@ if (-not $rec) {
 if ($ReleasePrep) {
     $role = [string](Get-Prop $rec 'role' '')
     $stamp = Join-Path $root '.sza-canon.json'
-    if (-not $role -and (Test-Path -LiteralPath $stamp -PathType Leaf)) {
+    if (-not $role -and (Test-SzaFileDoPath -Path $stamp -PathType Leaf)) {
         $role = [string](Get-Prop (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $stamp)) 'role' '')
     }
     if ($role -cin @('portfolio', 'canon-home')) {
@@ -941,7 +1031,7 @@ if ($Attach) {
     try { $attachmentPaths = @(Resolve-DraftAttachments $Attach) }
     catch { Stop-Draft 2 $_.Exception.Message }
 }
-if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) {
     # ---- 2b. no task flow at all: one plain ticket file, numbered the way the project already numbers ----
     # Refusing here sent the owner to a setup they had not asked for. The ticket is captured, but only as a file; no
     # profile, ledger or queue row is written, because a second numbering scheme inside a project that has its own
@@ -969,7 +1059,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     else { $Complexity = 'medium - not assessed at capture' }
 
     $ownTemplate = Join-Path $planDir 'TICKET_TEMPLATE.md'
-    $templatePath = if (Test-Path -LiteralPath $ownTemplate -PathType Leaf) { $ownTemplate } else { Join-Path $harness 'scaffold/templates/ticket-template.md' }
+    $templatePath = if (Test-SzaFileDoPath -Path $ownTemplate -PathType Leaf) { $ownTemplate } else { Join-Path $harness 'scaffold/templates/ticket-template.md' }
     $template = Get-SzaFileDoText -Path $templatePath -PreserveEol
     if (-not $template.Contains('{{TEXT}}')) { Stop-Draft 2 "the ticket template $templatePath has no {{TEXT}} token, so the owner's words would be lost" }
 
@@ -979,7 +1069,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     function Get-PlainState {
         $archiveName = Split-Path -Leaf ([string]$script:PqRepoDefaults.paths.specArchiveDir)
         $dirs = @()
-        if (Test-Path -LiteralPath $planDir -PathType Container) {
+        if (Test-SzaFileDoPath -Path $planDir -PathType Container) {
             $dirs += $planDir
             $dirs += @(Get-SzaFileDoChildDirectories -Path $planDir -IncludeHidden | Where-Object { [IO.Path]::GetFileName($_) -match ('^(done|' + [regex]::Escape($archiveName) + ')$') })
         }
@@ -1018,11 +1108,13 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
         $closedHit = @($hits | Where-Object { $_.closed }) | Select-Object -First 1
         if ($closedHit -and -not $AllowClosedDuplicate) {
             Write-Host ("capture-draft: {0} is already {1} - the defect behind this symptom is dealt with. Pass -AllowClosedDuplicate if it is a genuine regression." -f $closedHit.id, $closedHit.status) -ForegroundColor Yellow
+            Complete-DraftTiming 3
             exit 3
         }
     }
     if ($WhatIfPreference) {
         Write-Host "spec-draft: -WhatIf - a plain capture would write $($state.fileRel) ($($state.numbering)); nothing was created"
+        Complete-DraftTiming 0
         exit 0
     }
 
@@ -1035,7 +1127,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
         $id = $state.id
         $fileRel = $state.fileRel
         $fileFull = Join-Path $root $fileRel
-        if (Test-Path -LiteralPath $fileFull) { Stop-Draft 1 "the spec file already exists: $fileFull" }
+        if (Test-SzaFileDoPath -Path $fileFull) { Stop-Draft 1 "the spec file already exists: $fileFull" }
 
         $today = Get-Date -Format 'yyyy-MM-dd'
         $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Slug).Replace('{{DATE}}', $today).Replace('{{COMPLEXITY}}', $Complexity)
@@ -1047,7 +1139,7 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
             $approvalNote = "APPROVE: $approvalSummaryText"
             $body = Set-DraftApprovalBody -Body $body -Summary $approvalSummaryText -Note $approvalNote -Today $today -Newline $eol
         }
-        if (-not (Test-Path -LiteralPath $planDir -PathType Container)) { New-SzaFileDoDirectory -Path $planDir -Permanent }
+        if (-not (Test-SzaFileDoPath -Path $planDir -PathType Container)) { New-SzaFileDoDirectory -Path $planDir -Permanent }
         try {
             $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $fileFull -Newline $eol
             $body = Add-DraftOwnerText -Body $body -Value ((Get-SzaFileDoText -Path $textFull -PreserveEol) + $attachmentBlock)
@@ -1063,11 +1155,12 @@ if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
     if ($Pin) { Write-Host "pq: pin refused - pq will not dispatch $label (no-task-flow)" }
     if ($Priority -ge 0) { Write-Host "spec-draft: -Priority $Priority is not recorded - there is no ledger to hold it" }
     Write-Host ("drafted {0}:{1} file={2} priority=- pq=no-task-flow" -f $label, $id, $fileRel)
+    Complete-DraftTiming 0
     exit 0
 }
 $profile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String
 $journalRel = [string](Get-Prop (Get-Prop $profile 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
-if (-not (Test-Path -LiteralPath (Join-Path $root $journalRel) -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path (Join-Path $root $journalRel) -PathType Leaf)) {
     Stop-Draft 2 "$root has no ticket ledger at $journalRel - run the task-flow-init skill there first"
 }
 $grammar = Get-Prop $profile 'grammar'
@@ -1076,7 +1169,7 @@ $specTemplate = [string](Get-Prop $grammar 'specFileTemplate' $script:PqRepoDefa
 
 # ---- 3. the capture script ----
 $own = Join-Path $root (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
-$ownScript = Test-Path -LiteralPath $own -PathType Leaf
+$ownScript = (Test-SzaFileDoPath -Path $own -PathType Leaf)
 $captureScript = if ($ownScript) { $own } else { Join-Path $harness 'spec_catalog/capture-draft.ps1' }
 if ($AwaitApproval -and $ownScript) {
     $ownParams = (Get-Command -Name $captureScript -CommandType ExternalScript).Parameters
@@ -1135,13 +1228,13 @@ finally {
 $lines = @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })
 if ($captureCode -ne 0) {
     foreach ($l in $lines) { Write-Host $l }
-    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $captureCode
+    Complete-DraftTiming $captureCode
     exit $captureCode
 }
 if ($WhatIfPreference) {
     foreach ($l in $lines) { Write-Host $l }
     Write-Host "spec-draft: -WhatIf - $(if ($ownScript) { 'the project''s own' } else { 'the canon''s' }) capture ran its dedup report only; nothing was created"
-    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    Complete-DraftTiming 0
     exit 0
 }
 
@@ -1152,7 +1245,7 @@ for ($i = $lines.Count - 1; $i -ge 0; $i--) {
 }
 if (-not $id) { Stop-Draft 1 "the capture exited 0 but printed no ticket id matching $idPattern" }
 $fileRel = $specTemplate -f $id, $Slug
-$fileShown = if (Test-Path -LiteralPath (Join-Path $root $fileRel) -PathType Leaf) { $fileRel } else { '?' }
+$fileShown = if (Test-SzaFileDoPath -Path (Join-Path $root $fileRel) -PathType Leaf) { $fileRel } else { '?' }
 Add-DraftVerifyLine (Join-Path $root $fileRel) $Verify
 if ($ReleasePrep) {
     try { Add-DraftStageLine (Join-Path $root $fileRel) }
@@ -1176,7 +1269,7 @@ if ($NoQueueReport) {
     $label = if ($rec) { [string]$rec.key } else { Split-Path -Leaf $root }
     if ($AwaitApproval) { Write-Host 'status: BlockQuestions (APPROVE) - pending owner approval (clear with /sq in assistant chat)' }
     Write-Host ("drafted {0}:{1} file={2} priority={3} pq=deferred" -f $label, $id, $fileShown, $Priority)
-    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    Complete-DraftTiming 0
     exit 0
 }
 
@@ -1196,7 +1289,7 @@ if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT)) {
     else {
         try {
             $qpSync = Get-PqQueuePath $registry
-            if ([IO.File]::Exists($qpSync)) {
+            if (Test-SzaFileDoPath -Path $qpSync -PathType Leaf -DotNet) {
                 $syncRes = Sync-PqRegisteredQueues -Path $qpSync -Registry $registry -Key ([string]$rec.key) -Fast
                 if (-not $syncRes.ok) {
                     Write-Host "pq: sync failed after capture: $($syncRes.message); repair with pq sync -Path `"$root`""
@@ -1245,5 +1338,5 @@ else {
 if ($AwaitApproval) { Write-Host 'status: BlockQuestions (APPROVE) - pending owner approval (clear with /sq in assistant chat)' }
 foreach ($n in $notes) { Write-Host $n }
 Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4}" -f $label, $id, $fileShown, $Priority, $verdict)
-Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+Complete-DraftTiming 0
 exit 0

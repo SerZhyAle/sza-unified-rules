@@ -35,18 +35,18 @@ param(
     [switch] $Strict
 )
 
+. (Join-Path $PSScriptRoot '..\_profile.ps1')
+. (Join-Path $PSScriptRoot '_record.ps1')
 # -RepoRoot names the repository to check, so that repository's own profile supplies paths.documentRegistry (see query.ps1).
 # Set for this process only; the profile is read once.
 if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
-    if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    if (-not (Test-SzaFileDoPath -Path $RepoRoot -PathType Container)) {
         Write-Error "-RepoRoot is not a folder: $RepoRoot" -ErrorAction Continue
         exit 2
     }
     $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
     $env:SZA_PROJECT_ROOT = $RepoRoot
 }
-. (Join-Path $PSScriptRoot '..\_profile.ps1')
-. (Join-Path $PSScriptRoot '_record.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
 
 $ErrorActionPreference = 'Stop'
@@ -145,7 +145,7 @@ function Test-CommandField {
         $scriptPath = if ([IO.Path]::IsPathRooted($candidate)) { $candidate } else {
             Join-Path $RepoRoot ($candidate -replace '/', [IO.Path]::DirectorySeparatorChar)
         }
-        if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $scriptPath -PathType Leaf)) {
             $Errors.Add("${Name}: '$Field' names a script that does not exist: $candidate")
         }
         break
@@ -216,7 +216,7 @@ function Test-PathRecord {
         $Errors.Add("${name}: path escapes repo")
     } elseif ($location -match '[*?]') {
         if ((Get-Matches -Pattern $location).Count -eq 0) { $Errors.Add("${name}: no file matches") }
-    } elseif (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $location) -PathType Leaf)) {
+    } elseif (-not (Test-SzaFileDoPath -Path (Join-Path $RepoRoot $location) -PathType Leaf)) {
         $Errors.Add("${name}: file does not exist")
     }
 
@@ -244,7 +244,7 @@ function Test-PathRecord {
 
 try {
     $registryPath = (Join-Path $RepoRoot (Get-SzaPath 'documentRegistry' -Relative))
-    if (-not (Test-Path -LiteralPath $registryPath)) { throw "Registry not found: $registryPath" }
+    if (-not (Test-SzaFileDoPath -Path $registryPath)) { throw "Registry not found: $registryPath" }
     $errors = [System.Collections.Generic.List[string]]::new()
     $advisories = [System.Collections.Generic.List[string]]::new()
     $entries = [System.Collections.Generic.List[object]]::new()
@@ -252,7 +252,7 @@ try {
     $trackedCount = $entries.Count
     $localPath = Get-LocalRegistryPath
     $localRead = $false
-    if ($localPath -and (Test-Path -LiteralPath $localPath -PathType Leaf)) {
+    if ($localPath -and (Test-SzaFileDoPath -Path $localPath -PathType Leaf)) {
         $localRead = $true
         foreach ($entry in (Read-Registry -Path $localPath -Label 'local:' -Errors $errors)) { $entries.Add($entry) }
     }
@@ -291,13 +291,17 @@ try {
         }
         # S1803: a page withheld from the sitemap has to say why, in words a reader can re-judge in a
         # year - an exclusion list whose entries read "internal" becomes a place things disappear into.
+        $excluded = @(@($record.sitemap_exclude) | Where-Object { $_ -and $_.path } | ForEach-Object { Join-Path $RepoRoot $_.path })
+        $excludedFound = @(if ($excluded.Count) { Test-SzaFileDoPaths -Path $excluded })
+        $excludedIndex = -1
         foreach ($exclusion in @($record.sitemap_exclude)) {
             if (-not $exclusion) { continue }
             if (-not $exclusion.path) {
                 $errors.Add("${name}: sitemap_exclude entry without a path")
                 continue
             }
-            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $exclusion.path))) {
+            $excludedIndex++
+            if (-not $excludedFound[$excludedIndex]) {
                 $errors.Add("${name}: sitemap_exclude names a missing file: $($exclusion.path)")
             }
             $words = @(($exclusion.reason -split '\s+') | Where-Object { $_ })

@@ -56,7 +56,7 @@ $LockPath = [IO.Path]::GetFullPath($LockPath)
 $me = Get-AgentIdentity
 
 function Read-Holder {
-    if (-not (Test-Path -LiteralPath $LockPath)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $LockPath)) { return $null }
     try { return (Get-SzaFileDoText -Path $LockPath -PreserveEol | ConvertFrom-Json) } catch { return $null }
 }
 
@@ -86,7 +86,7 @@ function Get-TicketLeaseState([string]$TicketId) {
         return [pscustomobject]@{ State = 'Missing'; Lease = $null }
     }
     $path = Join-Path (Get-TicketLeaseDir) "$TicketId.json"
-    if (-not (Test-Path -LiteralPath $path)) {
+    if (-not (Test-SzaFileDoPath -Path $path)) {
         return [pscustomobject]@{ State = 'Missing'; Lease = $null }
     }
     for ($attempt = 0; $attempt -lt 2; $attempt++) {
@@ -233,15 +233,10 @@ if ($null -ne $acquireLease) {
 $record = $record | ConvertTo-Json -Compress
 
 $dir = Split-Path -Parent $LockPath
-if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
 try {
-    # CreateNew is the atomic step: of two sessions racing past the check above, exactly one creates the file.
-    $stream = [IO.File]::Open($LockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    try {
-        $bytes = [Text.Encoding]::UTF8.GetBytes($record)
-        $stream.Write($bytes, 0, $bytes.Length)
-    }
-    finally { $stream.Dispose() }
+    # Create-new is the atomic step: of two sessions racing past the check above, exactly one creates the file.
+    if (-not (New-SzaFileDoTextFile -Path $LockPath -Content $record)) { throw [IO.IOException]::new("The file '$LockPath' already exists.") }
 }
 catch [System.IO.IOException] {
     $other = Read-Holder

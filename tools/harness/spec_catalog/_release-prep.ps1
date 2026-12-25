@@ -83,16 +83,16 @@ function Read-ReleasePrepSharedText {
 function Write-ReleasePrepAtomicText {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
     $dir = [IO.Path]::GetDirectoryName($Path)
-    if ($dir -and -not [IO.Directory]::Exists($dir)) {
+    if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) {
         New-SzaFileDoDirectory -Path $dir -Permanent
     }
     $tmp = "$Path.tmp.$PID.$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     try {
         Set-SzaFileDoText -Path $tmp -Content $Text -Replace
-        [IO.File]::Move($tmp, $Path, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $Path
     }
     catch {
-        try { if ([IO.File]::Exists($tmp)) { Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } } catch { }
+        try { if (Test-SzaFileDoPath -Path $tmp -PathType Leaf -DotNet) { Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } } catch { }
         throw
     }
 }
@@ -103,7 +103,7 @@ function Read-ReleasePrepState {
         [switch]$EmitWarning
     )
     $path = Get-ReleasePrepStatePath -SpecsDir $SpecsDir
-    if (-not [IO.File]::Exists($path)) {
+    if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) {
         return (New-ReleasePrepStateObject -Path $path -Exists $false -Valid $true -Open $false -Phase $null)
     }
     $raw = $null
@@ -207,22 +207,18 @@ function Get-SpecHeaderBlock {
 
 function Read-SpecHeaderForStage {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not [IO.File]::Exists($Path)) { return '' }
+    if (-not [IO.File]::Exists($Path)) { return '' } # native-guard: header read called once per record, a wrapper call costs about 21 ms
     $sb = [Text.StringBuilder]::new()
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $sr = [IO.StringReader]::new((Get-SzaFileDoText -Path $Path -NormalizeEol))
     try {
-        $sr = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false), $true)
-        try {
-            while ($sb.Length -lt 8192) {
-                $line = $sr.ReadLine()
-                if ($null -eq $line) { break }
-                if ($line -match '^##\s') { break }
-                $null = $sb.Append($line).Append("`n")
-            }
+        while ($sb.Length -lt 8192) {
+            $line = $sr.ReadLine()
+            if ($null -eq $line) { break }
+            if ($line -match '^##\s') { break }
+            $null = $sb.Append($line).Append("`n")
         }
-        finally { $sr.Dispose() }
     }
-    finally { $fs.Dispose() }
+    finally { $sr.Dispose() }
     return $sb.ToString()
 }
 
@@ -316,7 +312,7 @@ function Remove-AfterReleaseHeaders {
         [string]$ProjectRoot = ''
     )
     $removed = [Collections.Generic.List[string]]::new()
-    if (-not [IO.Directory]::Exists($SpecsDir)) { return [string[]]@() }
+    if (-not (Test-SzaFileDoPath -Path $SpecsDir -PathType Container -DotNet)) { return [string[]]@() }
     if (-not $ProjectRoot) {
         $parent = [IO.Directory]::GetParent($SpecsDir)
         $ProjectRoot = if ($null -ne $parent) { $parent.FullName } else { $SpecsDir }
@@ -324,7 +320,7 @@ function Remove-AfterReleaseHeaders {
     $targets = [Collections.Generic.List[string]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $journalPath = Join-Path $SpecsDir 'spec-catalog.jsonl'
-    if ([IO.File]::Exists($journalPath)) {
+    if (Test-SzaFileDoPath -Path $journalPath -PathType Leaf -DotNet) {
         try {
             $raw = Read-ReleasePrepSharedText -Path $journalPath
             foreach ($line in ($raw -split "`r?`n")) {
@@ -335,14 +331,14 @@ function Remove-AfterReleaseHeaders {
                 $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
                 if (-not $fileRel) { continue }
                 $full = if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel }
-                if ([IO.File]::Exists($full) -and $seen.Add($full)) { $targets.Add($full) }
+                if ([IO.File]::Exists($full) -and $seen.Add($full)) { $targets.Add($full) } # native-guard: loop site, a wrapper call costs about 21 ms per pass
             }
         }
         catch {
             # Fall back to top-level spec files below when the ledger cannot be read.
         }
     }
-    if ($targets.Count -eq 0 -and -not [IO.File]::Exists($journalPath)) {
+    if ($targets.Count -eq 0 -and -not (Test-SzaFileDoPath -Path $journalPath -PathType Leaf -DotNet)) {
         foreach ($fi in @(Get-SzaFileDoChildFiles -Path $SpecsDir -Filter '*.md' -IncludeHidden)) {
             $f = $fi.FullName
             $name = $fi.Name
@@ -432,6 +428,30 @@ function Add-ReleasePrepDocsAllowance {
             -ClosedAt $prev.closedAt -ClosedBy $prev.closedBy -UpdatedAt $now -DocsAllowed $allowed)
 }
 
+function Get-ReleasePrepUnheldSplitChildren {
+    # Split children of a docsAllowed ticket that carry no release-prep-docs stage and no allowance of their own:
+    # the owner's word names one ticket and is never inherited, so these are offered while documentation is closed.
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Records = @(),
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)][string]$Id
+    )
+    $allowed = @(Get-ReleasePrepProp $State 'docsAllowed' @() | ForEach-Object { [string](Get-ReleasePrepProp $_ 'id' '') })
+    if ([bool](Get-ReleasePrepProp $State 'freezeActive' $false) -or $allowed -inotcontains $Id) { return [string[]]@() }
+    $found = [Collections.Generic.List[string]]::new()
+    foreach ($rec in @($Records)) {
+        if ([string](Get-ReleasePrepProp $rec 'origin' '') -ine $Id -or [string](Get-ReleasePrepProp $rec 'kind' '') -cne 'split') { continue }
+        $child = [string](Get-ReleasePrepProp $rec 'id' '')
+        $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
+        if (-not $fileRel -or $allowed -icontains $child) { continue }
+        $full = if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel }
+        if (-not [IO.File]::Exists($full)) { continue } # native-guard: loop site, a wrapper call costs about 21 ms per pass
+        if ((Get-SpecStage -SpecText (Read-SpecHeaderForStage -Path $full)) -cne 'release-prep-docs') { $found.Add($child) }
+    }
+    return [string[]]$found.ToArray()
+}
+
 function Get-ReleasePrepHeldCounts {
     param(
         [Parameter(Mandatory)][string]$SpecsDir,
@@ -441,6 +461,13 @@ function Get-ReleasePrepHeldCounts {
     )
     $rpIds = [Collections.Generic.List[string]]::new()
     $arIds = [Collections.Generic.List[string]]::new()
+    # One FileDO read for all the headers the loop below opens.
+    $specPaths = foreach ($rec in @($Records)) {
+        if ($null -eq $rec -or $script:ReleasePrepEligibleStatuses -cnotcontains [string](Get-ReleasePrepProp $rec 'status' '')) { continue }
+        $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
+        if ($fileRel) { if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel } }
+    }
+    Add-SzaFileDoTextCache -Path ([string[]]@($specPaths))
     foreach ($rec in @($Records)) {
         if ($null -eq $rec) { continue }
         $status = [string](Get-ReleasePrepProp $rec 'status' '')
@@ -448,7 +475,7 @@ function Get-ReleasePrepHeldCounts {
         $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
         if (-not $fileRel) { continue }
         $full = if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel }
-        if (-not [IO.File]::Exists($full)) { continue }
+        if (-not [IO.File]::Exists($full)) { continue } # native-guard: loop site, a wrapper call costs about 21 ms per pass
         try {
             $header = Read-SpecHeaderForStage -Path $full
             $stage = Get-SpecStage -SpecText $header

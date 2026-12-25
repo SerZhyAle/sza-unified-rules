@@ -138,7 +138,7 @@ function Initialize-InboxSpool {
     param([Parameter(Mandatory)][string]$Root)
     foreach ($stage in $script:InboxStages) {
         $dir = Join-Path $Root $stage
-        if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     }
     return $Root
 }
@@ -164,7 +164,7 @@ function Get-InboxAttemptsPath {
 
 function Read-InboxAttempts {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     try { return (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $Path) -DateKind String -NoEnumerate) }
     catch { return $null }
 }
@@ -182,17 +182,17 @@ function Write-InboxAttempts {
     $json = (ConvertTo-Json -InputObject $doc -Depth 4).Replace("`r`n", "`n") + "`n"
     try {
         Set-SzaFileDoText -Path "$Path.tmp" -Content $json -Replace
-        [IO.File]::Move("$Path.tmp", $Path, $true)
+        Move-SzaFileDoReplace -Source "$Path.tmp" -Destination $Path
     }
     catch {
-        if ([IO.File]::Exists("$Path.tmp")) { try { Remove-SzaFileDoItem -Path "$Path.tmp" -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if (Test-SzaFileDoPath -Path "$Path.tmp" -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path "$Path.tmp" -Permanent -NoUndo -IgnoreErrors } catch { } }
         throw
     }
 }
 
 # How old a packet folder is: the folder's own write time (Drive sync sets it as the packet arrives).
 function Get-InboxFolderAgeSeconds([string]$Path) {
-    if (-not [IO.Directory]::Exists($Path)) { return $null }
+    if (-not [IO.Directory]::Exists($Path)) { return $null } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     return [long][Math]::Max(0, [Math]::Floor(([DateTimeOffset]::Now - [IO.DirectoryInfo]::new($Path).LastWriteTime).TotalSeconds))
 }
 
@@ -209,7 +209,7 @@ function Get-InboxNewPackets {
     param([Parameter(Mandatory)][string]$Root)
     $newDir = Join-Path $Root 'new'
     $packets = [Collections.Generic.List[object]]::new()
-    if (-not [IO.Directory]::Exists($newDir)) { return @() }
+    if (-not (Test-SzaFileDoPath -Path $newDir -PathType Container -DotNet)) { return @() }
     foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $newDir -IncludeHidden)) {
         $packetId = Split-Path -Leaf $dir
         $attempts = Read-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir $newDir -PacketId $packetId)
@@ -265,7 +265,7 @@ function Get-InboxResidentWaitSeconds {
     $nowUtc = [DateTime]::UtcNow
     foreach ($p in $incomplete) {
         $dir = [string]$p.path
-        if ([string]::IsNullOrWhiteSpace($dir) -or -not [IO.Directory]::Exists($dir)) { continue }
+        if ([string]::IsNullOrWhiteSpace($dir) -or -not [IO.Directory]::Exists($dir)) { continue } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         try {
             $newestUtc = Get-InboxPacketNewestWriteUtc $dir
             if (($nowUtc - $newestUtc).TotalSeconds -lt $FreshSeconds) { return $shortWait }
@@ -298,20 +298,20 @@ function Remove-InboxIncompletePackets {
     $failed = [Collections.Generic.List[object]]::new()
     $newDir = Join-Path $Root 'new'
     try {
-        if (-not [IO.Directory]::Exists($newDir)) { return $result }
+        if (-not (Test-SzaFileDoPath -Path $newDir -PathType Container -DotNet)) { return $result }
         $manifestName = $script:InboxManifestName
         foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $newDir -IncludeHidden)) {
             $packetId = Split-Path -Leaf $dir
             try {
                 $manifest = Join-Path $dir $manifestName
-                if ([IO.File]::Exists($manifest) -or [IO.Directory]::Exists($manifest)) { continue }
+                if ([IO.File]::Exists($manifest) -or [IO.Directory]::Exists($manifest)) { continue } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                 $ageSeconds = [long][Math]::Floor(([DateTime]::UtcNow - (Get-InboxPacketNewestWriteUtc $dir)).TotalSeconds)
                 if ($ageSeconds -le $MaxAgeSeconds) { continue }
-                if ([IO.File]::Exists($manifest) -or [IO.Directory]::Exists($manifest)) { continue }
+                if ([IO.File]::Exists($manifest) -or [IO.Directory]::Exists($manifest)) { continue } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                 Remove-SzaFileDoItem -Path $dir -Permanent -NoUndo
                 $removed.Add([pscustomobject]@{ packetId = $packetId; ageSeconds = $ageSeconds; age = (ConvertTo-InboxAgeText $ageSeconds) })
                 $sidecar = Get-InboxAttemptsPath -StageDir $newDir -PacketId $packetId
-                if ([IO.File]::Exists($sidecar)) {
+                if ([IO.File]::Exists($sidecar)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                     try { Remove-SzaFileDoItem -Path $sidecar -Permanent -NoUndo }
                     catch { $failed.Add([pscustomobject]@{ packetId = $packetId; message = "the folder was removed but $packetId.attempts.json was not: $($_.Exception.Message)" }) }
                 }
@@ -331,7 +331,7 @@ function Read-InboxClaim {
         [Parameter(Mandatory)][string]$PacketId
     )
     $path = Get-InboxClaimPath -StageDir (Join-Path $Root 'processing') -PacketId $PacketId
-    if (-not [IO.File]::Exists($path)) { return $null }
+    if (-not [IO.File]::Exists($path)) { return $null } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     try { return (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -DateKind String -NoEnumerate) }
     catch { return $null }
 }
@@ -419,12 +419,12 @@ function Claim-InboxPacket {
     $newDir = Join-Path $Root 'new'
     $processingDir = Join-Path $Root 'processing'
     $source = Join-Path $newDir $PacketId
-    if (-not [IO.Directory]::Exists($source)) { return @{ ok = $false; path = $null; claim = $null; error = 'ClaimLost'; message = "no packet '$PacketId' in new/" } }
+    if (-not (Test-SzaFileDoPath -Path $source -PathType Container -DotNet)) { return @{ ok = $false; path = $null; claim = $null; error = 'ClaimLost'; message = "no packet '$PacketId' in new/" } }
     if (-not (Test-InboxPacketManifestReady $source)) {
         return @{ ok = $false; path = $null; claim = $null; error = 'ManifestIncomplete'; message = "packet '$PacketId' manifest or declared payload files are not ready" }
     }
     $dest = Join-Path $processingDir $PacketId
-    try { [IO.Directory]::Move($source, $dest) }
+    try { [IO.Directory]::Move($source, $dest) } # native-guard: directory claim must fail on an existing folder (filedo:FILEDO-1476)
     catch { return @{ ok = $false; path = $null; claim = $null; error = 'ClaimMoveFailed'; message = $_.Exception.Message } }
     $epoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $claim = [pscustomobject]@{
@@ -440,12 +440,12 @@ function Claim-InboxPacket {
         Write-InboxClaimFile -Path $claimPath -Claim $claim
     }
     catch {
-        try { [IO.Directory]::Move($dest, $source) } catch { }
+        try { [IO.Directory]::Move($dest, $source) } catch { } # native-guard: claim revert, same nesting trap (filedo:FILEDO-1476)
         return @{ ok = $false; path = $null; claim = $null; error = 'ClaimWriteFailed'; message = $_.Exception.Message }
     }
     $attemptsPath = Get-InboxAttemptsPath -StageDir $newDir -PacketId $PacketId
-    if ([IO.File]::Exists($attemptsPath)) {
-        try { [IO.File]::Move($attemptsPath, (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId), $true) }
+    if (Test-SzaFileDoPath -Path $attemptsPath -PathType Leaf -DotNet) {
+        try { Move-SzaFileDoReplace -Source $attemptsPath -Destination (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId) }
         catch { }
     }
     return @{ ok = $true; path = $dest; claim = $claim; error = $null; message = $null }
@@ -462,11 +462,11 @@ function Test-InboxPacketManifestReady {
         [int]$SyncGraceSeconds = $script:InboxSyncGraceSeconds
     )
     $path = Join-Path $PacketPath $script:InboxManifestName
-    if (-not [IO.File]::Exists($path)) { return $false }
+    if (-not [IO.File]::Exists($path)) { return $false } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     $read = Read-InboxPacketManifest -Path $path
     if (-not $read.ok) {
         # Allow a sync in progress one polling interval before refusing a malformed commit marker.
-        return ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($path)).TotalSeconds -ge 60
+        return ([DateTime]::UtcNow - (Get-SzaFileDoLastWriteTimeUtc -Path $path)).TotalSeconds -ge 60
     }
     $filesNode = Get-InboxMember $read.document 'files'
     if (-not $filesNode.has -or $null -eq $filesNode.value) { return $true }
@@ -485,7 +485,7 @@ function Test-InboxPacketManifestReady {
         if (($sizeNode.value -isnot [long]) -and ($sizeNode.value -isnot [int]) -or [long]$sizeNode.value -lt 0) { return $true }
         if (-not $allPresent) { continue }
         $filePath = Join-Path $PacketPath $nameNode.value
-        if (-not [IO.File]::Exists($filePath)) {
+        if (-not [IO.File]::Exists($filePath)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
             $allPresent = $false
             continue
         }
@@ -546,7 +546,7 @@ function Test-InboxPacketFoldersIdentical {
         [Parameter(Mandatory)][string]$Right,
         [switch]$IgnoreRightDecisionFiles
     )
-    if (-not [IO.Directory]::Exists($Left) -or -not [IO.Directory]::Exists($Right)) { return $false }
+    if (-not [IO.Directory]::Exists($Left) -or -not [IO.Directory]::Exists($Right)) { return $false } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     try {
         if ((Test-SzaFileDoCliOperation 'hash') -and (Test-SzaFileDoCliOperation 'list')) {
             $leftFull = ConvertTo-SzaFileDoFullPath $Left
@@ -628,33 +628,16 @@ function Test-InboxPacketFoldersIdentical {
         if ($leftTree.files.Count -eq 0 -or $leftTree.files.Count -ne $rightTree.files.Count) { return $false }
         $leftNames = [string[]]$leftTree.files.Keys
         [Array]::Sort($leftNames, [StringComparer]::OrdinalIgnoreCase)
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try {
-            foreach ($rel in $leftNames) {
-                if (-not $rightTree.files.ContainsKey($rel)) { return $false }
-                $lInfo = $leftTree.files[$rel]
-                $rInfo = $rightTree.files[$rel]
-                if ($lInfo.Length -ne $rInfo.Length) { return $false }
-                $lStream = $null
-                $rStream = $null
-                try {
-                    $lStream = [IO.File]::Open($lInfo.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-                    $rStream = [IO.File]::Open($rInfo.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-                    $lHash = $sha.ComputeHash($lStream)
-                    $rHash = $sha.ComputeHash($rStream)
-                    if ($lHash.Length -ne $rHash.Length) { return $false }
-                    for ($b = 0; $b -lt $lHash.Length; $b++) {
-                        if ($lHash[$b] -ne $rHash[$b]) { return $false }
-                    }
-                }
-                finally {
-                    if ($null -ne $lStream) { $lStream.Dispose() }
-                    if ($null -ne $rStream) { $rStream.Dispose() }
-                }
-            }
-        }
-        finally {
-            $sha.Dispose()
+        # One hash call per tree instead of one stream pair per file.
+        $leftHashes = Get-SzaFileDoDirSha256Map -Path $Left
+        $rightHashes = Get-SzaFileDoDirSha256Map -Path $Right
+        foreach ($rel in $leftNames) {
+            if (-not $rightTree.files.ContainsKey($rel)) { return $false }
+            $lInfo = $leftTree.files[$rel]
+            $rInfo = $rightTree.files[$rel]
+            if ($lInfo.Length -ne $rInfo.Length) { return $false }
+            $lHash = $leftHashes[$lInfo.FullName]
+            if ($null -eq $lHash -or $lHash -cne $rightHashes[$rInfo.FullName]) { return $false }
         }
         return $true
     }
@@ -677,13 +660,13 @@ function Invoke-InboxRecovery {
     $result = @{ completed = @(); requeued = @(); deduped = @(); dedupedDetails = @(); left = @() }
     $processingDir = Join-Path $Root 'processing'
     $newDir = Join-Path $Root 'new'
-    if (-not [IO.Directory]::Exists($processingDir)) { return $result }
+    if (-not (Test-SzaFileDoPath -Path $processingDir -PathType Container -DotNet)) { return $result }
     foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $processingDir -IncludeHidden)) {
         $packetId = Split-Path -Leaf $dir
-        $finalStage = if ([IO.File]::Exists((Join-Path $dir 'result.json'))) { 'done' } elseif ([IO.File]::Exists((Join-Path $dir 'reason.json'))) { 'failed' } else { '' }
+        $finalStage = if ([IO.File]::Exists((Join-Path $dir 'result.json'))) { 'done' } elseif ([IO.File]::Exists((Join-Path $dir 'reason.json'))) { 'failed' } else { '' } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         $existingDone = Join-Path (Join-Path $Root 'done') $packetId
         $existingFailed = Join-Path (Join-Path $Root 'failed') $packetId
-        $existingFinalStage = if ([IO.Directory]::Exists($existingDone)) { 'done' } elseif ([IO.Directory]::Exists($existingFailed)) { 'failed' } else { '' }
+        $existingFinalStage = if ([IO.Directory]::Exists($existingDone)) { 'done' } elseif ([IO.Directory]::Exists($existingFailed)) { 'failed' } else { '' } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         if ($finalStage) {
             $donePath = Join-Path (Join-Path $Root $finalStage) $packetId
             try {
@@ -692,7 +675,7 @@ function Invoke-InboxRecovery {
                     if (($existingFinalStage -ceq $finalStage) -and (Test-InboxPacketFoldersIdentical -Left $dir -Right $existingPath)) {
                         Remove-SzaFileDoItem -Path $dir -Permanent -NoUndo
                         foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
-                            if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
+                            if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                         }
                         $result.deduped += $packetId
                         $result.dedupedDetails += [pscustomobject]@{ packetId = $packetId; stage = $existingFinalStage; duplicatePath = $existingPath }
@@ -702,9 +685,9 @@ function Invoke-InboxRecovery {
                     }
                 }
                 else {
-                    [IO.Directory]::Move($dir, $donePath)
+                    [IO.Directory]::Move($dir, $donePath) # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
                     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
-                        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
+                        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                     }
                     $result.completed += $packetId
                 }
@@ -723,7 +706,7 @@ function Invoke-InboxRecovery {
                 if (Test-InboxPacketFoldersIdentical -Left $dir -Right $existingPath -IgnoreRightDecisionFiles) {
                     Remove-SzaFileDoItem -Path $dir -Permanent -NoUndo
                     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
-                        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
+                        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                     }
                     $result.deduped += $packetId
                     $result.dedupedDetails += [pscustomobject]@{ packetId = $packetId; stage = $existingFinalStage; duplicatePath = $existingPath }
@@ -737,15 +720,15 @@ function Invoke-InboxRecovery {
         }
         $claimPath = Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId
         $newPath = Join-Path $newDir $packetId
-        if ([IO.Directory]::Exists($newPath)) {
+        if ([IO.Directory]::Exists($newPath)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
             $result.left += "$packetId (already back in new/)"
             continue
         }
         try {
-            [IO.Directory]::Move($dir, $newPath)
-            if ([IO.File]::Exists($claimPath)) { try { Remove-SzaFileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } }
+            [IO.Directory]::Move($dir, $newPath) # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
+            if ([IO.File]::Exists($claimPath)) { try { Remove-SzaFileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
             $attemptsPath = Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId
-            if ([IO.File]::Exists($attemptsPath)) {
+            if ([IO.File]::Exists($attemptsPath)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                 try {
                     $newAttemptsPath = Get-InboxAttemptsPath -StageDir $newDir -PacketId $packetId
                     $oldAttempts = Read-InboxAttempts $attemptsPath
@@ -753,7 +736,7 @@ function Invoke-InboxRecovery {
                     if ($null -ne $newAttempts -and ($null -eq $oldAttempts -or [int]$newAttempts.attempts -ge [int]$oldAttempts.attempts)) {
                         Remove-SzaFileDoItem -Path $attemptsPath -Permanent -NoUndo -IgnoreErrors
                     }
-                    else { [IO.File]::Move($attemptsPath, $newAttemptsPath, $true) }
+                    else { Move-SzaFileDoReplace -Source $attemptsPath -Destination $newAttemptsPath }
                 } catch { }
             }
             $result.requeued += $packetId
@@ -768,8 +751,8 @@ function Test-InboxProcessedPacket {
         [Parameter(Mandatory)][string]$Root,
         [Parameter(Mandatory)][string]$PacketId
     )
-    return ([IO.Directory]::Exists((Join-Path (Join-Path $Root 'done') $PacketId)) -or
-        [IO.Directory]::Exists((Join-Path (Join-Path $Root 'failed') $PacketId)))
+    return ([IO.Directory]::Exists((Join-Path (Join-Path $Root 'done') $PacketId)) -or # native-guard: loop or per-item read, FileDO costs about 21 ms a call
+        [IO.Directory]::Exists((Join-Path (Join-Path $Root 'failed') $PacketId))) # native-guard: loop or per-item read, FileDO costs about 21 ms a call
 }
 
 function Write-InboxSpoolJson {
@@ -782,9 +765,9 @@ function Write-InboxSpoolJson {
     $tmp = Join-Path (Split-Path -Parent $packetDir) ((Split-Path -Leaf $packetDir) + '.' + (Split-Path -Leaf $Path) + ".$PID.tmp")
     try {
         Set-SzaFileDoText -Path $tmp -Content $json -Replace
-        [IO.File]::Move($tmp, $Path, $true)
+        Move-SzaFileDoReplace -Source $tmp -Destination $Path
     }
-    finally { if ([IO.File]::Exists($tmp)) { Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } }
+    finally { if (Test-SzaFileDoPath -Path $tmp -PathType Leaf -DotNet) { Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors } }
 }
 
 # Move processing\<id> to a final stage (done/ or failed/), both sidecars removed with it (result.json/reason.json
@@ -798,12 +781,12 @@ function Move-InboxPacketToStage {
     $processingDir = Join-Path $Root 'processing'
     $source = Join-Path $processingDir $PacketId
     $dest = Join-Path (Join-Path $Root $Stage) $PacketId
-    if (-not [IO.Directory]::Exists($source)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
-    if ([IO.Directory]::Exists($dest)) { return @{ ok = $false; error = 'MoveFailed'; message = "$Stage\$PacketId already exists" } }
-    try { [IO.Directory]::Move($source, $dest) }
+    if (-not (Test-SzaFileDoPath -Path $source -PathType Container -DotNet)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
+    if (Test-SzaFileDoPath -Path $dest -PathType Container -DotNet) { return @{ ok = $false; error = 'MoveFailed'; message = "$Stage\$PacketId already exists" } }
+    try { [IO.Directory]::Move($source, $dest) } # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
     catch { return @{ ok = $false; error = 'MoveFailed'; message = $_.Exception.Message } }
     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $PacketId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId))) {
-        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     }
     return @{ ok = $true; path = $dest; error = $null; message = $null }
 }
@@ -816,7 +799,7 @@ function Complete-InboxPacket {
         [Parameter(Mandatory)]$Result
     )
     $source = Join-Path (Join-Path $Root 'processing') $PacketId
-    if (-not [IO.Directory]::Exists($source)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
+    if (-not (Test-SzaFileDoPath -Path $source -PathType Container -DotNet)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
     try {
         Write-InboxSpoolJson -Path (Join-Path $source 'result.json') -Document $Result
     }
@@ -833,7 +816,7 @@ function Fail-InboxPacket {
         [Parameter(Mandatory)][AllowEmptyString()][string]$Detail
     )
     $source = Join-Path (Join-Path $Root 'processing') $PacketId
-    if (-not [IO.Directory]::Exists($source)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
+    if (-not (Test-SzaFileDoPath -Path $source -PathType Container -DotNet)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
     try {
         Write-InboxSpoolJson -Path (Join-Path $source 'reason.json') -Document ([ordered]@{ error = $Error; detail = $Detail })
     }
@@ -854,11 +837,11 @@ function Remove-InboxDuplicateClaim {
     if (-not (Test-InboxProcessedPacket -Root $Root -PacketId $PacketId)) { return $false }
     $processingDir = Join-Path $Root 'processing'
     $dir = Join-Path $processingDir $PacketId
-    if (-not [IO.Directory]::Exists($dir)) { return $false }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { return $false }
     try { Remove-SzaFileDoItem -Path $dir -Permanent -NoUndo }
     catch { return $false }
     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $PacketId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId))) {
-        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     }
     return $true
 }
@@ -878,7 +861,7 @@ function Requeue-InboxPacket {
     $processingDir = Join-Path $Root 'processing'
     $newDir = Join-Path $Root 'new'
     $packetPath = Join-Path $processingDir $PacketId
-    if (-not [IO.Directory]::Exists($packetPath)) { return @{ outcome = 'error'; error = 'NotClaimed'; attempts = 0; nextRetryAtEpochMs = $null } }
+    if (-not (Test-SzaFileDoPath -Path $packetPath -PathType Container -DotNet)) { return @{ outcome = 'error'; error = 'NotClaimed'; attempts = 0; nextRetryAtEpochMs = $null } }
     $attempts = Read-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId)
     $count = if ($null -ne $attempts) { [int]$attempts.attempts } else { 0 }
     $count++
@@ -893,15 +876,15 @@ function Requeue-InboxPacket {
     }
     $claimPath = Get-InboxClaimPath -StageDir $processingDir -PacketId $PacketId
     $newPath = Join-Path $newDir $PacketId
-    if ([IO.Directory]::Exists($newPath)) {
+    if (Test-SzaFileDoPath -Path $newPath -PathType Container -DotNet) {
         return @{ outcome = 'error'; error = 'MoveFailed'; attempts = $count; nextRetryAtEpochMs = $null }
     }
     try {
         Write-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir $newDir -PacketId $PacketId) -Attempts $record
-        [IO.Directory]::Move($packetPath, $newPath)
-        if ([IO.File]::Exists($claimPath)) { try { Remove-SzaFileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } }
+        [IO.Directory]::Move($packetPath, $newPath) # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
+        if (Test-SzaFileDoPath -Path $claimPath -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } }
         $staleAttempts = Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId
-        if ([IO.File]::Exists($staleAttempts)) { try { Remove-SzaFileDoItem -Path $staleAttempts -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if (Test-SzaFileDoPath -Path $staleAttempts -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $staleAttempts -Permanent -NoUndo -IgnoreErrors } catch { } }
     }
     catch { return @{ outcome = 'error'; error = 'MoveFailed'; attempts = $count; nextRetryAtEpochMs = $null } }
     return @{ outcome = 'requeued'; attempts = $count; nextRetryAtEpochMs = $record.nextRetryAtEpochMs }
@@ -915,7 +898,7 @@ function Get-InboxSpoolAge {
         [int]$ThresholdSeconds = $script:InboxSpoolAgeThresholdSeconds
     )
     $result = @{
-        present                    = [IO.Directory]::Exists($Root)
+        present                    = (Test-SzaFileDoPath -Path $Root -PathType Container -DotNet)
         waiting                    = 0
         processing                 = 0
         stale                      = 0
@@ -940,7 +923,7 @@ function Get-InboxSpoolAge {
     $failedDir = Join-Path $Root 'failed'
     foreach ($stage in @('new', 'processing')) {
         $dir = Join-Path $Root $stage
-        if (-not [IO.Directory]::Exists($dir)) { continue }
+        if (-not [IO.Directory]::Exists($dir)) { continue } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         foreach ($p in @(Get-SzaFileDoChildDirectories -Path $dir -IncludeHidden)) {
             $packetId = Split-Path -Leaf $p
             if ($stage -ceq 'new') { $result.waiting++ } else { $result.processing++ }
@@ -959,11 +942,11 @@ function Get-InboxSpoolAge {
             if ($stage -ceq 'processing') {
                 $doneCopy = Join-Path $doneDir $packetId
                 $failedCopy = Join-Path $failedDir $packetId
-                if ([IO.Directory]::Exists($doneCopy)) {
+                if ([IO.Directory]::Exists($doneCopy)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                     $duplicateStage = 'done'
                     $duplicatePath = $doneCopy
                 }
-                elseif ([IO.Directory]::Exists($failedCopy)) {
+                elseif ([IO.Directory]::Exists($failedCopy)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                     $duplicateStage = 'failed'
                     $duplicatePath = $failedCopy
                 }

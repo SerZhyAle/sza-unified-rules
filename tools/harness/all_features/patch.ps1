@@ -54,7 +54,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
 $ErrorActionPreference = "Stop"
-trap { Write-Error $_; exit 1 }
+trap { Write-Error $_ -ErrorAction Continue; exit 1 }
 
 function Fail([string]$m) { Write-Error $m; exit 1 }
 function Test-NonAscii([string]$s) { foreach ($c in $s.ToCharArray()) { if ([int][char]$c -gt 127) { return $true } } return $false }
@@ -72,7 +72,7 @@ $validFlavors = @(Get-FeatureDimensionValues -RepoRoot $repoRoot)
 if ($validFlavors.Count -eq 0) { Fail "The profile declares no inventory.dimensions and no readable matrix - nothing to validate against." }
 $dataFile = Get-FeatureInventoryPath -RepoRoot $repoRoot -NoLegal:$NoLegal
 $fileName = Split-Path $dataFile -Leaf
-if (-not (Test-Path $dataFile)) { Fail "Not found: $dataFile" }
+if (-not (Test-SzaFileDoPath -Path $dataFile)) { Fail "Not found: $dataFile" }
 
 $idN = $Id.Trim()
 $resolvedArea = $null

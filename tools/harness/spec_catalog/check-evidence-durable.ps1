@@ -58,7 +58,7 @@ $repoRoot = (Get-SzaProjectRoot)
 $tempRel = (Get-SzaPath 'tempDir' -Relative).TrimEnd('/')
 $scratchCitation = [regex]::Escape($tempRel) + '/' + (Get-SzaTicketIdFragment) + '/'
 $specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-Path -LiteralPath $specPath)) {
+if (-not (Test-SzaFileDoPath -Path $specPath)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }
@@ -67,7 +67,7 @@ if (-not (Test-Path -LiteralPath $specPath)) {
 # that produced it, so scanning only the strategic file would miss most citations.
 $targets = @($specPath)
 $specDir = Join-Path (Split-Path -Parent $specPath) ([IO.Path]::GetFileNameWithoutExtension($specPath))
-if (Test-Path -LiteralPath $specDir) {
+if (Test-SzaFileDoPath -Path $specDir) {
     foreach ($f in (Get-SzaFileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) {
         $targets += $f.FullName
     }
@@ -79,12 +79,15 @@ $evidenceWord = '(?i)\b(?:PASS(?:ED)?|exit|actual|captured|inspected|verified|sa
 $instructionLine = '(?i)\bback(?:ed|ing)?[ -]?up\b|\bbackups?\b|\.bak\b|^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX~]\]\s*)?(?:\*\*)?(?:step\s*[\d.]*\s*[:.-]?\s*)?(?:copy|write|put|keep|store|place|create|stage|dump|export|save|use|snapshot|move)\b'
 
 function Test-FolderCitation([string] $Line) {
+    $folders = [Collections.Generic.List[string]]::new()
     foreach ($m in $citationToken.Matches($Line)) {
         $rest = $m.Groups['rest'].Value.TrimEnd('.', ':')
         if (-not $rest -or $rest.EndsWith('/') -or $rest -match '[*?{]') { continue }
-        $full = Join-Path $repoRoot ($m.Value.TrimEnd('.', ':') -replace '/', [IO.Path]::DirectorySeparatorChar)
-        if (-not (Test-Path -LiteralPath $full -PathType Container)) { return $false }
+        $folders.Add((Join-Path $repoRoot ($m.Value.TrimEnd('.', ':') -replace '/', [IO.Path]::DirectorySeparatorChar)))
     }
+    if ($folders.Count -eq 0) { return $true }
+    $flags = @(Test-SzaFileDoPaths -Path $folders.ToArray() -PathType Container)
+    foreach ($flag in $flags) { if (-not $flag) { return $false } }
     return $true
 }
 
@@ -127,15 +130,25 @@ foreach ($target in $targets) {
             else { $blockers.Add($entry) }
         }
 
+        $citedItems = [Collections.Generic.List[object]]::new()
         foreach ($m in $ownFolderCitation.Matches($line)) {
             # A fragment (file.md#section) and a line suffix (file.txt:12) are not part of the file's name.
             $rest = $m.Groups['rest'].Value -replace '#.*$', ''
             $rest = ($rest.TrimEnd('.', ':') -replace ':\d+(?::\d+)?$', '').TrimEnd('.', ':')
             if (-not $rest -or $rest.EndsWith('/')) { continue }
-            $cited = Join-Path $repoRoot ("$specBaseRel/$rest" -replace '/', [IO.Path]::DirectorySeparatorChar)
-            if (-not (Test-Path -LiteralPath $cited)) {
-                $rel = $target.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
-                $dangling.Add(('{0}:{1}: {2}/{3}' -f $rel, ($i + 1), $specBaseRel, $rest))
+            $citedItems.Add([pscustomobject]@{
+                Rest  = $rest
+                Cited = (Join-Path $repoRoot ("$specBaseRel/$rest" -replace '/', [IO.Path]::DirectorySeparatorChar))
+            })
+        }
+        if ($citedItems.Count -gt 0) {
+            $citedPaths = [string[]]@($citedItems | ForEach-Object { $_.Cited })
+            $citedFlags = @(Test-SzaFileDoPaths -Path $citedPaths)
+            $rel = $target.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+            for ($ci = 0; $ci -lt $citedItems.Count; $ci++) {
+                if (-not $citedFlags[$ci]) {
+                    $dangling.Add(('{0}:{1}: {2}/{3}' -f $rel, ($i + 1), $specBaseRel, $citedItems[$ci].Rest))
+                }
             }
         }
     }

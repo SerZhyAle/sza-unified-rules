@@ -1,4 +1,4 @@
-﻿# The qualified blocker of the portfolio (TASK-FLOW rule 52; S0016 R28; S0042): `Blocker: <repoKey>:<id>` in a spec or
+# The qualified blocker of the portfolio (TASK-FLOW rule 52; S0016 R28; S0042): `Blocker: <repoKey>:<id>` in a spec or
 # in the ledger's statusNote names a ticket of another registered repository that holds this one back.
 #
 # Dot-source this file after registry.ps1 and ledger-watch.ps1; it defines functions only, sets no preference and prints
@@ -58,7 +58,7 @@ function Get-PqXrepoStatusNote([string]$Root, [string]$Id, [hashtable]$Cache = $
         }
         else {
             $ledger = [string](Get-PqRepoPaths -RepoPath $Root).Ledger
-            $lines = @(if ([IO.File]::Exists($ledger)) { Get-SzaFileDoTextLines -Path $ledger })
+            $lines = @(if ([IO.File]::Exists($ledger)) { Get-SzaFileDoTextLines -Path $ledger }) # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             if ($null -ne $Cache) { $Cache[$ck] = $lines }
         }
         $needle = '"id":"' + $Id + '"'
@@ -80,7 +80,7 @@ function Test-PqXrepoPublished([string]$Root, [string]$Id, [hashtable]$Cache = $
         if ($null -ne $Cache -and $Cache.ContainsKey($ck)) { $lines = $Cache[$ck] }
         else {
             $ledger = [string](Get-PqRepoPaths -RepoPath $Root).Ledger
-            $lines = @(if ([IO.File]::Exists($ledger)) { Get-SzaFileDoTextLines -Path $ledger })
+            $lines = @(if ([IO.File]::Exists($ledger)) { Get-SzaFileDoTextLines -Path $ledger }) # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             if ($null -ne $Cache) { $Cache[$ck] = $lines }
         }
         $needle = '"id":"' + $Id + '"'
@@ -142,7 +142,7 @@ function Get-PqXrepoTicket($Repo, [string]$Id, [hashtable]$Snapshots) {
 }
 
 function Read-PqSpecText([string]$File) {
-    if (-not $File -or -not [IO.File]::Exists($File)) { return '' }
+    if (-not $File -or -not [IO.File]::Exists($File)) { return '' } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     try { return (Get-SzaFileDoText -Path $File -PreserveEol) } catch { return '' }
 }
 

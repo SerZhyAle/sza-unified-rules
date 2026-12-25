@@ -114,7 +114,7 @@ function Read-InboxPacketJson {
 function Read-InboxPacketManifest {
     param([Parameter(Mandatory)][string]$Path)
     $result = @{ ok = $false; document = $null; errors = @() }
-    if (-not [IO.File]::Exists($Path)) {
+    if (-not [IO.File]::Exists($Path)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         $result.errors = @(New-InboxProblem 'ManifestMissing' '$' "no manifest.json at $Path")
         return $result
     }
@@ -295,7 +295,7 @@ function Test-InboxPacketManifest {
 
 function Get-InboxFileSha256 {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not [IO.File]::Exists($Path)) { return $null }
+    if (-not [IO.File]::Exists($Path)) { return $null } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     try { return (Get-SzaFileDoSha256 -Path $Path) }
     catch {
         $msg = $_.Exception.Message
@@ -313,7 +313,7 @@ function Test-InboxPacketFolder {
     )
     $result = @{ ok = $false; packet = $null; files = $null; errors = @() }
     $errors = [Collections.Generic.List[object]]::new()
-    if (-not [IO.Directory]::Exists($Path)) {
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Container -DotNet)) {
         $errors.Add((New-InboxProblem 'FolderMissing' '$' "no packet folder at $Path"))
         $result.errors = @($errors)
         return $result
@@ -354,7 +354,7 @@ function Test-InboxPacketFolder {
     foreach ($entry in $fileEntries) {
         $entryName = (Get-InboxMember $entry 'name').value
         $file = Join-Path $Path ([string]$entryName)
-        if (-not [IO.File]::Exists($file)) {
+        if (-not [IO.File]::Exists($file)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
             $errors.Add((New-InboxProblem 'FileMissing' "files[$entryName]" "the payload file '$entryName' is not in the folder"))
             continue
         }
@@ -415,13 +415,13 @@ function Write-InboxPacketManifest {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
     $temp = "$Path.tmp"
     $dir = Split-Path -Parent $Path
-    if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     try {
         Set-SzaFileDoText -Path $temp -Content $json -Replace
-        [IO.File]::Move($temp, $Path, $true)
+        Move-SzaFileDoReplace -Source $temp -Destination $Path
     }
     catch {
-        if ([IO.File]::Exists($temp)) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
+        if (Test-SzaFileDoPath -Path $temp -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $temp -Permanent -NoUndo -IgnoreErrors } catch { } }
         throw "InboxManifestWriteFailed: $($_.Exception.Message)"
     }
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()

@@ -27,8 +27,12 @@ param([ValidateSet('All', 'Invariants', 'TypeMemory')][string]$Part = 'All')
 $ErrorActionPreference = 'Stop'
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
+else {
+    function Test-SzaFileDoPath([string]$Path, [string]$PathType = 'Any') { Test-Path -LiteralPath $Path -PathType $PathType } # native-guard: library absent
+    function Test-SzaFileDoPaths([string[]]$Path) { foreach ($p in $Path) { Test-Path -LiteralPath $p } } # native-guard: library absent
+}
 
 function Read-SessionText([string]$Path) {
     if ($script:HasFileDoCli) {
@@ -59,13 +63,18 @@ try {
     # Walk up to the repo root, stopping at the drive root.
     $dir = $cwd
     $stamp = $null
-    while ($dir) {
-        $candidate = Join-Path $dir '.sza-canon.json'
-        if (Test-Path -LiteralPath $candidate) { $stamp = $candidate; break }
-        if (Test-Path -LiteralPath (Join-Path $dir '.git')) { break }
-        $parent = Split-Path $dir -Parent
-        if (-not $parent -or $parent -eq $dir) { break }
-        $dir = $parent
+    $ancestors = @(while ($dir) {
+            $dir
+            $parent = Split-Path $dir -Parent
+            $dir = if ($parent -ne $dir) { $parent } else { $null }
+        })
+    # Per level: the stamp, then the .git that ends the walk.
+    $marks = @(foreach ($a in $ancestors) { Join-Path $a '.sza-canon.json'; Join-Path $a '.git' })
+    $there = @(Test-SzaFileDoPaths -Path $marks)
+    for ($i = 0; $i -lt $ancestors.Count; $i++) {
+        $dir = $ancestors[$i]
+        if ($there[2 * $i]) { $stamp = $marks[2 * $i]; break }
+        if ($there[2 * $i + 1]) { break }
     }
 
     if ($isAgy -and $dir -and $null -ne $inObj) {
@@ -78,7 +87,7 @@ try {
                 if ($script:HasFileDoCli) {
                     $WarningPreference = 'SilentlyContinue'
                     New-SzaFileDoDirectory -Path $occDir -Permanent
-                } elseif (-not [IO.Directory]::Exists($occDir)) {
+                } elseif (-not [IO.Directory]::Exists($occDir)) { # native-guard: FileDO-absent fallback
                     $null = [IO.Directory]::CreateDirectory($occDir)
                 }
                 $occJson = ([ordered]@{ transcript = $txPath; workspace = $dir } | ConvertTo-Json -Compress)
@@ -97,7 +106,7 @@ try {
 
     $pluginRoot = Split-Path $PSScriptRoot -Parent
     $invariants = Join-Path $pluginRoot 'rules/INVARIANTS.md'
-    if (-not (Test-Path -LiteralPath $invariants)) {
+    if (-not (Test-SzaFileDoPath -Path $invariants)) {
         $linkTarget = ''
         $usedFileDoInfo = $false
         if ($script:HasFileDoCli) {
@@ -119,14 +128,14 @@ try {
             $invariants = Join-Path $realRoot 'rules/INVARIANTS.md'
             if (-not $script:HasFileDoCli) {
                 $realFdCli = Join-Path $realRoot 'tools/harness/lib/filedo-cli.ps1'
-                if ([IO.File]::Exists($realFdCli)) {
+                if ([IO.File]::Exists($realFdCli)) { # native-guard: probes for the library before it is loaded
                     . $realFdCli
                     $script:HasFileDoCli = $true
                 }
             }
         }
     }
-    if (-not (Test-Path -LiteralPath $invariants)) { exit 0 }
+    if (-not (Test-SzaFileDoPath -Path $invariants)) { exit 0 }
 
     $text = Read-SessionText $invariants
 
@@ -149,7 +158,7 @@ try {
         $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.claude' }
         $memRoot = if ($env:SZA_MEMORY_ROOT) { $env:SZA_MEMORY_ROOT } else { Join-Path $claudeHome 'memory' }
         $typesDir = Join-Path $memRoot 'types'
-        if ($parsed -and (Test-Path -LiteralPath $typesDir)) {
+        if ($parsed -and (Test-SzaFileDoPath -Path $typesDir)) {
             $have = @{ overlay = @($parsed.overlay); channels = @($parsed.channels); site = @($parsed.site.kind); role = @($parsed.role) }
             $typeDirs = if ($script:HasFileDoCli) {
                 $WarningPreference = 'SilentlyContinue'
@@ -157,12 +166,16 @@ try {
             } else {
                 @(Get-ChildItem -LiteralPath $typesDir -Directory | Sort-Object Name | ForEach-Object FullName)
             }
+            $files = @(foreach ($t in $typeDirs) { Join-Path $t 'type.json'; Join-Path $t 'MEMORY.md' })
+            $there = @(if ($files.Count) { Test-SzaFileDoPaths -Path $files })
+            $at = -2
             foreach ($tPath in $typeDirs) {
+                $at += 2
                 try {
                     $tName = [IO.Path]::GetFileName($tPath)
                     $spec = Join-Path $tPath 'type.json'
                     $index = Join-Path $tPath 'MEMORY.md'
-                    if (-not (Test-Path -LiteralPath $spec) -or -not (Test-Path -LiteralPath $index)) { continue }
+                    if (-not $there[$at] -or -not $there[$at + 1]) { continue }
                     $def = (Read-SessionText $spec) | ConvertFrom-Json
                     $hit = $false
                     foreach ($key in 'overlay', 'channels', 'site', 'role') {

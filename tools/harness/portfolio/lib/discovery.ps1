@@ -43,14 +43,14 @@ function Get-PqDiscoveryRoots($Registry) {
 function Get-PqGitCommonDir([string]$Path) {
     $dotGit = Join-Path $Path '.git'
     try {
-        if ([IO.Directory]::Exists($dotGit)) { return [IO.Path]::GetFullPath($dotGit).TrimEnd('\') }
-        if (-not [IO.File]::Exists($dotGit)) { return $null }
+        if ([IO.Directory]::Exists($dotGit)) { return [IO.Path]::GetFullPath($dotGit).TrimEnd('\') } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        if (-not [IO.File]::Exists($dotGit)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $line = (Get-SzaFileDoText -Path $dotGit).Trim()
         if ($line -notmatch '^gitdir:\s*(.+)$') { return $null }
         $gitDir = $Matches[1].Trim()
         if (-not [IO.Path]::IsPathRooted($gitDir)) { $gitDir = Join-Path $Path $gitDir }
         $commonFile = Join-Path $gitDir 'commondir'
-        if ([IO.File]::Exists($commonFile)) {
+        if ([IO.File]::Exists($commonFile)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $common = (Get-SzaFileDoText -Path $commonFile).Trim()
             if (-not [IO.Path]::IsPathRooted($common)) { $common = Join-Path $gitDir $common }
             return [IO.Path]::GetFullPath($common).TrimEnd('\')
@@ -67,7 +67,7 @@ function Get-PqCloneMarks([string]$Path) {
     $marks = [Collections.Generic.List[string]]::new()
     try {
         $common = Get-PqGitCommonDir $Path
-        if ($common -and [IO.File]::Exists((Join-Path $common 'config'))) {
+        if ($common -and [IO.File]::Exists((Join-Path $common 'config'))) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $inOrigin = $false
             foreach ($line in (Get-SzaFileDoText -Path (Join-Path $common 'config')) -split "`r?`n") {
                 if ($line -match '^\s*\[') { $inOrigin = $line -match '^\s*\[remote\s+"origin"\]'; continue }
@@ -108,10 +108,10 @@ function Find-PqDaughters($Registry, [Collections.Generic.List[object]]$Skipped 
     }
     $found = [Collections.Generic.List[string]]::new()
     foreach ($root in @(Get-PqDiscoveryRoots $Registry)) {
-        if (-not [IO.Directory]::Exists($root)) { continue }
+        if (-not [IO.Directory]::Exists($root)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         try { $dirs = @(Get-SzaFileDoChildDirectories -Path $root -IncludeHidden) } catch { continue }
         foreach ($d in $dirs) {
-            if (-not [IO.File]::Exists((Join-Path $d '.sza-canon.json'))) { continue }
+            if (-not [IO.File]::Exists((Join-Path $d '.sza-canon.json'))) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $full = ConvertTo-PqFullPath $d
             if ($known.Contains((ConvertTo-PqPathKey $full))) { continue }
             $c = Get-PqGitCommonDir $full
@@ -138,7 +138,7 @@ function Test-PqRepoReady {
     try { $stamp = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path (Join-Path $Path '.sza-canon.json')) } catch { $stamp = $null }
     if (-not (Test-PqObjectValue $stamp)) { return (& $no 'the canon stamp does not read') }
     $checks.stamp = $true
-    if (-not [IO.File]::Exists((Join-Path $Path '.sza-profile.json'))) { return (& $no 'no .sza-profile.json (day 0 of task-flow-init not done)') }
+    if (-not [IO.File]::Exists((Join-Path $Path '.sza-profile.json'))) { return (& $no 'no .sza-profile.json (day 0 of task-flow-init not done)') } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $checks.profile = $true
     $v = Invoke-PqRepoChild -RepoPath $Path -Script (Join-Path $HarnessRoot 'spec_catalog\validate.ps1') -Arguments @() -TimeoutSeconds 120
     if ($v.timedOut -or $v.code -ne 0) { return (& $no 'the ticket ledger does not validate (spec_catalog/validate.ps1)') }

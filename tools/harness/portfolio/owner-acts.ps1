@@ -75,9 +75,13 @@ if ($Project -and -not @($repos | Where-Object { [string]$_.key -ieq $Project })
 
 # ---- every ticket of every project: blockers may cross projects ----
 $tickets = [ordered]@{}   # '<key>:<id>' -> ticket
-foreach ($r in $repos) {
+$repoExists = if ($repos.Count -gt 0) {
+    @(Test-SzaFileDoPaths -Path ([object[]]@($repos | ForEach-Object { [string]$_.path })) -PathType Container)
+} else { @() }
+for ($ri = 0; $ri -lt $repos.Count; $ri++) {
+    $r = $repos[$ri]
     $key = [string]$r.key
-    if (-not (Test-Path -LiteralPath ([string]$r.path) -PathType Container)) { continue }
+    if (-not $repoExists[$ri]) { continue }
     try { $rows = @(Read-PqLedgerRows ([string]$r.path)) } catch { [Console]::Error.WriteLine("owner-acts: $key skipped - $($_.Exception.Message)"); continue }
     foreach ($row in $rows) {
         $tickets["${key}:$($row.Id)"] = [pscustomobject]@{
@@ -89,16 +93,25 @@ foreach ($r in $repos) {
 $finished = @('Implemented', 'Verified', 'Archived')
 $prefixes = @($tickets.Values | ForEach-Object { if ($_.id -match '^(.*?[^\d])\d+$') { $Matches[1] } } | Sort-Object -Unique)
 
+$specExists = @{}
+$specBatch = @($tickets.Values | ForEach-Object {
+        if ($_.file -and @('BlockByOtherTask', 'BlockQuestions', 'BlockExternal', 'BlockNeedUserTest') -ccontains $_.status) { $_.file }
+    } | Sort-Object -Unique)
+if ($specBatch.Count -gt 0) {
+    $specFlags = @(Test-SzaFileDoPaths -Path $specBatch -PathType Leaf)
+    for ($si = 0; $si -lt $specBatch.Count; $si++) { $specExists[$specBatch[$si]] = [bool]$specFlags[$si] }
+}
+
 function Read-SpecLines([string] $Path) {
-    if ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) { try { return (Get-SzaFileDoTextLines -Path $Path) } catch { } }
+    if (-not $Path) { return @() }
+    $exists = if ($specExists.ContainsKey($Path)) { $specExists[$Path] } else { Test-SzaFileDoPath -Path $Path -PathType Leaf }
+    if ($exists) { try { return (Get-SzaFileDoTextLines -Path $Path) } catch { } }
     return @()
 }
 
 # The specs both walks below open, read with one call (CANONR-0818).
 if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
-    Add-SzaFileDoTextCache -Path @(foreach ($t in $tickets.Values) {
-            if ($t.file -and @('BlockByOtherTask', 'BlockQuestions', 'BlockExternal', 'BlockNeedUserTest') -ccontains $t.status) { $t.file }
-        })
+    Add-SzaFileDoTextCache -Path @($specBatch | Where-Object { $specExists[$_] })
 }
 
 # Open blockers of every BlockByOtherTask ticket.
@@ -125,7 +138,8 @@ foreach ($t in $tickets.Values) {
     }
     elseif ($t.status -ceq 'BlockNeedUserTest') {
         $checks = @()
-        if ($t.file -and (Test-Path -LiteralPath $t.file -PathType Leaf)) { $checks = @(Get-SpecDeviceCheck -Path $t.file) }
+        $hasSpec = if ($t.file) { if ($specExists.ContainsKey($t.file)) { $specExists[$t.file] } else { Test-SzaFileDoPath -Path $t.file -PathType Leaf } } else { $false }
+        if ($hasSpec) { $checks = @(Get-SpecDeviceCheck -Path $t.file) }
         if (-not $checks.Count) { $checks = @("no device check recorded ($($t.ref))") }
         $found = @($checks | ForEach-Object { @{ kind = 'check'; text = $_ } })
     }
@@ -210,7 +224,7 @@ $items = @(foreach ($ref in $dueOwner.Keys) {
 # ---- "later" ----
 $laterPath = Join-Path (Get-PqRoot) 'owner-acts-later.json'
 $later = @{}
-if (Test-Path -LiteralPath $laterPath) {
+if (Test-SzaFileDoPath -Path $laterPath) {
     try { $later = Get-SzaFileDoText -Path $laterPath | ConvertFrom-Json -AsHashtable } catch { [Console]::Error.WriteLine("owner-acts: $laterPath cannot be read, every ticket is offered") }
     if ($null -eq $later) { $later = @{} }
 }

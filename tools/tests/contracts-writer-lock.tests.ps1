@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
     Tests for tools/contracts-writer-lock.ps1 (CANONR-0225, CANONR-0240, CANONR-0296):
-     1. An -Acquire by a session-guid owner in a child pwsh process records hostId, and -Status prints the holder.
+     1. An -Acquire by a session-guid owner in a child pwsh process records hostId when the caller has a resolvable host ancestor (or omits it without error when the host walk yields none), and -Status prints the holder.
      2. A guid holder whose hostId process is gone is stale: -Status says free (stale), another session acquires.
      3. A guid holder whose hostId process is alive stays held: another session gets exit 4.
      4. A guid holder without hostId keeps the clock rule: fresh is busy, older than -StaleHours is taken over.
@@ -104,11 +104,19 @@ $sessionB = [guid]::NewGuid().ToString()
 
 try {
     Test-Case 'acquire by a session guid records hostId (child pwsh)' {
+        $expectedHost = Get-AgentHostIdentity
         $r = Invoke-LockChild $sessionA @('-Acquire', '-Ticket', 'CANONR-0240')
         Assert-That ($r.Exit -eq 0) "acquire exit $($r.Exit): $($r.Out)"
         $rec = Get-Content -LiteralPath $lock -Raw | ConvertFrom-Json
         Assert-That ($rec.owner -eq $sessionA) "owner $($rec.owner)"
-        Assert-That ([string]$rec.hostId -match '^(host|pid)-') "hostId '$($rec.hostId)'"
+        if (-not [string]::IsNullOrWhiteSpace($expectedHost.Id)) {
+            Assert-That ([string]$rec.hostId -match '^(host|pid)-') "hostId '$($rec.hostId)'"
+            Assert-That ([string]$rec.hostId -eq $expectedHost.Id) "hostId '$($rec.hostId)' != expected '$($expectedHost.Id)'"
+        }
+        else {
+            Assert-That ([string]::IsNullOrWhiteSpace([string]$rec.hostId)) "expected no hostId under '$($expectedHost.Outcome)', got '$($rec.hostId)'"
+            Write-Host -NoNewline "(no host: $($expectedHost.Outcome)) " -ForegroundColor DarkGray
+        }
         $s = Invoke-LockInProc $null $sessionB @('-Status')
         Assert-That ($s.Out -match '^held by ') "status: $($s.Out)"
     }

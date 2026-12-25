@@ -122,7 +122,10 @@ param(
 )
 
 if ($ProjectRoot) {
-    if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) {
+    if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPaths')) {
+        . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+    }
+    if (-not (Test-SzaFileDoPath -Path $ProjectRoot -PathType Container)) {
         Write-Host "capture-draft: project root '$ProjectRoot' does not exist or is not a directory" -ForegroundColor Red
         exit 2
     }
@@ -181,7 +184,7 @@ if ($isBatch) {
         Stop-BadInvocation '-BatchFile/-BatchJson cannot be combined with -Slug, -Text, -TextFile or -DedupQuery'
     }
     $batchRaw = if ($BatchFile) {
-        if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-BadInvocation "batch file '$BatchFile' does not exist" }
+        if (-not (Test-SzaFileDoPath -Path $BatchFile -PathType Leaf)) { Stop-BadInvocation "batch file '$BatchFile' does not exist" }
         Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $BatchFile)
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-BadInvocation 'batch input is empty' }
@@ -197,6 +200,14 @@ if ($isBatch) {
     if ($batchList.Count -eq 0) { Stop-BadInvocation 'batch JSON array is empty' }
 
     $prepared = New-Object System.Collections.Generic.List[object]
+    $batchTextFiles = [string[]]@($batchList | ForEach-Object {
+        if ($_ -and $_ -isnot [string] -and $_ -isnot [ValueType] -and $_.PSObject.Properties['textFile'] -and [string]$_.textFile) { [string]$_.textFile }
+    })
+    $batchTextFileExists = @{}
+    if ($batchTextFiles.Count -gt 0) {
+        $btfFlags = @(Test-SzaFileDoPaths -Path $batchTextFiles -PathType Leaf)
+        for ($ti = 0; $ti -lt $batchTextFiles.Count; $ti++) { $batchTextFileExists[$batchTextFiles[$ti]] = [bool]$btfFlags[$ti] }
+    }
     $seenNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     for ($bi = 0; $bi -lt $batchList.Count; $bi++) {
         $it = $batchList[$bi]
@@ -209,7 +220,7 @@ if ($isBatch) {
         $pTextFile = if ($it.PSObject.Properties['textFile']) { [string]$it.textFile } else { '' }
         if ($hasItemText -eq [bool]$pTextFile) { Stop-BadInvocation "batch item [$bi] ($pSlug): give exactly one of text and textFile" }
         $pText = if ($pTextFile) {
-            if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-BadInvocation "batch item [$bi] textFile '$pTextFile' does not exist" }
+            if (-not $batchTextFileExists[$pTextFile]) { Stop-BadInvocation "batch item [$bi] textFile '$pTextFile' does not exist" }
             Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $pTextFile) -PreserveEol
         } else { [string]$it.text }
         if ([string]::IsNullOrWhiteSpace($pText)) { Stop-BadInvocation "batch item [$bi] ($pSlug): text is empty" }
@@ -239,9 +250,9 @@ if ($isBatch) {
     $root = Get-SzaProjectRoot
     $env:SZA_PROJECT_ROOT = $root
     $templatePath = Join-Path (Get-SzaPath 'specsDir') 'TICKET_TEMPLATE.md'
-    if (-not (Test-Path -LiteralPath $templatePath -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $templatePath -PathType Leaf)) {
         $fallback = Join-Path $Script:SzaHarnessRoot 'scaffold/templates/ticket-template.md'
-        if (-not (Test-Path -LiteralPath $fallback -PathType Leaf)) {
+        if (-not (Test-SzaFileDoPath -Path $fallback -PathType Leaf)) {
             Stop-BadInvocation "no ticket template at $templatePath and no canon form at $fallback - the harness install is missing its scaffold template"
         }
         Write-Host "capture-draft: no ticket template at $templatePath - laying the ticket out from the canon scaffold template ($fallback); init-task-flow gives the project its own form" -ForegroundColor Yellow
@@ -294,7 +305,7 @@ if ($isBatch) {
             $id = Format-SzaTicketId $next
             $fileRel = ($specTemplate -f $id, $it.slug) -replace '\\', '/'
             $filePath = Join-Path $root $fileRel
-            if (Test-Path -LiteralPath $filePath) { throw "the spec file already exists: $filePath" }
+            if (Test-SzaFileDoPath -Path $filePath) { throw "the spec file already exists: $filePath" }
 
             $record = [pscustomobject]@{
                 id       = $id
@@ -329,7 +340,7 @@ if ($isBatch) {
         Write-Catalog -Records $list.ToArray()
     } catch {
         foreach ($wf in $writtenFiles) {
-            try { if (Test-Path -LiteralPath $wf) { Remove-SzaFileDoItem -Path $wf -Permanent -NoUndo -IgnoreErrors } } catch { }
+            try { if (Test-SzaFileDoPath -Path $wf) { Remove-SzaFileDoItem -Path $wf -Permanent -NoUndo -IgnoreErrors } } catch { }
         }
         Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 1
         Write-Host "capture-draft: batch failed - $($_.Exception.Message)" -ForegroundColor Red
@@ -353,7 +364,7 @@ if ($Slug -cnotmatch '^[a-z0-9][a-z0-9_-]*$' -or $Slug -match '^spec_') {
 $Complexity = Normalize-CaptureComplexity $Complexity
 if ($hasText -eq [bool] $TextFile) { Stop-BadInvocation 'give exactly one of -Text and -TextFile' }
 if ($TextFile) {
-    if (-not (Test-Path -LiteralPath $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
+    if (-not (Test-SzaFileDoPath -Path $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
     $Text = Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $TextFile) -PreserveEol
 }
 if ([string]::IsNullOrWhiteSpace($Text)) { Stop-BadInvocation 'the text is empty - a ticket with no words has nothing to be worked from' }
@@ -372,9 +383,9 @@ $env:SZA_PROJECT_ROOT = $root                                # the children reso
 # fallback the plain-capture path takes. The scaffold skill never runs here - its file is read and nothing is
 # created in the project besides the ticket, so gaining an own form stays init-task-flow's call.
 $templatePath = Join-Path (Get-SzaPath 'specsDir') 'TICKET_TEMPLATE.md'
-if (-not (Test-Path -LiteralPath $templatePath -PathType Leaf)) {
+if (-not (Test-SzaFileDoPath -Path $templatePath -PathType Leaf)) {
     $fallback = Join-Path $Script:SzaHarnessRoot 'scaffold/templates/ticket-template.md'
-    if (-not (Test-Path -LiteralPath $fallback -PathType Leaf)) {
+    if (-not (Test-SzaFileDoPath -Path $fallback -PathType Leaf)) {
         Stop-BadInvocation "no ticket template at $templatePath and no canon form at $fallback - the harness install is missing its scaffold template"
     }
     Write-Host "capture-draft: no ticket template at $templatePath - laying the ticket out from the canon scaffold template ($fallback); init-task-flow gives the project its own form" -ForegroundColor Yellow
@@ -440,7 +451,7 @@ if (-not $id) {
 $fileRel = ([string](Get-SzaProfileValue 'grammar.specFileTemplate')) -f $id, $Slug
 $filePath = Join-Path $root $fileRel
 try {
-    if (Test-Path -LiteralPath $filePath) { throw "the spec file already exists: $filePath" }
+    if (Test-SzaFileDoPath -Path $filePath) { throw "the spec file already exists: $filePath" }
     $today = Get-Date -Format 'yyyy-MM-dd'
     $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Name).Replace('{{DATE}}', $today)
     $body = $body.Replace('{{COMPLEXITY}}', $Complexity)

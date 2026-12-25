@@ -46,7 +46,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_lib.ps1')
 
 $catalog = Get-CatalogPath
-if (-not (Test-Path $catalog)) { Write-Error "Not found: $catalog" -ErrorAction Continue; exit 2 }
+if (-not (Test-SzaFileDoPath -Path $catalog)) { Write-Error "Not found: $catalog" -ErrorAction Continue; exit 2 }
 
 $rows = [System.Collections.Generic.List[object]]::new()
 foreach ($line in @(Get-SzaFileDoTextLines -Path $catalog)) {

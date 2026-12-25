@@ -30,14 +30,14 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
 }
 
-if (-not (Test-Path -LiteralPath $Path)) {
+if (-not (Test-SzaFileDoPath -Path $Path)) {
     Write-Error "Input file not found: $Path"
     exit 1
 }
 
 $allowedSources = $null
 if (-not [string]::IsNullOrWhiteSpace($SourcesPath)) {
-    if (-not (Test-Path -LiteralPath $SourcesPath)) {
+    if (-not (Test-SzaFileDoPath -Path $SourcesPath)) {
         Write-Error "Sources file not found: $SourcesPath"
         exit 1
     }

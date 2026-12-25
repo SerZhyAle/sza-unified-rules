@@ -54,14 +54,14 @@ try {
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
     }
-    if (-not (Test-Path -LiteralPath $CatalogRoot)) {
+    if (-not (Test-SzaFileDoPath -Path $CatalogRoot)) {
         throw "contracts catalog not found at '$CatalogRoot' (set -CatalogRoot or SZA_CONTRACTS_ROOT)"
     }
     $CatalogRoot = (Resolve-SzaFileDoRealPath -Path $CatalogRoot)
     if ($EmitSpec -and -not $Product) { throw '-EmitSpec needs -Product <repository key>' }
 
     $registryPath = Join-Path $CatalogRoot '_meta\REGISTRY.md'
-    if (-not (Test-Path -LiteralPath $registryPath)) { throw "no registry at '$registryPath'" }
+    if (-not (Test-SzaFileDoPath -Path $registryPath)) { throw "no registry at '$registryPath'" }
 
     # The Product cell starts with a repository key (REGISTRY section 2): a key of the portfolio registry
     # (repos.json in the portfolio root, TASK-FLOW rule 41) or the reserved `all`. That registry is machine-local;
@@ -71,7 +71,7 @@ try {
         if (-not $PortfolioRoot) { $PortfolioRoot = $env:SZA_PORTFOLIO_ROOT }
         if (-not $PortfolioRoot) { $PortfolioRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza\portfolio' }
         $reposFile = Join-Path $PortfolioRoot 'repos.json'
-        if (Test-Path -LiteralPath $reposFile) {
+        if (Test-SzaFileDoPath -Path $reposFile) {
             $knownKeys = @(@(((Get-SzaFileDoText -Path $reposFile -PreserveEol) | ConvertFrom-Json).repos) |
                 ForEach-Object { [string]$_.key } | Where-Object { $_ }) + @('all')
         }
@@ -197,7 +197,7 @@ try {
         if ($script:docLogCache.ContainsKey($Folder)) { return $script:docLogCache[$Folder] }
         $readme = Join-Path (Join-Path $CatalogRoot $Folder) 'README.md'
         $entries = New-Object System.Collections.Generic.List[object]
-        if (-not (Test-Path -LiteralPath $readme)) { return @() }
+        if (-not (Test-SzaFileDoPath -Path $readme)) { return @() }
         $inLog = $false
         foreach ($l in (Get-SzaFileDoTextLines -Path $readme)) {
             if ($l -match '^\|\s*Date\s*\|\s*Version\s*\|\s*Kind\s*\|') { $inLog = $true; continue }
@@ -448,7 +448,7 @@ try {
         if ($OutFile) {
             $full = [System.IO.Path]::GetFullPath($OutFile, (Get-Location).Path)
             $dir = Split-Path -Parent $full
-            if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+            if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
             Set-SzaFileDoText -Path $full -Content $spec -Replace
             Write-Output "spec written: $OutFile ($($counts['behind']) behind, $($counts['unread']) unread, $($counts['partial']) partial, $($counts['pending']) pending, $($counts['unparsed']) unparsed)"
         }

@@ -65,7 +65,7 @@ function Deny([string]$msg) {
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE', 'on', 'ON')) { Allow }
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
-$script:HasFileDoCli = [IO.File]::Exists($fdCli)
+$script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
 if ($script:HasFileDoCli) { . $fdCli }
 
 function Read-HookUtf8([string]$Path) {
@@ -386,9 +386,9 @@ function Find-ProfileRoot([string]$Start) {
     if ([string]::IsNullOrWhiteSpace($Start)) { return $null }
     try {
         $d = [IO.Path]::GetFullPath($Start)
-        if ([IO.File]::Exists($d)) { $d = [IO.Path]::GetDirectoryName($d) }
+        if ([IO.File]::Exists($d)) { $d = [IO.Path]::GetDirectoryName($d) } # native-guard: hook hot path, the wrapper costs about 21 ms per call
         while ($d) {
-            if ([IO.File]::Exists((Join-Path $d '.sza-profile.json'))) { return $d }
+            if ([IO.File]::Exists((Join-Path $d '.sza-profile.json'))) { return $d } # native-guard: hook hot path, the wrapper costs about 21 ms per call
             $parent = [IO.Path]::GetDirectoryName($d)
             if (-not $parent -or $parent -eq $d) { break }
             $d = $parent
@@ -407,7 +407,7 @@ function Get-SwitchValue([string]$Name) {
         $standIn = [Environment]::GetEnvironmentVariable('SZA_USER_ENV_FILE')
         if (-not $standIn) {
             $value = [Environment]::GetEnvironmentVariable($Name, 'User')
-        } elseif ([IO.File]::Exists($standIn)) {
+        } elseif ([IO.File]::Exists($standIn)) { # native-guard: hook hot path, the wrapper costs about 21 ms per call
             $prop = ((Read-HookUtf8 $standIn) | ConvertFrom-Json).PSObject.Properties[$Name]
             if ($prop) { $value = $prop.Value }
         }
@@ -455,7 +455,7 @@ function Test-ExeOnPath([string]$Name) {
         if (-not $d) { continue }
         foreach ($ext in $exts) {
             try {
-                if ([IO.File]::Exists((Join-Path $d ($Name + $ext)))) { return $true }
+                if ([IO.File]::Exists((Join-Path $d ($Name + $ext)))) { return $true } # native-guard: hook hot path, the wrapper costs about 21 ms per call
             } catch { }
         }
     }
@@ -466,10 +466,10 @@ function Find-NearestFileUp([string]$Start, [string]$FileName) {
     if ([string]::IsNullOrWhiteSpace($Start) -or [string]::IsNullOrWhiteSpace($FileName)) { return $null }
     try {
         $d = [IO.Path]::GetFullPath($Start)
-        if ([IO.File]::Exists($d)) { $d = [IO.Path]::GetDirectoryName($d) }
+        if ([IO.File]::Exists($d)) { $d = [IO.Path]::GetDirectoryName($d) } # native-guard: hook hot path, the wrapper costs about 21 ms per call
         while ($d) {
             $candidate = Join-Path $d $FileName
-            if ([IO.File]::Exists($candidate)) { return $candidate }
+            if ([IO.File]::Exists($candidate)) { return $candidate } # native-guard: hook hot path, the wrapper costs about 21 ms per call
             $parent = [IO.Path]::GetDirectoryName($d)
             if (-not $parent -or $parent -eq $d) { break }
             $d = $parent
@@ -484,9 +484,10 @@ function Normalize-ConfigPath([string]$Path) {
 }
 
 function Test-McpConfigHasServer([string]$Path, [string]$ServerName, [string]$Cwd = '') {
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return $false } # native-guard: hook hot path, the wrapper costs about 21 ms per call
     try {
         # Direct read only: never spawn filedo.exe from a PreToolUse refusal check.
+        # native-guard: a PreToolUse refusal check never spawns filedo.exe (cost: filedo:FILEDO-1460)
         $text = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false))
         if ([string]::IsNullOrWhiteSpace($text) -or $text.IndexOf($ServerName, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
         # -AsHashtable handles case-variant keys in ~/.claude.json project maps.
@@ -729,6 +730,173 @@ function Extract-PythonInlineCode([string]$seg) {
     return $null
 }
 
+function Split-UnquotedStatements([string]$text, [bool]$isPython) {
+    $breaks = if ($isPython) { @(';', "`n") } else { @(';', "`n", '{', '}') }
+    $sb = New-Object System.Text.StringBuilder
+    $quote = $null
+    for ($i = 0; $i -lt $text.Length; $i++) {
+        $ch = [string]$text[$i]
+        if ($quote) {
+            [void]$sb.Append($ch)
+            $escape = if ($isPython) { '\' } elseif ($quote -eq '"') { '`' } else { $null }
+            if ($ch -eq $escape -and ($i + 1) -lt $text.Length) { $i++; [void]$sb.Append($text[$i]) }
+            elseif ($ch -eq $quote) { $quote = $null }
+            continue
+        }
+        if ($ch -eq "'" -or $ch -eq '"') { $quote = $ch }
+        if ($breaks -contains $ch) { $sb.ToString().Trim(); [void]$sb.Clear(); continue }
+        [void]$sb.Append($ch)
+    }
+    $sb.ToString().Trim()
+}
+
+# CANONR-0865: replace-text changes nothing but its pairs, so a script is refused only when what it writes back into a
+# file it read is exactly that file's text with literal replacements. A splice, a concatenation, a trim or a slice
+# passes. Statements run in order; a variable holds a file's text until any other assignment.
+function Test-RrwPureWriteBack([string]$Code, [bool]$IsPython) {
+    $reads = New-Object System.Collections.Generic.List[string]
+    $c = $Code
+    # Drop the replacements themselves (their literals are already proven by the caller).
+    for ($n = 0; $n -lt 200; $n++) {
+        $m = [regex]::Match($c, $(if ($IsPython) { '\.replace\s*\(' } else { '(?i)\.Replace\s*\(' }))
+        if (-not $m.Success) { break }
+        $parsed = Split-CallArgs $c ($m.Index + $m.Length - 1) $IsPython
+        if ($null -eq $parsed) { return $false }
+        $c = $c.Remove($m.Index, $parsed.endPos - $m.Index)
+    }
+    for ($n = 0; $n -lt 200; $n++) {
+        if ($IsPython) {
+            $m = [regex]::Match($c, '\bre\.sub\s*\(')
+            if (-not $m.Success) { break }
+            $parsed = Split-CallArgs $c ($m.Index + $m.Length - 1) $true
+            if ($null -eq $parsed -or $parsed.args.Count -ne 3) { return $false }
+            $c = $c.Remove($m.Index, $parsed.endPos - $m.Index).Insert($m.Index, $parsed.args[2])
+        } else {
+            $m = [regex]::Match($c, '(?i)-(?:i|c)?replace\s+')
+            if (-not $m.Success) { break }
+            $a1 = Read-QuotedLiteral $c ($m.Index + $m.Length) $false
+            if ($null -eq $a1) { return $false }
+            $comma = $c.IndexOf(',', $a1.endPos)
+            if ($comma -lt 0) { return $false }
+            $a2 = Read-QuotedLiteral $c ($comma + 1) $false
+            if ($null -eq $a2) { return $false }
+            $c = $c.Remove($m.Index, $a2.endPos - $m.Index)
+        }
+    }
+    # Every read becomes a token that remembers which file it came from.
+    $callRead = if ($IsPython) { '\b(?:(?:io|codecs)\.)?open\s*\(' } else { '(?i)(?:\[System\.IO\.File\]|\[IO\.File\]|\bFile)::ReadAllText\s*\(' }
+    $from = 0
+    for ($n = 0; $n -lt 200; $n++) {
+        $m = ([regex]$callRead).Match($c, $from)
+        if (-not $m.Success) { break }
+        $parsed = Split-CallArgs $c ($m.Index + $m.Length - 1) $IsPython
+        if ($null -eq $parsed -or $parsed.args.Count -lt 1) { return $false }
+        $end = $parsed.endPos
+        if ($IsPython) {
+            $tail = [regex]::Match($c.Substring($end), '^\s*\.read\s*\(\s*\)')
+            if (-not $tail.Success) { $from = $end; continue }
+            $end += $tail.Length
+        }
+        $token = "__SZAR$($reads.Count)__"
+        $reads.Add([string](Normalize-RrwTarget $parsed.args[0]))
+        $c = $c.Remove($m.Index, $end - $m.Index).Insert($m.Index, $token)
+    }
+    $pathRead = if ($IsPython) {
+        '((?:pathlib\.)?Path\s*\([^)]*\)|\b[A-Za-z_]\w*)\.read_text\s*\([^)]*\)'
+    } else {
+        '(?i)(?<![\w-])(?:get-content|gc)(?:\s+-(?:Raw|NoNewline))*(?:\s+-(?:Literal)?Path)?\s+("[^"]*"|''[^'']*''|(?!-)[^\s|;)\]}]+)(?:\s+-(?:Raw|NoNewline))*'
+    }
+    for ($n = 0; $n -lt 200; $n++) {
+        $m = [regex]::Match($c, $pathRead)
+        if (-not $m.Success) { break }
+        $token = "__SZAR$($reads.Count)__"
+        $reads.Add([string](Normalize-RrwTarget $m.Groups[1].Value))
+        $c = $c.Remove($m.Index, $m.Length).Insert($m.Index, $token)
+    }
+
+    $vars = @{}
+    $handles = @{}
+    $writes = 0
+    $name = if ($IsPython) { '[A-Za-z_]\w*' } else { '\$\w+' }
+    $textOf = {
+        param([string]$expr)
+        $e = $expr.Trim()
+        while ($e -match '^\((.*)\)$') { $e = $Matches[1].Trim() }
+        if ($e -match '^__SZAR(\d+)__$') { return $reads[[int]$Matches[1]] }
+        if ($e -match "^$name$") { return $vars[$e] }
+        if ($IsPython -and $e -match '^([A-Za-z_]\w*)\.read\s*\(\s*\)$' -and $handles.ContainsKey($Matches[1])) {
+            $reads.Add($handles[$Matches[1]])
+            return $handles[$Matches[1]]
+        }
+        return $null
+    }
+    foreach ($raw in (Split-UnquotedStatements $c $IsPython)) {
+        $s = $raw
+        if ($s -eq '') { continue }
+        # Grouping parentheses only: a call's own are preceded by its name.
+        do { $before = $s; $s = $s -replace "(?<![\w\]])\(\s*(__SZAR\d+__|$name)\s*\)", '$1' } while ($s -ne $before)
+        if ($IsPython -and $s -match '^with\s+(?:(?:io|codecs)\.)?open\s*\(') {
+            $parsed = Split-CallArgs $s $s.IndexOf('(') $true
+            if ($null -eq $parsed -or $parsed.args.Count -lt 1) { return $false }
+            $as = [regex]::Match($s.Substring($parsed.endPos), '^\s*as\s+([A-Za-z_]\w*)\s*:\s*')
+            if (-not $as.Success) { return $false }
+            $handles[$as.Groups[1].Value] = [string](Normalize-RrwTarget $parsed.args[0])
+            $s = $s.Substring($parsed.endPos + $as.Length)
+        }
+        $target = $null
+        $value = $null
+        if ($IsPython) {
+            $w = [regex]::Match($s, '\bopen\s*\(')
+            $parsed = if ($w.Success) { Split-CallArgs $s ($w.Index + $w.Length - 1) $true } else { $null }
+            if ($null -ne $parsed -and $s.Substring($parsed.endPos) -match '^\s*\.write\s*\(') {
+                $target = [string](Normalize-RrwTarget $parsed.args[0])
+                $call = Split-CallArgs $s $s.IndexOf('(', $parsed.endPos) $true
+                if ($null -eq $call -or $call.args.Count -lt 1) { return $false }
+                $value = $call.args[0]
+            } else {
+                $w = [regex]::Match($s, '((?:pathlib\.)?Path\s*\([^)]*\)|\b[A-Za-z_]\w*)\.(write_text|write)\s*\(')
+                if ($w.Success) {
+                    $receiver = $w.Groups[1].Value
+                    $target = if ($handles.ContainsKey($receiver)) { $handles[$receiver] } else { [string](Normalize-RrwTarget $receiver) }
+                    $call = Split-CallArgs $s ($w.Index + $w.Length - 1) $true
+                    if ($null -eq $call -or $call.args.Count -lt 1) { return $false }
+                    $value = $call.args[0]
+                }
+            }
+        } else {
+            $w = [regex]::Match($s, '(?i)::WriteAllText\s*\(')
+            if ($w.Success) {
+                $call = Split-CallArgs $s ($w.Index + $w.Length - 1) $false
+                if ($null -eq $call -or $call.args.Count -ne 2) { return $false }
+                $target = [string](Normalize-RrwTarget $call.args[0])
+                $value = $call.args[1]
+            } elseif ($s -match '(?i)^(?:(?<piped>.*)\|\s*)?set-content(?![\w-])(?<rest>[^|]*)') {
+                $piped = [string]$Matches['piped']
+                $words = @([regex]::Matches([string]$Matches['rest'], '"[^"]*"|''[^'']*''|\([^)]*\)|[^\s]+') | ForEach-Object Value)
+                $positional = New-Object System.Collections.Generic.List[string]
+                for ($i = 0; $i -lt $words.Count; $i++) {
+                    if ($words[$i] -match '(?i)^-value$' -and ($i + 1) -lt $words.Count) { $value = $words[++$i] }
+                    elseif ($words[$i] -notmatch '^-') { $positional.Add($words[$i]) }
+                }
+                if ($positional.Count -eq 0) { continue }
+                $target = [string](Normalize-RrwTarget $positional[0])
+                if ($piped) { $value = $piped } elseif ($null -eq $value -and $positional.Count -gt 1) { $value = $positional[1] }
+            }
+        }
+        if ($target -and $reads.Contains($target)) {
+            if ((& $textOf ([string]$value)) -ne $target) { return $false }
+            $writes++
+            continue
+        }
+        $assign = if ($IsPython) { '^([A-Za-z_]\w*)\s*([-+*]?=)(?!=)\s*(.*)$' } else { '^(?:\[[\w.\[\]]+\]\s*)?(\$\w+)\s*([-+*]?=)\s*(.*)$' }
+        if ($s -match $assign) {
+            $var = $Matches[1]; $op = $Matches[2]; $expr = $Matches[3]
+            $vars[$var] = if ($op -eq '=') { & $textOf $expr } else { $null }
+        }
+    }
+    return ($writes -gt 0)
+}
+
 function Get-ReadReplaceWritePsMatch([string[]]$Clauses, [string]$GlobalExcludeRx) {
     if ($null -eq $Clauses -or $Clauses.Count -eq 0) { return $null }
     $joined = ($Clauses -join "`n")
@@ -822,6 +990,7 @@ function Get-ReadReplaceWritePsMatch([string[]]$Clauses, [string]$GlobalExcludeR
     }
 
     if ($replaceCount -eq 0) { return $null }
+    if (-not (Test-RrwPureWriteBack $joined $false)) { return $null }
     return [pscustomobject]@{
         head    = $writeHead
         variant = $(if ($hasCaseInsensitive) { 'caseInsensitive' } else { 'literal' })
@@ -990,6 +1159,7 @@ function Get-ReadReplaceWritePyMatch([string]$Code, [string]$Head, [string]$Glob
     }
 
     if ($replaceCount -eq 0) { return $null }
+    if (-not (Test-RrwPureWriteBack $Code $true)) { return $null }
     return [pscustomobject]@{ head = $Head; variant = 'literal' }
 }
 
@@ -1031,7 +1201,7 @@ $familiesPath = if (-not [string]::IsNullOrWhiteSpace($env:SZA_OWN_PROGRAMS_FAMI
 } else {
     Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/own-programs-families.json'
 }
-if (-not [IO.File]::Exists($familiesPath)) { Allow }
+if (-not [IO.File]::Exists($familiesPath)) { Allow } # native-guard: hook hot path, the wrapper costs about 21 ms per call
 try {
     $familySpec = (Read-HookUtf8 $familiesPath) | ConvertFrom-Json -Depth 12
 } catch {

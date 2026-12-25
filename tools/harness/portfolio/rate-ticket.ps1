@@ -68,7 +68,7 @@ $regRes = Read-PqRegistry
 $registry = $regRes.document
 
 function Resolve-RateProject([string]$Value) {
-    if ([IO.Directory]::Exists($Value)) { return (ConvertTo-PqFullPath $Value) }
+    if (Test-SzaFileDoPath -Path $Value -PathType Container -DotNet) { return (ConvertTo-PqFullPath $Value) }
     if ($null -ne $registry) {
         foreach ($r in @($registry.repos)) { if ([string](Get-PqValue $r 'key') -ceq $Value) { return [string]$r.path } }
     }
@@ -109,7 +109,7 @@ $record = Get-RateRecord
 $raterName = "$([string](Get-PqValue $record 'name'))/$([string](Get-PqValue $record 'model'))"
 
 if ($Anchors) {
-    if (-not [IO.File]::Exists($Anchors)) { Stop-Rate 2 "no anchors file at $Anchors" }
+    if (-not (Test-SzaFileDoPath -Path $Anchors -PathType Leaf -DotNet)) { Stop-Rate 2 "no anchors file at $Anchors" }
     $rows = $null
     try { $rows = @(ConvertFrom-Json (Get-SzaFileDoText -Path $Anchors)) } catch { Stop-Rate 2 "the anchors file is not JSON: $($_.Exception.Message)" }
     $agree = 0; $n = 0

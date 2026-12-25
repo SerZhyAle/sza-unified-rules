@@ -106,9 +106,12 @@ function Test-IdMatch([string] $RowId, [string] $Wanted) {
 # question line, compared after trimming and collapsing runs of white space. Everything else (no block, no spec
 # file, another version, a block that does not parse, only answered blocks) reads as "ask the pre-0.23 way":
 # research, then ask. The comparison never rewrites a line; the block is the writer's record to keep.
-function Get-QuizQuestionBlock([string] $SpecPath, [string] $Note, [string] $Updated) {
+function Get-QuizQuestionBlock([string] $SpecPath, [string] $Note, [string] $Updated, [hashtable] $ExistsMap = $null) {
     $res = [ordered]@{ state = 'none'; version = ''; date = ''; answered = $false; questions = @(); reason = 'no question block' }
-    if ([string]::IsNullOrWhiteSpace($SpecPath) -or -not (Test-Path -LiteralPath $SpecPath -PathType Leaf)) {
+    $hasSpec = if ([string]::IsNullOrWhiteSpace($SpecPath)) { $false }
+    elseif ($null -ne $ExistsMap -and $ExistsMap.ContainsKey($SpecPath)) { [bool]$ExistsMap[$SpecPath] }
+    else { Test-SzaFileDoPath -Path $SpecPath -PathType Leaf }
+    if (-not $hasSpec) {
         $res.reason = 'no spec file'; return [pscustomobject]$res
     }
     $lines = @()
@@ -161,16 +164,26 @@ $hereRoot = $null
 if ($Project) {
     $rec = @($repos | Where-Object { [string]$_.key -ieq $Project }) | Select-Object -First 1
     if ($rec) { $hereRoot = [string]$rec.path }
-    elseif (Test-Path -LiteralPath $Project -PathType Container) { $hereRoot = (Resolve-SzaFileDoRealPath -Path $Project) }
+    elseif (Test-SzaFileDoPath -Path $Project -PathType Container) { $hereRoot = (Resolve-SzaFileDoRealPath -Path $Project) }
     else { Stop-Quiz 2 "unknown project '$Project' - neither a registered key nor a folder (registered: $keys)" }
 }
 elseif (-not $All -or $Id) {
     $dir = (Get-Location).Path
+    $ancestors = [Collections.Generic.List[string]]::new()
+    $markerPaths = [Collections.Generic.List[string]]::new()
     while ($dir) {
-        if ((Test-Path -LiteralPath (Join-Path $dir '.sza-profile.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json') -PathType Leaf)) { $hereRoot = $dir; break }
+        $ancestors.Add($dir)
+        $markerPaths.Add((Join-Path $dir '.sza-profile.json'))
+        $markerPaths.Add((Join-Path $dir '.sza-canon.json'))
         $parent = Split-Path -Parent $dir
         if (-not $parent -or $parent -eq $dir) { break }
         $dir = $parent
+    }
+    if ($markerPaths.Count -gt 0) {
+        $markerExists = @(Test-SzaFileDoPaths -Path $markerPaths.ToArray() -PathType Leaf)
+        for ($i = 0; $i -lt $ancestors.Count; $i++) {
+            if ($markerExists[2 * $i] -or $markerExists[2 * $i + 1]) { $hereRoot = $ancestors[$i]; break }
+        }
     }
     if (-not $hereRoot -and -not $All) { Stop-Quiz 2 "no project here - no .sza-profile.json or .sza-canon.json at or above $((Get-Location).Path). Pass -Project <key|path> or -All (registered: $keys)" }
 }
@@ -194,8 +207,13 @@ $hereState = 'absent'
 $hereTicket = $null
 $projectsWith = [Collections.Generic.HashSet[string]]::new()
 $idPrefixes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($s in $scope) {
-    if (-not (Test-Path -LiteralPath $s.root -PathType Container)) { continue }
+$candidates = [Collections.Generic.List[object]]::new()
+$scopeExists = if ($scope.Count -gt 0) {
+    @(Test-SzaFileDoPaths -Path ([object[]]@($scope | ForEach-Object { [string]$_.root })) -PathType Container)
+} else { @() }
+for ($si = 0; $si -lt $scope.Count; $si++) {
+    $s = $scope[$si]
+    if (-not $scopeExists[$si]) { continue }
     try { $rows = Read-PqLedgerRows $s.root } catch { [Console]::Error.WriteLine("quiz-list: $($s.key) skipped - $($_.Exception.Message)"); continue }
     foreach ($row in $rows) {
         if ([string]$row.Id -match '^(.*?[^\d])\d+$') { $null = $idPrefixes.Add($Matches[1]) }
@@ -208,16 +226,25 @@ foreach ($s in $scope) {
     foreach ($row in $rows) {
         if ($statusList -notcontains $row.Status) { continue }
         if ($Id -and -not (Test-IdMatch $row.Id $Id)) { continue }
-        $specFile = Join-Path $row.Root $row.File
-        $found.Add([pscustomobject][ordered]@{
-            repo = $s.key; rank = $(if ($rankOf.ContainsKey($s.key)) { $rankOf[$s.key] } else { $rankOf.Count }); id = $row.Id; status = $row.Status; priority = $row.Priority; updated = $row.Updated
-            name = $row.Name; file = $specFile; note = $row.Note; here = [bool]$isHere
-            block = (Get-QuizQuestionBlock $specFile $row.Note $row.Updated)
-            approvals = @()
-            shared = @()
-        })
+        $candidates.Add([pscustomobject]@{ scope = $s; row = $row; isHere = [bool]$isHere; specFile = (Join-Path $row.Root $row.File) })
         $null = $projectsWith.Add($s.key)
     }
+}
+$specExists = @{}
+$specBatch = @($candidates | ForEach-Object { $_.specFile } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+if ($specBatch.Count -gt 0) {
+    $specFlags = @(Test-SzaFileDoPaths -Path $specBatch -PathType Leaf)
+    for ($fi = 0; $fi -lt $specBatch.Count; $fi++) { $specExists[$specBatch[$fi]] = [bool]$specFlags[$fi] }
+}
+foreach ($c in $candidates) {
+    $s = $c.scope; $row = $c.row; $specFile = $c.specFile
+    $found.Add([pscustomobject][ordered]@{
+        repo = $s.key; rank = $(if ($rankOf.ContainsKey($s.key)) { $rankOf[$s.key] } else { $rankOf.Count }); id = $row.Id; status = $row.Status; priority = $row.Priority; updated = $row.Updated
+        name = $row.Name; file = $specFile; note = $row.Note; here = $c.isHere
+        block = (Get-QuizQuestionBlock $specFile $row.Note $row.Updated $specExists)
+        approvals = @()
+        shared = @()
+    })
 }
 
 # -All is one portfolio sitting: projects in registry rank (an unregistered current project last), then priority.
@@ -234,7 +261,8 @@ $groups = [ordered]@{}
 foreach ($t in $sorted) {
     if ($t.status -cne 'BlockQuestions') { continue }
     $lines = @()
-    if (Test-Path -LiteralPath $t.file -PathType Leaf) { try { $lines = Get-SzaFileDoTextLines -Path $t.file } catch { $lines = @() } }
+    $hasSpec = if ($specExists.ContainsKey($t.file)) { $specExists[$t.file] } else { Test-SzaFileDoPath -Path $t.file -PathType Leaf }
+    if ($hasSpec) { try { $lines = Get-SzaFileDoTextLines -Path $t.file } catch { $lines = @() } }
     $src = Get-OpenQuizItemSources -Note $t.note -Updated $t.updated -Lines $lines -IncludeCurrentBlock
     $seenApprovals = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $ticketApprovals = [Collections.Generic.List[string]]::new()

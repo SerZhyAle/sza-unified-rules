@@ -93,19 +93,33 @@ function Read-StdinUtf8 {
 function Get-ContextAdvisory([string]$transcript) {
     if ($env:SZA_NO_CONTEXT_WARN -in @('1', 'true', 'TRUE')) { return $null }
     if ([string]::IsNullOrWhiteSpace($transcript)) { return $null }
+    # native-guard: runs before the library is loaded
     if (-not (Test-Path -LiteralPath $transcript -PathType Leaf)) { return $null }
 
     # Read the last chunk only - transcripts routinely reach hundreds of MB and this runs on every prompt.
     $tail = ''
     try {
-        $fs = [System.IO.File]::Open($transcript, 'Open', 'Read', 'ReadWrite')
-        try {
-            $start = [math]::Max(0, $fs.Length - $TailBytes)
-            [void]$fs.Seek($start, 'Begin')
-            $reader = New-Object System.IO.StreamReader($fs)
-            $tail = $reader.ReadToEnd()
+        # The library loads only here: a prompt without a transcript pays nothing for it.
+        $text = $null
+        $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
+        if ([IO.File]::Exists($fdCli)) { # native-guard: probes for the library before it is loaded
+            $WarningPreference = 'SilentlyContinue'
+            . $fdCli
+            $length = [IO.FileInfo]::new($transcript).Length
+            $text = Read-SzaFileDoTailText -Path $transcript -Start ([math]::Max([long]0, $length - $TailBytes)) -Length $length
         }
-        finally { $fs.Dispose() }
+        if ($null -ne $text) { $tail = $text }
+        else {
+            # native-guard: fallback when FileDO cannot answer
+            $fs = [System.IO.File]::Open($transcript, 'Open', 'Read', 'ReadWrite')
+            try {
+                $start = [math]::Max(0, $fs.Length - $TailBytes)
+                [void]$fs.Seek($start, 'Begin')
+                $reader = New-Object System.IO.StreamReader($fs)
+                $tail = $reader.ReadToEnd()
+            }
+            finally { $fs.Dispose() }
+        }
     }
     catch { return $null }
 

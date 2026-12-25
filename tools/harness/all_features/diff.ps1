@@ -22,7 +22,7 @@ param(
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 $ErrorActionPreference = "Stop"
-trap { Write-Error $_; exit 1 }
+trap { Write-Error $_ -ErrorAction Continue; exit 1 }
 
 # Project-relative on purpose: the same string names the file for `git show <ref>:<path>`.
 $path = (Get-SzaPath 'allFeatures' -Relative)
@@ -30,7 +30,7 @@ $path = (Get-SzaPath 'allFeatures' -Relative)
 function Read-Ref([string]$ref) {
     # empty ref => current working tree
     if ([string]::IsNullOrWhiteSpace($ref)) {
-        if (Test-Path $path) { return @(Get-SzaFileDoTextLines -Path $path) } else { return @() }
+        if (Test-SzaFileDoPath -Path $path) { return @(Get-SzaFileDoTextLines -Path $path) } else { return @() }
     }
     $content = git show "${ref}:${path}" 2>$null
     if ($LASTEXITCODE -ne 0) { return @() }

@@ -72,7 +72,7 @@ if ([string]::IsNullOrWhiteSpace($ScriptPath)) {
     $ScriptPath = Join-Path $repoRoot 'tools/daily-watch.ps1'
 }
 $targetScript = [IO.Path]::GetFullPath($ScriptPath)
-if (-not $Uninstall -and -not [IO.File]::Exists($targetScript)) {
+if (-not $Uninstall -and -not [IO.File]::Exists($targetScript)) { # native-guard: runs before the library is loaded
     [Console]::Error.WriteLine("install-daily-routine: target script not found ($targetScript)")
     exit 1
 }
@@ -108,7 +108,7 @@ $argument = "--headless `"$pwshExe`" -NoProfile -File `"$targetScript`" -Quiet$(
 $when = "daily at $At$(if ($RepeatHours) { ", again each hour for $RepeatHours h until the day is read" })"
 . (Join-Path $PSScriptRoot 'lib/paths.ps1')
 $workDir = Split-Path -Parent $targetScript
-try { $pqRoot = Get-PqRoot; if ([IO.Directory]::Exists($pqRoot)) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside its script' }
+try { $pqRoot = Get-PqRoot; if (Test-SzaFileDoPath -Path $pqRoot -PathType Container -DotNet) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside its script' }
 if ($DryRun) {
     Write-Host "install-daily-routine: -DryRun - would register '$TaskName' ${when}: conhost $argument (in $workDir)"
     exit 0

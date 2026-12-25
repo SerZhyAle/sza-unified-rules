@@ -65,7 +65,7 @@ function Get-AgentChatStreamDir {
     param([Parameter(Mandatory)][ValidateSet('progress', 'finding')][string]$Stream)
     $dirName = if ($Stream -eq 'progress') { 'progress' } else { 'findings' }
     $dir = Join-Path (Get-AgentChatRoot) $dirName
-    if (-not (Test-Path -LiteralPath $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     return $dir
 }
 
@@ -166,7 +166,7 @@ function Invoke-AgentChatSweep {
     # whole life - but a name nobody has used for a week belongs to a session that is gone.
     try {
         $nameDir = Get-AgentNameDir
-        if (Test-Path -LiteralPath $nameDir) {
+        if (Test-SzaFileDoPath -Path $nameDir) {
             foreach ($nf in @(Get-SzaFileDoChildFiles -Path $nameDir -Filter '*.json')) {
                 if (($nowUtc - $nf.LastWriteTimeUtc).TotalDays -gt 7) { Remove-SzaFileDoItem -Path $nf.FullName -Permanent -NoUndo -IgnoreErrors; $removed++ }
             }
@@ -295,7 +295,6 @@ function New-AgentChatMessage {
 
     $dir = Get-AgentChatStreamDir -Stream $Stream
     $json = $body | ConvertTo-Json -Depth 6 -Compress
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
     $agentSafe = ConvertTo-AgentChatSafeName $identity.id
     $final = $null
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
@@ -304,12 +303,9 @@ function New-AgentChatMessage {
         $target = Join-Path $dir $name
         $staging = "$target.tmp-$PID"
         try {
-            # $fs, not $stream: PowerShell variables are case-insensitive and $Stream is the
-            # validated parameter above - assigning a FileStream to it fails the ValidateSet.
-            $fs = [System.IO.File]::Open($staging, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
-            try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush() } finally { $fs.Close() }
-            # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-            Move-Item -LiteralPath $staging -Destination $target -ErrorAction Stop
+            if (-not (New-SzaFileDoTextFile -Path $staging -Content $json)) { throw "agent-chat-store: staging name taken: $staging" }
+            # No -Replace: a taken message name fails the move and the next attempt draws a new one.
+            Move-SzaFileDoItem -Source $staging -Destination $target
             $final = $target
             break
         }
@@ -383,7 +379,7 @@ function Find-AgentChatAdb {
     foreach ($base in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk'))) {
         if ([string]::IsNullOrWhiteSpace($base)) { continue }
         $candidate = Join-Path $base 'platform-tools\adb.exe'
-        if (Test-Path -LiteralPath $candidate) { return $candidate }
+        if (Test-SzaFileDoPath -Path $candidate) { return $candidate }
     }
     if (-not (Test-SzaFunction Find-SzaFileDoProgram)) {
         . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
@@ -424,10 +420,10 @@ function Test-AgentChatFindingAlive {
             $latest = $ScopeCache[$full]
         }
         else {
-            if (-not (Test-Path -LiteralPath $full)) { return [pscustomobject]@{ Alive = $false; Reason = "scope path gone: $rel" } }
-            $item = Get-Item -LiteralPath $full -Force
-            $latest = $item.LastWriteTimeUtc
-            if ($item.PSIsContainer) {
+            if (-not (Test-SzaFileDoPath -Path $full)) { return [pscustomobject]@{ Alive = $false; Reason = "scope path gone: $rel" } }
+            $latest = Get-SzaFileDoLastWriteTimeUtc $full
+            # native-guard: per-scope check inside monitor snapshot loop (1000 ms budget; ~20 ms/call vs <0.01 ms native)
+            if ([IO.Directory]::Exists($full)) {
                 $m = @(Get-SzaFileDoChildFiles -Path $full -Recurse -IncludeHidden) | Measure-Object -Property LastWriteTimeUtc -Maximum
                 if ($null -ne $m.Maximum -and $m.Maximum -gt $latest) { $latest = $m.Maximum }
             }

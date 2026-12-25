@@ -102,7 +102,7 @@ function Resolve-AgentLockRepoRoot {
         $gitCommonDir = (& git -C $repoCandidate rev-parse --path-format=absolute --git-common-dir 2>$null)
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitCommonDir)) {
             $commonDir = "$gitCommonDir".Trim()
-            if (Test-Path -LiteralPath $commonDir) {
+            if (Test-SzaFileDoPath -Path $commonDir) {
                 return Split-Path -Parent $commonDir
             }
         }
@@ -141,7 +141,7 @@ function Get-AgentLockPath {
     param([Parameter(Mandatory)][string]$Name)
     Assert-AgentLockDomainName -Name $Name | Out-Null
     $tempDir = (Get-SzaPath 'locksDir')
-    if (-not (Test-Path -LiteralPath $tempDir)) {
+    if (-not (Test-SzaFileDoPath -Path $tempDir)) {
         New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
     }
     return Join-Path $tempDir "$($Name.ToUpper()).LOCK"
@@ -332,7 +332,7 @@ function Get-AgentLockQueueDir {
     param([Parameter(Mandatory)][string]$Name)
     Assert-AgentLockDomainName -Name $Name | Out-Null
     $queueDir = Join-Path (Get-SzaPath 'locksDir') "$($Name.ToUpper()).QUEUE"
-    if (-not (Test-Path -LiteralPath $queueDir)) {
+    if (-not (Test-SzaFileDoPath -Path $queueDir)) {
         New-Item -ItemType Directory -Path $queueDir -Force | Out-Null
     }
     return $queueDir
@@ -369,11 +369,12 @@ function Get-AgentSessionTranscriptPath {
 
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
     $projectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
-    if (-not [System.IO.Directory]::Exists($projectsRoot)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $projectsRoot -PathType Container -DotNet)) { return $null }
     $fileName = "$SessionId.jsonl"
     try {
         foreach ($dir in (Get-SzaFileDoChildDirectories -Path $projectsRoot -IncludeHidden)) {
             $candidate = [System.IO.Path]::Combine($dir, $fileName)
+            # native-guard: per-project transcript scan loop (~20 ms/call vs <0.01 ms native)
             if ([System.IO.File]::Exists($candidate)) { return $candidate }
         }
     } catch { }
@@ -403,14 +404,14 @@ function Get-AgentSessionTranscriptLastWrite {
 
     if ([string]::IsNullOrWhiteSpace($TranscriptPath)) { return $null }
     $marks = @()
-    if (Test-Path -LiteralPath $TranscriptPath) {
-        try { $marks += (Get-Item -LiteralPath $TranscriptPath).LastWriteTime } catch { }
+    if (Test-SzaFileDoPath -Path $TranscriptPath) {
+        try { $marks += (Get-SzaFileDoLastWriteTimeUtc $TranscriptPath).ToLocalTime() } catch { }
     }
     $dir = Split-Path -Parent $TranscriptPath
     $base = [System.IO.Path]::GetFileNameWithoutExtension($TranscriptPath)
     if (-not [string]::IsNullOrWhiteSpace($dir) -and -not [string]::IsNullOrWhiteSpace($base)) {
         $subagentDir = [System.IO.Path]::Combine([System.IO.Path]::Combine($dir, $base), 'subagents')
-        if (Test-Path -LiteralPath $subagentDir) {
+        if (Test-SzaFileDoPath -Path $subagentDir) {
             try {
                 $newest = Get-SzaFileDoChildFiles -Path $subagentDir -Filter '*.jsonl' -Recurse |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -480,13 +481,6 @@ function New-AgentLockTicket {
         $seq = $highest + 1
         $path = Join-Path $queueDir ('{0:0000}__{1}.json' -f $seq, $sessionId)
 
-        try {
-            $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
-        }
-        catch [System.IO.IOException] {
-            continue
-        }
-
         $ticket = [ordered]@{
             schema         = 1
             seq            = $seq
@@ -501,13 +495,13 @@ function New-AgentLockTicket {
             enqueuedAt     = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             transcriptPath = $transcriptPath
         }
+        # Create-new with the content in one call: a sweeper never sees an empty ticket, and a lost
+        # race for the number recomputes it.
         try {
-            $bytes = [System.Text.Encoding]::UTF8.GetBytes(($ticket | ConvertTo-Json -Compress))
-            $stream.Write($bytes, 0, $bytes.Length)
-            $stream.Flush()
+            if (-not (New-SzaFileDoTextFile -Path $path -Content ($ticket | ConvertTo-Json -Compress))) { continue }
         }
-        finally {
-            $stream.Close()
+        catch [System.IO.IOException] {
+            continue
         }
 
         $issued = [pscustomobject]$ticket
@@ -954,7 +948,7 @@ function Get-AgentLockStall {
             # id in the file all the same, and the verdict wants it only to name the holder and to
             # drop the holder's own leftover ticket below.
             try {
-                $rawLock = Get-Content -LiteralPath (Get-AgentLockPath -Name $domain) -Raw -ErrorAction Stop |
+                $rawLock = Get-SzaFileDoText -Path (Get-AgentLockPath -Name $domain) |
                     ConvertFrom-Json -ErrorAction Stop
                 $lockFields = $rawLock.PSObject.Properties.Name
                 if ($lockFields -contains 'sessionId') { $sessionId = [string]$rawLock.sessionId }
@@ -1080,14 +1074,15 @@ function Remove-StaleAgentLockTickets {
     $legacyName = Get-AgentLockLegacyName -Name $Name
     if ($legacyName) {
         $legacyDir = Join-Path (Get-SzaPath 'locksDir') "$($legacyName.ToUpper()).QUEUE"
-        if (Test-Path -LiteralPath $legacyDir) { $queueDirs += $legacyDir }
+        if (Test-SzaFileDoPath -Path $legacyDir) { $queueDirs += $legacyDir }
     }
     $removed = 0
 
     $queued = Get-SzaFileDoListingSet -Query @($queueDirs | ForEach-Object { @{ Path = $_; Filter = '*.json' } })
+    Add-SzaFileDoTextCache -Path ([string[]]@($queued | ForEach-Object { $_ } | ForEach-Object { $_.FullName }))
     foreach ($file in @($queued | ForEach-Object { $_ })) {
         $ticket = $null
-        try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+        try { $ticket = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json -ErrorAction Stop }
         catch { $ticket = $null }
 
         if ($null -eq $ticket) {
@@ -1161,9 +1156,11 @@ function Remove-StaleAgentLockTickets {
 
     foreach ($queueDir in $queueDirs) {
         $entries = @()
-        foreach ($file in @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')) {
+        $entryFiles = @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')
+        Add-SzaFileDoTextCache -Path ([string[]]@($entryFiles | ForEach-Object { $_.FullName }))
+        foreach ($file in $entryFiles) {
             $ticket = $null
-            try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+            try { $ticket = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json -ErrorAction Stop }
             catch { $ticket = $null }
             if ($null -eq $ticket -or $null -eq $ticket.seq) { continue }
             $entries += [pscustomobject]@{ File = $file; Ticket = $ticket }
@@ -1213,7 +1210,7 @@ function Remove-StaleTurnMarkers {
         [string]$Name
     )
     $tempDir = (Get-SzaPath 'locksDir')
-    if (-not (Test-Path -LiteralPath $tempDir)) { return 0 }
+    if (-not (Test-SzaFileDoPath -Path $tempDir)) { return 0 }
 
     $maxAgeMinutes = 15
     if ($Name) {
@@ -1257,9 +1254,11 @@ function Remove-AgentSessionTickets {
     $queueDir = Get-AgentLockQueueDir -Name $Name
     $removed = 0
 
-    foreach ($file in @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')) {
+    $entryFiles = @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')
+    Add-SzaFileDoTextCache -Path ([string[]]@($entryFiles | ForEach-Object { $_.FullName }))
+    foreach ($file in $entryFiles) {
         $ticket = $null
-        try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+        try { $ticket = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json -ErrorAction Stop }
         catch { continue }
         if ([string]$ticket.sessionId -ne $SessionId) { continue }
         Remove-SzaFileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
@@ -1286,13 +1285,15 @@ function Get-AgentLockQueue {
     $legacyName = Get-AgentLockLegacyName -Name $Name
     if ($legacyName) {
         $legacyDir = Join-Path (Get-SzaPath 'locksDir') "$($legacyName.ToUpper()).QUEUE"
-        if (Test-Path -LiteralPath $legacyDir) { $queueDirs += $legacyDir }
+        if (Test-SzaFileDoPath -Path $legacyDir) { $queueDirs += $legacyDir }
     }
 
     $tickets = @()
     foreach ($queueDir in $queueDirs) {
-        foreach ($file in @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')) {
-            try { $ticket = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+        $entryFiles = @(Get-SzaFileDoChildFiles -Path $queueDir -Filter '*.json')
+        Add-SzaFileDoTextCache -Path ([string[]]@($entryFiles | ForEach-Object { $_.FullName }))
+        foreach ($file in $entryFiles) {
+            try { $ticket = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json -ErrorAction Stop }
             catch { continue }
             $ticket | Add-Member -NotePropertyName 'path' -NotePropertyValue $file.FullName -Force
             $tickets += $ticket
@@ -1326,10 +1327,7 @@ function Set-AgentTicketTurnGranted {
         # would see malformed JSON, and the sweeper deletes malformed tickets - so an in-place
         # write could evict the very queue head it was stamping. Move-Item -Force is an atomic
         # replace on NTFS, so a reader sees either the old ticket or the new one.
-        $staging = "$($Ticket.path).tmp-$PID"
-        Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM -ErrorAction Stop
-        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-        Move-Item -LiteralPath $staging -Destination $Ticket.path -Force -ErrorAction Stop
+        Set-SzaFileDoTextAtomic -Path $Ticket.path -Content $body
     }
     catch {
         # The queue survives a failed stamp: the next observer retries, and the ticket ceiling
@@ -1365,10 +1363,7 @@ function Clear-AgentTicketTurnGranted {
         $body = $Ticket | Select-Object -ExcludeProperty path | ConvertTo-Json -Compress
         # Write-then-rename, never in place: the sweeper deletes a ticket it cannot parse, so a
         # reader catching a half-written file could evict the very head being cleared.
-        $staging = "$($Ticket.path).tmp-$PID"
-        Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM -ErrorAction Stop
-        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-        Move-Item -LiteralPath $staging -Destination $Ticket.path -Force -ErrorAction Stop
+        Set-SzaFileDoTextAtomic -Path $Ticket.path -Content $body
     }
     catch {
         # A failed clear costs nothing beyond one more occupied poll: the next observer of the held
@@ -1408,10 +1403,7 @@ function Set-AgentTicketHeartbeat {
         # Write-then-rename for the same reason Set-AgentTicketTurnGranted does it: the sweeper
         # deletes a ticket it cannot parse, so an in-place write could evict the ticket it is
         # stamping. Move-Item -Force is an atomic replace on NTFS.
-        $staging = "$($Ticket.path).tmp-$PID"
-        Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM -ErrorAction Stop
-        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-        Move-Item -LiteralPath $staging -Destination $Ticket.path -Force -ErrorAction Stop
+        Set-SzaFileDoTextAtomic -Path $Ticket.path -Content $body
     }
     catch {
         # A missed heartbeat costs nothing: the next poll writes another one, and the ticket
@@ -1703,7 +1695,7 @@ function Save-AgentLockTicketHandoff {
     )
 
     $dir = (Get-SzaPath 'lockHandoffDir')
-    if (-not (Test-Path -LiteralPath $dir)) {
+    if (-not (Test-SzaFileDoPath -Path $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $firstDomain = @($Tickets.Keys | Sort-Object)[0]
@@ -1725,10 +1717,7 @@ function Save-AgentLockTicketHandoff {
     } | ConvertTo-Json -Compress
     # Write-then-rename so a reader never catches a half-written handoff - same discipline as the
     # ticket and marker writers, for the same reason.
-    $staging = "$path.tmp-$PID"
-    Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM
-    # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
-    Move-Item -LiteralPath $staging -Destination $path -Force
+    Set-SzaFileDoTextAtomic -Path $path -Content $body
     return $path
 }
 
@@ -1750,8 +1739,8 @@ function Read-AgentLockTicketHandoff {
         [Parameter(Mandatory)][string[]]$Domains
     )
 
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    try { $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+    if (-not (Test-SzaFileDoPath -Path $Path)) { return $null }
+    try { $raw = Get-SzaFileDoText -Path $Path | ConvertFrom-Json -ErrorAction Stop }
     catch { return $null }
     if ($null -eq $raw -or $null -eq $raw.tickets -or -not $raw.createdAt) { return $null }
 
@@ -1810,13 +1799,13 @@ function Get-AgentLockStatus {
         Stale         = $false
     }
 
-    if (-not (Test-Path -LiteralPath $path)) {
+    if (-not (Test-SzaFileDoPath -Path $path)) {
         # S2109 transition: no file for this domain, but a pre-split lock of the same type still
         # holds every domain it covers. Honour it until its owner releases it or today's rules
         # judge it stale - a live sibling that took the old file must not become invisible here.
         $legacyName = Get-AgentLockLegacyName -Name $Name
         $legacyPath = if ($legacyName) { Join-Path $tempDirForLock "$($legacyName.ToUpper()).LOCK" } else { $null }
-        if (-not $legacyPath -or -not (Test-Path -LiteralPath $legacyPath)) {
+        if (-not $legacyPath -or -not (Test-SzaFileDoPath -Path $legacyPath)) {
             return [pscustomobject]$result
         }
         if (-not $Script:AgentLockLegacyNoticed.Contains($legacyPath)) {
@@ -1830,7 +1819,7 @@ function Get-AgentLockStatus {
     $result.Exists = $true
 
     try {
-        $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $raw = Get-SzaFileDoText -Path $path | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
         # Corrupt or mid-write content (torn write from a crash) - treat as stale so a
@@ -1994,47 +1983,36 @@ function Enter-AgentLockDomain {
     }
 
     $path = Get-AgentLockPath -Name $Name
-    try {
-        # FileMode.CreateNew is the atomic test-and-set: it throws IOException if the file
-        # already exists, so "does it exist" and "create it" happen as one filesystem call -
-        # no Test-Path-then-Write race window.
-        $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
-    }
-    catch [System.IO.IOException] {
+    $procStart = [long](Get-SzaFileDoProcessStart -ProcessId $PID).LocalTicks
+    # S2371: the owner is stamped through the same accessor the queue ticket uses, so a
+    # lock acquired without CLAUDE_CODE_SESSION_ID names the pid- identity its own session
+    # can recognise. The raw env read wrote sessionId null while the ticket of the same
+    # acquisition said pid-NNNN - one holder recorded as two different identities.
+    $ownerSessionId = Get-AgentSessionId
+    $body = [ordered]@{
+        # schema 2 (S1432) adds the session fields. A schema-1 file (no sessionId) still
+        # reads correctly and still expires - it just falls back to wall-clock staleness.
+        schema         = 2
+        lockType       = $Name
+        pid            = $PID
+        procStart      = $procStart
+        acquiredAt     = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        reason         = $Reason
+        host           = $env:COMPUTERNAME
+        sessionId      = $ownerSessionId
+        # Raw env on purpose: a pid- identity has no transcript, and searching the whole
+        # ~/.claude/projects tree for pid-NNNN.jsonl would cost a scan that cannot match.
+        transcriptPath = (Get-AgentSessionTranscriptPath -SessionId $env:CLAUDE_CODE_SESSION_ID)
+    } | ConvertTo-Json -Compress
+    # Create-new is the atomic test-and-set: "does it exist" and "create it" happen as one call -
+    # no Test-Path-then-Write race window.
+    try { $created = New-SzaFileDoTextFile -Path $path -Content $body }
+    catch [System.IO.IOException] { $created = $false }
+    if (-not $created) {
         # Lost the race to another process between the staleness check above and this create.
         return [pscustomobject]@{
             Acquired = $false; Status = (Get-AgentLockStatus -Name $Name); BlockedBy = 'lock'; Domain = $Name
         }
-    }
-
-    try {
-        $procStart = [long](Get-SzaFileDoProcessStart -ProcessId $PID).LocalTicks
-        # S2371: the owner is stamped through the same accessor the queue ticket uses, so a
-        # lock acquired without CLAUDE_CODE_SESSION_ID names the pid- identity its own session
-        # can recognise. The raw env read wrote sessionId null while the ticket of the same
-        # acquisition said pid-NNNN - one holder recorded as two different identities.
-        $ownerSessionId = Get-AgentSessionId
-        $body = [ordered]@{
-            # schema 2 (S1432) adds the session fields. A schema-1 file (no sessionId) still
-            # reads correctly and still expires - it just falls back to wall-clock staleness.
-            schema         = 2
-            lockType       = $Name
-            pid            = $PID
-            procStart      = $procStart
-            acquiredAt     = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-            reason         = $Reason
-            host           = $env:COMPUTERNAME
-            sessionId      = $ownerSessionId
-            # Raw env on purpose: a pid- identity has no transcript, and searching the whole
-            # ~/.claude/projects tree for pid-NNNN.jsonl would cost a scan that cannot match.
-            transcriptPath = (Get-AgentSessionTranscriptPath -SessionId $env:CLAUDE_CODE_SESSION_ID)
-        } | ConvertTo-Json -Compress
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
-        $stream.Write($bytes, 0, $bytes.Length)
-        $stream.Flush()
-    }
-    finally {
-        $stream.Close()
     }
 
     # The ticket has done its job the moment the lock is held - leaving it in the queue would
@@ -2047,7 +2025,7 @@ function Enter-AgentLockDomain {
     # nothing and leave this session parked at its own head.
     $acquiringSessionId = Get-AgentSessionId
     [void](Remove-AgentSessionTickets -Name $Name -SessionId $acquiringSessionId)
-    if ($Ticket -and $Ticket.path -and (Test-Path -LiteralPath $Ticket.path)) {
+    if ($Ticket -and $Ticket.path -and (Test-SzaFileDoPath -Path $Ticket.path)) {
         Remove-SzaFileDoItem -Path $Ticket.path -Permanent -NoUndo -IgnoreErrors
     }
 
@@ -2237,7 +2215,7 @@ function Exit-AgentLock {
         $buildSince = [int64]0
         foreach ($domain in @($resolved | Where-Object { (Get-AgentLockLegacyName -Name $_) -eq 'Build' })) {
             try {
-                $rawBuild = Get-Content -LiteralPath (Get-AgentLockStatus -Name $domain).Path -Raw -ErrorAction Stop |
+                $rawBuild = Get-SzaFileDoText -Path (Get-AgentLockStatus -Name $domain).Path |
                     ConvertFrom-Json -ErrorAction Stop
                 if ([int]$rawBuild.pid -ne $PID) { continue }
                 $ownBuilds += $domain
@@ -2271,7 +2249,7 @@ function Exit-AgentLock {
     # that file covers every domain of its type, including the ones this caller did not take.
     if (-not $Domains -and $null -eq (Get-AgentLockLegacyName -Name $Name)) {
         $legacyPath = Join-Path (Get-SzaPath 'locksDir') "$($Name.ToUpper()).LOCK"
-        if (Test-Path -LiteralPath $legacyPath) { Exit-AgentLockDomain -Name $Name }
+        if (Test-SzaFileDoPath -Path $legacyPath) { Exit-AgentLockDomain -Name $Name }
     }
 }
 
@@ -2299,7 +2277,7 @@ function Exit-AgentLockDomain {
     param([Parameter(Mandatory)][string]$Name)
 
     $path = Get-AgentLockPath -Name $Name
-    if (-not (Test-Path -LiteralPath $path)) { return }
+    if (-not (Test-SzaFileDoPath -Path $path)) { return }
 
     # S2109: the ownership model belongs to the resource TYPE, so every code domain releases the
     # way the bare Code lock does and every build domain the way Build does.
@@ -2341,7 +2319,7 @@ function Exit-AgentLockDomain {
     }
 
     try {
-        $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $raw = Get-SzaFileDoText -Path $path | ConvertFrom-Json -ErrorAction Stop
         if ([int]$raw.pid -eq $PID) {
             Remove-SzaFileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
             # S2058: match the "pid:startTicks" shape Enter-AgentLock now writes - a bare "$PID"
@@ -2379,9 +2357,14 @@ function Resolve-GradleJvmHome {
         (Join-Path $Script:AgentLockRepoRoot 'gradle.properties')
     )
 
-    foreach ($file in $propertyFiles) {
-        if (-not (Test-Path -LiteralPath $file)) { continue }
-        foreach ($line in (Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)) {
+    $propertyFiles = @($propertyFiles)
+    $present = @(Test-SzaFileDoPaths -Path $propertyFiles)
+    for ($i = 0; $i -lt $propertyFiles.Count; $i++) {
+        $file = $propertyFiles[$i]
+        if (-not $present[$i]) { continue }
+        $lines = @()
+        try { $lines = @(Get-SzaFileDoTextLines -Path $file) } catch { }
+        foreach ($line in $lines) {
             $trimmed = $line.Trim()
             if ($trimmed.StartsWith('#') -or $trimmed.StartsWith('!')) { continue }
             if ($trimmed -match '^org\.gradle\.java\.home\s*=\s*(.+)$') {
@@ -2408,10 +2391,11 @@ function Test-JvmHomeMissingParts {
     param([Parameter(Mandatory)][string]$JvmHome)
 
     $missing = @()
-    if (-not (@('bin\java.exe', 'bin/java') | Where-Object { Test-Path -LiteralPath (Join-Path $JvmHome $_) })) {
+    $has = @(Test-SzaFileDoPaths -Path @('bin\java.exe', 'bin/java', 'lib/jvm.cfg' | ForEach-Object { Join-Path $JvmHome $_ }))
+    if (-not ($has[0] -or $has[1])) {
         $missing += 'bin/java(.exe)'
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $JvmHome 'lib/jvm.cfg'))) {
+    if (-not $has[2]) {
         $missing += 'lib/jvm.cfg'
     }
     return , $missing
@@ -2586,7 +2570,7 @@ function Enter-BuildLockOrExit {
         $holderPid = [int]$selfCheck.Pid
         $holderStartTicks = 0
         try {
-            $rawLock = Get-Content -LiteralPath $selfCheck.Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $rawLock = Get-SzaFileDoText -Path $selfCheck.Path | ConvertFrom-Json -ErrorAction Stop
             if ($rawLock.PSObject.Properties['procStart']) { $holderStartTicks = [int64]$rawLock.procStart }
         }
         catch {

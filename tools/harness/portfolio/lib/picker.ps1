@@ -249,9 +249,9 @@ function Get-PqDirectDotSourcePaths {
         [Parameter(Mandatory)][string]$FilePath,
         [Parameter(Mandatory)][string]$HarnessRoot
     )
-    if (-not [IO.File]::Exists($FilePath)) { return [string[]]@() }
+    if (-not [IO.File]::Exists($FilePath)) { return [string[]]@() } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $full = [IO.Path]::GetFullPath($FilePath)
-    $ticks = [IO.File]::GetLastWriteTimeUtc($full).Ticks
+    $ticks = (Get-SzaFileDoLastWriteTimeUtc $full).Ticks
     $cacheKey = "$full|$HarnessRoot"
     if ($script:PqDotSourceCache.ContainsKey($cacheKey)) {
         $entry = $script:PqDotSourceCache[$cacheKey]
@@ -310,7 +310,7 @@ function Get-PqPreflightCodeFiles {
     $queue = [Collections.Generic.Queue[string]]::new()
     foreach ($rel in $script:PqPreflightEntryPaths) {
         $p = [IO.Path]::GetFullPath((Join-Path $HarnessRoot $rel))
-        if ([IO.File]::Exists($p) -and $seen.Add($p)) {
+        if ([IO.File]::Exists($p) -and $seen.Add($p)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
             $result.Add($p)
             $queue.Enqueue($p)
         }
@@ -318,7 +318,7 @@ function Get-PqPreflightCodeFiles {
     while ($queue.Count -gt 0) {
         $cur = $queue.Dequeue()
         foreach ($dep in (Get-PqDirectDotSourcePaths -FilePath $cur -HarnessRoot $HarnessRoot)) {
-            if ([IO.File]::Exists($dep) -and $seen.Add($dep)) {
+            if ([IO.File]::Exists($dep) -and $seen.Add($dep)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                 $result.Add($dep)
                 $queue.Enqueue($dep)
             }
@@ -331,7 +331,7 @@ function Get-PqPreflightCodeFiles {
             }
             foreach ($lf in @($loaded)) {
                 $p = [IO.Path]::GetFullPath([string]$lf)
-                if ([IO.File]::Exists($p) -and $seen.Add($p)) { $result.Add($p) }
+                if ([IO.File]::Exists($p) -and $seen.Add($p)) { $result.Add($p) } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
             }
         }
         catch { }

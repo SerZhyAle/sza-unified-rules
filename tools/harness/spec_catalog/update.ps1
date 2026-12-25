@@ -83,7 +83,9 @@ if ($PSBoundParameters.ContainsKey('StatusNote') -and $StatusNote -ne '' -and
     $repoRoot = (Get-SzaProjectRoot)
     $helperPath = (Get-SzaHarnessScript 'spec_catalog/lib/ticket-acceptance-probes.ps1')
     $sourceRoots = @((Get-SzaProfileValue 'probes.sourceRoots') | ForEach-Object { Join-Path $repoRoot ([string]$_) })
-    if (-not (Test-Path -LiteralPath $helperPath) -or @($sourceRoots | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0) {
+    $probeCheckPaths = [string[]]@(@($helperPath) + @($sourceRoots))
+    $probeCheckExists = @(Test-SzaFileDoPaths -Path $probeCheckPaths)
+    if (@($probeCheckExists | Where-Object { -not $_ }).Count -gt 0) {
         throw 'Cannot validate acceptance-probe contract: helper or source roots are unavailable.'
     }
     . $helperPath
@@ -214,7 +216,7 @@ elseif ($PSBoundParameters.ContainsKey('StatusNote') -and $oldStatus -eq 'Archiv
 # The gate runs only on the specific transition $oldStatus -> Approved.
 if ($PSBoundParameters.ContainsKey('Status') -and $Status -eq 'Approved' -and $oldStatus -ne 'Approved') {
     $checker = Join-Path $PSScriptRoot 'check-owner-inputs.ps1'
-    if (Test-Path $checker) {
+    if (Test-SzaFileDoPath -Path $checker) {
         $checkerOutput = & $checker -Id $Id 2>&1
         if ($LASTEXITCODE -ne 0) {
             Write-Host ""
@@ -267,6 +269,12 @@ if ($newIsArchived) {
         if ($PSBoundParameters.ContainsKey('Status') -and $updated.status -ceq 'BlockByOtherTask') {
             . (Join-Path $PSScriptRoot '_ticket-source.ps1')    # TASK-FLOW 0.79 item C
             Set-TicketSplitKind -Records $records -Id $Id -Note ([string]$updated.statusNote)
+            . (Join-Path $PSScriptRoot '_release-prep.ps1')
+            $unheld = @(Get-ReleasePrepUnheldSplitChildren -ProjectRoot (Get-SzaProjectRoot) -Records $records.ToArray() `
+                    -State (Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir')) -Id $Id)
+            if ($unheld.Count) {
+                Write-Warning "$Id is in docsAllowed, but its split children do not inherit the owner's allowance: $($unheld -join ', '). Give each documentation-only child '**Stage:** release-prep-docs', or the owner runs release-prep.ps1 allow for it."
+            }
         }
         Write-Catalog -Records $records.ToArray()
     }
@@ -317,7 +325,7 @@ if ($statusChanged) {
             Set-StrictMode -Off
             if (-not (Test-SzaFunction New-AgentChatMessage)) {
                 $lockLib = Get-SzaHarnessScript 'locks/agent-lock.ps1'
-                if (Test-Path -LiteralPath $lockLib) { . $lockLib }
+                if (Test-SzaFileDoPath -Path $lockLib) { . $lockLib }
             }
             if (Test-SzaFunction New-AgentChatMessage) {
                 $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status)

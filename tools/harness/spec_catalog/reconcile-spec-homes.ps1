@@ -44,20 +44,73 @@ try {
         [pscustomobject]@{ Name = 'archive'; Rows = $archiveRows }
     )) {
         $plans = [Collections.Generic.List[object]]::new()
+        $leafCheckSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $anyCheckSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $rowItems = [Collections.Generic.List[object]]::new()
         foreach ($row in $store.Rows) {
             $statusStr = [string]$row.status
             $isArchiveHome = Test-ArchiveHomeStatus -Status $statusStr
             $path = [IO.Path]::GetFullPath((Resolve-SpecPath -PathRef ([string]$row.file)))
             $parent = [IO.Path]::GetDirectoryName($path).TrimEnd('\', '/')
             $name = [IO.Path]::GetFileName($path)
-            $fileExists = Test-Path -LiteralPath $path -PathType Leaf
-            $isLeased = Test-Path -LiteralPath (Join-Path $leaseDir "$($row.id).json") -PathType Leaf
+            $leasePath = Join-Path $leaseDir "$($row.id).json"
+            [void]$leafCheckSet.Add($path)
+            [void]$leafCheckSet.Add($leasePath)
+            $otherRel = $null
+            $otherDir = $null
+            $otherPath = $null
+            $strayFolders = @()
+            $inArchivePath = $null
+            if (-not $isArchiveHome) {
+                $otherRel = if ($parent -ieq $archive) { $specsRel } elseif ($parent -ieq $specs) { $archiveRel } else { $null }
+                $otherDir = if ($parent -ieq $archive) { $specs } elseif ($parent -ieq $specs) { $archive } else { $null }
+                if ($otherDir) {
+                    $otherPath = Join-Path $otherDir $name
+                    [void]$leafCheckSet.Add($otherPath)
+                }
+            } else {
+                $strayFolders = @(Find-SpecFolders -Record $row -Directory $specs -ExcludeDir $archive -FileAbs (Join-Path $specs $name))
+                foreach ($sf in $strayFolders) {
+                    [void]$anyCheckSet.Add((Join-Path $archive ([IO.Path]::GetFileName($sf))))
+                }
+                $inArchivePath = Join-Path $archive $name
+                [void]$leafCheckSet.Add($inArchivePath)
+                [void]$anyCheckSet.Add($inArchivePath)
+            }
+            $rowItems.Add([pscustomobject]@{
+                Row = $row; StatusStr = $statusStr; IsArchiveHome = $isArchiveHome; Path = $path
+                Parent = $parent; Name = $name; LeasePath = $leasePath; OtherRel = $otherRel
+                OtherDir = $otherDir; OtherPath = $otherPath; StrayFolders = $strayFolders
+                InArchivePath = $inArchivePath
+            })
+        }
+        $leafExistsMap = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($leafCheckSet.Count -gt 0) {
+            $leafArr = [string[]]@($leafCheckSet)
+            $leafFlags = @(Test-SzaFileDoPaths -Path $leafArr -PathType Leaf)
+            for ($li = 0; $li -lt $leafArr.Count; $li++) { $leafExistsMap[$leafArr[$li]] = [bool]$leafFlags[$li] }
+        }
+        $anyExistsMap = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($anyCheckSet.Count -gt 0) {
+            $anyArr = [string[]]@($anyCheckSet)
+            $anyFlags = @(Test-SzaFileDoPaths -Path $anyArr)
+            for ($ai = 0; $ai -lt $anyArr.Count; $ai++) { $anyExistsMap[$anyArr[$ai]] = [bool]$anyFlags[$ai] }
+        }
+        foreach ($item in $rowItems) {
+            $row = $item.Row
+            $statusStr = $item.StatusStr
+            $isArchiveHome = $item.IsArchiveHome
+            $path = $item.Path
+            $parent = $item.Parent
+            $name = $item.Name
+            $fileExists = $leafExistsMap[$path]
+            $isLeased = $leafExistsMap[$item.LeasePath]
 
             if (-not $isArchiveHome) {
                 if ($fileExists) { continue }
-                $otherRel = if ($parent -ieq $archive) { $specsRel } elseif ($parent -ieq $specs) { $archiveRel } else { $null }
-                $otherDir = if ($parent -ieq $archive) { $specs } elseif ($parent -ieq $specs) { $archive } else { $null }
-                if ($otherDir -and (Test-Path -LiteralPath (Join-Path $otherDir $name) -PathType Leaf) -and ("$otherRel/$name" -match $script:FilePattern)) {
+                $otherRel = $item.OtherRel
+                $otherDir = $item.OtherDir
+                if ($otherDir -and $leafExistsMap[$item.OtherPath] -and ("$otherRel/$name" -match $script:FilePattern)) {
                     if ($isLeased) {
                         Write-Host "SKIP $($row.id): ticket has a lease"
                         $leased++
@@ -75,15 +128,15 @@ try {
                 continue
             }
 
-            $strayFolders = @(Find-SpecFolders -Record $row -Directory $specs -ExcludeDir $archive -FileAbs (Join-Path $specs $name))
+            $strayFolders = $item.StrayFolders
             $folderCollision = $null
             foreach ($sf in $strayFolders) {
                 $fLeaf = [IO.Path]::GetFileName($sf)
-                if (Test-Path -LiteralPath (Join-Path $archive $fLeaf)) { $folderCollision = $fLeaf; break }
+                if ($anyExistsMap[(Join-Path $archive $fLeaf)]) { $folderCollision = $fLeaf; break }
             }
-            $inArchivePath = Join-Path $archive $name
+            $inArchivePath = $item.InArchivePath
 
-            if (-not $fileExists -and (Test-Path -LiteralPath $inArchivePath -PathType Leaf)) {
+            if (-not $fileExists -and $leafExistsMap[$inArchivePath]) {
                 if ("$archiveRel/$name" -notmatch $script:FilePattern) {
                     Write-Host "SKIP $($row.id): the configured file pattern rejects $archiveRel/$name"
                     $problems++
@@ -162,7 +215,7 @@ try {
                 continue
             }
             if (("$archiveRel/$name" -notmatch $script:FilePattern) -or
-                (Test-Path -LiteralPath $inArchivePath) -or
+                $anyExistsMap[$inArchivePath] -or
                 $null -ne $folderCollision) {
                 Write-Host "SKIP $($row.id): destination conflicts or the configured file pattern rejects it"
                 $problems++
@@ -199,7 +252,7 @@ try {
                     foreach ($sf in @($plan.Folders)) {
                         $fLeaf = [IO.Path]::GetFileName($sf)
                         $df = Join-Path $archive $fLeaf
-                        if (Test-Path -LiteralPath $df) {
+                        if (Test-SzaFileDoPath -Path $df) {
                             Write-Host "SKIP $($plan.Row.id): $archiveRel/$fLeaf/ already exists"
                             $problems++
                             continue
@@ -247,7 +300,7 @@ try {
                     foreach ($sf in @($plan.Folders)) {
                         $fLeaf = [IO.Path]::GetFileName($sf)
                         $df = Join-Path $archive $fLeaf
-                        if ((Test-Path -LiteralPath $df -PathType Container) -and -not (Test-Path -LiteralPath $sf)) {
+                        if ((Test-SzaFileDoPath -Path $df -PathType Container) -and -not (Test-SzaFileDoPath -Path $sf)) {
                             try { Move-PathWithRetry -Source $df -Destination $sf -Directory } catch { Write-Host "ROLLBACK FAILED $($plan.Row.id): $($_.Exception.Message)" }
                         }
                     }

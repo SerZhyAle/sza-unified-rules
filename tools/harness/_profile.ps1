@@ -423,14 +423,20 @@ function Get-SzaHarnessRoot { return $Script:SzaHarnessRoot }
 
 function Find-SzaMarkerUpward {
     param([Parameter(Mandatory)][string]$Start, [Parameter(Mandatory)][string]$Marker)
-    if (-not (Test-Path -LiteralPath $Start)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Start)) { return $null }
     $dir = (Resolve-Path -LiteralPath $Start).Path
-    if (Test-Path -LiteralPath $dir -PathType Leaf) { $dir = Split-Path -Parent $dir }
+    if (Test-SzaFileDoPath -Path $dir -PathType Leaf) { $dir = Split-Path -Parent $dir }
+    $chain = [System.Collections.Generic.List[string]]::new()
     while ($dir) {
-        if (Test-Path -LiteralPath (Join-Path $dir $Marker)) { return $dir }
+        $chain.Add($dir)
         $parent = Split-Path -Parent $dir
         if (-not $parent -or $parent -eq $dir) { break }
         $dir = $parent
+    }
+    if ($chain.Count -eq 0) { return $null }
+    $found = @(Test-SzaFileDoPaths -Path @($chain | ForEach-Object { Join-Path $_ $Marker }))
+    for ($i = 0; $i -lt $chain.Count; $i++) {
+        if ($found[$i]) { return $chain[$i] }
     }
     return $null
 }
@@ -443,7 +449,7 @@ function Get-SzaProjectRoot {
     if ($Script:SzaProjectRootCache) { return $Script:SzaProjectRootCache }
     $explicit = $env:SZA_PROJECT_ROOT
     if (-not [string]::IsNullOrWhiteSpace($explicit)) {
-        if (-not (Test-Path -LiteralPath $explicit -PathType Container)) {
+        if (-not (Test-SzaFileDoPath -Path $explicit -PathType Container)) {
             throw "sza-profile: SZA_PROJECT_ROOT points at '$explicit', which is not a directory."
         }
         $Script:SzaProjectRootCache = (Resolve-Path -LiteralPath $explicit).Path
@@ -532,13 +538,13 @@ function Get-SzaProfile {
     # A test or a migration may point at another profile file without touching the project's.
     if (-not [string]::IsNullOrWhiteSpace($env:SZA_PROFILE_PATH)) {
         $path = $env:SZA_PROFILE_PATH
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "sza-profile: SZA_PROFILE_PATH points at '$path', which does not exist." }
+        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { throw "sza-profile: SZA_PROFILE_PATH points at '$path', which does not exist." }
     }
     # HARNESS-PROFILE rule 2 and the 2026-10-17 amendment: a dev-log must never
     # inherit a root changelog or structured inventory's format by accident.
     $changelog = 'dev/CHANGELOG.md'
     $stampPath = Join-Path $root '.sza-canon.json'
-    if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $stampPath -PathType Leaf) {
         try {
             $stamp = (Get-SzaFileDoText -Path $stampPath) | ConvertFrom-Json -AsHashtable
             if ($stamp -isnot [System.Collections.IDictionary]) { throw 'expected a JSON object' }
@@ -563,7 +569,7 @@ function Get-SzaProfile {
         $Script:SzaProfileDefaultObjects = $defObjs
     }
     $json = $null
-    if ([IO.File]::Exists($path)) {
+    if (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet) {
         try {
             $json = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json
         } catch {
@@ -695,7 +701,7 @@ function Get-SzaLedgerFileRef {
         try {
             $rel = Get-SzaPath $key -Relative
             $path = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+            if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { continue }
             foreach ($line in @(Get-SzaFileDoTextLines -Path $path)) {
                 if ($line -notmatch $needle) { continue }
                 $row = $line | ConvertFrom-Json
@@ -740,7 +746,7 @@ function Get-SzaSpecHomes {
         $full = [System.IO.Path]::GetFullPath($candidate).TrimEnd('\', '/')
         if ($seen.ContainsKey($full.ToLowerInvariant())) { continue }
         $seen[$full.ToLowerInvariant()] = $true
-        if (Test-Path -LiteralPath $full -PathType Container) { $homes.Add($full) }
+        if (Test-SzaFileDoPath -Path $full -PathType Container) { $homes.Add($full) }
     }
     return $homes.ToArray()
 }
@@ -757,6 +763,7 @@ function Find-SzaSpecFile {
     if (-not [string]::IsNullOrWhiteSpace($FileRef)) {
         $ref = $FileRef.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
         $abs = if ([System.IO.Path]::IsPathRooted($ref)) { $ref } else { Join-Path $RepoRoot $ref }
+        # native-guard: returns the FileInfo object, reads nothing; runs before the wrapper loads (filedo:FILEDO-1439)
         if (Test-Path -LiteralPath $abs -PathType Leaf) { return (Get-Item -LiteralPath $abs) }
     }
     foreach ($dir in @(Get-SzaSpecHomes -FileRef $FileRef -RepoRoot $RepoRoot)) {
@@ -801,19 +808,17 @@ function Test-SzaSlashCommand {
     if ($Name -match '^(?<plugin>[^:]+):(?<skill>.+)$') {
         if ($Matches['plugin'] -cne 'sza') { return $true }
         $skillsDir = Join-Path (Split-Path -Parent (Split-Path -Parent $Script:SzaHarnessRoot)) 'skills'
-        if (-not (Test-Path -LiteralPath $skillsDir -PathType Container)) { return $true }
-        return (Test-Path -LiteralPath (Join-Path $skillsDir "$($Matches['skill'])\SKILL.md") -PathType Leaf)
+        if (-not (Test-SzaFileDoPath -Path $skillsDir -PathType Container)) { return $true }
+        return (Test-SzaFileDoPath -Path (Join-Path $skillsDir "$($Matches['skill'])\SKILL.md") -PathType Leaf)
     }
     $userDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
     $commands = if ([System.IO.Path]::IsPathRooted($CommandsDir)) { $CommandsDir } else { Join-Path $Root $CommandsDir }
-    foreach ($candidate in @(
-            (Join-Path $commands "$Name.md"),
-            (Join-Path $Root ".claude\skills\$Name\SKILL.md"),
-            (Join-Path $userDir "commands\$Name.md"),
-            (Join-Path $userDir "skills\$Name\SKILL.md"))) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $true }
-    }
-    return $false
+    $candidates = @(
+        (Join-Path $commands "$Name.md"),
+        (Join-Path $Root ".claude\skills\$Name\SKILL.md"),
+        (Join-Path $userDir "commands\$Name.md"),
+        (Join-Path $userDir "skills\$Name\SKILL.md"))
+    return (@(Test-SzaFileDoPaths -Path $candidates -PathType Leaf) -contains $true)
 }
 
 function Resolve-SzaPromptTemplate {
@@ -864,7 +869,7 @@ function Get-SzaHarnessScript {
     #>
     param([Parameter(Mandatory)][string]$RelativePath)
     $p = Join-Path $Script:SzaHarnessRoot ($RelativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
-    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "sza-profile: harness script '$RelativePath' is missing at '$p'." }
+    if (-not (Test-SzaFileDoPath -Path $p -PathType Leaf)) { throw "sza-profile: harness script '$RelativePath' is missing at '$p'." }
     return $p
 }
 

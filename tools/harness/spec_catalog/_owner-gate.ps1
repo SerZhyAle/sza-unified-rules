@@ -64,7 +64,7 @@ function Test-OwnerGatedSpec {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
     if ($script:OwnerGateVerdictCache.ContainsKey($Path)) { return $script:OwnerGateVerdictCache[$Path] }
     $verdict = $false
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $Path -PathType Leaf) {
         $text = try { Get-SzaFileDoText -Path $Path } catch { '' }
         if ($text) { $verdict = Test-OwnerGateText -Text $text }
     }

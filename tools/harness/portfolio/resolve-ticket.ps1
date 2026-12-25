@@ -106,11 +106,21 @@ function Get-RegisteredProject([string] $Key) {
 $hereRoot = $null
 $start = if ($CurrentProject) { $CurrentProject } else { (Get-Location).Path }
 $dir = $start
+$ancestors = [Collections.Generic.List[string]]::new()
+$markerPaths = [Collections.Generic.List[string]]::new()
 while ($dir) {
-    if ((Test-Path -LiteralPath (Join-Path $dir '.sza-profile.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $dir '.sza-canon.json') -PathType Leaf)) { $hereRoot = $dir; break }
+    $ancestors.Add($dir)
+    $markerPaths.Add((Join-Path $dir '.sza-profile.json'))
+    $markerPaths.Add((Join-Path $dir '.sza-canon.json'))
     $parent = Split-Path -Parent $dir
     if (-not $parent -or $parent -eq $dir) { break }
     $dir = $parent
+}
+if ($markerPaths.Count -gt 0) {
+    $markerExists = @(Test-SzaFileDoPaths -Path $markerPaths.ToArray() -PathType Leaf)
+    for ($i = 0; $i -lt $ancestors.Count; $i++) {
+        if ($markerExists[2 * $i] -or $markerExists[2 * $i + 1]) { $hereRoot = $ancestors[$i]; break }
+    }
 }
 $hereKey = $null
 if ($hereRoot) {
@@ -124,7 +134,7 @@ $defaultIdPattern = '^S\d{4}$'
 # One key of a project's profile grammar, or $null when the profile, the object or the key is absent or unreadable.
 function Get-Grammar([string] $Root, [string] $Name) {
     $file = [IO.Path]::Combine($Root, '.sza-profile.json')
-    if (-not [IO.File]::Exists($file)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { return $null }
     try {
         $p = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String
         return $p.grammar.$Name
@@ -181,7 +191,7 @@ function Test-StemIdShaped([string] $Id) {
 }
 
 function Read-Rows([string] $Root) {
-    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return $null }
+    if (-not (Test-SzaFileDoPath -Path $Root -PathType Container)) { return $null }
     try { return @(Read-PqLedgerRows $Root) } catch { return $null }
 }
 
