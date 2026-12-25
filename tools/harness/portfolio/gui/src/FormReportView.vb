@@ -60,6 +60,21 @@ Public Class FormReportView
     Private _rawText As String = ""
     Private _lastExitCode As Integer = 0
     Private _outcomeKind As String = "ready"
+    Private _isLoading As Boolean = False
+
+    Public ReadOnly Property Kind As ReportViewKind
+        Get
+            Return _kind
+        End Get
+    End Property
+
+    Public Shared Function GetWindowKind(kind As ReportViewKind) As String
+        Select Case kind
+            Case ReportViewKind.DailyReport : Return WindowManager.KindDailyReport
+            Case ReportViewKind.OpenProblems : Return WindowManager.KindOpenProblems
+            Case Else : Return WindowManager.KindDryRunPreview
+        End Select
+    End Function
 
     Public Sub New(kind As ReportViewKind)
         _kind = kind
@@ -109,6 +124,8 @@ Public Class FormReportView
         Me.FormBorderStyle = FormBorderStyle.Sizable
         Me.MaximizeBox = True
         Me.MinimizeBox = True
+        Me.ShowInTaskbar = True
+        Me.KeyPreview = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
         _consoleBoldFont = New Font("Consolas", 10.0F, FontStyle.Bold)
@@ -286,7 +303,21 @@ Public Class FormReportView
 
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
-        UiState.ClampDialogToWorkingArea(Me)
+        If Not WindowManager.TryRestoreWindowLayout(Me, GetWindowKind(_kind)) Then
+            UiState.ClampDialogToWorkingArea(Me)
+        End If
+    End Sub
+
+    Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
+        MyBase.OnKeyDown(e)
+        If e.KeyCode = Keys.F5 Then
+            RequestRefresh()
+            e.Handled = True
+        End If
+    End Sub
+
+    Public Async Sub RequestRefresh()
+        Await LoadDataAsync()
     End Sub
 
     Protected Overrides Async Sub OnShown(e As EventArgs)
@@ -456,44 +487,51 @@ Public Class FormReportView
     End Function
 
     Private Async Function LoadDataAsync() As Task
+        If _isLoading OrElse IsDisposed Then Return
+        _isLoading = True
         btnRefresh.Enabled = False
         btnCopy.Enabled = False
-        _outcomeKind = "running"
-        lblStatusBadge.Text = "⏳ Loading.."
-        lblSummary.Text = GetLoadingSummary()
-        lblNextStep.Text = ""
-        lblNextStep.Visible = False
-        lblCopyStatus.Text = ""
-        ApplyStatusColors()
+        Try
+            _outcomeKind = "running"
+            lblStatusBadge.Text = "⏳ Loading.."
+            lblSummary.Text = GetLoadingSummary()
+            lblNextStep.Text = ""
+            lblNextStep.Visible = False
+            lblCopyStatus.Text = ""
+            ApplyStatusColors()
 
-        txtOutput.Clear()
-        txtOutput.SelectionColor = ConsoleSectionColor
-        txtOutput.AppendText(GetLoadingConsoleText() & vbCrLf)
+            txtOutput.Clear()
+            txtOutput.SelectionColor = ConsoleSectionColor
+            txtOutput.AppendText(GetLoadingConsoleText() & vbCrLf)
 
-        Dim cliArgs As String()
-        Select Case _kind
-            Case ReportViewKind.DailyReport
-                cliArgs = New String() {"report", "-Days", "1"}
-            Case ReportViewKind.OpenProblems
-                cliArgs = New String() {"problems"}
-            Case Else
-                cliArgs = New String() {"dry-run"}
-        End Select
-        Dim res = Await PqCli.RunSilentAsync(cliArgs)
-        If IsDisposed Then Return
+            Dim cliArgs As String()
+            Select Case _kind
+                Case ReportViewKind.DailyReport
+                    cliArgs = New String() {"report", "-Days", "1"}
+                Case ReportViewKind.OpenProblems
+                    cliArgs = New String() {"problems"}
+                Case Else
+                    cliArgs = New String() {"dry-run"}
+            End Select
+            Dim res = Await PqCli.RunSilentAsync(cliArgs)
+            If IsDisposed Then Return
 
-        _lastExitCode = res.ExitCode
-        _rawText = If(res.Output, "")
-        If Not String.IsNullOrWhiteSpace(res.ErrorOutput) Then
-            _rawText &= If(_rawText.Length > 0, vbCrLf, "") & "[stderr]" & vbCrLf & res.ErrorOutput
-        End If
+            _lastExitCode = res.ExitCode
+            _rawText = If(res.Output, "")
+            If Not String.IsNullOrWhiteSpace(res.ErrorOutput) Then
+                _rawText &= If(_rawText.Length > 0, vbCrLf, "") & "[stderr]" & vbCrLf & res.ErrorOutput
+            End If
 
-        UpdateHeaderAndSummary(_rawText, res.ExitCode)
-        RenderContent(_rawText, res.ExitCode)
-        ApplyStatusColors()
-
-        btnRefresh.Enabled = True
-        btnCopy.Enabled = True
+            UpdateHeaderAndSummary(_rawText, res.ExitCode)
+            RenderContent(_rawText, res.ExitCode)
+            ApplyStatusColors()
+        Finally
+            _isLoading = False
+            If Not IsDisposed Then
+                btnRefresh.Enabled = True
+                btnCopy.Enabled = True
+            End If
+        End Try
     End Function
 
     Private Sub UpdateHeaderAndSummary(raw As String, exitCode As Integer)

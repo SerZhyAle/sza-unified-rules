@@ -161,6 +161,8 @@ End Class
 
 Partial Class MainForm
     Private _tabReleases As TabPage
+    Private _pnlTabHeaderReleases As Panel
+    Private _btnPopoutReleases As Button
     Private _dgvReleases As DataGridView
     Private _releases As ReleasesSnapshot = Nothing
     Private _isReleasesBusy As Boolean = False
@@ -185,12 +187,33 @@ Partial Class MainForm
         For Each c In ReleasesSnapshot.Columns
             AddTextColumn(_dgvReleases, c.Column, c.Header, 100, $"Live and in-flight version on {c.Header}")
         Next
+        _pnlTabHeaderReleases = New Panel With {
+            .Name = "pnlTabHeaderReleases",
+            .Dock = DockStyle.Top,
+            .Height = 30,
+            .Padding = New Padding(6, 2, 6, 2)
+        }
+        _btnPopoutReleases = New Button With {
+            .Name = "btnPopoutReleases",
+            .Text = "↗ New window",
+            .Dock = DockStyle.Right,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(96, 24),
+            .Padding = New Padding(6, 0, 6, 0),
+            .AccessibleName = "Open Releases in new window",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        tipMain.SetToolTip(_btnPopoutReleases, "Opens Releases in a separate resizable window with live updates")
+        AddHandler _btnPopoutReleases.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Releases)
+        _pnlTabHeaderReleases.Controls.Add(_btnPopoutReleases)
         _tabReleases = New TabPage With {
             .Name = "tabReleases",
             .Text = "Releases",
             .ToolTipText = "the release ledger of every project (pq releases): last build, the live version per channel, what is in flight; double-click a row to open its RELEASES.md"
         }
         _tabReleases.Controls.Add(_dgvReleases)
+        _tabReleases.Controls.Add(_pnlTabHeaderReleases)
         tabLeft.TabPages.Add(_tabReleases)
         AddHandler _dgvReleases.CellDoubleClick, AddressOf DgvReleases_CellDoubleClick
         AddHandler tabLeft.SelectedIndexChanged, Sub()
@@ -229,11 +252,11 @@ Partial Class MainForm
         End Try
     End Sub
 
-    Private Shared Function ReleaseSeverityColor(severity As Integer, p As ThemePalette) As Color
+    Friend Shared Function ReleaseSeverityColor(severity As Integer, p As ThemePalette) As Color
         Return If(severity >= 3, p.StatusDanger, If(severity = 2, p.StatusWarning, If(severity = 1, p.StatusSuccess, p.TextMuted)))
     End Function
 
-    Private Shared Function BuildReleaseBuildTooltip(r As ReleaseRepo) As String
+    Friend Shared Function BuildReleaseBuildTooltip(r As ReleaseRepo) As String
         Dim buildTip = If(r.BuildsTip <> "", r.BuildsTip, "no build recorded")
         If r.Unpublished.Count > 0 Then
             buildTip &= Environment.NewLine & "built, not published:" & Environment.NewLine & String.Join(Environment.NewLine, r.Unpublished)
@@ -366,14 +389,19 @@ Partial Class MainForm
     Private Sub DgvReleases_CellDoubleClick(sender As Object, e As DataGridViewCellEventArgs)
         If e.RowIndex < 0 OrElse _releases Is Nothing OrElse Not _releases.Ok Then Return
         Dim key = If(_dgvReleases.Rows(e.RowIndex).Cells("colRelRepo").Value?.ToString(), "")
-        Dim r = _releases.Repos.FirstOrDefault(Function(x) x.Key = key)
+        OpenProjectReleaseNotes(key)
+    End Sub
+
+    Friend Sub OpenProjectReleaseNotes(repoKey As String)
+        If String.IsNullOrWhiteSpace(repoKey) OrElse _releases Is Nothing OrElse Not _releases.Ok Then Return
+        Dim r = _releases.Repos.FirstOrDefault(Function(x) x.Key = repoKey)
         If r Is Nothing Then Return
         If Not r.HasLedger Then
-            LogConsole($"'{key}' keeps no release ledger yet ({r.Dir}); its adoption ticket runs 'release-ledger init' there.")
+            LogConsole($"'{repoKey}' keeps no release ledger yet ({r.Dir}); its adoption ticket runs 'release-ledger init' there.")
             Return
         End If
         Dim rendered = System.IO.Path.Combine(r.Path, r.Dir.Replace("/"c, System.IO.Path.DirectorySeparatorChar), "RELEASES.md")
         Dim err = PqCli.OpenFileWithDefaultApp(rendered)
-        If err IsNot Nothing Then LogConsole($"RELEASES.md of '{key}': {err}")
+        If err IsNot Nothing Then LogConsole($"RELEASES.md of '{repoKey}': {err}")
     End Sub
 End Class

@@ -10,6 +10,7 @@ Imports System.Linq
 ''' </summary>
 Public Class FormProviderLimits
     Inherits Form
+    Implements IManagedWindowLayout
 
     Private pnlHeader As Panel
     Private lblSummary As Label
@@ -31,6 +32,7 @@ Public Class FormProviderLimits
     Private tmrRefresh As Timer
 
     Private _savedState As ProviderLimitsUiStateData = Nothing
+    Private _restoredSplitterDistance As Integer? = Nothing
     Private _snapshot As New ProviderLimitsSnapshot()
     Private _lastAgentsJson As String = ""
     Private _isCliLoading As Boolean = False
@@ -39,6 +41,7 @@ Public Class FormProviderLimits
     Private _badgeTone As String = "muted"
 
     Public Event ProvidersChanged As EventHandler
+    Public Property OpenProvidersCallback As Action = Nothing
 
     Public Sub New()
         InitializeComponent()
@@ -315,22 +318,55 @@ Public Class FormProviderLimits
         MyBase.OnLoad(e)
         _boldFont = New Font(dgvProviders.Font, FontStyle.Bold)
         _savedState = UiState.LoadProviderLimitsState()
-        UiState.ApplyBoundsSafely(Me, _savedState)
-        chkAutoRefresh.Checked = _savedState.AutoRefresh
 
-        If _savedState.ColumnWidths IsNot Nothing Then
-            For Each kv In _savedState.ColumnWidths
-                If dgvProviders.Columns.Contains(kv.Key) AndAlso kv.Value >= 28 Then
-                    dgvProviders.Columns(kv.Key).Width = kv.Value
-                End If
-            Next
+        If Not WindowManager.TryRestoreWindowLayout(Me, WindowManager.KindProviderLimits) Then
+            UiState.ApplyBoundsSafely(Me, _savedState)
+            chkAutoRefresh.Checked = _savedState.AutoRefresh
+
+            If _savedState.ColumnWidths IsNot Nothing Then
+                For Each kv In _savedState.ColumnWidths
+                    If dgvProviders.Columns.Contains(kv.Key) AndAlso kv.Value >= 28 Then
+                        dgvProviders.Columns(kv.Key).Width = kv.Value
+                    End If
+                Next
+            End If
+            _restoredSplitterDistance = _savedState.SplitterDistance
+            ApplySplitterDistance(_restoredSplitterDistance)
         End If
-        ApplySplitterDistance(_savedState.SplitterDistance)
+    End Sub
+
+    Public Sub ApplyWindowLayout(layout As WindowLayoutData) Implements IManagedWindowLayout.ApplyWindowLayout
+        If layout Is Nothing Then Return
+        WindowLayoutStore.ApplyGridColumns(layout, dgvProviders, "dgvProviders", 28)
+
+        Dim savedSplit As Integer = 0
+        If layout.SplitterDistances IsNot Nothing AndAlso layout.SplitterDistances.TryGetValue("splitContent", savedSplit) AndAlso savedSplit > 0 Then
+            _restoredSplitterDistance = savedSplit
+            ApplySplitterDistance(_restoredSplitterDistance)
+        End If
+
+        Dim autoText As String = ""
+        If layout.ActiveFilters IsNot Nothing AndAlso layout.ActiveFilters.TryGetValue("autoRefresh", autoText) Then
+            Dim autoVal As Boolean
+            If Boolean.TryParse(autoText, autoVal) Then
+                chkAutoRefresh.Checked = autoVal
+            End If
+        End If
+    End Sub
+
+    Public Sub CaptureWindowLayout(layout As WindowLayoutData) Implements IManagedWindowLayout.CaptureWindowLayout
+        If layout Is Nothing Then Return
+        WindowLayoutStore.CaptureSplitter(layout, splitContent, "splitContent")
+        WindowLayoutStore.CaptureGridColumns(layout, dgvProviders, "dgvProviders")
+        If layout.ActiveFilters Is Nothing Then
+            layout.ActiveFilters = New Dictionary(Of String, String)(StringComparer.Ordinal)
+        End If
+        layout.ActiveFilters("autoRefresh") = If(chkAutoRefresh.Checked, "true", "false")
     End Sub
 
     Protected Overrides Async Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
-        ApplySplitterDistance(If(_savedState IsNot Nothing, _savedState.SplitterDistance, Nothing))
+        ApplySplitterDistance(_restoredSplitterDistance)
         ThemeService.ApplyTheme(Me)
         ApplyDynamicColors()
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
@@ -777,6 +813,10 @@ Public Class FormProviderLimits
     End Sub
 
     Private Sub BtnProviders_Click(sender As Object, e As EventArgs)
+        If OpenProvidersCallback IsNot Nothing Then
+            OpenProvidersCallback.Invoke()
+            Return
+        End If
         Using dlg As New FormProviders()
             If dlg.ShowDialog(Me) = DialogResult.OK Then
                 _actionTone = "success"

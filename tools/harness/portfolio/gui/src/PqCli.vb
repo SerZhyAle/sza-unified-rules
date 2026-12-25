@@ -27,6 +27,7 @@ Public Class PqCli
     Private Shared _pqScriptPath As String = ""
     Private Shared _pwshExePath As String = ""
     Private Shared _specDraftScriptPath As String = ""
+    Private Shared _releaseQueueScriptPath As String = ""
 
     ' The checkout this panel was built for; the published exe runs from a deploy folder outside it.
     Private Const FallbackPortfolioDir As String = "P:\WEB\sza-unified-rules\tools\harness\portfolio"
@@ -52,6 +53,18 @@ Public Class PqCli
         End Get
         Set(value As String)
             _specDraftScriptPath = value
+        End Set
+    End Property
+
+    Public Shared Property ReleaseQueueScriptPath As String
+        Get
+            If String.IsNullOrWhiteSpace(_releaseQueueScriptPath) OrElse Not File.Exists(_releaseQueueScriptPath) Then
+                _releaseQueueScriptPath = Path.GetFullPath(Path.Combine(PortfolioDir, "..", "spec_catalog", "release-queue.ps1"))
+            End If
+            Return _releaseQueueScriptPath
+        End Get
+        Set(value As String)
+            _releaseQueueScriptPath = value
         End Set
     End Property
 
@@ -220,7 +233,7 @@ Public Class PqCli
         Return "'" & value.Replace("'", "''") & "'"
     End Function
 
-    Public Shared Async Function RunScriptSilentAsync(scriptPath As String, ParamArray arguments As String()) As Task(Of CliResult)
+    Private Shared Async Function RunScriptSilentCoreAsync(scriptPath As String, workingDirectory As String, environmentOverrides As IDictionary(Of String, String), arguments As String()) As Task(Of CliResult)
         Dim res As New CliResult()
         If Not File.Exists(scriptPath) Then
             res.ExitCode = -1
@@ -228,9 +241,10 @@ Public Class PqCli
             Return res
         End If
 
+        Dim effectiveWorkDir = If(Not String.IsNullOrWhiteSpace(workingDirectory) AndAlso Directory.Exists(workingDirectory), workingDirectory, Path.GetDirectoryName(scriptPath))
         Dim psi As New ProcessStartInfo With {
             .FileName = PwshExePath,
-            .WorkingDirectory = Path.GetDirectoryName(scriptPath),
+            .WorkingDirectory = effectiveWorkDir,
             .RedirectStandardInput = True,
             .RedirectStandardOutput = True,
             .RedirectStandardError = True,
@@ -240,6 +254,15 @@ Public Class PqCli
             .StandardErrorEncoding = New UTF8Encoding(False)
         }
         psi.Environment("NO_COLOR") = "1"
+        If environmentOverrides IsNot Nothing Then
+            For Each kv In environmentOverrides
+                If kv.Value Is Nothing Then
+                    psi.Environment.Remove(kv.Key)
+                Else
+                    psi.Environment(kv.Key) = kv.Value
+                End If
+            Next
+        End If
         ' -OutputFormat Text: with -EncodedCommand and a redirected stderr pwsh otherwise wraps every error and every
         ' Write-Host line in CLIXML, and the status line shows only its "#< CLIXML" header.
         For Each a In {"-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", BuildEncodedCommand(scriptPath, arguments)}
@@ -269,6 +292,26 @@ Public Class PqCli
         End Try
 
         Return res
+    End Function
+
+    Public Shared Function RunScriptSilentAsync(scriptPath As String, ParamArray arguments As String()) As Task(Of CliResult)
+        Return RunScriptSilentCoreAsync(scriptPath, Nothing, Nothing, arguments)
+    End Function
+
+    Public Shared Function RunReleaseQueueAsync(projectRoot As String, ParamArray arguments As String()) As Task(Of CliResult)
+        If String.IsNullOrWhiteSpace(projectRoot) OrElse Not Directory.Exists(projectRoot) Then
+            Return Task.FromResult(New CliResult With {
+                .ExitCode = -1,
+                .ErrorOutput = $"project folder not found: {projectRoot}"
+            })
+        End If
+        Dim fullRoot = Path.GetFullPath(projectRoot)
+        Dim env As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
+            {"SZA_PROJECT_ROOT", fullRoot},
+            {"SZA_PROFILE_PATH", Nothing},
+            {"SZA_SPEC_CATALOG_DIR", Nothing}
+        }
+        Return RunScriptSilentCoreAsync(ReleaseQueueScriptPath, fullRoot, env, arguments)
     End Function
 
     Public Shared Function RunSilentAsync(ParamArray arguments As String()) As Task(Of CliResult)

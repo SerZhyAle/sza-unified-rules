@@ -1,0 +1,728 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using PQShell.Modern.Data;
+using PQShell.Modern.Dialogs;
+using Sza.UiKit.Dialogs;
+using Sza.UiKit.Model;
+
+namespace PQShell.Modern.Ui
+{
+    /// <summary>
+    /// Modern <c>Sza.UiKit</c> New Specification capture dialog supporting <c>KitDialogs</c>
+    /// <see cref="EditorDialog"/> and modeless <see cref="WindowSpec"/> hosting. Preserves 0-100 /
+    /// Auto complexity mapping, ticket type prefix/pin coupling, file attachments, clipboard paste,
+    /// and exit-code-3 <c>-AllowClosedDuplicate</c> retry.
+    /// </summary>
+    public sealed class NewSpecDialog : IDisposable
+    {
+        private readonly IPortfolioDataService _dataService;
+        private readonly NewSpecController _controller;
+        private readonly string _defaultProjectKey;
+        private bool _pinTickedByType;
+        private bool _offerAllowClosedDup;
+        private bool _allowClosedDupChecked;
+        private string _lastErrorFullText = string.Empty;
+        private bool _disposed;
+
+        public NewSpecDialog(IPortfolioDataService dataService, string defaultProjectKey = "")
+        {
+            _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
+            _defaultProjectKey = (defaultProjectKey ?? string.Empty).Trim();
+            _controller = new NewSpecController();
+        }
+
+        public event EventHandler<string>? SpecDrafted;
+
+        public EditorDialog CreateEditorDialog(IReadOnlyList<string> projectKeys)
+        {
+            string selectedProject = ResolveDefaultProject(projectKeys);
+            string selectedComplexity = "auto";
+            int exactGrade = 50;
+            string selectedType = NewSpecTicketType.Feature.ToString();
+            string slug = string.Empty;
+            bool pin = false;
+            string description = string.Empty;
+
+            var groups = BuildGroups(
+                projectKeys,
+                () => selectedProject, v => selectedProject = v,
+                () => selectedComplexity, v => selectedComplexity = v,
+                () => exactGrade, v => exactGrade = v,
+                () => selectedType, v =>
+                {
+                    selectedType = v;
+                    if (Enum.TryParse(v, out NewSpecTicketType parsedType))
+                    {
+                        (slug, pin) = NewSpecController.ApplyTicketTypeChange(parsedType, slug, pin, ref _pinTickedByType);
+                    }
+                },
+                () => slug, v => slug = v,
+                () => pin, v => pin = v,
+                () => description, v => description = v);
+
+            var commands = new[]
+            {
+                new EditorCommand("newspec.add-file", "Add file..", session =>
+                {
+                    AddFilesViaOpenDialog();
+                    session.Refresh();
+                    return Task.CompletedTask;
+                }) { Glyph = "action.attach" },
+                new EditorCommand("newspec.paste", "Paste image (Ctrl+V)", session =>
+                {
+                    PasteFromClipboard(session);
+                    session.Refresh();
+                    return Task.CompletedTask;
+                }) { Glyph = "action.paste" },
+                new EditorCommand("newspec.clear-attachments", "Clear files", session =>
+                {
+                    _controller.ClearAttachments();
+                    session.Notify("Cleared attachments.", Tone.Neutral);
+                    session.Refresh();
+                    return Task.CompletedTask;
+                }) { Glyph = "action.clear" },
+                new EditorCommand("newspec.error-details", "View error details..", async session =>
+                {
+                    if (!string.IsNullOrEmpty(_lastErrorFullText))
+                    {
+                        await KitDialogs.ShowAsync(
+                            Application.Current?.MainWindow,
+                            CreateErrorDetailsDialog(_lastErrorFullText));
+                    }
+                    session.Refresh();
+                })
+                {
+                    Glyph = "status.error",
+                    DisabledReason = _ => string.IsNullOrEmpty(_lastErrorFullText) ? "No error details available." : string.Empty
+                }
+            };
+
+            return new EditorDialog(
+                OperationalDialogIds.NewSpec,
+                "New Specification",
+                groups,
+                (draft, ct) => SaveAsync(
+                    draft.Get<string>("newspec.project") ?? selectedProject,
+                    draft.Get<string>("newspec.slug") ?? slug,
+                    draft.Get<string>("newspec.description") ?? description,
+                    draft.Get<string>("newspec.complexity") ?? selectedComplexity,
+                    draft.IsChanged("newspec.grade") ? draft.Get<int>("newspec.grade") : exactGrade,
+                    draft.IsChanged("newspec.pin") ? draft.Get<bool>("newspec.pin") : pin,
+                    draft.IsChanged("newspec.allow-closed-dup") ? draft.Get<bool>("newspec.allow-closed-dup") : _allowClosedDupChecked,
+                    ct))
+            {
+                SaveCaption = "Create specification",
+                Width = DialogWidth.Wide,
+                Resizable = true,
+                Commands = commands,
+                HelpSurface = OperationalDialogIds.HelpNewSpec,
+                InitialFocus = string.IsNullOrEmpty(selectedProject) ? "newspec.project" : "newspec.description"
+            };
+        }
+
+        public WindowSpec CreateWindowSpec()
+        {
+            return new WindowSpec(
+                OperationalDialogIds.NewSpec,
+                () => "New Specification",
+                () => NavTree.Single(new PageNode(
+                    OperationalDialogIds.NewSpec,
+                    "New Specification",
+                    "action.add")
+                {
+                    Purpose = "Capture a new Draft ticket with optional complexity grade, attachments, and pasted screenshots.",
+                    HelpId = OperationalDialogIds.HelpNewSpec,
+                    Content = BuildModelessPage
+                }))
+            {
+                Kind = WindowKind.SinglePage,
+                Modal = false,
+                CloseOnEscape = true,
+                DefaultWidth = 800,
+                DefaultHeight = 720,
+                MinWidth = 620,
+                MinHeight = 560,
+                PlacementKey = OperationalDialogIds.NewSpec,
+                ContextKey = OperationalDialogIds.NewSpec,
+                HelpSurface = OperationalDialogIds.HelpNewSpec,
+                Searchable = false,
+                FirstPage = OperationalDialogIds.NewSpec
+            };
+        }
+
+        private SettingsPage BuildModelessPage()
+        {
+            string selectedProject = _defaultProjectKey;
+            string selectedComplexity = "auto";
+            int exactGrade = 50;
+            string selectedType = NewSpecTicketType.Feature.ToString();
+            string slug = string.Empty;
+            bool pin = false;
+            string description = string.Empty;
+
+            var page = new SettingsPage
+            {
+                ShowRowCounts = false,
+                Groups = BuildGroups(
+                    Array.Empty<string>(),
+                    () => selectedProject, v => selectedProject = v,
+                    () => selectedComplexity, v => selectedComplexity = v,
+                    () => exactGrade, v => exactGrade = v,
+                    () => selectedType, v =>
+                    {
+                        selectedType = v;
+                        if (Enum.TryParse(v, out NewSpecTicketType parsedType))
+                        {
+                            (slug, pin) = NewSpecController.ApplyTicketTypeChange(parsedType, slug, pin, ref _pinTickedByType);
+                        }
+                    },
+                    () => slug, v => slug = v,
+                    () => pin, v => pin = v,
+                    () => description, v => description = v)
+            };
+
+            page.Commands = new[]
+            {
+                new KitCommand("newspec.create", "Create specification", async ctx =>
+                {
+                    DraftResult res = await SaveAsync(selectedProject, slug, description, selectedComplexity, exactGrade, pin, _allowClosedDupChecked, ctx.Session.Cancel).ConfigureAwait(false);
+                    if (res.IsApplied)
+                    {
+                        ctx.Session.Notify("Specification drafted.", Tone.Ok);
+                        ctx.Session.CloseWindow(true);
+                    }
+                    else
+                    {
+                        string msg = res.Issues.FirstOrDefault()?.Message ?? "Could not create specification.";
+                        ctx.Session.Notify(msg, Tone.Danger);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    }
+                })
+                {
+                    Glyph = "action.add",
+                    Place = CommandPlace.Bar,
+                    Rank = CommandRank.Primary
+                },
+                new KitCommand("newspec.add-file", "Add file..", async ctx =>
+                {
+                    AddFilesViaOpenDialog();
+                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                })
+                {
+                    Glyph = "action.attach",
+                    Place = CommandPlace.Bar
+                },
+                new KitCommand("newspec.paste", "Paste image", async ctx =>
+                {
+                    PasteFromClipboard(null, ctx.Session);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                })
+                {
+                    Glyph = "action.paste",
+                    Place = CommandPlace.Bar
+                },
+                new KitCommand("newspec.clear-attachments", "Clear files", async ctx =>
+                {
+                    _controller.ClearAttachments();
+                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                })
+                {
+                    Glyph = "action.clear",
+                    Place = CommandPlace.More
+                }
+            };
+            return page;
+        }
+
+        private SettingGroup[] BuildGroups(
+            IReadOnlyList<string> projectKeys,
+            Func<string> getProject, Action<string> setProject,
+            Func<string> getComplexity, Action<string> setComplexity,
+            Func<int> getGrade, Action<int> setGrade,
+            Func<string> getType, Action<string> setType,
+            Func<string> getSlug, Action<string> setSlug,
+            Func<bool> getPin, Action<bool> setPin,
+            Func<string> getDescription, Action<string> setDescription)
+        {
+            var projectChoices = projectKeys.Count > 0
+                ? projectKeys.Select(k => new ChoiceItem(k, k)).ToArray()
+                : Array.Empty<ChoiceItem>();
+
+            SettingBase projectRow = projectChoices.Length > 0
+                ? new ChoiceSetting("newspec.project", "Target project")
+                {
+                    Style = ChoiceStyle.DropDown,
+                    Choices = () => projectChoices,
+                    Read = getProject,
+                    Write = setProject
+                }
+                : new TextSetting("newspec.project", "Target project")
+                {
+                    Placeholder = "Registered project key",
+                    Read = getProject,
+                    Write = setProject
+                };
+
+            return new[]
+            {
+                new SettingGroup("newspec.meta", "Target & classification")
+                {
+                    InitiallyOpen = true,
+                    Collapsible = false,
+                    Rows = new SettingBase[]
+                    {
+                        projectRow,
+                        new ChoiceSetting("newspec.complexity", "Complexity")
+                        {
+                            Style = ChoiceStyle.DropDown,
+                            Choices = () => NewSpecController.ComplexityPresets
+                                .Select(p => new ChoiceItem(p.Id, p.Caption))
+                                .ToArray(),
+                            Read = getComplexity,
+                            Write = setComplexity,
+                            DefaultValue = () => "auto"
+                        },
+                        new NumberSetting("newspec.grade", "Exact grade (0-100)")
+                        {
+                            Minimum = 0,
+                            Maximum = 100,
+                            Increment = 5,
+                            EnabledWhen = () => string.Equals(getComplexity(), "exact", StringComparison.OrdinalIgnoreCase),
+                            Read = getGrade,
+                            Write = setGrade,
+                            DefaultValue = () => 50
+                        },
+                        new ChoiceSetting("newspec.type", "Type")
+                        {
+                            Style = ChoiceStyle.Radio,
+                            Choices = () => new[]
+                            {
+                                new ChoiceItem(NewSpecTicketType.Feature.ToString(), "Feature / Task"),
+                                new ChoiceItem(NewSpecTicketType.Bug.ToString(), "Bug / Defect (bugfix-)"),
+                                new ChoiceItem(NewSpecTicketType.Hotfix.ToString(), "Urgent Blocker (hotfix-)")
+                            },
+                            Read = getType,
+                            Write = setType,
+                            DefaultValue = () => NewSpecTicketType.Feature.ToString()
+                        },
+                        new TextSetting("newspec.slug", "Short name (optional)")
+                        {
+                            Placeholder = "Leave blank to name automatically",
+                            Monospace = true,
+                            Read = getSlug,
+                            Write = setSlug
+                        },
+                        new BoolSetting("newspec.pin", "Pin to top of queue")
+                        {
+                            Read = getPin,
+                            Write = setPin,
+                            DefaultValue = () => false
+                        },
+                        new BoolSetting("newspec.allow-closed-dup", "Create anyway (allow closed duplicate)")
+                        {
+                            VisibleWhen = () => _offerAllowClosedDup || _allowClosedDupChecked,
+                            Read = () => _allowClosedDupChecked,
+                            Write = v => _allowClosedDupChecked = v,
+                            DefaultValue = () => false
+                        }
+                    }
+                },
+                new SettingGroup("newspec.body", "Description")
+                {
+                    InitiallyOpen = true,
+                    Collapsible = false,
+                    Rows = new SettingBase[]
+                    {
+                        new TextSetting("newspec.description", "Task or problem description")
+                        {
+                            Placeholder = "Describe the goal or problem in your own words..",
+                            Lines = 6,
+                            Read = getDescription,
+                            Write = setDescription
+                        }
+                    }
+                },
+                new SettingGroup("newspec.attachments", "Attachments (screenshots, logs)")
+                {
+                    InitiallyOpen = true,
+                    Collapsible = true,
+                    Rows = new SettingBase[]
+                    {
+                        new InfoSetting("newspec.attachments.list", "Attached files")
+                        {
+                            Value = () => _controller.Attachments.Count == 0
+                                ? "None attached."
+                                : string.Join("; ", _controller.Attachments.Select(a => a.DisplayName)),
+                            IsData = true
+                        }
+                    }
+                }
+            };
+        }
+
+        private async Task<DraftResult> SaveAsync(
+            string? projectKey,
+            string? slug,
+            string? description,
+            string? complexity,
+            int grade,
+            bool pin,
+            bool allowClosedDuplicate,
+            CancellationToken ct)
+        {
+            if (!_controller.TryBuildDraftRequest(
+                projectKey,
+                slug,
+                description,
+                complexity,
+                grade,
+                pin,
+                allowClosedDuplicate,
+                out DraftSpecRequest? request,
+                out string? error))
+            {
+                string rowId = string.IsNullOrWhiteSpace(projectKey) ? "newspec.project" : "newspec.description";
+                return DraftResult.Refused(error ?? "Missing required fields.", rowId);
+            }
+
+            PortfolioCliResult cliResult = await _dataService.DraftSpecAsync(request!, ct).ConfigureAwait(false);
+            NewSpecSubmitOutcome outcome = NewSpecController.EvaluateSubmitResult(cliResult);
+            if (outcome.Success)
+            {
+                _lastErrorFullText = string.Empty;
+                SpecDrafted?.Invoke(this, outcome.Message);
+                return DraftResult.Applied;
+            }
+
+            _lastErrorFullText = outcome.FullErrorText;
+            if (outcome.OfferAllowClosedDuplicate)
+            {
+                _offerAllowClosedDup = true;
+                _allowClosedDupChecked = true;
+            }
+            return DraftResult.Refused(outcome.Message, "newspec.description");
+        }
+
+        private void AddFilesViaOpenDialog()
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Attach files to the specification",
+                Multiselect = true,
+                CheckFileExists = true
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                foreach (string file in dlg.FileNames)
+                {
+                    _controller.TryAddAttachment(file, isPasted: false, out _);
+                }
+            }
+        }
+
+        private void PasteFromClipboard(IEditorSession? editorSession = null, IPageSession? pageSession = null)
+        {
+            void Notify(string msg, Tone tone)
+            {
+                if (editorSession != null) editorSession.Notify(msg, tone);
+                else pageSession?.Notify(msg, tone);
+            }
+
+            try
+            {
+                if (Clipboard.ContainsImage())
+                {
+                    BitmapSource? image = Clipboard.GetImage();
+                    if (image == null)
+                    {
+                        Notify("The clipboard image could not be read. Copy the screenshot again.", Tone.Warning);
+                        return;
+                    }
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(image));
+                    using var ms = new MemoryStream();
+                    encoder.Save(ms);
+                    string saved = _controller.SavePastedPngBytes(ms.ToArray());
+                    Notify($"Attached pasted screenshot: {Path.GetFileName(saved)}", Tone.Ok);
+                }
+                else if (Clipboard.ContainsFileDropList())
+                {
+                    foreach (string? file in Clipboard.GetFileDropList())
+                    {
+                        if (!string.IsNullOrWhiteSpace(file))
+                        {
+                            _controller.TryAddAttachment(file, isPasted: false, out _);
+                        }
+                    }
+                    Notify("Attached file(s) from clipboard.", Tone.Ok);
+                }
+                else
+                {
+                    Notify("The clipboard has no image or file. Take a screenshot (Win+Shift+S) and try Paste again.", Tone.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                Notify($"The clipboard could not be read: {ex.Message}", Tone.Danger);
+            }
+        }
+
+        private static ReportDialog CreateErrorDetailsDialog(string fullError)
+        {
+            return new ReportDialog("pq.dialog.newspec-error", "Error Details", "Full error output from specification capture.")
+            {
+                Severity = Tone.Danger,
+                Width = DialogWidth.Wide,
+                Sections = new[]
+                {
+                    new ReportSection("Details", new[]
+                    {
+                        new ReportLine("Output", fullError) { LabelAbove = true }
+                    })
+                },
+                CopyText = () => fullError,
+                CopiedLine = "Copied error details to clipboard.",
+                CopyFailedLine = "Could not copy error details."
+            };
+        }
+
+        private string ResolveDefaultProject(IReadOnlyList<string> projectKeys)
+        {
+            if (!string.IsNullOrEmpty(_defaultProjectKey))
+            {
+                string? match = projectKeys.FirstOrDefault(k => string.Equals(k, _defaultProjectKey, StringComparison.OrdinalIgnoreCase));
+                if (match != null) return match;
+            }
+            return projectKeys.FirstOrDefault() ?? string.Empty;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _controller.CleanupPasteDir();
+        }
+    }
+
+    /// <summary>
+    /// Modern <c>Sza.UiKit</c> Register Project dialog built on <see cref="EditorDialog"/> and
+    /// <see cref="WindowSpec"/> with all 6 plain-language permission modes and default-off auto-enable.
+    /// </summary>
+    public sealed class RegisterProjectDialog
+    {
+        private readonly IPortfolioDataService _dataService;
+
+        public RegisterProjectDialog(IPortfolioDataService dataService)
+        {
+            _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
+        }
+
+        public event EventHandler<string>? RepositoryRegistered;
+
+        public EditorDialog CreateEditorDialog()
+        {
+            IReadOnlyList<PermissionModeOption> options = RegisterProjectController.GetPermissionModeOptions();
+            string repoPath = string.Empty;
+            string repoKey = string.Empty;
+            string permissionMode = options[0].WireValue;
+            bool enableNow = RegisterProjectController.DefaultEnableImmediately;
+
+            var groups = BuildGroups(
+                options,
+                () => repoPath, v => repoPath = v,
+                () => repoKey, v => repoKey = v,
+                () => permissionMode, v => permissionMode = v,
+                () => enableNow, v => enableNow = v);
+
+            return new EditorDialog(
+                OperationalDialogIds.RegisterProject,
+                "Register Project",
+                groups,
+                (draft, ct) => SaveAsync(
+                    draft.Get<string>("register.path") ?? repoPath,
+                    draft.Get<string>("register.key") ?? repoKey,
+                    draft.Get<string>("register.permission") ?? permissionMode,
+                    draft.IsChanged("register.enable") ? draft.Get<bool>("register.enable") : enableNow,
+                    ct))
+            {
+                SaveCaption = "Register",
+                Width = DialogWidth.Medium,
+                Resizable = true,
+                HelpSurface = OperationalDialogIds.HelpRegister,
+                InitialFocus = "register.path"
+            };
+        }
+
+        public WindowSpec CreateWindowSpec()
+        {
+            IReadOnlyList<PermissionModeOption> options = RegisterProjectController.GetPermissionModeOptions();
+            string repoPath = string.Empty;
+            string repoKey = string.Empty;
+            string permissionMode = options[0].WireValue;
+            bool enableNow = RegisterProjectController.DefaultEnableImmediately;
+
+            return new WindowSpec(
+                OperationalDialogIds.RegisterProject,
+                () => "Register Project",
+                () => NavTree.Single(new PageNode(
+                    OperationalDialogIds.RegisterProject,
+                    "Register Project",
+                    "action.register")
+                {
+                    Purpose = "Add an initialized project folder to your portfolio so you can monitor and run its tickets.",
+                    HelpId = OperationalDialogIds.HelpRegister,
+                    Content = () =>
+                    {
+                        var page = new SettingsPage
+                        {
+                            ShowRowCounts = false,
+                            Groups = BuildGroups(
+                                options,
+                                () => repoPath, v => repoPath = v,
+                                () => repoKey, v => repoKey = v,
+                                () => permissionMode, v => permissionMode = v,
+                                () => enableNow, v => enableNow = v)
+                        };
+                        page.Commands = new[]
+                        {
+                            new KitCommand("register.submit", "Register", async ctx =>
+                            {
+                                DraftResult res = await SaveAsync(repoPath, repoKey, permissionMode, enableNow, ctx.Session.Cancel).ConfigureAwait(false);
+                                if (res.IsApplied)
+                                {
+                                    ctx.Session.Notify("Project registered.", Tone.Ok);
+                                    ctx.Session.CloseWindow(true);
+                                }
+                                else
+                                {
+                                    string msg = res.Issues.FirstOrDefault()?.Message ?? "Registration failed.";
+                                    ctx.Session.Notify(msg, Tone.Danger);
+                                }
+                            })
+                            {
+                                Glyph = "action.register",
+                                Place = CommandPlace.Bar,
+                                Rank = CommandRank.Primary
+                            }
+                        };
+                        return page;
+                    }
+                }))
+            {
+                Kind = WindowKind.SinglePage,
+                Modal = false,
+                CloseOnEscape = true,
+                DefaultWidth = 640,
+                DefaultHeight = 490,
+                MinWidth = 500,
+                MinHeight = 430,
+                PlacementKey = OperationalDialogIds.RegisterProject,
+                ContextKey = OperationalDialogIds.RegisterProject,
+                HelpSurface = OperationalDialogIds.HelpRegister,
+                Searchable = false,
+                FirstPage = OperationalDialogIds.RegisterProject
+            };
+        }
+
+        private static SettingGroup[] BuildGroups(
+            IReadOnlyList<PermissionModeOption> options,
+            Func<string> getPath, Action<string> setPath,
+            Func<string> getKey, Action<string> setKey,
+            Func<string> getPerm, Action<string> setPerm,
+            Func<bool> getEnable, Action<bool> setEnable)
+        {
+            return new[]
+            {
+                new SettingGroup("register.main", "Repository details")
+                {
+                    InitiallyOpen = true,
+                    Collapsible = false,
+                    Description = "Add an initialized project folder to your portfolio so you can monitor and run its tickets.",
+                    Rows = new SettingBase[]
+                    {
+                        new PathSetting("register.path", "Repository folder")
+                        {
+                            PathKind = PathKind.Folder,
+                            MustExist = true,
+                            Read = getPath,
+                            Write = setPath
+                        },
+                        new TextSetting("register.key", "Repository key (optional)")
+                        {
+                            Placeholder = "optional short name; auto-generated from folder name",
+                            Monospace = true,
+                            Read = getKey,
+                            Write = setKey
+                        },
+                        new ChoiceSetting("register.permission", "Permission mode")
+                        {
+                            Style = ChoiceStyle.DropDown,
+                            Choices = () => options.Select(o => new ChoiceItem(o.WireValue, o.DisplayText)).ToArray(),
+                            Read = getPerm,
+                            Write = setPerm,
+                            DefaultValue = () => options[0].WireValue
+                        },
+                        new InfoSetting("register.permission-hint", "Selected mode")
+                        {
+                            Value = () =>
+                            {
+                                PermissionModeOption? opt = options.FirstOrDefault(o => string.Equals(o.WireValue, getPerm(), StringComparison.Ordinal));
+                                return opt?.Description ?? string.Empty;
+                            },
+                            Tone = () =>
+                            {
+                                PermissionModeOption? opt = options.FirstOrDefault(o => string.Equals(o.WireValue, getPerm(), StringComparison.Ordinal));
+                                return opt?.IsMostPermissive == true ? Tone.Warning : Tone.Neutral;
+                            }
+                        },
+                        new BoolSetting("register.enable", "Start automatic ticket runs immediately after registering")
+                        {
+                            Description = "Left unchecked by default so health checks can inspect the project before automatic runs begin.",
+                            Read = getEnable,
+                            Write = setEnable,
+                            DefaultValue = () => RegisterProjectController.DefaultEnableImmediately
+                        }
+                    }
+                }
+            };
+        }
+
+        private async Task<DraftResult> SaveAsync(
+            string? repoPath,
+            string? repoKey,
+            string? permissionMode,
+            bool enableNow,
+            CancellationToken ct)
+        {
+            if (!RegisterProjectController.TryBuildRegisterArgs(
+                repoPath,
+                repoKey,
+                permissionMode,
+                enableNow,
+                out string[] args,
+                out string? validationError))
+            {
+                return DraftResult.Refused(validationError ?? "Invalid folder path.", "register.path");
+            }
+
+            PortfolioCliResult res = await _dataService.RunPqCommandAsync(args, ct).ConfigureAwait(false);
+            if (res.Success)
+            {
+                string output = (res.Output ?? string.Empty).Trim();
+                RepositoryRegistered?.Invoke(this, output);
+                return DraftResult.Applied;
+            }
+
+            string friendly = RegisterProjectController.FormatRegistrationError(res.Message);
+            return DraftResult.Refused(friendly, "register.path");
+        }
+    }
+}

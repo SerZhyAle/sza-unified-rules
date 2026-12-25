@@ -25,6 +25,7 @@ Partial Class MainForm
     Friend btnRegister As Button
     Friend btnProviders As Button
     Friend btnLimits As Button
+    Friend btnWorkspaces As Button
     Friend btnAbout As Button
     Friend btnStartMore As Button
     Friend btnMore As Button
@@ -54,14 +55,20 @@ Partial Class MainForm
     Friend tabLeft As TabControl
     Friend tabProjects As TabPage
     Friend tabQueue As TabPage
+    Friend pnlTabHeaderProjects As Panel
+    Friend btnPopoutProjects As Button
+    Friend pnlTabHeaderQueue As Panel
+    Friend btnPopoutQueue As Button
     Friend dgvQueue As DataGridView
 
     Friend splitRightMonitor As SplitContainer
     Friend pnlWorkersHeader As Panel
     Friend lblWorkers As Label
+    Friend btnPopoutWorkers As Button
     Friend dgvWorkers As DataGridView
     Friend pnlPassesHeader As Panel
     Friend lblPasses As Label
+    Friend btnPopoutPasses As Button
     Friend dgvPasses As DataGridView
 
     Friend pnlBottom As Panel
@@ -110,6 +117,7 @@ Partial Class MainForm
         Me.btnRegister = New Button()
         Me.btnProviders = New Button()
         Me.btnLimits = New Button()
+        Me.btnWorkspaces = New Button()
         Me.btnAbout = New Button()
         Me.btnStartMore = New Button()
         Me.btnMore = New Button()
@@ -139,14 +147,20 @@ Partial Class MainForm
         Me.tabLeft = New TabControl()
         Me.tabProjects = New TabPage()
         Me.tabQueue = New TabPage()
+        Me.pnlTabHeaderProjects = New Panel()
+        Me.btnPopoutProjects = New Button()
+        Me.pnlTabHeaderQueue = New Panel()
+        Me.btnPopoutQueue = New Button()
         Me.dgvQueue = New DataGridView()
 
         Me.splitRightMonitor = New SplitContainer()
         Me.pnlWorkersHeader = New Panel()
         Me.lblWorkers = New Label()
+        Me.btnPopoutWorkers = New Button()
         Me.dgvWorkers = New DataGridView()
         Me.pnlPassesHeader = New Panel()
         Me.lblPasses = New Label()
+        Me.btnPopoutPasses = New Button()
         Me.dgvPasses = New DataGridView()
 
         Me.pnlBottom = New Panel()
@@ -338,13 +352,19 @@ Partial Class MainForm
         Me.btnStartMore.AccessibleRole = AccessibleRole.ButtonMenu
         Me.tipMain.SetToolTip(Me.btnStartMore, "One pass, or drain the queue")
 
+        Me.btnWorkspaces.Name = "btnWorkspaces"
+        Me.btnWorkspaces.Text = "🗂 &Workspaces ▾"
+        Me.btnWorkspaces.AccessibleName = "Workspace presets menu"
+        Me.btnWorkspaces.AccessibleRole = AccessibleRole.ButtonMenu
+        Me.tipMain.SetToolTip(Me.btnWorkspaces, "Save, restore, rename, or delete named multi-monitor workspace presets")
+
         Me.btnMore.Name = "btnMore"
         Me.btnMore.Text = "&More ▾"
         Me.btnMore.AccessibleName = "More commands"
         Me.btnMore.AccessibleRole = AccessibleRole.ButtonMenu
         Me.tipMain.SetToolTip(Me.btnMore, "Register a repository, Doctor, Guide, About")
 
-        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnStats, Me.btnProviders, Me.btnLimits, Me.btnMore})
+        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnStats, Me.btnProviders, Me.btnLimits, Me.btnWorkspaces, Me.btnMore})
 
         ' One row of equal-height buttons, each as wide as its caption; a wider left margin separates the groups.
         For Each barButton In Me.pnlTopActions.Controls.OfType(Of Button)()
@@ -550,14 +570,48 @@ Partial Class MainForm
         Me.dgvQueue.SelectionMode = DataGridViewSelectionMode.FullRowSelect
         Me.dgvQueue.RowHeadersVisible = False
 
+        Me.pnlTabHeaderProjects.Name = "pnlTabHeaderProjects"
+        Me.pnlTabHeaderProjects.Dock = DockStyle.Top
+        Me.pnlTabHeaderProjects.Height = 30
+        Me.pnlTabHeaderProjects.Padding = New Padding(6, 2, 6, 2)
+        Me.btnPopoutProjects.Name = "btnPopoutProjects"
+        Me.btnPopoutProjects.Text = "↗ New window"
+        Me.btnPopoutProjects.Dock = DockStyle.Right
+        Me.btnPopoutProjects.AutoSize = True
+        Me.btnPopoutProjects.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnPopoutProjects.MinimumSize = New Size(96, 24)
+        Me.btnPopoutProjects.Padding = New Padding(6, 0, 6, 0)
+        Me.btnPopoutProjects.AccessibleName = "Open Projects in new window"
+        Me.btnPopoutProjects.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnPopoutProjects, "Opens Projects in a separate resizable window with live updates")
+        Me.pnlTabHeaderProjects.Controls.Add(Me.btnPopoutProjects)
+
+        Me.pnlTabHeaderQueue.Name = "pnlTabHeaderQueue"
+        Me.pnlTabHeaderQueue.Dock = DockStyle.Top
+        Me.pnlTabHeaderQueue.Height = 30
+        Me.pnlTabHeaderQueue.Padding = New Padding(6, 2, 6, 2)
+        Me.btnPopoutQueue.Name = "btnPopoutQueue"
+        Me.btnPopoutQueue.Text = "↗ New window"
+        Me.btnPopoutQueue.Dock = DockStyle.Right
+        Me.btnPopoutQueue.AutoSize = True
+        Me.btnPopoutQueue.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnPopoutQueue.MinimumSize = New Size(96, 24)
+        Me.btnPopoutQueue.Padding = New Padding(6, 0, 6, 0)
+        Me.btnPopoutQueue.AccessibleName = "Open Queue in new window"
+        Me.btnPopoutQueue.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnPopoutQueue, "Opens Queue in a separate resizable window with live updates")
+        Me.pnlTabHeaderQueue.Controls.Add(Me.btnPopoutQueue)
+
         Me.tabProjects.Name = "tabProjects"
         Me.tabProjects.Text = "Projects"
         Me.tabProjects.Controls.Add(Me.dgvRepos)
+        Me.tabProjects.Controls.Add(Me.pnlTabHeaderProjects)
 
         Me.tabQueue.Name = "tabQueue"
         Me.tabQueue.Text = "Queue"
         Me.tabQueue.ToolTipText = "PORTFOLIO_QUEUE.md as the runner reads it, held rows last; double-click a ticket row to open its spec"
         Me.tabQueue.Controls.Add(Me.dgvQueue)
+        Me.tabQueue.Controls.Add(Me.pnlTabHeaderQueue)
 
         Me.tabLeft.Name = "tabLeft"
         Me.tabLeft.Dock = DockStyle.Fill
@@ -587,7 +641,18 @@ Partial Class MainForm
         Me.lblWorkers.Dock = DockStyle.Fill
         Me.lblWorkers.TextAlign = ContentAlignment.MiddleLeft
         Me.tipMain.SetToolTip(Me.lblWorkers, "Live robot workers currently running passes (source: run/worker-*.json)")
+        Me.btnPopoutWorkers.Name = "btnPopoutWorkers"
+        Me.btnPopoutWorkers.Text = "↗ New window"
+        Me.btnPopoutWorkers.Dock = DockStyle.Right
+        Me.btnPopoutWorkers.AutoSize = True
+        Me.btnPopoutWorkers.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnPopoutWorkers.MinimumSize = New Size(96, 24)
+        Me.btnPopoutWorkers.Padding = New Padding(6, 0, 6, 0)
+        Me.btnPopoutWorkers.AccessibleName = "Open Active Workers in new window"
+        Me.btnPopoutWorkers.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnPopoutWorkers, "Opens Active Workers in a separate resizable window with live updates")
         Me.pnlWorkersHeader.Controls.Add(Me.lblWorkers)
+        Me.pnlWorkersHeader.Controls.Add(Me.btnPopoutWorkers)
 
         Me.dgvWorkers.Name = "dgvWorkers"
         Me.dgvWorkers.Dock = DockStyle.Fill
@@ -611,7 +676,18 @@ Partial Class MainForm
         Me.lblPasses.Dock = DockStyle.Fill
         Me.lblPasses.TextAlign = ContentAlignment.MiddleLeft
         Me.tipMain.SetToolTip(Me.lblPasses, "Most recent finished worker passes (source: runs.jsonl)")
+        Me.btnPopoutPasses.Name = "btnPopoutPasses"
+        Me.btnPopoutPasses.Text = "↗ New window"
+        Me.btnPopoutPasses.Dock = DockStyle.Right
+        Me.btnPopoutPasses.AutoSize = True
+        Me.btnPopoutPasses.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnPopoutPasses.MinimumSize = New Size(96, 24)
+        Me.btnPopoutPasses.Padding = New Padding(6, 0, 6, 0)
+        Me.btnPopoutPasses.AccessibleName = "Open Recent Passes in new window"
+        Me.btnPopoutPasses.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnPopoutPasses, "Opens Recent Passes in a separate resizable window with live updates")
         Me.pnlPassesHeader.Controls.Add(Me.lblPasses)
+        Me.pnlPassesHeader.Controls.Add(Me.btnPopoutPasses)
 
         Me.dgvPasses.Name = "dgvPasses"
         Me.dgvPasses.Dock = DockStyle.Fill
@@ -730,8 +806,9 @@ Partial Class MainForm
         Me.btnStats.TabIndex = 11
         Me.btnProviders.TabIndex = 12
         Me.btnLimits.TabIndex = 13
-        Me.btnMore.TabIndex = 14
-        Me.btnTheme.TabIndex = 15
+        Me.btnWorkspaces.TabIndex = 14
+        Me.btnMore.TabIndex = 15
+        Me.btnTheme.TabIndex = 16
         Me.txtSteer.TabIndex = 13
         Me.btnPin.TabIndex = 14
         Me.btnRunNow.TabIndex = 15

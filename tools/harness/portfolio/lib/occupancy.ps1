@@ -7,16 +7,24 @@
 #   Get-PqPassSessions         the session ids the dispatcher's own passes ran under (run\pass-sessions.json).
 #   Add-PqPassSessions         remember more of them; the file keeps the newest 200.
 #   Get-PqTranscriptOccupiedRepos  the enabled repositories a live manual session holds, by transcript alone.
+#   Get-PqSessionNoYieldSet    the session ids carrying a live PID-verified opt-out marker (run\session-noyield-*.json).
+#   Get-PqRepoSessionHoldOccupancy  the first live PID-verified per-session hold marker (run\session-hold-<repo>-*.json)
+#                              not overridden by a live opt-out marker, honoring any runtime even when yieldToOwner is false.
 #   Get-PqRepoOccupancy        is a repository occupied by a live manual session: @{ occupied; by;
-#                              holderKind; ageSeconds; freeInSeconds; detail }. Three kinds of evidence are read:
+#                              holderKind; ageSeconds; freeInSeconds; detail }. Five kinds of evidence are read:
+#                                session-hold - a live PID-verified per-session hold marker (run\session-hold-<repo>-*.json)
+#                                             not overridden by a live opt-out (run\session-noyield-*.json); honored even
+#                                             when global yieldToOwner is false so any runtime can hold robots explicitly;
 #                                transcript - a session transcript of the repository written within `occupiedMinutes`
-#                                             (registry, default 10; the owner set 3) that is not one of the passes' own;
+#                                             (registry, default 10; the owner set 3) that is not one of the passes' own
+#                                             and has no live opt-out marker;
 #                                lease      - a live ticket lease whose holder is not a dispatcher pass;
 #                                lock       - a live code or build lock of the repository's lock store whose holder is not
 #                                             a dispatcher pass (TASK-FLOW rule 61; CANONR-0196 C-G13). In a `concurrent`
 #                                             repository only a lock of the ticket itself (-TicketId) counts.
 #                              A hold is not read here: the rank already skips a repository on hold.
-#                              An unreadable lease listing or lock file is no evidence (it never blocks all work); a transcript folder
+#                              An unreadable lease listing, lock file, or session marker is no evidence (it never blocks all work);
+#                              a dead PID on a session marker is ignored so crashes never leave stale holds; a transcript folder
 #                              that does not exist is no evidence either (an agent that writes none is invisible, rule 61).
 #                              -SkipTranscript drops the transcript kind for one call: the loop passes it for the repository
 #                              a `pq start -Repo` worker names, where the owner's open session is not waited for (0.40).
@@ -290,20 +298,131 @@ function Get-PqRepoLockOccupancy([string]$RepoPath, [string]$RepoKey, [int]$Minu
     return $null
 }
 
+# Live PID-verified per-session opt-out markers (run\session-noyield-<sessionId>.json).
+# Dead, zero, recycled, or unreadable markers are ignored so crashes never mask live holds or transcripts.
+function Get-PqSessionNoYieldSet {
+    param([string[]]$Files)
+    $set = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $candidates = $Files
+    if ($null -eq $candidates) {
+        $candidates = @()
+        try {
+            $runDir = Join-Path (Get-PqRoot) 'run'
+            if ([IO.Directory]::Exists($runDir)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                $candidates = @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'session-noyield-*.json' -IncludeHidden | ForEach-Object { $_.FullName })
+            }
+        }
+        catch { return , $set }
+    }
+    foreach ($f in @($candidates)) {
+        if (-not $f) { continue }
+        $raw = $null
+        try { $raw = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $f) -DateKind String } catch { continue }
+        if ($null -eq $raw -or $raw -isnot [Management.Automation.PSCustomObject]) { continue }
+        $pidValue = 0
+        if ($null -ne $raw.pid) { $null = [int]::TryParse([string]$raw.pid, [ref]$pidValue) }
+        $procStart = 0L
+        if ($null -ne $raw.procStart) { $null = [long]::TryParse([string]$raw.procStart, [ref]$procStart) }
+        if ($pidValue -le 0 -or -not (Test-PqLockProcessAlive $pidValue $procStart)) { continue }
+        $sid = [string](Get-PqValue $raw 'sessionId' '')
+        if ($sid) { [void]$set.Add($sid) }
+        $rtSid = [string](Get-PqValue $raw 'runtimeSessionId' '')
+        if ($rtSid) { [void]$set.Add($rtSid) }
+        $stem = [IO.Path]::GetFileNameWithoutExtension($f)
+        if ($stem -match '^session-noyield-(.+)$') { [void]$set.Add($Matches[1]) }
+    }
+    return , $set
+}
+
+# The first live PID-verified per-session hold marker (run\session-hold-<repo>-*.json) not overridden by a live opt-out.
+# Honored for any runtime (Claude, Codex, Gemini, Antigravity) even when global yieldToOwner is false.
+function Get-PqRepoSessionHoldOccupancy {
+    param([string]$RepoKey, $NoYield, [string[]]$Files)
+    if ([string]::IsNullOrWhiteSpace($RepoKey)) { return $null }
+    $candidates = $Files
+    if ($null -eq $candidates) {
+        $candidates = @()
+        try {
+            $runDir = Join-Path (Get-PqRoot) 'run'
+            if (-not [IO.Directory]::Exists($runDir)) { return $null } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $candidates = @(Get-SzaFileDoChildFiles -Path $runDir -Filter "session-hold-$RepoKey-*.json" -IncludeHidden | ForEach-Object { $_.FullName })
+        }
+        catch { return $null }
+    }
+    if (@($candidates).Count -eq 0) { return $null }
+    if ($null -eq $NoYield) { $NoYield = Get-PqSessionNoYieldSet }
+    $prefixPattern = '^session-hold-' + [regex]::Escape($RepoKey) + '-(.+)$'
+    $nowUtc = [DateTime]::UtcNow
+    foreach ($f in @($candidates)) {
+        if (-not $f) { continue }
+        $raw = $null
+        try { $raw = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $f) -DateKind String } catch { continue }
+        if ($null -eq $raw -or $raw -isnot [Management.Automation.PSCustomObject]) { continue }
+        $markerRepo = [string](Get-PqValue $raw 'repo' '')
+        if ($markerRepo -and $markerRepo -ine $RepoKey) { continue }
+        $pidValue = 0
+        if ($null -ne $raw.pid) { $null = [int]::TryParse([string]$raw.pid, [ref]$pidValue) }
+        $procStart = 0L
+        if ($null -ne $raw.procStart) { $null = [long]::TryParse([string]$raw.procStart, [ref]$procStart) }
+        if ($pidValue -le 0 -or -not (Test-PqLockProcessAlive $pidValue $procStart)) { continue }
+        $sid = [string](Get-PqValue $raw 'sessionId' '')
+        if (-not $sid) {
+            $stem = [IO.Path]::GetFileNameWithoutExtension($f)
+            if ($stem -match $prefixPattern) { $sid = $Matches[1] }
+        }
+        $rtSid = [string](Get-PqValue $raw 'runtimeSessionId' '')
+        if ($null -ne $NoYield -and (($sid -and $NoYield.Contains($sid)) -or ($rtSid -and $NoYield.Contains($rtSid)))) { continue }
+        $ageSec = 0
+        $created = [string](Get-PqValue $raw 'createdAtUtc' '')
+        if ($created) {
+            $parsed = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($created, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+                $ageSec = [int][Math]::Max(0, ($nowUtc - $parsed.UtcDateTime).TotalSeconds)
+            }
+        }
+        $rt = [string](Get-PqValue $raw 'runtime' '')
+        $detail = if ($rt -and $sid) { "${rt}:${sid}" } elseif ($sid) { $sid } else { [IO.Path]::GetFileName($f) }
+        return @{ occupied = $true; by = 'session-hold'; holderKind = 'manual'; ageSeconds = $ageSec; freeInSeconds = 0; detail = $detail }
+    }
+    return $null
+}
+
 function Get-PqRepoOccupancy {
     # -SkipTranscript: the repository is the one an owner's `pq start -Repo` names (TASK-FLOW 0.40 section 18), so a session
-    # of the owner there is not waited for; the lease evidence below is still read.
+    # of the owner there is not waited for; explicit session-hold markers and lease evidence are still read.
     # -NoLock drops the lock kind (the transcript-only pre-mark); -TicketId names the ticket a lock of a concurrent
     # repository must belong to.
     param([Parameter(Mandatory)]$Repo, [Parameter(Mandatory)]$Registry, [string]$HarnessRoot, [switch]$NoLease, [switch]$SkipTranscript,
         [switch]$NoLock, [string]$TicketId)
     $path = [string]$Repo.path
+    $repoKey = [string](Get-PqValue $Repo 'key' '')
     $minutes = [int](Get-PqValue $Registry 'occupiedMinutes' 10)
     $own = Get-PqPassSessions
     # TASK-FLOW 0.85 section 60: the owner regulates their own sessions; a lock still occupies the repository, a lease
-    # only the ticket it names.
+    # only the ticket it names. An explicit live PID-verified session-hold marker still holds robots for any runtime.
     $yield = (Get-PqValue $Registry 'yieldToOwner' $true) -ne $false
     if (-not $yield) { $SkipTranscript = $true }
+
+    $noYield = $null
+    try {
+        $runDir = Join-Path (Get-PqRoot) 'run'
+        if ([IO.Directory]::Exists($runDir)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $sessionFiles = @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'session-*.json' -IncludeHidden | ForEach-Object { $_.FullName })
+            if ($sessionFiles.Count -gt 0) {
+                $noYieldFiles = @($sessionFiles | Where-Object { [IO.Path]::GetFileName($_) -like 'session-noyield-*.json' })
+                if ($noYieldFiles.Count -gt 0) { $noYield = Get-PqSessionNoYieldSet -Files $noYieldFiles }
+                if ($repoKey) {
+                    $holdPrefix = "session-hold-$repoKey-"
+                    $holdFiles = @($sessionFiles | Where-Object { [IO.Path]::GetFileName($_).StartsWith($holdPrefix, [StringComparison]::OrdinalIgnoreCase) })
+                    if ($holdFiles.Count -gt 0) {
+                        $holdOcc = Get-PqRepoSessionHoldOccupancy -RepoKey $repoKey -NoYield $noYield -Files $holdFiles
+                        if ($null -ne $holdOcc) { return $holdOcc }
+                    }
+                }
+            }
+        }
+    }
+    catch { }
 
     $dir = if ($SkipTranscript) { $null } else { Get-PqTranscriptDir $path }
     if ($null -ne $dir) {
@@ -317,6 +436,7 @@ function Get-PqRepoOccupancy {
                 if ($t -lt $cutoff) { continue }
                 $sid = [IO.Path]::GetFileNameWithoutExtension($f)
                 if ($own.Contains($sid)) { continue }
+                if ($null -ne $noYield -and $noYield.Contains($sid)) { continue }
                 if (Test-PqTranscriptIsRobot $f) { continue }
                 if ($null -eq $newest -or $t -gt $newest) { $newest = $t; $newestId = $sid }
             }
@@ -340,6 +460,7 @@ function Get-PqRepoOccupancy {
             foreach ($pf in @(Get-SzaFileDoChildFiles -Path $agyDir -Filter '*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
                 $sid = [IO.Path]::GetFileNameWithoutExtension($pf)
                 if ($own.Contains($sid)) { continue }
+                if ($null -ne $noYield -and $noYield.Contains($sid)) { continue }
                 $txFile = $null
                 try {
                     $meta = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $pf) -DateKind String

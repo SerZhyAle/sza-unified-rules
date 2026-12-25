@@ -113,12 +113,9 @@ Public Class UiState
         Dim wa = scr.WorkingArea
         If wa.Width <= 0 OrElse wa.Height <= 0 Then Return
 
-        Dim maxMinW = Math.Max(320, wa.Width - 32)
-        Dim maxMinH = Math.Max(240, wa.Height - 32)
-        If targetForm.MinimumSize.Width > maxMinW OrElse targetForm.MinimumSize.Height > maxMinH Then
-            targetForm.MinimumSize = New Size(
-                Math.Min(targetForm.MinimumSize.Width, maxMinW),
-                Math.Min(targetForm.MinimumSize.Height, maxMinH))
+        Dim clampedMin = ClampMinimumSizeToWorkingArea(targetForm.MinimumSize, wa)
+        If clampedMin <> targetForm.MinimumSize Then
+            targetForm.MinimumSize = clampedMin
         End If
 
         Dim w = Math.Min(targetForm.Width, wa.Width)
@@ -132,41 +129,147 @@ Public Class UiState
     End Sub
 
     ''' <summary>
+    ''' Caps a form's minimum size so it fits comfortably within the target screen working area across mixed DPI scales.
+    ''' </summary>
+    Public Shared Function ClampMinimumSizeToWorkingArea(currentMinSize As Size, workingArea As Rectangle) As Size
+        If workingArea.Width <= 0 OrElse workingArea.Height <= 0 Then Return currentMinSize
+        Dim maxMinW = Math.Min(workingArea.Width, Math.Max(320, workingArea.Width - 32))
+        Dim maxMinH = Math.Min(workingArea.Height, Math.Max(240, workingArea.Height - 32))
+        Dim w = If(currentMinSize.Width > 0, Math.Min(currentMinSize.Width, maxMinW), 0)
+        Dim h = If(currentMinSize.Height > 0, Math.Min(currentMinSize.Height, maxMinH), 0)
+        Return New Size(w, h)
+    End Function
+
+    ''' <summary>
+    ''' Clamps a saved window rectangle safely inside a visible working area, respecting minimum size and centering
+    ''' when the rectangle is completely off-screen (for example after a monitor disconnect).
+    ''' </summary>
+    Public Shared Function ClampRectToWorkingArea(savedRect As Rectangle, workingArea As Rectangle, Optional minSize As Size = Nothing) As Rectangle
+        If workingArea.Width <= 0 OrElse workingArea.Height <= 0 Then Return savedRect
+
+        Dim effMin = ClampMinimumSizeToWorkingArea(minSize, workingArea)
+        Dim minW = Math.Max(0, Math.Min(effMin.Width, workingArea.Width))
+        Dim minH = Math.Max(0, Math.Min(effMin.Height, workingArea.Height))
+        Dim w = Math.Max(minW, Math.Min(Math.Max(1, savedRect.Width), workingArea.Width))
+        Dim h = Math.Max(minH, Math.Min(Math.Max(1, savedRect.Height), workingArea.Height))
+
+        Dim intersection = Rectangle.Intersect(workingArea, savedRect)
+        Dim x As Integer
+        Dim y As Integer
+        If intersection.Width >= 60 AndAlso intersection.Height >= 40 Then
+            x = Math.Max(workingArea.Left, Math.Min(savedRect.X, Math.Max(workingArea.Left, workingArea.Right - w)))
+            y = Math.Max(workingArea.Top, Math.Min(savedRect.Y, Math.Max(workingArea.Top, workingArea.Bottom - h)))
+        Else
+            x = workingArea.Left + Math.Max(0, (workingArea.Width - w) \ 2)
+            y = workingArea.Top + Math.Max(0, (workingArea.Height - h) \ 2)
+        End If
+
+        Return New Rectangle(x, y, w, h)
+    End Function
+
+    ''' <summary>
+    ''' Chooses the target monitor by saved device name, largest visible intersection (>= 100x100), or primary screen.
+    ''' </summary>
+    Public Shared Function ResolveTargetScreen(savedRect As Rectangle, Optional monitorDeviceName As String = Nothing) As Screen
+        Dim screens = Screen.AllScreens
+        If screens Is Nothing OrElse screens.Length = 0 Then Return Screen.PrimaryScreen
+
+        If Not String.IsNullOrWhiteSpace(monitorDeviceName) Then
+            Dim targetName = monitorDeviceName.Trim()
+            For Each s In screens
+                If s IsNot Nothing AndAlso String.Equals(s.DeviceName, targetName, StringComparison.OrdinalIgnoreCase) Then
+                    Return s
+                End If
+            Next
+        End If
+
+        Dim bestScreen As Screen = Nothing
+        Dim bestArea As Long = -1
+        If savedRect.Width > 0 AndAlso savedRect.Height > 0 Then
+            For Each s In screens
+                If s Is Nothing Then Continue For
+                Dim inter = Rectangle.Intersect(s.WorkingArea, savedRect)
+                If inter.Width >= 100 AndAlso inter.Height >= 100 Then
+                    Dim area As Long = CLng(inter.Width) * CLng(inter.Height)
+                    If area > bestArea Then
+                        bestArea = area
+                        bestScreen = s
+                    End If
+                End If
+            Next
+        End If
+
+        If bestScreen IsNot Nothing Then Return bestScreen
+        If Screen.PrimaryScreen IsNot Nothing Then Return Screen.PrimaryScreen
+        Return screens(0)
+    End Function
+
+    ''' <summary>
     ''' Clamps saved bounds so the window is guaranteed to be visible on an existing screen.
     ''' </summary>
     Public Shared Sub ApplyBoundsSafely(targetForm As Form, data As UiStateData)
         If targetForm Is Nothing OrElse data Is Nothing Then Return
-        ApplyBoundsSafely(targetForm, data.WindowX, data.WindowY, data.WindowWidth, data.WindowHeight, data.WindowMaximized)
+        ApplyWindowBoundsSafely(targetForm, data.WindowX, data.WindowY, data.WindowWidth, data.WindowHeight, data.WindowMaximized, Nothing)
     End Sub
 
     Public Shared Sub ApplyBoundsSafely(targetForm As Form, data As ProviderLimitsUiStateData)
         If targetForm Is Nothing OrElse data Is Nothing Then Return
-        ApplyBoundsSafely(targetForm, data.WindowX, data.WindowY, data.WindowWidth, data.WindowHeight, data.WindowMaximized)
+        ApplyWindowBoundsSafely(targetForm, data.WindowX, data.WindowY, data.WindowWidth, data.WindowHeight, data.WindowMaximized, Nothing)
     End Sub
 
-    Private Shared Sub ApplyBoundsSafely(targetForm As Form, x As Integer?, y As Integer?, width As Integer?, height As Integer?, maximized As Boolean)
-        If width.HasValue AndAlso height.HasValue AndAlso x.HasValue AndAlso y.HasValue Then
+    ''' <summary>
+    ''' Applies persisted per-window layout bounds safely across disconnected monitors and mixed DPI (100%-200%).
+    ''' </summary>
+    Public Shared Sub ApplyWindowBoundsSafely(targetForm As Form, layout As WindowLayoutData)
+        If targetForm Is Nothing Then Return
+        If layout Is Nothing Then
+            ApplyWindowBoundsSafely(targetForm, Nothing, Nothing, Nothing, Nothing, False, Nothing)
+        Else
+            ApplyWindowBoundsSafely(targetForm, layout.X, layout.Y, layout.Width, layout.Height, layout.Maximized, layout.MonitorDeviceName)
+        End If
+    End Sub
+
+    Public Shared Sub ApplyWindowBoundsSafely(targetForm As Form, x As Integer?, y As Integer?, width As Integer?, height As Integer?, maximized As Boolean, Optional monitorDeviceName As String = Nothing)
+        If targetForm Is Nothing Then Return
+
+        If width.HasValue AndAlso height.HasValue AndAlso x.HasValue AndAlso y.HasValue AndAlso width.Value > 0 AndAlso height.Value > 0 Then
             Dim savedRect As New Rectangle(x.Value, y.Value, width.Value, height.Value)
-            Dim isVisibleOnAnyScreen As Boolean = False
+            Dim targetScreen = ResolveTargetScreen(savedRect, monitorDeviceName)
+            If targetScreen IsNot Nothing Then
+                Dim wa = targetScreen.WorkingArea
+                If wa.Width > 0 AndAlso wa.Height > 0 Then
+                    Dim clampedMin = ClampMinimumSizeToWorkingArea(targetForm.MinimumSize, wa)
+                    If clampedMin <> targetForm.MinimumSize Then
+                        targetForm.MinimumSize = clampedMin
+                    End If
 
-            For Each s In Screen.AllScreens
-                Dim intersection = Rectangle.Intersect(s.WorkingArea, savedRect)
-                ' At least 100x100 pixels must be inside a visible screen area
-                If intersection.Width >= 100 AndAlso intersection.Height >= 100 Then
-                    isVisibleOnAnyScreen = True
-                    Exit For
+                    Dim clampedRect = ClampRectToWorkingArea(savedRect, wa, targetForm.MinimumSize)
+                    targetForm.StartPosition = FormStartPosition.Manual
+                    targetForm.Bounds = clampedRect
+
+                    ' Re-clamp after moving in case PerMonitorV2 DPI scaling adjusted MinimumSize or Bounds.
+                    Dim currentScreen = If(Screen.FromControl(targetForm), targetScreen)
+                    If currentScreen IsNot Nothing AndAlso currentScreen.WorkingArea.Width > 0 AndAlso currentScreen.WorkingArea.Height > 0 Then
+                        Dim postWa = currentScreen.WorkingArea
+                        Dim postMin = ClampMinimumSizeToWorkingArea(targetForm.MinimumSize, postWa)
+                        If postMin <> targetForm.MinimumSize Then
+                            targetForm.MinimumSize = postMin
+                        End If
+                        Dim postRect = ClampRectToWorkingArea(targetForm.Bounds, postWa, targetForm.MinimumSize)
+                        If postRect <> targetForm.Bounds Then
+                            targetForm.Bounds = postRect
+                        End If
+                    End If
                 End If
-            Next
-
-            If isVisibleOnAnyScreen Then
-                targetForm.StartPosition = FormStartPosition.Manual
-                targetForm.Bounds = savedRect
-            Else
-                ' Center on primary screen if saved position is off-screen
-                targetForm.StartPosition = FormStartPosition.CenterScreen
             End If
         ElseIf Screen.PrimaryScreen IsNot Nothing Then
             Dim wa = Screen.PrimaryScreen.WorkingArea
+            If wa.Width > 0 AndAlso wa.Height > 0 Then
+                Dim clampedMin = ClampMinimumSizeToWorkingArea(targetForm.MinimumSize, wa)
+                If clampedMin <> targetForm.MinimumSize Then
+                    targetForm.MinimumSize = clampedMin
+                End If
+            End If
             Dim w = Math.Min(targetForm.Width, wa.Width)
             Dim h = Math.Min(targetForm.Height, wa.Height)
             If w <> targetForm.Width OrElse h <> targetForm.Height Then

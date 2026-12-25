@@ -21,7 +21,7 @@
 #   -SyncLeases           Refresh only the live `[taken ...]` occupancy markers in the queue file (and the
 #                         portfolio projection when the queue file changed), without touching the ledger.
 #                         Called by locks/ticket-lease.ps1 on lease mutations (CANONR-0394).
-#   -Validate             Report drift: unknown tickets, duplicates, status mismatches. It compares the plan with
+#   -Validate [-Json]     Report drift: unknown tickets, duplicates, status mismatches. It compares the plan with
 #                         the catalog, and the catalog does not know the queue file's packages, so a clean -Validate
 #                         says nothing about package membership: a row moved to the wrong package validates clean.
 #                         Before a queue mutator, copy the file; after it, diff membership against the copy (PLAN/ is
@@ -29,6 +29,19 @@
 #                         record no shipment - not drift, and no exit code: they shipped before the plan recorded it,
 #                         or the ledger was never seeded (-Seed). For registered projects it also warns about
 #                         obsolete work-order headers and ordering comments; these are advisory (no exit-code change).
+#                         With -Json it emits structured JSON diagnostics (problems, counts, syntaxWarnings,
+#                         orderWarnings, missingFile, unlistedReadyCount) with the same exit codes (0/1/2).
+#   -MoveTicket <id>      Safely reorder a ticket or move it across existing release packages (or `--` unscheduled)
+#                         under the catalog lock, then refresh the portfolio projection after releasing the lock.
+#                         Preserves owner `#` comments, blank lines, preamble prose, existing headings, and line
+#                         endings verbatim. Refuses unknown ticket IDs and non-existent numeric target packages with
+#                         exit 1 (never auto-inventing release packages; `--` is always accepted).
+#         -Delta N        Move N ticket positions up (-1) or down (+1) inside the ticket's current package.
+#         -BeforeTicket X Place the ticket directly before anchor ticket X.
+#         -AfterTicket X  Place the ticket directly after anchor ticket X.
+#         -Position Top|Bottom  Move to the top or bottom of the current or -ToPackage package.
+#         -ToPackage P    Move to existing numeric package P or `--` unscheduled (under pwsh -File pass
+#                         -ToPackage:-- so PowerShell does not parse bare -- as a parameter name).
 #   -Show Ready | Done    Print a view rendered from the ledger: the finished content by package, or what shipped,
 #                         newest block first. Writes nothing.
 #   -Seed -Release N [-Since "<yyyy-MM-dd HH:mm>"] [-Apply]
@@ -72,7 +85,13 @@
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Show Done
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Seed -Release 14 -Since "2026-11-13 01:30"
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Seed -Release 14 -Since "2026-11-13 01:30" -Apply
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -MoveTicket S0123 -Delta -1
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -MoveTicket S0123 -ToPackage 30 -Position Top
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Validate -Json
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -List -Release 30
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -MoveTicket S0123 -Delta -1
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -MoveTicket S0123 -ToPackage 30 -Position Top
+#   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Validate -Json
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -List -Release 30 -WithLeases
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Ship -Release 30 -Version 2.60.7300.900
 #   pwsh -NoProfile -File scripts/spec_catalog/release-queue.ps1 -Ship -Release 30 -Version 2.60.7300.900 -Exclude S0123,S0124
@@ -86,7 +105,14 @@
 param(
     [Parameter(ParameterSetName = 'Reconcile')][switch] $Reconcile,
     [Parameter(ParameterSetName = 'SyncLeases')][switch] $SyncLeases,
-    [Parameter(ParameterSetName = 'Validate')][switch] $Validate,
+    [Parameter(ParameterSetName = 'Validate', Mandatory = $true)][switch] $Validate,
+    [Parameter(ParameterSetName = 'Validate')][switch] $Json,
+    [Parameter(ParameterSetName = 'MoveTicket', Mandatory = $true)][string] $MoveTicket,
+    [Parameter(ParameterSetName = 'MoveTicket')][Nullable[int]] $Delta = $null,
+    [Parameter(ParameterSetName = 'MoveTicket')][string] $BeforeTicket = '',
+    [Parameter(ParameterSetName = 'MoveTicket')][string] $AfterTicket = '',
+    [Parameter(ParameterSetName = 'MoveTicket')][ValidateSet('', 'Top', 'Bottom')][string] $Position = '',
+    [Parameter(ParameterSetName = 'MoveTicket')][string] $ToPackage = '',
     [Parameter(ParameterSetName = 'List')][switch] $List,
     # List the finished side (rendered from the ledger) instead of the work-remaining queue.
     [Parameter(ParameterSetName = 'List')][switch] $Ready,
@@ -132,6 +158,36 @@ $queuePath = Get-ReleaseQueuePath
 # way every write path already treats it. The other actions need the file to act on or to compare with,
 # so they keep saying "cannot verify".
 if (-not (Test-SzaFileDoPath -Path $queuePath) -and @('List', 'Show', 'SyncLeases') -notcontains $PSCmdlet.ParameterSetName) {
+    if ($PSCmdlet.ParameterSetName -eq 'Validate' -and $Json) {
+        $missingPayload = [ordered]@{
+            ok                 = $false
+            status             = 'missing'
+            exitCode           = 2
+            queuePath          = (Get-SzaPath 'releaseQueue' -Relative)
+            missingFile        = $true
+            ticketCount        = 0
+            currentRelease     = $null
+            unlistedReadyCount = 0
+            problems           = @()
+            counts             = [ordered]@{
+                totalProblems    = 0
+                duplicateLines   = 0
+                notInCatalog     = 0
+                statusDrift      = 0
+                reopenedOnReady  = 0
+                renamedSpec      = 0
+                missingFromQueue = 0
+                syntaxWarnings   = 0
+                orderWarnings    = 0
+            }
+            syntaxWarnings     = @()
+            orderWarnings      = @()
+            registeredProject  = $null
+            error              = "Release queue not found: $queuePath"
+        }
+        Write-Output ($missingPayload | ConvertTo-Json -Depth 6)
+        exit 2
+    }
     Write-Error "Release queue not found: $queuePath" -ErrorAction Continue
     exit 2
 }
@@ -219,6 +275,43 @@ switch ($PSCmdlet.ParameterSetName) {
         exit 0
     }
 
+    'MoveTicket' {
+        # Hold the catalog lock across read and atomic write; refresh the portfolio projection only after
+        # Exit-CatalogLock so a child sync cannot deadlock against the parent's mutex.
+        $moveRes = $null
+        $changed = $false
+        Enter-CatalogLock
+        try {
+            $before = Get-SzaFileDoText -Path $queuePath -PreserveEol
+            $moveRes = Invoke-ReleaseQueueMoveOnText -RawText $before -TicketId $MoveTicket `
+                -Delta $Delta -BeforeTicket $BeforeTicket -AfterTicket $AfterTicket `
+                -Position $Position -ToPackage $ToPackage
+            if ($moveRes.Ok -and $moveRes.Changed) {
+                $tmp = "$queuePath.tmp"
+                Set-SzaFileDoText -Path $tmp -Content $moveRes.Text -Replace
+                Move-ReplaceFile -Source $tmp -Destination $queuePath
+                Clear-SzaJsonlCache -Path $queuePath
+                $changed = $true
+            }
+        }
+        finally { Exit-CatalogLock }
+        if (-not $moveRes.Ok) {
+            Write-Error $moveRes.Error -ErrorAction Continue
+            exit 1
+        }
+        if ($changed) {
+            Sync-PortfolioProjection
+            if ($moveRes.FromPackage -cne $moveRes.ToPackage) {
+                Write-Output ("release-queue: moved {0} ({1} -> {2})" -f $moveRes.TicketId, $moveRes.FromPackage, $moveRes.ToPackage)
+            } else {
+                Write-Output ("release-queue: reordered {0} in package {1}" -f $moveRes.TicketId, $moveRes.ToPackage)
+            }
+        } else {
+            Write-Output ("release-queue: move - {0} unchanged (package {1})" -f $moveRes.TicketId, $moveRes.ToPackage)
+        }
+        exit 0
+    }
+
     'Validate' {
         # With the old files' facts imported in memory, so a shipment not yet written to its row still counts.
         $records = (Read-PlanRecords).Active
@@ -231,28 +324,39 @@ switch ($PSCmdlet.ParameterSetName) {
         $readyIds = @{}
         foreach ($t in @(Get-QueueTickets -Lines (Read-ReleaseReady))) { $tickets += $t; $readyIds[$t.Id] = $true }
         $problems = New-Object System.Collections.Generic.List[string]
+        $problemItems = New-Object System.Collections.Generic.List[object]
         $seen = @{}
 
         foreach ($t in $tickets) {
             if ($seen.ContainsKey($t.Id)) {
-                $problems.Add("duplicate line: $($t.Ticket)")
+                $msg = "duplicate line: $($t.Ticket)"
+                $problems.Add($msg)
+                $problemItems.Add([ordered]@{ kind = 'duplicate'; ticket = [string]$t.Ticket; id = [string]$t.Id; message = $msg })
                 continue
             }
             $seen[$t.Id] = $true
             if (-not $byId.ContainsKey($t.Id)) {
-                $problems.Add("not in the active catalog (archived or deleted?): $($t.Ticket)")
+                $msg = "not in the active catalog (archived or deleted?): $($t.Ticket)"
+                $problems.Add($msg)
+                $problemItems.Add([ordered]@{ kind = 'notInCatalog'; ticket = [string]$t.Ticket; id = [string]$t.Id; message = $msg })
                 continue
             }
             $rec = $byId[$t.Id]
             if ($rec.status -ne $t.Status) {
-                $problems.Add("status drift: $($t.Ticket) queue='$($t.Status)' catalog='$($rec.status)'")
+                $msg = "status drift: $($t.Ticket) queue='$($t.Status)' catalog='$($rec.status)'"
+                $problems.Add($msg)
+                $problemItems.Add([ordered]@{ kind = 'statusDrift'; ticket = [string]$t.Ticket; id = [string]$t.Id; queueStatus = [string]$t.Status; catalogStatus = [string]$rec.status; message = $msg })
             }
             elseif ($readyIds.ContainsKey($t.Id) -and -not (Test-ReleaseReadyStatus -Status $rec.status)) {
-                $problems.Add("reopened ticket still on the finished side: $($t.Ticket) [$($rec.status)]")
+                $msg = "reopened ticket still on the finished side: $($t.Ticket) [$($rec.status)]"
+                $problems.Add($msg)
+                $problemItems.Add([ordered]@{ kind = 'reopenedOnReady'; ticket = [string]$t.Ticket; id = [string]$t.Id; catalogStatus = [string]$rec.status; message = $msg })
             }
             $expected = Get-TicketBaseName -File $rec.file
             if ($expected -ne $t.Ticket) {
-                $problems.Add("renamed spec file: queue='$($t.Ticket)' catalog='$expected'")
+                $msg = "renamed spec file: queue='$($t.Ticket)' catalog='$expected'"
+                $problems.Add($msg)
+                $problemItems.Add([ordered]@{ kind = 'renamedSpec'; ticket = [string]$t.Ticket; id = [string]$t.Id; expectedTicket = [string]$expected; message = $msg })
             }
         }
 
@@ -266,7 +370,46 @@ switch ($PSCmdlet.ParameterSetName) {
                 continue
             }
             if (-not $seen.ContainsKey($r.id)) {
-                $problems.Add("missing from the queue: $(Get-TicketBaseName -File $r.file) [$($r.status)]")
+                $baseName = Get-TicketBaseName -File $r.file
+                $msg = "missing from the queue: $baseName [$($r.status)]"
+                $problems.Add($msg)
+                $problemItems.Add([ordered]@{ kind = 'missingFromQueue'; ticket = [string]$baseName; id = [string]$r.id; catalogStatus = [string]$r.status; message = $msg })
+            }
+        }
+
+        # Collect syntax diagnostics on the queue file snapshot (advisory: does not change exit code).
+        $syntaxWarnings = [Collections.Generic.List[object]]::new()
+        $seenAnyHeading = $false
+        $seenHeadings = @{}
+        $idFragment = Get-SzaTicketIdFragment
+        $malformedTicketPattern = '^' + $idFragment + '(?:[_:\s]|$)'
+        for ($i = 0; $i -lt $queueLines.Count; $i++) {
+            $line = $queueLines[$i]
+            $lineNo = $i + 1
+            if ($line.Kind -eq 'ticket') {
+                if (-not $seenAnyHeading) {
+                    $syntaxWarnings.Add([ordered]@{ kind = 'ticketBeforeHeading'; line = $lineNo; message = "line ${lineNo}: ticket '$($line.Ticket)' appears before any package heading" })
+                }
+                continue
+            }
+            $text = [string]$line.Text
+            $heading = Get-ReleaseSectionHeading -Text $text
+            if ($null -ne $heading) {
+                $seenAnyHeading = $true
+                if ($seenHeadings.ContainsKey($heading)) {
+                    $syntaxWarnings.Add([ordered]@{ kind = 'duplicateHeading'; line = $lineNo; message = "line ${lineNo}: duplicate package heading '$heading'" })
+                } else {
+                    $seenHeadings[$heading] = $true
+                }
+                continue
+            }
+            if (-not $seenAnyHeading) { continue }
+            $trimmed = $text.Trim()
+            if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) { continue }
+            if ($trimmed -match $malformedTicketPattern) {
+                $syntaxWarnings.Add([ordered]@{ kind = 'malformedTicketRow'; line = $lineNo; message = "line ${lineNo}: malformed ticket row '$trimmed'" })
+            } else {
+                $syntaxWarnings.Add([ordered]@{ kind = 'unrecognizedBodyLine'; line = $lineNo; message = "line ${lineNo}: unrecognized queue line '$trimmed'" })
             }
         }
 
@@ -274,6 +417,7 @@ switch ($PSCmdlet.ParameterSetName) {
         # Inspect the same snapshot as the drift check, and look up registration only when a warning is needed.
         $header = [Collections.Generic.List[string]]::new()
         $orderComments = [Collections.Generic.List[string]]::new()
+        $orderCommentEntries = [Collections.Generic.List[object]]::new()
         $inHeader = $true
         for ($i = 0; $i -lt $queueLines.Count; $i++) {
             $line = $queueLines[$i]
@@ -281,17 +425,71 @@ switch ($PSCmdlet.ParameterSetName) {
             if ($null -ne (Get-ReleaseSectionHeading -Text $line.Text)) { $inHeader = $false }
             if ($inHeader) { $header.Add($line.Text) }
             if ($line.Text -match '^\s*#+\s*(?:\d+(?:[.)](?=\s|$)|\s*[-:])|(?:first|next|last|then|before|after)(?=\s|[:,.]|$)|.*\b(?:before|after|then)\b|.*\b(?:first|last|next)\s*(?:[,;:.!]|$))') {
-                $orderComments.Add("line $($i + 1): $($line.Text.Trim())")
+                $commentText = "line $($i + 1): $($line.Text.Trim())"
+                $orderComments.Add($commentText)
+                $orderCommentEntries.Add([ordered]@{ kind = 'orderComment'; line = ($i + 1); message = "possible work-order comment at $commentText" })
             }
         }
         $legacyHeader = ($header -join ' ') -match '\bthe\s+owner\s+orders\s+the\s+work\s+here\s+and\s+only\s+here\b|\bwithin\s+a\s+package,?\s+the\s+runner\s+takes\s+rows\s+in\s+line\s+order\b'
+        $orderWarnings = [Collections.Generic.List[object]]::new()
+        $registeredProject = $null
         if ($legacyHeader -or $orderComments.Count -gt 0) {
             . (Join-Path $PSScriptRoot '_portfolio-order.ps1')
             $portfolio = Get-PortfolioQueueOrder -ProjectRoot (Get-SzaProjectRoot)
             if ($portfolio.key) {
-                Write-Output "release-queue: warning - registered project '$($portfolio.key)': PORTFOLIO_QUEUE.md orders its named tickets; local line order applies only to tickets that file does not name. Use Blocker: <id> for prerequisites (or Blocker: <repoKey>:<id> across projects)."
-                if ($legacyHeader) { Write-Output '  obsolete work-order header: update it to describe the portfolio queue and local fallback.' }
-                foreach ($comment in $orderComments) { Write-Output "  possible work-order comment at $comment" }
+                $registeredProject = [string]$portfolio.key
+                if ($legacyHeader) {
+                    $orderWarnings.Add([ordered]@{ kind = 'obsoleteHeader'; line = 1; message = 'obsolete work-order header: update it to describe the portfolio queue and local fallback.' })
+                }
+                foreach ($entry in $orderCommentEntries) { $orderWarnings.Add($entry) }
+                if (-not $Json) {
+                    Write-Output "release-queue: warning - registered project '$($portfolio.key)': PORTFOLIO_QUEUE.md orders its named tickets; local line order applies only to tickets that file does not name. Use Blocker: <id> for prerequisites (or Blocker: <repoKey>:<id> across projects)."
+                    if ($legacyHeader) { Write-Output '  obsolete work-order header: update it to describe the portfolio queue and local fallback.' }
+                    foreach ($comment in $orderComments) { Write-Output "  possible work-order comment at $comment" }
+                }
+            }
+        }
+
+        if ($Json) {
+            $dupCount = @($problemItems | Where-Object { $_.kind -ceq 'duplicate' }).Count
+            $notCatCount = @($problemItems | Where-Object { $_.kind -ceq 'notInCatalog' }).Count
+            $driftCount = @($problemItems | Where-Object { $_.kind -ceq 'statusDrift' }).Count
+            $reopenCount = @($problemItems | Where-Object { $_.kind -ceq 'reopenedOnReady' }).Count
+            $renameCount = @($problemItems | Where-Object { $_.kind -ceq 'renamedSpec' }).Count
+            $missingCount = @($problemItems | Where-Object { $_.kind -ceq 'missingFromQueue' }).Count
+            $exitCode = if ($problemItems.Count -eq 0) { 0 } else { 1 }
+            $payload = [ordered]@{
+                ok                 = ($exitCode -eq 0)
+                status             = $(if ($exitCode -eq 0) { 'ok' } else { 'drift' })
+                exitCode           = $exitCode
+                queuePath          = (Get-SzaPath 'releaseQueue' -Relative)
+                missingFile        = $false
+                ticketCount        = $tickets.Count
+                currentRelease     = [string](Get-CurrentRelease -QueueLines $queueLines)
+                unlistedReadyCount = $unlisted
+                problems           = @($problemItems.ToArray())
+                counts             = [ordered]@{
+                    totalProblems    = $problemItems.Count
+                    duplicateLines   = $dupCount
+                    notInCatalog     = $notCatCount
+                    statusDrift      = $driftCount
+                    reopenedOnReady  = $reopenCount
+                    renamedSpec      = $renameCount
+                    missingFromQueue = $missingCount
+                    syntaxWarnings   = $syntaxWarnings.Count
+                    orderWarnings    = $orderWarnings.Count
+                }
+                syntaxWarnings     = @($syntaxWarnings.ToArray())
+                orderWarnings      = @($orderWarnings.ToArray())
+                registeredProject  = $registeredProject
+            }
+            Write-Output ($payload | ConvertTo-Json -Depth 6)
+            exit $exitCode
+        }
+
+        if ($syntaxWarnings.Count -gt 0) {
+            foreach ($sw in $syntaxWarnings) {
+                Write-Output ("release-queue: syntax note - {0}" -f $sw.message)
             }
         }
 

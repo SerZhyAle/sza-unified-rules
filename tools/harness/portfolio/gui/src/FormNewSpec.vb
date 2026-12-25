@@ -50,6 +50,7 @@ Public Class FormNewSpec
 
     Private Const EmptyDescriptionMessage As String = "Please provide a description of the task or defect."
     Private _defaultProjectKey As String = ""
+    Private ReadOnly _layoutInstanceKey As String = ""
     Private _defaultProjectMatched As Boolean = False
     Private _pinTickedByType As Boolean = False
     Private _capturing As Boolean = False
@@ -58,11 +59,14 @@ Public Class FormNewSpec
     ' Pasted images live here until the dialog closes; spec-draft copies them into the ticket before it returns.
     Private ReadOnly _pasteDir As String = Path.Combine(Path.GetTempPath(), $"pq_attach_{Guid.NewGuid():N}")
 
+    Public Event SpecDrafted As EventHandler(Of String)
+
     ' What spec-draft printed, for the main window's console.
     Public Property ResultText As String = ""
 
     Public Sub New(Optional defaultProjectKey As String = "")
-        _defaultProjectKey = defaultProjectKey
+        _defaultProjectKey = If(defaultProjectKey, "").Trim()
+        _layoutInstanceKey = If(_defaultProjectKey.Length > 0, "project:" & _defaultProjectKey, "")
         InitializeComponent()
     End Sub
 
@@ -77,6 +81,7 @@ Public Class FormNewSpec
         Me.FormBorderStyle = FormBorderStyle.Sizable
         Me.MaximizeBox = True
         Me.MinimizeBox = True
+        Me.ShowInTaskbar = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
         Me.KeyPreview = True
@@ -168,7 +173,7 @@ Public Class FormNewSpec
             .AccessibleName = "Cancel Button",
             .AccessibleRole = AccessibleRole.PushButton
         }
-        AddHandler btnCancel.Click, Sub() Me.DialogResult = DialogResult.Cancel
+        AddHandler btnCancel.Click, AddressOf BtnCancel_Click
 
         btnDraft = New Button With {
             .Name = "btnDraft",
@@ -530,9 +535,19 @@ Public Class FormNewSpec
         Me.PerformLayout()
     End Sub
 
+    Private Sub BtnCancel_Click(sender As Object, e As EventArgs)
+        If Me.Modal Then
+            Me.DialogResult = DialogResult.Cancel
+        Else
+            Me.Close()
+        End If
+    End Sub
+
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
-        UiState.ClampDialogToWorkingArea(Me)
+        If Not WindowManager.TryRestoreWindowLayout(Me, WindowManager.KindNewSpec, _layoutInstanceKey) Then
+            UiState.ClampDialogToWorkingArea(Me)
+        End If
         LoadProjects()
         ApplyDialogTheme()
         UpdateRemoveAttachmentButton()
@@ -699,7 +714,12 @@ Public Class FormNewSpec
         If IsDisposed Then Return
         If res.Success Then
             ResultText = res.Output.Trim()
-            Me.DialogResult = DialogResult.OK
+            RaiseEvent SpecDrafted(Me, ResultText)
+            If Me.Modal Then
+                Me.DialogResult = DialogResult.OK
+            Else
+                Me.Close()
+            End If
         Else
             If res.ExitCode = 3 Then
                 chkAllowClosedDup.Visible = True

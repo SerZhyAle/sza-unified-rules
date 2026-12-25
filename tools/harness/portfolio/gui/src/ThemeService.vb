@@ -206,7 +206,7 @@ Public Class ThemeService
                 Dim pnl = CType(ctrl, Panel)
                 If pnl.Name = "pnlBanner" Then
                     ' Banner sets its own dynamic status colors in RefreshAll
-                ElseIf pnl.Name.StartsWith("pnlLeftHeader") OrElse pnl.Name.StartsWith("pnlWorkersHeader") OrElse pnl.Name.StartsWith("pnlPassesHeader") Then
+                ElseIf pnl.Name.StartsWith("pnlLeftHeader") OrElse pnl.Name.StartsWith("pnlWorkersHeader") OrElse pnl.Name.StartsWith("pnlPassesHeader") OrElse pnl.Name.StartsWith("pnlTabHeader") OrElse pnl.Name.StartsWith("pnlDetachedHeader") Then
                     pnl.BackColor = p.SurfaceSunken
                     pnl.ForeColor = p.TextPrimary
                 ElseIf pnl.Name = "pnlTopActions" OrElse pnl.Name = "pnlBottom" OrElse pnl.Name = "pnlSteer" Then
@@ -226,7 +226,7 @@ Public Class ThemeService
                 ElseIf ctrl.Name = "pnlButtons" Then
                     ctrl.BackColor = Color.Transparent
                     ctrl.ForeColor = p.TextPrimary
-                ElseIf ctrl.Name.StartsWith("pnlLeftHeader") Then
+                ElseIf ctrl.Name.StartsWith("pnlLeftHeader") OrElse ctrl.Name.StartsWith("pnlDetachedHeader") Then
                     ctrl.BackColor = p.SurfaceSunken
                     ctrl.ForeColor = p.TextPrimary
                 Else

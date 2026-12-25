@@ -39,6 +39,7 @@ Public Class FormDoctor
 
     Private _rawReportText As String = ""
     Private _outcomeKind As String = "ready"
+    Private _isRunning As Boolean = False
 
     Public Sub New()
         InitializeComponent()
@@ -54,6 +55,8 @@ Public Class FormDoctor
         Me.FormBorderStyle = FormBorderStyle.Sizable
         Me.MaximizeBox = True
         Me.MinimizeBox = True
+        Me.ShowInTaskbar = True
+        Me.KeyPreview = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
 
@@ -233,7 +236,21 @@ Public Class FormDoctor
 
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
-        UiState.ClampDialogToWorkingArea(Me)
+        If Not WindowManager.TryRestoreWindowLayout(Me, WindowManager.KindDoctor) Then
+            UiState.ClampDialogToWorkingArea(Me)
+        End If
+    End Sub
+
+    Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
+        MyBase.OnKeyDown(e)
+        If e.KeyCode = Keys.F5 Then
+            RequestRefresh()
+            e.Handled = True
+        End If
+    End Sub
+
+    Public Async Sub RequestRefresh()
+        Await RunDoctorAsync()
     End Sub
 
     Protected Overrides Async Sub OnShown(e As EventArgs)
@@ -395,52 +412,59 @@ Public Class FormDoctor
     End Function
 
     Private Async Function RunDoctorAsync() As Task
+        If _isRunning OrElse IsDisposed Then Return
+        _isRunning = True
         btnRerun.Enabled = False
         btnCopy.Enabled = False
-        _outcomeKind = "running"
-        lblStatusBadge.Text = "⏳ Running health checks.."
-        lblSummary.Text = "Checking all registered projects for missing files, outdated rules, and catalog errors.."
-        lblNextStep.Text = ""
-        lblNextStep.Visible = False
-        lblCopyStatus.Text = ""
-        ApplyStatusColors()
+        Try
+            _outcomeKind = "running"
+            lblStatusBadge.Text = "⏳ Running health checks.."
+            lblSummary.Text = "Checking all registered projects for missing files, outdated rules, and catalog errors.."
+            lblNextStep.Text = ""
+            lblNextStep.Visible = False
+            lblCopyStatus.Text = ""
+            ApplyStatusColors()
 
-        txtOutput.Clear()
-        txtOutput.SelectionColor = GetConsoleLineColor("info", ThemeService.Palette)
-        txtOutput.AppendText("Running repository health checks in the background.. Please wait." & vbCrLf & vbCrLf)
+            txtOutput.Clear()
+            txtOutput.SelectionColor = GetConsoleLineColor("info", ThemeService.Palette)
+            txtOutput.AppendText("Running repository health checks in the background.. Please wait." & vbCrLf & vbCrLf)
 
-        Dim res = Await PqCli.RunSilentAsync("doctor", "-All")
-        If IsDisposed Then Return
-        _rawReportText = res.Output
-        If Not String.IsNullOrWhiteSpace(res.ErrorOutput) Then
-            _rawReportText &= vbCrLf & "[stderr]" & vbCrLf & res.ErrorOutput
-        End If
+            Dim res = Await PqCli.RunSilentAsync("doctor", "-All")
+            If IsDisposed Then Return
+            _rawReportText = res.Output
+            If Not String.IsNullOrWhiteSpace(res.ErrorOutput) Then
+                _rawReportText &= vbCrLf & "[stderr]" & vbCrLf & res.ErrorOutput
+            End If
 
-        FormatAndAppendReport(_rawReportText)
+            FormatAndAppendReport(_rawReportText)
 
-        Dim reportLines = _rawReportText.Split({vbCrLf, vbLf, vbCr}, StringSplitOptions.None)
-        Dim hasFail = res.ExitCode <> 0 OrElse reportLines.Any(Function(l) ClassifyDoctorLine(l) = "fail")
-        Dim hasWarn = reportLines.Any(Function(l) ClassifyDoctorLine(l) = "warn")
+            Dim reportLines = _rawReportText.Split({vbCrLf, vbLf, vbCr}, StringSplitOptions.None)
+            Dim hasFail = res.ExitCode <> 0 OrElse reportLines.Any(Function(l) ClassifyDoctorLine(l) = "fail")
+            Dim hasWarn = reportLines.Any(Function(l) ClassifyDoctorLine(l) = "warn")
 
-        If hasFail Then
-            _outcomeKind = "fail"
-            lblStatusBadge.Text = "● FAIL: Issues detected"
-        ElseIf hasWarn Then
-            _outcomeKind = "warn"
-            lblStatusBadge.Text = "● WARN: Warnings reported"
-        Else
-            _outcomeKind = "pass"
-            lblStatusBadge.Text = "● PASS: All checks clean"
-        End If
+            If hasFail Then
+                _outcomeKind = "fail"
+                lblStatusBadge.Text = "● FAIL: Issues detected"
+            ElseIf hasWarn Then
+                _outcomeKind = "warn"
+                lblStatusBadge.Text = "● WARN: Warnings reported"
+            Else
+                _outcomeKind = "pass"
+                lblStatusBadge.Text = "● PASS: All checks clean"
+            End If
 
-        Dim summaryInfo = BuildDoctorSummary(_rawReportText, res.ExitCode)
-        lblSummary.Text = summaryInfo.Summary
-        lblNextStep.Text = summaryInfo.NextStep
-        lblNextStep.Visible = Not String.IsNullOrEmpty(summaryInfo.NextStep)
-        ApplyStatusColors()
-
-        btnRerun.Enabled = True
-        btnCopy.Enabled = True
+            Dim summaryInfo = BuildDoctorSummary(_rawReportText, res.ExitCode)
+            lblSummary.Text = summaryInfo.Summary
+            lblNextStep.Text = summaryInfo.NextStep
+            lblNextStep.Visible = Not String.IsNullOrEmpty(summaryInfo.NextStep)
+            ApplyStatusColors()
+        Finally
+            _isRunning = False
+            If Not IsDisposed Then
+                btnRerun.Enabled = True
+                btnCopy.Enabled = True
+            End If
+        End Try
     End Function
 
     Private Sub FormatAndAppendReport(report As String)

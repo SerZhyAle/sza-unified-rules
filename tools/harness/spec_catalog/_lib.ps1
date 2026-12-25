@@ -948,6 +948,328 @@ function Write-ReleaseFile {
     Clear-SzaJsonlCache -Path $Path
 }
 
+function Invoke-ReleaseQueueMoveOnText {
+    # Byte-preserving reorder or cross-package move inside a release queue file.
+    # Keeps preamble prose, owner `#` comments, blank lines, existing headings, and line endings verbatim.
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string] $RawText,
+        [Parameter(Mandatory)][string] $TicketId,
+        [Nullable[int]] $Delta = $null,
+        [string] $BeforeTicket = '',
+        [string] $AfterTicket = '',
+        [string] $Position = '',
+        [string] $ToPackage = ''
+    )
+
+    $fail = {
+        param([string] $Message, [string] $FromPkg = '', [string] $ToPkg = '')
+        return [pscustomobject]@{
+            Ok          = $false
+            Changed     = $false
+            Error       = $Message
+            Text        = $RawText
+            TicketId    = $TicketId
+            Ticket      = ''
+            FromPackage = $FromPkg
+            ToPackage   = $ToPkg
+        }
+    }
+
+    $hasDelta = ($null -ne $Delta)
+    $hasBefore = -not [string]::IsNullOrWhiteSpace($BeforeTicket)
+    $hasAfter = -not [string]::IsNullOrWhiteSpace($AfterTicket)
+    $hasPosition = -not [string]::IsNullOrWhiteSpace($Position)
+    $hasToPackage = -not [string]::IsNullOrWhiteSpace($ToPackage)
+
+    if (-not ($hasDelta -or $hasBefore -or $hasAfter -or $hasPosition -or $hasToPackage)) {
+        return (& $fail 'Specify at least one move target: -Delta, -BeforeTicket, -AfterTicket, -Position, or -ToPackage.')
+    }
+    $placementCount = @($hasDelta, $hasBefore, $hasAfter, $hasPosition | Where-Object { $_ }).Count
+    if ($placementCount -gt 1) {
+        return (& $fail 'Specify only one of -Delta, -BeforeTicket, -AfterTicket, or -Position.')
+    }
+    if ($hasDelta) {
+        if ([int]$Delta -eq 0) {
+            return (& $fail '-Delta must be non-zero (e.g. -1 or 1).')
+        }
+        if ($hasToPackage) {
+            return (& $fail '-Delta cannot be combined with -ToPackage; use -Position Top|Bottom or -BeforeTicket/-AfterTicket.')
+        }
+    }
+    if ($hasPosition -and $Position -notin @('Top', 'Bottom')) {
+        return (& $fail "-Position must be 'Top' or 'Bottom', got '$Position'.")
+    }
+    $pkgTarget = ''
+    if ($hasToPackage) {
+        $pkgTarget = $ToPackage.Trim()
+        if ($pkgTarget -notmatch '^(?:\d+|--)$') {
+            return (& $fail "-ToPackage must be a numeric package or '--', got '$ToPackage'.")
+        }
+    }
+
+    $eol = if ($RawText.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $hasTrailingNewline = $RawText.EndsWith("`n")
+    $rawLines = [Collections.Generic.List[string]]::new()
+    if ($RawText.Length -gt 0) {
+        foreach ($part in ($RawText -split '\r?\n')) { $rawLines.Add($part) }
+        if ($hasTrailingNewline -and $rawLines.Count -gt 0 -and $rawLines[$rawLines.Count - 1] -eq '') {
+            $rawLines.RemoveAt($rawLines.Count - 1)
+        }
+    }
+
+    $entries = [Collections.Generic.List[object]]::new()
+    $section = $script:ReleaseQueueBacklog
+    $changedPattern = '(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?|\d{2}-\d{2}-\d{2}(?: \d{2}:\d{2})?)'
+    $idFragment = Get-SzaTicketIdFragment
+    $rowPattern = '^\s*(' + $idFragment + '_\S*)\s+' + $changedPattern + '\s+(\S.*?)\s*$'
+    $legacyRowPattern = '^\s*(\d+|--)\s+(' + $idFragment + '_\S*)\s+' + $changedPattern + '\s+(\S.*?)\s*$'
+
+    foreach ($rawLine in $rawLines) {
+        $parsable = Remove-ReleaseQueueLeaseMarker -Line $rawLine
+        $heading = Get-ReleaseSectionHeading -Text $parsable
+        if ($null -ne $heading) {
+            $section = $heading
+            $entries.Add([pscustomobject]@{
+                Kind     = 'heading'
+                Heading  = $heading
+                Release  = $heading
+                Raw      = $rawLine
+                Id       = $null
+                Ticket   = $null
+                Changed  = $null
+                Status   = $null
+                IsLegacy = $false
+            })
+            continue
+        }
+        if ($parsable -match $rowPattern) {
+            $entries.Add([pscustomobject]@{
+                Kind     = 'ticket'
+                Heading  = $null
+                Release  = $section
+                Raw      = $rawLine
+                Id       = ($Matches[1] -split '_', 2)[0]
+                Ticket   = $Matches[1]
+                Changed  = (ConvertTo-ReleaseChangedStamp -Value $Matches[2])
+                Status   = $Matches[3]
+                IsLegacy = $false
+            })
+        } elseif ($parsable -match $legacyRowPattern) {
+            $entries.Add([pscustomobject]@{
+                Kind     = 'ticket'
+                Heading  = $null
+                Release  = $Matches[1]
+                Raw      = $rawLine
+                Id       = ($Matches[2] -split '_', 2)[0]
+                Ticket   = $Matches[2]
+                Changed  = (ConvertTo-ReleaseChangedStamp -Value $Matches[3])
+                Status   = $Matches[4]
+                IsLegacy = $true
+            })
+        } else {
+            $entries.Add([pscustomobject]@{
+                Kind     = 'verbatim'
+                Heading  = $null
+                Release  = $section
+                Raw      = $rawLine
+                Id       = $null
+                Ticket   = $null
+                Changed  = $null
+                Status   = $null
+                IsLegacy = $false
+            })
+        }
+    }
+
+    $resolveTicketMatches = {
+        param([string] $Query)
+        $q = $Query.Trim()
+        $hits = [Collections.Generic.List[int]]::new()
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            $e = $entries[$i]
+            if ($e.Kind -eq 'ticket' -and ($e.Id -ieq $q -or $e.Ticket -ieq $q)) {
+                $hits.Add($i)
+            }
+        }
+        if ($hits.Count -eq 0) {
+            $resolved = Resolve-CatalogId -Id $q
+            if ($resolved -and $resolved -ine $q) {
+                for ($i = 0; $i -lt $entries.Count; $i++) {
+                    $e = $entries[$i]
+                    if ($e.Kind -eq 'ticket' -and $e.Id -ieq $resolved) {
+                        $hits.Add($i)
+                    }
+                }
+            }
+        }
+        return $hits.ToArray()
+    }
+
+    $getSectionBounds = {
+        param([string] $Pkg)
+        $start = -1
+        $end = $entries.Count - 1
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            if ($entries[$i].Kind -ne 'heading') { continue }
+            if ($start -lt 0) {
+                if ($entries[$i].Heading -ceq $Pkg) { $start = $i }
+                continue
+            }
+            $end = $i - 1
+            break
+        }
+        if ($start -lt 0) { return $null }
+        return @{ Start = $start; End = $end }
+    }
+
+    $getExistingPackages = {
+        $seenPkg = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $listPkg = [Collections.Generic.List[string]]::new()
+        foreach ($e in $entries) {
+            if ($e.Kind -eq 'heading' -and $seenPkg.Add([string]$e.Heading)) {
+                $listPkg.Add([string]$e.Heading)
+            }
+        }
+        return $listPkg.ToArray()
+    }
+
+    $formatMovedRaw = {
+        param($Entry, [string] $NewPkg)
+        if ($Entry.IsLegacy -and $Entry.Release -cne $NewPkg) {
+            $parsable = Remove-ReleaseQueueLeaseMarker -Line ([string]$Entry.Raw)
+            $suffix = if (([string]$Entry.Raw).Length -gt $parsable.Length) {
+                ([string]$Entry.Raw).Substring($parsable.Length)
+            } else { '' }
+            $base = Format-ReleaseQueueLine -Ticket ([string]$Entry.Ticket) -Changed ([string]$Entry.Changed) -Status ([string]$Entry.Status)
+            return ($base + $suffix)
+        }
+        return [string]$Entry.Raw
+    }
+
+    $srcMatches = @(& $resolveTicketMatches $TicketId)
+    if ($srcMatches.Count -eq 0) {
+        return (& $fail "Ticket '$TicketId' not found in release queue.")
+    }
+    if ($srcMatches.Count -gt 1) {
+        return (& $fail "Ticket '$TicketId' appears multiple times in release queue; run -Reconcile first.")
+    }
+
+    $srcIdx = [int]$srcMatches[0]
+    $srcEntry = $entries[$srcIdx]
+    $srcPkg = [string]$srcEntry.Release
+    $finalPkg = $srcPkg
+
+    if ($hasDelta) {
+        $pkgTickets = [Collections.Generic.List[int]]::new()
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            if ($entries[$i].Kind -eq 'ticket' -and $entries[$i].Release -ceq $srcPkg) {
+                $pkgTickets.Add($i)
+            }
+        }
+        $pos = $pkgTickets.IndexOf($srcIdx)
+        $targetPos = [Math]::Max(0, [Math]::Min($pkgTickets.Count - 1, $pos + [int]$Delta))
+        if ($targetPos -ne $pos) {
+            $anchorIdx = $pkgTickets[$targetPos]
+            $entries.RemoveAt($srcIdx)
+            $entries.Insert($anchorIdx, $srcEntry)
+        }
+        $finalPkg = $srcPkg
+    } elseif ($hasBefore -or $hasAfter) {
+        $anchorQuery = if ($hasBefore) { $BeforeTicket } else { $AfterTicket }
+        $anchorMatches = @(& $resolveTicketMatches $anchorQuery)
+        if ($anchorMatches.Count -eq 0) {
+            return (& $fail "Anchor ticket '$anchorQuery' not found in release queue." $srcPkg)
+        }
+        if ($anchorMatches.Count -gt 1) {
+            return (& $fail "Anchor ticket '$anchorQuery' appears multiple times in release queue; run -Reconcile first." $srcPkg)
+        }
+        $anchorIdx = [int]$anchorMatches[0]
+        $targetPkg = [string]$entries[$anchorIdx].Release
+        if ($hasToPackage -and $pkgTarget -cne $targetPkg) {
+            return (& $fail "Anchor ticket '$anchorQuery' is in package '$targetPkg', not in -ToPackage '$pkgTarget'." $srcPkg $pkgTarget)
+        }
+        if ($anchorIdx -ne $srcIdx) {
+            $entries.RemoveAt($srcIdx)
+            if ($hasBefore) {
+                $insertIdx = if ($srcIdx -lt $anchorIdx) { $anchorIdx - 1 } else { $anchorIdx }
+            } else {
+                $insertIdx = if ($srcIdx -lt $anchorIdx) { $anchorIdx } else { $anchorIdx + 1 }
+            }
+            $srcEntry.Raw = (& $formatMovedRaw $srcEntry $targetPkg)
+            $srcEntry.Release = $targetPkg
+            $entries.Insert($insertIdx, $srcEntry)
+        }
+        $finalPkg = $targetPkg
+    } else {
+        $targetPkg = if ($hasToPackage) { $pkgTarget } else { $srcPkg }
+        $posMode = if ($hasPosition) { $Position } else { 'Bottom' }
+        $boundsBefore = & $getSectionBounds $targetPkg
+        if ($null -eq $boundsBefore -and $targetPkg -cne $script:ReleaseQueueBacklog) {
+            $existing = (@(& $getExistingPackages) -join ', ')
+            return (& $fail "Target package '$targetPkg' does not exist in release queue (never auto-inventing release packages; existing: $existing; use '--' for unscheduled)." $srcPkg $targetPkg)
+        }
+        $entries.RemoveAt($srcIdx)
+        $srcEntry.Raw = (& $formatMovedRaw $srcEntry $targetPkg)
+        $srcEntry.Release = $targetPkg
+        $bounds = & $getSectionBounds $targetPkg
+        if ($null -eq $bounds) {
+            $entries.Add([pscustomobject]@{
+                Kind     = 'heading'
+                Heading  = $script:ReleaseQueueBacklog
+                Release  = $script:ReleaseQueueBacklog
+                Raw      = $script:ReleaseQueueBacklog
+                Id       = $null
+                Ticket   = $null
+                Changed  = $null
+                Status   = $null
+                IsLegacy = $false
+            })
+            $entries.Add($srcEntry)
+        } elseif ($posMode -eq 'Top') {
+            $firstTicket = -1
+            for ($i = $bounds.Start + 1; $i -le $bounds.End; $i++) {
+                if ($entries[$i].Kind -eq 'ticket') { $firstTicket = $i; break }
+            }
+            if ($firstTicket -ge 0) {
+                $entries.Insert($firstTicket, $srcEntry)
+            } else {
+                $tail = $bounds.End
+                while ($tail -gt $bounds.Start -and [string]::IsNullOrWhiteSpace([string]$entries[$tail].Raw)) { $tail-- }
+                $entries.Insert($tail + 1, $srcEntry)
+            }
+        } else {
+            $lastTicket = -1
+            for ($i = $bounds.Start + 1; $i -le $bounds.End; $i++) {
+                if ($entries[$i].Kind -eq 'ticket') { $lastTicket = $i }
+            }
+            if ($lastTicket -ge 0) {
+                $entries.Insert($lastTicket + 1, $srcEntry)
+            } else {
+                $tail = $bounds.End
+                while ($tail -gt $bounds.Start -and [string]::IsNullOrWhiteSpace([string]$entries[$tail].Raw)) { $tail-- }
+                $entries.Insert($tail + 1, $srcEntry)
+            }
+        }
+        $finalPkg = $targetPkg
+    }
+
+    $outLines = [string[]]::new($entries.Count)
+    for ($i = 0; $i -lt $entries.Count; $i++) { $outLines[$i] = [string]$entries[$i].Raw }
+    $afterText = [string]::Join($eol, $outLines)
+    if ($hasTrailingNewline -and $entries.Count -gt 0) { $afterText += $eol }
+
+    return [pscustomobject]@{
+        Ok          = $true
+        Changed     = ($afterText -cne $RawText)
+        Error       = ''
+        Text        = $afterText
+        TicketId    = [string]$srcEntry.Id
+        Ticket      = [string]$srcEntry.Ticket
+        FromPackage = $srcPkg
+        ToPackage   = $finalPkg
+    }
+}
+
 function Get-CurrentRelease {
     param($QueueLines = (Read-ReleaseQueue))
     # Authority order: the queue's own header marker, then the DEBUG-v0NN branch name, then

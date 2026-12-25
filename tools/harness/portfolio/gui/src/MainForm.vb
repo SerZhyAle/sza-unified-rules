@@ -26,7 +26,19 @@ Partial Class MainForm
     Private _repos As New List(Of RepoInfo)()
     Private _repoActionMenu As ContextMenuStrip = Nothing
     Private _workerActionMenu As ContextMenuStrip = Nothing
-    Private _providerLimitsForm As FormProviderLimits = Nothing
+    Private ReadOnly _windowManager As WindowManager
+
+    Friend ReadOnly Property ManagedWindows As WindowManager
+        Get
+            Return _windowManager
+        End Get
+    End Property
+
+    Friend ReadOnly Property SelectionBus As SelectionLinkBus
+        Get
+            Return _windowManager.SelectionBus
+        End Get
+    End Property
 
     ' The console keeps the tail of the session; a panel left open for days must not grow without bound.
     Private Const ConsoleMaxChars As Integer = 200000
@@ -35,18 +47,18 @@ Partial Class MainForm
     Private Const DefaultMonitorSplitterRatio As Double = 0.35
 
     ' Amber warning highlight colors for Held project status cells (unselected & selected) and the inline pin-rank notice (WCAG AA >= 4.5:1).
-    Private Shared ReadOnly HeldLightBack As Color = Color.FromArgb(255, 243, 205)
-    Private Shared ReadOnly HeldLightFore As Color = Color.FromArgb(124, 82, 0)
-    Private Shared ReadOnly HeldLightSelBack As Color = Color.FromArgb(254, 232, 165)
-    Private Shared ReadOnly HeldLightSelFore As Color = Color.FromArgb(106, 68, 0)
-    Private Shared ReadOnly HeldDarkBack As Color = Color.FromArgb(68, 48, 12)
-    Private Shared ReadOnly HeldDarkFore As Color = Color.FromArgb(255, 206, 86)
-    Private Shared ReadOnly HeldDarkSelBack As Color = Color.FromArgb(92, 65, 16)
-    Private Shared ReadOnly HeldDarkSelFore As Color = Color.FromArgb(255, 218, 117)
+    Friend Shared ReadOnly HeldLightBack As Color = Color.FromArgb(255, 243, 205)
+    Friend Shared ReadOnly HeldLightFore As Color = Color.FromArgb(124, 82, 0)
+    Friend Shared ReadOnly HeldLightSelBack As Color = Color.FromArgb(254, 232, 165)
+    Friend Shared ReadOnly HeldLightSelFore As Color = Color.FromArgb(106, 68, 0)
+    Friend Shared ReadOnly HeldDarkBack As Color = Color.FromArgb(68, 48, 12)
+    Friend Shared ReadOnly HeldDarkFore As Color = Color.FromArgb(255, 206, 86)
+    Friend Shared ReadOnly HeldDarkSelBack As Color = Color.FromArgb(92, 65, 16)
+    Friend Shared ReadOnly HeldDarkSelFore As Color = Color.FromArgb(255, 218, 117)
 
     ' What waits for the owner, one column per inbox kind (pq inbox): the grid column, its header, the kind, default
     ' width, and what the kind means to the owner.
-    Private Shared ReadOnly InboxColumns As (Column As String, Header As String, Kind As String, Width As Integer, Meaning As String, HeaderTip As String)() = {
+    Friend Shared ReadOnly InboxColumns As (Column As String, Header As String, Kind As String, Width As Integer, Meaning As String, HeaderTip As String)() = {
         ("colAsk", "Questions", "questions", 68, "waiting for your answers (BlockQuestions)", "Tickets waiting for your answers (BlockQuestions; click a cell to list them)"),
         ("colTest", "Manual Test", "tests", 76, "waiting for your manual test (BlockNeedUserTest)", "Tickets waiting for your manual check (BlockNeedUserTest; click a cell to list them)"),
         ("colOutside", "External", "outside", 64, "waiting for someone outside the project (BlockExternal)", "Tickets waiting on an external party or store review (BlockExternal; click a cell to list them)"),
@@ -71,6 +83,10 @@ Partial Class MainForm
     Private _lastGridThemeDark As Boolean? = Nothing
     Private _lastUnacceptedCount As Integer = 0
     Private _lastStalledCount As Integer = 0
+    Private _latestQueue As QueueSnapshot = Nothing
+    Private _latestWorkers As New List(Of WorkerInfo)()
+    Private _latestPasses As New List(Of PassInfo)()
+    Private _latestStopInfo As StopInfo = Nothing
     Private _ticks As Integer = 0
     Private Const InboxEveryTicks As Integer = 15
 
@@ -79,10 +95,334 @@ Partial Class MainForm
         _boldRepos = New Font(dgvRepos.Font, FontStyle.Bold)
         _boldWorkers = New Font(dgvWorkers.Font, FontStyle.Bold)
         _baseTitle = Me.Text
+        _windowManager = New WindowManager(Me)
+        RegisterWindowFactories()
         ConfigureGrids()
         InitReleasesTab()
         InitToolbarMenus()
     End Sub
+
+    Private Sub RegisterWindowFactories()
+        _windowManager.RegisterFactory(WindowManager.KindNewSpec,
+            Function(inst As String) As Form
+                Dim projKey = If(inst, "").Trim()
+                If projKey.StartsWith("project:", StringComparison.OrdinalIgnoreCase) Then
+                    projKey = projKey.Substring("project:".Length)
+                End If
+                Dim form As New FormNewSpec(projKey)
+                AddHandler form.SpecDrafted, AddressOf OnSpecDrafted
+                Return form
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindDailyReport,
+            Function(inst As String) As Form
+                Return New FormReportView(ReportViewKind.DailyReport)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindOpenProblems,
+            Function(inst As String) As Form
+                Return New FormReportView(ReportViewKind.OpenProblems)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindDryRunPreview,
+            Function(inst As String) As Form
+                Return New FormReportView(ReportViewKind.DryRunPreview)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindDoctor,
+            Function(inst As String) As Form
+                Return New FormDoctor()
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindProviders,
+            Function(inst As String) As Form
+                Dim form As New FormProviders()
+                AddHandler form.ProvidersSaved, AddressOf OnProvidersSaved
+                Return form
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindRegister,
+            Function(inst As String) As Form
+                Dim form As New FormRegister()
+                AddHandler form.RepositoryRegistered, AddressOf OnRepositoryRegistered
+                Return form
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindProviderLimits,
+            Function(inst As String) As Form
+                Dim form As New FormProviderLimits() With {
+                    .OpenProvidersCallback = AddressOf OpenProvidersWindow
+                }
+                AddHandler form.ProvidersChanged, AddressOf OnLimitsProvidersChanged
+                Return form
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindPanelProjects,
+            Function(inst As String) As Form
+                Return CreateDetachedPanel(DetachedPanelSurface.Projects, inst)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindPanelQueue,
+            Function(inst As String) As Form
+                Return CreateDetachedPanel(DetachedPanelSurface.Queue, inst)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindPanelReleases,
+            Function(inst As String) As Form
+                Return CreateDetachedPanel(DetachedPanelSurface.Releases, inst)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindPanelWorkers,
+            Function(inst As String) As Form
+                Return CreateDetachedPanel(DetachedPanelSurface.Workers, inst)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindPanelPasses,
+            Function(inst As String) As Form
+                Return CreateDetachedPanel(DetachedPanelSurface.Passes, inst)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindProjectWorkspace,
+            Function(inst As String) As Form
+                Dim repo = _repos.FirstOrDefault(Function(r) String.Equals(r.Key, inst, StringComparison.OrdinalIgnoreCase))
+                If repo Is Nothing Then
+                    Throw New InvalidOperationException($"Project '{inst}' is not registered.")
+                End If
+                Return CreateProjectWorkspace(repo)
+            End Function)
+    End Sub
+
+    Private Function CreateProjectWorkspace(repo As RepoInfo) As FormProjectWorkspace
+        Dim callbacks As New ProjectWorkspaceHostCallbacks With {
+            .OpenTicketSpec = Sub(repoKey As String, ticketId As String)
+                                  If Not IsDisposed Then OpenTicketSpec(repoKey, ticketId)
+                              End Sub,
+            .OpenRawQueueFile = Sub(targetRepo As RepoInfo)
+                                    If Not IsDisposed AndAlso targetRepo IsNot Nothing Then OpenProjectTicketQueue(targetRepo)
+                                End Sub,
+            .RequestPortfolioRefresh = Sub()
+                                           If IsDisposed Then Return
+                                           If btnRefreshNow.Enabled Then
+                                               btnRefreshNow.PerformClick()
+                                           Else
+                                               RefreshAll()
+                                           End If
+                                       End Sub,
+            .LogMessage = Sub(msg As String)
+                              If Not IsDisposed AndAlso Not String.IsNullOrWhiteSpace(msg) Then LogConsole(msg)
+                          End Sub
+        }
+        Return New FormProjectWorkspace(repo, callbacks)
+    End Function
+
+    Friend Function OpenProjectWorkspace(repoKey As String) As FormProjectWorkspace
+        Dim cleanKey = If(repoKey, "").Trim()
+        If cleanKey.Length = 0 Then Return Nothing
+        Dim repo = _repos.FirstOrDefault(Function(r) String.Equals(r.Key, cleanKey, StringComparison.OrdinalIgnoreCase))
+        If repo Is Nothing Then
+            LogConsole($"'{cleanKey}' is not a registered project - cannot open its workspace.")
+            Return Nothing
+        End If
+        Return OpenProjectWorkspace(repo)
+    End Function
+
+    Friend Function OpenProjectWorkspace(r As RepoInfo) As FormProjectWorkspace
+        If r Is Nothing OrElse String.IsNullOrWhiteSpace(r.Key) Then Return Nothing
+        Dim ws = _windowManager.OpenOrFocus(Of FormProjectWorkspace)(
+            WindowManager.KindProjectWorkspace,
+            r.Key,
+            factory:=Function(inst) CreateProjectWorkspace(r),
+            onCreated:=Sub(f)
+                           f.ApplyPortfolioContext(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo)
+                           LogConsole($"Opened Project Workspace for '{r.Key}'.")
+                       End Sub,
+            onFocused:=Sub(f)
+                           f.ApplyPortfolioContext(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo)
+                       End Sub)
+        Return ws
+    End Function
+
+    Friend Function GetOpenProjectWorkspaces() As IReadOnlyList(Of FormProjectWorkspace)
+        Return _windowManager.GetOpenWindows() _
+            .Select(Function(info) TryCast(info.Form, FormProjectWorkspace)) _
+            .Where(Function(f) f IsNot Nothing AndAlso Not f.IsDisposed) _
+            .ToList()
+    End Function
+
+    Private Sub BroadcastProjectWorkspacesContext()
+        Dim workspaces = GetOpenProjectWorkspaces()
+        If workspaces.Count = 0 Then Return
+        For Each ws In workspaces
+            Dim matchingRepo = _repos.FirstOrDefault(Function(r) String.Equals(r.Key, ws.RepoKey, StringComparison.OrdinalIgnoreCase))
+            ws.ApplyPortfolioContext(matchingRepo, _repos, _latestQueue, _walk, _releases, _latestStopInfo)
+        Next
+    End Sub
+
+    Private Function CreateDetachedPanel(surface As DetachedPanelSurface, instanceKey As String) As FormDetachedPanel
+        Dim callbacks As New DetachedPanelHostCallbacks With {
+            .RequestRefresh = Sub()
+                                  If IsDisposed Then Return
+                                  If btnRefreshNow.Enabled Then
+                                      btnRefreshNow.PerformClick()
+                                  Else
+                                      RefreshAll()
+                                  End If
+                              End Sub,
+            .OpenTicketSpec = Sub(repoKey As String, ticketId As String)
+                                  If Not IsDisposed Then OpenTicketSpec(repoKey, ticketId)
+                              End Sub,
+            .OpenReleaseNotes = Sub(repoKey As String)
+                                    If Not IsDisposed Then OpenProjectReleaseNotes(repoKey)
+                                End Sub,
+            .ListRepoQueued = Sub(r As RepoInfo)
+                                  If Not IsDisposed AndAlso r IsNot Nothing Then ListRepoQueued(r)
+                              End Sub,
+            .ListInbox = Sub(r As RepoInfo, colName As String)
+                             If Not IsDisposed AndAlso r IsNot Nothing Then ListInbox(r, colName)
+                         End Sub,
+            .ShowRepoActionsMenu = Sub(r As RepoInfo, screenPoint As Point)
+                                       If Not IsDisposed AndAlso r IsNot Nothing Then ShowRepoActionsMenu(r, screenPoint)
+                                   End Sub,
+            .ShowWorkerActionsMenu = Sub(w As WorkerInfo, screenPoint As Point)
+                                         If Not IsDisposed AndAlso w IsNot Nothing Then ShowWorkerActionsMenu(w, screenPoint)
+                                     End Sub,
+            .NotifySelection = Sub(repoKey As String, ticketId As String)
+                                   If IsDisposed OrElse String.IsNullOrWhiteSpace(repoKey) Then Return
+                                   txtSteer.Text = If(String.IsNullOrWhiteSpace(ticketId), repoKey, $"{repoKey}:{ticketId}")
+                               End Sub,
+            .SelectionBus = _windowManager.SelectionBus
+        }
+        Return New FormDetachedPanel(surface, instanceKey, callbacks)
+    End Function
+
+    Private Sub PublishMainSelection(projectKey As String, Optional ticketId As String = "")
+        If _isRefreshing OrElse IsDisposed Then Return
+        _windowManager.SelectionBus.Publish(projectKey, ticketId, SelectionLinkBus.MainWindowId)
+    End Sub
+
+    Friend Function OpenDetachedPanel(surface As DetachedPanelSurface, Optional projectKey As String = "") As FormDetachedPanel
+        Dim kind = FormDetachedPanel.GetWindowKind(surface)
+        Dim inst = FormDetachedPanel.BuildInstanceKey(projectKey)
+        Dim snapshot = BuildDashboardSnapshot()
+        Return _windowManager.OpenOrFocus(Of FormDetachedPanel)(
+            kind,
+            inst,
+            onCreated:=Sub(f) f.ApplySnapshot(snapshot),
+            onFocused:=Sub(f) f.ApplySnapshot(snapshot))
+    End Function
+
+    Private Function BuildDashboardSnapshot() As DashboardLiveSnapshot
+        Return New DashboardLiveSnapshot With {
+            .Repos = _repos,
+            .Workers = _latestWorkers,
+            .Passes = _latestPasses,
+            .Queue = _latestQueue,
+            .Walk = _walk,
+            .Inbox = _inbox,
+            .Releases = _releases,
+            .CapturedAt = DateTime.Now
+        }
+    End Function
+
+    Private Sub BroadcastDetachedPanelsSnapshot()
+        Dim openWindows = _windowManager.GetOpenWindows()
+        If openWindows.Count = 0 Then Return
+        Dim panels = openWindows.Select(Function(info) TryCast(info.Form, FormDetachedPanel)).Where(Function(f) f IsNot Nothing AndAlso Not f.IsDisposed).ToList()
+        If panels.Count = 0 Then Return
+        Dim snapshot = BuildDashboardSnapshot()
+        For Each panel In panels
+            panel.ApplySnapshot(snapshot)
+        Next
+    End Sub
+
+    Friend Function GetWorkspacePresets() As IReadOnlyList(Of WorkspacePreset)
+        Return WorkspacePresetStore.GetAllPresets()
+    End Function
+
+    Friend Function GetLastActiveWorkspacePreset() As String
+        Return WorkspacePresetStore.LoadCatalog().LastActivePreset
+    End Function
+
+    Friend Function CaptureMainWindowWorkspaceState() As WorkspaceMainWindowState
+        Dim activeTab = ""
+        If tabLeft.SelectedTab IsNot Nothing Then
+            activeTab = If(Not String.IsNullOrWhiteSpace(tabLeft.SelectedTab.Name), tabLeft.SelectedTab.Name, tabLeft.SelectedTab.Text)
+        End If
+        Dim consoleHeight = If(_consoleCollapsed, _consoleExpandedHeight, pnlBottom.Height)
+        Return WorkspacePresetStore.CaptureMainWindowState(
+            Me,
+            splitMain.SplitterDistance,
+            splitRightMonitor.SplitterDistance,
+            Math.Max(UiState.MinConsoleExpandedHeight, consoleHeight),
+            _consoleCollapsed,
+            activeTab)
+    End Function
+
+    Friend Function CaptureCurrentWorkspacePreset(presetName As String, Optional description As String = "") As WorkspacePreset
+        Return WorkspacePresetStore.CaptureCurrentWorkspace(
+            presetName,
+            CaptureMainWindowWorkspaceState(),
+            _windowManager.GetOpenWindows(),
+            description)
+    End Function
+
+    Friend Sub ApplyMainWindowWorkspaceState(mw As WorkspaceMainWindowState)
+        If mw Is Nothing OrElse IsDisposed Then Return
+
+        If mw.X.HasValue AndAlso mw.Y.HasValue AndAlso mw.Width.HasValue AndAlso mw.Height.HasValue AndAlso mw.Width.Value > 0 AndAlso mw.Height.Value > 0 Then
+            If Me.WindowState <> FormWindowState.Normal Then
+                Me.WindowState = FormWindowState.Normal
+            End If
+            UiState.ApplyWindowBoundsSafely(Me, mw.X, mw.Y, mw.Width, mw.Height, mw.Maximized, mw.MonitorDeviceName)
+        End If
+
+        If mw.ConsoleHeight.HasValue Then
+            _consoleExpandedHeight = Math.Max(UiState.MinConsoleExpandedHeight, mw.ConsoleHeight.Value)
+        End If
+        If mw.ConsoleCollapsed.HasValue Then
+            _consoleCollapsed = mw.ConsoleCollapsed.Value
+            If _consoleCollapsed Then
+                pnlBottom.Height = pnlBottomBar.Height
+                btnToggleConsole.Text = "▲ Console"
+            Else
+                pnlBottom.Height = _consoleExpandedHeight
+                btnToggleConsole.Text = "▼ Console"
+            End If
+        ElseIf mw.ConsoleHeight.HasValue AndAlso Not _consoleCollapsed Then
+            pnlBottom.Height = _consoleExpandedHeight
+        End If
+
+        If mw.MainSplitterDistance.HasValue OrElse mw.MonitorSplitterDistance.HasValue Then
+            Dim tempState As New UiStateData With {
+                .MainSplitterDistance = If(mw.MainSplitterDistance.HasValue, mw.MainSplitterDistance, splitMain.SplitterDistance),
+                .MonitorSplitterDistance = If(mw.MonitorSplitterDistance.HasValue, mw.MonitorSplitterDistance, splitRightMonitor.SplitterDistance)
+            }
+            ApplySplitterConstraintsAndState(tempState)
+        End If
+
+        If Not String.IsNullOrWhiteSpace(mw.ActiveLeftTab) Then
+            Dim target = mw.ActiveLeftTab.Trim()
+            For Each page As TabPage In tabLeft.TabPages
+                If page Is Nothing Then Continue For
+                If String.Equals(page.Name, target, StringComparison.OrdinalIgnoreCase) OrElse
+                   String.Equals(page.Text, target, StringComparison.OrdinalIgnoreCase) Then
+                    tabLeft.SelectedTab = page
+                    Exit For
+                End If
+            Next
+        End If
+    End Sub
+
+    Friend Function RestoreWorkspacePreset(presetName As String) As WorkspaceRestoreResult
+        Dim preset = WorkspacePresetStore.GetPreset(presetName)
+        If preset Is Nothing Then
+            LogConsole($"Workspace preset '{presetName}' was not found.")
+            Return New WorkspaceRestoreResult With {.PresetName = If(presetName, "").Trim(), .Found = False}
+        End If
+
+        ApplyMainWindowWorkspaceState(preset.MainWindow)
+        Dim result = _windowManager.RestoreWorkspacePreset(preset)
+        BroadcastDetachedPanelsSnapshot()
+        BroadcastProjectWorkspacesContext()
+        WorkspacePresetStore.SetLastActivePreset(preset.Name)
+
+        Dim msg = $"Restored workspace '{preset.Name}': {result.OpenedCount} opened, {result.FocusedCount} focused, {result.ClosedCount} closed."
+        If result.SkippedWindows.Count > 0 Then
+            msg &= $" Skipped unregistered: {String.Join(", ", result.SkippedWindows)}."
+        End If
+        If result.FailedWindows.Count > 0 Then
+            msg &= $" Failed: {String.Join("; ", result.FailedWindows)}."
+        End If
+        LogConsole(msg)
+        Return result
+    End Function
 
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
@@ -297,6 +637,10 @@ Partial Class MainForm
         AddHandler btnLimits.Click, AddressOf BtnLimits_Click
         AddHandler btnAbout.Click, AddressOf BtnAbout_Click
         AddHandler btnTheme.Click, AddressOf BtnTheme_Click
+        AddHandler btnPopoutProjects.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Projects)
+        AddHandler btnPopoutQueue.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Queue)
+        AddHandler btnPopoutWorkers.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Workers)
+        AddHandler btnPopoutPasses.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Passes)
 
         AddHandler btnOpenQueue.Click, AddressOf BtnOpenQueue_Click
         AddHandler btnDryRun.Click, AddressOf BtnDryRun_Click
@@ -311,11 +655,15 @@ Partial Class MainForm
         AddHandler txtSteer.TextChanged, Sub() UpdateSteerTargetButtons()
 
         AddHandler dgvRepos.CellClick, AddressOf DgvRepos_CellClick
+        AddHandler dgvRepos.CellDoubleClick, AddressOf DgvRepos_CellDoubleClick
         AddHandler dgvRepos.CellMouseUp, AddressOf DgvRepos_CellMouseUp
         AddHandler dgvRepos.SelectionChanged, AddressOf DgvRepos_SelectionChanged
         AddHandler dgvWorkers.CellMouseUp, AddressOf DgvWorkers_CellMouseUp
+        AddHandler dgvWorkers.SelectionChanged, AddressOf DgvWorkers_SelectionChanged
         AddHandler dgvWorkers.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvWorkers, e.RowIndex, "colWorkerRepo", "colWorkerTicket")
+        AddHandler dgvPasses.SelectionChanged, AddressOf DgvPasses_SelectionChanged
         AddHandler dgvPasses.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvPasses, e.RowIndex, "colPassRepo", "colPassTicket")
+        If _dgvReleases IsNot Nothing Then AddHandler _dgvReleases.CellClick, AddressOf DgvReleases_CellClick
         AddHandler dgvQueue.CellClick, Sub(s, e) SteerFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
         AddHandler dgvQueue.SelectionChanged, AddressOf DgvQueue_SelectionChanged
         AddHandler dgvQueue.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
@@ -450,14 +798,14 @@ Partial Class MainForm
         txtConsole.ScrollToCaret()
     End Sub
 
-    Private Shared Function FormatAgentModel(agent As String, model As String) As String
+    Friend Shared Function FormatAgentModel(agent As String, model As String) As String
         ' "gemini/gemini-4-neon-high" repeats the provider: show "gemini/4-neon-high".
         If agent <> "" AndAlso model.StartsWith(agent & "-", StringComparison.OrdinalIgnoreCase) Then model = model.Substring(agent.Length + 1)
         If agent <> "" AndAlso model <> "" Then Return $"{agent}/{model}"
         Return If(model <> "", model, agent)
     End Function
 
-    Private Shared Function PassOutcomeColor(outcome As String, moved As Boolean, p As ThemePalette) As Color
+    Friend Shared Function PassOutcomeColor(outcome As String, moved As Boolean, p As ThemePalette) As Color
         Select Case PortfolioState.ClassifyPassOutcome(outcome, moved)
             Case "success" : Return p.StatusSuccess
             Case "warning" : Return p.StatusWarning
@@ -478,6 +826,9 @@ Partial Class MainForm
             Dim liveCount = workers.Where(Function(w) w.Alive).Count()
             Dim repos = PortfolioState.GetRepos(queue, listings)
             _repos = repos
+            _latestQueue = queue
+            _latestWorkers = workers
+            _latestStopInfo = stopInfo
             Dim isDarkNow = ThemeService.IsDark
             Dim themeSame = _lastGridThemeDark.HasValue AndAlso _lastGridThemeDark.Value = isDarkNow
             _lastGridThemeDark = isDarkNow
@@ -590,10 +941,11 @@ Partial Class MainForm
             Dim passesStamp = PortfolioState.GetRecentPassesStamp()
             If passesStamp <> _lastPassesStamp OrElse Not themeSame Then
                 _lastPassesStamp = passesStamp
+                _latestPasses = PortfolioState.GetRecentPasses(25)
                 Dim passesState = SaveGridState(dgvPasses, "colTime", "colPassTicket")
                 dgvPasses.Rows.Clear()
                 Dim anyBadExit = False
-                For Each pass In PortfolioState.GetRecentPasses(25)
+                For Each pass In _latestPasses
                     anyBadExit = anyBadExit OrElse pass.ExitCode <> 0
                     Dim finTime = pass.FinishedAt
                     If finTime.Length >= 16 Then finTime = finTime.Substring(5, 11).Replace("T", " ")
@@ -716,6 +1068,8 @@ Partial Class MainForm
             Next
             RestoreGridState(dgvRepos, reposState, "colKey")
             UpdateSteerTargetButtons()
+            BroadcastDetachedPanelsSnapshot()
+            BroadcastProjectWorkspacesContext()
         Catch ex As Exception
             LogConsole($"Refresh error: {ex.Message}")
         Finally
@@ -1062,20 +1416,23 @@ Partial Class MainForm
     End Sub
 
     Private Sub ShowNewSpec(projectKey As String)
-        Using dlg As New FormNewSpec(projectKey)
-            If dlg.ShowDialog(Me) = DialogResult.OK Then
-                LogConsole(dlg.ResultText)
-                RefreshAll()
-                RefreshInboxAsync(force:=False)
-            End If
-        End Using
+        Dim cleanKey = If(projectKey, "").Trim()
+        Dim inst = If(cleanKey.Length > 0, "project:" & cleanKey, "")
+        _windowManager.OpenOrFocus(Of FormNewSpec)(WindowManager.KindNewSpec, inst)
+    End Sub
+
+    Private Sub OnSpecDrafted(sender As Object, resultText As String)
+        If IsDisposed Then Return
+        If Not String.IsNullOrWhiteSpace(resultText) Then LogConsole(resultText)
+        RefreshAll()
+        RefreshInboxAsync(force:=False)
+        RefreshWalkAsync(force:=True)
     End Sub
 
     Private Sub BtnReport_Click(sender As Object, e As EventArgs)
-        LogConsole("Opened Daily Activity Report.")
-        Using dlg As New FormReportView(ReportViewKind.DailyReport)
-            dlg.ShowDialog(Me)
-        End Using
+        _windowManager.OpenOrFocus(Of FormReportView)(
+            WindowManager.KindDailyReport,
+            onCreated:=Sub(f) LogConsole("Opened Daily Activity Report."))
     End Sub
 
     Private Async Sub BtnCharts_Click(sender As Object, e As EventArgs)
@@ -1165,16 +1522,13 @@ Partial Class MainForm
     End Sub
 
     Private Sub BtnProblems_Click(sender As Object, e As EventArgs)
-        LogConsole("Opened Open Problems.")
-        Using dlg As New FormReportView(ReportViewKind.OpenProblems)
-            dlg.ShowDialog(Me)
-        End Using
+        _windowManager.OpenOrFocus(Of FormReportView)(
+            WindowManager.KindOpenProblems,
+            onCreated:=Sub(f) LogConsole("Opened Open Problems."))
     End Sub
 
     Private Sub BtnDoctor_Click(sender As Object, e As EventArgs)
-        Using dlg As New FormDoctor()
-            dlg.ShowDialog(Me)
-        End Using
+        _windowManager.OpenOrFocus(Of FormDoctor)(WindowManager.KindDoctor)
     End Sub
 
     Private Sub BtnAbout_Click(sender As Object, e As EventArgs)
@@ -1191,44 +1545,40 @@ Partial Class MainForm
     End Sub
 
     Private Sub BtnRegister_Click(sender As Object, e As EventArgs)
-        Using dlg As New FormRegister()
-            If dlg.ShowDialog(Me) = DialogResult.OK Then
-                LogConsole(dlg.ResultText)
-                RefreshAll()
-            End If
-        End Using
+        _windowManager.OpenOrFocus(Of FormRegister)(WindowManager.KindRegister)
+    End Sub
+
+    Private Sub OnRepositoryRegistered(sender As Object, resultText As String)
+        If IsDisposed Then Return
+        If Not String.IsNullOrWhiteSpace(resultText) Then LogConsole(resultText)
+        RefreshAll()
+        RefreshInboxAsync(force:=True)
+        RefreshWalkAsync(force:=True)
     End Sub
 
     Private Sub BtnProviders_Click(sender As Object, e As EventArgs)
-        Using dlg As New FormProviders()
-            If dlg.ShowDialog(Me) = DialogResult.OK Then
-                LogConsole(dlg.ResultText)
-                RefreshAll()
-                If _providerLimitsForm IsNot Nothing AndAlso Not _providerLimitsForm.IsDisposed Then
-                    _providerLimitsForm.RequestRefresh()
-                End If
-            End If
-        End Using
+        OpenProvidersWindow()
+    End Sub
+
+    Private Sub OpenProvidersWindow()
+        _windowManager.OpenOrFocus(Of FormProviders)(WindowManager.KindProviders)
+    End Sub
+
+    Private Sub OnProvidersSaved(sender As Object, resultText As String)
+        If IsDisposed Then Return
+        If Not String.IsNullOrWhiteSpace(resultText) Then LogConsole(resultText)
+        RefreshAll()
+        Dim limitsForm = _windowManager.GetWindow(Of FormProviderLimits)(WindowManager.KindProviderLimits)
+        If limitsForm IsNot Nothing Then
+            limitsForm.RequestRefresh()
+        End If
     End Sub
 
     Private Sub BtnLimits_Click(sender As Object, e As EventArgs)
-        If _providerLimitsForm IsNot Nothing AndAlso Not _providerLimitsForm.IsDisposed Then
-            If _providerLimitsForm.WindowState = FormWindowState.Minimized Then
-                _providerLimitsForm.WindowState = FormWindowState.Normal
-            End If
-            _providerLimitsForm.BringToFront()
-            _providerLimitsForm.Activate()
-            _providerLimitsForm.RequestRefresh()
-            Return
-        End If
-        _providerLimitsForm = New FormProviderLimits()
-        If Me.Icon IsNot Nothing Then _providerLimitsForm.Icon = Me.Icon
-        AddHandler _providerLimitsForm.ProvidersChanged, AddressOf OnLimitsProvidersChanged
-        AddHandler _providerLimitsForm.FormClosed, Sub()
-                                                       _providerLimitsForm = Nothing
-                                                   End Sub
-        LogConsole("Opened Subscriptions & Limits window.")
-        _providerLimitsForm.Show()
+        _windowManager.OpenOrFocus(Of FormProviderLimits)(
+            WindowManager.KindProviderLimits,
+            onCreated:=Sub(f) LogConsole("Opened Subscriptions & Limits window."),
+            onFocused:=Sub(f) f.RequestRefresh())
     End Sub
 
     Private Sub OnLimitsProvidersChanged(sender As Object, e As EventArgs)
@@ -1246,10 +1596,9 @@ Partial Class MainForm
     End Sub
 
     Private Sub BtnDryRun_Click(sender As Object, e As EventArgs)
-        LogConsole("Opened Execution Plan Preview.")
-        Using dlg As New FormReportView(ReportViewKind.DryRunPreview)
-            dlg.ShowDialog(Me)
-        End Using
+        _windowManager.OpenOrFocus(Of FormReportView)(
+            WindowManager.KindDryRunPreview,
+            onCreated:=Sub(f) LogConsole("Opened Execution Plan Preview."))
     End Sub
 
     Private Sub ApplyPinNoticeTheme()
@@ -1260,11 +1609,15 @@ Partial Class MainForm
     End Sub
 
     Private Sub ApplyHeldStatusCellStyle(statusCell As DataGridViewCell, isDark As Boolean)
+        ApplyHeldStatusCellStyleForGrid(statusCell, isDark, _boldRepos)
+    End Sub
+
+    Friend Shared Sub ApplyHeldStatusCellStyleForGrid(statusCell As DataGridViewCell, isDark As Boolean, boldFont As Font)
         statusCell.Style.BackColor = If(isDark, HeldDarkBack, HeldLightBack)
         statusCell.Style.ForeColor = If(isDark, HeldDarkFore, HeldLightFore)
         statusCell.Style.SelectionBackColor = If(isDark, HeldDarkSelBack, HeldLightSelBack)
         statusCell.Style.SelectionForeColor = If(isDark, HeldDarkSelFore, HeldLightSelFore)
-        statusCell.Style.Font = _boldRepos
+        If boldFont IsNot Nothing Then statusCell.Style.Font = boldFont
     End Sub
 
     Private Sub ShowPinNotice(message As String)
@@ -1519,7 +1872,30 @@ Partial Class MainForm
         Dim key = SelectedRepoKey()
         If key <> "" Then
             txtSteer.Text = key
+            PublishMainSelection(key)
         End If
+    End Sub
+
+    Private Sub DgvWorkers_SelectionChanged(sender As Object, e As EventArgs)
+        If _isRefreshing OrElse dgvWorkers.SelectedRows.Count = 0 Then Return
+        Dim row = dgvWorkers.SelectedRows(0)
+        Dim repo = If(row.Cells("colWorkerRepo").Value?.ToString(), "").Trim()
+        Dim ticket = If(row.Cells("colWorkerTicket").Value?.ToString(), "").Trim()
+        If repo <> "" OrElse ticket <> "" Then PublishMainSelection(repo, ticket)
+    End Sub
+
+    Private Sub DgvPasses_SelectionChanged(sender As Object, e As EventArgs)
+        If _isRefreshing OrElse dgvPasses.SelectedRows.Count = 0 Then Return
+        Dim row = dgvPasses.SelectedRows(0)
+        Dim repo = If(row.Cells("colPassRepo").Value?.ToString(), "").Trim()
+        Dim ticket = If(row.Cells("colPassTicket").Value?.ToString(), "").Trim()
+        If repo <> "" OrElse ticket <> "" Then PublishMainSelection(repo, ticket)
+    End Sub
+
+    Private Sub DgvReleases_CellClick(sender As Object, e As DataGridViewCellEventArgs)
+        If _isRefreshing OrElse e.RowIndex < 0 OrElse _dgvReleases Is Nothing Then Return
+        Dim repo = If(_dgvReleases.Rows(e.RowIndex).Cells("colRelRepo").Value?.ToString(), "").Trim()
+        If repo <> "" Then PublishMainSelection(repo)
     End Sub
 
     Private Sub DgvQueue_SelectionChanged(sender As Object, e As EventArgs)
@@ -1559,6 +1935,7 @@ Partial Class MainForm
         Dim ticket = grid.Rows(rowIndex).Cells(ticketColumn).Value?.ToString()
         If String.IsNullOrWhiteSpace(repo) Then Return
         txtSteer.Text = If(String.IsNullOrWhiteSpace(ticket), repo, $"{repo}:{ticket}")
+        PublishMainSelection(repo, If(ticket, ""))
     End Sub
 
     ' A double-click on a worker, a pass or a queue row: the steer box is filled as before, and the ticket's spec opens.
@@ -1595,6 +1972,7 @@ Partial Class MainForm
         Dim r = TryCast(dgvRepos.Rows(e.RowIndex).Tag, RepoInfo)
         If r Is Nothing Then Return
         txtSteer.Text = r.Key
+        PublishMainSelection(r.Key)
 
         Dim column = dgvRepos.Columns(e.ColumnIndex).Name
         Select Case column
@@ -1609,6 +1987,16 @@ Partial Class MainForm
                     Cursor.Position)
                 ShowRepoActionsMenu(r, anchor)
         End Select
+    End Sub
+
+    Private Sub DgvRepos_CellDoubleClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex < 0 Then Return
+        Dim col = dgvRepos.Columns(e.ColumnIndex)
+        If String.Equals(col.Name, "colActions", StringComparison.Ordinal) OrElse TypeOf col Is DataGridViewButtonColumn Then Return
+        Dim r = TryCast(dgvRepos.Rows(e.RowIndex).Tag, RepoInfo)
+        If r IsNot Nothing Then
+            OpenProjectWorkspace(r)
+        End If
     End Sub
 
     Private Sub DgvRepos_CellMouseUp(sender As Object, e As DataGridViewCellMouseEventArgs)
@@ -1667,6 +2055,11 @@ Partial Class MainForm
         Dim menu As New ContextMenuStrip()
         menu.ShowImageMargin = False
 
+        Dim mWorkspace As New ToolStripMenuItem("Open Project Workspace") With {
+            .ToolTipText = $"Opens an independent live workspace window for '{r.Key}'"
+        }
+        AddHandler mWorkspace.Click, Sub() OpenProjectWorkspace(r)
+
         Dim mQuiz As New ToolStripMenuItem("Answer questions in terminal (Quiz)") With {
             .ToolTipText = $"Opens an interactive Claude terminal to answer waiting questions for '{r.Key}' (/sza:spec-quiz {r.Key})"
         }
@@ -1677,10 +2070,15 @@ Partial Class MainForm
         }
         AddHandler mSpec.Click, Sub() ShowNewSpec(r.Key)
 
-        Dim mQueue As New ToolStripMenuItem("Open ticket queue") With {
-            .ToolTipText = $"Open the local ticket queue of '{r.Key}'"
+        Dim mQueue As New ToolStripMenuItem("Open raw ticket queue") With {
+            .ToolTipText = $"Open the local ticket queue file of '{r.Key}' in your default editor"
         }
         AddHandler mQueue.Click, Sub() OpenProjectTicketQueue(r)
+
+        Dim mPopoutQueue As New ToolStripMenuItem("Open queue in new window") With {
+            .ToolTipText = $"Opens a detached Queue window filtered to '{r.Key}'"
+        }
+        AddHandler mPopoutQueue.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Queue, r.Key)
 
         Dim mExplorer As New ToolStripMenuItem("Open folder in Explorer") With {
             .ToolTipText = $"Open {r.Path} in File Explorer"
@@ -1715,7 +2113,7 @@ Partial Class MainForm
         }
         AddHandler mStart.Click, Sub() StartProjectWorker(r)
 
-        menu.Items.AddRange({mQuiz, mSpec, mQueue, New ToolStripSeparator(), mExplorer, mCode, mClaude, New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart})
+        menu.Items.AddRange({mWorkspace, New ToolStripSeparator(), mQuiz, mSpec, mQueue, mPopoutQueue, New ToolStripSeparator(), mExplorer, mCode, mClaude, New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart})
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
         _repoActionMenu = menu
         menu.Show(screenPoint)
@@ -1789,9 +2187,7 @@ Partial Class MainForm
         }
         UiState.Save(state)
 
-        If _providerLimitsForm IsNot Nothing AndAlso Not _providerLimitsForm.IsDisposed Then
-            _providerLimitsForm.Close()
-        End If
+        _windowManager.CloseAll()
 
         MyBase.OnFormClosing(e)
     End Sub
@@ -1802,6 +2198,7 @@ Partial Class MainForm
         MyBase.OnFormClosed(e)
         _repoActionMenu?.Dispose()
         _workerActionMenu?.Dispose()
+        DisposeToolbarMenus()
         _boldRepos.Dispose()
         _boldWorkers.Dispose()
     End Sub

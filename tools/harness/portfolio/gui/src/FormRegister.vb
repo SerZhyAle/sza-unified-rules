@@ -44,6 +44,8 @@ Public Class FormRegister
     Private _submitting As Boolean = False
     Private _msgTone As String = "none"
 
+    Public Event RepositoryRegistered As EventHandler(Of String)
+
     ' What pq printed, for the main window's console.
     Public Property ResultText As String = ""
 
@@ -123,6 +125,7 @@ Public Class FormRegister
         Me.FormBorderStyle = FormBorderStyle.Sizable
         Me.MaximizeBox = True
         Me.MinimizeBox = True
+        Me.ShowInTaskbar = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
 
@@ -322,7 +325,7 @@ Public Class FormRegister
             .AccessibleName = "Cancel Button",
             .AccessibleRole = AccessibleRole.PushButton
         }
-        AddHandler btnCancel.Click, Sub() Me.DialogResult = DialogResult.Cancel
+        AddHandler btnCancel.Click, AddressOf BtnCancel_Click
 
         pnlButtons.Controls.AddRange({btnRegister, btnCancel})
         pnlBottom.Controls.Add(pnlButtons, 1, 0)
@@ -367,9 +370,19 @@ Public Class FormRegister
         Me.PerformLayout()
     End Sub
 
+    Private Sub BtnCancel_Click(sender As Object, e As EventArgs)
+        If Me.Modal Then
+            Me.DialogResult = DialogResult.Cancel
+        Else
+            Me.Close()
+        End If
+    End Sub
+
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
-        UiState.ClampDialogToWorkingArea(Me)
+        If Not WindowManager.TryRestoreWindowLayout(Me, WindowManager.KindRegister) Then
+            UiState.ClampDialogToWorkingArea(Me)
+        End If
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)
@@ -480,7 +493,12 @@ Public Class FormRegister
             If res.Success Then
                 succeeded = True
                 ResultText = res.Output.Trim()
-                Me.DialogResult = DialogResult.OK
+                RaiseEvent RepositoryRegistered(Me, ResultText)
+                If Me.Modal Then
+                    Me.DialogResult = DialogResult.OK
+                Else
+                    Me.Close()
+                End If
             Else
                 SetMessage(FormatRegistrationError(res.Message), isError:=True)
             End If

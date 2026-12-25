@@ -105,6 +105,7 @@ Public Class QueueRow
     Public Property Id As String
     Public Property Line As Integer
     Public Property Status As String = ""
+    Public Property IsPinned As Boolean = False
 
     Public ReadOnly Property Target As String
         Get
@@ -119,6 +120,18 @@ Public Class QueueSnapshot
     ' Active rows in effective order: packages ascending, then line order (Read-PqQueueFile).
     Public Property Rows As New List(Of QueueRow)()
     Public Property Held As New List(Of QueueRow)()
+End Class
+
+Public Class ProjectProfilePaths
+    Public Property SpecsDir As String = ""
+    Public Property SpecArchiveDir As String = ""
+    Public Property ReleaseQueue As String = ""
+    Public Property Journal As String = ""
+    Public Property JournalArchive As String = ""
+    Public Property ReleasesDir As String = ""
+    Public Property QueueRunsDir As String = ""
+    Public Property TicketIdPattern As String = "^S\d{4}$"
+    Public Property Stamp As String = ""
 End Class
 
 Public Class CandidateInfo
@@ -515,6 +528,7 @@ Public Class PortfolioState
         Public Property SpecArchiveDir As String = "PLAN/archive"
         Public Property ReleasesDir As String = "docs/releases"
         Public Property QueueRunsDir As String = "temp/spec-queue"
+        Public Property TicketIdPattern As String = "^S\d{4}$"
         Public Property IdleThreshold As Integer = 2
         Public Property IdleOutcomes As String() = Nothing
     End Class
@@ -677,6 +691,11 @@ Public Class PortfolioState
                             If Not String.IsNullOrWhiteSpace(rd) Then prof.ReleasesDir = rd
                             If Not String.IsNullOrWhiteSpace(qr) Then prof.QueueRunsDir = qr
                         End If
+                        Dim grammar As JsonElement
+                        If root.TryGetProperty("grammar", grammar) AndAlso grammar.ValueKind = JsonValueKind.Object Then
+                            Dim tip = Str(grammar, "ticketIdPattern")
+                            If Not String.IsNullOrWhiteSpace(tip) Then prof.TicketIdPattern = tip
+                        End If
                         Dim runner As JsonElement
                         If root.TryGetProperty("runner", runner) AndAlso runner.ValueKind = JsonValueKind.Object Then
                             Dim t = CInt(Num(runner, "idleRunThreshold", 2))
@@ -753,6 +772,25 @@ Public Class PortfolioState
         If repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) Then Return ""
         Dim prof = GetCachedProfile(repo.Path)
         Return ResolveRepoFile(repo.Path, prof.ReleaseQueue)
+    End Function
+
+    ''' <summary>
+    ''' Resolved profile paths and ticket-id grammar for a repository, stamp-cached and read-only.
+    ''' Shared by ProjectWorkspaceState and ProjectQueueWatcher so path resolution lives in one place.
+    ''' </summary>
+    Public Shared Function GetProjectProfilePaths(repoPath As String) As ProjectProfilePaths
+        Dim prof = GetCachedProfile(repoPath)
+        Return New ProjectProfilePaths With {
+            .SpecsDir = ResolveRepoFile(repoPath, prof.SpecsDir),
+            .SpecArchiveDir = ResolveRepoFile(repoPath, prof.SpecArchiveDir),
+            .ReleaseQueue = ResolveRepoFile(repoPath, prof.ReleaseQueue),
+            .Journal = ResolveRepoFile(repoPath, prof.Journal),
+            .JournalArchive = ResolveRepoFile(repoPath, prof.JournalArchive),
+            .ReleasesDir = ResolveRepoFile(repoPath, prof.ReleasesDir),
+            .QueueRunsDir = ResolveRepoFile(repoPath, prof.QueueRunsDir),
+            .TicketIdPattern = prof.TicketIdPattern,
+            .Stamp = prof.Stamp
+        }
     End Function
 
     ''' <summary>
@@ -1534,6 +1572,7 @@ Public Class PortfolioState
     ' 'Approved (owner order..)'); the rest of the line is a note. A date this pattern does not skip leaves the status
     ' empty, and an empty status is counted as runnable.
     Private Shared ReadOnly StatusPattern As New Regex("^(?:(?:\d{4}|\d{2})-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s+)?(?<status>In Progress|[A-Za-z]+)")
+    Private Shared ReadOnly PinMarkerPattern As New Regex("(?:^|\s)#\s*pin\b", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
 
     ' The statuses the picker offers on their own (spec-next-preflight.ps1 $eligibleStatuses), less BlockByOtherTask,
     ' which it offers only once the blocker is closed - in a night's queue almost never. A row with no status column
@@ -1603,7 +1642,8 @@ Public Class PortfolioState
                 .Package = package,
                 .Repo = m.Groups("repo").Value,
                 .Id = If(idGroup.Success AndAlso idGroup.Value <> "*", idGroup.Value, Nothing),
-                .Line = lineNo
+                .Line = lineNo,
+                .IsPinned = (idGroup.Success AndAlso idGroup.Value <> "*" AndAlso PinMarkerPattern.IsMatch(line))
             }
             If parts.Length > 1 Then
                 Dim sm = StatusPattern.Match(String.Join(" ", parts.Skip(1)))

@@ -63,6 +63,8 @@ Public Class FormProviders
     Private lblMsg As Label
     Private _loading As Boolean = False
 
+    Public Event ProvidersSaved As EventHandler(Of String)
+
     ' What pq printed, for the main window's console.
     Public Property ResultText As String = ""
 
@@ -80,6 +82,7 @@ Public Class FormProviders
         Me.FormBorderStyle = FormBorderStyle.Sizable
         Me.MaximizeBox = True
         Me.MinimizeBox = True
+        Me.ShowInTaskbar = True
         Me.StartPosition = FormStartPosition.CenterParent
         Me.Font = New Font("Segoe UI", 9.0F)
 
@@ -335,7 +338,7 @@ Public Class FormProviders
             .AccessibleName = "Close",
             .AccessibleRole = AccessibleRole.PushButton
         }
-        AddHandler btnClose.Click, Sub() Me.DialogResult = DialogResult.Cancel
+        AddHandler btnClose.Click, AddressOf BtnClose_Click
 
         pnlButtons.Controls.AddRange({btnApply, btnClose})
         pnlBottom.Controls.Add(btnRoutes, 0, 0)
@@ -379,9 +382,19 @@ Public Class FormProviders
         Me.PerformLayout()
     End Sub
 
+    Private Sub BtnClose_Click(sender As Object, e As EventArgs)
+        If Me.Modal Then
+            Me.DialogResult = DialogResult.Cancel
+        Else
+            Me.Close()
+        End If
+    End Sub
+
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
-        UiState.ClampDialogToWorkingArea(Me)
+        If Not WindowManager.TryRestoreWindowLayout(Me, WindowManager.KindProviders) Then
+            UiState.ClampDialogToWorkingArea(Me)
+        End If
     End Sub
 
     ' The routes are written by their own dialog at once; the order here is applied only by Apply.
@@ -391,6 +404,7 @@ Public Class FormProviders
                 lblMsg.ForeColor = ThemeService.Palette.Accent
                 lblMsg.Text = dlg.ResultText
                 ResultText = dlg.ResultText
+                RaiseEvent ProvidersSaved(Me, dlg.ResultText)
             End If
         End Using
     End Sub
@@ -572,7 +586,12 @@ Public Class FormProviders
         If IsDisposed Then Return
         If res.Success Then
             ResultText = $"Provider order: {String.Join(" > ", ids)}. A running worker uses it from its next ticket."
-            Me.DialogResult = DialogResult.OK
+            RaiseEvent ProvidersSaved(Me, ResultText)
+            If Me.Modal Then
+                Me.DialogResult = DialogResult.OK
+            Else
+                Me.Close()
+            End If
         Else
             lblMsg.ForeColor = ThemeService.Palette.StatusDanger
             lblMsg.Text = res.Message
@@ -588,6 +607,8 @@ Public Class FormProviders
         If IsDisposed Then Return
         btnClearLimit.Enabled = True
         If res.Success Then
+            ResultText = $"Cleared usage limit hold for {row.Label}."
+            RaiseEvent ProvidersSaved(Me, ResultText)
             LoadProviders()
         Else
             lblMsg.ForeColor = ThemeService.Palette.StatusDanger

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>false</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>PQShell.Modern</RootNamespace>
+    <AssemblyName>PQShellModern</AssemblyName>
+    <StartupObject>PQShell.Modern.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Deterministic>true</Deterministic>
+    <!-- ABOUT-PAGE rule 2: About shows the version of this build, taken from the canon version file at the repository root. -->
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\..\..\..\CANON_VERSION').Trim())</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>PQShell</Product>
+    <Description>PQShell - portfolio queue control panel</Description>
+    <WarningsAsErrors>CS0108;CS0162;CS0164;CS0168;CS0219;CS0414;CS0649;CS1998</WarningsAsErrors>
+    <UiKitPackageFile>packages\uikit\Sza.UiKit.0.19.1.nupkg</UiKitPackageFile>
+    <UiKitPackageSha256>c4cc794b563d456d33ac960370c1bf34eded6b183b4f5d55715d64de7c61ae49</UiKitPackageSha256>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Sza.UiKit" Version="0.19.1" />
+  </ItemGroup>
+
+  <Target Name="VerifyUiKitPackageHash" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(UiKitPackageFile)')" Text="Vendored Sza.UiKit package is missing: $(UiKitPackageFile)" />
+    <GetFileHash Files="$(UiKitPackageFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualUiKitPackageSha256" />
+    </GetFileHash>
+    <Error Condition="!$([System.String]::Equals('$(ActualUiKitPackageSha256)', '$(UiKitPackageSha256)', System.StringComparison.OrdinalIgnoreCase))"
+           Text="SHA-256 mismatch for $(UiKitPackageFile): expected $(UiKitPackageSha256), actual $(ActualUiKitPackageSha256)." />
+  </Target>
+
+</Project>
