@@ -95,12 +95,22 @@ with the right `DisplayVersion`. Pre-check Defender yourself with
 ## Line endings - the gate and the repair
 
 winget-pkgs rejects LF or mixed endings with `Validation-Line-Endings-Error`. Repair, preserving UTF-8
-no-BOM and normalizing to CRLF:
+no-BOM and normalizing to CRLF (prefer FileDO MCP `list` when available; omit `--bom` because `--bom`
+writes UTF-8 with BOM):
 
 ```powershell
 $dir = '<dir>'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$files = if (Get-Command filedo -ErrorAction SilentlyContinue) {
+$hasFileDo = [bool](Get-Command filedo -ErrorAction SilentlyContinue)
+$canExactText = $false
+if ($hasFileDo) {
+  filedo can read-text --keep-eol --json *> $null
+  $canRead = ($LASTEXITCODE -eq 0)
+  filedo can write-text --encoding --json *> $null
+  $canWrite = ($LASTEXITCODE -eq 0)
+  $canExactText = $canRead -and $canWrite
+}
+$files = if ($hasFileDo) {
   $res = (filedo list $dir --name '*.yaml' --depth 1 --type file --json | ConvertFrom-Json)
   if ($LASTEXITCODE -ne 0) { throw "filedo list failed ($LASTEXITCODE): $dir" }
   $res.data.files | ForEach-Object { Join-Path $dir $_.path }
@@ -108,10 +118,18 @@ $files = if (Get-Command filedo -ErrorAction SilentlyContinue) {
   Get-ChildItem -LiteralPath $dir -Filter '*.yaml' -File | Select-Object -ExpandProperty FullName
 }
 foreach ($path in $files) {
-  # filedo read-text normalizes EOLs (FILEDO-1171) and write-text lacks raw-EOL/encoding flags (FILEDO-1158).
-  $c = [System.IO.File]::ReadAllText($path)
-  $n = [System.Text.RegularExpressions.Regex]::Replace($c, '\r\n|\n|\r', "`r`n")
-  [System.IO.File]::WriteAllText($path, $n, $utf8NoBom)
+  if ($canExactText) {
+    $rd = (filedo read-text $path --keep-eol --only text --json | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0) { throw "filedo read-text failed ($LASTEXITCODE): $path" }
+    $n = [System.Text.RegularExpressions.Regex]::Replace([string]$rd.data.text, '\r\n|\n|\r', "`r`n")
+    filedo write-text $path --text $n --encoding utf-8 --replace --json | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "filedo write-text failed ($LASTEXITCODE): $path" }
+  } else {
+    # Fallback when FileDO is absent or older than 2612242211 (--keep-eol / --encoding).
+    $c = [System.IO.File]::ReadAllText($path)
+    $n = [System.Text.RegularExpressions.Regex]::Replace($c, '\r\n|\n|\r', "`r`n")
+    [System.IO.File]::WriteAllText($path, $n, $utf8NoBom)
+  }
 }
 ```
 

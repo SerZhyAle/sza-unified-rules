@@ -30,7 +30,7 @@ try {
         $top = & git rev-parse --show-toplevel 2>$null
         $RepoRoot = if ($LASTEXITCODE -eq 0 -and $top) { $top.Trim() } else { (Get-Location).Path }
     }
-    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $RepoRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
 
     $tracked = @(& git -C $RepoRoot ls-files 2>$null)
     if ($LASTEXITCODE -ne 0) { throw "not a git repository: $RepoRoot" }

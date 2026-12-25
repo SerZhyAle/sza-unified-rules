@@ -569,7 +569,7 @@ function Get-DevMonitorSnapshot {
         [int]$ChatTail = 40
     )
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd('\', '/')
+    $RepoRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot).TrimEnd('\', '/')
 
     $timings = [ordered]@{}
     $measure = {

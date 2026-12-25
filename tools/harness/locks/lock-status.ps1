@@ -112,7 +112,7 @@ if ($Wait) {
             Write-Error $msg -ErrorAction Continue
             exit 2
         }
-        Start-Sleep -Seconds $PollSeconds
+        Wait-SzaFileDoDuration -Duration "${PollSeconds}s"
         try { $status = Get-AgentLockStatus -Name $Name }
         catch {
             Write-Error "lock-status: cannot read $Name.LOCK - $($_.Exception.Message)" -ErrorAction Continue

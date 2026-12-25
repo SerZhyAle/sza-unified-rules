@@ -123,7 +123,7 @@ try {
         Write-Error "consolidate-close: manifest not found at '$ManifestPath'" -ErrorAction Continue
         exit 2
     }
-    $ManifestPath = (Resolve-Path -LiteralPath $ManifestPath).Path
+    $ManifestPath = (Resolve-SzaFileDoRealPath -Path $ManifestPath)
 
     if (-not $CatalogRoot) {
         $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' }
@@ -132,13 +132,13 @@ try {
         Write-Error "consolidate-close: contracts catalog not found at '$CatalogRoot'" -ErrorAction Continue
         exit 2
     }
-    $CatalogRoot = (Resolve-Path -LiteralPath $CatalogRoot).Path
+    $CatalogRoot = (Resolve-SzaFileDoRealPath -Path $CatalogRoot)
 
     if (-not (Test-Path -LiteralPath $CheckContractsScript -PathType Leaf)) {
         Write-Error "consolidate-close: check-contracts script not found at '$CheckContractsScript'" -ErrorAction Continue
         exit 2
     }
-    $CheckContractsScript = (Resolve-Path -LiteralPath $CheckContractsScript).Path
+    $CheckContractsScript = (Resolve-SzaFileDoRealPath -Path $CheckContractsScript)
 
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
     $manifestText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $ManifestPath -PreserveEol } else { [IO.File]::ReadAllText($ManifestPath, $utf8NoBom) }
@@ -365,7 +365,7 @@ try {
         for ($attempt = 0; $attempt -lt 2; $attempt++) {
             & git -C $CatalogRoot add -A 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) {
-                if ($attempt -eq 0) { Start-Sleep -Seconds 2; continue }
+                if ($attempt -eq 0) { Wait-SzaFileDoDuration -Duration '2s'; continue }
                 Write-Error "consolidate-close: git add -A failed (exit $LASTEXITCODE)" -ErrorAction Continue
                 exit 1
             }
@@ -383,7 +383,7 @@ try {
             }
             $cmText = ($cmOut | ForEach-Object { "$_" }) -join "`n"
             if ($attempt -eq 0 -and $cmText -match 'index\.lock') {
-                Start-Sleep -Seconds 2
+                Wait-SzaFileDoDuration -Duration '2s'
                 continue
             }
             Write-Error "consolidate-close: closing catalog commit failed (exit $LASTEXITCODE): $cmText" -ErrorAction Continue

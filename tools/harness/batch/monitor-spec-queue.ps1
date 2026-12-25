@@ -382,7 +382,7 @@ if ($Watch) {
         $snapshot = Get-DevMonitorSnapshot -RepoRoot $RepoRoot -Tail $Tail
         Clear-Host
         Show-Snapshot -Snapshot $snapshot
-        Start-Sleep -Seconds $IntervalSeconds
+        Wait-SzaFileDoDuration -Duration "${IntervalSeconds}s"
     }
 }
 

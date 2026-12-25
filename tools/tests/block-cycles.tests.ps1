@@ -101,7 +101,7 @@ try {
         Set-Portfolio @{ ra = $root }
         $r = Invoke-Links $root @('-Sweep', '-DryRun')
         # S0003 ends a chain of three, S0009 has two direct dependents.
-        $want = 'block-links: ROOT ra:S0003 (Draft) holds 2;block-links: ROOT ra:S0009 (Draft) holds 2;block-links: ROOT nowhere:S0001 (unknown) holds 1'
+        $want = 'block-links: ROOT ra:S0003 (Draft) holds 2;block-links: ROOT ra:S0009 (Draft) holds 2;block-links: ROOT nowhere:S0001 (unknown) holds 1, 1 in other projects'
         Assert-That ($r.cycles.Count -eq 1 -and ($r.roots -join ';') -ceq $want) $r.output
     }
 

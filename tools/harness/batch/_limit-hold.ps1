@@ -609,6 +609,6 @@ function Wait-LimitHold {
         }
         $remaining = [Math]::Ceiling(($state.Until - [DateTimeOffset]::UtcNow).TotalSeconds)
         $sleep = [int][Math]::Max(1, [Math]::Min($SliceSeconds, $remaining))
-        Start-Sleep -Seconds $sleep
+        Wait-SzaFileDoDuration -Duration "${sleep}s"
     }
 }

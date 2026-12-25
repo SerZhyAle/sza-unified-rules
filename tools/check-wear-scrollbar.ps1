@@ -447,7 +447,7 @@ try {
         if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
             throw "RepoRoot not found: $RepoRoot"
         }
-        (Resolve-Path -LiteralPath $RepoRoot).Path
+        (Resolve-SzaFileDoRealPath -Path $RepoRoot)
     }
     else {
         (Get-Location).Path

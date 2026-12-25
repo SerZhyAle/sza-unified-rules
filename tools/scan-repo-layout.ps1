@@ -36,7 +36,7 @@ $secretsRoot = if ($env:SZA_SECRETS_ROOT) { $env:SZA_SECRETS_ROOT } else { Join-
 $targets = [System.Collections.Generic.List[object]]::new()
 
 if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
-    $resolved = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $resolved = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
     $targets.Add([pscustomobject]@{
         key  = (Split-Path -Leaf $resolved)
         path = $resolved

@@ -121,7 +121,8 @@ try {
             $counted = $true
         }
         catch {
-            # Fallback for files where filedo read-text refuses (e.g. >1 MiB single line, FILEDO-1171).
+            # Fallback where read-text refuses: binary, or a head over its default 1 MiB output cap, which
+            # Get-SzaFileDoTextLines does not raise (FILEDO-1171 itself is fixed: --max-bytes reads it).
             $lineCount = 0
         }
     }

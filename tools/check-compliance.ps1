@@ -1315,7 +1315,7 @@ try {
     # Offline disk inspection for legacy top-level directories, duplicate doc/spec trees, repo-local .secrets/,
     # non-canonical build output dirs, and un-grouped channel directories.
     if (Test-Enabled 'SZA-LAY08') {
-        $rootDirsExact = @(Get-ChildItem -LiteralPath $RepoRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.git' })
+        $rootDirsExact = @(Get-SzaFileDoChildDirectories -Path $RepoRoot -IncludeHidden | ForEach-Object { [IO.DirectoryInfo]::new($_) } | Where-Object { $_.Name -ne '.git' })
         $rootDirNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
         foreach ($rd in $rootDirsExact) { [void]$rootDirNames.Add($rd.Name) }
 
@@ -1340,7 +1340,7 @@ try {
         }
         $planPath = Join-RepoPath 'PLAN'
         if (Test-Path -LiteralPath $planPath -PathType Container) {
-            foreach ($pd in @(Get-ChildItem -LiteralPath $planPath -Directory -Force -ErrorAction SilentlyContinue)) {
+            foreach ($pd in @(Get-SzaFileDoChildDirectories -Path $planPath -IncludeHidden | ForEach-Object { [IO.DirectoryInfo]::new($_) })) {
                 if ($pd.Name -ceq 'archive' -or ($pd.Name -ieq 'done' -and $pd.Name -cne 'DONE')) {
                     Add-Finding -Id 'SZA-LAY08' -Severity 'warn' -Path "PLAN/$($pd.Name)/" `
                         -Message "non-canonical spec archive folder 'PLAN/$($pd.Name)/' (REPO-LAYOUT 0.13 rule 9)" `

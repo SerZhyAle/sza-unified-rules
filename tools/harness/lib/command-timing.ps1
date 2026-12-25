@@ -135,10 +135,9 @@ function Complete-SzaCommandTiming {
         # CANONR-0674: a status look by a runner or the dispatcher is marked so it does not drown the figures.
         if ($env:SZA_CMD_TIMING_ORIGIN) { $row.origin = [string]$env:SZA_CMD_TIMING_ORIGIN }
         $line = ($row | ConvertTo-Json -Compress -Depth 4) + "`n"
-        $utf8 = [Text.UTF8Encoding]::new($false)
         for ($attempt = 0; $attempt -lt 2; $attempt++) {
             try {
-                [IO.File]::AppendAllText($path, $line, $utf8)
+                Add-SzaFileDoText -Path $path -Content $line -NoBom
                 break
             } catch [IO.IOException] {
                 if ($attempt -eq 0) { Start-Sleep -Milliseconds 15 }

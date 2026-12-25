@@ -308,6 +308,7 @@ function New-AgentChatMessage {
             # validated parameter above - assigning a FileStream to it fails the ValidateSet.
             $fs = [System.IO.File]::Open($staging, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
             try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush() } finally { $fs.Close() }
+            # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
             Move-Item -LiteralPath $staging -Destination $target -ErrorAction Stop
             $final = $target
             break

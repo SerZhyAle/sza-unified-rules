@@ -192,7 +192,7 @@ function Request-PqResources {
     $resourceRepo = $RepoKey
     $resourceId = $TicketId
     $resourcePass = $PassId
-    $startedAt = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+    $startedAt = (Get-SzaFileDoProcessStart -ProcessId $PID).Utc.ToString('o')
     return (Invoke-PqStateLock {
             $stale = [Collections.Generic.List[string]]::new()
             $counts = [ordered]@{}

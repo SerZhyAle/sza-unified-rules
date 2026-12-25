@@ -21,7 +21,7 @@
     {"file":"SITE_CONFIGURATION.md","bytes":8324,"date":"2026-12-14","reason":"CANONR-0452: canonical site/ hosting via GitHub Pages workflow (REPO-LAYOUT 0.13)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"SUPPORT_AND_FEEDBACK.md","bytes":7726,"date":"2026-12-13","reason":"CANONR-0425: the daily report and the limits of an unattended console reader in §6"},
-    {"file":"TESTING_AND_QA.md","bytes":40267,"date":"2026-12-23","reason":"owner order 2026-12-23: a released emulator is shut down and a stage VM sleeps, to free the PC memory"},
+    {"file":"TESTING_AND_QA.md","bytes":40496,"date":"2026-12-25","reason":"CANONR-0874: the memory-back rule covers processes a session started, not only devices"},
     {"file":"UI_UX.md","bytes":21430,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"skills/adopt-canon/SKILL.md","bytes":24666,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},

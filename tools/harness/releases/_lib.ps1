@@ -297,7 +297,7 @@ function Add-RlEvents {
             try { $null = $fs.Seek(-1, [IO.SeekOrigin]::End); if ($fs.ReadByte() -ne 10) { $prefix = "`n" } } finally { $fs.Dispose() }
         }
         $text = $prefix + (($Events | ForEach-Object { ([pscustomobject]$_ | ConvertTo-Json -Compress -Depth 10) }) -join "`n") + "`n"
-        [IO.File]::AppendAllText($path, $text, $script:RlUtf8)
+        Add-SzaFileDoText -Path $path -Content $text -NoBom
     }
 }
 

@@ -305,12 +305,18 @@ Public NotInheritable Class FileDoCli
             End If
 
             Try
-                Dim run = RunRaw(exe, New String() {"commands", "--json"}, Nothing)
+                ' Prefer the compact command manifest; older FileDO builds refuse --compact with exit 10.
+                Dim probeArgs = New String() {"commands", "--compact", "--json"}
+                Dim run = RunRaw(exe, probeArgs, Nothing)
+                If run.ExitCode = 10 Then
+                    probeArgs = New String() {"commands", "--json"}
+                    run = RunRaw(exe, probeArgs, Nothing)
+                End If
                 Dim text = If(run.StdOut, "").Trim()
                 If run.ExitCode <> 0 OrElse text.Length = 0 Then
                     sw.Stop()
                     _fallbackReason = "probe-failed"
-                    WriteFrictionRecord("commands", New String() {"commands", "--json"}, run.ExitCode, $"friction on 'commands --json': exit={run.ExitCode}", text & run.StdErr)
+                    WriteFrictionRecord("commands", probeArgs, run.ExitCode, $"friction on 'commands --json': exit={run.ExitCode}", text & run.StdErr)
                     WriteStatRecord("probe", "commands", "fallback", sw.Elapsed.TotalMilliseconds, run.ExitCode, "probe-failed")
                     Return Nothing
                 End If
@@ -534,7 +540,15 @@ Public NotInheritable Class FileDoCli
             Dim cache = ResolveCli()
             If cache IsNot Nothing AndAlso cache.Ops.Contains("read-text") Then
                 way = "filedo"
+                Dim hasOnly = HasOption(cache, "read-text", "--only")
+                Dim hasKeepEol = HasOption(cache, "read-text", "--keep-eol")
+                Dim useKeepEol = hasKeepEol AndAlso hasOnly
                 Dim args As New List(Of String) From {"read-text", full}
+                If hasOnly Then
+                    args.Add("--only")
+                    args.Add("text")
+                End If
+                If useKeepEol Then args.Add("--keep-eol")
                 Try
                     Dim len = New FileInfo(full).Length
                     If len > 1048576L AndAlso len < (CLng(Integer.MaxValue) - 4096L) Then
@@ -564,14 +578,29 @@ Public NotInheritable Class FileDoCli
                            Not dataEl.TryGetProperty("text", Nothing) Then
                             Throw New IOException($"filedo read-text failed for '{filePath}' (exit {res.ExitCode}): {res.Friction}")
                         End If
-                        Dim rebuilt = ""
-                        Dim rebuildReason = ""
-                        If TryRebuildExactText(dataEl, rebuilt, rebuildReason) Then
-                            Return rebuilt
+                        If useKeepEol Then
+                            Dim encName = ""
+                            Dim encEl As JsonElement
+                            If dataEl.TryGetProperty("encoding", encEl) AndAlso encEl.ValueKind = JsonValueKind.Object Then
+                                encName = GetStrProp(encEl, "name").ToLowerInvariant()
+                            End If
+                            Dim hasBroken = GetBoolProp(dataEl, "hasBroken")
+                            If Not hasBroken AndAlso (encName.Length = 0 OrElse encName = "utf-8" OrElse encName = "ascii") Then
+                                Return GetStrProp(dataEl, "text")
+                            End If
+                            way = "fallback"
+                            reason = If(hasBroken, "utf8-broken", "encoding-fallback")
+                            exitCode = 0
+                        Else
+                            Dim rebuilt = ""
+                            Dim rebuildReason = ""
+                            If TryRebuildExactText(dataEl, rebuilt, rebuildReason) Then
+                                Return rebuilt
+                            End If
+                            way = "fallback"
+                            reason = rebuildReason
+                            exitCode = 0
                         End If
-                        way = "fallback"
-                        reason = rebuildReason
-                        exitCode = 0
                     End If
                 End Using
             Else
@@ -779,33 +808,36 @@ Public NotInheritable Class FileDoCli
         Dim exitCode = 0
         Dim reason = ""
         Try
-            If Not IsServiceRunning() Then
+            Dim cache = ResolveCli()
+            Dim canWalk = cache IsNot Nothing AndAlso HasOption(cache, "list", "--exclude-hidden") AndAlso HasOption(cache, "list", "--links")
+            If cache Is Nothing OrElse Not cache.Ops.Contains("list") Then
+                reason = GetFallbackReason("op-missing")
+            ElseIf Not canWalk AndAlso Not IsServiceRunning() Then
                 reason = "no-service"
+            ElseIf Not HasOption(cache, "list", "--items-from") Then
+                sw.Stop()
+                For Each item In items
+                    output(item.Key & "|" & item.Value) = ListChildFiles(item.Key, item.Value)
+                Next
+                Return output
             Else
-                Dim cache = ResolveCli()
-                If cache Is Nothing OrElse Not cache.Ops.Contains("list") Then
-                    reason = GetFallbackReason("op-missing")
-                ElseIf Not HasOption(cache, "list", "--items-from") Then
-                    sw.Stop()
-                    For Each item In items
-                        output(item.Key & "|" & item.Value) = ListChildFiles(item.Key, item.Value)
-                    Next
-                    Return output
-                Else
-                    Dim listFile = ""
-                    Try
-                        listFile = Path.GetTempFileName()
-                        File.WriteAllLines(listFile, uniqueDirs, Utf8NoBom)
-                        Dim args As New List(Of String) From {"list", "--items-from", listFile, "--depth", "1"}
-                        If Not seenPatterns.Contains("*") Then
-                            For Each pat In uniquePatterns
-                                args.Add("--name")
-                                args.Add(pat)
-                            Next
-                        End If
-                        args.Add("--type")
-                        args.Add("file")
-                        Dim res = InvokeJson(cache, "list", args, New Integer() {0, 11})
+                Dim listFile = ""
+                Try
+                    listFile = Path.GetTempFileName()
+                    File.WriteAllLines(listFile, uniqueDirs, Utf8NoBom)
+                    Dim args As New List(Of String) From {"list", "--items-from", listFile, "--depth", "1"}
+                    If String.Equals(Environment.GetEnvironmentVariable("FILEDO_CLI_NO_SERVICE"), "1", StringComparison.Ordinal) AndAlso HasOption(cache, "list", "--full-walk") Then
+                        args.Add("--full-walk")
+                    End If
+                    If Not seenPatterns.Contains("*") Then
+                        For Each pat In uniquePatterns
+                            args.Add("--name")
+                            args.Add(pat)
+                        Next
+                    End If
+                    args.Add("--type")
+                    args.Add("file")
+                    Dim res = InvokeJson(cache, "list", args, New Integer() {0, 11})
                         exitCode = res.ExitCode
                         Using doc = res.Json
                             Dim dataEl As JsonElement
@@ -901,7 +933,6 @@ Public NotInheritable Class FileDoCli
                             End Try
                         End If
                     End Try
-                End If
             End If
 
             way = "fallback"
@@ -921,7 +952,8 @@ Public NotInheritable Class FileDoCli
         End Try
     End Function
 
-    ' Mirrors Directory.GetFiles(dirPath, filter) including hidden files, gated on filedoserv (FILEDO-1094/FILEDO-1108).
+    ' Mirrors Directory.GetFiles(dirPath, filter) including hidden files.
+    ' Newer builds advertising --exclude-hidden/--links walk directly without needing filedoserv.
     Public Shared Function ListChildFiles(dirPath As String, Optional filter As String = "*") As String()
         Dim full = Path.GetFullPath(dirPath)
         If Not Directory.Exists(full) Then Return Array.Empty(Of String)()
@@ -931,60 +963,62 @@ Public NotInheritable Class FileDoCli
         Dim exitCode = 0
         Dim reason = ""
         Try
-            If Not IsServiceRunning() Then
+            Dim cache = ResolveCli()
+            Dim canWalk = cache IsNot Nothing AndAlso HasOption(cache, "list", "--exclude-hidden") AndAlso HasOption(cache, "list", "--links")
+            If cache Is Nothing OrElse Not cache.Ops.Contains("list") Then
+                reason = GetFallbackReason("op-missing")
+            ElseIf Not canWalk AndAlso Not IsServiceRunning() Then
                 reason = "no-service"
             Else
-                Dim cache = ResolveCli()
-                If cache Is Nothing OrElse Not cache.Ops.Contains("list") Then
-                    reason = GetFallbackReason("op-missing")
-                Else
-                    Try
-                        Dim args As New List(Of String) From {"list", full, "--depth", "1"}
-                        If pattern <> "*" Then
-                            args.Add("--name")
-                            args.Add(pattern)
+                Try
+                    Dim args As New List(Of String) From {"list", full, "--depth", "1"}
+                    If String.Equals(Environment.GetEnvironmentVariable("FILEDO_CLI_NO_SERVICE"), "1", StringComparison.Ordinal) AndAlso HasOption(cache, "list", "--full-walk") Then
+                        args.Add("--full-walk")
+                    End If
+                    If pattern <> "*" Then
+                        args.Add("--name")
+                        args.Add(pattern)
+                    End If
+                    args.Add("--type")
+                    args.Add("file")
+                    Dim res = InvokeJson(cache, "list", args, New Integer() {0, 11})
+                    exitCode = res.ExitCode
+                    Using doc = res.Json
+                        If res.ExitCode = 11 Then
+                            way = "filedo"
+                            Return Array.Empty(Of String)()
                         End If
-                        args.Add("--type")
-                        args.Add("file")
-                        Dim res = InvokeJson(cache, "list", args, New Integer() {0, 11})
-                        exitCode = res.ExitCode
-                        Using doc = res.Json
-                            If res.ExitCode = 11 Then
-                                way = "filedo"
-                                Return Array.Empty(Of String)()
+                        Dim dataEl As JsonElement
+                        Dim numbersEl As JsonElement
+                        Dim okPayload = res.Ok AndAlso res.ExitCode = 0 AndAlso doc IsNot Nothing AndAlso
+                                        doc.RootElement.ValueKind = JsonValueKind.Object AndAlso
+                                        doc.RootElement.TryGetProperty("data", dataEl) AndAlso
+                                        dataEl.ValueKind = JsonValueKind.Object AndAlso
+                                        Not GetBoolProp(dataEl, "truncated") AndAlso
+                                        Not GetBoolProp(dataEl, "incomplete")
+                        Dim unreadable = 0
+                        If okPayload AndAlso doc.RootElement.TryGetProperty("numbers", numbersEl) AndAlso numbersEl.ValueKind = JsonValueKind.Object Then
+                            unreadable = GetIntProp(numbersEl, "unreadableEntries")
+                        End If
+                        If okPayload AndAlso unreadable = 0 Then
+                            way = "filedo"
+                            Dim found As New List(Of String)()
+                            Dim filesEl As JsonElement
+                            If dataEl.TryGetProperty("files", filesEl) AndAlso filesEl.ValueKind = JsonValueKind.Array Then
+                                For Each entry In filesEl.EnumerateArray()
+                                    Dim rel = GetStrProp(entry, "path")
+                                    If rel.Length = 0 Then Continue For
+                                    found.Add(Path.GetFullPath(Path.Combine(full, rel)))
+                                Next
                             End If
-                            Dim dataEl As JsonElement
-                            Dim numbersEl As JsonElement
-                            Dim okPayload = res.Ok AndAlso res.ExitCode = 0 AndAlso doc IsNot Nothing AndAlso
-                                            doc.RootElement.ValueKind = JsonValueKind.Object AndAlso
-                                            doc.RootElement.TryGetProperty("data", dataEl) AndAlso
-                                            dataEl.ValueKind = JsonValueKind.Object AndAlso
-                                            Not GetBoolProp(dataEl, "truncated") AndAlso
-                                            Not GetBoolProp(dataEl, "incomplete")
-                            Dim unreadable = 0
-                            If okPayload AndAlso doc.RootElement.TryGetProperty("numbers", numbersEl) AndAlso numbersEl.ValueKind = JsonValueKind.Object Then
-                                unreadable = GetIntProp(numbersEl, "unreadableEntries")
-                            End If
-                            If okPayload AndAlso unreadable = 0 Then
-                                way = "filedo"
-                                Dim found As New List(Of String)()
-                                Dim filesEl As JsonElement
-                                If dataEl.TryGetProperty("files", filesEl) AndAlso filesEl.ValueKind = JsonValueKind.Array Then
-                                    For Each entry In filesEl.EnumerateArray()
-                                        Dim rel = GetStrProp(entry, "path")
-                                        If rel.Length = 0 Then Continue For
-                                        found.Add(Path.GetFullPath(Path.Combine(full, rel)))
-                                    Next
-                                End If
-                                Return found.ToArray()
-                            End If
-                            reason = If(res.Ok, "partial-result", "filedo-failed")
-                        End Using
-                    Catch ex As Exception
-                        reason = "error"
-                        Debug.WriteLine($"[filedo-cli] list of '{dirPath}' fell back to native: {ex.Message}")
-                    End Try
-                End If
+                            Return found.ToArray()
+                        End If
+                        reason = If(res.Ok, "partial-result", "filedo-failed")
+                    End Using
+                Catch ex As Exception
+                    reason = "error"
+                    Debug.WriteLine($"[filedo-cli] list of '{dirPath}' fell back to native: {ex.Message}")
+                End Try
             End If
 
             way = "fallback"

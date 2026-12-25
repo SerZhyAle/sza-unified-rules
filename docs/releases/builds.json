@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1225.1",
-      "builtAt": "2026-12-25T00:45:12+01:00",
-      "note": "CANONR-0844, CANONR-0845, CANONR-0850, CANONR-0856, CANONR-0859, CANONR-0860, CANONR-0861, CANONR-0862, CANONR-0863, CANONR-0864, CANONR-0866, CANONR-0867: Own-programs guard requires FileDO for copy and edits"
+      "version": "2026.1225.2",
+      "builtAt": "2026-12-25T01:44:36+01:00",
+      "note": "CANONR-0869, CANONR-0870, CANONR-0871, CANONR-0872, CANONR-0873, CANONR-0874: Report held blockers and the release funnel"
     }
   ]
 }

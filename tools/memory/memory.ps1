@@ -352,7 +352,7 @@ switch ($Command) {
     'check' {
         if (-not $Path) { throw 'check needs -Path' }
         foreach ($p in $Path) {
-            $file = (Resolve-Path -LiteralPath $p).Path
+            $file = (Resolve-SzaFileDoRealPath -Path $p)
             $why = if (-not (Test-UnderMemoryRoot $file)) { Find-WiderMatch $file }
             if ($why) { $why; $exitCode = 1 } else { "ok $file" }
         }
@@ -374,18 +374,18 @@ switch ($Command) {
     'promote' {
         if (-not $Path -or -not $Scope) { throw 'promote needs -Path and -Scope' }
         $targetDir = Resolve-TargetDir $Scope
-        $first = (Resolve-Path -LiteralPath $Path[0]).Path
+        $first = (Resolve-SzaFileDoRealPath -Path $Path[0])
         $slug = if ($Name) { $Name } else { [IO.Path]::GetFileNameWithoutExtension($first) }
         $target = Join-Path $targetDir "$slug.md"
         $toRetire = New-Object System.Collections.Generic.List[string]
         $touched = @{}
         if (Test-Path -LiteralPath $target) {
-            foreach ($p in $Path) { $toRetire.Add((Resolve-Path -LiteralPath $p).Path) }
+            foreach ($p in $Path) { $toRetire.Add((Resolve-SzaFileDoRealPath -Path $p)) }
         } else {
             Move-SzaFileDoItem -Source $first -Destination $target -Permanent
             $touched[(Split-Path $first -Parent)] = $true
             "moved   $first -> $target"
-            foreach ($p in ($Path | Select-Object -Skip 1)) { $toRetire.Add((Resolve-Path -LiteralPath $p).Path) }
+            foreach ($p in ($Path | Select-Object -Skip 1)) { $toRetire.Add((Resolve-SzaFileDoRealPath -Path $p)) }
         }
         foreach ($src in $toRetire) {
             if ($src -eq $target) { continue }

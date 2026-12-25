@@ -295,15 +295,11 @@ function Invoke-PqStateLock([scriptblock]$Body) {
 
 function Test-PqProcessAlive([int]$ProcessId, $StartedAt) {
     if ($ProcessId -le 0) { return $false }
-    $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if ($null -eq $p) { return $false }
-    if (-not $StartedAt) { return $true }
-    $started = $null
-    try { $started = $p.StartTime } catch { $started = $null }
-    if ($null -ne $started) { return ($started.ToUniversalTime().ToString('o') -ceq $StartedAt) }
     try {
-        $pRec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId)
+        $pRec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId -Details)
         if ($pRec.Count -eq 0) { return $false }
+        if (-not $StartedAt) { return $true }
+        if ($pRec[0].ExactStartTime) { return ($pRec[0].StartedAtUtc.ToString('o') -ceq $StartedAt) }
         if ($null -ne $pRec[0].StartedAtUtc) {
             $expectedUtc = [DateTimeOffset]::Parse([string]$StartedAt, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
             return ([Math]::Abs(($pRec[0].StartedAtUtc - $expectedUtc).TotalSeconds) -lt 2)
@@ -653,7 +649,7 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
         $now = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         $obj = [ordered]@{
             pid = $PID
-            startedAt = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+            startedAt = (Get-SzaFileDoProcessStart -ProcessId $PID).Utc.ToString('o')
             repository = $Repo
             ticket = $Ticket
             title = $Title
@@ -844,7 +840,7 @@ function Lock-PqRepo([string]$RepoKey) {
         if (Test-PqStateOwner (Read-PqState $lf)) { return $null }
         $obj = [ordered]@{
             pid = $PID
-            startedAt = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+            startedAt = (Get-SzaFileDoProcessStart -ProcessId $PID).Utc.ToString('o')
             since = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         }
         $tmp = "$lf.$PID.tmp"
@@ -859,15 +855,15 @@ function Set-PqRepoLockPass([string]$LockFile, [int]$PassPid) {
     Invoke-PqStateLock {
         $state = Read-PqState $LockFile
         if ($null -eq $state -or (Get-PqValue $state 'pid' 0) -ne $PID) { return }
-        $p = Get-Process -Id $PassPid -ErrorAction SilentlyContinue
-        # A protected process (a reused PID) exposes no StartTime.
-        if ($null -eq $p -or $null -eq $p.StartTime) { return }
+        $p = Get-SzaFileDoProcessStart -ProcessId $PassPid
+        # A protected process (a reused PID) exposes no start time.
+        if ($null -eq $p -or $null -eq $p.Utc) { return }
         $obj = [ordered]@{
             pid = $state.pid
             startedAt = $state.startedAt
             since = $state.since
             passPid = $PassPid
-            passStartedAt = $p.StartTime.ToUniversalTime().ToString('o')
+            passStartedAt = $p.Utc.ToString('o')
         }
         $tmp = "$LockFile.$PID.tmp"
         [IO.File]::WriteAllText($tmp, (($obj | ConvertTo-Json -Compress)), [Text.Encoding]::UTF8)
@@ -952,7 +948,7 @@ function Invoke-PqPassChild {
     )
     # A registry record may spell the drive letter in lower case; the agent CLI would then see an untrusted workspace.
     $RepoPath = ConvertTo-PqFullPath $RepoPath
-    $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+    $pwsh = Find-SzaFileDoProgram -Name pwsh
     $psi = [Diagnostics.ProcessStartInfo]::new($pwsh)
     $passArgs = @('-NoProfile', '-File', $Script, '-RepoRoot', $RepoPath, '-Ids', $TicketId, '-MaxTickets', '1', '-Instance', $Instance)
     $AgentArgs = @(@($AgentArgs) | Where-Object { $null -ne $_ })
@@ -1837,7 +1833,7 @@ function Invoke-PqSupervised {
         if ($code -ne (Get-PqRestartExitCode)) { return $code }
         $restarted = $true
         Write-Host 'pq code changed - the worker starts again with the new code'
-        if ($ThrottleSeconds -gt 0 -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Seconds $ThrottleSeconds }
+        if ($ThrottleSeconds -gt 0 -and $sw.Elapsed.TotalSeconds -lt 20) { Wait-SzaFileDoDuration -Duration "${ThrottleSeconds}s" }
     }
 }
 
@@ -2296,7 +2292,7 @@ function Start-PqLoop {
                         Write-Host 'paused - pq resume continues'
                         $paused = $true
                     }
-                    Start-Sleep -Seconds 1
+                    Wait-SzaFileDoDuration -Duration '1s'
                     continue
                 }
                 if ($paused) {
@@ -2980,7 +2976,7 @@ function Start-PqLoop {
                         $noAgentSaid = $noAgentKey
                     }
                     if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                    for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Start-Sleep -Seconds 1 }
+                    for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' }
                     try { Update-PqWorkerSeen -Slot $slot } catch { }
                     continue
                 }
@@ -3521,7 +3517,7 @@ function Start-PqLoop {
                     })
                     Write-Host "provider error on $agentName (streak $pStreak) - sleeping ${pSleep}s before retrying ticket" -ForegroundColor DarkYellow
                     if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                    Start-Sleep -Seconds $pSleep
+                    Wait-SzaFileDoDuration -Duration "${pSleep}s"
                 } else {
                     if ($script:PqProviderStreaks.ContainsKey($agentName)) { $script:PqProviderStreaks[$agentName] = 0 }
                 }
@@ -3604,7 +3600,7 @@ function Start-PqLoop {
                 Write-Host "turn failed: $errText$dropPart - the loop goes on in $retryIn s"
                 $waiting = $false
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                for ($w = 0; $w -lt $retryIn -and -not [IO.File]::Exists($stopPath); $w++) { Start-Sleep -Seconds 1 }
+                for ($w = 0; $w -lt $retryIn -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' }
             }
         }
         # A named start exits 0 only when its pass ran; any other ending (a reason above, STOP, the end time) is 3.

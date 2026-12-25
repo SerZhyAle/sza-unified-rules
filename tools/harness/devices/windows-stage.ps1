@@ -143,6 +143,8 @@ $sshOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAl
 $bootSeconds = 240
 
 # ---- guest scripts: Windows PowerShell 5.1 compatible, copied to the stage and run by path ----
+# Native on purpose: the guest has no FileDO, so these strings keep Get-Process, taskkill, ZipFile, Move-Item and
+# Start-Sleep.
 
 # Prefixed to the driver and the check: what the desktop really is, whoever is looking at it.
 $desktopScript = @'
@@ -635,7 +637,7 @@ function Wait-Stage($Stage, [string]$OldBoot) {
             if ($probe.session -gt 0 -and (Get-SessionState $probe) -notin 'locked', 'disconnected') { return $probe }
         }
         if ((Get-Date) -ge $deadline) { return $last }
-        Start-Sleep -Seconds 5
+        Wait-SzaFileDoDuration -Duration '5s'
     }
 }
 
@@ -674,10 +676,9 @@ function Start-Stage($Stage) {
 
 # Zips the push items with their path under $BaseDir; returns the relative roots the stage clears before unpacking.
 function New-StagePushZip([string]$ZipPath, [string]$BaseDir, [string[]]$Items) {
-    $zip = [IO.Compression.ZipFile]::Open($ZipPath, [IO.Compression.ZipArchiveMode]::Create)
-    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Entry name -> source; [ordered] compares names without case, the first source of a name wins.
+    $entries = [ordered]@{}
     $roots = [Collections.Generic.List[string]]::new()
-    try {
         foreach ($item in $Items) {
             $source = [IO.Path]::GetFullPath($item, $BaseDir)
             if (-not (Test-Path -LiteralPath $source)) { Stop-Stage 2 "push: not found: $item" }
@@ -690,11 +691,10 @@ function New-StagePushZip([string]$ZipPath, [string]$BaseDir, [string[]]$Items) 
             foreach ($file in $files) {
                 $name = if ($isFile) { $relative } else { Join-Path $relative ([IO.Path]::GetRelativePath($source, $file)) }
                 $name = $name.Replace('\', '/')
-                if ($seen.Add($name)) { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file, $name) }
+                if (-not $entries.Contains($name)) { $entries[$name] = $file }
             }
         }
-    }
-    finally { $zip.Dispose() }
+    New-SzaFileDoZipFromMap -Destination $ZipPath -Entries $entries
     return $roots.ToArray()
 }
 

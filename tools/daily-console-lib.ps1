@@ -286,10 +286,10 @@ function Invoke-DcModel {
     # One headless run: the prompt goes in on stdin, the CLI's JSON result comes back on stdout. A run over the limit is
     # ended with its children.
     param([Parameter(Mandatory)][string] $Prompt, [Parameter(Mandatory)][AllowEmptyString()][string[]] $Arguments, [int] $TimeoutSec = 900)
-    $cli = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cli = Find-SzaFileDoProgram -Name claude
     if ($null -eq $cli) { return [pscustomobject]@{ exitCode = -1; stdout = ''; stderr = 'the claude CLI is not on PATH' } }
     $utf8 = [Text.UTF8Encoding]::new($false)
-    $psi = [Diagnostics.ProcessStartInfo]::new($cli.Source)
+    $psi = [Diagnostics.ProcessStartInfo]::new($cli)
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardInputEncoding = $utf8; $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8

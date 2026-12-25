@@ -1234,10 +1234,17 @@ function Invoke-PqStatus {
     # What waits for the owner, across every registered ledger (S0025): the counts pq inbox reports in full.
     $waiting = [ordered]@{ questions = 0; tests = 0; outside = 0; chain = 0; unbuilt = 0 }
     $closedUnbuilt = [ordered]@{}
+    # The blockers no robot will take (CANONR-0869): what waits behind them waits for the owner.
+    $heldBlockers = @()
     if ($null -ne $reg) {
         try {
             $waitRows = Get-PqInboxRows $reg -WaitingOnly
             $waiting = Get-PqInboxCounts -Rows $waitRows.rows
+            try {
+                $qpHeld = Get-PqQueuePath $reg
+                $queueHeldRows = @(if ([IO.File]::Exists($qpHeld)) { (Read-PqQueueFile -Path $qpHeld).held })
+                $heldBlockers = @(Get-PqHeldBlockers -Registry $reg -Rows $waitRows.rows -QueueHeld $queueHeldRows)
+            } catch { }
             # CANONR-0392: repositories with 10 or more Implemented tickets since their last build, from the same rows.
             try { $closedUnbuilt = Get-PqUnbuiltBacklog -Registry $reg -Rows $waitRows.rows -Skipped $waitRows.skipped } catch { }
         } catch { }
@@ -1349,6 +1356,7 @@ function Invoke-PqStatus {
             next = $nextCandidate
             nextRanked = [bool]$Next
             waiting = $waiting
+            heldBlockers = @($heldBlockers)
             inboxSpool = $(if ($null -ne $spool) { $spool } else { @{ present = $false; waiting = 0; processing = 0; stale = 0; duplicates = @() } })
             inboxDrain = $(if ($null -ne $drain) { $drain } else { @{ present = $false; new = 0; filedWaiting = 0; oldestAge = 'none' } })
             lastBuilds = @($lastBuilds)
@@ -1468,6 +1476,10 @@ function Invoke-PqStatus {
     $inboxFragment = if ($drain -and $drain.present -and ($spoolIsCallers -or $portfolioIsMachinesOwn)) {
         "; phone inbox: $($drain.new) new, $($drain.filedWaiting) filed waiting, oldest $($drain.oldestAge)"
     } else { '' }
+    if ($heldBlockers.Count -gt 0) {
+        'Held blockers (no robot takes them):'
+        foreach ($h in $heldBlockers) { "  $(Format-BlockHeld $h)" }
+    }
     $qApprovals = if ($waiting.Contains('approvals')) { [int]$waiting.approvals } else { 0 }
     $qPart = if ($qApprovals -gt 0) {
         $aw = if ($qApprovals -eq 1) { 'pending approval' } else { 'pending approvals' }
@@ -1500,13 +1512,19 @@ function Invoke-PqInbox {
                 if ($r.held) { $parts += 'held' }
                 if ($r.note) { $parts += (ConvertTo-PqCut $r.note 40) }
                 if ($parts.Count -eq 0) { $parts += $(if ($r.status) { $r.status } else { $r.state }) }
-                '  {0} ({1}) frees {2}' -f $r.pair, ($parts -join ', '), $r.freesCount
+                $otherPart = if ($r.otherProjects -gt 0) { ", $($r.otherProjects) in other projects" } else { '' }
+                '  {0} ({1}) frees {2}{3}' -f $r.pair, ($parts -join ', '), $r.freesCount, $otherPart
             }
         }
         foreach ($t in @($k.tickets)) {
             $note = if ($t.note) { '  ' + (ConvertTo-PqCut $t.note 100) } else { '' }
             '  {0}:{1}  p{2}  age {3}{4}' -f $t.repo, $t.id, $t.priority, $t.age, $note
         }
+    }
+    $hb = @($inbox['heldBlockers'])
+    if ($hb.Count -gt 0) {
+        '{0,-10} {1,4}  clear: lift the hold or enable the project (pq release <key>[:<id>]), or drop the Blocker: line' -f 'held', $hb.Count
+        foreach ($h in $hb) { "  $(Format-BlockHeld $h)" }
     }
     $st = $inbox['stalled']
     '{0,-10} {1,4}  oldest {2,-6}  clear: {3}' -f 'stalled', $st['count'], $st['oldestAge'], $st['clear']

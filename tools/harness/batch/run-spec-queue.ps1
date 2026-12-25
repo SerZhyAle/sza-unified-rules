@@ -297,6 +297,7 @@ if (-not (Test-SzaFunction Set-SzaFileDoText)) {
 . (Join-Path $PSScriptRoot '_limit-hold.ps1')
 . (Join-Path $PSScriptRoot '_pass-usage.ps1')
 . (Join-Path $PSScriptRoot '_pass-bookkeeping.ps1')
+. (Join-Path $PSScriptRoot '_pass-processes.ps1')
 . (Join-Path $PSScriptRoot '..\portfolio\lib\safety-net.ps1')
 . (Join-Path $PSScriptRoot '_context-handoff.ps1')
 . (Join-Path $PSScriptRoot '_idle-stall.ps1')
@@ -610,7 +611,12 @@ function Stop-ProcessTree {
     param([int] $ProcessId)
     # taskkill /T reaches the node and gradle children the CLI spawns; Stop-Process alone leaves them
     # holding BUILD.LOCK, which would stall every later ticket in the run.
-    & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
+    # A refusal (exit 12: protected or another user's process) is never bypassed with taskkill.
+    $stop = $null
+    try { $stop = Stop-SzaFileDoProcess -ProcessId $ProcessId -Tree -Force } catch { $stop = $null }
+    if ($null -eq $stop -or (-not $stop.Ok -and -not $stop.Refused)) {
+        & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
+    }
 }
 
 function Get-TicketRecord {
@@ -687,7 +693,7 @@ function Get-ActiveQueueChildren {
         if ($proc) {
             if ($data.startTicks) {
                 try {
-                    $alive = ($proc.StartTime.Ticks -eq [int64]$data.startTicks)
+                    $alive = ((Get-SzaFileDoProcessStart -ProcessId ([int]$data.pid)).LocalTicks -eq [int64]$data.startTicks)
                 } catch {
                     $alive = $false
                 }
@@ -1678,7 +1684,7 @@ if ($DryRun) {
 if ($StartDelaySeconds -gt 0) {
     $jitter = Get-Random -Minimum 0 -Maximum ($StartDelaySeconds + 1)
     Write-Host ("run-spec-queue: staggering {0}s before the first ranking." -f $jitter) -ForegroundColor DarkGray
-    Start-Sleep -Seconds $jitter
+    Wait-SzaFileDoDuration -Duration "${jitter}s"
 }
 
 # Reset the shared skip-cache so this run's first ranking answers every ticket for itself instead of
@@ -1880,6 +1886,7 @@ while ($true) {
     $pass = $null
     $identitySessionId = ''
     $proc = $null
+    $passJob = $null
     $canRelease = $true
     $exitCode = $null
     $outcome = 'ok'
@@ -2166,7 +2173,15 @@ while ($true) {
            their final message garbled, and .NET decodes a redirected stream with that same code page. Set just before the
            launch. A process without a console refuses the setting. #>
         try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
+        # CANONR-0874: the job is made before the launch and takes the child at once, so everything the child
+        # starts is a member - capped, and swept when the pass ends.
+        try { $passJob = New-SzaPassJob }
+        catch { Write-Host ("  processes      : no job for this pass ({0}); nothing is capped or swept" -f $_.Exception.Message) -ForegroundColor Yellow }
         $proc = [System.Diagnostics.Process]::Start($psi)
+        if ($passJob) {
+            try { Add-SzaPassJobProcess -Job $passJob -Process $proc }
+            catch { Write-Host ("  processes      : the child did not enter the pass job ({0}); nothing is capped or swept" -f $_.Exception.Message) -ForegroundColor Yellow }
+        }
         <# The pass runs below normal priority, so its builds and tests never take the desk from the owner's own work.
            A process created by a BelowNormal one inherits that class, so the CLI's tools, Gradle and test runners follow.
            Most of a pass waits on the model, so the pass loses next to nothing. SZA_PASS_PRIORITY (process, then user)
@@ -2658,6 +2673,9 @@ while ($true) {
                 Write-Warning "run-spec-queue: could not stop child $($proc.Id): $($_.Exception.Message)"
             }
         }
+        # CANONR-0874: before the ticket lease goes, stop what the pass left running. A child that could not be
+        # stopped keeps its job, which takes it down when this runner exits.
+        if ($canRelease -and $passJob) { Complete-SzaPassJob -Job $passJob -Ticket $id }
         if ($canRelease -and $proc -and (Test-Path -LiteralPath $activeChildFile)) {
             Remove-SzaFileDoItem -Path $activeChildFile -Permanent -NoUndo -IgnoreErrors
         }
@@ -2868,7 +2886,7 @@ while ($true) {
         $sleepSec = [Math]::Min(600, 120 * $providerStreak)
         Write-Host ("  {0} hit provider outage ({1}) - ticket not dropped, sleeping {2}s before retry (streak {3})." -f `
             $id, $(if ($providerErrorSignal) { $providerErrorSignal.Error } else { 'transient API error' }), $sleepSec, $providerStreak) -ForegroundColor DarkYellow
-        Start-Sleep -Seconds $sleepSec
+        Wait-SzaFileDoDuration -Duration "${sleepSec}s"
     } elseif ($relaunch) {
         $relaunchId = $id
     } else {

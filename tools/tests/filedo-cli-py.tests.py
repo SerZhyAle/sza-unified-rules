@@ -1,10 +1,14 @@
-"""Tests for tools/lib/filedo_cli.py statistics rows (CANONR-0807).
+"""Tests for tools/lib/filedo_cli.py statistics rows, probe, and Wave 2 wrappers (CANONR-0807, CANONR-0870).
 
-Cases: an unavailable FileDO and an exec error both write an untimed (ms=null)
-fallback row. Touches only a temporary directory.
+Cases: untimed fallback rows, compact manifest probe with exit-10 fallback, and both FileDO
+and fallback/older-manifest paths for read_text (--keep-eol --only text), read_bytes (--base64),
+exists, wait_for (--for), and list_files/list_dirs (--exclude-hidden / direct walk).
+Touches only a temporary directory.
 """
 
 from __future__ import annotations
+
+import base64
 
 import io
 import json
@@ -87,6 +91,148 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNone(cli)
         self.assertEqual(len(calls), 1)
         self.assertIn("exit=1", err)
+
+
+class Wave2WrapperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {"FILEDO_CLI_STATS_LOG": "0", "FILEDO_CLI_FRICTION_LOG": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("FILEDO_CLI_DISABLE", None)
+        os.environ.pop("FILEDO_CLI_NO_SERVICE", None)
+        filedo_cli.reset_cache()
+        self.addCleanup(filedo_cli.reset_cache)
+
+    def _cli(self, ops_opts: dict[str, set[str]]) -> dict:
+        return {
+            "exe": "filedo",
+            "ops": set(ops_opts.keys()),
+            "no_hist_ops": set(),
+            "options": ops_opts,
+        }
+
+    def test_read_text_keep_eol_newer_vs_older(self) -> None:
+        f = self.dir / "mix.txt"
+        f.write_bytes(b"a\r\nb\nc\r\n")
+        newer = self._cli({"read-text": {"--only", "--keep-eol"}})
+        with mock.patch.object(filedo_cli, "resolve", return_value=newer), \
+                mock.patch.object(
+                    filedo_cli,
+                    "invoke_json",
+                    return_value={
+                        "available": True,
+                        "ok": True,
+                        "exit_code": 0,
+                        "json": {"exitCode": 0, "data": {"text": "a\r\nb\nc\r\n", "mixed": True, "encoding": {"name": "utf-8", "bom": False}}},
+                    },
+                ) as inv:
+            got = filedo_cli.read_text(f, preserve_eol=True)
+            self.assertEqual(got, "a\r\nb\nc\r\n")
+            argv = inv.call_args.args[1]
+            self.assertIn("--only", argv)
+            self.assertIn("text", argv)
+            self.assertIn("--keep-eol", argv)
+
+        older = self._cli({"read-text": set()})
+        with mock.patch.object(filedo_cli, "resolve", return_value=older), \
+                mock.patch.object(
+                    filedo_cli,
+                    "invoke_json",
+                    return_value={
+                        "available": True,
+                        "ok": True,
+                        "exit_code": 0,
+                        "json": {"exitCode": 0, "data": {"text": "a\nb\nc", "mixed": True, "lineEndings": "mixed", "trailingNewline": "crlf", "encoding": {"name": "utf-8", "bom": False}}},
+                    },
+                ) as inv:
+            got = filedo_cli.read_text(f, preserve_eol=True)
+            self.assertEqual(got, "a\r\nb\nc\r\n")
+            self.assertNotIn("--keep-eol", inv.call_args.args[1])
+
+    def test_read_bytes_base64_and_fallback(self) -> None:
+        raw = b"\xff\xfe\x00hello"
+        f = self.dir / "raw.bin"
+        f.write_bytes(raw)
+        newer = self._cli({"read-text": {"--base64", "--only"}})
+        r1 = {"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": {"base64": base64.b64encode(raw[:3]).decode(), "endOfFile": False, "nextOffset": 3}}}
+        r2 = {"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": {"base64": base64.b64encode(raw[3:]).decode(), "endOfFile": True, "nextOffset": len(raw)}}}
+        with mock.patch.object(filedo_cli, "resolve", return_value=newer), \
+                mock.patch.object(filedo_cli, "invoke_json", side_effect=[r1, r2]) as inv:
+            self.assertEqual(filedo_cli.read_bytes(f), raw)
+            for call in inv.call_args_list:
+                self.assertIn("--base64", call.args[1])
+                self.assertNotIn("--only", call.args[1])
+
+        older = self._cli({"read-text": set()})
+        with mock.patch.object(filedo_cli, "resolve", return_value=older):
+            self.assertEqual(filedo_cli.read_bytes(f), raw)
+
+    def test_exists_and_fallback(self) -> None:
+        f = self.dir / "present.txt"
+        f.write_text("x", encoding="utf-8")
+        newer = self._cli({"exists": {"--resolve"}})
+        with mock.patch.object(filedo_cli, "resolve", return_value=newer), \
+                mock.patch.object(
+                    filedo_cli,
+                    "invoke_json",
+                    return_value={"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": {"paths": [{"exists": True}]}}},
+                ) as inv:
+            self.assertTrue(filedo_cli.exists(f, follow_links=True))
+            self.assertIn("--resolve", inv.call_args.args[1])
+
+        with mock.patch.dict(os.environ, {"FILEDO_CLI_DISABLE": "1"}):
+            self.assertTrue(filedo_cli.exists(f))
+            self.assertFalse(filedo_cli.exists(self.dir / "missing.txt"))
+
+    def test_wait_for_and_fallback(self) -> None:
+        newer = self._cli({"wait": {"--for"}})
+        with mock.patch.object(filedo_cli, "resolve", return_value=newer), \
+                mock.patch.object(
+                    filedo_cli,
+                    "invoke_json",
+                    return_value={"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0}},
+                ) as inv:
+            self.assertTrue(filedo_cli.wait_for("5ms"))
+            self.assertEqual(inv.call_args.args[1], ["wait", "--for", "5ms"])
+
+        older = self._cli({"wait": set()})
+        with mock.patch.object(filedo_cli, "resolve", return_value=older), \
+                mock.patch.object(filedo_cli.time, "sleep") as slp:
+            self.assertTrue(filedo_cli.wait_for(0.01))
+            slp.assert_called_once()
+
+    def test_list_exclude_hidden_and_walk_gating(self) -> None:
+        (self.dir / "a.txt").write_text("a", encoding="utf-8")
+        (self.dir / "sub").mkdir()
+        newer = self._cli({"list": {"--exclude-hidden", "--links", "--full-walk"}})
+        with mock.patch.dict(os.environ, {"FILEDO_CLI_NO_SERVICE": "1"}), \
+                mock.patch.object(filedo_cli, "resolve", return_value=newer), \
+                mock.patch.object(
+                    filedo_cli,
+                    "invoke_json",
+                    side_effect=[
+                        {"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "numbers": {"unreadableEntries": 0}, "data": {"answeredBy": "walk", "files": [{"path": "a.txt"}]}}},
+                        {"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "numbers": {"unreadableEntries": 0}, "data": {"answeredBy": "walk", "entries": [{"path": "sub"}]}}},
+                    ],
+                ) as inv:
+            files = filedo_cli.list_files(self.dir, recurse=False)
+            dirs = filedo_cli.list_dirs(self.dir)
+            self.assertEqual([p.name for p in files], ["a.txt"])
+            self.assertEqual([p.name for p in dirs], ["sub"])
+            for call in inv.call_args_list:
+                self.assertIn("--exclude-hidden", call.args[1])
+                self.assertIn("--full-walk", call.args[1])
+
+        older = self._cli({"list": set()})
+        with mock.patch.dict(os.environ, {"FILEDO_CLI_NO_SERVICE": "1"}), \
+                mock.patch.object(filedo_cli, "resolve", return_value=older), \
+                mock.patch.object(filedo_cli, "invoke_json") as inv:
+            files = filedo_cli.list_files(self.dir, recurse=False)
+            self.assertEqual([p.name for p in files], ["a.txt"])
+            inv.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -467,7 +467,7 @@ function New-AgentLockTicket {
     # time of this process cannot change between attempts. 0 means "unreadable", which
     # Test-AgentTicketProcessAlive treats as a ticket with no start stamp at all.
     $procStartTicks = 0
-    try { $procStartTicks = (Get-Process -Id $PID).StartTime.Ticks } catch { $procStartTicks = 0 }
+    try { $procStartTicks = [long](Get-SzaFileDoProcessStart -ProcessId $PID).LocalTicks } catch { $procStartTicks = 0 }
 
     for ($attempt = 1; $attempt -le 50; $attempt++) {
         $highest = 0
@@ -612,16 +612,12 @@ function Get-AgentTicketLiveness {
 }
 
 function Get-AgentProcessStartInfo {
-    param([int]$ProcessId, $Process)
-    $started = $null
-    try { $started = $Process.StartTime } catch { $started = $null }
-    if ($null -ne $started) {
-        return @{ alive = $true; startTime = $started; exact = $true }
-    }
+    param([int]$ProcessId)
+    # FileDO startTicks, else Get-Process StartTime, else CIM CreationDate (not exact) - all inside the wrapper.
     try {
-        $procs = @(Get-SzaFileDoProcesses -ProcessId $ProcessId)
+        $procs = @(Get-SzaFileDoProcesses -ProcessId $ProcessId -Details)
         if ($procs.Count -eq 0) { return @{ alive = $false; startTime = $null; exact = $false } }
-        if ($null -ne $procs[0].StartedAtUtc) { return @{ alive = $true; startTime = $procs[0].StartedAtUtc.ToLocalTime(); exact = $false } }
+        if ($null -ne $procs[0].StartedAtUtc) { return @{ alive = $true; startTime = $procs[0].StartedAtUtc.ToLocalTime(); exact = [bool]$procs[0].ExactStartTime } }
     }
     catch { }
     return @{ alive = $true; startTime = $null; exact = $false }
@@ -664,10 +660,7 @@ function Test-AgentTicketProcessAlive {
     try { $ticketPid = [int]$Ticket.pid } catch { $ticketPid = 0 }
     if ($ticketPid -le 0) { return $true }
 
-    $process = Get-Process -Id $ticketPid -ErrorAction SilentlyContinue
-    if (-not $process) { return $false }
-
-    $info = Get-AgentProcessStartInfo -ProcessId $ticketPid -Process $process
+    $info = Get-AgentProcessStartInfo -ProcessId $ticketPid
     if (-not $info.alive) { return $false }
     $started = $info.startTime
     if ($null -eq $started) { return $true }
@@ -847,7 +840,7 @@ function Measure-AgentBuildActivity {
     $treeIds = @($tree)
     $treeBefore = & $sample $all $treeIds
     $engineBefore = & $sample $all $engineIds
-    Start-Sleep -Seconds $SampleSeconds
+    Wait-SzaFileDoDuration -Duration "${SampleSeconds}s"
     $afterAll = @()
     try { $afterAll = @(Get-SzaFileDoProcesses -Details) } catch { $afterAll = @() }
     $treeAfter = & $sample $afterAll $treeIds
@@ -1335,6 +1328,7 @@ function Set-AgentTicketTurnGranted {
         # replace on NTFS, so a reader sees either the old ticket or the new one.
         $staging = "$($Ticket.path).tmp-$PID"
         Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM -ErrorAction Stop
+        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
         Move-Item -LiteralPath $staging -Destination $Ticket.path -Force -ErrorAction Stop
     }
     catch {
@@ -1373,6 +1367,7 @@ function Clear-AgentTicketTurnGranted {
         # reader catching a half-written file could evict the very head being cleared.
         $staging = "$($Ticket.path).tmp-$PID"
         Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM -ErrorAction Stop
+        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
         Move-Item -LiteralPath $staging -Destination $Ticket.path -Force -ErrorAction Stop
     }
     catch {
@@ -1406,7 +1401,7 @@ function Set-AgentTicketHeartbeat {
     # no session id - and reason 1b of the sweep judges a build ticket by its pid, so a live
     # waiter under an inherited ticket has to re-stamp its own process or be swept as abandoned.
     $Ticket | Add-Member -NotePropertyName 'pid' -NotePropertyValue $PID -Force
-    try { $Ticket | Add-Member -NotePropertyName 'procStart' -NotePropertyValue ((Get-Process -Id $PID).StartTime.Ticks) -Force }
+    try { $Ticket | Add-Member -NotePropertyName 'procStart' -NotePropertyValue ([long](Get-SzaFileDoProcessStart -ProcessId $PID).LocalTicks) -Force }
     catch { $Ticket | Add-Member -NotePropertyName 'procStart' -NotePropertyValue 0 -Force }
     try {
         $body = $Ticket | Select-Object -ExcludeProperty path | ConvertTo-Json -Compress
@@ -1415,6 +1410,7 @@ function Set-AgentTicketHeartbeat {
         # stamping. Move-Item -Force is an atomic replace on NTFS.
         $staging = "$($Ticket.path).tmp-$PID"
         Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM -ErrorAction Stop
+        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
         Move-Item -LiteralPath $staging -Destination $Ticket.path -Force -ErrorAction Stop
     }
     catch {
@@ -1731,6 +1727,7 @@ function Save-AgentLockTicketHandoff {
     # ticket and marker writers, for the same reason.
     $staging = "$path.tmp-$PID"
     Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM
+    # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
     Move-Item -LiteralPath $staging -Destination $path -Force
     return $path
 }
@@ -1853,17 +1850,13 @@ function Get-AgentLockStatus {
     # S2109: staleness model follows the resource TYPE - every build domain is judged by PID
     # liveness, every code domain by its owning session, exactly as the two bare names were.
     if ($Name -like 'Build*') {
-        $proc = Get-Process -Id ([int]$raw.pid) -ErrorAction SilentlyContinue
-        $alive = $false
-        if ($proc) {
-            # StartTime match (with Win32_Process.CreationDate fallback when StartTime is denied)
-            # defends against PID reuse by system/elevated processes such as svchost.
-            $info = Get-AgentProcessStartInfo -ProcessId ([int]$raw.pid) -Process $proc
-            if (-not $info.alive) { $alive = $false }
-            elseif ($null -eq $info.startTime) { $alive = $true }
-            elseif ($info.exact) { $alive = ($info.startTime.Ticks -eq [int64]$raw.procStart) }
-            else { $alive = ([Math]::Abs([int64]$info.startTime.Ticks - [int64]$raw.procStart) -lt 20000000L) }
-        }
+        # StartTime match (with Win32_Process.CreationDate fallback when StartTime is denied)
+        # defends against PID reuse by system/elevated processes such as svchost.
+        $info = Get-AgentProcessStartInfo -ProcessId ([int]$raw.pid)
+        if (-not $info.alive) { $alive = $false }
+        elseif ($null -eq $info.startTime) { $alive = $true }
+        elseif ($info.exact) { $alive = ($info.startTime.Ticks -eq [int64]$raw.procStart) }
+        else { $alive = ([Math]::Abs([int64]$info.startTime.Ticks - [int64]$raw.procStart) -lt 20000000L) }
         $result.ProcessAlive = $alive
         $result.Stale = (-not $alive) -or ($ageSeconds -gt ($StaleMinutes * 60))
     }
@@ -2015,7 +2008,7 @@ function Enter-AgentLockDomain {
     }
 
     try {
-        $proc = Get-Process -Id $PID
+        $procStart = [long](Get-SzaFileDoProcessStart -ProcessId $PID).LocalTicks
         # S2371: the owner is stamped through the same accessor the queue ticket uses, so a
         # lock acquired without CLAUDE_CODE_SESSION_ID names the pid- identity its own session
         # can recognise. The raw env read wrote sessionId null while the ticket of the same
@@ -2027,7 +2020,7 @@ function Enter-AgentLockDomain {
             schema         = 2
             lockType       = $Name
             pid            = $PID
-            procStart      = $proc.StartTime.Ticks
+            procStart      = $procStart
             acquiredAt     = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             reason         = $Reason
             host           = $env:COMPUTERNAME
@@ -2067,7 +2060,7 @@ function Enter-AgentLockDomain {
     # Get-AgentLockStatus already guards against for the lock file's own liveness check below.
     # S2109: any build domain, not the bare name alone - a nested gradle script under a
     # Build.Phone holder must recognise its ancestor exactly as it did under a bare Build one.
-    if ($Name -like 'Build*') { Set-SzaEnv 'BUILD_LOCK_HELD_BY' -Value "$PID`:$($proc.StartTime.Ticks)" }
+    if ($Name -like 'Build*') { Set-SzaEnv 'BUILD_LOCK_HELD_BY' -Value "$PID`:$procStart" }
 
     return [pscustomobject]@{
         Acquired = $true; Status = (Get-AgentLockStatus -Name $Name); Domain = $Name
@@ -2208,7 +2201,7 @@ function Enter-AgentLock {
                 Write-Host "  This wait continues; nothing is evicted on this verdict. Inspect: $(Get-SzaInvocation 'locks/lock-status.ps1') -Name $blockedDomain -Queue" -ForegroundColor Gray
             }
         }
-        Start-Sleep -Seconds $PollSeconds
+        Wait-SzaFileDoDuration -Duration "${PollSeconds}s"
     }
 }
 

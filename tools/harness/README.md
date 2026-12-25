@@ -163,6 +163,14 @@ owner's own work; the class is inherited by everything the child starts. `SZA_PA
 that keeps build scratch on a volume the antivirus scans asynchronously (a Windows Dev Drive). Both are read from the
 runner's environment first, then from the owner's user variables, so a worker started earlier still honours them.
 
+On Windows the runner holds every child in a job object (`batch/_pass-processes.ps1`). One process of a pass can commit
+at most `SZA_PASS_PROCESS_MEMORY_GB` (default 16, or half of the physical memory if that is less; `0` - no cap), and a
+runner that is killed takes the pass's processes with it. When a pass ends, what it left running is named with its memory
+and stopped. A Gradle, Kotlin, MSBuild or C# compiler daemon is stopped only while it and its children are idle; `adb`,
+an emulator, a `pq` worker, the background queue
+refresh and key agents are kept. `SZA_PASS_SWEEP=report` only names them, `off` skips the sweep.
+Both variables are read the same way as the two above.
+
 `SZA_PQ_LEAN_PLUGINS=1`, set in the environment the runner starts from (off when unset), starts every child that goes
 through the Claude Code CLI (providers `claude`, `claude-api`, `zai`) with `--settings <runs folder>/<ticket>.lean-settings.json`.
 The overlay turns off every installed plugin but the canon's (the CLI's built-in ones are left alone), the skills the CLI

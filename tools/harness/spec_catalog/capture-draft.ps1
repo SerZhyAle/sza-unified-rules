@@ -182,7 +182,7 @@ if ($isBatch) {
     }
     $batchRaw = if ($BatchFile) {
         if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-BadInvocation "batch file '$BatchFile' does not exist" }
-        Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path
+        Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $BatchFile)
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-BadInvocation 'batch input is empty' }
     try {
@@ -210,7 +210,7 @@ if ($isBatch) {
         if ($hasItemText -eq [bool]$pTextFile) { Stop-BadInvocation "batch item [$bi] ($pSlug): give exactly one of text and textFile" }
         $pText = if ($pTextFile) {
             if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-BadInvocation "batch item [$bi] textFile '$pTextFile' does not exist" }
-            Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $pTextFile).Path -PreserveEol
+            Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $pTextFile) -PreserveEol
         } else { [string]$it.text }
         if ([string]::IsNullOrWhiteSpace($pText)) { Stop-BadInvocation "batch item [$bi] ($pSlug): text is empty" }
         $pName = if ($it.PSObject.Properties['name'] -and -not [string]::IsNullOrWhiteSpace([string]$it.name)) { [string]$it.name } else { $pSlug }
@@ -354,7 +354,7 @@ $Complexity = Normalize-CaptureComplexity $Complexity
 if ($hasText -eq [bool] $TextFile) { Stop-BadInvocation 'give exactly one of -Text and -TextFile' }
 if ($TextFile) {
     if (-not (Test-Path -LiteralPath $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
-    $Text = Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $TextFile).Path -PreserveEol
+    $Text = Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $TextFile) -PreserveEol
 }
 if ([string]::IsNullOrWhiteSpace($Text)) { Stop-BadInvocation 'the text is empty - a ticket with no words has nothing to be worked from' }
 $attachmentPaths = @()

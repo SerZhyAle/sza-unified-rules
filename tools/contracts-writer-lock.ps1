@@ -97,7 +97,7 @@ function Get-TicketLeaseState([string]$TicketId) {
             }
         }
         catch {
-            if ($attempt -eq 0) { Start-Sleep -Milliseconds 20 }
+            if ($attempt -eq 0) { Wait-SzaFileDoDuration -Duration '20ms' }
         }
     }
     return [pscustomobject]@{ State = 'Unreadable'; Lease = $null }

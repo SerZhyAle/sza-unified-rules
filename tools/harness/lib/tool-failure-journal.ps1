@@ -109,10 +109,7 @@ function Write-SzaToolFailureRecord {
             cwd          = [string]$cwd
         }
 
-        [System.IO.File]::AppendAllText(
-            $path,
-            (($record | ConvertTo-Json -Compress) + [Environment]::NewLine)
-        )
+        Add-SzaFileDoText -Path $path -Content (($record | ConvertTo-Json -Compress) + [Environment]::NewLine) -NoBom
 
         $lines = @(Get-SzaFileDoTextLines -Path $path)
         if ($lines.Length -gt $maxRows) {

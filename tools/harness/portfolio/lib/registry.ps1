@@ -673,7 +673,7 @@ function Read-PqRegistry {
         $result.errors = @(New-PqProblem 'RegistryMissing' '$' "no registry at $Path")
         return $result
     }
-    $bytes = [IO.File]::ReadAllBytes($Path)
+    $bytes = Read-SzaFileDoBytes -Path $Path
     $result.hash = Get-PqFileHash $bytes
     $text = [Text.UTF8Encoding]::new($false).GetString($bytes)
     if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }

@@ -47,23 +47,36 @@ function resolveFileDo() {
   _fileDoCache = null;
   const exe = findFileDoExe();
   if (!exe) return null;
-  const r = spawnSync(exe, ['commands', '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+  let r = spawnSync(exe, ['commands', '--compact', '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+  if (!r.error && r.status === 10) {
+    r = spawnSync(exe, ['commands', '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+  }
   if (r.error || r.status !== 0 || !r.stdout) return null;
   try {
     const manifest = JSON.parse(r.stdout.trim());
-    const ops = new Set(), noHist = new Set();
+    const ops = new Set(), noHist = new Set(), options = new Map();
     for (const fam of (manifest.families || [])) {
       for (const op of (fam.operations || [])) {
         if (!op || !op.name) continue;
         const n = String(op.name).toLowerCase();
         ops.add(n);
-        if (Array.isArray(op.options) && op.options.includes('nohist')) noHist.add(n);
+        if (Array.isArray(op.options)) {
+          options.set(n, new Set(op.options.map(String)));
+          if (op.options.includes('nohist')) noHist.add(n);
+        }
       }
     }
     for (const c of (manifest.commands || [])) { if (c && c.name) ops.add(String(c.name).toLowerCase()); }
-    _fileDoCache = { exe, ops, noHist };
+    _fileDoCache = { exe, ops, noHist, options };
   } catch { _fileDoCache = null; }
   return _fileDoCache;
+}
+
+function hasFileDoOption(op, opt) {
+  const cli = resolveFileDo();
+  if (!cli || !cli.options) return false;
+  const set = cli.options.get(op.toLowerCase());
+  return Boolean(set && set.has(opt));
 }
 
 function invokeFileDo(op, args, allowCodes = [0], inputBuf = undefined) {
@@ -89,7 +102,9 @@ function invokeFileDo(op, args, allowCodes = [0], inputBuf = undefined) {
 
 function fdReadText(filePath) {
   const full = path.resolve(filePath);
-  const res = invokeFileDo('read-text', ['read-text', full], [0, 11]);
+  const args = ['read-text', full];
+  if (hasFileDoOption('read-text', '--only')) args.push('--only', 'text');
+  const res = invokeFileDo('read-text', args, [0, 11]);
   if (res.available) {
     if (res.exitCode === 11) { const e = new Error(`ENOENT: ${full}`); e.code = 'ENOENT'; throw e; }
     if (res.ok && res.json && res.json.data && Object.prototype.hasOwnProperty.call(res.json.data, 'text')) {

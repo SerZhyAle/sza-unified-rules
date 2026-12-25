@@ -166,6 +166,7 @@ function Import-ResumableSessionState {
 
     $winner = ($adoptable | Sort-Object LastWriteTime -Descending)[0]
     try {
+        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
         Move-Item -LiteralPath $winner.FullName -Destination $statePath -Force
         return $true
     }

@@ -41,6 +41,9 @@ Executor tags are PROMOTION section 1 rule 9: **A** the agent, **A·GO** the age
 
 ## The integrity script
 
+When FileDO MCP tools are available, call `checksum` (`algo: "sha256"`) directly; the script below prefers `filedo hash`
+and keeps `Get-FileHash` only when `filedo` is absent.
+
 ```powershell
 param([Parameter(Mandatory)][string]$Downloaded, [Parameter(Mandatory)][ValidatePattern('^v\d{10}$')][string]$Tag, [string]$Repo = 'SerZhyAle/FileDO')
 $ErrorActionPreference = 'Stop'

@@ -141,6 +141,7 @@ function Get-AgentHostAncestorChain {
         before S2417 split the two apart.
     #>
     $chain = [System.Collections.Generic.List[object]]::new()
+    # Native on purpose (not a FileDO gap): the walk needs live Process objects and their .Parent chain.
     try {
         $current = Get-Process -Id $PID -ErrorAction Stop
         for ($depth = 0; $depth -lt $Script:AgentHostWalkMaxDepth; $depth++) {
@@ -237,14 +238,11 @@ function Test-AgentIdentityProcessAlive {
     else { return $false }
 
     try {
-        $process = Get-Process -Id $processId -ErrorAction Stop
-        $started = $null
-        try { $started = $process.StartTime } catch { $started = $null }
-        if ($expectedTicks -gt 0) {
-            if ($null -eq $started -or [int64]$started.Ticks -ne $expectedTicks) { return $false }
-        }
-        if ($NotStartedAfter -gt [datetime]::MinValue -and $null -ne $started -and
-            $started -gt $NotStartedAfter.AddMinutes(1)) { return $false }
+        $start = Get-SzaFileDoProcessStart -ProcessId $processId
+        if ($null -eq $start) { return $false }
+        if ($expectedTicks -gt 0 -and $start.LocalTicks -ne $expectedTicks) { return $false }
+        if ($NotStartedAfter -gt [datetime]::MinValue -and $start.LocalTicks -gt 0 -and
+            [datetime]::new($start.LocalTicks) -gt $NotStartedAfter.AddMinutes(1)) { return $false }
         return $true
     }
     catch { return $false }

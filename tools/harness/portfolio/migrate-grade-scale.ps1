@@ -106,7 +106,7 @@ foreach ($repo in @(Get-PqValue $document 'repos' @())) {
         $relative = [IO.Path]::GetRelativePath($root, $file).Replace('\', '/')
         try {
             $stamp = [IO.File]::GetLastWriteTimeUtc($file)
-            $bytes = [IO.File]::ReadAllBytes($file)
+            $bytes = Read-SzaFileDoBytes -Path $file
             $hit = Find-OneDigitGrade $bytes
             if ($null -eq $hit) { continue }
             $grade = '{0:d2}' -f ($hit.digit * 10 + 5)

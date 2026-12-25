@@ -224,9 +224,18 @@ function Get-PqArtifactStampVersion {
     if (-not [IO.File]::Exists($Path)) { return $null }
     $shape = '^\d+(?:\.\d+){1,3}$'
     $degenerate = @('0.0', '0.0.0', '0.0.0.0', '1.0', '1.0.0', '1.0.0.0')
-    try { $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) } catch { return $null }
-    if ($null -eq $info) { return $null }
-    foreach ($raw in @($info.ProductVersion, $info.FileVersion)) {
+    $texts = @()
+    try {
+        $fdo = Get-SzaFileDoFileInfo -Path $Path
+        if ($fdo -and ($fdo.ProductVersionText -or $fdo.FileVersionText)) { $texts = @($fdo.ProductVersionText, $fdo.FileVersionText) }
+    } catch { $texts = @() }
+    # An older FileDO answers without the version block.
+    if ($texts.Count -eq 0) {
+        try { $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) } catch { return $null }
+        if ($null -eq $info) { return $null }
+        $texts = @($info.ProductVersion, $info.FileVersion)
+    }
+    foreach ($raw in $texts) {
         $v = ([string]$raw).Trim()
         $sp = $v.IndexOfAny([char[]]@(' ', '+', '-'))
         if ($sp -gt 0) { $v = $v.Substring(0, $sp) }

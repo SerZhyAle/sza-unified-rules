@@ -119,7 +119,7 @@ function Read-InboxPacketManifest {
         return $result
     }
     try {
-        $bytes = [IO.File]::ReadAllBytes($Path)
+        $bytes = Read-SzaFileDoBytes -Path $Path
         $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
     }
     catch {

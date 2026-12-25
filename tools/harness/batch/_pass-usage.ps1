@@ -440,14 +440,14 @@ function Get-StorePassUsage {
         [string] $SessionId = '',
         $Snapshot = (Read-PassPriceSnapshot)
     )
-    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $python = Find-SzaFileDoProgram -Name python
     if ($null -eq $python) { return $null }
     $epoch = [DateTimeOffset]::new($Since.ToUniversalTime()).ToUnixTimeSeconds()
     $arguments = @((Join-Path $PSScriptRoot 'store_usage.py'), '--store', $Store, '--since', [string]$epoch)
     if ($SessionId) { $arguments += @('--session', $SessionId) }
     if ($TicketId) { $arguments += @('--ticket', $TicketId) }
     if ($RepoRoot) { $arguments += @('--repo', $RepoRoot) }
-    $text = (& $python.Source @arguments 2>$null) -join "`n"
+    $text = (& $python @arguments 2>$null) -join "`n"
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($text)) { return $null }
     try { $rec = $text | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
     $usage = [ordered]@{

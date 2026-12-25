@@ -436,7 +436,7 @@ if ($Check) {
     if ([IO.Path]::GetExtension($Check) -ine '.ps1' -or -not (Test-Path -LiteralPath $Check -PathType Leaf)) {
         Stop-Draft 2 "-Check '$Check' must name an existing PowerShell script"
     }
-    $Check = (Resolve-Path -LiteralPath $Check).Path
+    $Check = (Resolve-SzaFileDoRealPath -Path $Check)
 }
 $repos = @()   # the registry, read before the ticket is named: a derived name skips a registered key (section 2 uses it too)
 $registry = $null
@@ -492,7 +492,7 @@ if ($isBatch) {
     }
     $batchRaw = if ($BatchFile) {
         if (-not (Test-Path -LiteralPath $BatchFile -PathType Leaf)) { Stop-Draft 2 "-BatchFile '$BatchFile' does not exist" }
-        Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $BatchFile).Path -PreserveEol
+        Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $BatchFile) -PreserveEol
     } else { $BatchJson }
     if ([string]::IsNullOrWhiteSpace($batchRaw)) { Stop-Draft 2 'batch input is empty' }
     try {
@@ -529,7 +529,7 @@ if ($isBatch) {
         if ($projArg) {
             $tRec = @($repos | Where-Object { [string]$_.key -ieq $projArg }) | Select-Object -First 1
             if ($tRec) { $tRoot = [string]$tRec.path }
-            elseif (Test-Path -LiteralPath $projArg -PathType Container) { $tRoot = (Resolve-Path -LiteralPath $projArg).Path }
+            elseif (Test-Path -LiteralPath $projArg -PathType Container) { $tRoot = (Resolve-SzaFileDoRealPath -Path $projArg) }
             else { Stop-Draft 2 "batch item [$bi]: unknown project '$projArg' (registered: $keys)" }
         } else {
             if (-not $defaultProjectRoot) { Stop-Draft 2 "batch item [$bi]: no project given and none found at $((Get-Location).Path)" }
@@ -555,7 +555,7 @@ if ($isBatch) {
         if ($hasItemText -eq [bool]$pTextFile) { Stop-Draft 2 "batch item [$bi]: give exactly one of text and textFile" }
         $pText = if ($pTextFile) {
             if (-not (Test-Path -LiteralPath $pTextFile -PathType Leaf)) { Stop-Draft 2 "batch item [$bi]: textFile '$pTextFile' does not exist" }
-            Get-SzaFileDoText -Path (Resolve-Path -LiteralPath $pTextFile).Path -PreserveEol
+            Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $pTextFile) -PreserveEol
         } else { [string]$it.text }
         if ([string]::IsNullOrWhiteSpace($pText)) { Stop-Draft 2 "batch item [$bi]: text is empty" }
 
@@ -709,7 +709,7 @@ if ($isBatch) {
 if (-not $TextFile -or -not (Test-Path -LiteralPath $TextFile -PathType Leaf)) {
     Stop-Draft 2 "-TextFile '$TextFile' does not exist - write the owner's words to a UTF-8 file and pass it"
 }
-$textFull = (Resolve-Path -LiteralPath $TextFile).Path
+$textFull = (Resolve-SzaFileDoRealPath -Path $TextFile)
 $ownerText = Get-SzaFileDoText -Path $textFull -PreserveEol
 if ([string]::IsNullOrWhiteSpace($ownerText)) {
     Stop-Draft 2 'the text is empty - a ticket with no words has nothing to be worked from'
@@ -896,7 +896,7 @@ $root = $null
 if ($Project) {
     $rec = @($repos | Where-Object { [string]$_.key -ieq $Project }) | Select-Object -First 1
     if ($rec) { $root = [string]$rec.path }
-    elseif (Test-Path -LiteralPath $Project -PathType Container) { $root = (Resolve-Path -LiteralPath $Project).Path }
+    elseif (Test-Path -LiteralPath $Project -PathType Container) { $root = (Resolve-SzaFileDoRealPath -Path $Project) }
     else { Stop-Draft 2 "unknown project '$Project' - neither a registered key nor a folder (registered: $keys)" }
 }
 else {

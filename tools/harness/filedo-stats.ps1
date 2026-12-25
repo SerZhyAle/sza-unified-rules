@@ -39,7 +39,8 @@ param(
         'wait-pid', 'wait-path', 'text-info', 'replace-text',
         'info', 'list-dirs', 'list-files', 'list-files-recurse', 'list-items', 'mkdir', 'query-env', 'query-processes', 'query-processes-details',
         'read-text','read-text-exact', 'read-text-exact-meta', 'read-text-head', 'read-text-offset', 'read-text-raw',
-        'touch', 'write-text', 'archive-extract', 'read-text-tail', 'all'
+        'touch', 'write-text', 'archive-extract', 'read-text-tail',
+        'find-program', 'real-path', 'read-bytes', 'wait-for', 'all'
     )]
     [string]$Step = '',
 
@@ -461,6 +462,18 @@ function Get-MeasureCommand([string]$StepName, [string]$Scratch, [int]$Iter, [st
             # The process set and the readable paths differ between the ways, so only the own row is compared.
             return "`$me = @(Get-SzaFileDoProcesses -Details).Where({ `$_.ProcessId -eq `$PID }); `"`$(`$me.Count):`$([bool]`$me[0].Path)`""
         }
+        'find-program' {
+            return "[string](Find-SzaFileDoProgram -Name pwsh)"
+        }
+        'real-path' {
+            return "Resolve-SzaFileDoRealPath -Path $(Quote-PsLiteral $f1)"
+        }
+        'read-bytes' {
+            return "[Convert]::ToBase64String((Read-SzaFileDoBytes -Path $(Quote-PsLiteral $f1)))"
+        }
+        'wait-for' {
+            return "Wait-SzaFileDoDuration -Duration '20ms'; 'done'"
+        }
         'read-text' {
             return "(Get-SzaFileDoTextLines -Path $(Quote-PsLiteral $f1)) -join '|'"
         }
@@ -632,7 +645,8 @@ function Invoke-Measure {
             @('first-use', 'probe', 'hash', 'hash-dir', 'copy', 'move', 'delete', 'process-running', 'find-file', 'zip', 'archive-list', 'archive-text', 'wait-pid', 'wait-path', 'text-info', 'replace-text',
                 'info', 'list-dirs', 'list-files', 'list-files-recurse', 'list-items', 'mkdir', 'query-env', 'query-processes', 'query-processes-details',
                 'read-text', 'read-text-exact', 'read-text-exact-meta', 'read-text-head', 'read-text-offset', 'read-text-raw',
-                'touch', 'write-text', 'archive-extract', 'read-text-tail')
+                'touch', 'write-text', 'archive-extract', 'read-text-tail',
+                'find-program', 'real-path', 'read-bytes', 'wait-for')
         } else {
             @($Step)
         }

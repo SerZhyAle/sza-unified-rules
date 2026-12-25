@@ -985,7 +985,7 @@ try {
         if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
             throw "RepoRoot not found: $RepoRoot"
         }
-        $resolvedRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+        $resolvedRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
     }
     elseif ($ManifestPath.Count -eq 0) {
         $resolvedRoot = (Get-Location).Path
@@ -1013,7 +1013,7 @@ try {
             $info = Read-ManifestSurfaceInfo -ManifestEntries @(@{ Path = $mp; Doc = $doc })
             if (-not $info.HasWatchFeature) { continue }
             if ($Target -ne 'auto' -and $info.TargetKind -ne $Target) { continue }
-            $label = if ($resolvedRoot) { ([IO.Path]::GetRelativePath($resolvedRoot, (Resolve-Path -LiteralPath $mp).Path) -replace '\\', '/') } else { [System.IO.Path]::GetFileName($mp) }
+            $label = if ($resolvedRoot) { ([IO.Path]::GetRelativePath($resolvedRoot, (Resolve-SzaFileDoRealPath -Path $mp)) -replace '\\', '/') } else { [System.IO.Path]::GetFileName($mp) }
             $targets.Add([pscustomobject]@{ Label = $label; Info = $info; AppId = '' })
         }
     }

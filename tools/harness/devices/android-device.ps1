@@ -376,7 +376,7 @@ function Get-ScratchDir {
         $dir = Join-Path $script:Config.tempDir 'scratch'
     }
     New-SzaFileDoDirectory -Path $dir -Permanent
-    return (Resolve-Path -LiteralPath $dir).Path
+    return (Resolve-SzaFileDoRealPath -Path $dir)
 }
 
 function Get-DeviceStamp { (Get-Date).ToString('yyyyMMdd_HHmmss') }

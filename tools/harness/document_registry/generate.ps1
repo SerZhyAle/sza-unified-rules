@@ -79,7 +79,7 @@ function Get-SourceDates {
     param([string] $RepoRoot, [string[]] $Files)
     $dates = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if ($Files.Count -eq 0) { return $dates }
-    if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { return $null }
+    if (-not (Find-SzaFileDoProgram -Name git)) { return $null }
     $priorEncoding = [Console]::OutputEncoding
     try {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)

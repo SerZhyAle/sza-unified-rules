@@ -15,6 +15,7 @@ Python 3.10+ stdlib only.
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import fnmatch
 import json
@@ -406,6 +407,8 @@ def read_text(
 
     With ``preserve_eol=False`` (default), normalizes CRLF/CR to LF and preserves
     any trailing newline, matching Python's ``Path.read_text()`` universal newlines.
+    When the installed FileDO declares ``--keep-eol`` and ``--only``, exact reads
+    (including mixed and CR-only EOLs) stay on FileDO without legacy reconstruction.
     """
     full = _full(path)
     step = "read-text-exact" if preserve_eol else "read-text"
@@ -415,7 +418,13 @@ def read_text(
     reason = ""
     try:
         if has_operation("read-text"):
+            use_only = has_option("read-text", "--only")
+            use_keep_eol = preserve_eol and use_only and has_option("read-text", "--keep-eol")
             argv = ["read-text", full]
+            if use_only:
+                argv.extend(["--only", "text"])
+            if use_keep_eol:
+                argv.append("--keep-eol")
             limit = max_bytes
             if limit <= 0:
                 try:
@@ -434,11 +443,23 @@ def read_text(
                     raise FileNotFoundError(f"File not found: '{path}'")
                 data = (res["json"] or {}).get("data") if isinstance(res["json"], dict) else None
                 if res["ok"] and isinstance(data, dict) and "text" in data:
-                    exact, text, fb_reason = _reconstruct_text(data, encoding, preserve_eol)
-                    if exact:
-                        way = "filedo"
-                        return text
-                    reason = fb_reason
+                    if use_keep_eol:
+                        enc = data.get("encoding")
+                        enc_name = str(enc.get("name") or "").lower() if isinstance(enc, dict) else ""
+                        has_bom = bool(enc.get("bom")) if isinstance(enc, dict) else False
+                        if (not enc_name or enc_name in ("utf-8", "ascii")) and not data.get("hasBroken"):
+                            text = str(data.get("text") or "")
+                            if encoding.lower() == "utf-8" and has_bom:
+                                text = "\ufeff" + text
+                            way = "filedo"
+                            return text
+                        reason = "utf8-broken" if data.get("hasBroken") else "encoding-fallback"
+                    else:
+                        exact, text, fb_reason = _reconstruct_text(data, encoding, preserve_eol)
+                        if exact:
+                            way = "filedo"
+                            return text
+                        reason = fb_reason
                 else:
                     reason = "filedo-failed"
             else:
@@ -459,6 +480,77 @@ def read_text(
         raise
     finally:
         write_stat(step, way, (time.perf_counter() - t0) * 1000.0, code, reason, "read-text")
+
+
+def read_bytes(path: str | os.PathLike[str], max_bytes: int = 0) -> bytes:
+    """Read raw bytes via ``filedo read-text --base64`` (without ``--only text``), falling back to Python."""
+    full = _full(path)
+    t0 = time.perf_counter()
+    way = "fallback"
+    code = 0
+    reason = ""
+    try:
+        if has_option("read-text", "--base64"):
+            limit = int(max_bytes)
+            if limit <= 0:
+                try:
+                    sz = os.path.getsize(full)
+                    if sz > _DEFAULT_MAX_BYTES:
+                        limit = sz + 4096
+                except OSError:
+                    pass
+            chunks: list[bytes] = []
+            offset = 0
+            need_fallback = False
+            while True:
+                argv = ["read-text", full, "--base64"]
+                if offset > 0:
+                    argv.extend(["--offset", str(offset)])
+                if limit > 0:
+                    argv.extend(["--max-bytes", str(limit)])
+                res = invoke_json("read-text", argv, allow_exit_codes=(0, 11), step="read-bytes", no_stat=True)
+                if not res["available"]:
+                    reason = _fallback_reason("op-missing")
+                    need_fallback = True
+                    break
+                code = res["exit_code"]
+                if code == 11:
+                    way = "filedo"
+                    raise FileNotFoundError(f"File not found: '{path}'")
+                data = (res["json"] or {}).get("data") if isinstance(res["json"], dict) else None
+                if not (res["ok"] and isinstance(data, dict) and "base64" in data):
+                    reason = "filedo-failed"
+                    need_fallback = True
+                    break
+                b64 = str(data.get("base64") or "")
+                if b64:
+                    chunks.append(base64.b64decode(b64))
+                if max_bytes > 0 or data.get("endOfFile", True):
+                    break
+                next_offset = int(data.get("nextOffset") or offset)
+                if next_offset <= offset:
+                    reason = "partial-result"
+                    need_fallback = True
+                    break
+                offset = next_offset
+            if not need_fallback:
+                way = "filedo"
+                return b"".join(chunks)
+        else:
+            reason = "option-missing" if has_operation("read-text") else _fallback_reason("op-missing")
+        code = 0
+        with open(full, "rb") as fh:
+            return fh.read(max_bytes) if max_bytes > 0 else fh.read()
+    except FileNotFoundError:
+        raise
+    except Exception:
+        if code == 0:
+            code = 1
+        if way == "fallback" and not reason:
+            reason = "error"
+        raise
+    finally:
+        write_stat("read-bytes", way, (time.perf_counter() - t0) * 1000.0, code, reason, "read-text")
 
 
 def read_text_lines(
@@ -772,14 +864,98 @@ def file_size(path: str | os.PathLike[str]) -> int:
         write_stat("info", way, (time.perf_counter() - t0) * 1000.0, code, reason, "info")
 
 
+def _parse_duration_seconds(duration: str | float) -> tuple[str, float]:
+    if isinstance(duration, (int, float)):
+        secs = max(0.0, float(duration))
+        return f"{max(0, int(round(secs * 1000.0)))}ms", secs
+    text = str(duration).strip()
+    if text.endswith("ms"):
+        val = float(text[:-2])
+        return text, max(0.0, val / 1000.0)
+    if text.endswith("s"):
+        val = float(text[:-1])
+        return text, max(0.0, val)
+    if text.endswith("m"):
+        val = float(text[:-1])
+        return text, max(0.0, val * 60.0)
+    if text.endswith("h"):
+        val = float(text[:-1])
+        return text, max(0.0, val * 3600.0)
+    raise ValueError(f"Unsupported duration format: {duration!r}")
+
+
+def exists(path: str | os.PathLike[str], follow_links: bool = False) -> bool:
+    """Test whether ``path`` exists via ``filedo exists``, falling back to ``os.path.exists``."""
+    full = _full(path)
+    t0 = time.perf_counter()
+    way = "fallback"
+    code = 0
+    reason = ""
+    try:
+        can_resolve = (not follow_links) or has_option("exists", "--resolve")
+        if has_operation("exists") and can_resolve:
+            argv = ["exists", full]
+            if follow_links:
+                argv.append("--resolve")
+            res = invoke_json("exists", argv, allow_exit_codes=(0, 11), step="exists", no_stat=True)
+            if res["available"]:
+                code = res["exit_code"]
+                data = (res["json"] or {}).get("data") if isinstance(res["json"], dict) else None
+                paths = data.get("paths") if isinstance(data, dict) else None
+                if res["ok"] and isinstance(paths, list) and paths and isinstance(paths[0], dict) and "exists" in paths[0]:
+                    way = "filedo"
+                    return bool(paths[0]["exists"])
+                reason = "filedo-failed"
+            else:
+                reason = _fallback_reason("op-missing")
+        else:
+            reason = "option-missing" if has_operation("exists") else _fallback_reason("op-missing")
+        code = 0
+        return os.path.exists(full)
+    finally:
+        write_stat("exists", way, (time.perf_counter() - t0) * 1000.0, code, reason, "exists")
+
+
+def wait_for(duration: str | float) -> bool:
+    """Wait for ``duration`` via ``filedo wait --for``, falling back to ``time.sleep``."""
+    dur_str, secs = _parse_duration_seconds(duration)
+    t0 = time.perf_counter()
+    way = "fallback"
+    code = 0
+    reason = ""
+    try:
+        if has_option("wait", "--for"):
+            res = invoke_json("wait", ["wait", "--for", dur_str], allow_exit_codes=(0,), step="wait-for", no_stat=True)
+            if res["available"]:
+                code = res["exit_code"]
+                if res["ok"]:
+                    way = "filedo"
+                    return True
+                reason = "filedo-failed"
+            else:
+                reason = _fallback_reason("op-missing")
+        else:
+            reason = "option-missing" if has_operation("wait") else _fallback_reason("op-missing")
+        if secs > 0:
+            time.sleep(secs)
+        code = 0
+        return True
+    finally:
+        write_stat("wait-for", way, (time.perf_counter() - t0) * 1000.0, code, reason, "wait")
+
+
 def list_files(
     root: str | os.PathLike[str],
     name: str = "*",
     recurse: bool = True,
     max_depth: int | None = None,
+    include_hidden: bool = False,
 ) -> list[Path]:
-    """List files under ``root`` via ``filedo list`` when answered by the index, else native ``os.walk``.
+    """List files under ``root`` via ``filedo list``, falling back to native ``os.walk``.
 
+    Passes ``--exclude-hidden`` when advertised and ``include_hidden`` is false. Builds advertising
+    ``--exclude-hidden`` and ``--links`` also accept ``answeredBy == "walk"`` without bypassing on
+    stopped ``filedoserv``.
     ``max_depth`` matches directory descent depth: ``0`` lists files directly under ``root``,
     ``1`` includes immediate subdirectories, and so on.
     """
@@ -792,10 +968,14 @@ def list_files(
     code = 0
     reason = ""
     try:
-        if os.environ.get("FILEDO_CLI_NO_SERVICE") == "1":
+        has_exclude_hidden = has_option("list", "--exclude-hidden")
+        can_walk = has_exclude_hidden and has_option("list", "--links")
+        if os.environ.get("FILEDO_CLI_NO_SERVICE") == "1" and not can_walk:
             reason = "no-service"
         elif has_operation("list"):
             argv = ["list", full]
+            if os.environ.get("FILEDO_CLI_NO_SERVICE") == "1" and has_option("list", "--full-walk"):
+                argv.append("--full-walk")
             if not recurse:
                 argv.extend(["--depth", "1"])
             elif max_depth is not None:
@@ -803,6 +983,8 @@ def list_files(
             if name and name != "*":
                 argv.extend(["--name", name])
             argv.extend(["--type", "file"])
+            if not include_hidden and has_exclude_hidden:
+                argv.append("--exclude-hidden")
             res = invoke_json("list", argv, allow_exit_codes=(0, 11), step=step, no_stat=True)
             if res["available"]:
                 code = res["exit_code"]
@@ -812,10 +994,11 @@ def list_files(
                 parsed = res["json"] or {}
                 data = parsed.get("data") or {}
                 nums = parsed.get("numbers") or {}
+                answered_ok = data.get("answeredBy") in ("index", "walk") if can_walk else data.get("answeredBy") == "index"
                 if (
                     res["ok"]
                     and isinstance(data, dict)
-                    and data.get("answeredBy") == "index"
+                    and answered_ok
                     and not data.get("truncated")
                     and not data.get("incomplete")
                     and int((nums or {}).get("unreadableEntries") or 0) == 0
@@ -823,7 +1006,7 @@ def list_files(
                     way = "filedo"
                     base = Path(full)
                     return [base / str(e["path"]) for e in (data.get("files") or []) if isinstance(e, dict) and e.get("path")]
-                if res["ok"] and isinstance(data, dict) and data.get("answeredBy") != "index":
+                if res["ok"] and isinstance(data, dict) and not answered_ok:
                     reason = "no-service"
                 else:
                     reason = "partial-result" if res["ok"] else "filedo-failed"
@@ -851,7 +1034,11 @@ def list_files(
         write_stat(step, way, (time.perf_counter() - t0) * 1000.0, code, reason, "list")
 
 
-def list_dirs(root: str | os.PathLike[str], name: str = "*") -> list[Path]:
+def list_dirs(
+    root: str | os.PathLike[str],
+    name: str = "*",
+    include_hidden: bool = False,
+) -> list[Path]:
     full = _full(root)
     if not os.path.isdir(full):
         return []
@@ -860,13 +1047,19 @@ def list_dirs(root: str | os.PathLike[str], name: str = "*") -> list[Path]:
     code = 0
     reason = ""
     try:
-        if os.environ.get("FILEDO_CLI_NO_SERVICE") == "1":
+        has_exclude_hidden = has_option("list", "--exclude-hidden")
+        can_walk = has_exclude_hidden and has_option("list", "--links")
+        if os.environ.get("FILEDO_CLI_NO_SERVICE") == "1" and not can_walk:
             reason = "no-service"
         elif has_operation("list"):
             argv = ["list", full, "--depth", "1"]
+            if os.environ.get("FILEDO_CLI_NO_SERVICE") == "1" and has_option("list", "--full-walk"):
+                argv.append("--full-walk")
             if name and name != "*":
                 argv.extend(["--name", name])
             argv.extend(["--type", "dir"])
+            if not include_hidden and has_exclude_hidden:
+                argv.append("--exclude-hidden")
             res = invoke_json("list", argv, allow_exit_codes=(0, 11), step="list-dirs", no_stat=True)
             if res["available"]:
                 code = res["exit_code"]
@@ -876,10 +1069,11 @@ def list_dirs(root: str | os.PathLike[str], name: str = "*") -> list[Path]:
                 parsed = res["json"] or {}
                 data = parsed.get("data") or {}
                 nums = parsed.get("numbers") or {}
+                answered_ok = data.get("answeredBy") in ("index", "walk") if can_walk else data.get("answeredBy") == "index"
                 if (
                     res["ok"]
                     and isinstance(data, dict)
-                    and data.get("answeredBy") == "index"
+                    and answered_ok
                     and not data.get("truncated")
                     and not data.get("incomplete")
                     and int((nums or {}).get("unreadableEntries") or 0) == 0
@@ -887,7 +1081,7 @@ def list_dirs(root: str | os.PathLike[str], name: str = "*") -> list[Path]:
                     way = "filedo"
                     base = Path(full)
                     return [base / str(e["path"]) for e in (data.get("entries") or []) if isinstance(e, dict) and e.get("path")]
-                if res["ok"] and isinstance(data, dict) and data.get("answeredBy") != "index":
+                if res["ok"] and isinstance(data, dict) and not answered_ok:
                     reason = "no-service"
                 else:
                     reason = "partial-result" if res["ok"] else "filedo-failed"

@@ -22,6 +22,11 @@
 #       BlockByOtherTask tickets are grouped by their chain root: the walk follows the picker's directional blocker
 #       channels (**Depends on:**, ## 10., statusNote, and qualified Blocker: tokens, ignoring quoted examples) while
 #       the blocker holds, judged by Test-BlockerReleased through xrepo.ps1, at most ten hops.
+#       A chain root also carries otherProjects, the tickets behind it that belong to other projects. heldBlockers lists
+#       the blockers no robot will take (-QueueHeld: the held rows of the queue file).
+#   Get-PqHeldBlockers -Registry -Rows <Get-PqInboxRows rows> [-QueueHeld <held rows>]
+#       @{ pair; status; why; holds; otherProjects } per unreleased blocker under `hold`, registry hold or in a disabled
+#       project (_block-funnel.ps1), the most held first. Needs xrepo.ps1.
 #   Get-PqLiftTarget -Registry -Refusal <Get-PqXrepoBlock result> [-Memo] [-Snapshots]
 #       the same walk for the dispatcher's lift (TASK-FLOW 0.38 section 16): @{ repo; id; status; why } of the root behind a
 #       refused ticket, or $null; passed to Get-PqRank as -HeadLift.
@@ -31,6 +36,7 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path 
 . (Join-Path $PSScriptRoot 'registry.ps1')
 . (Join-Path $PSScriptRoot 'ledger-watch.ps1')
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\_blocker-links.ps1')
+. (Join-Path $PSScriptRoot '..\..\spec_catalog\_block-funnel.ps1')
 if (-not (Test-SzaFunction Get-OpenQuizItemSources)) {
     . (Join-Path $PSScriptRoot '..\..\spec_catalog\_quiz-questions.ps1')
 }
@@ -217,29 +223,80 @@ function Get-PqRepoTicketIdFragment($Repo, [hashtable]$Cache = $null) {
     return $frag
 }
 
-# The first local (same-repository) blocker of the ticket whose blocker is not released - read through the picker's own
-# Get-BlockerLinks (**Depends on:**, ## 10. and statusNote, ignoring quoted examples; CANONR-0243) and judged by the
-# picker's release test - as "key:id", else $null. A blocker that cannot be read holds, like xrepo.ps1's 'unreadable'.
+# Whether the ticket $Blocker (Get-PqXrepoTicket's result, named $Id) releases the waiting ticket whose spec is $Spec -
+# the picker's release test.
+function Test-PqInboxReleased($Blocker, [string] $Id, [string] $Spec, $Snaps) {
+    $waitFor = & $script:PqStatusSets { param($x) Get-SpecWaitFor -SpecText $x } $Spec
+    $published = if ($waitFor -ceq 'published') { Test-PqXrepoPublished $Blocker.root $Blocker.id $Snaps } else { $false }
+    return [bool](& $script:PqStatusSets { param($s, $i, $f, $w, $p) Test-BlockerReleased -Status $s -Id $i -File $f -WaitFor $w -Published $p } $Blocker.status $Id $Blocker.file $waitFor $published)
+}
+
+# The unreleased local (same-repository) blockers of a ticket as "key:id" - read through the picker's own
+# Get-BlockerLinks (**Depends on:**, ## 10. and statusNote, ignoring quoted examples; CANONR-0243). A blocker that
+# cannot be read holds, like xrepo.ps1's 'unreadable'.
+function Get-PqInboxLocalBlockers($ByKey, $Snaps, [string] $RepoKey, [string] $Id, $Ticket, [string] $Spec) {
+    $note = [string]$Ticket.statusNote
+    if (-not $Spec.Trim() -and -not $note.Trim()) { return }
+    $fragment = Get-PqRepoTicketIdFragment $ByKey[$RepoKey] $Snaps
+    if (-not $fragment) { return }
+    foreach ($val in @(Get-BlockerLinks -SpecText $Spec -StatusNote $note -SelfId $Id -TicketIdFragment $fragment)) {
+        if (-not $val -or $val -ceq $Id) { continue }
+        $b = Get-PqXrepoTicket $ByKey[$RepoKey] $val $Snaps
+        # The ticket's own id when it was read, so one named by a former id (TASK-FLOW 0.37) is still one node.
+        if ($null -eq $b) { "$RepoKey`:$val" }
+        elseif (-not (Test-PqInboxReleased $b $val $Spec $Snaps)) { "$RepoKey`:$($b.id)" }
+    }
+}
+
+# The first local blocker of the ticket whose blocker is not released, as "key:id", else $null.
 function Get-PqInboxLocalHold($ByKey, $Snaps, [string] $RepoKey, [string] $Id) {
     if ($null -eq (Get-Variable -Name PqStatusSets -Scope Script -ErrorAction Ignore)) { return $null }
     if (-not $ByKey.ContainsKey($RepoKey)) { return $null }
     $t = Get-PqXrepoTicket $ByKey[$RepoKey] $Id $Snaps
     if ($null -eq $t) { return $null }
-    $spec = [string](Read-PqSpecText $t.file)
-    $note = [string]$t.statusNote
-    if (-not $spec.Trim() -and -not $note.Trim()) { return $null }
-    $fragment = Get-PqRepoTicketIdFragment $ByKey[$RepoKey] $Snaps
-    if (-not $fragment) { return $null }
-    foreach ($val in @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $Id -TicketIdFragment $fragment)) {
-        if (-not $val -or $val -ceq $Id) { continue }
-        $b = Get-PqXrepoTicket $ByKey[$RepoKey] $val $Snaps
-        if ($null -eq $b) { return "$RepoKey`:$val" }
-        $waitFor = & $script:PqStatusSets { param($x) Get-SpecWaitFor -SpecText $x } $spec
-        $published = if ($waitFor -ceq 'published') { Test-PqXrepoPublished $b.root $b.id $Snaps } else { $false }
-        $released = & $script:PqStatusSets { param($s, $i, $f, $w, $p) Test-BlockerReleased -Status $s -Id $i -File $f -WaitFor $w -Published $p } $b.status $val $b.file $waitFor $published
-        if (-not $released) { return "$RepoKey`:$val" }
+    return (Get-PqInboxLocalBlockers $ByKey $Snaps $RepoKey $Id $t ([string](Read-PqSpecText $t.file)) | Select-Object -First 1)
+}
+
+# The graph of unreleased blockers reached from the BlockByOtherTask rows, local and qualified, every one of a ticket
+# and not only the first: @{ edges (node -> blockers); states (node -> status) }.
+function Get-PqBlockGraph($ByKey, $Snaps, $Rows) {
+    $edges = [Collections.Generic.Dictionary[string, string[]]]::new([StringComparer]::Ordinal)
+    $states = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    $queue = [Collections.Generic.Queue[string]]::new()
+    foreach ($row in @($Rows)) { if ($row.status -ceq 'BlockByOtherTask') { $queue.Enqueue("$($row.repo):$($row.id)") } }
+    while ($queue.Count -gt 0) {
+        $node = $queue.Dequeue()
+        if ($edges.ContainsKey($node)) { continue }
+        $edges[$node] = [string[]]@()
+        $k, $i = $node -split ':', 2
+        if (-not $ByKey.ContainsKey($k)) { continue }
+        $t = Get-PqXrepoTicket $ByKey[$k] $i $Snaps
+        if ($null -eq $t) { continue }
+        $states[$node] = [string]$t.status
+        $spec = [string](Get-PqXrepoSpecText $t.file $Snaps)
+        $next = [Collections.Generic.List[string]]::new()
+        foreach ($pair in @(Get-PqInboxLocalBlockers $ByKey $Snaps $k $i $t $spec)) { $next.Add($pair) }
+        foreach ($pair in @(Get-PqXrepoBlockers $spec $t.statusNote)) {
+            if ($pair -ceq $node) { continue }
+            $bKey, $bId = $pair -split ':', 2
+            $b = if ($ByKey.ContainsKey($bKey)) { Get-PqXrepoTicket $ByKey[$bKey] $bId $Snaps } else { $null }
+            if ($null -eq $b) { $next.Add($pair) }
+            elseif (-not (Test-PqInboxReleased $b $bId $spec $Snaps)) { $next.Add("$bKey`:$($b.id)") }
+        }
+        $edges[$node] = [string[]]@($next | Select-Object -Unique)
+        foreach ($n in $edges[$node]) { $queue.Enqueue($n) }
     }
-    return $null
+    return @{ edges = $edges; states = $states }
+}
+
+# The blockers no robot will take, over the rows of every ledger.
+function Get-PqHeldBlockers {
+    param([Parameter(Mandatory)]$Registry, $Rows, $QueueHeld, [hashtable] $Snapshots = $null)
+    $snaps = if ($null -ne $Snapshots) { $Snapshots } else { @{} }
+    $byKey = @{}
+    foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
+    $graph = Get-PqBlockGraph $byKey $snaps $Rows
+    return @(Get-BlockHeld $graph.edges @($Registry.repos) $QueueHeld $graph.states)
 }
 
 # The chain root of one BlockByOtherTask ticket: follow the spec's Blocker: tokens while the blocker holds (the
@@ -309,7 +366,7 @@ function Get-PqLiftTarget {
 # -Held: the set of "key:id" rows held in PORTFOLIO_QUEUE.md (may be $null).
 # -Compact: keep only owner question tickets and chain roots alongside the counts.
 function Get-PqInbox {
-    param([Parameter(Mandatory)]$Registry, $Held, [switch]$Compact)
+    param([Parameter(Mandatory)]$Registry, $Held, [switch]$Compact, $QueueHeld)
     if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $gathered = Get-PqInboxRows $Registry
     $rows = @($gathered.rows)
@@ -339,6 +396,14 @@ function Get-PqInbox {
     }
 
     $snaps = @{}
+    $heldBlockers = @()
+    $behind = $null
+    # -Compact (pq brief) prints neither report, so it does not pay for the full graph.
+    if ($chainRows.Count -gt 0 -and -not $Compact -and $null -ne (Get-Variable -Name PqStatusSets -Scope Script -ErrorAction Ignore)) {
+        $graph = Get-PqBlockGraph $byKey $snaps $chainRows
+        $behind = Get-BlockBehind $graph.edges
+        $heldBlockers = @(Get-BlockHeld $graph.edges @($Registry.repos) $QueueHeld $graph.states)
+    }
     # Chain roots: every BlockByOtherTask ticket walks to its root; the root line says how many it frees.
     if ($chainRows.Count -gt 0) {
         $groups = [ordered]@{}
@@ -370,6 +435,7 @@ function Get-PqInbox {
                 state = $root.state; why = $root.why
                 frees = @($members | ForEach-Object { "$($_.repo):$($_.id)" })
                 freesCount = $members.Count
+                otherProjects = $(if ($null -ne $behind -and $behind.ContainsKey($pair)) { $behind[$pair].otherProjects } else { 0 })
                 ageSeconds = $rAge.seconds; age = $rAge.text
             })
         }
@@ -394,23 +460,26 @@ function Get-PqInbox {
         skipped = $gathered.skipped
         counts = $counts
         kinds = $kinds
+        heldBlockers = $heldBlockers
     }
 }
 
 # The portfolio queue adds holds on chain roots and idle-run holds on active tickets.
 function Get-PqInboxReport($Registry, [string]$QueuePath, [switch]$Compact) {
     $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $queueHeld = @()
     try {
         if ([IO.File]::Exists($QueuePath)) {
             $keys = @($Registry.repos | ForEach-Object { [string]$_.key })
             $queue = Read-PqQueueFile -Path $QueuePath -KnownRepos $keys
-            foreach ($row in @($queue.held)) {
+            $queueHeld = @($queue.held)
+            foreach ($row in $queueHeld) {
                 if ($row.id) { $null = $held.Add("$($row.repo):$($row.id)") }
             }
         }
     }
     catch { }
-    $inbox = Get-PqInbox -Registry $Registry -Held $held -Compact:$Compact
+    $inbox = Get-PqInbox -Registry $Registry -Held $held -Compact:$Compact -QueueHeld $queueHeld
     $idleRows = @()
     try { $idleRows = @(Get-PqQueueIdleRows $QueuePath) } catch { }
     $oldest = $null

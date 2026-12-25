@@ -104,11 +104,66 @@ if ($ChildArgs.Count -eq 0) {
     if ($Model) { $ChildArgs += @('--model', $Model) }
 }
 
+# FileDO does the file steps when it is on PATH. Each step keeps its native way for a machine without it, for an
+# older build and under FILEDO_CLI_DISABLE=1, so this stays one self-contained file.
+$filedoExe = ''
+if ($env:FILEDO_CLI_DISABLE -ne '1') {
+    $filedoExe = [string](Get-Command filedo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+}
+
+function Invoke-FileDo([string[]]$Arguments) {
+    # The parsed answer on exit 0, else $null.
+    if (-not $filedoExe) { return $null }
+    try {
+        $out = & $filedoExe @Arguments --json 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        return (($out -join "`n") | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+function Read-Lines([string]$Path) {
+    $a = Invoke-FileDo @('read-text', $Path, '--only', 'text', '--max-bytes', '64MB')
+    if ($a -and -not $a.data.truncated -and -not $a.data.hasBroken -and $a.data.encoding.name -in @('utf-8', 'ascii')) {
+        return ([string]$a.data.text) -split "`r?`n"
+    }
+    return [IO.File]::ReadAllLines($Path)
+}
+
+function Get-Entries([string]$Path, [string]$Type, [string]$Filter = '*') {
+    # Full paths of the immediate children. An answer that skipped or could not read anything is not used.
+    $a = Invoke-FileDo @('list', $Path, '--depth', '1', '--type', $Type, '--name', $Filter, '--full-walk')
+    if ($a -and -not $a.data.truncated -and -not $a.data.incomplete -and
+        -not $a.numbers.skippedLinks -and -not $a.numbers.unreadableEntries) {
+        $found = if ($Type -eq 'file') { $a.data.files } else { $a.data.entries }
+        return @($found | Where-Object { $_ } | ForEach-Object { [IO.Path]::Combine($Path, [string]$_.path) })
+    }
+    $kind = @{}
+    if ($Type -eq 'file') { $kind.File = $true } elseif ($Type -eq 'dir') { $kind.Directory = $true }
+    return @(Get-ChildItem -LiteralPath $Path -Filter $Filter -Force @kind | ForEach-Object FullName)
+}
+
+function Remove-Paths([string[]]$Paths) {
+    if (-not $Paths) { return }
+    if (Invoke-FileDo (@('delete') + $Paths + @('--permanent', '--yes'))) { return }
+    foreach ($p in $Paths) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
+}
+
+function Find-Program([string]$Name) {
+    if ($Name -notmatch '[\\/]') {
+        $a = Invoke-FileDo @('query', 'path', $Name)
+        if ($a -and $a.data.name -ieq $Name) {
+            $win = @($a.data.matches) | Where-Object { $_.wins } | Select-Object -First 1
+            if ($win) { return [string]$win.path }
+        }
+    }
+    return [string](Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+}
+
 function Read-Ledger {
     # One record per line; a line that is not an object is a fault, not something to skip.
     if (-not (Test-Path -LiteralPath $journalPath)) { throw "ledger not found: $journalPath" }
     $records = @{}
-    foreach ($line in [IO.File]::ReadAllLines($journalPath)) {
+    foreach ($line in Read-Lines $journalPath) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         $r = $line | ConvertFrom-Json -ErrorAction Stop
         $records[$r.id] = $r
@@ -121,7 +176,7 @@ function Get-QueueOrder {
     $order = @{}
     if (-not (Test-Path -LiteralPath $queuePath)) { return $order }
     $package = [int]::MaxValue; $n = 0
-    foreach ($line in [IO.File]::ReadAllLines($queuePath)) {
+    foreach ($line in Read-Lines $queuePath) {
         $t = $line.Trim()
         if ($t -eq '' -or $t.StartsWith('#') -or $t -match '^(ticket\s|current-next-release:)') { continue }
         if ($t -match '^(\d+)$') { $package = [int]$Matches[1]; continue }
@@ -148,7 +203,7 @@ function Get-Ranked {
 try { $ledger = Read-Ledger } catch { Write-Host "r0: $($_.Exception.Message)" -ForegroundColor Red; exit 2 }
 
 if (-not $DryRun) {
-    $exe = Get-Command $Command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $exe = Find-Program $Command
     if (-not $exe) { Write-Host "r0: command '$Command' not found" -ForegroundColor Red; exit 2 }
 }
 
@@ -166,22 +221,22 @@ if ($DryRun) {
 # file found now was requested while no runner was alive and is stale.
 foreach ($sp in $stopPaths | Where-Object { Test-Path -LiteralPath $_ }) {
     Write-Host "r0: a stale stop file was found and removed: $sp" -ForegroundColor Yellow
-    Remove-Item -LiteralPath $sp -Force
+    Remove-Paths @($sp)
 }
 foreach ($dir in $ClearOnStart) {
     $p = Join-Path $Root $dir
-    if (Test-Path -LiteralPath $p) { Get-ChildItem -LiteralPath $p -Force | Remove-Item -Recurse -Force }
+    if (Test-Path -LiteralPath $p) { Remove-Paths (Get-Entries $p 'all') }
 }
 # Leftover locks and lock-wait entries, dropped without judging whether the holder is alive (rule 31):
 # every <NAME>.LOCK file in the locks directory and the contents of every <NAME>.QUEUE directory.
 $locksPath = if ($LocksDir) { Join-Path $Root $LocksDir } else { '' }
 if ($locksPath -and (Test-Path -LiteralPath $locksPath)) {
-    foreach ($lock in Get-ChildItem -LiteralPath $locksPath -File -Filter '*.LOCK' -Force) {
-        Write-Host "r0: a leftover lock was removed: $($lock.Name)" -ForegroundColor Yellow
-        Remove-Item -LiteralPath $lock.FullName -Force
+    foreach ($lock in Get-Entries $locksPath 'file' '*.LOCK') {
+        Write-Host "r0: a leftover lock was removed: $([IO.Path]::GetFileName($lock))" -ForegroundColor Yellow
+        Remove-Paths @($lock)
     }
-    foreach ($waitDir in Get-ChildItem -LiteralPath $locksPath -Directory -Filter '*.QUEUE' -Force) {
-        Get-ChildItem -LiteralPath $waitDir.FullName -Force | Remove-Item -Recurse -Force
+    foreach ($waitDir in Get-Entries $locksPath 'dir' '*.QUEUE') {
+        Remove-Paths (Get-Entries $waitDir 'all')
     }
 }
 New-Item -ItemType Directory -Path $runsPath -Force | Out-Null
@@ -192,7 +247,7 @@ while ($true) {
     $stop = @($stopPaths | Where-Object { Test-Path -LiteralPath $_ })
     if ($stop.Count -gt 0) {
         Write-Host 'r0: stop file found - finishing.'
-        $stop | Remove-Item -Force                           # alone on the tree, so honouring consumes both
+        Remove-Paths $stop                                 # alone on the tree, so honouring consumes both
         break
     }
     if ($MaxTickets -gt 0 -and $done -ge $MaxTickets) { break }
@@ -208,7 +263,7 @@ while ($true) {
     Write-Host ("r0: {0} [{1}]{2} - starting child" -f $id, $before, $titlePart)
     try { $host.UI.RawUI.WindowTitle = "r0: $id$titlePart [$before]" } catch { }
 
-    $psi = [Diagnostics.ProcessStartInfo]::new($exe.Source)
+    $psi = [Diagnostics.ProcessStartInfo]::new($exe)
     foreach ($a in $argv) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
     $psi.WorkingDirectory = $Root
@@ -228,7 +283,8 @@ while ($true) {
         exitCode = $exit; minutes = [int][math]::Round(((Get-Date) - $started).TotalMinutes)
         finishedAt = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss')
     }
-    [IO.File]::AppendAllText($runFile, (($row | ConvertTo-Json -Compress) + "`n"))
+    $line = ($row | ConvertTo-Json -Compress) + "`n"
+    if (-not (Invoke-FileDo @('write-text', $runFile, '--append', '--text', $line))) { [IO.File]::AppendAllText($runFile, $line) }
     Write-Host ("r0: {0}{5} {1} -> {2}  {3} (exit {4})" -f $id, $before, $after, $outcome, $exit, $titlePart)
 
     if (-not $moved) { $dropped.Add($id) }                       # no autonomous next step left

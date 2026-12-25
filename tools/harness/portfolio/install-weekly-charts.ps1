@@ -71,7 +71,8 @@ if (-not $Uninstall -and -not [IO.File]::Exists($pqScript)) {
     exit 1
 }
 
-$pwshExe = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+$pwshExe = Find-SzaFileDoProgram -Name pwsh
 
 if ($Uninstall) {
     if ($DryRun) {

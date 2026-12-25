@@ -84,6 +84,7 @@
 # paths.ps1 keeps no state, so its function says whether it is loaded. events.ps1 keeps $script: state in the script
 # scope that loads it (CANONR-0442) and its functions only in the loading scope (CANONR-0574): require both.
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildFiles')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'paths.ps1') }
 if (-not (Test-SzaFunction Get-PqNow) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'events.ps1') }
 
@@ -790,7 +791,7 @@ function Read-PqTicketQueueRows {
                 if ([IO.File]::Exists($cand)) { $specPath = $cand }
             }
             if (-not $specPath) {
-                $candFiles = @(Get-ChildItem -Path $dir -Filter "$id*.md" -ErrorAction SilentlyContinue)
+                $candFiles = @(Get-SzaFileDoChildFiles -Path $dir -Filter "$id*.md")
                 if ($candFiles.Count -gt 0) {
                     $specPath = $candFiles[0].FullName
                     $token = [IO.Path]::GetFileNameWithoutExtension($candFiles[0].Name)
@@ -859,7 +860,7 @@ function Read-PqTicketQueueRows {
         if ([IO.Directory]::Exists($candPlan)) { $specDirs += $candPlan }
     }
     foreach ($sd in $specDirs) {
-        $candFiles = @(Get-ChildItem -Path $sd -Filter '*.md' -ErrorAction SilentlyContinue | Where-Object {
+        $candFiles = @(Get-SzaFileDoChildFiles -Path $sd -Filter '*.md' | Where-Object {
             $_.Name -notmatch '(?i)^(README|INDEX|TICKET_TEMPLATE|release[-_]queue)\.md$' -and
             $_.FullName -notmatch '[\\/](done|archive)[\\/]'
         })

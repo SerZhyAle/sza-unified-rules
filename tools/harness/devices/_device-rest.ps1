@@ -23,6 +23,20 @@ function Invoke-StageVm {
         return $(if ($said) { $said } else { 'ok' })
     }
     if ($Vm -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { return "'$Vm' is not a plain Hyper-V machine name" }
+    # Unelevated looks first: no elevation when the machine is already where it should be. An elevated viewer can
+    # hide its command line here, so the elevated script below checks again.
+    if ($Action -eq 'save') {
+        $pattern = '(^|[\s"])' + [regex]::Escape($Vm) + '([\s"]|$)'
+        if (@(Get-SzaFileDoProcesses -Name 'vmconnect.exe' -Details | Where-Object { $_.CommandLine -match $pattern }).Count -gt 0) { return 'viewer' }
+    }
+    if ($Action -ne 'restart') {
+        $guests = @(Get-SzaFileDoVms -Name $Vm)
+        if ($guests.Count -eq 1) {
+            if ($Action -eq 'start' -and $guests[0].State -eq 'Running') { return 'ok' }
+            if ($Action -eq 'save' -and $guests[0].State -in 'Off', 'Saved') { return 'ok' }
+        }
+    }
+    # Save-VM, Restart-VM, Resume-VM and Start-VM stay native and elevated (filedo:FILEDO-1440).
     $base = Join-Path ([IO.Path]::GetTempPath()) "sza-vm-$([guid]::NewGuid().ToString('N'))"
     $quoted = "$base.txt".Replace("'", "''")
     $body = @"
@@ -79,7 +93,7 @@ function Stop-LeasedEmulator([string]$Key) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($clock.Elapsed.TotalSeconds -lt 20) {
         if (@(Get-AndroidOnlineDevices -AdbPath $adb) -notcontains $serial) { return "device-rest: $Key ($serial) shut down." }
-        Start-Sleep -Milliseconds 500
+        Wait-SzaFileDoDuration -Duration '500ms'
     }
     return "device-rest: $Key ($serial) is still closing."
 }

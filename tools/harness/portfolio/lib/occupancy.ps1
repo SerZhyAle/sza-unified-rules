@@ -154,15 +154,11 @@ function Get-PqRepoLocksDir([string]$RepoPath) {
 # without procStart is judged by the pid alone.
 function Test-PqLockProcessAlive([int]$ProcessId, [long]$ProcStart) {
     if ($ProcessId -le 0) { return $false }
-    $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if ($null -eq $proc) { return $false }
-    if ($ProcStart -eq 0) { return $true }
-    $started = $null
-    try { $started = $proc.StartTime } catch { $started = $null }
-    if ($null -ne $started) { return ($started.Ticks -eq $ProcStart) }
     try {
-        $pRec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId)
+        $pRec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId -Details)
         if ($pRec.Count -eq 0) { return $false }
+        if ($ProcStart -eq 0) { return $true }
+        if ($pRec[0].ExactStartTime) { return ($pRec[0].StartedAtUtc.ToLocalTime().Ticks -eq $ProcStart) }
         if ($null -ne $pRec[0].StartedAtUtc) {
             return ([Math]::Abs($pRec[0].StartedAtUtc.ToLocalTime().Ticks - $ProcStart) -lt 20000000L)
         }

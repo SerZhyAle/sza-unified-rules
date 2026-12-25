@@ -56,14 +56,14 @@ foreach ($a in $apkArgs) {
         if ($found.Count -eq 0) { Stop-Unjudged "no .apk file in folder $a" }
         foreach ($f in $found) { $apks.Add($f.FullName) }
     }
-    elseif (Test-Path -LiteralPath $a -PathType Leaf) { $apks.Add((Resolve-Path -LiteralPath $a).Path) }
+    elseif (Test-Path -LiteralPath $a -PathType Leaf) { $apks.Add((Resolve-SzaFileDoRealPath -Path $a)) }
     else { Stop-Unjudged "no such file or folder: $a" }
 }
 
 $recordLines = [System.Collections.Generic.List[string]]::new()
 foreach ($r in $recordArgs) {
     if (-not (Test-Path -LiteralPath $r -PathType Leaf)) { Stop-Unjudged "no such record file: $r" }
-    foreach ($l in @(Get-SzaFileDoTextLines -Path (Resolve-Path -LiteralPath $r).Path)) { $recordLines.Add($l) }
+    foreach ($l in @(Get-SzaFileDoTextLines -Path (Resolve-SzaFileDoRealPath -Path $r))) { $recordLines.Add($l) }
 }
 
 function Find-SdkTool {

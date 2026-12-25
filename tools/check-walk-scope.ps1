@@ -284,7 +284,7 @@ function Get-ChangedStringKeys {
 }
 
 try {
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    if (-not (Find-SzaFileDoProgram -Name git)) {
         Fail-CouldNotVerify 'git executable not found on PATH'
     }
 
@@ -294,7 +294,7 @@ try {
     if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
         Fail-CouldNotVerify "RepoRoot does not exist: $RepoRoot"
     }
-    $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $RepoRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
 
     $inside = Invoke-GitCapture -Root $RepoRoot -Args @('rev-parse', '--is-inside-work-tree')
     if ($inside.ExitCode -ne 0 -or $inside.Text.Trim() -ne 'true') {

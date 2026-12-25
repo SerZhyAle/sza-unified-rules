@@ -71,7 +71,8 @@ if (-not [IO.File]::Exists($watchScript)) {
     [Console]::Error.WriteLine("install-inbox-watcher: watch-inbox.ps1 is not beside this script ($watchScript)")
     exit 1
 }
-$pwshExe = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+$pwshExe = Find-SzaFileDoProgram -Name pwsh
 
 if ($Uninstall) {
     if ($DryRun) { Write-Host "install-inbox-watcher: -DryRun - would unregister '$TaskName' and '$DrainTaskName'"; exit 0 }

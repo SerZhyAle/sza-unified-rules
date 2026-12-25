@@ -45,7 +45,7 @@ function Get-SpecSizeReport {
     # to '(header)'. A heading inside a fenced code block is text. Section bytes are UTF-8 bytes with line ends.
     param([Parameter(Mandatory)][string] $Path)
 
-    $raw = [IO.File]::ReadAllBytes($Path)
+    $raw = Read-SzaFileDoBytes -Path $Path
     $text = [Text.Encoding]::UTF8.GetString($raw).TrimStart([char]0xFEFF)
     $sections = [Collections.Generic.List[object]]::new()
     $heading = '(header)'

@@ -277,7 +277,7 @@ function Test-PqSpecRatingDue([string]$SpecPath) {
 }
 
 function Set-PqSpecComplexity([string]$SpecPath, [string]$Line, [switch]$AllowPinned) {
-    $bytes = [IO.File]::ReadAllBytes($SpecPath)
+    $bytes = Read-SzaFileDoBytes -Path $SpecPath
     $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     $skip = if ($bom) { 3 } else { 0 }
     # Strict decoding: a file in another encoding would lose its non-ASCII characters on the way back.

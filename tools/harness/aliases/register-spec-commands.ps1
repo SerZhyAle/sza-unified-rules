@@ -154,7 +154,7 @@ if ($All) {
 foreach ($p in $Project) {
     $hit = $registry | Where-Object { [string]$_.key -eq $p } | Select-Object -First 1
     if ($hit) { $targets.Add([pscustomobject]@{ Key = [string]$hit.key; Path = [string]$hit.path }) }
-    elseif (Test-Path -LiteralPath $p -PathType Container) { $targets.Add([pscustomobject]@{ Key = (Split-Path -Leaf $p); Path = (Resolve-Path -LiteralPath $p).Path }) }
+    elseif (Test-Path -LiteralPath $p -PathType Container) { $targets.Add([pscustomobject]@{ Key = (Split-Path -Leaf $p); Path = (Resolve-SzaFileDoRealPath -Path $p) }) }
     else { Stop-Register 2 "unknown project '$p' (not a registered key, not a folder)." }
 }
 if ($targets.Count -eq 0 -and -not $All) {

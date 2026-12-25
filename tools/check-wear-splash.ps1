@@ -1180,7 +1180,7 @@ try {
         Write-Error "check-wear-splash: RepoRoot does not exist: $RepoRoot" -ErrorAction Continue
         exit 2
     }
-    $resolvedRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $resolvedRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
 
     $wearModules = @(Find-WearModules -RootDir $resolvedRoot)
     $moduleReports = [System.Collections.Generic.List[object]]::new()

@@ -144,6 +144,7 @@ function Write-TurnMarker {
         # Write-then-rename so a reader never catches a half-written verdict.
         $staging = "$($markerPaths[$domain]).tmp-$PID"
         Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM
+        # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
         Move-Item -LiteralPath $staging -Destination $markerPaths[$domain] -Force
     }
 }
@@ -256,5 +257,5 @@ while ($true) {
         exit 2
     }
 
-    Start-Sleep -Seconds $PollSeconds
+    Wait-SzaFileDoDuration -Duration "${PollSeconds}s"
 }

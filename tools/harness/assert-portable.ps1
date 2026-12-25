@@ -59,7 +59,7 @@ if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
     Write-Host "assert-portable: root '$Root' does not exist" -ForegroundColor Red
     exit 2
 }
-$Root = (Resolve-Path -LiteralPath $Root).Path
+$Root = (Resolve-SzaFileDoRealPath -Path $Root)
 
 $patterns = @(
     'PLAN[\\/]',

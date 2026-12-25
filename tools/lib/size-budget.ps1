@@ -28,7 +28,7 @@ function Get-SzaBudgetSize {
             }
         }
     }
-    $text = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($Path))
+    $text = [System.Text.Encoding]::Latin1.GetString($(if (Test-Path -LiteralPath 'Function:\Read-SzaFileDoBytes') { Read-SzaFileDoBytes -Path $Path } else { [System.IO.File]::ReadAllBytes($Path) }))
     return $text.Replace("`r", '').Length
 }
 

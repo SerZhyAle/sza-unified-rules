@@ -221,7 +221,7 @@ if ($Project) {
     $rec = @($repos | Where-Object { [string]$_.key -ieq $Project }) | Select-Object -First 1
     if ($rec) { $scope.Add(@{ key = [string]$rec.key; root = [string]$rec.path; rank = $rankOf[[string]$rec.key] }) }
     elseif (Test-Path -LiteralPath $Project -PathType Container) {
-        $full = (Resolve-Path -LiteralPath $Project).Path
+        $full = (Resolve-SzaFileDoRealPath -Path $Project)
         $scope.Add(@{ key = (Split-Path -Leaf $full); root = $full; rank = 0 })
     }
     else { Stop-Lister 2 "unknown project '$Project' - neither a registered key nor a folder (registered: $keys)" }

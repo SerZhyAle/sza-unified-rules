@@ -52,12 +52,12 @@ function Invoke-GitCatalogSnapshot {
     for ($attempt = 0; $attempt -lt 2; $attempt++) {
         & git -C $RepoRoot add -A 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            if ($attempt -eq 0) { Start-Sleep -Seconds 2; continue }
+            if ($attempt -eq 0) { Wait-SzaFileDoDuration -Duration '2s'; continue }
             throw "git add -A failed in '$RepoRoot' (exit $LASTEXITCODE)"
         }
         $porcelain = @(& git -C $RepoRoot status --porcelain 2>&1)
         if ($LASTEXITCODE -ne 0) {
-            if ($attempt -eq 0) { Start-Sleep -Seconds 2; continue }
+            if ($attempt -eq 0) { Wait-SzaFileDoDuration -Duration '2s'; continue }
             throw "git status --porcelain failed in '$RepoRoot' (exit $LASTEXITCODE)"
         }
         if ($porcelain.Count -eq 0) { return 'clean' }
@@ -65,7 +65,7 @@ function Invoke-GitCatalogSnapshot {
         if ($LASTEXITCODE -eq 0) { return 'committed' }
         $joined = ($commitOut | ForEach-Object { "$_" }) -join "`n"
         if ($attempt -eq 0 -and $joined -match 'index\.lock') {
-            Start-Sleep -Seconds 2
+            Wait-SzaFileDoDuration -Duration '2s'
             continue
         }
         throw "git commit failed in '$RepoRoot' (exit $LASTEXITCODE): $joined"
@@ -99,19 +99,19 @@ try {
         Write-Error "consolidate-prep: contracts catalog not found at '$CatalogRoot'" -ErrorAction Continue
         exit 2
     }
-    $CatalogRoot = (Resolve-Path -LiteralPath $CatalogRoot).Path
+    $CatalogRoot = (Resolve-SzaFileDoRealPath -Path $CatalogRoot)
 
     if (-not (Test-Path -LiteralPath $CanonRoot -PathType Container)) {
         Write-Error "consolidate-prep: canon root not found at '$CanonRoot'" -ErrorAction Continue
         exit 2
     }
-    $CanonRoot = (Resolve-Path -LiteralPath $CanonRoot).Path
+    $CanonRoot = (Resolve-SzaFileDoRealPath -Path $CanonRoot)
 
     if (-not (Test-Path -LiteralPath $CheckContractsScript -PathType Leaf)) {
         Write-Error "consolidate-prep: check-contracts script not found at '$CheckContractsScript'" -ErrorAction Continue
         exit 2
     }
-    $CheckContractsScript = (Resolve-Path -LiteralPath $CheckContractsScript).Path
+    $CheckContractsScript = (Resolve-SzaFileDoRealPath -Path $CheckContractsScript)
 
     $lockStatus = 'skipped'
     $snapshotState = 'skipped'

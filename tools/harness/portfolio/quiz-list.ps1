@@ -161,7 +161,7 @@ $hereRoot = $null
 if ($Project) {
     $rec = @($repos | Where-Object { [string]$_.key -ieq $Project }) | Select-Object -First 1
     if ($rec) { $hereRoot = [string]$rec.path }
-    elseif (Test-Path -LiteralPath $Project -PathType Container) { $hereRoot = (Resolve-Path -LiteralPath $Project).Path }
+    elseif (Test-Path -LiteralPath $Project -PathType Container) { $hereRoot = (Resolve-SzaFileDoRealPath -Path $Project) }
     else { Stop-Quiz 2 "unknown project '$Project' - neither a registered key nor a folder (registered: $keys)" }
 }
 elseif (-not $All -or $Id) {

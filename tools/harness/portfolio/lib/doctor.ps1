@@ -417,6 +417,22 @@ function Invoke-PqDoctorRepos {
     }
 }
 
+# CANONR-0869: a WARN per unreleased blocker no robot will take (hold, registry hold, disabled project). A hold is the
+# owner's decision, so it is never a FAIL.
+function Get-PqDoctorBlockerLines($Registry) {
+    if (-not (Test-Path -LiteralPath 'Function:\Get-PqHeldBlockers')) { . (Join-Path $PSScriptRoot 'inbox.ps1') }
+    if ($null -eq (Get-Variable -Name PqStatusSets -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'xrepo.ps1') }
+    try {
+        $qp = Get-PqQueuePath $Registry
+        $queueHeld = @(if ([IO.File]::Exists($qp)) { (Read-PqQueueFile -Path $qp).held })
+        $rows = (Get-PqInboxRows $Registry -WaitingOnly).rows
+        $held = @(Get-PqHeldBlockers -Registry $Registry -Rows $rows -QueueHeld $queueHeld)
+    }
+    catch { return "WARN blockers - cannot be read: $($_.Exception.Message)" }
+    if ($held.Count -eq 0) { return 'PASS blockers - no held blocker holds a ticket' }
+    foreach ($h in $held) { "WARN blockers - $(Format-BlockHeld $h)" }
+}
+
 function Invoke-PqDoctor {
     param(
         [switch]$All,
@@ -465,6 +481,7 @@ function Invoke-PqDoctor {
     if ($null -ne $registry) {
         . (Join-Path $PSScriptRoot 'safety-net.ps1')
         foreach ($line in Get-PqSafetyNetLines $registry) { & $emit $line }
+        foreach ($line in Get-PqDoctorBlockerLines $registry) { & $emit $line }
     }
     & $emit "pq doctor: $($repos.Count) repositories, $($counts.fails) FAIL, $($counts.warns) WARN"
     $code = if ($counts.fails -gt 0) { 1 } else { 0 }

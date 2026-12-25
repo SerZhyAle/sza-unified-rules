@@ -85,8 +85,8 @@ pictures as often as needed and open them:
 pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" shot -Process app -Out temp\stage\app.png
 ```
 
-`shot` without `-Process` takes the whole screen. Before the next build is pushed, stop the program with another `run`
-(`Stop-Process -Name app`). End with `release`, on the failure path too - it puts the stage to sleep and gives it back.
+`shot` without `-Process` takes the whole screen. Before the next build, stop it with `run`
+(`Stop-Process -Name app`, stage guest). End with `release`, on failures too, to sleep and free it.
 
 ## Release pre-flight gate
 

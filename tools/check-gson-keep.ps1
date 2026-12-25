@@ -39,7 +39,7 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'harness/lib/filedo-cli.ps1')
 
-$Root = (Resolve-Path -LiteralPath $Root).Path
+$Root = (Resolve-SzaFileDoRealPath -Path $Root)
 $excluded = [System.Collections.Generic.HashSet[string]]::new(
     [string[]]@('.git', '.gradle', '.idea', '.kotlin', 'build', 'buildSrc', 'build-logic', 'temp', 'PLAN',
         'node_modules', 'docs', 'site', '.claude', '.vscode', 'out', 'dist'),

@@ -29,7 +29,7 @@ $skill = Join-Path $PluginRoot 'skills/spec-to-audit/SKILL.md'
 if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container) -or -not (Test-Path -LiteralPath $skill -PathType Leaf)) {
     Write-Host "measure-regulation-cost: COULD NOT VERIFY (no folder '$RepoRoot' or no lifecycle skill under '$PluginRoot')"; exit 2
 }
-$RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd('\', '/')
+$RepoRoot = (Resolve-SzaFileDoRealPath -Path $RepoRoot).TrimEnd('\', '/')
 function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-SzaFileDoText -Path $Path -PreserveEol } else { '' } }
 function Get-LinkTarget([string]$Path) {
     $res = Invoke-SzaFileDoJson -Operation 'info' -Arguments @((ConvertTo-SzaFileDoFullPath $Path), 'info') -AllowExitCodes @(0, 11) -Step 'info-link-target'
@@ -47,7 +47,7 @@ function Get-LinkTarget([string]$Path) {
 function Read-SharedLines([string]$Path) {
     # FileShare ReadWrite, read whole and closed at once: live workers append to the run log and do not retry.
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    $stream = [IO.File]::Open((Resolve-Path -LiteralPath $Path).Path, 'Open', 'Read', 'ReadWrite')
+    $stream = [IO.File]::Open((Resolve-SzaFileDoRealPath -Path $Path), 'Open', 'Read', 'ReadWrite')
     try { return ([IO.StreamReader]::new($stream).ReadToEnd() -split "`r?`n") } finally { $stream.Dispose() }
 }
 function Get-Median($Values) { $s = @($Values | Sort-Object); if ($s.Count -eq 0) { return 0 }; return $s[[int][Math]::Floor(($s.Count - 1) / 2)] }

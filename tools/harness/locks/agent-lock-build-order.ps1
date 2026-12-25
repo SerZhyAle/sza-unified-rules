@@ -213,7 +213,7 @@ function Wait-AgentBuildEditDrain {
             Write-Host "Waiting up to ${Seconds}s for edits in progress over what this build compiles: $names. New edits there queue behind this build (CANONR-0516)." -ForegroundColor DarkGray
             $announced = $true
         }
-        Start-Sleep -Seconds $PollSeconds
+        Wait-SzaFileDoDuration -Duration "${PollSeconds}s"
     }
 }
 

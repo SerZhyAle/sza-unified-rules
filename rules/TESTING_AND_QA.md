@@ -225,13 +225,15 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
 - **A lease is advisory, and no lease is not "free".** It coordinates sessions that claim; it does not stop a raw `adb`
   command, and a session that never claimed leaves nothing behind. Before the first touch of an unleased target, read
   what it is showing (the foreground app, a screenshot): a scenario already on the screen is somebody's.
-- **Done with a target means its memory is back too** (owner order, 2026-12-23). An idle emulator or stage VM holds
-  gigabytes of the one PC every session shares. When the work on it ends, on the failure path too, the emulator is shut
-  down and the stage VM is put to sleep (saved, so its session and programs resume). `device-lease.ps1 -Verb Release`,
-  `windows-stage.ps1` (`release`, and `run` or `setup` without `-Hold`) and `android-device.ps1 state-check` do it before
-  they give the lease back; a target driven by other means is claimed and released through them. For several calls in a
-  row keep the lease (`-Hold`) and release once. `-KeepRunning` is only for a target the owner is using or another
-  session takes next.
+- **Done with work means its memory is back too** (owner order, 2026-12-23). When it ends, on the failure path too, the
+  emulator is shut down and the stage VM is put to sleep (saved, so its session and programs resume).
+  `device-lease.ps1 -Verb Release`, `windows-stage.ps1` (`release`, and `run` or `setup` without `-Hold`) and
+  `android-device.ps1 state-check` do it before they give the lease back; a target driven by other means is claimed and
+  released through them. For several calls in a row keep the lease (`-Hold`) and release once. `-KeepRunning` is only for
+  a target the owner is using or another session takes next. Processes are the same: stop the servers and watchers you
+  started and, when no other build runs, the build daemons (`gradlew --stop`, `dotnet build-server shutdown`), and give
+  every test run a time limit. A queue pass is also capped and swept by its runner
+  ([harness guide](../tools/harness/README.md), `SZA_PASS_SWEEP`).
 - **Leave a target as you found it, and stop only what you hold.** Shut down an emulator under its lease - never by image
   name, never one a scenario or the owner is using ([DEVELOPMENT.md](DEVELOPMENT.md) §10). Put back what the scenario changed (font scale, density, locale, orientation,
   permissions, the app's own data) before releasing, or write what is left behind into the ticket. A subagent shares its

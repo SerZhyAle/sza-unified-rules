@@ -1333,7 +1333,7 @@ $sitemapUsed = $sitemapUrl
 $sampled = @()
 if ($Offline) {
     $pageUrl = $inputUri.GetLeftPart([UriPartial]::Query)
-    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $HtmlFile).Path)
+    $bytes = Read-SzaFileDoBytes -Path (Resolve-SzaFileDoRealPath -Path $HtmlFile)
     $saved = [ordered]@{ url = $pageUrl; mode = 'get'; status = $null; finalUrl = $pageUrl; redirects = @(); bytes = $bytes.Length; contentType = $null; charset = $null; robotsTag = $null; data = $bytes; text = $null; error = $null }
     $contexts = @(New-PageContext $pageUrl $saved)
 }

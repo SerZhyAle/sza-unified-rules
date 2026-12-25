@@ -78,10 +78,10 @@ foreach ($raw in $Bundle) {
 }
 foreach ($b in $tokens) {
     if (Test-Path -LiteralPath $b -PathType Leaf) {
-        $files.Add((Resolve-Path -LiteralPath $b).Path)
+        $files.Add((Resolve-SzaFileDoRealPath -Path $b))
     }
     elseif (Test-Path -LiteralPath $b -PathType Container) {
-        $found = @(Get-SzaFileDoChildFiles -Path (Resolve-Path -LiteralPath $b).Path -Filter '*.aab' -IncludeHidden | ForEach-Object FullName | Sort-Object)
+        $found = @(Get-SzaFileDoChildFiles -Path (Resolve-SzaFileDoRealPath -Path $b) -Filter '*.aab' -IncludeHidden | ForEach-Object FullName | Sort-Object)
         if ($found.Count -eq 0) {
             Write-Error "check-play-dex-coverage: no .aab file in $b" -ErrorAction Continue
             exit 2

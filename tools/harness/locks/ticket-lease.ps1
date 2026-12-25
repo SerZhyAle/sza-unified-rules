@@ -239,6 +239,7 @@ function Save-TicketLeaseHandoff {
     } | ConvertTo-Json -Compress
     $staging = "$path.tmp-$PID"
     Set-Content -LiteralPath $staging -Value $body -Encoding utf8NoBOM
+    # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
     Move-Item -LiteralPath $staging -Destination $path -Force
     return $path
 }
@@ -720,6 +721,7 @@ function Update-LeaseHeartbeat {
             }
             $staging = "$($file.FullName).tmp-$PID"
             Set-Content -LiteralPath $staging -Value ($lease | ConvertTo-Json -Depth 4 -Compress) -Encoding utf8NoBOM -ErrorAction Stop
+            # Native on purpose: one rename call decides the race; `filedo move` promises no atomic replace (filedo:FILEDO-1081).
             Move-Item -LiteralPath $staging -Destination $file.FullName -Force -ErrorAction Stop
         }
         catch {

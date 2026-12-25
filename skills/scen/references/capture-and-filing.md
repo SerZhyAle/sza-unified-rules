@@ -81,7 +81,12 @@ Use your repo's `adb.ps1` (or `tools/harness.ps1 devices/android-device`).
 for ($i = 0; $i -lt 18; $i++) {
     $dump = pwsh -NoProfile -File scripts/devtest/adb.ps1 uidump -Device <serial> -Ids -NoIdle | Out-String
     if ($dump -notmatch 'Loading\.\.') { Write-Host "LOADED after attempt $i"; break }
-    Start-Sleep -Seconds 5 # no duration-only filedo wait verb (filedo:FILEDO-1117)
+    if (Get-Command filedo -ErrorAction SilentlyContinue) {
+        filedo wait --for 5s --json | Out-Null
+        if ($LASTEXITCODE -ne 0) { Start-Sleep -Seconds 5 } # fallback for older FileDO lacking --for
+    } else {
+        Start-Sleep -Seconds 5 # filedo unavailable
+    }
 }
 ```
 

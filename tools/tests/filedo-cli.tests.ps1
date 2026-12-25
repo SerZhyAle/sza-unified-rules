@@ -458,6 +458,55 @@ try {
     Remove-SzaFileDoItem -Path $fbMove -Permanent -NoUndo
     Check 'Fallback Remove-SzaFileDoItem deletes file' (-not (Test-Path -LiteralPath $fbMove))
 
+    # 11b. Wave 2 fallback paths (CANONR-0870)
+    $w2BadBytes = [byte[]](0xFF, 0xFE, 0x80, 0x00, 0x41)
+    $w2BadFile = Join-Path $scratch 'w2-bad.bin'
+    [IO.File]::WriteAllBytes($w2BadFile, $w2BadBytes)
+    $fbRawBytes = Read-SzaFileDoBytes -Path $w2BadFile
+    $fbEmptyBytes = Read-SzaFileDoBytes -Path $emptyFile
+    Check 'Fallback Read-SzaFileDoBytes returns exact raw and empty bytes' (
+        [Convert]::ToHexString($fbRawBytes) -ceq [Convert]::ToHexString($w2BadBytes) -and $fbEmptyBytes.Length -eq 0
+    )
+    $fbStrictThrew = $false
+    try { $null = Get-SzaFileDoText -Path $w2BadFile -StrictUtf8 } catch { $fbStrictThrew = $true }
+    Check 'Fallback Get-SzaFileDoText -StrictUtf8 throws on invalid UTF-8' $fbStrictThrew
+    $fbBomUtf8 = Join-Path $scratch 'w2-fb-u8bom.txt'
+    Set-SzaFileDoText -Path $fbBomUtf8 -Content 'hi' -Replace -Encoding 'utf-8' -Bom
+    $fbBomU16 = Join-Path $scratch 'w2-fb-u16bom.txt'
+    Set-SzaFileDoText -Path $fbBomU16 -Content 'hi' -Replace -Encoding 'utf-16le' -Bom
+    Check 'Fallback Set-SzaFileDoText -Encoding/-Bom writes exact BOMs' (
+        ([Convert]::ToHexString([IO.File]::ReadAllBytes($fbBomUtf8)) -ceq 'EFBBBF6869') -and
+        ([Convert]::ToHexString([IO.File]::ReadAllBytes($fbBomU16)) -ceq 'FFFE68006900')
+    )
+    $fbSelfW2 = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+    Check 'Fallback Get-SzaFileDoProcesses exposes StartTicks/Handle/Thread/Private' (
+        $fbSelfW2.Count -eq 1 -and $null -ne $fbSelfW2[0].StartTicks -and $fbSelfW2[0].StartTicks -gt 0 -and
+        $null -ne $fbSelfW2[0].HandleCount -and $null -ne $fbSelfW2[0].ThreadCount -and $null -ne $fbSelfW2[0].PrivateBytes
+    )
+    $fbStopGone = Stop-SzaFileDoProcess -ProcessId 999999 -Name 'pwsh.exe' -DryRun
+    Check 'Fallback Stop-SzaFileDoProcess missing pid returns AlreadyGone' ($fbStopGone.Ok -and $fbStopGone.AlreadyGone -and $fbStopGone.ExitCode -eq 11)
+    Wait-SzaFileDoDuration -Duration '1ms'
+    Check 'Fallback Wait-SzaFileDoDuration succeeds' $true
+    Check 'Fallback Test-SzaFileDoPath Any/Leaf/Container/missing' (
+        (Test-SzaFileDoPath -Path $f1) -and
+        (Test-SzaFileDoPath -Path $f1 -PathType Leaf) -and
+        (-not (Test-SzaFileDoPath -Path $f1 -PathType Container)) -and
+        (Test-SzaFileDoPath -Path $srcDir -PathType Container) -and
+        (-not (Test-SzaFileDoPath -Path (Join-Path $scratch 'nope-0870')))
+    )
+    $fbAddZip = Join-Path $scratch 'w2-fb-add.zip'
+    Add-SzaFileDoZipEntries -ArchivePath $fbAddZip -Path @($f1) -NameInArchive 'sub/one.txt' -Create -Replace
+    $fbMapZip = Join-Path $scratch 'w2-fb-map.zip'
+    New-SzaFileDoZipFromMap -Destination $fbMapZip -Entries ([ordered]@{ 'a/one.txt' = $f1; 'b/two.txt' = $f2 }) -Replace
+    Check 'Fallback Add-SzaFileDoZipEntries and New-SzaFileDoZipFromMap rename entries' (
+        ((@(Get-SzaFileDoZipEntry -Path $fbAddZip | ForEach-Object Name)) -contains 'sub/one.txt') -and
+        ((@(Get-SzaFileDoZipEntry -Path $fbMapZip | ForEach-Object Name | Sort-Object) -join '|') -ceq 'a/one.txt|b/two.txt')
+    )
+    $fbExeInfo = Get-SzaFileDoFileInfo -Path (Get-Process -Id $PID).Path
+    Check 'Fallback Get-SzaFileDoFileInfo exposes binary version text' (
+        $null -ne $fbExeInfo -and [bool]$fbExeInfo.ProductVersionText -and [bool]$fbExeInfo.FileVersionText
+    )
+
     # 12. Stats telemetry (CANONR-0751)
     $statRows = @(Get-Content -LiteralPath $statsLog | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
     Check 'FILEDO_CLI_STATS_LOG receives probe row' (@($statRows | Where-Object { $_.step -eq 'probe' -and $_.way -eq 'filedo' }).Count -eq 1)
@@ -728,6 +777,146 @@ try {
         Check 'Get-SzaFileDoListingSet takes one chain call' ($script:setChainCalls -eq 1 -and $chained[0][0].Name -ceq 'one.json' -and (Split-Path -Leaf $chained[1][0]) -ceq 'child' -and @($chained[3]).Count -eq 0)
         Check 'Get-SzaFileDoListingSet asks a cut step again by itself' (@($chained[2]).Count -eq 1 -and $chained[2][0].Name -ceq 'two.json')
     }
+
+    # 16. Wave 2 live FileDO 2612242211 helpers and older/newer capability gating (CANONR-0870)
+    $w2Stats = Join-Path $scratch 'w2-stats.jsonl'
+    $env:FILEDO_CLI_STATS_LOG = $w2Stats
+    $env:FILEDO_CLI_PROBE_CACHE = '0'
+    Reset-SzaFileDoCliCache
+    $w2CrFile = Join-Path $scratch 'w2-cr.txt'
+    [IO.File]::WriteAllBytes($w2CrFile, [Text.UTF8Encoding]::new($false).GetBytes("p`rq`r"))
+    $w2MixText = Get-SzaFileDoText -Path $mixFile -PreserveEol
+    $w2CrText = Get-SzaFileDoText -Path $w2CrFile -PreserveEol
+    $w2MixExact = Get-SzaFileDoTextExact -Path $mixFile
+    $w2StrictThrew = $false
+    try { $null = Get-SzaFileDoText -Path $w2BadFile -StrictUtf8 } catch { $w2StrictThrew = $true }
+    $w2RawBytes = Read-SzaFileDoBytes -Path $w2BadFile
+    $w2EmptyBytes = Read-SzaFileDoBytes -Path $emptyFile
+    $w2BomU8 = Join-Path $scratch 'w2-u8bom.txt'
+    Set-SzaFileDoText -Path $w2BomU8 -Content 'hi' -Replace -Encoding 'utf-8' -Bom
+    $w2BomU16 = Join-Path $scratch 'w2-u16bom.txt'
+    Set-SzaFileDoText -Path $w2BomU16 -Content 'hi' -Replace -Encoding 'utf-16le' -Bom
+    $w2Rows = @(Get-Content -LiteralPath $w2Stats | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    Check 'Wave 2 read-text --keep-eol keeps mixed and CR files on FileDO' (
+        $w2MixText -ceq $mixWant -and $w2CrText -ceq "p`rq`r" -and $w2MixExact.Mixed -and $w2MixExact.Text -ceq $mixWant -and
+        (@($w2Rows | Where-Object { $_.step -eq 'read-text-exact' -and $_.way -eq 'filedo' }).Count -ge 2) -and
+        (@($w2Rows | Where-Object { $_.step -eq 'read-text-exact-meta' -and $_.way -eq 'filedo' }).Count -ge 1)
+    )
+    Check 'Wave 2 read-text -StrictUtf8 throws on invalid UTF-8' $w2StrictThrew
+    Check 'Wave 2 Read-SzaFileDoBytes reads raw and empty files via FileDO' (
+        [Convert]::ToHexString($w2RawBytes) -ceq [Convert]::ToHexString($w2BadBytes) -and
+        $w2EmptyBytes.Length -eq 0 -and
+        (@($w2Rows | Where-Object { $_.step -eq 'read-bytes' -and $_.way -eq 'filedo' }).Count -ge 2)
+    )
+    Check 'Wave 2 Set-SzaFileDoText writes UTF-8 and UTF-16LE BOMs via FileDO' (
+        ([Convert]::ToHexString([IO.File]::ReadAllBytes($w2BomU8)) -ceq 'EFBBBF6869') -and
+        ([Convert]::ToHexString([IO.File]::ReadAllBytes($w2BomU16)) -ceq 'FFFE68006900')
+    )
+    $juncRoot = Join-Path $scratch 'w2-junc'
+    $juncTgt = Join-Path $juncRoot 'tgt'
+    $juncLink = Join-Path $juncRoot 'linkdir'
+    [void][IO.Directory]::CreateDirectory($juncTgt)
+    [IO.File]::WriteAllText((Join-Path $juncTgt 'inside.txt'), 'ok', [Text.UTF8Encoding]::new($false))
+    if ($env:OS -eq 'Windows_NT') {
+        $null = cmd /c mklink /J "`"$juncLink`"" "`"$juncTgt`"" 2>$null
+        $w2Dirs = @(Get-SzaFileDoChildDirectories -Path $juncRoot | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object)
+        $w2Items = @(Get-SzaFileDoChildItems -Path $juncRoot | ForEach-Object Name | Sort-Object)
+        Check 'Wave 2 list --links includes junctions in dirs and items' (
+            (($w2Dirs -join '|') -ceq 'linkdir|tgt') -and (($w2Items -join '|') -ceq 'linkdir|tgt')
+        ) "dirs=$($w2Dirs -join '|') items=$($w2Items -join '|')"
+    }
+    $savedNoSvc = $env:FILEDO_CLI_NO_SERVICE
+    try {
+        $env:FILEDO_CLI_NO_SERVICE = '1'
+        $w2NoSvcFiles = @(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' -Recurse | ForEach-Object FullName | Sort-Object)
+        $w2NoSvcFind = @(Find-SzaFileDoFile -Root $findDir -Name '*.toml' | Sort-Object)
+        $w2NoSvcRows = @(Get-Content -LiteralPath $w2Stats | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+        Check 'Wave 2 list runs on FileDO with FILEDO_CLI_NO_SERVICE=1' (
+            (($w2NoSvcFiles -join '|') -ceq $findWant) -and
+            (($w2NoSvcFind -join '|') -ceq $findWant) -and
+            (@($w2NoSvcRows | Where-Object { $_.step -eq 'list-files-recurse' -and $_.way -eq 'filedo' }).Count -ge 1) -and
+            (@($w2NoSvcRows | Where-Object { $_.step -eq 'find-file' -and $_.way -eq 'filedo' }).Count -ge 1)
+        )
+    } finally {
+        if ($null -ne $savedNoSvc) { $env:FILEDO_CLI_NO_SERVICE = $savedNoSvc } else { Remove-Item Env:FILEDO_CLI_NO_SERVICE -ErrorAction SilentlyContinue }
+    }
+    $w2Self = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+    Check 'Wave 2 Get-SzaFileDoProcesses exposes exact StartTicks and counts' (
+        $w2Self.Count -eq 1 -and $w2Self[0].ExactStartTime -and $w2Self[0].StartTicks -gt 0 -and
+        $w2Self[0].HandleCount -gt 0 -and $w2Self[0].ThreadCount -gt 0 -and $w2Self[0].PrivateBytes -gt 0
+    )
+    $w2StopGone = Stop-SzaFileDoProcess -ProcessId 999999 -Name 'pwsh.exe' -DryRun
+    Check 'Wave 2 Stop-SzaFileDoProcess dry-run missing pid returns AlreadyGone' ($w2StopGone.Ok -and $w2StopGone.AlreadyGone -and $w2StopGone.ExitCode -eq 11)
+    Wait-SzaFileDoDuration -Duration '1ms'
+    Check 'Wave 2 Wait-SzaFileDoDuration runs via FileDO' (@(Get-Content -LiteralPath $w2Stats | Where-Object { $_ -match '"step":"wait-for".*"way":"filedo"' }).Count -ge 1)
+    Check 'Wave 2 Test-SzaFileDoPath Any/Leaf/Container/missing' (
+        (Test-SzaFileDoPath -Path $f1) -and
+        (Test-SzaFileDoPath -Path $f1 -PathType Leaf) -and
+        (-not (Test-SzaFileDoPath -Path $f1 -PathType Container)) -and
+        (Test-SzaFileDoPath -Path $srcDir -PathType Container) -and
+        (-not (Test-SzaFileDoPath -Path (Join-Path $scratch 'nope-0870')))
+    )
+    $w2AddZip = Join-Path $scratch 'w2-add.zip'
+    Add-SzaFileDoZipEntries -ArchivePath $w2AddZip -Path @($f1) -NameInArchive 'sub/one.txt' -Create -Replace
+    $w2MapZip = Join-Path $scratch 'w2-map.zip'
+    New-SzaFileDoZipFromMap -Destination $w2MapZip -Entries ([ordered]@{ 'a/one.txt' = $f1; 'b/two.txt' = $f2 }) -Replace
+    Check 'Wave 2 Add-SzaFileDoZipEntries and New-SzaFileDoZipFromMap create zips via FileDO' (
+        ((@(Get-SzaFileDoZipEntry -Path $w2AddZip | ForEach-Object Name)) -contains 'sub/one.txt') -and
+        ((@(Get-SzaFileDoZipEntry -Path $w2MapZip | ForEach-Object Name | Sort-Object) -join '|') -ceq 'a/one.txt|b/two.txt')
+    )
+    $w2ExeInfo = Get-SzaFileDoFileInfo -Path (Get-Process -Id $PID).Path
+    Check 'Wave 2 Get-SzaFileDoFileInfo exposes binary version text via FileDO' (
+        $null -ne $w2ExeInfo -and [bool]$w2ExeInfo.ProductVersionText -and [bool]$w2ExeInfo.FileVersionText
+    )
+
+    # Capability gating mocks: bare process name, older no-service bypass, older read-text, process stop exit 12, query vm
+    & {
+        $script:seenArgs = @{}
+        $script:mode = 'newer'
+        function Test-SzaFileDoService { $false }
+        function Test-SzaFileDoCliOperation { param([string]$Name) if ($Name -eq 'query vm') { return ($script:mode -eq 'newer') }; return $true }
+        function Test-SzaFileDoCliOption {
+            param([string]$Operation, [string]$Option)
+            if ($script:mode -eq 'older') { return $false }
+            return $true
+        }
+        function Invoke-SzaFileDoJson {
+            param($Operation, $Arguments, $AllowExitCodes, $Step, [switch]$NoStat)
+            $script:seenArgs[$Operation] = @($Arguments)
+            if ($Operation -eq 'query processes') {
+                return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ('{"exitCode":0,"data":{"processes":[{"pid":42,"name":"pwsh.exe","startTicks":639000000000000000,"handleCount":10,"threadCount":2,"privateBytes":1024}]}}' | ConvertFrom-Json) }
+            }
+            if ($Operation -eq 'process stop') {
+                return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 12; Json = ('{"exitCode":12,"reason":"refused"}' | ConvertFrom-Json) }
+            }
+            if ($Operation -eq 'query vm') {
+                return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ('{"exitCode":0,"data":{"guests":[{"name":"STAGE","id":"id1","state":"Saved","uptimeSeconds":0,"memoryBytes":0,"processorCount":4,"generation":2,"addresses":[],"disks":["a.vhdx"]}]}}' | ConvertFrom-Json) }
+            }
+            if ($Operation -eq 'read-text') {
+                return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ('{"exitCode":0,"data":{"text":"a\nb","mixed":true,"lineEndings":"mixed","trailingNewline":"none","hasBroken":false,"encoding":{"name":"utf-8","bom":false}}}' | ConvertFrom-Json) }
+            }
+            return [pscustomobject]@{ Available = $false; Ok = $false; ExitCode = -1; Json = $null }
+        }
+        $null = Get-SzaFileDoProcesses -Name 'pwsh'
+        $barePassed = ($script:seenArgs['query processes'] -join ' ') -ceq 'query processes --name pwsh'
+        $stopRefused = Stop-SzaFileDoProcess -ProcessId 42 -Name 'pwsh.exe' -Tree -Force -Wait '2s'
+        $vms = @(Get-SzaFileDoVms -Name 'STAGE')
+        $script:mode = 'older'
+        $script:seenArgs = @{}
+        $null = Get-SzaFileDoProcesses -Name 'pwsh'
+        $exeAppended = ($script:seenArgs['query processes'] -join ' ') -ceq 'query processes --name pwsh.exe'
+        $oldList = @(Get-SzaFileDoChildFiles -Path $findDir -Filter '*.toml' -Recurse)
+        $oldMix = Get-SzaFileDoText -Path $mixFile -PreserveEol
+        $oldHasNoKeep = ($script:seenArgs['read-text'] -notcontains '--keep-eol')
+        Check 'Wave 2 gating: newer passes bare name, stop exit 12 refuses, query vm normalizes' (
+            $barePassed -and $stopRefused.Refused -and -not $stopRefused.Ok -and $stopRefused.ExitCode -eq 12 -and
+            $vms.Count -eq 1 -and $vms[0].Name -ceq 'STAGE' -and $vms[0].ProcessorCount -eq 4
+        ) "args=$($script:seenArgs['query processes'] -join ' ')"
+        Check 'Wave 2 gating: older appends .exe, skips no-service list, keeps legacy read-text' (
+            $exeAppended -and $oldList.Count -eq 2 -and (-not $script:seenArgs.ContainsKey('list')) -and $oldMix -ceq $mixWant -and $oldHasNoKeep
+        )
+    }
+    $env:FILEDO_CLI_STATS_LOG = $statsLog
 } finally {
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
     if ($null -ne $savedLog) { $env:FILEDO_CLI_FRICTION_LOG = $savedLog } else { Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue }

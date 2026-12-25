@@ -48,23 +48,23 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Step | Command | How to read the answer |
 | --- | --- | --- |
 | Copy a folder or file (including locked files) | `filedo copy <src> <dst> [replace] --json` | Exit 0 copied, 2 `KEPT` (without `replace`, differing files are never overwritten; `replace` moves overwritten versions to the Recycle Bin); copies a locked file via volume shadow copy (`shadowRead`, `CLI-EVENT-STREAM` 0.26 item AA) instead of an elevated shell; `--json` prints one result line |
-| Strict folder comparison | `filedo compare <a> <b> --strict --by-hash --json` | Folders only; exit 0 identical, 1 differs, 2 could not verify; `--json` leaves no `compare_report_*.log` file (for two single files use `hash --expect`) |
+| Strict folder or file comparison | `filedo compare <a> <b> --strict --by-hash --json` | Folders or single files; exit 0 identical, 1 differs, 2 could not verify; `--json` leaves no `compare_report_*.log` file |
 | Checksums | `filedo hash <path> [--algo sha1\|md5] [--expect <hex> \| --write <file> \| --check <file>] --json` | Read-only SHA-256/SHA-1/MD5; exit 0 match or written, 1 differs (unlike `rehash`, never modifies files) |
-| Disk index: file listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] --json`; `filedo sizes <dir> [--depth <N>] --json` | Answered by the running FileDO service (`answeredBy: index`, `CLI-EVENT-STREAM` 0.23 item V) or by direct walk when stopped (`APP-COMMANDS` 0.13 item AM); replaces `du`, `Get-ChildItem -Recurse`, `dir /s`, `find -name` (exceptions in §3) |
+| Disk index: file listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] [--exclude-hidden] [--links] --json`; `filedo sizes <dir> [--depth <N>] --json` | Service index (`CLI-EVENT-STREAM` 0.23 item V) or direct walk when stopped (`APP-COMMANDS` 0.13 item AM); replaces `du`, `Get-ChildItem -Recurse`, `dir /s`, `find -name` (§3) |
 | History of processes, load and folders | `filedo query past processes\|load\|folders [--last <time>] [--from <time>] [--to <time>] [--name <exe>] [--text <part>] [--path <folder>] [--limit <n>] --json` | Recorded by the FileDO service; adopted with debts tracked in `filedo:FILEDO-1054` (day-later check, no-history baseline, observed retention) and `filedo:FILEDO-1129` (window before kept history answers as quiet); nothing native stopped |
 | Administrator questions (unelevated) | `filedo query events --log <name> [--source <name>] [--level <levels>] [--id <numbers>] [--last <time>] [--from <time>] [--to <time>] [--limit <n>] --json`; `filedo holders <file\|folder> [--max-files <N>] --json`; `filedo query processes [--name <exe>] [--pid <N>] [--details] --json` | Runs from an ordinary shell via the FileDO service (plus `filedo copy` of a locked file via shadow copy above), replacing an elevated shell for the same question (`APP-COMMANDS` 0.13 item AM; `Security` log and registry hives stay refused, §3) |
 | Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
-| Read inside a zip | `filedo archive list <zip> --json`; `filedo archive extract <zip> --entry <path> --out <file> --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
-| Text replacement | `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Preserves encoding, BOM and line endings; atomic all-or-nothing writes with count, shrink and binary guards |
+| Read or append in a zip | `filedo archive list <zip> --json`; `filedo archive extract <zip> --entry <path> --out <file> [--no-undo] --json`; `filedo archive add <zip> <file>.. [--create] --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
+| Read, write or replace text | `filedo read-text <file>.. [--keep-eol] [--base64] [--only text\|lines] --json`; `filedo write-text <file> (--text <s>\|--stdin) [--replace\|--append] [--encoding <n>] [--bom] --json`; `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Keeps encoding, BOM, EOLs; atomic writes, count/shrink/binary guards |
 | Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
 | Wait instead of sleep | `filedo wait [<path>] (--exists\|--absent\|--stable\|--unlocked\|--contains <text> \| --pid <N> \| --name <program> \| --device <text> \| --port <host:port> \| --url <http(s)://..>) --timeout <dur> --json`; `filedo wait --for <dur> --json` | Mandatory `--timeout` (or `--for`); exit 0 met, 2 timed out with last state |
 | Run commands with timeout, log and lock | `filedo run [--timeout <dur>] [--silence-timeout <dur>] [--log <path>] [--tail <N>] [--max-errors <N>] [--detach] [--lock <file>] --json -- <program> [args..]`; `filedo run status\|wait\|cancel\|list --json` | Replaces timeout wrappers, log-capture scripts and `Start-Process`/`Start-Job` polling; passes child or limit failure into verdict |
 | Stop or watch a process | `filedo process stop --pid <N> --name <exe> [--tree] [--force] [--dry-run] --json`; `filedo process watch (--pid <N>\|--name <exe>) [--tree] [--max-working-set <size>] [--max-handles <N>] [--duration <dur>] --json` | `process stop` exits 12 if protected or another user; `process watch` exits 0 within budget, 1 budget broken |
 | Structured data (JSON/JSONL/XML/INI) | `filedo data validate\|get\|query\|append\|patch <file> .. --json` | Replaces `jq`, `ConvertFrom-Json`/`ConvertTo-Json` file scripts and `Add-Content` to JSONL; supports `--where`, `--sort`, `--retry-locked`, `--dry-run` |
-| Unblock, links, file info and prune | `filedo unblock <file\|mask>.. [--dry-run] --json`; `filedo link <new> <target> [--symlink\|--junction] --json`; `filedo <target> info [--hash] [--text] --json`; `filedo prune <folder> [--older <dur>] [--keep-newest <N>] [--apply] --json` | Replaces `Unblock-File`, `mklink`/`New-Item -ItemType Junction\|SymbolicLink`, `Get-AuthenticodeSignature` and `find -mtime -delete`; `prune` previews unless `--apply` |
-| System, process, OS and registry facts | `filedo query system\|cpu\|memory\|processes\|drives\|devices\|path\|env\|apps\|registry\|services\|tasks --json` | Live Windows facts without opening the FileDO window (`cpu` samples ~1.2 s; `query registry` reads ordinary keys, raw hives stay native per §3) |
+| Exists, unblock, links, info, prune | `filedo exists <path>.. [--resolve] --json`; `filedo unblock <file\|mask>.. [--dry-run] --json`; `filedo link <new> <target> [--symlink\|--junction] --json`; `filedo <target> info [--hash] [--text] --json`; `filedo prune <folder> [--older <dur>] [--keep-newest <N>] [--apply] --json` | Replaces `Test-Path`, `Resolve-Path`, `Unblock-File`, `mklink`, `Get-AuthenticodeSignature` and `find -mtime -delete`; `prune` previews unless `--apply` |
+| System, process, OS, VM and registry | `filedo query system\|cpu\|memory\|processes\|drives\|devices\|path\|env\|apps\|registry\|services\|tasks\|vm --json`; `filedo vm start\|stop <guest> [--wait <dur>] --json` | Live Windows facts (`cpu` ~1.2 s; `query registry` skips raw hives, `vm` lacks save/restart/resume, §3) |
 | Network, ports, DNS and downloads | `filedo query ports\|adapters\|dns .. --json`; `filedo probe <host:port>.. --json`; `filedo fetch check\|get <url> [<dst>] [--sha256 <hex>] --json` | Replaces `netstat`/`Get-NetTCPConnection`, `ipconfig`/`Get-NetAdapter`, `nslookup`/`Resolve-DnsName`, `Test-NetConnection` and file downloads; exit 15 on network failure |
-| File locks, folder watch and log tail | `filedo lock acquire\|status\|release <file> --json`; `filedo watch <dir> [--recursive] [--jsonl] --json`; `filedo tail <file> [--contains <text>] [--jsonl] --json` | Replaces ad hoc lock files, `FileSystemWatcher` scripts, `Get-Content -Wait` and `tail -f` |
+| File locks, folder watch and log tail | `filedo lock acquire\|status\|release <file> --json`; `filedo watch <dir> [--recursive] [--jsonl] --json`; `filedo tail <file> [--contains <text>] [--jsonl] --json` | Replaces lock files, `FileSystemWatcher`, `Get-Content -Wait`, `tail -f` |
 | Capability probe and installed copies | `filedo can <command> [<option>..] --json`; `filedo copies --json` | Replaces `--help` probing and `where.exe filedo`; `can` exits 0 yes, 1 no, any other exit: read `commands --json` (`APP-COMMANDS` 0.14 item AN) |
 | A file's Git commits | `filedo query git [--limit <N>] --json -- <file>` | Recent local Git commits affecting one file, following renames (keep `--json` before `--`) |
 | Backup sets, restore, sealed files and duplicates | `filedo backup set <create\|add\|show\|plan\|run\|list\|map\|restore> .. --json`; `filedo help` | Named multi-folder backup/restore sets (`restore` exits 11 on missing drive), plus target-first, `fdsec`, `vd` and `query` families; every operation accepts `--json` |
@@ -93,7 +93,7 @@ ticket; individual projects add no entries to it.
 The installed build's own `commands --json` answer, not this page, is the command set of each program.
 
 Operational traps discovered during script migration and live CLI use:
-- **Resident helper stopped or absent:** `list` and `sizes` fall back transparently to FileDO's own walk (except dot/space-ending names, `filedo:FILEDO-1094`). Helper-only commands (`query past`, unelevated `query events`/`holders`) return a refusal naming the missing helper rather than asking for administrator rights.
+- **Resident helper stopped or absent:** `list` and `sizes` fall back transparently to FileDO's own walk. Helper-only commands (`query past`, unelevated `query events`/`holders`) return a refusal naming the missing helper rather than asking for administrator rights.
 - **Probe `nohist` per operation:** pass it only where `commands --json` lists it in `options` (older builds exit 10).
 - **Archive root:** `filedo backup <dir> to <zip>` packs the folder's contents at the root; `--include-root` keeps `<dir>/` on top.
 - **CyrFlip is a window program:** read the exit code through `--result <file>` or `Start-Process -Wait -PassThru` (in PowerShell `& CyrFlip.exe <verb> --json | Out-String` also returns the line). Run `CyrFlip.exe commands --json | Out-String` to see which verbs the installed copy provides (`cliVersion`), just like `filedo commands --json`.
@@ -105,13 +105,12 @@ Operational traps discovered during script migration and live CLI use:
 Version control (`git`, `gh`), compilers and build tools, package managers, text search (`rg`, Grep/Glob),
 web browsers, and low-level `adb` calls for tests stay as they are.
 
-Five proven-unequal FileDO exceptions keep the native tool (never stopped by a guard; speed alone is not an exception, §1 item 5):
+Four proven-unequal FileDO exceptions keep the native tool (never stopped by a guard; speed alone is not an exception, §1 item 5):
 
-1. **Names ending in a dot or space on FileDO's own walk** (`filedo:FILEDO-1094`): the index counts them, while FileDO's own walk reports them unreadable (exit 11).
-2. **Sub-second modification times** (`filedo:FILEDO-1106`): FileDO reports `modTime` to whole seconds.
-3. **The `Security` event log and raw registry hives:** refused by the FileDO service by design (`filedo query registry` reads ordinary registry keys and values, while raw hive files such as `SAM`, `SYSTEM`, `SOFTWARE`, `SECURITY`, `DEFAULT`, `NTUSER.DAT`, `UsrClass.dat` and `HKLM:`/`Registry::` provider walks stay native).
-4. **Hyper-V guest list** (`filedo:FILEDO-1107`): `filedo query vm` exits 12 unelevated.
-5. **Text search** (`rg`, Grep/Glob): stays with those tools.
+1. **Sub-second `info` modification times** (`filedo:FILEDO-1439`): `filedo <path> info` reports `modTime` to whole seconds (`filedo list` emits 100-ns `modTime`).
+2. **The `Security` event log and raw registry hives:** refused by the FileDO service by design (`filedo query registry` reads ordinary registry keys and values, while raw hive files such as `SAM`, `SYSTEM`, `SOFTWARE`, `SECURITY`, `DEFAULT`, `NTUSER.DAT`, `UsrClass.dat` and `HKLM:`/`Registry::` provider walks stay native).
+3. **Hyper-V `Save-VM`/`Restart-VM`/`Resume-VM`** (`filedo:FILEDO-1440`): absent from `filedo vm` (`query vm` and `vm start|stop` run unelevated).
+4. **Text search** (`rg`, Grep/Glob): stays with those tools.
 
 ## 4. Recording gaps, errors, and friction
 
@@ -143,8 +142,7 @@ Code, Codex, Gemini/Antigravity, ZCode, Vibe, Copilot (CLI and VS Code) and Clin
 
 Because every agent has a shell, the CLI commands in §2 work with zero provider lock-in. Providers that
 support MCP can additionally connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
-`APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction; known debt: installed FileDO does not
-list `filedo mcp` in its command manifest yet, `filedo:FILEDO-1118`) and the enrolled agent-client as stdio MCP
+`APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction) and the enrolled agent-client as stdio MCP
 servers. When `filedo` MCP tools are available in the session, use them first, then the `filedo` CLI (`--json`),
 then the native tool (with a one-line fallback reason per §1 item 2):
 

@@ -1175,12 +1175,13 @@ function Invoke-PqUsageFlush {
         if ($newer.Count -eq 0) { return @{ ran = $false; ok = $true; reason = 'unchanged' } }
     }
     $script = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\pq-usage-charts.py'))
-    $py = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $py = if (Test-Path -LiteralPath 'Function:\Find-SzaFileDoProgram') { Find-SzaFileDoProgram -Name python }
+        else { (Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
     if (-not [IO.File]::Exists($script) -or $null -eq $py) {
         return @{ ran = $false; ok = $false; reason = 'missing-tool' }
     }
     try {
-        $null = & $py.Source $script --portfolio-root $Root --json *>$null
+        $null = & $py $script --portfolio-root $Root --json *>$null
         $code = $LASTEXITCODE
         if ($code -eq 0) {
             if (-not [IO.Directory]::Exists($reportsDir)) { $null = [IO.Directory]::CreateDirectory($reportsDir) }

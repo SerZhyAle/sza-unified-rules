@@ -59,7 +59,7 @@ $legacyNames = @{
 
 function Get-ContentHash([string]$Path) {
     # Latin-1 maps every byte to one character, so dropping CR before LF is safe for a binary file too.
-    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($Path)).Replace("`r`n", "`n")
+    $text = [Text.Encoding]::Latin1.GetString((Read-SzaFileDoBytes -Path $Path)).Replace("`r`n", "`n")
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Latin1.GetBytes($text)))
 }
 
@@ -71,10 +71,10 @@ function Test-SameContent([string]$Left, [string]$Right) {
 
 try {
     if (-not $RepoRoot) { $RepoRoot = if ($env:SZA_PROJECT_ROOT) { $env:SZA_PROJECT_ROOT } else { (Get-Location).Path } }
-    $RepoRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RepoRoot).ProviderPath).TrimEnd('\', '/')
+    $RepoRoot = [IO.Path]::GetFullPath((Resolve-SzaFileDoRealPath -Path $RepoRoot)).TrimEnd('\', '/')
     if (-not $CatalogRoot) { $CatalogRoot = if ($env:SZA_CONTRACTS_ROOT) { $env:SZA_CONTRACTS_ROOT } else { 'P:\Contracts' } }
     if (-not (Test-Path -LiteralPath $CatalogRoot)) { throw "contracts catalog not found at '$CatalogRoot'" }
-    $CatalogRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $CatalogRoot).ProviderPath).TrimEnd('\', '/')
+    $CatalogRoot = [IO.Path]::GetFullPath((Resolve-SzaFileDoRealPath -Path $CatalogRoot)).TrimEnd('\', '/')
     if (-not $PortfolioRoot) {
         $PortfolioRoot = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT }
                          else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza/portfolio' }

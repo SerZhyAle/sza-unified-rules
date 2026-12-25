@@ -49,9 +49,14 @@
 
     -Sweep -DryRun also prints the chain roots of that graph, `block-links: ROOT <ref> (<status>) holds <n>`: a
     blocker with waiting tickets and no unreleased blocker of its own, n the distinct tickets waiting on it directly
-    or through others; largest first, then by ref. A blocker that cannot be read has the status `unknown`. With
-    -AllRepos one combined list is printed at the end. A child of that sweep (SZA_BLOCK_LINKS_GRAPH=1) hands its
-    graph to the parent as `BLOCKLINKS-GRAPH <json>` lines instead.
+    or through others; largest first, then by ref. A blocker that cannot be read has the status `unknown`. A root
+    with waiting tickets in other repositories adds `, <m> in other projects`.
+
+    -Sweep also prints every unreleased blocker no robot will take, dry or not, as
+    `block-links: HELD <ref> (<status>, <why>) holds <n>[, <m> in other projects]`: a ticket or project row under
+    `hold` in the portfolio queue file, registry `hold` or `enabled: false`. Report only. Without -AllRepos both
+    reports count only what waits in this repository. With -AllRepos one combined list is printed at the end. A child
+    of that sweep (SZA_BLOCK_LINKS_GRAPH=1) hands its graph to the parent as `BLOCKLINKS-GRAPH <json>` lines instead.
 
     -DryRun reports what would be written or moved and changes nothing.
 
@@ -101,6 +106,7 @@ if (-not $Sweep -and -not $Id) {
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_blocker-links.ps1')
 . (Join-Path $PSScriptRoot '_block-cycles.ps1')
+. (Join-Path $PSScriptRoot '_block-funnel.ps1')
 
 $script:ActiveStatuses = @('Draft', 'Approved', 'Tactical', 'In Progress', 'Partial', 'Broken')
 $script:Failures = 0
@@ -127,6 +133,7 @@ function ConvertTo-BlPathKey([string] $Path) {
 }
 
 $script:Registry = $null
+$script:RegistryDoc = $null
 function Get-BlRegistry {
     if ($null -ne $script:Registry) { return $script:Registry }
     $root = if ($env:SZA_PORTFOLIO_ROOT) { $env:SZA_PORTFOLIO_ROOT } else { Join-Path $env:USERPROFILE '.sza\portfolio' }
@@ -135,9 +142,10 @@ function Get-BlRegistry {
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try {
             $doc = Get-SzaFileDoText -Path $file | ConvertFrom-Json
+            $script:RegistryDoc = $doc
             foreach ($r in @(Get-BlProp $doc 'repos')) {
                 $key = [string](Get-BlProp $r 'key'); $path = [string](Get-BlProp $r 'path')
-                if ($key -and $path) { $repos += [pscustomobject]@{ key = $key; path = $path } }
+                if ($key -and $path) { $repos += [pscustomobject]@{ key = $key; path = $path; enabled = (Get-BlProp $r 'enabled'); hold = (Get-BlProp $r 'hold') } }
             }
         } catch { Write-BlLine "the portfolio registry $file cannot be read: $($_.Exception.Message)" 'Yellow' }
     }
@@ -617,25 +625,11 @@ $script:States = [Collections.Generic.Dictionary[string, string]]::new([StringCo
 
 # Print one line per chain root of $script:Edges. Cycle members have a blocker, so they are never a root.
 function Write-BlRoots {
-    $waiters = [Collections.Generic.Dictionary[string, Collections.Generic.List[string]]]::new([StringComparer]::Ordinal)
-    foreach ($node in $script:Edges.Keys) {
-        foreach ($blocker in $script:Edges[$node]) {
-            if (-not $waiters.ContainsKey($blocker)) { $waiters[$blocker] = [Collections.Generic.List[string]]::new() }
-            $waiters[$blocker].Add($node)
-        }
-    }
+    $behind = Get-BlockBehind $script:Edges
     $sorted = [Collections.Generic.List[object]]::new()
-    foreach ($root in $waiters.Keys) {
+    foreach ($root in $behind.Keys) {
         if ($script:Edges.ContainsKey($root) -and $script:Edges[$root].Count -gt 0) { continue }
-        $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        $queue = [Collections.Generic.Queue[string]]::new()
-        $queue.Enqueue($root)
-        while ($queue.Count -gt 0) {
-            $node = $queue.Dequeue()
-            if (-not $waiters.ContainsKey($node)) { continue }
-            foreach ($w in $waiters[$node]) { if ($held.Add($w)) { $queue.Enqueue($w) } }
-        }
-        $sorted.Add([pscustomobject]@{ ref = $root; holds = $held.Count })
+        $sorted.Add([pscustomobject]@{ ref = $root; holds = $behind[$root].holds; otherProjects = $behind[$root].otherProjects })
     }
     $sorted.Sort([Comparison[object]] {
             param($x, $y)
@@ -644,8 +638,21 @@ function Write-BlRoots {
         })
     foreach ($r in $sorted) {
         $status = if ($script:States.ContainsKey($r.ref)) { $script:States[$r.ref] } else { 'unknown' }
-        Write-BlLine "ROOT $($r.ref) ($status) holds $($r.holds)"
+        $other = if ($r.otherProjects -gt 0) { ", $($r.otherProjects) in other projects" } else { '' }
+        Write-BlLine "ROOT $($r.ref) ($status) holds $($r.holds)$other"
     }
+}
+
+# Print one line per unreleased blocker of $script:Edges no robot will take (hold, disabled project).
+function Write-BlHeld {
+    if ($script:Edges.Count -eq 0) { return }
+    $repos = @(Get-BlRegistry)
+    $queueHeld = @()
+    try {
+        . (Join-Path $PSScriptRoot '..\portfolio\lib\queue-file.ps1')
+        $queueHeld = @((Read-PqQueueFile -Path (Get-PqQueuePath $script:RegistryDoc)).held)
+    } catch { Write-BlLine "the portfolio queue file cannot be read, its hold rows are not judged: $($_.Exception.Message)" 'Yellow' }
+    foreach ($h in @(Get-BlockHeld $script:Edges $repos $queueHeld $script:States)) { Write-BlLine "HELD $(Format-BlockHeld $h)" 'Yellow' }
 }
 
 function Get-BlNodeName([string] $Key, [string] $TicketId) { if ($Key) { "${Key}:$TicketId" } else { $TicketId } }
@@ -717,7 +724,7 @@ if ($Sweep -and $AllRepos) {
         $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH; $savedGraph = $env:SZA_BLOCK_LINKS_GRAPH
         try {
             $env:SZA_PROJECT_ROOT = $r.path; $env:SZA_PROFILE_PATH = $null
-            $env:SZA_BLOCK_LINKS_GRAPH = if ($DryRun) { '1' } else { $null }
+            $env:SZA_BLOCK_LINKS_GRAPH = '1'
             & $script:PwshExe @argv | ForEach-Object {
                 if ([string]$_ -match '^BLOCKLINKS-GRAPH (\{.*\})$') {
                     $n = $Matches[1] | ConvertFrom-Json
@@ -730,6 +737,7 @@ if ($Sweep -and $AllRepos) {
         } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile; $env:SZA_BLOCK_LINKS_GRAPH = $savedGraph }
     }
     if ($DryRun) { Write-BlRoots }
+    Write-BlHeld
     if ($CheckExternal) {
         $extTool = Join-Path $PSScriptRoot 'check-external-blocks.ps1'
         $extSplat = @{ AllRepos = $true }
@@ -760,14 +768,15 @@ if ($Sweep) {
     $rc = Invoke-BlSweep
     $waiting = @(foreach ($r in (Read-Catalog)) { if ([string]$r.status -ceq 'BlockByOtherTask') { [string]$r.id } })
     if ((Invoke-BlCycleReport $waiting) -ne 0) { $rc = 1 }
-    if ($DryRun) {
-        if ($env:SZA_BLOCK_LINKS_GRAPH -eq '1') {
-            foreach ($node in $script:States.Keys) {
-                $blockers = if ($script:Edges.ContainsKey($node)) { @($script:Edges[$node]) } else { @() }
-                Write-Output ('BLOCKLINKS-GRAPH ' + (@{ node = $node; status = $script:States[$node]; blockers = $blockers } | ConvertTo-Json -Compress))
-            }
+    if ($env:SZA_BLOCK_LINKS_GRAPH -eq '1') {
+        foreach ($node in $script:States.Keys) {
+            $blockers = if ($script:Edges.ContainsKey($node)) { @($script:Edges[$node]) } else { @() }
+            Write-Output ('BLOCKLINKS-GRAPH ' + (@{ node = $node; status = $script:States[$node]; blockers = $blockers } | ConvertTo-Json -Compress))
         }
-        else { Write-BlRoots }
+    }
+    else {
+        if ($DryRun) { Write-BlRoots }
+        Write-BlHeld
     }
     if ($CheckExternal) {
         $extTool = Join-Path $PSScriptRoot 'check-external-blocks.ps1'

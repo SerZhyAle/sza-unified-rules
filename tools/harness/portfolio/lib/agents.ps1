@@ -1116,9 +1116,7 @@ function Find-PqNpmBin([string]$Package, [string]$Bin) {
 }
 
 function Find-PqApplication([string]$Name) {
-    $c = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c) { return $c.Source }
-    return $null
+    return Find-SzaFileDoProgram -Name $Name
 }
 
 # An environment variable by name: this process first, then the owner's user and machine values. A key set with setx

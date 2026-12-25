@@ -505,7 +505,7 @@ function Write-StoreEvidenceRecord {
         $record['preAuthorizationRef'] = $PreAuthRef
     }
     $line = ConvertTo-Json -InputObject $record -Depth 8 -Compress
-    [System.IO.File]::AppendAllText($Path, "$line`n", [System.Text.UTF8Encoding]::new($false))
+    Add-SzaFileDoText -Path $Path -Content "$line`n" -NoBom
 }
 
 function Test-StoreLiveEligibility {
@@ -684,7 +684,7 @@ function Invoke-StoreSubmission {
         Write-Output "$($ProductName): the package to upload is missing: $Package."
         return 1
     }
-    $resolvedPkg = (Resolve-Path -LiteralPath $Package).Path
+    $resolvedPkg = (Resolve-SzaFileDoRealPath -Path $Package)
     $pkgLeafName = Split-Path -Leaf $resolvedPkg
     try {
         $pkgInfo = Read-StorePackageInfo -PackagePath $resolvedPkg

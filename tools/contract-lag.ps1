@@ -57,7 +57,7 @@ try {
     if (-not (Test-Path -LiteralPath $CatalogRoot)) {
         throw "contracts catalog not found at '$CatalogRoot' (set -CatalogRoot or SZA_CONTRACTS_ROOT)"
     }
-    $CatalogRoot = (Resolve-Path -LiteralPath $CatalogRoot).Path
+    $CatalogRoot = (Resolve-SzaFileDoRealPath -Path $CatalogRoot)
     if ($EmitSpec -and -not $Product) { throw '-EmitSpec needs -Product <repository key>' }
 
     $registryPath = Join-Path $CatalogRoot '_meta\REGISTRY.md'

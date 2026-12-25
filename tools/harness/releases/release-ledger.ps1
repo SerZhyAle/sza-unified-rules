@@ -96,7 +96,7 @@ if ($verbs -cnotcontains $Verb) { Stop-Rl 2 "unknown verb '$Verb' (one of: $($ve
 
 if ($RepoRoot) {
     if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) { Stop-Rl 2 "-RepoRoot '$RepoRoot' is not a directory" }
-    $root = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $root = (Resolve-SzaFileDoRealPath -Path $RepoRoot)
     $dir = Resolve-RlDirForRepo $root
 } else {
     . (Join-Path $PSScriptRoot '..\_profile.ps1')
