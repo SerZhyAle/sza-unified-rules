@@ -922,7 +922,7 @@ function Get-SzaAgentProcesses {
     #>
     $names = @((Get-SzaProfileValue 'locks.agentProcessNames') | ForEach-Object { [string]$_ })
     if ($names.Count -eq 0) { return @() }
-    if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return @() }
+    if (-not (Test-SzaFileDoCliOperation 'query processes') -and -not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return @() }
     $nameSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$names, [System.StringComparer]::OrdinalIgnoreCase)
     try {
         return @(Get-SzaFileDoProcesses -Details | Where-Object { $nameSet.Contains([string]$_.Name) } | ForEach-Object {

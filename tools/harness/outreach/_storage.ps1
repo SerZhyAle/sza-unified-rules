@@ -357,7 +357,8 @@ function Invoke-OutreachWithRetry {
         catch {
             $lastError = $_.Exception.Message
             if ($attempt -lt $MaxAttempts -and $DelayMs -gt 0) {
-                Start-Sleep -Milliseconds $DelayMs
+                if ($DelayMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${DelayMs}ms" }
+                else { Start-Sleep -Milliseconds $DelayMs }
             }
         }
     }

@@ -27,6 +27,7 @@
 # about the same repository in one rank without another read. Full previews keep process isolation and their timeout.
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Stop-SzaFileDoProcess)) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 function Get-PqHarnessRoot([string]$HarnessRoot) {
     if ($HarnessRoot) { return $HarnessRoot }
     return [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -70,13 +71,25 @@ function Start-PqRepoChild {
     return [pscustomobject]@{ proc = $proc; outTask = $out; errTask = $err; sw = $sw; timeoutMs = $TimeoutSeconds * 1000 }
 }
 
+# Stops a child process tree via FileDO first (no-FileDO fallback inside Stop-SzaFileDoProcess; never bypasses refusal).
+function Stop-PqRepoChildTree([Diagnostics.Process]$Proc) {
+    $procName = ''; try { $procName = "$($Proc.ProcessName).exe" } catch { }
+    if (Test-SzaFunction Stop-SzaFileDoProcess) {
+        try {
+            $null = Stop-SzaFileDoProcess -ProcessId $Proc.Id -Name $procName -Tree -Force
+            return
+        } catch { }
+    }
+    $null = & taskkill.exe /PID $Proc.Id /T /F 2>&1
+}
+
 # Polls or terminates a handle returned by Start-PqRepoChild. Returns $null while still running, or @{ code; stdout; stderr; timedOut; ms }.
 function Complete-PqRepoChild {
     param($Handle, [switch]$Kill)
     if ($Kill) {
         try {
             if (-not $Handle.proc.HasExited) {
-                $null = & taskkill.exe /PID $Handle.proc.Id /T /F 2>&1
+                Stop-PqRepoChildTree -Proc $Handle.proc
                 $null = $Handle.proc.WaitForExit(10000)
             }
         }
@@ -87,7 +100,7 @@ function Complete-PqRepoChild {
         return $null
     }
     if (-not $Handle.proc.HasExited) {
-        $null = & taskkill.exe /PID $Handle.proc.Id /T /F 2>&1
+        Stop-PqRepoChildTree -Proc $Handle.proc
         $null = $Handle.proc.WaitForExit(10000)
         $Handle.sw.Stop()
         $Handle.proc.Dispose()

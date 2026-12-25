@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1225.2",
-      "builtAt": "2026-12-25T01:44:36+01:00",
-      "note": "CANONR-0869, CANONR-0870, CANONR-0871, CANONR-0872, CANONR-0873, CANONR-0874: Report held blockers and the release funnel"
+      "version": "2026.1225.4",
+      "builtAt": "2026-12-25T02:22:49+01:00",
+      "note": "CANONR-0877, CANONR-0878: FileDO wave 3 process and sleep steps"
     }
   ]
 }

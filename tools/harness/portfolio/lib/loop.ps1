@@ -2698,7 +2698,9 @@ function Start-PqLoop {
                         while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
                             if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break }
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
-                            Start-Sleep -Milliseconds ([Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds))))
+                            $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
+                            if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
+                            else { Start-Sleep -Milliseconds $sliceWaitMs }
                             if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break }
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                         }
@@ -2943,7 +2945,9 @@ function Start-PqLoop {
                                 if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) {
                                     $stopFired = $true; break
                                 }
-                                Start-Sleep -Milliseconds ([Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds))))
+                                $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
+                                if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
+                                else { Start-Sleep -Milliseconds $sliceWaitMs }
                                 if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) {
                                     $stopFired = $true; break
                                 }

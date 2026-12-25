@@ -24,6 +24,11 @@
       SZA_PASS_SWEEP              stop (default), report, off
 #>
 
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Stop-SzaFileDoProcess)) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
 $script:SzaPassSharedName = '^(adb|emulator|emulator64-.+|qemu-system-.+|conhost|gpg-agent|ssh-agent)(\.exe)?$'
 # pq workers, and the queue refresh the status tool starts in the background and does not wait for.
 $script:SzaPassSharedCommand = '[\\/]portfolio[\\/](pq|sync-project)\.ps1'
@@ -211,6 +216,13 @@ function Get-SzaPassProcessFigure {
     <# Resident memory and CPU time of one live process; zeros for one that is gone or closed to us. #>
     param([Parameter(Mandatory)][int]$ProcessId)
     try {
+        if (Test-SzaFunction Get-SzaFileDoProcesses) {
+            $rec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId -Details) | Select-Object -First 1
+            if ($null -eq $rec) { return @{ Bytes = 0L; Seconds = 0.0 } }
+            $bytes = if ($null -ne $rec.WorkingSetBytes) { [long]$rec.WorkingSetBytes } else { 0L }
+            $secs = if ($null -ne $rec.CPU) { [double]$rec.CPU } else { 0.0 }
+            return @{ Bytes = $bytes; Seconds = $secs }
+        }
         $p = [System.Diagnostics.Process]::GetProcessById($ProcessId)
         return @{ Bytes = [long]$p.WorkingSet64; Seconds = $p.TotalProcessorTime.TotalSeconds }
     } catch {
@@ -224,8 +236,9 @@ function Stop-SzaPassMember {
     try {
         $r = Stop-SzaFileDoProcess -ProcessId $Member.ProcessId -Name $Member.Name -Force
         if ($r.Ok) { return 'stopped' }
+        if ($r.Refused) { return 'failed' }
     } catch { }
-    if (-not (Get-Process -Id $Member.ProcessId -ErrorAction SilentlyContinue)) { return 'stopped' }
+    if (@(Get-SzaFileDoProcesses -ProcessId $Member.ProcessId).Count -eq 0) { return 'stopped' }
     return 'failed'
 }
 
@@ -270,7 +283,9 @@ function Invoke-SzaPassSweep {
     foreach ($group in @($members | Where-Object Kind -EQ 'build-daemon' | Group-Object Root)) {
         $before = 0.0
         foreach ($m in $group.Group) { $before += (Get-SzaPassProcessFigure -ProcessId $m.ProcessId).Seconds }
-        Start-Sleep -Milliseconds ([int]($IdleSeconds * 1000))
+        $idleMs = [int]($IdleSeconds * 1000)
+        if ($idleMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${idleMs}ms" }
+        elseif ($idleMs -gt 0) { Start-Sleep -Milliseconds $idleMs }
         $after = 0.0
         $bytesById = @{}
         foreach ($m in $group.Group) {

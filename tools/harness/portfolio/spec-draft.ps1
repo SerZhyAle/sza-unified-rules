@@ -269,9 +269,19 @@ function Invoke-Pq([string[]] $PqArgs, [int] $TimeoutSeconds = 0) {
     if ($TimeoutSeconds -gt 0) {
         if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
             $timedOut = $true
-            try { $proc.Kill($true) } catch { }
             if ($IsWindows) {
-                try { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null } catch { }
+                $procName = ''; try { $procName = "$($proc.ProcessName).exe" } catch { }
+                $stopped = $false
+                if (Test-SzaFunction Stop-SzaFileDoProcess) {
+                    try { $null = Stop-SzaFileDoProcess -ProcessId $proc.Id -Name $procName -Tree -Force; $stopped = $true } catch { }
+                }
+                if (-not $stopped) {
+                    try { $proc.Kill($true) } catch { }
+                    try { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null } catch { }
+                }
+            }
+            else {
+                try { $proc.Kill($true) } catch { }
             }
             [void]$proc.WaitForExit(5000)
         }

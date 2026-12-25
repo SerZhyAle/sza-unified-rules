@@ -1122,7 +1122,7 @@ function Invoke-PqTail {
     for ($i = 0; $i -lt 30; $i++) {
         $tx = Get-PqLiveTranscript -Repo $repoRec -TicketId $w.ticket
         if ($tx.ok) { break }
-        Start-Sleep -Seconds 1
+        Wait-SzaFileDoDuration -Duration '1s'
     }
     if (-not $tx.ok) { "cannot follow yet: $($tx.why)"; return 3 }
     $n = if ($Last -gt 0) { $Last } else { 10 }
@@ -1139,7 +1139,7 @@ function Invoke-PqTail {
     $offset = $first.offset
     $carry = $first.carry
     while ($true) {
-        Start-Sleep -Seconds 1
+        Wait-SzaFileDoDuration -Duration '1s'
         $r = Read-PqTail -Path $tx.path -Offset $offset -Carry $carry
         $offset = $r.offset
         $carry = $r.carry

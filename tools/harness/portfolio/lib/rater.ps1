@@ -35,7 +35,8 @@
 #   Invoke-PqTicketEscalation -Registry -Info -Outcome -StatusAfter -RepoKey -TicketId -Log -Run -Pass -Worker -Agent [-Moved]
 #       write the raised grade and ticket.complexity (by escalation). Returns the new grade or -1.
 
-if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+. (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-SzaFileDoText)) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
 $script:PqRaterFailureOutcomes = @('child-failed', 'no-progress', 'timeout')
@@ -253,7 +254,12 @@ function Invoke-PqRaterRecord($Rater, [string]$Prompt, [string]$WorkingDirectory
             $inTime = $proc.WaitForExit((& $left))
         }
         if (-not $inTime) {
-            & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null
+            $procName = ''; try { $procName = "$($proc.ProcessName).exe" } catch { }
+            $stopped = $false
+            if (Test-SzaFunction Stop-SzaFileDoProcess) {
+                try { $null = Stop-SzaFileDoProcess -ProcessId $proc.Id -Name $procName -Tree -Force; $stopped = $true } catch { }
+            }
+            if (-not $stopped) { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null }
             # The killed child breaks the pipe, which ends a pending write.
             if ($null -ne $write) { try { $null = $write.Wait(2000) } catch { } }
             return @{ ok = $false; text = ''; why = 'timeout' }

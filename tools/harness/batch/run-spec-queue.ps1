@@ -447,7 +447,8 @@ function Get-ChildHelpText {
         if ($helpProc.WaitForExit(20000)) {
             $help = [string]$helpOut.Result + [string]$helpErr.Result
         } else {
-            & taskkill.exe /PID $helpProc.Id /T /F 2>&1 | Out-Null
+            $helpName = ''; try { $helpName = "$($helpProc.ProcessName).exe" } catch { }
+            Stop-ProcessTree -ProcessId $helpProc.Id -Name $helpName
         }
     } catch {
         $help = ''
@@ -608,15 +609,18 @@ function Confirm-RunDir {
 }
 
 function Stop-ProcessTree {
-    param([int] $ProcessId)
+    param([int] $ProcessId, [string] $Name = '')
     # taskkill /T reaches the node and gradle children the CLI spawns; Stop-Process alone leaves them
     # holding BUILD.LOCK, which would stall every later ticket in the run.
-    # A refusal (exit 12: protected or another user's process) is never bypassed with taskkill.
-    $stop = $null
-    try { $stop = Stop-SzaFileDoProcess -ProcessId $ProcessId -Tree -Force } catch { $stop = $null }
-    if ($null -eq $stop -or (-not $stop.Ok -and -not $stop.Refused)) {
-        & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
+    # Stop-SzaFileDoProcess owns the no-FileDO fallback; a FileDO refusal (exit 12 or exit 1 mismatch/refusal)
+    # is never bypassed with taskkill.
+    if (Test-SzaFunction Stop-SzaFileDoProcess) {
+        try {
+            $null = Stop-SzaFileDoProcess -ProcessId $ProcessId -Name $Name -Tree -Force
+            return
+        } catch { }
     }
+    & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
 }
 
 function Get-TicketRecord {
@@ -688,15 +692,12 @@ function Get-ActiveQueueChildren {
             continue
         }
 
-        $proc = Get-Process -Id ([int]$data.pid) -ErrorAction SilentlyContinue
+        $start = $null
+        try { $start = Get-SzaFileDoProcessStart -ProcessId ([int]$data.pid) } catch { $start = $null }
         $alive = $false
-        if ($proc) {
+        if ($null -ne $start) {
             if ($data.startTicks) {
-                try {
-                    $alive = ((Get-SzaFileDoProcessStart -ProcessId ([int]$data.pid)).LocalTicks -eq [int64]$data.startTicks)
-                } catch {
-                    $alive = $false
-                }
+                $alive = ($start.LocalTicks -eq [int64]$data.startTicks)
             } else {
                 $alive = $true
             }

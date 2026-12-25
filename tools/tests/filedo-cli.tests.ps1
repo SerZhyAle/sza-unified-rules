@@ -917,6 +917,218 @@ try {
         )
     }
     $env:FILEDO_CLI_STATS_LOG = $statsLog
+
+    # 17. Existence parity with Test-Path -LiteralPath, the batch form and the guard census (CANONR-0878)
+    $exBox = Join-Path $scratch 'ex-0878'
+    [void][IO.Directory]::CreateDirectory((Join-Path $exBox 'dir'))
+    [IO.File]::WriteAllText((Join-Path $exBox 'file.txt'), 'x')
+    [IO.File]::WriteAllText((Join-Path $exBox 'br[1].txt'), 'x')
+    $exDead = Join-Path $exBox 'jdead'
+    if ($env:OS -eq 'Windows_NT') {
+        $exGone = Join-Path $exBox 'gone'
+        [void][IO.Directory]::CreateDirectory($exGone)
+        $null = New-Item -ItemType Junction -Path $exDead -Target $exGone
+        [IO.Directory]::Delete($exGone)
+    }
+    $null = New-PSDrive -Name 'Sza0878' -PSProvider FileSystem -Root $exBox
+    $exLetter = [string](@('Q', 'W', 'Y', 'V') | Where-Object { -not [IO.Directory]::Exists("${_}:\") -and -not (Get-PSDrive -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1)
+    if ($exLetter) { $null = New-PSDrive -Name $exLetter -PSProvider FileSystem -Root $exBox }
+
+    function Get-ExNative($p, [string]$type) {
+        if ($type -eq 'Any') { return [bool](Test-Path -LiteralPath $p) }
+        return [bool](Test-Path -LiteralPath $p -PathType $type)
+    }
+    function Get-ExDiff([object[]]$paths, [string[]]$types) {
+        foreach ($p in $paths) {
+            foreach ($type in $types) {
+                $want = try { Get-ExNative $p $type } catch { 'throw' }
+                $got = try { [bool](Test-SzaFileDoPath -Path $p -PathType $type) } catch { "throw: $($_.Exception.Message)" }
+                if ([string]$want -cne [string]$got) { "[$p] $type native=$want wrapper=$got" }
+            }
+        }
+    }
+
+    Push-Location -LiteralPath $exBox
+    try {
+        $exTyped = @('file.txt', 'dir', (Join-Path $exBox 'nope'), $exDead)
+        $exShape = @((Join-Path $exBox 'br[1].txt'), 'file.txt\', 'dir\', 'file.txt ', 'dir.', '.', '..', ([IO.Path]::GetPathRoot($exBox)))
+        $exBlank = @('', ' ', '   ', "`t")
+        $exDrive = @('~', '~\nope-0878', 'Temp:\', 'Sza0878:\file.txt', 'Sza0878:\nope', 'NoSuchDrive0878:\x', "FileSystem::$exBox\file.txt", 'Env:\PATH', 'Env:\NOPE_0878', 'HKLM:\SOFTWARE')
+        if ($exLetter) { $exDrive += "${exLetter}:\file.txt" }
+        $exUnknown = @((Join-Path $exBox '*.txt'), (Join-Path $exBox 'a<b'), (Join-Path $exBox 'a"b'), '\\localhost\nosuchshare-0878\x', 'NUL', (Join-Path $exBox 'file.txt:stream'))
+
+        $diff = @(Get-ExDiff -paths $exTyped -types @('Any', 'Leaf', 'Container'))
+        Check 'Exists parity: file, folder, missing, dead junction (all -PathType)' ($diff.Count -eq 0) ($diff -join '; ')
+        $diff = @(Get-ExDiff -paths $exShape -types @('Any'))
+        Check 'Exists parity: brackets, trailing backslash/space/dot, relative, drive root' ($diff.Count -eq 0) ($diff -join '; ')
+        $diff = @(Get-ExDiff -paths $exBlank -types @('Any', 'Container'))
+        Check 'Exists parity: empty and blank strings' ($diff.Count -eq 0) ($diff -join '; ')
+        $diff = @(Get-ExDiff -paths $exDrive -types @('Any'))
+        Check 'Exists parity: ~, PSDrives, provider-qualified and non-filesystem paths' ($diff.Count -eq 0) ($diff -join '; ')
+        $diff = @(Get-ExDiff -paths $exUnknown -types @('Any', 'Leaf'))
+        Check 'Exists parity: paths FileDO answers unknown' ($diff.Count -eq 0) ($diff -join '; ')
+
+        $nativeNull = try { $null = Test-Path -LiteralPath $null; 'no error' } catch { $_.FullyQualifiedErrorId }
+        $wrapNull = try { $null = Test-SzaFileDoPath -Path $null; 'no error' } catch { $_.FullyQualifiedErrorId }
+        Check 'Exists parity: $null raises the native binding error' ($nativeNull -ne 'no error' -and ($wrapNull -split ',')[0] -ceq ($nativeNull -split ',')[0]) "native=$nativeNull wrapper=$wrapNull"
+        $exPair = @((Join-Path $exBox 'file.txt'), (Join-Path $exBox 'nope'))
+        Check 'Exists parity: an array answers as the native check' ((@(Test-SzaFileDoPath -Path $exPair) -join ',') -ceq 'True,False')
+
+        $env:FILEDO_CLI_STATS_LOG = Join-Path $scratch 'ex-stats.jsonl'
+        $null = Test-SzaFileDoPath -Path 'dir' -PathType Container
+        $null = Test-SzaFileDoPath -Path 'Sza0878:\file.txt' -PathType Leaf
+        $exRows = @(Get-Content -LiteralPath $env:FILEDO_CLI_STATS_LOG | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object step -EQ 'exists')
+        Check 'Typed folder and PSDrive file are answered by FileDO alone' ($exRows.Count -eq 2 -and @($exRows | Where-Object way -EQ 'filedo').Count -eq 2) (($exRows | ForEach-Object { "$($_.way):$($_.reason)" }) -join ', ')
+        $env:FILEDO_CLI_STATS_LOG = $statsLog
+
+        # Batch: the same lists, unknown and native-only entries mixed in, duplicates kept
+        $exAll = @($exTyped) + $exShape + $exBlank + $exDrive + $exUnknown + @((Join-Path $exBox 'file.txt'), 'file.txt')
+        foreach ($type in 'Any', 'Leaf', 'Container') {
+            $want = @($exAll | ForEach-Object { Get-ExNative $_ $type }) -join ','
+            $got = @(Test-SzaFileDoPaths -Path $exAll -PathType $type) -join ','
+            Check "Test-SzaFileDoPaths answers in input order ($type)" ($got -ceq $want) "want=$want got=$got"
+        }
+        $exMany = @(0..399 | ForEach-Object { Join-Path $exBox $(if ($_ % 2) { 'file.txt' } else { "nope-$_" }) })
+        $exManyGot = @(Test-SzaFileDoPaths -Path $exMany)
+        Check 'Test-SzaFileDoPaths answers a long list' ($exManyGot.Count -eq 400 -and @(0..399 | Where-Object { $exManyGot[$_] -ne [bool]($_ % 2) }).Count -eq 0)
+        Check 'Test-SzaFileDoPaths answers nothing for an empty or $null list' (@(Test-SzaFileDoPaths -Path @()).Count -eq 0 -and @(Test-SzaFileDoPaths -Path $null).Count -eq 0)
+        $exNullElement = @(Test-SzaFileDoPaths -Path @($null, 'file.txt') -ErrorAction SilentlyContinue)
+        Check 'Test-SzaFileDoPaths keeps the place of a $null element' (($exNullElement -join ',') -ceq 'False,True') ($exNullElement -join ',')
+
+        & {
+            $script:exCalls = [Collections.Generic.List[string]]::new()
+            function Test-SzaFileDoCliOperation { $true }
+            function Test-SzaFileDoCliOption { $true }
+            function Invoke-SzaFileDoJson {
+                param($Operation, $Arguments, $AllowExitCodes, $Step, [switch]$NoStat)
+                $script:exCalls.Add(($Arguments[0..1] -join ' '))
+                # One entry whatever was asked: a short answer must not be matched by position.
+                [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ('{"data":{"paths":[{"path":"a","exists":true,"kind":"file"}]}}' | ConvertFrom-Json) }
+            }
+            $two = @(Test-SzaFileDoPaths -Path @('file.txt', 'nope'))
+            Check 'Test-SzaFileDoPaths makes one call and drops an answer of another length' ($script:exCalls.Count -eq 1 -and ($two -join ',') -ceq 'True,False') "calls=$($script:exCalls.Count) got=$($two -join ',')"
+            $script:exCalls.Clear()
+            $null = Test-SzaFileDoPaths -Path $exMany
+            Check 'Test-SzaFileDoPaths sends a long list through --items-from' ($script:exCalls.Count -eq 1 -and $script:exCalls[0] -ceq 'exists --items-from') ($script:exCalls -join '|')
+        }
+
+        $env:FILEDO_CLI_DISABLE = '1'
+        Reset-SzaFileDoCliCache
+        $want = @($exAll | ForEach-Object { Get-ExNative $_ 'Any' }) -join ','
+        Check 'Fallback Test-SzaFileDoPaths answers as the native check' ((@(Test-SzaFileDoPaths -Path $exAll) -join ',') -ceq $want)
+        Check 'Fallback Test-SzaFileDoPath empty and $null' (-not (Test-SzaFileDoPath -Path '') -and $(try { $null = Test-SzaFileDoPath -Path $null; $false } catch { $true }))
+        Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+        Reset-SzaFileDoCliCache
+    } finally {
+        Pop-Location
+        Remove-PSDrive -Name 'Sza0878' -ErrorAction SilentlyContinue
+        if ($exLetter) { Remove-PSDrive -Name $exLetter -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $exDead) { [IO.Directory]::Delete($exDead) }
+    }
+
+    # Census and rewrite on a small tree
+    $census = Join-Path $repoRoot 'tools\census-path-guards.ps1'
+    $tree = Join-Path $scratch 'census-0878'
+    foreach ($d in 'tools\harness\spec_catalog', 'hooks', 'tests', 'temp') { [void][IO.Directory]::CreateDirectory((Join-Path $tree $d)) }
+    $guards = Join-Path $tree 'tools\harness\spec_catalog\a.ps1'
+    $guardText = @(
+        'if (Test-Path -LiteralPath $a) { 1 }'
+        'if ((Test-Path -LiteralPath (Join-Path $a ''x'') -PathType Leaf) -and $b) { 2 }'
+        '$c = Test-Path -PathType Container -LiteralPath "$env:TEMP\x"'
+        'Test-Path -LiteralPath $a # native-guard: runs before the library'
+        '# native-guard: wildcard'
+        'Test-Path -Path ''*.x'''
+        'Test-Path "Function:\$n"'
+        'Test-Path $positional'
+        '$s = ''Test-Path guest'''
+        ''
+    ) -join "`r`n"
+    [IO.File]::WriteAllBytes($guards, ([byte[]](0xEF, 0xBB, 0xBF) + [Text.UTF8Encoding]::new($false).GetBytes($guardText)))
+    foreach ($skipped in 'tests\t.ps1', 'temp\t.ps1') { [IO.File]::WriteAllText((Join-Path $tree $skipped), 'Test-Path $x') }
+    [IO.File]::WriteAllText((Join-Path $tree 'hooks\h.ps1'), 'if (Test-Path -LiteralPath $h) { 1 }')
+
+    $seen = & $census -Root $tree -Json | ConvertFrom-Json
+    $total = $seen.layers | Where-Object layer -EQ 'total'
+    Check 'Census sorts guards by kind and skips tests and temp' (
+        $total.movable -eq 5 -and $total.plain -eq 4 -and $total.kept -eq 2 -and $total.nonFilesystem -eq 1 -and $total.inString -eq 1 -and
+        ($seen.layers | Where-Object layer -EQ 'spec-catalog').movable -eq 4 -and ($seen.layers | Where-Object layer -EQ 'hooks-templates').movable -eq 1
+    ) ($total | ConvertTo-Json -Compress)
+    $done = & $census -Root $tree -Layer spec-catalog -Rewrite -Json | ConvertFrom-Json
+    $after = [IO.File]::ReadAllBytes($guards)
+    $afterText = [Text.Encoding]::UTF8.GetString($after, 3, $after.Length - 3)
+    $wantText = $guardText.Replace('if (Test-Path -LiteralPath $a)', 'if (Test-SzaFileDoPath -Path $a)').
+        Replace('if ((Test-Path -LiteralPath (Join-Path $a ''x'') -PathType Leaf)', 'if ((Test-SzaFileDoPath -Path (Join-Path $a ''x'') -PathType Leaf)').
+        Replace('$c = Test-Path -PathType Container -LiteralPath "$env:TEMP\x"', '$c = (Test-SzaFileDoPath -Path "$env:TEMP\x" -PathType Container)')
+    Check 'Census -Rewrite converts the plain form only, keeps BOM and CRLF' (
+        $done.rewritten -eq 3 -and $after[0] -eq 0xEF -and $afterText -ceq $wantText -and
+        [IO.File]::ReadAllText((Join-Path $tree 'hooks\h.ps1')) -ceq 'if (Test-Path -LiteralPath $h) { 1 }'
+    ) "rewritten=$($done.rewritten) text=$afterText"
+    Check 'Census -Rewrite lists a file with no library load' (@($done.needLoad) -contains 'tools/harness/spec_catalog/a.ps1')
+
+    # 12. Create-new, atomic replace and last write time, with and without FileDO (CANONR-0885)
+    foreach ($mode in 'filedo', 'fallback') {
+        if ($mode -eq 'fallback') { $env:FILEDO_CLI_DISABLE = '1' } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
+        Reset-SzaFileDoCliCache
+        $box = Join-Path $scratch "w3-$mode"
+        [void][IO.Directory]::CreateDirectory((Join-Path $box 'dir'))
+        $new = Join-Path $box 'lock.txt'
+        Check "$mode New-SzaFileDoTextFile creates exact bytes" ((New-SzaFileDoTextFile -Path $new -Content 'one') -and [Convert]::ToHexString([IO.File]::ReadAllBytes($new)) -ceq '6F6E65')
+        Check "$mode New-SzaFileDoTextFile answers false and keeps an existing file" ((-not (New-SzaFileDoTextFile -Path $new -Content 'two')) -and [IO.File]::ReadAllText($new) -ceq 'one')
+        $got = try { $null = New-SzaFileDoTextFile -Path (Join-Path $box 'dir'); 'none' } catch [UnauthorizedAccessException] { 'unauthorized' }
+        Check "$mode New-SzaFileDoTextFile on a folder throws UnauthorizedAccessException" ($got -eq 'unauthorized') $got
+        $got = try { $null = New-SzaFileDoTextFile -Path (Join-Path $box 'absent\x.txt'); 'none' } catch [IO.DirectoryNotFoundException] { 'no-parent' }
+        Check "$mode New-SzaFileDoTextFile without a parent folder throws" ($got -eq 'no-parent' -and -not [IO.Directory]::Exists((Join-Path $box 'absent'))) $got
+
+        Set-SzaFileDoTextAtomic -Path $new -Content 'three'
+        Check "$mode Set-SzaFileDoTextAtomic replaces and leaves no staging file" ([IO.File]::ReadAllText($new) -ceq 'three' -and [IO.Directory]::GetFiles($box).Length -eq 1)
+        Set-SzaFileDoTextAtomic -Path $new -Content 'three'
+        Check "$mode Set-SzaFileDoTextAtomic with equal content leaves no staging file" ([IO.Directory]::GetFiles($box).Length -eq 1)
+        $held = [IO.File]::Open($new, 'Open', 'Read', 'None')
+        try {
+            $got = try { Set-SzaFileDoTextAtomic -Path $new -Content 'four' 3>$null; 'none' } catch [IO.IOException] { 'io' } catch [UnauthorizedAccessException] { 'unauthorized' }
+        } finally { $held.Dispose() }
+        Check "$mode Set-SzaFileDoTextAtomic over a held file throws a typed exception" ($got -ne 'none' -and [IO.File]::ReadAllText($new) -ceq 'three' -and [IO.Directory]::GetFiles($box).Length -eq 1) $got
+        $got = try { Move-SzaFileDoReplace -Source (Join-Path $box 'absent.txt') -Destination $new; 'none' } catch [IO.FileNotFoundException] { 'not-found' }
+        Check "$mode Move-SzaFileDoReplace of a missing source throws FileNotFoundException" ($got -eq 'not-found') $got
+        $got = try { Move-SzaFileDoReplace -Source $new -Destination (Join-Path $box 'dir'); 'none' } catch [UnauthorizedAccessException] { 'unauthorized' }
+        Check "$mode Move-SzaFileDoReplace onto a folder does not nest" ($got -eq 'unauthorized' -and [IO.File]::Exists($new)) $got
+
+        $stamp = [DateTime]::SpecifyKind([DateTime]'2025-03-04T05:06:07.1234567', [DateTimeKind]::Utc)
+        [IO.File]::SetLastWriteTimeUtc($new, $stamp)
+        $read = Get-SzaFileDoLastWriteTimeUtc -Path $new
+        Check "$mode Get-SzaFileDoLastWriteTimeUtc keeps every tick" ($read.Ticks -eq $stamp.Ticks -and $read.Kind -eq 'Utc') "$($read.ToString('o'))"
+        [IO.File]::SetAttributes($new, [IO.FileAttributes]::Hidden)
+        Check "$mode Get-SzaFileDoLastWriteTimeUtc reads a hidden file" ((Get-SzaFileDoLastWriteTimeUtc -Path $new).Ticks -eq $stamp.Ticks)
+        [IO.File]::SetAttributes($new, [IO.FileAttributes]::Normal)
+        foreach ($gone in (Join-Path $box 'absent.txt'), (Join-Path $box 'absent\x.txt')) {
+            Check "$mode Get-SzaFileDoLastWriteTimeUtc missing answers as native ($gone)" ((Get-SzaFileDoLastWriteTimeUtc -Path $gone).Ticks -eq [IO.File]::GetLastWriteTimeUtc($gone).Ticks)
+        }
+    }
+    Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+    Reset-SzaFileDoCliCache
+
+    # File-step census on a small tree (CANONR-0885)
+    $stepTree = Join-Path $scratch 'census-0885'
+    foreach ($d in 'tools\harness\locks', 'tools\harness\portfolio\lib', 'tests') { [void][IO.Directory]::CreateDirectory((Join-Path $stepTree $d)) }
+    [IO.File]::WriteAllText((Join-Path $stepTree 'tools\harness\locks\a.ps1'), (@(
+                'Get-Content $a'
+                '[IO.File]::Move($a, $b) # native-guard: held handle'
+                'if (Test-SzaFileDoCliOperation x) { 1 } else { Remove-Item $a }'
+                'Get-Item Env:\PATH'
+                'foreach ($f in $all) { [System.IO.File]::GetLastWriteTimeUtc($f) }'
+                '''Get-Content in a string'''
+            ) -join "`n"))
+    [IO.File]::WriteAllText((Join-Path $stepTree 'tools\harness\portfolio\lib\events.ps1'), '"x" > $log; dir 2> $null')
+    [IO.File]::WriteAllText((Join-Path $stepTree 'tests\t.ps1'), 'Get-Content $x')
+    $stepCensus = Join-Path $repoRoot 'tools\census-file-steps.ps1'
+    $steps = & $stepCensus -Root $stepTree -Json | ConvertFrom-Json
+    $sum = $steps.layers | Where-Object layer -EQ 'total'
+    Check 'File-step census sorts sites by kind and layer' (
+        $sum.movable -eq 4 -and $sum.kept -eq 1 -and $sum.beside -eq 1 -and $sum.nonFilesystem -eq 1 -and $sum.inLoop -eq 1 -and
+        ($steps.layers | Where-Object layer -EQ 'locks-devices').movable -eq 2 -and ($steps.layers | Where-Object layer -EQ 'pq-data').movable -eq 2
+    ) ($sum | ConvertTo-Json -Compress)
+    $one = & $stepCensus -Root $stepTree -Layer pq-data -Json | ConvertFrom-Json
+    Check 'File-step census -Layer reads one layer' (@($one.layers).Count -eq 2 -and @($one.sites | Where-Object layer -NE 'pq-data').Count -eq 0)
 } finally {
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
     if ($null -ne $savedLog) { $env:FILEDO_CLI_FRICTION_LOG = $savedLog } else { Remove-Item Env:FILEDO_CLI_FRICTION_LOG -ErrorAction SilentlyContinue }

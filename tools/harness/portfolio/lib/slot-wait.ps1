@@ -252,7 +252,9 @@ function Invoke-PqSlotYieldWait {
         }
         $remaining = [int]($maxMs - $sw.ElapsedMilliseconds)
         if ($remaining -le 0) { break }
-        Start-Sleep -Milliseconds ([Math]::Min($stepMs, [Math]::Max(10, $remaining)))
+        $slotSleepMs = [Math]::Min($stepMs, [Math]::Max(10, $remaining))
+        if ($slotSleepMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${slotSleepMs}ms" }
+        else { Start-Sleep -Milliseconds $slotSleepMs }
         if ($null -ne $StopCheck -and (& $StopCheck)) {
             return @{ ended = 'stop'; elapsedSeconds = [Math]::Round($sw.Elapsed.TotalSeconds, 2) }
         }
