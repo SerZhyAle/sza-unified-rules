@@ -16,12 +16,18 @@ of truth; these files are concise pointers, not local copies.
 | `APP-COMMANDS` | 0.13, draft | `app-commands/` | reader of the discovery interface (rules 18 and 20, item R.1) | [APP-COMMANDS.md](APP-COMMANDS.md) |
 | `DEVICE-EXCHANGE` | 1.36, active | `device-exchange/` | receiver of the `TICKET` packet kind (section 24, items CN, FC, FD; the six answers of S0086 folded by 1.16, the repeated packet by 1.23, voice-only packets without text by 1.32 item HL, placement by hint by 1.33 item HM; 1.34-1.36 items HN-HZ do not touch section 24), partial | [DEVICE-EXCHANGE.md](DEVICE-EXCHANGE.md) |
 | `OUTREACH-REGISTRY` | 0.1, draft | `outreach-registry/` | owner; shared schema and rules for tracking public reviews, forum threads, promotions, replies, and release posts | [OUTREACH-REGISTRY.md](OUTREACH-REGISTRY.md) |
+| `DEPENDENCY-LIBRARY` | 0.1, draft | `dependency-library/` | owner; shared schema and rules for the cross-project dependency knowledge library | [DEPENDENCY-LIBRARY.md](DEPENDENCY-LIBRARY.md) |
 
 It also implements two contracts it does not own: `TASK-FLOW` (domain `task-flow/`, owner `shared`), through the
 harness - see [TASK-FLOW.md](TASK-FLOW.md) - and `ABOUT-PAGE` (domain `about-page/`, owner `shared`) in PQ Control
-Panel and `pq` - see [ABOUT-PAGE.md](ABOUT-PAGE.md). The last two rows of the table are contracts it reads rather than owns: the harness
-lists the command manifests of the portfolio's products (`APP-COMMANDS`) and files the tickets a phone sends
-(`DEVICE-EXCHANGE`); each pointer says which rules and items bind here and which products' rules do not.
+Panel (`PQShell.exe`, `PQShellModern.exe`) and `pq` - see [ABOUT-PAGE.md](ABOUT-PAGE.md). In addition,
+`PQShellModern.exe` adopts the shared desktop UI contracts (`WINDOWS-UI` 0.16, `UI-SIZING` 1.5, `WINDOWS-SCALE` 0.4,
+`APP-STYLE` 0.16, `APP-BEHAVIOUR` 0.16, `BUTTONS` 2.5, `CONTEXT-HELP` 0.9, `ICON-SET` 0.51, `ICON-RENDER` 0.29) via
+pinned `Sza.UiKit` `0.19.1`; see the `UI-01`..`UI-54` conformance record in
+[CONFORMANCE.md](../../tools/harness/portfolio/gui/modern/CONFORMANCE.md). The last two rows of the table are contracts
+it reads rather than owns: the harness lists the command manifests of the portfolio's products (`APP-COMMANDS`) and
+files the tickets a phone sends (`DEVICE-EXCHANGE`); each pointer says which rules and items bind here and which
+products' rules do not.
 
 Catalog paths are intentionally not repeated here. Code and documentation cite a contract by id and rule
 or section, not by a catalog filesystem path.

@@ -772,7 +772,8 @@ namespace PQShell.Modern.Terminal
 
         private Color GetRoleColor(string role)
         {
-            if (_palette.TryGetColor(role, out Color c))
+            Color c = default;
+            if (_palette.TryGetColor(role, ref c))
             {
                 return c;
             }

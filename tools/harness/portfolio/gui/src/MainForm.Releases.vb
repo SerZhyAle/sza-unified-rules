@@ -230,7 +230,7 @@ Partial Class MainForm
 
         _isReleasesBusy = True
         Try
-            Dim res = Await PqCli.RunSilentAsync("releases", "-Json")
+            Dim res = Await RunDaemonReadOrCliAsync("releases", {"-Json"}, {"releases", "-Json"})
             If IsDisposed Then Return
             Dim snap As ReleasesSnapshot
             If res.Success Then

@@ -20,16 +20,27 @@ namespace PQShell.Modern.Dialogs
     {
         public string FilePath { get; }
         public bool IsPasted { get; }
+        public bool IsVoiceAudio { get; }
         public string DisplayName { get; }
 
-        public NewSpecAttachment(string filePath, bool isPasted)
+        public NewSpecAttachment(string filePath, bool isPasted, bool isVoiceAudio = false)
         {
             FilePath = filePath;
             IsPasted = isPasted;
-            DisplayName = NewSpecController.FormatAttachmentLabel(filePath, isPasted);
+            IsVoiceAudio = isVoiceAudio;
+            DisplayName = NewSpecController.FormatAttachmentLabel(filePath, isPasted, isVoiceAudio);
         }
 
         public override string ToString() => DisplayName;
+    }
+
+    public sealed class NewSpecVoiceAttachmentOutcome
+    {
+        public bool DescriptionUpdated { get; set; }
+        public string DescriptionText { get; set; } = string.Empty;
+        public bool AudioAttached { get; set; }
+        public string? AudioPath { get; set; }
+        public string? WarningMessage { get; set; }
     }
 
     public sealed class NewSpecSubmitOutcome
@@ -149,10 +160,11 @@ namespace PQShell.Modern.Dialogs
             return (updatedSlug, updatedPin);
         }
 
-        public static string FormatAttachmentLabel(string filePath, bool isPasted)
+        public static string FormatAttachmentLabel(string filePath, bool isPasted, bool isVoiceAudio = false)
         {
             string name = Path.GetFileName(filePath);
             if (string.IsNullOrEmpty(name)) name = filePath;
+            if (isVoiceAudio) return $"{name} (voice audio)";
             return isPasted ? $"{name} (pasted)" : name;
         }
 
@@ -165,6 +177,16 @@ namespace PQShell.Modern.Dialogs
         }
 
         public bool TryAddAttachment(string? filePath, bool isPasted, out string? error)
+        {
+            return TryAddAttachment(filePath, isPasted, isVoiceAudio: false, out error);
+        }
+
+        public bool TryAddVoiceAudioAttachment(string? wavPath, out string? error)
+        {
+            return TryAddAttachment(wavPath, isPasted: false, isVoiceAudio: true, out error);
+        }
+
+        private bool TryAddAttachment(string? filePath, bool isPasted, bool isVoiceAudio, out string? error)
         {
             error = null;
             if (string.IsNullOrWhiteSpace(filePath))
@@ -187,8 +209,61 @@ namespace PQShell.Modern.Dialogs
             {
                 return true;
             }
-            _attachments.Add(new NewSpecAttachment(path, isPasted));
+            _attachments.Add(new NewSpecAttachment(path, isPasted, isVoiceAudio));
             return true;
+        }
+
+        /// <summary>
+        /// Appends verbatim dictated text to the editable description without rewriting spoken
+        /// wording and automatically attaches the preserved audio clip outside PasteDirectory.
+        /// </summary>
+        public NewSpecVoiceAttachmentOutcome ApplyDictatedTranscript(
+            string? existingDescription,
+            string? dictatedText,
+            string? audioAttachmentPath)
+        {
+            string existing = existingDescription ?? string.Empty;
+            string spoken = (dictatedText ?? string.Empty).Trim();
+            string merged = existing;
+            bool updated = false;
+
+            if (spoken.Length > 0)
+            {
+                if (string.IsNullOrWhiteSpace(existing))
+                {
+                    merged = spoken;
+                }
+                else
+                {
+                    string trimmed = existing.TrimEnd();
+                    char last = trimmed[trimmed.Length - 1];
+                    merged = (last == '\n' || last == '\r') ? existing + spoken : trimmed + " " + spoken;
+                }
+                updated = true;
+            }
+
+            bool attached = false;
+            string? warning = null;
+            if (!string.IsNullOrWhiteSpace(audioAttachmentPath))
+            {
+                if (TryAddVoiceAudioAttachment(audioAttachmentPath, out string? attachErr))
+                {
+                    attached = true;
+                }
+                else
+                {
+                    warning = attachErr;
+                }
+            }
+
+            return new NewSpecVoiceAttachmentOutcome
+            {
+                DescriptionUpdated = updated,
+                DescriptionText = merged,
+                AudioAttached = attached,
+                AudioPath = attached ? audioAttachmentPath?.Trim() : null,
+                WarningMessage = warning
+            };
         }
 
         public int RemoveAttachments(IEnumerable<string>? paths)

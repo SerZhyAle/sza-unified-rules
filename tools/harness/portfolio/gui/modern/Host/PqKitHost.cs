@@ -6,6 +6,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using Microsoft.Win32;
+using PQShell.Modern.Help;
 using PQShell.Modern.State;
 using Sza.UiKit.Host;
 
@@ -59,6 +60,71 @@ namespace PQShell.Modern.Host
 
         public int ConsoleHeight => _state.ConsoleHeight;
 
+        public bool HostWorkersInDeck => _state.HostWorkersInDeck;
+
+        public int TerminalScrollbackLines => _state.TerminalScrollbackLines;
+
+        public bool TerminalWaitingInputAlerts => _state.TerminalWaitingInputAlerts;
+
+        public bool TerminalWaitingInputChime => _state.TerminalWaitingInputChime;
+
+        public bool VoiceHotkeyEnabled => _state.VoiceHotkeyEnabled;
+
+        public string VoiceHotkeySpec => _state.VoiceHotkeySpec;
+
+        public bool ObservatoryRawDetailsDefault => _state.ObservatoryRawDetailsDefault;
+
+        public bool ObservatoryRecentStripCollapsed => _state.ObservatoryRecentStripCollapsed;
+
+        public int ObservatoryQuietWarningSeconds => _state.ObservatoryQuietWarningSeconds;
+
+        public string ObservatoryViewMode => _state.ObservatoryViewMode;
+
+        public string TelemetryDefaultWindow => _state.TelemetryDefaultWindow;
+
+        public string TelemetryActiveTab => _state.TelemetryActiveTab;
+
+        public string TelemetryCompareBy => _state.TelemetryCompareBy;
+
+        public string TelemetryChatRepo => _state.TelemetryChatRepo;
+
+        public string HealthHubViewMode => _state.HealthHubViewMode;
+
+        public string HealthHubFilterMode => _state.HealthHubFilterMode;
+
+        public string HealthHubProjectFilter => _state.HealthHubProjectFilter;
+
+        public string CodeChangesActiveTab => _state.CodeChangesActiveTab;
+
+        public string CodeChangesDiffLayoutMode => _state.CodeChangesDiffLayoutMode;
+
+        public bool CodeChangesIgnoreWhitespace => _state.CodeChangesIgnoreWhitespace;
+
+        public bool CodeChangesWordWrap => _state.CodeChangesWordWrap;
+
+        public string CodeChangesSelectedRepo => _state.CodeChangesSelectedRepo;
+
+        public string LabGroupFilter => _state.LabGroupFilter;
+
+        public bool LabPreviewPaneVisible => _state.LabPreviewPaneVisible;
+
+        public int LabPreviewPaneWidth => _state.LabPreviewPaneWidth;
+
+        public string LabSelectedTargetKey => _state.LabSelectedTargetKey;
+
+        public WorkbenchPreferencesRecord WorkbenchPreferences => _state.Workbench;
+
+        public InboxQuizPreferencesRecord InboxQuizPreferences => _state.InboxQuiz;
+
+        public Func<bool>? ExternalControlEnabledReader { get; set; }
+        public Func<bool, bool>? ExternalControlToggleHandler { get; set; }
+        public Action<bool>? ExternalControlOpenHandler { get; set; }
+        public Func<string>? ExternalControlStatusReader { get; set; }
+
+        public bool IsExternalControlEnabled => ExternalControlEnabledReader?.Invoke() ?? false;
+
+        public string ExternalControlStatusText => ExternalControlStatusReader?.Invoke() ?? "Off";
+
         public string StateFilePath => ModernUiStateStore.GetModernStatePath(_rootOverride);
 
         public KitProfile Profile =>
@@ -70,6 +136,16 @@ namespace PQShell.Modern.Host
         public event EventHandler? ThemeChanged;
         public event EventHandler? ScaleChanged;
         public event EventHandler? PartsChanged;
+        public event EventHandler? TerminalSettingsChanged;
+        public event EventHandler? VoiceSettingsChanged;
+        public event EventHandler? ObservatorySettingsChanged;
+        public event EventHandler? TelemetrySettingsChanged;
+        public event EventHandler? HealthHubSettingsChanged;
+        public event EventHandler? LabSettingsChanged;
+        public event EventHandler? CodeChangesSettingsChanged;
+        public event EventHandler? WorkbenchPreferencesChanged;
+        public event EventHandler? InboxQuizPreferencesChanged;
+        public event EventHandler? ExternalControlChanged;
 
         public void SetThemeMode(string mode, bool persist = true)
         {
@@ -141,6 +217,484 @@ namespace PQShell.Modern.Host
             }
         }
 
+        public void SetHostWorkersInDeck(bool enabled, bool persist = true)
+        {
+            if (_state.HostWorkersInDeck == enabled)
+            {
+                return;
+            }
+            _state.HostWorkersInDeck = enabled;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TerminalSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTerminalScrollbackLines(int lines, bool persist = true)
+        {
+            int normalized = ModernUiStateStore.NormalizeTerminalScrollbackLines(lines);
+            if (_state.TerminalScrollbackLines == normalized)
+            {
+                return;
+            }
+            _state.TerminalScrollbackLines = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TerminalSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTerminalWaitingInputAlerts(bool enabled, bool persist = true)
+        {
+            if (_state.TerminalWaitingInputAlerts == enabled)
+            {
+                return;
+            }
+            _state.TerminalWaitingInputAlerts = enabled;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TerminalSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTerminalWaitingInputChime(bool enabled, bool persist = true)
+        {
+            if (_state.TerminalWaitingInputChime == enabled)
+            {
+                return;
+            }
+            _state.TerminalWaitingInputChime = enabled;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TerminalSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetVoiceHotkeyEnabled(bool enabled, bool persist = true)
+        {
+            if (_state.VoiceHotkeyEnabled == enabled)
+            {
+                return;
+            }
+            _state.VoiceHotkeyEnabled = enabled;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            VoiceSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetVoiceHotkeySpec(string spec, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeVoiceHotkeySpec(spec);
+            if (string.Equals(_state.VoiceHotkeySpec, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.VoiceHotkeySpec = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            VoiceSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetObservatoryRawDetailsDefault(bool enabled, bool persist = true)
+        {
+            if (_state.ObservatoryRawDetailsDefault == enabled)
+            {
+                return;
+            }
+            _state.ObservatoryRawDetailsDefault = enabled;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ObservatorySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetObservatoryRecentStripCollapsed(bool collapsed, bool persist = true)
+        {
+            if (_state.ObservatoryRecentStripCollapsed == collapsed)
+            {
+                return;
+            }
+            _state.ObservatoryRecentStripCollapsed = collapsed;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ObservatorySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetObservatoryQuietWarningSeconds(int seconds, bool persist = true)
+        {
+            int normalized = ModernUiStateStore.NormalizeObservatoryQuietWarningSeconds(seconds);
+            if (_state.ObservatoryQuietWarningSeconds == normalized)
+            {
+                return;
+            }
+            _state.ObservatoryQuietWarningSeconds = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ObservatorySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetObservatoryViewMode(string mode, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeObservatoryViewMode(mode);
+            if (string.Equals(_state.ObservatoryViewMode, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.ObservatoryViewMode = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ObservatorySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTelemetryDefaultWindow(string window, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeTelemetryDefaultWindow(window);
+            if (string.Equals(_state.TelemetryDefaultWindow, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.TelemetryDefaultWindow = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TelemetrySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTelemetryActiveTab(string tab, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeTelemetryActiveTab(tab);
+            if (string.Equals(_state.TelemetryActiveTab, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.TelemetryActiveTab = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TelemetrySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTelemetryCompareBy(string compareBy, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeTelemetryCompareBy(compareBy);
+            if (string.Equals(_state.TelemetryCompareBy, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.TelemetryCompareBy = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TelemetrySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetTelemetryChatRepo(string? repoKey, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeTelemetryChatRepo(repoKey);
+            if (string.Equals(_state.TelemetryChatRepo, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.TelemetryChatRepo = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            TelemetrySettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetCodeChangesActiveTab(string tab, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeCodeChangesActiveTab(tab);
+            if (string.Equals(_state.CodeChangesActiveTab, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.CodeChangesActiveTab = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            CodeChangesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetCodeChangesDiffLayoutMode(string layoutMode, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeCodeChangesDiffLayoutMode(layoutMode);
+            if (string.Equals(_state.CodeChangesDiffLayoutMode, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.CodeChangesDiffLayoutMode = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            CodeChangesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetCodeChangesIgnoreWhitespace(bool ignore, bool persist = true)
+        {
+            if (_state.CodeChangesIgnoreWhitespace == ignore)
+            {
+                return;
+            }
+            _state.CodeChangesIgnoreWhitespace = ignore;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            CodeChangesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetCodeChangesWordWrap(bool wrap, bool persist = true)
+        {
+            if (_state.CodeChangesWordWrap == wrap)
+            {
+                return;
+            }
+            _state.CodeChangesWordWrap = wrap;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            CodeChangesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetCodeChangesSelectedRepo(string? repoKey, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeCodeChangesSelectedRepo(repoKey);
+            if (string.Equals(_state.CodeChangesSelectedRepo, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.CodeChangesSelectedRepo = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            CodeChangesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetLabGroupFilter(string? filter, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeLabGroupFilter(filter);
+            if (string.Equals(_state.LabGroupFilter, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.LabGroupFilter = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            LabSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetLabPreviewPaneVisible(bool visible, bool persist = true)
+        {
+            if (_state.LabPreviewPaneVisible == visible)
+            {
+                return;
+            }
+            _state.LabPreviewPaneVisible = visible;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            LabSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetLabPreviewPaneWidth(int width, bool persist = true)
+        {
+            int normalized = ModernUiStateStore.NormalizeLabPreviewPaneWidth(width);
+            if (_state.LabPreviewPaneWidth == normalized)
+            {
+                return;
+            }
+            _state.LabPreviewPaneWidth = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            LabSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetLabSelectedTargetKey(string? targetKey, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeLabSelectedTargetKey(targetKey);
+            if (string.Equals(_state.LabSelectedTargetKey, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.LabSelectedTargetKey = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            LabSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetHealthHubViewMode(string mode, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeHealthHubViewMode(mode);
+            if (string.Equals(_state.HealthHubViewMode, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.HealthHubViewMode = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            HealthHubSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetHealthHubFilterMode(string mode, bool persist = true)
+        {
+            SetHealthHubFilter(mode, _state.HealthHubProjectFilter, persist);
+        }
+
+        public void SetHealthHubProjectFilter(string projectFilter, bool persist = true)
+        {
+            SetHealthHubFilter(_state.HealthHubFilterMode, projectFilter, persist);
+        }
+
+        public void SetHealthHubFilter(string mode, string projectFilter, bool persist = true)
+        {
+            string normalizedMode = ModernUiStateStore.NormalizeHealthHubFilterMode(mode);
+            string normalizedProject = ModernUiStateStore.NormalizeHealthHubProjectFilter(projectFilter);
+            if (string.Equals(_state.HealthHubFilterMode, normalizedMode, StringComparison.Ordinal)
+                && string.Equals(_state.HealthHubProjectFilter, normalizedProject, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.HealthHubFilterMode = normalizedMode;
+            _state.HealthHubProjectFilter = normalizedProject;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            HealthHubSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void UpdateWorkbenchPreferences(Action<WorkbenchPreferencesRecord> mutator, bool persist = true)
+        {
+            if (mutator == null)
+            {
+                return;
+            }
+            _state.Workbench ??= new WorkbenchPreferencesRecord();
+            mutator(_state.Workbench);
+            _state.Workbench = ModernUiStateStore.NormalizeWorkbench(_state.Workbench);
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            WorkbenchPreferencesChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void UpdateInboxQuizPreferences(Action<InboxQuizPreferencesRecord> mutator, bool persist = true)
+        {
+            if (mutator == null)
+            {
+                return;
+            }
+            _state.InboxQuiz ??= new InboxQuizPreferencesRecord();
+            mutator(_state.InboxQuiz);
+            _state.InboxQuiz = ModernUiStateStore.NormalizeInboxQuiz(_state.InboxQuiz);
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            InboxQuizPreferencesChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public PlacementRecord? GetTicketTearOffBounds(string tabKey)
+        {
+            WorkbenchPreferencesRecord wb = _state.Workbench ?? new WorkbenchPreferencesRecord();
+            if (!string.IsNullOrWhiteSpace(tabKey)
+                && wb.TicketTearOffBounds != null
+                && wb.TicketTearOffBounds.TryGetValue(tabKey.Trim(), out PlacementRecord? perTab))
+            {
+                return ModernUiStateStore.NormalizeWorkbenchPlacement(perTab);
+            }
+            return ModernUiStateStore.NormalizeWorkbenchPlacement(wb.TearOffBounds);
+        }
+
+        public void SaveTicketTearOffBounds(string tabKey, PlacementRecord bounds, bool persist = true)
+        {
+            PlacementRecord? normalized = ModernUiStateStore.NormalizeWorkbenchPlacement(bounds);
+            if (normalized == null)
+            {
+                return;
+            }
+            UpdateWorkbenchPreferences(wb =>
+            {
+                wb.TearOffBounds = normalized;
+                if (!string.IsNullOrWhiteSpace(tabKey))
+                {
+                    wb.TicketTearOffBounds ??= new Dictionary<string, PlacementRecord>(StringComparer.OrdinalIgnoreCase);
+                    wb.TicketTearOffBounds[tabKey.Trim()] = normalized;
+                }
+            }, persist);
+        }
+
+        public void NotifyExternalControlChanged() => ExternalControlChanged?.Invoke(this, EventArgs.Empty);
+
+        public bool SetExternalControlEnabledFromSettings(bool enabled)
+        {
+            bool applied = ExternalControlToggleHandler?.Invoke(enabled) ?? false;
+            if (enabled)
+            {
+                ExternalControlOpenHandler?.Invoke(true);
+            }
+            NotifyExternalControlChanged();
+            return applied;
+        }
+
+        public void OpenExternalControl(bool focusT3 = false)
+        {
+            ExternalControlOpenHandler?.Invoke(focusT3);
+        }
+
+        public PlacementRecord? GetExternalControlPlacement()
+        {
+            return ModernUiStateStore.GetExternalControlPlacement(_state);
+        }
+
+        public void SaveExternalControlPlacement(PlacementRecord bounds, bool persist = true)
+        {
+            PlacementRecord? normalized = ModernUiStateStore.NormalizeExternalControlPlacement(bounds);
+            if (normalized == null)
+            {
+                return;
+            }
+            ModernUiStateStore.SetExternalControlPlacement(_state, normalized);
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+        }
+
         public void NotifyThemeChanged() => ThemeChanged?.Invoke(this, EventArgs.Empty);
         public void NotifyScaleChanged() => ScaleChanged?.Invoke(this, EventArgs.Empty);
         public void NotifyLanguageChanged() => LanguageChanged?.Invoke(this, EventArgs.Empty);
@@ -195,11 +749,53 @@ namespace PQShell.Modern.Host
             return typeof(PqKitHost).Assembly.GetManifestResourceStream(logicalName);
         }
 
-        public bool HelpExists(string surfaceId, string anchor) => false;
+        public PqContextHelpCatalog HelpCatalog => PqContextHelpCatalog.Default;
+
+        public Func<string, string?, bool>? HelpOpener { get; set; }
+
+        public bool HelpExists(string surfaceId, string anchor) => HelpCatalog.HelpExists(surfaceId, anchor);
 
         public void OpenHelp(string surfaceId, string anchor)
         {
-            // Context help wiring lands in follow-on slice CANONR-0963.
+            PqHelpResolution resolution = HelpCatalog.Resolve(surfaceId, anchor);
+            if (!resolution.Found)
+            {
+                resolution = HelpCatalog.Resolve(PqContextHelpCatalog.IndexTopicId, string.Empty);
+            }
+            if (!resolution.Found)
+            {
+                return;
+            }
+
+            if (HelpOpener != null)
+            {
+                try
+                {
+                    if (HelpOpener(resolution.TopicId, resolution.Anchor))
+                    {
+                        return;
+                    }
+                }
+                catch
+                {
+                    // Fall through to offline HTML fallback.
+                }
+            }
+
+            try
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string fallbackDir = Path.Combine(
+                    string.IsNullOrWhiteSpace(localAppData) ? Path.GetTempPath() : localAppData,
+                    "PQShell",
+                    "help");
+                string version = typeof(PqKitHost).Assembly.GetName().Version?.ToString() ?? string.Empty;
+                PqContextHelpHtmlRenderer.OpenOfflineFallback(resolution, HelpCatalog, fallbackDir, _state.Theme, version);
+            }
+            catch
+            {
+                // Help fallback must never crash the host.
+            }
         }
 
         public NavState LoadNavState(string contextKey)
@@ -327,6 +923,15 @@ namespace PQShell.Modern.Host
                 return new KitPlacement { IsEmpty = true };
             }
 
+            if (string.Equals(placementKey, ModernUiStateStore.ExternalControlPlacementKey, StringComparison.Ordinal))
+            {
+                rec = ModernUiStateStore.NormalizeExternalControlPlacement(rec);
+                if (rec == null)
+                {
+                    return new KitPlacement { IsEmpty = true };
+                }
+            }
+
             return new KitPlacement
             {
                 IsEmpty = false,
@@ -345,7 +950,7 @@ namespace PQShell.Modern.Host
                 return;
             }
 
-            _state.Placements[placementKey] = new PlacementRecord
+            var record = new PlacementRecord
             {
                 Left = placement.Left,
                 Top = placement.Top,
@@ -353,6 +958,18 @@ namespace PQShell.Modern.Host
                 Height = placement.Height,
                 Maximized = placement.Maximized
             };
+
+            if (string.Equals(placementKey, ModernUiStateStore.ExternalControlPlacementKey, StringComparison.Ordinal))
+            {
+                PlacementRecord? normalized = ModernUiStateStore.NormalizeExternalControlPlacement(record);
+                if (normalized == null)
+                {
+                    return;
+                }
+                record = normalized;
+            }
+
+            _state.Placements[placementKey] = record;
             ModernUiStateStore.Save(_state, _rootOverride);
         }
 

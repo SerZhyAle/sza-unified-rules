@@ -46,6 +46,29 @@ Public Class WindowManager
     Public Const KindPanelWorkers As String = "panel-workers"
     Public Const KindPanelPasses As String = "panel-passes"
     Public Const KindProjectWorkspace As String = "ProjectWorkspace"
+    Public Const KindSessions As String = "sessions"
+    Public Const KindBuildLauncher As String = "build-launcher"
+    Public Const KindCommandPalette As String = "command-palette"
+
+    Private Const WmKeyDown As Integer = &H100
+
+    Private NotInheritable Class PaletteShortcutMessageFilter
+        Implements IMessageFilter
+
+        Private ReadOnly _manager As WindowManager
+
+        Public Sub New(manager As WindowManager)
+            _manager = manager
+        End Sub
+
+        Public Function PreFilterMessage(ByRef m As Message) As Boolean Implements IMessageFilter.PreFilterMessage
+            If m.Msg <> WmKeyDown Then Return False
+            Dim keyCode = CType(m.WParam.ToInt32(), Keys) And Keys.KeyCode
+            If Not IsCommandPaletteShortcut(keyCode, Control.ModifierKeys) Then Return False
+            Return _manager.HandlePaletteShortcutMessage(m.HWnd)
+        End Function
+    End Class
+    Public Const KindVoiceSettings As String = "voice-settings"
 
     Private Class ManagedWindowRecord
         Public Key As String = ""
@@ -54,6 +77,7 @@ Public Class WindowManager
         Public Form As Form
         Public ClosingHandler As FormClosingEventHandler
         Public ClosedHandler As FormClosedEventHandler
+        Public KeyDownHandler As KeyEventHandler
         Public PersistLayout As Boolean = True
     End Class
 
@@ -62,6 +86,12 @@ Public Class WindowManager
     Private ReadOnly _factories As New Dictionary(Of String, Func(Of String, Form))(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _windows As New Dictionary(Of String, ManagedWindowRecord)(StringComparer.OrdinalIgnoreCase)
     Private _isClosingAll As Boolean = False
+    Private _paletteFilter As PaletteShortcutMessageFilter = Nothing
+    Private _paletteShortcutHandler As Action(Of Form) = Nothing
+    Private _paletteShortcutPending As Boolean = False
+
+    Public Property DictationHotkeySpecProvider As Func(Of String) = Nothing
+    Public Property DictationHotkeyHandler As Action(Of Form, String, String) = Nothing
 
     Public Event WindowOpened As EventHandler(Of ManagedWindowInfo)
     Public Event WindowClosed As EventHandler(Of ManagedWindowInfo)
@@ -79,6 +109,165 @@ Public Class WindowManager
 
     Public Shared Function BuildKey(windowKind As String, Optional instanceKey As String = "") As String
         Return WindowLayoutStore.BuildKey(windowKind, instanceKey)
+    End Function
+
+    ''' <summary>
+    ''' Matches Ctrl+K and Ctrl+Shift+P only; explicitly ignores plain Ctrl+P and Ctrl+Alt+P.
+    ''' </summary>
+    Public Shared Function IsCommandPaletteShortcut(keyCode As Keys, modifiers As Keys) As Boolean
+        If keyCode = Keys.K AndAlso modifiers = Keys.Control Then Return True
+        If keyCode = Keys.P AndAlso modifiers = (Keys.Control Or Keys.Shift) Then Return True
+        Return False
+    End Function
+
+    ''' <summary>
+    ''' Installs an application-level IMessageFilter so Ctrl+K or Ctrl+Shift+P opens the
+    ''' Command Palette from MainForm or any open secondary PQShell window.
+    ''' </summary>
+    Public Sub RegisterPaletteShortcut(handler As Action(Of Form))
+        If handler Is Nothing Then Throw New ArgumentNullException(NameOf(handler))
+        _paletteShortcutHandler = handler
+        If _paletteFilter Is Nothing Then
+            _paletteFilter = New PaletteShortcutMessageFilter(Me)
+            Application.AddMessageFilter(_paletteFilter)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Removes the application-level Command Palette shortcut filter. Safe to call repeatedly.
+    ''' </summary>
+    Public Sub UnregisterPaletteShortcut()
+        If _paletteFilter IsNot Nothing Then
+            Try
+                Application.RemoveMessageFilter(_paletteFilter)
+            Catch
+            End Try
+            _paletteFilter = Nothing
+        End If
+        _paletteShortcutHandler = Nothing
+        _paletteShortcutPending = False
+    End Sub
+
+    ''' <summary>
+    ''' Resolves the active PQShell window for a keyboard message, accepting MainForm,
+    ''' tracked secondary windows, and forms owned by them.
+    ''' </summary>
+    Public Function ResolveActiveShellWindow(Optional messageHwnd As IntPtr = Nothing) As Form
+        Dim candidate As Form = Nothing
+        If messageHwnd <> IntPtr.Zero Then
+            Dim ctrl = Control.FromHandle(messageHwnd)
+            If ctrl IsNot Nothing Then
+                candidate = ctrl.FindForm()
+            End If
+        End If
+        If candidate Is Nothing Then
+            candidate = Form.ActiveForm
+        End If
+        If candidate Is Nothing OrElse candidate.IsDisposed Then Return Nothing
+
+        If _ownerForm IsNot Nothing AndAlso Not _ownerForm.IsDisposed AndAlso Object.ReferenceEquals(candidate, _ownerForm) Then
+            Return candidate
+        End If
+
+        If TypeOf candidate Is FormCommandPalette OrElse TypeOf candidate Is FormSkillLaunchCard Then
+            If IsOwnedByShell(candidate) Then Return candidate
+        End If
+
+        For Each rec In _windows.Values
+            If rec IsNot Nothing AndAlso rec.Form IsNot Nothing AndAlso Not rec.Form.IsDisposed Then
+                If Object.ReferenceEquals(candidate, rec.Form) Then
+                    Return candidate
+                End If
+            End If
+        Next
+
+        If IsOwnedByShell(candidate) Then Return candidate
+        Return Nothing
+    End Function
+
+    Private Function IsOwnedByShell(candidate As Form) As Boolean
+        Dim current = candidate
+        Dim guard As Integer = 0
+        While current IsNot Nothing AndAlso guard < 8
+            guard += 1
+            If _ownerForm IsNot Nothing AndAlso Not _ownerForm.IsDisposed AndAlso Object.ReferenceEquals(current, _ownerForm) Then
+                Return True
+            End If
+            For Each rec In _windows.Values
+                If rec IsNot Nothing AndAlso rec.Form IsNot Nothing AndAlso Not rec.Form.IsDisposed Then
+                    If Object.ReferenceEquals(current, rec.Form) Then Return True
+                End If
+            Next
+            current = current.Owner
+        End While
+        Return False
+    End Function
+
+    Private Function HandlePaletteShortcutMessage(messageHwnd As IntPtr) As Boolean
+        If _paletteShortcutHandler Is Nothing Then Return False
+        Dim active = ResolveActiveShellWindow(messageHwnd)
+        If active Is Nothing Then Return False
+
+        Dim openPalette = TryCast(active, FormCommandPalette)
+        If openPalette IsNot Nothing Then
+            openPalette.ResetAndFocus()
+            Return True
+        End If
+
+        If TypeOf active Is FormSkillLaunchCard Then
+            Return False
+        End If
+
+        If _paletteShortcutPending Then Return True
+        _paletteShortcutPending = True
+
+        Dim handler = _paletteShortcutHandler
+        Dim target = active
+        Dim dispatch = Sub()
+                           Try
+                               If target IsNot Nothing AndAlso Not target.IsDisposed Then
+                                   handler(target)
+                               ElseIf _ownerForm IsNot Nothing AndAlso Not _ownerForm.IsDisposed Then
+                                   handler(_ownerForm)
+                               End If
+                           Finally
+                               _paletteShortcutPending = False
+                           End Try
+                       End Sub
+
+        Dim host = If(_ownerForm IsNot Nothing AndAlso Not _ownerForm.IsDisposed AndAlso _ownerForm.IsHandleCreated, _ownerForm, target)
+        If host IsNot Nothing AndAlso Not host.IsDisposed AndAlso host.IsHandleCreated Then
+            Try
+                host.BeginInvoke(dispatch)
+                Return True
+            Catch
+                _paletteShortcutPending = False
+                Return False
+            End Try
+        End If
+
+        dispatch()
+        Return True
+    End Function
+
+    Public Function FocusWindowByKey(key As String) As Boolean
+        Dim cleanKey = If(key, "").Trim()
+        If cleanKey.Length = 0 Then Return False
+
+        If String.Equals(cleanKey, PaletteIndexService.MainWindowId, StringComparison.OrdinalIgnoreCase) Then
+            If _ownerForm Is Nothing OrElse _ownerForm.IsDisposed Then Return False
+            FocusWindow(_ownerForm)
+            Return True
+        End If
+
+        Dim rec As ManagedWindowRecord = Nothing
+        If Not _windows.TryGetValue(cleanKey, rec) OrElse rec Is Nothing Then Return False
+        If rec.Form Is Nothing OrElse rec.Form.IsDisposed Then
+            RemoveTrackedWindow(cleanKey, rec, raiseEventFlag:=False)
+            Return False
+        End If
+        FocusWindow(rec.Form)
+        Return True
     End Function
 
     Public Sub RegisterFactory(windowKind As String, factory As Func(Of String, Form))
@@ -109,6 +298,25 @@ Public Class WindowManager
 
     Public Function GetWindow(Of TForm As Form)(windowKind As String, Optional instanceKey As String = "") As TForm
         Return TryCast(GetWindow(windowKind, instanceKey), TForm)
+    End Function
+
+    Public Function TryHandleDictationHotkey(
+        sourceForm As Form,
+        e As KeyEventArgs,
+        Optional windowKind As String = "",
+        Optional instanceKey As String = "") As Boolean
+
+        If e Is Nothing OrElse e.Handled OrElse DictationHotkeyHandler Is Nothing Then Return False
+        If TypeOf sourceForm Is FormVoiceSettings Then Return False
+
+        Dim rawSpec = If(DictationHotkeySpecProvider IsNot Nothing, DictationHotkeySpecProvider.Invoke(), VoiceHotkeyManager.DefaultHotkeySpec)
+        Dim effectiveSpec = VoiceHotkeyManager.NormalizeHotkeySpec(rawSpec)
+        If Not VoiceHotkeyManager.MatchesKeyDown(effectiveSpec, e) Then Return False
+
+        e.Handled = True
+        e.SuppressKeyPress = True
+        DictationHotkeyHandler.Invoke(sourceForm, If(windowKind, "").Trim(), If(instanceKey, "").Trim())
+        Return True
     End Function
 
     Public Function OpenOrFocus(
@@ -166,9 +374,14 @@ Public Class WindowManager
         rec.ClosedHandler = Sub(sender As Object, e As FormClosedEventArgs)
                                 RemoveTrackedWindow(rec.Key, rec, raiseEventFlag:=True)
                             End Sub
+        rec.KeyDownHandler = Sub(sender As Object, e As KeyEventArgs)
+                                 TryHandleDictationHotkey(rec.Form, e, rec.WindowKind, rec.InstanceKey)
+                             End Sub
 
+        form.KeyPreview = True
         AddHandler form.FormClosing, rec.ClosingHandler
         AddHandler form.FormClosed, rec.ClosedHandler
+        AddHandler form.KeyDown, rec.KeyDownHandler
         _windows(key) = rec
         If TypeOf form Is ISelectionLinkParticipant Then
             _selectionBus.RegisterParticipant(DirectCast(form, ISelectionLinkParticipant))
@@ -499,6 +712,7 @@ Public Class WindowManager
         If rec.Form IsNot Nothing AndAlso Not rec.Form.IsDisposed Then
             If rec.ClosingHandler IsNot Nothing Then RemoveHandler rec.Form.FormClosing, rec.ClosingHandler
             If rec.ClosedHandler IsNot Nothing Then RemoveHandler rec.Form.FormClosed, rec.ClosedHandler
+            If rec.KeyDownHandler IsNot Nothing Then RemoveHandler rec.Form.KeyDown, rec.KeyDownHandler
         End If
 
         Dim current As ManagedWindowRecord = Nothing

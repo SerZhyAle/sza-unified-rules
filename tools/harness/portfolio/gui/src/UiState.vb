@@ -17,7 +17,17 @@ Public Class UiStateData
     Public Property ConsoleHeight As Integer = 140
     Public Property ConsoleCollapsed As Boolean = False
     Public Property AutoRefresh As Boolean = True
+    Public Property KeepDaemonAlive As Boolean = False
     Public Property Theme As String = "System"
+    Public Property NotificationsEnabled As Boolean = True
+    Public Property MuteNonCritical As Boolean = False
+    Public Property QuietHoursEnabled As Boolean = False
+    Public Property QuietStartHour As Integer = 22
+    Public Property QuietEndHour As Integer = 8
+    Public Property VoiceGlobalHotkeyEnabled As Boolean = False
+    Public Property VoiceHotkeySpec As String = "Ctrl+Shift+V"
+    Public Property GlobalPaletteHotkeyEnabled As Boolean = False
+    Public Property GlobalPaletteHotkeySpec As String = "Ctrl+Alt+P"
 End Class
 
 Public Class ProviderLimitsUiStateData
@@ -50,7 +60,12 @@ Public Class UiState
             Try
                 Dim json = FileDoCli.ReadAllText(filePath)
                 Dim data = JsonSerializer.Deserialize(Of UiStateData)(json)
-                If data IsNot Nothing Then Return data
+                If data IsNot Nothing Then
+                    If String.IsNullOrWhiteSpace(data.GlobalPaletteHotkeySpec) Then
+                        data.GlobalPaletteHotkeySpec = GlobalHotkeyService.DefaultHotkeySpec
+                    End If
+                    Return data
+                End If
             Catch
             End Try
         End If

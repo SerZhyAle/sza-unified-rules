@@ -1,7 +1,7 @@
 ﻿#requires -Version 7.0
 <#
 .SYNOPSIS
-    Fast behavioral and static checks for PQShell ConPTY host, VT100/ANSI parser, scrollback, log export, viewport, input, search, Session Deck, badges, alerts, safe-close, links, pop-out, and voice seam (CANONR-0977, CANONR-0980, CANONR-0982, CANONR-0984, CANONR-0985, CANONR-0986).
+    Fast behavioral and static checks for PQShell ConPTY host, VT100/ANSI parser, scrollback, log export, viewport, input, search, Session Deck, badges, alerts, safe-close, links, pop-out, voice seam, shell wiring, and worker launch policy (CANONR-0977, CANONR-0980, CANONR-0982, CANONR-0984, CANONR-0985, CANONR-0986, CANONR-0987).
 .DESCRIPTION
     Compiles tools/harness/portfolio/gui/modern/Terminal/*.cs (core-only define for the WPF adapter files)
     and ModernUiState.cs in memory via .NET 10 Add-Type (no dotnet build subprocess) alongside a fake IConPtyHost
@@ -66,6 +66,14 @@
          automatic pwsh.exe fallback (missing or failed wt.exe), and zero system settings mutation
       28 TerminalVoiceReplyController hidden-by-default IVoiceInputProvider hook, availability toggling, Cyrillic
          newline sanitization, zero auto-submit, draft insert, and explicit SubmitPrompt
+      29 Static W2/W3/W8, zero-hex, zero-unsafe, Invariant 11 zero-network, zero-DllImport, zero-..., and
+         shell/registry/settings wiring guards on TerminalDeckModule, TerminalSurfaceHostAdapter, WorkerDeckLaunchPolicy
+      30 TerminalSurfaceHostAdapter full ITerminalSurfaceHost compliance (live ConPTY attach/detach, 10k scrollback,
+         ANSI strip + tone badges, input/SIGINT/resize forwarding, search, ITerminalSessionMirror seam)
+      31 WorkerDeckLaunchPolicy and ModernUiStateStore settings round-trip (HostWorkersInDeck=true default,
+         scrollback, waiting-input alert/chime toggles, backward-compatible load, deck vs external toggle, Pop out)
+      32 TerminalDeckRuntime end-to-end CANONR-0931 Section 6 proof (6 concurrent tabs + badges, 2-pane split +
+         second-monitor tear-off/redock, AI menu keys + Cyrillic input, background alert/chime/focus, mirror hub)
 #>
 [CmdletBinding()]
 param(
@@ -102,6 +110,14 @@ $referenceRouterPath = Join-Path $terminalRoot 'ITerminalReferenceRouter.cs'
 $linkDetectorPath = Join-Path $terminalRoot 'TerminalLinkDetector.cs'
 $externalLauncherPath = Join-Path $terminalRoot 'ExternalTerminalLauncher.cs'
 $voiceReplyBarPath = Join-Path $terminalRoot 'TerminalVoiceReplyBar.cs'
+$surfaceHostAdapterPath = Join-Path $terminalRoot 'TerminalSurfaceHostAdapter.cs'
+$workerLaunchPolicyPath = Join-Path $terminalRoot 'WorkerDeckLaunchPolicy.cs'
+$deckModulePath = Join-Path $terminalRoot 'TerminalDeckModule.cs'
+$richSurfaceHostPath = Join-Path $guiRoot 'modern\Surfaces\IRichSurfaceHost.cs'
+$moduleRegistryPath = Join-Path $guiRoot 'modern\Modules\PqModuleRegistry.cs'
+$modernShellWindowPath = Join-Path $guiRoot 'modern\Ui\ModernShellWindow.cs'
+$bootstrapShellSpecPath = Join-Path $guiRoot 'modern\Ui\BootstrapShellSpec.cs'
+$pqKitHostPath = Join-Path $guiRoot 'modern\Host\PqKitHost.cs'
 $uikitNupkgPath = Join-Path $guiRoot 'modern\packages\uikit\Sza.UiKit.0.19.1.nupkg'
 $modernUiStatePath = Join-Path $guiRoot 'modern\State\ModernUiState.cs'
 
@@ -553,6 +569,10 @@ try {
     Assert-That (Test-Path -LiteralPath $linkDetectorPath -PathType Leaf) 'Missing TerminalLinkDetector.cs'
     Assert-That (Test-Path -LiteralPath $externalLauncherPath -PathType Leaf) 'Missing ExternalTerminalLauncher.cs'
     Assert-That (Test-Path -LiteralPath $voiceReplyBarPath -PathType Leaf) 'Missing TerminalVoiceReplyBar.cs'
+    Assert-That (Test-Path -LiteralPath $surfaceHostAdapterPath -PathType Leaf) 'Missing TerminalSurfaceHostAdapter.cs'
+    Assert-That (Test-Path -LiteralPath $workerLaunchPolicyPath -PathType Leaf) 'Missing WorkerDeckLaunchPolicy.cs'
+    Assert-That (Test-Path -LiteralPath $deckModulePath -PathType Leaf) 'Missing TerminalDeckModule.cs'
+    Assert-That (Test-Path -LiteralPath $richSurfaceHostPath -PathType Leaf) 'Missing IRichSurfaceHost.cs'
     Assert-That (Test-Path -LiteralPath $uikitNupkgPath -PathType Leaf) 'Missing vendored Sza.UiKit.0.19.1.nupkg'
     Assert-That (Test-Path -LiteralPath $modernUiStatePath -PathType Leaf) 'Missing ModernUiState.cs'
 
@@ -573,6 +593,7 @@ try {
     $alertServiceCorePath = Join-Path $scratch 'SessionAlertService.cs'
     $safeCloseDialogCorePath = Join-Path $scratch 'SafeCloseSessionDialog.cs'
     $voiceReplyBarCorePath = Join-Path $scratch 'TerminalVoiceReplyBar.cs'
+    $deckModuleCorePath = Join-Path $scratch 'TerminalDeckModule.cs'
     [IO.File]::WriteAllText($themePaletteCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($themePalettePath), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($viewportCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($viewportControlPath), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($searchBarCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($searchBarPath), [Text.UTF8Encoding]::new($false))
@@ -584,8 +605,9 @@ try {
     [IO.File]::WriteAllText($alertServiceCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($alertServicePath), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($safeCloseDialogCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($safeCloseDialogPath), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($voiceReplyBarCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($voiceReplyBarPath), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($deckModuleCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($deckModulePath), [Text.UTF8Encoding]::new($false))
 
-    # Compile all 22 Terminal files (11 in core-only mode) + ModernUiState + test helper once in memory (fast, no MSBuild subprocess).
+    # Compile all 25 Terminal files (12 in core-only mode) + IRichSurfaceHost + ModernUiState + test helper once in memory (fast, no MSBuild subprocess).
     $refDlls = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')
     $null = Add-Type -Path @(
         $conPtyNativePath,
@@ -610,6 +632,10 @@ try {
         $linkDetectorPath,
         $externalLauncherPath,
         $voiceReplyBarCorePath,
+        $richSurfaceHostPath,
+        $surfaceHostAdapterPath,
+        $workerLaunchPolicyPath,
+        $deckModuleCorePath,
         $stateCompilePath,
         $helperPath
     ) -ReferencedAssemblies $refDlls -IgnoreWarnings
@@ -1888,7 +1914,7 @@ try {
         Assert-That ($sc -ge 0.85 -and $sc -le 1.15) "Pulse scale out of bounds: $sc"
 
         # Clock-controlled detector transitions through TerminalSessionManager mirror seam.
-        $nowRef = [ref][DateTimeOffset]::new(2026, 12, 25, 14, 0, 0, [TimeSpan]::Zero)
+        $nowRef = [ref][DateTimeOffset]::UtcNow
         $clock = [Func[DateTimeOffset]]{ $nowRef.Value }
         $hosts = [Collections.Generic.List[PQShell.Modern.Terminal.Tests.FakeConPtyHost]]::new()
         $factory = [Func[PQShell.Modern.Terminal.IConPtyHost]]{
@@ -1921,8 +1947,11 @@ try {
 
             # Quiescent shell prompt promotes only after threshold.
             $h1.EmitUtf8('PS P:\repo> ')
-            Assert-That ($det.GetState('det-1').BadgeState -eq $B::Working) 'Quiescent prompt must wait before threshold'
-            $nowRef.Value = $nowRef.Value.AddMilliseconds(1500)
+            $emittedAt = $det.GetState('det-1').LastOutputUtc
+            Assert-That ($null -ne $emittedAt) 'LastOutputUtc must be recorded on output'
+            $nowRef.Value = ([DateTimeOffset]$emittedAt).AddMilliseconds(500)
+            Assert-That ($det.EvaluateQuiescence() -eq 0 -and $det.GetState('det-1').BadgeState -eq $B::Working) 'Quiescent prompt must wait before threshold'
+            $nowRef.Value = ([DateTimeOffset]$emittedAt).AddMilliseconds(1500)
             Assert-That ($det.EvaluateQuiescence() -eq 1 -and $det.GetState('det-1').BadgeState -eq $B::WaitingForInput) 'Quiescent prompt must promote after threshold'
 
             # Lifecycle exit states.
@@ -2338,6 +2367,284 @@ try {
             $voice.Dispose()
             $session.Dispose()
         }
+    }
+
+    Run-Case '29. Static W2/W3/W8, zero-hex, zero-unsafe, zero-network, zero-DllImport, and shell/settings wiring guards (CANONR-0987)' {
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+
+        foreach ($path in @($surfaceHostAdapterPath, $workerLaunchPolicyPath, $deckModulePath)) {
+            $raw = [IO.File]::ReadAllText($path)
+            $code = Remove-CsComments $raw
+            $name = [IO.Path]::GetFileName($path)
+            Assert-That ($code -notmatch '\bunsafe\b') "Forbidden unsafe keyword in $name"
+            Assert-That (@(Find-DllImports $code).Count -eq 0) "Forbidden DllImport in $name"
+            Assert-That (@(Find-NetworkApiHits $raw).Count -eq 0) "Forbidden network/socket API in $name (invariant 11)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $name"
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $name"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $name"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $name"
+            Assert-That ($raw -notmatch '\.\.\.') "Triple-dot ellipsis forbidden in $name; use .."
+        }
+
+        $deckModText = [IO.File]::ReadAllText($deckModulePath)
+        Assert-That ($deckModText -match 'class\s+TerminalDeckModule\s*:\s*IPqPanelModule\s*,\s*IDisposable') 'TerminalDeckModule must implement IPqPanelModule and IDisposable'
+        Assert-That ($deckModText.Contains('deck.host-workers-toggle') -and $deckModText.Contains('deck.redock-all') -and $deckModText.Contains('TerminalSettingsChanged')) `
+            'TerminalDeckModule missing host-workers toggle, redock-all command, or TerminalSettingsChanged sync'
+
+        $adapterText = [IO.File]::ReadAllText($surfaceHostAdapterPath)
+        Assert-That ($adapterText -match 'class\s+TerminalSurfaceHostAdapter\s*:\s*ITerminalSurfaceHost\s*,\s*IDisposable') 'TerminalSurfaceHostAdapter must implement ITerminalSurfaceHost and IDisposable'
+
+        $regText = [IO.File]::ReadAllText($moduleRegistryPath)
+        Assert-That ($regText.Contains('PqSurfaceIds.TerminalDeck => CreateTerminalDeckModule') -and $regText.Contains('TerminalDeckModule?')) `
+            'PqModuleRegistry must mount TerminalDeckModule for PqSurfaceIds.TerminalDeck'
+
+        $shellText = [IO.File]::ReadAllText($modernShellWindowPath)
+        foreach ($tok in @('TerminalDeckModule', 'TerminalSessionManager', 'TerminalSurfaceHost', 'WorkerLaunchPolicy', 'AttachTerminalSessionMirror')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+        Assert-That (@(Find-NetworkApiHits $shellText).Count -eq 0) 'ModernShellWindow.cs must not open network ports (invariant 11)'
+
+        $bootText = [IO.File]::ReadAllText($bootstrapShellSpecPath)
+        foreach ($tok in @('terminal-settings', 'terminal.host-workers-in-deck', 'terminal.scrollback-lines', 'terminal.waiting-input-alerts', 'terminal.waiting-input-chime')) {
+            Assert-That ($bootText.Contains($tok)) "BootstrapShellSpec.cs missing '$tok'"
+        }
+
+        $kitHostText = [IO.File]::ReadAllText($pqKitHostPath)
+        foreach ($tok in @('TerminalSettingsChanged', 'SetHostWorkersInDeck', 'SetTerminalScrollbackLines', 'SetTerminalWaitingInputAlerts', 'SetTerminalWaitingInputChime')) {
+            Assert-That ($kitHostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $floatText = [IO.File]::ReadAllText($floatingTabWindowPath)
+        Assert-That ($floatText.Contains('onFocusChanged') -and $floatText.Contains('OnWindowActivated') -and $floatText.Contains('OnWindowDeactivated')) `
+            'FloatingTabWindow.cs must forward Activated/Deactivated focus events for alert muting'
+    }
+
+    Run-Case '30. TerminalSurfaceHostAdapter ITerminalSurfaceHost compliance, live ConPTY attach/detach, and mirror seam' {
+        $hosts = [Collections.Generic.List[PQShell.Modern.Terminal.Tests.FakeConPtyHost]]::new()
+        $factory = [Func[PQShell.Modern.Terminal.IConPtyHost]]{
+            $h = [PQShell.Modern.Terminal.Tests.FakeConPtyHost]::new()
+            $hosts.Add($h)
+            return $h
+        }
+        $mgr = [PQShell.Modern.Terminal.TerminalSessionManager]::new($factory)
+        $adapter = [PQShell.Modern.Terminal.TerminalSurfaceHostAdapter]::new($mgr)
+        $mirror = [PQShell.Modern.Terminal.Tests.RecordingTerminalMirror]::new()
+        try {
+            Assert-That ($adapter -is [PQShell.Modern.Surfaces.ITerminalSurfaceHost]) 'Adapter must implement ITerminalSurfaceHost'
+            Assert-That ($adapter.MaxScrollbackLines -eq 10000 -and $adapter.SupportsSearch) 'Adapter defaults mismatch'
+            Assert-That ($adapter.ThemeTokens.ValidateRoleNames().Count -eq 0) 'Adapter ThemeTokens must use valid Sza.UiKit role names'
+
+            $session = $mgr.CreateAndStartSession([PQShell.Modern.Terminal.TerminalSessionStartRequest]@{
+                SessionId  = 'adapt-1'
+                ProjectKey = 'canon'
+                SessionType = [PQShell.Modern.Terminal.TerminalSessionType]::Agent
+                Title      = 'Adapter Agent'
+                Command    = 'agent'
+            })
+            $h = $hosts[0]
+            $h.ExitOnCtrlC = $false
+
+            $attachedIds = [Collections.Generic.List[string]]::new()
+            $detachedIds = [Collections.Generic.List[string]]::new()
+            $adapter.add_SessionAttached({ param($s, $e) $attachedIds.Add($e.SessionId) })
+            $adapter.add_SessionDetached({ param($s, $e) $detachedIds.Add($e.SessionId) })
+
+            $adapter.AttachSession($session)
+            Assert-That ($adapter.AttachedSessionId -ceq 'adapt-1' -and $session.AttachedUiCount -eq 1 -and $attachedIds.Count -eq 1) 'AttachSession failed'
+
+            $sub = $adapter.SubscribeAttachedMirror($mirror)
+            try {
+                Assert-That ($mirror.Snapshots.Count -eq 1 -and $mirror.Snapshots[0].Metadata.SessionId -ceq 'adapt-1') 'Mirror snapshot missing'
+
+                $h.EmitUtf8("`e[32mПривіт світ`e[0m`r`n")
+                $adapter.AppendOutput("`e[31merror line`e[0m", [PQShell.Modern.Surfaces.TerminalSurfaceTone]::Danger)
+                Assert-That ($adapter.LineCount -ge 2) "Expected >=2 lines, got $($adapter.LineCount)"
+                $errLine = @($adapter.VisibleLines | Where-Object { $_.Text -eq 'error line' }) | Select-Object -First 1
+                Assert-That ($null -ne $errLine -and $errLine.ToneBadge -eq '[ERR]' -and $errLine.PaletteRole -eq 'DangerInk') 'Tone/ANSI strip mismatch'
+
+                Assert-That ($adapter.Search('Привіт') -ge 1 -and $null -ne $adapter.NextSearchMatch() -and $null -ne $adapter.PreviousSearchMatch()) 'Adapter search navigation failed'
+
+                $adapter.SendInput('status', $true)
+                $adapter.SendControlSignal('SIGINT')
+                $adapter.Resize(140, 42)
+                Assert-That ($h.WrittenBytes.Count -eq 1 -and [Text.Encoding]::UTF8.GetString($h.WrittenBytes[0]) -ceq "status`r") 'Adapter input forwarding mismatch'
+                Assert-That ($h.CtrlCCount -eq 1) 'Adapter SIGINT must call SendCtrlC'
+                Assert-That ($h.Columns -eq 140 -and $h.Rows -eq 42 -and $adapter.Columns -eq 140 -and $adapter.Rows -eq 42) 'Adapter resize forwarding mismatch'
+                Assert-That ($mirror.Chunks.Count -ge 1 -and $mirror.Inputs.Count -eq 2 -and $mirror.Resizes.Count -eq 1) 'Mirror did not receive live deltas'
+
+                $adapter.MaxScrollbackLines = 150
+                Assert-That ($adapter.ActiveBuffer.ScrollbackCapacity -eq 150) 'MaxScrollbackLines must update active buffer capacity'
+            }
+            finally {
+                $sub.Dispose()
+            }
+
+            $adapter.DetachSession()
+            Assert-That ($null -eq $adapter.AttachedSessionId -and $detachedIds.Count -eq 1 -and $session.IsAlive -and $session.AttachedUiCount -eq 0) 'DetachSession must keep live session running'
+        }
+        finally {
+            $adapter.Dispose()
+            $mgr.Dispose()
+        }
+    }
+
+    Run-Case '31. WorkerDeckLaunchPolicy defaults, ModernUiStateStore round-trip, external toggle, and one-click pop-out' {
+        $pfRoot = Join-Path $scratch 'worker-policy-state'
+        $null = [IO.Directory]::CreateDirectory($pfRoot)
+
+        # Backward-compatible load of older modern-ui-state.json missing new Terminal fields.
+        [IO.File]::WriteAllText((Join-Path $pfRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark","Density":"Compact"}')
+        $legacyLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($pfRoot)
+        Assert-That ($legacyLoaded.HostWorkersInDeck -and $legacyLoaded.TerminalScrollbackLines -eq 10000 -and $legacyLoaded.TerminalWaitingInputAlerts -and $legacyLoaded.TerminalWaitingInputChime) `
+            'Older modern-ui-state.json must adopt owner-approved Terminal defaults on load'
+
+        $hosts = [Collections.Generic.List[PQShell.Modern.Terminal.Tests.FakeConPtyHost]]::new()
+        $factory = [Func[PQShell.Modern.Terminal.IConPtyHost]]{
+            $h = [PQShell.Modern.Terminal.Tests.FakeConPtyHost]::new()
+            $hosts.Add($h)
+            return $h
+        }
+        $resolver = [PQShell.Modern.Terminal.Tests.FakeExecutableResolver]::new()
+        $resolver.Map['wt.exe'] = 'C:\WindowsApps\wt.exe'
+        $resolver.Map['pwsh.exe'] = 'C:\Program Files\PowerShell\7\pwsh.exe'
+        $starter = [PQShell.Modern.Terminal.Tests.FakeExternalProcessStarter]::new()
+        $launcher = [PQShell.Modern.Terminal.ExternalTerminalLauncher]::new($resolver, $starter)
+        $mgr = [PQShell.Modern.Terminal.TerminalSessionManager]::new($factory)
+        $policy = [PQShell.Modern.Terminal.WorkerDeckLaunchPolicy]::FromStateStore($mgr, $pfRoot, $launcher)
+        try {
+            Assert-That ($policy.HostWorkersInDeck -and $policy.DefaultTarget -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck) 'Default worker launch must target SessionDeck'
+
+            $req1 = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $pfRoot, 'alpha', 'alpha:ALP-0001')
+            $resDeck = $policy.LaunchWorker($req1)
+            Assert-That ($resDeck.Launched -and $resDeck.Target -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck -and $null -ne $resDeck.DeckSession -and $resDeck.DeckSession.Metadata.SessionType -eq [PQShell.Modern.Terminal.TerminalSessionType]::Worker) `
+                'Default LaunchWorker must start a Worker session inside the deck'
+
+            # One-click Pop out keeps the deck session running.
+            $pop = $policy.PopOutWorkerToExternalTerminal($resDeck.DeckSession.SessionId)
+            Assert-That ($pop.Launched -and $resDeck.DeckSession.IsAlive -and $starter.Started.Count -eq 1) 'Pop out must launch external terminal without killing deck session'
+
+            # Toggle to external console and verify persistence.
+            $toggled = $policy.ToggleHostWorkersInDeck()
+            Assert-That (-not $toggled -and -not $policy.HostWorkersInDeck -and -not [PQShell.Modern.State.ModernUiStateStore]::Load($pfRoot).HostWorkersInDeck) 'Toggling HostWorkersInDeck must persist false'
+
+            $resExt = $policy.LaunchWorker([PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $pfRoot, 'alpha'))
+            Assert-That ($resExt.Launched -and $resExt.Target -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::ExternalTerminal -and $starter.Started.Count -eq 2 -and $mgr.Count -eq 1) `
+                'External mode must launch worker externally instead of adding a deck tab'
+
+            # One-shot override still allows launching in deck.
+            $reqOverride = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $pfRoot, 'beta')
+            $reqOverride.OverrideTarget = [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck
+            $resOv = $policy.LaunchWorker($reqOverride)
+            Assert-That ($resOv.Launched -and $resOv.Target -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck -and $mgr.Count -eq 2) 'OverrideTarget must take precedence over default'
+        }
+        finally {
+            $mgr.Dispose()
+        }
+    }
+
+    Run-Case '32. TerminalDeckRuntime end-to-end CANONR-0931 Section 6 proof (6 tabs, split+tearoff, AI Cyrillic input, alerts, mirror)' {
+        $hostsById = @{}
+        $factory = [Func[PQShell.Modern.Terminal.IConPtyHost]]{
+            $h = [PQShell.Modern.Terminal.Tests.FakeConPtyHost]::new()
+            $script:lastCreatedHost = $h
+            return $h
+        }
+        $chime = [PQShell.Modern.Terminal.Tests.FakeChimePlayer]::new()
+        $sink = [PQShell.Modern.Terminal.Tests.FakeAlertSink]::new()
+        $nav = [PQShell.Modern.Terminal.Tests.FakeFocusNavigator]::new()
+        $resolver = [PQShell.Modern.Terminal.Tests.FakeExecutableResolver]::new()
+        $resolver.Map['wt.exe'] = 'C:\WindowsApps\wt.exe'
+        $starter = [PQShell.Modern.Terminal.Tests.FakeExternalProcessStarter]::new()
+        $launcher = [PQShell.Modern.Terminal.ExternalTerminalLauncher]::new($resolver, $starter)
+
+        $now = [DateTimeOffset]::UtcNow
+        $mgr = [PQShell.Modern.Terminal.TerminalSessionManager]::new($factory)
+        $runtime = [PQShell.Modern.Terminal.TerminalDeckRuntime]::new(
+            $mgr,
+            $launcher,
+            [PQShell.Modern.Terminal.TerminalDeckSettingsSnapshot]::new(),
+            $null,
+            $null,
+            $chime,
+            $sink,
+            $nav,
+            [Func[DateTimeOffset]]{ return $now })
+        $mirror = [PQShell.Modern.Terminal.Tests.RecordingTerminalMirror]::new()
+        $mirrorSub = $runtime.AttachRemoteMirror($mirror)
+        try {
+            Assert-That ($runtime.ActiveMirrorCount -eq 1) 'ActiveMirrorCount must track attached remote mirror'
+
+            # 6.1: 3 interactive agent sessions, 2 robot workers, 1 build command inside one Session Deck with live badges.
+            foreach ($spec in @(
+                @{ id = 'ag-1'; proj = 'canon'; type = [PQShell.Modern.Terminal.TerminalSessionType]::Agent; title = 'Agent 1'; cmd = 'agent1' },
+                @{ id = 'ag-2'; proj = 'canon'; type = [PQShell.Modern.Terminal.TerminalSessionType]::Agent; title = 'Agent 2'; cmd = 'agent2' },
+                @{ id = 'ag-3'; proj = 'fms';   type = [PQShell.Modern.Terminal.TerminalSessionType]::Agent; title = 'Agent 3'; cmd = 'agent3' },
+                @{ id = 'wk-1'; proj = 'canon'; type = [PQShell.Modern.Terminal.TerminalSessionType]::Worker; title = 'Worker 1'; cmd = 'pwsh -File pq.ps1' },
+                @{ id = 'wk-2'; proj = 'fms';   type = [PQShell.Modern.Terminal.TerminalSessionType]::Worker; title = 'Worker 2'; cmd = 'pwsh -File pq.ps1' },
+                @{ id = 'bd-1'; proj = 'fms';   type = [PQShell.Modern.Terminal.TerminalSessionType]::Build; title = 'Build 1'; cmd = 'dotnet build' }
+            )) {
+                $null = $mgr.CreateAndStartSession([PQShell.Modern.Terminal.TerminalSessionStartRequest]@{
+                    SessionId = $spec.id; ProjectKey = $spec.proj; SessionType = $spec.type; Title = $spec.title; Command = $spec.cmd
+                })
+                $hostsById[$spec.id] = $script:lastCreatedHost
+            }
+            Assert-That ($runtime.DeckController.TabCount -eq 6 -and $runtime.DeckController.GetGroupedTabs().Count -eq 3) 'Expected 6 tabs across 3 type groups (Agent Sessions, Workers, Builds)'
+            Assert-That ($runtime.StateDetector.GetState('ag-1').BadgeState -eq [PQShell.Modern.Terminal.TerminalBadgeState]::Working) 'Active sessions must show Working badge'
+
+            # 6.2: Split 2 tabs side by side and tear off a 3rd tab to a second monitor without interrupting output.
+            $runtime.DeckController.SetSplitLayout([PQShell.Modern.Terminal.SplitLayoutMode]::Horizontal2)
+            $monitors = [PQShell.Modern.Terminal.ScreenRect[]]@(
+                [PQShell.Modern.Terminal.ScreenRect]::new(0, 0, 1920, 1080),
+                [PQShell.Modern.Terminal.ScreenRect]::new(1920, 0, 1920, 1080)
+            )
+            $hostsById['ag-3'].EmitUtf8("before-tearoff`r`n")
+            $floatState = $runtime.DeckController.TearOffTab('ag-3', 2100, 160, $monitors)
+            $hostsById['ag-3'].EmitUtf8("during-float`r`n")
+            Assert-That ($floatState.Bounds.Left -ge 1920 -and $runtime.DeckController.FloatingTabCount -eq 1 -and $mgr.GetSession('ag-3').AttachedUiCount -ge 1) 'Tear-off to second monitor must clamp and stay attached'
+            Assert-That ($runtime.DeckController.RedockTab('ag-3')) 'RedockTab failed'
+            $hostsById['ag-3'].EmitUtf8("after-redock`r`n")
+            $ag3Text = $runtime.DeckController.GetBinding('ag-3').ScreenBuffer.GetAllPlainText()
+            Assert-That ($ag3Text.Contains('before-tearoff') -and $ag3Text.Contains('during-float') -and $ag3Text.Contains('after-redock')) 'Tear-off/redock interrupted output continuity'
+
+            # 6.3: Interactive keys + Cyrillic/Russian input forwarded through ITerminalSurfaceHost adapter.
+            $runtime.DeckController.ActivateTab('ag-1')
+            Assert-That ($runtime.SurfaceAdapter.AttachedSessionId -ceq 'ag-1') 'SurfaceAdapter must follow active deck tab'
+            $arrowDown = [PQShell.Modern.Terminal.TerminalKeyTranslator]::TranslateKey([PQShell.Modern.Terminal.TerminalVirtualKey]::Down, [PQShell.Modern.Terminal.TerminalKeyModifiers]::None, $false)
+            $runtime.SurfaceAdapter.SendInput($arrowDown, $false)
+            $runtime.SurfaceAdapter.SendInput('Підтверджую', $true)
+            Assert-That ($hostsById['ag-1'].WrittenBytes.Count -eq 2 -and [Text.Encoding]::UTF8.GetString($hostsById['ag-1'].WrittenBytes[1]) -ceq "Підтверджую`r") 'Interactive menu key and Cyrillic input mismatch'
+
+            # 6.4: Background tab waiting for input turns amber, rings chime, raises alert, and focuses tab on click.
+            $runtime.AlertService.NotifyWindowFocusChanged($true, $null)
+            $runtime.AlertService.NotifyTabFocused('ag-1')
+            $hostsById['ag-2'].EmitUtf8("Continue? (y/n): ")
+            Assert-That ($runtime.StateDetector.GetState('ag-2').BadgeState -eq [PQShell.Modern.Terminal.TerminalBadgeState]::WaitingForInput) 'Background prompt must enter WaitingForInput (amber)'
+            Assert-That ($sink.Alerts.Count -eq 1 -and $sink.Alerts[0].SessionId -ceq 'ag-2' -and $chime.PlayCount -eq 1) 'Background waiting prompt must raise alert and play chime'
+            $sink.ActivateCallbacks[0].Invoke()
+            Assert-That ($nav.Requests.Count -eq 1 -and $nav.Requests[0].SessionId -ceq 'ag-2') 'Clicking alert must focus that exact tab'
+
+            # Live settings update disables chime and shrinks scrollback capacity across tabs.
+            $runtime.ApplySettings([PQShell.Modern.Terminal.TerminalDeckSettingsSnapshot]@{
+                HostWorkersInDeck         = $false
+                TerminalScrollbackLines   = 500
+                WaitingInputAlertsEnabled = $true
+                WaitingInputChimeEnabled  = $false
+            })
+            Assert-That ($runtime.DeckController.GetBinding('ag-1').ScreenBuffer.ScrollbackCapacity -eq 500 -and $runtime.SurfaceAdapter.MaxScrollbackLines -eq 500 -and -not $runtime.AlertService.Options.ChimeEnabled -and -not $runtime.WorkerLaunchPolicy.HostWorkersInDeck) `
+                'ApplySettings must propagate scrollback, alert/chime, and HostWorkersInDeck live'
+
+            # Mirror received snapshots and live deltas across all sessions.
+            Assert-That ($mirror.Snapshots.Count -eq 6 -and $mirror.Chunks.Count -ge 4) "Expected 6 snapshots and >=4 chunks on remote mirror, got $($mirror.Snapshots.Count)/$($mirror.Chunks.Count)"
+        }
+        finally {
+            $mirrorSub.Dispose()
+            $runtime.Dispose()
+            $mgr.Dispose()
+        }
+        Assert-That ($runtime.ActiveMirrorCount -eq 0) 'Disposing mirror handle must decrement ActiveMirrorCount'
     }
 }
 finally {

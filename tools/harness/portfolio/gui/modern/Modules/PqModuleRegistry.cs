@@ -1,13 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
+using PQShell.Modern.Health;
 using PQShell.Modern.Host;
+using PQShell.Modern.InboxQuiz;
+using PQShell.Modern.Lab;
+using PQShell.Modern.Observatory;
+using PQShell.Modern.RemoteBridge;
 using PQShell.Modern.Tables;
+using PQShell.Modern.Telemetry;
+using PQShell.Modern.Terminal;
 using PQShell.Modern.Ui;
 using PQShell.Modern.Ui.Panels;
+using PQShell.Modern.Voice;
+using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Modules
@@ -27,6 +38,28 @@ namespace PQShell.Modern.Modules
         public DashboardSteeringState? SteeringState { get; private set; }
         public DashboardActionCoordinator? ActionCoordinator { get; private set; }
         public CommandLogConsoleHost? ConsoleHost { get; private set; }
+        public TerminalSessionManager? TerminalSessionManager { get; private set; }
+        public TerminalDeckModule? TerminalDeckModule { get; private set; }
+        public WorkerDeckLaunchPolicy? WorkerLaunchPolicy { get; private set; }
+        public WorkerObservatoryPanelModule? WorkerObservatoryModule { get; private set; }
+        public IWorkerObservatoryFeed? WorkerObservatoryFeed => WorkerObservatoryModule?.Feed;
+        public HealthHubPanelModule? HealthHubModule { get; private set; }
+        public IHealthHubFeed? HealthHubFeed => HealthHubModule?.Feed;
+        public LabManagerPanelModule? LabManagerModule { get; private set; }
+        public ILabManagerFeed? LabManagerFeed => LabManagerModule?.Feed;
+        public CodeChangesPanelModule? CodeChangesModule { get; private set; }
+        public ICodeChangesFeed? CodeChangesFeed => CodeChangesModule?.Feed;
+        public TelemetryObservabilityPanelModule? TelemetryModule { get; private set; }
+        public TicketWorkbenchModule? TicketWorkbenchModule { get; private set; }
+        public DependencyGraphModule? DependencyGraphModule { get; private set; }
+        public InboxQuizPanelModule? InboxQuizModule { get; private set; }
+        public ITicketWorkbenchOpener? TicketWorkbenchOpener => TicketWorkbenchModule;
+        public DesktopVoiceInputProvider? VoiceInputProvider { get; private set; }
+        public ITicketVoiceNoteProvider? TicketVoiceNoteProvider { get; private set; }
+        public IModernRemarksVoiceService? RemarksVoiceService { get; private set; }
+        public RemoteBridgeRuntime? RemoteBridgeRuntime { get; private set; }
+        public ExternalControlViewModel? ExternalControlViewModel => RemoteBridgeRuntime?.ViewModel;
+        public IDisposable? TerminalRemoteMirrorSubscription { get; private set; }
 
         public int Count => _modules.Count;
 
@@ -51,6 +84,30 @@ namespace PQShell.Modern.Modules
                 throw new InvalidOperationException($"Module '{module.Id}' is already registered.");
             }
             _modules[module.Id] = module;
+            if (module is WorkerObservatoryPanelModule obsModule)
+            {
+                WorkerObservatoryModule = obsModule;
+            }
+            if (module is HealthHubPanelModule healthHubModule)
+            {
+                HealthHubModule = healthHubModule;
+            }
+            if (module is LabManagerPanelModule labManagerModule)
+            {
+                LabManagerModule = labManagerModule;
+            }
+            if (module is CodeChangesPanelModule codeChangesModule)
+            {
+                CodeChangesModule = codeChangesModule;
+            }
+            if (module is TelemetryObservabilityPanelModule telemetryModule)
+            {
+                TelemetryModule = telemetryModule;
+            }
+            if (module is InboxQuizPanelModule inboxQuizModule)
+            {
+                InboxQuizModule = inboxQuizModule;
+            }
             Changed?.Invoke(this, EventArgs.Empty);
         }
 
@@ -115,24 +172,55 @@ namespace PQShell.Modern.Modules
             var coordinator = new DashboardActionCoordinator(dataService, consoleController, steering);
             var consoleHost = new CommandLogConsoleHost(host, consoleController, onOpenConsoleWindow);
 
+            var voiceProvider = new DesktopVoiceInputProvider();
+            var ticketVoiceNoteProvider = new ModernTicketVoiceNoteProvider(voiceProvider);
+            var remarksVoiceService = new ModernRemarksVoiceService(voiceProvider);
+
             var registry = new PqModuleRegistry
             {
                 ConsoleController = consoleController,
                 SteeringState = steering,
                 ActionCoordinator = coordinator,
-                ConsoleHost = consoleHost
+                ConsoleHost = consoleHost,
+                VoiceInputProvider = voiceProvider,
+                TicketVoiceNoteProvider = ticketVoiceNoteProvider,
+                RemarksVoiceService = remarksVoiceService
             };
 
-            foreach (PqModuleDescriptor desc in PqModuleDescriptor.CreateDefaultWaveDescriptors())
+            IReadOnlyList<PqModuleDescriptor> waveDescriptors = PqModuleDescriptor.CreateDefaultWaveDescriptors();
+            PqModuleDescriptor? workbenchDescriptor = waveDescriptors.FirstOrDefault(
+                d => string.Equals(d.Id, PqSurfaceIds.TicketWorkbench, StringComparison.Ordinal));
+            var workbenchModule = new TicketWorkbenchModule(
+                host,
+                dataService,
+                coordinator,
+                voiceNoteProvider: ticketVoiceNoteProvider,
+                descriptor: workbenchDescriptor,
+                reportStatus: (msg, ok) => consoleController.Append(msg, ok ? CommandLogTone.Success : CommandLogTone.Warning));
+            registry.TicketWorkbenchModule = workbenchModule;
+
+            PqModuleDescriptor? codeChangesDescriptor = waveDescriptors.FirstOrDefault(
+                d => string.Equals(d.Id, PqSurfaceIds.CodeChanges, StringComparison.Ordinal));
+            CodeChangesPanelModule? codeChangesModule = codeChangesDescriptor != null
+                ? CreateCodeChangesModule(registry, codeChangesDescriptor, host, dataService)
+                : null;
+
+            foreach (PqModuleDescriptor desc in waveDescriptors)
             {
                 PqModuleDescriptor captured = desc;
                 IPqPanelModule module = captured.Id switch
                 {
-                    PqSurfaceIds.ProjectWorkspace => new ProjectsPanelModule(captured, host, coordinator, consoleHost),
-                    PqSurfaceIds.InboxQuiz => new QueuePanelModule(captured, host, coordinator, consoleHost),
+                    PqSurfaceIds.ProjectWorkspace => new ProjectsPanelModule(captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
+                    PqSurfaceIds.TicketWorkbench => workbenchModule,
+                    PqSurfaceIds.InboxQuiz => CreateInboxQuizModule(registry, captured, host, coordinator, consoleHost, workbenchModule),
+                    PqSurfaceIds.DependencyGraph => CreateDependencyGraphModule(registry, captured, host, dataService, coordinator, workbenchModule, consoleController),
                     PqSurfaceIds.Releases => new ReleasesPanelModule(captured, host, coordinator, consoleHost),
-                    PqSurfaceIds.WorkerObservatory => new ActiveWorkersPanelModule(captured, host, coordinator, consoleHost),
-                    PqSurfaceIds.Telemetry => new RecentPassesPanelModule(captured, host, coordinator, consoleHost),
+                    PqSurfaceIds.HealthHub => CreateHealthHubModule(registry, captured, host, dataService, consoleController),
+                    PqSurfaceIds.LabManager => CreateLabManagerModule(registry, captured, host, dataService, consoleController),
+                    PqSurfaceIds.WorkerObservatory => CreateWorkerObservatoryModule(registry, captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
+                    PqSurfaceIds.CodeChanges => codeChangesModule ?? CreateCodeChangesModule(registry, captured, host, dataService),
+                    PqSurfaceIds.Telemetry => CreateTelemetryObservabilityModule(registry, captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
+                    PqSurfaceIds.TerminalDeck => CreateTerminalDeckModule(registry, captured, host, dataService, workbenchModule),
                     _ => new DelegatePqPanelModule(
                         captured,
                         mode => BuildDefaultSurfacePage(captured, host, dataService, mode))
@@ -156,7 +244,164 @@ namespace PQShell.Modern.Modules
                 },
                 _ => BootstrapShellSpec.BuildAppearancePage(host)));
 
+            var triageAndReader = RemoteTriageAndReaderService.CreateDefault(
+                dataService.PortfolioRoot,
+                dataService: dataService,
+                scanner: registry.InboxQuizModule?.Scanner,
+                decisionService: registry.InboxQuizModule?.DecisionService);
+            triageAndReader.MutationApplied += (_, _) =>
+            {
+                _ = registry.InboxQuizModule?.RefreshAsync(announceToast: false);
+            };
+            var remoteBridge = new RemoteBridgeRuntime(
+                dataService,
+                registry.WorkerObservatoryFeed,
+                options: new RemoteBridgeRuntimeOptions
+                {
+                    PortfolioRoot = dataService.PortfolioRoot,
+                    DispatchOptions = new RemoteDispatchOptions
+                    {
+                        PortfolioRoot = dataService.PortfolioRoot,
+                        TriageAndReader = triageAndReader,
+                    },
+                });
+            registry.RemoteBridgeRuntime = remoteBridge;
+            registry.TerminalRemoteMirrorSubscription = registry.TerminalDeckModule?.AttachRemoteMirror(remoteBridge.StreamAdapters.Terminal);
+
             return registry;
+        }
+
+        private static WorkerObservatoryPanelModule CreateWorkerObservatoryModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            DashboardActionCoordinator coordinator,
+            CommandLogConsoleHost consoleHost,
+            ITicketWorkbenchOpener workbenchOpener,
+            ICodeChangesNavigator? codeChangesNavigator)
+        {
+            var legacyWorkers = new ActiveWorkersPanelModule(descriptor, host, coordinator, consoleHost, workbenchOpener, codeChangesNavigator);
+            var module = new WorkerObservatoryPanelModule(descriptor, host, coordinator, consoleHost, legacyWorkers, codeChangesNavigator: codeChangesNavigator);
+            registry.WorkerObservatoryModule = module;
+            return module;
+        }
+
+        private static CodeChangesPanelModule CreateCodeChangesModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            IPortfolioDataService dataService)
+        {
+            var module = new CodeChangesPanelModule(descriptor, host, dataService);
+            registry.CodeChangesModule = module;
+            return module;
+        }
+
+        private static HealthHubPanelModule CreateHealthHubModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            IPortfolioDataService dataService,
+            CommandLogConsoleController consoleController)
+        {
+            var module = new HealthHubPanelModule(
+                descriptor,
+                host,
+                dataService,
+                reportStatus: (msg, ok) => consoleController.Append(msg, ok ? CommandLogTone.Success : CommandLogTone.Warning));
+            registry.HealthHubModule = module;
+            return module;
+        }
+
+        private static LabManagerPanelModule CreateLabManagerModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            IPortfolioDataService dataService,
+            CommandLogConsoleController consoleController)
+        {
+            string devicesScriptsDir = string.Empty;
+            if (dataService is FilePortfolioDataService fileService && !string.IsNullOrWhiteSpace(fileService.PqScriptPath))
+            {
+                string? pqDir = Path.GetDirectoryName(fileService.PqScriptPath);
+                if (!string.IsNullOrWhiteSpace(pqDir))
+                {
+                    devicesScriptsDir = Path.GetFullPath(Path.Combine(pqDir, "..", "devices"));
+                }
+            }
+
+            var module = new LabManagerPanelModule(
+                descriptor,
+                host,
+                dataService.PortfolioRoot,
+                devicesScriptsDir,
+                reportStatus: (msg, ok) => consoleController.Append(msg, ok ? CommandLogTone.Success : CommandLogTone.Warning));
+            registry.LabManagerModule = module;
+            return module;
+        }
+
+        private static TelemetryObservabilityPanelModule CreateTelemetryObservabilityModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            DashboardActionCoordinator coordinator,
+            CommandLogConsoleHost consoleHost,
+            ITicketWorkbenchOpener workbenchOpener,
+            ICodeChangesNavigator? codeChangesNavigator)
+        {
+            var legacyRecentPasses = new RecentPassesPanelModule(descriptor, host, coordinator, consoleHost, workbenchOpener, codeChangesNavigator);
+            var module = new TelemetryObservabilityPanelModule(descriptor, host, coordinator, consoleHost, legacyRecentPasses, workbenchOpener, codeChangesNavigator: codeChangesNavigator);
+            registry.TelemetryModule = module;
+            return module;
+        }
+
+        private static InboxQuizPanelModule CreateInboxQuizModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            DashboardActionCoordinator coordinator,
+            CommandLogConsoleHost consoleHost,
+            ITicketWorkbenchOpener workbenchOpener)
+        {
+            var legacyQueue = new QueuePanelModule(descriptor, host, coordinator, consoleHost, workbenchOpener);
+            var module = new InboxQuizPanelModule(descriptor, host, coordinator, consoleHost, legacyQueue);
+            registry.InboxQuizModule = module;
+            return module;
+        }
+
+        private static DependencyGraphModule CreateDependencyGraphModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            IPortfolioDataService dataService,
+            DashboardActionCoordinator coordinator,
+            ITicketWorkbenchOpener workbenchOpener,
+            CommandLogConsoleController consoleController)
+        {
+            var module = new DependencyGraphModule(
+                host,
+                dataService,
+                coordinator,
+                workbenchOpener: workbenchOpener,
+                descriptor: descriptor,
+                reportStatus: (msg, ok) => consoleController.Append(msg, ok ? CommandLogTone.Success : CommandLogTone.Warning));
+            registry.DependencyGraphModule = module;
+            return module;
+        }
+
+        private static TerminalDeckModule CreateTerminalDeckModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            IPortfolioDataService dataService,
+            ITicketWorkbenchOpener workbenchOpener)
+        {
+            var module = new TerminalDeckModule(descriptor, host, voiceInputProvider: registry.VoiceInputProvider);
+            module.RegisterTicketWorkbenchOpener(workbenchOpener, () => dataService.PortfolioRoot);
+            registry.TerminalDeckModule = module;
+            registry.TerminalSessionManager = module.SessionManager;
+            registry.WorkerLaunchPolicy = module.WorkerLaunchPolicy;
+            return module;
         }
 
         private static PageContent BuildDefaultSurfacePage(

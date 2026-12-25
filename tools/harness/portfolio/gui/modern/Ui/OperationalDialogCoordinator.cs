@@ -7,6 +7,7 @@ using System.Windows;
 using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
 using PQShell.Modern.Host;
+using PQShell.Modern.Terminal;
 using Sza.UiKit.Dialogs;
 using Sza.UiKit.Model;
 using Sza.UiKit.Shell;
@@ -22,14 +23,19 @@ namespace PQShell.Modern.Ui
     {
         private readonly PqKitHost _host;
         private readonly IPortfolioDataService _dataService;
+        private readonly IVoiceInputProvider? _voiceProvider;
         private readonly Dictionary<string, KitWindow> _openWindows = new Dictionary<string, KitWindow>(StringComparer.Ordinal);
         private readonly List<IDisposable> _disposables = new List<IDisposable>();
         private bool _disposed;
 
-        public OperationalDialogCoordinator(PqKitHost host, IPortfolioDataService dataService)
+        public OperationalDialogCoordinator(
+            PqKitHost host,
+            IPortfolioDataService dataService,
+            IVoiceInputProvider? voiceInputProvider = null)
         {
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
+            _voiceProvider = voiceInputProvider;
         }
 
         public event EventHandler<string>? PortfolioMutated;
@@ -39,7 +45,7 @@ namespace PQShell.Modern.Ui
             var limits = new ProviderLimitsWindow(_host, _dataService, () => OpenProviders());
             var providers = new ProvidersWindow(_host, _dataService, () => OpenProviderRoutes());
             var routes = new ProviderRoutesWindow(_host, _dataService);
-            var newSpec = new NewSpecDialog(_dataService);
+            var newSpec = new NewSpecDialog(_dataService, voiceInputProvider: _voiceProvider);
             var register = new RegisterProjectDialog(_dataService);
             var doctor = new DoctorWindow(_host, _dataService);
             var daily = new ReportsWindow(_host, _dataService, ReportViewKind.DailyReport);
@@ -107,7 +113,39 @@ namespace PQShell.Modern.Ui
                 OperationalDialogIds.NewSpec,
                 () =>
                 {
-                    var dlg = new NewSpecDialog(_dataService, defaultProjectKey);
+                    var dlg = new NewSpecDialog(_dataService, defaultProjectKey, _voiceProvider);
+                    dlg.SpecDrafted += (_, msg) => PortfolioMutated?.Invoke(this, msg);
+                    _disposables.Add(dlg);
+                    return dlg.CreateWindowSpec();
+                },
+                ownerHandle);
+        }
+
+        public KitWindow OpenNewSpec(DraftSpecRequest prefill, IntPtr ownerHandle = default)
+        {
+            if (prefill == null)
+            {
+                return OpenNewSpec(string.Empty, ownerHandle);
+            }
+
+            if (_openWindows.TryGetValue(OperationalDialogIds.NewSpec, out KitWindow? existing))
+            {
+                try
+                {
+                    existing.Close();
+                }
+                catch
+                {
+                    // Ignore already-closing window when reopening with a fresh prefill.
+                }
+                _openWindows.Remove(OperationalDialogIds.NewSpec);
+            }
+
+            return OpenSingletonWindow(
+                OperationalDialogIds.NewSpec,
+                () =>
+                {
+                    var dlg = new NewSpecDialog(_dataService, prefill.ProjectKey, _voiceProvider, prefill);
                     dlg.SpecDrafted += (_, msg) => PortfolioMutated?.Invoke(this, msg);
                     _disposables.Add(dlg);
                     return dlg.CreateWindowSpec();
@@ -119,7 +157,7 @@ namespace PQShell.Modern.Ui
         {
             IReadOnlyList<PortfolioRepoItem> repos = await _dataService.GetRepositoriesAsync().ConfigureAwait(false);
             string[] keys = repos.Select(r => r.Key).ToArray();
-            using var dlg = new NewSpecDialog(_dataService, defaultProjectKey);
+            using var dlg = new NewSpecDialog(_dataService, defaultProjectKey, _voiceProvider);
             dlg.SpecDrafted += (_, msg) => PortfolioMutated?.Invoke(this, msg);
             return await KitDialogs.ShowAsync(owner, dlg.CreateEditorDialog(keys)).ConfigureAwait(false);
         }

@@ -56,7 +56,9 @@ namespace PQShell.Modern.Data
         private readonly string? _portfolioRootOverride;
         private readonly string? _pqScriptPathOverride;
         private readonly string? _specDraftScriptPathOverride;
+        private readonly string? _updateScriptPathOverride;
         private readonly string? _pwshExePathOverride;
+        private readonly bool _hasCustomScriptRunner;
         private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<PortfolioCliResult>> _scriptRunner;
 
         public FilePortfolioDataService(
@@ -65,6 +67,17 @@ namespace PQShell.Modern.Data
             string? specDraftScriptPathOverride = null,
             string? pwshExePathOverride = null,
             Func<string, IReadOnlyList<string>, CancellationToken, Task<PortfolioCliResult>>? scriptRunner = null)
+            : this(portfolioRootOverride, pqScriptPathOverride, specDraftScriptPathOverride, pwshExePathOverride, scriptRunner, updateScriptPathOverride: null)
+        {
+        }
+
+        public FilePortfolioDataService(
+            string? portfolioRootOverride,
+            string? pqScriptPathOverride,
+            string? specDraftScriptPathOverride,
+            string? pwshExePathOverride,
+            Func<string, IReadOnlyList<string>, CancellationToken, Task<PortfolioCliResult>>? scriptRunner,
+            string? updateScriptPathOverride)
         {
             _portfolioRootOverride = string.IsNullOrWhiteSpace(portfolioRootOverride)
                 ? null
@@ -75,9 +88,13 @@ namespace PQShell.Modern.Data
             _specDraftScriptPathOverride = string.IsNullOrWhiteSpace(specDraftScriptPathOverride)
                 ? null
                 : specDraftScriptPathOverride;
+            _updateScriptPathOverride = string.IsNullOrWhiteSpace(updateScriptPathOverride)
+                ? null
+                : updateScriptPathOverride;
             _pwshExePathOverride = string.IsNullOrWhiteSpace(pwshExePathOverride)
                 ? null
                 : pwshExePathOverride;
+            _hasCustomScriptRunner = scriptRunner != null;
             _scriptRunner = scriptRunner ?? RunScriptSilentDefaultAsync;
         }
 
@@ -88,6 +105,8 @@ namespace PQShell.Modern.Data
         public string PqScriptPath => ResolvePqScriptPath();
 
         public string SpecDraftScriptPath => ResolveSpecDraftScriptPath();
+
+        public string UpdateScriptPath => ResolveUpdateScriptPath();
 
         public Task<PortfolioSnapshot> GetSnapshotAsync(int recentPassLimit = 30, CancellationToken ct = default)
         {
@@ -540,6 +559,77 @@ namespace PQShell.Modern.Data
             }
         }
 
+        public Task<PortfolioCliResult> UpdateTicketStatusAsync(
+            string repoKey,
+            string ticketId,
+            string newStatus,
+            string? statusNote = null,
+            string? expectedStatus = null,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(repoKey))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "Repository key is required."
+                });
+            }
+            if (string.IsNullOrWhiteSpace(ticketId))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "Ticket id is required."
+                });
+            }
+            if (string.IsNullOrWhiteSpace(newStatus))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "New status is required."
+                });
+            }
+
+            ParsedRegistry registry = ReadRegistryInternal();
+            RawRepoEntry? repo = registry.Repos.FirstOrDefault(r => string.Equals(r.Key, repoKey.Trim(), StringComparison.Ordinal));
+            string? projectRoot = repo != null && !string.IsNullOrWhiteSpace(repo.Path) ? repo.Path : null;
+
+            if (!_hasCustomScriptRunner && string.IsNullOrWhiteSpace(projectRoot))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = $"Repository '{repoKey.Trim()}' was not found in the portfolio registry or has no path."
+                });
+            }
+
+            var args = new List<string>
+            {
+                "-Id", ticketId.Trim(),
+                "-Status", newStatus.Trim()
+            };
+            if (statusNote != null)
+            {
+                args.Add("-StatusNote");
+                args.Add(statusNote);
+            }
+            if (!string.IsNullOrWhiteSpace(expectedStatus))
+            {
+                args.Add("-ExpectedStatus");
+                args.Add(expectedStatus.Trim());
+            }
+
+            string updateScript = ResolveUpdateScriptPath();
+            if (_hasCustomScriptRunner)
+            {
+                return _scriptRunner(updateScript, args, ct);
+            }
+
+            return RunScriptSilentInProjectAsync(updateScript, projectRoot!, args, ct);
+        }
+
         public Task<PortfolioCliResult> RunPqCommandAsync(IReadOnlyList<string> arguments, CancellationToken ct = default)
         {
             IReadOnlyList<string> args = arguments ?? Array.Empty<string>();
@@ -970,6 +1060,21 @@ namespace PQShell.Modern.Data
             return Path.Combine(dir, "spec-draft.ps1");
         }
 
+        private string ResolveUpdateScriptPath()
+        {
+            if (!string.IsNullOrWhiteSpace(_updateScriptPathOverride))
+            {
+                return _updateScriptPathOverride;
+            }
+            string pqPath = ResolvePqScriptPath();
+            string? dir = Path.GetDirectoryName(pqPath);
+            if (string.IsNullOrEmpty(dir))
+            {
+                dir = FallbackPortfolioDir;
+            }
+            return Path.GetFullPath(Path.Combine(dir, "..", "spec_catalog", "update.ps1"));
+        }
+
         private string ResolvePwshExe()
         {
             if (!string.IsNullOrWhiteSpace(_pwshExePathOverride))
@@ -992,8 +1097,27 @@ namespace PQShell.Modern.Data
             return "pwsh.exe";
         }
 
-        private async Task<PortfolioCliResult> RunScriptSilentDefaultAsync(
+        private Task<PortfolioCliResult> RunScriptSilentDefaultAsync(
             string scriptPath,
+            IReadOnlyList<string> arguments,
+            CancellationToken ct)
+        {
+            return RunScriptSilentCoreAsync(scriptPath, workingDirectory: null, projectRootEnv: null, arguments, ct);
+        }
+
+        private Task<PortfolioCliResult> RunScriptSilentInProjectAsync(
+            string scriptPath,
+            string projectRoot,
+            IReadOnlyList<string> arguments,
+            CancellationToken ct)
+        {
+            return RunScriptSilentCoreAsync(scriptPath, workingDirectory: projectRoot, projectRootEnv: projectRoot, arguments, ct);
+        }
+
+        private async Task<PortfolioCliResult> RunScriptSilentCoreAsync(
+            string scriptPath,
+            string? workingDirectory,
+            string? projectRootEnv,
             IReadOnlyList<string> arguments,
             CancellationToken ct)
         {
@@ -1009,7 +1133,9 @@ namespace PQShell.Modern.Data
             var psi = new ProcessStartInfo
             {
                 FileName = ResolvePwshExe(),
-                WorkingDirectory = Path.GetDirectoryName(scriptPath) ?? PortfolioRoot,
+                WorkingDirectory = !string.IsNullOrWhiteSpace(workingDirectory)
+                    ? workingDirectory
+                    : (Path.GetDirectoryName(scriptPath) ?? PortfolioRoot),
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -1019,6 +1145,10 @@ namespace PQShell.Modern.Data
                 StandardErrorEncoding = new UTF8Encoding(false)
             };
             psi.Environment["NO_COLOR"] = "1";
+            if (!string.IsNullOrWhiteSpace(projectRootEnv))
+            {
+                psi.Environment["SZA_PROJECT_ROOT"] = projectRootEnv;
+            }
             psi.ArgumentList.Add("-NoProfile");
             psi.ArgumentList.Add("-NonInteractive");
             psi.ArgumentList.Add("-OutputFormat");

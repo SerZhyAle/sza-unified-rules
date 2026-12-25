@@ -50,3 +50,10 @@ dev/document-corpus.json
 
 # The canon's own harness profile stays in this checkout: the harness looks for a profile above its own root (_profile.ps1 step 3), so a shipped one would become the project root of every consumer that has none.
 /.sza-profile.json
+
+# Standalone Android companion app (PQ Control) build artifacts - internal sideload project.
+tools/harness/portfolio/android/.gradle/
+tools/harness/portfolio/android/**/build/
+tools/harness/portfolio/android/local.properties
+*.apk
+*.aab

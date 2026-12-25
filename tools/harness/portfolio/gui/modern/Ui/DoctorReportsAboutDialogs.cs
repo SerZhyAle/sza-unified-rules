@@ -84,6 +84,7 @@ namespace PQShell.Modern.Ui
             {
                 Width = DialogWidth.Wide,
                 LoadingText = "Running repository health checks..",
+                HelpSurface = OperationalDialogIds.HelpDoctor,
                 Source = async (sink, ct) =>
                 {
                     PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "doctor", "-All" }, ct).ConfigureAwait(false);
@@ -305,6 +306,7 @@ namespace PQShell.Modern.Ui
             {
                 Width = DialogWidth.Wide,
                 LoadingText = "Loading report data..",
+                HelpSurface = ReportsController.GetHelpTopicKey(_kind),
                 Source = async (sink, ct) =>
                 {
                     PortfolioCliResult res = await _dataService.RunPqCommandAsync(ReportsController.GetCliArguments(_kind), ct).ConfigureAwait(false);

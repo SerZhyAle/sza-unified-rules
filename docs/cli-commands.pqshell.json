@@ -1,0 +1,2653 @@
+{
+  "schemaVersion": 1,
+  "product": "PQShell",
+  "exe": "PQShell.exe",
+  "cliVersion": "1.0",
+  "commands": [
+    {
+      "name": "commands",
+      "aliases": [],
+      "summary": "Print the list of commands PQShell accepts.",
+      "synopsis": "pqshell commands [--json]",
+      "args": [
+        {
+          "name": "json",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Print the response as JSON."
+        }
+      ],
+      "returns": [],
+      "risk": "safe",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "List the commands",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "version",
+      "aliases": [],
+      "summary": "Print the product name, its version and the version of its command set.",
+      "synopsis": "pqshell version",
+      "args": [],
+      "returns": [],
+      "risk": "safe",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read the version",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "status",
+      "aliases": [],
+      "summary": "Say whether PQShell is running and whether remote listening is on.",
+      "synopsis": "pqshell status [--json]",
+      "args": [
+        {
+          "name": "json",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Print the response as JSON."
+        }
+      ],
+      "returns": [
+        {
+          "name": "version",
+          "kind": "string",
+          "description": "the running copy's version"
+        },
+        {
+          "name": "listening",
+          "kind": "bool",
+          "description": "whether remote listening is switched on"
+        },
+        {
+          "name": "port",
+          "kind": "int",
+          "description": "the configured listening port, 0 when none"
+        }
+      ],
+      "risk": "safe",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Check the bridge status",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "show",
+      "aliases": [],
+      "summary": "Bring a PQShell window forward; the External control page is the one this manifest names.",
+      "synopsis": "pqshell show --page external-control",
+      "args": [
+        {
+          "name": "page",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "external-control"
+          ],
+          "description": "The page to show."
+        }
+      ],
+      "returns": [],
+      "risk": "safe",
+      "coldStart": "start",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "quit",
+      "aliases": [],
+      "summary": "Close the running PQShell cleanly; with none running there is nothing to do.",
+      "synopsis": "pqshell quit",
+      "args": [],
+      "returns": [],
+      "risk": "safe",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "dashboard summary",
+      "aliases": [],
+      "summary": "Read the dashboard summary: queue state, active workers, holds, provider limits and stop files.",
+      "synopsis": "pqshell dashboard summary",
+      "args": [],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read the dashboard summary",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "queue list",
+      "aliases": [],
+      "summary": "Read the private ticket queue of one project.",
+      "synopsis": "pqshell queue list --project <key>",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read a project queue",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "workers list",
+      "aliases": [],
+      "summary": "List the workers that are running now.",
+      "synopsis": "pqshell workers list",
+      "args": [],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "List the active workers",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "report show",
+      "aliases": [],
+      "summary": "Read one report: daily, open-problems, dry-run, daily-watch, nightly or releases.",
+      "synopsis": "pqshell report show --name <name>",
+      "args": [
+        {
+          "name": "name",
+          "kind": "string",
+          "required": true,
+          "description": "The report name: daily, open-problems, dry-run, daily-watch, nightly or releases."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read a report",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "ticket spec",
+      "aliases": [],
+      "summary": "Read the spec of one ticket.",
+      "synopsis": "pqshell ticket spec --project <key> --id <id>",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "id",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket id."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read a ticket spec",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "ticket reader",
+      "aliases": [],
+      "summary": "Read a ticket spec with attachment metadata and pass-history timeline.",
+      "synopsis": "pqshell ticket reader --project <key> --id <id> [--max-passes <n>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "id",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket id."
+        },
+        {
+          "name": "max-passes",
+          "kind": "int",
+          "required": false,
+          "description": "Maximum number of recent passes to include (default 30, max 100)."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read a ticket with media and timeline",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "ticket attachment",
+      "aliases": [],
+      "summary": "Read bounded base64 bytes and MIME type of one ticket attachment safely.",
+      "synopsis": "pqshell ticket attachment --project <key> --id <id> --name <file> [--offset <n>] [--max-bytes <n>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "id",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket id."
+        },
+        {
+          "name": "name",
+          "kind": "string",
+          "required": true,
+          "description": "The attachment file name inside the ticket attachments folder."
+        },
+        {
+          "name": "offset",
+          "kind": "int",
+          "required": false,
+          "description": "Byte offset for chunked reads (default 0)."
+        },
+        {
+          "name": "max-bytes",
+          "kind": "int",
+          "required": false,
+          "description": "Maximum raw bytes to return in this chunk (default and max 36864)."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read a ticket attachment",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "triage list",
+      "aliases": [],
+      "summary": "List waiting approvals, grouped routine questions, owner actions and device tests.",
+      "synopsis": "pqshell triage list [--project <key>] [--platform <all|android|windows|web|other>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key filter."
+        },
+        {
+          "name": "platform",
+          "kind": "enum",
+          "required": false,
+          "values": [
+            "all",
+            "android",
+            "windows",
+            "web",
+            "other"
+          ],
+          "description": "Optional device-test platform filter."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Read the triage inbox",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "screenshot capture",
+      "aliases": [],
+      "summary": "Capture the current screen of a stage machine or a connected device and return the image.",
+      "synopsis": "pqshell screenshot capture --target <stage-or-device>",
+      "args": [
+        {
+          "name": "target",
+          "kind": "string",
+          "required": true,
+          "description": "The project, ticket, stage or device the verb acts on."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Take a stage or device screenshot",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "ticket pin",
+      "aliases": [],
+      "summary": "Pin a ticket to the front of its project queue.",
+      "synopsis": "pqshell ticket pin --project <key> --id <id>",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "id",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket id."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Pin a ticket",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "ticket hold",
+      "aliases": [],
+      "summary": "Hold a project or a ticket so the queue skips it.",
+      "synopsis": "pqshell ticket hold --target <project-or-ticket>",
+      "args": [
+        {
+          "name": "target",
+          "kind": "string",
+          "required": true,
+          "description": "The project, ticket, stage or device the verb acts on."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Hold a project or ticket",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "ticket release",
+      "aliases": [],
+      "summary": "Release a project or a ticket that was held.",
+      "synopsis": "pqshell ticket release --target <project-or-ticket>",
+      "args": [
+        {
+          "name": "target",
+          "kind": "string",
+          "required": true,
+          "description": "The project, ticket, stage or device the verb acts on."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Release a held project or ticket",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "queue pause",
+      "aliases": [],
+      "summary": "Pause the whole queue; running workers finish their pass.",
+      "synopsis": "pqshell queue pause",
+      "args": [],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Pause the queue",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "queue resume",
+      "aliases": [],
+      "summary": "Resume a paused queue.",
+      "synopsis": "pqshell queue resume",
+      "args": [],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Resume the queue",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "queue stop",
+      "aliases": [],
+      "summary": "Stop the portfolio queue gracefully after the current pass or drain.",
+      "synopsis": "pqshell queue stop [--level pass|drain] [--target-kind worker|repo|agent|ticket --target <id>]",
+      "args": [
+        {
+          "name": "level",
+          "kind": "enum",
+          "required": false,
+          "default": "pass",
+          "values": [
+            "pass",
+            "drain"
+          ],
+          "description": "Graceful stop level: pass (default) or drain."
+        },
+        {
+          "name": "target-kind",
+          "kind": "enum",
+          "required": false,
+          "values": [
+            "worker",
+            "repo",
+            "agent",
+            "ticket"
+          ],
+          "description": "Optional target kind to stop; requires --target."
+        },
+        {
+          "name": "target",
+          "kind": "string",
+          "required": false,
+          "description": "Optional target id paired with --target-kind."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Stop the queue",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "voice task",
+      "aliases": [],
+      "summary": "Capture a spoken or typed task with optional inline audio attachment and routing hints as a draft ticket.",
+      "synopsis": "pqshell voice task [--text <text>] [--project <key>] [--packetId <id>] [--voiceOnly true|false] [--audioFileName <name>] [--audioMimeType <mime>] [--audioSha256 <hex>] [--audioBase64 <b64>] [--pin true|false] [--taskType feature|bug|hotfix] [--slugPrefix bugfix-|hotfix-] [--language <tag>]",
+      "args": [
+        {
+          "name": "text",
+          "kind": "string",
+          "required": false,
+          "description": "The text of the task. Required unless voiceOnly is true with a valid inline audio attachment."
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "The registered project key. Defaults to canon when omitted."
+        },
+        {
+          "name": "packetId",
+          "kind": "string",
+          "required": false,
+          "description": "Optional packet identifier included in voice-only stub text."
+        },
+        {
+          "name": "voiceOnly",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Accept an audio-only packet without text and generate a short attachment-referencing stub."
+        },
+        {
+          "name": "audioFileName",
+          "kind": "string",
+          "required": false,
+          "description": "Safe base filename for the inline audio attachment."
+        },
+        {
+          "name": "audioMimeType",
+          "kind": "string",
+          "required": false,
+          "description": "Optional audio MIME type starting with audio/."
+        },
+        {
+          "name": "audioSha256",
+          "kind": "string",
+          "required": false,
+          "description": "Expected 64-character hex SHA-256 digest of the decoded audio bytes."
+        },
+        {
+          "name": "audioBase64",
+          "kind": "string",
+          "required": false,
+          "description": "Base64-encoded inline audio attachment bytes, capped at 65536 decoded bytes."
+        },
+        {
+          "name": "pin",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Pin the drafted ticket to the top of the portfolio queue."
+        },
+        {
+          "name": "taskType",
+          "kind": "enum",
+          "required": false,
+          "values": [
+            "feature",
+            "bug",
+            "hotfix"
+          ],
+          "description": "Optional task type hint used to derive a slug prefix when slugPrefix is omitted."
+        },
+        {
+          "name": "slugPrefix",
+          "kind": "enum",
+          "required": false,
+          "values": [
+            "bugfix-",
+            "hotfix-"
+          ],
+          "description": "Optional explicit slug prefix for the drafted ticket."
+        },
+        {
+          "name": "language",
+          "kind": "string",
+          "required": false,
+          "description": "Optional BCP-47 language tag hint."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ticketId",
+          "kind": "string",
+          "description": "The drafted ticket reference (<project>:<id>), or empty if not parsed from output."
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "description": "The resolved project key."
+        },
+        {
+          "name": "audioAttached",
+          "kind": "bool",
+          "description": "Whether a verified inline audio attachment was passed to spec drafting."
+        },
+        {
+          "name": "output",
+          "kind": "string",
+          "description": "The spec-draft output text (truncated to 32768 UTF-8 bytes)."
+        }
+      ],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Add a spoken task",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "approval decide",
+      "aliases": [],
+      "summary": "Approve, request changes on or reject one specification approval.",
+      "synopsis": "pqshell approval decide --approval <id> --decision approve|request-changes|reject|decline [--project <key>] [--feedback <text>] [--reason <text>] [--note <text>] [--expected-updated-at <iso8601>]",
+      "args": [
+        {
+          "name": "approval",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket id or repo:id of the pending approval (no batch targets)."
+        },
+        {
+          "name": "decision",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "approve",
+            "request-changes",
+            "reject",
+            "decline"
+          ],
+          "description": "The answer to the approval (decline is an alias for reject)."
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key when approval is given as a bare ticket id."
+        },
+        {
+          "name": "feedback",
+          "kind": "string",
+          "required": false,
+          "description": "Required owner feedback when decision is request-changes."
+        },
+        {
+          "name": "reason",
+          "kind": "string",
+          "required": false,
+          "description": "Required rejection reason when decision is reject or decline."
+        },
+        {
+          "name": "note",
+          "kind": "string",
+          "required": false,
+          "description": "Optional owner words on approve, or fallback text for feedback/reason."
+        },
+        {
+          "name": "expected-updated-at",
+          "kind": "string",
+          "required": false,
+          "description": "Optional ISO-8601 UTC timestamp for optimistic staleness check."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Answer a routine approval",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "quiz answer",
+      "aliases": [],
+      "summary": "Answer one open quiz question and settle all linked tickets sharing its shareKey.",
+      "synopsis": "pqshell quiz answer --question <id> --answer <text> [--reason <text>] [--project <key>]",
+      "args": [
+        {
+          "name": "question",
+          "kind": "string",
+          "required": true,
+          "description": "The shareKey, question text, or ticket ref of the open quiz question."
+        },
+        {
+          "name": "answer",
+          "kind": "string",
+          "required": true,
+          "description": "The chosen answer."
+        },
+        {
+          "name": "reason",
+          "kind": "string",
+          "required": false,
+          "description": "Optional rationale recorded beside the answer."
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key filter when matching by bare ticket id."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Answer a quiz question",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "owner-action decide",
+      "aliases": [],
+      "summary": "Mark an owner action done with observed result or defer it.",
+      "synopsis": "pqshell owner-action decide --target <repo:id> --decision done|defer [--observed <text>] [--action <text>] [--expected-updated-at <iso8601>]",
+      "args": [
+        {
+          "name": "target",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket ref (repo:id) or sitting key for defer."
+        },
+        {
+          "name": "decision",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "done",
+            "defer"
+          ],
+          "description": "Whether to mark the owner action done or defer it."
+        },
+        {
+          "name": "observed",
+          "kind": "string",
+          "required": false,
+          "description": "Required observed result when decision is done."
+        },
+        {
+          "name": "action",
+          "kind": "string",
+          "required": false,
+          "description": "Optional specific DO action text when a ticket has several."
+        },
+        {
+          "name": "expected-updated-at",
+          "kind": "string",
+          "required": false,
+          "description": "Optional ISO-8601 UTC timestamp for optimistic staleness check."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Resolve or defer an owner action",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "device-test decide",
+      "aliases": [],
+      "summary": "Record a pass or fail device-test result with optional screenshot attachment.",
+      "synopsis": "pqshell device-test decide --project <key> --id <id> --decision pass|fail [--note <text>] [--screenshot-base64 <b64>] [--screenshot-name <file>] [--expected-updated-at <iso8601>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "id",
+          "kind": "string",
+          "required": true,
+          "description": "The ticket id waiting on a device test."
+        },
+        {
+          "name": "decision",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "pass",
+            "fail"
+          ],
+          "description": "The device test verdict."
+        },
+        {
+          "name": "note",
+          "kind": "string",
+          "required": false,
+          "description": "Optional note describing the observed device-test result."
+        },
+        {
+          "name": "screenshot-base64",
+          "kind": "string",
+          "required": false,
+          "description": "Optional validated base64-encoded PNG, JPEG or WebP screenshot (max 45 KiB decoded)."
+        },
+        {
+          "name": "screenshot-name",
+          "kind": "string",
+          "required": false,
+          "description": "Optional safe screenshot file name."
+        },
+        {
+          "name": "expected-updated-at",
+          "kind": "string",
+          "required": false,
+          "description": "Optional ISO-8601 UTC timestamp for optimistic staleness check."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Record a device test result",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "worker kill",
+      "aliases": [],
+      "summary": "Force-stop one worker. Needs the High-risk grant and two distinct confirmations made on the phone.",
+      "synopsis": "pqshell worker kill --worker <id> --confirm-first <guid> --confirm-second <guid>",
+      "args": [
+        {
+          "name": "worker",
+          "kind": "string",
+          "required": true,
+          "description": "The id of the worker to stop."
+        },
+        {
+          "name": "confirm-first",
+          "kind": "guid",
+          "required": true,
+          "description": "The id of the first confirmation made on the phone."
+        },
+        {
+          "name": "confirm-second",
+          "kind": "guid",
+          "required": true,
+          "description": "The id of the second confirmation made on the phone."
+        }
+      ],
+      "returns": [],
+      "risk": "leaves-machine",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Force stop a worker",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "session launch",
+      "aliases": [],
+      "summary": "Start an interactive agent session for one project.",
+      "synopsis": "pqshell session launch --project <key> [--ticket <id>] [--runtime <name>] [--preset <name>] [--prompt <text>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "ticket",
+          "kind": "string",
+          "required": false,
+          "description": "Optional ticket id to bind to the session."
+        },
+        {
+          "name": "runtime",
+          "kind": "string",
+          "required": false,
+          "description": "Optional AI runtime name."
+        },
+        {
+          "name": "preset",
+          "kind": "string",
+          "required": false,
+          "description": "Optional session workflow preset name."
+        },
+        {
+          "name": "prompt",
+          "kind": "string",
+          "required": false,
+          "description": "Optional typed or voice prompt text."
+        }
+      ],
+      "returns": [],
+      "risk": "runs-code",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Start an agent session",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "sessions list",
+      "aliases": [],
+      "summary": "List active desktop sessions tracked by PQShell.",
+      "synopsis": "pqshell sessions list [--project <key>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key filter."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "List active desktop sessions",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "session attach",
+      "aliases": [],
+      "summary": "Return session metadata and missed recent output chunks since a sequence number.",
+      "synopsis": "pqshell session attach --session <id> [--since-seq <n>]",
+      "args": [
+        {
+          "name": "session",
+          "kind": "string",
+          "required": true,
+          "description": "The hosted desktop session id."
+        },
+        {
+          "name": "since-seq",
+          "kind": "int",
+          "required": false,
+          "description": "Optional sequence number to catch up from."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Attach to a desktop session",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "session input",
+      "aliases": [],
+      "summary": "Forward typed or voice text or a special key to a hosted desktop session.",
+      "synopsis": "pqshell session input --session <id> [--text <text>] [--key <key>]",
+      "args": [
+        {
+          "name": "session",
+          "kind": "string",
+          "required": true,
+          "description": "The hosted desktop session id."
+        },
+        {
+          "name": "text",
+          "kind": "string",
+          "required": false,
+          "description": "Typed or voice text to send."
+        },
+        {
+          "name": "key",
+          "kind": "enum",
+          "required": false,
+          "values": [
+            "tab",
+            "ctrl-c",
+            "esc",
+            "up",
+            "down",
+            "left",
+            "right",
+            "enter"
+          ],
+          "description": "Special terminal key to send."
+        }
+      ],
+      "returns": [],
+      "risk": "runs-code",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Send input to a session",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "session stop",
+      "aliases": [],
+      "summary": "Send interrupt or graceful stop to one hosted desktop session.",
+      "synopsis": "pqshell session stop --session <id> [--mode interrupt|graceful]",
+      "args": [
+        {
+          "name": "session",
+          "kind": "string",
+          "required": true,
+          "description": "The hosted desktop session id."
+        },
+        {
+          "name": "mode",
+          "kind": "enum",
+          "required": false,
+          "default": "interrupt",
+          "values": [
+            "interrupt",
+            "graceful"
+          ],
+          "description": "Stop mode for the session."
+        }
+      ],
+      "returns": [],
+      "risk": "runs-code",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Stop a desktop session",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "skills list",
+      "aliases": [],
+      "summary": "List discovered pre-approved skills and parameter schemas.",
+      "synopsis": "pqshell skills list [--project <key>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key filter."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "List approved skills",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "scripts list",
+      "aliases": [],
+      "summary": "List discovered project build and check script presets.",
+      "synopsis": "pqshell scripts list [--project <key>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key filter."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "List project script presets",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "skill run",
+      "aliases": [],
+      "summary": "Run a pre-approved parameterized skill; arbitrary raw shell commands are refused by default.",
+      "synopsis": "pqshell skill run --skill <name> [--project <key>] [--params <json>] [--confirm-first <guid>] [--confirm-second <guid>]",
+      "args": [
+        {
+          "name": "skill",
+          "kind": "string",
+          "required": true,
+          "description": "The approved skill id or name."
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional registered project key."
+        },
+        {
+          "name": "params",
+          "kind": "string",
+          "required": false,
+          "description": "Optional JSON-encoded skill parameter object."
+        },
+        {
+          "name": "confirm-first",
+          "kind": "guid",
+          "required": false,
+          "description": "First confirmation id for high-impact skills."
+        },
+        {
+          "name": "confirm-second",
+          "kind": "guid",
+          "required": false,
+          "description": "Second confirmation id for high-impact skills."
+        }
+      ],
+      "returns": [],
+      "risk": "runs-code",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Run an approved skill",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "lab list",
+      "aliases": [],
+      "summary": "List active device, emulator, and Windows stage leases, power state, and owner holds.",
+      "synopsis": "pqshell lab list [--kind <kind>] [--project <key>]",
+      "args": [
+        {
+          "name": "kind",
+          "kind": "string",
+          "required": false,
+          "description": "Optional target kind filter."
+        },
+        {
+          "name": "project",
+          "kind": "string",
+          "required": false,
+          "description": "Optional project key filter."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "List test lab targets and leases",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "lab hold",
+      "aliases": [],
+      "summary": "Toggle Owner Hold on a test lab target.",
+      "synopsis": "pqshell lab hold --target <id> --state on|off [--note <text>]",
+      "args": [
+        {
+          "name": "target",
+          "kind": "string",
+          "required": true,
+          "description": "The lab target identifier."
+        },
+        {
+          "name": "state",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "on",
+            "off"
+          ],
+          "description": "Turn owner hold on or off."
+        },
+        {
+          "name": "note",
+          "kind": "string",
+          "required": false,
+          "description": "Optional note explaining the hold."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Toggle owner hold on a lab target",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "build run",
+      "aliases": [],
+      "summary": "Start the build of one project.",
+      "synopsis": "pqshell build run --project <key>",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        }
+      ],
+      "returns": [],
+      "risk": "runs-code",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Start a build",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "build artifact",
+      "aliases": [],
+      "summary": "Read bounded base64 bytes of the delivered debug APK of a ready build, with its SHA-256 sidecar.",
+      "synopsis": "pqshell build artifact --project <key> --build <id> [--offset <n>] [--max-bytes <n>]",
+      "args": [
+        {
+          "name": "project",
+          "kind": "string",
+          "required": true,
+          "description": "The registered project key."
+        },
+        {
+          "name": "build",
+          "kind": "string",
+          "required": true,
+          "description": "The build id returned by build run and carried by the build.* stream events."
+        },
+        {
+          "name": "offset",
+          "kind": "int",
+          "required": false,
+          "description": "Byte offset for chunked reads (default 0)."
+        },
+        {
+          "name": "max-bytes",
+          "kind": "int",
+          "required": false,
+          "description": "Maximum raw bytes to return in this chunk (default and max 36864)."
+        }
+      ],
+      "returns": [],
+      "risk": "reads-user-data",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Download a build artifact",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "stage wake",
+      "aliases": [],
+      "summary": "Wake a stage machine.",
+      "synopsis": "pqshell stage wake --stage <name>",
+      "args": [
+        {
+          "name": "stage",
+          "kind": "string",
+          "required": true,
+          "description": "The stage machine name."
+        }
+      ],
+      "returns": [],
+      "risk": "device-power",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Wake the stage machine",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "stage sleep",
+      "aliases": [],
+      "summary": "Put a stage machine to sleep.",
+      "synopsis": "pqshell stage sleep --stage <name>",
+      "args": [
+        {
+          "name": "stage",
+          "kind": "string",
+          "required": true,
+          "description": "The stage machine name."
+        }
+      ],
+      "returns": [],
+      "risk": "device-power",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "grant",
+        "title": "Put the stage machine to sleep",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "script run",
+      "aliases": [],
+      "summary": "Run a preset script the owner defined on this PC; confirmed on the PC every time.",
+      "synopsis": "pqshell script run --preset <name>",
+      "args": [
+        {
+          "name": "preset",
+          "kind": "string",
+          "required": true,
+          "description": "The name of a preset script the owner defined on this PC."
+        }
+      ],
+      "returns": [],
+      "risk": "runs-code",
+      "coldStart": "refuse",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0",
+      "remote": {
+        "confirm": "device",
+        "title": "Run a preset script",
+        "since": "1.0"
+      }
+    },
+    {
+      "name": "setup listen",
+      "aliases": [],
+      "summary": "Turn remote listening on or off on this PC. Local only.",
+      "synopsis": "pqshell setup listen on|off [--yes]",
+      "args": [
+        {
+          "name": "state",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "on",
+            "off"
+          ],
+          "description": "Turn remote listening on or off."
+        },
+        {
+          "name": "yes",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Confirm a call that widens access."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "setup grant",
+      "aliases": [],
+      "summary": "Grant a paired device one command class with its consent. Local only.",
+      "synopsis": "pqshell setup grant <device> --class <class> --consent ask|always --yes",
+      "args": [
+        {
+          "name": "device",
+          "kind": "string",
+          "required": true,
+          "description": "The paired device id."
+        },
+        {
+          "name": "class",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "reads-user-data",
+            "writes-user-data",
+            "leaves-machine",
+            "device-power",
+            "runs-code"
+          ],
+          "description": "The command class to grant."
+        },
+        {
+          "name": "consent",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "ask",
+            "always"
+          ],
+          "description": "Ask on the PC each time, or always allow."
+        },
+        {
+          "name": "yes",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Confirm a call that widens access."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": false,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "setup revoke",
+      "aliases": [],
+      "summary": "Revoke a paired device and drop its live stream. Local only.",
+      "synopsis": "pqshell setup revoke <device>",
+      "args": [
+        {
+          "name": "device",
+          "kind": "string",
+          "required": true,
+          "description": "The paired device id."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "setup status",
+      "aliases": [],
+      "summary": "Print the remote listening switch, the port and the paired devices. Local only.",
+      "synopsis": "pqshell setup status [--json]",
+      "args": [
+        {
+          "name": "json",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Print the response as JSON."
+        }
+      ],
+      "returns": [],
+      "risk": "safe",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    }
+  ]
+}

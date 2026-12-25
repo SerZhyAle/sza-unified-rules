@@ -78,6 +78,13 @@ namespace PQShell.Modern.Ui
                 defaultSortDescending);
         }
 
+        public static event Action<string, Exception>? LoadFailed;
+
+        internal static void NotifyLoadFailed(string tableId, Exception ex)
+        {
+            LoadFailed?.Invoke(tableId, ex);
+        }
+
         public static ListStateRecord ToListStateRecord(ListState? state)
         {
             if (state == null)
@@ -271,8 +278,16 @@ namespace PQShell.Modern.Ui
 
             return new ListSpec<TRow>(TableId, _keySelector, async ct =>
             {
-                IReadOnlyList<TRow> rows = await loadRows(ct).ConfigureAwait(false);
-                return ApplySort(rows);
+                try
+                {
+                    IReadOnlyList<TRow> rows = await loadRows(ct).ConfigureAwait(true);
+                    return ApplySort(rows);
+                }
+                catch (Exception ex)
+                {
+                    PqDataTableHost.NotifyLoadFailed(TableId, ex);
+                    throw;
+                }
             })
             {
                 Columns = orderedKitColumns,
@@ -355,28 +370,27 @@ namespace PQShell.Modern.Ui
             AutomationProperties.SetName(list, AccessibleName);
             AutomationProperties.SetAutomationId(list, $"pq.table.{TableId}");
 
-            list.OnKeyDownHook = args =>
+            list.PreviewKeyDown += (_, args) =>
             {
                 if (args == null)
                 {
-                    return false;
+                    return;
                 }
                 if (args.Key == Key.Apps || (args.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
                 {
                     list.OpenRowMenu();
-                    return true;
+                    args.Handled = true;
                 }
-                if (args.Key == Key.F5 || (args.Key == Key.R && Keyboard.Modifiers == ModifierKeys.Control))
+                else if (args.Key == Key.F5 || (args.Key == Key.R && Keyboard.Modifiers == ModifierKeys.Control))
                 {
                     _ = list.RefreshAsync();
-                    return true;
+                    args.Handled = true;
                 }
-                if (args.Key == Key.Escape)
+                else if (args.Key == Key.Escape)
                 {
                     list.ResetSelection();
-                    return true;
+                    args.Handled = true;
                 }
-                return false;
             };
 
             return list;

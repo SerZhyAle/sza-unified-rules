@@ -350,7 +350,7 @@ namespace PQShell.Modern.Terminal
         private readonly Dictionary<string, SessionTabBinding> _bindings = new Dictionary<string, SessionTabBinding>(StringComparer.Ordinal);
         private readonly Dictionary<string, FloatingWindowState> _floatingStates = new Dictionary<string, FloatingWindowState>(StringComparer.Ordinal);
         private readonly string _deckViewId;
-        private readonly int _defaultScrollbackLines;
+        private int _defaultScrollbackLines;
         private readonly int _defaultRawLogCapacityChars;
         private DeckGroupMode _groupMode = DeckGroupMode.BySessionType;
         private DeckFilterCriteria _filter = new DeckFilterCriteria();
@@ -383,6 +383,36 @@ namespace PQShell.Modern.Terminal
         public TerminalSessionManager SessionManager => _sessionManager;
         public SplitPaneLayoutController SplitLayout => _splitLayout;
         public string DeckViewId => _deckViewId;
+
+        public int DefaultScrollbackLines
+        {
+            get { lock (_syncRoot) { return _defaultScrollbackLines; } }
+        }
+
+        public void SetDefaultScrollbackLines(int scrollbackLines, bool applyToExisting = true)
+        {
+            int clamped = Math.Clamp(
+                scrollbackLines,
+                TerminalScreenBuffer.MinScrollbackLines,
+                TerminalScreenBuffer.MaxScrollbackLines);
+            SessionTabBinding[]? existing = null;
+            lock (_syncRoot)
+            {
+                _defaultScrollbackLines = clamped;
+                if (applyToExisting)
+                {
+                    existing = _bindings.Values.ToArray();
+                }
+            }
+
+            if (existing != null)
+            {
+                for (int i = 0; i < existing.Length; i++)
+                {
+                    existing[i].ScreenBuffer.SetScrollbackCapacity(clamped);
+                }
+            }
+        }
 
         public DeckGroupMode GroupMode
         {
@@ -1198,7 +1228,7 @@ namespace PQShell.Modern.Terminal
             AutomationProperties.SetName(this, "Terminal Session Deck");
             AutomationProperties.SetAutomationId(this, "pqshell.terminal.deck");
 
-            _toolbar = new KitCommandBar(BuildToolbarCommands(), () => new CommandContext());
+            _toolbar = new KitCommandBar(BuildToolbarCommands(), () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), null!));
             AutomationProperties.SetName(_toolbar, "Session Deck commands");
             AutomationProperties.SetAutomationId(_toolbar, "pqshell.terminal.deck.toolbar");
 
@@ -1281,6 +1311,12 @@ namespace PQShell.Modern.Terminal
             {
                 pane.VoiceReplyBar.RegisterProvider(provider);
             }
+        }
+
+        public void ApplyAlertSettings(bool alertsEnabled, bool chimeEnabled)
+        {
+            _alertService.Options.AlertsEnabled = alertsEnabled;
+            _alertService.Options.ChimeEnabled = chimeEnabled;
         }
 
         public ExternalTerminalLaunchResult PopOutActiveSessionToExternalTerminal()
@@ -1446,7 +1482,11 @@ namespace PQShell.Modern.Terminal
                 () => GetOrCreatePaneElement(sessionId) ?? new SplitPaneEmptyPlaceholder(_palette, 0),
                 (sid, slot) => _controller.RedockTab(sid, slot),
                 GetDeckScreenBounds,
-                sid => _controller.RedockTab(sid));
+                sid => _controller.RedockTab(sid),
+                monitorWorkAreaProvider: null,
+                onFocusChanged: (sid, active) => _alertService.NotifyWindowFocusChanged(
+                    isDeckWindowActive: false,
+                    activeFloatingSessionId: active ? sid : null));
 
             _floatingWindows[sessionId] = win;
             _ = win.Open();
@@ -1545,8 +1585,9 @@ namespace PQShell.Modern.Terminal
                     Checked = () => _controller.SplitLayout.LayoutMode == SplitLayoutMode.Grid2x2,
                     Description = "Arrange four tabs in a 2x2 grid."
                 },
-                new KitCommand("deck.tearoff", "Tear off", _ =>
+                new KitCommand("deck.tearoff", "Tear off", ctx =>
                 {
+                    _ = ctx;
                     string? activeId = _controller.ActiveSessionId;
                     if (!string.IsNullOrWhiteSpace(activeId))
                     {
@@ -1563,8 +1604,9 @@ namespace PQShell.Modern.Terminal
                     CanRun = _ => !string.IsNullOrWhiteSpace(_controller.ActiveSessionId),
                     Description = "Pop the active tab out into its own floating window."
                 },
-                new KitCommand("deck.popout-external", "Pop out", _ =>
+                new KitCommand("deck.popout-external", "Pop out", ctx =>
                 {
+                    _ = ctx;
                     _ = PopOutActiveSessionToExternalTerminal();
                     return Task.CompletedTask;
                 })

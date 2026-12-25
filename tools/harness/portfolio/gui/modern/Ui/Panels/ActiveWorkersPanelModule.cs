@@ -4,11 +4,13 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Modules;
 using PQShell.Modern.Tables;
+using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Ui.Panels
@@ -24,6 +26,8 @@ namespace PQShell.Modern.Ui.Panels
         private readonly DashboardActionCoordinator _coordinator;
         private readonly CommandLogConsoleHost _consoleHost;
         private readonly PqModuleDescriptor _descriptor;
+        private readonly ITicketWorkbenchOpener? _workbenchOpener;
+        private readonly ICodeChangesNavigator? _codeChangesNavigator;
         private PortfolioStopState _latestStopState = new PortfolioStopState();
         private IReadOnlyList<PortfolioWorkerItem> _latestWorkers = Array.Empty<PortfolioWorkerItem>();
         private PageContent? _tabContent;
@@ -33,12 +37,16 @@ namespace PQShell.Modern.Ui.Panels
             PqModuleDescriptor descriptor,
             PqKitHost host,
             DashboardActionCoordinator coordinator,
-            CommandLogConsoleHost consoleHost)
+            CommandLogConsoleHost consoleHost,
+            ITicketWorkbenchOpener? workbenchOpener = null,
+            ICodeChangesNavigator? codeChangesNavigator = null)
         {
             _descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
             _consoleHost = consoleHost ?? throw new ArgumentNullException(nameof(consoleHost));
+            _workbenchOpener = workbenchOpener;
+            _codeChangesNavigator = codeChangesNavigator;
         }
 
         public string Id => _descriptor.Id;
@@ -78,7 +86,7 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        private PageContent BuildPage(string contextKey)
+        internal (PqDataTableHost<PortfolioWorkerItem> Host, ListSpec<PortfolioWorkerItem> Spec) BuildWorkersTable(string contextKey)
         {
             PqTableColumnMeta[] workerMeta = PqDashboardColumns.GetWorkersColumns();
             var wById = workerMeta.ToDictionary(m => m.Id, StringComparer.Ordinal);
@@ -187,8 +195,30 @@ namespace PQShell.Modern.Ui.Panels
                     "workers.open-spec",
                     _coordinator,
                     _coordinator.Console,
+                    w => (w.Repository, w.Ticket),
+                    _workbenchOpener),
+                DashboardUiHelpers.CreateOpenExternalEditorCommand<PortfolioWorkerItem>(
+                    "workers.open-external",
+                    _coordinator,
+                    _coordinator.Console,
                     w => (w.Repository, w.Ticket))
             };
+
+            ListSpec<PortfolioWorkerItem> workersSpec = workersTable.BuildListSpec(
+                LoadWorkersAsync,
+                commands: workerCommands,
+                emptyText: "No active workers",
+                emptyDetail: "Start the portfolio runner to observe live worker slots here.",
+                filterText: w => $"{w.Slot} {w.Target} {w.Agent} {w.Model} {w.Title}",
+                rowTone: w => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatWorkerState(w, _latestStopState).Tone),
+                defaultCommand: "workers.open-spec");
+
+            return (workersTable, workersSpec);
+        }
+
+        private PageContent BuildPage(string contextKey)
+        {
+            (_, ListSpec<PortfolioWorkerItem> workersSpec) = BuildWorkersTable(contextKey);
 
             SettingGroup bannerGroup = new SettingGroup("workers.banner", "Worker controls")
             {
@@ -236,20 +266,11 @@ namespace PQShell.Modern.Ui.Panels
             ListSpec<PortfolioPassItem> passesViewSpec = RecentPassesPanelModule.BuildPassesTableHost(_host, _coordinator, contextKey)
                 .BuildListSpec(
                     ct => _coordinator.DataService.GetRecentPassesAsync(30, ct),
-                    commands: RecentPassesPanelModule.BuildPassCommands(_coordinator),
+                    commands: RecentPassesPanelModule.BuildPassCommands(_coordinator, _workbenchOpener, _codeChangesNavigator),
                     emptyText: "No pass history yet",
                     filterText: p => $"{p.Repo}:{p.Id} {p.Outcome} {p.Agent} {p.Model}",
                     rowTone: p => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatPassOutcome(p.Outcome, p.Moved).Tone),
                     defaultCommand: "passes.open-spec");
-
-            ListSpec<PortfolioWorkerItem> workersSpec = workersTable.BuildListSpec(
-                LoadWorkersAsync,
-                commands: workerCommands,
-                emptyText: "No active workers",
-                emptyDetail: "Start the portfolio runner to observe live worker slots here.",
-                filterText: w => $"{w.Slot} {w.Target} {w.Agent} {w.Model} {w.Title}",
-                rowTone: w => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatWorkerState(w, _latestStopState).Tone),
-                defaultCommand: "workers.open-spec");
 
             return new ListPage
             {

@@ -1,0 +1,283 @@
+package com.sza.pqcontrol.domain.runner
+
+import com.sza.pqcontrol.domain.model.ConnectionState
+import com.sza.pqcontrol.domain.sessions.HighRiskGrantStatus
+import com.sza.pqcontrol.domain.sessions.HighRiskRefusalInfo
+import com.sza.pqcontrol.domain.sessions.RequiredGrantTier
+import com.sza.pqcontrol.domain.sessions.SessionAccessGateResolver
+import com.sza.pqcontrol.ui.shell.AdaptiveShellLayoutResolver
+import com.sza.pqcontrol.ui.shell.WindowWidthBucket
+import java.util.Locale
+
+const val RUNNER_VERB_SKILLS_LIST = "skills list"
+const val RUNNER_VERB_SCRIPTS_LIST = "scripts list"
+const val RUNNER_VERB_SKILL_RUN = "skill run"
+const val RUNNER_VERB_SCRIPT_RUN = "script run"
+const val MAX_RUN_OUTPUT_LINES = 250
+const val MAX_PARAM_VALUE_CHARS = 512
+
+enum class RunnerEntryKind(val sectionTitle: String) {
+    SAFE_SKILL("Safe Skills"),
+    PROJECT_SCRIPT("Project Build & Check Scripts"),
+}
+
+enum class RunnerParameterKind {
+    PROJECT,
+    TICKET,
+    ENUM,
+    BOOLEAN,
+    INTEGER,
+    STRING;
+
+    companion object {
+        fun fromWire(raw: String?): RunnerParameterKind = when (raw?.trim()?.lowercase(Locale.US).orEmpty()) {
+            "project", "repo" -> PROJECT
+            "ticket", "ticket-id", "ticketid" -> TICKET
+            "enum", "choice", "select" -> ENUM
+            "bool", "boolean", "flag" -> BOOLEAN
+            "int", "integer", "number" -> INTEGER
+            else -> STRING
+        }
+    }
+}
+
+enum class RunnerImpactLevel(val label: String) {
+    SAFE("Safe Preset"),
+    HIGH_IMPACT("High-Impact (2x Confirm)"),
+    FORBIDDEN_ONE_WAY_RELEASE("Blocked - One-Way Release"),
+}
+
+enum class RunnerFilter(val label: String) {
+    ALL("All"),
+    SKILLS_ONLY("Safe Skills"),
+    SCRIPTS_ONLY("Project Scripts"),
+    CURRENT_PROJECT("Current Project"),
+}
+
+enum class RunnerExecutionStatus(val label: String) {
+    QUEUED("Queued"),
+    AWAITING_PC_CONFIRM("Waiting for PC Confirm"),
+    RUNNING("Running"),
+    SUCCEEDED("Succeeded"),
+    FAILED("Failed"),
+    REFUSED("Refused");
+
+    val isTerminal: Boolean
+        get() = this == SUCCEEDED || this == FAILED || this == REFUSED
+}
+
+enum class RunnerFeedbackTone {
+    INFO,
+    SUCCESS,
+    WARNING,
+    ERROR,
+}
+
+enum class RunnerPaneMode {
+    TWO_PANE,
+    STACKED_LIST,
+}
+
+data class RunnerParameterSchema(
+    val name: String,
+    val label: String,
+    val kind: RunnerParameterKind,
+    val required: Boolean = false,
+    val defaultValue: String = "",
+    val options: List<String> = emptyList(),
+    val description: String = "",
+)
+
+data class SkillOrScriptCatalogItem(
+    val id: String,
+    val kind: RunnerEntryKind,
+    val displayName: String,
+    val description: String = "",
+    val category: String = "",
+    val projectKey: String? = null,
+    val parameters: List<RunnerParameterSchema> = emptyList(),
+    val requiresDoubleConfirmation: Boolean = false,
+    val requiresPcConfirm: Boolean = (kind == RunnerEntryKind.PROJECT_SCRIPT),
+    val isOneWayRelease: Boolean = false,
+    val impactLevel: RunnerImpactLevel = RunnerImpactLevel.SAFE,
+)
+
+data class SkillScriptCatalogSnapshot(
+    val skills: List<SkillOrScriptCatalogItem> = emptyList(),
+    val scripts: List<SkillOrScriptCatalogItem> = emptyList(),
+    val allowRawShellRemote: Boolean = false,
+    val fetchedAtEpochMs: Long? = null,
+) {
+    val allItems: List<SkillOrScriptCatalogItem>
+        get() = skills + scripts
+
+    fun containsDiscovered(item: SkillOrScriptCatalogItem): Boolean {
+        val list = if (item.kind == RunnerEntryKind.SAFE_SKILL) skills else scripts
+        return list.any { it.id.equals(item.id.trim(), ignoreCase = true) }
+    }
+}
+
+data class RunnerLaunchDraft(
+    val item: SkillOrScriptCatalogItem,
+    val selectedProjectKey: String = "",
+    val selectedTicketId: String = "",
+    val parameterValues: Map<String, String> = emptyMap(),
+    val validationError: String? = null,
+    val isSubmitting: Boolean = false,
+)
+
+data class RunnerOutputLine(
+    val lineNumber: Long,
+    val seq: Long,
+    val text: String,
+    val timestampUtc: String,
+)
+
+data class ActiveRunnerExecution(
+    val runId: String,
+    val itemId: String,
+    val itemTitle: String,
+    val kind: RunnerEntryKind,
+    val projectKey: String,
+    val status: RunnerExecutionStatus,
+    val statusMessage: String,
+    val sessionId: String? = null,
+    val exitCode: Int? = null,
+    val startedAtUtc: String = "",
+    val updatedAtUtc: String = "",
+    val outputLines: List<RunnerOutputLine> = emptyList(),
+    val droppedLineCount: Long = 0L,
+    val awaitingPcConfirm: Boolean = false,
+)
+
+data class RunnerUiFeedback(
+    val message: String,
+    val tone: RunnerFeedbackTone,
+)
+
+sealed interface RunnerDoubleConfirmStep {
+    data object Idle : RunnerDoubleConfirmStep
+
+    data class AwaitingFirstConfirm(
+        val item: SkillOrScriptCatalogItem,
+        val actionLabel: String,
+        val targetId: String,
+        val projectKey: String,
+        val parameterSummary: String,
+        val wireArgs: Map<String, String>,
+    ) : RunnerDoubleConfirmStep
+
+    data class AwaitingSecondConfirm(
+        val item: SkillOrScriptCatalogItem,
+        val actionLabel: String,
+        val targetId: String,
+        val projectKey: String,
+        val parameterSummary: String,
+        val wireArgs: Map<String, String>,
+        val firstId: String,
+        val firstAtEpochMs: Long,
+    ) : RunnerDoubleConfirmStep
+}
+
+sealed interface RunnerAccessGate {
+    data object Ready : RunnerAccessGate
+
+    data class Offline(
+        val reason: String,
+        val isReadOnly: Boolean = true,
+    ) : RunnerAccessGate
+
+    data class MissingHighRiskGrant(
+        val refusal: HighRiskRefusalInfo,
+        val guidanceSteps: List<String>,
+    ) : RunnerAccessGate
+
+    data class AuthRejected(
+        val reason: String,
+    ) : RunnerAccessGate
+}
+
+object RunnerAccessGateResolver {
+    fun resolve(
+        connectionState: ConnectionState,
+        highRiskGrantStatus: HighRiskGrantStatus,
+        lastHighRiskRefusal: HighRiskRefusalInfo?,
+    ): RunnerAccessGate = when (connectionState) {
+        is ConnectionState.Offline -> RunnerAccessGate.Offline(
+            reason = connectionState.detail?.takeIf { it.isNotBlank() }
+                ?: "PC bridge is offline. Showing cached skills and scripts read-only.",
+            isReadOnly = true,
+        )
+
+        is ConnectionState.Connecting -> RunnerAccessGate.Offline(
+            reason = "Connecting to PQShell bridge.. Showing cached skills and scripts read-only.",
+            isReadOnly = true,
+        )
+
+        ConnectionState.Unpaired -> RunnerAccessGate.Offline(
+            reason = "Pair PQShell over direct TLS in Settings to discover and run skills or scripts.",
+            isReadOnly = true,
+        )
+
+        is ConnectionState.AuthRejected -> RunnerAccessGate.AuthRejected(
+            reason = connectionState.reason.ifBlank {
+                "Device authentication was rejected by PQShell. Re-pair from External Control on your PC."
+            },
+        )
+
+        is ConnectionState.Connected -> {
+            if (highRiskGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
+                val refusal = lastHighRiskRefusal ?: HighRiskRefusalInfo(
+                    verb = RUNNER_VERB_SKILL_RUN,
+                    reason = "high-risk-grant-required",
+                    httpEquivalentCode = 403,
+                    requiredTier = RequiredGrantTier.HIGH_RISK,
+                    requiresPcGrant = true,
+                    userGuidance = "High-Risk Control grant is required in PQShell External Control on your PC.",
+                    canSelfWiden = false,
+                )
+                RunnerAccessGate.MissingHighRiskGrant(
+                    refusal = refusal.copy(canSelfWiden = false),
+                    guidanceSteps = SessionAccessGateResolver.HIGH_RISK_PC_GUIDANCE_STEPS,
+                )
+            } else {
+                RunnerAccessGate.Ready
+            }
+        }
+    }
+}
+
+object AdaptiveRunnerLayoutResolver {
+    fun resolve(widthBucket: WindowWidthBucket): RunnerPaneMode {
+        val shellLayout = AdaptiveShellLayoutResolver.resolve(widthBucket)
+        return if (shellLayout.isTwoPaneProjectsEnabled) {
+            RunnerPaneMode.TWO_PANE
+        } else {
+            RunnerPaneMode.STACKED_LIST
+        }
+    }
+}
+
+data class GroupedRunnerCatalog(
+    val safeSkills: List<SkillOrScriptCatalogItem> = emptyList(),
+    val projectScripts: List<SkillOrScriptCatalogItem> = emptyList(),
+) {
+    val totalCount: Int
+        get() = safeSkills.size + projectScripts.size
+}
+
+data class GuidedRunnerPanelState(
+    val isOpen: Boolean = false,
+    val projectFilterKey: String? = null,
+    val filter: RunnerFilter = RunnerFilter.ALL,
+    val searchQuery: String = "",
+    val isRefreshing: Boolean = false,
+    val catalog: SkillScriptCatalogSnapshot = SkillScriptCatalogSnapshot(),
+    val selectedDraft: RunnerLaunchDraft? = null,
+    val doubleConfirmStep: RunnerDoubleConfirmStep = RunnerDoubleConfirmStep.Idle,
+    val activeRun: ActiveRunnerExecution? = null,
+    val recentRuns: List<ActiveRunnerExecution> = emptyList(),
+    val feedback: RunnerUiFeedback? = null,
+    val highRiskGrantStatus: HighRiskGrantStatus = HighRiskGrantStatus.UNKNOWN,
+    val lastHighRiskRefusal: HighRiskRefusalInfo? = null,
+)

@@ -89,6 +89,8 @@ switch ($Task) {
             throw "Publish reported success but $ExeName was not found in $PublishDir"
         }
         if (Test-SzaFileDoPath -Path $DeployDir) {
+            $legacyExe = Join-Path $DeployDir 'PQShell.exe'
+            $hasLegacy = Test-SzaFileDoPath -Path $legacyExe
             $previous = "$target.old"
             if (Test-SzaFileDoPath -Path $previous) {
                 Remove-SzaFileDoItem -Path $previous -Permanent -IgnoreErrors
@@ -104,6 +106,9 @@ switch ($Task) {
                 catch { throw "$ExeName in $DeployDir is in use and cannot be renamed aside: close the panel and publish again ($($copyError.Exception.Message))" }
                 Copy-SzaFileDoItem -Source $exe.Path -Destination $target -Replace -Permanent
                 Write-Host "$ExeName was running: copied the new build, the old one stays as $ExeName.old. Restart the panel to pick it up." -ForegroundColor Yellow
+            }
+            if ($hasLegacy) {
+                Write-Host "Preserved legacy PQShell.exe side by side in $DeployDir" -ForegroundColor Cyan
             }
         }
     }

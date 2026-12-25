@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Modules;
 using PQShell.Modern.Tables;
+using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Ui.Panels
@@ -22,7 +24,10 @@ namespace PQShell.Modern.Ui.Panels
         private readonly DashboardActionCoordinator _coordinator;
         private readonly CommandLogConsoleHost _consoleHost;
         private readonly PqModuleDescriptor _descriptor;
+        private readonly ITicketWorkbenchOpener? _workbenchOpener;
+        private readonly ICodeChangesNavigator? _codeChangesNavigator;
         private List<PortfolioRepoItem> _lastRepos = new List<PortfolioRepoItem>();
+        private Dictionary<string, string> _lastQueueTopTickets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private PageContent? _tabContent;
         private PageContent? _tearOffContent;
 
@@ -30,12 +35,16 @@ namespace PQShell.Modern.Ui.Panels
             PqModuleDescriptor descriptor,
             PqKitHost host,
             DashboardActionCoordinator coordinator,
-            CommandLogConsoleHost consoleHost)
+            CommandLogConsoleHost consoleHost,
+            ITicketWorkbenchOpener? workbenchOpener = null,
+            ICodeChangesNavigator? codeChangesNavigator = null)
         {
             _descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
             _consoleHost = consoleHost ?? throw new ArgumentNullException(nameof(consoleHost));
+            _workbenchOpener = workbenchOpener;
+            _codeChangesNavigator = codeChangesNavigator;
         }
 
         public string Id => _descriptor.Id;
@@ -51,6 +60,7 @@ namespace PQShell.Modern.Ui.Panels
         public bool SupportsTabHost => _descriptor.SupportsTabHost;
         public bool SupportsTearOffWindow => _descriptor.SupportsTearOffWindow;
         public bool IsViewCreated => _tabContent != null || _tearOffContent != null;
+        public PqTableStateController? TabTableState { get; private set; }
 
         public PageContent GetOrCreateContent(PqModuleHostMode hostMode)
         {
@@ -118,6 +128,11 @@ namespace PQShell.Modern.Ui.Panels
                 },
                 r => r.Key,
                 defaultSortColumn: "order");
+
+            if (string.Equals(contextKey, ModernShellWindow.MainWindowId, StringComparison.Ordinal))
+            {
+                TabTableState = table.State;
+            }
 
             var commands = new[]
             {
@@ -188,6 +203,17 @@ namespace PQShell.Modern.Ui.Panels
                     Submenu = () => DashboardUiHelpers.BuildStopSubmenuCommands("projects.stop", _coordinator, "repo", SelectedRepoKey),
                     Description = "Write STOP-repo__<key> with drain, pass, halt, or kill."
                 },
+                DashboardUiHelpers.CreateOpenSpecCommand<PortfolioRepoItem>(
+                    "projects.open-spec",
+                    _coordinator,
+                    _coordinator.Console,
+                    r => (r.Key, FindTopTicketForRepo(r.Key)),
+                    _workbenchOpener),
+                DashboardUiHelpers.CreateOpenExternalEditorCommand<PortfolioRepoItem>(
+                    "projects.open-external",
+                    _coordinator,
+                    _coordinator.Console,
+                    r => (r.Key, FindTopTicketForRepo(r.Key))),
                 new KitCommand("projects.open-folder", "Open folder", ctx =>
                 {
                     PortfolioRepoItem? repo = SelectedRepo(ctx);
@@ -231,6 +257,42 @@ namespace PQShell.Modern.Ui.Panels
                     SingleSelection = true,
                     Description = "Open this project directory in VS Code."
                 },
+                new KitCommand("projects.code-changes", "Inspect Code Changes", ctx =>
+                {
+                    string? key = SelectedRepoKey(ctx);
+                    if (!string.IsNullOrEmpty(key) && _codeChangesNavigator != null)
+                    {
+                        _coordinator.Steering.SelectProject(key);
+                        _codeChangesNavigator.FocusProject(key);
+                    }
+                    return Task.CompletedTask;
+                })
+                {
+                    Glyph = "pq.changes",
+                    Place = CommandPlace.RowMenu,
+                    NeedsSelection = true,
+                    SingleSelection = true,
+                    Visible = () => _codeChangesNavigator != null,
+                    Description = "Open live working-tree diffs for this repository in Code Changes."
+                },
+                new KitCommand("projects.safety-net", "Inspect Safety-Net", ctx =>
+                {
+                    string? key = SelectedRepoKey(ctx);
+                    if (!string.IsNullOrEmpty(key) && _codeChangesNavigator != null)
+                    {
+                        _coordinator.Steering.SelectProject(key);
+                        _codeChangesNavigator.FocusSafetyNet(key);
+                    }
+                    return Task.CompletedTask;
+                })
+                {
+                    Glyph = "action.snapshot",
+                    Place = CommandPlace.RowMenu,
+                    NeedsSelection = true,
+                    SingleSelection = true,
+                    Visible = () => _codeChangesNavigator != null,
+                    Description = "Open Safety-Net backup health and snapshot timeline for this repository."
+                },
                 new KitCommand("projects.select-steer", "Select for steering", ctx =>
                 {
                     string? key = SelectedRepoKey(ctx);
@@ -255,6 +317,25 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     IReadOnlyList<PortfolioRepoItem> repos = await _coordinator.DataService.GetRepositoriesAsync(ct).ConfigureAwait(false);
                     _lastRepos = repos.ToList();
+                    try
+                    {
+                        PortfolioQueueSnapshot queue = await _coordinator.DataService.GetQueueAsync(ct).ConfigureAwait(false);
+                        var topByRepo = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (PortfolioQueueRow row in queue.Rows.Concat(queue.Held))
+                        {
+                            if (!string.IsNullOrWhiteSpace(row.Repo)
+                                && !string.IsNullOrWhiteSpace(row.Id)
+                                && !topByRepo.ContainsKey(row.Repo))
+                            {
+                                topByRepo[row.Repo] = row.Id;
+                            }
+                        }
+                        _lastQueueTopTickets = topByRepo;
+                    }
+                    catch
+                    {
+                        // Leave top-ticket cache empty if queue snapshot is unavailable.
+                    }
                     return repos;
                 },
                 commands: commands,
@@ -302,28 +383,71 @@ namespace PQShell.Modern.Ui.Panels
                         },
                         new ActionSetting("repo.actions", "Open actions")
                         {
-                            Commands = new[]
-                            {
-                                new KitCommand("repo.detail.folder", "Folder", _ =>
-                                {
-                                    PqShellLauncher.OpenFolder(repo.Path, _coordinator.Console);
-                                    return Task.CompletedTask;
-                                }) { Glyph = "action.open" },
-                                new KitCommand("repo.detail.queue", "Queue", _ =>
-                                {
-                                    PqShellLauncher.OpenFile(_coordinator.DataService.GetProjectTicketQueuePath(repo.Key), _coordinator.Console);
-                                    return Task.CompletedTask;
-                                }) { Glyph = "pq.inbox" },
-                                new KitCommand("repo.detail.vscode", "VS Code", _ =>
-                                {
-                                    PqShellLauncher.OpenInVsCode(repo.Path, _coordinator.Console);
-                                    return Task.CompletedTask;
-                                }) { Glyph = "nav.open-external" }
-                            }
+                            Commands = BuildRepoDetailCommands(repo)
                         }
                     }
                 }
             };
+        }
+
+        private KitCommand[] BuildRepoDetailCommands(PortfolioRepoItem repo)
+        {
+            var commands = new List<KitCommand>();
+            string topTicket = FindTopTicketForRepo(repo.Key);
+            if (!string.IsNullOrEmpty(topTicket) && _workbenchOpener != null)
+            {
+                commands.Add(new KitCommand("repo.detail.open-ticket", "Open ticket", _ =>
+                {
+                    string? path = _coordinator.DataService.FindTicketSpecPath(repo.Key, topTicket);
+                    if (!_workbenchOpener.OpenTicket(repo.Key, topTicket, path))
+                    {
+                        _coordinator.Console.Append($"Could not open {repo.Key}:{topTicket} in Ticket Workbench.", CommandLogTone.Warning);
+                    }
+                    return Task.CompletedTask;
+                }) { Glyph = "pq.workbench" });
+            }
+
+            commands.Add(new KitCommand("repo.detail.folder", "Folder", _ =>
+            {
+                PqShellLauncher.OpenFolder(repo.Path, _coordinator.Console);
+                return Task.CompletedTask;
+            }) { Glyph = "action.open" });
+
+            commands.Add(new KitCommand("repo.detail.queue", "Queue", _ =>
+            {
+                PqShellLauncher.OpenFile(_coordinator.DataService.GetProjectTicketQueuePath(repo.Key), _coordinator.Console);
+                return Task.CompletedTask;
+            }) { Glyph = "pq.inbox" });
+
+            commands.Add(new KitCommand("repo.detail.vscode", "VS Code", _ =>
+            {
+                PqShellLauncher.OpenInVsCode(repo.Path, _coordinator.Console);
+                return Task.CompletedTask;
+            }) { Glyph = "nav.open-external" });
+
+            if (_codeChangesNavigator != null)
+            {
+                commands.Add(new KitCommand("repo.detail.code-changes", "Code Changes", _ =>
+                {
+                    _codeChangesNavigator.FocusProject(repo.Key);
+                    return Task.CompletedTask;
+                }) { Glyph = "pq.changes" });
+
+                commands.Add(new KitCommand("repo.detail.safety-net", "Safety-Net", _ =>
+                {
+                    _codeChangesNavigator.FocusSafetyNet(repo.Key);
+                    return Task.CompletedTask;
+                }) { Glyph = "action.snapshot" });
+            }
+
+            return commands.ToArray();
+        }
+
+        private string FindTopTicketForRepo(string repoKey)
+        {
+            return !string.IsNullOrWhiteSpace(repoKey) && _lastQueueTopTickets.TryGetValue(repoKey, out string? id)
+                ? id
+                : string.Empty;
         }
 
         private static PortfolioRepoItem? SelectedRepo(CommandContext ctx)

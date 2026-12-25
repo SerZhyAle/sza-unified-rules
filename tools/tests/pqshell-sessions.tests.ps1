@@ -1,11 +1,14 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast contract and behavioral checks for PQShell session models, preset store, CLI command builder (CANONR-0971),
     host adapter/registry, cross-runtime state detector, active/recent session registry (CANONR-0975),
-    session preflight / provider fallback service (CANONR-0973), and robot-yield occupancy bridge (CANONR-0978).
+    session preflight / provider fallback service (CANONR-0973), robot-yield occupancy bridge (CANONR-0978),
+    and selective session launch dialog (CANONR-0981),
+    plus Active & Recent Sessions panel, SessionLauncher entry points, and MainForm wiring (CANONR-0983).
 .DESCRIPTION
-    Checks tools/harness/portfolio/gui/src/Sessions/*.vb without running dotnet build (the binary build is the
+    Checks tools/harness/portfolio/gui/src/Sessions/*.vb, FormSessionLaunch.vb, FormSessionsPanel.vb,
+    WindowManager.vb, MainForm.vb, and MainForm.Designer.vb without running dotnet build (the binary build is the
     release gate). Cases:
       1  enums, DTOs, ISessionHostAdapter, SessionVoiceInputHook delegate/registry, strict VB headers, and zero network APIs
       2  exact 6 built-in Ticket presets and 6 built-in Project presets with ConfirmRequired / RobotPass / RequiresCustomPrompt flags
@@ -24,6 +27,12 @@
       15 strict VB, root namespace, zero network/credentials, repos.json yieldToOwner default, FileDoCli writes, and shutdown cleanup in SessionYieldController (CANONR-0978)
       16 in-process occupancy.ps1 unit cases: default backward compatibility, live PID-verified session-hold across runtimes even when yieldToOwner=false, repo-prefix isolation, and dead/recycled/zero/corrupt PID ignoring (CANONR-0978)
       17 in-process occupancy.ps1 opt-out override cases: live session-noyield suppresses matching Claude/AGY transcripts and session-hold markers while dead-PID opt-out and unrelated sessions are preserved (CANONR-0978)
+      18 FormSessionLaunch strict VB, root namespace, zero network/credentials/..., Sizable DPI-safe layout, WorkingArea clamp, named ThemeChanged lifecycle, IsDisposed async guards, and Ticket/Project modes (CANONR-0981)
+      19 FormSessionLaunch runtime/preset selectors, global/per-project custom preset Save/Delete sub-dialog, model/effort override, hidden-until-registered SessionVoiceInputHook, and yieldToOwner-defaulted hold toggle (CANONR-0981)
+      20 FormSessionLaunch live preflight banner actions (Switch/Parallel/Cancel) and ConfirmRequired/one-way confirmation vs one-click routine launch truth table (CANONR-0981)
+      21 FormSessionsPanel strict VB, root namespace, zero network/credentials/..., DPI-safe modeless layout, IManagedWindowLayout, ThemeChanged lifecycle, IsDisposed guards, and WCAG AA state badges (CANONR-0983)
+      22 FormSessionsPanel click-to-focus, pop-out, terminate, one-click Resume, live elapsed timer, filtering, and thread-safe SessionsChanged marshaling (CANONR-0983)
+      23 SessionLauncher (ShowForTicket, ShowForProject, ExecuteLaunch, ResumeRecord) and MainForm/Designer wiring for dgvQueue, ShowRepoActionsMenu, btnSessions, and ProjectWorkspaceHooks (CANONR-0983)
 #>
 [CmdletBinding()]
 param(
@@ -73,6 +82,7 @@ function Remove-VbComments([string]$Source) {
     $lines = $Source -split "`r?`n"
     $out = [Collections.Generic.List[string]]::new($lines.Count)
     foreach ($line in $lines) {
+        if ($line.IndexOf([char]"'") -lt 0) { $out.Add($line); continue }
         $inString = $false
         $codeEnd = $line.Length
         for ($i = 0; $i -lt $line.Length; $i++) {
@@ -1269,6 +1279,341 @@ try {
     finally {
         $env:SZA_PORTFOLIO_ROOT = $origPortfolioRoot
         $env:USERPROFILE = $origUserProfile
+    }
+
+    $launchDialogPath = Join-Path $repoRoot 'tools\harness\portfolio\gui\src\FormSessionLaunch.vb'
+    Assert-That (Test-Path -LiteralPath $launchDialogPath -PathType Leaf) "Missing $launchDialogPath"
+    $launchVb = Get-Content -LiteralPath $launchDialogPath -Raw
+    $launchCode = Remove-VbComments $launchVb
+
+    Run-Case '18. FormSessionLaunch strict VB, lifecycle, DPI/theme guards, async IsDisposed, and Ticket/Project modes (CANONR-0981)' {
+        Assert-That ($launchVb.Contains('Option Explicit On') -and $launchVb.Contains('Option Strict On')) `
+            'FormSessionLaunch.vb must enable Option Explicit On and Option Strict On'
+        Assert-That (-not [regex]::IsMatch($launchCode, '(?m)^\s*Namespace\s+')) `
+            'FormSessionLaunch.vb must live in the PQShell root namespace (no Namespace wrapper)'
+        $netHits = @(Find-NetworkApiHits $launchVb)
+        Assert-That ($netHits.Count -eq 0) "FormSessionLaunch.vb contains forbidden network API(s): $($netHits -join ', ')"
+        Assert-That (-not [regex]::IsMatch($launchCode, 'Public Property\s+(ApiKey|AccessToken|AuthToken|Password|ClientSecret)\b')) `
+            'FormSessionLaunch.vb must not define credential storage properties'
+        Assert-That (-not [regex]::IsMatch($launchCode, '\b(sk-[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,})\b')) `
+            'FormSessionLaunch.vb must not contain hardcoded credential literals'
+        Assert-That ($launchVb -notmatch '\.\.\.') 'FormSessionLaunch.vb must not contain three-dot ellipses (...)'
+        Assert-That (-not $launchCode.Contains('FormBorderStyle.FixedDialog')) 'FormSessionLaunch.vb must not use FormBorderStyle.FixedDialog'
+        Assert-That ($launchCode -notmatch '\.Location\s*=\s*New Point\(') 'FormSessionLaunch.vb must use fluid layout, not fixed pixel Locations'
+
+        Assert-That ($launchCode.Contains('FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $launchCode.Contains('MinimumSize = New Size(') -and
+                     $launchCode.Contains('UiState.ClampDialogToWorkingArea(Me)') -and
+                     $launchCode.Contains('Public Shared Function CreateForTicket(') -and
+                     $launchCode.Contains('Public Shared Function CreateForProject(') -and
+                     $launchCode.Contains('SessionScopeKind.Ticket') -and
+                     $launchCode.Contains('SessionScopeKind.Project') -and
+                     $launchCode.Contains('Public Event SessionLaunchRequested As EventHandler(Of SessionLaunchRequest)')) `
+            'FormSessionLaunch.vb missing Sizable/MinimumSize/ClampDialogToWorkingArea or Ticket/Project entry points'
+
+        $mInit = [regex]::Match($launchVb, 'Private Sub InitializeComponent\(\)[\s\S]*?End Sub')
+        Assert-That $mInit.Success 'FormSessionLaunch.vb missing InitializeComponent'
+        $initBody = $mInit.Value
+        $idxSusp = $initBody.IndexOf('SuspendLayout()', [StringComparison]::Ordinal)
+        $idxScale = $initBody.IndexOf('AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($idxSusp -ge 0 -and $idxScale -gt $idxSusp -and
+                     $initBody.Contains('ResumeLayout(False)') -and $initBody.Contains('PerformLayout()')) `
+            'FormSessionLaunch.vb must call SuspendLayout() before AutoScaleMode and finish with ResumeLayout(False) + PerformLayout()'
+
+        Assert-That ($launchVb -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') `
+            'FormSessionLaunch.vb must not subscribe an anonymous lambda to ThemeService.ThemeChanged'
+        $adds = ([regex]::Matches($launchVb, 'AddHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+        $rems = ([regex]::Matches($launchVb, 'RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+        Assert-That ($adds -eq 1 -and $rems -eq 1) "FormSessionLaunch.vb must have 1 AddHandler and 1 RemoveHandler for ThemeChanged (found add=$adds remove=$rems)"
+        Assert-That ($launchVb -match 'Protected Overrides Sub OnFormClosed[\s\S]*?RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged[\s\S]*?End Sub') `
+            'FormSessionLaunch.vb must remove ThemeChanged handler inside OnFormClosed'
+
+        $launchLines = Get-Content -LiteralPath $launchDialogPath
+        $awaitCount = 0
+        for ($i = 0; $i -lt $launchLines.Count; $i++) {
+            if ($launchLines[$i] -match '\bAwait\s+') {
+                $awaitCount++
+                $window = ($launchLines[$i..([Math]::Min($launchLines.Count - 1, $i + 6))] -join "`n")
+                Assert-That ($window -match 'IsDisposed') "FormSessionLaunch.vb:$($i + 1) Await is not guarded by IsDisposed within 6 lines"
+            }
+        }
+        Assert-That ($awaitCount -ge 2) "Expected at least 2 Await expressions in FormSessionLaunch.vb (preflight + voice hook), found $awaitCount"
+    }
+
+    Run-Case '19. FormSessionLaunch runtime/preset selectors, custom presets, voice hook hiding, and yield toggle (CANONR-0981)' {
+        foreach ($token in @(
+            'SessionRuntimeMetadata.GetDisplayName(',
+            'SessionPresetStore.GetPresets(',
+            'SessionPresetStore.SaveCustomPreset(',
+            'SessionPresetStore.DeleteCustomPreset(',
+            'Public Shared Function CanDeletePreset(',
+            'SessionPresetStore.IsBuiltInId(',
+            'txtModel',
+            'cmbEffort',
+            'txtPrompt',
+            'Public Shared Function ShouldShowVoiceButton()',
+            'Return SessionVoiceInputRegistry.IsRegistered',
+            '.Visible = ShouldShowVoiceButton()',
+            'SessionVoiceInputRegistry.GetHandler()',
+            'Await hook.Invoke(Me, txtPrompt.Text)',
+            '"Hold robots on this project while this session runs"',
+            'Public Shared Function ResolveInitialHoldRobots(',
+            'Return SessionYieldController.GetDefaultYieldToOwner(portfolioRoot)',
+            'ResultHoldRobots',
+            'ResultExplicitYieldChoice',
+            'ResultRequest',
+            'ResultPreset',
+            'ResultCommand',
+            'ResultPreflight',
+            'ResultPreflightAction'
+        )) {
+            Assert-That ($launchCode.Contains($token)) "FormSessionLaunch.vb missing contract token: $token"
+        }
+
+        $mSaveDlg = [regex]::Match($launchVb, 'Private Function PromptSaveCustomPreset\([\s\S]*?\r?\n    End Function')
+        Assert-That $mSaveDlg.Success 'FormSessionLaunch.vb missing PromptSaveCustomPreset'
+        $sdBody = $mSaveDlg.Value
+        $sdSusp = $sdBody.IndexOf('dlg.SuspendLayout()', [StringComparison]::Ordinal)
+        $sdScale = $sdBody.IndexOf('dlg.AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($sdSusp -ge 0 -and $sdScale -gt $sdSusp -and
+                     $sdBody.Contains('dlg.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $sdBody.Contains('dlg.MaximizeBox = True') -and
+                     $sdBody.Contains('dlg.MinimizeBox = True') -and
+                     $sdBody.Contains('dlg.ResumeLayout(False)') -and
+                     $sdBody.Contains('dlg.PerformLayout()') -and
+                     $sdBody.Contains('UiState.ClampDialogToWorkingArea(dlg)') -and
+                     $sdBody.Contains('ThemeService.ApplyTheme(dlg)') -and
+                     $sdBody.Contains('dlg.AcceptButton =') -and
+                     $sdBody.Contains('dlg.CancelButton =') -and
+                     $sdBody.Contains('rdoGlobal') -and
+                     $sdBody.Contains('rdoProject') -and
+                     $sdBody.Contains('chkPresetConfirmRequired')) `
+            'PromptSaveCustomPreset must be resizable, DPI-safe, clamped, themed, and support Global/Project scope + ConfirmRequired'
+    }
+
+    Run-Case '20. FormSessionLaunch preflight banner actions and ConfirmRequired vs one-click launch truth table (CANONR-0981)' {
+        foreach ($token in @(
+            'Await SessionPreflightService.EvaluateAsync(',
+            'pnlPreflightBanner',
+            'btnSwitchProvider',
+            'btnProceedParallel',
+            'btnBannerCancel',
+            'report.SuggestedRuntime.HasValue',
+            'report.HasConflict AndAlso report.AllowsParallelProceed AndAlso Not report.HasBlockingIssues',
+            'pnlOneWayConfirm',
+            'chkConfirmOneWay',
+            'Public Shared Function ShouldRequireConfirmation(',
+            'SessionPreflightService.RequiresOneWayConfirmation(request, preset)',
+            'Public Shared Function CanLaunchWithReport(',
+            'If report Is Nothing Then Return False',
+            'If report.HasBlockingIssues Then Return False',
+            'If report.HasConflict AndAlso (Not report.AllowsParallelProceed OrElse Not parallelAccepted) Then Return False',
+            'If report.RequiresOneWayConfirmation AndAlso Not oneWayConfirmed Then Return False',
+            'SessionPreflightActionKind.ConfirmOneWay',
+            'SessionPreflightActionKind.ProceedInParallel',
+            'SessionPreflightActionKind.LaunchNow',
+            'SessionPreflightActionKind.Cancel',
+            'SessionCommandBuilder.BuildLaunch(req, preset)'
+        )) {
+            Assert-That ($launchCode.Contains($token)) "FormSessionLaunch.vb missing preflight/confirmation token: $token"
+        }
+
+        function Test-CanLaunchOracle {
+            param(
+                [bool]$HasReport = $true,
+                [bool]$Blocking = $false,
+                [bool]$Conflict = $false,
+                [bool]$AllowsParallel = $false,
+                [bool]$RequiresConfirm = $false,
+                [bool]$OneWayConfirmed = $false,
+                [bool]$ParallelAccepted = $false
+            )
+            if (-not $HasReport) { return $false }
+            if ($Blocking) { return $false }
+            if ($Conflict -and (-not $AllowsParallel -or -not $ParallelAccepted)) { return $false }
+            if ($RequiresConfirm -and -not $OneWayConfirmed) { return $false }
+            return $true
+        }
+
+        Assert-That (-not (Test-CanLaunchOracle -HasReport $false)) 'Null preflight report must block launch'
+        Assert-That (Test-CanLaunchOracle) 'Routine clean preset must allow one-click launch'
+        Assert-That (-not (Test-CanLaunchOracle -Blocking $true)) 'Missing CLI / blocking issue must block launch'
+        Assert-That (-not (Test-CanLaunchOracle -Conflict $true -AllowsParallel $false -ParallelAccepted $true)) 'Disallowed same-ticket conflict must block parallel launch'
+        Assert-That (-not (Test-CanLaunchOracle -Conflict $true -AllowsParallel $true -ParallelAccepted $false)) 'Allowed conflict without explicit parallel click must hold launch'
+        Assert-That (Test-CanLaunchOracle -Conflict $true -AllowsParallel $true -ParallelAccepted $true) 'Allowed conflict with explicit parallel action must proceed'
+        Assert-That (-not (Test-CanLaunchOracle -RequiresConfirm $true -OneWayConfirmed $false)) 'ConfirmRequired preset must block launch until confirmed'
+        Assert-That (Test-CanLaunchOracle -RequiresConfirm $true -OneWayConfirmed $true) 'ConfirmRequired preset must allow launch once confirmed'
+        Assert-That (-not (Test-CanLaunchOracle -RequiresConfirm $true -OneWayConfirmed $true -Blocking $true)) 'Confirming one-way must never bypass blocking CLI errors'
+    }
+
+    $sessionsPanelPath = Join-Path $repoRoot 'tools\harness\portfolio\gui\src\FormSessionsPanel.vb'
+    $windowManagerPath = Join-Path $repoRoot 'tools\harness\portfolio\gui\src\WindowManager.vb'
+    $mainFormPath = Join-Path $repoRoot 'tools\harness\portfolio\gui\src\MainForm.vb'
+    $mainDesignerPath = Join-Path $repoRoot 'tools\harness\portfolio\gui\src\MainForm.Designer.vb'
+    Assert-That (Test-Path -LiteralPath $sessionsPanelPath -PathType Leaf) "Missing $sessionsPanelPath"
+    $panelLines = Get-Content -LiteralPath $sessionsPanelPath
+    $panelVb = [string]::Join("`n", $panelLines)
+    $panelCode = Remove-VbComments $panelVb
+    $wmVb = Get-Content -LiteralPath $windowManagerPath -Raw
+    $mfVb = Get-Content -LiteralPath $mainFormPath -Raw
+    $mdVb = Get-Content -LiteralPath $mainDesignerPath -Raw
+
+    function Get-TestLuminance([int]$R, [int]$G, [int]$B) {
+        $lin = foreach ($c in @($R, $G, $B)) {
+            $s = $c / 255.0
+            if ($s -le 0.03928) { $s / 12.92 } else { [Math]::Pow((($s + 0.055) / 1.055), 2.4) }
+        }
+        return (0.2126 * $lin[0] + 0.7152 * $lin[1] + 0.0722 * $lin[2])
+    }
+
+    Run-Case '21. FormSessionsPanel strict VB, DPI-safe modeless layout, lifecycle, IsDisposed guards, and WCAG AA badges (CANONR-0983)' {
+        Assert-That ($panelLines.Count -lt 1500) "FormSessionsPanel.vb must stay under 1500 lines (got $($panelLines.Count))"
+        Assert-That ($panelVb.Contains('Option Explicit On') -and $panelVb.Contains('Option Strict On')) `
+            'FormSessionsPanel.vb must enable Option Explicit On and Option Strict On'
+        Assert-That (-not [regex]::IsMatch($panelCode, '(?m)^\s*Namespace\s+')) `
+            'FormSessionsPanel.vb must live in the PQShell root namespace (no Namespace wrapper)'
+        $netHits = @(Find-NetworkApiHits $panelVb)
+        Assert-That ($netHits.Count -eq 0) "FormSessionsPanel.vb contains forbidden network API(s): $($netHits -join ', ')"
+        Assert-That (-not [regex]::IsMatch($panelCode, 'Public Property\s+(ApiKey|AccessToken|AuthToken|Password|ClientSecret)\b')) `
+            'FormSessionsPanel.vb must not define credential storage properties'
+        Assert-That (-not [regex]::IsMatch($panelCode, '\b(sk-[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,})\b')) `
+            'FormSessionsPanel.vb must not contain hardcoded credential literals'
+        Assert-That ($panelVb -notmatch '\.\.\.') 'FormSessionsPanel.vb must not contain three-dot ellipses (...)'
+        Assert-That (-not $panelCode.Contains('FormBorderStyle.FixedDialog')) 'FormSessionsPanel.vb must not use FormBorderStyle.FixedDialog'
+        Assert-That ($panelCode -notmatch '\.Location\s*=\s*New Point\(') 'FormSessionsPanel.vb must use fluid layout, not fixed pixel Locations'
+
+        Assert-That ($panelCode.Contains('Implements IManagedWindowLayout') -and
+                     $panelCode.Contains('FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $panelCode.Contains('MaximizeBox = True') -and
+                     $panelCode.Contains('MinimizeBox = True') -and
+                     $panelCode.Contains('MinimumSize = New Size(') -and
+                     $panelCode.Contains('WindowManager.TryRestoreWindowLayout(Me, WindowManager.KindSessions)') -and
+                     $panelCode.Contains('UiState.ApplyWindowBoundsSafely(Me, Nothing)')) `
+            'FormSessionsPanel.vb must be modeless, resizable, layout-persisted, and WorkingArea-clamped'
+
+        $mInit = [regex]::Match($panelVb, 'Private Sub InitializeComponent\(\)[\s\S]*?End Sub')
+        Assert-That $mInit.Success 'FormSessionsPanel.vb missing InitializeComponent'
+        $initBody = $mInit.Value
+        $idxSusp = $initBody.IndexOf('SuspendLayout()', [StringComparison]::Ordinal)
+        $idxScale = $initBody.IndexOf('AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($idxSusp -ge 0 -and $idxScale -gt $idxSusp -and
+                     $initBody.Contains('ResumeLayout(False)') -and $initBody.Contains('PerformLayout()')) `
+            'FormSessionsPanel.vb must call SuspendLayout() before AutoScaleMode and finish with ResumeLayout(False) + PerformLayout()'
+
+        Assert-That ($panelVb -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') `
+            'FormSessionsPanel.vb must not subscribe an anonymous lambda to ThemeService.ThemeChanged'
+        $adds = ([regex]::Matches($panelVb, 'AddHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+        $rems = ([regex]::Matches($panelVb, 'RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+        Assert-That ($adds -eq 1 -and $rems -eq 1) "FormSessionsPanel.vb must have 1 AddHandler and 1 RemoveHandler for ThemeChanged (found add=$adds remove=$rems)"
+        Assert-That ($panelVb -match 'Protected Overrides Sub OnFormClosed[\s\S]*?RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged[\s\S]*?End Sub') `
+            'FormSessionsPanel.vb must remove ThemeChanged handler inside OnFormClosed'
+
+        $awaitCount = 0
+        for ($i = 0; $i -lt $panelLines.Count; $i++) {
+            if ($panelLines[$i] -match '\bAwait\s+') {
+                $awaitCount++
+                $window = ($panelLines[$i..([Math]::Min($panelLines.Count - 1, $i + 6))] -join "`n")
+                Assert-That ($window -match 'IsDisposed') "FormSessionsPanel.vb:$($i + 1) Await is not guarded by IsDisposed within 6 lines"
+            }
+        }
+        Assert-That ($awaitCount -ge 1) "Expected at least 1 Await expression in FormSessionsPanel.vb, found $awaitCount"
+
+        # State badge labels and WCAG AA >= 4.5:1 contrast across Light and Dark
+        foreach ($badgeText in @('"Launching"', '"Running"', '"Waiting for input"', '"Finished"', '"Failed"')) {
+            Assert-That ($panelCode.Contains("Return $badgeText")) "FormSessionsPanel.vb missing state badge label $badgeText"
+        }
+        $mColors = [regex]::Match($panelVb, 'Public Shared Function GetStateBadgeColors[\s\S]*?End Function')
+        Assert-That $mColors.Success 'FormSessionsPanel.vb missing GetStateBadgeColors'
+        $pairRx = [regex]'Return \(Color\.FromArgb\((\d+),\s*(\d+),\s*(\d+)\),\s*Color\.FromArgb\((\d+),\s*(\d+),\s*(\d+)\)\)'
+        $pairs = $pairRx.Matches($mColors.Value)
+        Assert-That ($pairs.Count -ge 10) "Expected >= 10 state badge color pairs (5 states x Light/Dark), found $($pairs.Count)"
+        foreach ($pm in $pairs) {
+            $lBack = Get-TestLuminance ([int]$pm.Groups[1].Value) ([int]$pm.Groups[2].Value) ([int]$pm.Groups[3].Value)
+            $lFore = Get-TestLuminance ([int]$pm.Groups[4].Value) ([int]$pm.Groups[5].Value) ([int]$pm.Groups[6].Value)
+            $ratio = ([Math]::Max($lBack, $lFore) + 0.05) / ([Math]::Min($lBack, $lFore) + 0.05)
+            Assert-That ($ratio -ge 4.5) ("Badge contrast below WCAG AA 4.5:1: {0:N2}:1" -f $ratio)
+        }
+    }
+
+    Run-Case '22. FormSessionsPanel focus, pop-out, terminate, one-click Resume, elapsed timer, and thread-safe updates (CANONR-0983)' {
+        foreach ($token in @(
+            'colActState', 'colActProject', 'colActTicket', 'colActRuntime', 'colActPreset', 'colActElapsed', 'colActHost', 'colActPopOut',
+            'colRecState', 'colRecProject', 'colRecTicket', 'colRecRuntime', 'colRecPreset', 'colRecElapsed', 'colRecEnded', 'colRecResume',
+            'SessionRegistry.FormatElapsed(',
+            '_tmrElapsed = New Timer With {.Interval = 1000',
+            '_tmrPoll = New Timer With {.Interval = 4000',
+            '_registry.RefreshStates(',
+            '_registry.FocusSession(rec)',
+            '_registry.PopOutSession(rec.SessionId)',
+            '_registry.TerminateSession(rec.SessionId)',
+            'SessionLauncher.ResumeRecord(',
+            'AddHandler dgvActive.CellClick, AddressOf DgvActive_CellClick',
+            'AddHandler dgvRecent.CellClick, AddressOf DgvRecent_CellClick',
+            'AddHandler dgvRecent.CellDoubleClick, AddressOf DgvRecent_CellDoubleClick',
+            'AddHandler _registry.SessionsChanged, AddressOf OnRegistrySessionsChanged',
+            'RemoveHandler _registry.SessionsChanged, AddressOf OnRegistrySessionsChanged',
+            'If InvokeRequired Then',
+            'BeginInvoke(',
+            'If Not IsDisposed Then RenderSessions()',
+            'MatchesFilter(',
+            'FormatHostLabel(',
+            'FormatTicketLabel('
+        )) {
+            Assert-That ($panelCode.Contains($token)) "FormSessionsPanel.vb missing interaction/lifecycle token: $token"
+        }
+    }
+
+    Run-Case '23. SessionLauncher entry points and MainForm/Designer/WindowManager wiring (CANONR-0983)' {
+        foreach ($token in @(
+            'Public Class SessionLauncherResult',
+            'Public NotInheritable Class SessionLauncher',
+            'Public Shared Event SessionLaunched As EventHandler(Of SessionLauncherResult)',
+            'Public Shared Function ShowForTicket(',
+            'Public Shared Function ShowForProject(',
+            'Public Shared Function ExecuteLaunch(',
+            'Public Shared Function ResumeRecord(',
+            'New FormSessionLaunch(',
+            'SessionScopeKind.Ticket',
+            'SessionScopeKind.Project',
+            'yc.AttachRegistry(reg)',
+            'reg.LaunchSession(request, preset, hostOverride)',
+            'yc.ApplySessionYield(launched.Record, effectiveHold, explicitYieldChoice)',
+            'reg.ResumeSession(record.SessionId, followUpPrompt, preferExternal, hostOverride)'
+        )) {
+            Assert-That ($panelCode.Contains($token)) "SessionLauncher missing contract token: $token"
+        }
+
+        Assert-That ($wmVb.Contains('Public Const KindSessions As String = "sessions"')) 'WindowManager.vb missing KindSessions'
+        Assert-That ($mdVb.Contains('Friend btnSessions As Button') -and
+                     $mdVb.Contains('Me.btnSessions.Text = "💬 S&essions"') -and
+                     $mdVb.Contains('Me.btnSessions')) 'MainForm.Designer.vb missing btnSessions'
+
+        foreach ($token in @(
+            '_windowManager.RegisterFactory(WindowManager.KindSessions,',
+            'AddHandler btnSessions.Click, AddressOf BtnSessions_Click',
+            'AddHandler dgvQueue.CellMouseUp, AddressOf DgvQueue_CellMouseUp',
+            'ProjectWorkspaceHooks.SelectiveSessionHandler = AddressOf OnProjectWorkspaceSelectiveSession',
+            'SessionYieldController.DefaultInstance.AttachRegistry(SessionRegistry.DefaultInstance)',
+            'SessionYieldController.DefaultInstance.DetachRegistry(SessionRegistry.DefaultInstance)',
+            'Friend Function OpenSessionsPanel() As FormSessionsPanel',
+            'Private Sub StartTicketSession(',
+            'Private Sub StartProjectSession(',
+            'New ToolStripMenuItem("Start Session..")',
+            'New ToolStripMenuItem("New Project Session..")',
+            'SessionLauncher.ShowForTicket(',
+            'SessionLauncher.ShowForProject('
+        )) {
+            Assert-That ($mfVb.Contains($token)) "MainForm.vb missing wiring token: $token"
+        }
+
+        # Existing repo context menu items must remain intact alongside New Project Session..
+        $mRepoMenu = [regex]::Match($mfVb, 'Private Sub ShowRepoActionsMenu[\s\S]*?End Sub')
+        Assert-That $mRepoMenu.Success 'MainForm.vb missing ShowRepoActionsMenu'
+        Assert-That ($mRepoMenu.Value.Contains('New ToolStripMenuItem("Open Project Workspace")') -and
+                     $mRepoMenu.Value.Contains('New ToolStripMenuItem("New Project Session..")') -and
+                     $mRepoMenu.Value.Contains('New ToolStripMenuItem("Answer questions in terminal (Quiz)")') -and
+                     $mRepoMenu.Value.Contains('New ToolStripMenuItem("Start continuous worker here..")')) `
+            'ShowRepoActionsMenu must preserve existing actions and add New Project Session..'
     }
 }
 finally {

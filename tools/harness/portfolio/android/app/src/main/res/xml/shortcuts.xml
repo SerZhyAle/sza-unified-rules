@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_voice_mic"
+        android:shortcutId="dictate_task"
+        android:shortcutLongLabel="@string/shortcut_dictate_task_long"
+        android:shortcutShortLabel="@string/shortcut_dictate_task_short">
+        <intent
+            android:action="com.sza.pqcontrol.action.QUICK_VOICE_CAPTURE"
+            android:targetClass="com.sza.pqcontrol.MainActivity"
+            android:targetPackage="com.sza.pqcontrol">
+            <extra
+                android:name="pq_voice_entry_source"
+                android:value="shortcut" />
+            <extra
+                android:name="pq_voice_auto_start"
+                android:value="true" />
+            <extra
+                android:name="pq_voice_instant_send"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -331,6 +331,7 @@ namespace PQShell.Modern.Terminal
         private readonly Func<ScreenRect>? _deckDropBoundsProvider;
         private readonly Action<string>? _onClosedWithoutRedock;
         private readonly Func<double, IReadOnlyList<ScreenRect>> _monitorWorkAreaProvider;
+        private readonly Action<string, bool>? _onFocusChanged;
         private KitWindow? _window;
         private bool _closingForRedock;
         private bool _redockTriggered;
@@ -345,7 +346,8 @@ namespace PQShell.Modern.Terminal
             Action<string, int?> onRedockRequested,
             Func<ScreenRect>? deckDropBoundsProvider = null,
             Action<string>? onClosedWithoutRedock = null,
-            Func<double, IReadOnlyList<ScreenRect>>? monitorWorkAreaProvider = null)
+            Func<double, IReadOnlyList<ScreenRect>>? monitorWorkAreaProvider = null,
+            Action<string, bool>? onFocusChanged = null)
         {
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _palette = palette ?? throw new ArgumentNullException(nameof(palette));
@@ -356,6 +358,7 @@ namespace PQShell.Modern.Terminal
             _deckDropBoundsProvider = deckDropBoundsProvider;
             _onClosedWithoutRedock = onClosedWithoutRedock;
             _monitorWorkAreaProvider = monitorWorkAreaProvider ?? GetVisibleMonitorWorkAreas;
+            _onFocusChanged = onFocusChanged;
         }
 
         public FloatingWindowState State => _state;
@@ -441,10 +444,10 @@ namespace PQShell.Modern.Terminal
             {
                 Kind = WindowKind.SinglePage,
                 Modal = false,
-                DefaultWidth = _state.Bounds.IsValid ? _state.Bounds.Width : FloatingWindowBoundsClamper.DefaultWidth,
-                DefaultHeight = _state.Bounds.IsValid ? _state.Bounds.Height : FloatingWindowBoundsClamper.DefaultHeight,
-                MinWidth = FloatingWindowBoundsClamper.MinWidth,
-                MinHeight = FloatingWindowBoundsClamper.MinHeight,
+                DefaultWidth = (int)Math.Round(_state.Bounds.IsValid ? _state.Bounds.Width : FloatingWindowBoundsClamper.DefaultWidth),
+                DefaultHeight = (int)Math.Round(_state.Bounds.IsValid ? _state.Bounds.Height : FloatingWindowBoundsClamper.DefaultHeight),
+                MinWidth = (int)Math.Round(FloatingWindowBoundsClamper.MinWidth),
+                MinHeight = (int)Math.Round(FloatingWindowBoundsClamper.MinHeight),
                 PlacementKey = $"terminal-float-{_state.SessionId}",
                 ContextKey = _state.WindowId,
                 HelpSurface = "module.terminal-deck",
@@ -484,7 +487,10 @@ namespace PQShell.Modern.Terminal
 
             win.LocationChanged += OnWindowLocationChanged;
             win.SizeChanged += OnWindowSizeChanged;
+            win.Activated += OnWindowActivated;
+            win.Deactivated += OnWindowDeactivated;
             win.Closed += OnWindowClosed;
+            _onFocusChanged?.Invoke(_state.SessionId, true);
             return win;
         }
 
@@ -616,6 +622,16 @@ namespace PQShell.Modern.Terminal
             }
         }
 
+        private void OnWindowActivated(object? sender, EventArgs e)
+        {
+            _onFocusChanged?.Invoke(_state.SessionId, true);
+        }
+
+        private void OnWindowDeactivated(object? sender, EventArgs e)
+        {
+            _onFocusChanged?.Invoke(_state.SessionId, false);
+        }
+
         private void OnWindowClosed(object? sender, EventArgs e)
         {
             bool wasRedock = _closingForRedock;
@@ -623,10 +639,13 @@ namespace PQShell.Modern.Terminal
             {
                 _window.LocationChanged -= OnWindowLocationChanged;
                 _window.SizeChanged -= OnWindowSizeChanged;
+                _window.Activated -= OnWindowActivated;
+                _window.Deactivated -= OnWindowDeactivated;
                 _window.Closed -= OnWindowClosed;
                 _window = null;
             }
             _state.IsOpen = false;
+            _onFocusChanged?.Invoke(_state.SessionId, false);
             if (!wasRedock && !_disposed)
             {
                 _onClosedWithoutRedock?.Invoke(_state.SessionId);
@@ -644,9 +663,12 @@ namespace PQShell.Modern.Terminal
 
             win.LocationChanged -= OnWindowLocationChanged;
             win.SizeChanged -= OnWindowSizeChanged;
+            win.Activated -= OnWindowActivated;
+            win.Deactivated -= OnWindowDeactivated;
             win.Closed -= OnWindowClosed;
             _window = null;
             _state.IsOpen = false;
+            _onFocusChanged?.Invoke(_state.SessionId, false);
             try
             {
                 win.Close();

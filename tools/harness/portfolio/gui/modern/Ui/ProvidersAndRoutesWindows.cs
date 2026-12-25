@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -306,7 +307,27 @@ namespace PQShell.Modern.Ui
                 PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "agents", "-Json" }, ct).ConfigureAwait(false);
                 if (!res.Success)
                 {
-                    SetStatus(res.Message, Tone.Danger);
+                    if ((res.Message ?? string.Empty).IndexOf("script not found", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        IReadOnlyList<PortfolioProviderItem> localProviders = await _dataService.GetProvidersAsync(ct).ConfigureAwait(false);
+                        int pos = 0;
+                        var fallbackPayload = localProviders.Select(p => new
+                        {
+                            id = p.Agent,
+                            label = string.IsNullOrWhiteSpace(p.ProviderLabel) ? p.Agent : p.ProviderLabel,
+                            cliFound = false,
+                            cliNote = "Live CLI status unavailable (pq.ps1 not found on this host).",
+                            position = ++pos,
+                            held = p.Held,
+                            holdKind = p.HoldKind ?? string.Empty,
+                            holdUntil = p.HoldUntil?.ToString("O") ?? string.Empty
+                        }).ToArray();
+                        _controller.LoadFromAgentsJson(JsonSerializer.Serialize(fallbackPayload));
+                        _loaded = true;
+                        SetStatus("Showing local registry providers (pq.ps1 not found on this host).", Tone.Warning);
+                        return _controller.Items.ToArray();
+                    }
+                    SetStatus(res.Message ?? "Could not read providers.", Tone.Danger);
                     throw new InvalidOperationException(string.IsNullOrWhiteSpace(res.Message) ? "Could not read providers." : res.Message);
                 }
                 _controller.LoadFromAgentsJson(res.Output);

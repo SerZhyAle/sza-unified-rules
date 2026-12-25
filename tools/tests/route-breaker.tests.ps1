@@ -81,6 +81,18 @@ try {
         Assert-Eq (Invoke-PqBreakerReplay -Rows (New-Rows @('ok', 'ok', 'no-progress', 'no-progress') $t0) -Settings $c).trips.Count 1 'window 4'
     }
 
+    Test-Case '5b reversed input replays in time order' {
+        $c = Get-PqBreakerSettings ([pscustomobject]@{ routeBreaker = [pscustomobject]@{ window = 4; noProgressShare = 0.5; selfYieldShare = 0.5; holdHours = 1.0 } })
+        $row = { param($o, $at) [pscustomobject]@{ agent = 'codex'; model = 'luna'; outcome = $o; seconds = 30; minutes = 0.5; finishedAt = $at.ToString('yyyy-MM-ddTHH:mm:ss') } }
+        $rows = @(
+            (& $row 'ok' $t0.AddHours(2)), (& $row 'ok' $t0.AddMinutes(40)), (& $row 'no-progress' $t0.AddMinutes(10)),
+            (& $row 'no-progress' $t0.AddMinutes(9)), (& $row 'ok' $t0.AddMinutes(8)), (& $row 'ok' $t0.AddMinutes(7)))
+        $r = Invoke-PqBreakerReplay -Rows $rows -Settings $c
+        Assert-Eq $r.trips.Count 1 'trips'
+        Assert-Eq $r.trips[0].at $t0.AddMinutes(10) 'tripped at the chronological 10:10 row'
+        Assert-Eq $r.held 1 'the 12:00 row is held'
+    }
+
     $codex = [pscustomobject]@{ name = 'codex'; command = 'codex'; model = 'terra'; maxParallel = 2; routes = @([pscustomobject]@{ max = 100; model = 'luna' }) }
     $zai = [pscustomobject]@{ name = 'zai'; command = 'claude'; model = 'glm'; maxParallel = 2 }
     $reg = [pscustomobject]@{ agents = @($codex, $zai); agentOrder = @('codex', 'zai') }

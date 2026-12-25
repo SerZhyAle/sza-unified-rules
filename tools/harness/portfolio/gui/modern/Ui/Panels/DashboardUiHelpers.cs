@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using PQShell.Modern.Dashboard;
+using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Ui.Panels
@@ -99,9 +100,54 @@ namespace PQShell.Modern.Ui.Panels
             string id,
             DashboardActionCoordinator coordinator,
             CommandLogConsoleController console,
+            Func<TRow, (string Repo, string Ticket)> selector,
+            ITicketWorkbenchOpener? workbenchOpener = null)
+        {
+            return new KitCommand(id, "Open ticket", ctx =>
+            {
+                if (ctx.SelectedRows.Count == 0 || ctx.SelectedRows[0] is not TRow row)
+                {
+                    return Task.CompletedTask;
+                }
+                (string repo, string ticket) = selector(row);
+                if (string.IsNullOrWhiteSpace(repo) || string.IsNullOrWhiteSpace(ticket))
+                {
+                    console.Append("This row names no ticket - nothing to open.", CommandLogTone.Info);
+                    return Task.CompletedTask;
+                }
+                string? path = coordinator.DataService.FindTicketSpecPath(repo, ticket);
+                if (workbenchOpener != null)
+                {
+                    if (!workbenchOpener.OpenTicket(repo, ticket, path))
+                    {
+                        console.Append($"Could not open {repo}:{ticket} in Ticket Workbench.", CommandLogTone.Warning);
+                    }
+                    return Task.CompletedTask;
+                }
+                if (string.IsNullOrEmpty(path))
+                {
+                    console.Append($"No spec file found for {repo}:{ticket}.", CommandLogTone.Warning);
+                    return Task.CompletedTask;
+                }
+                PqShellLauncher.OpenFile(path, console);
+                return Task.CompletedTask;
+            })
+            {
+                Glyph = "action.open",
+                Place = CommandPlace.RowMenu,
+                NeedsSelection = true,
+                SingleSelection = true,
+                Description = "Open the ticket inside the Ticket Workbench."
+            };
+        }
+
+        public static KitCommand CreateOpenExternalEditorCommand<TRow>(
+            string id,
+            DashboardActionCoordinator coordinator,
+            CommandLogConsoleController console,
             Func<TRow, (string Repo, string Ticket)> selector)
         {
-            return new KitCommand(id, "Open spec", ctx =>
+            return new KitCommand(id, "Open in external editor", ctx =>
             {
                 if (ctx.SelectedRows.Count == 0 || ctx.SelectedRows[0] is not TRow row)
                 {
@@ -123,11 +169,11 @@ namespace PQShell.Modern.Ui.Panels
                 return Task.CompletedTask;
             })
             {
-                Glyph = "action.open",
+                Glyph = "nav.open-external",
                 Place = CommandPlace.RowMenu,
                 NeedsSelection = true,
                 SingleSelection = true,
-                Description = "Open the ticket specification file in the default editor."
+                Description = "Open the raw specification file in the default external editor."
             };
         }
     }

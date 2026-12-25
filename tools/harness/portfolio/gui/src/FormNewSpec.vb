@@ -43,6 +43,8 @@ Public Class FormNewSpec
     Private btnViewError As Button
     Private btnCopyError As Button
     Private lstAttachments As ListBox
+    Private btnDictate As Button
+    Private btnPlayAudio As Button
     Private btnAddFile As Button
     Private btnPasteImage As Button
     Private btnRemoveAttachment As Button
@@ -54,6 +56,10 @@ Public Class FormNewSpec
     Private _defaultProjectMatched As Boolean = False
     Private _pinTickedByType As Boolean = False
     Private _capturing As Boolean = False
+    Private _dictating As Boolean = False
+    Private _lastVoiceAudioPath As String = ""
+    Private _audioPreviewPlayer As IVoiceAudioPreviewPlayer = Nothing
+    Private _audioPlayerSubscribed As Boolean = False
     Private _hoveredAttachmentIndex As Integer = -1
     Private _lastErrorFullText As String = ""
     ' Pasted images live here until the dialog closes; spec-draft copies them into the ticket before it returns.
@@ -69,6 +75,121 @@ Public Class FormNewSpec
         _layoutInstanceKey = If(_defaultProjectKey.Length > 0, "project:" & _defaultProjectKey, "")
         InitializeComponent()
     End Sub
+
+    ''' <summary>
+    ''' Additive pre-fill for failure triage (launcher post-run actions): selects Bug when asked, sets the short name,
+    ''' the description and the attached files. Never changes the constructors; a blank argument leaves its field alone.
+    ''' </summary>
+    Public Sub ApplyFailurePrefill(isBug As Boolean, slugHint As String, description As String, attachmentPaths As IEnumerable(Of String))
+        If isBug Then rdoBug.Checked = True
+
+        Dim slug = BuildPrefillSlug(isBug, slugHint)
+        If slug.Length > 0 Then txtSlug.Text = slug
+
+        If Not String.IsNullOrWhiteSpace(description) Then
+            txtDescription.Text = description.Trim()
+            txtDescription.SelectionStart = 0
+        End If
+
+        If attachmentPaths IsNot Nothing Then
+            For Each filePath In attachmentPaths
+                If Not String.IsNullOrWhiteSpace(filePath) Then AddAttachment(filePath.Trim())
+            Next
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Additive pre-fill for FormVoiceReviewCard's Open in New Spec.. handoff.
+    ''' Preserves verbatim transcript wording and automatically attaches the recorded WAV clip.
+    ''' </summary>
+    Public Sub PrefillFromVoice(
+        repoKey As String,
+        taskType As VoiceTaskType,
+        pin As Boolean,
+        transcript As String,
+        audioPath As String,
+        Optional extraAttachments As IEnumerable(Of String) = Nothing)
+
+        If Not String.IsNullOrWhiteSpace(repoKey) Then
+            Dim cleanKey = repoKey.Trim()
+            _defaultProjectKey = cleanKey
+            If cmbProject IsNot Nothing AndAlso cmbProject.Items.Count > 0 Then
+                For i = 0 To cmbProject.Items.Count - 1
+                    If String.Equals(cmbProject.Items(i)?.ToString(), cleanKey, StringComparison.OrdinalIgnoreCase) Then
+                        cmbProject.SelectedIndex = i
+                        _defaultProjectMatched = True
+                        Exit For
+                    End If
+                Next
+            End If
+        End If
+
+        Select Case taskType
+            Case VoiceTaskType.Hotfix
+                rdoHotfix.Checked = True
+            Case VoiceTaskType.Bug
+                rdoBug.Checked = True
+            Case Else
+                rdoFeature.Checked = True
+        End Select
+
+        chkPin.Checked = pin
+        _pinTickedByType = False
+
+        If Not String.IsNullOrEmpty(transcript) Then
+            txtDescription.Text = transcript
+            txtDescription.SelectionStart = txtDescription.TextLength
+        End If
+
+        If Not String.IsNullOrWhiteSpace(audioPath) Then
+            Dim cleanAudio = audioPath.Trim()
+            AddAttachment(cleanAudio)
+            _lastVoiceAudioPath = cleanAudio
+        End If
+
+        If extraAttachments IsNot Nothing Then
+            For Each extra In extraAttachments
+                If Not String.IsNullOrWhiteSpace(extra) Then AddAttachment(extra.Trim())
+            Next
+        End If
+
+        UpdateAudioPreviewButton()
+    End Sub
+
+    ''' <summary>
+    ''' Starts inline voice dictation into the description box when idle.
+    ''' Invoked by the Dictate button and by the configurable in-app dictation hotkey.
+    ''' </summary>
+    Public Sub TriggerVoiceDictation()
+        If IsDisposed OrElse _dictating OrElse _capturing Then Return
+        If btnDictate Is Nothing OrElse Not btnDictate.Enabled Then Return
+        BtnDictate_Click(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>
+    ''' Short name for a pre-filled ticket: lowercase letters, digits and hyphens only, at most 40 characters,
+    ''' with the type prefix (bugfix-) in front when the ticket is a bug. Empty when the hint has no usable character.
+    ''' </summary>
+    Public Shared Function BuildPrefillSlug(isBug As Boolean, slugHint As String) As String
+        Dim sb As New System.Text.StringBuilder()
+        Dim lastHyphen = True
+        For Each ch In If(slugHint, "").Trim().ToLowerInvariant()
+            If (ch >= "a"c AndAlso ch <= "z"c) OrElse (ch >= "0"c AndAlso ch <= "9"c) Then
+                sb.Append(ch)
+                lastHyphen = False
+            ElseIf Not lastHyphen Then
+                sb.Append("-"c)
+                lastHyphen = True
+            End If
+        Next
+        Dim core = sb.ToString().Trim("-"c)
+        For Each prefix In {"bugfix-", "hotfix-"}
+            If core.StartsWith(prefix, StringComparison.Ordinal) Then core = core.Substring(prefix.Length)
+        Next
+        If core.Length > 40 Then core = core.Substring(0, 40).Trim("-"c)
+        If core.Length = 0 Then Return ""
+        Return If(isBug, "bugfix-", "") & core
+    End Function
 
     Private Sub InitializeComponent()
         Me.SuspendLayout()
@@ -432,6 +553,19 @@ Public Class FormNewSpec
             .WrapContents = True,
             .Padding = Padding.Empty
         }
+        btnDictate = New Button With {
+            .Name = "btnDictate",
+            .Text = "🎤 &Dictate",
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(0, 32),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = New Padding(0, 8, 8, 0),
+            .AccessibleName = "Dictate Task Description Button",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        tipDialog.SetToolTip(btnDictate, "Dictate into the description by voice and automatically attach the recorded WAV clip")
+        AddHandler btnDictate.Click, AddressOf BtnDictate_Click
         btnAddFile = New Button With {
             .Name = "btnAddFile",
             .Text = "Add &File..",
@@ -456,6 +590,20 @@ Public Class FormNewSpec
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnPasteImage.Click, AddressOf BtnPasteImage_Click
+        btnPlayAudio = New Button With {
+            .Name = "btnPlayAudio",
+            .Text = "▶ Play A&udio",
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(0, 32),
+            .Padding = New Padding(12, 0, 12, 0),
+            .Margin = New Padding(0, 8, 8, 0),
+            .Enabled = False,
+            .AccessibleName = "Play Attached Audio Button",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        tipDialog.SetToolTip(btnPlayAudio, "Play or stop preview of the attached WAV voice clip")
+        AddHandler btnPlayAudio.Click, AddressOf BtnPlayAudio_Click
         btnRemoveAttachment = New Button With {
             .Name = "btnRemoveAttachment",
             .Text = "&Remove",
@@ -469,7 +617,7 @@ Public Class FormNewSpec
             .AccessibleRole = AccessibleRole.PushButton
         }
         AddHandler btnRemoveAttachment.Click, AddressOf BtnRemoveAttachment_Click
-        pnlAttachButtons.Controls.AddRange({btnAddFile, btnPasteImage, btnRemoveAttachment})
+        pnlAttachButtons.Controls.AddRange({btnDictate, btnAddFile, btnPasteImage, btnPlayAudio, btnRemoveAttachment})
         lstAttachments = New ListBox With {
             .Name = "lstAttachments",
             .Dock = DockStyle.Fill,
@@ -522,9 +670,11 @@ Public Class FormNewSpec
         lblAttach.TabIndex = 0
         lstAttachments.TabIndex = 1
         pnlAttachButtons.TabIndex = 2
-        btnAddFile.TabIndex = 0
-        btnPasteImage.TabIndex = 1
-        btnRemoveAttachment.TabIndex = 2
+        btnDictate.TabIndex = 0
+        btnAddFile.TabIndex = 1
+        btnPasteImage.TabIndex = 2
+        btnPlayAudio.TabIndex = 3
+        btnRemoveAttachment.TabIndex = 4
         pnlBottom.TabIndex = 3
         lblStatus.TabIndex = 0
         pnlButtons.TabIndex = 1
@@ -551,6 +701,7 @@ Public Class FormNewSpec
         LoadProjects()
         ApplyDialogTheme()
         UpdateRemoveAttachmentButton()
+        UpdateAudioPreviewButton()
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
 
         ' When a valid project is already pre-selected (the dialog opens on the selected repository or only one
@@ -733,6 +884,164 @@ Public Class FormNewSpec
         End If
     End Sub
 
+    Private Async Sub BtnDictate_Click(sender As Object, e As EventArgs)
+        If _dictating OrElse _capturing OrElse IsDisposed Then Return
+        _dictating = True
+        If btnDictate IsNot Nothing Then btnDictate.Enabled = False
+        SetStatus("Starting voice dictation..", isError:=False)
+        Dim capturedAudioPath = ""
+        Try
+            Dim res = Await VoiceDictationCoordinator.DefaultInstance.DictateInlineTextAsync(
+                Me,
+                txtDescription.Text,
+                Sub(wavPath As String)
+                    capturedAudioPath = If(wavPath, "").Trim()
+                End Sub)
+            If IsDisposed Then Return
+
+            If res Is Nothing OrElse res.Cancelled Then
+                SetStatus("", isError:=False)
+                Return
+            End If
+
+            If res.FellBackToTyping Then
+                Dim guidance = If(res.MicDiagnostic IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(res.MicDiagnostic.GuidanceMessage),
+                                  res.MicDiagnostic.GuidanceMessage,
+                                  "Microphone is unavailable. Typing and file attachments keep working without blocking.")
+                SetStatus(guidance, isError:=False)
+                txtDescription.Focus()
+                Return
+            End If
+
+            If res.Succeeded Then
+                Dim audioToAttach = If(res.HasAudio, res.PreservedAudioPath.Trim(), capturedAudioPath)
+                If res.HasText Then
+                    txtDescription.Text = res.CombinedText
+                    txtDescription.SelectionStart = txtDescription.TextLength
+                    txtDescription.Focus()
+                End If
+                If audioToAttach.Length > 0 Then
+                    AddAttachment(audioToAttach)
+                    _lastVoiceAudioPath = audioToAttach
+                End If
+                UpdateAudioPreviewButton()
+                If res.HasText AndAlso audioToAttach.Length > 0 Then
+                    SetStatus("Voice transcript inserted and original audio clip attached.", isError:=False)
+                ElseIf audioToAttach.Length > 0 Then
+                    SetStatus("Original audio clip attached. You can type a description or play the recording.", isError:=False)
+                ElseIf Not String.IsNullOrWhiteSpace(res.WarningMessage) Then
+                    SetStatus(res.WarningMessage, isError:=False)
+                Else
+                    SetStatus("Voice dictation finished.", isError:=False)
+                End If
+            Else
+                Dim errMsg = If(Not String.IsNullOrWhiteSpace(res.ErrorMessage),
+                                res.ErrorMessage,
+                                "Voice dictation could not complete. Typing and file attachments keep working.")
+                SetStatus(errMsg, isError:=True)
+            End If
+        Catch ex As Exception
+            If IsDisposed Then Return
+            SetStatus($"Voice dictation failed: {ex.Message}. Typing and file attachments keep working.", isError:=True)
+        Finally
+            _dictating = False
+            If Not IsDisposed AndAlso btnDictate IsNot Nothing Then
+                btnDictate.Enabled = True
+            End If
+        End Try
+    End Sub
+
+    Private Function EnsureAudioPreviewPlayer() As IVoiceAudioPreviewPlayer
+        If _audioPreviewPlayer Is Nothing Then
+            _audioPreviewPlayer = New VoiceAudioPreviewPlayer()
+        End If
+        If Not _audioPlayerSubscribed Then
+            AddHandler _audioPreviewPlayer.PlaybackStopped, AddressOf OnAudioPlaybackStopped
+            _audioPlayerSubscribed = True
+        End If
+        Return _audioPreviewPlayer
+    End Function
+
+    Private Function ResolveAudioPreviewPath() As String
+        If lstAttachments Is Nothing Then Return ""
+        For Each item In lstAttachments.SelectedItems
+            Dim att = TryCast(item, AttachmentItem)
+            Dim p = If(att IsNot Nothing, att.FilePath, item.ToString())
+            If Not String.IsNullOrWhiteSpace(p) AndAlso String.Equals(Path.GetExtension(p), ".wav", StringComparison.OrdinalIgnoreCase) Then
+                Return p
+            End If
+        Next
+        If Not String.IsNullOrWhiteSpace(_lastVoiceAudioPath) Then
+            For Each item In lstAttachments.Items
+                Dim att = TryCast(item, AttachmentItem)
+                Dim p = If(att IsNot Nothing, att.FilePath, item.ToString())
+                If String.Equals(p, _lastVoiceAudioPath, StringComparison.OrdinalIgnoreCase) Then
+                    Return p
+                End If
+            Next
+        End If
+        For Each item In lstAttachments.Items
+            Dim att = TryCast(item, AttachmentItem)
+            Dim p = If(att IsNot Nothing, att.FilePath, item.ToString())
+            If Not String.IsNullOrWhiteSpace(p) AndAlso String.Equals(Path.GetExtension(p), ".wav", StringComparison.OrdinalIgnoreCase) Then
+                Return p
+            End If
+        Next
+        Return ""
+    End Function
+
+    Private Sub UpdateAudioPreviewButton()
+        If btnPlayAudio Is Nothing Then Return
+        Dim isPlaying = (_audioPreviewPlayer IsNot Nothing AndAlso _audioPreviewPlayer.IsPlaying)
+        If isPlaying Then
+            btnPlayAudio.Text = "⏹ &Stop Audio"
+            btnPlayAudio.Enabled = True
+        Else
+            btnPlayAudio.Text = "▶ Play A&udio"
+            btnPlayAudio.Enabled = (ResolveAudioPreviewPath().Length > 0)
+        End If
+    End Sub
+
+    Private Sub BtnPlayAudio_Click(sender As Object, e As EventArgs)
+        Dim player = EnsureAudioPreviewPlayer()
+        If player.IsPlaying Then
+            player.[Stop]()
+            UpdateAudioPreviewButton()
+            Return
+        End If
+
+        Dim target = ResolveAudioPreviewPath()
+        If target.Length = 0 Then
+            SetStatus("Attach or record a WAV audio clip to play a preview.", isError:=True)
+            UpdateAudioPreviewButton()
+            Return
+        End If
+
+        If Not player.Play(target) Then
+            SetStatus(If(String.IsNullOrWhiteSpace(player.LastError), "Could not play audio clip.", player.LastError), isError:=True)
+        End If
+        UpdateAudioPreviewButton()
+    End Sub
+
+    Private Sub OnAudioPlaybackStopped(sender As Object, e As VoicePlaybackStoppedEventArgs)
+        Dim apply = Sub()
+                        If IsDisposed Then Return
+                        UpdateAudioPreviewButton()
+                        If e IsNot Nothing AndAlso e.Reason = VoicePlaybackEndReason.Failed AndAlso Not String.IsNullOrWhiteSpace(e.Message) Then
+                            SetStatus($"Audio preview failed: {e.Message}", isError:=True)
+                        End If
+                    End Sub
+        If IsDisposed Then Return
+        If IsHandleCreated AndAlso InvokeRequired Then
+            Try
+                BeginInvoke(apply)
+            Catch
+            End Try
+        Else
+            apply()
+        End If
+    End Sub
+
     Private Sub BtnAddFile_Click(sender As Object, e As EventArgs)
         Using dlg As New OpenFileDialog With {
             .Title = "Attach files to the specification",
@@ -793,6 +1102,7 @@ Public Class FormNewSpec
 
     Private Sub LstAttachments_SelectedIndexChanged(sender As Object, e As EventArgs)
         UpdateRemoveAttachmentButton()
+        UpdateAudioPreviewButton()
     End Sub
 
     Private Sub BtnRemoveAttachment_Click(sender As Object, e As EventArgs)
@@ -804,10 +1114,24 @@ Public Class FormNewSpec
             UpdateRemoveAttachmentButton()
             Return
         End If
+        Dim removedLastAudio = False
         For Each item In selected
+            Dim att = TryCast(item, AttachmentItem)
+            Dim pathStr = If(att IsNot Nothing, att.FilePath, item.ToString())
+            If Not String.IsNullOrWhiteSpace(_lastVoiceAudioPath) AndAlso
+               String.Equals(pathStr, _lastVoiceAudioPath, StringComparison.OrdinalIgnoreCase) Then
+                removedLastAudio = True
+            End If
             lstAttachments.Items.Remove(item)
         Next
+        If removedLastAudio Then
+            _lastVoiceAudioPath = ""
+            If _audioPreviewPlayer IsNot Nothing AndAlso _audioPreviewPlayer.IsPlaying Then
+                _audioPreviewPlayer.[Stop]()
+            End If
+        End If
         UpdateRemoveAttachmentButton()
+        UpdateAudioPreviewButton()
         If selected.Count = 1 Then
             Dim att = TryCast(selected(0), AttachmentItem)
             Dim name = If(att IsNot Nothing, Path.GetFileName(att.FilePath), Path.GetFileName(selected(0).ToString()))
@@ -861,6 +1185,7 @@ Public Class FormNewSpec
         Next
         lstAttachments.Items.Add(New AttachmentItem(filePath, isPasted))
         UpdateRemoveAttachmentButton()
+        UpdateAudioPreviewButton()
     End Sub
 
     ' The pasted images must outlive the capture that copies them, so the window stays open while it runs.
@@ -875,6 +1200,21 @@ Public Class FormNewSpec
     ' Completion and cancellation both close the dialog; the pasted images and theme subscription go with it.
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        If _audioPreviewPlayer IsNot Nothing Then
+            If _audioPlayerSubscribed Then
+                RemoveHandler _audioPreviewPlayer.PlaybackStopped, AddressOf OnAudioPlaybackStopped
+                _audioPlayerSubscribed = False
+            End If
+            Try
+                _audioPreviewPlayer.[Stop]()
+            Catch
+            End Try
+            Try
+                _audioPreviewPlayer.Dispose()
+            Catch
+            End Try
+            _audioPreviewPlayer = Nothing
+        End If
         tipDialog?.Dispose()
         MyBase.OnFormClosed(e)
         Try

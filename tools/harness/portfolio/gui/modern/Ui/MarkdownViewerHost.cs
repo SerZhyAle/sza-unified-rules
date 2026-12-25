@@ -334,25 +334,25 @@ namespace PQShell.Modern.Ui
                     : string.Empty;
 
                 string displayText = prefix + block.RawText;
-                if (y >= -m.LineHeight * 2 && y <= height + m.LineHeight)
+                bool hasLink = block.Inlines.Count == 1 && block.Inlines[0].Kind == MarkdownInlineKind.Link;
+                Brush? fg = hasLink ? linkBrush : (block.Kind == MarkdownBlockKind.BlockQuote ? textMuted : textPrimary);
+                double blockIndent = indent + (block.Kind == MarkdownBlockKind.BlockQuote && quotePen != null ? m.Gutter : 0);
+                FormattedText blockFt = CreateText(displayText, fontSize, fg, weight: weight);
+                blockFt.MaxTextWidth = Math.Max(20, contentW - blockIndent);
+                double blockHeight = Math.Max(m.LineHeight, blockFt.Height);
+                if (y + blockHeight >= -m.LineHeight && y <= height + m.LineHeight)
                 {
                     if (block.Kind == MarkdownBlockKind.BlockQuote && quotePen != null)
                     {
-                        dc.DrawLine(quotePen, new Point(xBase + 2, y), new Point(xBase + 2, y + m.LineHeight));
-                        indent += m.Gutter;
+                        dc.DrawLine(quotePen, new Point(xBase + 2, y), new Point(xBase + 2, y + blockHeight));
                     }
                     if (hasQuery && displayText.IndexOf(_controller.SearchQuery, StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        dc.DrawRectangle(markBack, null, new Rect(xBase + indent, y, contentW - indent, m.LineHeight));
+                        dc.DrawRectangle(markBack, null, new Rect(xBase + blockIndent, y, Math.Max(20, contentW - blockIndent), blockHeight));
                     }
-
-                    bool hasLink = block.Inlines.Count == 1 && block.Inlines[0].Kind == MarkdownInlineKind.Link;
-                    Brush? fg = hasLink ? linkBrush : (block.Kind == MarkdownBlockKind.BlockQuote ? textMuted : textPrimary);
-                    FormattedText ft = CreateText(displayText, fontSize, fg, weight: weight);
-                    ft.MaxTextWidth = Math.Max(20, contentW - indent);
-                    dc.DrawText(ft, new Point(xBase + indent, y));
+                    dc.DrawText(blockFt, new Point(xBase + blockIndent, y));
                 }
-                y += Math.Max(m.LineHeight, fontSize + m.Gap) + (block.Kind == MarkdownBlockKind.Heading ? m.Gap : 2);
+                y += blockHeight + (block.Kind == MarkdownBlockKind.Heading ? m.Gap : 4);
             }
 
             DrawFocusRing(dc, new Rect(0, 0, width, height));

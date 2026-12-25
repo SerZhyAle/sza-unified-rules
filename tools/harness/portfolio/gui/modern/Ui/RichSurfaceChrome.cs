@@ -277,7 +277,7 @@ namespace PQShell.Modern.Ui
 
             if (commands.Length > 0)
             {
-                var bar = new KitCommandBar(commands, () => new CommandContext());
+                var bar = new KitCommandBar(commands, () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), null!));
                 AutomationProperties.SetName(bar, accessibleName + " commands");
                 AutomationProperties.SetAutomationId(bar, automationId + ".commands");
                 DockPanel.SetDock(bar, Dock.Top);

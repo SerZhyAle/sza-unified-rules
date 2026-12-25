@@ -20,12 +20,17 @@ Partial Class MainForm
     Friend btnProblems As Button
     Friend btnAnswer As Button
     Friend btnNewSpec As Button
+    Friend btnDictateTask As Button
+    Friend btnVoiceSettings As Button
     Friend btnDoctor As Button
     Friend btnGuide As Button
     Friend btnRegister As Button
     Friend btnProviders As Button
     Friend btnLimits As Button
+    Friend btnSessions As Button
+    Friend btnLauncher As Button
     Friend btnWorkspaces As Button
+    Friend btnPalette As Button
     Friend btnAbout As Button
     Friend btnStartMore As Button
     Friend btnMore As Button
@@ -34,6 +39,7 @@ Partial Class MainForm
     Friend pnlBanner As Panel
     Friend lblStatus As Label
     Friend lblNextCandidate As Label
+    Friend lblHealthBadge As Label
     Friend btnTheme As Button
 
     Friend splitMain As SplitContainer
@@ -74,14 +80,17 @@ Partial Class MainForm
     Friend pnlBottom As Panel
     Friend splBottom As Splitter
     Friend pnlBottomBar As Panel
+    Friend pnlBottomControls As FlowLayoutPanel
+    Friend pnlDaemonHealth As Panel
+    Friend lblDaemonHealth As Label
     Friend btnToggleConsole As Button
     Friend chkAutoRefresh As CheckBox
     Friend btnRefreshNow As Button
     Friend btnClearConsole As Button
     Friend btnCopyConsole As Button
+    Friend chkKeepDaemonAlive As CheckBox
     Friend lblPqPath As Label
     Friend txtConsole As TextBox
-    Friend tmrRefresh As Timer
     Friend tipMain As ToolTip
 
     Protected Overrides Sub Dispose(disposing As Boolean)
@@ -112,12 +121,17 @@ Partial Class MainForm
         Me.btnProblems = New Button()
         Me.btnAnswer = New Button()
         Me.btnNewSpec = New Button()
+        Me.btnDictateTask = New Button()
+        Me.btnVoiceSettings = New Button()
         Me.btnDoctor = New Button()
         Me.btnGuide = New Button()
         Me.btnRegister = New Button()
         Me.btnProviders = New Button()
         Me.btnLimits = New Button()
+        Me.btnSessions = New Button()
+        Me.btnLauncher = New Button()
         Me.btnWorkspaces = New Button()
+        Me.btnPalette = New Button()
         Me.btnAbout = New Button()
         Me.btnStartMore = New Button()
         Me.btnMore = New Button()
@@ -125,6 +139,7 @@ Partial Class MainForm
 
         Me.pnlBanner = New Panel()
         Me.lblStatus = New Label()
+        Me.lblHealthBadge = New Label()
         Me.btnTheme = New Button()
         Me.lblNextCandidate = New Label()
 
@@ -166,14 +181,17 @@ Partial Class MainForm
         Me.pnlBottom = New Panel()
         Me.splBottom = New Splitter()
         Me.pnlBottomBar = New Panel()
+        Me.pnlBottomControls = New FlowLayoutPanel()
+        Me.pnlDaemonHealth = New Panel()
+        Me.lblDaemonHealth = New Label()
         Me.btnToggleConsole = New Button()
         Me.chkAutoRefresh = New CheckBox()
         Me.btnRefreshNow = New Button()
         Me.btnClearConsole = New Button()
         Me.btnCopyConsole = New Button()
+        Me.chkKeepDaemonAlive = New CheckBox()
         Me.lblPqPath = New Label()
         Me.txtConsole = New TextBox()
-        Me.tmrRefresh = New Timer(Me.components)
 
         CType(Me.splitMain, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.splitMain.Panel1.SuspendLayout()
@@ -299,6 +317,20 @@ Partial Class MainForm
         Me.btnNewSpec.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnNewSpec, "Opens specification capture dialog to draft a new ticket via spec-draft.ps1 (Ctrl+N)")
 
+        Me.btnDictateTask.Name = "btnDictateTask"
+        Me.btnDictateTask.Text = "Dic&tate Task"
+        Me.btnDictateTask.Size = New Size(135, 36)
+        Me.btnDictateTask.AccessibleName = "Dictate Voice Task"
+        Me.btnDictateTask.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnDictateTask, "Dictate a new task by voice with review card and attached audio (Ctrl+Shift+V)")
+
+        Me.btnVoiceSettings.Name = "btnVoiceSettings"
+        Me.btnVoiceSettings.Text = "&Voice Settings.."
+        Me.btnVoiceSettings.Size = New Size(140, 36)
+        Me.btnVoiceSettings.AccessibleName = "Voice Dictation Settings"
+        Me.btnVoiceSettings.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnVoiceSettings, "Configure voice language, local offline speech CLI/model, audio attachment, and dictation hotkey")
+
         Me.btnDoctor.Name = "btnDoctor"
         Me.btnDoctor.Text = "🩺 Doc&tor"
         Me.btnDoctor.Size = New Size(100, 36)
@@ -337,6 +369,22 @@ Partial Class MainForm
         Me.btnLimits.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnLimits, "Opens a separate window showing subscriptions, quotas, active holds, and reset times for all providers (Ctrl+L)")
 
+        ' Modeless Active & Recent Sessions window: live tracking, focus, pop-out, and one-click resume
+        Me.btnSessions.Name = "btnSessions"
+        Me.btnSessions.Text = "💬 S&essions"
+        Me.btnSessions.Size = New Size(105, 36)
+        Me.btnSessions.AccessibleName = "Active and Recent Sessions"
+        Me.btnSessions.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnSessions, "Opens the Active & Recent Sessions window to monitor, focus, pop out, or resume sessions (Ctrl+Shift+S)")
+
+        ' Modeless Build & Run Launcher window: auto-discovered checks, builds, tests, app launches, and presets
+        Me.btnLauncher.Name = "btnLauncher"
+        Me.btnLauncher.Text = "🚀 Launcher"
+        Me.btnLauncher.Size = New Size(105, 36)
+        Me.btnLauncher.AccessibleName = "Build and Run Launcher"
+        Me.btnLauncher.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnLauncher, "Opens the Build & Run Launcher window for project builds, checks, tests, and presets (Ctrl+Shift+B)")
+
         Me.btnAbout.Name = "btnAbout"
         Me.btnAbout.Text = "ℹ A&bout"
         Me.btnAbout.Size = New Size(90, 36)
@@ -358,13 +406,20 @@ Partial Class MainForm
         Me.btnWorkspaces.AccessibleRole = AccessibleRole.ButtonMenu
         Me.tipMain.SetToolTip(Me.btnWorkspaces, "Save, restore, rename, or delete named multi-monitor workspace presets")
 
+        Me.btnPalette.Name = "btnPalette"
+        Me.btnPalette.Text = "🔎 Palette (Ctrl+K)"
+        Me.btnPalette.Size = New Size(135, 36)
+        Me.btnPalette.AccessibleName = "Command Palette (Ctrl+K)"
+        Me.btnPalette.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnPalette, "Opens the Portfolio Command Palette (Ctrl+K or Ctrl+Shift+P)")
+
         Me.btnMore.Name = "btnMore"
         Me.btnMore.Text = "&More ▾"
         Me.btnMore.AccessibleName = "More commands"
         Me.btnMore.AccessibleRole = AccessibleRole.ButtonMenu
-        Me.tipMain.SetToolTip(Me.btnMore, "Register a repository, Doctor, Guide, About")
+        Me.tipMain.SetToolTip(Me.btnMore, "Register a repository, Voice Settings, Doctor, Guide, About, Global Palette Hotkey")
 
-        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnStats, Me.btnProviders, Me.btnLimits, Me.btnWorkspaces, Me.btnMore})
+        Me.pnlTopActions.Controls.AddRange({Me.btnStartLoop, Me.btnStartMore, Me.btnStop, Me.btnKill, Me.btnPause, Me.btnResume, Me.btnAnswer, Me.btnNewSpec, Me.btnDictateTask, Me.btnProblems, Me.btnReport, Me.btnCharts, Me.btnStats, Me.btnProviders, Me.btnLimits, Me.btnSessions, Me.btnLauncher, Me.btnWorkspaces, Me.btnPalette, Me.btnMore})
 
         ' One row of equal-height buttons, each as wide as its caption; a wider left margin separates the groups.
         For Each barButton In Me.pnlTopActions.Controls.OfType(Of Button)()
@@ -421,7 +476,21 @@ Partial Class MainForm
         Me.lblNextCandidate.ForeColor = Color.FromArgb(200, 225, 255)
         Me.lblNextCandidate.Text = "Next: loading.."
 
+        Me.lblHealthBadge.Name = "lblHealthBadge"
+        Me.lblHealthBadge.Dock = DockStyle.Right
+        Me.lblHealthBadge.AutoSize = True
+        Me.lblHealthBadge.MinimumSize = New Size(106, 0)
+        Me.lblHealthBadge.Padding = New Padding(8, 0, 8, 0)
+        Me.lblHealthBadge.TextAlign = ContentAlignment.MiddleCenter
+        Me.lblHealthBadge.Font = New Font("Segoe UI", 8.5F, FontStyle.Bold)
+        Me.lblHealthBadge.Cursor = Cursors.Hand
+        Me.lblHealthBadge.UseMnemonic = False
+        Me.lblHealthBadge.Text = "[OK] Health"
+        Me.lblHealthBadge.AccessibleName = "Portfolio Health Hub status badge"
+        Me.tipMain.SetToolTip(Me.lblHealthBadge, "Click to open Portfolio Health Hub")
+
         Me.pnlBanner.Controls.Add(Me.lblNextCandidate)
+        Me.pnlBanner.Controls.Add(Me.lblHealthBadge)
         Me.pnlBanner.Controls.Add(Me.btnTheme)
         Me.pnlBanner.Controls.Add(Me.lblStatus)
 
@@ -721,47 +790,84 @@ Partial Class MainForm
         Me.pnlBottomBar.Dock = DockStyle.Top
         Me.pnlBottomBar.Height = 36
 
+        Me.pnlBottomControls.Name = "pnlBottomControls"
+        Me.pnlBottomControls.Dock = DockStyle.Fill
+        Me.pnlBottomControls.FlowDirection = FlowDirection.LeftToRight
+        Me.pnlBottomControls.WrapContents = False
+        Me.pnlBottomControls.Padding = New Padding(2, 2, 6, 2)
+
+        Me.pnlDaemonHealth.Name = "pnlDaemonHealth"
+        Me.pnlDaemonHealth.Dock = DockStyle.Right
+        Me.pnlDaemonHealth.AutoSize = True
+        Me.pnlDaemonHealth.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.pnlDaemonHealth.Padding = New Padding(6, 5, 4, 5)
+
+        Me.lblDaemonHealth.Name = "lblDaemonHealth"
+        Me.lblDaemonHealth.Dock = DockStyle.Fill
+        Me.lblDaemonHealth.AutoSize = True
+        Me.lblDaemonHealth.MinimumSize = New Size(124, 24)
+        Me.lblDaemonHealth.Padding = New Padding(8, 2, 8, 2)
+        Me.lblDaemonHealth.TextAlign = ContentAlignment.MiddleCenter
+        Me.lblDaemonHealth.Font = New Font("Segoe UI", 8.5F, FontStyle.Bold)
+        Me.lblDaemonHealth.UseMnemonic = False
+        Me.lblDaemonHealth.Text = "↻ Syncing"
+        Me.lblDaemonHealth.AccessibleName = "Daemon connection health"
+        Me.tipMain.SetToolTip(Me.lblDaemonHealth, "Connecting to the background control daemon..")
+
+        Me.pnlDaemonHealth.Controls.Add(Me.lblDaemonHealth)
+
         Me.btnToggleConsole.Name = "btnToggleConsole"
         Me.btnToggleConsole.Text = "▼ Console"
-        Me.btnToggleConsole.Location = New Point(2, 3)
         Me.btnToggleConsole.Size = New Size(95, 30)
+        Me.btnToggleConsole.Margin = New Padding(0, 1, 6, 1)
         Me.btnToggleConsole.AccessibleName = "Toggle Console Visibility"
         Me.tipMain.SetToolTip(Me.btnToggleConsole, "Expands or collapses the CLI console output pane")
 
         Me.chkAutoRefresh.Name = "chkAutoRefresh"
-        Me.chkAutoRefresh.Text = "Auto-refresh (4s)"
+        Me.chkAutoRefresh.Text = "Live updates"
         Me.chkAutoRefresh.Checked = True
-        Me.chkAutoRefresh.Location = New Point(105, 7)
         Me.chkAutoRefresh.AutoSize = True
+        Me.chkAutoRefresh.Margin = New Padding(4, 7, 8, 1)
+        Me.tipMain.SetToolTip(Me.chkAutoRefresh, "Applies pushed live updates from the background control daemon automatically (uncheck to pause live updates and use F5 manually)")
 
         Me.btnRefreshNow.Name = "btnRefreshNow"
         Me.btnRefreshNow.Text = "↻ &Refresh (F5)"
-        Me.btnRefreshNow.Location = New Point(235, 3)
         Me.btnRefreshNow.Size = New Size(115, 30)
+        Me.btnRefreshNow.Margin = New Padding(0, 1, 6, 1)
         Me.btnRefreshNow.AccessibleName = "Refresh All Data"
-        Me.tipMain.SetToolTip(Me.btnRefreshNow, "Refreshes registry, active workers, queue ranking and passes immediately (F5)")
+        Me.tipMain.SetToolTip(Me.btnRefreshNow, "Syncs portfolio state on demand through the background control daemon (F5)")
 
         Me.btnClearConsole.Name = "btnClearConsole"
         Me.btnClearConsole.Text = "Clear"
-        Me.btnClearConsole.Location = New Point(356, 3)
         Me.btnClearConsole.Size = New Size(65, 30)
+        Me.btnClearConsole.Margin = New Padding(0, 1, 6, 1)
         Me.btnClearConsole.AccessibleName = "Clear console log"
         Me.tipMain.SetToolTip(Me.btnClearConsole, "Clears current console output buffer")
 
         Me.btnCopyConsole.Name = "btnCopyConsole"
         Me.btnCopyConsole.Text = "Copy"
-        Me.btnCopyConsole.Location = New Point(426, 3)
         Me.btnCopyConsole.Size = New Size(65, 30)
+        Me.btnCopyConsole.Margin = New Padding(0, 1, 8, 1)
         Me.btnCopyConsole.AccessibleName = "Copy console log"
         Me.tipMain.SetToolTip(Me.btnCopyConsole, "Copies entire console log to clipboard")
 
+        Me.chkKeepDaemonAlive.Name = "chkKeepDaemonAlive"
+        Me.chkKeepDaemonAlive.Text = "Keep daemon alive"
+        Me.chkKeepDaemonAlive.Checked = False
+        Me.chkKeepDaemonAlive.AutoSize = True
+        Me.chkKeepDaemonAlive.Margin = New Padding(4, 7, 10, 1)
+        Me.chkKeepDaemonAlive.AccessibleName = "Keep background daemon alive after closing PQShell"
+        Me.tipMain.SetToolTip(Me.chkKeepDaemonAlive, "Keeps the local control daemon running after the last window closes for instant reconnect, tray alerts, and companion access")
+
         Me.lblPqPath.Name = "lblPqPath"
-        Me.lblPqPath.Location = New Point(500, 9)
         Me.lblPqPath.AutoSize = True
+        Me.lblPqPath.Margin = New Padding(4, 8, 4, 1)
         Me.lblPqPath.Text = "Portfolio paths (hover)"
         Me.tipMain.SetToolTip(Me.lblPqPath, "Hover to view the PQ script and portfolio root paths")
 
-        Me.pnlBottomBar.Controls.AddRange({Me.btnToggleConsole, Me.chkAutoRefresh, Me.btnRefreshNow, Me.btnClearConsole, Me.btnCopyConsole, Me.lblPqPath})
+        Me.pnlBottomControls.Controls.AddRange({Me.btnToggleConsole, Me.chkAutoRefresh, Me.btnRefreshNow, Me.btnClearConsole, Me.btnCopyConsole, Me.chkKeepDaemonAlive, Me.lblPqPath})
+        Me.pnlBottomBar.Controls.Add(Me.pnlBottomControls)
+        Me.pnlBottomBar.Controls.Add(Me.pnlDaemonHealth)
 
         Me.txtConsole.Name = "txtConsole"
         Me.txtConsole.Dock = DockStyle.Fill
@@ -806,9 +912,12 @@ Partial Class MainForm
         Me.btnStats.TabIndex = 11
         Me.btnProviders.TabIndex = 12
         Me.btnLimits.TabIndex = 13
-        Me.btnWorkspaces.TabIndex = 14
-        Me.btnMore.TabIndex = 15
-        Me.btnTheme.TabIndex = 16
+        Me.btnSessions.TabIndex = 14
+        Me.btnLauncher.TabIndex = 15
+        Me.btnWorkspaces.TabIndex = 16
+        Me.btnPalette.TabIndex = 17
+        Me.btnMore.TabIndex = 18
+        Me.btnTheme.TabIndex = 19
         Me.txtSteer.TabIndex = 13
         Me.btnPin.TabIndex = 14
         Me.btnRunNow.TabIndex = 15
@@ -827,7 +936,8 @@ Partial Class MainForm
         Me.btnRefreshNow.TabIndex = 25
         Me.btnClearConsole.TabIndex = 26
         Me.btnCopyConsole.TabIndex = 27
-        Me.txtConsole.TabIndex = 28
+        Me.chkKeepDaemonAlive.TabIndex = 28
+        Me.txtConsole.TabIndex = 29
 
         Me.splitMain.Panel1.ResumeLayout(False)
         Me.splitMain.Panel2.ResumeLayout(False)

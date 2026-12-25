@@ -97,6 +97,65 @@ Public Class StopInfo
     End Function
 End Class
 
+Public Class PortfolioNightlySummary
+    Public Property Present As Boolean = False
+    Public Property Stamp As String = ""
+    Public Property WatchedCount As Integer = 0
+    Public Property GreenCount As Integer = 0
+    Public Property RedCount As Integer = 0
+    Public Property StaleCount As Integer = 0
+    Public Property RedRepos As New List(Of String)()
+    Public Property StaleRepos As New List(Of String)()
+    Public Property ErrorReason As String = ""
+
+    Public ReadOnly Property HasRed As Boolean
+        Get
+            Return RedCount > 0
+        End Get
+    End Property
+End Class
+
+Public Class PortfolioHealthBadgeSummary
+    Public Property Stamp As String = ""
+    Public Property RedNightlyCount As Integer = 0
+    Public Property RedNightlyRepos As New List(Of String)()
+    Public Property StaleNightlyCount As Integer = 0
+    Public Property ActiveStoreCrashCount As Integer = 0
+    Public Property ActiveUnrepliedReviewCount As Integer = 0
+    Public Property IsDailyWatchOverdue As Boolean = False
+    Public Property DailyWatchOverdueHours As Integer = 0
+    Public Property StuckExternalWaitCount As Integer = 0
+    Public Property SnoozedCount As Integer = 0
+    Public Property UnreadableSourceCount As Integer = 0
+
+    Public ReadOnly Property OverdueDailyWatchCount As Integer
+        Get
+            Return If(IsDailyWatchOverdue, 1, 0)
+        End Get
+    End Property
+
+    Public ReadOnly Property PrimaryActionableCount As Integer
+        Get
+            Return RedNightlyCount + ActiveStoreCrashCount + ActiveUnrepliedReviewCount + OverdueDailyWatchCount
+        End Get
+    End Property
+
+    Public ReadOnly Property HasPrimaryActionable As Boolean
+        Get
+            Return PrimaryActionableCount > 0
+        End Get
+    End Property
+End Class
+
+Public Class ProviderLimitHoldInfo
+    Public Property Provider As String = ""
+    Public Property HoldKind As String = ""
+    Public Property UntilUtc As DateTimeOffset? = Nothing
+    Public Property WrittenAtUtc As DateTimeOffset? = Nothing
+    Public Property ResetSource As String = ""
+    Public Property Summary As String = ""
+End Class
+
 Public Class QueueRow
     ' A numbered heading's value; -1 before the first heading; Long.MaxValue under '--'.
     Public Property Package As Long
@@ -533,12 +592,23 @@ Public Class PortfolioState
         Public Property IdleOutcomes As String() = Nothing
     End Class
 
+    Public Const NightlyStaleHours As Double = 30.0
+    Public Const NightlyRunningHours As Double = 6.0
+    Public Const DailyWatchOverdueHoursThreshold As Double = 26.0
+    Public Const HealthSnoozeMaxHours As Double = 26.0
+
     Private Shared ReadOnly StateCacheLock As New Object()
     Private Shared _cachedRegistry As CachedRegistry = Nothing
     Private Shared _cachedQueue As QueueSnapshot = Nothing
     Private Shared _cachedPasses As List(Of PassInfo) = Nothing
     Private Shared _cachedPassesStamp As String = ""
     Private Shared _cachedPassesCount As Integer = 0
+    Private Shared _cachedNightly As PortfolioNightlySummary = Nothing
+    Private Shared _cachedNightlyStamp As String = ""
+    Private Shared _cachedNightlyMinute As Long = -1
+    Private Shared _cachedHealthBadge As PortfolioHealthBadgeSummary = Nothing
+    Private Shared _cachedHealthBadgeStamp As String = ""
+    Private Shared _cachedHealthBadgeMinute As Long = -1
     Private Shared ReadOnly ProfileCache As New Dictionary(Of String, CachedProfile)(StringComparer.OrdinalIgnoreCase)
     Private Shared ReadOnly ReleaseMarkerPattern As New Regex("^\s*current-(?:next-)?release:\s*(\d+)\s*$", RegexOptions.CultureInvariant)
     ' queue path -> (file stamp, current-next-release digits or empty)
@@ -2135,4 +2205,406 @@ Public Class PortfolioState
         End SyncLock
         Return list
     End Function
+
+    ' ---- active provider limit holds (lightweight reader for tray alerts) ----
+
+    Public Shared Function GetActiveProviderLimitHolds(Optional portfolioRootOverride As String = Nothing, Optional nowUtc As DateTimeOffset? = Nothing) As List(Of ProviderLimitHoldInfo)
+        Dim result As New List(Of ProviderLimitHoldInfo)()
+        Dim root = If(String.IsNullOrWhiteSpace(portfolioRootOverride), PortfolioRoot, portfolioRootOverride)
+        If String.IsNullOrWhiteSpace(root) Then Return result
+        Dim holdsDir = Path.Combine(root, "holds")
+        If Not Directory.Exists(holdsDir) Then Return result
+
+        Dim nowVal = If(nowUtc.HasValue, nowUtc.Value.ToUniversalTime(), DateTimeOffset.UtcNow)
+        Dim reg = If(String.IsNullOrWhiteSpace(portfolioRootOverride), GetCachedRegistry(), Nothing)
+        Dim candidates As New List(Of String)()
+        Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+        If reg IsNot Nothing Then
+            For Each n In reg.AgentOrder
+                If Not String.IsNullOrWhiteSpace(n) AndAlso seen.Add(n) Then candidates.Add(n)
+            Next
+            For Each a In reg.Agents
+                If a IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(a.Name) AndAlso seen.Add(a.Name) Then candidates.Add(a.Name)
+            Next
+        Else
+            Try
+                For Each f In Directory.GetFiles(holdsDir, "*.json")
+                    Dim name = Path.GetFileNameWithoutExtension(f)
+                    If Not String.IsNullOrWhiteSpace(name) AndAlso seen.Add(name) Then candidates.Add(name)
+                Next
+            Catch
+                Return result
+            End Try
+        End If
+
+        For Each name In candidates
+            Dim holdFile = Path.Combine(holdsDir, name & ".json")
+            If Not File.Exists(holdFile) Then Continue For
+
+            Dim pollMinutes = 30
+            If reg IsNot Nothing Then
+                Dim configuredPoll = 30
+                If reg.AgentPollMinutes.TryGetValue(name, configuredPoll) AndAlso configuredPoll > 0 Then
+                    pollMinutes = configuredPoll
+                End If
+            End If
+
+            Try
+                Using h = ReadJson(holdFile)
+                    If h Is Nothing OrElse h.RootElement.ValueKind <> JsonValueKind.Object Then Continue For
+                    Dim hr = h.RootElement
+                    Dim untilDt = ParseOptionalIso(Str(hr, "until"))
+                    Dim writtenDt = ParseOptionalIso(Str(hr, "writtenAt"))
+                    Dim resetSrc = Str(hr, "resetSource")
+                    If resetSrc <> "log" AndAlso resetSrc <> "guessed" Then
+                        resetSrc = If(untilDt.HasValue, "log", "guessed")
+                    End If
+
+                    If untilDt.HasValue AndAlso untilDt.Value.ToUniversalTime() > nowVal Then
+                        Dim localUntil = untilDt.Value.LocalDateTime
+                        result.Add(New ProviderLimitHoldInfo With {
+                            .Provider = name,
+                            .HoldKind = "resets",
+                            .UntilUtc = untilDt.Value.ToUniversalTime(),
+                            .WrittenAtUtc = If(writtenDt.HasValue, writtenDt.Value.ToUniversalTime(), CType(Nothing, DateTimeOffset?)),
+                            .ResetSource = resetSrc,
+                            .Summary = $"until {localUntil:HH:mm}"
+                        })
+                    ElseIf writtenDt.HasValue Then
+                        Dim probeAt = writtenDt.Value.ToUniversalTime().AddMinutes(pollMinutes)
+                        If probeAt > nowVal Then
+                            result.Add(New ProviderLimitHoldInfo With {
+                                .Provider = name,
+                                .HoldKind = "probe",
+                                .UntilUtc = probeAt,
+                                .WrittenAtUtc = writtenDt.Value.ToUniversalTime(),
+                                .ResetSource = resetSrc,
+                                .Summary = $"probe {probeAt.LocalDateTime:HH:mm}"
+                            })
+                        End If
+                    End If
+                End Using
+            Catch
+            End Try
+        Next
+
+        result.Sort(Function(a, b) String.Compare(a.Provider, b.Provider, StringComparison.OrdinalIgnoreCase))
+        Return result
+    End Function
+
+    ' ---- nightly.json summary (stamp- and minute-cached for tray status) ----
+
+    Public Shared Function GetNightlySummary(Optional portfolioRootOverride As String = Nothing, Optional nowUtc As DateTimeOffset? = Nothing) As PortfolioNightlySummary
+        Dim root = If(String.IsNullOrWhiteSpace(portfolioRootOverride), PortfolioRoot, portfolioRootOverride)
+        Dim nightlyPath = Path.Combine(root, "nightly.json")
+        Dim nowVal = If(nowUtc.HasValue, nowUtc.Value.ToUniversalTime(), DateTimeOffset.UtcNow)
+        Dim useCache = String.IsNullOrWhiteSpace(portfolioRootOverride) AndAlso Not nowUtc.HasValue
+        Dim minuteBucket = nowVal.ToUnixTimeSeconds() \ 60L
+        Dim stamp = GetFileStamp(nightlyPath)
+
+        If useCache Then
+            SyncLock StateCacheLock
+                If _cachedNightly IsNot Nothing AndAlso _cachedNightlyStamp = stamp AndAlso _cachedNightlyMinute = minuteBucket Then
+                    Return _cachedNightly
+                End If
+            End SyncLock
+        End If
+
+        Dim summary As New PortfolioNightlySummary With {.Stamp = stamp}
+        If File.Exists(nightlyPath) Then
+            summary.Present = True
+            Try
+                Using doc = ReadJson(nightlyPath)
+                    If doc Is Nothing OrElse doc.RootElement.ValueKind <> JsonValueKind.Object Then
+                        summary.ErrorReason = "nightly.json is unreadable"
+                        summary.StaleCount = 1
+                    Else
+                        Dim rootEl = doc.RootElement
+                        Dim watchedKeys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                        Dim watchEl As JsonElement
+                        If rootEl.TryGetProperty("watch", watchEl) AndAlso watchEl.ValueKind = JsonValueKind.Object Then
+                            For Each prop In watchEl.EnumerateObject()
+                                watchedKeys.Add(prop.Name)
+                            Next
+                        End If
+
+                        Dim rowsEl As JsonElement
+                        If rootEl.TryGetProperty("rows", rowsEl) AndAlso rowsEl.ValueKind = JsonValueKind.Object Then
+                            For Each prop In rowsEl.EnumerateObject()
+                                Dim repoKey = prop.Name
+                                watchedKeys.Add(repoKey)
+                                Dim rowEl = prop.Value
+                                If rowEl.ValueKind <> JsonValueKind.Object Then
+                                    summary.StaleCount += 1
+                                    summary.StaleRepos.Add(repoKey)
+                                    Continue For
+                                End If
+
+                                Dim atStr = Str(rowEl, "at")
+                                Dim stateStr = Str(rowEl, "state").Trim().ToLowerInvariant()
+                                Dim parsedAt As DateTimeOffset
+                                If Not DateTimeOffset.TryParse(atStr, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal Or DateTimeStyles.AdjustToUniversal, parsedAt) Then
+                                    summary.StaleCount += 1
+                                    summary.StaleRepos.Add(repoKey)
+                                    Continue For
+                                End If
+
+                                Dim hours = (nowVal - parsedAt.ToUniversalTime()).TotalHours
+                                If stateStr = "started" Then
+                                    If hours >= NightlyRunningHours Then
+                                        summary.RedCount += 1
+                                        summary.RedRepos.Add(repoKey)
+                                    Else
+                                        summary.StaleCount += 1
+                                        summary.StaleRepos.Add(repoKey)
+                                    End If
+                                ElseIf stateStr = "red" Then
+                                    summary.RedCount += 1
+                                    summary.RedRepos.Add(repoKey)
+                                ElseIf stateStr = "oldtree" OrElse hours >= NightlyStaleHours Then
+                                    summary.StaleCount += 1
+                                    summary.StaleRepos.Add(repoKey)
+                                ElseIf stateStr = "green" Then
+                                    summary.GreenCount += 1
+                                Else
+                                    summary.StaleCount += 1
+                                    summary.StaleRepos.Add(repoKey)
+                                End If
+                            Next
+                        End If
+
+                        summary.WatchedCount = watchedKeys.Count
+                    End If
+                End Using
+            Catch ex As Exception
+                summary.ErrorReason = $"nightly.json unreadable: {ex.Message}"
+                summary.StaleCount = Math.Max(1, summary.StaleCount)
+            End Try
+        End If
+
+        If useCache Then
+            SyncLock StateCacheLock
+                _cachedNightly = summary
+                _cachedNightlyStamp = stamp
+                _cachedNightlyMinute = minuteBucket
+            End SyncLock
+        End If
+
+        Return summary
+    End Function
+
+    ' ---- Portfolio Health Hub actionable badge parity (CANONR-1042, Section 7.3) ----
+    ' Sums red nightlies + active Daily Watch crashes + unreplied store reviews + overdue routine,
+    ' respecting local health-hub-snooze.json and excluding stuck external PRs from primary count.
+    Public Shared Function GetHealthBadgeSummary(Optional portfolioRootOverride As String = Nothing, Optional nowUtc As DateTimeOffset? = Nothing) As PortfolioHealthBadgeSummary
+        Dim root = If(String.IsNullOrWhiteSpace(portfolioRootOverride), PortfolioRoot, portfolioRootOverride)
+        Dim nightlyPath = Path.Combine(root, "nightly.json")
+        Dim runPath = Path.Combine(root, "daily-watch-run.json")
+        Dim statePath = Path.Combine(root, "daily-watch-state.json")
+        Dim snoozePath = Path.Combine(root, "health-hub-snooze.json")
+        Dim nowVal = If(nowUtc.HasValue, nowUtc.Value.ToUniversalTime(), DateTimeOffset.UtcNow)
+        Dim useCache = String.IsNullOrWhiteSpace(portfolioRootOverride) AndAlso Not nowUtc.HasValue
+        Dim minuteBucket = nowVal.ToUnixTimeSeconds() \ 60L
+        Dim stamp = $"{GetFileStamp(nightlyPath)}|{GetFileStamp(runPath)}|{GetFileStamp(statePath)}|{GetFileStamp(snoozePath)}"
+
+        If useCache Then
+            SyncLock StateCacheLock
+                If _cachedHealthBadge IsNot Nothing AndAlso _cachedHealthBadgeStamp = stamp AndAlso _cachedHealthBadgeMinute = minuteBucket Then
+                    Return _cachedHealthBadge
+                End If
+            End SyncLock
+        End If
+
+        Dim nightly = GetNightlySummary(root, nowVal)
+        Dim summary As New PortfolioHealthBadgeSummary With {
+            .Stamp = stamp,
+            .RedNightlyCount = nightly.RedCount,
+            .StaleNightlyCount = nightly.StaleCount
+        }
+        If nightly.RedRepos IsNot Nothing Then
+            summary.RedNightlyRepos.AddRange(nightly.RedRepos)
+        End If
+        If Not String.IsNullOrWhiteSpace(nightly.ErrorReason) Then
+            summary.UnreadableSourceCount += 1
+        End If
+
+        ' Load active local view-only snoozes (anti-permanent-silencing 26 h ceiling).
+        Dim snoozedKeys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        If File.Exists(snoozePath) Then
+            Try
+                Using sDoc = ReadJson(snoozePath)
+                    If sDoc IsNot Nothing AndAlso sDoc.RootElement.ValueKind = JsonValueKind.Object Then
+                        Dim entriesEl As JsonElement
+                        If sDoc.RootElement.TryGetProperty("entries", entriesEl) AndAlso entriesEl.ValueKind = JsonValueKind.Object Then
+                            For Each prop In entriesEl.EnumerateObject()
+                                Dim key = prop.Name.Trim()
+                                If key.Length = 0 OrElse prop.Value.ValueKind <> JsonValueKind.Object Then Continue For
+                                Dim snoozedAt As DateTimeOffset
+                                Dim expiresAt As DateTimeOffset
+                                If DateTimeOffset.TryParse(Str(prop.Value, "snoozedAtLocal"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal Or DateTimeStyles.AdjustToUniversal, snoozedAt) AndAlso
+                                   DateTimeOffset.TryParse(Str(prop.Value, "expiresAtLocal"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal Or DateTimeStyles.AdjustToUniversal, expiresAt) Then
+                                    Dim spanHours = (expiresAt - snoozedAt).TotalHours
+                                    If expiresAt > snoozedAt AndAlso spanHours <= HealthSnoozeMaxHours AndAlso nowVal < expiresAt Then
+                                        snoozedKeys.Add(key)
+                                    End If
+                                End If
+                            Next
+                        End If
+                    End If
+                End Using
+            Catch
+                ' Corrupt snooze file never silences alerts.
+            End Try
+        End If
+
+        Dim coveredCrashKeys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim seenOpenKeys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim finishedAt As DateTimeOffset? = Nothing
+        Dim hasRunRecord = False
+
+        Dim forumDueRx As New Regex("due\s+for\s+an\s+update|thread\s+update\s+due|\bdue\s+since\b|behind\s+release", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+        Dim storeReviewRx As New Regex("\breview\s+by\b|\breviews?\b|\bstars?\s+on\b|without\s+a\s+reply\s+on|new\s+rating\(s\)", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+        Dim stateAlertRx As New Regex("^(?<repo>[a-zA-Z0-9._-]+)\s+\((?<channel>[^:)]+):(?<ext>[^)]+)\):", RegexOptions.CultureInvariant)
+
+        If File.Exists(runPath) Then
+            Try
+                Using rDoc = ReadJson(runPath)
+                    If rDoc Is Nothing OrElse rDoc.RootElement.ValueKind <> JsonValueKind.Object Then
+                        summary.UnreadableSourceCount += 1
+                    Else
+                        hasRunRecord = True
+                        Dim rootEl = rDoc.RootElement
+                        Dim parsedFin As DateTimeOffset
+                        If DateTimeOffset.TryParse(Str(rootEl, "finishedAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal Or DateTimeStyles.AdjustToUniversal, parsedFin) Then
+                            finishedAt = parsedFin
+                        End If
+
+                        Dim partsEl As JsonElement
+                        If rootEl.TryGetProperty("parts", partsEl) AndAlso partsEl.ValueKind = JsonValueKind.Object Then
+                            For Each prop In partsEl.EnumerateObject()
+                                If prop.Value.ValueKind <> JsonValueKind.Object Then Continue For
+                                Dim partStatus = Str(prop.Value, "status").Trim()
+                                If Not String.Equals(partStatus, "ok", StringComparison.Ordinal) Then
+                                    summary.UnreadableSourceCount += 1
+                                End If
+                            Next
+                        End If
+
+                        Dim openEl As JsonElement
+                        If rootEl.TryGetProperty("open", openEl) AndAlso openEl.ValueKind = JsonValueKind.Array Then
+                            For Each item In openEl.EnumerateArray()
+                                If item.ValueKind <> JsonValueKind.Object Then Continue For
+                                Dim key = Str(item, "key").Trim()
+                                If key.Length = 0 Then Continue For
+                                If Not seenOpenKeys.Add(key) Then Continue For
+
+                                If snoozedKeys.Contains(key) Then
+                                    summary.SnoozedCount += 1
+                                    Continue For
+                                End If
+
+                                Dim section = Str(item, "section").Trim().ToLowerInvariant()
+                                Dim pipeIdx = key.IndexOf("|"c)
+                                Dim repo = If(pipeIdx >= 0, key.Substring(0, pipeIdx).Trim(), "")
+                                Dim title = If(pipeIdx >= 0, key.Substring(pipeIdx + 1).Trim(), key)
+
+                                Select Case section
+                                    Case "crash"
+                                        summary.ActiveStoreCrashCount += 1
+                                        If repo.Length > 0 Then coveredCrashKeys.Add(repo)
+                                    Case "answer"
+                                        Dim isForum = title.IndexOf("topic ", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                                                      title.StartsWith("Reddit r/", StringComparison.OrdinalIgnoreCase) OrElse
+                                                      forumDueRx.IsMatch(title)
+                                        If Not isForum AndAlso storeReviewRx.IsMatch(title) Then
+                                            summary.ActiveUnrepliedReviewCount += 1
+                                        End If
+                                    Case "stuck"
+                                        ' Excluded from PrimaryActionableCount per Section 7.3.
+                                        summary.StuckExternalWaitCount += 1
+                                End Select
+                            Next
+                        End If
+                    End If
+                End Using
+            Catch
+                summary.UnreadableSourceCount += 1
+            End Try
+        End If
+
+        If File.Exists(statePath) Then
+            Try
+                Using stDoc = ReadJson(statePath)
+                    If stDoc Is Nothing OrElse stDoc.RootElement.ValueKind <> JsonValueKind.Object Then
+                        summary.UnreadableSourceCount += 1
+                    Else
+                        Dim rootEl = stDoc.RootElement
+                        If Not finishedAt.HasValue Then
+                            Dim parsedChk As DateTimeOffset
+                            If DateTimeOffset.TryParse(Str(rootEl, "checkedAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal Or DateTimeStyles.AdjustToUniversal, parsedChk) Then
+                                finishedAt = parsedChk
+                            End If
+                        End If
+
+                        Dim alertsEl As JsonElement
+                        If rootEl.TryGetProperty("alerts", alertsEl) AndAlso alertsEl.ValueKind = JsonValueKind.Array Then
+                            For Each item In alertsEl.EnumerateArray()
+                                If item.ValueKind <> JsonValueKind.Object Then Continue For
+                                Dim message = Str(item, "message").Trim()
+                                If message.Length = 0 Then Continue For
+                                Dim source = Str(item, "source").Trim().ToLowerInvariant()
+                                Dim kind = Str(item, "kind").Trim()
+                                Dim m = stateAlertRx.Match(message)
+                                Dim repo = If(m.Success, m.Groups("repo").Value, "")
+                                Dim channel = If(m.Success, m.Groups("channel").Value.ToLowerInvariant(), "")
+                                Dim extId = If(m.Success, m.Groups("ext").Value, "")
+                                Dim dedupKey = If(channel.Length > 0 AndAlso extId.Length > 0, $"{repo}|{channel}:{extId}", $"{source}|{repo}|{message}")
+                                If Not seenOpenKeys.Add(dedupKey) Then Continue For
+
+                                If snoozedKeys.Contains(dedupKey) Then
+                                    summary.SnoozedCount += 1
+                                    Continue For
+                                End If
+
+                                If source = "store" OrElse kind.IndexOf("crash", StringComparison.OrdinalIgnoreCase) >= 0 Then
+                                    If repo.Length = 0 OrElse Not coveredCrashKeys.Contains(repo) Then
+                                        summary.ActiveStoreCrashCount += 1
+                                        If repo.Length > 0 Then coveredCrashKeys.Add(repo)
+                                    End If
+                                ElseIf source = "external-blocks" Then
+                                    summary.StuckExternalWaitCount += 1
+                                End If
+                            Next
+                        End If
+                    End If
+                End Using
+            Catch
+                summary.UnreadableSourceCount += 1
+            End Try
+        End If
+
+        If Not hasRunRecord Then
+            summary.UnreadableSourceCount += 1
+        End If
+
+        If finishedAt.HasValue Then
+            Dim ageHours = (nowVal - finishedAt.Value.ToUniversalTime()).TotalHours
+            If ageHours >= DailyWatchOverdueHoursThreshold Then
+                summary.IsDailyWatchOverdue = True
+                summary.DailyWatchOverdueHours = Math.Max(0, CInt(Math.Floor(ageHours)))
+            End If
+        End If
+
+        If useCache Then
+            SyncLock StateCacheLock
+                _cachedHealthBadge = summary
+                _cachedHealthBadgeStamp = stamp
+                _cachedHealthBadgeMinute = minuteBucket
+            End SyncLock
+        End If
+
+        Return summary
+    End Function
+
 End Class

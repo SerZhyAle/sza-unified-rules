@@ -1,0 +1,120 @@
+package com.sza.pqcontrol
+
+import com.sza.pqcontrol.data.bridge.BridgeRequestSigner
+import com.sza.pqcontrol.data.bridge.InMemoryEcdsaKeyProvider
+import com.sza.pqcontrol.data.bridge.PairingParseResult
+import com.sza.pqcontrol.data.bridge.PairingPayloadParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class PairingPayloadAndFlowTest {
+    private val validCertFp = "a".repeat(64)
+    private val validSpkiFp = "b".repeat(64)
+
+    @Test
+    fun parsesFullValidPairingUriWithLanAndWan() {
+        val exp = 1_800_000_000L
+        val uri = "pqshell-pair://v1?host=bridge.example.com&lan=192.168.1.42&port=48443" +
+            "&fp=$validCertFp&spki=$validSpkiFp&token=abc_DEF-123&exp=$exp"
+
+        val result = PairingPayloadParser.parseUri(uri, nowEpochSec = exp - 30)
+        assertTrue(result is PairingParseResult.Valid)
+        val payload = (result as PairingParseResult.Valid).payload
+        assertEquals("bridge.example.com", payload.publicHost)
+        assertEquals("192.168.1.42", payload.lanAddress)
+        assertEquals(48443, payload.port)
+        assertEquals(validCertFp, payload.certSha256Fingerprint)
+        assertEquals(validSpkiFp, payload.spkiSha256Fingerprint)
+        assertEquals("abc_DEF-123", payload.pairingCode)
+        assertEquals(exp, payload.expiresAtEpochSec)
+    }
+
+    @Test
+    fun parsesPercentEncodedLanOnlyAndWanOnlyUris() {
+        val exp = 1_800_000_000L
+        val lanOnly = "pqshell-pair://v1?lan=10.0.0.5&port=8443&fp=${validCertFp.uppercase()}&token=one%2Btwo&exp=$exp"
+        val lanResult = PairingPayloadParser.parseUri(lanOnly, nowEpochSec = exp - 1)
+        assertTrue(lanResult is PairingParseResult.Valid)
+        val lanPayload = (lanResult as PairingParseResult.Valid).payload
+        assertEquals("", lanPayload.publicHost)
+        assertEquals("10.0.0.5", lanPayload.lanAddress)
+        assertEquals("one+two", lanPayload.pairingCode)
+        assertEquals(validCertFp, lanPayload.certSha256Fingerprint)
+
+        val wanOnly = "pqshell-pair://v1?host=203.0.113.10&port=9443&fp=$validCertFp&token=xyz&exp=$exp"
+        val wanResult = PairingPayloadParser.parseUri(wanOnly, nowEpochSec = exp)
+        assertTrue(wanResult is PairingParseResult.Valid)
+        assertEquals("203.0.113.10", (wanResult as PairingParseResult.Valid).payload.publicHost)
+    }
+
+    @Test
+    fun detectsExpiredAndMalformedPairingUris() {
+        val exp = 1_800_000_000L
+        val expiredUri = "pqshell-pair://v1?host=203.0.113.10&port=9443&fp=$validCertFp&token=xyz&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(expiredUri, nowEpochSec = exp + 1) is PairingParseResult.Expired)
+
+        val badScheme = "https://203.0.113.10:9443/?fp=$validCertFp&token=xyz&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(badScheme, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+
+        val privilegedPort = "pqshell-pair://v1?host=203.0.113.10&port=80&fp=$validCertFp&token=xyz&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(privilegedPort, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+
+        val highPort = "pqshell-pair://v1?host=203.0.113.10&port=70000&fp=$validCertFp&token=xyz&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(highPort, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+
+        val missingFp = "pqshell-pair://v1?host=203.0.113.10&port=9443&token=xyz&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(missingFp, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+
+        val missingCode = "pqshell-pair://v1?host=203.0.113.10&port=9443&fp=$validCertFp&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(missingCode, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+
+        val noHost = "pqshell-pair://v1?port=9443&fp=$validCertFp&token=xyz&exp=$exp"
+        assertTrue(PairingPayloadParser.parseUri(noHost, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+    }
+
+    @Test
+    fun validatesManualPairingInputAndColonSeparatedFingerprint() {
+        val colonFp = validCertFp.chunked(2).joinToString(":").uppercase()
+        val ok = PairingPayloadParser.validateManualInput(
+            publicHost = "203.0.113.10",
+            lanAddress = "192.168.0.20",
+            portText = "48443",
+            certFingerprint = colonFp,
+            pairingCode = "manual-code-1",
+            nowEpochSec = 1_800_000_000L,
+        )
+        assertTrue(ok is PairingParseResult.Valid)
+        val payload = (ok as PairingParseResult.Valid).payload
+        assertEquals(validCertFp, payload.certSha256Fingerprint)
+        assertEquals(1_800_000_120L, payload.expiresAtEpochSec)
+
+        val badHost = PairingPayloadParser.validateManualInput(
+            publicHost = "https://bad/path",
+            lanAddress = "",
+            portText = "48443",
+            certFingerprint = colonFp,
+            pairingCode = "manual-code-1",
+        )
+        assertTrue(badHost is PairingParseResult.Invalid)
+    }
+
+    @Test
+    fun clientRefusesLocalSetupVerbsBeforeSigning() {
+        val keys = InMemoryEcdsaKeyProvider()
+        for (forbidden in listOf("setup", "setup grant", "SETUP   listen", "setup revoke")) {
+            try {
+                BridgeRequestSigner.signCommand(
+                    deviceId = "android-test",
+                    verb = forbidden,
+                    args = emptyMap(),
+                    keyProvider = keys,
+                )
+                fail("Expected SecurityException for forbidden setup verb: $forbidden")
+            } catch (_: SecurityException) {
+                // expected
+            }
+        }
+    }
+}

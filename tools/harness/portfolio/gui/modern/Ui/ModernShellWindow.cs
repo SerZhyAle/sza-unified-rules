@@ -1,14 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
+using PQShell.Modern.Health;
 using PQShell.Modern.Host;
+using PQShell.Modern.InboxQuiz;
+using PQShell.Modern.Lab;
 using PQShell.Modern.Modules;
+using PQShell.Modern.Observatory;
+using PQShell.Modern.RemoteBridge;
 using PQShell.Modern.State;
+using PQShell.Modern.Surfaces;
+using PQShell.Modern.Telemetry;
+using PQShell.Modern.Terminal;
 using PQShell.Modern.Ui.Panels;
+using PQShell.Modern.Voice;
+using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
 using Sza.UiKit.Shell;
 
@@ -27,6 +42,17 @@ namespace PQShell.Modern.Ui
         private readonly DashboardActionCoordinator _coordinator;
         private readonly CommandLogConsoleHost _consoleHost;
         private readonly bool _ownsConsoleHost;
+        private readonly IVoiceInputProvider _voiceProvider;
+        private readonly bool _ownsVoiceProvider;
+        private readonly ITicketVoiceNoteProvider _ticketVoiceNoteProvider;
+        private readonly IModernRemarksVoiceService _remarksVoiceService;
+        private readonly bool _ownsRemarksVoiceService;
+        private readonly ISelectiveSessionLauncher _selectiveSessionLauncher;
+        private readonly RemoteBridgeRuntime _remoteBridge;
+        private readonly ExternalControlWindow _externalControlWindow;
+        private readonly SessionSkillRemoteHookAdapter? _sessionSkillHooks;
+        private SessionStateDetector? _subscribedStateDetector;
+        private IDisposable? _terminalMirrorSubscription;
         private KitWindow? _consoleWindow;
         private bool _disposed;
         private int _cachedRepoCount;
@@ -41,6 +67,39 @@ namespace PQShell.Modern.Ui
             Host = host ?? throw new ArgumentNullException(nameof(host));
             DataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
             Registry = registry ?? throw new ArgumentNullException(nameof(registry));
+
+            if (Registry.VoiceInputProvider != null)
+            {
+                _voiceProvider = Registry.VoiceInputProvider;
+                _ownsVoiceProvider = false;
+            }
+            else
+            {
+                _voiceProvider = new DesktopVoiceInputProvider();
+                _ownsVoiceProvider = true;
+            }
+
+            _ticketVoiceNoteProvider = Registry.TicketVoiceNoteProvider ?? new ModernTicketVoiceNoteProvider(_voiceProvider);
+            if (Registry.RemarksVoiceService != null)
+            {
+                _remarksVoiceService = Registry.RemarksVoiceService;
+                _ownsRemarksVoiceService = false;
+            }
+            else
+            {
+                _remarksVoiceService = new ModernRemarksVoiceService(_voiceProvider);
+                _ownsRemarksVoiceService = true;
+            }
+
+            Registry.TerminalDeckModule?.RegisterVoiceInputProvider(_voiceProvider);
+            if (Registry.TicketWorkbenchModule != null)
+            {
+                Registry.TicketWorkbenchModule.FocusWorkbenchRequested += OnWorkbenchFocusRequested;
+            }
+            if (Registry.CodeChangesModule != null)
+            {
+                Registry.CodeChangesModule.FocusCodeChangesRequested += OnCodeChangesFocusRequested;
+            }
 
             if (Registry.ActionCoordinator != null && Registry.ConsoleHost != null)
             {
@@ -63,7 +122,106 @@ namespace PQShell.Modern.Ui
                 _ownsConsoleHost = true;
             }
 
-            Dialogs = new OperationalDialogCoordinator(Host, DataService);
+            _selectiveSessionLauncher = CreateSelectiveSessionLauncher();
+            Registry.TicketWorkbenchModule?.SetSessionLauncher(_selectiveSessionLauncher);
+            Registry.DependencyGraphModule?.SetSessionLauncher(_selectiveSessionLauncher);
+
+            Registry.WorkerObservatoryModule?.SetNavigationHooks(BuildObservatoryNavigationHooks());
+            Registry.HealthHubModule?.SetNavigationHooks(BuildHealthNavigationHooks());
+            if (Registry.InboxQuizModule != null)
+            {
+                Registry.InboxQuizModule.SetHooks(BuildInboxQuizHooks());
+                Registry.InboxQuizModule.SnapshotUpdated += OnInboxQuizSnapshotUpdated;
+            }
+            if (Registry.HealthHubFeed != null)
+            {
+                Registry.HealthHubFeed.SnapshotChanged += OnHealthHubSnapshotChanged;
+            }
+            try
+            {
+                _ = Registry.HealthHubModule?.Coordinator.RefreshIfChanged();
+            }
+            catch
+            {
+                // Startup badge read must never fail opening the shell on transient I/O errors.
+            }
+            if (Registry.LabManagerFeed != null)
+            {
+                Registry.LabManagerFeed.SnapshotUpdated += OnLabSnapshotUpdated;
+            }
+            try
+            {
+                _ = Registry.LabManagerModule?.Coordinator.RefreshIfChanged();
+            }
+            catch
+            {
+                // Startup passive lab badge read must never fail opening the shell or wake stages.
+            }
+
+            Dialogs = new OperationalDialogCoordinator(Host, DataService, _voiceProvider);
+            HelpWindow = new ContextHelpWindow(Host);
+            Host.HelpOpener = (topicId, anchor) => HelpWindow.TryShowTopic(topicId, anchor);
+
+            if (Registry.RemoteBridgeRuntime != null)
+            {
+                _remoteBridge = Registry.RemoteBridgeRuntime;
+            }
+            else
+            {
+                var triageAndReader = RemoteTriageAndReaderService.CreateDefault(
+                    DataService.PortfolioRoot,
+                    dataService: DataService,
+                    scanner: Registry.InboxQuizModule?.Scanner,
+                    decisionService: Registry.InboxQuizModule?.DecisionService);
+                triageAndReader.MutationApplied += (_, _) =>
+                {
+                    _ = Registry.InboxQuizModule?.RefreshAsync(announceToast: false);
+                };
+                _remoteBridge = new RemoteBridgeRuntime(
+                    DataService,
+                    Registry.WorkerObservatoryFeed,
+                    options: new RemoteBridgeRuntimeOptions
+                    {
+                        PortfolioRoot = DataService.PortfolioRoot,
+                        DispatchOptions = new RemoteDispatchOptions
+                        {
+                            PortfolioRoot = DataService.PortfolioRoot,
+                            TriageAndReader = triageAndReader,
+                        },
+                    });
+            }
+            if (Registry.TerminalRemoteMirrorSubscription == null)
+            {
+                _terminalMirrorSubscription = AttachTerminalSessionMirror(_remoteBridge.StreamAdapters.Terminal);
+            }
+            if (Registry.TerminalDeckModule != null)
+            {
+                _sessionSkillHooks = new SessionSkillRemoteHookAdapter(
+                    Registry.TerminalDeckModule.SessionManager,
+                    _remoteBridge.StreamAdapters.Terminal,
+                    _remoteBridge.StreamHub,
+                    DataService,
+                    new SessionSkillRemoteHookOptions
+                    {
+                        PortfolioRoot = DataService.PortfolioRoot,
+                        PqScriptPath = (DataService as FilePortfolioDataService)?.PqScriptPath,
+                        RepoRootResolver = ResolveRepoRootForKey,
+                        SkillsRoots = ResolveDefaultSkillsRoots(),
+                    });
+                SessionStateDetector detector = Registry.TerminalDeckModule.Runtime.StateDetector;
+                detector.StateChanged += OnTerminalBadgeStateChanged;
+                _subscribedStateDetector = detector;
+            }
+            _remoteBridge.SetHighRiskHooks(new ShellRemoteHighRiskHooks(this));
+            _remoteBridge.SetSessionLabHooks(new ShellRemoteSessionLabHooks(this));
+            _externalControlWindow = new ExternalControlWindow(Host, _remoteBridge.ViewModel);
+
+            Host.ExternalControlEnabledReader = () => _remoteBridge.IsEnabled;
+            Host.ExternalControlStatusReader = () => _remoteBridge.FormatShellStatusBadge();
+            Host.ExternalControlToggleHandler = enabled => _remoteBridge.SetListeningFromSettings(enabled).Succeeded;
+            Host.ExternalControlOpenHandler = focusT3 => OpenExternalControlWindow(focusT3: focusT3);
+            _remoteBridge.StatusChanged += OnRemoteBridgeStatusChanged;
+
             Catalog = BuildCatalog();
 
             Dialogs.PortfolioMutated += (_, _) => _ = RefreshStatusSnapshotAsync();
@@ -77,8 +235,594 @@ namespace PQShell.Modern.Ui
         public DashboardActionCoordinator ActionCoordinator => _coordinator;
         public CommandLogConsoleHost ConsoleHost => _consoleHost;
         public OperationalDialogCoordinator Dialogs { get; }
+        public ContextHelpWindow HelpWindow { get; }
+        public TerminalDeckModule? TerminalDeckModule => Registry.TerminalDeckModule;
+        public TerminalSessionManager? TerminalSessionManager => Registry.TerminalSessionManager;
+        public ITerminalSurfaceHost? TerminalSurfaceHost => Registry.TerminalDeckModule?.SurfaceAdapter;
+        public WorkerDeckLaunchPolicy? WorkerLaunchPolicy => Registry.WorkerLaunchPolicy;
+        public WorkerObservatoryPanelModule? WorkerObservatoryModule => Registry.WorkerObservatoryModule;
+        public IWorkerObservatoryFeed? WorkerObservatoryFeed => Registry.WorkerObservatoryFeed;
+        public HealthHubPanelModule? HealthHubModule => Registry.HealthHubModule;
+        public IHealthHubFeed? HealthHubFeed => Registry.HealthHubFeed;
+        public LabManagerPanelModule? LabManagerModule => Registry.LabManagerModule;
+        public ILabManagerFeed? LabManagerFeed => Registry.LabManagerFeed;
+        public CodeChangesPanelModule? CodeChangesModule => Registry.CodeChangesModule;
+        public ICodeChangesFeed? CodeChangesFeed => Registry.CodeChangesFeed;
+        public TelemetryObservabilityPanelModule? TelemetryModule => Registry.TelemetryModule;
+        public TicketWorkbenchModule? TicketWorkbenchModule => Registry.TicketWorkbenchModule;
+        public DependencyGraphModule? DependencyGraphModule => Registry.DependencyGraphModule;
+        public InboxQuizPanelModule? InboxQuizModule => Registry.InboxQuizModule;
+        public InboxWorkbenchSnapshot? GetCurrentInboxSnapshot() => Registry.InboxQuizModule?.GetCurrentSnapshot();
+        public InboxSummarySnapshot GetInboxSummary()
+        {
+            InboxQuizPanelModule? module = Registry.InboxQuizModule;
+            if (module == null)
+            {
+                return InboxSummarySnapshot.Empty;
+            }
+            return InboxSummarySnapshot.FromSnapshot(
+                module.GetCurrentSnapshot(),
+                module.ActiveViewMode,
+                module.WorkbenchController.ActiveTab);
+        }
+        public IVoiceInputProvider VoiceInputProvider => _voiceProvider;
+        public ITicketVoiceNoteProvider TicketVoiceNoteProvider => _ticketVoiceNoteProvider;
+        public IModernRemarksVoiceService RemarksVoiceService => _remarksVoiceService;
+        public RemoteBridgeRuntime RemoteBridge => _remoteBridge;
+        public ExternalControlWindow ExternalControl => _externalControlWindow;
+        public Func<Task>? DictationHotkeyHandler { get; set; }
+        public Func<HealthNightlyCheckRequest, HealthHookResult>? NightlyCheckLauncherHandler { get; set; }
         public KitCatalog Catalog { get; private set; }
         public KitWindow? MainWindow { get; private set; }
+
+        /// <summary>
+        /// Attaches an in-process <see cref="ITerminalSessionMirror"/> to every session in the
+        /// embedded Session Deck for future remote mirroring (CANONR-0943/CANONR-0946) without
+        /// opening any listening network port (invariant 11).
+        /// </summary>
+        public IDisposable? AttachTerminalSessionMirror(ITerminalSessionMirror mirror)
+        {
+            return Registry.TerminalDeckModule?.AttachRemoteMirror(mirror);
+        }
+
+        /// <summary>
+        /// Attaches an in-process <see cref="ITerminalSessionMirror"/> to a specific Session Deck
+        /// session without opening any listening network port (invariant 11).
+        /// </summary>
+        public IDisposable? AttachTerminalSessionMirror(string sessionId, ITerminalSessionMirror mirror)
+        {
+            return Registry.TerminalDeckModule?.AttachSessionMirror(sessionId, mirror);
+        }
+
+        private IReadOnlyList<string>? ResolveDefaultSkillsRoots()
+        {
+            string? pqPath = (DataService as FilePortfolioDataService)?.PqScriptPath;
+            if (string.IsNullOrWhiteSpace(pqPath))
+            {
+                return null;
+            }
+            try
+            {
+                string? pqDir = Path.GetDirectoryName(pqPath);
+                if (string.IsNullOrWhiteSpace(pqDir))
+                {
+                    return null;
+                }
+                string candidate = Path.GetFullPath(Path.Combine(pqDir, "..", "..", "..", "skills"));
+                if (Directory.Exists(candidate))
+                {
+                    return new[] { candidate };
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        private void OnTerminalBadgeStateChanged(object? sender, SessionBadgeStateChangedEventArgs e)
+        {
+            if (_disposed || e == null)
+            {
+                return;
+            }
+            _sessionSkillHooks?.MirrorWaitingState(
+                e.SessionId,
+                e.CurrentState == TerminalBadgeState.WaitingForInput,
+                e.Snapshot?.Reason);
+        }
+
+        private ISelectiveSessionLauncher CreateSelectiveSessionLauncher()
+        {
+            return new SelectiveSessionLauncher(
+                deckRoute: req =>
+                {
+                    if (Registry.TerminalDeckModule == null)
+                    {
+                        return null;
+                    }
+                    try
+                    {
+                        string workDir = !string.IsNullOrWhiteSpace(req.WorkingDirectory)
+                            ? req.WorkingDirectory
+                            : (ResolveRepoRootForKey(req.RepoKey) ?? DataService.PortfolioRoot);
+                        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["SZA_TICKET_TARGET"] = req.Target,
+                            ["SZA_TICKET_SPEC"] = req.SpecPath
+                        };
+                        var startReq = new TerminalSessionStartRequest
+                        {
+                            ProjectKey = string.IsNullOrWhiteSpace(req.RepoKey) ? "portfolio" : req.RepoKey.Trim(),
+                            SessionType = TerminalSessionType.Agent,
+                            Title = "Session - " + req.Target,
+                            WorkingDirectory = workDir,
+                            Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"Write-Host ('Selective session for ' + $env:SZA_TICKET_TARGET) -ForegroundColor Cyan\"",
+                            EnvironmentVariables = env
+                        };
+                        TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                        Registry.TerminalDeckModule.DeckController.ActivateSession(session.SessionId);
+                        NavigateToModule(PqSurfaceIds.TerminalDeck);
+                        return new SelectiveSessionLaunchResult
+                        {
+                            Launched = true,
+                            Message = $"Opened selective session for {req.Target} in Session Deck."
+                        };
+                    }
+                    catch (Exception ex)
+                    {
+                        _coordinator.Console.Append($"Session Deck selective launch failed: {ex.Message}", CommandLogTone.Warning);
+                        return null;
+                    }
+                },
+                external: Registry.TerminalDeckModule?.Runtime.ExternalLauncher);
+        }
+
+        private InboxQuizHooks BuildInboxQuizHooks()
+        {
+            var aiQuizEscalator = new InboxAiQuizEscalator(
+                deckLauncher: plan =>
+                {
+                    if (Registry.TerminalDeckModule == null)
+                    {
+                        return InboxAiQuizEscalationResult.Failed("Session Deck is not registered.");
+                    }
+
+                    var startReq = new TerminalSessionStartRequest
+                    {
+                        ProjectKey = plan.ProjectKey,
+                        SessionType = TerminalSessionType.Agent,
+                        Title = plan.Title,
+                        WorkingDirectory = plan.WorkingDirectory,
+                        Command = plan.ShellCommand,
+                        EnvironmentVariables = new Dictionary<string, string>(plan.EnvironmentVariables, StringComparer.OrdinalIgnoreCase)
+                    };
+
+                    TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                    Registry.TerminalDeckModule.DeckController.ActivateSession(session.SessionId);
+                    NavigateToModule(PqSurfaceIds.TerminalDeck);
+                    return InboxAiQuizEscalationResult.Succeeded(
+                        $"Opened AI Quiz session ({plan.SlashCommand}) in Session Deck.",
+                        session.SessionId,
+                        usedFallback: false);
+                },
+                externalFallbackLauncher: plan =>
+                {
+                    ExternalTerminalLauncher external = Registry.TerminalDeckModule?.Runtime.ExternalLauncher
+                        ?? new ExternalTerminalLauncher();
+                    ExternalTerminalLaunchResult res = external.PopOut(new ExternalTerminalPopOutRequest
+                    {
+                        WorkingDirectory = plan.WorkingDirectory,
+                        Title = plan.Title,
+                        ProjectKey = plan.ProjectKey,
+                        SessionType = TerminalSessionType.Agent,
+                        SessionCommand = plan.SlashCommand,
+                        ExecuteCommand = false,
+                        KeepOpenAfterCommand = true,
+                        EnvironmentVariables = plan.EnvironmentVariables
+                    });
+                    return res.Launched
+                        ? InboxAiQuizEscalationResult.Succeeded(
+                            $"Opened AI Quiz session ({plan.SlashCommand}) in external terminal.",
+                            plan.Target,
+                            usedFallback: true)
+                        : InboxAiQuizEscalationResult.Failed(res.Error ?? "Could not open an external terminal.");
+                },
+                repoPathResolver: ResolveRepoRootForKey,
+                fallbackWorkingDirectory: DataService.PortfolioRoot);
+
+            var workbenchOpener = new InboxTicketWorkbenchOpenerAdapter(
+                primaryOpener: (repo, id, specPath) =>
+                {
+                    foreach (IPqPanelModule module in Registry.Modules)
+                    {
+                        if (module is ITicketWorkbenchOpener opener
+                            && opener.OpenTicket(repo, id, specPath))
+                        {
+                            NavigateToModule(module.Id);
+                            return true;
+                        }
+                    }
+                    return false;
+                },
+                specPathResolver: (repo, id) => DataService.FindTicketSpecPath(repo, id),
+                fallbackOpenFile: path => PqShellLauncher.OpenFile(path, _coordinator.Console));
+
+            var buildLauncher = new InboxBuildLauncher(
+                ResolveRepoRootForKey,
+                path => PqShellLauncher.OpenFile(path, _coordinator.Console),
+                path => PqShellLauncher.OpenFolder(path, _coordinator.Console));
+
+            return new InboxQuizHooks
+            {
+                AiQuizEscalator = aiQuizEscalator,
+                TicketWorkbenchOpener = workbenchOpener,
+                SelectiveSessionLauncher = _selectiveSessionLauncher,
+                BuildLauncher = buildLauncher,
+                VoiceInputProvider = _voiceProvider,
+                CopyTextHandler = text =>
+                {
+                    if (string.IsNullOrEmpty(text))
+                    {
+                        return;
+                    }
+                    try
+                    {
+                        void Copy() => Clipboard.SetText(text);
+                        if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+                        {
+                            _ = MainWindow.Dispatcher.BeginInvoke(new Action(Copy));
+                        }
+                        else
+                        {
+                            Copy();
+                        }
+                    }
+                    catch
+                    {
+                        // Clipboard access is best-effort when running headless or locked.
+                    }
+                }
+            };
+        }
+
+        private string? ResolveRepoRootForKey(string repoKey)
+        {
+            if (string.IsNullOrWhiteSpace(repoKey))
+            {
+                return null;
+            }
+            try
+            {
+                string? queuePath = DataService.GetProjectTicketQueuePath(repoKey.Trim());
+                if (string.IsNullOrWhiteSpace(queuePath))
+                {
+                    return null;
+                }
+                string? planDir = Path.GetDirectoryName(queuePath);
+                return !string.IsNullOrWhiteSpace(planDir) ? Path.GetDirectoryName(planDir) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void OnInboxQuizSnapshotUpdated(object? sender, InboxWorkbenchSnapshot snapshot)
+        {
+            _ = snapshot;
+            Action refresh = () =>
+            {
+                MainWindow?.RefreshStatus();
+                if (_tearOffWindows.TryGetValue(PqSurfaceIds.InboxQuiz, out KitWindow? tearOff))
+                {
+                    tearOff.RefreshStatus();
+                }
+            };
+            if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+            {
+                _ = MainWindow.Dispatcher.BeginInvoke(refresh);
+                return;
+            }
+            refresh();
+        }
+
+        private HealthNavigationHooks BuildHealthNavigationHooks()
+        {
+            return new HealthNavigationHooks
+            {
+                OpenTicketHandler = target =>
+                {
+                    foreach (IPqPanelModule module in Registry.Modules)
+                    {
+                        if (module is ITicketWorkbenchOpener opener
+                            && opener.OpenTicket(target.RepoKey, target.TicketId, string.IsNullOrWhiteSpace(target.SpecPath) ? null : target.SpecPath))
+                        {
+                            NavigateToModule(module.Id);
+                            return HealthHookResult.Success($"Opened {target.TargetKey} in {module.Title}.");
+                        }
+                    }
+                    return HealthHookResult.Unavailable("Ticket Workbench is not registered.");
+                },
+                FallbackOpenSpecHandler = target =>
+                {
+                    string? path = !string.IsNullOrWhiteSpace(target.SpecPath)
+                        ? target.SpecPath
+                        : DataService.FindTicketSpecPath(target.RepoKey, target.TicketId);
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        _coordinator.Console.Append($"No spec file found for {target.TargetKey}.", CommandLogTone.Warning);
+                        return HealthHookResult.Unavailable($"No spec file found for {target.TargetKey}.");
+                    }
+                    PqShellLauncher.OpenFile(path, _coordinator.Console);
+                    return HealthHookResult.Fallback($"Opened spec file for {target.TargetKey}.");
+                },
+                OpenDraftSpecDialogHandler = request =>
+                {
+                    void OpenDialog() => Dialogs.OpenNewSpec(request);
+                    if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+                    {
+                        _ = MainWindow.Dispatcher.BeginInvoke(new Action(OpenDialog));
+                    }
+                    else
+                    {
+                        OpenDialog();
+                    }
+                    return HealthHookResult.Success($"Opened New Specification prefilled for {request.ProjectKey}.");
+                },
+                LaunchAiSessionHandler = request =>
+                {
+                    if (Registry.TerminalDeckModule == null)
+                    {
+                        return HealthHookResult.Unavailable("Session Deck is not registered.");
+                    }
+
+                    string workDir = !string.IsNullOrWhiteSpace(request.WorkingDirectory)
+                        ? request.WorkingDirectory
+                        : DataService.PortfolioRoot;
+                    string projectKey = string.IsNullOrWhiteSpace(request.RepoKey) ? "portfolio" : request.RepoKey.Trim();
+                    string title = string.IsNullOrWhiteSpace(request.Title)
+                        ? (request.Kind == HealthAiSessionKind.DraftPublicReply ? "Draft Reply (no auto-post)" : $"Fix {projectKey}")
+                        : request.Title.Trim();
+
+                    var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["SZA_HEALTH_DRAFT_PROMPT"] = request.Prompt
+                    };
+                    string notice = request.Kind == HealthAiSessionKind.DraftPublicReply
+                        ? "Write-Host 'DRAFT ONLY: Review and post any public reply manually.' -ForegroundColor Yellow; "
+                        : string.Empty;
+                    var startReq = new TerminalSessionStartRequest
+                    {
+                        ProjectKey = projectKey,
+                        SessionType = TerminalSessionType.Agent,
+                        Title = title,
+                        WorkingDirectory = workDir,
+                        Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"" + notice + "Write-Host $env:SZA_HEALTH_DRAFT_PROMPT\"",
+                        EnvironmentVariables = env
+                    };
+
+                    try
+                    {
+                        TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                        Registry.TerminalDeckModule.DeckController.ActivateSession(session.SessionId);
+                        NavigateToModule(PqSurfaceIds.TerminalDeck);
+                        return HealthHookResult.Success($"Opened draft AI session '{title}' in Session Deck.");
+                    }
+                    catch (Exception ex)
+                    {
+                        _coordinator.Console.Append($"Session Deck draft launch failed: {ex.Message}", CommandLogTone.Warning);
+                        return HealthHookResult.Unavailable(ex.Message);
+                    }
+                },
+                FallbackLaunchAiSessionHandler = request =>
+                {
+                    _coordinator.Console.Append($"AI session draft ({request.Title}):{Environment.NewLine}{request.Prompt}", CommandLogTone.Info);
+                    try
+                    {
+                        void Copy() => Clipboard.SetText(request.Prompt);
+                        if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+                        {
+                            _ = MainWindow.Dispatcher.BeginInvoke(new Action(Copy));
+                        }
+                        else
+                        {
+                            Copy();
+                        }
+                    }
+                    catch
+                    {
+                        // Clipboard copy is best-effort when Session Deck is unavailable.
+                    }
+                    return HealthHookResult.Fallback("Draft prompt logged to Command Log console.");
+                },
+                TriggerNightlyCheckHandler = request =>
+                {
+                    if (NightlyCheckLauncherHandler != null)
+                    {
+                        return NightlyCheckLauncherHandler(request);
+                    }
+                    return HealthHookResult.Unavailable("Build Launcher nightly hook is not attached.");
+                },
+                FallbackTriggerNightlyCheckHandler = request =>
+                {
+                    if (!string.IsNullOrWhiteSpace(request.RepoKey))
+                    {
+                        _coordinator.Steering.SelectProject(request.RepoKey);
+                        if (Registry.Contains(PqSurfaceIds.ProjectWorkspace))
+                        {
+                            NavigateToModule(PqSurfaceIds.ProjectWorkspace);
+                        }
+                    }
+                    _coordinator.Console.Append($"Nightly check requested for {request.RepoKey} ({request.RepoPath}).", CommandLogTone.Info);
+                    return HealthHookResult.Fallback($"Selected {request.RepoKey} in Project Workspace for nightly check.");
+                },
+                UseDefaultShellUrlOpener = true
+            };
+        }
+
+        private ObservatoryNavigationHooks BuildObservatoryNavigationHooks()
+        {
+            return new ObservatoryNavigationHooks
+            {
+                OpenTicketWorkbenchHandler = target =>
+                {
+                    foreach (IPqPanelModule module in Registry.Modules)
+                    {
+                        if (module is ITicketWorkbenchOpener opener
+                            && opener.OpenTicket(target.Repo, target.TicketId, string.IsNullOrWhiteSpace(target.SpecPath) ? null : target.SpecPath))
+                        {
+                            NavigateToModule(module.Id);
+                            return ObservatoryJumpResult.Success($"Opened {target.TargetKey} in {module.Title}.");
+                        }
+                    }
+                    return ObservatoryJumpResult.Unavailable("Ticket Workbench is not registered.");
+                },
+                FallbackOpenSpecHandler = target =>
+                {
+                    string? path = !string.IsNullOrWhiteSpace(target.SpecPath)
+                        ? target.SpecPath
+                        : DataService.FindTicketSpecPath(target.Repo, target.TicketId);
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        _coordinator.Console.Append($"No spec file found for {target.TargetKey}.", CommandLogTone.Warning);
+                        return ObservatoryJumpResult.Unavailable($"No spec file found for {target.TargetKey}.");
+                    }
+                    PqShellLauncher.OpenFile(path, _coordinator.Console);
+                    return ObservatoryJumpResult.Fallback($"Opened spec file for {target.TargetKey}.");
+                },
+                OpenCodeChangesDiffHandler = target =>
+                {
+                    if (!Registry.Contains(PqSurfaceIds.CodeChanges))
+                    {
+                        return ObservatoryJumpResult.Unavailable("Code Changes module is not registered.");
+                    }
+                    if (!string.IsNullOrWhiteSpace(target.Repo) && !string.IsNullOrWhiteSpace(target.TicketId))
+                    {
+                        _coordinator.Steering.SelectTicket(target.Repo, target.TicketId);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(target.Repo))
+                    {
+                        _coordinator.Steering.SelectProject(target.Repo);
+                    }
+
+                    if (Registry.CodeChangesModule != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(target.TicketId))
+                        {
+                            FinishedWorkerSummary? matchedPass = Registry.WorkerObservatoryFeed?.CurrentSnapshot.RecentlyFinished
+                                .FirstOrDefault(p =>
+                                    string.Equals(p.Repo, target.Repo, StringComparison.OrdinalIgnoreCase) &&
+                                    string.Equals(p.TicketId, target.TicketId, StringComparison.OrdinalIgnoreCase));
+                            PortfolioPassItem passItem = matchedPass != null
+                                ? new PortfolioPassItem
+                                {
+                                    Repo = matchedPass.Repo,
+                                    Id = matchedPass.TicketId,
+                                    Agent = matchedPass.Agent,
+                                    Model = matchedPass.Model,
+                                    Outcome = matchedPass.Outcome,
+                                    StatusBefore = matchedPass.StatusBefore,
+                                    StatusAfter = matchedPass.StatusAfter,
+                                    Moved = !string.IsNullOrWhiteSpace(matchedPass.StatusBefore)
+                                        && !string.IsNullOrWhiteSpace(matchedPass.StatusAfter)
+                                        && !string.Equals(matchedPass.StatusBefore, matchedPass.StatusAfter, StringComparison.Ordinal),
+                                    Seconds = matchedPass.Duration.TotalSeconds,
+                                    CostUsd = matchedPass.CostUsd.HasValue ? (double)matchedPass.CostUsd.Value : null,
+                                    FinishedAt = matchedPass.FinishedAtUtc == default ? string.Empty : matchedPass.FinishedAtUtc.ToString("O")
+                                }
+                                : new PortfolioPassItem
+                                {
+                                    Repo = target.Repo,
+                                    Id = target.TicketId
+                                };
+                            Registry.CodeChangesModule.FocusPass(passItem);
+                        }
+                        else if (!string.IsNullOrWhiteSpace(target.Repo))
+                        {
+                            Registry.CodeChangesModule.FocusProject(target.Repo);
+                        }
+                        else
+                        {
+                            NavigateToModule(PqSurfaceIds.CodeChanges);
+                        }
+                    }
+                    else
+                    {
+                        NavigateToModule(PqSurfaceIds.CodeChanges);
+                    }
+                    return ObservatoryJumpResult.Success("Opened Code Changes.");
+                },
+                OpenProjectWorkspaceHandler = target =>
+                {
+                    if (!Registry.Contains(PqSurfaceIds.ProjectWorkspace))
+                    {
+                        return ObservatoryJumpResult.Unavailable("Project Workspace module is not registered.");
+                    }
+                    if (!string.IsNullOrWhiteSpace(target.Repo))
+                    {
+                        _coordinator.Steering.SelectProject(target.Repo);
+                    }
+                    NavigateToModule(PqSurfaceIds.ProjectWorkspace);
+                    return ObservatoryJumpResult.Success($"Opened Project Workspace for {target.Repo}.");
+                },
+                StartWorkerHandler = target =>
+                {
+                    if (Registry.WorkerLaunchPolicy != null
+                        && DataService is FilePortfolioDataService fileSvc
+                        && !string.IsNullOrWhiteSpace(fileSvc.PqScriptPath))
+                    {
+                        string? ticketTarget = target != null && !string.IsNullOrWhiteSpace(target.TicketId)
+                            ? target.TargetKey
+                            : null;
+                        string? projectKey = target != null && !string.IsNullOrWhiteSpace(target.Repo)
+                            ? target.Repo
+                            : null;
+                        var request = WorkerDeckLaunchRequest.ForPqWorker(
+                            fileSvc.PqScriptPath,
+                            DataService.PortfolioRoot,
+                            projectKey,
+                            ticketTarget);
+                        WorkerDeckLaunchResult result = Registry.WorkerLaunchPolicy.LaunchWorker(request);
+                        if (result.Launched)
+                        {
+                            return ObservatoryJumpResult.Success(
+                                string.IsNullOrWhiteSpace(ticketTarget)
+                                    ? "Started portfolio worker."
+                                    : $"Started worker for {ticketTarget}.");
+                        }
+                        _coordinator.Console.Append(
+                            $"Worker launch failed: {result.Error}",
+                            CommandLogTone.Warning);
+                    }
+                    return ObservatoryJumpResult.Unavailable("WorkerDeckLaunchPolicy unavailable.");
+                },
+                FallbackStartWorkerHandler = target =>
+                {
+                    string ticketTarget = target != null && !string.IsNullOrWhiteSpace(target.TicketId)
+                        ? target.TargetKey
+                        : string.Empty;
+                    if (!string.IsNullOrWhiteSpace(ticketTarget))
+                    {
+                        _ = _coordinator.RunTicketNowAsync(ticketTarget, null);
+                        return ObservatoryJumpResult.Fallback($"Requested start for {ticketTarget}.");
+                    }
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            PortfolioCliResult res = await DataService.RunPqCommandAsync(new[] { "start" }).ConfigureAwait(false);
+                            _coordinator.Console.AppendCliResult("pq start", res);
+                        }
+                        catch (Exception ex)
+                        {
+                            _coordinator.Console.Append($"pq start error: {ex.Message}", CommandLogTone.Error);
+                        }
+                    });
+                    return ObservatoryJumpResult.Fallback("Requested portfolio worker start.");
+                }
+            };
+        }
 
         public WindowSpec CreateMainWindowSpec()
         {
@@ -127,11 +871,32 @@ namespace PQShell.Modern.Ui
                 }
 
                 IPqPanelModule captured = module;
+                bool isHealthHub = string.Equals(captured.Id, PqSurfaceIds.HealthHub, StringComparison.Ordinal);
+                bool isLabManager = string.Equals(captured.Id, PqSurfaceIds.LabManager, StringComparison.Ordinal);
+                bool isInboxQuiz = string.Equals(captured.Id, PqSurfaceIds.InboxQuiz, StringComparison.Ordinal);
                 bucket.Entries.Add(new PageNode(captured.Id, captured.Title, captured.IconId)
                 {
                     IdentityInk = captured.IdentityInk,
                     Purpose = captured.Purpose,
                     HelpId = captured.HelpTopicKey,
+                    Badge = isHealthHub
+                        ? () => HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge).NavBadgeText
+                        : (isLabManager
+                            ? () => LabShellBadgeFormatter.Format(Registry.LabManagerFeed?.LatestSnapshot).NavBadgeText
+                            : (isInboxQuiz
+                                ? () =>
+                                {
+                                    int waiting = Registry.InboxQuizModule?.GetCurrentSnapshot().Counts.TotalWaiting ?? 0;
+                                    return waiting > 0 ? waiting.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                                }
+                                : null)),
+                    BadgeTone = isHealthHub
+                        ? () => ToKitBadgeTone(HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge).VisualTone)
+                        : (isLabManager
+                            ? () => ToKitLabBadgeTone(LabShellBadgeFormatter.Format(Registry.LabManagerFeed?.LatestSnapshot).VisualTone)
+                            : (isInboxQuiz
+                                ? () => (Registry.InboxQuizModule?.GetCurrentSnapshot().Counts.TotalWaiting ?? 0) > 0 ? Tone.Info : Tone.Neutral
+                                : null)),
                     Content = () => AttachShellCommands(captured, captured.GetOrCreateContent(PqModuleHostMode.Tab))
                 });
             }
@@ -161,6 +926,8 @@ namespace PQShell.Modern.Ui
                 }
             }
             windows.Add(_consoleHost.CreateWindowSpec());
+            windows.Add(_externalControlWindow.CreateWindowSpec());
+            windows.Add(HelpWindow.CreateWindowSpec());
             windows.AddRange(Dialogs.CreateAllWindowSpecs());
             return new KitCatalog("pqshell-modern", windows.ToArray(), Array.Empty<DialogScene>());
         }
@@ -177,14 +944,85 @@ namespace PQShell.Modern.Ui
             }
 
             _ = RefreshStatusSnapshotAsync();
+            _ = _remoteBridge.StartIfEnabledAsync();
+            Registry.HealthHubModule?.Coordinator.Start();
             KitWindow window = KitApp.OpenWindow(mainSpec, ownerHandle);
             MainWindow = window;
+            window.PreviewKeyDown += OnWindowPreviewKeyDown;
             window.Closed += (_, _) =>
             {
+                window.PreviewKeyDown -= OnWindowPreviewKeyDown;
+                StopRemoteBridgeSync();
                 CloseAllTearOffWindows();
                 MainWindow = null;
             };
             return window;
+        }
+
+        public KitWindow OpenExternalControlWindow(IntPtr ownerHandle = default, bool focusT3 = false)
+        {
+            Catalog = BuildCatalog();
+            KitApp.Ensure(Host, Catalog);
+            return _externalControlWindow.ShowOrActivate(ownerHandle, focusT3);
+        }
+
+        public bool HandleShowPage(string? page)
+        {
+            if (string.IsNullOrWhiteSpace(page))
+            {
+                return false;
+            }
+            string normalized = page.Trim();
+            if (string.Equals(normalized, "external-control", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenExternalControlWindow(focusT3: false);
+                return true;
+            }
+            if (Registry.Contains(normalized))
+            {
+                NavigateToModule(normalized);
+                return true;
+            }
+            return false;
+        }
+
+        public static string? TryParseStartupShowPage(string[]? args)
+        {
+            if (args == null || args.Length < 2)
+            {
+                return null;
+            }
+            if (!string.Equals((args[0] ?? string.Empty).Trim(), "show", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            for (int i = 1; i < args.Length; i++)
+            {
+                string token = args[i] ?? string.Empty;
+                if (string.Equals(token, "--page", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    string val = (args[i + 1] ?? string.Empty).Trim();
+                    return val.Length > 0 ? val : null;
+                }
+                if (token.StartsWith("--page=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = token.Substring("--page=".Length).Trim();
+                    return val.Length > 0 ? val : null;
+                }
+            }
+            return null;
+        }
+
+        public void StopRemoteBridgeSync()
+        {
+            try
+            {
+                _remoteBridge.StopAsync().GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Ensure shutdown never throws while tearing down remote listener.
+            }
         }
 
         public KitWindow OpenTearOffWindow(string moduleId, IntPtr ownerHandle = default)
@@ -211,7 +1049,12 @@ namespace PQShell.Modern.Ui
             WindowSpec tearOffSpec = module.CreateTearOffWindowSpec(Host);
             KitWindow window = KitApp.OpenWindow(tearOffSpec, ownerHandle);
             _tearOffWindows[moduleId] = window;
-            window.Closed += (_, _) => _tearOffWindows.Remove(moduleId);
+            window.PreviewKeyDown += OnWindowPreviewKeyDown;
+            window.Closed += (_, _) =>
+            {
+                window.PreviewKeyDown -= OnWindowPreviewKeyDown;
+                _tearOffWindows.Remove(moduleId);
+            };
             return window;
         }
 
@@ -239,6 +1082,11 @@ namespace PQShell.Modern.Ui
             {
                 MainWindow.Navigate(moduleId, null);
             }
+        }
+
+        public bool OpenTicketInWorkbench(string repoKey, string ticketId, string? specPath = null)
+        {
+            return Registry.TicketWorkbenchModule?.OpenTicket(repoKey, ticketId, specPath) ?? false;
         }
 
         public string CycleTheme()
@@ -271,12 +1119,89 @@ namespace PQShell.Modern.Ui
         {
             string theme = Host.IsHighContrast ? "High Contrast" : Host.ThemeMode;
             DashboardCue banner = PqDashboardFormatters.FormatWorkerBanner(_cachedStopState, _cachedWorkers);
+            HealthShellBadgeSnapshot healthBadge = HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge);
+            LabShellBadgeSnapshot labBadge = LabShellBadgeFormatter.Format(Registry.LabManagerFeed?.LatestSnapshot);
+            Tone baseTone = DashboardUiHelpers.ToUiTone(banner.Tone);
+            Tone healthTone = ToKitBadgeTone(healthBadge.VisualTone);
+            Tone labTone = ToKitLabBadgeTone(labBadge.VisualTone);
+            Tone combinedTone = (healthTone == Tone.Danger || (healthTone == Tone.Warning && baseTone != Tone.Danger))
+                ? healthTone
+                : ((labTone == Tone.Warning && baseTone != Tone.Danger) ? labTone : baseTone);
 
             return new StatusLine
             {
-                Tone = DashboardUiHelpers.ToUiTone(banner.Tone),
-                Text = $"{banner.Text} | Repos: {_cachedRepoCount} | Theme: {theme} | Density: {Host.DensityMode}"
+                Tone = combinedTone,
+                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | Theme: {theme} | Density: {Host.DensityMode}",
+                Command = new KitCommand(
+                    "shell.health-hub.badge",
+                    healthBadge.CommandCaption,
+                    _ =>
+                    {
+                        NavigateToModule(PqSurfaceIds.HealthHub);
+                        return Task.CompletedTask;
+                    })
+                {
+                    Glyph = "pq.health",
+                    Description = "Open Portfolio Health Hub."
+                }
             };
+        }
+
+        private static Tone ToKitBadgeTone(HealthBadgeVisualTone visualTone)
+        {
+            return visualTone switch
+            {
+                HealthBadgeVisualTone.Danger => Tone.Danger,
+                HealthBadgeVisualTone.Warning => Tone.Warning,
+                HealthBadgeVisualTone.Info => Tone.Info,
+                _ => Tone.Neutral
+            };
+        }
+
+        private static Tone ToKitLabBadgeTone(LabBadgeVisualTone visualTone)
+        {
+            return visualTone switch
+            {
+                LabBadgeVisualTone.Warning => Tone.Warning,
+                LabBadgeVisualTone.Info => Tone.Info,
+                _ => Tone.Neutral
+            };
+        }
+
+        private void OnLabSnapshotUpdated(object? sender, LabSnapshotUpdatedEventArgs e)
+        {
+            Action refresh = () =>
+            {
+                MainWindow?.RefreshStatus();
+                if (_tearOffWindows.TryGetValue(PqSurfaceIds.LabManager, out KitWindow? tearOff))
+                {
+                    tearOff.RefreshStatus();
+                }
+            };
+            if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+            {
+                _ = MainWindow.Dispatcher.BeginInvoke(refresh);
+                return;
+            }
+            refresh();
+        }
+
+        private void OnHealthHubSnapshotChanged(object? sender, HealthHubSnapshotChangedEventArgs e)
+        {
+            Action refresh = () =>
+            {
+                MainWindow?.RefreshStatus();
+                if (_tearOffWindows.TryGetValue(PqSurfaceIds.HealthHub, out KitWindow? tearOff))
+                {
+                    tearOff.RefreshStatus();
+                }
+            };
+            if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+            {
+                _ = MainWindow.Dispatcher.BeginInvoke(refresh);
+                return;
+            }
+            refresh();
         }
 
         public async Task RefreshStatusSnapshotAsync()
@@ -287,6 +1212,15 @@ namespace PQShell.Modern.Ui
                 _cachedRepoCount = snapshot.Repositories.Count;
                 _cachedWorkers = snapshot.Workers;
                 _cachedStopState = snapshot.StopState;
+                _remoteBridge.PublishPortfolioSnapshot(snapshot);
+                try
+                {
+                    _ = Registry.LabManagerModule?.Coordinator.RefreshIfChanged();
+                }
+                catch
+                {
+                    // Passive lab badge refresh must never block status snapshot updates.
+                }
                 MainWindow?.RefreshStatus();
             }
             catch
@@ -303,91 +1237,79 @@ namespace PQShell.Modern.Ui
                 merged.AddRange(content.Commands);
             }
 
-            void AddIfMissing(KitCommand cmd)
+            // Group shell-wide actions into a single compact header menu so the ListPage header bar
+            // never overflows horizontally or hides the '?' context-help button at 1200px / 150% DPI.
+            var shellMenuItems = new List<KitCommand>
             {
-                if (!merged.Any(c => string.Equals(c.Id, cmd.Id, StringComparison.Ordinal)))
+                new KitCommand(
+                    "shell.pause",
+                    "Pause",
+                    async ctx =>
+                    {
+                        await _coordinator.PauseAsync().ConfigureAwait(false);
+                        await RefreshStatusSnapshotAsync().ConfigureAwait(false);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    })
                 {
-                    merged.Add(cmd);
+                    Glyph = "action.pause",
+                    Visible = () => !_cachedStopState.Paused,
+                    Description = "Pause launching new worker passes ('pq pause')."
+                },
+                new KitCommand(
+                    "shell.resume",
+                    "Resume",
+                    async ctx =>
+                    {
+                        await _coordinator.ResumeAsync().ConfigureAwait(false);
+                        await RefreshStatusSnapshotAsync().ConfigureAwait(false);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    })
+                {
+                    Glyph = "action.play",
+                    Visible = () => _cachedStopState.Paused,
+                    Description = "Resume portfolio dispatching ('pq resume')."
+                },
+                new KitCommand(
+                    "shell.stop",
+                    "Stop",
+                    _ => Task.CompletedTask)
+                {
+                    Glyph = "action.stop",
+                    Submenu = () => DashboardUiHelpers.BuildStopSubmenuCommands("shell.stop", _coordinator, null, _ => null),
+                    Description = "Stop portfolio workers with pass, drain, halt, or kill (matching lib/stop.ps1)."
+                },
+                new KitCommand(
+                    "shell.console",
+                    "Console",
+                    ctx =>
+                    {
+                        _consoleHost.Controller.ToggleCollapsed();
+                        Host.SetConsoleCollapsed(_consoleHost.Controller.IsCollapsed, persist: true);
+                        return ctx.Session.RefreshAsync();
+                    })
+                {
+                    Glyph = "action.console",
+                    LiveCaption = () => _consoleHost.Controller.IsCollapsed ? "Console: Expand" : "Console: Collapse",
+                    Description = "Toggle the collapsible ANSI-stripped command log console."
+                },
+                new KitCommand(
+                    "shell.refresh",
+                    "Refresh",
+                    async ctx =>
+                    {
+                        await RefreshStatusSnapshotAsync().ConfigureAwait(false);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    })
+                {
+                    Glyph = "action.refresh",
+                    Shortcut = "F5",
+                    Description = "Reload portfolio data for this view."
                 }
-            }
-
-            AddIfMissing(new KitCommand(
-                "shell.pause",
-                "Pause",
-                async ctx =>
-                {
-                    await _coordinator.PauseAsync().ConfigureAwait(false);
-                    await RefreshStatusSnapshotAsync().ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                })
-            {
-                Glyph = "action.pause",
-                Place = CommandPlace.Bar,
-                Visible = () => !_cachedStopState.Paused,
-                Description = "Pause launching new worker passes ('pq pause')."
-            });
-
-            AddIfMissing(new KitCommand(
-                "shell.resume",
-                "Resume",
-                async ctx =>
-                {
-                    await _coordinator.ResumeAsync().ConfigureAwait(false);
-                    await RefreshStatusSnapshotAsync().ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                })
-            {
-                Glyph = "action.play",
-                Place = CommandPlace.Bar,
-                Visible = () => _cachedStopState.Paused,
-                Description = "Resume portfolio dispatching ('pq resume')."
-            });
-
-            AddIfMissing(new KitCommand(
-                "shell.stop",
-                "Stop",
-                _ => Task.CompletedTask)
-            {
-                Glyph = "action.stop",
-                Place = CommandPlace.Bar,
-                Submenu = () => DashboardUiHelpers.BuildStopSubmenuCommands("shell.stop", _coordinator, null, _ => null),
-                Description = "Stop portfolio workers with pass, drain, halt, or kill (matching lib/stop.ps1)."
-            });
-
-            AddIfMissing(new KitCommand(
-                "shell.console",
-                "Console",
-                ctx =>
-                {
-                    _consoleHost.Controller.ToggleCollapsed();
-                    Host.SetConsoleCollapsed(_consoleHost.Controller.IsCollapsed, persist: true);
-                    return ctx.Session.RefreshAsync();
-                })
-            {
-                Glyph = "action.console",
-                Place = CommandPlace.More,
-                LiveCaption = () => _consoleHost.Controller.IsCollapsed ? "Console: Expand" : "Console: Collapse",
-                Description = "Toggle the collapsible ANSI-stripped command log console."
-            });
-
-            AddIfMissing(new KitCommand(
-                "shell.refresh",
-                "Refresh",
-                async ctx =>
-                {
-                    await RefreshStatusSnapshotAsync().ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                })
-            {
-                Glyph = "action.refresh",
-                Place = CommandPlace.Bar,
-                Shortcut = "F5",
-                Description = "Reload portfolio data for this view."
-            });
+            };
 
             if (module.SupportsTearOffWindow)
             {
-                AddIfMissing(new KitCommand(
+                shellMenuItems.Add(new KitCommand(
                     "shell.tear-off",
                     "Open window",
                     _ =>
@@ -397,12 +1319,11 @@ namespace PQShell.Modern.Ui
                     })
                 {
                     Glyph = "action.tearoff",
-                    Place = CommandPlace.Bar,
                     Description = $"Open {module.Title} in an independent window."
                 });
             }
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.toggle-theme",
                 "Theme",
                 _ =>
@@ -412,12 +1333,11 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.theme",
-                Place = CommandPlace.More,
                 LiveCaption = () => $"Theme: {Host.ThemeMode}",
                 Description = "Cycle System, Light, and Dark themes."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.toggle-density",
                 "Density",
                 _ =>
@@ -427,12 +1347,51 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.density",
-                Place = CommandPlace.More,
                 LiveCaption = () => $"Density: {Host.DensityMode}",
                 Description = "Toggle Compact and Comfortable spacing."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
+                "shell.health-hub",
+                "Health Hub",
+                _ =>
+                {
+                    NavigateToModule(PqSurfaceIds.HealthHub);
+                    return Task.CompletedTask;
+                })
+            {
+                Glyph = "pq.health",
+                LiveCaption = () => HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge).CommandCaption,
+                Description = "Open Portfolio Health Hub for nightly runs and Daily Watch alerts."
+            });
+
+            shellMenuItems.Add(new KitCommand(
+                "shell.external-control",
+                "External control",
+                _ =>
+                {
+                    OpenExternalControlWindow(focusT3: false);
+                    return Task.CompletedTask;
+                })
+            {
+                Glyph = "status.locked",
+                LiveCaption = () => $"External control ({_remoteBridge.FormatShellStatusBadge()})",
+                Description = "Open External control to configure direct TLS listening, pair devices, and manage grants."
+            });
+
+            shellMenuItems.Add(new KitCommand(
+                "shell.voice.dictate",
+                "Dictate..",
+                async _ =>
+                {
+                    await TriggerDictationHotkeyAsync().ConfigureAwait(true);
+                })
+            {
+                Glyph = "action.mic",
+                Description = "Dictate into the active Session Deck prompt or open New Specification."
+            });
+
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.new-spec",
                 "New Spec..",
                 _ =>
@@ -443,11 +1402,10 @@ namespace PQShell.Modern.Ui
             {
                 StartsGroup = true,
                 Glyph = "action.add",
-                Place = CommandPlace.More,
                 Description = "Capture a new Draft specification."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.register",
                 "Register..",
                 _ =>
@@ -457,11 +1415,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.register",
-                Place = CommandPlace.More,
                 Description = "Register an initialized project folder."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.limits",
                 "Limits..",
                 _ =>
@@ -471,11 +1428,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.limits",
-                Place = CommandPlace.More,
                 Description = "Open Subscriptions & Limits window."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.providers",
                 "Providers..",
                 _ =>
@@ -485,11 +1441,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.providers",
-                Place = CommandPlace.More,
                 Description = "Order enabled model providers and release holds."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.routes",
                 "Grade Routes..",
                 _ =>
@@ -499,11 +1454,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.routes",
-                Place = CommandPlace.More,
                 Description = "Edit 0-100 grade routes and raters."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.doctor",
                 "Doctor..",
                 _ =>
@@ -513,11 +1467,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.doctor",
-                Place = CommandPlace.More,
                 Description = "Run PQ Doctor health checks."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.daily-report",
                 "Daily Report..",
                 _ =>
@@ -527,11 +1480,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.report",
-                Place = CommandPlace.More,
                 Description = "Open Daily Activity Report (last 24 hours)."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.problems",
                 "Open Problems..",
                 _ =>
@@ -541,11 +1493,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "status.warning",
-                Place = CommandPlace.More,
                 Description = "Open Open Problems (last 7 days)."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.dry-run",
                 "Dry-Run..",
                 _ =>
@@ -555,11 +1506,10 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "action.preview",
-                Place = CommandPlace.More,
                 Description = "Open Execution Plan Preview."
             });
 
-            AddIfMissing(new KitCommand(
+            shellMenuItems.Add(new KitCommand(
                 "shell.dialog.about",
                 "About..",
                 _ =>
@@ -569,9 +1519,36 @@ namespace PQShell.Modern.Ui
                 })
             {
                 Glyph = "app.info",
-                Place = CommandPlace.More,
                 Description = "About PQ Control Panel."
             });
+
+            shellMenuItems.Add(new KitCommand(
+                "shell.help",
+                "Help",
+                _ =>
+                {
+                    Host.OpenHelp(module.HelpTopicKey, string.Empty);
+                    return Task.CompletedTask;
+                })
+            {
+                Glyph = "app.help",
+                Shortcut = "F1",
+                Description = "Open context help for this view (F1)."
+            });
+
+            if (!merged.Any(c => string.Equals(c.Id, "shell.menu", StringComparison.Ordinal)))
+            {
+                merged.Add(new KitCommand(
+                    "shell.menu",
+                    "Shell",
+                    _ => Task.CompletedTask)
+                {
+                    Glyph = "app.settings",
+                    Place = CommandPlace.Bar,
+                    Submenu = () => shellMenuItems.ToArray(),
+                    Description = "Pause/Resume, Stop, Console, Theme, Density, Tools, and Help."
+                });
+            }
 
             content.Commands = merged.ToArray();
             return content;
@@ -602,7 +1579,47 @@ namespace PQShell.Modern.Ui
                     // Ignore already-closing window during shutdown.
                 }
             }
+            HelpWindow.CloseWindow();
+            _externalControlWindow.CloseWindow();
             _tearOffWindows.Clear();
+        }
+
+        private void OnRemoteBridgeStatusChanged(object? sender, EventArgs e)
+        {
+            Action update = () =>
+            {
+                Host.NotifyExternalControlChanged();
+                MainWindow?.RefreshStatus();
+            };
+
+            if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+            {
+                _ = MainWindow.Dispatcher.BeginInvoke(update);
+                return;
+            }
+            update();
+        }
+
+        private void OnWorkbenchFocusRequested(object? sender, EventArgs e)
+        {
+            if (_tearOffWindows.TryGetValue(PqSurfaceIds.TicketWorkbench, out KitWindow? tearOff))
+            {
+                tearOff.Activate();
+                return;
+            }
+            NavigateToModule(PqSurfaceIds.TicketWorkbench);
+            MainWindow?.Activate();
+        }
+
+        private void OnCodeChangesFocusRequested(object? sender, EventArgs e)
+        {
+            if (_tearOffWindows.TryGetValue(PqSurfaceIds.CodeChanges, out KitWindow? tearOff))
+            {
+                tearOff.Activate();
+                return;
+            }
+            NavigateToModule(PqSurfaceIds.CodeChanges);
+            MainWindow?.Activate();
         }
 
         private void OnHostStateChanged(object? sender, EventArgs e)
@@ -611,6 +1628,46 @@ namespace PQShell.Modern.Ui
             foreach (KitWindow window in _tearOffWindows.Values.ToArray())
             {
                 window.RefreshStatus();
+            }
+        }
+
+        public async Task TriggerDictationHotkeyAsync()
+        {
+            if (DictationHotkeyHandler != null)
+            {
+                await DictationHotkeyHandler().ConfigureAwait(false);
+                return;
+            }
+
+            if (MainWindow != null
+                && string.Equals(MainWindow.CurrentPageId, PqSurfaceIds.TerminalDeck, StringComparison.Ordinal)
+                && Registry.TerminalDeckModule?.VoiceReplyController.AttachedSession != null
+                && Registry.TerminalDeckModule.VoiceReplyController.IsVoiceButtonVisible)
+            {
+                _ = await Registry.TerminalDeckModule.VoiceReplyController.StartOrStopDictationAsync().ConfigureAwait(false);
+                return;
+            }
+
+            Dialogs.OpenNewSpec();
+        }
+
+        private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (!Host.VoiceHotkeyEnabled)
+            {
+                return;
+            }
+
+            Key effectiveKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            string keyName = effectiveKey.ToString();
+
+            if (ModernVoiceHotkeyParser.Matches(Host.VoiceHotkeySpec, ctrl, alt, shift, keyName))
+            {
+                e.Handled = true;
+                _ = TriggerDictationHotkeyAsync();
             }
         }
 
@@ -623,12 +1680,303 @@ namespace PQShell.Modern.Ui
             _disposed = true;
             Host.ThemeChanged -= OnHostStateChanged;
             Host.ScaleChanged -= OnHostStateChanged;
+            Host.HelpOpener = null;
+            if (Registry.HealthHubFeed != null)
+            {
+                Registry.HealthHubFeed.SnapshotChanged -= OnHealthHubSnapshotChanged;
+            }
+            if (Registry.LabManagerFeed != null)
+            {
+                Registry.LabManagerFeed.SnapshotUpdated -= OnLabSnapshotUpdated;
+            }
+            if (Registry.InboxQuizModule != null)
+            {
+                Registry.InboxQuizModule.SnapshotUpdated -= OnInboxQuizSnapshotUpdated;
+            }
+            _remoteBridge.StatusChanged -= OnRemoteBridgeStatusChanged;
+            Host.ExternalControlEnabledReader = null;
+            Host.ExternalControlStatusReader = null;
+            Host.ExternalControlToggleHandler = null;
+            Host.ExternalControlOpenHandler = null;
+            if (Registry.TicketWorkbenchModule != null)
+            {
+                Registry.TicketWorkbenchModule.FocusWorkbenchRequested -= OnWorkbenchFocusRequested;
+            }
+            if (Registry.CodeChangesModule != null)
+            {
+                Registry.CodeChangesModule.FocusCodeChangesRequested -= OnCodeChangesFocusRequested;
+            }
+            if (MainWindow != null)
+            {
+                MainWindow.PreviewKeyDown -= OnWindowPreviewKeyDown;
+            }
+            StopRemoteBridgeSync();
+            _externalControlWindow.Dispose();
+            if (_subscribedStateDetector != null)
+            {
+                _subscribedStateDetector.StateChanged -= OnTerminalBadgeStateChanged;
+                _subscribedStateDetector = null;
+            }
+            _sessionSkillHooks?.Dispose();
+            _terminalMirrorSubscription?.Dispose();
+            _terminalMirrorSubscription = null;
+            Registry.TerminalRemoteMirrorSubscription?.Dispose();
+            _remoteBridge.Dispose();
             Dialogs.Dispose();
+            HelpWindow.Dispose();
             CloseAllTearOffWindows();
+            Registry.DependencyGraphModule?.Dispose();
+            Registry.InboxQuizModule?.Dispose();
+            Registry.TicketWorkbenchModule?.Dispose();
+            Registry.HealthHubModule?.Dispose();
+            Registry.LabManagerModule?.Dispose();
+            Registry.CodeChangesModule?.Dispose();
+            Registry.TelemetryModule?.Dispose();
+            Registry.WorkerObservatoryModule?.Dispose();
+            Registry.TerminalDeckModule?.Dispose();
+            if (_ownsRemarksVoiceService)
+            {
+                (_remarksVoiceService as IDisposable)?.Dispose();
+            }
+            if (_ownsVoiceProvider)
+            {
+                (_voiceProvider as IDisposable)?.Dispose();
+            }
             if (_ownsConsoleHost)
             {
                 _consoleHost.Dispose();
             }
+        }
+
+        private sealed class ShellRemoteHighRiskHooks : IRemoteHighRiskHooks
+        {
+            private readonly ModernShellWindow _shell;
+
+            public ShellRemoteHighRiskHooks(ModernShellWindow shell)
+            {
+                _shell = shell;
+            }
+
+            public Task<RemoteHookExecutionResult> ForceKillWorkerAsync(string workerId, RemoteDoubleConfirmation? doubleConfirmation, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.ForceKillWorkerAsync(workerId, doubleConfirmation, ct);
+
+            public Task<RemoteHookExecutionResult> LaunchSessionAsync(string projectKey, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteHighRiskHooks.Instance.LaunchSessionAsync(projectKey, args, ct);
+                }
+                return adapter.LaunchSessionAsync(projectKey, args, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> RunBuildAsync(string projectKey, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.RunBuildAsync(projectKey, args, ct);
+
+            public Task<RemoteHookExecutionResult> WakeStageAsync(string stageName, System.Threading.CancellationToken ct = default)
+            {
+                LabRemoteHookAdapter? adapter = _shell.Registry.LabManagerModule?.RemoteHookAdapter;
+                if (adapter == null)
+                {
+                    return NullRemoteHighRiskHooks.Instance.WakeStageAsync(stageName, ct);
+                }
+                return ConvertLabResultAsync(adapter.WakeStageAsync(stageName, ct));
+            }
+
+            public Task<RemoteHookExecutionResult> SleepStageAsync(string stageName, System.Threading.CancellationToken ct = default)
+            {
+                LabRemoteHookAdapter? adapter = _shell.Registry.LabManagerModule?.RemoteHookAdapter;
+                if (adapter == null)
+                {
+                    return NullRemoteHighRiskHooks.Instance.SleepStageAsync(stageName, ct);
+                }
+                return ConvertLabResultAsync(adapter.SleepStageAsync(stageName, ct));
+            }
+
+            public Task<RemoteHookExecutionResult> RunScriptPresetAsync(string presetName, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteHighRiskHooks.Instance.RunScriptPresetAsync(presetName, args, ct);
+                }
+                return adapter.RunScriptPresetAsync(presetName, args, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> CaptureScreenshotAsync(string target, System.Threading.CancellationToken ct = default)
+            {
+                LabRemoteHookAdapter? adapter = _shell.Registry.LabManagerModule?.RemoteHookAdapter;
+                if (adapter == null)
+                {
+                    return NullRemoteHighRiskHooks.Instance.CaptureScreenshotAsync(target, ct);
+                }
+                return ConvertLabResultAsync(adapter.CaptureScreenshotAsync(target, ct));
+            }
+
+            public Task<RemoteHookExecutionResult> SubmitVoiceTaskAsync(string text, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.SubmitVoiceTaskAsync(text, args, ct);
+
+            public Task<RemoteHookExecutionResult> DecideApprovalAsync(string approvalId, string decision, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.DecideApprovalAsync(approvalId, decision, ct);
+
+            public Task<RemoteHookExecutionResult> AnswerQuizAsync(string questionId, string answer, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.AnswerQuizAsync(questionId, answer, ct);
+
+            public Task<RemoteHookExecutionResult> DecideOwnerActionAsync(string target, string decision, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.DecideOwnerActionAsync(target, decision, args, ct);
+
+            public Task<RemoteHookExecutionResult> DecideDeviceTestAsync(string projectKey, string ticketId, string decision, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+                => NullRemoteHighRiskHooks.Instance.DecideDeviceTestAsync(projectKey, ticketId, decision, args, ct);
+
+            public Task<RemoteHookExecutionResult> ShowReportAsync(string reportName, System.Threading.CancellationToken ct = default)
+            {
+                ReportViewKind? kind = reportName.Trim().ToLowerInvariant() switch
+                {
+                    "daily" => ReportViewKind.DailyReport,
+                    "open-problems" => ReportViewKind.OpenProblems,
+                    "dry-run" => ReportViewKind.DryRunPreview,
+                    _ => null
+                };
+                if (!kind.HasValue)
+                {
+                    return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "invalid-report-name"));
+                }
+                RunOnUiThread(() => _shell.Dialogs.OpenReport(kind.Value));
+                return Task.FromResult(RemoteHookExecutionResult.Ok("{\"report\":\"" + reportName.Trim().ToLowerInvariant() + "\"}"));
+            }
+
+            public Task<RemoteHookExecutionResult> ShowPageAsync(string page, System.Threading.CancellationToken ct = default)
+            {
+                string trimmed = (page ?? string.Empty).Trim();
+                bool handled = false;
+                RunOnUiThread(() => handled = _shell.HandleShowPage(trimmed));
+                if (!handled)
+                {
+                    return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "unsupported-page"));
+                }
+                return Task.FromResult(RemoteHookExecutionResult.Ok("{\"page\":\"" + trimmed.ToLowerInvariant() + "\"}"));
+            }
+
+            public Task<RemoteHookExecutionResult> RequestQuitAsync(System.Threading.CancellationToken ct = default)
+            {
+                RunOnUiThread(() => _shell.MainWindow?.Close());
+                return Task.FromResult(RemoteHookExecutionResult.Ok("{\"quitting\":true}"));
+            }
+
+            private void RunOnUiThread(Action action)
+            {
+                KitWindow? win = _shell.MainWindow;
+                if (win != null && !win.Dispatcher.CheckAccess())
+                {
+                    win.Dispatcher.Invoke(action);
+                    return;
+                }
+                action();
+            }
+        }
+
+        private static async Task<RemoteHookExecutionResult> ConvertLabResultAsync(Task<LabRemoteHookResult> task)
+        {
+            LabRemoteHookResult res = await task.ConfigureAwait(false);
+            RemoteOutcome outcome = res.Outcome switch
+            {
+                LabRemoteOutcomeKind.Done => RemoteOutcome.Done,
+                LabRemoteOutcomeKind.BadArgument => RemoteOutcome.BadArgument,
+                LabRemoteOutcomeKind.Busy => RemoteOutcome.Busy,
+                LabRemoteOutcomeKind.Failed => RemoteOutcome.Failed,
+                _ => RemoteOutcome.Refused,
+            };
+            return new RemoteHookExecutionResult(outcome, res.Reason, res.DataJson);
+        }
+
+        private sealed class ShellRemoteSessionLabHooks : IRemoteSessionLabHooks
+        {
+            private readonly ModernShellWindow _shell;
+
+            public ShellRemoteSessionLabHooks(ModernShellWindow shell)
+            {
+                _shell = shell;
+            }
+
+            public Task<RemoteHookExecutionResult> ListSessionsAsync(string projectKey, System.Threading.CancellationToken ct = default)
+                => NullRemoteSessionLabHooks.Instance.ListSessionsAsync(projectKey, ct);
+
+            public Task<RemoteHookExecutionResult> AttachSessionAsync(string sessionId, long sinceSequence, System.Threading.CancellationToken ct = default)
+                => NullRemoteSessionLabHooks.Instance.AttachSessionAsync(sessionId, sinceSequence, ct);
+
+            public Task<RemoteHookExecutionResult> SendSessionInputAsync(string sessionId, string text, string key, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.SendSessionInputAsync(sessionId, text, key, args, ct);
+                }
+                return adapter.SendSessionInputAsync(sessionId, text, key, args, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> StopSessionAsync(string sessionId, string mode, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.StopSessionAsync(sessionId, mode, args, ct);
+                }
+                return adapter.StopSessionAsync(sessionId, mode, args, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> ListSkillsAsync(string projectKey, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.ListSkillsAsync(projectKey, ct);
+                }
+                return adapter.ListSkillsAsync(projectKey, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> ListScriptsAsync(string projectKey, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.ListScriptsAsync(projectKey, ct);
+                }
+                return adapter.ListScriptsAsync(projectKey, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> RunSkillAsync(string skillName, IReadOnlyDictionary<string, string> args, RemoteDoubleConfirmation? doubleConfirmation, System.Threading.CancellationToken ct = default)
+            {
+                SessionSkillRemoteHookAdapter? adapter = _shell._sessionSkillHooks;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.RunSkillAsync(skillName, args, doubleConfirmation, ct);
+                }
+                return adapter.RunSkillAsync(skillName, args, doubleConfirmation, ct);
+            }
+
+            public Task<RemoteHookExecutionResult> ListLabAsync(IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+            {
+                LabRemoteHookAdapter? adapter = _shell.Registry.LabManagerModule?.RemoteHookAdapter;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.ListLabAsync(args, ct);
+                }
+                return ConvertLabResultAsync(adapter.ListLabAsync(args, ct));
+            }
+
+            public Task<RemoteHookExecutionResult> SetLabHoldAsync(string target, bool holdOn, string note, IReadOnlyDictionary<string, string> args, System.Threading.CancellationToken ct = default)
+            {
+                _ = args;
+                LabRemoteHookAdapter? adapter = _shell.Registry.LabManagerModule?.RemoteHookAdapter;
+                if (adapter == null)
+                {
+                    return NullRemoteSessionLabHooks.Instance.SetLabHoldAsync(target, holdOn, note, args, ct);
+                }
+                return ConvertLabResultAsync(adapter.SetLabHoldAsync(target, holdOn, note, ct));
+            }
+
+            public bool RequiresDoubleConfirmation(string skillName, IReadOnlyDictionary<string, string> args)
+                => _shell._sessionSkillHooks?.RequiresDoubleConfirmation(skillName, args) ?? false;
         }
     }
 }

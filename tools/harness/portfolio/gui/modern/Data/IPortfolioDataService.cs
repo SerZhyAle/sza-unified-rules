@@ -34,6 +34,13 @@ namespace PQShell.Modern.Data
         Task<PortfolioCliResult> RunTicketNowAsync(string target, CancellationToken ct = default);
         Task<PortfolioCliResult> SyncQueueAsync(CancellationToken ct = default);
         Task<PortfolioCliResult> DraftSpecAsync(DraftSpecRequest request, CancellationToken ct = default);
+        Task<PortfolioCliResult> UpdateTicketStatusAsync(
+            string repoKey,
+            string ticketId,
+            string newStatus,
+            string? statusNote = null,
+            string? expectedStatus = null,
+            CancellationToken ct = default);
         Task<PortfolioCliResult> RunPqCommandAsync(IReadOnlyList<string> arguments, CancellationToken ct = default);
 
         string? FindTicketSpecPath(string repoKey, string ticketId);

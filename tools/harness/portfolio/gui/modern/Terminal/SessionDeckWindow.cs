@@ -127,7 +127,10 @@ namespace PQShell.Modern.Terminal
             PqKitHost host,
             TerminalSessionManager sessionManager,
             TerminalThemePalette? palette = null,
-            SessionDeckController? controller = null)
+            SessionDeckController? controller = null,
+            SessionStateDetector? stateDetector = null,
+            SessionAlertService? alertService = null,
+            ExternalTerminalLauncher? externalLauncher = null)
         {
             _host = host ?? throw new ArgumentNullException(nameof(host));
             if (sessionManager == null)
@@ -158,7 +161,13 @@ namespace PQShell.Modern.Terminal
             }
 
             _windowController = new SessionDeckWindowController(_deckController);
-            _deckControl = new SessionDeckControl(_deckController, _palette, _host);
+            _deckControl = new SessionDeckControl(
+                _deckController,
+                _palette,
+                _host,
+                stateDetector: stateDetector,
+                alertService: alertService,
+                externalLauncher: externalLauncher);
             _deckControl.SetDeckWindowProvider(() => _window);
         }
 
@@ -198,10 +207,10 @@ namespace PQShell.Modern.Terminal
             {
                 Kind = WindowKind.SinglePage,
                 Modal = false,
-                DefaultWidth = SessionDeckWindowController.DefaultWidth,
-                DefaultHeight = SessionDeckWindowController.DefaultHeight,
-                MinWidth = SessionDeckWindowController.MinWidth,
-                MinHeight = SessionDeckWindowController.MinHeight,
+                DefaultWidth = (int)Math.Round(SessionDeckWindowController.DefaultWidth),
+                DefaultHeight = (int)Math.Round(SessionDeckWindowController.DefaultHeight),
+                MinWidth = (int)Math.Round(SessionDeckWindowController.MinWidth),
+                MinHeight = (int)Math.Round(SessionDeckWindowController.MinHeight),
                 PlacementKey = DeckPageId,
                 ContextKey = DeckWindowId,
                 HelpSurface = "module.terminal-deck",

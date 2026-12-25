@@ -10,6 +10,8 @@ using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
+using PQShell.Modern.Terminal;
+using PQShell.Modern.Voice;
 using Sza.UiKit.Dialogs;
 using Sza.UiKit.Model;
 
@@ -25,18 +27,50 @@ namespace PQShell.Modern.Ui
     {
         private readonly IPortfolioDataService _dataService;
         private readonly NewSpecController _controller;
+        private readonly IVoiceInputProvider _voiceProvider;
+        private readonly bool _ownsVoiceProvider;
         private readonly string _defaultProjectKey;
+        private readonly DraftSpecRequest? _prefill;
         private bool _pinTickedByType;
         private bool _offerAllowClosedDup;
         private bool _allowClosedDupChecked;
         private string _lastErrorFullText = string.Empty;
+        private string? _lastSaveError;
         private bool _disposed;
 
-        public NewSpecDialog(IPortfolioDataService dataService, string defaultProjectKey = "")
+        public NewSpecDialog(
+            IPortfolioDataService dataService,
+            string defaultProjectKey = "",
+            IVoiceInputProvider? voiceInputProvider = null,
+            DraftSpecRequest? prefill = null)
         {
             _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
-            _defaultProjectKey = (defaultProjectKey ?? string.Empty).Trim();
+            _prefill = prefill;
+            string resolvedDefault = !string.IsNullOrWhiteSpace(defaultProjectKey)
+                ? defaultProjectKey
+                : (prefill?.ProjectKey ?? string.Empty);
+            _defaultProjectKey = resolvedDefault.Trim();
             _controller = new NewSpecController();
+            if (prefill?.Attachments != null)
+            {
+                foreach (string path in prefill.Attachments)
+                {
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        _controller.TryAddAttachment(path, isPasted: false, out _);
+                    }
+                }
+            }
+            if (voiceInputProvider != null)
+            {
+                _voiceProvider = voiceInputProvider;
+                _ownsVoiceProvider = false;
+            }
+            else
+            {
+                _voiceProvider = new DesktopVoiceInputProvider();
+                _ownsVoiceProvider = true;
+            }
         }
 
         public event EventHandler<string>? SpecDrafted;
@@ -44,12 +78,8 @@ namespace PQShell.Modern.Ui
         public EditorDialog CreateEditorDialog(IReadOnlyList<string> projectKeys)
         {
             string selectedProject = ResolveDefaultProject(projectKeys);
-            string selectedComplexity = "auto";
-            int exactGrade = 50;
-            string selectedType = NewSpecTicketType.Feature.ToString();
-            string slug = string.Empty;
-            bool pin = false;
-            string description = string.Empty;
+            (string selectedComplexity, int exactGrade, string selectedType, string slug, bool pin, string description) =
+                ResolveInitialDraftValues();
 
             var groups = BuildGroups(
                 projectKeys,
@@ -70,6 +100,26 @@ namespace PQShell.Modern.Ui
 
             var commands = new[]
             {
+                new EditorCommand("newspec.dictate", "Dictate", async session =>
+                {
+                    string currentProject = session.Values.Get<string>("newspec.project") ?? selectedProject;
+                    string currentDesc = session.Values.Get<string>("newspec.description") ?? description;
+                    string? updated = await DictateIntoDescriptionAsync(
+                        currentProject,
+                        currentDesc,
+                        session.Cancel,
+                        (msg, tone) => session.Notify(msg, tone)).ConfigureAwait(true);
+                    if (updated != null)
+                    {
+                        description = updated;
+                        session.Values.SetValue("newspec.description", updated);
+                    }
+                    session.Refresh();
+                })
+                {
+                    Glyph = "action.mic",
+                    DisabledReason = _ => _voiceProvider.IsAvailable ? string.Empty : "Voice input is unavailable."
+                },
                 new EditorCommand("newspec.add-file", "Add file..", session =>
                 {
                     AddFilesViaOpenDialog();
@@ -161,12 +211,8 @@ namespace PQShell.Modern.Ui
         private SettingsPage BuildModelessPage()
         {
             string selectedProject = _defaultProjectKey;
-            string selectedComplexity = "auto";
-            int exactGrade = 50;
-            string selectedType = NewSpecTicketType.Feature.ToString();
-            string slug = string.Empty;
-            bool pin = false;
-            string description = string.Empty;
+            (string selectedComplexity, int exactGrade, string selectedType, string slug, bool pin, string description) =
+                ResolveInitialDraftValues();
 
             var page = new SettingsPage
             {
@@ -194,14 +240,14 @@ namespace PQShell.Modern.Ui
                 new KitCommand("newspec.create", "Create specification", async ctx =>
                 {
                     DraftResult res = await SaveAsync(selectedProject, slug, description, selectedComplexity, exactGrade, pin, _allowClosedDupChecked, ctx.Session.Cancel).ConfigureAwait(false);
-                    if (res.IsApplied)
+                    if (ReferenceEquals(res, DraftResult.Applied))
                     {
                         ctx.Session.Notify("Specification drafted.", Tone.Ok);
                         ctx.Session.CloseWindow(true);
                     }
                     else
                     {
-                        string msg = res.Issues.FirstOrDefault()?.Message ?? "Could not create specification.";
+                        string msg = _lastSaveError ?? "Could not create specification.";
                         ctx.Session.Notify(msg, Tone.Danger);
                         await ctx.Session.RefreshAsync().ConfigureAwait(false);
                     }
@@ -210,6 +256,25 @@ namespace PQShell.Modern.Ui
                     Glyph = "action.add",
                     Place = CommandPlace.Bar,
                     Rank = CommandRank.Primary
+                },
+                new KitCommand("newspec.dictate", "Dictate", async ctx =>
+                {
+                    string? updated = await DictateIntoDescriptionAsync(
+                        selectedProject,
+                        description,
+                        ctx.Session.Cancel,
+                        (msg, tone) => ctx.Session.Notify(msg, tone)).ConfigureAwait(true);
+                    if (updated != null)
+                    {
+                        description = updated;
+                    }
+                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                })
+                {
+                    Glyph = "action.mic",
+                    Place = CommandPlace.Bar,
+                    CanRun = _ => _voiceProvider.IsAvailable,
+                    Description = "Dictate task text and automatically attach the preserved audio clip."
                 },
                 new KitCommand("newspec.add-file", "Add file..", async ctx =>
                 {
@@ -350,7 +415,7 @@ namespace PQShell.Modern.Ui
                         }
                     }
                 },
-                new SettingGroup("newspec.attachments", "Attachments (screenshots, logs)")
+                new SettingGroup("newspec.attachments", "Attachments (screenshots, audio, logs)")
                 {
                     InitiallyOpen = true,
                     Collapsible = true,
@@ -390,7 +455,8 @@ namespace PQShell.Modern.Ui
                 out string? error))
             {
                 string rowId = string.IsNullOrWhiteSpace(projectKey) ? "newspec.project" : "newspec.description";
-                return DraftResult.Refused(error ?? "Missing required fields.", rowId);
+                _lastSaveError = error ?? "Missing required fields.";
+                return DraftResult.Refused(_lastSaveError, rowId);
             }
 
             PortfolioCliResult cliResult = await _dataService.DraftSpecAsync(request!, ct).ConfigureAwait(false);
@@ -398,11 +464,13 @@ namespace PQShell.Modern.Ui
             if (outcome.Success)
             {
                 _lastErrorFullText = string.Empty;
+                _lastSaveError = null;
                 SpecDrafted?.Invoke(this, outcome.Message);
                 return DraftResult.Applied;
             }
 
             _lastErrorFullText = outcome.FullErrorText;
+            _lastSaveError = outcome.Message;
             if (outcome.OfferAllowClosedDuplicate)
             {
                 _offerAllowClosedDup = true;
@@ -481,6 +549,7 @@ namespace PQShell.Modern.Ui
             {
                 Severity = Tone.Danger,
                 Width = DialogWidth.Wide,
+                HelpSurface = OperationalDialogIds.HelpNewSpec,
                 Sections = new[]
                 {
                     new ReportSection("Details", new[]
@@ -494,6 +563,45 @@ namespace PQShell.Modern.Ui
             };
         }
 
+        private (string Complexity, int ExactGrade, string TicketType, string Slug, bool Pin, string Description) ResolveInitialDraftValues()
+        {
+            if (_prefill == null)
+            {
+                return ("auto", 50, NewSpecTicketType.Feature.ToString(), string.Empty, false, string.Empty);
+            }
+
+            string slug = (_prefill.Slug ?? string.Empty).Trim();
+            string ticketType = slug.StartsWith("hotfix-", StringComparison.OrdinalIgnoreCase)
+                ? NewSpecTicketType.Hotfix.ToString()
+                : (slug.StartsWith("bugfix-", StringComparison.OrdinalIgnoreCase)
+                    ? NewSpecTicketType.Bug.ToString()
+                    : NewSpecTicketType.Feature.ToString());
+
+            string complexity = "auto";
+            int exactGrade = 50;
+            string rawComplexity = (_prefill.Complexity ?? string.Empty).Trim();
+            if (int.TryParse(rawComplexity, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsedGrade)
+                && parsedGrade >= 0 && parsedGrade <= 100)
+            {
+                complexity = "exact";
+                exactGrade = parsedGrade;
+            }
+            else if (string.Equals(rawComplexity, "light", StringComparison.OrdinalIgnoreCase))
+            {
+                complexity = "light";
+            }
+            else if (string.Equals(rawComplexity, "medium", StringComparison.OrdinalIgnoreCase))
+            {
+                complexity = "medium";
+            }
+            else if (string.Equals(rawComplexity, "hard", StringComparison.OrdinalIgnoreCase))
+            {
+                complexity = "hard";
+            }
+
+            return (complexity, exactGrade, ticketType, slug, _prefill.Pin, _prefill.TextContent ?? string.Empty);
+        }
+
         private string ResolveDefaultProject(IReadOnlyList<string> projectKeys)
         {
             if (!string.IsNullOrEmpty(_defaultProjectKey))
@@ -504,11 +612,75 @@ namespace PQShell.Modern.Ui
             return projectKeys.FirstOrDefault() ?? string.Empty;
         }
 
+        private async Task<string?> DictateIntoDescriptionAsync(
+            string? projectKey,
+            string? existingDescription,
+            CancellationToken ct,
+            Action<string, Tone> notify)
+        {
+            if (!_voiceProvider.IsAvailable)
+            {
+                notify("Voice dictation is unavailable. Typing and attachments keep working.", Tone.Warning);
+                return null;
+            }
+
+            var request = new VoiceDictationRequest
+            {
+                ProjectKey = (projectKey ?? string.Empty).Trim(),
+                ExistingPromptText = existingDescription ?? string.Empty
+            };
+
+            VoiceDictationResult result = await _voiceProvider.CaptureOnceAsync(request, ct).ConfigureAwait(false);
+            if (result.Cancelled)
+            {
+                notify("Dictation cancelled.", Tone.Neutral);
+                return null;
+            }
+
+            NewSpecVoiceAttachmentOutcome outcome = _controller.ApplyDictatedTranscript(
+                existingDescription,
+                result.Text,
+                result.AudioAttachmentPath);
+
+            if (!result.Succeeded)
+            {
+                string warn = result.ErrorMessage ?? "Could not transcribe locally.";
+                if (outcome.AudioAttached)
+                {
+                    notify($"{warn} Audio clip attached.", Tone.Warning);
+                }
+                else
+                {
+                    notify(warn, Tone.Warning);
+                }
+                return null;
+            }
+
+            if (outcome.AudioAttached)
+            {
+                notify($"Dictated text inserted and attached {Path.GetFileName(outcome.AudioPath ?? string.Empty)}.", Tone.Ok);
+            }
+            else if (!string.IsNullOrWhiteSpace(outcome.WarningMessage))
+            {
+                notify($"Dictated text inserted. {outcome.WarningMessage}", Tone.Warning);
+            }
+            else
+            {
+                notify("Dictated text inserted.", Tone.Ok);
+            }
+
+            return outcome.DescriptionUpdated ? outcome.DescriptionText : null;
+        }
+
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
             _controller.CleanupPasteDir();
+            if (_ownsVoiceProvider)
+            {
+                (_voiceProvider as IDisposable)?.Dispose();
+            }
         }
     }
 
@@ -519,6 +691,7 @@ namespace PQShell.Modern.Ui
     public sealed class RegisterProjectDialog
     {
         private readonly IPortfolioDataService _dataService;
+        private string? _lastSaveError;
 
         public RegisterProjectDialog(IPortfolioDataService dataService)
         {
@@ -596,14 +769,14 @@ namespace PQShell.Modern.Ui
                             new KitCommand("register.submit", "Register", async ctx =>
                             {
                                 DraftResult res = await SaveAsync(repoPath, repoKey, permissionMode, enableNow, ctx.Session.Cancel).ConfigureAwait(false);
-                                if (res.IsApplied)
+                                if (ReferenceEquals(res, DraftResult.Applied))
                                 {
                                     ctx.Session.Notify("Project registered.", Tone.Ok);
                                     ctx.Session.CloseWindow(true);
                                 }
                                 else
                                 {
-                                    string msg = res.Issues.FirstOrDefault()?.Message ?? "Registration failed.";
+                                    string msg = _lastSaveError ?? "Registration failed.";
                                     ctx.Session.Notify(msg, Tone.Danger);
                                 }
                             })
@@ -710,18 +883,21 @@ namespace PQShell.Modern.Ui
                 out string[] args,
                 out string? validationError))
             {
-                return DraftResult.Refused(validationError ?? "Invalid folder path.", "register.path");
+                _lastSaveError = validationError ?? "Invalid folder path.";
+                return DraftResult.Refused(_lastSaveError, "register.path");
             }
 
             PortfolioCliResult res = await _dataService.RunPqCommandAsync(args, ct).ConfigureAwait(false);
             if (res.Success)
             {
+                _lastSaveError = null;
                 string output = (res.Output ?? string.Empty).Trim();
                 RepositoryRegistered?.Invoke(this, output);
                 return DraftResult.Applied;
             }
 
             string friendly = RegisterProjectController.FormatRegistrationError(res.Message);
+            _lastSaveError = friendly;
             return DraftResult.Refused(friendly, "register.path");
         }
     }

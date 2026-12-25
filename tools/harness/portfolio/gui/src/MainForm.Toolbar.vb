@@ -9,12 +9,48 @@ Imports System.Linq
 Partial Class MainForm
     Private ReadOnly _toolbarMenus As New List(Of ContextMenuStrip)()
     Private _workspacesMenu As ContextMenuStrip = Nothing
+    Private _moreMenu As ContextMenuStrip = Nothing
+    Private _miGlobalPaletteHotkey As ToolStripMenuItem = Nothing
 
     Private Sub InitToolbarMenus()
         BindCommandMenu(btnStartMore, (btnStartOne, ""), (btnStartDrain, ""))
-        BindCommandMenu(btnMore, (btnRegister, "Ctrl+R"), (btnDoctor, "Ctrl+D"), (btnGuide, "F1"), (btnAbout, ""))
+        _moreMenu = BindCommandMenu(btnMore, (btnRegister, "Ctrl+R"), (btnVoiceSettings, ""), (btnDoctor, "Ctrl+D"), (btnGuide, "F1"), (btnAbout, ""))
+        _moreMenu.Items.Add(New ToolStripSeparator())
+        _miGlobalPaletteHotkey = New ToolStripMenuItem("Global Palette Hotkey (Off)") With {
+            .Name = "miGlobalPaletteHotkey",
+            .CheckOnClick = False,
+            .ToolTipText = "Opt-in system-wide Windows hotkey to summon PQShell and open the Command Palette (off by default)"
+        }
+        AddHandler _miGlobalPaletteHotkey.Click, Sub() ToggleGlobalPaletteHotkey()
+        _moreMenu.Items.Add(_miGlobalPaletteHotkey)
+        AddHandler _moreMenu.Opening, Sub() UpdateGlobalHotkeyMenuItem()
         BindCommandMenu(btnQueueMenu, (btnArrange, ""), (btnDryRun, ""), (btnOpenQueue, ""))
         InitWorkspacesMenu()
+        UpdateLauncherToolbarTooltip(SelectedRepoKey())
+    End Sub
+
+    Friend Sub UpdateLauncherToolbarTooltip(selectedRepoKey As String)
+        If btnLauncher Is Nothing Then Return
+        Dim cleanKey = If(selectedRepoKey, "").Trim()
+        If cleanKey.Length > 0 Then
+            tipMain.SetToolTip(btnLauncher, $"Opens the Build & Run Launcher window for '{cleanKey}' (Ctrl+Shift+B)")
+        Else
+            tipMain.SetToolTip(btnLauncher, "Opens the Build & Run Launcher window for project builds, checks, tests, and presets (Ctrl+Shift+B)")
+        End If
+    End Sub
+
+    Friend Sub UpdateGlobalHotkeyMenuItem()
+        If _miGlobalPaletteHotkey Is Nothing Then Return
+        Dim spec = GlobalHotkeyService.NormalizeSpec(_globalPaletteHotkeySpec)
+        If _globalPaletteHotkeyEnabled Then
+            _miGlobalPaletteHotkey.Text = $"Global Palette Hotkey (On - {spec})"
+            _miGlobalPaletteHotkey.Checked = True
+            _miGlobalPaletteHotkey.ToolTipText = $"System-wide hotkey '{spec}' is active. Click to turn off and unregister."
+        Else
+            _miGlobalPaletteHotkey.Text = "Global Palette Hotkey (Off)"
+            _miGlobalPaletteHotkey.Checked = False
+            _miGlobalPaletteHotkey.ToolTipText = $"Off by default. Click to enable system-wide hotkey '{spec}' (in-app Ctrl+K always works)."
+        End If
     End Sub
 
     Private Sub InitWorkspacesMenu()
@@ -393,8 +429,8 @@ Partial Class MainForm
         End Using
     End Sub
 
-    Private Sub BindCommandMenu(opener As Button, ParamArray commands As (Command As Button, Keys As String)())
-        Dim menu As New ContextMenuStrip() With {.ShowImageMargin = False}
+    Private Function BindCommandMenu(opener As Button, ParamArray commands As (Command As Button, Keys As String)()) As ContextMenuStrip
+        Dim menu As New ContextMenuStrip() With {.ShowImageMargin = True}
         For Each entry In commands
             Dim command = entry.Command
             Dim item As New ToolStripMenuItem(command.Text) With {
@@ -408,12 +444,16 @@ Partial Class MainForm
         Next
         AddHandler menu.Opening, Sub()
                                      For Each item In menu.Items.OfType(Of ToolStripMenuItem)()
-                                         item.Enabled = DirectCast(item.Tag, Button).Enabled
+                                         Dim cmdButton = TryCast(item.Tag, Button)
+                                         If cmdButton IsNot Nothing Then
+                                             item.Enabled = cmdButton.Enabled
+                                         End If
                                      Next
                                  End Sub
         AddHandler opener.Click, Sub() menu.Show(opener, New Point(0, opener.Height))
         _toolbarMenus.Add(menu)
-    End Sub
+        Return menu
+    End Function
 
     Private Sub ApplyToolbarMenuTheme()
         For Each menu In _toolbarMenus
@@ -427,6 +467,8 @@ Partial Class MainForm
         Next
         _toolbarMenus.Clear()
         _workspacesMenu = Nothing
+        _moreMenu = Nothing
+        _miGlobalPaletteHotkey = Nothing
     End Sub
 
     ' A text box keeps its own height: centre it on the buttons of its row.

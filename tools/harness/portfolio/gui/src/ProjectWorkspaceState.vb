@@ -1827,6 +1827,300 @@ Public NotInheritable Class ProjectWorkspaceState
         Return sb.ToString()
     End Function
 
+    ' ---- drawer models & pure helpers (CANONR-0979) ----
+
+    Private Shared ReadOnly DestructiveScriptPattern As New Regex("(?i)(?:^|[\s\\/\-_.:])(?:deploy|release|publish|upload|submit|ship|push|delete|destroy|wipe|reset|purge|uninstall|format)(?:$|[\s\\/\-_.:])", RegexOptions.CultureInvariant)
+
+    Public Shared Function IsDestructiveScriptCommand(name As String, commandLine As String) As Boolean
+        Dim combined = If(name, "") & " " & If(commandLine, "")
+        If String.IsNullOrWhiteSpace(combined) Then Return False
+        Return DestructiveScriptPattern.IsMatch(combined)
+    End Function
+
+    Public Shared Function GetDestructiveScriptReason(name As String, commandLine As String) As String
+        Dim combined = If(name, "") & " " & If(commandLine, "")
+        If String.IsNullOrWhiteSpace(combined) Then Return ""
+        Dim m = DestructiveScriptPattern.Match(combined)
+        If Not m.Success Then Return ""
+        Dim keyword = m.Value.Trim(" "c, ControlChars.Tab, "\"c, "/"c, "-"c, "_"c, "."c, ":"c).ToLowerInvariant()
+        Return $"Command contains potentially destructive/release action '{keyword}'."
+    End Function
+
+    Public Shared Function DiscoverProjectScripts(
+        repoKey As String,
+        repoPath As String,
+        Optional customPresetsProvider As Func(Of String, String, IEnumerable(Of ProjectScriptEntry)) = Nothing) As List(Of ProjectScriptEntry)
+
+        Dim results As New List(Of ProjectScriptEntry)()
+        If String.IsNullOrWhiteSpace(repoPath) OrElse Not Directory.Exists(repoPath) Then Return results
+
+        Dim fullRoot As String
+        Try
+            fullRoot = Path.GetFullPath(repoPath)
+        Catch
+            Return results
+        End Try
+
+        Dim seenCmds As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim addUnique As Action(Of ProjectScriptEntry) = Sub(item As ProjectScriptEntry)
+                                                             If item Is Nothing OrElse String.IsNullOrWhiteSpace(item.CommandLine) Then Return
+                                                             Dim normKey = item.CommandLine.Trim()
+                                                             If Not seenCmds.Add(normKey) Then Return
+                                                             results.Add(item)
+                                                         End Sub
+
+        ' 1. Custom presets hook (CANONR-0932).
+        Dim provider = If(customPresetsProvider, ProjectWorkspaceHooks.CustomScriptPresetsProvider)
+        If provider IsNot Nothing Then
+            Try
+                Dim customItems = provider(If(repoKey, "").Trim(), fullRoot)
+                If customItems IsNot Nothing Then
+                    For Each rawItem In customItems
+                        If rawItem Is Nothing OrElse String.IsNullOrWhiteSpace(rawItem.CommandLine) Then Continue For
+                        Dim autoDestructive = IsDestructiveScriptCommand(rawItem.Name, rawItem.CommandLine)
+                        Dim isDestr = rawItem.IsDestructive OrElse autoDestructive
+                        Dim reason = If(Not String.IsNullOrWhiteSpace(rawItem.DestructiveReason), rawItem.DestructiveReason.Trim(), If(isDestr, GetDestructiveScriptReason(rawItem.Name, rawItem.CommandLine), ""))
+                        addUnique(New ProjectScriptEntry With {
+                            .Id = If(rawItem.Id, "").Trim(),
+                            .Name = If(Not String.IsNullOrWhiteSpace(rawItem.Name), rawItem.Name.Trim(), rawItem.CommandLine.Trim()),
+                            .CommandLine = rawItem.CommandLine.Trim(),
+                            .WorkingDirectory = If(Not String.IsNullOrWhiteSpace(rawItem.WorkingDirectory), rawItem.WorkingDirectory.Trim(), fullRoot),
+                            .SourceKind = If(Not String.IsNullOrWhiteSpace(rawItem.SourceKind), rawItem.SourceKind.Trim(), "custom"),
+                            .ScriptFilePath = If(rawItem.ScriptFilePath, "").Trim(),
+                            .IsDestructive = isDestr,
+                            .DestructiveReason = reason,
+                            .IsCustomPreset = True
+                        })
+                    Next
+                End If
+            Catch
+            End Try
+        End If
+
+        ' 2. .sza-profile.json commands.* entries.
+        Dim profilePath = Path.Combine(fullRoot, ".sza-profile.json")
+        If File.Exists(profilePath) Then
+            Try
+                Dim rawProfile = PortfolioState.ReadAllTextShared(profilePath)
+                Using doc = JsonDocument.Parse(rawProfile)
+                    Dim cmdsEl As JsonElement
+                    If doc.RootElement.ValueKind = JsonValueKind.Object AndAlso
+                       doc.RootElement.TryGetProperty("commands", cmdsEl) AndAlso
+                       cmdsEl.ValueKind = JsonValueKind.Object Then
+                        For Each prop In cmdsEl.EnumerateObject()
+                            Dim key = If(prop.Name, "").Trim()
+                            If key.Length = 0 OrElse key.StartsWith("$", StringComparison.Ordinal) Then Continue For
+                            If key.EndsWith("SkipReason", StringComparison.OrdinalIgnoreCase) Then Continue For
+                            If prop.Value.ValueKind <> JsonValueKind.String Then Continue For
+                            Dim cmdText = If(prop.Value.GetString(), "").Trim()
+                            If cmdText.Length = 0 Then Continue For
+                            Dim dispName = "commands." & key
+                            Dim isDestr = IsDestructiveScriptCommand(dispName, cmdText)
+                            addUnique(New ProjectScriptEntry With {
+                                .Id = "profile:" & key,
+                                .Name = dispName,
+                                .CommandLine = cmdText,
+                                .WorkingDirectory = fullRoot,
+                                .SourceKind = "profile",
+                                .ScriptFilePath = "",
+                                .IsDestructive = isDestr,
+                                .DestructiveReason = If(isDestr, GetDestructiveScriptReason(dispName, cmdText), ""),
+                                .IsCustomPreset = False
+                            })
+                        Next
+                    End If
+                End Using
+            Catch
+            End Try
+        End If
+
+        ' 3. Auto-discovered root build*.ps1 / run*.ps1 and tools/check-*.ps1 via FileDoCli batch listing.
+        Dim toolsDir = Path.Combine(fullRoot, "tools")
+        Dim requests As New List(Of KeyValuePair(Of String, String)) From {
+            New KeyValuePair(Of String, String)(fullRoot, "build*.ps1"),
+            New KeyValuePair(Of String, String)(fullRoot, "run*.ps1")
+        }
+        If Directory.Exists(toolsDir) Then
+            requests.Add(New KeyValuePair(Of String, String)(toolsDir, "check-*.ps1"))
+        End If
+
+        Dim listings = FileDoCli.ListChildFilesBatch(requests)
+        Dim rootScripts As New List(Of String)()
+        For Each pat In {"build*.ps1", "run*.ps1"}
+            Dim files As String() = Nothing
+            If listings.TryGetValue(FileDoCli.BatchKey(fullRoot, pat), files) AndAlso files IsNot Nothing Then
+                rootScripts.AddRange(files)
+            End If
+        Next
+
+        For Each scriptPath In rootScripts.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Function(p) p, StringComparer.OrdinalIgnoreCase)
+            If String.IsNullOrWhiteSpace(scriptPath) OrElse Not scriptPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) Then Continue For
+            Dim relPath = Path.GetRelativePath(fullRoot, scriptPath).Replace("\"c, "/"c)
+            Dim cmdText = $"pwsh -NoProfile -File ""{relPath}"""
+            Dim isDestr = IsDestructiveScriptCommand(relPath, cmdText)
+            addUnique(New ProjectScriptEntry With {
+                .Id = "script:" & relPath,
+                .Name = relPath,
+                .CommandLine = cmdText,
+                .WorkingDirectory = fullRoot,
+                .SourceKind = "root-script",
+                .ScriptFilePath = scriptPath,
+                .IsDestructive = isDestr,
+                .DestructiveReason = If(isDestr, GetDestructiveScriptReason(relPath, cmdText), ""),
+                .IsCustomPreset = False
+            })
+        Next
+
+        If Directory.Exists(toolsDir) Then
+            Dim checkFiles As String() = Nothing
+            If listings.TryGetValue(FileDoCli.BatchKey(toolsDir, "check-*.ps1"), checkFiles) AndAlso checkFiles IsNot Nothing Then
+                For Each scriptPath In checkFiles.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Function(p) p, StringComparer.OrdinalIgnoreCase)
+                    If String.IsNullOrWhiteSpace(scriptPath) OrElse Not scriptPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) Then Continue For
+                    Dim relPath = Path.GetRelativePath(fullRoot, scriptPath).Replace("\"c, "/"c)
+                    Dim cmdText = $"pwsh -NoProfile -File ""{relPath}"""
+                    Dim isDestr = IsDestructiveScriptCommand(relPath, cmdText)
+                    addUnique(New ProjectScriptEntry With {
+                        .Id = "script:" & relPath,
+                        .Name = relPath,
+                        .CommandLine = cmdText,
+                        .WorkingDirectory = fullRoot,
+                        .SourceKind = "tools-check",
+                        .ScriptFilePath = scriptPath,
+                        .IsDestructive = isDestr,
+                        .DestructiveReason = If(isDestr, GetDestructiveScriptReason(relPath, cmdText), ""),
+                        .IsCustomPreset = False
+                    })
+                Next
+            End If
+        End If
+
+        Return results
+    End Function
+
+    Public Shared Function BuildScriptRunnerEncodedCommand(entry As ProjectScriptEntry) As String
+        If entry Is Nothing Then Return ""
+        Dim sb As New StringBuilder()
+        sb.Append("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); if (Get-Variable -Name PSStyle -ErrorAction Ignore) { $PSStyle.OutputRendering = 'PlainText' }; ")
+        If Not String.IsNullOrWhiteSpace(entry.ScriptFilePath) AndAlso entry.ScriptFilePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) Then
+            sb.Append("& '").Append(entry.ScriptFilePath.Replace("'", "''")).Append("'"c)
+        Else
+            sb.Append(If(entry.CommandLine, "").Trim())
+        End If
+        sb.Append("; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif ($?) { exit 0 } else { exit 1 }")
+        Return Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString()))
+    End Function
+
+    Public Shared Function ParseGitStatusPorcelain(stdout As String, exitCode As Integer, Optional stderr As String = "") As ProjectGitChangesSnapshot
+        Dim snap As New ProjectGitChangesSnapshot With {
+            .CheckedAt = DateTimeOffset.Now
+        }
+
+        If exitCode <> 0 Then
+            Dim errText = If(Not String.IsNullOrWhiteSpace(stderr), stderr.Trim(), If(stdout, "").Trim())
+            If errText.IndexOf("not a git repository", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+               If(stdout, "").IndexOf("not a git repository", StringComparison.OrdinalIgnoreCase) >= 0 Then
+                snap.IsGitRepo = False
+                snap.HasError = False
+                snap.ErrorMessage = ""
+                Return snap
+            End If
+            snap.IsGitRepo = True
+            snap.HasError = True
+            snap.ErrorMessage = If(errText.Length > 0, errText, $"git status exited with code {exitCode.ToString(CultureInfo.InvariantCulture)}.")
+            Return snap
+        End If
+
+        If String.IsNullOrEmpty(stdout) Then Return snap
+
+        Dim lines = stdout.Split({vbCrLf, vbLf}, StringSplitOptions.None)
+        For Each line In lines
+            If line Is Nothing OrElse line.Length < 3 Then Continue For
+            Dim code = line.Substring(0, 2)
+            Dim relPath = line.Substring(3).Trim()
+            If relPath.Length = 0 Then Continue For
+            snap.Entries.Add(New ProjectGitChangeEntry With {
+                .Code = code,
+                .RelativePath = relPath,
+                .StatusLabel = MapGitPorcelainCode(code)
+            })
+        Next
+        Return snap
+    End Function
+
+    Private Shared Function MapGitPorcelainCode(code As String) As String
+        Dim c = If(code, "")
+        If c = "??" Then Return "Untracked"
+        If c.Contains("U"c) Then Return "Conflict"
+        If c.Contains("R"c) Then Return "Renamed"
+        If c.Contains("D"c) Then Return "Deleted"
+        If c.Contains("A"c) Then Return "Added"
+        If c.Contains("M"c) Then Return "Modified"
+        Dim trimmed = c.Trim()
+        Return If(trimmed.Length > 0, trimmed, "Changed")
+    End Function
+
+    Public Shared Function BuildProjectDrawerSessions(
+        repoKey As String,
+        workers As IEnumerable(Of WorkerInfo),
+        sessions As IEnumerable(Of SessionRecord),
+        Optional nowUtc As DateTime? = Nothing) As List(Of ProjectDrawerSessionEntry)
+
+        Dim list As New List(Of ProjectDrawerSessionEntry)()
+        Dim cleanRepo = If(repoKey, "").Trim()
+        If cleanRepo.Length = 0 Then Return list
+
+        If workers IsNot Nothing Then
+            Dim matchingWorkers = workers _
+                .Where(Function(w) w IsNot Nothing AndAlso String.Equals(If(w.Repository, "").Trim(), cleanRepo, StringComparison.OrdinalIgnoreCase)) _
+                .OrderByDescending(Function(w) w.Alive) _
+                .ThenBy(Function(w) w.Slot)
+            For Each w In matchingWorkers
+                list.Add(New ProjectDrawerSessionEntry With {
+                    .Kind = "Worker",
+                    .DisplaySlotOrId = $"Worker #{w.Slot.ToString(CultureInfo.InvariantCulture)}",
+                    .TicketId = If(Not String.IsNullOrWhiteSpace(w.Ticket), w.Ticket.Trim(), "-"),
+                    .AgentModel = FormatAgentModelPair(w.Agent, w.Model),
+                    .ElapsedText = If(Not String.IsNullOrWhiteSpace(w.Elapsed), w.Elapsed.Trim(), "-"),
+                    .LastSeenOrStateText = If(Not String.IsNullOrWhiteSpace(w.LastSeenText), w.LastSeenText.Trim(), If(w.Alive, "active", "dead")),
+                    .IsAliveOrActive = w.Alive,
+                    .Worker = w
+                })
+            Next
+        End If
+
+        If sessions IsNot Nothing Then
+            Dim seenIds As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim matchingSessions = sessions _
+                .Where(Function(s) s IsNot Nothing AndAlso s.IsActive AndAlso String.Equals(If(s.RepoKey, "").Trim(), cleanRepo, StringComparison.OrdinalIgnoreCase)) _
+                .OrderByDescending(Function(s) If(s.StartedAtUtc, ""), StringComparer.OrdinalIgnoreCase)
+            For Each s In matchingSessions
+                If String.IsNullOrWhiteSpace(s.SessionId) OrElse Not seenIds.Add(s.SessionId.Trim()) Then Continue For
+                Dim detail = If(Not String.IsNullOrWhiteSpace(s.StatusDetail), $"{s.State} - {s.StatusDetail.Trim()}", s.State.ToString())
+                list.Add(New ProjectDrawerSessionEntry With {
+                    .Kind = "Session",
+                    .DisplaySlotOrId = s.SessionId.Trim(),
+                    .TicketId = If(Not String.IsNullOrWhiteSpace(s.TicketId), s.TicketId.Trim(), "(project)"),
+                    .AgentModel = FormatAgentModelPair(s.Runtime.ToString(), s.Model),
+                    .ElapsedText = SessionRegistry.FormatElapsed(s.GetElapsed(nowUtc)),
+                    .LastSeenOrStateText = detail,
+                    .IsAliveOrActive = s.IsActive,
+                    .Session = s
+                })
+            Next
+        End If
+
+        Return list
+    End Function
+
+    Private Shared Function FormatAgentModelPair(agent As String, model As String) As String
+        Dim a = If(agent, "").Trim()
+        Dim m = If(model, "").Trim()
+        If a.Length > 0 AndAlso m.Length > 0 Then Return $"{a} / {m}"
+        If a.Length > 0 Then Return a
+        If m.Length > 0 Then Return m
+        Return "-"
+    End Function
+
     Private Shared Function HumanizeSlug(slug As String) As String
         If String.IsNullOrWhiteSpace(slug) Then Return ""
         Return slug.Replace("-"c, " ").Replace("_"c, " ").Trim()
@@ -2248,4 +2542,77 @@ Public NotInheritable Class ProjectQueueWatcher
             Return False
         End Try
     End Function
+End Class
+
+''' <summary>
+''' Runnable project script, profile command, or custom preset shown in the workspace drawer.
+''' </summary>
+Public Class ProjectScriptEntry
+    Public Property Id As String = ""
+    Public Property Name As String = ""
+    Public Property CommandLine As String = ""
+    Public Property WorkingDirectory As String = ""
+    Public Property SourceKind As String = ""
+    Public Property ScriptFilePath As String = ""
+    Public Property IsDestructive As Boolean = False
+    Public Property DestructiveReason As String = ""
+    Public Property IsCustomPreset As Boolean = False
+
+    Public Overrides Function ToString() As String
+        Dim prefix = If(IsDestructive, "⚠ ", "")
+        Dim kindLabel = If(String.IsNullOrWhiteSpace(SourceKind), "script", SourceKind.Trim())
+        Dim dispName = If(Not String.IsNullOrWhiteSpace(Name), Name.Trim(), CommandLine)
+        Return $"{prefix}[{kindLabel}] {dispName}"
+    End Function
+End Class
+
+''' <summary>
+''' Single row parsed from read-only git status --porcelain output.
+''' </summary>
+Public Class ProjectGitChangeEntry
+    Public Property Code As String = ""
+    Public Property RelativePath As String = ""
+    Public Property StatusLabel As String = ""
+End Class
+
+''' <summary>
+''' Snapshot of read-only modified git files for a project repository.
+''' </summary>
+Public Class ProjectGitChangesSnapshot
+    Public Property IsGitRepo As Boolean = True
+    Public Property HasError As Boolean = False
+    Public Property ErrorMessage As String = ""
+    Public Property Entries As New List(Of ProjectGitChangeEntry)()
+    Public Property CheckedAt As DateTimeOffset = DateTimeOffset.Now
+
+    Public ReadOnly Property ModifiedCount As Integer
+        Get
+            Return Entries.Count
+        End Get
+    End Property
+
+    Public ReadOnly Property SummaryText As String
+        Get
+            If Not IsGitRepo Then Return "Not a git repo"
+            If HasError Then Return If(Not String.IsNullOrWhiteSpace(ErrorMessage), ErrorMessage, "Could not check git status")
+            If Entries.Count = 0 Then Return "0 modified files (clean)"
+            If Entries.Count = 1 Then Return "1 modified file"
+            Return $"{Entries.Count.ToString(CultureInfo.InvariantCulture)} modified files"
+        End Get
+    End Property
+End Class
+
+''' <summary>
+''' Unified worker or selective session row shown in the workspace drawer Sessions tab.
+''' </summary>
+Public Class ProjectDrawerSessionEntry
+    Public Property Kind As String = ""
+    Public Property DisplaySlotOrId As String = ""
+    Public Property TicketId As String = ""
+    Public Property AgentModel As String = ""
+    Public Property ElapsedText As String = ""
+    Public Property LastSeenOrStateText As String = ""
+    Public Property IsAliveOrActive As Boolean = False
+    Public Property Worker As WorkerInfo = Nothing
+    Public Property Session As SessionRecord = Nothing
 End Class

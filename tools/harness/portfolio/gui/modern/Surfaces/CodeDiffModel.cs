@@ -12,6 +12,13 @@ namespace PQShell.Modern.Surfaces
         SideBySide = 1
     }
 
+    public enum DiffLayoutPreference
+    {
+        Auto = 0,
+        SideBySide = 1,
+        Unified = 2
+    }
+
     public enum DiffLineKind
     {
         Context = 0,
@@ -261,7 +268,10 @@ namespace PQShell.Modern.Surfaces
 
     public static class CodeDiffParser
     {
+        public const int MaxLcsCells = 1_000_000;
+        public const int MaxDiffLines = 4_000;
         private static readonly Regex HunkHeaderRegex = new Regex(@"^@@\s*-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s*@@", RegexOptions.Compiled);
+        private static readonly Regex WhitespaceRunRegex = new Regex(@"\s+", RegexOptions.Compiled);
 
         public static (IReadOnlyList<UnifiedDiffLine> Unified, IReadOnlyList<SideBySideDiffRow> SideBySide, IReadOnlyList<DiffHunk> Hunks)
             ParseUnifiedDiff(string? diffText, string? languageHint = null)
@@ -334,7 +344,8 @@ namespace PQShell.Modern.Surfaces
                 string? newText,
                 string oldLabel = "old",
                 string newLabel = "new",
-                string? languageHint = null)
+                string? languageHint = null,
+                bool ignoreWhitespace = false)
         {
             string[] a = SplitLines(oldText);
             string[] b = SplitLines(newText);
@@ -354,53 +365,204 @@ namespace PQShell.Modern.Surfaces
             unified.Add(new UnifiedDiffLine(DiffLineKind.HunkHeader, null, null, hunks[0].Header,
                 new[] { new CodeSyntaxToken(hunks[0].Header, CodeSyntaxTokenKind.TypeName) }));
 
-            // LCS DP for clean minimal diffs on bounded inputs
             int m = a.Length;
             int n = b.Length;
-            int[,] dp = new int[m + 1, n + 1];
-            for (int i = m - 1; i >= 0; i--)
+
+            // Trim common prefix and suffix in O(min(m, n)) before evaluating LCS DP bounds.
+            int prefix = 0;
+            while (prefix < m && prefix < n && LinesEqual(a[prefix], b[prefix], ignoreWhitespace))
             {
-                for (int j = n - 1; j >= 0; j--)
+                prefix++;
+            }
+
+            int suffix = 0;
+            while (suffix < (m - prefix) && suffix < (n - prefix) &&
+                   LinesEqual(a[m - 1 - suffix], b[n - 1 - suffix], ignoreWhitespace))
+            {
+                suffix++;
+            }
+
+            int coreM = m - prefix - suffix;
+            int coreN = n - prefix - suffix;
+
+            if (m > MaxDiffLines || n > MaxDiffLines || (long)coreM * coreN > MaxLcsCells)
+            {
+                return BuildGuardedLinearDiff(unified, hunks, a, b, prefix, suffix, languageHint, ignoreWhitespace);
+            }
+
+            int lineCap = MaxDiffLines;
+            bool truncated = false;
+            for (int i = 0; i < prefix; i++)
+            {
+                if (unified.Count >= lineCap) { truncated = true; break; }
+                unified.Add(new UnifiedDiffLine(DiffLineKind.Context, i + 1, i + 1, a[i], CodeSyntaxTokenizer.Tokenize(a[i], languageHint)));
+            }
+
+            // LCS DP on the trimmed core for clean minimal diffs on bounded inputs
+            if (!truncated && (coreM > 0 || coreN > 0))
+            {
+                int[,] dp = new int[coreM + 1, coreN + 1];
+                for (int i = coreM - 1; i >= 0; i--)
                 {
-                    dp[i, j] = string.Equals(a[i], b[j], StringComparison.Ordinal)
-                        ? 1 + dp[i + 1, j + 1]
-                        : Math.Max(dp[i + 1, j], dp[i, j + 1]);
+                    for (int j = coreN - 1; j >= 0; j--)
+                    {
+                        dp[i, j] = LinesEqual(a[prefix + i], b[prefix + j], ignoreWhitespace)
+                            ? 1 + dp[i + 1, j + 1]
+                            : Math.Max(dp[i + 1, j], dp[i, j + 1]);
+                    }
+                }
+
+                int ai = 0;
+                int bj = 0;
+                while (ai < coreM && bj < coreN)
+                {
+                    if (unified.Count >= lineCap) { truncated = true; break; }
+                    if (LinesEqual(a[prefix + ai], b[prefix + bj], ignoreWhitespace))
+                    {
+                        unified.Add(new UnifiedDiffLine(DiffLineKind.Context, prefix + ai + 1, prefix + bj + 1, a[prefix + ai], CodeSyntaxTokenizer.Tokenize(a[prefix + ai], languageHint)));
+                        ai++;
+                        bj++;
+                    }
+                    else if (dp[ai + 1, bj] >= dp[ai, bj + 1])
+                    {
+                        unified.Add(new UnifiedDiffLine(DiffLineKind.Removed, prefix + ai + 1, null, a[prefix + ai], CodeSyntaxTokenizer.Tokenize(a[prefix + ai], languageHint)));
+                        ai++;
+                    }
+                    else
+                    {
+                        unified.Add(new UnifiedDiffLine(DiffLineKind.Added, null, prefix + bj + 1, b[prefix + bj], CodeSyntaxTokenizer.Tokenize(b[prefix + bj], languageHint)));
+                        bj++;
+                    }
+                }
+                while (!truncated && ai < coreM)
+                {
+                    if (unified.Count >= lineCap) { truncated = true; break; }
+                    unified.Add(new UnifiedDiffLine(DiffLineKind.Removed, prefix + ai + 1, null, a[prefix + ai], CodeSyntaxTokenizer.Tokenize(a[prefix + ai], languageHint)));
+                    ai++;
+                }
+                while (!truncated && bj < coreN)
+                {
+                    if (unified.Count >= lineCap) { truncated = true; break; }
+                    unified.Add(new UnifiedDiffLine(DiffLineKind.Added, null, prefix + bj + 1, b[prefix + bj], CodeSyntaxTokenizer.Tokenize(b[prefix + bj], languageHint)));
+                    bj++;
                 }
             }
 
-            int ai = 0;
-            int bj = 0;
-            while (ai < m && bj < n)
+            for (int i = 0; !truncated && i < suffix; i++)
             {
-                if (string.Equals(a[ai], b[bj], StringComparison.Ordinal))
+                if (unified.Count >= lineCap) { truncated = true; break; }
+                int oldIdx = m - suffix + i;
+                int newIdx = n - suffix + i;
+                unified.Add(new UnifiedDiffLine(DiffLineKind.Context, oldIdx + 1, newIdx + 1, a[oldIdx], CodeSyntaxTokenizer.Tokenize(a[oldIdx], languageHint)));
+            }
+
+            if (truncated)
+            {
+                AppendTruncationMeta(unified, m, n);
+            }
+
+            return (unified, BuildSideBySide(unified), hunks);
+        }
+
+        public static bool IsGuardedTruncation(IReadOnlyList<UnifiedDiffLine>? unified)
+        {
+            if (unified == null)
+            {
+                return false;
+            }
+
+            for (int i = unified.Count - 1; i >= 0; i--)
+            {
+                if (unified[i].Kind == DiffLineKind.Meta &&
+                    unified[i].Text.StartsWith(@"\ Diff simplified and capped", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static (IReadOnlyList<UnifiedDiffLine> Unified, IReadOnlyList<SideBySideDiffRow> SideBySide, IReadOnlyList<DiffHunk> Hunks)
+            BuildGuardedLinearDiff(
+                List<UnifiedDiffLine> unified,
+                List<DiffHunk> hunks,
+                string[] a,
+                string[] b,
+                int prefix,
+                int suffix,
+                string? languageHint,
+                bool ignoreWhitespace)
+        {
+            int m = a.Length;
+            int n = b.Length;
+            int coreEndOld = m - suffix;
+            int coreEndNew = n - suffix;
+            int lineCap = MaxDiffLines;
+
+            for (int i = 0; i < prefix && unified.Count < lineCap; i++)
+            {
+                unified.Add(new UnifiedDiffLine(DiffLineKind.Context, i + 1, i + 1, a[i], CodeSyntaxTokenizer.Tokenize(a[i], languageHint)));
+            }
+
+            int ai = prefix;
+            int bj = prefix;
+            while ((ai < coreEndOld || bj < coreEndNew) && unified.Count < lineCap)
+            {
+                if (ai < coreEndOld && bj < coreEndNew && LinesEqual(a[ai], b[bj], ignoreWhitespace))
                 {
                     unified.Add(new UnifiedDiffLine(DiffLineKind.Context, ai + 1, bj + 1, a[ai], CodeSyntaxTokenizer.Tokenize(a[ai], languageHint)));
                     ai++;
                     bj++;
+                    continue;
                 }
-                else if (dp[ai + 1, bj] >= dp[ai, bj + 1])
+
+                if (ai < coreEndOld && unified.Count < lineCap)
                 {
                     unified.Add(new UnifiedDiffLine(DiffLineKind.Removed, ai + 1, null, a[ai], CodeSyntaxTokenizer.Tokenize(a[ai], languageHint)));
                     ai++;
                 }
-                else
+
+                if (bj < coreEndNew && unified.Count < lineCap)
                 {
                     unified.Add(new UnifiedDiffLine(DiffLineKind.Added, null, bj + 1, b[bj], CodeSyntaxTokenizer.Tokenize(b[bj], languageHint)));
                     bj++;
                 }
             }
-            while (ai < m)
+
+            for (int i = 0; i < suffix && unified.Count < lineCap; i++)
             {
-                unified.Add(new UnifiedDiffLine(DiffLineKind.Removed, ai + 1, null, a[ai], CodeSyntaxTokenizer.Tokenize(a[ai], languageHint)));
-                ai++;
-            }
-            while (bj < n)
-            {
-                unified.Add(new UnifiedDiffLine(DiffLineKind.Added, null, bj + 1, b[bj], CodeSyntaxTokenizer.Tokenize(b[bj], languageHint)));
-                bj++;
+                int oldIdx = m - suffix + i;
+                int newIdx = n - suffix + i;
+                unified.Add(new UnifiedDiffLine(DiffLineKind.Context, oldIdx + 1, newIdx + 1, a[oldIdx], CodeSyntaxTokenizer.Tokenize(a[oldIdx], languageHint)));
             }
 
+            AppendTruncationMeta(unified, m, n);
             return (unified, BuildSideBySide(unified), hunks);
+        }
+
+        private static void AppendTruncationMeta(List<UnifiedDiffLine> unified, int oldLines, int newLines)
+        {
+            string note = $"\\ Diff simplified and capped at {MaxDiffLines:N0} lines to keep PQShell responsive (old: {oldLines:N0} lines, new: {newLines:N0} lines).";
+            unified.Add(new UnifiedDiffLine(DiffLineKind.Meta, null, null, note,
+                new[] { new CodeSyntaxToken(note, CodeSyntaxTokenKind.Comment) }));
+        }
+
+        private static bool LinesEqual(string left, string right, bool ignoreWhitespace)
+        {
+            if (string.Equals(left, right, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (!ignoreWhitespace)
+            {
+                return false;
+            }
+
+            string nl = WhitespaceRunRegex.Replace(left.Trim(), " ");
+            string nr = WhitespaceRunRegex.Replace(right.Trim(), " ");
+            return string.Equals(nl, nr, StringComparison.Ordinal);
         }
 
         private static IReadOnlyList<SideBySideDiffRow> BuildSideBySide(IReadOnlyList<UnifiedDiffLine> unified)
@@ -453,6 +615,8 @@ namespace PQShell.Modern.Surfaces
 
     public sealed class CodeDiffSurfaceController : IRichSurfaceHost
     {
+        public const double DefaultAutoSideBySideMinWidth = 860.0;
+
         private IReadOnlyList<UnifiedDiffLine> _unified = Array.Empty<UnifiedDiffLine>();
         private IReadOnlyList<SideBySideDiffRow> _sideBySide = Array.Empty<SideBySideDiffRow>();
         private IReadOnlyList<DiffHunk> _hunks = Array.Empty<DiffHunk>();
@@ -482,6 +646,13 @@ namespace PQShell.Modern.Surfaces
         public bool SupportsSearch => true;
 
         public DiffViewMode ViewMode { get; set; } = DiffViewMode.Unified;
+        public DiffLayoutPreference LayoutPreference { get; set; } = DiffLayoutPreference.Auto;
+        public double AutoSideBySideMinWidth { get; set; } = DefaultAutoSideBySideMinWidth;
+        public bool IgnoreWhitespace { get; set; }
+        public bool WordWrap { get; set; }
+        public bool IsBinary { get; private set; }
+        public bool IsTruncated { get; private set; }
+        public string GuardNotice { get; private set; } = string.Empty;
         public IReadOnlyList<UnifiedDiffLine> UnifiedLines => _unified;
         public IReadOnlyList<SideBySideDiffRow> SideBySideRows => _sideBySide;
         public IReadOnlyList<DiffHunk> Hunks => _hunks;
@@ -497,14 +668,96 @@ namespace PQShell.Modern.Surfaces
 
         public void LoadUnifiedDiff(string? diffText, string? languageHint = null)
         {
+            IsBinary = false;
+            IsTruncated = false;
+            GuardNotice = string.Empty;
             (_unified, _sideBySide, _hunks) = CodeDiffParser.ParseUnifiedDiff(diffText, languageHint);
             ResetNavigation();
         }
 
         public void LoadTexts(string? oldText, string? newText, string oldLabel = "old", string newLabel = "new", string? languageHint = null)
         {
-            (_unified, _sideBySide, _hunks) = CodeDiffParser.BuildFromTexts(oldText, newText, oldLabel, newLabel, languageHint);
+            LoadTexts(oldText, newText, oldLabel, newLabel, languageHint, IgnoreWhitespace);
+        }
+
+        public void LoadTexts(string? oldText, string? newText, string oldLabel, string newLabel, string? languageHint, bool ignoreWhitespace)
+        {
+            IsBinary = false;
+            (_unified, _sideBySide, _hunks) = CodeDiffParser.BuildFromTexts(oldText, newText, oldLabel, newLabel, languageHint, ignoreWhitespace);
+            IsTruncated = CodeDiffParser.IsGuardedTruncation(_unified);
+            GuardNotice = IsTruncated
+                ? _unified.LastOrDefault(l => l.Kind == DiffLineKind.Meta)?.Text.TrimStart('\\', ' ') ?? string.Empty
+                : string.Empty;
             ResetNavigation();
+        }
+
+        public DiffViewMode ResolveEffectiveViewMode(double availableWidth)
+        {
+            if (LayoutPreference == DiffLayoutPreference.SideBySide)
+            {
+                return DiffViewMode.SideBySide;
+            }
+
+            if (LayoutPreference == DiffLayoutPreference.Unified)
+            {
+                return DiffViewMode.Unified;
+            }
+
+            if (!double.IsFinite(availableWidth) || availableWidth <= 0)
+            {
+                return DiffViewMode.Unified;
+            }
+
+            double threshold = double.IsFinite(AutoSideBySideMinWidth) && AutoSideBySideMinWidth > 0
+                ? AutoSideBySideMinWidth
+                : DefaultAutoSideBySideMinWidth;
+            return availableWidth >= threshold ? DiffViewMode.SideBySide : DiffViewMode.Unified;
+        }
+
+        public DiffViewMode ApplyAvailableWidth(double availableWidth)
+        {
+            DiffViewMode resolved = ResolveEffectiveViewMode(availableWidth);
+            if (ViewMode != resolved)
+            {
+                ViewMode = resolved;
+                _scrollOffsetLines = Math.Clamp(_scrollOffsetLines, 0, Math.Max(0, CurrentLineCount - 1));
+                UpdateLiveStatus();
+                ContentChanged?.Invoke(this, EventArgs.Empty);
+            }
+
+            return ViewMode;
+        }
+
+        public void SetLayoutPreference(DiffLayoutPreference preference, double? availableWidth = null)
+        {
+            LayoutPreference = preference;
+            if (availableWidth.HasValue)
+            {
+                ApplyAvailableWidth(availableWidth.Value);
+                return;
+            }
+
+            if (preference == DiffLayoutPreference.SideBySide)
+            {
+                ViewMode = DiffViewMode.SideBySide;
+            }
+            else if (preference == DiffLayoutPreference.Unified)
+            {
+                ViewMode = DiffViewMode.Unified;
+            }
+
+            _scrollOffsetLines = Math.Clamp(_scrollOffsetLines, 0, Math.Max(0, CurrentLineCount - 1));
+            UpdateLiveStatus();
+            ContentChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetGuardState(bool isBinary, bool isTruncated, string? notice = null)
+        {
+            IsBinary = isBinary;
+            IsTruncated = isTruncated;
+            GuardNotice = notice ?? string.Empty;
+            UpdateLiveStatus();
+            ContentChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public DiffViewMode ToggleViewMode()

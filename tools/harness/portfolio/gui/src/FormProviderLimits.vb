@@ -3,6 +3,7 @@ Option Strict On
 
 Imports System.Globalization
 Imports System.Linq
+Imports System.Threading
 
 ''' <summary>
 ''' Separate modeless window showing subscription plans, quota pools, active limit holds, reset countdowns,
@@ -29,7 +30,6 @@ Public Class FormProviderLimits
     Private chkAutoRefresh As CheckBox
     Private lblActionStatus As Label
     Private btnClose As Button
-    Private tmrRefresh As Timer
 
     Private _savedState As ProviderLimitsUiStateData = Nothing
     Private _restoredSplitterDistance As Integer? = Nothing
@@ -39,6 +39,9 @@ Public Class FormProviderLimits
     Private _boldFont As Font = Nothing
     Private _actionTone As String = "muted"
     Private _badgeTone As String = "muted"
+    Private _daemonClient As DaemonClient = Nothing
+    Private _daemonEventsSubscribed As Boolean = False
+    Private _daemonPullQueued As Integer = 0
 
     Public Event ProvidersChanged As EventHandler
     Public Property OpenProvidersCallback As Action = Nothing
@@ -225,11 +228,11 @@ Public Class FormProviderLimits
 
         chkAutoRefresh = New CheckBox With {
             .Name = "chkAutoRefresh",
-            .Text = "Auto-refresh (4s)",
+            .Text = "Live updates",
             .AutoSize = True,
             .Checked = True,
             .Margin = New Padding(8, 6, 0, 0),
-            .AccessibleName = "Automatically refresh local provider state every 4 seconds"
+            .AccessibleName = "Apply live provider updates pushed by the background daemon"
         }
         AddHandler chkAutoRefresh.CheckedChanged, AddressOf ChkAutoRefresh_CheckedChanged
 
@@ -280,9 +283,6 @@ Public Class FormProviderLimits
         splitContent.TabIndex = 1
         dgvProviders.TabIndex = 0
         txtDetails.TabIndex = 1
-
-        tmrRefresh = New Timer With {.Interval = 4000, .Enabled = False}
-        AddHandler tmrRefresh.Tick, Sub() RefreshLocal()
 
         pnlButtons.ResumeLayout(False)
         pnlButtons.PerformLayout()
@@ -364,14 +364,109 @@ Public Class FormProviderLimits
         layout.ActiveFilters("autoRefresh") = If(chkAutoRefresh.Checked, "true", "false")
     End Sub
 
+    Public Sub AttachDaemonClient(client As DaemonClient)
+        If Object.ReferenceEquals(_daemonClient, client) Then Return
+        UnsubscribeDaemonEvents()
+        _daemonClient = client
+        If _daemonClient IsNot Nothing AndAlso Me.IsHandleCreated AndAlso Not IsDisposed Then
+            SubscribeDaemonEvents()
+        End If
+        If _daemonClient IsNot Nothing AndAlso _daemonClient.LastSnapshot IsNot Nothing AndAlso _daemonClient.LastSnapshot.ProviderLimits IsNot Nothing Then
+            ApplyDaemonProviderLimits(_daemonClient.LastSnapshot.ProviderLimits)
+        End If
+    End Sub
+
+    Private Sub SubscribeDaemonEvents()
+        If _daemonClient Is Nothing OrElse _daemonEventsSubscribed Then Return
+        AddHandler _daemonClient.SnapshotReceived, AddressOf OnDaemonSnapshotReceived
+        AddHandler _daemonClient.DeltaReceived, AddressOf OnDaemonDeltaReceived
+        _daemonEventsSubscribed = True
+    End Sub
+
+    Private Sub UnsubscribeDaemonEvents()
+        If _daemonClient Is Nothing OrElse Not _daemonEventsSubscribed Then Return
+        RemoveHandler _daemonClient.SnapshotReceived, AddressOf OnDaemonSnapshotReceived
+        RemoveHandler _daemonClient.DeltaReceived, AddressOf OnDaemonDeltaReceived
+        _daemonEventsSubscribed = False
+    End Sub
+
+    Private Sub OnDaemonSnapshotReceived(sender As Object, e As DaemonSnapshotEventArgs)
+        If e Is Nothing OrElse e.Snapshot Is Nothing OrElse e.Snapshot.ProviderLimits Is Nothing OrElse IsDisposed Then Return
+        If Not chkAutoRefresh.Checked Then Return
+        ApplyDaemonProviderLimits(e.Snapshot.ProviderLimits)
+    End Sub
+
+    Private Sub OnDaemonDeltaReceived(sender As Object, e As DaemonDeltaEventArgs)
+        If e Is Nothing OrElse e.Delta Is Nothing OrElse IsDisposed Then Return
+        If Not chkAutoRefresh.Checked Then Return
+        Dim kind = If(e.Delta.Kind, "")
+        If kind = DaemonDeltaKinds.ProviderLimitsUpdated OrElse
+           kind = DaemonDeltaKinds.WorkersUpdated OrElse
+           kind = DaemonDeltaKinds.PassesUpdated OrElse
+           kind = DaemonDeltaKinds.StopUpdated OrElse
+           kind = DaemonDeltaKinds.RegistryUpdated OrElse
+           kind = DaemonDeltaKinds.SnapshotRefreshed Then
+            ScheduleDaemonSnapshotPull()
+        End If
+    End Sub
+
+    Private Sub ScheduleDaemonSnapshotPull()
+        Dim client = _daemonClient
+        If client Is Nothing OrElse Not client.IsConnected OrElse IsDisposed Then Return
+        If Interlocked.CompareExchange(_daemonPullQueued, 1, 0) <> 0 Then Return
+        Dim ignored = Task.Run(Async Function() As Task
+                                   Try
+                                       Await Task.Delay(60).ConfigureAwait(False)
+                                       If _daemonClient Is Nothing OrElse Not _daemonClient.IsConnected Then Return
+                                       Dim snap = Await _daemonClient.RequestSnapshotAsync(refresh:=False).ConfigureAwait(False)
+                                       If IsDisposed Then Return
+                                       If snap IsNot Nothing AndAlso snap.ProviderLimits IsNot Nothing Then
+                                           ApplyDaemonProviderLimits(snap.ProviderLimits)
+                                       End If
+                                   Catch
+                                   Finally
+                                       Interlocked.Exchange(_daemonPullQueued, 0)
+                                   End Try
+                               End Function)
+    End Sub
+
+    Public Sub ApplyDaemonProviderLimits(pushed As ProviderLimitsSnapshot)
+        If pushed Is Nothing OrElse IsDisposed Then Return
+        Dim apply = Sub()
+                        If IsDisposed Then Return
+                        Dim snap = pushed
+                        If _lastAgentsJson <> "" Then
+                            Try
+                                Dim localSnap = PortfolioState.GetProviderLimitsLocalSnapshot()
+                                snap = PortfolioState.MergeProviderAgentsJson(localSnap, _lastAgentsJson)
+                            Catch
+                            End Try
+                        End If
+                        _snapshot = snap
+                        RenderSnapshot()
+                    End Sub
+        If Me.IsHandleCreated AndAlso Me.InvokeRequired Then
+            Try
+                Me.BeginInvoke(apply)
+            Catch
+            End Try
+        Else
+            apply()
+        End If
+    End Sub
+
     Protected Overrides Async Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         ApplySplitterDistance(_restoredSplitterDistance)
         ThemeService.ApplyTheme(Me)
         ApplyDynamicColors()
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
-        RefreshLocal()
-        tmrRefresh.Enabled = chkAutoRefresh.Checked
+        SubscribeDaemonEvents()
+        If _daemonClient IsNot Nothing AndAlso _daemonClient.LastSnapshot IsNot Nothing AndAlso _daemonClient.LastSnapshot.ProviderLimits IsNot Nothing Then
+            ApplyDaemonProviderLimits(_daemonClient.LastSnapshot.ProviderLimits)
+        Else
+            RefreshLocal()
+        End If
         Await RefreshCliAsync()
     End Sub
 
@@ -402,11 +497,7 @@ Public Class FormProviderLimits
     End Sub
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
-        If tmrRefresh IsNot Nothing Then
-            tmrRefresh.Enabled = False
-            tmrRefresh.Dispose()
-            tmrRefresh = Nothing
-        End If
+        UnsubscribeDaemonEvents()
         RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         If _boldFont IsNot Nothing Then
             _boldFont.Dispose()
@@ -566,8 +657,19 @@ Public Class FormProviderLimits
         lblActionStatus.Text = "Reading provider status.."
         ApplyDynamicColors()
         Try
-            Dim res = Await PqCli.RunSilentAsync("agents", "-Json")
-            If IsDisposed Then Return
+            Dim res As CliResult = Nothing
+            Dim client = _daemonClient
+            If client IsNot Nothing AndAlso client.IsConnected Then
+                Dim daemonRes = Await client.RequestReadAsync("provider-limits", {"-Json"})
+                If IsDisposed Then Return
+                If daemonRes IsNot Nothing AndAlso Not (Not daemonRes.Ok AndAlso daemonRes.ExitCode = -1 AndAlso String.Equals(daemonRes.ErrorOutput, "Daemon is not connected.", StringComparison.Ordinal)) Then
+                    res = New CliResult With {.ExitCode = daemonRes.ExitCode, .Output = If(daemonRes.Output, ""), .ErrorOutput = If(daemonRes.ErrorOutput, "")}
+                End If
+            End If
+            If res Is Nothing Then
+                res = Await PqCli.RunSilentAsync("agents", "-Json")
+                If IsDisposed Then Return
+            End If
             If res.Success AndAlso Not String.IsNullOrWhiteSpace(res.Output) Then
                 _lastAgentsJson = res.Output.Trim()
                 Dim snap = PortfolioState.GetProviderLimitsLocalSnapshot()
@@ -749,7 +851,9 @@ Public Class FormProviderLimits
     End Sub
 
     Private Sub ChkAutoRefresh_CheckedChanged(sender As Object, e As EventArgs)
-        If tmrRefresh IsNot Nothing Then tmrRefresh.Enabled = chkAutoRefresh.Checked
+        If chkAutoRefresh.Checked AndAlso _daemonClient IsNot Nothing AndAlso _daemonClient.IsConnected Then
+            ScheduleDaemonSnapshotPull()
+        End If
     End Sub
 
     Private Async Sub BtnClearLimit_Click(sender As Object, e As EventArgs)
@@ -759,8 +863,19 @@ Public Class FormProviderLimits
         _actionTone = "info"
         lblActionStatus.Text = $"Clearing limit hold for {pool.ProviderLabel}.."
         ApplyDynamicColors()
-        Dim res = Await PqCli.RunSilentAsync("agents", "-Release", pool.ProviderId)
-        If IsDisposed Then Return
+        Dim res As CliResult = Nothing
+        Dim client = _daemonClient
+        If client IsNot Nothing AndAlso client.IsConnected Then
+            Dim daemonRes = Await client.SendMutationAsync("agents-release", {pool.ProviderId})
+            If IsDisposed Then Return
+            If daemonRes IsNot Nothing AndAlso Not (Not daemonRes.Ok AndAlso daemonRes.ExitCode = -1 AndAlso String.Equals(daemonRes.ErrorOutput, "Daemon is not connected.", StringComparison.Ordinal)) Then
+                res = New CliResult With {.ExitCode = daemonRes.ExitCode, .Output = If(daemonRes.Output, ""), .ErrorOutput = If(daemonRes.ErrorOutput, "")}
+            End If
+        End If
+        If res Is Nothing Then
+            res = Await PqCli.RunSilentAsync("agents", "-Release", pool.ProviderId)
+            If IsDisposed Then Return
+        End If
         If res.Success Then
             _actionTone = "success"
             lblActionStatus.Text = $"Cleared limit hold for {pool.ProviderLabel}."
@@ -779,8 +894,19 @@ Public Class FormProviderLimits
         _actionTone = "info"
         lblActionStatus.Text = "Checking Claude weekly quota.."
         ApplyDynamicColors()
-        Dim res = Await PqCli.RunSilentAsync("reserve", "-Json")
-        If IsDisposed Then Return
+        Dim res As CliResult = Nothing
+        Dim client = _daemonClient
+        If client IsNot Nothing AndAlso client.IsConnected Then
+            Dim daemonRes = Await client.SendMutationAsync("reserve", {"-Json"})
+            If IsDisposed Then Return
+            If daemonRes IsNot Nothing AndAlso Not (Not daemonRes.Ok AndAlso daemonRes.ExitCode = -1 AndAlso String.Equals(daemonRes.ErrorOutput, "Daemon is not connected.", StringComparison.Ordinal)) Then
+                res = New CliResult With {.ExitCode = daemonRes.ExitCode, .Output = If(daemonRes.Output, ""), .ErrorOutput = If(daemonRes.ErrorOutput, "")}
+            End If
+        End If
+        If res Is Nothing Then
+            res = Await PqCli.RunSilentAsync("reserve", "-Json")
+            If IsDisposed Then Return
+        End If
         btnCheckClaude.Enabled = True
         If Not res.Success Then
             _actionTone = "warning"

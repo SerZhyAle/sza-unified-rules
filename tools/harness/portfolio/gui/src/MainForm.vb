@@ -26,11 +26,38 @@ Partial Class MainForm
     Private _repos As New List(Of RepoInfo)()
     Private _repoActionMenu As ContextMenuStrip = Nothing
     Private _workerActionMenu As ContextMenuStrip = Nothing
+    Private _queueActionMenu As ContextMenuStrip = Nothing
     Private ReadOnly _windowManager As WindowManager
+    Private _trayService As TrayService = Nothing
+    Private _notificationService As NotificationService = Nothing
+    Private _explicitExitRequested As Boolean = False
+    Private _isClosingToExit As Boolean = False
+    Private _trayMinimizeNoticeLogged As Boolean = False
+    Private _paletteIndexService As PaletteIndexService = Nothing
+    Private _skillLaunchService As SkillLaunchService = Nothing
+    Private _globalHotkeyService As GlobalHotkeyService = Nothing
+    Private _globalPaletteHotkeyEnabled As Boolean = False
+    Private _globalPaletteHotkeySpec As String = GlobalHotkeyService.DefaultHotkeySpec
+    Private _activeCommandPalette As FormCommandPalette = Nothing
+    Private _launcherPresetsProvider As Func(Of String, String, IEnumerable(Of ProjectScriptEntry)) = Nothing
+    Private _paletteLauncherCommandsProvider As PaletteLauncherCommandsProvider = Nothing
+    Private _paletteLauncherCommandRunner As PaletteLauncherCommandRunner = Nothing
 
     Friend ReadOnly Property ManagedWindows As WindowManager
         Get
             Return _windowManager
+        End Get
+    End Property
+
+    Friend ReadOnly Property Tray As TrayService
+        Get
+            Return _trayService
+        End Get
+    End Property
+
+    Friend ReadOnly Property Notifications As NotificationService
+        Get
+            Return _notificationService
         End Get
     End Property
 
@@ -71,6 +98,7 @@ Partial Class MainForm
     Private _inbox As InboxSnapshot = Nothing
     Private _isInboxBusy As Boolean = False
     Private _lastInboxStamp As String = ""
+    Private _latestHealthBadge As PortfolioHealthBadgeSummary = Nothing
     ' The whole queue in walk order ('pq dry-run -All -Json', TASK-FLOW 0.68 section 44): read like the inbox - on load,
     ' by Refresh and with the inbox ticks when a source changed, in the background, never twice at once.
     Private _walk As WalkSnapshot = Nothing
@@ -87,8 +115,6 @@ Partial Class MainForm
     Private _latestWorkers As New List(Of WorkerInfo)()
     Private _latestPasses As New List(Of PassInfo)()
     Private _latestStopInfo As StopInfo = Nothing
-    Private _ticks As Integer = 0
-    Private Const InboxEveryTicks As Integer = 15
 
     Public Sub New()
         InitializeComponent()
@@ -97,6 +123,10 @@ Partial Class MainForm
         _baseTitle = Me.Text
         _windowManager = New WindowManager(Me)
         RegisterWindowFactories()
+        SessionYieldController.DefaultInstance.AttachRegistry(SessionRegistry.DefaultInstance)
+        ProjectWorkspaceHooks.SelectiveSessionHandler = AddressOf OnProjectWorkspaceSelectiveSession
+        InitializeLauncherHooks()
+        InitializeVoiceHooks()
         ConfigureGrids()
         InitReleasesTab()
         InitToolbarMenus()
@@ -146,6 +176,7 @@ Partial Class MainForm
                 Dim form As New FormProviderLimits() With {
                     .OpenProvidersCallback = AddressOf OpenProvidersWindow
                 }
+                form.AttachDaemonClient(_daemonClient)
                 AddHandler form.ProvidersChanged, AddressOf OnLimitsProvidersChanged
                 Return form
             End Function)
@@ -177,6 +208,37 @@ Partial Class MainForm
                 End If
                 Return CreateProjectWorkspace(repo)
             End Function)
+        _windowManager.RegisterFactory(WindowManager.KindSessions,
+            Function(inst As String) As Form
+                Return New FormSessionsPanel(
+                    SessionRegistry.DefaultInstance,
+                    SessionYieldController.DefaultInstance,
+                    reposProvider:=Function() _repos.ToList(),
+                    workersProvider:=Function() _latestWorkers.ToList(),
+                    passesProvider:=Function() _latestPasses.ToList(),
+                    openTicketSpec:=Sub(repoKey As String, ticketId As String)
+                                        If Not IsDisposed Then OpenTicketSpec(repoKey, ticketId)
+                                    End Sub,
+                    logMessage:=Sub(msg As String)
+                                    If Not IsDisposed AndAlso Not String.IsNullOrWhiteSpace(msg) Then LogConsole(msg)
+                                End Sub)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindVoiceSettings,
+            Function(inst As String) As Form
+                Dim globalEnabled = If(_savedState IsNot Nothing, _savedState.VoiceGlobalHotkeyEnabled, False)
+                Dim hotkeySpec = GetEffectiveVoiceHotkeySpec()
+                Dim form As New FormVoiceSettings(globalEnabled, hotkeySpec)
+                AddHandler form.VoiceSettingsSaved, AddressOf OnVoiceSettingsSaved
+                Return form
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindBuildLauncher,
+            Function(inst As String) As Form
+                Return New FormBuildLauncher(inst)
+            End Function)
+        _windowManager.RegisterFactory(WindowManager.KindCommandPalette,
+            Function(inst As String) As Form
+                Return CreateCommandPaletteForm()
+            End Function)
     End Sub
 
     Private Function CreateProjectWorkspace(repo As RepoInfo) As FormProjectWorkspace
@@ -187,6 +249,18 @@ Partial Class MainForm
             .OpenRawQueueFile = Sub(targetRepo As RepoInfo)
                                     If Not IsDisposed AndAlso targetRepo IsNot Nothing Then OpenProjectTicketQueue(targetRepo)
                                 End Sub,
+            .OpenNewSpec = Sub(repoKey As String)
+                               If Not IsDisposed Then ShowNewSpec(repoKey)
+                           End Sub,
+            .OpenBuildLauncher = Sub(repoKey As String)
+                                     If Not IsDisposed Then OpenBuildLauncher(repoKey)
+                                 End Sub,
+            .NotifyPortfolioMutation = Sub(reason As String)
+                                           If IsDisposed Then Return
+                                           If Not String.IsNullOrWhiteSpace(reason) Then LogConsole(reason)
+                                           RefreshAll()
+                                           RefreshWalkAsync(force:=True)
+                                       End Sub,
             .RequestPortfolioRefresh = Sub()
                                            If IsDisposed Then Return
                                            If btnRefreshNow.Enabled Then
@@ -220,11 +294,11 @@ Partial Class MainForm
             r.Key,
             factory:=Function(inst) CreateProjectWorkspace(r),
             onCreated:=Sub(f)
-                           f.ApplyPortfolioContext(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo)
+                           f.ApplyPortfolioContext(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo, _latestWorkers)
                            LogConsole($"Opened Project Workspace for '{r.Key}'.")
                        End Sub,
             onFocused:=Sub(f)
-                           f.ApplyPortfolioContext(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo)
+                           f.ApplyPortfolioContext(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo, _latestWorkers)
                        End Sub)
         Return ws
     End Function
@@ -241,7 +315,7 @@ Partial Class MainForm
         If workspaces.Count = 0 Then Return
         For Each ws In workspaces
             Dim matchingRepo = _repos.FirstOrDefault(Function(r) String.Equals(r.Key, ws.RepoKey, StringComparison.OrdinalIgnoreCase))
-            ws.ApplyPortfolioContext(matchingRepo, _repos, _latestQueue, _walk, _releases, _latestStopInfo)
+            ws.ApplyPortfolioContext(matchingRepo, _repos, _latestQueue, _walk, _releases, _latestStopInfo, _latestWorkers)
         Next
     End Sub
 
@@ -433,6 +507,9 @@ Partial Class MainForm
         UiState.ApplyBoundsSafely(Me, state)
 
         chkAutoRefresh.Checked = state.AutoRefresh
+        _suppressStayAliveEvent = True
+        chkKeepDaemonAlive.Checked = state.KeepDaemonAlive
+        _suppressStayAliveEvent = False
         _consoleCollapsed = state.ConsoleCollapsed
         _consoleExpandedHeight = Math.Max(UiState.MinConsoleExpandedHeight, state.ConsoleHeight)
 
@@ -457,6 +534,11 @@ Partial Class MainForm
         ThemeService.ApplyTheme(Me)
         ApplyPinNoticeTheme()
         ApplyToolbarMenuTheme()
+        ApplyDaemonHealthAppearance()
+        UpdateHealthBadgeAppearance(_latestHealthBadge)
+        InitializeTrayService()
+        InitializeVoiceHotkeys(state)
+        InitializeCommandPaletteServices(state)
 
         ' 3. Display plain path summary with full paths in tooltips
         Dim scriptFound = File.Exists(PqCli.PqScriptPath)
@@ -470,12 +552,7 @@ Partial Class MainForm
 
         WireEvents()
         RefreshAll()
-        RefreshInboxAsync(force:=True)
-        RefreshReleasesAsync(force:=True)
-        RefreshWalkAsync(force:=True)
-
-        tmrRefresh.Interval = 4000
-        tmrRefresh.Enabled = chkAutoRefresh.Checked
+        InitializeDaemonClient(state.KeepDaemonAlive)
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)
@@ -604,39 +681,27 @@ Partial Class MainForm
         AddHandler btnStartDrain.Click, Sub() Launch("Launching 'pq start -Drain' in a new terminal..", "start", "-Drain")
         AddHandler btnStop.Click, AddressOf BtnStop_Click
         AddHandler btnKill.Click, AddressOf BtnKill_Click
-        AddHandler btnPause.Click, Async Sub()
-                                       _pauseToggleBusy = True
-                                       Try
-                                           LogConsole("Pausing: no worker launches a new pass, passes in flight finish ('pq pause')..")
-                                           Await RunOwnerVerbAsync(btnPause, "pause")
-                                       Finally
-                                           _pauseToggleBusy = False
-                                           If Not IsDisposed Then RefreshAll()
-                                       End Try
-                                   End Sub
-        AddHandler btnResume.Click, Async Sub()
-                                        _pauseToggleBusy = True
-                                        Try
-                                            LogConsole("Resuming ('pq resume')..")
-                                            Await RunOwnerVerbAsync(btnResume, "resume")
-                                        Finally
-                                            _pauseToggleBusy = False
-                                            If Not IsDisposed Then RefreshAll()
-                                        End Try
-                                    End Sub
+        AddHandler btnPause.Click, Async Sub() Await PauseWorkersAsync()
+        AddHandler btnResume.Click, Async Sub() Await ResumeWorkersAsync()
         AddHandler btnReport.Click, AddressOf BtnReport_Click
         AddHandler btnCharts.Click, AddressOf BtnCharts_Click
         AddHandler btnStats.Click, AddressOf BtnStats_Click
         AddHandler btnProblems.Click, AddressOf BtnProblems_Click
         AddHandler btnAnswer.Click, AddressOf BtnAnswer_Click
         AddHandler btnNewSpec.Click, Sub() ShowNewSpec(SelectedRepoKey())
+        AddHandler btnDictateTask.Click, Sub() StartVoiceTaskDictation(Me, SelectedRepoKey())
+        AddHandler btnVoiceSettings.Click, AddressOf BtnVoiceSettings_Click
         AddHandler btnDoctor.Click, AddressOf BtnDoctor_Click
         AddHandler btnGuide.Click, AddressOf BtnGuide_Click
         AddHandler btnRegister.Click, AddressOf BtnRegister_Click
         AddHandler btnProviders.Click, AddressOf BtnProviders_Click
         AddHandler btnLimits.Click, AddressOf BtnLimits_Click
+        AddHandler btnSessions.Click, AddressOf BtnSessions_Click
+        AddHandler btnLauncher.Click, AddressOf BtnLauncher_Click
+        AddHandler btnPalette.Click, Sub() OpenCommandPalette(Me)
         AddHandler btnAbout.Click, AddressOf BtnAbout_Click
         AddHandler btnTheme.Click, AddressOf BtnTheme_Click
+        AddHandler lblHealthBadge.Click, Sub() OpenHealthHub()
         AddHandler btnPopoutProjects.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Projects)
         AddHandler btnPopoutQueue.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Queue)
         AddHandler btnPopoutWorkers.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Workers)
@@ -665,6 +730,7 @@ Partial Class MainForm
         AddHandler dgvPasses.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvPasses, e.RowIndex, "colPassRepo", "colPassTicket")
         If _dgvReleases IsNot Nothing Then AddHandler _dgvReleases.CellClick, AddressOf DgvReleases_CellClick
         AddHandler dgvQueue.CellClick, Sub(s, e) SteerFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
+        AddHandler dgvQueue.CellMouseUp, AddressOf DgvQueue_CellMouseUp
         AddHandler dgvQueue.SelectionChanged, AddressOf DgvQueue_SelectionChanged
         AddHandler dgvQueue.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
 
@@ -679,28 +745,33 @@ Partial Class MainForm
         AddHandler btnRefreshNow.Click, Async Sub()
                                             Await RunLoggedAsync(btnRefreshNow, "sync")
                                             If IsDisposed Then Return
+                                            If IsDaemonConnected() Then
+                                                Dim freshSnap = Await _daemonClient.RequestSnapshotAsync(refresh:=True)
+                                                If IsDisposed Then Return
+                                                If freshSnap IsNot Nothing Then ApplyDaemonSnapshot(freshSnap, forceApply:=True)
+                                            End If
                                             RefreshInboxAsync(force:=True)
                                             RefreshReleasesAsync(force:=True)
                                             RefreshWalkAsync(force:=True)
                                         End Sub
-        AddHandler chkAutoRefresh.CheckedChanged, Sub() tmrRefresh.Enabled = chkAutoRefresh.Checked
-        AddHandler tmrRefresh.Tick, Sub()
-                                        RefreshAll()
-                                        _ticks += 1
-                                        If _ticks Mod InboxEveryTicks = 0 Then
-                                            RefreshInboxAsync(force:=False)
-                                            RefreshWalkAsync(force:=False)
-                                            If tabLeft.SelectedTab Is _tabReleases OrElse PortfolioState.GetReleasesSourceStamp() <> _lastReleasesStamp Then
-                                                RefreshReleasesAsync(force:=False)
-                                            End If
-                                        End If
-                                    End Sub
+        AddHandler chkAutoRefresh.CheckedChanged, Sub()
+                                                      If chkAutoRefresh.Checked AndAlso IsDaemonConnected() Then
+                                                          ScheduleDaemonSnapshotPull(immediate:=True)
+                                                      End If
+                                                  End Sub
+        AddHandler chkKeepDaemonAlive.CheckedChanged, AddressOf ChkKeepDaemonAlive_CheckedChanged
+        AddHandler tabLeft.SelectedIndexChanged, Sub()
+                                                     If tabLeft.SelectedTab Is tabQueue AndAlso _walk Is Nothing Then
+                                                         RefreshWalkAsync(force:=False)
+                                                     End If
+                                                 End Sub
 
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
     End Sub
 
     Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
         MyBase.OnKeyDown(e)
+        If _windowManager.TryHandleDictationHotkey(Me, e) Then Return
         If e.KeyCode = Keys.F1 Then
             InvokeOnClick(btnGuide, EventArgs.Empty)
             e.Handled = True
@@ -715,6 +786,12 @@ Partial Class MainForm
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.D Then
             InvokeOnClick(btnDoctor, EventArgs.Empty)
+            e.Handled = True
+        ElseIf e.Control AndAlso e.Shift AndAlso e.KeyCode = Keys.S Then
+            btnSessions.PerformClick()
+            e.Handled = True
+        ElseIf e.Control AndAlso e.Shift AndAlso e.KeyCode = Keys.B Then
+            btnLauncher.PerformClick()
             e.Handled = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.L Then
             btnLimits.PerformClick()
@@ -753,8 +830,12 @@ Partial Class MainForm
         ThemeService.ApplyTheme(Me)
         ApplyPinNoticeTheme()
         ApplyToolbarMenuTheme()
+        ApplyDaemonHealthAppearance()
+        UpdateHealthBadgeAppearance(_latestHealthBadge)
+        _trayService?.ApplyTheme()
         If _repoActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_repoActionMenu, ThemeService.Palette)
         If _workerActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_workerActionMenu, ThemeService.Palette)
+        If _queueActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_queueActionMenu, ThemeService.Palette)
         _lastPassesStamp = ""
         _lastQueueStamp = ""
         RefreshAll()
@@ -814,17 +895,37 @@ Partial Class MainForm
         End Select
     End Function
 
+    Private Shared Function ReadLocalRefreshState(queue As QueueSnapshot) As (StopInfo As StopInfo, Workers As List(Of WorkerInfo), Repos As List(Of RepoInfo))
+        Dim listings = PortfolioState.ListRefreshFiles(queue)
+        Dim stopInfo = PortfolioState.GetStopInfo(listings)
+        Dim workers = PortfolioState.GetActiveWorkers(listings)
+        Dim repos = PortfolioState.GetRepos(queue, listings)
+        Return (stopInfo, workers, repos)
+    End Function
+
     Public Sub RefreshAll()
         If _isRefreshing Then Return
         _isRefreshing = True
 
         Try
-            Dim queue = PortfolioState.ReadQueue()
-            Dim listings = PortfolioState.ListRefreshFiles(queue)
-            Dim stopInfo = PortfolioState.GetStopInfo(listings)
-            Dim workers = PortfolioState.GetActiveWorkers(listings)
+            Dim useDaemonSnap = (_daemonSnapshot IsNot Nothing AndAlso IsDaemonConnected())
+            Dim queue As QueueSnapshot
+            Dim stopInfo As StopInfo
+            Dim workers As List(Of WorkerInfo)
+            Dim repos As List(Of RepoInfo)
+            If useDaemonSnap Then
+                queue = If(_daemonSnapshot.Queue, New QueueSnapshot())
+                stopInfo = If(_daemonSnapshot.StopInfo, New StopInfo())
+                workers = If(_daemonSnapshot.Workers, New List(Of WorkerInfo)())
+                repos = If(_daemonSnapshot.Repos, New List(Of RepoInfo)())
+            Else
+                queue = PortfolioState.ReadQueue()
+                Dim localSnap = ReadLocalRefreshState(queue)
+                stopInfo = localSnap.StopInfo
+                workers = localSnap.Workers
+                repos = localSnap.Repos
+            End If
             Dim liveCount = workers.Where(Function(w) w.Alive).Count()
-            Dim repos = PortfolioState.GetRepos(queue, listings)
             _repos = repos
             _latestQueue = queue
             _latestWorkers = workers
@@ -937,11 +1038,15 @@ Partial Class MainForm
             ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead.
             dgvWorkers.Columns("colWorkerAlive").Visible = workers.Any(Function(w) Not w.Alive)
 
-            ' 4. Passes, newest first - rebuilt only when runs.jsonl or theme changed
-            Dim passesStamp = PortfolioState.GetRecentPassesStamp()
+            ' 4. Passes, newest first - rebuilt only when runs.jsonl, daemon snapshot or theme changed
+            Dim passesStamp = If(useDaemonSnap,
+                $"daemon:{_daemonSnapshot.Seq}:{If(_daemonSnapshot.RecentPasses IsNot Nothing, _daemonSnapshot.RecentPasses.Count, 0)}",
+                PortfolioState.GetRecentPassesStamp())
             If passesStamp <> _lastPassesStamp OrElse Not themeSame Then
                 _lastPassesStamp = passesStamp
-                _latestPasses = PortfolioState.GetRecentPasses(25)
+                _latestPasses = If(useDaemonSnap AndAlso _daemonSnapshot.RecentPasses IsNot Nothing,
+                    _daemonSnapshot.RecentPasses.Take(25).ToList(),
+                    PortfolioState.GetRecentPasses(25))
                 Dim passesState = SaveGridState(dgvPasses, "colTime", "colPassTicket")
                 dgvPasses.Rows.Clear()
                 Dim anyBadExit = False
@@ -1048,28 +1153,50 @@ Partial Class MainForm
                 row.Cells("colOrder").ToolTipText = $"rank {r.Rank}"
                 row.Cells("colActions").ToolTipText = $"Actions for '{r.Key}': Quiz, New spec, Ticket queue, Explorer, VS Code, Claude, Hold/Release, Start worker"
 
+                Dim repoHealth As RepoHealthEntry = Nothing
+                Dim isDegraded = (_repoHealth.TryGetValue(r.Key, repoHealth) AndAlso repoHealth IsNot Nothing AndAlso repoHealth.IsDegraded)
                 Dim statusCell = row.Cells("colStatus")
-                If r.IsHeld Then
-                    ApplyHeldStatusCellStyle(statusCell, isDarkNow)
-                ElseIf Not r.Enabled Then
-                    statusCell.Style.ForeColor = p.TextMuted
+                If isDegraded Then
+                    row.Cells("colStatus").Value = FormatDegradedRepoStatus(statusText, repoHealth)
+                    ApplyDegradedStatusCellStyle(statusCell, isDarkNow)
+                    Dim degradedTip = BuildDegradedRepoTooltip(r, repoHealth)
+                    statusCell.ToolTipText = degradedTip
+                    row.Cells("colKey").ToolTipText = $"{r.Path}{Environment.NewLine}{degradedTip}"
                 Else
-                    statusCell.Style.ForeColor = p.StatusSuccess
-                End If
-                If r.Enabled AndAlso String.IsNullOrWhiteSpace(r.PermissionMode) Then
-                    statusCell.Style.ForeColor = p.StatusDanger
-                    statusCell.ToolTipText = "No permission mode is configured; worker start refuses. Set permissionMode in the registry."
-                ElseIf r.ReleasePrepOpen Then
-                    Dim frozenNote = If(r.ReleasePrepPhase = "window-freeze" OrElse r.ReleasePrepPhase = "docs" OrElse r.ReleasePrepPhase = "gate", "; window freeze active", "")
-                    statusCell.ToolTipText = $"Release preparation open (phase: {r.ReleasePrepPhase}{frozenNote})"
-                ElseIf r.ReleasePrepWarning <> "" Then
-                    statusCell.ToolTipText = r.ReleasePrepWarning
+                    If r.IsHeld Then
+                        ApplyHeldStatusCellStyle(statusCell, isDarkNow)
+                    ElseIf Not r.Enabled Then
+                        statusCell.Style.ForeColor = p.TextMuted
+                    Else
+                        statusCell.Style.ForeColor = p.StatusSuccess
+                    End If
+                    If r.Enabled AndAlso String.IsNullOrWhiteSpace(r.PermissionMode) Then
+                        statusCell.Style.ForeColor = p.StatusDanger
+                        statusCell.ToolTipText = "No permission mode is configured; worker start refuses. Set permissionMode in the registry."
+                    ElseIf r.ReleasePrepOpen Then
+                        Dim frozenNote = If(r.ReleasePrepPhase = "window-freeze" OrElse r.ReleasePrepPhase = "docs" OrElse r.ReleasePrepPhase = "gate", "; window freeze active", "")
+                        statusCell.ToolTipText = $"Release preparation open (phase: {r.ReleasePrepPhase}{frozenNote})"
+                    ElseIf r.ReleasePrepWarning <> "" Then
+                        statusCell.ToolTipText = r.ReleasePrepWarning
+                    End If
                 End If
             Next
             RestoreGridState(dgvRepos, reposState, "colKey")
             UpdateSteerTargetButtons()
             BroadcastDetachedPanelsSnapshot()
             BroadcastProjectWorkspacesContext()
+
+            Dim nightly = PortfolioState.GetNightlySummary()
+            Dim healthBadge = PortfolioState.GetHealthBadgeSummary()
+            _latestHealthBadge = healthBadge
+            UpdateHealthBadgeAppearance(healthBadge)
+            Dim activeLimitHolds = PortfolioState.GetActiveProviderLimitHolds()
+            Dim activeSessions = SessionRegistry.DefaultInstance.GetActiveSessions()
+            Dim stalledCount = If(_inbox IsNot Nothing AndAlso _inbox.Ok, _inbox.Stalled.Count, 0)
+            Dim alertCount = stopInfo.TargetStops.Count + nightly.StaleCount + stalledCount
+            _trayService?.UpdateStatus(stopInfo, liveCount, nightly, alertCount, _windowManager.OpenCount, chkAutoRefresh.Checked)
+            _trayService?.UpdateHealthBadge(healthBadge)
+            _notificationService?.Evaluate(workers, activeLimitHolds, nightly, _releases, activeSessions, _latestPasses)
         Catch ex As Exception
             LogConsole($"Refresh error: {ex.Message}")
         Finally
@@ -1129,7 +1256,7 @@ Partial Class MainForm
 
         _isInboxBusy = True
         Try
-            Dim res = Await PqCli.RunSilentAsync("inbox", "-Json")
+            Dim res = Await RunDaemonReadOrCliAsync("inbox", {"-Json"}, {"inbox", "-Json"})
             If IsDisposed Then Return
             Dim snap As InboxSnapshot
             If res.Success Then
@@ -1176,7 +1303,7 @@ Partial Class MainForm
         _isWalkBusy = True
         _walkPendingForce = False
         Try
-            Dim res = Await PqCli.RunSilentAsync("dry-run", "-All", "-Json")
+            Dim res = Await ReadWalkViaDaemonOrCliAsync()
             If IsDisposed Then Return
             Dim snap As WalkSnapshot
             If res.Success Then
@@ -1207,6 +1334,15 @@ Partial Class MainForm
             End If
         End If
     End Sub
+
+    Private Async Function ReadWalkViaDaemonOrCliAsync() As Task(Of CliResult)
+        If IsDaemonConnected() Then
+            Return Await RunDaemonReadOrCliAsync("walk", {"-All", "-Json"}, {"dry-run", "-All", "-Json"})
+        End If
+        Dim res = Await PqCli.RunSilentAsync("dry-run", "-All", "-Json")
+        If IsDisposed Then Return res
+        Return res
+    End Function
 
     ' A click on a count: the tickets behind it, with the command that clears the kind.
     Private Sub ListInbox(r As RepoInfo, column As String)
@@ -1344,7 +1480,19 @@ Partial Class MainForm
         Me.Cursor = Cursors.WaitCursor
 
         Try
-            Dim res = Await PqCli.RunSilentAsync(arguments)
+            Dim firstVerb = If(arguments IsNot Nothing AndAlso arguments.Length > 0, arguments(0), "")
+            Dim restArgs = If(arguments IsNot Nothing AndAlso arguments.Length > 1, arguments.Skip(1).ToArray(), Array.Empty(Of String)())
+            Dim lane = TryResolveActionLane(firstVerb)
+            Dim res As CliResult
+            If lane.HasValue AndAlso lane.Value = DaemonCommandLane.Mutation Then
+                res = Await RunDaemonMutationOrCliAsync(firstVerb, restArgs, "", arguments)
+            ElseIf lane.HasValue AndAlso lane.Value = DaemonCommandLane.ReadProbe Then
+                res = Await RunDaemonReadOrCliAsync(firstVerb, restArgs, arguments)
+            ElseIf lane.HasValue AndAlso lane.Value = DaemonCommandLane.Urgent Then
+                res = Await RunDaemonUrgentOrCliAsync(firstVerb, restArgs, arguments)
+            Else
+                res = Await PqCli.RunSilentAsync(arguments)
+            End If
             If IsDisposed Then Return res
             Dim verb = String.Join(" ", arguments)
             If res.Success Then
@@ -1363,12 +1511,30 @@ Partial Class MainForm
         End Try
     End Function
 
-    ' The owner's controls run outside _isCliBusy: a dry-run or a status takes minutes, and Stop must not wait for it.
-    ' Only the clicked button is held, so one control cannot be fired twice while its own command runs.
+    ' The owner's controls run through the daemon Urgent lane outside _isCliBusy: a dry-run or a status takes
+    ' minutes, and Stop must not wait for it. Only the clicked button is held so it cannot be fired twice.
     Private Async Function RunOwnerVerbAsync(button As Button, ParamArray arguments As String()) As Task
         If button IsNot Nothing Then button.Enabled = False
         Try
-            Dim res = Await PqCli.RunSilentAsync(arguments)
+            Dim res As CliResult
+            If arguments IsNot Nothing AndAlso arguments.Length >= 2 AndAlso
+               String.Equals(arguments(0), "stop", StringComparison.OrdinalIgnoreCase) AndAlso
+               String.Equals(arguments(1), "-Kill", StringComparison.OrdinalIgnoreCase) Then
+                res = Await RunDaemonUrgentOrCliAsync("kill", arguments.Skip(2).ToArray(), arguments)
+            ElseIf arguments IsNot Nothing AndAlso arguments.Length >= 2 AndAlso
+                   String.Equals(arguments(0), "stop", StringComparison.OrdinalIgnoreCase) AndAlso
+                   String.Equals(arguments(1), "-Worker", StringComparison.OrdinalIgnoreCase) Then
+                res = Await RunDaemonUrgentOrCliAsync("stop-worker", arguments.Skip(1).ToArray(), arguments)
+            Else
+                Dim firstVerb = If(arguments IsNot Nothing AndAlso arguments.Length > 0, arguments(0), "")
+                Dim restArgs = If(arguments IsNot Nothing AndAlso arguments.Length > 1, arguments.Skip(1).ToArray(), Array.Empty(Of String)())
+                Dim lane = TryResolveActionLane(firstVerb)
+                If lane.HasValue AndAlso lane.Value = DaemonCommandLane.Urgent Then
+                    res = Await RunDaemonUrgentOrCliAsync(firstVerb, restArgs, arguments)
+                Else
+                    res = Await PqCli.RunSilentAsync(arguments)
+                End If
+            End If
             If IsDisposed Then Return
             Dim verb = String.Join(" ", arguments)
             If res.Success Then
@@ -1441,7 +1607,7 @@ Partial Class MainForm
         btnCharts.Enabled = False
         Try
             LogConsole("Updating usage charts ('pq charts')..")
-            Dim res = Await PqCli.RunSilentAsync("charts", "-NoOpen", "-Json")
+            Dim res = Await RunDaemonReadOrCliAsync("charts", {"-NoOpen", "-Json"}, {"charts", "-NoOpen", "-Json"})
             If IsDisposed Then Return
             If Not res.Success Then
                 LogConsole($"Usage charts failed: {res.Message}")
@@ -1484,7 +1650,7 @@ Partial Class MainForm
         btnStats.Enabled = False
         Try
             LogConsole("Collecting project statistics ('pq project-stats')..")
-            Dim res = Await PqCli.RunSilentAsync("project-stats", "-NoOpen", "-Json")
+            Dim res = Await RunDaemonReadOrCliAsync("project-stats", {"-NoOpen", "-Json"}, {"project-stats", "-NoOpen", "-Json"})
             If IsDisposed Then Return
             If Not res.Success Then
                 LogConsole($"Project statistics failed: {res.Message}")
@@ -1525,6 +1691,90 @@ Partial Class MainForm
         _windowManager.OpenOrFocus(Of FormReportView)(
             WindowManager.KindOpenProblems,
             onCreated:=Sub(f) LogConsole("Opened Open Problems."))
+    End Sub
+
+    Friend Sub OpenHealthHub()
+        Dim deliveryRoot = Environment.GetEnvironmentVariable("SZA_DELIVERY_ROOT")
+        Dim candidates As New List(Of String)()
+        If Not String.IsNullOrWhiteSpace(deliveryRoot) Then
+            candidates.Add(Path.Combine(deliveryRoot.Trim(), "PQShellModern.exe"))
+        End If
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "PQShellModern.exe"))
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "..", "PQShellModern", "PQShellModern.exe"))
+
+        For Each candidate In candidates
+            Try
+                Dim fullPath = Path.GetFullPath(candidate)
+                If File.Exists(fullPath) Then
+                    Dim psi As New ProcessStartInfo(fullPath) With {
+                        .UseShellExecute = False
+                    }
+                    psi.ArgumentList.Add("show")
+                    psi.ArgumentList.Add("--page")
+                    psi.ArgumentList.Add("health-hub")
+                    Process.Start(psi)
+                    LogConsole("Opened Health Hub in modern PQShell.")
+                    Return
+                End If
+            Catch ex As Exception
+                LogConsole($"Could not launch modern Health Hub: {ex.Message}")
+            End Try
+        Next
+
+        LogConsole("Modern PQShell is not installed; opening Open Problems fallback.")
+        BtnProblems_Click(Me, EventArgs.Empty)
+    End Sub
+
+    Private Sub UpdateHealthBadgeAppearance(health As PortfolioHealthBadgeSummary)
+        If IsDisposed OrElse lblHealthBadge Is Nothing Then Return
+        Dim isDark = ThemeService.IsDark
+        Dim count = If(health IsNot Nothing, health.PrimaryActionableCount, 0)
+        Dim gaps = If(health IsNot Nothing, health.UnreadableSourceCount, 0)
+        Dim hasCritical = health IsNot Nothing AndAlso (health.RedNightlyCount > 0 OrElse health.ActiveStoreCrashCount > 0)
+        Dim hasWarning = health IsNot Nothing AndAlso (health.ActiveUnrepliedReviewCount > 0 OrElse health.IsDailyWatchOverdue OrElse gaps > 0)
+
+        If hasCritical Then
+            lblHealthBadge.Text = $"[ALERT] Health ({count})"
+            lblHealthBadge.BackColor = If(isDark, Color.FromArgb(92, 24, 24), Color.FromArgb(170, 32, 32))
+            lblHealthBadge.ForeColor = Color.White
+        ElseIf hasWarning Then
+            If count > 0 Then
+                lblHealthBadge.Text = $"[WARN] Health ({count})"
+            Else
+                lblHealthBadge.Text = $"[WARN] Health ({gaps} gap)"
+            End If
+            lblHealthBadge.BackColor = If(isDark, HeldDarkBack, HeldLightBack)
+            lblHealthBadge.ForeColor = If(isDark, HeldDarkFore, HeldLightFore)
+        Else
+            lblHealthBadge.Text = "[OK] Health"
+            lblHealthBadge.BackColor = Color.Transparent
+            lblHealthBadge.ForeColor = Color.FromArgb(225, 238, 255)
+        End If
+
+        If tipMain IsNot Nothing Then
+            Dim tipText As String
+            If health Is Nothing Then
+                tipText = "Portfolio Health Hub status loading.. Click to open."
+            Else
+                Dim parts As New List(Of String) From {
+                    $"Actionable: {health.PrimaryActionableCount}",
+                    $"Red nightlies: {health.RedNightlyCount}",
+                    $"Store crashes: {health.ActiveStoreCrashCount}",
+                    $"Unreplied reviews: {health.ActiveUnrepliedReviewCount}"
+                }
+                If health.IsDailyWatchOverdue Then
+                    parts.Add($"Daily Watch overdue: {health.DailyWatchOverdueHours} h")
+                End If
+                If health.UnreadableSourceCount > 0 Then
+                    parts.Add($"Unreadable gaps: {health.UnreadableSourceCount}")
+                End If
+                If health.StuckExternalWaitCount > 0 Then
+                    parts.Add($"Stuck external waits (excluded): {health.StuckExternalWaitCount}")
+                End If
+                tipText = "Portfolio Health Hub - " & String.Join(" | ", parts) & Environment.NewLine & "Click to open Health Hub."
+            End If
+            tipMain.SetToolTip(lblHealthBadge, tipText)
+        End If
     End Sub
 
     Private Sub BtnDoctor_Click(sender As Object, e As EventArgs)
@@ -1579,6 +1829,105 @@ Partial Class MainForm
             WindowManager.KindProviderLimits,
             onCreated:=Sub(f) LogConsole("Opened Subscriptions & Limits window."),
             onFocused:=Sub(f) f.RequestRefresh())
+    End Sub
+
+    Private Sub BtnSessions_Click(sender As Object, e As EventArgs)
+        OpenSessionsPanel()
+    End Sub
+
+    Friend Function OpenSessionsPanel() As FormSessionsPanel
+        Return _windowManager.OpenOrFocus(Of FormSessionsPanel)(
+            WindowManager.KindSessions,
+            onCreated:=Sub(f) LogConsole("Opened Active & Recent Sessions window."),
+            onFocused:=Sub(f) f.RequestRefresh())
+    End Function
+
+    Private Function BuildSessionPreflightOptions() As SessionPreflightOptions
+        Return New SessionPreflightOptions With {
+            .WorkersProvider = Function() _latestWorkers.ToList(),
+            .ActiveSessionsProvider = Function() SessionRegistry.DefaultInstance.GetActiveSessions()
+        }
+    End Function
+
+    Private Sub StartTicketSession(repoKey As String, ticketId As String, Optional ticketTitle As String = "")
+        Dim cleanRepo = If(repoKey, "").Trim()
+        Dim cleanTicket = If(ticketId, "").Trim()
+        If cleanRepo.Length = 0 OrElse cleanTicket.Length = 0 Then Return
+        Dim repo = _repos.FirstOrDefault(Function(x) String.Equals(x.Key, cleanRepo, StringComparison.OrdinalIgnoreCase))
+        If repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) Then
+            LogConsole($"Cannot start session for {cleanRepo}:{cleanTicket}: repository path is missing.")
+            Return
+        End If
+        SessionLauncher.ShowForTicket(
+            Me,
+            repo.Key,
+            repo.Path,
+            cleanTicket,
+            ticketTitle,
+            preflightOptions:=BuildSessionPreflightOptions(),
+            registry:=SessionRegistry.DefaultInstance,
+            yieldController:=SessionYieldController.DefaultInstance,
+            logMessage:=Sub(msg As String)
+                            If Not IsDisposed AndAlso Not String.IsNullOrWhiteSpace(msg) Then LogConsole(msg)
+                        End Sub,
+            openSessionsPanel:=Sub()
+                                   If Not IsDisposed Then OpenSessionsPanel()
+                               End Sub)
+    End Sub
+
+    Private Sub StartProjectSession(r As RepoInfo)
+        If r Is Nothing OrElse String.IsNullOrWhiteSpace(r.Path) Then
+            LogConsole($"Cannot start project session: repository path is missing for '{If(r?.Key, "")}'.")
+            Return
+        End If
+        SessionLauncher.ShowForProject(
+            Me,
+            r.Key,
+            r.Path,
+            preflightOptions:=BuildSessionPreflightOptions(),
+            registry:=SessionRegistry.DefaultInstance,
+            yieldController:=SessionYieldController.DefaultInstance,
+            logMessage:=Sub(msg As String)
+                            If Not IsDisposed AndAlso Not String.IsNullOrWhiteSpace(msg) Then LogConsole(msg)
+                        End Sub,
+            openSessionsPanel:=Sub()
+                                   If Not IsDisposed Then OpenSessionsPanel()
+                               End Sub)
+    End Sub
+
+    Private Sub OnProjectWorkspaceSelectiveSession(owner As Form, repo As RepoInfo, ticket As ProjectTicketRow)
+        If IsDisposed OrElse repo Is Nothing OrElse String.IsNullOrWhiteSpace(repo.Path) Then Return
+        If ticket IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(ticket.Id) Then
+            SessionLauncher.ShowForTicket(
+                owner,
+                repo.Key,
+                repo.Path,
+                ticket.Id,
+                If(ticket.Title, ""),
+                preflightOptions:=BuildSessionPreflightOptions(),
+                registry:=SessionRegistry.DefaultInstance,
+                yieldController:=SessionYieldController.DefaultInstance,
+                logMessage:=Sub(msg As String)
+                                If Not IsDisposed AndAlso Not String.IsNullOrWhiteSpace(msg) Then LogConsole(msg)
+                            End Sub,
+                openSessionsPanel:=Sub()
+                                       If Not IsDisposed Then OpenSessionsPanel()
+                                   End Sub)
+        Else
+            SessionLauncher.ShowForProject(
+                owner,
+                repo.Key,
+                repo.Path,
+                preflightOptions:=BuildSessionPreflightOptions(),
+                registry:=SessionRegistry.DefaultInstance,
+                yieldController:=SessionYieldController.DefaultInstance,
+                logMessage:=Sub(msg As String)
+                                If Not IsDisposed AndAlso Not String.IsNullOrWhiteSpace(msg) Then LogConsole(msg)
+                            End Sub,
+                openSessionsPanel:=Sub()
+                                       If Not IsDisposed Then OpenSessionsPanel()
+                                   End Sub)
+        End If
     End Sub
 
     Private Sub OnLimitsProvidersChanged(sender As Object, e As EventArgs)
@@ -1662,7 +2011,9 @@ Partial Class MainForm
         Dim oldCursor = Me.Cursor
         Me.Cursor = Cursors.WaitCursor
         Try
-            Dim res = Await PqCli.RunSilentAsync(verb, target)
+            Dim colon = target.IndexOf(":"c)
+            Dim targetRepo = If(colon > 0, target.Substring(0, colon), target)
+            Dim res = Await RunDaemonMutationOrCliAsync(verb, {target}, targetRepo, {verb, target})
             If IsDisposed Then Return res
             If res.Success Then
                 Dim isProjectRelease = String.Equals(verb, "release", StringComparison.OrdinalIgnoreCase) AndAlso
@@ -1670,7 +2021,12 @@ Partial Class MainForm
                                        res.Output.IndexOf("is not held", StringComparison.OrdinalIgnoreCase) < 0 AndAlso
                                        res.Output.IndexOf("no change", StringComparison.OrdinalIgnoreCase) < 0
                 If isProjectRelease Then
-                    Dim syncRes = Await PqCli.RunSilentAsync("sync")
+                    Dim syncRes As CliResult
+                    If IsDaemonConnected() Then
+                        syncRes = Await RunDaemonMutationOrCliAsync("sync", Array.Empty(Of String)(), "", {"sync"})
+                    Else
+                        syncRes = Await PqCli.RunSilentAsync("sync")
+                    End If
                     If IsDisposed Then Return res
                     If syncRes.Success Then
                         LogConsole(FormatSteerConsoleOutput(verb, target, res.Output))
@@ -1707,7 +2063,8 @@ Partial Class MainForm
         Dim succeeded = False
         pnlSteer.Enabled = False
         Try
-            Dim res = Await PqCli.RunSilentAsync("rank", "-Order", String.Join(",", keys))
+            Dim orderCsv = String.Join(",", keys)
+            Dim res = Await RunDaemonMutationOrCliAsync("rank", {"-Order", orderCsv}, "", {"rank", "-Order", orderCsv})
             If IsDisposed Then Return
             If res.Success Then
                 succeeded = True
@@ -1832,7 +2189,9 @@ Partial Class MainForm
         btnRunNow.Enabled = False
         Try
             LogConsole($"Run now: 'pq start -Ticket {target}' - one pass on exactly this ticket, then it stops. A pass takes minutes; the result is logged here..")
-            Dim res = Await PqCli.RunSilentAsync("start", "-Ticket", target)
+            Dim colon = target.IndexOf(":"c)
+            Dim targetRepo = If(colon > 0, target.Substring(0, colon), "")
+            Dim res = Await RunDaemonMutationOrCliAsync("run-now", {"-Ticket", target}, targetRepo, {"start", "-Ticket", target})
             If IsDisposed Then Return
             If res.Success Then
                 LogConsole($"Run now {target}: the pass ran (exit 0).{Environment.NewLine}{LastLines(res.Output, 6)}")
@@ -1874,6 +2233,7 @@ Partial Class MainForm
             txtSteer.Text = key
             PublishMainSelection(key)
         End If
+        UpdateLauncherToolbarTooltip(key)
     End Sub
 
     Private Sub DgvWorkers_SelectionChanged(sender As Object, e As EventArgs)
@@ -2050,6 +2410,48 @@ Partial Class MainForm
         menu.Show(screenPoint)
     End Sub
 
+    Private Sub DgvQueue_CellMouseUp(sender As Object, e As DataGridViewCellMouseEventArgs)
+        If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
+        dgvQueue.ClearSelection()
+        dgvQueue.Rows(e.RowIndex).Selected = True
+        dgvQueue.CurrentCell = dgvQueue.Rows(e.RowIndex).Cells(Math.Max(0, e.ColumnIndex))
+        Dim row = dgvQueue.Rows(e.RowIndex)
+        Dim repoKey = If(row.Cells("colQRepo")?.Value?.ToString(), "").Trim()
+        Dim ticketId = If(row.Cells("colQTicket")?.Value?.ToString(), "").Trim()
+        Dim ticketTitle = If(row.Cells("colQTitle")?.Value?.ToString(), "").Trim()
+        ShowQueueActionsMenu(repoKey, ticketId, ticketTitle, Cursor.Position)
+    End Sub
+
+    Private Sub ShowQueueActionsMenu(repoKey As String, ticketId As String, ticketTitle As String, screenPoint As Point)
+        _queueActionMenu?.Dispose()
+        Dim menu As New ContextMenuStrip() With {.ShowImageMargin = False}
+        Dim repo = _repos.FirstOrDefault(Function(x) String.Equals(x.Key, repoKey, StringComparison.OrdinalIgnoreCase))
+        Dim hasTicket = (repo IsNot Nothing AndAlso ticketId.Length > 0)
+
+        Dim mStartSession As New ToolStripMenuItem("Start Session..") With {
+            .Enabled = hasTicket,
+            .ToolTipText = If(hasTicket, $"Launch a selective agent session for {repoKey}:{ticketId}", "Select a ticket row to start a ticket session")
+        }
+        AddHandler mStartSession.Click, Sub() StartTicketSession(repoKey, ticketId, ticketTitle)
+
+        Dim mProjectSession As New ToolStripMenuItem("New Project Session..") With {
+            .Enabled = (repo IsNot Nothing),
+            .ToolTipText = If(repo IsNot Nothing, $"Launch a private interactive session inside '{repoKey}'", "Project is not registered")
+        }
+        AddHandler mProjectSession.Click, Sub() StartProjectSession(repo)
+
+        Dim mSpec As New ToolStripMenuItem("Open ticket spec") With {
+            .Enabled = hasTicket,
+            .ToolTipText = If(hasTicket, $"Open the specification file of {repoKey}:{ticketId}", "No single ticket spec on this row")
+        }
+        AddHandler mSpec.Click, Sub() OpenTicketSpec(repoKey, ticketId)
+
+        menu.Items.AddRange({mStartSession, mProjectSession, New ToolStripSeparator(), mSpec})
+        ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
+        _queueActionMenu = menu
+        menu.Show(screenPoint)
+    End Sub
+
     Private Sub ShowRepoActionsMenu(r As RepoInfo, screenPoint As Point)
         _repoActionMenu?.Dispose()
         Dim menu As New ContextMenuStrip()
@@ -2059,6 +2461,16 @@ Partial Class MainForm
             .ToolTipText = $"Opens an independent live workspace window for '{r.Key}'"
         }
         AddHandler mWorkspace.Click, Sub() OpenProjectWorkspace(r)
+
+        Dim mProjectSession As New ToolStripMenuItem("New Project Session..") With {
+            .ToolTipText = $"Launch a private interactive agent session inside '{r.Key}'"
+        }
+        AddHandler mProjectSession.Click, Sub() StartProjectSession(r)
+
+        Dim mLauncher As New ToolStripMenuItem("Open Build & Run Launcher..") With {
+            .ToolTipText = $"Opens the Build & Run Launcher scoped to '{r.Key}'"
+        }
+        AddHandler mLauncher.Click, Sub() OpenBuildLauncher(r.Key)
 
         Dim mQuiz As New ToolStripMenuItem("Answer questions in terminal (Quiz)") With {
             .ToolTipText = $"Opens an interactive Claude terminal to answer waiting questions for '{r.Key}' (/sza:spec-quiz {r.Key})"
@@ -2113,7 +2525,7 @@ Partial Class MainForm
         }
         AddHandler mStart.Click, Sub() StartProjectWorker(r)
 
-        menu.Items.AddRange({mWorkspace, New ToolStripSeparator(), mQuiz, mSpec, mQueue, mPopoutQueue, New ToolStripSeparator(), mExplorer, mCode, mClaude, New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart})
+        menu.Items.AddRange({mWorkspace, mProjectSession, mLauncher, New ToolStripSeparator(), mQuiz, mSpec, mQueue, mPopoutQueue, New ToolStripSeparator(), mExplorer, mCode, mClaude, New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart})
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
         _repoActionMenu = menu
         menu.Show(screenPoint)
@@ -2170,34 +2582,613 @@ Partial Class MainForm
         RefreshAll()
     End Sub
 
-    Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
-        ' Save layout state per APP-BEHAVIOUR Rule 9
+    Private Async Function PauseWorkersAsync() As Task
+        If _pauseToggleBusy Then Return
+        _pauseToggleBusy = True
+        Try
+            LogConsole("Pausing: no worker launches a new pass, passes in flight finish ('pq pause')..")
+            Await RunOwnerVerbAsync(btnPause, "pause")
+        Finally
+            _pauseToggleBusy = False
+            If Not IsDisposed Then RefreshAll()
+        End Try
+    End Function
+
+    Private Async Function ResumeWorkersAsync() As Task
+        If _pauseToggleBusy Then Return
+        _pauseToggleBusy = True
+        Try
+            LogConsole("Resuming ('pq resume')..")
+            Await RunOwnerVerbAsync(btnResume, "resume")
+        Finally
+            _pauseToggleBusy = False
+            If Not IsDisposed Then RefreshAll()
+        End Try
+    End Function
+
+    Private Sub InitializeTrayService()
+        If _trayService IsNot Nothing OrElse IsDisposed Then Return
+        Dim callbacks As New TrayHostCallbacks With {
+            .ShowMainWindow = AddressOf RestoreFromTray,
+            .OpenCommandPalette = Sub() SummonAndOpenCommandPalette(),
+            .RestoreWorkspace = Sub(presetName As String)
+                                    RestoreFromTray()
+                                    RestoreWorkspacePreset(presetName)
+                                End Sub,
+            .OpenNewSpec = Sub() ShowNewSpec(SelectedRepoKey()),
+            .TogglePauseResume = Async Sub(currentlyPaused As Boolean)
+                                     If currentlyPaused Then
+                                         Await ResumeWorkersAsync()
+                                     Else
+                                         Await PauseWorkersAsync()
+                                     End If
+                                 End Sub,
+            .StopWorkers = Sub() BtnStop_Click(Me, EventArgs.Empty),
+            .OpenLimits = Sub() BtnLimits_Click(Me, EventArgs.Empty),
+            .OpenHealthHub = Sub() OpenHealthHub(),
+            .ExitApplication = AddressOf RequestExitFromTray,
+            .IsPauseToggleBusy = Function() _pauseToggleBusy,
+            .CanStopWorkers = Function() btnStop IsNot Nothing AndAlso btnStop.Enabled
+        }
+        _trayService = New TrayService(callbacks)
+        _trayService.DictateVoiceTaskHandler = AddressOf OnTrayDictateVoiceTask
+        _notificationService = New NotificationService(_trayService, NotificationSettings.FromUiState(_savedState))
+        _trayService.ExtraMenuItemsProvider = Function() If(_notificationService IsNot Nothing, _notificationService.CreateTrayMenuItems(AddressOf OpenNotificationSettingsDialog), Array.Empty(Of ToolStripItem)())
+        AddHandler _notificationService.SettingsChanged, AddressOf OnNotificationSettingsChanged
+        AddHandler _notificationService.NotificationClicked, AddressOf OnNotificationClicked
+        AddHandler SessionRegistry.DefaultInstance.SessionStateChanged, AddressOf OnTrackedSessionStateChanged
+    End Sub
+
+    Private Sub OnTrackedSessionStateChanged(sender As Object, e As SessionStateChangedEventArgs)
+        If IsDisposed OrElse e Is Nothing OrElse e.Session Is Nothing Then Return
+        Dim apply = Sub()
+                        If IsDisposed OrElse _notificationService Is Nothing Then Return
+                        If e.NewState = SessionState.WaitingForInput Then
+                            _notificationService.NotifySessionWaiting(e.Session)
+                        ElseIf e.PreviousState = SessionState.WaitingForInput Then
+                            _notificationService.ClearSessionWaiting(e.Session.SessionId)
+                        End If
+                    End Sub
+        If Me.IsHandleCreated AndAlso Me.InvokeRequired Then
+            Try
+                Me.BeginInvoke(apply)
+            Catch
+            End Try
+        Else
+            apply()
+        End If
+    End Sub
+
+    Private Sub OnNotificationSettingsChanged(sender As Object, updated As NotificationSettings)
+        If IsDisposed OrElse updated Is Nothing Then Return
+        If _savedState Is Nothing Then _savedState = New UiStateData()
+        updated.CopyToUiState(_savedState)
+        UiState.Save(_savedState)
+        Dim quietText = If(updated.QuietHoursEnabled, $"quiet hours {NotificationService.FormatQuietHoursWindow(updated.QuietStartHour, updated.QuietEndHour)}", "quiet hours off")
+        Dim muteText = If(updated.MuteNonCritical, "non-critical muted", "all high-signal active")
+        LogConsole($"Notifications updated: enabled={updated.NotificationsEnabled}, {muteText}, {quietText}.")
+    End Sub
+
+    Private Sub OpenNotificationSettingsDialog()
+        If IsDisposed OrElse _notificationService Is Nothing Then Return
+        Dim owner As IWin32Window = If(Me.Visible, DirectCast(Me, IWin32Window), Nothing)
+        Dim updated = NotificationService.ShowSettingsDialog(owner, _notificationService.Settings)
+        If updated IsNot Nothing Then
+            _notificationService.UpdateSettings(updated)
+        End If
+    End Sub
+
+    Private Sub OnNotificationClicked(sender As Object, record As NotificationRecord)
+        If IsDisposed OrElse record Is Nothing Then Return
+        RouteNotificationClick(record)
+    End Sub
+
+    Friend Sub RouteNotificationClick(record As NotificationRecord)
+        If IsDisposed OrElse record Is Nothing Then Return
+        RestoreFromTray()
+        Dim route = NotificationService.ResolveRouteTarget(record)
+        Select Case record.Kind
+            Case NotificationKind.WorkerStall
+                SelectWorkerRowInMainGrid(route.WorkerSlot, route.RepoKey, route.TicketId)
+                OpenDetachedPanel(DetachedPanelSurface.Workers)
+            Case NotificationKind.ProviderLimit
+                BtnLimits_Click(Me, EventArgs.Empty)
+            Case NotificationKind.BuildDelivered
+                If _tabReleases IsNot Nothing Then tabLeft.SelectedTab = _tabReleases
+                OpenDetachedPanel(DetachedPanelSurface.Releases)
+            Case NotificationKind.RedNightly
+                If route.RepoKey.Length > 0 AndAlso _repos.Any(Function(r) String.Equals(r.Key, route.RepoKey, StringComparison.OrdinalIgnoreCase)) Then
+                    OpenProjectWorkspace(route.RepoKey)
+                Else
+                    BtnProblems_Click(Me, EventArgs.Empty)
+                End If
+            Case NotificationKind.SessionWaiting
+                OpenSessionsPanel()
+        End Select
+        LogConsole($"Notification click routed ({record.Kind}): {record.AlertKey} -> {route.WindowKind}{If(route.InstanceKey.Length > 0, "|" & route.InstanceKey, "")}")
+    End Sub
+
+    Private Sub SelectWorkerRowInMainGrid(slot As Integer?, repoKey As String, ticketId As String)
+        If dgvWorkers Is Nothing OrElse dgvWorkers.Rows.Count = 0 Then Return
+        For i = 0 To dgvWorkers.Rows.Count - 1
+            Dim w = TryCast(dgvWorkers.Rows(i).Tag, WorkerInfo)
+            If w Is Nothing Then Continue For
+            Dim slotMatch = slot.HasValue AndAlso w.Slot = slot.Value
+            Dim ticketMatch = Not String.IsNullOrWhiteSpace(ticketId) AndAlso String.Equals(w.Ticket, ticketId, StringComparison.OrdinalIgnoreCase)
+            If slotMatch OrElse (ticketMatch AndAlso (String.IsNullOrWhiteSpace(repoKey) OrElse String.Equals(w.Repository, repoKey, StringComparison.OrdinalIgnoreCase))) Then
+                dgvWorkers.ClearSelection()
+                dgvWorkers.Rows(i).Selected = True
+                Try
+                    dgvWorkers.CurrentCell = dgvWorkers.Rows(i).Cells(0)
+                    dgvWorkers.FirstDisplayedScrollingRowIndex = i
+                Catch
+                End Try
+                Exit For
+            End If
+        Next
+    End Sub
+
+    Private Sub DisposeNotificationAndTrayServices()
+        RemoveHandler SessionRegistry.DefaultInstance.SessionStateChanged, AddressOf OnTrackedSessionStateChanged
+        If _notificationService IsNot Nothing Then
+            RemoveHandler _notificationService.SettingsChanged, AddressOf OnNotificationSettingsChanged
+            RemoveHandler _notificationService.NotificationClicked, AddressOf OnNotificationClicked
+            _notificationService.Dispose()
+            _notificationService = Nothing
+        End If
+        If _trayService IsNot Nothing Then
+            _trayService.DictateVoiceTaskHandler = Nothing
+            _trayService.ExtraMenuItemsProvider = Nothing
+            _trayService?.Dispose()
+            _trayService = Nothing
+        End If
+    End Sub
+
+    Friend Sub RestoreFromTray()
+        If IsDisposed Then Return
+        Me.ShowInTaskbar = True
+        If Not Me.Visible Then Me.Show()
+        If Me.WindowState = FormWindowState.Minimized Then
+            Me.WindowState = FormWindowState.Normal
+        End If
+        Me.BringToFront()
+        Me.Activate()
+    End Sub
+
+    Private Sub HideToTray()
+        If IsDisposed Then Return
+        Me.Hide()
+        Me.ShowInTaskbar = False
+        If Not _trayMinimizeNoticeLogged Then
+            _trayMinimizeNoticeLogged = True
+            LogConsole("Minimized to system tray - double-click the tray icon to restore, or right-click -> Exit to quit.")
+        End If
+    End Sub
+
+    Friend Sub RequestExitFromTray()
+        If IsDisposed Then Return
+        _explicitExitRequested = True
+        If Me.IsHandleCreated Then
+            Me.BeginInvoke(New Action(AddressOf ExecuteExitFromTray))
+        Else
+            ExecuteExitFromTray()
+        End If
+    End Sub
+
+    Private Sub ExecuteExitFromTray()
+        If IsDisposed Then Return
+        _explicitExitRequested = True
+        Me.Close()
+    End Sub
+
+    Private Sub InitializeCommandPaletteServices(state As UiStateData)
+        _globalPaletteHotkeyEnabled = If(state IsNot Nothing, state.GlobalPaletteHotkeyEnabled, False)
+        _globalPaletteHotkeySpec = GlobalHotkeyService.NormalizeSpec(If(state IsNot Nothing, state.GlobalPaletteHotkeySpec, GlobalHotkeyService.DefaultHotkeySpec))
+        _paletteIndexService = BuildPaletteIndexService()
+        _skillLaunchService = BuildSkillLaunchService()
+        _globalHotkeyService = New GlobalHotkeyService(Me, AddressOf OnGlobalPaletteHotkeyPressed)
+        _windowManager.RegisterPaletteShortcut(AddressOf OpenCommandPalette)
+
+        If _globalPaletteHotkeyEnabled Then
+            ApplyGlobalPaletteHotkey(True, _globalPaletteHotkeySpec, persist:=False, showConflictNotice:=False)
+        Else
+            UpdateGlobalHotkeyMenuItem()
+        End If
+    End Sub
+
+    Private Function BuildPaletteIndexService() As PaletteIndexService
+        Dim ctx As New PaletteIndexContext With {
+            .ReposProvider = Function() _repos.ToList(),
+            .WorkersProvider = Function() _latestWorkers.ToList(),
+            .StopInfoProvider = Function() If(_latestStopInfo, PortfolioState.GetStopInfo()),
+            .OpenWindowsProvider = Function() _windowManager.GetOpenWindows(),
+            .MainWindowTitleProvider = Function() If(String.IsNullOrWhiteSpace(Me.Text), "PQShell", Me.Text)
+        }
+        Return New PaletteIndexService(ctx)
+    End Function
+
+    Private Function BuildSkillLaunchService() As SkillLaunchService
+        Dim ctx As New SkillLaunchContext With {
+            .ReposProvider = Function() _repos.ToList(),
+            .WorkersProvider = Function() _latestWorkers.ToList(),
+            .PreflightOptions = BuildSessionPreflightOptions(),
+            .SessionRegistry = SessionRegistry.DefaultInstance
+        }
+        Return New SkillLaunchService(ctx)
+    End Function
+
+    Private Function CreateCommandPaletteForm() As FormCommandPalette
+        If _paletteIndexService Is Nothing Then _paletteIndexService = BuildPaletteIndexService()
+        If _skillLaunchService Is Nothing Then _skillLaunchService = BuildSkillLaunchService()
+
+        Dim callbacks As New PaletteExecutionCallbacks With {
+            .IndexService = _paletteIndexService,
+            .SkillCatalog = SkillCatalogService.DefaultInstance,
+            .SkillLauncher = _skillLaunchService,
+            .DefaultRepoKey = SelectedRepoKey(),
+            .OpenProject = Sub(repoKey As String) OpenProjectWorkspace(repoKey),
+            .OpenTicket = Sub(repoKey As String, ticketId As String) OpenTicketFromPalette(repoKey, ticketId),
+            .FocusWindow = Sub(windowKey As String) FocusWindowFromPalette(windowKey),
+            .RestorePreset = Sub(presetName As String) RestoreWorkspacePreset(presetName),
+            .ExecutePortfolioAction = Sub(actionId As String) ExecutePortfolioActionFromPalette(actionId),
+            .RunBuildScript = Function(ownerWin As IWin32Window, item As PaletteItem) RunBuildScriptFromPalette(ownerWin, item),
+            .OpenSkillCard = Function(ownerWin As IWin32Window, skill As SkillDescriptor, defaultRepo As String, defaultTicket As String) As SkillLaunchOutcome
+                                 Return OpenSkillLaunchCardFromPalette(ownerWin, skill, defaultRepo, defaultTicket)
+                             End Function
+        }
+        Return New FormCommandPalette(callbacks)
+    End Function
+
+    Friend Sub OpenCommandPalette(Optional ownerWindow As Form = Nothing)
+        If IsDisposed Then Return
+        If _activeCommandPalette IsNot Nothing AndAlso Not _activeCommandPalette.IsDisposed Then
+            _activeCommandPalette.ResetAndFocus()
+            WindowManager.FocusWindow(_activeCommandPalette)
+            Return
+        End If
+
+        Dim targetOwner As Form = If(ownerWindow IsNot Nothing AndAlso Not ownerWindow.IsDisposed AndAlso ownerWindow.Visible, ownerWindow, Me)
+        If targetOwner Is Me AndAlso Not Me.Visible Then
+            RestoreFromTray()
+        End If
+
+        Dim palette = CreateCommandPaletteForm()
+        _activeCommandPalette = palette
+        Try
+            palette.ShowDialog(targetOwner)
+        Finally
+            _activeCommandPalette = Nothing
+            palette.Dispose()
+        End Try
+    End Sub
+
+    Friend Sub SummonAndOpenCommandPalette()
+        If IsDisposed Then Return
+        RestoreFromTray()
+        GlobalHotkeyService.SummonAndForeground(Me)
+        OpenCommandPalette(Me)
+    End Sub
+
+    Private Sub OnGlobalPaletteHotkeyPressed()
+        If IsDisposed Then Return
+        SummonAndOpenCommandPalette()
+    End Sub
+
+    Private Sub ToggleGlobalPaletteHotkey()
+        Dim targetEnabled = Not _globalPaletteHotkeyEnabled
+        ApplyGlobalPaletteHotkey(targetEnabled, _globalPaletteHotkeySpec, persist:=True, showConflictNotice:=True)
+    End Sub
+
+    Private Sub ApplyGlobalPaletteHotkey(enabled As Boolean, spec As String, persist As Boolean, showConflictNotice As Boolean)
+        If _globalHotkeyService Is Nothing Then
+            _globalHotkeyService = New GlobalHotkeyService(Me, AddressOf OnGlobalPaletteHotkeyPressed)
+        End If
+
+        Dim normalizedSpec = GlobalHotkeyService.NormalizeSpec(spec)
+        Dim result = _globalHotkeyService.Apply(enabled, normalizedSpec)
+        _globalPaletteHotkeyEnabled = result.Registered
+        _globalPaletteHotkeySpec = result.HotkeySpec
+
+        If Not String.IsNullOrWhiteSpace(result.Message) Then
+            LogConsole(result.Message)
+        End If
+
+        If showConflictNotice AndAlso enabled AndAlso Not result.Registered Then
+            MessageBox.Show(Me, result.Message, "Global Palette Hotkey", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End If
+
+        If persist Then
+            If _savedState Is Nothing Then _savedState = New UiStateData()
+            _savedState.GlobalPaletteHotkeyEnabled = _globalPaletteHotkeyEnabled
+            _savedState.GlobalPaletteHotkeySpec = _globalPaletteHotkeySpec
+            UiState.Save(_savedState)
+        End If
+
+        UpdateGlobalHotkeyMenuItem()
+    End Sub
+
+    Private Sub OpenTicketFromPalette(repoKey As String, ticketId As String)
+        Dim cleanRepo = If(repoKey, "").Trim()
+        Dim cleanTicket = If(ticketId, "").Trim()
+        If cleanRepo.Length = 0 OrElse cleanTicket.Length = 0 Then Return
+
+        If PaletteNavigationHooks.HasOpenTicketWorkbench AndAlso PaletteNavigationHooks.TryOpenTicketWorkbench(Me, cleanRepo, cleanTicket) Then
+            LogConsole($"Opened Ticket Workbench for {cleanRepo}:{cleanTicket}.")
+            Return
+        End If
+
+        txtSteer.Text = $"{cleanRepo}:{cleanTicket}"
+        PublishMainSelection(cleanRepo, cleanTicket)
+        OpenTicketSpec(cleanRepo, cleanTicket)
+    End Sub
+
+    Private Sub FocusWindowFromPalette(windowKey As String)
+        Dim cleanKey = If(windowKey, "").Trim()
+        If cleanKey.Length = 0 Then Return
+
+        If String.Equals(cleanKey, PaletteIndexService.MainWindowId, StringComparison.OrdinalIgnoreCase) Then
+            RestoreFromTray()
+            WindowManager.FocusWindow(Me)
+            Return
+        End If
+
+        If Not _windowManager.FocusWindowByKey(cleanKey) Then
+            LogConsole($"Window '{cleanKey}' is no longer open.")
+        End If
+    End Sub
+
+    Private Async Function ForceKillWorkersConfirmedAsync() As Task
+        LogConsole("Terminating runner children ('pq stop -Kill')..")
+        Await RunOwnerVerbAsync(btnKill, "stop", "-Kill")
+    End Function
+
+    Private Async Sub ExecutePortfolioActionFromPalette(actionId As String)
+        Select Case If(actionId, "").Trim()
+            Case PaletteIndexService.ActionStartWorker
+                Launch("Launching 'pq start' in a new terminal..", "start")
+            Case PaletteIndexService.ActionStartOnePass
+                Launch("Launching 'pq start -MaxTickets 1' in a new terminal..", "start", "-MaxTickets", "1")
+            Case PaletteIndexService.ActionDrain
+                Launch("Launching 'pq start -Drain' in a new terminal..", "start", "-Drain")
+            Case PaletteIndexService.ActionPauseResume
+                Dim paused = (_latestStopInfo IsNot Nothing AndAlso _latestStopInfo.Paused)
+                If paused Then
+                    Await ResumeWorkersAsync()
+                Else
+                    Await PauseWorkersAsync()
+                End If
+            Case PaletteIndexService.ActionStopAfterPass
+                BtnStop_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionStopAll
+                Await ForceKillWorkersConfirmedAsync()
+            Case PaletteIndexService.ActionRefreshNow
+                If btnRefreshNow.Enabled Then
+                    btnRefreshNow.PerformClick()
+                Else
+                    RefreshAll()
+                End If
+            Case PaletteIndexService.ActionNewSpec
+                ShowNewSpec(SelectedRepoKey())
+            Case PaletteIndexService.ActionRegisterProject
+                BtnRegister_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionDoctor
+                BtnDoctor_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionDailyReport
+                BtnReport_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionOpenProblems
+                BtnProblems_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionDryRunPreview
+                BtnDryRun_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionProviderLimits
+                BtnLimits_Click(Me, EventArgs.Empty)
+            Case PaletteIndexService.ActionProviders
+                OpenProvidersWindow()
+            Case PaletteIndexService.ActionActiveSessions
+                OpenSessionsPanel()
+            Case PaletteIndexService.ActionBuildRunLauncher
+                OpenBuildLauncher(SelectedRepoKey())
+            Case PaletteIndexService.ActionArrangeQueue
+                BtnArrange_Click(Me, EventArgs.Empty)
+            Case Else
+                LogConsole($"Unknown portfolio action '{actionId}'.")
+        End Select
+    End Sub
+
+    Private Sub BtnLauncher_Click(sender As Object, e As EventArgs)
+        OpenBuildLauncher(SelectedRepoKey())
+    End Sub
+
+    Private Sub InitializeLauncherHooks()
+        _launcherPresetsProvider = LauncherPresetStore.CreateWorkspacePresetsProvider()
+        ProjectWorkspaceHooks.RegisterCustomScriptPresetsProvider(_launcherPresetsProvider)
+
+        _paletteLauncherCommandsProvider = Function(repoKey As String, repoPath As String) As IEnumerable(Of PaletteItem)
+                                               Dim items As New List(Of PaletteItem)()
+                                               For Each cmd In LauncherCommandProvider.DefaultInstance.GetCommandsForProject(repoKey, repoPath)
+                                                   If cmd Is Nothing Then Continue For
+                                                   Dim pal As New PaletteItem With {
+                                                       .Id = cmd.Id,
+                                                       .Title = cmd.Title,
+                                                       .Subtitle = cmd.Subtitle,
+                                                       .Category = PaletteCategory.BuildRunScripts,
+                                                       .Kind = PaletteItemKind.BuildRunScript,
+                                                       .RepoKey = cmd.RepoKey,
+                                                       .ActionPayload = cmd.ActionId,
+                                                       .SafetyKind = If(cmd.RequireConfirmation, PaletteSafetyKind.ConfirmRequired, PaletteSafetyKind.Routine),
+                                                       .SafetyWarning = cmd.ConfirmationReason
+                                                   }
+                                                   If cmd.Keywords IsNot Nothing Then pal.Keywords.AddRange(cmd.Keywords)
+                                                   items.Add(pal)
+                                               Next
+                                               Return items
+                                           End Function
+        PaletteLauncherHooks.RegisterCommandsProvider(_paletteLauncherCommandsProvider)
+
+        _paletteLauncherCommandRunner = Function(ownerWin As IWin32Window, item As PaletteItem) As Boolean
+                                            If item Is Nothing Then Return False
+                                            OpenBuildLauncher(item.RepoKey)
+                                            LogConsole($"Opened Build & Run Launcher for '{item.Title}'.")
+                                            Return True
+                                        End Function
+        PaletteLauncherHooks.RegisterCommandRunner(_paletteLauncherCommandRunner)
+    End Sub
+
+    Private Sub DisposeLauncherIntegration()
+        If _launcherPresetsProvider IsNot Nothing Then
+            If Object.ReferenceEquals(ProjectWorkspaceHooks.CustomScriptPresetsProvider, _launcherPresetsProvider) Then
+                ProjectWorkspaceHooks.RegisterCustomScriptPresetsProvider(Nothing)
+            End If
+            _launcherPresetsProvider = Nothing
+        End If
+        If _paletteLauncherCommandsProvider IsNot Nothing Then
+            PaletteLauncherHooks.UnregisterCommandsProvider(_paletteLauncherCommandsProvider)
+            _paletteLauncherCommandsProvider = Nothing
+        End If
+        If _paletteLauncherCommandRunner IsNot Nothing Then
+            PaletteLauncherHooks.UnregisterCommandRunner(_paletteLauncherCommandRunner)
+            _paletteLauncherCommandRunner = Nothing
+        End If
+        LauncherResourceCoordinator.DefaultInstance.CleanupAllManualTokens()
+    End Sub
+
+    Friend Function OpenBuildLauncher(Optional repoKey As String = "") As FormBuildLauncher
+        Dim cleanKey = If(repoKey, "").Trim()
+        Return _windowManager.OpenOrFocus(Of FormBuildLauncher)(
+            FormBuildLauncher.WindowKind,
+            cleanKey,
+            factory:=Function(inst As String) New FormBuildLauncher(inst),
+            onCreated:=Sub(f As FormBuildLauncher) LogConsole($"Opened Build & Run Launcher{If(cleanKey.Length > 0, $" for '{cleanKey}'", "")}."),
+            onFocused:=Sub(f As FormBuildLauncher)
+                           If cleanKey.Length > 0 Then f.SelectProject(cleanKey)
+                           f.RequestRefresh()
+                       End Sub)
+    End Function
+
+    Private Function RunBuildScriptFromPalette(ownerWin As IWin32Window, item As PaletteItem) As Boolean
+        If item Is Nothing Then Return False
+        If PaletteLauncherHooks.HasCommandRunner AndAlso PaletteLauncherHooks.TryRunCommand(ownerWin, item.Clone()) Then
+            Return True
+        End If
+        OpenBuildLauncher(item.RepoKey)
+        LogConsole($"Opened Build & Run Launcher for '{item.Title}'.")
+        Return True
+    End Function
+
+    Private Function GetOpenPaletteTicketsForProject(repoKey As String) As IReadOnlyList(Of PaletteItem)
+        Dim result As New List(Of PaletteItem)()
+        Dim cleanRepo = If(repoKey, "").Trim()
+        If _paletteIndexService Is Nothing OrElse cleanRepo.Length = 0 Then Return result
+        For Each item In _paletteIndexService.BuildCategory(PaletteCategory.OpenTickets, includeArchived:=False)
+            If item IsNot Nothing AndAlso String.Equals(item.RepoKey, cleanRepo, StringComparison.OrdinalIgnoreCase) Then
+                result.Add(item)
+            End If
+        Next
+        Return result
+    End Function
+
+    Private Function OpenSkillLaunchCardFromPalette(
+        ownerWin As IWin32Window,
+        skill As SkillDescriptor,
+        defaultRepo As String,
+        defaultTicket As String) As SkillLaunchOutcome
+
+        If skill Is Nothing Then Return Nothing
+        If _skillLaunchService Is Nothing Then _skillLaunchService = BuildSkillLaunchService()
+
+        Dim hostOwner As IWin32Window = If(ownerWin, DirectCast(Me, IWin32Window))
+        Using card As New FormSkillLaunchCard(
+            skill,
+            _skillLaunchService,
+            _repos.ToList(),
+            Function(repoKey As String) GetOpenPaletteTicketsForProject(repoKey),
+            defaultRepo,
+            defaultTicket)
+            If card.ShowDialog(hostOwner) = DialogResult.OK Then
+                Dim outcome = card.ResultOutcome
+                If outcome IsNot Nothing AndAlso outcome.Launched Then
+                    LogConsole($"Launched skill '{skill.Title}' via {If(String.IsNullOrWhiteSpace(outcome.HostDisplayName), outcome.HostId, outcome.HostDisplayName)}.")
+                End If
+                Return outcome
+            End If
+        End Using
+        Return Nothing
+    End Function
+
+    Private Sub SaveMainWindowUiState()
+        Dim bounds As Rectangle = If(WindowState = FormWindowState.Normal, Me.Bounds, Me.RestoreBounds)
+        Dim fallback = _savedState
+        Dim notif = If(_notificationService IsNot Nothing, _notificationService.Settings, Nothing)
+        Dim hasBounds = bounds.Width > 0 AndAlso bounds.Height > 0
         Dim state As New UiStateData With {
-            .WindowX = If(WindowState = FormWindowState.Normal, Me.Location.X, Me.RestoreBounds.Location.X),
-            .WindowY = If(WindowState = FormWindowState.Normal, Me.Location.Y, Me.RestoreBounds.Location.Y),
-            .WindowWidth = If(WindowState = FormWindowState.Normal, Me.Width, Me.RestoreBounds.Width),
-            .WindowHeight = If(WindowState = FormWindowState.Normal, Me.Height, Me.RestoreBounds.Height),
+            .WindowX = If(hasBounds, bounds.Location.X, fallback?.WindowX),
+            .WindowY = If(hasBounds, bounds.Location.Y, fallback?.WindowY),
+            .WindowWidth = If(hasBounds, bounds.Width, fallback?.WindowWidth),
+            .WindowHeight = If(hasBounds, bounds.Height, fallback?.WindowHeight),
             .WindowMaximized = (Me.WindowState = FormWindowState.Maximized),
             .MainSplitterDistance = splitMain.SplitterDistance,
             .MonitorSplitterDistance = splitRightMonitor.SplitterDistance,
             .ConsoleHeight = If(_consoleCollapsed, _consoleExpandedHeight, pnlBottom.Height),
             .ConsoleCollapsed = _consoleCollapsed,
             .AutoRefresh = chkAutoRefresh.Checked,
-            .Theme = ThemeService.Mode.ToString()
+            .KeepDaemonAlive = chkKeepDaemonAlive.Checked,
+            .Theme = ThemeService.Mode.ToString(),
+            .NotificationsEnabled = If(notif IsNot Nothing, notif.NotificationsEnabled, If(fallback IsNot Nothing, fallback.NotificationsEnabled, True)),
+            .MuteNonCritical = If(notif IsNot Nothing, notif.MuteNonCritical, If(fallback IsNot Nothing, fallback.MuteNonCritical, False)),
+            .QuietHoursEnabled = If(notif IsNot Nothing, notif.QuietHoursEnabled, If(fallback IsNot Nothing, fallback.QuietHoursEnabled, False)),
+            .QuietStartHour = If(notif IsNot Nothing, notif.QuietStartHour, If(fallback IsNot Nothing, fallback.QuietStartHour, NotificationService.DefaultQuietStartHour)),
+            .QuietEndHour = If(notif IsNot Nothing, notif.QuietEndHour, If(fallback IsNot Nothing, fallback.QuietEndHour, NotificationService.DefaultQuietEndHour)),
+            .VoiceGlobalHotkeyEnabled = If(fallback IsNot Nothing, fallback.VoiceGlobalHotkeyEnabled, False),
+            .VoiceHotkeySpec = If(fallback IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(fallback.VoiceHotkeySpec), fallback.VoiceHotkeySpec, VoiceHotkeyManager.DefaultHotkeySpec),
+            .GlobalPaletteHotkeyEnabled = _globalPaletteHotkeyEnabled,
+            .GlobalPaletteHotkeySpec = GlobalHotkeyService.NormalizeSpec(_globalPaletteHotkeySpec)
         }
+        _savedState = state
         UiState.Save(state)
+    End Sub
 
-        _windowManager.CloseAll()
+    Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        Dim liveWorkers = _latestWorkers.Where(Function(w) w.Alive).Count()
+        Dim openSecondary = _windowManager.OpenCount
+        Dim monitoringActive = chkAutoRefresh.Checked OrElse IsDaemonConnected()
+
+        If TrayService.ShouldMinimizeToTrayOnClose(e.CloseReason, _explicitExitRequested, liveWorkers, openSecondary, monitoringActive) Then
+            e.Cancel = True
+            SaveMainWindowUiState()
+            HideToTray()
+            Return
+        End If
+
+        If Not _isClosingToExit Then
+            _isClosingToExit = True
+            SaveMainWindowUiState()
+            _windowManager.UnregisterPaletteShortcut()
+            _globalHotkeyService?.Dispose()
+            _globalHotkeyService = Nothing
+            _windowManager.CloseAll()
+            DisposeLauncherIntegration()
+            DisposeVoiceIntegration()
+            DisposeDaemonClient()
+            DisposeNotificationAndTrayServices()
+        End If
 
         MyBase.OnFormClosing(e)
     End Sub
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
-        tmrRefresh.Enabled = False
+        _windowManager.UnregisterPaletteShortcut()
+        _globalHotkeyService?.Dispose()
+        _globalHotkeyService = Nothing
+        DisposeLauncherIntegration()
+        DisposeVoiceIntegration()
+        DisposeDaemonClient()
         RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
+        SessionYieldController.DefaultInstance.DetachRegistry(SessionRegistry.DefaultInstance)
+        ProjectWorkspaceHooks.SelectiveSessionHandler = Nothing
         MyBase.OnFormClosed(e)
+        DisposeNotificationAndTrayServices()
         _repoActionMenu?.Dispose()
         _workerActionMenu?.Dispose()
+        _queueActionMenu?.Dispose()
         DisposeToolbarMenus()
         _boldRepos.Dispose()
         _boldWorkers.Dispose()

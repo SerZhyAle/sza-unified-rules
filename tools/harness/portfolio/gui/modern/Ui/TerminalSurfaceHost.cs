@@ -208,7 +208,7 @@ namespace PQShell.Modern.Ui
             AutomationProperties.SetName(shell, Accessibility.AccessibleName);
             AutomationProperties.SetAutomationId(shell, Accessibility.AutomationId + ".shell");
 
-            var bar = new KitCommandBar(commands, () => new CommandContext());
+            var bar = new KitCommandBar(commands, () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), session!));
             AutomationProperties.SetName(bar, Accessibility.AccessibleName + " commands");
             System.Windows.Controls.DockPanel.SetDock(bar, System.Windows.Controls.Dock.Top);
             shell.Children.Add(bar);

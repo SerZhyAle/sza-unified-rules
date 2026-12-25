@@ -9,6 +9,7 @@ using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Modules;
 using PQShell.Modern.Tables;
+using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Ui.Panels
@@ -41,6 +42,7 @@ namespace PQShell.Modern.Ui.Panels
         private readonly DashboardActionCoordinator _coordinator;
         private readonly CommandLogConsoleHost _consoleHost;
         private readonly PqModuleDescriptor _descriptor;
+        private readonly ITicketWorkbenchOpener? _workbenchOpener;
         private List<PortfolioRepoItem> _lastRepos = new List<PortfolioRepoItem>();
         private string _lastQueueOrder = "rank";
         private PageContent? _tabContent;
@@ -50,12 +52,14 @@ namespace PQShell.Modern.Ui.Panels
             PqModuleDescriptor descriptor,
             PqKitHost host,
             DashboardActionCoordinator coordinator,
-            CommandLogConsoleHost consoleHost)
+            CommandLogConsoleHost consoleHost,
+            ITicketWorkbenchOpener? workbenchOpener = null)
         {
             _descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
             _consoleHost = consoleHost ?? throw new ArgumentNullException(nameof(consoleHost));
+            _workbenchOpener = workbenchOpener;
         }
 
         public string Id => _descriptor.Id;
@@ -95,7 +99,7 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        private PageContent BuildPage(string contextKey)
+        internal (PqDataTableHost<QueueDisplayRow> Host, ListSpec<QueueDisplayRow> Spec) BuildQueueTable(string contextKey)
         {
             PqTableColumnMeta[] meta = PqDashboardColumns.GetQueueColumns();
             var byId = meta.ToDictionary(m => m.Id, StringComparer.Ordinal);
@@ -144,7 +148,24 @@ namespace PQShell.Modern.Ui.Panels
                 q => q.Key,
                 defaultSortColumn: "pos");
 
-            var commands = new[]
+            var commands = BuildQueueCommands();
+
+            ListSpec<QueueDisplayRow> spec = table.BuildListSpec(
+                LoadRowsAsync,
+                commands: commands,
+                emptyText: "Queue is empty",
+                emptyDetail: "No active or held rows found in PORTFOLIO_QUEUE.md.",
+                filterText: q => $"{q.Target} {q.Status} {q.Title} {q.Cue.Text}",
+                rowTone: q => DashboardUiHelpers.ToUiTone(q.Cue.Tone),
+                details: BuildRowDetails,
+                defaultCommand: "queue.open-spec");
+
+            return (table, spec);
+        }
+
+        private KitCommand[] BuildQueueCommands()
+        {
+            return new[]
             {
                 new KitCommand("queue.pin-top", "Pin Top", async ctx =>
                 {
@@ -248,8 +269,19 @@ namespace PQShell.Modern.Ui.Panels
                     "queue.open-spec",
                     _coordinator,
                     _coordinator.Console,
+                    row => (row.Repo, row.TicketId ?? string.Empty),
+                    _workbenchOpener),
+                DashboardUiHelpers.CreateOpenExternalEditorCommand<QueueDisplayRow>(
+                    "queue.open-external",
+                    _coordinator,
+                    _coordinator.Console,
                     row => (row.Repo, row.TicketId ?? string.Empty))
             };
+        }
+
+        private PageContent BuildPage(string contextKey)
+        {
+            (_, ListSpec<QueueDisplayRow> queueSpec) = BuildQueueTable(contextKey);
 
             SettingGroup steerGroup = new SettingGroup("queue.steer", "Single-click steering")
             {
@@ -295,17 +327,13 @@ namespace PQShell.Modern.Ui.Panels
                 }
             };
 
-            return table.BuildListPage(
-                LoadRowsAsync,
-                commands: commands,
-                emptyText: "Queue is empty",
-                emptyDetail: "No active or held rows found in PORTFOLIO_QUEUE.md.",
-                filterText: q => $"{q.Target} {q.Status} {q.Title} {q.Cue.Text}",
-                rowTone: q => DashboardUiHelpers.ToUiTone(q.Cue.Tone),
-                details: BuildRowDetails,
-                defaultCommand: "queue.open-spec",
-                above: new[] { steerGroup },
-                shared: new[] { _consoleHost.BuildCollapsibleGroup() });
+            return new ListPage
+            {
+                List = queueSpec,
+                ToolsInHeader = true,
+                Above = new[] { steerGroup },
+                Shared = new[] { _consoleHost.BuildCollapsibleGroup() }
+            };
         }
 
         private async Task<IReadOnlyList<QueueDisplayRow>> LoadRowsAsync(CancellationToken ct)
@@ -374,30 +402,49 @@ namespace PQShell.Modern.Ui.Panels
                         },
                         new ActionSetting("queue.detail.actions", "Quick steering")
                         {
-                            Commands = new[]
-                            {
-                                new KitCommand("queue.detail.pin", "Pin Top", async ctx =>
-                                {
-                                    await _coordinator.SteerPinTopAsync(item.Target, _lastRepos, _lastQueueOrder).ConfigureAwait(false);
-                                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                                }) { Glyph = "action.pin", CanRun = _ => !string.IsNullOrEmpty(item.TicketId) },
-                                new KitCommand("queue.detail.hold", item.Row.IsHeld ? "Release" : "Hold", async ctx =>
-                                {
-                                    if (item.Row.IsHeld)
-                                    {
-                                        await _coordinator.SteerReleaseAsync(item.Target, _lastRepos).ConfigureAwait(false);
-                                    }
-                                    else
-                                    {
-                                        await _coordinator.SteerHoldAsync(item.Target, _lastRepos).ConfigureAwait(false);
-                                    }
-                                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                                }) { Glyph = item.Row.IsHeld ? "action.release" : "action.hold" }
-                            }
+                            Commands = BuildQueueDetailCommands(item)
                         }
                     }
                 }
             };
+        }
+
+        private KitCommand[] BuildQueueDetailCommands(QueueDisplayRow item)
+        {
+            var commands = new List<KitCommand>();
+            if (!string.IsNullOrEmpty(item.TicketId) && _workbenchOpener != null)
+            {
+                commands.Add(new KitCommand("queue.detail.open", "Open ticket", _ =>
+                {
+                    string? path = _coordinator.DataService.FindTicketSpecPath(item.Repo, item.TicketId);
+                    if (!_workbenchOpener.OpenTicket(item.Repo, item.TicketId, path))
+                    {
+                        _coordinator.Console.Append($"Could not open {item.Repo}:{item.TicketId} in Ticket Workbench.", CommandLogTone.Warning);
+                    }
+                    return Task.CompletedTask;
+                }) { Glyph = "pq.workbench" });
+            }
+
+            commands.Add(new KitCommand("queue.detail.pin", "Pin Top", async ctx =>
+            {
+                await _coordinator.SteerPinTopAsync(item.Target, _lastRepos, _lastQueueOrder).ConfigureAwait(false);
+                await ctx.Session.RefreshAsync().ConfigureAwait(false);
+            }) { Glyph = "action.pin", CanRun = _ => !string.IsNullOrEmpty(item.TicketId) });
+
+            commands.Add(new KitCommand("queue.detail.hold", item.Row.IsHeld ? "Release" : "Hold", async ctx =>
+            {
+                if (item.Row.IsHeld)
+                {
+                    await _coordinator.SteerReleaseAsync(item.Target, _lastRepos).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _coordinator.SteerHoldAsync(item.Target, _lastRepos).ConfigureAwait(false);
+                }
+                await ctx.Session.RefreshAsync().ConfigureAwait(false);
+            }) { Glyph = item.Row.IsHeld ? "action.release" : "action.hold" });
+
+            return commands.ToArray();
         }
 
         private string ResolveCommandTarget(CommandContext ctx)

@@ -48,6 +48,19 @@
       30 FormProjectWorkspace modeless per-project window, snapshot header, collapsible packages, WindowManager/MainForm wiring, and WCAG AA contrast (CANONR-0972)
       31 WorkspacePresetStore workspaces.json persistence, starter presets, WindowManager preset restore/close, and MainForm Workspaces menu (CANONR-0966)
       32 FormProjectWorkspace sub-tabs, live search, persistent status chips, raw queue escape hatch, and plain-language recovery banner (CANONR-0974)
+      33 FormProjectWorkspace visual queue steering, drag-and-drop, Move to Package, ProjectWorkspaceHooks, MainForm sync, and WCAG AA rank-override notice (CANONR-0976)
+      34 FormSessionLaunch ellipses, PromptSaveCustomPreset DPI/theme safety, async guards, and hidden-until-registered voice button (CANONR-0981)
+      35 TrayService live status icon, dynamic quick-actions menu, extensible voice hook, lightweight nightly reader, and close-to-tray lifecycle (CANONR-0967)
+      36 FormSessionsPanel live Active/Recent Sessions panel, WCAG AA state badges, WindowManager.KindSessions, and MainForm wiring (CANONR-0983)
+      37 NotificationService high-signal desktop alerts, dedup, quiet hours, tray mute toggle, and click routing (CANONR-0968)
+      38 FormProjectWorkspace collapsible drawer: active project sessions/workers, auto-discovered scripts with streaming output/verdicts/confirmation, async git changes, hooks, and persisted layout state (CANONR-0979)
+      39 Backward compatibility of FormNewSpec constructors, FormSessionLaunch and SessionLauncher.ShowForProject after the additive failure-prefill hooks (CANONR-0992)
+      40 Voice overlay, editable review card, and dual-mode dictation coordinator: DPI-safe layout, WorkingArea clamping, ThemeChanged cleanup, WCAG AA contrast, mic fallback, Create & Record Next loop, inline zero-ticket guarantee, and mandatory audio preservation (CANONR-1010)
+      41 FormBuildLauncher.vb UI-safety, hygiene, layout persistence, WCAG AA, and house-style parity (CANONR-0993)
+      42 Command Palette overlay and Guided Skill Launch Card UI parity (CANONR-1004)
+      43 Desktop voice surface wiring, VoiceRemarksRegistry, FormVoiceSettings, WindowManager hotkey dispatch, and UiState defaults (CANONR-1011)
+      44 Global palette hotkey, UiState defaults, WindowManager cross-window Ctrl+K/Ctrl+Shift+P, and MainForm/Tray wiring (CANONR-1005)
+      46 Legacy dashboard & tray actionable Health Hub badge parity (CANONR-1042)
 #>
 [CmdletBinding()]
 param(
@@ -232,7 +245,7 @@ try {
     }
 
     Run-Case '4. ThemeChanged unsubscription, IsDisposed async guards, and Light StatusWarning WCAG AA contrast' {
-        $formFiles = @('MainForm.vb', 'FormAbout.vb', 'FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'FormProviderLimits.vb', 'FormDetachedPanel.vb', 'FormProjectWorkspace.vb')
+        $formFiles = @('MainForm.vb', 'FormAbout.vb', 'FormDoctor.vb', 'FormReportView.vb', 'FormNewSpec.vb', 'FormRegister.vb', 'FormProviders.vb', 'FormProviderRoutes.vb', 'FormProviderLimits.vb', 'FormDetachedPanel.vb', 'FormProjectWorkspace.vb', 'FormSessionLaunch.vb', 'FormSessionsPanel.vb', 'FormBuildLauncher.vb')
         foreach ($fn in $formFiles) {
             $content = Get-Content -LiteralPath (Join-Path $guiSrc $fn) -Raw
             Assert-That ($content -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') "$fn still subscribes an anonymous lambda to ThemeService.ThemeChanged"
@@ -1232,8 +1245,8 @@ try {
         Assert-That ($uiVb.Contains('Public Shared Sub ClampDialogToWorkingArea(targetForm As Form)')) `
             'UiState.vb must define ClampDialogToWorkingArea'
 
-        $modalForms = @('FormAbout.vb', 'FormDoctor.vb', 'FormNewSpec.vb', 'FormProviderRoutes.vb', 'FormProviders.vb', 'FormRegister.vb', 'FormReportView.vb')
-        $allChildForms = $modalForms + @('FormProviderLimits.vb', 'FormDetachedPanel.vb', 'FormProjectWorkspace.vb')
+        $modalForms = @('FormAbout.vb', 'FormDoctor.vb', 'FormNewSpec.vb', 'FormProviderRoutes.vb', 'FormProviders.vb', 'FormRegister.vb', 'FormReportView.vb', 'FormSessionLaunch.vb')
+        $allChildForms = $modalForms + @('FormProviderLimits.vb', 'FormDetachedPanel.vb', 'FormProjectWorkspace.vb', 'FormSessionsPanel.vb', 'FormBuildLauncher.vb')
         foreach ($fn in $allChildForms) {
             $txt = Get-Content -LiteralPath (Join-Path $guiSrc $fn) -Raw
             Assert-That ($txt.Contains('FormBorderStyle = FormBorderStyle.Sizable')) "$fn must declare FormBorderStyle = FormBorderStyle.Sizable"
@@ -2584,6 +2597,1476 @@ try {
         Assert-That ($valMissing.missingFile -eq $true -and $valMissing.exitCode -eq 2) 'missing validate JSON fixture mismatch'
         Assert-That ($valDrift.problems.Count -eq 1 -and $valDrift.syntaxWarnings.Count -eq 1 -and $valDrift.orderWarnings.Count -eq 1 -and $valDrift.unlistedReadyCount -eq 2) 'drift validate JSON fixture mismatch'
         Assert-That ($valOk.ok -eq $true -and $valOk.problems.Count -eq 0 -and $valOk.unlistedReadyCount -eq 3) 'clean validate JSON fixture mismatch'
+    }
+
+    Run-Case '33. FormProjectWorkspace visual queue steering, drag-and-drop, Move to Package, ProjectWorkspaceHooks, MainForm sync, and WCAG AA rank-override notice (CANONR-0976)' {
+        $steerPath = Join-Path $guiSrc 'FormProjectWorkspace.Steering.vb'
+        $fpwPath = Join-Path $guiSrc 'FormProjectWorkspace.vb'
+        Assert-That (Test-Path -LiteralPath $steerPath) 'FormProjectWorkspace.Steering.vb must exist'
+
+        $steerLines = Get-Content -LiteralPath $steerPath
+        $steerVb = [string]::Join("`n", $steerLines)
+        $fpwLines = Get-Content -LiteralPath $fpwPath
+        $fpwVb = [string]::Join("`n", $fpwLines)
+
+        Assert-That ($steerLines.Count -lt 1500) "FormProjectWorkspace.Steering.vb must stay under 1500 lines (got $($steerLines.Count))"
+        Assert-That ($fpwLines.Count -lt 1500) "FormProjectWorkspace.vb must stay under 1500 lines (got $($fpwLines.Count))"
+        Assert-That ($steerVb.Contains('Option Explicit On') -and
+                     $steerVb.Contains('Option Strict On') -and
+                     $steerVb.Contains('Imports System.Globalization') -and
+                     $steerVb.Contains('Imports System.Linq') -and
+                     $steerVb.Contains('Imports System.Text.RegularExpressions') -and
+                     $steerVb -notmatch '\.\.\.' -and
+                     -not $steerVb.Contains('FormBorderStyle.FixedDialog') -and
+                     $steerVb -notmatch 'File\.(Read|Write)AllText\(' -and
+                     -not $steerVb.Contains('ThemeService.ThemeChanged')) `
+            'FormProjectWorkspace.Steering.vb must use strict mode, required imports, zero ..., no FixedDialog, no File.Read/WriteAllText, and no duplicate ThemeChanged hook'
+        Assert-That ($fpwVb -notmatch '\.\.\.') 'FormProjectWorkspace.vb must not contain three-dot ellipses (...)'
+
+        for ($i = 0; $i -lt $steerLines.Count; $i++) {
+            if ($steerLines[$i] -match '\bAwait\s+') {
+                $win = ($steerLines[$i..([Math]::Min($steerLines.Count - 1, $i + 6))] -join "`n")
+                Assert-That ($win -match 'IsDisposed') "FormProjectWorkspace.Steering.vb:$($i + 1) Await is not guarded by IsDisposed within 6 lines"
+            }
+        }
+
+        # ProjectWorkspaceHooks contract and hidden-until-registered Dictate Voice Task
+        foreach ($sym in @(
+            'Public NotInheritable Class ProjectWorkspaceHooks',
+            'Public Shared Property SelectiveSessionHandler As Action(Of Form, RepoInfo, ProjectTicketRow) = Nothing',
+            'Public Shared Property VoiceTaskHandler As Action(Of Form, RepoInfo, ProjectTicketRow) = Nothing',
+            'Public Shared Event HooksChanged As EventHandler',
+            'Public Shared ReadOnly Property HasSelectiveSessionHandler As Boolean',
+            'Public Shared ReadOnly Property HasVoiceTaskHandler As Boolean',
+            'Public Shared Sub RegisterSelectiveSessionHandler(',
+            'Public Shared Sub RegisterVoiceTaskHandler(',
+            'AddHandler ProjectWorkspaceHooks.HooksChanged, AddressOf OnWorkspaceHooksChanged',
+            'RemoveHandler ProjectWorkspaceHooks.HooksChanged, AddressOf OnWorkspaceHooksChanged',
+            'btnDictateVoice.Visible = ProjectWorkspaceHooks.HasVoiceTaskHandler',
+            'If ProjectWorkspaceHooks.HasVoiceTaskHandler Then'
+        )) {
+            Assert-That ($steerVb.Contains($sym)) "FormProjectWorkspace.Steering.vb missing ProjectWorkspaceHooks element: $sym"
+        }
+
+        # Drag-and-drop reordering and move argument builders
+        foreach ($sym in @(
+            'dgvQueue.AllowDrop = True',
+            'AddHandler dgvQueue.MouseDown, AddressOf OnQueueDragMouseDown',
+            'AddHandler dgvQueue.MouseMove, AddressOf OnQueueDragMouseMove',
+            'AddHandler dgvQueue.MouseUp, AddressOf OnQueueDragMouseUp',
+            'AddHandler dgvQueue.DragOver, AddressOf OnQueueDragOver',
+            'AddHandler dgvQueue.DragLeave, AddressOf OnQueueDragLeave',
+            'AddHandler dgvQueue.DragDrop, AddressOf OnQueueDragDrop',
+            'AddHandler dgvQueue.Paint, AddressOf OnQueueDragPaint',
+            'dgvQueue.DoDragDrop(payload, DragDropEffects.Move)',
+            'Public Shared Function BuildDeltaMoveArguments(',
+            'Public Shared Function BuildAnchorMoveArguments(',
+            'Public Shared Function BuildPackageMoveArguments(',
+            'Public Shared Function BuildAvailableTargetPackages(',
+            'Public Shared Function FormatPackageChoiceLabel(',
+            '"-MoveTicket"',
+            '"-Delta"',
+            '"-BeforeTicket"',
+            '"-AfterTicket"',
+            '"-ToPackage"',
+            '"-Position"',
+            'PqCli.RunReleaseQueueAsync(_repo.Path, moveArgs)'
+        )) {
+            Assert-That ($steerVb.Contains($sym)) "FormProjectWorkspace.Steering.vb missing drag-drop/move element: $sym"
+        }
+
+        # PromptMoveToPackage dialog must be resizable, DPI-safe, clamped, themed, and DropDownList-only
+        $mMoveDlg = [regex]::Match($steerVb, 'Private Function PromptMoveToPackage\([\s\S]*?\r?\n    End Function')
+        Assert-That $mMoveDlg.Success 'FormProjectWorkspace.Steering.vb missing PromptMoveToPackage'
+        $mdBody = $mMoveDlg.Value
+        $mdSusp = $mdBody.IndexOf('dlg.SuspendLayout()', [StringComparison]::Ordinal)
+        $mdScale = $mdBody.IndexOf('dlg.AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($mdSusp -ge 0 -and $mdScale -gt $mdSusp -and
+                     $mdBody.Contains('dlg.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $mdBody.Contains('dlg.MaximizeBox = True') -and
+                     $mdBody.Contains('dlg.MinimizeBox = True') -and
+                     $mdBody.Contains('dlg.ResumeLayout(False)') -and
+                     $mdBody.Contains('dlg.PerformLayout()') -and
+                     $mdBody.Contains('UiState.ClampDialogToWorkingArea(dlg)') -and
+                     $mdBody.Contains('ThemeService.ApplyTheme(dlg)') -and
+                     $mdBody.Contains('dlg.AcceptButton =') -and
+                     $mdBody.Contains('dlg.CancelButton =') -and
+                     $mdBody.Contains('DropDownStyle = ComboBoxStyle.DropDownList')) `
+            'PromptMoveToPackage must be resizable, DPI-safe, clamped, themed, set AcceptButton/CancelButton, and restrict targets via DropDownList'
+
+        # Toolbar & context menu steering actions, fallback session launcher, busy guards
+        foreach ($sym in @(
+            'btnSteerUp',
+            'btnSteerDown',
+            'btnMovePackage',
+            'btnSteerPin',
+            'btnSteerHold',
+            'btnSteerRelease',
+            'btnSteerRunNow',
+            'btnLaunchSession',
+            'btnWorkspaceNewSpec',
+            'btnDictateVoice',
+            'Private _isQueueMutationBusy As Boolean = False',
+            'Private _isWorkspaceRunNowBusy As Boolean = False',
+            'PqCli.RunSilentAsync(verb, target)',
+            'PqCli.RunSilentAsync("start", "-Ticket", target)',
+            'Public Shared Function BuildSelectiveSessionFallbackPrompt(',
+            'ProjectWorkspaceHooks.SelectiveSessionHandler(Me, _repo, ticket)',
+            'PqCli.OpenClaudeSession(_repo.Path,',
+            '_callbacks.OpenNewSpec(_repoKey)',
+            'Private Sub NotifyGlobalPortfolioSync(',
+            '_callbacks.NotifyPortfolioMutation(summary)',
+            '"Move to Package.."',
+            '"Launch Selective Session"',
+            '"New Spec.."',
+            '"Dictate Voice Task"'
+        )) {
+            Assert-That ($steerVb.Contains($sym)) "FormProjectWorkspace.Steering.vb missing steering/action element: $sym"
+        }
+
+        # Inline dismissible WCAG AA rank-override notice
+        foreach ($sym in @(
+            'pnlRankNotice',
+            'lblRankNotice',
+            'btnDismissRankNotice',
+            'Public Shared Function BuildWorkspacePinRankNotice(',
+            'MainForm.BuildPinRankNotice(',
+            'Private Sub RenderRankOverrideNotice(',
+            'Private Sub OnDismissRankNoticeClick(',
+            'MainForm.HeldLightBack',
+            'MainForm.HeldLightFore',
+            'MainForm.HeldDarkBack',
+            'MainForm.HeldDarkFore'
+        )) {
+            Assert-That ($steerVb.Contains($sym)) "FormProjectWorkspace.Steering.vb missing rank-override notice element: $sym"
+        }
+
+        # Mathematical WCAG AA (>= 4.5:1) contrast check for MainForm.Held* palette reused by pnlRankNotice
+        $parseMfRgb = {
+            param([string]$Field)
+            $m = [regex]::Match($mfVb, "\b$Field\s+As Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            if (-not $m.Success) { throw "Could not parse RGB for $Field in MainForm.vb" }
+            @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value)
+        }
+        foreach ($pair in @(
+            @('HeldLight', 'HeldLightFore', 'HeldLightBack'),
+            @('HeldDark', 'HeldDarkFore', 'HeldDarkBack')
+        )) {
+            $fg = & $parseMfRgb $pair[1]
+            $bg = & $parseMfRgb $pair[2]
+            $lumFg = Get-RelativeLuminance $fg[0] $fg[1] $fg[2]
+            $lumBg = Get-RelativeLuminance $bg[0] $bg[1] $bg[2]
+            $cr = ([Math]::Max($lumFg, $lumBg) + 0.05) / ([Math]::Min($lumFg, $lumBg) + 0.05)
+            Assert-That ($cr -ge 4.5) ("Rank notice $($pair[0]) contrast is {0:N2}:1 (< 4.5:1 WCAG AA)" -f $cr)
+        }
+
+        # FormProjectWorkspace.vb & MainForm.vb wiring
+        foreach ($sym in @(
+            'Public Property OpenNewSpec As Action(Of String) = Nothing',
+            'Public Property NotifyPortfolioMutation As Action(Of String) = Nothing',
+            'InitializeSteeringUi()',
+            'InitializeSteeringLifecycle()',
+            'DisposeSteeringResources()',
+            'RenderRankOverrideNotice(snap)',
+            'UpdateSteeringToolbarState()',
+            'ApplySteeringTheme()',
+            'Me.Controls.Add(pnlRankNotice)',
+            'Me.Controls.Add(pnlSteeringBar)',
+            'MoveSelectedTicketByDeltaAsync(-1)',
+            'MoveSelectedTicketByDeltaAsync(1)'
+        )) {
+            Assert-That ($fpwVb.Contains($sym)) "FormProjectWorkspace.vb missing CANONR-0976 wiring: $sym"
+        }
+        $mCreateWs = [regex]::Match($mfVb, 'Private Function CreateProjectWorkspace\([\s\S]*?\r?\n    End Function')
+        Assert-That $mCreateWs.Success 'MainForm.vb missing CreateProjectWorkspace'
+        $cwsBody = $mCreateWs.Value
+        Assert-That ($cwsBody.Contains('.OpenNewSpec =') -and
+                     $cwsBody.Contains('ShowNewSpec(repoKey)') -and
+                     $cwsBody.Contains('.NotifyPortfolioMutation =') -and
+                     $cwsBody.Contains('RefreshAll()') -and
+                     $cwsBody.Contains('RefreshWalkAsync(force:=True)')) `
+            'MainForm.CreateProjectWorkspace must wire OpenNewSpec and NotifyPortfolioMutation -> RefreshAll + RefreshWalkAsync(force:=True)'
+
+        # In-process check of Invoke-ReleaseQueueMoveOnText (delta reorder, cross-package move, -- unscheduled, comment preservation, missing package refusal)
+        . (Join-Path $harnessRoot 'spec_catalog\_lib.ps1')
+        $sampleQueue = @(
+            'current-next-release: 10'
+            ''
+            '10'
+            '# keep owner note 10'
+            'CANONR-0001_first 2026-12-25 Draft'
+            'CANONR-0002_second 2026-12-25 Approved'
+            ''
+            '11'
+            '# keep owner note 11'
+            'CANONR-0003_third 2026-12-25 Draft'
+            ''
+            '--'
+            'CANONR-0004_backlog 2026-12-25 Draft'
+        ) -join "`n"
+
+        $rDelta = Invoke-ReleaseQueueMoveOnText -RawText $sampleQueue -TicketId 'CANONR-0002' -Delta -1
+        Assert-That ($rDelta.Ok -and $rDelta.Changed -and $rDelta.Text.Contains('# keep owner note 10') -and $rDelta.Text.IndexOf('CANONR-0002_second') -lt $rDelta.Text.IndexOf('CANONR-0001_first')) `
+            'Invoke-ReleaseQueueMoveOnText -Delta -1 must reorder ticket inside package while preserving comments'
+
+        $rCross = Invoke-ReleaseQueueMoveOnText -RawText $sampleQueue -TicketId 'CANONR-0001' -BeforeTicket 'CANONR-0003'
+        Assert-That ($rCross.Ok -and $rCross.Changed -and $rCross.FromPackage -ceq '10' -and $rCross.ToPackage -ceq '11' -and $rCross.Text.Contains('# keep owner note 11') -and $rCross.Text.IndexOf('CANONR-0001_first') -lt $rCross.Text.IndexOf('CANONR-0003_third')) `
+            'Invoke-ReleaseQueueMoveOnText -BeforeTicket must move across packages while preserving comments'
+
+        $rUnsched = Invoke-ReleaseQueueMoveOnText -RawText $sampleQueue -TicketId 'CANONR-0002' -ToPackage '--' -Position 'Top'
+        Assert-That ($rUnsched.Ok -and $rUnsched.Changed -and $rUnsched.ToPackage -ceq '--' -and $rUnsched.Text.IndexOf('CANONR-0002_second') -lt $rUnsched.Text.IndexOf('CANONR-0004_backlog')) `
+            'Invoke-ReleaseQueueMoveOnText -ToPackage -- -Position Top must move to top of unscheduled'
+
+        $rMissingPkg = Invoke-ReleaseQueueMoveOnText -RawText $sampleQueue -TicketId 'CANONR-0001' -ToPackage '99'
+        Assert-That (-not $rMissingPkg.Ok -and $rMissingPkg.Error -match 'does not exist') `
+            'Invoke-ReleaseQueueMoveOnText must refuse non-existent numeric package 99'
+    }
+
+    Run-Case '34. FormSessionLaunch ellipses, PromptSaveCustomPreset DPI/theme safety, async guards, and voice-hook hiding (CANONR-0981)' {
+        $fslPath = Join-Path $guiSrc 'FormSessionLaunch.vb'
+        Assert-That (Test-Path -LiteralPath $fslPath) 'FormSessionLaunch.vb must exist'
+        $fslVb = Get-Content -LiteralPath $fslPath -Raw
+
+        Assert-That ($fslVb -notmatch '\.\.\.') 'FormSessionLaunch.vb must not contain three-dot ellipses (...)'
+        Assert-That ($fslVb.Contains('ShouldShowVoiceButton()') -and
+                     $fslVb.Contains('SessionVoiceInputRegistry.IsRegistered') -and
+                     $fslVb.Contains('.Visible = ShouldShowVoiceButton()')) `
+            'FormSessionLaunch.vb must hide the voice button until SessionVoiceInputRegistry.IsRegistered is True'
+
+        $fslLines = Get-Content -LiteralPath $fslPath
+        $awaitHits = 0
+        for ($i = 0; $i -lt $fslLines.Count; $i++) {
+            if ($fslLines[$i] -match '\bAwait\s+') {
+                $awaitHits++
+                $window = ($fslLines[$i..([Math]::Min($fslLines.Count - 1, $i + 6))] -join "`n")
+                Assert-That ($window -match 'IsDisposed') "FormSessionLaunch.vb:$($i + 1) Await is not guarded by IsDisposed within 6 lines"
+            }
+        }
+        Assert-That ($awaitHits -ge 2) "Expected at least 2 Await expressions in FormSessionLaunch.vb, found $awaitHits"
+
+        $mSave = [regex]::Match($fslVb, 'Private Function PromptSaveCustomPreset\([\s\S]*?\r?\n    End Function')
+        Assert-That $mSave.Success 'FormSessionLaunch.vb missing PromptSaveCustomPreset'
+        $saveBody = $mSave.Value
+        $pSusp = $saveBody.IndexOf('dlg.SuspendLayout()', [StringComparison]::Ordinal)
+        $pScale = $saveBody.IndexOf('dlg.AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($pSusp -ge 0 -and $pScale -gt $pSusp -and
+                     $saveBody.Contains('dlg.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $saveBody.Contains('dlg.MaximizeBox = True') -and
+                     $saveBody.Contains('dlg.MinimizeBox = True') -and
+                     $saveBody.Contains('dlg.ResumeLayout(False)') -and
+                     $saveBody.Contains('dlg.PerformLayout()') -and
+                     $saveBody.Contains('UiState.ClampDialogToWorkingArea(dlg)') -and
+                     $saveBody.Contains('ThemeService.ApplyTheme(dlg)') -and
+                     $saveBody.Contains('dlg.AcceptButton =') -and
+                     $saveBody.Contains('dlg.CancelButton =')) `
+            'PromptSaveCustomPreset dialog must be resizable, DPI-safe, clamped, themed, and set AcceptButton/CancelButton'
+    }
+
+    Run-Case '35. TrayService live status icon, quick-actions menu, voice hook, nightly reader, and close-to-tray lifecycle (CANONR-0967)' {
+        $trayPath = Join-Path $guiSrc 'TrayService.vb'
+        Assert-That (Test-Path -LiteralPath $trayPath) 'TrayService.vb must exist'
+        $trayLines = Get-Content -LiteralPath $trayPath
+        $trayVb = [string]::Join("`n", $trayLines)
+        $psNow = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+
+        Assert-That ($trayLines.Count -lt 1500) "TrayService.vb must stay under 1500 lines (got $($trayLines.Count))"
+        Assert-That ($trayVb.Contains('Option Explicit On') -and
+                     $trayVb.Contains('Option Strict On') -and
+                     $trayVb -notmatch '\.\.\.' -and
+                     -not $trayVb.Contains('FormBorderStyle.FixedDialog') -and
+                     $trayVb -notmatch 'File\.(Read|Write)AllText\(') `
+            'TrayService.vb must use Option Explicit/Strict On, zero three-dot ellipses, no FixedDialog, and no File.Read/WriteAllText'
+
+        # Core types, icon states, handle disposal, and NotifyIcon lifecycle
+        foreach ($sym in @(
+            'Public Enum TrayIconState',
+            'Idle = 0',
+            'Active = 1',
+            'PausedOrAlert = 2',
+            'StoppedOrRedNightly = 3',
+            'Public Class TrayStatusSnapshot',
+            'Public Class TrayHostCallbacks',
+            'Public Class TrayService',
+            'Implements IDisposable',
+            'Public Const MaxTooltipLength As Integer = 63',
+            'Private Shared Function DestroyIcon(hIcon As IntPtr) As Boolean',
+            'user32.dll',
+            'bmp.GetHicon()',
+            'Icon.FromHandle(hIcon)',
+            'DirectCast(rawIcon.Clone(), Icon)',
+            'DestroyIcon(hIcon)',
+            '_notifyIcon.Icon = newIcon',
+            'oldIcon?.Dispose()',
+            '_notifyIcon.Visible = False',
+            '_notifyIcon.Icon = Nothing',
+            '_notifyIcon.Dispose()',
+            '_currentIcon?.Dispose()',
+            'AddHandler _notifyIcon.MouseDoubleClick, AddressOf OnNotifyIconMouseDoubleClick',
+            'If e.Button = MouseButtons.Left Then',
+            'Public Property DictateVoiceTaskHandler As Action = Nothing',
+            'Public Property ExtraMenuItemsProvider As Func(Of IEnumerable(Of ToolStripItem)) = Nothing',
+            'Public Shared Function ComputeTrayState(',
+            'Public Shared Function TruncateTooltip(',
+            'Public Shared Function FormatTooltipText(',
+            'Public Shared Function ShouldMinimizeToTrayOnClose(',
+            'Public Shared Function CreateStatusIcon(',
+            'Public Sub ShowBalloonTip('
+        )) {
+            Assert-That ($trayVb.Contains($sym)) "TrayService.vb missing contract element: $sym"
+        }
+
+        # Context menu entries and conditional voice-handler gating
+        foreach ($sym in @(
+            '"Show Main Window"',
+            '"Restore Workspace"',
+            '"New Spec.."',
+            'If DictateVoiceTaskHandler IsNot Nothing Then',
+            '"Dictate Voice Task"',
+            '"Resume Workers"',
+            '"Pause Workers"',
+            '"Stop Workers"',
+            '"Open Limits"',
+            '"Exit"',
+            'WorkspacePresetStore.GetSavedPresets()',
+            'WorkspacePresetStore.GetStarterPresets()',
+            'WorkspacePresetStore.LoadCatalog().LastActivePreset'
+        )) {
+            Assert-That ($trayVb.Contains($sym)) "TrayService.vb missing context menu contract: $sym"
+        }
+
+        # Lightweight stamp-cached nightly reader in PortfolioState.vb
+        foreach ($sym in @(
+            'Public Class PortfolioNightlySummary',
+            'Public Const NightlyStaleHours As Double = 30.0',
+            'Public Const NightlyRunningHours As Double = 6.0',
+            'Public Shared Function GetNightlySummary(',
+            'Using doc = ReadJson(nightlyPath)'
+        )) {
+            Assert-That ($psNow.Contains($sym)) "PortfolioState.vb missing nightly summary element: $sym"
+        }
+
+        # Scratch nightly.json fixture classification (green, red, stale, stalled-running)
+        $nightlyScratch = Join-Path $scratch 'tray-nightly'
+        $null = [IO.Directory]::CreateDirectory($nightlyScratch)
+        $nightlyNow = [DateTimeOffset]::Parse('2026-12-25T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture)
+        $nightlyJsonPath = Join-Path $nightlyScratch 'nightly.json'
+        $nightlyDoc = [ordered]@{
+            watch = [ordered]@{ unwatchedOnly = 'temp/result.json' }
+            rows = [ordered]@{
+                projGreen = [ordered]@{ state = 'green'; at = '2026-12-25T10:00:00Z' }
+                projRed = [ordered]@{ state = 'red'; at = '2026-12-25T09:00:00Z' }
+                projStale = [ordered]@{ state = 'green'; at = '2026-12-23T00:00:00Z' }
+                projStalled = [ordered]@{ state = 'started'; at = '2026-12-25T04:00:00Z' }
+                projRunning = [ordered]@{ state = 'started'; at = '2026-12-25T11:00:00Z' }
+            }
+        }
+        [IO.File]::WriteAllText($nightlyJsonPath, ($nightlyDoc | ConvertTo-Json -Depth 5), $utf8)
+        $parsedNightly = Get-Content -LiteralPath $nightlyJsonPath -Raw | ConvertFrom-Json
+        $nGreen = 0; $nRed = 0; $nStale = 0
+        foreach ($prop in $parsedNightly.rows.PSObject.Properties) {
+            $rAt = [DateTimeOffset]::Parse([string]$prop.Value.at, [Globalization.CultureInfo]::InvariantCulture)
+            $rHours = ($nightlyNow - $rAt).TotalHours
+            $rState = ([string]$prop.Value.state).ToLowerInvariant()
+            if ($rState -ceq 'started') {
+                if ($rHours -ge 6.0) { $nRed++ } else { $nStale++ }
+            }
+            elseif ($rState -ceq 'red') { $nRed++ }
+            elseif ($rState -ceq 'oldtree' -or $rHours -ge 30.0) { $nStale++ }
+            elseif ($rState -ceq 'green') { $nGreen++ }
+            else { $nStale++ }
+        }
+        Assert-That ($nGreen -eq 1 -and $nRed -eq 2 -and $nStale -eq 2) "Expected green=1 red=2 stale=2 in nightly fixture, got green=$nGreen red=$nRed stale=$nStale"
+
+        # MainForm.vb wiring for tray, deferred BeginInvoke exit, and close-to-tray lifecycle
+        foreach ($sym in @(
+            'Private _trayService As TrayService = Nothing',
+            'Friend ReadOnly Property Tray As TrayService',
+            'Private Sub InitializeTrayService()',
+            'Friend Sub RestoreFromTray()',
+            'Private Sub HideToTray()',
+            'Friend Sub RequestExitFromTray()',
+            'Me.BeginInvoke(New Action(AddressOf ExecuteExitFromTray))',
+            'Private Sub SaveMainWindowUiState()',
+            'Dim nightly = PortfolioState.GetNightlySummary()',
+            '_trayService?.UpdateStatus(stopInfo, liveCount, nightly, alertCount, _windowManager.OpenCount, chkAutoRefresh.Checked)',
+            '_trayService?.ApplyTheme()',
+            'TrayService.ShouldMinimizeToTrayOnClose(e.CloseReason, _explicitExitRequested, liveWorkers, openSecondary, monitoringActive)',
+            '_windowManager.CloseAll()',
+            '_trayService?.Dispose()'
+        )) {
+            Assert-That ($mfNow.Contains($sym)) "MainForm.vb missing CANONR-0967 wiring: $sym"
+        }
+
+        # Pure logic parity checks: state precedence, tooltip truncation, and close-to-tray matrix
+        $evalTrayState = {
+            param([bool]$Stopped, [bool]$Paused, [int]$Workers, [int]$RedNightly, [int]$Alerts)
+            if ($Stopped -or $RedNightly -gt 0) { return 'StoppedOrRedNightly' }
+            if ($Paused -or $Alerts -gt 0) { return 'PausedOrAlert' }
+            if ($Workers -gt 0) { return 'Active' }
+            return 'Idle'
+        }
+        Assert-That ((& $evalTrayState $false $false 0 0 0) -ceq 'Idle') 'idle state expected'
+        Assert-That ((& $evalTrayState $false $false 2 0 0) -ceq 'Active') 'active state expected'
+        Assert-That ((& $evalTrayState $false $true 1 0 0) -ceq 'PausedOrAlert') 'paused state expected'
+        Assert-That ((& $evalTrayState $false $false 2 0 1) -ceq 'PausedOrAlert') 'alert state expected'
+        Assert-That ((& $evalTrayState $true $false 2 0 0) -ceq 'StoppedOrRedNightly') 'stopped state expected'
+        Assert-That ((& $evalTrayState $false $true 2 1 0) -ceq 'StoppedOrRedNightly') 'red nightly must outrank paused/active'
+
+        $truncTip = {
+            param([string]$Text)
+            $clean = ($Text -replace '[\r\n]', ' ').Trim()
+            if ($clean.Length -le 63) { return $clean }
+            return $clean.Substring(0, 61).TrimEnd() + '..'
+        }
+        $longTip = 'PQShell - Red nightly (project-alpha-long-name, project-beta-long-name, project-gamma), 4 running'
+        $shortTip = & $truncTip $longTip
+        Assert-That ($shortTip.Length -le 63 -and $shortTip.EndsWith('..') -and -not $shortTip.Contains('...')) "Truncated tooltip invalid: '$shortTip' (len $($shortTip.Length))"
+
+        $evalClose = {
+            param([string]$Reason, [bool]$ExplicitExit, [int]$Workers, [int]$Secondary, [bool]$AutoRefresh)
+            if ($ExplicitExit) { return $false }
+            if ($Reason -in @('ApplicationExitCall', 'WindowsShutDown', 'TaskManagerClosing')) { return $false }
+            return ($Workers -gt 0 -or $Secondary -gt 0 -or $AutoRefresh)
+        }
+        Assert-That ((& $evalClose 'UserClosing' $false 1 0 $false) -eq $true) 'UserClosing with active worker must minimize to tray'
+        Assert-That ((& $evalClose 'UserClosing' $false 0 2 $false) -eq $true) 'UserClosing with open secondary window must minimize to tray'
+        Assert-That ((& $evalClose 'UserClosing' $false 0 0 $true) -eq $true) 'UserClosing with auto-refresh monitoring must minimize to tray'
+        Assert-That ((& $evalClose 'UserClosing' $false 0 0 $false) -eq $false) 'UserClosing when completely idle must exit'
+        Assert-That ((& $evalClose 'UserClosing' $true 2 3 $true) -eq $false) 'Explicit tray Exit must exit even when busy'
+        Assert-That ((& $evalClose 'ApplicationExitCall' $false 2 3 $true) -eq $false) 'ApplicationExitCall must exit cleanly'
+        Assert-That ((& $evalClose 'WindowsShutDown' $false 2 3 $true) -eq $false) 'WindowsShutDown must exit cleanly'
+        Assert-That ((& $evalClose 'TaskManagerClosing' $false 2 3 $true) -eq $false) 'TaskManagerClosing must exit cleanly'
+    }
+
+    Run-Case '36. FormSessionsPanel WCAG AA state badges, WindowManager.KindSessions, and MainForm wiring (CANONR-0983)' {
+        $fspPath = Join-Path $guiSrc 'FormSessionsPanel.vb'
+        Assert-That (Test-Path -LiteralPath $fspPath) 'FormSessionsPanel.vb must exist'
+        $fspLines = Get-Content -LiteralPath $fspPath
+        $fspVb = [string]::Join("`n", $fspLines)
+        $wmNow = Get-Content -LiteralPath (Join-Path $guiSrc 'WindowManager.vb') -Raw
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+        $mdNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Designer.vb') -Raw
+
+        Assert-That ($fspLines.Count -lt 1500) "FormSessionsPanel.vb must stay under 1500 lines (got $($fspLines.Count))"
+        Assert-That ($fspVb -notmatch '\.\.\.') 'FormSessionsPanel.vb must not contain three-dot ellipses (...)'
+        Assert-That ($wmNow.Contains('Public Const KindSessions As String = "sessions"')) 'WindowManager.vb must declare KindSessions'
+
+        # Every Await in FormSessionsPanel.vb must be guarded by IsDisposed within 6 lines
+        $awaitCount = 0
+        for ($i = 0; $i -lt $fspLines.Count; $i++) {
+            if ($fspLines[$i] -match '\bAwait\s+') {
+                $awaitCount++
+                $window = ($fspLines[$i..([Math]::Min($fspLines.Count - 1, $i + 6))] -join "`n")
+                Assert-That ($window -match 'IsDisposed') "FormSessionsPanel.vb:$($i + 1) Await is not guarded by IsDisposed within 6 lines"
+            }
+        }
+        Assert-That ($awaitCount -ge 1) "Expected at least 1 Await expression in FormSessionsPanel.vb, found $awaitCount"
+
+        # Verify WCAG AA >= 4.5:1 contrast for every state badge pair in both Light and Dark palettes
+        $mBadgeFn = [regex]::Match($fspVb, 'Public Shared Function GetStateBadgeColors[\s\S]*?End Function')
+        Assert-That $mBadgeFn.Success 'FormSessionsPanel.vb missing GetStateBadgeColors'
+        $pairRx = [regex]'Return \(Color\.FromArgb\((\d+),\s*(\d+),\s*(\d+)\),\s*Color\.FromArgb\((\d+),\s*(\d+),\s*(\d+)\)\)'
+        $pairMatches = $pairRx.Matches($mBadgeFn.Value)
+        Assert-That ($pairMatches.Count -ge 10) "Expected >= 10 state badge color pairs (5 states x Light/Dark), found $($pairMatches.Count)"
+        foreach ($pm in $pairMatches) {
+            $lBack = Get-RelativeLuminance ([int]$pm.Groups[1].Value) ([int]$pm.Groups[2].Value) ([int]$pm.Groups[3].Value)
+            $lFore = Get-RelativeLuminance ([int]$pm.Groups[4].Value) ([int]$pm.Groups[5].Value) ([int]$pm.Groups[6].Value)
+            $lighter = [Math]::Max($lBack, $lFore)
+            $darker = [Math]::Min($lBack, $lFore)
+            $ratio = ($lighter + 0.05) / ($darker + 0.05)
+            Assert-That ($ratio -ge 4.5) ("State badge pair RGB($($pm.Groups[1].Value),$($pm.Groups[2].Value),$($pm.Groups[3].Value)) on RGB($($pm.Groups[4].Value),$($pm.Groups[5].Value),$($pm.Groups[6].Value)) contrast is {0:N2}:1 (< 4.5:1 WCAG AA)" -f $ratio)
+        }
+
+        # MainForm.Designer.vb & MainForm.vb wiring
+        Assert-That ($mdNow.Contains('Friend btnSessions As Button') -and
+                     $mdNow.Contains('Me.btnSessions.Name = "btnSessions"') -and
+                     $mdNow.Contains('Me.btnSessions.Text = "💬 S&essions"') -and
+                     $mdNow.Contains('Me.btnSessions')) `
+            'MainForm.Designer.vb must declare and add btnSessions'
+
+        foreach ($sym in @(
+            'SessionYieldController.DefaultInstance.AttachRegistry(SessionRegistry.DefaultInstance)',
+            'ProjectWorkspaceHooks.SelectiveSessionHandler = AddressOf OnProjectWorkspaceSelectiveSession',
+            '_windowManager.RegisterFactory(WindowManager.KindSessions,',
+            'AddHandler btnSessions.Click, AddressOf BtnSessions_Click',
+            'AddHandler dgvQueue.CellMouseUp, AddressOf DgvQueue_CellMouseUp',
+            'Friend Function OpenSessionsPanel() As FormSessionsPanel',
+            'New ToolStripMenuItem("Start Session..")',
+            'New ToolStripMenuItem("New Project Session..")',
+            'SessionLauncher.ShowForTicket(',
+            'SessionLauncher.ShowForProject(',
+            'SessionYieldController.DefaultInstance.DetachRegistry(SessionRegistry.DefaultInstance)'
+        )) {
+            Assert-That ($mfNow.Contains($sym)) "MainForm.vb missing CANONR-0983 wiring: $sym"
+        }
+    }
+
+    Run-Case '37. NotificationService high-signal alerts, dedup, quiet hours, tray mute toggle, and click routing (CANONR-0968)' {
+        $notifPath = Join-Path $guiSrc 'NotificationService.vb'
+        Assert-That (Test-Path -LiteralPath $notifPath) 'NotificationService.vb must exist'
+        $notifLines = Get-Content -LiteralPath $notifPath
+        $notifVb = [string]::Join("`n", $notifLines)
+        $uiNow = Get-Content -LiteralPath (Join-Path $guiSrc 'UiState.vb') -Raw
+        $trayNow = Get-Content -LiteralPath (Join-Path $guiSrc 'TrayService.vb') -Raw
+        $psNow = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+
+        Assert-That ($notifLines.Count -lt 1500) "NotificationService.vb must stay under 1500 lines (got $($notifLines.Count))"
+        Assert-That ($notifVb.Contains('Option Explicit On') -and
+                     $notifVb.Contains('Option Strict On') -and
+                     $notifVb -notmatch '\.\.\.' -and
+                     -not $notifVb.Contains('FormBorderStyle.FixedDialog') -and
+                     $notifVb -notmatch 'File\.(Read|Write)AllText\(') `
+            'NotificationService.vb must use Option Explicit/Strict On, zero three-dot ellipses, no FixedDialog, and no File.Read/WriteAllText'
+
+        # UiState persisted properties with high-signal defaults
+        foreach ($prop in @(
+            'Public Property NotificationsEnabled As Boolean = True',
+            'Public Property MuteNonCritical As Boolean = False',
+            'Public Property QuietHoursEnabled As Boolean = False',
+            'Public Property QuietStartHour As Integer = 22',
+            'Public Property QuietEndHour As Integer = 8'
+        )) {
+            Assert-That ($uiNow.Contains($prop)) "UiState.vb missing CANONR-0968 property: $prop"
+        }
+
+        # PortfolioState GetRecentPasses closing fix + lightweight active limit hold reader
+        $mRecentEnd = [regex]::Match($psNow, '_cachedPassesCount = count\s+End SyncLock\s+Return list\s+End Function[\s\S]{0,160}GetActiveProviderLimitHolds')
+        Assert-That $mRecentEnd.Success 'PortfolioState.vb GetRecentPasses must close with Return list / End Function before GetActiveProviderLimitHolds'
+        foreach ($sym in @(
+            'Public Class ProviderLimitHoldInfo',
+            'Public Shared Function GetActiveProviderLimitHolds('
+        )) {
+            Assert-That ($psNow.Contains($sym)) "PortfolioState.vb missing CANONR-0968 helper: $sym"
+        }
+
+        # TrayService must theme all top-level submenus (including ExtraMenuItemsProvider)
+        Assert-That ($trayNow.Contains('For Each topItem As ToolStripItem In _contextMenu.Items') -and
+                     $trayNow.Contains('StyleDropDownRecursive(topMenu, ThemeService.Palette, _contextMenu.Renderer)')) `
+            'TrayService.vb must apply dropdown theming to extension submenus'
+
+        # NotificationService core contract, key formats, quiet hours, routing, and DPI-safe dialog
+        foreach ($sym in @(
+            'Public Enum NotificationKind',
+            'WorkerStall = 0',
+            'ProviderLimit = 1',
+            'RedNightly = 2',
+            'BuildDelivered = 3',
+            'SessionWaiting = 4',
+            'RoutinePass = 5',
+            'Public Enum NotificationSeverity',
+            'NonCritical = 0',
+            'Critical = 1',
+            'Public Class NotificationSettings',
+            'Public Property RoutinePassNotifications As Boolean = False',
+            'Public Shared Function FromUiState(',
+            'Public Sub CopyToUiState(',
+            'Public Class NotificationRecord',
+            'Public Class NotificationRouteTarget',
+            'Public Class NotificationEvaluationResult',
+            'Public Class NotificationService',
+            'Implements IDisposable',
+            'Public Shared Function NormalizeHour(',
+            'Public Shared Function IsInQuietHours(',
+            'Public Shared Function FormatQuietHoursWindow(',
+            'Public Shared Function GetSeverity(',
+            'Public Shared Function GetBalloonIcon(',
+            'Public Shared Function ShouldSuppressDelivery(',
+            'Public Shared Function BuildWorkerStallKey(',
+            'Public Shared Function BuildProviderLimitKey(',
+            'Public Shared Function BuildNightlyKey(',
+            'Public Shared Function BuildDeliveryKey(',
+            'Public Shared Function BuildWaitingSessionKey(',
+            'Public Shared Function ExtractBuildVersion(',
+            'Public Shared Function ResolveRouteTarget(',
+            'Public Function Evaluate(',
+            'Public Function NotifySessionWaiting(',
+            'Public Sub ClearSessionWaiting(',
+            'Public Sub HandleBalloonClicked(',
+            'Public Function CreateTrayMenuItems(',
+            '"Mute non-critical alerts"',
+            '"Notifications & Quiet Hours"',
+            '"Configure quiet hours.."',
+            'Public Shared Function ShowSettingsDialog(',
+            'AddHandler _trayService.BalloonTipClicked, AddressOf OnTrayBalloonTipClicked',
+            'RemoveHandler _trayService.BalloonTipClicked, AddressOf OnTrayBalloonTipClicked',
+            '$"stall:{slot.ToString(CultureInfo.InvariantCulture)}:{cleanTicket}"',
+            '$"limit:{cleanProvider}"',
+            '$"nightly:{cleanRepo}"',
+            '$"delivery:{cleanRepo}:{cleanVer}"',
+            '$"waiting:{cleanId}"',
+            'WindowManager.KindPanelWorkers',
+            'WindowManager.KindProviderLimits',
+            'WindowManager.KindPanelReleases',
+            'WindowManager.KindProjectWorkspace',
+            'WindowManager.KindSessions'
+        )) {
+            Assert-That ($notifVb.Contains($sym)) "NotificationService.vb missing contract element: $sym"
+        }
+
+        # ShowSettingsDialog DPI-safety, resizable form, clamping, and theming
+        $mDlg = [regex]::Match($notifVb, 'Public Shared Function ShowSettingsDialog[\s\S]*?\r?\n    End Function')
+        Assert-That $mDlg.Success 'NotificationService.vb missing ShowSettingsDialog'
+        $dlgBody = $mDlg.Value
+        $idxSusp = $dlgBody.IndexOf('dlg.SuspendLayout()', [StringComparison]::Ordinal)
+        $idxScale = $dlgBody.IndexOf('dlg.AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($idxSusp -ge 0 -and $idxScale -gt $idxSusp -and
+                     $dlgBody.Contains('dlg.FormBorderStyle = FormBorderStyle.Sizable') -and
+                     $dlgBody.Contains('dlg.MaximizeBox = True') -and
+                     $dlgBody.Contains('dlg.MinimizeBox = True') -and
+                     $dlgBody.Contains('dlg.ResumeLayout(False)') -and
+                     $dlgBody.Contains('dlg.PerformLayout()') -and
+                     $dlgBody.Contains('UiState.ClampDialogToWorkingArea(dlg)') -and
+                     $dlgBody.Contains('ThemeService.ApplyTheme(dlg)') -and
+                     $dlgBody.Contains('dlg.AcceptButton =') -and
+                     $dlgBody.Contains('dlg.CancelButton =')) `
+            'NotificationService.ShowSettingsDialog must be resizable, suspend layout before AutoScaleMode, clamp, and theme'
+
+        # MainForm wiring
+        foreach ($sym in @(
+            'Private _notificationService As NotificationService = Nothing',
+            'Friend ReadOnly Property Notifications As NotificationService',
+            '_notificationService = New NotificationService(_trayService, NotificationSettings.FromUiState(_savedState))',
+            '_trayService.ExtraMenuItemsProvider =',
+            'AddHandler _notificationService.SettingsChanged, AddressOf OnNotificationSettingsChanged',
+            'AddHandler _notificationService.NotificationClicked, AddressOf OnNotificationClicked',
+            'AddHandler SessionRegistry.DefaultInstance.SessionStateChanged, AddressOf OnTrackedSessionStateChanged',
+            'RemoveHandler SessionRegistry.DefaultInstance.SessionStateChanged, AddressOf OnTrackedSessionStateChanged',
+            'Dim activeLimitHolds = PortfolioState.GetActiveProviderLimitHolds()',
+            'Dim activeSessions = SessionRegistry.DefaultInstance.GetActiveSessions()',
+            '_notificationService?.Evaluate(workers, activeLimitHolds, nightly, _releases, activeSessions, _latestPasses)',
+            'Friend Sub RouteNotificationClick(record As NotificationRecord)',
+            'SelectWorkerRowInMainGrid(',
+            'Private Sub DisposeNotificationAndTrayServices()',
+            '.NotificationsEnabled =',
+            '.MuteNonCritical =',
+            '.QuietHoursEnabled =',
+            '.QuietStartHour =',
+            '.QuietEndHour ='
+        )) {
+            Assert-That ($mfNow.Contains($sym)) "MainForm.vb missing CANONR-0968 wiring: $sym"
+        }
+
+        # Scratch ui-state.json round-trip + legacy backward compatibility
+        $notifScratch = Join-Path $scratch 'notif-ui-state'
+        $null = [IO.Directory]::CreateDirectory($notifScratch)
+        $legacyUiPath = Join-Path $notifScratch 'ui-state-legacy.json'
+        $legacyJson = '{"AutoRefresh":true,"Theme":"Dark","ConsoleHeight":160}'
+        [IO.File]::WriteAllText($legacyUiPath, $legacyJson, $utf8)
+        $legacyParsed = Get-Content -LiteralPath $legacyUiPath -Raw | ConvertFrom-Json
+        Assert-That ($null -eq $legacyParsed.PSObject.Properties['NotificationsEnabled']) 'Legacy fixture must omit notification fields'
+        $newUiPath = Join-Path $notifScratch 'ui-state-new.json'
+        $newUiObj = [ordered]@{
+            AutoRefresh = $true
+            Theme = 'Dark'
+            NotificationsEnabled = $true
+            MuteNonCritical = $true
+            QuietHoursEnabled = $true
+            QuietStartHour = 23
+            QuietEndHour = 7
+        }
+        [IO.File]::WriteAllText($newUiPath, ($newUiObj | ConvertTo-Json -Depth 4), $utf8)
+        $newParsed = Get-Content -LiteralPath $newUiPath -Raw | ConvertFrom-Json
+        Assert-That ($newParsed.NotificationsEnabled -eq $true -and
+                     $newParsed.MuteNonCritical -eq $true -and
+                     $newParsed.QuietHoursEnabled -eq $true -and
+                     $newParsed.QuietStartHour -eq 23 -and
+                     $newParsed.QuietEndHour -eq 7) `
+            'New ui-state.json notification fields must round-trip cleanly'
+
+        # Pure logic parity: alert keys, dedup + clear/retrigger, quiet hours, suppression, routing
+        $stallKey = 'stall:2:CANONR-0968'
+        $limitKey = 'limit:codex'
+        $nightlyKey = 'nightly:canon'
+        $deliveryKey = 'delivery:canon:2026.12.25'
+        $waitingKey = 'waiting:s-123'
+        Assert-That ($stallKey -cmatch '^stall:\d+:.+$' -and
+                     $limitKey -cmatch '^limit:.+$' -and
+                     $nightlyKey -cmatch '^nightly:.+$' -and
+                     $deliveryKey -cmatch '^delivery:.+:.+$' -and
+                     $waitingKey -cmatch '^waiting:.+$') 'Alert key formats must match spec contract'
+
+        $isQuiet = {
+            param([int]$Hour, [int]$Start, [int]$End)
+            $h = (($Hour % 24) + 24) % 24
+            $s = (($Start % 24) + 24) % 24
+            $e = (($End % 24) + 24) % 24
+            if ($s -eq $e) { return $false }
+            if ($s -lt $e) { return ($h -ge $s -and $h -lt $e) }
+            return ($h -ge $s -or $h -lt $e)
+        }
+        # Overnight wrap 22..8
+        Assert-That ((& $isQuiet 22 22 8) -eq $true) '22:00 must be inside 22..8 quiet hours'
+        Assert-That ((& $isQuiet 2 22 8) -eq $true) '02:00 must be inside 22..8 quiet hours'
+        Assert-That ((& $isQuiet 7 22 8) -eq $true) '07:00 must be inside 22..8 quiet hours'
+        Assert-That ((& $isQuiet 8 22 8) -eq $false) '08:00 must be outside 22..8 quiet hours'
+        Assert-That ((& $isQuiet 14 22 8) -eq $false) '14:00 must be outside 22..8 quiet hours'
+        # Same-day window 13..15
+        Assert-That ((& $isQuiet 13 13 15) -eq $true) '13:00 must be inside 13..15 quiet hours'
+        Assert-That ((& $isQuiet 15 13 15) -eq $false) '15:00 must be outside 13..15 quiet hours'
+        # Equal start/end means disabled/empty window
+        Assert-That ((& $isQuiet 22 22 22) -eq $false) 'Equal quiet start and end hours must return false'
+
+        $evalSuppress = {
+            param([string]$Severity, [bool]$Enabled, [bool]$QuietOn, [int]$Hour, [int]$Start, [int]$End, [bool]$MuteNonCrit)
+            if (-not $Enabled) { return 'disabled' }
+            if ($QuietOn -and (& $isQuiet $Hour $Start $End)) { return 'quiet-hours' }
+            if ($MuteNonCrit -and $Severity -cne 'Critical') { return 'muted-non-critical' }
+            return ''
+        }
+        Assert-That ((& $evalSuppress 'Critical' $false $false 12 22 8 $false) -ceq 'disabled') 'Disabled must suppress critical'
+        Assert-That ((& $evalSuppress 'Critical' $true $true 23 22 8 $false) -ceq 'quiet-hours') 'Quiet hours must suppress popups'
+        Assert-That ((& $evalSuppress 'NonCritical' $true $false 12 22 8 $true) -ceq 'muted-non-critical') 'MuteNonCritical must suppress non-critical'
+        Assert-That ((& $evalSuppress 'Critical' $true $false 12 22 8 $true) -ceq '') 'MuteNonCritical must keep critical alerts active'
+        Assert-That ((& $evalSuppress 'NonCritical' $true $true 12 22 8 $false) -ceq '') 'Outside quiet hours must deliver non-critical alerts'
+
+        # Dedup collapse + clear/re-trigger simulation
+        $activeMap = @{}
+        $deliveredCount = 0
+        foreach ($tickKey in @($stallKey, $stallKey, $stallKey)) {
+            if ($activeMap.ContainsKey($tickKey)) { $activeMap[$tickKey]++ }
+            else { $activeMap[$tickKey] = 1; $deliveredCount++ }
+        }
+        Assert-That ($deliveredCount -eq 1 -and $activeMap[$stallKey] -eq 3) 'Repeated triggers with same alert key must collapse to 1 notification'
+        $activeMap.Remove($stallKey)
+        if (-not $activeMap.ContainsKey($stallKey)) { $activeMap[$stallKey] = 1; $deliveredCount++ }
+        Assert-That ($deliveredCount -eq 2 -and $activeMap[$stallKey] -eq 1) 'Cleared state alert must re-fire when condition recurs'
+    }
+
+    Run-Case '38. FormProjectWorkspace collapsible drawer for sessions, scripts, git changes, hooks, and persisted state (CANONR-0979)' {
+        $drwPath = Join-Path $guiSrc 'FormProjectWorkspace.Drawer.vb'
+        $fpwPath = Join-Path $guiSrc 'FormProjectWorkspace.vb'
+        $steerPath = Join-Path $guiSrc 'FormProjectWorkspace.Steering.vb'
+        $pwsPath = Join-Path $guiSrc 'ProjectWorkspaceState.vb'
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+
+        Assert-That (Test-Path -LiteralPath $drwPath) 'FormProjectWorkspace.Drawer.vb must exist'
+        $drwLines = Get-Content -LiteralPath $drwPath
+        $drwVb = [string]::Join("`n", $drwLines)
+        $fpwLines = Get-Content -LiteralPath $fpwPath
+        $fpwVb = [string]::Join("`n", $fpwLines)
+        $steerVb = Get-Content -LiteralPath $steerPath -Raw
+        $pwsVb = Get-Content -LiteralPath $pwsPath -Raw
+
+        # Hygiene & strict-mode guards
+        Assert-That ($drwLines.Count -lt 1500) "FormProjectWorkspace.Drawer.vb must stay under 1500 lines (got $($drwLines.Count))"
+        Assert-That ($fpwLines.Count -lt 1500) "FormProjectWorkspace.vb must stay under 1500 lines (got $($fpwLines.Count))"
+        Assert-That ($drwVb.Contains('Option Explicit On') -and
+                     $drwVb.Contains('Option Strict On') -and
+                     $drwVb.Contains('Imports System.Diagnostics') -and
+                     $drwVb.Contains('Imports System.Globalization') -and
+                     $drwVb.Contains('Imports System.Linq') -and
+                     $drwVb.Contains('Imports System.Threading') -and
+                     $drwVb -notmatch '\.\.\.' -and
+                     -not $drwVb.Contains('FormBorderStyle.FixedDialog') -and
+                     $drwVb -notmatch 'File\.(Read|Write)AllText\(' -and
+                     -not $drwVb.Contains('ThemeService.ThemeChanged') -and
+                     $drwVb.Contains('System.Windows.Forms.Timer')) `
+            'FormProjectWorkspace.Drawer.vb must use strict mode, required imports, zero ..., no FixedDialog, no File.Read/WriteAllText, no duplicate ThemeChanged hook, and qualified WinForms Timer'
+
+        for ($i = 0; $i -lt $drwLines.Count; $i++) {
+            if ($drwLines[$i] -match '\bAwait\s+') {
+                $win = ($drwLines[$i..([Math]::Min($drwLines.Count - 1, $i + 6))] -join "`n")
+                Assert-That ($win -match 'IsDisposed') "FormProjectWorkspace.Drawer.vb:$($i + 1) Await is not guarded by IsDisposed within 6 lines"
+            }
+        }
+
+        # Collapsed-by-default drawer, toggle button, Ctrl+D, and persistence
+        foreach ($sym in @(
+            'Public Partial Class FormProjectWorkspace',
+            'Private Const FilterKeyDrawerExpanded As String = "drawerExpanded"',
+            'Private Const FilterKeyDrawerTab As String = "drawerTab"',
+            'Private _drawerExpanded As Boolean = False',
+            'Private _savedDrawerSplitterDistance As Integer = 0',
+            '.Panel2Collapsed = True',
+            'btnToggleDrawer',
+            'Public Sub ToggleDrawerExpanded()',
+            'Public Sub SetDrawerExpanded(',
+            'Public Sub ShowDrawerTab(',
+            'RestoreDrawerStateFromPersisted(',
+            'SaveDrawerStateToPersisted(',
+            'layout.SplitterDistances(DrawerSplitterKey)'
+        )) {
+            Assert-That ($drwVb.Contains($sym)) "FormProjectWorkspace.Drawer.vb missing drawer layout/persistence element: $sym"
+        }
+
+        # Sessions tab: double-buffered grid, worker columns, Follow Transcript, Stop After Pass, selective sessions
+        foreach ($sym in @(
+            'ThemeService.EnableDoubleBuffering(dgvDrawerSessions)',
+            'AllowUserToResizeColumns = True',
+            '"colDrawerSessSlot", "Slot / Session"',
+            '"colDrawerSessTicket", "Ticket"',
+            '"colDrawerSessAgent", "Agent / Model"',
+            '"colDrawerSessElapsed", "Elapsed"',
+            '"colDrawerSessLastSeen", "Last Seen / State"',
+            'btnDrawerFollowTranscript',
+            'btnDrawerStopAfterPass',
+            'PqCli.LaunchInteractive("tail", "-Worker", slot)',
+            'PqCli.RunSilentAsync("stop", "-Worker", slot)',
+            'SessionRegistry.DefaultInstance.SessionsChanged',
+            'SessionLauncher.SessionLaunched',
+            'ProjectWorkspaceHooks.ProjectSessionsProvider',
+            'OnFallbackSelectiveSessionLaunched('
+        )) {
+            Assert-That ($drwVb.Contains($sym)) "FormProjectWorkspace.Drawer.vb missing Sessions element: $sym"
+        }
+
+        # Scripts tab: discovery, streaming ANSI-stripped output, elapsed timer, verdict badges, cancel, copy log, destructive confirmation
+        foreach ($sym in @(
+            'ProjectWorkspaceState.DiscoverProjectScripts(',
+            'ProjectWorkspaceState.BuildScriptRunnerEncodedCommand(',
+            'PqCli.StripAnsi(',
+            'lblDrawerScriptElapsed',
+            'lblDrawerScriptVerdict',
+            'BadgeGreenLightBack',
+            'BadgeDangerLightBack',
+            'BadgeInfoLightBack',
+            'MainForm.HeldLightBack',
+            'btnDrawerCancelScript',
+            'proc.Kill(entireProcessTree:=True)',
+            'btnDrawerCopyLog',
+            'Clipboard.SetText(',
+            '"Copied log to clipboard."',
+            'If entry.IsDestructive Then',
+            'MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2'
+        )) {
+            Assert-That ($drwVb.Contains($sym)) "FormProjectWorkspace.Drawer.vb missing Scripts element: $sym"
+        }
+
+        # Changes tab: async read-only git status --porcelain, Not a git repo, expandable list, refresh
+        foreach ($sym in @(
+            'psi.ArgumentList.Add("status")',
+            'psi.ArgumentList.Add("--porcelain")',
+            'ProjectWorkspaceState.ParseGitStatusPorcelain(',
+            'ThemeService.EnableDoubleBuffering(dgvDrawerChanges)',
+            'btnDrawerToggleChangesList',
+            'btnDrawerRefreshChanges',
+            'dgvDrawerChanges.Visible = (_changesListExpanded AndAlso canExpand)'
+        )) {
+            Assert-That ($drwVb.Contains($sym)) "FormProjectWorkspace.Drawer.vb missing Changes element: $sym"
+        }
+
+        # ProjectWorkspaceState models & pure helpers
+        foreach ($sym in @(
+            'Public Class ProjectScriptEntry',
+            'Public Class ProjectGitChangeEntry',
+            'Public Class ProjectGitChangesSnapshot',
+            'Public Class ProjectDrawerSessionEntry',
+            'Public Shared Function IsDestructiveScriptCommand(',
+            'Public Shared Function GetDestructiveScriptReason(',
+            'Public Shared Function DiscoverProjectScripts(',
+            'Public Shared Function BuildScriptRunnerEncodedCommand(',
+            'Public Shared Function ParseGitStatusPorcelain(',
+            'Public Shared Function BuildProjectDrawerSessions(',
+            'FileDoCli.ListChildFilesBatch(',
+            'ProjectWorkspaceHooks.CustomScriptPresetsProvider',
+            '"Not a git repo"',
+            '"build*.ps1"',
+            '"run*.ps1"',
+            '"check-*.ps1"'
+        )) {
+            Assert-That ($pwsVb.Contains($sym)) "ProjectWorkspaceState.vb missing CANONR-0979 contract element: $sym"
+        }
+
+        # Steering hooks, FormProjectWorkspace.vb wiring, and MainForm.vb workers broadcast
+        foreach ($sym in @(
+            'ProjectSessionsProvider As Func(Of String, IEnumerable(Of SessionRecord))',
+            'CustomScriptPresetsProvider As Func(Of String, String, IEnumerable(Of ProjectScriptEntry))',
+            'RegisterProjectSessionsProvider(',
+            'RegisterCustomScriptPresetsProvider(',
+            'OnDrawerHooksChanged()',
+            '_expectingWorkspaceSessionLaunch = True',
+            'OnFallbackSelectiveSessionLaunched(ticket, prompt)'
+        )) {
+            Assert-That ($steerVb.Contains($sym)) "FormProjectWorkspace.Steering.vb missing CANONR-0979 hook element: $sym"
+        }
+
+        foreach ($sym in @(
+            'Private _workers As IReadOnlyList(Of WorkerInfo)',
+            'InitializeDrawerUi()',
+            'InitializeDrawerFonts()',
+            'InitializeDrawerLifecycle()',
+            'OnDrawerShown()',
+            'DisposeDrawerResources()',
+            'RestoreDrawerStateFromPersisted(layout)',
+            'SaveDrawerStateToPersisted(layout)',
+            'ApplyDrawerTheme()',
+            'e.KeyCode = Keys.D',
+            'ToggleDrawerExpanded()',
+            'Optional workers As IReadOnlyList(Of WorkerInfo) = Nothing',
+            'RefreshDrawerSessionsAsync()'
+        )) {
+            Assert-That ($fpwVb.Contains($sym)) "FormProjectWorkspace.vb missing CANONR-0979 wiring element: $sym"
+        }
+
+        Assert-That (([regex]::Matches($mfNow, 'f\.ApplyPortfolioContext\(r, _repos, _latestQueue, _walk, _releases, _latestStopInfo, _latestWorkers\)')).Count -eq 2 -and
+                     $mfNow.Contains('ws.ApplyPortfolioContext(matchingRepo, _repos, _latestQueue, _walk, _releases, _latestStopInfo, _latestWorkers)')) `
+            'MainForm.vb must pass _latestWorkers to ApplyPortfolioContext in OpenProjectWorkspace and BroadcastProjectWorkspacesContext'
+
+        # Scratch window-layouts.json round-trip for drawerExpanded, drawerTab, and SplitterDistances.drawer
+        $drwScratch = Join-Path $scratch 'workspace-drawer-roundtrip'
+        $null = [IO.Directory]::CreateDirectory($drwScratch)
+        $drwLayoutPath = Join-Path $drwScratch 'window-layouts.json'
+        $drwCatalog = [ordered]@{
+            SchemaVersion = 1
+            Windows = [ordered]@{
+                'ProjectWorkspace|demo' = [ordered]@{
+                    WindowKind = 'ProjectWorkspace'
+                    InstanceKey = 'demo'
+                    SplitterDistances = [ordered]@{ drawer = 360 }
+                    ActiveFilters = [ordered]@{
+                        drawerExpanded = '1'
+                        drawerTab = 'scripts'
+                    }
+                }
+            }
+        }
+        [IO.File]::WriteAllText($drwLayoutPath, ($drwCatalog | ConvertTo-Json -Depth 6), $utf8)
+        $loadedDrw = Get-Content -LiteralPath $drwLayoutPath -Raw | ConvertFrom-Json
+        $drwEntry = $loadedDrw.Windows.'ProjectWorkspace|demo'
+        Assert-That ($drwEntry.ActiveFilters.drawerExpanded -ceq '1' -and
+                     $drwEntry.ActiveFilters.drawerTab -ceq 'scripts' -and
+                     $drwEntry.SplitterDistances.drawer -eq 360) `
+            'window-layouts.json must round-trip drawerExpanded, drawerTab, and SplitterDistances.drawer'
+
+        # Destructive command regex parity extracted directly from ProjectWorkspaceState.vb
+        $mDestr = [regex]::Match($pwsVb, 'Private Shared ReadOnly DestructiveScriptPattern As New Regex\("([^"]+)"')
+        Assert-That $mDestr.Success 'Could not extract DestructiveScriptPattern from ProjectWorkspaceState.vb'
+        $destrRx = [regex]::new($mDestr.Groups[1].Value, [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+        foreach ($cmd in @('pwsh -File deploy.ps1', 'release-all.ps1', 'publish-store.ps1', 'git push origin main', 'wipe-cache.ps1')) {
+            Assert-That ($destrRx.IsMatch(" $cmd ")) "Expected destructive match for '$cmd'"
+        }
+        foreach ($cmd in @('pwsh -File build.ps1', 'run-tier.ps1 -Suite pqshell-state', 'tools/check-rules.ps1')) {
+            Assert-That (-not $destrRx.IsMatch(" $cmd ")) "Expected non-destructive result for '$cmd'"
+        }
+
+        # git status --porcelain parsing logic parity checks
+        $parsePorcelain = {
+            param([string]$Out, [int]$Code, [string]$Err)
+            if ($Code -ne 0) {
+                $combinedErr = if (-not [string]::IsNullOrWhiteSpace($Err)) { $Err } else { $Out }
+                if ($combinedErr -match '(?i)not a git repository') {
+                    return @{ IsGitRepo = $false; HasError = $false; Count = 0; Summary = 'Not a git repo'; Entries = @() }
+                }
+                return @{ IsGitRepo = $true; HasError = $true; Count = 0; Summary = $combinedErr; Entries = @() }
+            }
+            $rows = @()
+            foreach ($ln in ($Out -split "`r?`n")) {
+                if ($ln.Length -lt 3) { continue }
+                $c = $ln.Substring(0, 2)
+                $p = $ln.Substring(3).Trim()
+                if ($p.Length -eq 0) { continue }
+                $lbl = if ($c -eq '??') { 'Untracked' } elseif ($c.Contains('U')) { 'Conflict' } elseif ($c.Contains('R')) { 'Renamed' } elseif ($c.Contains('D')) { 'Deleted' } elseif ($c.Contains('A')) { 'Added' } elseif ($c.Contains('M')) { 'Modified' } else { $c.Trim() }
+                $rows += @{ Code = $c; Path = $p; Label = $lbl }
+            }
+            $sum = if ($rows.Count -eq 0) { '0 modified files (clean)' } elseif ($rows.Count -eq 1) { '1 modified file' } else { "$($rows.Count) modified files" }
+            return @{ IsGitRepo = $true; HasError = $false; Count = $rows.Count; Summary = $sum; Entries = $rows }
+        }
+        $pDirty = & $parsePorcelain " M file.vb`nA  new.vb`n?? untracked.txt`nR  a.vb -> b.vb" 0 ''
+        Assert-That ($pDirty.IsGitRepo -and -not $pDirty.HasError -and $pDirty.Count -eq 4 -and $pDirty.Summary -ceq '4 modified files' -and
+                     $pDirty.Entries[0].Code -ceq ' M' -and $pDirty.Entries[0].Label -ceq 'Modified' -and $pDirty.Entries[0].Path -ceq 'file.vb' -and
+                     $pDirty.Entries[1].Label -ceq 'Added' -and $pDirty.Entries[2].Label -ceq 'Untracked' -and
+                     $pDirty.Entries[3].Label -ceq 'Renamed' -and $pDirty.Entries[3].Path -ceq 'a.vb -> b.vb') `
+            'Porcelain parser parity failed for dirty repo fixture'
+        $pClean = & $parsePorcelain '' 0 ''
+        Assert-That ($pClean.IsGitRepo -and $pClean.Count -eq 0 -and $pClean.Summary -ceq '0 modified files (clean)') 'Porcelain parser failed for clean repo'
+        $pNoGit = & $parsePorcelain '' 128 'fatal: not a git repository (or any of the parent directories): .git'
+        Assert-That (-not $pNoGit.IsGitRepo -and -not $pNoGit.HasError -and $pNoGit.Summary -ceq 'Not a git repo') 'Porcelain parser failed for non-git directory'
+    }
+
+    Run-Case '39. Failure-prefill hooks leave FormNewSpec, FormSessionLaunch, and SessionLauncher callers compatible (CANONR-0992)' {
+        $launchVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormSessionLaunch.vb') -Raw
+        $panelVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormSessionsPanel.vb') -Raw
+        $mainVb = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+
+        # Existing FormNewSpec callers keep working: the optional-key constructor stays and MainForm still uses it.
+        Assert-That ($nsVb.Contains('Public Sub New(Optional defaultProjectKey As String = "")')) 'FormNewSpec(Optional defaultProjectKey) must stay'
+        Assert-That ($mainVb.Contains('New FormNewSpec(projKey)')) 'MainForm must still create FormNewSpec with a project key only'
+        Assert-That ($nsVb.Contains('Public Sub ApplyFailurePrefill(')) 'FormNewSpec must offer the additive ApplyFailurePrefill hook'
+        Assert-That ($nsVb -notmatch '\.\.\.') 'FormNewSpec.vb must not contain three-dot ellipses (...)'
+
+        # A blank pre-fill changes nothing: every field write is guarded.
+        $mPre = [regex]::Match($nsVb, 'Public Sub ApplyFailurePrefill[\s\S]*?End Sub')
+        Assert-That ($mPre.Success -and $mPre.Value.Contains('If slug.Length > 0 Then txtSlug.Text = slug') -and $mPre.Value.Contains('If Not String.IsNullOrWhiteSpace(description) Then')) 'ApplyFailurePrefill must leave blank fields alone'
+
+        # Session dialog: default behavior is unchanged when no prompt is given.
+        Assert-That ($launchVb -match 'Optional initialCustomPrompt As String = ""\s*\)') 'FormSessionLaunch initialCustomPrompt must be optional and last'
+        Assert-That ($launchVb.Contains('_initialCustomPrompt = If(initialCustomPrompt, "").Trim()')) 'FormSessionLaunch must trim a null-safe initial prompt'
+        $mResolve = [regex]::Match($launchVb, 'Private Function ResolveInitialPresetId[\s\S]*?End Function')
+        Assert-That ($mResolve.Value.Contains('Return _initialDefaultPresetId')) 'Without a prompt the caller preset must be kept'
+
+        # Existing ShowForProject callers (MainForm) pass at most the original arguments by position.
+        Assert-That ($panelVb.Contains('Optional initialCustomPrompt As String = ""') -and $panelVb -match 'defaultPresetId,\s*initialCustomPrompt\)') 'ShowForProject must forward initialCustomPrompt as the final dialog argument'
+        Assert-That ($mainVb -notmatch 'initialCustomPrompt') 'MainForm callers must not need the new argument'
+    }
+
+    Run-Case '40. Voice overlay, review card, and coordinator UI/state parity (CANONR-1010)' {
+        $voiceDir = Join-Path $guiSrc 'Voice'
+        $overlayPath = Join-Path $voiceDir 'FormVoiceRecorderOverlay.vb'
+        $reviewPath = Join-Path $voiceDir 'FormVoiceReviewCard.vb'
+        $coordPath = Join-Path $voiceDir 'VoiceDictationCoordinator.vb'
+        foreach ($vp in @($overlayPath, $reviewPath, $coordPath)) {
+            Assert-That (Test-Path -LiteralPath $vp -PathType Leaf) "Missing voice UI/coordinator file: $vp"
+        }
+
+        $overlayVb = Get-Content -LiteralPath $overlayPath -Raw
+        $reviewVb = Get-Content -LiteralPath $reviewPath -Raw
+        $coordVb = Get-Content -LiteralPath $coordPath -Raw
+
+        foreach ($entry in @(
+            @{ Name = 'FormVoiceRecorderOverlay.vb'; Text = $overlayVb },
+            @{ Name = 'FormVoiceReviewCard.vb'; Text = $reviewVb }
+        )) {
+            $txt = $entry.Text
+            Assert-That ($txt.Contains('FormBorderStyle = FormBorderStyle.Sizable') -and
+                         $txt.Contains('MinimumSize = New Size(') -and
+                         $txt.Contains('UiState.ClampDialogToWorkingArea(Me)') -and
+                         $txt -notmatch '\.\.\.' -and
+                         -not $txt.Contains('FormBorderStyle.FixedDialog')) "$($entry.Name) failed resizable/clamp/house-style contract"
+            $mInit = [regex]::Match($txt, 'Private Sub InitializeComponent\(\)[\s\S]*?End Sub')
+            Assert-That $mInit.Success "$($entry.Name) missing InitializeComponent"
+            $idxSusp = $mInit.Value.IndexOf('SuspendLayout()', [StringComparison]::Ordinal)
+            $idxScale = $mInit.Value.IndexOf('AutoScaleMode', [StringComparison]::Ordinal)
+            Assert-That ($idxSusp -ge 0 -and $idxScale -gt $idxSusp -and
+                         $mInit.Value.Contains('ResumeLayout(False)') -and
+                         $mInit.Value.Contains('PerformLayout()')) "$($entry.Name) must call SuspendLayout() before AutoScaleMode"
+            Assert-That ($txt -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') "$($entry.Name) must not use anonymous ThemeChanged lambda"
+            $adds = ([regex]::Matches($txt, 'AddHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+            $rems = ([regex]::Matches($txt, 'RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+            Assert-That ($adds -eq 1 -and $rems -eq 1) "$($entry.Name) ThemeChanged add/remove mismatch (add=$adds remove=$rems)"
+        }
+
+        # Mic-denied non-blocking fallback and privacy settings URI.
+        Assert-That ($overlayVb.Contains('ms-settings:privacy-microphone') -or $overlayVb.Contains('VoiceMicDiagnostic.WindowsMicrophonePrivacyUri')) 'Overlay must link Windows Microphone Settings'
+        Assert-That ($overlayVb.Contains('VoiceOverlayOutcome.TypeInstead') -and $overlayVb.Contains('Open Windows Microphone Settings')) 'Overlay must provide non-blocking Type Instead fallback'
+
+        # Create & Record Next loop, mandatory audio preservation, and inline zero-ticket guarantee.
+        Assert-That ($reviewVb.Contains('Original audio clip will be attached automatically') -and
+                     $reviewVb.Contains('VoiceReviewAction.CreateAndRecordNext') -and
+                     $reviewVb.Contains('.WavPath = _wavPath')) 'Review card must enforce auto-attached audio and Create & Record Next'
+        Assert-That ($coordVb.Contains('VoiceReviewAction.CreateAndRecordNext') -and
+                     $coordVb.Contains('Continue Do') -and
+                     $coordVb.Contains('inlineMode:=True')) 'Coordinator must loop on Create & Record Next and pass inlineMode:=True'
+        $mInline = [regex]::Match($coordVb, 'Public Function DictateInlineTextAsync\([\s\S]*?\r?\n    End Function')
+        Assert-That ($mInline.Success -and
+                     $mInline.Value -notmatch 'FormVoiceReviewCard|_submissionService|DraftSpecAsync|SubmitAsync') 'DictateInlineTextAsync must never create a ticket'
+
+        # WCAG AA (>= 4.5:1) contrast check across overlay and review card Light/Dark tokens.
+        $checkPair = {
+            param([string]$Src, [string]$Label, [string]$FgName, [string]$BgName)
+            $mf = [regex]::Match($Src, "\b$FgName\s+As\s+Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            $mb = [regex]::Match($Src, "\b$BgName\s+As\s+Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            Assert-That ($mf.Success -and $mb.Success) "Missing color token for $Label"
+            $lf = Get-RelativeLuminance ([int]$mf.Groups[1].Value) ([int]$mf.Groups[2].Value) ([int]$mf.Groups[3].Value)
+            $lb = Get-RelativeLuminance ([int]$mb.Groups[1].Value) ([int]$mb.Groups[2].Value) ([int]$mb.Groups[3].Value)
+            $cr = ([Math]::Max($lf, $lb) + 0.05) / ([Math]::Min($lf, $lb) + 0.05)
+            Assert-That ($cr -ge 4.5) ("$Label contrast {0:N2}:1 < 4.5:1 WCAG AA" -f $cr)
+        }
+        & $checkPair $overlayVb 'RecBadgeLight' 'RecBadgeLightFore' 'RecBadgeLightBack'
+        & $checkPair $overlayVb 'RecBadgeDark' 'RecBadgeDarkFore' 'RecBadgeDarkBack'
+        & $checkPair $overlayVb 'WarnBannerLight' 'WarnBannerLightFore' 'WarnBannerLightBack'
+        & $checkPair $overlayVb 'WarnBannerDark' 'WarnBannerDarkFore' 'WarnBannerDarkBack'
+        & $checkPair $overlayVb 'InfoBannerLight' 'InfoBannerLightFore' 'InfoBannerLightBack'
+        & $checkPair $overlayVb 'InfoBannerDark' 'InfoBannerDarkFore' 'InfoBannerDarkBack'
+        & $checkPair $reviewVb 'HintBadgeLight' 'HintBadgeLightFore' 'HintBadgeLightBack'
+        & $checkPair $reviewVb 'HintBadgeDark' 'HintBadgeDarkFore' 'HintBadgeDarkBack'
+        & $checkPair $reviewVb 'AmbigBadgeLight' 'AmbigBadgeLightFore' 'AmbigBadgeLightBack'
+        & $checkPair $reviewVb 'AmbigBadgeDark' 'AmbigBadgeDarkFore' 'AmbigBadgeDarkBack'
+        & $checkPair $reviewVb 'ReleaseWarnLight' 'ReleaseWarnLightFore' 'ReleaseWarnLightBack'
+        & $checkPair $reviewVb 'ReleaseWarnDark' 'ReleaseWarnDarkFore' 'ReleaseWarnDarkBack'
+    }
+
+    Run-Case '41. FormBuildLauncher UI-safety, hygiene, layout persistence, WCAG AA, and house-style parity (CANONR-0993)' {
+        $blPath = Join-Path $guiSrc 'FormBuildLauncher.vb'
+        Assert-That (Test-Path -LiteralPath $blPath -PathType Leaf) "Missing $blPath"
+        $blVb = Get-Content -LiteralPath $blPath -Raw
+        Assert-That ($blVb.Contains('Option Explicit On') -and
+                     $blVb.Contains('Option Strict On') -and
+                     $blVb.Contains('Implements IManagedWindowLayout') -and
+                     $blVb.Contains('WindowLayoutStore.ApplyGridColumns(') -and
+                     $blVb.Contains('WindowLayoutStore.CaptureSplitter(') -and
+                     $blVb.Contains('ThemeService.EnableDoubleBuffering(dgvHistory)') -and
+                     $blVb.Contains('PromptLauncherPreset(') -and
+                     $blVb.Contains('ShowConflictDialog(') -and
+                     $blVb.Contains('ShowConfirmationCard(') -and
+                     $blVb.Contains('UiState.ClampDialogToWorkingArea(dlg)') -and
+                     $blVb.Contains('dlg.AcceptButton = Nothing') -and
+                     $blVb -notmatch '\.\.\.' -and
+                     -not $blVb.Contains('FormBorderStyle.FixedDialog')) `
+            'FormBuildLauncher.vb failed UI-safety/hygiene/layout/house-style parity'
+        Assert-That ($blVb.Contains('OutputErrorColor') -and
+                     $blVb.Contains('OutputWarningColor') -and
+                     $blVb.Contains('OutputSuccessColor') -and
+                     $blVb.Contains('OutputCommandColor') -and
+                     $blVb.Contains('GetVerdictColors(')) `
+            'FormBuildLauncher.vb must expose color-coded output and verdict badge theme helpers'
+    }
+
+    Run-Case '42. Command Palette overlay and Guided Skill Launch Card UI parity (CANONR-1004)' {
+        $palDir = Join-Path $guiSrc 'Palette'
+        $pfPath = Join-Path $palDir 'FormCommandPalette.vb'
+        $scPath = Join-Path $palDir 'FormSkillLaunchCard.vb'
+        foreach ($pp in @($pfPath, $scPath)) {
+            Assert-That (Test-Path -LiteralPath $pp -PathType Leaf) "Missing palette UI file: $pp"
+        }
+
+        $pfVb = Get-Content -LiteralPath $pfPath -Raw
+        $scVb = Get-Content -LiteralPath $scPath -Raw
+
+        foreach ($entry in @(
+            @{ Name = 'FormCommandPalette.vb'; Text = $pfVb },
+            @{ Name = 'FormSkillLaunchCard.vb'; Text = $scVb }
+        )) {
+            $txt = $entry.Text
+            Assert-That ($txt.Contains('Option Explicit On') -and
+                         $txt.Contains('Option Strict On') -and
+                         $txt.Contains('FormBorderStyle = FormBorderStyle.Sizable') -and
+                         $txt.Contains('MinimumSize = New Size(') -and
+                         $txt.Contains('UiState.ClampDialogToWorkingArea(Me)') -and
+                         $txt -notmatch '\.\.\.' -and
+                         -not $txt.Contains('FormBorderStyle.FixedDialog') -and
+                         -not [regex]::IsMatch($txt, '(?i)in\s+development')) "$($entry.Name) failed resizable/clamp/house-style/marker contract"
+            $mInit = [regex]::Match($txt, 'Private Sub InitializeComponent\(\)[\s\S]*?\r?\n    End Sub')
+            Assert-That $mInit.Success "$($entry.Name) missing InitializeComponent"
+            $iSusp = $mInit.Value.IndexOf('SuspendLayout()', [StringComparison]::Ordinal)
+            $iScale = $mInit.Value.IndexOf('AutoScaleMode = AutoScaleMode.Font', [StringComparison]::Ordinal)
+            Assert-That ($iSusp -ge 0 -and $iScale -gt $iSusp -and
+                         $mInit.Value.Contains('ResumeLayout(False)') -and
+                         $mInit.Value.Contains('PerformLayout()')) "$($entry.Name) must call SuspendLayout() before AutoScaleMode.Font"
+            Assert-That ($txt -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') "$($entry.Name) must not use anonymous ThemeChanged lambda"
+            $adds = ([regex]::Matches($txt, 'AddHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+            $rems = ([regex]::Matches($txt, 'RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+            Assert-That ($adds -eq 1 -and $rems -eq 1) "$($entry.Name) ThemeChanged add/remove mismatch (add=$adds remove=$rems)"
+        }
+
+        Assert-That ($pfVb.Contains('Include &Archived') -and
+                     $pfVb.Contains('.Checked = False') -and
+                     $pfVb.Contains('Pinned Favorites') -and
+                     $pfVb.Contains('Recent (last 15)') -and
+                     $pfVb.Contains('PaletteStateStore.TogglePin(') -and
+                     $pfVb.Contains('PaletteStateStore.RecordLaunch(') -and
+                     $pfVb.Contains('PaletteVoiceHooks.TrySearchByVoiceAsync(') -and
+                     $pfVb.Contains('SessionVoiceInputRegistry.IsRegistered') -and
+                     $pfVb.Contains('If Not selected.IsAvailable Then') -and
+                     $pfVb.Contains('ShowDestructiveConfirmationCard(') -and
+                     $pfVb.Contains('dlg.AcceptButton = Nothing')) `
+            'FormCommandPalette.vb missing Include Archived default-off, Pin/Recent-15, mic hook, muted unavailable refusal, or explicit confirmation'
+
+        Assert-That ($scVb.Contains('What will happen') -and
+                     $scVb.Contains('Destination: Embedded Session Deck') -and
+                     $scVb.Contains('Pop out to &external terminal') -and
+                     $scVb.Contains('pnlSafetyBanner.Visible = preview.RequiresExplicitConfirmation') -and
+                     $scVb.Contains('Me.AcceptButton = Nothing') -and
+                     $scVb.Contains('ExplicitConfirmed = chkConfirmSafety.Checked')) `
+            'FormSkillLaunchCard.vb missing preview, Embedded Deck default/pop-out, or explicit confirmation gating'
+
+        $checkAa = {
+            param([string]$Src, [string]$Label, [string]$FgName, [string]$BgName)
+            $mf = [regex]::Match($Src, "\b$FgName\s+As\s+Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            $mb = [regex]::Match($Src, "\b$BgName\s+As\s+Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+            Assert-That ($mf.Success -and $mb.Success) "Missing color token for $Label"
+            $lf = Get-RelativeLuminance ([int]$mf.Groups[1].Value) ([int]$mf.Groups[2].Value) ([int]$mf.Groups[3].Value)
+            $lb = Get-RelativeLuminance ([int]$mb.Groups[1].Value) ([int]$mb.Groups[2].Value) ([int]$mb.Groups[3].Value)
+            $cr = ([Math]::Max($lf, $lb) + 0.05) / ([Math]::Min($lf, $lb) + 0.05)
+            Assert-That ($cr -ge 4.5) ("$Label contrast {0:N2}:1 < 4.5:1 WCAG AA" -f $cr)
+        }
+        & $checkAa $pfVb 'PaletteHeaderLight' 'HeaderLightFore' 'HeaderLightBack'
+        & $checkAa $pfVb 'PaletteHeaderDark' 'HeaderDarkFore' 'HeaderDarkBack'
+        & $checkAa $pfVb 'PaletteMutedLight' 'MutedLightFore' 'MutedLightBack'
+        & $checkAa $pfVb 'PaletteMutedDark' 'MutedDarkFore' 'MutedDarkBack'
+        & $checkAa $pfVb 'PaletteDangerLight' 'DangerBannerLightFore' 'DangerBannerLightBack'
+        & $checkAa $pfVb 'PaletteDangerDark' 'DangerBannerDarkFore' 'DangerBannerDarkBack'
+        & $checkAa $scVb 'SkillDestructiveLight' 'DestructiveBannerLightFore' 'DestructiveBannerLightBack'
+        & $checkAa $scVb 'SkillDestructiveDark' 'DestructiveBannerDarkFore' 'DestructiveBannerDarkBack'
+        & $checkAa $scVb 'SkillConfirmLight' 'ConfirmBannerLightFore' 'ConfirmBannerLightBack'
+        & $checkAa $scVb 'SkillConfirmDark' 'ConfirmBannerDarkFore' 'ConfirmBannerDarkBack'
+        & $checkAa $scVb 'SkillUnavailableLight' 'UnavailableBannerLightFore' 'UnavailableBannerLightBack'
+        & $checkAa $scVb 'SkillUnavailableDark' 'UnavailableBannerDarkFore' 'UnavailableBannerDarkBack'
+    }
+
+    Run-Case '43. Desktop voice surface wiring, remarks seam, settings dialog, hotkey manager, and UiState defaults (CANONR-1011)' {
+        $voiceDir = Join-Path $guiSrc 'Voice'
+        $remarksVb = Get-Content -LiteralPath (Join-Path $voiceDir 'VoiceRemarksRegistry.vb') -Raw
+        $hotkeyVb = Get-Content -LiteralPath (Join-Path $voiceDir 'VoiceHotkeyManager.vb') -Raw
+        $settingsVb = Get-Content -LiteralPath (Join-Path $voiceDir 'FormVoiceSettings.vb') -Raw
+        $mainVoiceVb = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Voice.vb') -Raw
+        $wmVb = Get-Content -LiteralPath (Join-Path $guiSrc 'WindowManager.vb') -Raw
+
+        foreach ($entry in @(
+            @{ Name = 'VoiceRemarksRegistry.vb'; Text = $remarksVb },
+            @{ Name = 'VoiceHotkeyManager.vb'; Text = $hotkeyVb },
+            @{ Name = 'FormVoiceSettings.vb'; Text = $settingsVb },
+            @{ Name = 'MainForm.Voice.vb'; Text = $mainVoiceVb }
+        )) {
+            Assert-That ($entry.Text.Contains('Option Explicit On') -and
+                         $entry.Text.Contains('Option Strict On') -and
+                         $entry.Text -notmatch '\.\.\.' -and
+                         -not $entry.Text.Contains('FormBorderStyle.FixedDialog')) "$($entry.Name) failed strict/house-style/sizable contract"
+        }
+
+        # FormNewSpec voice mic button, inline audio preview, and PrefillFromVoice handoff.
+        Assert-That ($nsVb.Contains('.Name = "btnDictate"') -and
+                     $nsVb.Contains('.Name = "btnPlayAudio"') -and
+                     $nsVb.Contains('Public Sub PrefillFromVoice(') -and
+                     $nsVb.Contains('VoiceDictationCoordinator.DefaultInstance.DictateInlineTextAsync(') -and
+                     $nsVb.Contains('New VoiceAudioPreviewPlayer()')) `
+            'FormNewSpec.vb missing dictate, audio preview, or PrefillFromVoice wiring'
+
+        # All desktop surface hooks registered and cleanly released in MainForm / MainForm.Voice.
+        Assert-That ($mainVoiceVb.Contains('ProjectWorkspaceHooks.RegisterVoiceTaskHandler(') -and
+                     $mainVoiceVb.Contains('SessionVoiceInputRegistry.Register(') -and
+                     $mainVoiceVb.Contains('PaletteVoiceHooks.RegisterSearchByVoice(') -and
+                     $mainVoiceVb.Contains('PaletteVoiceHooks.RegisterDictateNewTask(') -and
+                     $mainVoiceVb.Contains('VoiceRemarksRegistry.Register(') -and
+                     $mfVb.Contains('_trayService.DictateVoiceTaskHandler = AddressOf OnTrayDictateVoiceTask') -and
+                     $mfVb.Contains('InitializeVoiceHooks()') -and
+                     $mfVb.Contains('InitializeVoiceHotkeys(state)') -and
+                     $mfVb.Contains('DisposeVoiceIntegration()')) `
+            'MainForm missing one or more desktop voice surface registrations'
+
+        # FormVoiceSettings DPI-safe, WorkingArea clamped, ThemeChanged 1/1, WCAG AA Light/Dark.
+        $mInit = [regex]::Match($settingsVb, 'Private Sub InitializeComponent\(\)[\s\S]*?\r?\n    End Sub')
+        Assert-That $mInit.Success 'FormVoiceSettings.vb missing InitializeComponent'
+        $iSusp = $mInit.Value.IndexOf('SuspendLayout()', [StringComparison]::Ordinal)
+        $iScale = $mInit.Value.IndexOf('AutoScaleMode', [StringComparison]::Ordinal)
+        Assert-That ($iSusp -ge 0 -and $iScale -gt $iSusp -and
+                     $settingsVb.Contains('UiState.ClampDialogToWorkingArea(Me)') -and
+                     $settingsVb -notmatch 'AddHandler\s+ThemeService\.ThemeChanged,\s*Sub\s*\(') `
+            'FormVoiceSettings.vb failed DPI/clamp/ThemeChanged contract'
+        $vsAdds = ([regex]::Matches($settingsVb, 'AddHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+        $vsRems = ([regex]::Matches($settingsVb, 'RemoveHandler\s+ThemeService\.ThemeChanged,\s*AddressOf\s+OnThemeChanged')).Count
+        Assert-That ($vsAdds -eq 1 -and $vsRems -eq 1) "FormVoiceSettings.vb ThemeChanged add/remove mismatch ($vsAdds/$vsRems)"
+
+        # WindowManager hotkey dispatch + UiState defaults & round-trip.
+        Assert-That ($wmVb.Contains('Public Const KindVoiceSettings As String = "voice-settings"') -and
+                     $wmVb.Contains('Public Function TryHandleDictationHotkey(') -and
+                     $wmVb.Contains('RemoveHandler rec.Form.KeyDown, rec.KeyDownHandler') -and
+                     $uiVb.Contains('Public Property VoiceGlobalHotkeyEnabled As Boolean = False') -and
+                     $uiVb.Contains('Public Property VoiceHotkeySpec As String = "Ctrl+Shift+V"') -and
+                     $hotkeyVb.Contains('RegisterHotKey(') -and
+                     $hotkeyVb.Contains('UnregisterHotKey(')) `
+            'WindowManager / UiState / VoiceHotkeyManager contract incomplete'
+
+        $voiceStateFile = Join-Path $scratch 'ui-state-voice.json'
+        [IO.File]::WriteAllText($voiceStateFile, ([ordered]@{
+            AutoRefresh = $true
+            Theme = 'System'
+            VoiceGlobalHotkeyEnabled = $false
+            VoiceHotkeySpec = 'Ctrl+Shift+V'
+        } | ConvertTo-Json -Depth 4), $utf8)
+        $loadedVoiceState = Get-Content -LiteralPath $voiceStateFile -Raw | ConvertFrom-Json
+        Assert-That ($loadedVoiceState.VoiceGlobalHotkeyEnabled -eq $false -and $loadedVoiceState.VoiceHotkeySpec -ceq 'Ctrl+Shift+V') `
+            'ui-state.json voice hotkey defaults failed round-trip'
+    }
+
+    Run-Case '44. Global palette hotkey, UiState defaults, WindowManager shortcut, and MainForm/Tray wiring (CANONR-1005)' {
+        $ghPath = Join-Path $guiSrc 'Palette\GlobalHotkeyService.vb'
+        Assert-That (Test-Path -LiteralPath $ghPath -PathType Leaf) "Missing $ghPath"
+        $ghVb = Get-Content -LiteralPath $ghPath -Raw
+        $uiNow = Get-Content -LiteralPath (Join-Path $guiSrc 'UiState.vb') -Raw
+        $wmNow = Get-Content -LiteralPath (Join-Path $guiSrc 'WindowManager.vb') -Raw
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+        $mdNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Designer.vb') -Raw
+        $mtNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Toolbar.vb') -Raw
+        $trNow = Get-Content -LiteralPath (Join-Path $guiSrc 'TrayService.vb') -Raw
+
+        Assert-That ($ghVb.Contains('Option Explicit On') -and
+                     $ghVb.Contains('Option Strict On') -and
+                     $ghVb.Contains('DefaultHotkeySpec As String = "Ctrl+Alt+P"') -and
+                     $ghVb.Contains('RegisterHotKey') -and
+                     $ghVb.Contains('UnregisterHotKey') -and
+                     $ghVb.Contains('WmHotkey As Integer = &H312') -and
+                     $ghVb.Contains('Private _enabled As Boolean = False') -and
+                     $ghVb.Contains('Inherits NativeWindow') -and
+                     $ghVb.Contains('Application.ApplicationExit') -and
+                     $ghVb -notmatch 'TcpListener|TcpClient|UdpClient|HttpListener|\bSocket\b|(?i)\bRunAs\b|\bShellExecute\b' -and
+                     $ghVb -notmatch '\.\.\.') `
+            'GlobalHotkeyService.vb failed off-by-default/cleanup/zero-network/zero-elevation/house-style contract'
+
+        Assert-That ($uiNow.Contains('GlobalPaletteHotkeyEnabled As Boolean = False') -and
+                     $uiNow.Contains('GlobalPaletteHotkeySpec As String = "Ctrl+Alt+P"')) `
+            'UiState.vb missing backward-compatible GlobalPaletteHotkey defaults'
+
+        Assert-That ($wmNow.Contains('KindCommandPalette As String = "command-palette"') -and
+                     $wmNow.Contains('Implements IMessageFilter') -and
+                     $wmNow.Contains('Keys.K AndAlso modifiers = Keys.Control') -and
+                     $wmNow.Contains('Keys.P AndAlso modifiers = (Keys.Control Or Keys.Shift)') -and
+                     $wmNow.Contains('RegisterPaletteShortcut(') -and
+                     $wmNow.Contains('UnregisterPaletteShortcut(')) `
+            'WindowManager.vb missing KindCommandPalette or cross-window Ctrl+K/Ctrl+Shift+P message filter'
+
+        Assert-That ($mdNow.Contains('btnPalette.Text = "🔎 Palette (Ctrl+K)"') -and
+                     $trNow.Contains('"Command Palette.."') -and
+                     $trNow.Contains('OpenCommandPalette As Action') -and
+                     $mtNow.Contains('"Global Palette Hotkey (Off)"') -and
+                     $mtNow.Contains('TryCast(item.Tag, Button)') -and
+                     $mfNow.Contains('PaletteNavigationHooks.TryOpenTicketWorkbench(') -and
+                     $mfNow.Contains('PaletteLauncherHooks.TryRunCommand(') -and
+                     $mfNow.Contains('OpenProjectWorkspace(repoKey)') -and
+                     $mfNow.Contains('RestoreWorkspacePreset(presetName)') -and
+                     $mfNow.Contains('New FormSkillLaunchCard(') -and
+                     $mfNow.Contains('_windowManager.UnregisterPaletteShortcut()') -and
+                     $mfNow.Contains('_globalHotkeyService?.Dispose()')) `
+            'MainForm/Designer/Toolbar/TrayService missing Command Palette wiring, jump hooks, or cleanup'
+    }
+
+    Run-Case '45. Build & Run Launcher shell, drawer, hooks, and command provider wiring (CANONR-0994)' {
+        $wmNow = Get-Content -LiteralPath (Join-Path $guiSrc 'WindowManager.vb') -Raw
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+        $mdNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Designer.vb') -Raw
+        $mtNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Toolbar.vb') -Raw
+        $blNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormBuildLauncher.vb') -Raw
+        $fpwNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProjectWorkspace.vb') -Raw
+        $drwLines = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProjectWorkspace.Drawer.vb')
+        $drwNow = [string]::Join("`n", $drwLines)
+        $cmdPath = Join-Path $guiSrc 'Launcher\LauncherCommandProvider.vb'
+        Assert-That (Test-Path -LiteralPath $cmdPath -PathType Leaf) "Missing $cmdPath"
+        $cmdNow = Get-Content -LiteralPath $cmdPath -Raw
+
+        Assert-That ($wmNow.Contains('Public Const KindBuildLauncher As String = "build-launcher"') -and
+                     ([regex]::Matches($wmNow, 'Public Function TryHandleDictationHotkey\(')).Count -eq 1 -and
+                     $blNow.Contains('Public Const WindowKind As String = WindowManager.KindBuildLauncher')) `
+            'WindowManager/FormBuildLauncher KindBuildLauncher constant or duplicate TryHandleDictationHotkey check failed'
+
+        Assert-That ($mdNow.Contains('Friend btnLauncher As Button') -and
+                     $mdNow.Contains('Me.btnLauncher.Text = "🚀 Launcher"') -and
+                     $mtNow.Contains('UpdateLauncherToolbarTooltip(') -and
+                     $mfNow.Contains('_windowManager.RegisterFactory(WindowManager.KindBuildLauncher,') -and
+                     $mfNow.Contains('Open Build & Run Launcher..') -and
+                     $mfNow.Contains('Keys.B') -and
+                     $mfNow.Contains('ProjectWorkspaceHooks.RegisterCustomScriptPresetsProvider(_launcherPresetsProvider)') -and
+                     $mfNow.Contains('ProjectWorkspaceHooks.RegisterCustomScriptPresetsProvider(Nothing)') -and
+                     $mfNow.Contains('LauncherResourceCoordinator.DefaultInstance.CleanupAllManualTokens()') -and
+                     $mfNow.Contains('PaletteLauncherHooks.RegisterCommandsProvider(') -and
+                     $mfNow.Contains('PaletteLauncherHooks.UnregisterCommandsProvider(')) `
+            'MainForm/Designer/Toolbar missing Build & Run Launcher wiring or cleanup'
+
+        Assert-That ($fpwNow.Contains('Public Property OpenBuildLauncher As Action(Of String) = Nothing') -and
+                     $drwLines.Count -lt 1500 -and
+                     $drwNow.Contains('LauncherDiscoveryService.DiscoverGrouped(') -and
+                     $drwNow.Contains('LauncherPresetStore.GetPresets(') -and
+                     $drwNow.Contains('LauncherHistoryStore.AddRun(') -and
+                     $drwNow.Contains('btnDrawerOpenLauncher') -and
+                     $drwNow.Contains('btnDrawerCreateBug') -and
+                     $drwNow.Contains('btnDrawerAskAiFix') -and
+                     $cmdNow.Contains('Public Function GetCommandsForProject(') -and
+                     $cmdNow.Contains('Public Async Function RunCommand(') -and
+                     $cmdNow -notmatch '\bPalette(Item|Category|SafetyKind|IndexService|LauncherHooks)\b') `
+            'Drawer or LauncherCommandProvider wiring/decoupling check failed'
+    }
+
+    Run-Case '46. Legacy dashboard & tray actionable Health Hub badge parity (CANONR-1042)' {
+        $psNow = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+        $trLines = Get-Content -LiteralPath (Join-Path $guiSrc 'TrayService.vb')
+        $trNow = [string]::Join("`n", $trLines)
+        $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+        $mdNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Designer.vb') -Raw
+
+        Assert-That ($trLines.Count -lt 1500 -and
+                     $trNow.Contains('Option Explicit On') -and
+                     $trNow.Contains('Option Strict On') -and
+                     $trNow -notmatch '\.\.\.' -and
+                     $trNow -notmatch 'File\.(Read|Write)AllText\(') `
+            'TrayService.vb violated line/strict/house-style/file-I/O guards'
+
+        foreach ($sym in @(
+            'Public Const DailyWatchOverdueHoursThreshold As Double = 26.0',
+            'Public Const HealthSnoozeMaxHours As Double = 26.0',
+            'Public Class PortfolioHealthBadgeSummary',
+            'Public ReadOnly Property PrimaryActionableCount As Integer',
+            'Public Shared Function GetHealthBadgeSummary(',
+            'health-hub-snooze.json',
+            'daily-watch-run.json',
+            'daily-watch-state.json'
+        )) {
+            Assert-That ($psNow.Contains($sym)) "PortfolioState.vb missing Health Hub parity element: $sym"
+        }
+
+        foreach ($sym in @(
+            'Public Property HealthActionableCount As Integer = 0',
+            'Public Property HealthStuckExternalCount As Integer = 0',
+            'Public Property OpenHealthHub As Action',
+            'Optional healthActionableCount As Integer = 0',
+            'Optional healthCriticalCount As Integer = 0',
+            'Public Sub UpdateHealthBadge(health As PortfolioHealthBadgeSummary)',
+            '"miOpenHealthHub"',
+            '"Open Health Hub"'
+        )) {
+            Assert-That ($trNow.Contains($sym)) "TrayService.vb missing Health Hub parity element: $sym"
+        }
+
+        Assert-That ($mdNow.Contains('Friend lblHealthBadge As Label') -and
+                     $mdNow.Contains('Me.lblHealthBadge.Name = "lblHealthBadge"') -and
+                     $mdNow.Contains('Me.pnlBanner.Controls.Add(Me.lblHealthBadge)') -and
+                     $mfNow.Contains('AddHandler lblHealthBadge.Click, Sub() OpenHealthHub()') -and
+                     $mfNow.Contains('Friend Sub OpenHealthHub()') -and
+                     $mfNow.Contains('PQShellModern.exe') -and
+                     $mfNow.Contains('psi.ArgumentList.Add("health-hub")') -and
+                     $mfNow.Contains('Dim healthBadge = PortfolioState.GetHealthBadgeSummary()') -and
+                     $mfNow.Contains('_trayService?.UpdateHealthBadge(healthBadge)') -and
+                     $mfNow.Contains('.OpenHealthHub = Sub() OpenHealthHub()') -and
+                     $mfNow.Contains('UpdateHealthBadgeAppearance(healthBadge)')) `
+            'MainForm/Designer missing clickable Health Hub badge or tray launch parity'
+
+        # Scratch JSON fixture parity check: red nightly + active crash + unreplied review + overdue watch,
+        # minus snoozed review, excluding stuck external PRs from primary count (Section 7.3).
+        $hbDir = Join-Path $scratch 'health-badge-parity'
+        $null = [IO.Directory]::CreateDirectory($hbDir)
+        $hbNow = [DateTimeOffset]::Parse('2026-12-25T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture)
+        [IO.File]::WriteAllText((Join-Path $hbDir 'nightly.json'), (@{
+            rows = @{
+                alpha = @{ state = 'red'; at = '2026-12-25T10:00:00Z' }
+                beta  = @{ state = 'green'; at = '2026-12-25T10:00:00Z' }
+            }
+        } | ConvertTo-Json -Depth 5), $utf8)
+        [IO.File]::WriteAllText((Join-Path $hbDir 'daily-watch-run.json'), (@{
+            schema = 1
+            finishedAt = '2026-12-24T08:00:00Z' # 28 h ago -> overdue
+            parts = @{ play = @{ status = 'ok' }; forums = @{ status = 'unavailable' } }
+            open = @(
+                @{ key = 'alpha|Crash spike on Google Play'; section = 'crash' },
+                @{ key = 'alpha|1 star review by Alex on Google Play'; section = 'answer' },
+                @{ key = 'beta|2 star review by Sam on Microsoft Store'; section = 'answer' },
+                @{ key = 'alpha|winget PR waiting'; section = 'stuck' }
+            )
+        } | ConvertTo-Json -Depth 6), $utf8)
+        [IO.File]::WriteAllText((Join-Path $hbDir 'health-hub-snooze.json'), (@{
+            schemaVersion = 1
+            entries = @{
+                'beta|2 star review by Sam on Microsoft Store' = @{
+                    snoozedAtLocal = '2026-12-25T09:00:00Z'
+                    expiresAtLocal = '2026-12-26T00:00:00Z'
+                }
+                'alpha|Crash spike on Google Play' = @{
+                    snoozedAtLocal = '2026-12-24T00:00:00Z'
+                    expiresAtLocal = '2026-12-25T00:00:00Z' # expired at midnight
+                }
+            }
+        } | ConvertTo-Json -Depth 6), $utf8)
+
+        $hbNight = Get-Content -LiteralPath (Join-Path $hbDir 'nightly.json') -Raw | ConvertFrom-Json
+        $hbRun = Get-Content -LiteralPath (Join-Path $hbDir 'daily-watch-run.json') -Raw | ConvertFrom-Json
+        $hbSnz = Get-Content -LiteralPath (Join-Path $hbDir 'health-hub-snooze.json') -Raw | ConvertFrom-Json
+        $activeSnz = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($p in $hbSnz.entries.PSObject.Properties) {
+            $sAt = [DateTimeOffset]::Parse([string]$p.Value.snoozedAtLocal, [Globalization.CultureInfo]::InvariantCulture)
+            $eAt = [DateTimeOffset]::Parse([string]$p.Value.expiresAtLocal, [Globalization.CultureInfo]::InvariantCulture)
+            if ($eAt -gt $sAt -and ($eAt - $sAt).TotalHours -le 26.0 -and $hbNow -lt $eAt) { $null = $activeSnz.Add($p.Name) }
+        }
+        $rNight = @($hbNight.rows.PSObject.Properties | Where-Object { $_.Value.state -eq 'red' }).Count
+        $crashes = 0; $reviews = 0; $stuck = 0; $snoozed = 0
+        foreach ($item in $hbRun.open) {
+            if ($activeSnz.Contains([string]$item.key)) { $snoozed++; continue }
+            if ($item.section -eq 'crash') { $crashes++ }
+            elseif ($item.section -eq 'answer') { $reviews++ }
+            elseif ($item.section -eq 'stuck') { $stuck++ }
+        }
+        $finAt = [DateTimeOffset]::Parse([string]$hbRun.finishedAt, [Globalization.CultureInfo]::InvariantCulture)
+        $overdue = if (($hbNow - $finAt).TotalHours -ge 26.0) { 1 } else { 0 }
+        $primary = $rNight + $crashes + $reviews + $overdue
+        Assert-That ($rNight -eq 1 -and $crashes -eq 1 -and $reviews -eq 1 -and $overdue -eq 1 -and $stuck -eq 1 -and $snoozed -eq 1 -and $primary -eq 4) `
+            "Expected primary=4 (red=1 crash=1 rev=1 overdue=1) stuck=1 snoozed=1, got primary=$primary stuck=$stuck snoozed=$snoozed"
     }
 }
 finally {

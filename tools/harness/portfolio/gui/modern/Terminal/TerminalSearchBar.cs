@@ -398,7 +398,7 @@ namespace PQShell.Modern.Terminal
                 }
             };
 
-            _commandBar = new KitCommandBar(commands, () => new CommandContext());
+            _commandBar = new KitCommandBar(commands, () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), null!));
             AutomationProperties.SetName(_commandBar, "Terminal search actions");
             AutomationProperties.SetAutomationId(_commandBar, "pqshell.terminal.search.actions");
 

@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PQShell.Modern.Host;
 using PQShell.Modern.Surfaces;
+using ImageMetadata = PQShell.Modern.Surfaces.ImageMetadata;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Ui

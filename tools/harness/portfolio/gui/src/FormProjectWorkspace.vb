@@ -11,6 +11,9 @@ Imports System.Linq
 Public Class ProjectWorkspaceHostCallbacks
     Public Property OpenTicketSpec As Action(Of String, String) = Nothing
     Public Property OpenRawQueueFile As Action(Of RepoInfo) = Nothing
+    Public Property OpenNewSpec As Action(Of String) = Nothing
+    Public Property OpenBuildLauncher As Action(Of String) = Nothing
+    Public Property NotifyPortfolioMutation As Action(Of String) = Nothing
     Public Property RequestPortfolioRefresh As Action = Nothing
     Public Property LogMessage As Action(Of String) = Nothing
 End Class
@@ -85,6 +88,7 @@ Public Partial Class FormProjectWorkspace
     Private _walkSnapshot As WalkSnapshot = Nothing
     Private _releasesSnapshot As ReleasesSnapshot = Nothing
     Private _stopInfo As StopInfo = Nothing
+    Private _workers As IReadOnlyList(Of WorkerInfo) = Array.Empty(Of WorkerInfo)()
 
     Private _lastSnapshot As ProjectWorkspaceSnapshot = Nothing
     Private _watcher As ProjectQueueWatcher = Nothing
@@ -330,14 +334,22 @@ Public Partial Class FormProjectWorkspace
         AddHandler dgvQueue.KeyDown, AddressOf OnQueueKeyDown
 
         InitializeFilterAndRecoveryUi()
+        InitializeSteeringUi()
+        InitializeDrawerUi()
 
-        pnlContentHost.Controls.Add(dgvQueue)
-        pnlContentHost.Controls.Add(pnlEmptyState)
+        pnlSnapshotHeader.Controls.Add(btnToggleDrawer)
+        pnlSnapshotHeader.Controls.SetChildIndex(btnToggleDrawer, pnlSnapshotHeader.Controls.IndexOf(btnRefresh) + 1)
+
+        _drawerSplitter.Panel1.Controls.Add(dgvQueue)
+        _drawerSplitter.Panel1.Controls.Add(pnlEmptyState)
+        pnlContentHost.Controls.Add(_drawerSplitter)
 
         ' Reverse dock order so Top panels sit cleanly above Fill content host.
         Me.Controls.Add(pnlContentHost)
         Me.Controls.Add(pnlQueueNotice)
+        Me.Controls.Add(pnlRankNotice)
         Me.Controls.Add(pnlRecoveryBanner)
+        Me.Controls.Add(pnlSteeringBar)
         Me.Controls.Add(pnlFilterBar)
         Me.Controls.Add(pnlSnapshotHeader)
 
@@ -399,6 +411,9 @@ Public Partial Class FormProjectWorkspace
             UiState.ApplyWindowBoundsSafely(Me, Nothing)
         End If
         SyncFilterControlsFromState()
+        InitializeSteeringLifecycle()
+        InitializeDrawerFonts()
+        InitializeDrawerLifecycle()
 
         StartWatcher()
         RefreshWorkspaceAsync(force:=True)
@@ -408,6 +423,7 @@ Public Partial Class FormProjectWorkspace
         MyBase.OnShown(e)
         ThemeService.ApplyTheme(Me)
         ApplyCustomTheme()
+        OnDrawerShown()
         AddHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
     End Sub
 
@@ -417,6 +433,10 @@ Public Partial Class FormProjectWorkspace
             RefreshWorkspaceAsync(force:=True)
             _callbacks.RequestPortfolioRefresh?.Invoke()
             e.Handled = True
+        ElseIf e.Control AndAlso e.KeyCode = Keys.D Then
+            ToggleDrawerExpanded()
+            e.Handled = True
+            e.SuppressKeyPress = True
         ElseIf e.Control AndAlso e.KeyCode = Keys.F Then
             FocusSearchBox()
             e.Handled = True
@@ -462,6 +482,7 @@ Public Partial Class FormProjectWorkspace
         End If
 
         RestoreFilterStateFromPersisted()
+        RestoreDrawerStateFromPersisted(layout)
     End Sub
 
     Public Sub CaptureWindowLayout(layout As WindowLayoutData) Implements IManagedWindowLayout.CaptureWindowLayout
@@ -473,6 +494,7 @@ Public Partial Class FormProjectWorkspace
         End If
 
         SaveFilterStateToPersisted()
+        SaveDrawerStateToPersisted(layout)
 
         If layout.ActiveFilters Is Nothing Then
             layout.ActiveFilters = New Dictionary(Of String, String)(StringComparer.Ordinal)
@@ -503,6 +525,8 @@ Public Partial Class FormProjectWorkspace
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         RemoveHandler ThemeService.ThemeChanged, AddressOf OnThemeChanged
         StopAndDisposeWatcher()
+        DisposeDrawerResources()
+        DisposeSteeringResources()
         DisposeFiltersAndRecoveryResources()
         ClearStoreBadges()
         _boldFont?.Dispose() : _boldFont = Nothing
@@ -535,6 +559,9 @@ Public Partial Class FormProjectWorkspace
     Private Sub OnWatcherChanged(sender As Object, e As ProjectQueueChangedEventArgs)
         If IsDisposed Then Return
         RefreshWorkspaceAsync(force:=True)
+        If e IsNot Nothing AndAlso e.PortfolioChanged Then
+            RefreshDrawerSessionsAsync()
+        End If
     End Sub
 
     Private Sub OnRefreshClick(sender As Object, e As EventArgs)
@@ -548,10 +575,12 @@ Public Partial Class FormProjectWorkspace
         queueSnapshot As QueueSnapshot,
         walkSnapshot As WalkSnapshot,
         releasesSnapshot As ReleasesSnapshot,
-        stopInfo As StopInfo)
+        stopInfo As StopInfo,
+        Optional workers As IReadOnlyList(Of WorkerInfo) = Nothing)
 
         If IsDisposed Then Return
         Dim changed = False
+        Dim workersChanged = False
         If repo IsNot Nothing Then
             _repo = repo
             changed = True
@@ -575,11 +604,18 @@ Public Partial Class FormProjectWorkspace
             _stopInfo = stopInfo
             changed = True
         End If
+        If workers IsNot Nothing Then
+            _workers = workers.ToList()
+            workersChanged = True
+        End If
 
         Dim newStamp = BuildContextStamp()
         If changed OrElse Not String.Equals(newStamp, _lastContextStamp, StringComparison.Ordinal) Then
             _lastContextStamp = newStamp
             RefreshWorkspaceAsync(force:=False)
+        End If
+        If workersChanged Then
+            RefreshDrawerSessionsFromContext()
         End If
     End Sub
 
@@ -652,8 +688,10 @@ Public Partial Class FormProjectWorkspace
         UpdateSubTabBadges(snap)
         RebuildStatusChips(snap)
         RenderQueueNotice(snap)
+        RenderRankOverrideNotice(snap)
         TriggerValidationIfNeeded(snap)
         RenderQueueGrid(snap)
+        UpdateSteeringToolbarState()
     End Sub
 
     Private Sub RenderSnapshotHeader(snap As ProjectWorkspaceSnapshot)
@@ -908,6 +946,7 @@ Public Partial Class FormProjectWorkspace
             _isRenderingGrid = False
         End Try
         UpdateEmptyStateAndSummary(snap, totalVisibleTickets)
+        UpdateSteeringToolbarState()
     End Sub
 
     Private Sub ApplyCustomTheme()
@@ -917,6 +956,8 @@ Public Partial Class FormProjectWorkspace
         lblSubSummary.ForeColor = p.TextMuted
         pnlContentHost.BackColor = p.WindowBackground
         ApplyFiltersAndRecoveryTheme()
+        ApplySteeringTheme()
+        ApplyDrawerTheme()
         If _lastSnapshot IsNot Nothing Then
             RenderSnapshotHeader(_lastSnapshot)
             RenderQueueNotice(_lastSnapshot)
@@ -1020,10 +1061,20 @@ Public Partial Class FormProjectWorkspace
                 SetPackageGroupExpanded(entry.Group, True)
                 e.Handled = True
             End If
-        ElseIf entry.Kind = QueueGridRowKind.TicketRow AndAlso e.KeyCode = Keys.Enter AndAlso entry.Ticket IsNot Nothing Then
-            OpenTicketSpec(entry.Ticket)
-            e.Handled = True
-            e.SuppressKeyPress = True
+        ElseIf entry.Kind = QueueGridRowKind.TicketRow AndAlso entry.Ticket IsNot Nothing Then
+            If e.Alt AndAlso e.KeyCode = Keys.Up Then
+                MoveSelectedTicketByDeltaAsync(-1)
+                e.Handled = True
+                e.SuppressKeyPress = True
+            ElseIf e.Alt AndAlso e.KeyCode = Keys.Down Then
+                MoveSelectedTicketByDeltaAsync(1)
+                e.Handled = True
+                e.SuppressKeyPress = True
+            ElseIf e.KeyCode = Keys.Enter Then
+                OpenTicketSpec(entry.Ticket)
+                e.Handled = True
+                e.SuppressKeyPress = True
+            End If
         End If
     End Sub
 

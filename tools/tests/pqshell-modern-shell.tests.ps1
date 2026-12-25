@@ -2,8 +2,8 @@
 <#
 .SYNOPSIS
     Static checks and live pure-.NET tests for the modern PQShell host, module shell, data adapter,
-    persistent tables, rich surface hosts, core dashboard panels, and operational dialogs parity
-    (CANONR-0958, CANONR-0959, CANONR-0960, CANONR-0961, CANONR-0962).
+    persistent tables, rich surface hosts, core dashboard panels, operational dialogs parity,
+    and F1 context help (CANONR-0958, CANONR-0959, CANONR-0960, CANONR-0961, CANONR-0962, CANONR-0963).
 .DESCRIPTION
     Verifies tools/harness/portfolio/gui/modern/ without running dotnet build or modifying
     legacy tools/harness/portfolio/gui/src/*.vb. Uses throwaway scratch state where needed.
@@ -61,6 +61,40 @@
          Open Problems, Dry-Run severity styling), About (ABOUT-PAGE rules 1-5 reading
          CANON_VERSION), working-area clamping, two-dot copy, and
          OperationalDialogCoordinator/ModernShellWindow wiring (CANONR-0961)
+      21 Context help catalog, single resolver, HelpRoute fallthrough guard, item K self-anchor
+         stripping, and schemaVersion 1 help map export across all modules and dialogs (CANONR-0963)
+      22 Plain-language operator help topics, house text style, Markdown viewer parsing/scrolling,
+         and offline zero-network HTML fallback pages with valid local cross-links (CANONR-0963)
+      23 PqKitHost.HelpExists/OpenHelp, ContextHelpWindow, shell.help F1 command, HelpSurface/HelpId
+         coverage across every WindowSpec/PageNode/ReportDialog/EditorDialog, and Sza.UiKit help API
+         contract verification (CANONR-0963)
+      24 Terminal Deck shell wiring (CANONR-0987): TerminalDeckModule (IPqPanelModule),
+         TerminalSurfaceHostAdapter (ITerminalSurfaceHost), WorkerDeckLaunchPolicy,
+         BootstrapShellSpec terminal-settings, PqKitHost setters/events, ModernUiStateStore
+         Terminal defaults round-trip, Invariant 11 zero network APIs, and zero raw hex in Terminal/
+      25 Side-by-side delivery, opt-in -Modern/-SideBySide shortcut cutover with legacy fallback,
+         UI-01..UI-54 CONFORMANCE.md record (zero catalog drive-letter paths), and StageVerifyRunner
+         --stage-verify wiring (CANONR-0964)
+      26 Worker Observatory shell wiring, tear-off spec, state round-trip defaults, F1 help topic
+         anchors, and zero-hex/W2/W3/W8 guard over modern/Observatory/ (CANONR-1017)
+      27 Telemetry Observability & Agent-Chat shell wiring, tear-off spec, ModernUiState round-trip
+         defaults (7d, trends, canon), updated module.telemetry F1 help anchors, glyph coverage,
+         zero-network Invariant 11, and W2/W3/W8 + zero-hex guards over modern/Telemetry/ (CANONR-1058)
+      28 Portfolio Health Hub shell wiring, tear-off spec, ModernUiState round-trip defaults
+         (hub, all, empty), dashboard badge linking, NewSpec prefill, glyphs, F1 help anchors,
+         and W2/W3/W8 + zero-hex/zero-network guards over modern/Health/ (CANONR-1042)
+      29 Code Changes & Safety-Net Inspector shell wiring, tear-off spec, ModernUiState round-trip
+         defaults (changes, auto, false, false, empty), Observatory/Projects/RecentPasses jump
+         wiring, glyphs, updated module.code-changes F1 help anchors, and W2/W3/W8 + zero-hex/
+         zero-network guards over modern/CodeChanges/ (CANONR-1051)
+      30 Lab Manager shell wiring, tear-off spec, ModernUiState round-trip defaults (all, true,
+         420, empty, no AutoPreviewEnabled), RemoteBridge lab hooks, nav/status lease badge,
+         glyphs, updated module.lab-manager F1 help anchors, and W2/W3/W8 + zero-hex/zero-network
+         guards over modern/Lab/ (CANONR-1053)
+      31 Inbox & Quiz Workbench shell wiring, tear-off spec, ModernUiState round-trip defaults
+         (Impact, SpecApprovals, workbench, All), AI quiz escalation routing, glyphs, updated
+         module.inbox-quiz F1 help anchors, and W2/W3/W8 + zero-hex/zero-network guards over
+         modern/InboxQuiz/ (CANONR-1036)
 #>
 [CmdletBinding()]
 param(
@@ -403,7 +437,10 @@ try {
         'Dialogs\ProviderLimitsModel.cs',
         'Dialogs\ProvidersAndRoutesModel.cs',
         'Dialogs\NewSpecAndRegisterModel.cs',
-        'Dialogs\DoctorReportsAboutModel.cs'
+        'Dialogs\DoctorReportsAboutModel.cs',
+        'Help\PqContextHelpCatalog.cs',
+        'Help\PqContextHelpTopics.cs',
+        'Help\PqContextHelpHtmlRenderer.cs'
     )
     $compileDir = Join-Path $scratch 'pure-cs'
     $null = [IO.Directory]::CreateDirectory($compileDir)
@@ -435,12 +472,12 @@ try {
 
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
         $expectedSurfaces = @(
-            'project-workspace', 'worker-observatory', 'terminal-deck',
-            'inbox-quiz', 'releases', 'health-hub',
+            'project-workspace', 'ticket-workbench', 'worker-observatory', 'terminal-deck',
+            'inbox-quiz', 'dependency-graph', 'releases', 'health-hub',
             'lab-manager', 'code-changes', 'telemetry'
         )
         $descriptors = [PQShell.Modern.Modules.PqModuleDescriptor]::CreateDefaultWaveDescriptors()
-        Assert-That ($descriptors.Count -eq 9) "Expected 9 Wave 2-3 surface descriptors, got $($descriptors.Count)"
+        Assert-That ($descriptors.Count -eq 11) "Expected 11 Wave 2-3 surface descriptors, got $($descriptors.Count)"
         $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($d in $descriptors) {
             Assert-That (-not [string]::IsNullOrWhiteSpace($d.Id)) 'Descriptor Id must not be empty'
@@ -454,7 +491,7 @@ try {
         foreach ($sid in $expectedSurfaces) {
             Assert-That ($seenIds.Contains($sid)) "Missing Wave 2-3 surface id '$sid'"
         }
-        foreach ($shellGlyph in @('action.tearoff', 'action.theme', 'action.density', 'action.columns')) {
+        foreach ($shellGlyph in @('action.tearoff', 'action.theme', 'action.density', 'action.columns', 'pq.workbench', 'pq.graph')) {
             Assert-That ($glyphText -match "\[`"$([regex]::Escape($shellGlyph))`"\]") "Missing shell glyph '$shellGlyph' in PqKitGlyphs.cs"
         }
 
@@ -670,7 +707,7 @@ beta
         $tableHostPath = Join-Path $modernUiRoot 'PqDataTableHost.cs'
         Assert-That (Test-Path -LiteralPath $tableHostPath -PathType Leaf) 'Missing Ui/PqDataTableHost.cs'
         $thText = [IO.File]::ReadAllText($tableHostPath)
-        foreach ($token in @('ColumnSizing.User', 'BuildListSpec(', 'BuildListPage(', 'CreateKitList(', 'BuildColumnChooserCommand(', 'AutomationProperties.SetName(', 'AutomationProperties.SetAutomationId(', 'OnKeyDownHook', 'LoadListState(', 'SaveListState(')) {
+        foreach ($token in @('ColumnSizing.User', 'BuildListSpec(', 'BuildListPage(', 'CreateKitList(', 'BuildColumnChooserCommand(', 'AutomationProperties.SetName(', 'AutomationProperties.SetAutomationId(', 'PreviewKeyDown', 'LoadListState(', 'SaveListState(')) {
             Assert-That ($thText.Contains($token)) "PqDataTableHost.cs missing '$token'"
         }
     }
@@ -1170,12 +1207,17 @@ beta:BET-0001   26-12-25 10:10  Approved
         }
 
         $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
-        foreach ($tok in @('new ProjectsPanelModule(', 'new QueuePanelModule(', 'new ReleasesPanelModule(', 'new ActiveWorkersPanelModule(', 'new RecentPassesPanelModule(')) {
+        foreach ($tok in @('new ProjectsPanelModule(', 'new QueuePanelModule(', 'new ReleasesPanelModule(', 'new ActiveWorkersPanelModule(', 'new RecentPassesPanelModule(', 'new TicketWorkbenchModule(', 'new DependencyGraphModule(', 'RegisterTicketWorkbenchOpener(')) {
             Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
         }
 
+        $helpersText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'Panels\DashboardUiHelpers.cs'))
+        foreach ($tok in @('"Open ticket"', 'CreateOpenExternalEditorCommand', '"Open in external editor"')) {
+            Assert-That ($helpersText.Contains($tok)) "DashboardUiHelpers.cs missing '$tok'"
+        }
+
         $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
-        foreach ($tok in @('shell.pause', 'shell.resume', 'shell.stop', 'shell.console', 'OpenConsoleWindow(', 'BuildStopSubmenuCommands')) {
+        foreach ($tok in @('shell.pause', 'shell.resume', 'shell.stop', 'shell.console', 'OpenConsoleWindow(', 'BuildStopSubmenuCommands', 'FocusWorkbenchRequested', 'OpenTicketInWorkbench(')) {
             Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
         }
 
@@ -1446,6 +1488,1037 @@ beta:BET-0001   26-12-25 10:10  Approved
         $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
         foreach ($tok in @('OperationalDialogCoordinator', 'Dialogs.CreateAllWindowSpecs()', 'shell.dialog.new-spec', 'shell.dialog.register', 'shell.dialog.limits', 'shell.dialog.providers', 'shell.dialog.routes', 'shell.dialog.doctor', 'shell.dialog.daily-report', 'shell.dialog.problems', 'shell.dialog.dry-run', 'shell.dialog.about')) {
             Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+    }
+
+    Run-Case '21. Context help catalog, single resolver, HelpRoute fallthrough, and help map export (CANONR-0963)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        Assert-That ($catalog.Topics.Count -ge 24) "Expected at least 24 help topics, got $($catalog.Topics.Count)"
+
+        # Every registered IPqPanelModule (Wave 2-3 + appearance) resolves via Id, HelpTopicKey, and tear-off window id
+        $waveDescs = [PQShell.Modern.Modules.PqModuleDescriptor]::CreateDefaultWaveDescriptors()
+        foreach ($d in $waveDescs) {
+            foreach ($key in @($d.Id, $d.HelpTopicKey, ('pqshell-module-' + $d.Id))) {
+                Assert-That ($catalog.HelpExists($key, $null)) "HelpExists false for module key '$key'"
+                $res = $catalog.Resolve($key, '')
+                Assert-That ($res.Found -and $null -ne $res.Topic -and -not [string]::IsNullOrWhiteSpace($res.Topic.WhatItIsFor)) "Resolve failed for module key '$key'"
+            }
+        }
+        foreach ($key in @('appearance', 'module.appearance', 'pqshell-module-appearance', 'ticket-workbench', 'module.ticket-workbench', 'pqshell-module-ticket-workbench', 'dependency-graph', 'module.dependency-graph', 'pqshell-module-dependency-graph', 'pqshell-main', 'pqshell-help', 'pqshell-terminal-deck', 'pqshell-console', 'module.command-log', 'command-log')) {
+            Assert-That ($catalog.HelpExists($key, $null)) "HelpExists false for shell/surface key '$key'"
+            $res = $catalog.Resolve($key, '')
+            Assert-That ($res.Found -and $null -ne $res.Topic) "Resolve failed for shell/surface key '$key'"
+        }
+
+        # Every secondary operational dialog descriptor resolves via WindowId and HelpTopicKey
+        $dlgDescs = [PQShell.Modern.Dialogs.OperationalDialogIds]::CreateAllDescriptors()
+        foreach ($d in $dlgDescs) {
+            foreach ($key in @($d.WindowId, $d.HelpTopicKey)) {
+                Assert-That ($catalog.HelpExists($key, $null)) "HelpExists false for dialog key '$key'"
+                $res = $catalog.Resolve($key, '')
+                Assert-That ($res.Found -and $null -ne $res.Topic -and $res.Topic.Elements.Count -ge 3) "Resolve or elements incomplete for dialog key '$key'"
+            }
+        }
+
+        # Sub-dialogs and all 5 rich surfaces resolve to valid topics
+        foreach ($key in @('pq.dialog.route-row', 'pq.dialog.rater-row', 'pq.dialog.newspec-error', 'surface.markdown', 'surface.diff', 'surface.chart', 'surface.image', 'surface.terminal')) {
+            Assert-That ($catalog.HelpExists($key, $null)) "HelpExists false for '$key'"
+        }
+
+        # Sza.UiKit.Rows.HelpRoute fallthrough guard: synthetic concatenated <window>.<page> probes must return false
+        Assert-That (-not $catalog.HelpExists('pqshell-main.module.project-workspace', $null)) 'Synthetic <window>.<page> probe must return false'
+        Assert-That (-not $catalog.HelpExists('dialog.provider-limits.dialog.provider-limits', $null)) 'Duplicate concatenated probe must return false'
+        Assert-That (-not $catalog.HelpExists('does-not-exist', $null)) 'Unknown surface id must return false'
+
+        # CONTEXT-HELP 0.3 item K: help button self-anchors clear to page top; valid anchors survive
+        $selfRes = $catalog.Resolve('module.project-workspace', 'help-button')
+        Assert-That ($selfRes.Found -and $selfRes.Anchor -eq '') "Expected self-anchor stripped to '', got '$($selfRes.Anchor)'"
+        $selfRes2 = $catalog.Resolve('module.project-workspace', 'help')
+        Assert-That ($selfRes2.Found -and $selfRes2.Anchor -eq '') 'Expected anchor "help" stripped to page top'
+        $validRes = $catalog.Resolve('module.project-workspace', 'hold-release')
+        Assert-That ($validRes.Found -and $validRes.Anchor -eq 'hold-release') "Expected valid anchor 'hold-release', got '$($validRes.Anchor)'"
+
+        # Help map JSON export matches CONTEXT-HELP schemaVersion 1 and reasons every inherit/none row
+        $mapObj = $catalog.ExportHelpMapJson() | ConvertFrom-Json
+        Assert-That ($mapObj.schemaVersion -eq 1 -and $mapObj.index -eq 'pqshell-main') 'Help map schemaVersion or index mismatch'
+        Assert-That (@($mapObj.surfaces).Count -ge 40) "Expected >= 40 help map entries, got $(@($mapObj.surfaces).Count)"
+        foreach ($row in $mapObj.surfaces) {
+            if ($row.form -in @('inherit', 'none')) {
+                Assert-That (-not [string]::IsNullOrWhiteSpace($row.reason)) "Help map row '$($row.id)' ($($row.form)) missing reason"
+            }
+        }
+    }
+
+    Run-Case '22. Operator help topics, house text style, Markdown viewer scroll, and offline HTML fallback (CANONR-0963)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $mdCtrl = [PQShell.Modern.Surfaces.MarkdownSurfaceController]::new('help-test', 'Help Test')
+
+        # Check all Help/*.cs files are pure .NET, zero hex literals, and follow house text style
+        $helpFiles = @(Get-ChildItem -LiteralPath (Join-Path $modernRoot 'Help') -Filter '*.cs' -File)
+        Assert-That ($helpFiles.Count -eq 3) "Expected 3 pure-.NET files under modern/Help/, found $($helpFiles.Count)"
+        foreach ($hf in $helpFiles) {
+            $raw = [IO.File]::ReadAllText($hf.FullName)
+            Assert-That ($raw -notmatch '(?m)^\s*using\s+(?:System\.Windows|Sza\.UiKit)\b') "Pure-.NET file $($hf.Name) must not import WPF/Sza.UiKit"
+            Assert-That ($raw -notmatch '"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"') "Raw hex color string forbidden in $($hf.Name)"
+            Assert-That ($raw -notmatch '\.\.\.') "Triple-dot ellipsis forbidden in $($hf.Name); use .."
+            Assert-That ($raw -notmatch '[\u2013\u2014]') "Em/en-dash forbidden in $($hf.Name); use plain hyphen -"
+        }
+
+        # Every topic renders parseable Markdown with headings, steps, elements, and cross-link to index
+        foreach ($topic in $catalog.Topics) {
+            $md = $topic.RenderMarkdown($catalog)
+            Assert-That ($md -notmatch '\.\.\.' -and $md -notmatch '[\u2013\u2014]') "House style violation in rendered Markdown for '$($topic.TopicId)'"
+            $mdCtrl.LoadMarkdown($md)
+            Assert-That ($mdCtrl.Document.HeadingCount -ge 3) "Topic '$($topic.TopicId)' Markdown missing expected headings"
+            if ($topic.TopicId -ne 'pqshell-main') {
+                Assert-That ($md.Contains('(help:pqshell-main)')) "Topic '$($topic.TopicId)' must cross-link back to help index"
+            }
+            if ($topic.Elements.Count -gt 0) {
+                $firstAnchor = $topic.Elements[0].AnchorId
+                Assert-That ($mdCtrl.ScrollToText($firstAnchor)) "ScrollToText failed for anchor '$firstAnchor' in '$($topic.TopicId)'"
+            }
+        }
+
+        # Spot-check required operator guidance coverage across overview and key modules
+        $indexMd = $catalog.GetTopic('pqshell-main').RenderMarkdown($catalog)
+        foreach ($term in @('Navigation sections', 'status strip', 'column', 'density', 'Theme', 'High Contrast', 'F1', 'Pause')) {
+            Assert-That ($indexMd -match [regex]::Escape($term)) "Overview help topic missing '$term'"
+        }
+
+        # Offline HTML fallback generates zero-network, no-script, accessible HTML5 pages with valid local links
+        $htmlDir = Join-Path $scratch 'offline-help'
+        $written = [PQShell.Modern.Help.PqContextHelpHtmlRenderer]::WriteOfflineHtmlSet($catalog, $htmlDir, 'Dark', '2026.12.25')
+        Assert-That ($written.Count -eq $catalog.Topics.Count) 'WriteOfflineHtmlSet did not emit every topic'
+        foreach ($kv in $written.GetEnumerator()) {
+            $html = [IO.File]::ReadAllText($kv.Value)
+            Assert-That ($html.Contains('<meta name="referrer" content="no-referrer">')) "Missing no-referrer in $($kv.Key)"
+            Assert-That ($html.Contains('<meta name="robots" content="noindex">')) "Missing noindex in $($kv.Key)"
+            Assert-That ($html.Contains('data-theme="dark"')) "Missing dark theme attribute in $($kv.Key)"
+            Assert-That ($html.Contains('prefers-color-scheme: dark')) "Missing dark media query in $($kv.Key)"
+            Assert-That ($html.Contains('forced-colors: active')) "Missing forced-colors query in $($kv.Key)"
+            Assert-That ($html.Contains('<details class="el"')) "Missing native <details> entries in $($kv.Key)"
+            Assert-That ($html -notmatch '<script\b') "Offline HTML must contain zero <script> tags in $($kv.Key)"
+            Assert-That ($html -notmatch 'https?://') "Offline HTML must contain zero remote URLs in $($kv.Key)"
+            Assert-That ($html -notmatch '\.\.\.') "Triple-dot ellipsis forbidden in offline HTML for $($kv.Key)"
+            foreach ($m in [regex]::Matches($html, 'href="([^"#]+)"')) {
+                $href = $m.Groups[1].Value
+                Assert-That (Test-Path -LiteralPath (Join-Path $htmlDir $href) -PathType Leaf) "Broken local help link '$href' in $($kv.Key)"
+            }
+        }
+        $fileUri = [PQShell.Modern.Help.PqContextHelpHtmlRenderer]::BuildFileUri($written['module.project-workspace'], 'hold-release')
+        Assert-That ($fileUri.StartsWith('file:///') -and $fileUri.EndsWith('#hold-release')) "BuildFileUri mismatch: $fileUri"
+    }
+
+    Run-Case '23. PqKitHost, ContextHelpWindow, shell F1 command, and Sza.UiKit HelpSurface/HelpId coverage (CANONR-0963)' {
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        Assert-That ($hostText.Contains('HelpCatalog.HelpExists(surfaceId, anchor)')) 'PqKitHost.HelpExists must delegate to HelpCatalog'
+        Assert-That ($hostText.Contains('HelpOpener') -and $hostText.Contains('OpenOfflineFallback(')) 'PqKitHost.OpenHelp must invoke HelpOpener with offline HTML fallback'
+        Assert-That (-not $hostText.Contains('HelpExists(string surfaceId, string anchor) => false')) 'PqKitHost.HelpExists stub must be replaced'
+
+        $helpWinPath = Join-Path $modernUiRoot 'ContextHelpWindow.cs'
+        Assert-That (Test-Path -LiteralPath $helpWinPath -PathType Leaf) 'Missing Ui/ContextHelpWindow.cs'
+        $helpWinText = [IO.File]::ReadAllText($helpWinPath)
+        foreach ($tok in @('class ContextHelpWindow', 'MarkdownViewerHost', 'KitApp.OpenWindow(', 'Modal = false', 'CloseOnEscape = true', 'LinkActivated', 'help.back', 'help.index', 'help.open-html', 'OpenOfflineFallback(')) {
+            Assert-That ($helpWinText.Contains($tok)) "ContextHelpWindow.cs missing '$tok'"
+        }
+        Assert-That ($helpWinText -notmatch '\.\.\.' -and $helpWinText -notmatch '[\u2013\u2014]') 'House style violation in ContextHelpWindow.cs'
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('new ContextHelpWindow(Host)', 'Host.HelpOpener =', 'HelpWindow.CreateWindowSpec()', 'shell.help', 'Shortcut = "F1"', 'Glyph = "app.help"')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        # Every WindowSpec file sets HelpSurface and PageNode.HelpId
+        $windowSpecFiles = @(
+            'Ui\ModernShellWindow.cs',
+            'Modules\IPqPanelModule.cs',
+            'Ui\BootstrapShellSpec.cs',
+            'Ui\CommandLogConsoleHost.cs',
+            'Ui\ProviderLimitsWindow.cs',
+            'Ui\ProvidersAndRoutesWindows.cs',
+            'Ui\NewSpecAndRegisterDialogs.cs',
+            'Ui\DoctorReportsAboutDialogs.cs',
+            'Ui\ContextHelpWindow.cs',
+            'Terminal\SessionDeckWindow.cs',
+            'Terminal\FloatingTabWindow.cs',
+            'Ui\TicketWorkbenchModule.cs'
+        )
+        foreach ($rel in $windowSpecFiles) {
+            $txt = [IO.File]::ReadAllText((Join-Path $modernRoot $rel))
+            Assert-That ($txt.Contains('HelpSurface =')) "$rel missing HelpSurface assignment"
+            Assert-That ($txt.Contains('HelpId =')) "$rel missing PageNode.HelpId assignment"
+        }
+
+        # Verify every ReportDialog and EditorDialog across modern/Ui/ assigns HelpSurface
+        $dlgSrcs = @(
+            (Join-Path $modernUiRoot 'DoctorReportsAboutDialogs.cs'),
+            (Join-Path $modernUiRoot 'NewSpecAndRegisterDialogs.cs'),
+            (Join-Path $modernUiRoot 'ProvidersAndRoutesWindows.cs')
+        )
+        $expectedHelpSurfaceCounts = @{
+            'DoctorReportsAboutDialogs.cs' = 6
+            'NewSpecAndRegisterDialogs.cs' = 5
+            'ProvidersAndRoutesWindows.cs' = 4
+        }
+        foreach ($dp in $dlgSrcs) {
+            $name = [IO.Path]::GetFileName($dp)
+            $txt = [IO.File]::ReadAllText($dp)
+            $hits = @([regex]::Matches($txt, '\bHelpSurface\s*=')).Count
+            Assert-That ($hits -ge $expectedHelpSurfaceCounts[$name]) "$name has $hits HelpSurface assignments, expected >= $($expectedHelpSurfaceCounts[$name])"
+        }
+
+        # Verify PqKitStrings & PqKitGlyphs expose F1 tip and app.help glyph, and vendored Sza.UiKit exposes HelpRoute/ShellKeys/KitDialog
+        $stringsText = [IO.File]::ReadAllText($stringsPath)
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        Assert-That ($stringsText -match 'PageHelpTip\s*=>\s*"Page help \(F1\)"') 'PqKitStrings.PageHelpTip must include (F1)'
+        Assert-That ($glyphText -match '\["app\.help"\]') 'PqKitGlyphs missing app.help glyph'
+
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead($nupkgPath)
+        try {
+            $dllEntry = $zip.GetEntry('lib/net10.0-windows7.0/Sza.UiKit.dll')
+            Assert-That ($null -ne $dllEntry) 'Missing Sza.UiKit.dll inside vendored nupkg'
+            $ms = [IO.MemoryStream]::new()
+            $stream = $dllEntry.Open()
+            try { $stream.CopyTo($ms) } finally { $stream.Dispose() }
+            $dllText = [Text.Encoding]::ASCII.GetString($ms.ToArray())
+            foreach ($sym in @('HelpRoute', 'PageHelpId', 'ShellKeys', 'HasHelp', 'OpenDialog', 'OnDialogPreviewKeyDown')) {
+                Assert-That ($dllText.Contains($sym)) "Vendored Sza.UiKit.dll missing symbol '$sym'"
+            }
+        }
+        finally {
+            $zip.Dispose()
+        }
+    }
+
+    Run-Case '24. Terminal Deck shell wiring, Terminal settings defaults/round-trip, and zero-port/zero-hex guards (CANONR-0987)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # Verify ModernUiStateStore Terminal settings defaults, persistence round-trip, and backward compatibility.
+        $tsRoot = Join-Path $scratch 'terminal-settings-state'
+        $null = [IO.Directory]::CreateDirectory($tsRoot)
+        [IO.File]::WriteAllText((Join-Path $tsRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Light"}')
+        $loaded = [PQShell.Modern.State.ModernUiStateStore]::Load($tsRoot)
+        Assert-That ($loaded.HostWorkersInDeck -and $loaded.TerminalScrollbackLines -eq 10000 -and $loaded.TerminalWaitingInputAlerts -and $loaded.TerminalWaitingInputChime) `
+            'Older modern-ui-state.json must default HostWorkersInDeck=true, Scrollback=10000, Alerts=true, Chime=true'
+
+        $loaded.HostWorkersInDeck = $false
+        $loaded.TerminalScrollbackLines = 25000
+        $loaded.TerminalWaitingInputAlerts = $false
+        $loaded.TerminalWaitingInputChime = $false
+        [PQShell.Modern.State.ModernUiStateStore]::Save($loaded, $tsRoot)
+        $reloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($tsRoot)
+        Assert-That (-not $reloaded.HostWorkersInDeck -and $reloaded.TerminalScrollbackLines -eq 25000 -and -not $reloaded.TerminalWaitingInputAlerts -and -not $reloaded.TerminalWaitingInputChime) `
+            'Terminal settings round-trip mismatch in modern-ui-state.json'
+
+        # Verify registry, shell, host, and appearance settings wiring.
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        Assert-That ($regText.Contains('PqSurfaceIds.TerminalDeck => CreateTerminalDeckModule') -and $regText.Contains('WorkerLaunchPolicy')) `
+            'PqModuleRegistry must mount TerminalDeckModule and expose WorkerLaunchPolicy'
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('TerminalDeckModule', 'TerminalSurfaceHost', 'WorkerLaunchPolicy', 'AttachTerminalSessionMirror')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $bootText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'BootstrapShellSpec.cs'))
+        foreach ($tok in @('terminal-settings', 'terminal.host-workers-in-deck', 'terminal.scrollback-lines', 'terminal.waiting-input-alerts', 'terminal.waiting-input-chime')) {
+            Assert-That ($bootText.Contains($tok)) "BootstrapShellSpec.cs missing '$tok'"
+        }
+
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('HostWorkersInDeck', 'TerminalScrollbackLines', 'TerminalWaitingInputAlerts', 'TerminalWaitingInputChime', 'TerminalSettingsChanged')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        # Verify zero listening network ports (invariant 11) and zero raw hex color strings across modern/Terminal/*.cs.
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b')
+        $rxHex = [regex]::new('"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $termFiles = @(Get-ChildItem -LiteralPath (Join-Path $modernRoot 'Terminal') -Filter '*.cs' -File)
+        Assert-That ($termFiles.Count -ge 25) "Expected >=25 files under modern/Terminal/, found $($termFiles.Count)"
+        foreach ($tf in $termFiles) {
+            $code = Remove-CsCommentsAndStrings ([IO.File]::ReadAllText($tf.FullName))
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/socket API forbidden in $($tf.Name)"
+            Assert-That (-not $rxHex.IsMatch($code)) "Raw hex color string forbidden in $($tf.Name)"
+        }
+    }
+
+    Run-Case '25. Opt-in -Modern/-SideBySide shortcut cutover, UI-01..UI-54 conformance record, and stage verifier wiring (CANONR-0964)' {
+        $shortcutPs1 = Join-Path $guiRoot 'install-gui-shortcut.ps1'
+        Assert-That (Test-Path -LiteralPath $shortcutPs1 -PathType Leaf) 'Missing gui/install-gui-shortcut.ps1'
+
+        $scDeploy = Join-Path $scratch 'shortcut-delivery'
+        $null = [IO.Directory]::CreateDirectory($scDeploy)
+        $fakeLegacy = Join-Path $scDeploy 'PQShell.exe'
+        $fakeModern = Join-Path $scDeploy 'PQShellModern.exe'
+        [IO.File]::WriteAllBytes($fakeLegacy, [byte[]](0x4D, 0x5A))
+        [IO.File]::WriteAllBytes($fakeModern, [byte[]](0x4D, 0x5A))
+        $expectedLegacy = [IO.Path]::GetFullPath($fakeLegacy)
+        $expectedModern = [IO.Path]::GetFullPath($fakeModern)
+
+        $env:SZA_DELIVERY_ROOT = $scDeploy
+
+        # Default -DryRun -> legacy PQ Control Panel.lnk
+        $outDef = (@(& $shortcutPs1 -DryRun *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-That ($outDef.Contains('PQ Control Panel.lnk') -and $outDef.Contains("-> $expectedLegacy")) "Default shortcut mismatch: $outDef"
+
+        # -Modern -DryRun -> PQ Control Panel.lnk -> modern + fallback PQ Control Panel (Legacy).lnk -> legacy
+        $outMod = (@(& $shortcutPs1 -Modern -DryRun *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-That ($outMod.Contains('PQ Control Panel.lnk') -and $outMod.Contains("-> $expectedModern") -and
+                     $outMod.Contains('PQ Control Panel (Legacy).lnk') -and $outMod.Contains("-> $expectedLegacy")) "Modern cutover + fallback mismatch: $outMod"
+
+        # -SideBySide -DryRun and -Modern -SideBySide -DryRun -> PQ Control Panel (Modern).lnk only
+        $outSxs = (@(& $shortcutPs1 -SideBySide -DryRun *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-That ($outSxs.Contains('PQ Control Panel (Modern).lnk') -and $outSxs.Contains("-> $expectedModern") -and
+                     -not $outSxs.Contains('PQ Control Panel.lnk ->')) "SideBySide shortcut mismatch: $outSxs"
+
+        $outModSxs = (@(& $shortcutPs1 -Modern -SideBySide -DryRun *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-That ($outModSxs.Contains('PQ Control Panel (Modern).lnk') -and $outModSxs.Contains("-> $expectedModern") -and
+                     -not $outModSxs.Contains('PQ Control Panel (Legacy).lnk')) "Modern+SideBySide mismatch: $outModSxs"
+
+        # -Modern -SideBySide -Remove -DryRun must succeed without touching legacy shortcut
+        $global:LASTEXITCODE = 0
+        $null = @(& $shortcutPs1 -Modern -SideBySide -Remove -DryRun *>&1 | ForEach-Object { "$_" })
+        Assert-That (($null -eq $LASTEXITCODE) -or ([int]$LASTEXITCODE -eq 0)) "SideBySide -Remove -DryRun exited $LASTEXITCODE"
+
+        # Missing PQShellModern.exe exits 2 (isolated copy in scratch so local tmp\publish is absent and live Desktop is untouched)
+        $emptyDeploy = Join-Path $scratch 'shortcut-missing-modern'
+        $scIsoDir = Join-Path $scratch 'iso-gui'
+        $scIsoLib = Join-Path $scratch 'lib'
+        $null = [IO.Directory]::CreateDirectory($emptyDeploy)
+        $null = [IO.Directory]::CreateDirectory($scIsoDir)
+        $null = [IO.Directory]::CreateDirectory($scIsoLib)
+        Copy-Item -LiteralPath $shortcutPs1 -Destination (Join-Path $scIsoDir 'install-gui-shortcut.ps1') -Force
+        Copy-Item -LiteralPath (Join-Path $harnessRoot 'lib\filedo-cli.ps1') -Destination (Join-Path $scIsoLib 'filedo-cli.ps1') -Force
+        $env:SZA_DELIVERY_ROOT = $emptyDeploy
+        $missCode = 0
+        try {
+            $global:LASTEXITCODE = 0
+            $null = @(& (Join-Path $scIsoDir 'install-gui-shortcut.ps1') -SideBySide -DryRun -ErrorAction SilentlyContinue 2>$null)
+            $missCode = $LASTEXITCODE
+        } catch {
+            $missCode = 2
+        }
+        $env:SZA_DELIVERY_ROOT = $scDeploy
+        Assert-That ($missCode -eq 2) "Expected exit 2 when PQShellModern.exe is missing, got $missCode"
+
+        # Verify CONFORMANCE.md covers all 54 rows UI-01..UI-54 and carries zero drive-letter catalog paths
+        $confPath = Join-Path $modernRoot 'CONFORMANCE.md'
+        Assert-That (Test-Path -LiteralPath $confPath -PathType Leaf) 'Missing modern/CONFORMANCE.md'
+        $confText = [IO.File]::ReadAllText($confPath)
+        for ($i = 1; $i -le 54; $i++) {
+            $id = 'UI-' + $i.ToString('00')
+            Assert-That ($confText.Contains("``$id``")) "CONFORMANCE.md missing row $id"
+        }
+        Assert-That ($confText -notmatch '[A-Za-z]:\\Contracts|[A-Za-z]:/Contracts') 'CONFORMANCE.md must not contain catalog drive-letter paths'
+
+        # Verify Stage verification harness files and Program.cs wiring
+        $stageCs = Join-Path $modernRoot 'Stage\StageVerifyRunner.cs'
+        $stagePs1 = Join-Path $modernRoot 'Stage\Run-StageVerify.ps1'
+        $progText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Program.cs'))
+        Assert-That ((Test-Path -LiteralPath $stageCs -PathType Leaf) -and (Test-Path -LiteralPath $stagePs1 -PathType Leaf)) 'Missing StageVerifyRunner.cs or Run-StageVerify.ps1'
+        Assert-That ($progText.Contains('StageVerifyRunner.ShouldRun') -and $progText.Contains('StageVerifyRunner.Run')) 'Program.cs must wire StageVerifyRunner'
+    }
+
+    Run-Case '26. Worker Observatory shell wiring, tear-off spec, state round-trip defaults, F1 help anchors, and W2/W3/W8 guard (CANONR-1017)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults, normalization, and round-trip in modern-ui-state.json
+        $obsRoot = Join-Path $scratch 'observatory-settings-state'
+        $null = [IO.Directory]::CreateDirectory($obsRoot)
+        [IO.File]::WriteAllText((Join-Path $obsRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Light"}')
+        $obsLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($obsRoot)
+        Assert-That (-not $obsLoaded.ObservatoryRawDetailsDefault -and
+                     -not $obsLoaded.ObservatoryRecentStripCollapsed -and
+                     $obsLoaded.ObservatoryQuietWarningSeconds -eq 180 -and
+                     $obsLoaded.ObservatoryViewMode -ceq 'tiles') `
+            'Older modern-ui-state.json must default ObservatoryRawDetailsDefault=false, ObservatoryRecentStripCollapsed=false, ObservatoryQuietWarningSeconds=180, ObservatoryViewMode=tiles'
+
+        $obsStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($obsStoreType::NormalizeObservatoryQuietWarningSeconds(0) -eq 180 -and
+                     $obsStoreType::NormalizeObservatoryQuietWarningSeconds(5) -eq 15 -and
+                     $obsStoreType::NormalizeObservatoryQuietWarningSeconds(9999) -eq 3600 -and
+                     $obsStoreType::NormalizeObservatoryViewMode('invalid') -ceq 'tiles' -and
+                     $obsStoreType::NormalizeObservatoryViewMode('WORKERS') -ceq 'workers' -and
+                     $obsStoreType::NormalizeObservatoryViewMode('RECENT-PASSES') -ceq 'recent-passes') `
+            'Observatory normalization bounds or view-mode mapping mismatch'
+
+        $obsLoaded.ObservatoryRawDetailsDefault = $true
+        $obsLoaded.ObservatoryRecentStripCollapsed = $true
+        $obsLoaded.ObservatoryQuietWarningSeconds = 300
+        $obsLoaded.ObservatoryViewMode = 'workers'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($obsLoaded, $obsRoot)
+        $obsReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($obsRoot)
+        Assert-That ($obsReloaded.ObservatoryRawDetailsDefault -and
+                     $obsReloaded.ObservatoryRecentStripCollapsed -and
+                     $obsReloaded.ObservatoryQuietWarningSeconds -eq 300 -and
+                     $obsReloaded.ObservatoryViewMode -ceq 'workers') `
+            'Observatory settings round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, anchors, and house text style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $res = $catalog.Resolve('module.worker-observatory', '')
+        Assert-That ($res.Found -and $null -ne $res.Topic -and $res.Topic.Title -ceq 'Worker Observatory') 'Help topic module.worker-observatory missing or title mismatch'
+        foreach ($anchor in @('tile-wall', 'expand-filters', 'stall-warnings', 'recently-finished', 'empty-state', 'table-views')) {
+            $aRes = $catalog.Resolve('module.worker-observatory', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.worker-observatory"
+        }
+        $obsMd = $res.Topic.RenderMarkdown($catalog)
+        Assert-That ($obsMd -notmatch '\.\.\.' -and $obsMd -notmatch '[\u2013\u2014]') 'House text style violation in module.worker-observatory rendered Markdown'
+
+        # Module, registry, shell, host, appearance settings, and glyphs wiring
+        $obsDir = Join-Path $modernRoot 'Observatory'
+        $panelPath = Join-Path $obsDir 'WorkerObservatoryPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $panelPath -PathType Leaf) 'Missing Observatory/WorkerObservatoryPanelModule.cs'
+        $panelText = [IO.File]::ReadAllText($panelPath)
+        foreach ($tok in @('class WorkerObservatoryPanelModule : IPqPanelModule', 'PqModuleHostMode.TearOffWindow', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'Live Observatory', 'Active Workers', 'Recent Passes', 'public IWorkerObservatoryFeed Feed')) {
+            Assert-That ($panelText.Contains($tok)) "WorkerObservatoryPanelModule.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('PqSurfaceIds.WorkerObservatory => CreateWorkerObservatoryModule', 'WorkerObservatoryModule', 'WorkerObservatoryFeed')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('BuildObservatoryNavigationHooks()', 'OpenTicketWorkbenchHandler', 'FallbackOpenSpecHandler', 'OpenCodeChangesDiffHandler', 'OpenProjectWorkspaceHandler', 'StartWorkerHandler', 'FallbackStartWorkerHandler', 'IWorkerObservatoryFeed? WorkerObservatoryFeed')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('ObservatorySettingsChanged', 'SetObservatoryRawDetailsDefault', 'SetObservatoryRecentStripCollapsed', 'SetObservatoryQuietWarningSeconds', 'SetObservatoryViewMode')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $bootText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'BootstrapShellSpec.cs'))
+        foreach ($tok in @('observatory-settings', 'observatory.view-mode', 'observatory.raw-details', 'observatory.recent-strip-collapsed', 'observatory.quiet-warning-seconds')) {
+            Assert-That ($bootText.Contains($tok)) "BootstrapShellSpec.cs missing '$tok'"
+        }
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('action.observatory-tiles', 'action.observatory-raw', 'action.observatory-strip', 'action.observatory-expand')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing observatory glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network-port guard over modern/Observatory/ with negative self-checks
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b')
+
+        Assert-That ($rxW2Template.IsMatch('var d = new DataTemplate();')) 'Guard self-check failed: W2-template'
+        Assert-That ($rxW3Colour.IsMatch('var h = "#AABBCC";')) 'Guard self-check failed: W3-colour hex'
+        Assert-That ($rxW8WinForms.IsMatch('MessageBox.Show("x");')) 'Guard self-check failed: W8-winforms'
+        Assert-That ($rxNet.IsMatch('new TcpListener()')) 'Guard self-check failed: network listener'
+
+        $obsCs = @(Get-ChildItem -LiteralPath $obsDir -Filter '*.cs' -File)
+        Assert-That ($obsCs.Count -ge 16) "Expected >= 16 C# files under modern/Observatory/, got $($obsCs.Count)"
+        foreach ($of in $obsCs) {
+            $raw = [IO.File]::ReadAllText($of.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            if ($of.Name -eq 'WorkerObservatoryPanelModule.cs') {
+                Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($of.Name)"
+            }
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($of.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($of.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($of.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour violation in $($of.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($of.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener API forbidden in $($of.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($of.Name); use .."
+        }
+    }
+
+    Run-Case '27. Telemetry Observability & Agent-Chat shell wiring, tear-off spec, state round-trip, F1 help anchors, glyphs, and W2/W3/W8 guard (CANONR-1058)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults, normalization, and round-trip in modern-ui-state.json
+        $telRoot = Join-Path $scratch 'telemetry-settings-state'
+        $null = [IO.Directory]::CreateDirectory($telRoot)
+        [IO.File]::WriteAllText((Join-Path $telRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark"}')
+        $telLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($telRoot)
+        Assert-That ($telLoaded.TelemetryDefaultWindow -ceq '7d' -and
+                     $telLoaded.TelemetryActiveTab -ceq 'trends' -and
+                     $telLoaded.TelemetryCompareBy -ceq 'canon' -and
+                     $telLoaded.TelemetryChatRepo -ceq '') `
+            'Older modern-ui-state.json must default TelemetryDefaultWindow=7d, TelemetryActiveTab=trends, TelemetryCompareBy=canon, TelemetryChatRepo=empty'
+
+        $telStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($telStoreType::NormalizeTelemetryDefaultWindow('invalid') -ceq '7d' -and
+                     $telStoreType::NormalizeTelemetryDefaultWindow(' 24H ') -ceq '24h' -and
+                     $telStoreType::NormalizeTelemetryDefaultWindow('last30days') -ceq '30d' -and
+                     $telStoreType::NormalizeTelemetryDefaultWindow('ALLTIME') -ceq 'all' -and
+                     $telStoreType::NormalizeTelemetryActiveTab('invalid') -ceq 'trends' -and
+                     $telStoreType::NormalizeTelemetryActiveTab('circuit-breakers') -ceq 'breakers' -and
+                     $telStoreType::NormalizeTelemetryActiveTab('CROSS-AUDIT') -ceq 'audit' -and
+                     $telStoreType::NormalizeTelemetryActiveTab('agent-chat') -ceq 'chat' -and
+                     $telStoreType::NormalizeTelemetryActiveTab('passes') -ceq 'recent-passes' -and
+                     $telStoreType::NormalizeTelemetryCompareBy('invalid') -ceq 'canon' -and
+                     $telStoreType::NormalizeTelemetryCompareBy('plugin-version') -ceq 'plugin' -and
+                     $telStoreType::NormalizeTelemetryCompareBy('PROVIDER') -ceq 'agent' -and
+                     $telStoreType::NormalizeTelemetryCompareBy('complexity-band') -ceq 'complexity' -and
+                     $telStoreType::NormalizeTelemetryCompareBy('project') -ceq 'repo' -and
+                     $telStoreType::NormalizeTelemetryChatRepo('  alpha  ') -ceq 'alpha' -and
+                     $telStoreType::NormalizeTelemetryChatRepo($null) -ceq '') `
+            'Telemetry ModernUiStateStore normalization mismatch'
+
+        $telLoaded.TelemetryDefaultWindow = '30d'
+        $telLoaded.TelemetryActiveTab = 'breakers'
+        $telLoaded.TelemetryCompareBy = 'model'
+        $telLoaded.TelemetryChatRepo = 'alpha'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($telLoaded, $telRoot)
+        $telReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($telRoot)
+        Assert-That ($telReloaded.TelemetryDefaultWindow -ceq '30d' -and
+                     $telReloaded.TelemetryActiveTab -ceq 'breakers' -and
+                     $telReloaded.TelemetryCompareBy -ceq 'model' -and
+                     $telReloaded.TelemetryChatRepo -ceq 'alpha') `
+            'Telemetry preferences round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, anchors, required guidance terms, and house text style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $tRes = $catalog.Resolve('module.telemetry', '')
+        Assert-That ($tRes.Found -and $null -ne $tRes.Topic -and $tRes.Topic.Title -ceq 'Telemetry & Agent-Chat Monitor') 'Help topic module.telemetry missing or title mismatch'
+        foreach ($anchor in @('trends-cost', 'compare', 'breakers', 'cross-audit', 'agent-chat', 'web-export', 'recent-passes')) {
+            $aRes = $catalog.Resolve('module.telemetry', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.telemetry"
+        }
+        $telMd = $tRes.Topic.RenderMarkdown($catalog)
+        foreach ($term in @('List-price estimate', 'Unknown', 'no evidence', 'replay', 'descriptive', 'pq charts')) {
+            Assert-That ($telMd.Contains($term)) "module.telemetry rendered Markdown missing '$term'"
+        }
+        Assert-That ($telMd -notmatch '\.\.\.' -and $telMd -notmatch '[\u2013\u2014]') 'House text style violation in module.telemetry rendered Markdown'
+
+        # Module, registry, shell, host, descriptor, and glyphs wiring
+        $telDir = Join-Path $modernRoot 'Telemetry'
+        $telPanelPath = Join-Path $telDir 'TelemetryObservabilityPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $telPanelPath -PathType Leaf) 'Missing Telemetry/TelemetryObservabilityPanelModule.cs'
+        $telPanelText = [IO.File]::ReadAllText($telPanelPath)
+        foreach ($tok in @('class TelemetryObservabilityPanelModule : IPqPanelModule, IDisposable', 'PqModuleHostMode.TearOffWindow', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'RecentPassesPanelModule', 'TelemetryObservabilityView', 'TelemetryObservabilityCoordinator', 'TelemetrySettingsChanged', 'SetTelemetryDefaultWindow', 'SetTelemetryActiveTab', 'SetTelemetryCompareBy', 'SetTelemetryChatRepo')) {
+            Assert-That ($telPanelText.Contains($tok)) "TelemetryObservabilityPanelModule.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.Telemetry;', 'PqSurfaceIds.Telemetry => CreateTelemetryObservabilityModule', 'TelemetryObservabilityPanelModule? TelemetryModule', 'new RecentPassesPanelModule(', 'new TelemetryObservabilityPanelModule(')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $descText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleDescriptor.cs'))
+        Assert-That ($descText.Contains('Id = PqSurfaceIds.Telemetry') -and $descText.Contains('DefaultTearOffWidth = 1180') -and $descText.Contains('agent chat')) `
+            'PqModuleDescriptor.cs Telemetry descriptor mismatch'
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.Telemetry;', 'public TelemetryObservabilityPanelModule? TelemetryModule', 'Registry.TelemetryModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('TelemetryDefaultWindow', 'TelemetryActiveTab', 'TelemetryCompareBy', 'TelemetryChatRepo', 'TelemetrySettingsChanged', 'SetTelemetryDefaultWindow', 'SetTelemetryActiveTab', 'SetTelemetryCompareBy', 'SetTelemetryChatRepo')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('action.compare', 'action.breaker', 'action.audit', 'action.chat', 'action.export')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing telemetry glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network-port (Invariant 11) guard over ALL modern/Telemetry/*.cs with negative self-checks
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+
+        Assert-That ($rxW2Control.IsMatch('new Button()')) 'Guard self-check failed: W2-control'
+        Assert-That ($rxW3Colour.IsMatch('var h = "#AABBCC";')) 'Guard self-check failed: W3-colour hex'
+        Assert-That ($rxW8WinForms.IsMatch('MessageBox.Show("x");')) 'Guard self-check failed: W8-winforms'
+        Assert-That ($rxNet.IsMatch('new HttpClient()')) 'Guard self-check failed: network API'
+
+        $telXaml = @(Get-ChildItem -LiteralPath $telDir -Filter '*.xaml' -File)
+        Assert-That ($telXaml.Count -eq 0) 'W2-xaml violation: private .xaml found under modern/Telemetry/'
+
+        $telCs = @(Get-ChildItem -LiteralPath $telDir -Filter '*.cs' -File)
+        Assert-That ($telCs.Count -ge 15) "Expected >= 15 C# files under modern/Telemetry/, got $($telCs.Count)"
+        foreach ($tf in $telCs) {
+            $raw = [IO.File]::ReadAllText($tf.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($tf.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($tf.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($tf.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($tf.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $($tf.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($tf.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($tf.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($tf.Name); use .."
+        }
+    }
+
+    Run-Case '28. Portfolio Health Hub shell wiring, tear-off spec, state round-trip, badge link, NewSpec prefill, glyphs, F1 help, and W2/W3/W8 guard (CANONR-1042)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults, normalization, and round-trip in modern-ui-state.json
+        $hhRoot = Join-Path $scratch 'health-hub-settings-state'
+        $null = [IO.Directory]::CreateDirectory($hhRoot)
+        [IO.File]::WriteAllText((Join-Path $hhRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Light"}')
+        $hhLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($hhRoot)
+        Assert-That ($hhLoaded.HealthHubViewMode -ceq 'hub' -and
+                     $hhLoaded.HealthHubFilterMode -ceq 'all' -and
+                     $hhLoaded.HealthHubProjectFilter -ceq '') `
+            'Older modern-ui-state.json must default HealthHubViewMode=hub, HealthHubFilterMode=all, HealthHubProjectFilter=empty'
+
+        $hhStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($hhStoreType::NormalizeHealthHubViewMode('invalid') -ceq 'hub' -and
+                     $hhStoreType::NormalizeHealthHubViewMode('PROVIDERS') -ceq 'providers' -and
+                     $hhStoreType::NormalizeHealthHubViewMode('providers-limits') -ceq 'providers' -and
+                     $hhStoreType::NormalizeHealthHubViewMode('table') -ceq 'providers' -and
+                     $hhStoreType::NormalizeHealthHubFilterMode('invalid') -ceq 'all' -and
+                     $hhStoreType::NormalizeHealthHubFilterMode('CRITICAL-ONLY') -ceq 'critical' -and
+                     $hhStoreType::NormalizeHealthHubFilterMode('newtoday') -ceq 'new-today' -and
+                     $hhStoreType::NormalizeHealthHubFilterMode('ShowSnoozed') -ceq 'snoozed' -and
+                     $hhStoreType::NormalizeHealthHubProjectFilter('  demo  ') -ceq 'demo' -and
+                     $hhStoreType::NormalizeHealthHubProjectFilter($null) -ceq '') `
+            'Health Hub ModernUiStateStore normalization mismatch'
+
+        $hhLoaded.HealthHubViewMode = 'providers'
+        $hhLoaded.HealthHubFilterMode = 'critical'
+        $hhLoaded.HealthHubProjectFilter = 'alpha-app'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($hhLoaded, $hhRoot)
+        $hhReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($hhRoot)
+        Assert-That ($hhReloaded.HealthHubViewMode -ceq 'providers' -and
+                     $hhReloaded.HealthHubFilterMode -ceq 'critical' -and
+                     $hhReloaded.HealthHubProjectFilter -ceq 'alpha-app') `
+            'Health Hub preferences round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, all 7 anchors, overview cross-link, and house style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $ovRes = $catalog.Resolve('pqshell-main', '')
+        Assert-That ($ovRes.Found -and $ovRes.Topic.RelatedTopicIds -contains 'module.health-hub') 'Overview help topic must link module.health-hub'
+        $hRes = $catalog.Resolve('module.health-hub', '')
+        Assert-That ($hRes.Found -and $null -ne $hRes.Topic -and $hRes.Topic.Title -ceq 'Health Hub') 'Help topic module.health-hub missing or title mismatch'
+        foreach ($anchor in @('nightly-matrix', 'daily-watch-feed', 'unreadable-banner', 'filter-snooze', 'action-bridge', 'health-badge', 'providers-table')) {
+            $aRes = $catalog.Resolve('module.health-hub', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.health-hub"
+        }
+        $hhMd = $hRes.Topic.RenderMarkdown($catalog)
+        Assert-That ($hhMd -notmatch '\.\.\.' -and $hhMd -notmatch '[\u2013\u2014]' -and $hhMd -notmatch 'https?://') `
+            'House style or offline-URL violation in module.health-hub rendered Markdown'
+
+        # Host, registry, shell badge, navigation hooks, NewSpec prefill, and glyphs wiring
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('HealthHubViewMode', 'HealthHubFilterMode', 'HealthHubProjectFilter', 'HealthHubSettingsChanged', 'SetHealthHubViewMode', 'SetHealthHubFilterMode', 'SetHealthHubProjectFilter', 'SetHealthHubFilter')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.Health;', 'PqSurfaceIds.HealthHub => CreateHealthHubModule', 'HealthHubPanelModule? HealthHubModule', 'IHealthHubFeed? HealthHubFeed')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.Health;', 'public HealthHubPanelModule? HealthHubModule', 'public IHealthHubFeed? HealthHubFeed', 'BuildHealthNavigationHooks()', 'OpenDraftSpecDialogHandler', 'OpenTicketHandler', 'FallbackOpenSpecHandler', 'LaunchAiSessionHandler', 'TriggerNightlyCheckHandler', 'shell.health-hub.badge', 'Badge =', 'BadgeTone =', 'shell.health-hub', 'OnHealthHubSnapshotChanged', 'Registry.HealthHubModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $newSpecText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'NewSpecAndRegisterDialogs.cs'))
+        Assert-That ($newSpecText.Contains('DraftSpecRequest? prefill = null') -and $newSpecText.Contains('ResolveInitialDraftValues()')) `
+            'NewSpecDialog missing DraftSpecRequest prefill support'
+        $opCoordText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'OperationalDialogCoordinator.cs'))
+        Assert-That ($opCoordText.Contains('public KitWindow OpenNewSpec(DraftSpecRequest prefill')) `
+            'OperationalDialogCoordinator missing OpenNewSpec(DraftSpecRequest) overload'
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('action.health-watch', 'action.snooze', 'action.filter', 'action.bug')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing Health Hub glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network guard across all modern/Health/*.cs
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+
+        $hhDir = Join-Path $modernRoot 'Health'
+        $hhCs = @(Get-ChildItem -LiteralPath $hhDir -Filter '*.cs' -File)
+        Assert-That ($hhCs.Count -ge 14) "Expected >= 14 C# files under modern/Health/, got $($hhCs.Count)"
+        foreach ($hf in $hhCs) {
+            $raw = [IO.File]::ReadAllText($hf.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($hf.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($hf.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($hf.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($hf.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $($hf.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($hf.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($hf.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($hf.Name); use .."
+        }
+    }
+
+    Run-Case '29. Code Changes & Safety-Net Inspector shell wiring, tear-off spec, state round-trip, jumps, glyphs, F1 help, and W2/W3/W8 guard (CANONR-1051)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults, normalization, and round-trip in modern-ui-state.json
+        $ccRoot = Join-Path $scratch 'code-changes-settings-state'
+        $null = [IO.Directory]::CreateDirectory($ccRoot)
+        [IO.File]::WriteAllText((Join-Path $ccRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark"}')
+        $ccLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($ccRoot)
+        Assert-That ($ccLoaded.CodeChangesActiveTab -ceq 'changes' -and
+                     $ccLoaded.CodeChangesDiffLayoutMode -ceq 'auto' -and
+                     -not $ccLoaded.CodeChangesIgnoreWhitespace -and
+                     -not $ccLoaded.CodeChangesWordWrap -and
+                     $ccLoaded.CodeChangesSelectedRepo -ceq '') `
+            'Older modern-ui-state.json must default CodeChangesActiveTab=changes, CodeChangesDiffLayoutMode=auto, IgnoreWhitespace=false, WordWrap=false, SelectedRepo=empty'
+
+        $ccStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($ccStoreType::NormalizeCodeChangesActiveTab('invalid') -ceq 'changes' -and
+                     $ccStoreType::NormalizeCodeChangesActiveTab('SAFETY_NET') -ceq 'safety-net' -and
+                     $ccStoreType::NormalizeCodeChangesActiveTab('backups') -ceq 'safety-net' -and
+                     $ccStoreType::NormalizeCodeChangesDiffLayoutMode('invalid') -ceq 'auto' -and
+                     $ccStoreType::NormalizeCodeChangesDiffLayoutMode('SPLIT') -ceq 'side-by-side' -and
+                     $ccStoreType::NormalizeCodeChangesDiffLayoutMode('SideBySide') -ceq 'side-by-side' -and
+                     $ccStoreType::NormalizeCodeChangesDiffLayoutMode('inline') -ceq 'unified' -and
+                     $ccStoreType::NormalizeCodeChangesSelectedRepo('  repo-a  ') -ceq 'repo-a' -and
+                     $ccStoreType::NormalizeCodeChangesSelectedRepo($null) -ceq '') `
+            'Code Changes ModernUiStateStore normalization mismatch'
+
+        $ccLoaded.CodeChangesActiveTab = 'safety-net'
+        $ccLoaded.CodeChangesDiffLayoutMode = 'side-by-side'
+        $ccLoaded.CodeChangesIgnoreWhitespace = $true
+        $ccLoaded.CodeChangesWordWrap = $true
+        $ccLoaded.CodeChangesSelectedRepo = 'repo-a'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($ccLoaded, $ccRoot)
+        $ccReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($ccRoot)
+        Assert-That ($ccReloaded.CodeChangesActiveTab -ceq 'safety-net' -and
+                     $ccReloaded.CodeChangesDiffLayoutMode -ceq 'side-by-side' -and
+                     $ccReloaded.CodeChangesIgnoreWhitespace -and
+                     $ccReloaded.CodeChangesWordWrap -and
+                     $ccReloaded.CodeChangesSelectedRepo -ceq 'repo-a') `
+            'Code Changes preferences round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, all 6 anchors, overview cross-link, and house style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $ovRes = $catalog.Resolve('pqshell-main', '')
+        Assert-That ($ovRes.Found -and $ovRes.Topic.RelatedTopicIds -contains 'module.code-changes') 'Overview help topic must link module.code-changes'
+        $cRes = $catalog.Resolve('module.code-changes', '')
+        Assert-That ($cRes.Found -and $null -ne $cRes.Topic -and $cRes.Topic.Title -ceq 'Code Changes & Safety-Net Inspector') 'Help topic module.code-changes missing or title mismatch'
+        foreach ($anchor in @('live-changes', 'pass-filtering', 'diff-viewer', 'safety-net-board', 'snapshot-restore', 'guarded-commit')) {
+            $aRes = $catalog.Resolve('module.code-changes', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.code-changes"
+        }
+        $ccMd = $cRes.Topic.RenderMarkdown($catalog)
+        foreach ($term in @('Live Changes', 'Pass-Scoped Filtering', 'Auto Side-by-Side', 'Safety-Net Health Board', 'Restore Copy..', 'Opt-In Guarded Commit')) {
+            Assert-That ($ccMd.Contains($term)) "module.code-changes rendered Markdown missing '$term'"
+        }
+        Assert-That ($ccMd -notmatch '\.\.\.' -and $ccMd -notmatch '[\u2013\u2014]' -and $ccMd -notmatch 'https?://') `
+            'House style or offline-URL violation in module.code-changes rendered Markdown'
+
+        # Module, descriptor, registry, shell, panels, host, and glyphs wiring
+        $ccDir = Join-Path $modernRoot 'CodeChanges'
+        $ccPanelPath = Join-Path $ccDir 'CodeChangesPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $ccPanelPath -PathType Leaf) 'Missing CodeChanges/CodeChangesPanelModule.cs'
+        $ccPanelText = [IO.File]::ReadAllText($ccPanelPath)
+        foreach ($tok in @('class CodeChangesPanelModule : IPqPanelModule, ICodeChangesNavigator, IDisposable', 'public ICodeChangesFeed Feed => _coordinator;', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'FocusProject(', 'FocusPass(', 'FocusSafetyNet(')) {
+            Assert-That ($ccPanelText.Contains($tok)) "CodeChangesPanelModule.cs missing '$tok'"
+        }
+
+        $descText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleDescriptor.cs'))
+        Assert-That ($descText.Contains('Id = PqSurfaceIds.CodeChanges') -and $descText.Contains('Safety-Net backup health')) `
+            'PqModuleDescriptor.cs CodeChanges descriptor mismatch'
+
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('CodeChangesActiveTab', 'CodeChangesDiffLayoutMode', 'CodeChangesIgnoreWhitespace', 'CodeChangesWordWrap', 'CodeChangesSelectedRepo', 'CodeChangesSettingsChanged', 'SetCodeChangesActiveTab', 'SetCodeChangesDiffLayoutMode', 'SetCodeChangesIgnoreWhitespace', 'SetCodeChangesWordWrap', 'SetCodeChangesSelectedRepo')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.CodeChanges;', 'PqSurfaceIds.CodeChanges => codeChangesModule ?? CreateCodeChangesModule', 'CodeChangesPanelModule? CodeChangesModule', 'ICodeChangesFeed? CodeChangesFeed')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.CodeChanges;', 'public CodeChangesPanelModule? CodeChangesModule', 'public ICodeChangesFeed? CodeChangesFeed', 'Registry.CodeChangesModule.FocusPass(', 'Registry.CodeChangesModule.FocusProject(', 'OnCodeChangesFocusRequested', 'Registry.CodeChangesModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $projText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'Panels\ProjectsPanelModule.cs'))
+        $passText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'Panels\RecentPassesPanelModule.cs'))
+        Assert-That ($projText.Contains('projects.code-changes') -and $projText.Contains('projects.safety-net') -and $projText.Contains('FocusProject(') -and $projText.Contains('FocusSafetyNet(')) `
+            'ProjectsPanelModule.cs missing Code Changes / Safety-Net jump wiring'
+        Assert-That ($passText.Contains('passes.inspect-code-changes') -and $passText.Contains('Inspect Code Changes') -and $passText.Contains('FocusPass(')) `
+            'RecentPassesPanelModule.cs missing Inspect Code Changes jump wiring'
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('action.snapshot', 'action.restore-copy', 'action.commit', 'action.wrap')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing Code Changes glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network guard across all modern/CodeChanges/*.cs
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+
+        $ccXaml = @(Get-ChildItem -LiteralPath $ccDir -Filter '*.xaml' -File)
+        Assert-That ($ccXaml.Count -eq 0) 'W2-xaml violation: private .xaml found under modern/CodeChanges/'
+
+        $ccCs = @(Get-ChildItem -LiteralPath $ccDir -Filter '*.cs' -File)
+        Assert-That ($ccCs.Count -ge 15) "Expected >= 15 C# files under modern/CodeChanges/, got $($ccCs.Count)"
+        foreach ($cf in $ccCs) {
+            $raw = [IO.File]::ReadAllText($cf.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($cf.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($cf.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($cf.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($cf.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $($cf.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($cf.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($cf.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($cf.Name); use .."
+        }
+    }
+
+    Run-Case '30. Lab Manager shell wiring, tear-off spec, state round-trip, RemoteBridge hooks, glyphs, F1 help, and W2/W3/W8 guard (CANONR-1053)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults, normalization, round-trip, and explicit non-persistence of AutoPreviewEnabled
+        $labRoot = Join-Path $scratch 'lab-settings-state'
+        $null = [IO.Directory]::CreateDirectory($labRoot)
+        [IO.File]::WriteAllText((Join-Path $labRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark"}')
+        $labLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($labRoot)
+        Assert-That ($labLoaded.LabGroupFilter -ceq 'all' -and
+                     $labLoaded.LabPreviewPaneVisible -and
+                     $labLoaded.LabPreviewPaneWidth -eq 420 -and
+                     $labLoaded.LabSelectedTargetKey -ceq '') `
+            'Older modern-ui-state.json must default LabGroupFilter=all, LabPreviewPaneVisible=true, LabPreviewPaneWidth=420, LabSelectedTargetKey=empty'
+
+        $labStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($labStoreType::NormalizeLabGroupFilter('invalid') -ceq 'all' -and
+                     $labStoreType::NormalizeLabGroupFilter('PHONES') -ceq 'android' -and
+                     $labStoreType::NormalizeLabGroupFilter('avd') -ceq 'emulators' -and
+                     $labStoreType::NormalizeLabGroupFilter('WindowsStages') -ceq 'stages' -and
+                     $labStoreType::NormalizeLabGroupFilter('BrowserProfiles') -ceq 'browsers' -and
+                     $labStoreType::NormalizeLabPreviewPaneWidth(0) -eq 420 -and
+                     $labStoreType::NormalizeLabPreviewPaneWidth(100) -eq 260 -and
+                     $labStoreType::NormalizeLabPreviewPaneWidth(1400) -eq 900 -and
+                     $labStoreType::NormalizeLabSelectedTargetKey('  node:stage1  ') -ceq 'node:stage1' -and
+                     $labStoreType::NormalizeLabSelectedTargetKey($null) -ceq '') `
+            'Lab ModernUiStateStore normalization mismatch'
+
+        $labStateProps = @([PQShell.Modern.State.ModernUiStateData].GetProperties() | ForEach-Object { $_.Name })
+        Assert-That (($labStateProps -notcontains 'AutoPreviewEnabled') -and ($labStateProps -notcontains 'LabAutoPreviewEnabled')) `
+            'AutoPreviewEnabled must NOT be persisted on ModernUiStateData (Section 7.1)'
+
+        $labLoaded.LabGroupFilter = 'stages'
+        $labLoaded.LabPreviewPaneVisible = $false
+        $labLoaded.LabPreviewPaneWidth = 640
+        $labLoaded.LabSelectedTargetKey = 'node:stage2'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($labLoaded, $labRoot)
+        $savedLabJson = [IO.File]::ReadAllText((Join-Path $labRoot 'modern-ui-state.json'))
+        Assert-That ($savedLabJson -notmatch 'AutoPreviewEnabled') 'modern-ui-state.json must never persist AutoPreviewEnabled'
+        $labReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($labRoot)
+        Assert-That ($labReloaded.LabGroupFilter -ceq 'stages' -and
+                     (-not $labReloaded.LabPreviewPaneVisible) -and
+                     $labReloaded.LabPreviewPaneWidth -eq 640 -and
+                     $labReloaded.LabSelectedTargetKey -ceq 'node:stage2') `
+            'Lab preferences round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, all 6 anchors, overview cross-link, and house style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $ovRes = $catalog.Resolve('pqshell-main', '')
+        Assert-That ($ovRes.Found -and $ovRes.Topic.RelatedTopicIds -contains 'module.lab-manager') 'Overview help topic must link module.lab-manager'
+        $lRes = $catalog.Resolve('module.lab-manager', '')
+        Assert-That ($lRes.Found -and $null -ne $lRes.Topic -and $lRes.Topic.Title -ceq 'Lab Manager') 'Help topic module.lab-manager missing or title mismatch'
+        foreach ($anchor in @('inventory', 'leases-sweep', 'owner-hold', 'lifecycle-rest', 'screenshot-preview', 'apk-install')) {
+            $aRes = $catalog.Resolve('module.lab-manager', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.lab-manager"
+        }
+        $labMd = $lRes.Topic.RenderMarkdown($catalog)
+        foreach ($term in @('Unified Lab Inventory', 'Sweep Stale', 'Owner Hold', 'Rest All Idle Targets', 'Auto-preview (5 s)', 'Install & Launch')) {
+            Assert-That ($labMd.Contains($term)) "module.lab-manager rendered Markdown missing '$term'"
+        }
+        Assert-That ($labMd -notmatch '\.\.\.' -and $labMd -notmatch '[\u2013\u2014]' -and $labMd -notmatch 'https?://') `
+            'House style or offline-URL violation in module.lab-manager rendered Markdown'
+
+        # Module, descriptor, registry, shell, RemoteBridge lab hooks, host, and glyphs wiring
+        $labDir = Join-Path $modernRoot 'Lab'
+        $labPanelPath = Join-Path $labDir 'LabManagerPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $labPanelPath -PathType Leaf) 'Missing Lab/LabManagerPanelModule.cs'
+        $labPanelText = [IO.File]::ReadAllText($labPanelPath)
+        foreach ($tok in @('class LabManagerPanelModule : IPqPanelModule, IDisposable', 'public ILabManagerFeed Feed => _coordinator;', 'LabRemoteHookAdapter', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'NotifyClosed()', '_coordinator.Stop()')) {
+            Assert-That ($labPanelText.Contains($tok)) "LabManagerPanelModule.cs missing '$tok'"
+        }
+
+        $descText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleDescriptor.cs'))
+        Assert-That ($descText.Contains('Id = PqSurfaceIds.LabManager') -and $descText.Contains('Owner Hold') -and $descText.Contains('DefaultTearOffWidth = 1180')) `
+            'PqModuleDescriptor.cs LabManager descriptor mismatch'
+
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('LabGroupFilter', 'LabPreviewPaneVisible', 'LabPreviewPaneWidth', 'LabSelectedTargetKey', 'LabSettingsChanged', 'SetLabGroupFilter', 'SetLabPreviewPaneVisible', 'SetLabPreviewPaneWidth', 'SetLabSelectedTargetKey')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.Lab;', 'PqSurfaceIds.LabManager => CreateLabManagerModule', 'LabManagerPanelModule? LabManagerModule', 'ILabManagerFeed? LabManagerFeed')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.Lab;', 'public LabManagerPanelModule? LabManagerModule', 'public ILabManagerFeed? LabManagerFeed', 'SetSessionLabHooks(', 'ShellRemoteSessionLabHooks', 'adapter.WakeStageAsync(', 'adapter.SleepStageAsync(', 'adapter.CaptureScreenshotAsync(', 'adapter.ListLabAsync(', 'adapter.SetLabHoldAsync(', 'LabShellBadgeFormatter.Format(', 'OnLabSnapshotUpdated', 'Registry.LabManagerModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('action.lab-sleep', 'action.lab-sweep', 'action.lab-screenshot', 'action.lab-apk')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing Lab Manager glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network guard (Invariant 11) across all modern/Lab/*.cs
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+
+        $labXaml = @(Get-ChildItem -LiteralPath $labDir -Filter '*.xaml' -File)
+        Assert-That ($labXaml.Count -eq 0) 'W2-xaml violation: private .xaml found under modern/Lab/'
+
+        $labCs = @(Get-ChildItem -LiteralPath $labDir -Filter '*.cs' -File)
+        Assert-That ($labCs.Count -ge 12) "Expected >= 12 C# files under modern/Lab/, got $($labCs.Count)"
+        foreach ($lf in $labCs) {
+            $raw = [IO.File]::ReadAllText($lf.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($lf.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($lf.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($lf.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($lf.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $($lf.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($lf.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($lf.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($lf.Name); use .."
+        }
+    }
+
+    Run-Case '31. Inbox & Quiz Workbench shell wiring, tear-off spec, AI quiz escalation, glyphs, F1 help, and W2/W3/W8 guard (CANONR-1036)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults and round-trip in modern-ui-state.json
+        $iqRoot = Join-Path $scratch 'inbox-quiz-settings-state'
+        $null = [IO.Directory]::CreateDirectory($iqRoot)
+        [IO.File]::WriteAllText((Join-Path $iqRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Light"}')
+        $iqLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($iqRoot)
+        Assert-That ($null -ne $iqLoaded.InboxQuiz -and
+                     $iqLoaded.InboxQuiz.DefaultSort -ceq 'Impact' -and
+                     $iqLoaded.InboxQuiz.LastTab -ceq 'SpecApprovals' -and
+                     $iqLoaded.InboxQuiz.ViewMode -ceq 'workbench' -and
+                     $iqLoaded.InboxQuiz.PlatformFilter -ceq 'All') `
+            'Older modern-ui-state.json must default InboxQuiz to Impact, SpecApprovals, workbench, All'
+
+        $iqLoaded.InboxQuiz.DefaultSort = 'Oldest'
+        $iqLoaded.InboxQuiz.LastTab = 'Questions'
+        $iqLoaded.InboxQuiz.ViewMode = 'queue'
+        $iqLoaded.InboxQuiz.PlatformFilter = 'Android'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($iqLoaded, $iqRoot)
+        $iqReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($iqRoot)
+        Assert-That ($iqReloaded.InboxQuiz.DefaultSort -ceq 'Oldest' -and
+                     $iqReloaded.InboxQuiz.LastTab -ceq 'Questions' -and
+                     $iqReloaded.InboxQuiz.ViewMode -ceq 'queue' -and
+                     $iqReloaded.InboxQuiz.PlatformFilter -ceq 'Android') `
+            'InboxQuiz preferences round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, all 8 anchors, overview cross-link, and house style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $ovRes = $catalog.Resolve('pqshell-main', '')
+        Assert-That ($ovRes.Found -and $ovRes.Topic.RelatedTopicIds -contains 'module.inbox-quiz') 'Overview help topic must link module.inbox-quiz'
+        foreach ($key in @('module.inbox-quiz', 'inbox-quiz', 'pqshell-module-inbox-quiz')) {
+            $iRes = $catalog.Resolve($key, '')
+            Assert-That ($iRes.Found -and $null -ne $iRes.Topic -and $iRes.Topic.Title -ceq 'Inbox & Quiz') "Help key '$key' missing or title mismatch"
+        }
+        $iqTopic = $catalog.GetTopic('module.inbox-quiz')
+        foreach ($anchor in @('tabs-filters', 'spec-approvals', 'shared-questions', 'owner-actions', 'manual-tests', 'external-stalled', 'ai-quiz-escalation', 'portfolio-queue')) {
+            $aRes = $catalog.Resolve('module.inbox-quiz', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.inbox-quiz"
+        }
+        $iqMd = $iqTopic.RenderMarkdown($catalog)
+        foreach ($term in @('Spec Approvals', 'Questions', 'Owner Actions', 'Manual Tests', 'External & Stalled', 'Discuss in AI Quiz session', '/sq <repo>:<id>', 'Portfolio Queue', 'Re-check', 'Approve All')) {
+            Assert-That ($iqMd.Contains($term)) "module.inbox-quiz rendered Markdown missing '$term'"
+        }
+        Assert-That ($iqMd -notmatch '\.\.\.' -and $iqMd -notmatch '[\u2013\u2014]' -and $iqMd -notmatch 'https?://') `
+            'House style or offline-URL violation in module.inbox-quiz rendered Markdown'
+
+        # Module, descriptor, registry, shell, and glyphs wiring
+        $iqDir = Join-Path $modernRoot 'InboxQuiz'
+        $iqPanelPath = Join-Path $iqDir 'InboxQuizPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $iqPanelPath -PathType Leaf) 'Missing InboxQuiz/InboxQuizPanelModule.cs'
+        $iqPanelText = [IO.File]::ReadAllText($iqPanelPath)
+        foreach ($tok in @('class InboxQuizPanelModule : IPqPanelModule, IDisposable', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'GetCurrentSnapshot()', 'Portfolio Queue', 'Inbox & Quiz Workbench')) {
+            Assert-That ($iqPanelText.Contains($tok)) "InboxQuizPanelModule.cs missing '$tok'"
+        }
+
+        $descText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleDescriptor.cs'))
+        Assert-That ($descText.Contains('Id = PqSurfaceIds.InboxQuiz') -and $descText.Contains('DefaultTearOffWidth = 1180') -and $descText.Contains('Portfolio Queue')) `
+            'PqModuleDescriptor.cs InboxQuiz descriptor mismatch'
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.InboxQuiz;', 'CreateInboxQuizModule', 'InboxQuizPanelModule? InboxQuizModule', 'new QueuePanelModule(', 'new InboxQuizPanelModule(')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.InboxQuiz;', 'public InboxQuizPanelModule? InboxQuizModule', 'GetCurrentInboxSnapshot()', 'GetInboxSummary()', 'BuildInboxQuizHooks()', 'InboxAiQuizEscalator', 'ExternalTerminalLauncher', 'InboxTicketWorkbenchOpenerAdapter', 'SelectiveSessionLauncher', 'InboxBuildLauncher', 'OnInboxQuizSnapshotUpdated', 'Registry.InboxQuizModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('action.approve', 'action.reject', 'action.quiz', 'action.test-pass', 'action.test-fail')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing Inbox & Quiz glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network guard (Invariant 11) across all modern/InboxQuiz/*.cs with negative self-checks
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+
+        Assert-That ($rxW2Control.IsMatch('new Button()')) 'Guard self-check failed: W2-control'
+        Assert-That ($rxW3Colour.IsMatch('var h = "#AABBCC";')) 'Guard self-check failed: W3-colour hex'
+        Assert-That ($rxW8WinForms.IsMatch('MessageBox.Show("x");')) 'Guard self-check failed: W8-winforms'
+        Assert-That ($rxNet.IsMatch('new TcpListener()')) 'Guard self-check failed: network API'
+
+        $iqXaml = @(Get-ChildItem -LiteralPath $iqDir -Filter '*.xaml' -File)
+        Assert-That ($iqXaml.Count -eq 0) 'W2-xaml violation: private .xaml found under modern/InboxQuiz/'
+
+        $iqCs = @(Get-ChildItem -LiteralPath $iqDir -Filter '*.cs' -File)
+        Assert-That ($iqCs.Count -ge 14) "Expected >= 14 C# files under modern/InboxQuiz/, got $($iqCs.Count)"
+        foreach ($if in $iqCs) {
+            $raw = [IO.File]::ReadAllText($if.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($if.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($if.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($if.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($if.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $($if.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($if.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($if.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($if.Name); use .."
         }
     }
 }

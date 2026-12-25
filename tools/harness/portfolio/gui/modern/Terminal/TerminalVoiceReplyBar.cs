@@ -569,8 +569,9 @@ namespace PQShell.Modern.Terminal
 
             var commands = new[]
             {
-                new KitCommand("term.voice.dictate", "Dictate", async _ =>
+                new KitCommand("term.voice.dictate", "Dictate", async ctx =>
                 {
+                    _ = ctx;
                     _ = await _controller.StartOrStopDictationAsync().ConfigureAwait(true);
                 })
                 {
@@ -580,8 +581,9 @@ namespace PQShell.Modern.Terminal
                     CanRun = _ => _controller.IsVoiceButtonVisible,
                     Description = "Dictate text into the reply box without sending automatically."
                 },
-                new KitCommand("term.voice.send", "Send", _ =>
+                new KitCommand("term.voice.send", "Send", ctx =>
                 {
+                    _ = ctx;
                     _ = _controller.SubmitPrompt();
                     return Task.CompletedTask;
                 })
@@ -603,7 +605,7 @@ namespace PQShell.Modern.Terminal
                 }
             };
 
-            _commandBar = new KitCommandBar(commands, () => new CommandContext());
+            _commandBar = new KitCommandBar(commands, () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), null!));
             AutomationProperties.SetName(_commandBar, "Terminal voice reply actions");
             AutomationProperties.SetAutomationId(_commandBar, "pqshell.terminal.voice.actions");
 

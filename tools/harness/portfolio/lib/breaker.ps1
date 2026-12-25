@@ -55,8 +55,11 @@ function Invoke-PqBreakerReplay {
         $timed.Add(@{ at = $at; row = $r })
     }
     $keys = $order.ToArray()
-    $items = $timed.ToArray()
-    [Array]::Sort($keys, $items, [StringComparer]::Ordinal)
+    # Sort the keys alone: PowerShell 7 binds the keys/items overload so that the items stay in file order. Each key ends
+    # in the 9-digit file position, so the sorted key names the row to take.
+    [Array]::Sort($keys, [StringComparer]::Ordinal)
+    $items = [object[]]::new($keys.Length)
+    for ($k = 0; $k -lt $keys.Length; $k++) { $items[$k] = $timed[[int]$keys[$k].Substring(19)] }
     $routes = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     $trips = [Collections.Generic.List[object]]::new()
     $held = 0

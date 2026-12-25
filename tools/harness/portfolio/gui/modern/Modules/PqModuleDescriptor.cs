@@ -12,9 +12,11 @@ namespace PQShell.Modern.Modules
     public static class PqSurfaceIds
     {
         public const string ProjectWorkspace = "project-workspace";
+        public const string TicketWorkbench = "ticket-workbench";
         public const string WorkerObservatory = "worker-observatory";
         public const string TerminalDeck = "terminal-deck";
         public const string InboxQuiz = "inbox-quiz";
+        public const string DependencyGraph = "dependency-graph";
         public const string Releases = "releases";
         public const string HealthHub = "health-hub";
         public const string LabManager = "lab-manager";
@@ -69,6 +71,23 @@ namespace PQShell.Modern.Modules
                 },
                 new PqModuleDescriptor
                 {
+                    Id = PqSurfaceIds.TicketWorkbench,
+                    Title = "Ticket Workbench",
+                    IconId = "pq.workbench",
+                    HelpTopicKey = "module." + PqSurfaceIds.TicketWorkbench,
+                    SectionId = "workspace",
+                    SectionTitle = "Workspace",
+                    IdentityInk = "pq.workspace",
+                    Purpose = "Read, edit, attach evidence to, and inspect pass history for open tickets in tabs or floating windows.",
+                    SupportedHostModes = PqModuleHostMode.Both,
+                    Order = 15,
+                    DefaultTearOffWidth = 1080,
+                    DefaultTearOffHeight = 740,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 520
+                },
+                new PqModuleDescriptor
+                {
                     Id = PqSurfaceIds.WorkerObservatory,
                     Title = "Worker Observatory",
                     IconId = "pq.workers",
@@ -102,9 +121,30 @@ namespace PQShell.Modern.Modules
                     SectionId = "operations",
                     SectionTitle = "Operations",
                     IdentityInk = "pq.shell",
-                    Purpose = "Review queued tickets, held rows, and pending owner questions.",
+                    Purpose = "Review spec approvals, shared questions, owner actions, manual device tests, external/stalled tickets, and the Portfolio Queue.",
                     SupportedHostModes = PqModuleHostMode.Both,
-                    Order = 40
+                    Order = 40,
+                    DefaultTearOffWidth = 1180,
+                    DefaultTearOffHeight = 760,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 500
+                },
+                new PqModuleDescriptor
+                {
+                    Id = PqSurfaceIds.DependencyGraph,
+                    Title = "Dependency Graph",
+                    IconId = "pq.graph",
+                    HelpTopicKey = "module." + PqSurfaceIds.DependencyGraph,
+                    SectionId = "operations",
+                    SectionTitle = "Operations",
+                    IdentityInk = "pq.workspace",
+                    Purpose = "Inspect active cross-project blocker chains, held blockers, cycles, and chain roots.",
+                    SupportedHostModes = PqModuleHostMode.Both,
+                    Order = 45,
+                    DefaultTearOffWidth = 1120,
+                    DefaultTearOffHeight = 720,
+                    MinTearOffWidth = 720,
+                    MinTearOffHeight = 460
                 },
                 new PqModuleDescriptor
                 {
@@ -141,9 +181,13 @@ namespace PQShell.Modern.Modules
                     SectionId = "diagnostics",
                     SectionTitle = "Diagnostics",
                     IdentityInk = "pq.workers",
-                    Purpose = "Coordinate staging VMs, emulators, phones, and device leases.",
+                    Purpose = "Monitor Android devices, emulators, Windows stages, leases, resource tokens, Owner Hold, and live screenshot previews.",
                     SupportedHostModes = PqModuleHostMode.Both,
-                    Order = 70
+                    Order = 70,
+                    DefaultTearOffWidth = 1180,
+                    DefaultTearOffHeight = 760,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 500
                 },
                 new PqModuleDescriptor
                 {
@@ -154,9 +198,13 @@ namespace PQShell.Modern.Modules
                     SectionId = "diagnostics",
                     SectionTitle = "Diagnostics",
                     IdentityInk = "pq.workspace",
-                    Purpose = "Inspect diffs, changed files, and pass artifacts inside PQShell.",
+                    Purpose = "Inspect live per-project code diffs, pass-scoped changes, Safety-Net backup health, and safe snapshot copy recovery.",
                     SupportedHostModes = PqModuleHostMode.Both,
-                    Order = 80
+                    Order = 80,
+                    DefaultTearOffWidth = 1180,
+                    DefaultTearOffHeight = 760,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 500
                 },
                 new PqModuleDescriptor
                 {
@@ -167,9 +215,13 @@ namespace PQShell.Modern.Modules
                     SectionId = "diagnostics",
                     SectionTitle = "Diagnostics",
                     IdentityInk = "pq.releases",
-                    Purpose = "Explore recent pass outcomes, durations, costs, and throughput trends.",
+                    Purpose = "Explore live pass trends, estimated costs, version comparisons, route breakers, cross-model audits, agent chat, and recent passes.",
                     SupportedHostModes = PqModuleHostMode.Both,
-                    Order = 90
+                    Order = 90,
+                    DefaultTearOffWidth = 1180,
+                    DefaultTearOffHeight = 760,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 500
                 }
             };
         }

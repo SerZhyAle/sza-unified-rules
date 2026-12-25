@@ -561,6 +561,41 @@ namespace PQShell.Modern.Surfaces
             _scrollOffsetLines = _maxScrollLines;
         }
 
+        public bool ScrollToText(string? needle)
+        {
+            if (string.IsNullOrWhiteSpace(needle))
+            {
+                _scrollOffsetLines = 0;
+                return false;
+            }
+
+            string target = needle.Trim();
+            string hashTarget = target.StartsWith("#", StringComparison.Ordinal) ? target : "#" + target;
+            int lineOffset = 0;
+
+            foreach (MarkdownBlock block in _document.Blocks)
+            {
+                if (block.RawText.IndexOf(hashTarget, StringComparison.OrdinalIgnoreCase) >= 0
+                    || block.RawText.IndexOf(target, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _scrollOffsetLines = Math.Clamp(lineOffset, 0, _maxScrollLines);
+                    return true;
+                }
+
+                if (block.Kind == MarkdownBlockKind.Table && block.Table != null)
+                {
+                    lineOffset += 2 + block.Table.Rows.Count;
+                }
+                else
+                {
+                    lineOffset += Math.Max(1, block.RawText.Split('\n').Length + 1);
+                }
+            }
+
+            _scrollOffsetLines = 0;
+            return false;
+        }
+
         public int Search(string? query, bool caseSensitive = false)
         {
             _matches.Clear();

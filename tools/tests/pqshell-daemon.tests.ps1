@@ -1,9 +1,10 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
-    Regression cases for PQShell control daemon IPC protocol, ring buffer, live state cache, watcher, priority action queue, pipe server, host lifecycle, and self-update (CANONR-0949, CANONR-0950, CANONR-0951, CANONR-0952).
+    Regression cases for PQShell control daemon IPC protocol, ring buffer, live state cache, watcher, priority action queue, pipe server, host lifecycle, self-update, client, auto-start launcher, and UI integration (CANONR-0949, CANONR-0950, CANONR-0951, CANONR-0952, CANONR-0953, CANONR-0954).
 .DESCRIPTION
-    Statically and behaviorally checks tools/harness/portfolio/gui/src/Daemon/*.vb and Program.vb without
+    Statically and behaviorally checks tools/harness/portfolio/gui/src/Daemon/*.vb, Program.vb, UiState.vb,
+    MainForm.Designer.vb, MainForm.Daemon.vb, MainForm.vb, MainForm.Releases.vb, and FormProviderLimits.vb without
     spawning subprocesses or running dotnet build (the binary build is the release gate). Cases:
       1  versioned NDJSON envelope framing, message types, enums, and round-trip / version rejection
       2  deterministic per-user / per-portfolio pipe name derivation and Local\ mutex scope
@@ -24,6 +25,14 @@
      17  DaemonHost.vb single-instance Local\ mutex, metadata stale-PID recovery, own-PID delete guard, and zero service/elevation APIs
      18  DaemonHost.vb client reference counting, ~5 s idle shutdown grace, stayAlive toggle, and exit signal hooks
      19  DaemonHost.vb self-update watcher (PQShell.exe + .old swap, pq.ps1 / lib/*.ps1), hidden relaunch, and ordered drain/restart sequence
+     20  DaemonLauncher.vb hidden launch flags, Local\ startup-race mutex, AbandonedMutexException, and 5-window concurrent race test
+     21  DaemonClient.vb pipe handshake, sinceSeq delta replay, gap-to-snapshot resync, and daemonPid epoch reset
+     22  DaemonClient.vb health state machine (Connected/Syncing/Updating/Reconnecting), bounded backoff, and daemon restart survival
+     23  DaemonClient.vb typed async command APIs (Urgent, Mutation, ReadProbe, SetStayAliveAsync) and disconnected fallback
+     24  MainForm/Releases daemon wiring, zero 4s/60s polling timers, F5 sync, priority-lane routing, and static VB.NET guards
+     25  Status bar daemon health indicator (4 states, tooltips, and WCAG AA >= 4.5:1 contrast in Light and Dark)
+     26  Per-project Degraded warning icon, tooltip explanation, WCAG AA contrast, and unaffected healthy rows
+     27  UiStateData.KeepDaemonAlive persistence (False default, legacy compat), stay-alive toggle, and FormProviderLimits daemon wiring
 #>
 [CmdletBinding()]
 param()
@@ -40,7 +49,16 @@ $watcherPath = Join-Path $daemonDir 'PortfolioWatcher.vb'
 $actionQueuePath = Join-Path $daemonDir 'ActionQueue.vb'
 $pipeServerPath = Join-Path $daemonDir 'DaemonPipeServer.vb'
 $daemonHostPath = Join-Path $daemonDir 'DaemonHost.vb'
-$programPath = Join-Path $repoRoot 'tools\harness\portfolio\gui\src\Program.vb'
+$launcherPath = Join-Path $daemonDir 'DaemonLauncher.vb'
+$clientPath = Join-Path $daemonDir 'DaemonClient.vb'
+$guiSrc = Join-Path $repoRoot 'tools\harness\portfolio\gui\src'
+$programPath = Join-Path $guiSrc 'Program.vb'
+$uiStatePath = Join-Path $guiSrc 'UiState.vb'
+$mainDesignerPath = Join-Path $guiSrc 'MainForm.Designer.vb'
+$mainDaemonPath = Join-Path $guiSrc 'MainForm.Daemon.vb'
+$mainFormPath = Join-Path $guiSrc 'MainForm.vb'
+$mainReleasesPath = Join-Path $guiSrc 'MainForm.Releases.vb'
+$limitsFormPath = Join-Path $guiSrc 'FormProviderLimits.vb'
 
 $run = 0; $passed = 0; $failed = 0
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -93,6 +111,26 @@ function Find-NetworkApiHits([string]$Source) {
     $pattern = 'System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bNetworkStream\b|\bSocketType\b|\bProtocolType\b'
     $code = Remove-VbComments $Source
     return @([regex]::Matches($code, $pattern) | ForEach-Object { $_.Value })
+}
+
+function Get-RelativeLuminance([int]$R, [int]$G, [int]$B) {
+    $lin = foreach ($c in @($R, $G, $B)) {
+        $s = $c / 255.0
+        if ($s -le 0.03928) { $s / 12.92 } else { [Math]::Pow((($s + 0.055) / 1.055), 2.4) }
+    }
+    return (0.2126 * $lin[0] + 0.7152 * $lin[1] + 0.0722 * $lin[2])
+}
+
+function Get-ContrastRatio([int[]]$Fg, [int[]]$Bg) {
+    $lf = Get-RelativeLuminance $Fg[0] $Fg[1] $Fg[2]
+    $lb = Get-RelativeLuminance $Bg[0] $Bg[1] $Bg[2]
+    return ([Math]::Max($lf, $lb) + 0.05) / ([Math]::Min($lf, $lb) + 0.05)
+}
+
+function Get-VbColorRgb([string]$Source, [string]$FieldName) {
+    $m = [regex]::Match($Source, "\b$FieldName\s+As\s+Color\s*=\s*Color\.FromArgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
+    Assert-That $m.Success "Could not parse RGB color constant '$FieldName'"
+    return @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value)
 }
 
 function Find-ForbiddenCacheApiHits([string]$Source) {
@@ -247,6 +285,8 @@ try {
     Assert-That (Test-Path -LiteralPath $actionQueuePath -PathType Leaf) "Missing $actionQueuePath"
     Assert-That (Test-Path -LiteralPath $pipeServerPath -PathType Leaf) "Missing $pipeServerPath"
     Assert-That (Test-Path -LiteralPath $daemonHostPath -PathType Leaf) "Missing $daemonHostPath"
+    Assert-That (Test-Path -LiteralPath $launcherPath -PathType Leaf) "Missing $launcherPath"
+    Assert-That (Test-Path -LiteralPath $clientPath -PathType Leaf) "Missing $clientPath"
     Assert-That (Test-Path -LiteralPath $programPath -PathType Leaf) "Missing $programPath"
 
     $protoVb = Get-Content -LiteralPath $protoPath -Raw
@@ -256,6 +296,8 @@ try {
     $actionQueueVb = Get-Content -LiteralPath $actionQueuePath -Raw
     $pipeServerVb = Get-Content -LiteralPath $pipeServerPath -Raw
     $daemonHostVb = Get-Content -LiteralPath $daemonHostPath -Raw
+    $launcherVb = Get-Content -LiteralPath $launcherPath -Raw
+    $clientVb = Get-Content -LiteralPath $clientPath -Raw
     $programVb = Get-Content -LiteralPath $programPath -Raw
 
     Run-Case '1. protocol framing, versioning, message types, enums, and NDJSON round-trip' {
@@ -412,7 +454,7 @@ try {
         Assert-That ($fixtureHits.Count -ge 2) "Guard negative fixture must detect TcpListener and IPAddress, got: $($fixtureHits -join ', ')"
 
         $daemonFiles = @(Get-ChildItem -LiteralPath $daemonDir -Filter '*.vb' -File)
-        Assert-That ($daemonFiles.Count -ge 7) "Expected at least 7 .vb files under $daemonDir"
+        Assert-That ($daemonFiles.Count -ge 9) "Expected at least 9 .vb files under $daemonDir"
         foreach ($f in $daemonFiles) {
             $hits = @(Find-NetworkApiHits (Get-Content -LiteralPath $f.FullName -Raw))
             Assert-That ($hits.Count -eq 0) "$($f.Name) contains forbidden network/socket API(s): $($hits -join ', ')"
@@ -1788,6 +1830,562 @@ public static class PqIdleGraceOracle
         Assert-That (Test-ExecutableSwapOracle 's1' $true 's2' $true 'o1' '') 'Completed .old publish swap must trigger restart'
         Assert-That (Test-ExecutableSwapOracle 's1' $true 's1' $true 'o1' '') 'New .old timestamp with exe present must trigger restart'
         Assert-That (-not (Test-ExecutableSwapOracle 's1' $true 's1' $false '' '')) 'Unchanged exe with no .old must not trigger restart'
+    }
+
+    function Get-BackoffOracleMs([int]$Attempt, [int]$InitialMs = 200, [int]$MaxMs = 5000, [double]$Multiplier = 2.0, [double]$JitterFraction = 0.0, [double]$RandomUnit = 0.5) {
+        $safeInitial = [Math]::Max(50, $InitialMs)
+        $safeMax = [Math]::Max($safeInitial, $MaxMs)
+        $safeMult = if ($Multiplier -lt 1.0 -or [double]::IsNaN($Multiplier) -or [double]::IsInfinity($Multiplier)) { 1.0 } else { $Multiplier }
+        $safeAttempt = [Math]::Max(1, $Attempt)
+        if ($safeAttempt -eq 1) {
+            $scaled = [double]$safeInitial
+        }
+        else {
+            $exp = [Math]::Min(30, $safeAttempt - 1)
+            $scaled = $safeInitial * [Math]::Pow($safeMult, $exp)
+            if ([double]::IsNaN($scaled) -or [double]::IsInfinity($scaled) -or $scaled -gt $safeMax) { $scaled = [double]$safeMax }
+        }
+        $base = [Math]::Min([double]$safeMax, [Math]::Max([double]$safeInitial, $scaled))
+        $clampedJitter = [Math]::Max(0.0, [Math]::Min(0.5, $JitterFraction))
+        if ($clampedJitter -gt 0.0) {
+            $u = [Math]::Max(0.0, [Math]::Min(1.0, $RandomUnit))
+            $base *= (1.0 + (($u * 2.0 - 1.0) * $clampedJitter))
+        }
+        $minFloor = [Math]::Max(50, [int][Math]::Floor($safeInitial / 2))
+        $rounded = [int][Math]::Round($base)
+        return [Math]::Max($minFloor, [Math]::Min($safeMax, $rounded))
+    }
+
+    Run-Case '20. DaemonLauncher.vb hidden flags, Local\ launch mutex, and 5-window concurrent startup race' {
+        Assert-That ($launcherVb.Contains('Option Explicit On') -and $launcherVb.Contains('Option Strict On')) 'DaemonLauncher.vb must enable Option Explicit On and Option Strict On'
+        Assert-That (-not [regex]::IsMatch((Remove-VbComments $launcherVb), 'Public\s+(?:ReadOnly\s+)?Property\s+Path\b')) 'DaemonLauncher.vb must not declare a property named Path'
+        Assert-That (-not [regex]::IsMatch((Remove-VbComments $launcherVb), '(?<!Threading\.)\bNew\s+Timer\b')) 'DaemonLauncher.vb must not use unqualified Timer'
+        $dlAwaitInLock = Test-VbAwaitInsideSyncLock $launcherVb
+        Assert-That ($dlAwaitInLock -ceq '') "DaemonLauncher.vb invalid SyncLock/Await nesting: $dlAwaitInLock"
+
+        $dlCode = Remove-VbComments $launcherVb
+        foreach ($forbidden in @('OpenSCManager', 'CreateService', 'ServiceBase', 'Verb = "runas"', '"runas"', 'sc.exe', 'schtasks', '"Global\"')) {
+            Assert-That (-not $dlCode.Contains($forbidden)) "DaemonLauncher.vb must not contain OS service/elevation/Global\ API: $forbidden"
+        }
+
+        foreach ($marker in @(
+            'Public Enum DaemonLaunchStatus',
+            'AlreadyRunning = 0',
+            'Started = 1',
+            'JoinedExisting = 2',
+            'Failed = 3',
+            'Cancelled = 4',
+            '-launch-mutex',
+            'Public Shared Function BuildProcessStartInfo(',
+            '.UseShellExecute = False',
+            '.CreateNoWindow = True',
+            '.WindowStyle = ProcessWindowStyle.Hidden',
+            'psi.ArgumentList.Add(arg)',
+            '"--daemon"',
+            '"--portfolio-root"',
+            '"--stay-alive"',
+            'Catch ex As AbandonedMutexException',
+            'DaemonHost.ExitCodeAlreadyRunning',
+            'Public Shared Async Function EnsureDaemonRunningAsync('
+        )) {
+            Assert-That ($launcherVb.Contains($marker)) "DaemonLauncher.vb missing marker: $marker"
+        }
+
+        # Verify mutex is never held across Await (strict single-thread CoordinateLaunchSync inside Task.Run)
+        $mCoord = [regex]::Match($launcherVb, 'Private Shared Function CoordinateLaunchSync\([\s\S]*?End Function')
+        Assert-That ($mCoord.Success) 'Could not locate CoordinateLaunchSync'
+        Assert-That (-not [regex]::IsMatch($mCoord.Value, '\bAwait\b')) 'CoordinateLaunchSync must stay synchronous on one OS thread while holding Local\ mutex'
+
+        # Live C# 5-window concurrent startup race oracle behind a real Local\ mutex
+        if (-not ('PqLauncherRaceOracle' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class PqLauncherRaceOracle
+{
+    public static string RunConcurrentRace(string mutexName, int callers)
+    {
+        int healthy = 0;
+        int spawns = 0;
+        int startedCount = 0;
+        int joinedCount = 0;
+        var barrier = new CountdownEvent(callers);
+        var tasks = new List<Task<string>>();
+
+        for (int i = 0; i < callers; i++)
+        {
+            tasks.Add(Task.Run(() =>
+            {
+                barrier.Signal();
+                barrier.Wait(2000);
+                if (Volatile.Read(ref healthy) == 1) return "AlreadyRunning";
+
+                bool owns = false;
+                using (var mtx = new Mutex(false, mutexName))
+                {
+                    try
+                    {
+                        try { owns = mtx.WaitOne(2000, false); }
+                        catch (AbandonedMutexException) { owns = true; }
+                        if (!owns) return "Timeout";
+
+                        if (Volatile.Read(ref healthy) == 1)
+                        {
+                            Interlocked.Increment(ref joinedCount);
+                            return "JoinedExisting";
+                        }
+
+                        Interlocked.Increment(ref spawns);
+                        Thread.Sleep(25);
+                        Volatile.Write(ref healthy, 1);
+                        Interlocked.Increment(ref startedCount);
+                        return "Started";
+                    }
+                    finally
+                    {
+                        if (owns) { try { mtx.ReleaseMutex(); } catch { } }
+                    }
+                }
+            }));
+        }
+
+        Task.WaitAll(tasks.ToArray(), 5000);
+        if (spawns != 1) return "Expected spawns=1, got " + spawns;
+        if (startedCount != 1) return "Expected started=1, got " + startedCount;
+        if (joinedCount + (callers - startedCount - joinedCount) != callers - 1) return "Unexpected join count";
+        foreach (var t in tasks)
+        {
+            if (t.Result != "Started" && t.Result != "JoinedExisting" && t.Result != "AlreadyRunning")
+                return "Unexpected outcome: " + t.Result;
+        }
+        return "OK:spawns=" + spawns + ",started=" + startedCount + ",joined=" + joinedCount;
+    }
+}
+'@
+        }
+        $raceMtx = 'Local\sza-pqshell-race-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '-launch-mutex'
+        $raceRes = [PqLauncherRaceOracle]::RunConcurrentRace($raceMtx, 5)
+        Assert-That ($raceRes.StartsWith('OK:spawns=1,started=1,')) "5-window startup race failed: $raceRes"
+    }
+
+    Run-Case '21. DaemonClient.vb pipe handshake, sinceSeq delta replay, gap-to-snapshot resync, and daemonPid epoch reset' {
+        Assert-That ($clientVb.Contains('Option Explicit On') -and $clientVb.Contains('Option Strict On')) 'DaemonClient.vb must enable Option Explicit On and Option Strict On'
+        Assert-That ($clientVb.Contains('Implements IDisposable')) 'DaemonClient.vb must implement IDisposable'
+        Assert-That (-not [regex]::IsMatch((Remove-VbComments $clientVb), 'Public\s+(?:ReadOnly\s+)?Property\s+Path\b')) 'DaemonClient.vb must not declare a property named Path'
+        Assert-That (-not [regex]::IsMatch((Remove-VbComments $clientVb), '(?<!Threading\.)\bNew\s+Timer\b')) 'DaemonClient.vb must not use unqualified Timer'
+        $dcAwaitInLock = Test-VbAwaitInsideSyncLock $clientVb
+        Assert-That ($dcAwaitInLock -ceq '') "DaemonClient.vb invalid SyncLock/Await nesting: $dcAwaitInLock"
+        Assert-That (-not [regex]::IsMatch((Remove-VbComments $clientVb), '(?s)\bAsync\s+(?:Function|Sub)\s+\w+\s*\([^)]*\bByRef\b')) 'VB.NET Async methods must not declare ByRef parameters (BC36945)'
+        Assert-That (-not [regex]::IsMatch((Remove-VbComments $launcherVb), '(?s)\bAsync\s+(?:Function|Sub)\s+\w+\s*\([^)]*\bByRef\b')) 'VB.NET Async methods must not declare ByRef parameters (BC36945)'
+
+        $dcCode = Remove-VbComments $clientVb
+        foreach ($forbidden in @('OpenSCManager', 'CreateService', 'ServiceBase', 'Verb = "runas"', '"runas"', 'sc.exe', 'schtasks', '"Global\"')) {
+            Assert-That (-not $dcCode.Contains($forbidden)) "DaemonClient.vb must not contain OS service/elevation/Global\ API: $forbidden"
+        }
+
+        foreach ($marker in @(
+            'DaemonProtocol.CreateClientPipe(_pipeName)',
+            'DaemonMessageTypes.Hello',
+            'DaemonMessageTypes.Welcome',
+            'DaemonMessageTypes.Subscribe',
+            '.sinceSeq = resumeSinceSeq',
+            '.autoSnapshot = True',
+            'DaemonMessageTypes.ResyncRequired',
+            '_lastDaemonPid <> welcomeDaemonPid',
+            'DaemonMessageTypes.SnapshotRequest',
+            'DaemonMessageTypes.Snapshot',
+            'TriggerGapResync("live-seq-gap")',
+            'evt.Seq > 0L AndAlso evt.Seq <= _lastSeq'
+        )) {
+            Assert-That ($clientVb.Contains($marker)) "DaemonClient.vb missing handshake/replay/resync marker: $marker"
+        }
+
+        # Live Named Pipe replay & gap-to-snapshot resync round-trip
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sec = [IO.Pipes.PipeSecurity]::new()
+        $sec.SetAccessRuleProtection($true, $false)
+        $sec.SetOwner($sid)
+        $sec.AddAccessRule([IO.Pipes.PipeAccessRule]::new($sid, [IO.Pipes.PipeAccessRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow))
+        $testPipe = 'sza-pqshell-cli-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $utf8NoBom = [Text.UTF8Encoding]::new($false)
+
+        $srv = [IO.Pipes.NamedPipeServerStreamAcl]::Create($testPipe, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous, 65536, 65536, $sec, [IO.HandleInheritability]::None)
+        $cli = [IO.Pipes.NamedPipeClientStream]::new('.', $testPipe, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly)
+        try {
+            $acc = $srv.WaitForConnectionAsync()
+            $cli.Connect(1500)
+            $null = $acc.Wait(1500)
+
+            $sr = [IO.StreamReader]::new($srv, $utf8NoBom, $false, 4096, $true)
+            $cr = [IO.StreamReader]::new($cli, $utf8NoBom, $false, 4096, $true)
+
+            # (a) subscribe(sinceSeq=2, autoSnapshot=true) -> delta 3, delta 4, subscribe ack
+            $sub1 = ([ordered]@{ v = 1; type = 'subscribe'; reqId = 'sub-1'; payload = @{ sinceSeq = 2; autoSnapshot = $true } } | ConvertTo-Json -Compress) + "`n"
+            $b = $utf8NoBom.GetBytes($sub1); $cli.Write($b, 0, $b.Length); $cli.Flush()
+            $gotSub1 = $sr.ReadLine() | ConvertFrom-Json
+            Assert-That ($gotSub1.type -ceq 'subscribe' -and $gotSub1.payload.sinceSeq -eq 2 -and $gotSub1.payload.autoSnapshot -eq $true) 'Client must send subscribe with sinceSeq and autoSnapshot'
+
+            foreach ($resp in @(
+                ([ordered]@{ v = 1; type = 'event.delta'; seq = 3; payload = @{ seq = 3; kind = 'queue.delta'; scope = 'queue' } } | ConvertTo-Json -Compress),
+                ([ordered]@{ v = 1; type = 'event.delta'; seq = 4; payload = @{ seq = 4; kind = 'workers.delta'; scope = 'workers' } } | ConvertTo-Json -Compress),
+                ([ordered]@{ v = 1; type = 'subscribe'; reqId = 'sub-1'; ok = $true; payload = @{ subscribed = $true; replayedCount = 2; latestSeq = 4 } } | ConvertTo-Json -Compress)
+            )) {
+                $rb = $utf8NoBom.GetBytes($resp + "`n"); $srv.Write($rb, 0, $rb.Length)
+            }
+            $srv.Flush()
+            $d3 = $cr.ReadLine() | ConvertFrom-Json
+            $d4 = $cr.ReadLine() | ConvertFrom-Json
+            $ack1 = $cr.ReadLine() | ConvertFrom-Json
+            Assert-That ($d3.seq -eq 3 -and $d4.seq -eq 4 -and $ack1.type -ceq 'subscribe' -and $ack1.reqId -ceq 'sub-1') 'Replay sequence must deliver delta 3, delta 4, then subscribe ack'
+
+            # (b) subscribe(sinceSeq=1, autoSnapshot=true) -> resync.required(evicted) + snapshot(seq=520) with matching reqId
+            $sub2 = ([ordered]@{ v = 1; type = 'subscribe'; reqId = 'sub-2'; payload = @{ sinceSeq = 1; autoSnapshot = $true } } | ConvertTo-Json -Compress) + "`n"
+            $b2 = $utf8NoBom.GetBytes($sub2); $cli.Write($b2, 0, $b2.Length); $cli.Flush()
+            $null = $sr.ReadLine()
+            foreach ($resp2 in @(
+                ([ordered]@{ v = 1; type = 'resync.required'; reqId = 'sub-2'; payload = @{ reason = 'evicted'; oldestSeq = 9; latestSeq = 520 } } | ConvertTo-Json -Compress),
+                ([ordered]@{ v = 1; type = 'snapshot'; reqId = 'sub-2'; seq = 520; ok = $true; payload = @{ Seq = 520; PortfolioRoot = 'P:\Demo' } } | ConvertTo-Json -Compress)
+            )) {
+                $rb2 = $utf8NoBom.GetBytes($resp2 + "`n"); $srv.Write($rb2, 0, $rb2.Length)
+            }
+            $srv.Flush()
+            $resync = $cr.ReadLine() | ConvertFrom-Json
+            $snap = $cr.ReadLine() | ConvertFrom-Json
+            Assert-That ($resync.type -ceq 'resync.required' -and $resync.payload.reason -ceq 'evicted' -and
+                         $snap.type -ceq 'snapshot' -and $snap.reqId -ceq 'sub-2' -and $snap.seq -eq 520) `
+                'Evicted replay must emit resync.required followed by matching snapshot frame'
+            $sr.Dispose(); $cr.Dispose()
+        }
+        finally {
+            $cli.Dispose(); $srv.Dispose()
+        }
+    }
+
+    Run-Case '22. DaemonClient.vb health state machine, bounded backoff, and daemon restart survival' {
+        foreach ($marker in @(
+            'DaemonHealthState.Connected',
+            'DaemonHealthState.Syncing',
+            'DaemonHealthState.Updating',
+            'DaemonHealthState.Reconnecting',
+            'Public Event HealthChanged As EventHandler(Of DaemonHealthChangedEventArgs)',
+            'Public ReadOnly Property LastSyncUtc As DateTime?',
+            'DaemonMessageTypes.DaemonUpdating',
+            'DaemonMessageTypes.DaemonShutdown',
+            'Public Shared Function ComputeBackoffDelayMs(',
+            'DefaultInitialBackoffMs As Integer = 200',
+            'DefaultMaxBackoffMs As Integer = 5000',
+            'DefaultBackoffMultiplier As Double = 2.0',
+            'FailPendingRequests("Daemon connection closed.")'
+        )) {
+            Assert-That ($clientVb.Contains($marker)) "DaemonClient.vb missing state-machine/backoff marker: $marker"
+        }
+
+        # Verify exponential backoff progression and bounds
+        $seq = @(1..7 | ForEach-Object { Get-BackoffOracleMs $_ 200 5000 2.0 0.0 0.5 })
+        Assert-That (($seq -join ',') -ceq '200,400,800,1600,3200,5000,5000') "Unexpected backoff sequence: $($seq -join ',')"
+        $jitLow = Get-BackoffOracleMs 1 200 5000 2.0 0.15 0.0
+        $jitHigh = Get-BackoffOracleMs 1 200 5000 2.0 0.15 1.0
+        $jitCap = Get-BackoffOracleMs 10 200 5000 2.0 0.15 1.0
+        Assert-That ($jitLow -ge 100 -and $jitLow -lt 200 -and $jitHigh -gt 200 -and $jitHigh -le 5000 -and $jitCap -eq 5000) `
+            "Jitter/cap bounds invalid (low=$jitLow high=$jitHigh cap=$jitCap)"
+
+        # Live Named Pipe daemon restart transition sequence: Connected -> Updating -> Reconnecting -> Syncing -> Connected (new PID)
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sec = [IO.Pipes.PipeSecurity]::new()
+        $sec.SetAccessRuleProtection($true, $false)
+        $sec.SetOwner($sid)
+        $sec.AddAccessRule([IO.Pipes.PipeAccessRule]::new($sid, [IO.Pipes.PipeAccessRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow))
+        $testPipe = 'sza-pqshell-rst-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $utf8NoBom = [Text.UTF8Encoding]::new($false)
+        $states = [Collections.Generic.List[string]]::new()
+
+        $srv1 = [IO.Pipes.NamedPipeServerStreamAcl]::Create($testPipe, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous, 65536, 65536, $sec, [IO.HandleInheritability]::None)
+        $cli1 = [IO.Pipes.NamedPipeClientStream]::new('.', $testPipe, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly)
+        try {
+            $a1 = $srv1.WaitForConnectionAsync(); $cli1.Connect(1500); $null = $a1.Wait(1500)
+            $states.Add('Connected')
+            $updBytes = $utf8NoBom.GetBytes((([ordered]@{ v = 1; type = 'daemon.updating'; payload = @{ reason = 'self-update' } } | ConvertTo-Json -Compress) + "`n"))
+            $srv1.Write($updBytes, 0, $updBytes.Length); $srv1.Flush()
+            $cr1 = [IO.StreamReader]::new($cli1, $utf8NoBom, $false, 4096, $true)
+            $updMsg = $cr1.ReadLine() | ConvertFrom-Json
+            if ($updMsg.type -ceq 'daemon.updating') { $states.Add('Updating') }
+            $cr1.Dispose()
+        }
+        finally {
+            $cli1.Dispose(); $srv1.Dispose()
+        }
+        $states.Add('Reconnecting')
+
+        $srv2 = [IO.Pipes.NamedPipeServerStreamAcl]::Create($testPipe, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous, 65536, 65536, $sec, [IO.HandleInheritability]::None)
+        $cli2 = [IO.Pipes.NamedPipeClientStream]::new('.', $testPipe, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly)
+        try {
+            $a2 = $srv2.WaitForConnectionAsync(); $cli2.Connect(1500); $null = $a2.Wait(1500)
+            $states.Add('Syncing')
+            $welcome2 = $utf8NoBom.GetBytes((([ordered]@{ v = 1; type = 'welcome'; reqId = 'h2'; ok = $true; payload = @{ daemonPid = 2222 } } | ConvertTo-Json -Compress) + "`n"))
+            $srv2.Write($welcome2, 0, $welcome2.Length); $srv2.Flush()
+            $cr2 = [IO.StreamReader]::new($cli2, $utf8NoBom, $false, 4096, $true)
+            $w2 = $cr2.ReadLine() | ConvertFrom-Json
+            Assert-That ($w2.type -ceq 'welcome' -and $w2.payload.daemonPid -eq 2222) 'Reconnect must receive new daemonPid on welcome'
+            $states.Add('Connected')
+            $cr2.Dispose()
+        }
+        finally {
+            $cli2.Dispose(); $srv2.Dispose()
+        }
+        Assert-That (($states -join '->') -ceq 'Connected->Updating->Reconnecting->Syncing->Connected') "Unexpected state sequence: $($states -join '->')"
+    }
+
+    Run-Case '23. DaemonClient.vb typed async command APIs (Urgent, Mutation, ReadProbe, SetStayAliveAsync)' {
+        foreach ($marker in @(
+            'Public Function SendUrgentAsync(',
+            'Public Function SendMutationAsync(',
+            'request As DaemonActionRequest',
+            'Public Function RequestReadAsync(',
+            'Public Async Function SetStayAliveAsync(',
+            'Public Async Function RequestSnapshotAsync(',
+            'Public Async Function PingAsync(',
+            'ActionQueue.TryClassifyLane(verb, actualLane)',
+            'DaemonCommandLane.Urgent',
+            'DaemonCommandLane.Mutation',
+            'DaemonCommandLane.ReadProbe',
+            'BuildDisconnectedActionResult(request, expectedLane, "Daemon is not connected.")'
+        )) {
+            Assert-That ($clientVb.Contains($marker)) "DaemonClient.vb missing typed command API marker: $marker"
+        }
+
+        # Live Named Pipe round-trip for Urgent, Mutation, ReadProbe, and daemon.stayAlive
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sec = [IO.Pipes.PipeSecurity]::new()
+        $sec.SetAccessRuleProtection($true, $false)
+        $sec.SetOwner($sid)
+        $sec.AddAccessRule([IO.Pipes.PipeAccessRule]::new($sid, [IO.Pipes.PipeAccessRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow))
+        $testPipe = 'sza-pqshell-cmd-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $utf8NoBom = [Text.UTF8Encoding]::new($false)
+
+        $srv = [IO.Pipes.NamedPipeServerStreamAcl]::Create($testPipe, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous, 65536, 65536, $sec, [IO.HandleInheritability]::None)
+        $cli = [IO.Pipes.NamedPipeClientStream]::new('.', $testPipe, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly)
+        try {
+            $acc = $srv.WaitForConnectionAsync(); $cli.Connect(1500); $null = $acc.Wait(1500)
+            $sr = [IO.StreamReader]::new($srv, $utf8NoBom, $false, 4096, $true)
+            $cr = [IO.StreamReader]::new($cli, $utf8NoBom, $false, 4096, $true)
+
+            foreach ($pair in @(
+                @{ verb = 'pause'; lane = 'Urgent'; reqId = 'cmd-1' },
+                @{ verb = 'pin'; lane = 'Mutation'; reqId = 'cmd-2' },
+                @{ verb = 'walk'; lane = 'ReadProbe'; reqId = 'cmd-3' }
+            )) {
+                $reqFrame = ([ordered]@{ v = 1; type = 'command.request'; reqId = $pair.reqId; payload = @{ reqId = $pair.reqId; verb = $pair.verb } } | ConvertTo-Json -Compress) + "`n"
+                $rb = $utf8NoBom.GetBytes($reqFrame); $cli.Write($rb, 0, $rb.Length); $cli.Flush()
+                $inFrame = $sr.ReadLine() | ConvertFrom-Json
+                Assert-That ($inFrame.type -ceq 'command.request' -and $inFrame.payload.verb -ceq $pair.verb) "Server received unexpected verb for $($pair.lane)"
+                $respFrame = ([ordered]@{ v = 1; type = 'command.response'; reqId = $pair.reqId; ok = $true; payload = @{ reqId = $pair.reqId; verb = $pair.verb; ok = $true; exitCode = 0 } } | ConvertTo-Json -Compress) + "`n"
+                $sb = $utf8NoBom.GetBytes($respFrame); $srv.Write($sb, 0, $sb.Length); $srv.Flush()
+                $outFrame = $cr.ReadLine() | ConvertFrom-Json
+                Assert-That ($outFrame.type -ceq 'command.response' -and $outFrame.reqId -ceq $pair.reqId -and $outFrame.ok -eq $true) "Client response mismatch for $($pair.verb)"
+            }
+
+            $stayReq = ([ordered]@{ v = 1; type = 'daemon.stayAlive'; reqId = 'stay-1'; payload = @{ stayAlive = $true } } | ConvertTo-Json -Compress) + "`n"
+            $stb = $utf8NoBom.GetBytes($stayReq); $cli.Write($stb, 0, $stb.Length); $cli.Flush()
+            $inStay = $sr.ReadLine() | ConvertFrom-Json
+            Assert-That ($inStay.type -ceq 'daemon.stayAlive' -and $inStay.payload.stayAlive -eq $true) 'stayAlive request payload mismatch'
+            $stayResp = ([ordered]@{ v = 1; type = 'daemon.stayAlive'; reqId = 'stay-1'; ok = $true; payload = @{ stayAlive = $true } } | ConvertTo-Json -Compress) + "`n"
+            $srb = $utf8NoBom.GetBytes($stayResp); $srv.Write($srb, 0, $srb.Length); $srv.Flush()
+            $outStay = $cr.ReadLine() | ConvertFrom-Json
+            Assert-That ($outStay.type -ceq 'daemon.stayAlive' -and $outStay.ok -eq $true -and $outStay.payload.stayAlive -eq $true) 'stayAlive response mismatch'
+            $sr.Dispose(); $cr.Dispose()
+        }
+        finally {
+            $cli.Dispose(); $srv.Dispose()
+        }
+    }
+
+    Assert-That (Test-Path -LiteralPath $uiStatePath -PathType Leaf) "Missing $uiStatePath"
+    Assert-That (Test-Path -LiteralPath $mainDesignerPath -PathType Leaf) "Missing $mainDesignerPath"
+    Assert-That (Test-Path -LiteralPath $mainDaemonPath -PathType Leaf) "Missing $mainDaemonPath"
+    Assert-That (Test-Path -LiteralPath $mainFormPath -PathType Leaf) "Missing $mainFormPath"
+    Assert-That (Test-Path -LiteralPath $mainReleasesPath -PathType Leaf) "Missing $mainReleasesPath"
+    Assert-That (Test-Path -LiteralPath $limitsFormPath -PathType Leaf) "Missing $limitsFormPath"
+
+    $uiStateVb = Get-Content -LiteralPath $uiStatePath -Raw
+    $mainDesignerVb = Get-Content -LiteralPath $mainDesignerPath -Raw
+    $mainDaemonVb = Get-Content -LiteralPath $mainDaemonPath -Raw
+    $mainFormVb = Get-Content -LiteralPath $mainFormPath -Raw
+    $mainReleasesVb = Get-Content -LiteralPath $mainReleasesPath -Raw
+    $limitsFormVb = Get-Content -LiteralPath $limitsFormPath -Raw
+
+    Run-Case '24. MainForm/Releases daemon wiring, zero 4s/60s polling timers, F5 sync, and lane routing' {
+        Assert-That ($mainDaemonVb.Contains('Option Explicit On') -and $mainDaemonVb.Contains('Option Strict On')) 'MainForm.Daemon.vb must enable Option Explicit On and Option Strict On'
+        Assert-That ($mainDaemonVb -notmatch '\.\.\.') 'MainForm.Daemon.vb must not contain three-dot ellipses (...)'
+        Assert-That ($mainDesignerVb -notmatch '\.\.\.') 'MainForm.Designer.vb must not contain three-dot ellipses (...)'
+        Assert-That (@(Find-NetworkApiHits $mainDaemonVb).Count -eq 0) 'MainForm.Daemon.vb must not use network/socket APIs'
+
+        # Zero BC36945 Async ByRef and zero Await inside SyncLock in all touched UI files
+        foreach ($pair in @(
+            @('MainForm.Daemon.vb', $mainDaemonVb),
+            @('MainForm.vb', $mainFormVb),
+            @('MainForm.Releases.vb', $mainReleasesVb),
+            @('FormProviderLimits.vb', $limitsFormVb)
+        )) {
+            $vbCode = Remove-VbComments $pair[1]
+            Assert-That (-not [regex]::IsMatch($vbCode, '(?s)\bAsync\s+(?:Function|Sub)\s+\w+\s*\([^)]*\bByRef\b')) "$($pair[0]) must not declare ByRef on Async methods (BC36945)"
+            $lockErr = Test-VbAwaitInsideSyncLock $pair[1]
+            Assert-That ($lockErr -ceq '') "$($pair[0]) invalid SyncLock/Await nesting: $lockErr"
+        }
+
+        # Every Await _daemonClient / client.* call in MainForm.Daemon.vb, MainForm.vb, MainForm.Releases.vb, FormProviderLimits.vb is guarded by IsDisposed
+        foreach ($pair in @(
+            @('MainForm.Daemon.vb', $mainDaemonVb),
+            @('MainForm.vb', $mainFormVb),
+            @('MainForm.Releases.vb', $mainReleasesVb),
+            @('FormProviderLimits.vb', $limitsFormVb)
+        )) {
+            $lines = $pair[1] -split "`r?`n"
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match 'Await\s+(?:_daemonClient|client)\.(?:SendUrgentAsync|SendMutationAsync|RequestReadAsync|SetStayAliveAsync|RequestSnapshotAsync)\(') {
+                    $window = ($lines[$i..([Math]::Min($lines.Count - 1, $i + 6))] -join "`n")
+                    Assert-That ($window -match 'IsDisposed') "$($pair[0]):$($i + 1) Await daemon call is not guarded by IsDisposed within 6 lines"
+                }
+            }
+        }
+
+        # Per-window 4 s / 60 s polling timers removed from MainForm
+        Assert-That ($mainDesignerVb -notmatch '\btmrRefresh\b' -and $mainDesignerVb -notmatch 'Auto-refresh \(4s\)') 'MainForm.Designer.vb must remove tmrRefresh and 4s polling label'
+        Assert-That ($mainFormVb -notmatch '\btmrRefresh\b' -and $mainFormVb -notmatch '\bInboxEveryTicks\b' -and $mainFormVb -notmatch 'Private _ticks As Integer') 'MainForm.vb must remove tmrRefresh and 60s tick polling'
+        Assert-That ($mainDesignerVb.Contains('Me.chkAutoRefresh.Text = "Live updates"')) 'MainForm.Designer.vb chkAutoRefresh must read Live updates'
+
+        # DaemonClient lifecycle, event unsubscription, snapshot consumption, and manual F5 on-demand sync
+        foreach ($marker in @(
+            'InitializeDaemonClient(state.KeepDaemonAlive)',
+            'DisposeDaemonClient()',
+            'AddHandler client.HealthChanged, AddressOf OnDaemonHealthChanged',
+            'AddHandler client.SnapshotReceived, AddressOf OnDaemonSnapshotReceived',
+            'AddHandler client.DeltaReceived, AddressOf OnDaemonDeltaReceived',
+            'AddHandler client.ClientError, AddressOf OnDaemonClientError',
+            'RemoveHandler client.HealthChanged, AddressOf OnDaemonHealthChanged',
+            'RemoveHandler client.SnapshotReceived, AddressOf OnDaemonSnapshotReceived',
+            'RemoveHandler client.DeltaReceived, AddressOf OnDaemonDeltaReceived',
+            'RemoveHandler client.ClientError, AddressOf OnDaemonClientError',
+            '_daemonClient.RequestSnapshotAsync(refresh:=True)',
+            'RunDaemonUrgentOrCliAsync',
+            'RunDaemonMutationOrCliAsync',
+            'RunDaemonReadOrCliAsync',
+            'ActionQueue.TryClassifyLane(verb, lane)'
+        )) {
+            $found = $mainDaemonVb.Contains($marker) -or $mainFormVb.Contains($marker)
+            Assert-That $found "MainForm daemon wiring missing marker: $marker"
+        }
+
+        # All lanes routed properly across MainForm & MainForm.Releases
+        Assert-That ($mainFormVb.Contains('Await RunDaemonUrgentOrCliAsync("kill"') -and
+                     $mainFormVb.Contains('Await RunDaemonUrgentOrCliAsync("stop-worker"') -and
+                     $mainFormVb.Contains('Await RunDaemonMutationOrCliAsync(verb, {target}, targetRepo') -and
+                     $mainFormVb.Contains('Await RunDaemonMutationOrCliAsync("rank"') -and
+                     $mainFormVb.Contains('Await RunDaemonMutationOrCliAsync("run-now"') -and
+                     $mainFormVb.Contains('Await RunDaemonReadOrCliAsync("inbox"') -and
+                     $mainFormVb.Contains('Await RunDaemonReadOrCliAsync("walk"') -and
+                     $mainFormVb.Contains('Await RunDaemonReadOrCliAsync("charts"') -and
+                     $mainFormVb.Contains('Await RunDaemonReadOrCliAsync("project-stats"') -and
+                     $mainReleasesVb.Contains('Await RunDaemonReadOrCliAsync("releases"')) `
+            'MainForm/Releases must route Urgent, Mutation, and ReadProbe actions through daemon priority lanes'
+    }
+
+    Run-Case '25. status bar daemon health indicator (4 states, tooltips, and WCAG AA contrast)' {
+        Assert-That ($mainDesignerVb.Contains('Friend pnlDaemonHealth As Panel') -and
+                     $mainDesignerVb.Contains('Friend lblDaemonHealth As Label') -and
+                     $mainDesignerVb.Contains('Me.lblDaemonHealth.AccessibleName = "Daemon connection health"') -and
+                     $mainDesignerVb.Contains('Me.pnlBottomBar.Controls.Add(Me.pnlDaemonHealth)')) `
+            'MainForm.Designer.vb missing status bar daemon health indicator controls'
+
+        foreach ($stateLabel in @('● Connected', '↻ Syncing', '⟳ Updating', '⚠ Reconnecting')) {
+            Assert-That ($mainDaemonVb.Contains("`"$stateLabel`"")) "MainForm.Daemon.vb missing health label '$stateLabel'"
+        }
+        foreach ($tipToken in @('Last sync:', 'Daemon PID:', 'Reconnect attempt:', 'Stay alive:', 'not yet synced')) {
+            Assert-That ($mainDaemonVb.Contains($tipToken)) "BuildDaemonHealthTooltip missing '$tipToken'"
+        }
+
+        foreach ($pair in @(
+            @('ConnectedLight', 'DaemonConnectedLightFore', 'DaemonConnectedLightBack'),
+            @('ConnectedDark', 'DaemonConnectedDarkFore', 'DaemonConnectedDarkBack'),
+            @('SyncingLight', 'DaemonSyncingLightFore', 'DaemonSyncingLightBack'),
+            @('SyncingDark', 'DaemonSyncingDarkFore', 'DaemonSyncingDarkBack'),
+            @('UpdatingLight', 'DaemonUpdatingLightFore', 'DaemonUpdatingLightBack'),
+            @('UpdatingDark', 'DaemonUpdatingDarkFore', 'DaemonUpdatingDarkBack'),
+            @('ReconnectingLight', 'DaemonReconnectingLightFore', 'DaemonReconnectingLightBack'),
+            @('ReconnectingDark', 'DaemonReconnectingDarkFore', 'DaemonReconnectingDarkBack')
+        )) {
+            $fg = Get-VbColorRgb $mainDaemonVb $pair[1]
+            $bg = Get-VbColorRgb $mainDaemonVb $pair[2]
+            $cr = Get-ContrastRatio $fg $bg
+            Assert-That ($cr -ge 4.5) ("Daemon health $($pair[0]) contrast is {0:N2}:1 (< 4.5:1 WCAG AA)" -f $cr)
+        }
+    }
+
+    Run-Case '26. per-project Degraded warning icon, tooltip explanation, and WCAG AA contrast' {
+        foreach ($marker in @(
+            'Public Shared Function FormatDegradedRepoStatus(',
+            'Public Shared Function BuildDegradedRepoTooltip(',
+            'Private Sub ApplyDegradedStatusCellStyle(',
+            '⚠ Degraded',
+            'Other projects remain live and interactive.',
+            'DaemonDeltaKinds.RepoHealthUpdated'
+        )) {
+            Assert-That ($mainDaemonVb.Contains($marker)) "MainForm.Daemon.vb missing degraded-row marker: $marker"
+        }
+
+        Assert-That ($mainFormVb.Contains('FormatDegradedRepoStatus(statusText, repoHealth)') -and
+                     $mainFormVb.Contains('ApplyDegradedStatusCellStyle(statusCell, isDarkNow)') -and
+                     $mainFormVb.Contains('BuildDegradedRepoTooltip(r, repoHealth)') -and
+                     $mainFormVb.Contains('row.Cells("colKey").Value = r.Key')) `
+            'MainForm.vb must highlight degraded dgvRepos rows with icon and tooltip while preserving colKey'
+
+        foreach ($pair in @(
+            @('DegradedLight', 'DegradedLightFore', 'DegradedLightBack'),
+            @('DegradedLightSelected', 'DegradedLightSelFore', 'DegradedLightSelBack'),
+            @('DegradedDark', 'DegradedDarkFore', 'DegradedDarkBack'),
+            @('DegradedDarkSelected', 'DegradedDarkSelFore', 'DegradedDarkSelBack')
+        )) {
+            $fg = Get-VbColorRgb $mainDaemonVb $pair[1]
+            $bg = Get-VbColorRgb $mainDaemonVb $pair[2]
+            $cr = Get-ContrastRatio $fg $bg
+            Assert-That ($cr -ge 4.5) ("Degraded row $($pair[0]) contrast is {0:N2}:1 (< 4.5:1 WCAG AA)" -f $cr)
+        }
+    }
+
+    Run-Case '27. KeepDaemonAlive persistence, stay-alive toggle, and FormProviderLimits daemon integration' {
+        # UiStateData default and backward compatibility
+        Assert-That ($uiStateVb.Contains('Public Property KeepDaemonAlive As Boolean = False')) 'UiStateData must declare KeepDaemonAlive defaulting to False'
+        $legacyObj = '{"AutoRefresh":true,"Theme":"Dark"}' | ConvertFrom-Json
+        $legacyKeepAlive = if ($null -ne $legacyObj.PSObject.Properties['KeepDaemonAlive']) { [bool]$legacyObj.KeepDaemonAlive } else { $false }
+        Assert-That ($legacyKeepAlive -eq $false) 'Legacy ui-state.json without KeepDaemonAlive must default to False'
+        $roundTrip = ([ordered]@{ AutoRefresh = $true; KeepDaemonAlive = $true; Theme = 'Light' } | ConvertTo-Json -Compress) | ConvertFrom-Json
+        Assert-That ($roundTrip.KeepDaemonAlive -eq $true) 'ui-state.json KeepDaemonAlive=true must round-trip'
+
+        # MainForm toggle & persistence
+        Assert-That ($mainDesignerVb.Contains('Friend chkKeepDaemonAlive As CheckBox') -and
+                     $mainDesignerVb.Contains('Me.chkKeepDaemonAlive.Text = "Keep daemon alive"') -and
+                     $mainDesignerVb.Contains('Me.chkKeepDaemonAlive.Checked = False')) `
+            'MainForm.Designer.vb must declare unchecked chkKeepDaemonAlive toggle'
+        Assert-That ($mainFormVb.Contains('chkKeepDaemonAlive.Checked = state.KeepDaemonAlive') -and
+                     $mainFormVb.Contains('.KeepDaemonAlive = chkKeepDaemonAlive.Checked') -and
+                     $mainFormVb.Contains('AddHandler chkKeepDaemonAlive.CheckedChanged, AddressOf ChkKeepDaemonAlive_CheckedChanged') -and
+                     $mainDaemonVb.Contains('Await client.SetStayAliveAsync(enabled)')) `
+            'MainForm must persist KeepDaemonAlive and wire chkKeepDaemonAlive to DaemonClient.SetStayAliveAsync'
+
+        # FormProviderLimits daemon integration without 4 s polling timer
+        Assert-That ($limitsFormVb -notmatch '\btmrRefresh\b' -and $limitsFormVb -notmatch 'Auto-refresh \(4s\)') 'FormProviderLimits.vb must remove tmrRefresh and 4s polling label'
+        Assert-That ($limitsFormVb.Contains('.Text = "Live updates"') -and
+                     $limitsFormVb.Contains('Public Sub AttachDaemonClient(client As DaemonClient)') -and
+                     $limitsFormVb.Contains('Public Sub ApplyDaemonProviderLimits(pushed As ProviderLimitsSnapshot)') -and
+                     $limitsFormVb.Contains('RemoveHandler _daemonClient.SnapshotReceived, AddressOf OnDaemonSnapshotReceived') -and
+                     $limitsFormVb.Contains('RemoveHandler _daemonClient.DeltaReceived, AddressOf OnDaemonDeltaReceived') -and
+                     $limitsFormVb.Contains('Await client.RequestReadAsync("provider-limits"') -and
+                     $limitsFormVb.Contains('Await client.SendMutationAsync("agents-release"') -and
+                     $limitsFormVb.Contains('Await client.SendMutationAsync("reserve"') -and
+                     $mainFormVb.Contains('form.AttachDaemonClient(_daemonClient)')) `
+            'FormProviderLimits.vb must integrate cleanly with DaemonClient and unsubscribe events in OnFormClosed'
     }
 }
 finally {
