@@ -1426,10 +1426,22 @@ beta:BET-0001   26-12-25 10:10  Approved
         Assert-That ([PQShell.Modern.Dialogs.RegisterProjectController]::TryBuildRegisterArgs($scratch, 'my-app', 'acceptEdits', $false, $regArgsRef, $errRef)) 'TryBuildRegisterArgs failed'
         Assert-That (($regArgsRef.Value -join ' ') -match '^register -Path ' -and ($regArgsRef.Value -contains 'my-app') -and -not ($regArgsRef.Value -contains '-Enable')) 'Register args mismatch'
 
+        Assert-That ([PQShell.Modern.Dialogs.NewSpecController]::CreateSpecificationCaption -eq 'Create specification') 'CreateSpecificationCaption mismatch'
+        Assert-That ([PQShell.Modern.Dialogs.NewSpecController]::CreateSpecificationPrimaryCaption -eq 'Create specification (Ctrl+Enter)') 'CreateSpecificationPrimaryCaption mismatch'
+        Assert-That ([PQShell.Modern.Dialogs.NewSpecController]::CreatingSpecificationCaption -eq 'Creating..') 'CreatingSpecificationCaption mismatch'
+        Assert-That ([PQShell.Modern.Dialogs.NewSpecController]::SubmitShortcutText -eq 'Ctrl+Enter') 'SubmitShortcutText mismatch'
+        Assert-That ([PQShell.Modern.Dialogs.NewSpecController]::IsSubmitShortcut($true, $true, $false, $false)) 'Ctrl+Enter must submit'
+        Assert-That (-not [PQShell.Modern.Dialogs.NewSpecController]::IsSubmitShortcut($true, $false, $false, $false)) 'Plain Enter must not submit'
+        Assert-That (-not [PQShell.Modern.Dialogs.NewSpecController]::IsSubmitShortcut($true, $true, $true, $false)) 'Ctrl+Alt+Enter must not submit'
+        Assert-That (-not [PQShell.Modern.Dialogs.NewSpecController]::IsSubmitShortcut($true, $true, $false, $true)) 'Ctrl+Shift+Enter must not submit'
+        Assert-That (-not [PQShell.Modern.Dialogs.NewSpecController]::IsSubmitShortcut($false, $true, $false, $false)) 'Ctrl without Enter must not submit'
+
         $nsWinText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'NewSpecAndRegisterDialogs.cs'))
-        foreach ($tok in @('class NewSpecDialog', 'class RegisterProjectDialog', 'EditorDialog', 'PathKind.Folder', 'PngBitmapEncoder', 'OpenFileDialog', 'Resizable = true')) {
+        foreach ($tok in @('class NewSpecDialog', 'class RegisterProjectDialog', 'EditorDialog', 'PathKind.Folder', 'PngBitmapEncoder', 'OpenFileDialog', 'Resizable = true', 'KitBarSurface', 'KitAnswerRow', 'CustomSetting', 'CustomRowArrangement.Wide', 'newspec.confirm', 'newspec.cancel', 'CommandRank.Primary', 'PreviewKeyDown', 'IsSubmitShortcut', 'FlushActiveTextInput', 'BindingOperations.GetBindingExpression', 'Keyboard.ClearFocus', 'pq.newspec.footer.actions')) {
             Assert-That ($nsWinText.Contains($tok)) "NewSpecAndRegisterDialogs.cs missing '$tok'"
         }
+        $helpNewSpecTopic = [PQShell.Modern.Help.PqContextHelpCatalog]::Default.GetTopic('dialog.new-spec')
+        Assert-That ($null -ne $helpNewSpecTopic -and $helpNewSpecTopic.RenderMarkdown([PQShell.Modern.Help.PqContextHelpCatalog]::Default).Contains('Ctrl+Enter')) 'dialog.new-spec help topic must mention Ctrl+Enter'
     }
 
     Run-Case '20. Doctor, Reports, About (CANON_VERSION), working-area clamping, two-dot copy, and coordinator wiring (CANONR-0961)' {

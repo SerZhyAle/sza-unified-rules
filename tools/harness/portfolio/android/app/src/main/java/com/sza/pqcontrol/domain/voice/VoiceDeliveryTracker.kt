@@ -351,7 +351,7 @@ class VoiceTaskDeliveryCoordinator(
                             state = CaptureDeliveryState.FILED,
                             assignedTicketIds = delivery.ticketIds,
                             statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.FILED),
-                            summaryMessage = "Filed as $ticketDisplay",
+                            summaryMessage = "Создан тикет $ticketDisplay",
                             exportedToDriveSpool = false,
                         )
                     }
@@ -364,7 +364,7 @@ class VoiceTaskDeliveryCoordinator(
                             state = CaptureDeliveryState.RUNNING,
                             assignedTicketIds = delivery.ticketIds,
                             statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.RUNNING),
-                            summaryMessage = "Running: $ticketDisplay",
+                            summaryMessage = "В работе: $ticketDisplay",
                             exportedToDriveSpool = false,
                         )
                     }
@@ -376,7 +376,7 @@ class VoiceTaskDeliveryCoordinator(
                             state = CaptureDeliveryState.SENT,
                             assignedTicketIds = emptyList(),
                             statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.SENT),
-                            summaryMessage = "Sent to PQShell - awaiting ticket ID..",
+                            summaryMessage = "Отправлено в PQShell - ожидание ID тикета..",
                             exportedToDriveSpool = false,
                         )
                     }
@@ -399,9 +399,9 @@ class VoiceTaskDeliveryCoordinator(
         onEnqueueBackgroundFlush()
 
         val label = if (cleanText == null) {
-            "Voice-only note queued offline - will deliver automatically."
+            "Голосовая заметка в офлайн-очереди - доставится автоматически."
         } else {
-            "Queued offline - will deliver automatically."
+            "В офлайн-очереди - доставится автоматически."
         }
         return VoiceSubmissionOutcome(
             packetId = packetId,

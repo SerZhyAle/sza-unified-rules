@@ -173,6 +173,7 @@ class VoiceEntryPointsAndUndoWindowTest {
         assertNull(controller.state.value.recordedClip)
         assertFalse(File(clipPath).exists())
         assertTrue(controller.state.value.undoWindowState is VoiceUndoWindowState.CancelledByUndo)
+        assertEquals("Голосовая задача отменена.", controller.state.value.lastDeliverySummary)
         assertTrue(queueStore.items.value.isEmpty())
     }
 
@@ -253,7 +254,7 @@ class VoiceEntryPointsAndUndoWindowTest {
         val outcome = controller.submitVoiceTask(senderDeviceName = "Pixel", isOnline = true)
         assertNotNull(outcome)
         assertEquals(CaptureDeliveryState.FILED, outcome!!.state)
-        assertEquals("Filed as fms-a:FMSA-0421", controller.state.value.lastDeliveryConfirmation?.headline)
+        assertEquals("Создан тикет fms-a:FMSA-0421", controller.state.value.lastDeliveryConfirmation?.headline)
     }
 
     @Test
@@ -294,8 +295,8 @@ class VoiceEntryPointsAndUndoWindowTest {
             packetId = "voice-online-01",
             state = CaptureDeliveryState.FILED,
             assignedTicketIds = listOf("FMSA-0999"),
-            statusLabel = "Filed as Ticket",
-            summaryMessage = "Filed as FMSA-0999",
+            statusLabel = "Оформлен тикет",
+            summaryMessage = "Создан тикет FMSA-0999",
             exportedToDriveSpool = false,
         )
         val onlineConfirm = VoiceDeliveryConfirmationPresenter.fromOutcome(
@@ -303,7 +304,8 @@ class VoiceEntryPointsAndUndoWindowTest {
             projectKey = "fms-a",
             createdAtEpochMs = 100L,
         )
-        assertEquals("Filed as fms-a:FMSA-0999", onlineConfirm.headline)
+        assertEquals("Создан тикет fms-a:FMSA-0999", onlineConfirm.headline)
+        assertEquals("Открыть тикет", onlineConfirm.actionLabel)
         assertTrue(onlineConfirm.isOnlineSuccess)
         assertTrue(onlineConfirm.tapTarget is VoiceDeliveryTapTarget.OpenTicket)
         val ticketTarget = onlineConfirm.tapTarget as VoiceDeliveryTapTarget.OpenTicket
@@ -320,8 +322,8 @@ class VoiceEntryPointsAndUndoWindowTest {
             packetId = "voice-offline-02",
             state = CaptureDeliveryState.QUEUED,
             assignedTicketIds = emptyList(),
-            statusLabel = "Queued",
-            summaryMessage = "Queued offline",
+            statusLabel = "В очереди",
+            summaryMessage = "В офлайн-очереди",
             exportedToDriveSpool = true,
         )
         val offlineConfirm = VoiceDeliveryConfirmationPresenter.fromOutcome(
@@ -329,7 +331,8 @@ class VoiceEntryPointsAndUndoWindowTest {
             projectKey = "fms-a",
             createdAtEpochMs = 200L,
         )
-        assertEquals("Queued offline - will deliver automatically", offlineConfirm.headline)
+        assertEquals("В офлайн-очереди - доставится автоматически", offlineConfirm.headline)
+        assertEquals("Статус доставки", offlineConfirm.actionLabel)
         assertFalse(offlineConfirm.isOnlineSuccess)
         assertTrue(offlineConfirm.tapTarget is VoiceDeliveryTapTarget.OpenDeliveryStatusList)
         val statusTarget = offlineConfirm.tapTarget as VoiceDeliveryTapTarget.OpenDeliveryStatusList

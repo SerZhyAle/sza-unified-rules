@@ -8,11 +8,11 @@ enum class PqDestination(
     val routeKey: String,
     val label: String,
 ) {
-    HOME("home", "Home"),
-    PROJECTS("projects", "Projects"),
-    WORKERS("workers", "Workers"),
-    LIMITS("limits", "Limits"),
-    SETTINGS("settings", "Settings"),
+    HOME("home", "Главная"),
+    PROJECTS("projects", "Проекты"),
+    WORKERS("workers", "Воркеры"),
+    LIMITS("limits", "Лимиты"),
+    SETTINGS("settings", "Настройки"),
 }
 
 enum class WindowWidthBucket {

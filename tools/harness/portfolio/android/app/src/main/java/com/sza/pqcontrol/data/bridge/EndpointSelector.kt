@@ -81,21 +81,21 @@ class EndpointSelector(
         if (network == NetworkEnvironment.AIRPLANE_MODE) {
             return EndpointSelection.Offline(
                 reason = OfflineReason.AIRPLANE_MODE,
-                detail = "Airplane mode is enabled.",
+                detail = "Включён режим полёта.",
             )
         }
         if (network == NetworkEnvironment.OFFLINE) {
             return EndpointSelection.Offline(
                 reason = OfflineReason.NO_NETWORK,
-                detail = "No active network connection.",
+                detail = "Нет активного сетевого подключения.",
             )
         }
         val candidates = orderedCandidates(config, network)
         if (candidates.isEmpty()) {
             val msg = if (network == NetworkEnvironment.CELLULAR) {
-                "LAN-only profile is unreachable over mobile data."
+                "Профиль только для LAN недоступен через мобильную сеть."
             } else {
-                "No endpoint address is configured."
+                "Адрес подключения не настроен."
             }
             return EndpointSelection.Offline(
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
@@ -111,7 +111,7 @@ class EndpointSelector(
         }
         return EndpointSelection.Offline(
             reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-            detail = "PQShell bridge is asleep, switched off, or unreachable.",
+            detail = "Удалённый мост PQShell спит, выключен или недоступен.",
         )
     }
 

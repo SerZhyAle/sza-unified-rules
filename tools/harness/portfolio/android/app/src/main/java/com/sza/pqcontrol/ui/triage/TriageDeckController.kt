@@ -105,7 +105,7 @@ class TriageDeckController(
                     isLoading = false,
                     isFromCache = true,
                     feedback = TriageDeckFeedback(
-                        message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - showing cached triage deck.",
+                        message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - показан кэшированный разбор.",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -149,7 +149,7 @@ class TriageDeckController(
     suspend fun confirmApprove(): TriageDecisionResult<ApprovalDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.ApproveConfirm
         if (sheet == null) {
-            val msg = "Confirm approval from the bottom sheet first."
+            val msg = "Сначала подтвердите одобрение в нижней панели."
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.APPROVAL_APPROVE, msg)
         }
@@ -184,7 +184,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Approved ${card.ticketRef} - ${card.title}",
+                        message = "Одобрено: ${card.ticketRef} - ${card.title}",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -253,7 +253,7 @@ class TriageDeckController(
     suspend fun submitRequestChanges(): TriageDecisionResult<ApprovalDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.RequestChanges
         if (sheet == null) {
-            val msg = "Open the Request Changes sheet first."
+            val msg = "Сначала откройте панель запроса правок."
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.APPROVAL_REQUEST_CHANGES, msg)
         }
@@ -306,7 +306,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Requested changes on ${card.ticketRef}",
+                        message = "Запрошены правки по ${card.ticketRef}",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -371,7 +371,7 @@ class TriageDeckController(
     suspend fun submitReject(): TriageDecisionResult<ApprovalDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.RejectSpec
         if (sheet == null) {
-            val msg = "Open the Reject sheet first."
+            val msg = "Сначала откройте панель отклонения."
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.APPROVAL_REJECT, msg)
         }
@@ -424,7 +424,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Rejected ${card.ticketRef}",
+                        message = "Отклонено: ${card.ticketRef}",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -517,12 +517,12 @@ class TriageDeckController(
                 }
                 val message = if (response.allSucceeded) {
                     if (settled.size > 1) {
-                        "Answered across ${settled.size} tickets: ${settled.joinToString(", ")}"
+                        "Ответ применён к тикетам (${settled.size}): ${settled.joinToString(", ")}"
                     } else {
-                        "Answered ${settled.firstOrNull() ?: target}"
+                        "Ответ записан: ${settled.firstOrNull() ?: target}"
                     }
                 } else {
-                    "Settled ${settled.size} of ${group.affectedTickets.size} linked ticket(s). ${response.message}".trim()
+                    "Закрыто ${settled.size} из ${group.affectedTickets.size} связанных тикетов. ${response.message}".trim()
                 }
                 updateState(
                     snapshot = updated,
@@ -591,7 +591,7 @@ class TriageDeckController(
     suspend fun submitOwnerActionDone(): TriageDecisionResult<OwnerActionDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.OwnerActionDone
         if (sheet == null) {
-            val msg = "Open the Owner Action Done sheet first."
+            val msg = "Сначала откройте панель выполнения действия владельца."
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.OWNER_ACTION_DONE, msg)
         }
@@ -644,7 +644,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Marked ${card.ticketRef} Done",
+                        message = "Отмечено выполненным: ${card.ticketRef}",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -720,7 +720,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Deferred ${card.ticketRef}",
+                        message = "Отложено: ${card.ticketRef}",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -757,7 +757,7 @@ class TriageDeckController(
         val request = when (activeSheet) {
             is TriageSheetState.RequestChanges -> InlineDictationRequest(
                 target = InlineDictationTarget.APPROVAL_REQUEST_CHANGES,
-                fieldLabel = "Change request feedback",
+                fieldLabel = "Комментарий к правкам",
                 existingText = activeSheet.feedbackText,
                 projectKey = activeSheet.card.repo,
                 ticketId = activeSheet.card.id,
@@ -765,7 +765,7 @@ class TriageDeckController(
 
             is TriageSheetState.RejectSpec -> InlineDictationRequest(
                 target = InlineDictationTarget.APPROVAL_REJECT_REASON,
-                fieldLabel = "Rejection reason",
+                fieldLabel = "Причина отклонения",
                 existingText = activeSheet.reasonText,
                 projectKey = activeSheet.card.repo,
                 ticketId = activeSheet.card.id,
@@ -773,7 +773,7 @@ class TriageDeckController(
 
             is TriageSheetState.OwnerActionDone -> InlineDictationRequest(
                 target = InlineDictationTarget.OWNER_ACTION_OBSERVED,
-                fieldLabel = "Observed result",
+                fieldLabel = "Наблюдаемый результат",
                 existingText = activeSheet.observedText,
                 projectKey = activeSheet.card.repo,
                 ticketId = activeSheet.card.id,
@@ -837,7 +837,7 @@ class TriageDeckController(
 
     private fun failureMessageFor(result: TriageDecisionResult<*>): String = when (result) {
         is TriageDecisionResult.StaleConflict ->
-            "Ticket changed on PC. Refresh and review again (${result.reason})."
+            "Тикет изменился на ПК. Обновите список и проверьте снова (${result.reason})."
 
         is TriageDecisionResult.AuthRejected -> result.reason
         is TriageDecisionResult.MissingGrant -> result.reason
@@ -846,7 +846,7 @@ class TriageDeckController(
             "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}"
 
         is TriageDecisionResult.Failed -> result.reason
-        is TriageDecisionResult.QueuedOffline -> "Queued offline for delivery."
+        is TriageDecisionResult.QueuedOffline -> "Поставлено в офлайн-очередь на отправку."
         is TriageDecisionResult.Applied -> ""
     }
 

@@ -60,6 +60,17 @@ namespace PQShell.Modern.Dialogs
     public sealed class NewSpecController
     {
         public const string EmptyDescriptionMessage = "Please provide a description of the task or defect.";
+        public const string CreateSpecificationCaption = "Create specification";
+        public const string CreateSpecificationPrimaryCaption = "Create specification (Ctrl+Enter)";
+        public const string CreatingSpecificationCaption = "Creating..";
+        public const string SubmitShortcutText = "Ctrl+Enter";
+        public const string CancelCaption = "Cancel";
+        public const string CancelShortcutText = "Esc";
+
+        public static bool IsSubmitShortcut(bool isEnterKey, bool isControlDown, bool isAltDown, bool isShiftDown)
+        {
+            return isEnterKey && isControlDown && !isAltDown && !isShiftDown;
+        }
 
         public static readonly IReadOnlyList<(string Id, string Caption)> ComplexityPresets = new[]
         {

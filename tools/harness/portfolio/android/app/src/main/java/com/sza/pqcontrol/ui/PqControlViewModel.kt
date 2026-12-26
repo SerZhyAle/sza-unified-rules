@@ -310,7 +310,7 @@ class PqControlViewModel(
             onTranscript: (String) -> Unit,
         ) {
             voiceCaptureController?.openInlineDictation(
-                fieldLabel = "Session prompt",
+                fieldLabel = "Запрос сессии",
                 existingText = existingText,
                 projectKey = projectKey,
                 ticketId = ticketId,
@@ -346,7 +346,7 @@ class PqControlViewModel(
     } ?: RemoteBuildCommandGateway { _, _ ->
         com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
             reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-            detail = "Pair PQShell before starting remote builds.",
+            detail = "Свяжите PQShell перед запуском удалённых сборок.",
         )
     }
 
@@ -389,7 +389,7 @@ class PqControlViewModel(
         } ?: SteeringCommandGateway { _, _ ->
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Pair PQShell before sending steering commands.",
+                detail = "Свяжите PQShell перед отправкой команд управления.",
             )
         },
         snapshotCache = snapshotCache,
@@ -416,7 +416,7 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Pair PQShell before launching or attaching to remote sessions.",
+                detail = "Свяжите PQShell перед запуском или подключением к удалённым сессиям.",
             )
     }
 
@@ -449,7 +449,7 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Pair PQShell before running skills or scripts.",
+                detail = "Свяжите PQShell перед запуском навыков или скриптов.",
             )
     }
 
@@ -474,7 +474,7 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Pair PQShell before opening Test Lab & Stages.",
+                detail = "Свяжите PQShell перед открытием Тест-лаборатории.",
             )
     }
 
@@ -511,7 +511,7 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Pair PQShell to submit decisions online. Device test verdicts are queued offline.",
+                detail = "Свяжите PQShell для отправки решений онлайн. Вердикты тестов на устройстве ставятся в офлайн-очередь.",
             )
     }
 
@@ -556,9 +556,9 @@ class PqControlViewModel(
         deviceDisplayName = deviceDisplayName,
         onNewTaskEnqueued = { packetId, imageCount ->
             captureMessageFlow.value = if (imageCount > 0) {
-                "Shared task queued offline ($packetId, $imageCount image(s))."
+                "Общая задача поставлена в офлайн-очередь ($packetId, изображений: $imageCount)."
             } else {
-                "Shared task queued offline ($packetId)."
+                "Общая задача поставлена в офлайн-очередь ($packetId)."
             }
             bridgeManager?.triggerReconnect()
         },
@@ -1101,7 +1101,7 @@ class PqControlViewModel(
                 ticketId = ticketId,
                 action = action,
                 tone = SteeringFeedbackTone.WARNING,
-                message = "Offline - cached queue is read-only. Reconnect to run ${action.label} on $ticketId.",
+                message = "Офлайн - кэшированная очередь открыта только для чтения. Подключитесь к сети, чтобы выполнить ${action.label} для $ticketId.",
                 isOffline = true,
             )
             return
@@ -1167,7 +1167,7 @@ class PqControlViewModel(
     }
 
     fun notifyTriageUnavailable() {
-        homeSteeringNoticeFlow.value = "Triage inbox is not wired in this build yet." to false
+        homeSteeringNoticeFlow.value = "Входящие разбора пока не подключены в этой сборке." to false
     }
 
     fun onWorkerScrolledUp(slotId: String) {
@@ -1188,9 +1188,9 @@ class PqControlViewModel(
         if (controller == null) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = slotId,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - reconnect to request Stop After Pass on slot $slotId.",
+                message = "Офлайн - подключитесь к сети, чтобы запросить остановку после прохода для слота $slotId.",
                 isOffline = true,
             )
             return
@@ -1214,9 +1214,9 @@ class PqControlViewModel(
         if (connectionStateFlow.value !is ConnectionState.Connected) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = slotId,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - Force Kill is disabled while disconnected.",
+                message = "Офлайн - принудительное завершение недоступно без подключения.",
                 isOffline = true,
             )
             return
@@ -1256,9 +1256,9 @@ class PqControlViewModel(
         if (error != null || proof == null) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = current.slotId,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Confirmation step blocked ($error). Wait briefly and confirm again.",
+                message = "Шаг подтверждения заблокирован ($error). Подождите немного и подтвердите ещё раз.",
             )
             return
         }
@@ -1266,9 +1266,9 @@ class PqControlViewModel(
         if (controller == null) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = current.slotId,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - Force Kill is disabled while disconnected.",
+                message = "Офлайн - принудительное завершение недоступно без подключения.",
                 isOffline = true,
             )
             return
@@ -1306,7 +1306,7 @@ class PqControlViewModel(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - Clear Limit is disabled while disconnected.",
+                message = "Офлайн - сброс лимита недоступен без подключения.",
                 isOffline = true,
             )
             return
@@ -1376,7 +1376,7 @@ class PqControlViewModel(
         if (!granted) {
             remoteBuildController.recordInstallFailure(
                 projectKey = projectKey,
-                reason = "Permission 'Install unknown apps' is still off. Allow it to install this verified build.",
+                reason = "Разрешение на установку неизвестных приложений всё ещё выключено. Включите его для установки этой проверенной сборки.",
             )
             return
         }
@@ -1402,7 +1402,7 @@ class PqControlViewModel(
 
     fun submitPairingPayload(payload: PairingPayload) {
         val manager = bridgeManager ?: run {
-            pairingErrorFlow.value = "Remote bridge manager is not configured."
+            pairingErrorFlow.value = "Менеджер удалённого моста не настроен."
             return
         }
         if (pairingInProgressFlow.value) return
@@ -1414,7 +1414,7 @@ class PqControlViewModel(
             when (result) {
                 is PairingFlowResult.Paired -> {
                     showPairingDialogFlow.value = false
-                    captureMessageFlow.value = "Paired over ${result.endpointKind.name}."
+                    captureMessageFlow.value = "Привязка выполнена через ${result.endpointKind.name}."
                 }
 
                 is PairingFlowResult.Failed -> {
@@ -1432,7 +1432,7 @@ class PqControlViewModel(
         val manager = bridgeManager ?: return
         viewModelScope.launch {
             manager.unpair()
-            captureMessageFlow.value = "Unpaired from PQShell."
+            captureMessageFlow.value = "Устройство отвязано от PQShell."
         }
     }
 
@@ -1448,10 +1448,10 @@ class PqControlViewModel(
                     project = projectKey,
                 )
             }.onSuccess {
-                captureMessageFlow.value = "Queued offline as $packetId"
+                captureMessageFlow.value = "Поставлено в офлайн-очередь: $packetId"
                 bridgeManager?.triggerReconnect()
             }.onFailure { error ->
-                captureMessageFlow.value = error.message ?: "Failed to queue task"
+                captureMessageFlow.value = error.message ?: "Не удалось поставить задачу в очередь."
             }
         }
     }
@@ -1580,30 +1580,30 @@ class PqControlViewModel(
             is AlertDeepLink.NightlyHealth -> {
                 if (seams.triage?.isAvailable == true) {
                     seams.triage.openReportReader(MobileReportKind.NIGHTLY)
-                    lastAlertRouteNoticeFlow.value = "Opened nightly report for ${deepLink.projectKey}."
+                    lastAlertRouteNoticeFlow.value = "Открыт ночной отчёт для ${deepLink.projectKey}."
                 } else {
                     selectDestination(PqDestination.HOME)
-                    lastAlertRouteNoticeFlow.value = "Opened nightly health for ${deepLink.projectKey}."
+                    lastAlertRouteNoticeFlow.value = "Открыт статус ночных прогонов для ${deepLink.projectKey}."
                 }
             }
 
             is AlertDeepLink.LiveWorkers -> {
                 selectDestination(PqDestination.WORKERS)
-                lastAlertRouteNoticeFlow.value = deepLink.slotId?.let { "Opened worker slot $it." }
+                lastAlertRouteNoticeFlow.value = deepLink.slotId?.let { "Открыт слот воркера $it." }
             }
 
             is AlertDeepLink.ProviderLimits -> {
                 selectDestination(PqDestination.LIMITS)
-                lastAlertRouteNoticeFlow.value = deepLink.provider?.let { "Opened provider limits for $it." }
+                lastAlertRouteNoticeFlow.value = deepLink.provider?.let { "Открыты лимиты провайдера $it." }
             }
 
             is AlertDeepLink.StoreCrashReport -> {
                 if (seams.triage?.isAvailable == true) {
                     seams.triage.openReportReader(MobileReportKind.DAILY_WATCH)
-                    lastAlertRouteNoticeFlow.value = "Opened Daily Watch report."
+                    lastAlertRouteNoticeFlow.value = "Открыт отчёт Ежедневного обзора."
                 } else {
                     selectDestination(PqDestination.HOME)
-                    lastAlertRouteNoticeFlow.value = "Opened Daily Watch alert overview."
+                    lastAlertRouteNoticeFlow.value = "Открыт обзор уведомлений Ежедневного обзора."
                 }
             }
 
@@ -1619,7 +1619,7 @@ class PqControlViewModel(
                     seams.remoteSessions.attachToSession(deepLink.sessionId, targetProject)
                 } else {
                     selectDestination(PqDestination.WORKERS)
-                    lastAlertRouteNoticeFlow.value = "Session ${deepLink.sessionId} is waiting for reply (remote sessions view not attached yet)."
+                    lastAlertRouteNoticeFlow.value = "Сессия ${deepLink.sessionId} ждёт ответа (экран удалённых сессий ещё не подключён)."
                 }
             }
 
@@ -1634,7 +1634,7 @@ class PqControlViewModel(
                     seams.triage.openTriageTab(tab, deepLink.ticketRef)
                 } else {
                     selectDestination(PqDestination.HOME)
-                    lastAlertRouteNoticeFlow.value = "Pending owner items are ready for review (triage view not attached yet)."
+                    lastAlertRouteNoticeFlow.value = "Ожидающие задачи владельца готовы к проверке (экран разбора ещё не подключён)."
                 }
             }
         }
@@ -2483,7 +2483,7 @@ class PqControlViewModel(
 
     fun undoPendingVoiceSend() {
         voiceCaptureController?.undoPendingSend()
-        captureMessageFlow.value = "Voice task cancelled (Undo)."
+        captureMessageFlow.value = "Голосовая задача отменена."
     }
 
     fun editPendingVoiceSend() {
@@ -2519,9 +2519,9 @@ class PqControlViewModel(
                     selectProject(targetProject, openDetail = true)
                 }
                 captureMessageFlow.value = if (!targetProject.isNullOrBlank()) {
-                    "Opened ${targetProject}:${target.ticketId}"
+                    "Открыт ${targetProject}:${target.ticketId}"
                 } else {
-                    "Opened ${target.ticketId}"
+                    "Открыт ${target.ticketId}"
                 }
             }
 

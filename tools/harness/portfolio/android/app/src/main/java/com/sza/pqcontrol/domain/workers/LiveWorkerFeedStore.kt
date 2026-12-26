@@ -70,7 +70,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
                     kind = WorkerStepKind.PHASE,
-                    badge = "[PHASE]",
+                    badge = "[ЭТАП]",
                     text = worker.phase,
                     isError = false,
                 ).copy(lastPhase = worker.phase)
@@ -79,7 +79,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
                     kind = WorkerStepKind.PHASE,
-                    badge = "[PHASE]",
+                    badge = "[ЭТАП]",
                     text = worker.phase,
                     isError = false,
                 ).copy(lastPhase = worker.phase)
@@ -92,7 +92,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
                     kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.NOTE,
-                    badge = if (isErr) "[ERR]" else "[STEP]",
+                    badge = if (isErr) "[ОШИБКА]" else "[ШАГ]",
                     text = stepLine,
                     isError = isErr,
                 ).copy(lastStepLine = stepLine)
@@ -200,7 +200,7 @@ class LiveWorkerFeedStore(
                         record = record,
                         timestampEpochMs = nowEpochMs,
                         kind = WorkerStepKind.PHASE,
-                        badge = "[PHASE]",
+                        badge = "[ЭТАП]",
                         text = phase,
                         isError = false,
                     ).copy(lastPhase = phase)
@@ -217,7 +217,7 @@ class LiveWorkerFeedStore(
                         if (line.isNotEmpty()) {
                             val isErr = (stepEl as? JsonObject)?.stringField("kind")?.equals("error", ignoreCase = true) == true ||
                                 looksLikeError(line)
-                            val badge = if (isErr) "[ERR]" else "[TOOL]"
+                            val badge = if (isErr) "[ОШИБКА]" else "[ИНСТРУМЕНТ]"
                             val kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.TOOL
                             record = appendStep(record, nowEpochMs, kind, badge, line, isErr)
                                 .copy(lastStepLine = line)
@@ -237,7 +237,7 @@ class LiveWorkerFeedStore(
                             record = record,
                             timestampEpochMs = nowEpochMs,
                             kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.TOOL,
-                            badge = if (isErr) "[ERR]" else "[STEP]",
+                            badge = if (isErr) "[ОШИБКА]" else "[ШАГ]",
                             text = stepLine,
                             isError = isErr,
                         ).copy(lastStepLine = stepLine)
@@ -276,7 +276,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = nowEpochMs,
                     kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.ALERT,
-                    badge = if (isErr) "[ERR]" else "[ALERT]",
+                    badge = if (isErr) "[ОШИБКА]" else "[СИГНАЛ]",
                     text = reason,
                     isError = isErr,
                 )
@@ -385,7 +385,7 @@ class LiveWorkerFeedStore(
                                 sequence = 1L,
                                 timestampEpochMs = worker.lastHeartbeatEpochMs,
                                 kind = WorkerStepKind.PHASE,
-                                badge = "[PHASE]",
+                                badge = "[ЭТАП]",
                                 text = worker.phase,
                             ),
                         )
@@ -396,7 +396,7 @@ class LiveWorkerFeedStore(
                                 sequence = (size + 1).toLong(),
                                 timestampEpochMs = worker.lastHeartbeatEpochMs,
                                 kind = WorkerStepKind.NOTE,
-                                badge = "[STEP]",
+                                badge = "[ШАГ]",
                                 text = worker.lastStepLine,
                             ),
                         )
@@ -408,9 +408,9 @@ class LiveWorkerFeedStore(
                 projectKey = worker.projectKey,
                 ticketId = worker.ticketId,
                 ticketTitle = worker.ticketTitle.ifBlank { worker.ticketId },
-                provider = worker.provider.ifBlank { "unknown" },
-                model = worker.model.ifBlank { "default" },
-                phase = worker.phase.ifBlank { "Running" },
+                provider = worker.provider.ifBlank { "неизвестно" },
+                model = worker.model.ifBlank { "по умолчанию" },
+                phase = worker.phase.ifBlank { "Выполняется" },
                 startedAtEpochMs = worker.startedAtEpochMs,
                 lastHeartbeatEpochMs = worker.lastHeartbeatEpochMs,
                 elapsedMs = elapsedMs,

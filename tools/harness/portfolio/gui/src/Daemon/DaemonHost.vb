@@ -46,6 +46,12 @@ Public NotInheritable Class DaemonMetadata
 
     <JsonPropertyName("state")>
     Public Property State As String = "Connected"
+
+    <JsonPropertyName("inboxWatcherState")>
+    Public Property InboxWatcherState As String = ""
+
+    <JsonPropertyName("inboxRoot")>
+    Public Property InboxRoot As String = ""
 End Class
 
 ''' <summary>
@@ -53,6 +59,9 @@ End Class
 ''' </summary>
 Public NotInheritable Class DaemonHostOptions
     Public Property PortfolioRoot As String = ""
+    Public Property InboxRoot As String = ""
+    Public Property EnableInboxWatch As Boolean = True
+    Public Property InboxWatcherOptions As InboxWatcherOptions = Nothing
     Public Property StayAlive As Boolean? = Nothing
     Public Property IdleGraceMs As Integer = DaemonHost.DefaultIdleGraceMs
     Public Property DrainTimeout As TimeSpan = ActionQueue.DefaultDrainTimeout
@@ -97,6 +106,7 @@ Public NotInheritable Class DaemonHost
     Private ReadOnly _metadataPath As String
     Private ReadOnly _canonicalExePath As String
     Private ReadOnly _portfolioScriptsDir As String
+    Private ReadOnly _inboxRoot As String
     Private ReadOnly _currentPid As Integer
     Private ReadOnly _processStartUtc As String
     Private ReadOnly _daemonVersion As String
@@ -112,6 +122,7 @@ Public NotInheritable Class DaemonHost
     Private _watcher As PortfolioWatcher = Nothing
     Private _actionQueue As ActionQueue = Nothing
     Private _pipeServer As DaemonPipeServer = Nothing
+    Private _inboxWatcher As InboxWatcherService = Nothing
 
     Private _idleTimer As System.Threading.Timer = Nothing
     Private _selfUpdateTimer As System.Threading.Timer = Nothing
@@ -150,6 +161,7 @@ Public NotInheritable Class DaemonHost
             PqCli.PortfolioDir,
             _options.PortfolioScriptsDir.Trim())
         _portfolioScriptsDir = If(String.IsNullOrWhiteSpace(scriptsDir), "", System.IO.Path.GetFullPath(scriptsDir))
+        _inboxRoot = If(String.IsNullOrWhiteSpace(_options.InboxRoot), "", _options.InboxRoot.Trim())
 
         _currentPid = Environment.ProcessId
         _processStartUtc = CaptureCurrentProcessStartUtc()
@@ -202,12 +214,30 @@ Public NotInheritable Class DaemonHost
         End Get
     End Property
 
+    Public ReadOnly Property CurrentInboxWatcherState As InboxWatcherState
+        Get
+            Dim watcher = _inboxWatcher
+            If watcher IsNot Nothing Then Return watcher.CurrentState
+            Return If(_options.EnableInboxWatch, InboxWatcherState.Stopped, InboxWatcherState.Disabled)
+        End Get
+    End Property
+
     ' ---- static entry point & helpers ----
 
     Public Shared Function RunHeadless(
         portfolioRoot As String,
         Optional stayAlive As Boolean = False,
         Optional handoffWait As Boolean = False) As Integer
+
+        Return RunHeadless(portfolioRoot, stayAlive, handoffWait, "", False)
+    End Function
+
+    Public Shared Function RunHeadless(
+        portfolioRoot As String,
+        stayAlive As Boolean,
+        handoffWait As Boolean,
+        inboxRoot As String,
+        disableInboxWatch As Boolean) As Integer
 
         Dim resolvedRoot = If(String.IsNullOrWhiteSpace(portfolioRoot),
             PortfolioState.PortfolioRoot,
@@ -218,6 +248,8 @@ Public NotInheritable Class DaemonHost
 
         Dim opts As New DaemonHostOptions With {
             .PortfolioRoot = resolvedRoot,
+            .InboxRoot = If(inboxRoot, "").Trim(),
+            .EnableInboxWatch = Not disableInboxWatch,
             .StayAlive = If(stayAlive, CType(True, Boolean?), Nothing),
             .HandoffWait = handoffWait
         }
@@ -424,7 +456,12 @@ Public NotInheritable Class DaemonHost
         Return False
     End Function
 
-    Public Shared Function BuildRelaunchArguments(portfolioRoot As String, stayAlive As Boolean) As String()
+    Public Shared Function BuildRelaunchArguments(
+        portfolioRoot As String,
+        stayAlive As Boolean,
+        Optional inboxRoot As String = "",
+        Optional disableInboxWatch As Boolean = False) As String()
+
         Dim args As New List(Of String) From {
             "--daemon",
             "--portfolio-root",
@@ -432,13 +469,22 @@ Public NotInheritable Class DaemonHost
             "--handoff-wait"
         }
         If stayAlive Then args.Add("--stay-alive")
+        If Not String.IsNullOrWhiteSpace(inboxRoot) Then
+            args.Add("--inbox-root")
+            args.Add(inboxRoot.Trim())
+        End If
+        If disableInboxWatch Then
+            args.Add("--no-inbox-watch")
+        End If
         Return args.ToArray()
     End Function
 
     Public Shared Function SpawnUpdatedDaemonProcess(
         canonicalExePath As String,
         portfolioRoot As String,
-        stayAlive As Boolean) As Boolean
+        stayAlive As Boolean,
+        Optional inboxRoot As String = "",
+        Optional disableInboxWatch As Boolean = False) As Boolean
 
         If String.IsNullOrWhiteSpace(canonicalExePath) OrElse Not File.Exists(canonicalExePath) Then
             Return False
@@ -451,7 +497,7 @@ Public NotInheritable Class DaemonHost
             .CreateNoWindow = True,
             .WindowStyle = ProcessWindowStyle.Hidden
         }
-        For Each arg In BuildRelaunchArguments(portfolioRoot, stayAlive)
+        For Each arg In BuildRelaunchArguments(portfolioRoot, stayAlive, inboxRoot, disableInboxWatch)
             psi.ArgumentList.Add(arg)
         Next
 
@@ -487,6 +533,9 @@ Public NotInheritable Class DaemonHost
             _cache = New DaemonStateCache(_portfolioRoot, _ringBuffer)
             _watcher = New PortfolioWatcher(_cache)
             _actionQueue = New ActionQueue(_cache)
+            _inboxWatcher = CreateInboxWatcherService()
+            AddHandler _inboxWatcher.StatusChanged, AddressOf OnInboxWatcherStatusChanged
+
             _pipeServer = New DaemonPipeServer(
                 _pipeName,
                 _cache,
@@ -495,7 +544,8 @@ Public NotInheritable Class DaemonHost
                 portfolioRoot:=_portfolioRoot,
                 stayAliveProvider:=Function() StayAlive,
                 stayAliveSetter:=AddressOf SetStayAlive,
-                healthProvider:=Function() CurrentHealth)
+                healthProvider:=Function() CurrentHealth,
+                inboxWatcherStateProvider:=Function() CurrentInboxWatcherState.ToString())
 
             AddHandler _pipeServer.ClientCountChanged, AddressOf OnClientCountChanged
             AttachExitSignals()
@@ -505,6 +555,7 @@ Public NotInheritable Class DaemonHost
 
             _watcher.Start(performInitialRefresh:=True)
             _pipeServer.Start()
+            _inboxWatcher.Start()
 
             SetHealth(DaemonHealthState.Connected)
             PersistCurrentMetadata()
@@ -637,7 +688,9 @@ Public NotInheritable Class DaemonHost
             .DaemonVersion = _daemonVersion,
             .StartedUtc = _startedUtc,
             .StayAlive = StayAlive,
-            .State = CurrentHealth.ToString()
+            .State = CurrentHealth.ToString(),
+            .InboxWatcherState = CurrentInboxWatcherState.ToString(),
+            .InboxRoot = If(_inboxWatcher IsNot Nothing, _inboxWatcher.InboxRoot, "")
         }
         Try
             WriteMetadataAtomic(_metadataPath, meta)
@@ -848,6 +901,12 @@ Public NotInheritable Class DaemonHost
             Await _pipeServer.StopAsync().ConfigureAwait(False)
         End If
 
+        ' 5b. Stop integrated inbox watcher so it releases the shared inbox mutex before relaunch
+        If _inboxWatcher IsNot Nothing Then
+            RemoveHandler _inboxWatcher.StatusChanged, AddressOf OnInboxWatcherStatusChanged
+            Await _inboxWatcher.StopAsync(_options.DrainTimeout).ConfigureAwait(False)
+        End If
+
         ' 6. Delete owned metadata and release Local\ mutex BEFORE spawning the updated daemon
         DeleteMetadataIfOwned(_metadataPath, _currentPid)
         ReleaseSingleInstanceMutex()
@@ -858,7 +917,7 @@ Public NotInheritable Class DaemonHost
             If _options.SpawnUpdatedDaemon IsNot Nothing Then
                 _options.SpawnUpdatedDaemon.Invoke(_canonicalExePath, _portfolioRoot, stayAliveNow)
             Else
-                SpawnUpdatedDaemonProcess(_canonicalExePath, _portfolioRoot, stayAliveNow)
+                SpawnUpdatedDaemonProcess(_canonicalExePath, _portfolioRoot, stayAliveNow, _inboxRoot, Not _options.EnableInboxWatch)
             End If
         End If
 
@@ -895,6 +954,11 @@ Public NotInheritable Class DaemonHost
         StopAndDisposeTimer(_idleTimer)
         StopAndDisposeTimer(_selfUpdateTimer)
 
+        If _inboxWatcher IsNot Nothing Then
+            RemoveHandler _inboxWatcher.StatusChanged, AddressOf OnInboxWatcherStatusChanged
+            _inboxWatcher.Dispose()
+            _inboxWatcher = Nothing
+        End If
         If _pipeServer IsNot Nothing Then
             RemoveHandler _pipeServer.ClientCountChanged, AddressOf OnClientCountChanged
             _pipeServer.Dispose()
@@ -908,6 +972,29 @@ Public NotInheritable Class DaemonHost
             _actionQueue.Dispose()
             _actionQueue = Nothing
         End If
+    End Sub
+
+    Private Function CreateInboxWatcherService() As InboxWatcherService
+        Dim opts = _options.InboxWatcherOptions
+        If opts Is Nothing Then
+            opts = New InboxWatcherOptions With {
+                .PortfolioRoot = _portfolioRoot,
+                .InboxRoot = _inboxRoot,
+                .PortfolioScriptsDir = _portfolioScriptsDir,
+                .Enabled = _options.EnableInboxWatch
+            }
+        Else
+            If String.IsNullOrWhiteSpace(opts.PortfolioRoot) Then opts.PortfolioRoot = _portfolioRoot
+            If String.IsNullOrWhiteSpace(opts.InboxRoot) AndAlso Not String.IsNullOrWhiteSpace(_inboxRoot) Then opts.InboxRoot = _inboxRoot
+            If String.IsNullOrWhiteSpace(opts.PortfolioScriptsDir) Then opts.PortfolioScriptsDir = _portfolioScriptsDir
+            If Not _options.EnableInboxWatch Then opts.Enabled = False
+        End If
+        Return New InboxWatcherService(opts)
+    End Function
+
+    Private Sub OnInboxWatcherStatusChanged(sender As Object, snapshot As InboxWatcherStatusSnapshot)
+        If Volatile.Read(_shutdownRequested) <> 0 Then Return
+        PersistCurrentMetadata()
     End Sub
 
     Private Sub SetHealth(state As DaemonHealthState)

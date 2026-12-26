@@ -123,7 +123,13 @@ object MarkdownSpecParser {
             if (cleanLabel.isEmpty() || cleanValue.isEmpty()) return
             val key = cleanLabel.lowercase()
             if (seenChipKeys.add(key)) {
-                chips.add(SpecMetadataChip(label = cleanLabel, value = cleanValue, kind = kind))
+                chips.add(
+                    SpecMetadataChip(
+                        label = localizeHeaderChipLabel(cleanLabel),
+                        value = cleanValue,
+                        kind = kind,
+                    ),
+                )
             }
         }
 
@@ -328,7 +334,7 @@ object MarkdownSpecParser {
             addChip("Status", fallbackStatus, SpecChipKind.STATUS)
         }
         if (isTruncated || wasLineCapped) {
-            addChip("View", "Truncated", SpecChipKind.TRUNCATED)
+            addChip("View", "Обрезано", SpecChipKind.TRUNCATED)
         }
 
         val finalTitle = extractedTitle.ifBlank { fallbackTitle.trim() }
@@ -522,5 +528,20 @@ object MarkdownSpecParser {
     private fun isKnownHeaderLabel(label: String): Boolean = when (label.lowercase()) {
         "status note", "priority", "tier", "type", "owner", "package" -> true
         else -> false
+    }
+
+    private fun localizeHeaderChipLabel(label: String): String = when (label.lowercase()) {
+        "status" -> "Статус"
+        "complexity" -> "Сложность"
+        "created" -> "Создано"
+        "stage" -> "Этап"
+        "status note" -> "Примечание"
+        "priority" -> "Приоритет"
+        "tier" -> "Уровень"
+        "type" -> "Тип"
+        "owner" -> "Владелец"
+        "package" -> "Пакет"
+        "view" -> "Просмотр"
+        else -> label
     }
 }

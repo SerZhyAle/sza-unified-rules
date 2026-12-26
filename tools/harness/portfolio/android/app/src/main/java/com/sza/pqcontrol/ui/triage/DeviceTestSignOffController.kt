@@ -194,7 +194,7 @@ class DeviceTestSignOffController(
         val expectedTicketRef = current.card.ticketRef
         val request = InlineDictationRequest(
             target = InlineDictationTarget.DEVICE_TEST_NOTE,
-            fieldLabel = "Device test notes",
+            fieldLabel = "Заметки по тесту на устройстве",
             existingText = current.noteText,
             projectKey = current.card.repo,
             ticketId = current.card.id,
@@ -221,7 +221,7 @@ class DeviceTestSignOffController(
 
     suspend fun submitSignOff(): TriageDecisionResult<DeviceTestDecisionResponse> {
         val sheet = _state.value.activeSheet
-            ?: return TriageDecisionResult.Failed("Open a device test sign-off sheet first.")
+            ?: return TriageDecisionResult.Failed("Сначала откройте панель отметки теста на устройстве.")
 
         val card = sheet.card
         val screenshot = sheet.attachedScreenshot
@@ -240,14 +240,14 @@ class DeviceTestSignOffController(
             expectedUpdatedAtUtc = card.updatedAtUtc,
         )
 
-        val decisionLabel = if (sheet.decision == DeviceTestDecisionKind.PASS) "Pass" else "Fail"
+        val decisionLabel = if (sheet.decision == DeviceTestDecisionKind.PASS) "Пройдено" else "Не пройдено"
         when (result) {
             is TriageDecisionResult.Applied -> {
                 val remaining = _state.value.allCards.filterNot {
                     it.repo.equals(card.repo, ignoreCase = true) && it.id.equals(card.id, ignoreCase = true)
                 }
                 val shotMsg = if (result.data.copiedAttachments.isNotEmpty()) {
-                    " with ${result.data.copiedAttachments.size} screenshot(s)"
+                    " (скриншотов: ${result.data.copiedAttachments.size})"
                 } else {
                     ""
                 }
@@ -256,7 +256,7 @@ class DeviceTestSignOffController(
                     activeSheet = null,
                     overrideSheet = true,
                     feedback = TriageDeckFeedback(
-                        message = "Recorded $decisionLabel for ${card.ticketRef}$shotMsg.",
+                        message = "Записано: $decisionLabel для ${card.ticketRef}$shotMsg.",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -269,7 +269,7 @@ class DeviceTestSignOffController(
                     activeSheet = null,
                     overrideSheet = true,
                     feedback = TriageDeckFeedback(
-                        message = "Queued offline: $decisionLabel for ${card.ticketRef}. It will send automatically when reconnected.",
+                        message = "В очереди офлайн: $decisionLabel для ${card.ticketRef}. Отправится автоматически после подключения.",
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -287,11 +287,11 @@ class DeviceTestSignOffController(
                 updateState(
                     activeSheet = sheet.copy(
                         isSubmitting = false,
-                        validationError = "Ticket changed on PC. Refresh and review again (${result.reason}).",
+                        validationError = "Тикет изменился на ПК. Обновите список и проверьте снова (${result.reason}).",
                     ),
                     overrideSheet = true,
                     feedback = TriageDeckFeedback(
-                        message = "Ticket changed on PC (${card.ticketRef}). Refresh to continue.",
+                        message = "Тикет изменился на ПК (${card.ticketRef}). Обновите список, чтобы продолжить.",
                         isError = true,
                     ),
                     overrideFeedback = true,
@@ -342,14 +342,14 @@ class DeviceTestSignOffController(
         updateState(isFlushingQueue = true)
         val summary = repository.flushOfflineDeviceTests()
         val message = when {
-            summary.attempted == 0 -> "No queued device test decisions to send."
+            summary.attempted == 0 -> "Нет решений по тестам в очереди на отправку."
             summary.failed > 0 ->
-                "Sent ${summary.delivered} of ${summary.attempted} queued decision(s); ${summary.failed} need retry."
+                "Отправлено ${summary.delivered} из ${summary.attempted} решений; требуют повтора: ${summary.failed}."
 
             summary.deferredOffline > 0 ->
-                "Sent ${summary.delivered} decision(s); remaining item(s) stay queued offline."
+                "Отправлено решений: ${summary.delivered}; остальные останутся в офлайн-очереди."
 
-            else -> "Sent ${summary.delivered} queued device test decision(s)."
+            else -> "Отправлено решений по тестам из очереди: ${summary.delivered}."
         }
         updateState(
             queuedItems = deviceTestQueue.items.value,
@@ -363,7 +363,7 @@ class DeviceTestSignOffController(
         deviceTestQueue.remove(queueId)
         updateState(
             queuedItems = deviceTestQueue.items.value,
-            feedback = TriageDeckFeedback("Removed queued decision.", isError = false),
+            feedback = TriageDeckFeedback("Решение удалено из очереди.", isError = false),
             overrideFeedback = true,
         )
     }

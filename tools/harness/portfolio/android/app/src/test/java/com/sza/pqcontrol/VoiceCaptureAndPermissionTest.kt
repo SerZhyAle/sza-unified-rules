@@ -187,7 +187,14 @@ class VoiceCaptureAndPermissionTest {
             packetIdFactory = { "voice-lang-01" },
         )
         val verbatim = "Сломался фильтр в fms-a, срочно пофиксить crash на старте!"
+        val expectedLabels = mapOf(
+            VoiceLanguage.AUTO to "Авто",
+            VoiceLanguage.RUSSIAN to "Русский",
+            VoiceLanguage.UKRAINIAN to "Украинский",
+            VoiceLanguage.ENGLISH to "Английский",
+        )
         for (lang in VoiceLanguage.entries) {
+            assertEquals(expectedLabels[lang], lang.label)
             controller.openTaskCapture()
             controller.selectLanguage(lang)
             controller.startRecording(
@@ -229,6 +236,7 @@ class VoiceCaptureAndPermissionTest {
         )
         controller.finishRecording()
         assertTrue(controller.state.value.isVoiceOnlyFallback)
+        assertTrue(controller.state.value.sttWarning?.contains("Распознавание речи") == true)
         assertNotNull(controller.state.value.recordedClip)
         assertTrue(File(controller.state.value.recordedClip!!.filePath).isFile)
 
@@ -237,6 +245,7 @@ class VoiceCaptureAndPermissionTest {
             isOnline = false,
         )
         assertNotNull(outcome)
+        assertTrue(outcome!!.summaryMessage.contains("офлайн-очереди"))
         assertEquals(1, queue.items.value.size)
         val saved = queue.items.value.single()
         assertNull(saved.manifest.text)
@@ -273,6 +282,7 @@ class VoiceCaptureAndPermissionTest {
         ) as VoicePermissionDecision.Unavailable
         assertTrue(denied.showOpenAppSettings)
         assertTrue(denied.typedCaptureRemainsAvailable)
+        assertTrue(denied.reason.contains("Доступ к микрофону отключён"))
 
         val noMic = VoicePermissionPolicy.evaluate(
             trigger = VoicePermissionTrigger.TAP_RECORD,
@@ -282,6 +292,7 @@ class VoiceCaptureAndPermissionTest {
         ) as VoicePermissionDecision.Unavailable
         assertFalse(noMic.showOpenAppSettings)
         assertTrue(noMic.typedCaptureRemainsAvailable)
+        assertTrue(noMic.reason.contains("Микрофон на этом устройстве не обнаружен"))
     }
 
     @Test

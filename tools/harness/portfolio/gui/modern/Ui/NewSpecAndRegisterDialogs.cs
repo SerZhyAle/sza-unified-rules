@@ -6,14 +6,20 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
 using PQShell.Modern.Terminal;
 using PQShell.Modern.Voice;
+using Sza.UiKit.Controls;
 using Sza.UiKit.Dialogs;
 using Sza.UiKit.Model;
+using Sza.UiKit.Shell;
 
 namespace PQShell.Modern.Ui
 {
@@ -169,7 +175,7 @@ namespace PQShell.Modern.Ui
                     draft.IsChanged("newspec.allow-closed-dup") ? draft.Get<bool>("newspec.allow-closed-dup") : _allowClosedDupChecked,
                     ct))
             {
-                SaveCaption = "Create specification",
+                SaveCaption = NewSpecController.CreateSpecificationCaption,
                 Width = DialogWidth.Wide,
                 Resizable = true,
                 Commands = commands,
@@ -213,6 +219,150 @@ namespace PQShell.Modern.Ui
             string selectedProject = _defaultProjectKey;
             (string selectedComplexity, int exactGrade, string selectedType, string slug, bool pin, string description) =
                 ResolveInitialDraftValues();
+            bool isSubmitting = false;
+            KitAnswerRow? footerRow = null;
+            KitWindow? attachedWindow = null;
+
+            async Task SubmitModelessAsync(IPageSession? session)
+            {
+                if (isSubmitting || session == null)
+                {
+                    return;
+                }
+
+                FlushActiveTextInput(attachedWindow);
+                isSubmitting = true;
+                footerRow?.Refresh();
+                try
+                {
+                    DraftResult res = await SaveAsync(
+                        selectedProject,
+                        slug,
+                        description,
+                        selectedComplexity,
+                        exactGrade,
+                        pin,
+                        _allowClosedDupChecked,
+                        session.Cancel).ConfigureAwait(true);
+                    if (ReferenceEquals(res, DraftResult.Applied))
+                    {
+                        session.Notify("Specification drafted.", Tone.Ok);
+                        session.CloseWindow(true);
+                    }
+                    else
+                    {
+                        string msg = _lastSaveError ?? "Could not create specification.";
+                        session.Notify(msg, Tone.Danger);
+                        await session.RefreshAsync().ConfigureAwait(true);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    session.Notify($"Could not create specification: {ex.Message}", Tone.Danger);
+                }
+                finally
+                {
+                    isSubmitting = false;
+                    footerRow?.Refresh();
+                }
+            }
+
+            void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+            {
+                if (e.Handled)
+                {
+                    return;
+                }
+
+                ModifierKeys mods = Keyboard.Modifiers;
+                bool isEnter = e.Key == Key.Enter;
+                bool isCtrl = (mods & ModifierKeys.Control) == ModifierKeys.Control;
+                bool isAlt = (mods & ModifierKeys.Alt) == ModifierKeys.Alt;
+                bool isShift = (mods & ModifierKeys.Shift) == ModifierKeys.Shift;
+                if (!NewSpecController.IsSubmitShortcut(isEnter, isCtrl, isAlt, isShift))
+                {
+                    return;
+                }
+
+                e.Handled = true;
+                _ = SubmitModelessAsync(attachedWindow?.Session);
+            }
+
+            FrameworkElement CreateFooterBar()
+            {
+                var footerCommands = new[]
+                {
+                    new KitCommand("newspec.confirm", NewSpecController.CreateSpecificationPrimaryCaption, async ctx =>
+                    {
+                        await SubmitModelessAsync(ctx.Session ?? attachedWindow?.Session).ConfigureAwait(true);
+                    })
+                    {
+                        Glyph = "action.add",
+                        Rank = CommandRank.Primary,
+                        Shortcut = NewSpecController.SubmitShortcutText,
+                        Hint = "Create Draft specification (Ctrl+Enter)",
+                        Description = "Create the Draft specification (Ctrl+Enter).",
+                        LiveCaption = () => isSubmitting
+                            ? NewSpecController.CreatingSpecificationCaption
+                            : NewSpecController.CreateSpecificationPrimaryCaption,
+                        CanRun = _ => !isSubmitting
+                    },
+                    new KitCommand("newspec.cancel", NewSpecController.CancelCaption, ctx =>
+                    {
+                        (ctx.Session ?? attachedWindow?.Session)?.CloseWindow(false);
+                        return Task.CompletedTask;
+                    })
+                    {
+                        Glyph = "nav.close",
+                        Rank = CommandRank.Normal,
+                        Shortcut = NewSpecController.CancelShortcutText,
+                        Hint = "Close without creating (Esc)",
+                        Description = "Close this window without creating a specification.",
+                        CanRun = _ => !isSubmitting
+                    }
+                };
+
+                KitBarSurface? footerSurface = null;
+                footerRow = new KitAnswerRow(
+                    footerCommands,
+                    () => new CommandContext(
+                        Array.Empty<string>(),
+                        Array.Empty<object>(),
+                        (attachedWindow?.Session ?? (footerSurface != null ? (Window.GetWindow(footerSurface) as KitWindow)?.Session : null))!));
+                AutomationProperties.SetName(footerRow, "Specification actions");
+                AutomationProperties.SetAutomationId(footerRow, "pq.newspec.footer.actions");
+
+                footerSurface = new KitBarSurface(hairlineAtTop: true) { Child = footerRow };
+                footerSurface.Loaded += (_, _) =>
+                {
+                    KitWindow? win = Window.GetWindow(footerSurface) as KitWindow;
+                    if (!ReferenceEquals(attachedWindow, win))
+                    {
+                        if (attachedWindow != null)
+                        {
+                            attachedWindow.PreviewKeyDown -= OnWindowPreviewKeyDown;
+                        }
+                        attachedWindow = win;
+                        if (attachedWindow != null)
+                        {
+                            attachedWindow.PreviewKeyDown += OnWindowPreviewKeyDown;
+                        }
+                    }
+                    footerRow?.Refresh();
+                };
+                footerSurface.Unloaded += (_, _) =>
+                {
+                    if (attachedWindow != null)
+                    {
+                        attachedWindow.PreviewKeyDown -= OnWindowPreviewKeyDown;
+                        attachedWindow = null;
+                    }
+                };
+                return footerSurface;
+            }
 
             var page = new SettingsPage
             {
@@ -233,29 +383,43 @@ namespace PQShell.Modern.Ui
                     () => slug, v => slug = v,
                     () => pin, v => pin = v,
                     () => description, v => description = v)
+                    .Concat(new[]
+                    {
+                        new SettingGroup("newspec.actions", "Actions")
+                        {
+                            ShowHeader = false,
+                            Collapsible = false,
+                            InitiallyOpen = true,
+                            Rows = new SettingBase[]
+                            {
+                                new CustomSetting("newspec.footer", string.Empty)
+                                {
+                                    Arrangement = CustomRowArrangement.Wide,
+                                    Create = CreateFooterBar
+                                }
+                            }
+                        }
+                    })
+                    .ToArray()
             };
 
             page.Commands = new[]
             {
-                new KitCommand("newspec.create", "Create specification", async ctx =>
+                new KitCommand("newspec.create", NewSpecController.CreateSpecificationCaption, async ctx =>
                 {
-                    DraftResult res = await SaveAsync(selectedProject, slug, description, selectedComplexity, exactGrade, pin, _allowClosedDupChecked, ctx.Session.Cancel).ConfigureAwait(false);
-                    if (ReferenceEquals(res, DraftResult.Applied))
-                    {
-                        ctx.Session.Notify("Specification drafted.", Tone.Ok);
-                        ctx.Session.CloseWindow(true);
-                    }
-                    else
-                    {
-                        string msg = _lastSaveError ?? "Could not create specification.";
-                        ctx.Session.Notify(msg, Tone.Danger);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                    }
+                    await SubmitModelessAsync(ctx.Session).ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.add",
                     Place = CommandPlace.Bar,
-                    Rank = CommandRank.Primary
+                    Rank = CommandRank.Primary,
+                    Shortcut = NewSpecController.SubmitShortcutText,
+                    Hint = "Create Draft specification (Ctrl+Enter)",
+                    Description = "Create the Draft specification (Ctrl+Enter).",
+                    LiveCaption = () => isSubmitting
+                        ? NewSpecController.CreatingSpecificationCaption
+                        : NewSpecController.CreateSpecificationCaption,
+                    CanRun = _ => !isSubmitting
                 },
                 new KitCommand("newspec.dictate", "Dictate", async ctx =>
                 {
@@ -431,6 +595,20 @@ namespace PQShell.Modern.Ui
                     }
                 }
             };
+        }
+
+        private static void FlushActiveTextInput(Window? window)
+        {
+            if (Keyboard.FocusedElement is TextBox focusedTextBox)
+            {
+                BindingOperations.GetBindingExpression(focusedTextBox, TextBox.TextProperty)?.UpdateSource();
+            }
+            if (window != null
+                && Keyboard.FocusedElement is DependencyObject focused
+                && ReferenceEquals(Window.GetWindow(focused), window))
+            {
+                Keyboard.ClearFocus();
+            }
         }
 
         private async Task<DraftResult> SaveAsync(

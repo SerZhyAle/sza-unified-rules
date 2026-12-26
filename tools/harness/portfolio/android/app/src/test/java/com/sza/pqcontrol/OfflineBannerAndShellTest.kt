@@ -46,8 +46,8 @@ class OfflineBannerAndShellTest {
             zoneId = ZoneOffset.UTC,
         )
         assertEquals(OfflineBannerKind.OFFLINE_CACHED, state.kind)
-        assertTrue(state.headline.startsWith("Offline - Last updated at "))
-        assertEquals("3 task(s) queued offline", state.detail)
+        assertTrue(state.headline.startsWith("Офлайн - последнее обновление: "))
+        assertEquals("В офлайн-очереди задач: 3", state.detail)
     }
 
     @Test
@@ -59,7 +59,7 @@ class OfflineBannerAndShellTest {
             zoneId = ZoneOffset.UTC,
         )
         assertEquals(OfflineBannerKind.OFFLINE_EMPTY, state.kind)
-        assertEquals("Offline - No snapshot synced yet", state.headline)
+        assertEquals("Офлайн - снимок ещё не загружен", state.headline)
     }
 
     @Test
@@ -71,8 +71,8 @@ class OfflineBannerAndShellTest {
             zoneId = ZoneOffset.UTC,
         )
         assertEquals(OfflineBannerKind.CONNECTING, state.kind)
-        assertEquals("Connecting..", state.headline)
-        assertTrue(state.detail.orEmpty().contains("Last updated at"))
+        assertEquals("Подключение..", state.headline)
+        assertTrue(state.detail.orEmpty().contains("Последнее обновление:"))
     }
 
     @Test
@@ -90,7 +90,7 @@ class OfflineBannerAndShellTest {
         assertTrue(expanded.isTwoPaneProjectsEnabled)
 
         assertEquals(
-            listOf("Home", "Projects", "Workers", "Limits", "Settings"),
+            listOf("Главная", "Проекты", "Воркеры", "Лимиты", "Настройки"),
             PqDestination.entries.map { it.label },
         )
     }

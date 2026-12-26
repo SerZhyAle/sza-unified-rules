@@ -60,8 +60,8 @@ class VoiceDeliveryNotificationPoster(
 
     companion object {
         const val CHANNEL_ID = "pq_voice_delivery"
-        const val CHANNEL_NAME = "Voice Task Delivery"
-        const val CHANNEL_DESCRIPTION = "Confirms when a dictated task is filed as a ticket or queued offline."
+        const val CHANNEL_NAME = "Доставка голосовых задач"
+        const val CHANNEL_DESCRIPTION = "Подтверждает, когда надиктованная задача оформлена как тикет или поставлена в офлайн-очередь."
 
         fun ensureChannelCreated(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

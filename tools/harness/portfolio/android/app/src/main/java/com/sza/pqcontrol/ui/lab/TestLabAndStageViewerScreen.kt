@@ -614,7 +614,7 @@ private fun LabResourceUsageChip(usage: LabResourceUsage) {
         else -> palette.border
     }
     val label = if (usage.staleCount > 0) {
-        "${usage.badgeText} (${usage.staleCount} stale)"
+        "${usage.badgeText} (устар.: ${usage.staleCount})"
     } else {
         usage.badgeText
     }
@@ -726,7 +726,7 @@ private fun LabTargetCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val holderParts = buildList {
-                            if (lease.isOwnerHold) add("Owner Hold")
+                            if (lease.isOwnerHold) add("Удержание владельца")
                             if (lease.owner.isNotBlank()) add(lease.owner)
                             if (lease.projectKey.isNotBlank()) add(lease.projectKey)
                             if (lease.ticketId.isNotBlank()) add(lease.ticketId)
@@ -751,8 +751,8 @@ private fun LabTargetCard(
                         }
                         if (duration.isNotBlank() || lease.isStale) {
                             val durText = buildList {
-                                if (duration.isNotBlank()) add("Held $duration")
-                                if (lease.isStale) add("STALE")
+                                if (duration.isNotBlank()) add("Удержание: $duration")
+                                if (lease.isStale) add("УСТАР.")
                             }.joinToString(" - ")
                             Text(
                                 text = durText,
@@ -770,7 +770,7 @@ private fun LabTargetCard(
                     if (target.displayScale.isNotBlank()) add(target.displayScale)
                     if (target.freeDiskText.isNotBlank()) add(target.freeDiskText)
                     if (target.deviceModel.isNotBlank()) add(target.deviceModel)
-                    if (target.osVersion.isNotBlank()) add("OS ${target.osVersion}")
+                    if (target.osVersion.isNotBlank()) add("ОС ${target.osVersion}")
                     target.batteryPercent?.let { add("$it%") }
                 }
                 if (metaParts.isNotEmpty()) {
@@ -850,7 +850,7 @@ private fun LabStateBadge(target: LabTargetItem) {
         else -> palette.surfaceSunken to palette.textPrimary
     }
     val label = target.effectiveStateLabel
-    val desc = "${target.displayName} status: $label"
+    val desc = "Статус ${target.displayName}: $label"
     Surface(
         color = bg,
         border = BorderStroke(metrics.borderWidth, palette.border),

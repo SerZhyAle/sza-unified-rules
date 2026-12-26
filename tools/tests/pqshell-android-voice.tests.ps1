@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural, safety, and conformance gate for Android voice capture, hints, inline dictation,
@@ -193,7 +193,7 @@ Run-Case '4. .m4a AAC recorder, STT verbatim fallback, amplitude meter, timer, 4
         Assert-That ($stt.Contains($tok)) "AndroidSpeechRecognizerEngine missing $tok"
     }
     $models = Get-Content -LiteralPath (Join-Path $domainVoiceDir 'VoiceCaptureModels.kt') -Raw
-    foreach ($lang in @('AUTO("Auto"', 'RUSSIAN("Russian"', 'UKRAINIAN("Ukrainian"', 'ENGLISH("English"')) {
+    foreach ($lang in @('AUTO("Авто"', 'RUSSIAN("Русский"', 'UKRAINIAN("Украинский"', 'ENGLISH("Английский"')) {
         Assert-That ($models.Contains($lang)) "VoiceLanguage missing $lang"
     }
     $sheet = Get-Content -LiteralPath (Join-Path $uiVoiceDir 'VoiceCaptureSheet.kt') -Raw
@@ -231,7 +231,7 @@ Run-Case '5. smart routing hints, draftOnly release guardrail (+ negative fixtur
 
 Run-Case '6. dual-transport delivery, WorkManager zero WAKE_LOCK, done result reader, vector byte conformance' {
     $models = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\InboxPacketModels.kt') -Raw
-    foreach ($tok in @('RECORDED,', 'QUEUED,', 'SENT,', 'FILED,', 'RUNNING,', '"Filed as Ticket"', '"Running"')) {
+    foreach ($tok in @('RECORDED,', 'QUEUED,', 'SENT,', 'FILED,', 'RUNNING,', '"Оформлен тикет"', '"В работе"')) {
         Assert-That ($models.Contains($tok)) "InboxPacketModels.kt missing $tok"
     }
     $tracker = Get-Content -LiteralPath (Join-Path $domainVoiceDir 'VoiceDeliveryTracker.kt') -Raw

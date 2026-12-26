@@ -173,7 +173,7 @@ fun GuidedPairingDialog(
                                 p.publicHost.takeIf { it.isNotBlank() }?.let { "WAN $it" },
                             ).joinToString(" | ")
                             Text(
-                                text = "Ready: $endpoints :${p.port} | Pin ${p.certSha256Fingerprint.take(12)}..",
+                                text = "Готово: $endpoints :${p.port} | Отпечаток ${p.certSha256Fingerprint.take(12)}..",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.success,
                             )
@@ -310,7 +310,7 @@ fun GuidedPairingDialog(
                         }
 
                         is PairingParseResult.Expired -> {
-                            localError = "This pairing code expired. Generate a fresh QR code in PQShell."
+                            localError = "Срок действия кода привязки истёк. Создайте новый QR-код в PQShell."
                         }
 
                         is PairingParseResult.Invalid -> {

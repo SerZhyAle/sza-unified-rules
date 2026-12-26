@@ -112,7 +112,13 @@ class SmartNotificationsClassifierAndRoutingTest {
             ),
         )
         assertEquals(AlertChannel.BUILD_READY, buildReady.channel)
+        assertTrue(buildReady.title.contains("Сборка готова"))
         assertTrue(buildReady.deepLink is AlertDeepLink.InstallBuildSheet)
+        for (channel in AlertChannel.entries) {
+            assertTrue("channelId must remain pq_alerts_*", channel.channelId.startsWith("pq_alerts_"))
+            assertTrue("displayName must be Cyrillic for ${channel.name}", channel.displayName.any { it in '\u0400'..'\u04FF' })
+            assertTrue("description must be Cyrillic for ${channel.name}", channel.description.any { it in '\u0400'..'\u04FF' })
+        }
 
         val waitingEvent = WireStreamEvent(
             seq = 17L,

@@ -8,10 +8,10 @@ enum class VoiceLanguage(
     val label: String,
     val bcp47Tag: String?,
 ) {
-    AUTO("Auto", null),
-    RUSSIAN("Russian", "ru-RU"),
-    UKRAINIAN("Ukrainian", "uk-UA"),
-    ENGLISH("English", "en-US"),
+    AUTO("Авто", null),
+    RUSSIAN("Русский", "ru-RU"),
+    UKRAINIAN("Украинский", "uk-UA"),
+    ENGLISH("Английский", "en-US"),
 }
 
 enum class VoiceTaskType(
@@ -19,9 +19,9 @@ enum class VoiceTaskType(
     val slugPrefix: String,
     val label: String,
 ) {
-    FEATURE("feature", "", "Feature"),
-    BUG("bug", "bugfix-", "Bug"),
-    HOTFIX("hotfix", "hotfix-", "Hotfix"),
+    FEATURE("feature", "", "Задача"),
+    BUG("bug", "bugfix-", "Баг"),
+    HOTFIX("hotfix", "hotfix-", "Хотфикс"),
 }
 
 enum class VoiceRecorderPhase {

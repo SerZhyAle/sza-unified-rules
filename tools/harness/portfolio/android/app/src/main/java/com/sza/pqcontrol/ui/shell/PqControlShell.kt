@@ -530,7 +530,7 @@ fun PqControlShell(
                             if (waitingSessionsCount > 0) {
                                 WaitingAmberBadge(
                                     text = stringResource(R.string.sessions_waiting_count_pill, waitingSessionsCount),
-                                    contentDesc = "$waitingSessionsCount desktop session(s) waiting for input",
+                                    contentDesc = "Ожидают ответа в сессиях на ПК: $waitingSessionsCount",
                                 )
                             }
                         }
@@ -1277,16 +1277,16 @@ private fun SettingsPane(
                     ConnectionState.Unpaired -> stringResource(R.string.settings_bridge_unpaired)
                     is ConnectionState.Connected -> {
                         val fp = pairedProfile?.pinnedCertSha256?.take(12).orEmpty()
-                        "Connected via ${connectionState.endpointKind.name} (${connectionState.host}:${connectionState.port}) | Pin $fp.."
+                        "Подключено через ${connectionState.endpointKind.name} (${connectionState.host}:${connectionState.port}) | Отпечаток $fp.."
                     }
 
                     is ConnectionState.Connecting -> {
                         val kind = connectionState.endpointKind?.name ?: "TLS"
-                        "Connecting via $kind.."
+                        "Подключение через $kind.."
                     }
 
                     is ConnectionState.Offline -> {
-                        connectionState.detail ?: "Offline - waiting for PQShell bridge."
+                        connectionState.detail ?: "Офлайн - ожидание удалённого моста PQShell."
                     }
 
                     is ConnectionState.AuthRejected -> {

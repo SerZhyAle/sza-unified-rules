@@ -23,9 +23,10 @@ data class RawQueueRow(
 
 object PrivateQueueGrouper {
     const val UNSCHEDULED_PACKAGE_NUMBER = Int.MAX_VALUE
-    const val UNSCHEDULED_LABEL = "Unscheduled"
+    const val UNSCHEDULED_LABEL = "Без пакета"
     private val PACKAGE_NUMBER_REGEX = Regex("""(\d+)""")
     private val PURE_NUMBER_REGEX = Regex("""^\d+$""")
+    private val STANDARD_PACKAGE_REGEX = Regex("""(?i)^(?:package|пакет)\s*(\d+)$""")
 
     private val ticketComparator: Comparator<PrivateQueueTicket> = compareByDescending<PrivateQueueTicket> {
         it.isPinned
@@ -61,13 +62,24 @@ object PrivateQueueGrouper {
 
     fun parsePackageNumber(packageLabel: String?): Pair<Int, String> {
         val trimmed = packageLabel?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed == "--" || trimmed.equals("unscheduled", ignoreCase = true)) {
+        if (trimmed.isEmpty() ||
+            trimmed == "--" ||
+            trimmed.equals("unscheduled", ignoreCase = true) ||
+            trimmed.equals(UNSCHEDULED_LABEL, ignoreCase = true)
+        ) {
             return UNSCHEDULED_PACKAGE_NUMBER to UNSCHEDULED_LABEL
         }
         if (PURE_NUMBER_REGEX.matches(trimmed)) {
             val number = trimmed.toIntOrNull()
             if (number != null && number > 0) {
-                return number to "Package $number"
+                return number to "Пакет $number"
+            }
+        }
+        val standardMatch = STANDARD_PACKAGE_REGEX.matchEntire(trimmed)
+        if (standardMatch != null) {
+            val number = standardMatch.groupValues[1].toIntOrNull()
+            if (number != null && number > 0) {
+                return number to "Пакет $number"
             }
         }
         val match = PACKAGE_NUMBER_REGEX.find(trimmed)
@@ -201,7 +213,7 @@ object PrivateQueueGrouper {
             } else if (pkg.packageNumber == UNSCHEDULED_PACKAGE_NUMBER) {
                 UNSCHEDULED_LABEL
             } else {
-                "Package ${pkg.packageNumber}"
+                "Пакет ${pkg.packageNumber}"
             }
             for (ticket in pkg.tickets) {
                 allTickets.add(ticket.copy(section = TicketQueueSection.PACKAGE))

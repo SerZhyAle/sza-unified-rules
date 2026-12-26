@@ -134,7 +134,7 @@ class SkillScriptRunnerController(
                 it.copy(
                     isRefreshing = false,
                     feedback = RunnerUiFeedback(
-                        message = "Offline - catalog is read-only. Reconnect to refresh skills and scripts.",
+                        message = "Офлайн - каталог доступен только для чтения. Переподключитесь для обновления навыков и скриптов.",
                         tone = RunnerFeedbackTone.WARNING,
                     ),
                 )
@@ -150,7 +150,7 @@ class SkillScriptRunnerController(
                         isRefreshing = false,
                         catalog = result.data,
                         feedback = RunnerUiFeedback(
-                            message = "Loaded ${result.data.skills.size} safe skill(s) and ${result.data.scripts.size} project script(s).",
+                            message = "Загружено навыков: ${result.data.skills.size}, скриптов проекта: ${result.data.scripts.size}.",
                             tone = RunnerFeedbackTone.INFO,
                         ),
                     )
@@ -180,7 +180,7 @@ class SkillScriptRunnerController(
                     current.copy(
                         isRefreshing = false,
                         feedback = RunnerUiFeedback(
-                            message = result.detail ?: "Offline - showing last synced catalog read-only.",
+                            message = result.detail ?: "Офлайн - показан последний синхронизированный каталог только для чтения.",
                             tone = RunnerFeedbackTone.WARNING,
                         ),
                     )
@@ -323,7 +323,7 @@ class SkillScriptRunnerController(
         when (val verdict = SkillScriptSafetyPolicy.validateRunRequest(draft.item, snapshot.catalog, wireArgs)) {
             RunnerSafetyVerdict.Allowed -> Unit
             is RunnerSafetyVerdict.RefusedOneWayRelease -> {
-                val msg = "Blocked: silent one-way public releases are always refused (${verdict.reason})."
+                val msg = "Заблокировано: односторонние публичные релизы всегда запрещены (${verdict.reason})."
                 _state.update {
                     it.copy(
                         selectedDraft = draft.copy(validationError = msg),
@@ -334,7 +334,7 @@ class SkillScriptRunnerController(
             }
 
             is RunnerSafetyVerdict.RefusedArbitraryShell -> {
-                val msg = "Blocked: arbitrary shell commands are disabled by default (${verdict.reason})."
+                val msg = "Заблокировано: произвольные команды оболочки отключены по умолчанию (${verdict.reason})."
                 _state.update {
                     it.copy(
                         selectedDraft = draft.copy(validationError = msg),
@@ -345,7 +345,7 @@ class SkillScriptRunnerController(
             }
 
             is RunnerSafetyVerdict.RefusedUndiscoveredTarget -> {
-                val msg = "Blocked: '${draft.item.id}' is not in the discovered catalog (${verdict.reason})."
+                val msg = "Заблокировано: '${draft.item.id}' отсутствует в загруженном каталоге (${verdict.reason})."
                 _state.update {
                     it.copy(
                         selectedDraft = draft.copy(validationError = msg),
@@ -362,7 +362,7 @@ class SkillScriptRunnerController(
         }
 
         if (!isOnlineProvider()) {
-            val msg = "Offline - catalog is read-only. Reconnect to run skills or scripts."
+            val msg = "Офлайн - каталог доступен только для чтения. Переподключитесь для запуска навыков и скриптов."
             _state.update {
                 it.copy(
                     selectedDraft = draft.copy(validationError = msg),
@@ -378,9 +378,9 @@ class SkillScriptRunnerController(
 
         if (SkillScriptSafetyPolicy.isHighImpact(draft.item, wireArgs)) {
             val actionLabel = if (draft.item.kind == RunnerEntryKind.SAFE_SKILL) {
-                "Run High-Impact Skill"
+                "Запуск навыка высокого риска"
             } else {
-                "Run High-Impact Script"
+                "Запуск скрипта высокого риска"
             }
             val summary = formatParameterSummary(draft)
             _state.update { current ->
@@ -430,7 +430,7 @@ class SkillScriptRunnerController(
             secondId = idFactory(),
         )
         if (error != null || proof == null) {
-            val msg = "Confirmation blocked ($error). Complete both steps cleanly for '${step.targetId}'."
+            val msg = "Подтверждение заблокировано ($error). Пройдите оба шага заново для '${step.targetId}'."
             _state.update {
                 it.copy(
                     feedback = RunnerUiFeedback(msg, RunnerFeedbackTone.WARNING),
@@ -508,7 +508,7 @@ class SkillScriptRunnerController(
             }
 
             is RemoteSessionOpResult.Offline -> {
-                val msg = result.detail ?: "Offline - reconnect to run '${draft.item.displayName}'."
+                val msg = result.detail ?: "Офлайн - переподключитесь для запуска '${draft.item.displayName}'."
                 _state.update { current ->
                     current.copy(
                         selectedDraft = draft.copy(isSubmitting = false, validationError = msg),
@@ -546,6 +546,6 @@ class SkillScriptRunnerController(
             .sortedBy { it.key }
             .filter { it.value.isNotBlank() && it.key != "project" && it.key != "ticket" }
             .forEach { (k, v) -> parts.add("$k=$v") }
-        return if (parts.isEmpty()) "default parameters" else parts.joinToString(", ")
+        return if (parts.isEmpty()) "параметры по умолчанию" else parts.joinToString(", ")
     }
 }

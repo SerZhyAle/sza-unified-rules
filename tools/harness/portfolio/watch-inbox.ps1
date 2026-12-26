@@ -45,6 +45,13 @@
 .PARAMETER RefreshProjects
     With -Once too: refresh the phone's projects.json from the registry on start, not only in the resident mode.
 
+.PARAMETER HostOwnedLock
+    With -Once only: skip acquiring the single-instance watcher mutex because the host process (PQShell --daemon)
+    already owns it for this inbox root.
+
+.PARAMETER FlushUsageCharts
+    With -Once only: run the best-effort usage-charts refresh (Invoke-PqUsageFlush -IfChanged) after the ingest pass.
+
 .EXAMPLE
     pwsh -NoProfile -File watch-inbox.ps1            # resident (at logon, via the scheduled task)
     pwsh -NoProfile -File watch-inbox.ps1 -Once       # the 5-minute repeating backstop
@@ -66,6 +73,8 @@ param(
     [int]$MaxFiles = 0,
     [string]$SpecDraft = '',
     [switch]$RefreshProjects,
+    [switch]$HostOwnedLock,
+    [switch]$FlushUsageCharts,
     [switch]$NoRecover,
     [switch]$Help
 )
@@ -84,6 +93,10 @@ catch {
     exit 2
 }
 if ($PollSeconds -lt 5) { $PollSeconds = 5 }
+if ($HostOwnedLock -and -not $Once) {
+    [Console]::Error.WriteLine('watch-inbox: -HostOwnedLock requires -Once')
+    exit 2
+}
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 Write-Host "watch-inbox: watching $root$(if ($Once) { ' (one pass)' } else { ' (resident)' }), started $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
@@ -91,19 +104,23 @@ Write-Host "watch-inbox: watching $root$(if ($Once) { ' (one pass)' } else { ' (
 # ---- the single-instance lock: one watcher per machine and inbox root, whatever started it. A mutex abandoned
 # by a watcher that died is acquired by this start (the catch below) - the recovery re-scan then repairs what it
 # left. The name is derived from the root, so a watcher of a scratch root under test is a different instance.
-$watcherLock = [Threading.Mutex]::new($false, (Get-InboxWatcherLockName -Root $root))
+# With -Once -HostOwnedLock the caller (PQShell --daemon) already holds the same mutex on its dedicated thread.
+$watcherLock = $null
 $held = $false
-try {
-    try { $held = $watcherLock.WaitOne(0) }
-    catch [Threading.AbandonedMutexException] { $held = $true }
-}
-catch {
-    [Console]::Error.WriteLine("watch-inbox: the single-instance lock could not be taken: $($_.Exception.Message)")
-    exit 1
-}
-if (-not $held) {
-    [Console]::Error.WriteLine('watch-inbox: another watcher holds this inbox; nothing started (exit 3)')
-    exit 3
+if (-not $HostOwnedLock) {
+    $watcherLock = [Threading.Mutex]::new($false, (Get-InboxWatcherLockName -Root $root))
+    try {
+        try { $held = $watcherLock.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $held = $true }
+    }
+    catch {
+        [Console]::Error.WriteLine("watch-inbox: the single-instance lock could not be taken: $($_.Exception.Message)")
+        exit 1
+    }
+    if (-not $held) {
+        [Console]::Error.WriteLine('watch-inbox: another watcher holds this inbox; nothing started (exit 3)')
+        exit 3
+    }
 }
 
 # ---- startup: the spool, the log, the crash recovery ----
@@ -188,6 +205,13 @@ try {
 
     if ($Once) {
         $null = Invoke-WatchInboxPass
+        if ($FlushUsageCharts) {
+            try {
+                $charts = Invoke-PqUsageFlush -Root (Get-PqRoot) -IfChanged
+                if (-not $charts.ok) { Write-Host "watch-inbox: usage charts not refreshed ($($charts.reason))" }
+            }
+            catch { Write-Host "watch-inbox: usage charts not refreshed ($($_.Exception.Message))" }
+        }
         Write-Host ("watch-inbox: one pass done in {0:N0} ms -> {1}" -f $sw.ElapsedMilliseconds, $root)
         exit 0
     }
@@ -243,6 +267,8 @@ catch {
 finally {
     try { if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient } } catch { }
     try { if ($null -ne $log) { $null = Close-PqLog -Log $log } } catch { }
-    try { if ($held -and -not $watcherLock.SafeWaitHandle.IsClosed) { $watcherLock.ReleaseMutex() } } catch { }
-    $watcherLock.Dispose()
+    if ($null -ne $watcherLock) {
+        try { if ($held -and -not $watcherLock.SafeWaitHandle.IsClosed) { $watcherLock.ReleaseMutex() } } catch { }
+        $watcherLock.Dispose()
+    }
 }

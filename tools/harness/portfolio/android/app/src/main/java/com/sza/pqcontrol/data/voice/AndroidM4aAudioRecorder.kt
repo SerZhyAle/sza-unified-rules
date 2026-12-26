@@ -62,9 +62,9 @@ class AndroidM4aAudioRecorder(
 
     override fun stop(): RecordedAudioClip {
         val recorder = mediaRecorder
-            ?: throw IllegalStateException("Recorder is not active.")
+            ?: throw IllegalStateException("Запись не активна.")
         val file = currentOutputFile
-            ?: throw IllegalStateException("No active output file.")
+            ?: throw IllegalStateException("Отсутствует активный файл записи.")
         val durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         try {
             recorder.stop()

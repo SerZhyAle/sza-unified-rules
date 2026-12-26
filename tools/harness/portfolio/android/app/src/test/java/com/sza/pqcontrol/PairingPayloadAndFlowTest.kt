@@ -56,7 +56,9 @@ class PairingPayloadAndFlowTest {
         assertTrue(PairingPayloadParser.parseUri(expiredUri, nowEpochSec = exp + 1) is PairingParseResult.Expired)
 
         val badScheme = "https://203.0.113.10:9443/?fp=$validCertFp&token=xyz&exp=$exp"
-        assertTrue(PairingPayloadParser.parseUri(badScheme, nowEpochSec = exp - 10) is PairingParseResult.Invalid)
+        val badSchemeResult = PairingPayloadParser.parseUri(badScheme, nowEpochSec = exp - 10)
+        assertTrue(badSchemeResult is PairingParseResult.Invalid)
+        assertTrue((badSchemeResult as PairingParseResult.Invalid).reason.any { it in '\u0400'..'\u04FF' })
 
         val privilegedPort = "pqshell-pair://v1?host=203.0.113.10&port=80&fp=$validCertFp&token=xyz&exp=$exp"
         assertTrue(PairingPayloadParser.parseUri(privilegedPort, nowEpochSec = exp - 10) is PairingParseResult.Invalid)

@@ -134,7 +134,7 @@ fun TriageDeckScreen(
                 val selected = badge.tab == state.selectedTab
                 val labelText = tabLabel(badge.tab, badge.label)
                 val cdText = if (badge.tab == TriageTabKind.QUESTIONS && badge.secondaryCount > badge.count) {
-                    "$labelText, ${badge.count} groups, ${badge.secondaryCount} tickets"
+                    "$labelText, групп: ${badge.count}, тикетов: ${badge.secondaryCount}"
                 } else {
                     "$labelText, ${badge.count}"
                 }

@@ -111,17 +111,17 @@ class ProjectsDirectoryAndAdaptivePaneTest {
             NightlyHealthStatus.RED,
         )
         assertEquals("v108", stalledBadges.releaseLabel)
-        assertEquals("[idle] 4", stalledBadges.stalledBadge)
-        assertEquals("Nightly RED", stalledBadges.nightlyLabel)
-        assertEquals("Unbuilt: 16", stalledBadges.unbuiltBadge)
+        assertEquals("[простой] 4", stalledBadges.stalledBadge)
+        assertEquals("Ночные ОШИБКА", stalledBadges.nightlyLabel)
+        assertEquals("Не собрано: 16", stalledBadges.unbuiltBadge)
 
         val heldBadges = ProjectsDirectoryEngine.buildBadges(
             projects.first { it.key == "proj15" },
             NightlyHealthStatus.GREEN,
         )
-        assertEquals("unversioned", heldBadges.releaseLabel)
+        assertEquals("без версии", heldBadges.releaseLabel)
         assertNull(heldBadges.stalledBadge)
-        assertEquals("HELD", heldBadges.stateBadge)
+        assertEquals("УДЕРЖАН", heldBadges.stateBadge)
     }
 
     @Test

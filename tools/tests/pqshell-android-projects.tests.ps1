@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural and parity gate for PQ Control Android Projects directory, live Private Queues,
@@ -113,7 +113,7 @@ Run-Case '2. projects directory engine (search, filter, sort, badges)' {
     foreach ($tok in @(
         'ProjectListFilter', 'RUNNABLE', 'STALLED', 'UNBUILT', 'NIGHTLY_RED',
         'ProjectListSort', 'NAME', 'RUNNABLE_DESC', 'UNBUILT_DESC', 'STALLED_DESC',
-        '[idle]', 'Unbuilt:', 'Nightly OK', 'Nightly RED', 'Nightly STALE',
+        '[простой]', 'Не собрано:', 'Ночные ОК', 'Ночные ОШИБКА', 'Ночные УСТАР.',
         'effectiveNightlyStatus', 'filterAndSort', 'buildBadges', 'filterCounts'
     )) {
         Assert-That ($eng.Contains($tok)) "ProjectsDirectoryEngine missing: $tok"

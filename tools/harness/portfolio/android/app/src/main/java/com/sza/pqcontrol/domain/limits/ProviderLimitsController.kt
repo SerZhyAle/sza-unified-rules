@@ -48,8 +48,8 @@ object ProviderLimitCountdownFormatter {
     ): String {
         if (resetAtEpochMs == null) return "-"
         val remainingMs = resetAtEpochMs - nowEpochMs
-        if (remainingMs <= 0L) return "Reset due now"
-        return "Resets in ${WorkerDurationFormatter.formatDuration(remainingMs)}"
+        if (remainingMs <= 0L) return "Сброс прямо сейчас"
+        return "Сброс через ${WorkerDurationFormatter.formatDuration(remainingMs)}"
     }
 }
 
@@ -72,17 +72,17 @@ object ProviderLimitsProjector {
             val (label, cue) = when (limit.status) {
                 ProviderPoolStatus.READY -> {
                     readyCount++
-                    "Ready" to "[READY]"
+                    "Готов" to "[ГОТОВ]"
                 }
 
                 ProviderPoolStatus.LIMIT_HELD -> {
                     limitHeldCount++
-                    "Limit-Held" to "[LIMIT]"
+                    "На лимите" to "[ЛИМИТ]"
                 }
 
                 ProviderPoolStatus.OFF -> {
                     offCount++
-                    "Off" to "[OFF]"
+                    "Выкл." to "[ВЫКЛ]"
                 }
             }
             val remainingMs = limit.resetAtEpochMs?.let { (it - nowEpochMs).coerceAtLeast(0L) }
@@ -145,7 +145,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - Clear Limit is disabled while disconnected.",
+                message = "Офлайн - сброс лимита недоступен без подключения.",
                 isOffline = true,
             )
         }
@@ -155,7 +155,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.INFO,
-                message = "${limit.provider}/${limit.pool} is not currently limit-held.",
+                message = "Пул ${limit.provider}/${limit.pool} сейчас не удерживается лимитом.",
             )
         }
 
@@ -196,7 +196,7 @@ class ProviderLimitsActionController(
                     provider = limit.provider,
                     pool = limit.pool,
                     tone = WorkerSteeringFeedbackTone.SUCCESS,
-                    message = "Cleared limit hold for ${limit.provider}/${limit.pool}.",
+                    message = "Ограничение лимита снято для ${limit.provider}/${limit.pool}.",
                 )
             }
 
@@ -205,7 +205,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Everyday Control grant required for '${outcome.verb}'. Enable it in PQShell External Control on the PC.",
+                message = "Для команды '${outcome.verb}' требуется разрешение повседневного управления (Everyday Control). Включите его в PQShell -> External Control на ПК.",
                 isGrantDenied = true,
             )
 
@@ -223,7 +223,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Offline - Clear Limit is disabled while disconnected.",
+                message = outcome.detail ?: "Офлайн - сброс лимита недоступен без подключения.",
                 isOffline = true,
             )
 
@@ -232,7 +232,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Clear Limit failed for ${limit.provider}/${limit.pool}: ${outcome.reason}",
+                message = "Не удалось сбросить лимит для ${limit.provider}/${limit.pool}: ${outcome.reason}",
             )
         }
     }

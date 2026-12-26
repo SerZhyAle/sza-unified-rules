@@ -320,6 +320,38 @@ Public NotInheritable Class DaemonStateCache
         Public Property Held As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
     End Class
 
+    Private NotInheritable Class LedgerCacheEntry
+        Public Property Stamp As String = ""
+        Public Property Summary As RepoLedgerSummary
+        Public Property SpecFiles As Dictionary(Of String, String)
+        Public Property ErrorReason As String = ""
+    End Class
+
+    Private NotInheritable Class CurrentReleaseCacheEntry
+        Public Property Stamp As String = ""
+        Public Property Value As String = ""
+        Public Property ErrorReason As String = ""
+    End Class
+
+    Private NotInheritable Class ReleasePrepCacheEntry
+        Public Property Stamp As String = ""
+        Public Property Open As Boolean = False
+        Public Property Phase As String = ""
+        Public Property Warning As String = ""
+    End Class
+
+    Private NotInheritable Class RepoReleasesCacheEntry
+        Public Property Stamp As String = ""
+        Public Property Summary As RepoReleaseSummary
+        Public Property ErrorReason As String = ""
+    End Class
+
+    Private NotInheritable Class Agent24hStatsCacheEntry
+        Public Property Stamp As String = ""
+        Public Property MinuteBucket As Long = -1L
+        Public Property ByAgent As Dictionary(Of String, (Passes As Integer, LimitHits As Integer, CostUsd As Double))
+    End Class
+
     Private Shared ReadOnly TargetStopPattern As New Regex("^STOP-(worker|repo|agent)__(.+)$", RegexOptions.CultureInvariant)
     Private Shared ReadOnly TicketStopPattern As New Regex("^STOP-ticket__(.+?)__(.+)$", RegexOptions.CultureInvariant)
     Private Shared ReadOnly ValidStopLevels As New HashSet(Of String)({"drain", "pass", "halt", "kill"}, StringComparer.Ordinal)
@@ -360,11 +392,18 @@ Public NotInheritable Class DaemonStateCache
     Private ReadOnly _repoHealth As New Dictionary(Of String, RepoHealthEntry)(StringComparer.Ordinal)
     Private ReadOnly _watchedTargets As New Dictionary(Of String, WatchedRepoTarget)(StringComparer.Ordinal)
     Private ReadOnly _idleCache As New Dictionary(Of String, IdleSeriesCacheEntry)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _profileCache As New Dictionary(Of String, RepoProfileData)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _currentReleaseCache As New Dictionary(Of String, CurrentReleaseCacheEntry)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _releasePrepCache As New Dictionary(Of String, ReleasePrepCacheEntry)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _ledgerCache As New Dictionary(Of String, LedgerCacheEntry)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _repoReleasesCache As New Dictionary(Of String, RepoReleasesCacheEntry)(StringComparer.OrdinalIgnoreCase)
+    Private _agent24hStatsCache As Agent24hStatsCacheEntry = Nothing
 
     Private _lastRegistrySig As String = ""
     Private _lastQueueSig As String = ""
     Private _lastStopSig As String = ""
     Private _lastWorkersSig As String = ""
+    Private _lastLiveWorkersByAgentSig As String = ""
     Private _lastPassesSig As String = ""
     Private _lastProviderLimitsSig As String = ""
     Private _lastNightlySig As String = ""
@@ -690,11 +729,24 @@ Public NotInheritable Class DaemonStateCache
                     For Each existingKey In _repoSummaries.Keys.ToList()
                         If Not activeKeys.Contains(existingKey) Then
                             removedKeys.Add(existingKey)
+                            Dim removedSummary = _repoSummaries(existingKey)
                             _repoSummaries.Remove(existingKey)
                             _repoHealth.Remove(existingKey)
                             _watchedTargets.Remove(existingKey)
                             _lastRepoSigs.Remove(existingKey)
                             _lastRepoHealthSigs.Remove(existingKey)
+                            If removedSummary IsNot Nothing Then
+                                If Not String.IsNullOrWhiteSpace(removedSummary.Repo?.Path) Then
+                                    _profileCache.Remove(removedSummary.Repo.Path)
+                                    SyncLock _idleCache
+                                        _idleCache.Remove(removedSummary.Repo.Path)
+                                    End SyncLock
+                                End If
+                                If Not String.IsNullOrWhiteSpace(removedSummary.QueuePath) Then _currentReleaseCache.Remove(removedSummary.QueuePath)
+                                If Not String.IsNullOrWhiteSpace(removedSummary.SpecsDir) Then _releasePrepCache.Remove(removedSummary.SpecsDir)
+                                If Not String.IsNullOrWhiteSpace(removedSummary.LedgerPath) Then _ledgerCache.Remove(removedSummary.LedgerPath)
+                                If Not String.IsNullOrWhiteSpace(removedSummary.ReleasesDir) Then _repoReleasesCache.Remove(removedSummary.ReleasesDir)
+                            End If
                         End If
                     Next
                 End If
@@ -773,15 +825,22 @@ Public NotInheritable Class DaemonStateCache
             End If
         End If
 
+        Dim refreshProviderLimits = (scope And DaemonRefreshScope.ProviderLimits) <> 0
+
         If (scope And DaemonRefreshScope.Workers) <> 0 Then
             Dim workersList = ReadWorkersSnapshot()
             Dim sig = BuildWorkersSignature(workersList)
+            Dim agentSig = BuildLiveWorkersByAgentSignature(workersList)
             Dim changed = False
             SyncLock _syncRoot
                 If force OrElse sig <> _lastWorkersSig Then
                     _workers = workersList
                     _lastWorkersSig = sig
                     changed = True
+                End If
+                If force OrElse agentSig <> _lastLiveWorkersByAgentSig Then
+                    _lastLiveWorkersByAgentSig = agentSig
+                    refreshProviderLimits = True
                 End If
             End SyncLock
             If changed Then
@@ -824,7 +883,7 @@ Public NotInheritable Class DaemonStateCache
             End If
         End If
 
-        If (scope And DaemonRefreshScope.ProviderLimits) <> 0 Then
+        If refreshProviderLimits Then
             Dim regSnap As RegistryData
             Dim stopSnap As StopInfo
             Dim workersSnap As List(Of WorkerInfo)
@@ -1068,7 +1127,7 @@ Public NotInheritable Class DaemonStateCache
                 End Try
 
                 If issues.Count = 0 Then
-                    Dim prof = ReadRepoProfile(repoPath)
+                    Dim prof = ReadRepoProfileCached(repoPath)
                     summary.ProfileStamp = prof.Stamp
                     target.ProfilePath = prof.ProfilePath
                     If prof.ErrorReason <> "" Then
@@ -1099,13 +1158,13 @@ Public NotInheritable Class DaemonStateCache
                     target.QueueRunsDir = queueRunsDir
 
                     Dim currentRelErr = ""
-                    repoInfo.CurrentRelease = ReadCurrentReleaseMarker(queuePath, currentRelErr)
+                    repoInfo.CurrentRelease = ReadCurrentReleaseMarkerCached(queuePath, currentRelErr)
                     If currentRelErr <> "" Then
                         issues.Add(currentRelErr)
                         If firstIssueSource = repoPath Then firstIssueSource = queuePath
                     End If
 
-                    Dim prep = ReadReleasePrepState(specsDir)
+                    Dim prep = ReadReleasePrepStateCached(specsDir)
                     repoInfo.ReleasePrepOpen = prep.Open
                     repoInfo.ReleasePrepPhase = prep.Phase
                     repoInfo.ReleasePrepWarning = prep.Warning
@@ -1115,7 +1174,8 @@ Public NotInheritable Class DaemonStateCache
                     End If
 
                     Dim ledgerErr = ""
-                    summary.Ledger = ReadRepoLedgerSummary(ledgerPath, ledgerErr)
+                    Dim ledgerSpecFiles As Dictionary(Of String, String) = Nothing
+                    summary.Ledger = ReadRepoLedgerCached(ledgerPath, ledgerErr, ledgerSpecFiles)
                     If ledgerErr <> "" Then
                         issues.Add(ledgerErr)
                         If firstIssueSource = repoPath Then firstIssueSource = ledgerPath
@@ -1125,14 +1185,14 @@ Public NotInheritable Class DaemonStateCache
                     End If
 
                     Dim relErr = ""
-                    summary.Releases = ReadRepoReleaseSummary(releasesDir, relErr)
+                    summary.Releases = ReadRepoReleaseSummaryCached(releasesDir, relErr)
                     If relErr <> "" Then
                         issues.Add(relErr)
                         If firstIssueSource = repoPath Then firstIssueSource = releasesDir
                     End If
 
                     If repoInfo.Enabled AndAlso Not repoInfo.IsHeld Then
-                        repoInfo.IdleIds = ReadRepoIdleHeldIds(repoPath, queueRunsDir, ledgerPath, prof.IdleThreshold, prof.IdleOutcomes)
+                        repoInfo.IdleIds = ReadRepoIdleHeldIds(repoPath, queueRunsDir, ledgerPath, prof.IdleThreshold, prof.IdleOutcomes, ledgerSpecFiles)
                         For Each row In repoQueueRows
                             If Not PortfolioState.IsRunnable(row) OrElse heldTickets.Contains(row.Target) Then Continue For
                             If repoInfo.IdleIds.Contains(row.Id) Then
@@ -1685,37 +1745,71 @@ Public NotInheritable Class DaemonStateCache
     Private Sub Populate24hAgentStats(byAgent As Dictionary(Of String, ProviderPoolStatus), nowUtc As DateTimeOffset)
         Dim runsFile = System.IO.Path.Combine(_portfolioRoot, "runs.jsonl")
         If Not File.Exists(runsFile) Then Return
-        Dim cutoff = nowUtc.AddHours(-24)
-        Dim lines As String()
-        Try
-            lines = ReadTailLinesShared(runsFile, 256 * 1024)
-        Catch
-            Return
-        End Try
-        For Each raw In lines
-            Dim line = raw.Trim()
-            If line.Length = 0 Then Continue For
+
+        Dim stamp = GetFileStamp(runsFile)
+        Dim minuteBucket = nowUtc.ToUnixTimeSeconds() \ 60L
+        Dim cachedStats As Dictionary(Of String, (Passes As Integer, LimitHits As Integer, CostUsd As Double)) = Nothing
+
+        SyncLock _syncRoot
+            If _agent24hStatsCache IsNot Nothing AndAlso
+               _agent24hStatsCache.Stamp = stamp AndAlso
+               _agent24hStatsCache.MinuteBucket = minuteBucket Then
+                cachedStats = _agent24hStatsCache.ByAgent
+            End If
+        End SyncLock
+
+        If cachedStats Is Nothing Then
+            cachedStats = New Dictionary(Of String, (Passes As Integer, LimitHits As Integer, CostUsd As Double))(StringComparer.Ordinal)
+            Dim cutoff = nowUtc.AddHours(-24)
+            Dim lines As String()
             Try
-                Using doc = JsonDocument.Parse(line)
-                    Dim r = doc.RootElement
-                    Dim agent = Str(r, "agent")
-                    If agent = "" Then Continue For
-                    Dim pool As ProviderPoolStatus = Nothing
-                    If Not byAgent.TryGetValue(agent, pool) Then Continue For
-                    Dim fin = ParseOptionalIso(Str(r, "finishedAt"))
-                    If Not fin.HasValue OrElse fin.Value < cutoff Then Continue For
-                    pool.Passes24h += 1
-                    If String.Equals(Str(r, "outcome"), "limit-hit", StringComparison.OrdinalIgnoreCase) Then
-                        pool.LimitHits24h += 1
-                    End If
-                    Dim costEl As JsonElement
-                    Dim costVal As Double
-                    If r.TryGetProperty("costUsd", costEl) AndAlso costEl.ValueKind = JsonValueKind.Number AndAlso costEl.TryGetDouble(costVal) AndAlso costVal >= 0 Then
-                        pool.CostUsd24h += costVal
-                    End If
-                End Using
+                lines = ReadTailLinesShared(runsFile, 256 * 1024)
             Catch
+                Return
             End Try
+            For Each raw In lines
+                Dim line = raw.Trim()
+                If line.Length = 0 Then Continue For
+                Try
+                    Using doc = JsonDocument.Parse(line)
+                        Dim r = doc.RootElement
+                        Dim agent = Str(r, "agent")
+                        If agent = "" Then Continue For
+                        Dim fin = ParseOptionalIso(Str(r, "finishedAt"))
+                        If Not fin.HasValue OrElse fin.Value < cutoff Then Continue For
+                        Dim cur As (Passes As Integer, LimitHits As Integer, CostUsd As Double) = (0, 0, 0.0)
+                        cachedStats.TryGetValue(agent, cur)
+                        cur.Passes += 1
+                        If String.Equals(Str(r, "outcome"), "limit-hit", StringComparison.OrdinalIgnoreCase) Then
+                            cur.LimitHits += 1
+                        End If
+                        Dim costEl As JsonElement
+                        Dim costVal As Double
+                        If r.TryGetProperty("costUsd", costEl) AndAlso costEl.ValueKind = JsonValueKind.Number AndAlso costEl.TryGetDouble(costVal) AndAlso costVal >= 0 Then
+                            cur.CostUsd += costVal
+                        End If
+                        cachedStats(agent) = cur
+                    End Using
+                Catch
+                End Try
+            Next
+
+            SyncLock _syncRoot
+                _agent24hStatsCache = New Agent24hStatsCacheEntry With {
+                    .Stamp = stamp,
+                    .MinuteBucket = minuteBucket,
+                    .ByAgent = cachedStats
+                }
+            End SyncLock
+        End If
+
+        For Each kv In cachedStats
+            Dim pool As ProviderPoolStatus = Nothing
+            If byAgent.TryGetValue(kv.Key, pool) Then
+                pool.Passes24h += kv.Value.Passes
+                pool.LimitHits24h += kv.Value.LimitHits
+                pool.CostUsd24h += kv.Value.CostUsd
+            End If
         Next
     End Sub
 
@@ -1804,7 +1898,127 @@ Public NotInheritable Class DaemonStateCache
         Return summary
     End Function
 
-    ' ---- per-repository helper readers ----
+    ' ---- per-repository helper readers (stamp-cached) ----
+
+    Private Function ReadRepoProfileCached(repoPath As String) As RepoProfileData
+        Dim profileFile = System.IO.Path.Combine(repoPath, ".sza-profile.json")
+        Dim stamp = GetFileStamp(profileFile)
+        SyncLock _syncRoot
+            Dim hit As RepoProfileData = Nothing
+            If _profileCache.TryGetValue(repoPath, hit) AndAlso hit.Stamp = stamp Then
+                Return hit
+            End If
+        End SyncLock
+        Dim loaded = ReadRepoProfile(repoPath)
+        SyncLock _syncRoot
+            _profileCache(repoPath) = loaded
+        End SyncLock
+        Return loaded
+    End Function
+
+    Private Function ReadCurrentReleaseMarkerCached(queuePath As String, ByRef errorReason As String) As String
+        Dim stamp = GetFileStamp(queuePath)
+        SyncLock _syncRoot
+            Dim hit As CurrentReleaseCacheEntry = Nothing
+            If _currentReleaseCache.TryGetValue(queuePath, hit) AndAlso hit.Stamp = stamp Then
+                errorReason = hit.ErrorReason
+                Return hit.Value
+            End If
+        End SyncLock
+        Dim err = ""
+        Dim val = ReadCurrentReleaseMarker(queuePath, err)
+        SyncLock _syncRoot
+            _currentReleaseCache(queuePath) = New CurrentReleaseCacheEntry With {
+                .Stamp = stamp,
+                .Value = val,
+                .ErrorReason = err
+            }
+        End SyncLock
+        errorReason = err
+        Return val
+    End Function
+
+    Private Function ReadReleasePrepStateCached(specsDir As String) As (Open As Boolean, Phase As String, Warning As String)
+        If String.IsNullOrWhiteSpace(specsDir) Then Return (False, "", "")
+        Dim statePath = System.IO.Path.Combine(specsDir, "release-prep.json")
+        Dim stamp = GetFileStamp(statePath)
+        SyncLock _syncRoot
+            Dim hit As ReleasePrepCacheEntry = Nothing
+            If _releasePrepCache.TryGetValue(specsDir, hit) AndAlso hit.Stamp = stamp Then
+                Return (hit.Open, hit.Phase, hit.Warning)
+            End If
+        End SyncLock
+        Dim loaded = ReadReleasePrepState(specsDir)
+        SyncLock _syncRoot
+            _releasePrepCache(specsDir) = New ReleasePrepCacheEntry With {
+                .Stamp = stamp,
+                .Open = loaded.Open,
+                .Phase = loaded.Phase,
+                .Warning = loaded.Warning
+            }
+        End SyncLock
+        Return loaded
+    End Function
+
+    Private Function ReadRepoLedgerCached(
+        ledgerPath As String,
+        ByRef errorReason As String,
+        ByRef specFiles As Dictionary(Of String, String)) As RepoLedgerSummary
+
+        Dim stamp = GetFileStamp(ledgerPath)
+        SyncLock _syncRoot
+            Dim hit As LedgerCacheEntry = Nothing
+            If _ledgerCache.TryGetValue(ledgerPath, hit) AndAlso hit.Stamp = stamp Then
+                errorReason = hit.ErrorReason
+                specFiles = hit.SpecFiles
+                Return hit.Summary.Clone()
+            End If
+        End SyncLock
+
+        Dim err = ""
+        Dim parsedSpecs As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        Dim summary = ReadRepoLedgerSummaryWithSpecs(ledgerPath, err, parsedSpecs)
+        SyncLock _syncRoot
+            _ledgerCache(ledgerPath) = New LedgerCacheEntry With {
+                .Stamp = stamp,
+                .Summary = summary.Clone(),
+                .SpecFiles = parsedSpecs,
+                .ErrorReason = err
+            }
+        End SyncLock
+        errorReason = err
+        specFiles = parsedSpecs
+        Return summary
+    End Function
+
+    Private Function ReadRepoReleaseSummaryCached(releasesDir As String, ByRef errorReason As String) As RepoReleaseSummary
+        If String.IsNullOrWhiteSpace(releasesDir) Then
+            errorReason = ""
+            Return New RepoReleaseSummary()
+        End If
+        Dim channelsPath = System.IO.Path.Combine(releasesDir, "channels.json")
+        Dim buildsPath = System.IO.Path.Combine(releasesDir, "builds.json")
+        Dim historyPath = System.IO.Path.Combine(releasesDir, "history.jsonl")
+        Dim stamp = String.Join("|", GetFileStamp(channelsPath), GetFileStamp(buildsPath), GetFileStamp(historyPath))
+        SyncLock _syncRoot
+            Dim hit As RepoReleasesCacheEntry = Nothing
+            If _repoReleasesCache.TryGetValue(releasesDir, hit) AndAlso hit.Stamp = stamp Then
+                errorReason = hit.ErrorReason
+                Return hit.Summary.Clone()
+            End If
+        End SyncLock
+        Dim err = ""
+        Dim summary = ReadRepoReleaseSummary(releasesDir, err)
+        SyncLock _syncRoot
+            _repoReleasesCache(releasesDir) = New RepoReleasesCacheEntry With {
+                .Stamp = stamp,
+                .Summary = summary.Clone(),
+                .ErrorReason = err
+            }
+        End SyncLock
+        errorReason = err
+        Return summary
+    End Function
 
     Private Shared Function ReadRepoProfile(repoPath As String) As RepoProfileData
         Dim profileFile = System.IO.Path.Combine(repoPath, ".sza-profile.json")
@@ -1900,7 +2114,11 @@ Public NotInheritable Class DaemonStateCache
         End Try
     End Function
 
-    Private Shared Function ReadRepoLedgerSummary(ledgerPath As String, ByRef errorReason As String) As RepoLedgerSummary
+    Private Shared Function ReadRepoLedgerSummaryWithSpecs(
+        ledgerPath As String,
+        ByRef errorReason As String,
+        specFiles As Dictionary(Of String, String)) As RepoLedgerSummary
+
         errorReason = ""
         Dim summary As New RepoLedgerSummary With {.Stamp = GetFileStamp(ledgerPath)}
         If String.IsNullOrWhiteSpace(ledgerPath) OrElse Not File.Exists(ledgerPath) Then Return summary
@@ -1933,6 +2151,10 @@ Public NotInheritable Class DaemonStateCache
                     Dim updated = Str(root, "updated")
                     If String.CompareOrdinal(updated, summary.LatestUpdated) > 0 Then
                         summary.LatestUpdated = updated
+                    End If
+                    If specFiles IsNot Nothing Then
+                        Dim id = Str(root, "id")
+                        If id <> "" Then specFiles(id) = Str(root, "file")
                     End If
                 End Using
             Catch
@@ -2015,7 +2237,8 @@ Public NotInheritable Class DaemonStateCache
         queueRunsDir As String,
         ledgerPath As String,
         threshold As Integer,
-        configuredOutcomes As String()) As HashSet(Of String)
+        configuredOutcomes As String(),
+        Optional cachedSpecFiles As Dictionary(Of String, String) = Nothing) As HashSet(Of String)
 
         Dim result As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         If String.IsNullOrWhiteSpace(queueRunsDir) OrElse Not Directory.Exists(queueRunsDir) Then Return result
@@ -2115,7 +2338,7 @@ Public NotInheritable Class DaemonStateCache
         End If
 
         If series.Held.Count = 0 Then Return result
-        Dim specFiles = ReadLedgerSpecFiles(ledgerPath)
+        Dim specFiles = If(cachedSpecFiles, ReadLedgerSpecFiles(ledgerPath))
         For Each kv In series.Held
             Dim specFile As String = Nothing
             specFiles.TryGetValue(kv.Key, specFile)
@@ -2272,7 +2495,15 @@ Public NotInheritable Class DaemonStateCache
     End Function
 
     Private Shared Function BuildWorkersSignature(workers As List(Of WorkerInfo)) As String
-        Return String.Join(";", workers.Select(Function(w) $"{w.Slot}:{w.Pid}:{w.Alive}:{w.Repository}:{w.Ticket}:{w.Agent}:{w.Model}:{w.DrainCarry}:{w.Seen}"))
+        ' Minute-level SeenMinutes prevents second-precision heartbeats from broadcasting redundant workers.delta events.
+        Return String.Join(";", workers.Select(Function(w) $"{w.Slot}:{w.Pid}:{w.Alive}:{w.Repository}:{w.Ticket}:{w.Title}:{w.Agent}:{w.Model}:{w.DrainCarry}:{w.Since}:{w.SeenMinutes}"))
+    End Function
+
+    Private Shared Function BuildLiveWorkersByAgentSignature(workers As List(Of WorkerInfo)) As String
+        Return String.Join(";", workers.Where(Function(w) w.Alive AndAlso Not String.IsNullOrWhiteSpace(w.Agent)) _
+            .OrderBy(Function(w) w.Agent, StringComparer.Ordinal) _
+            .ThenBy(Function(w) w.Slot) _
+            .Select(Function(w) $"{w.Agent}:{w.Slot}:{w.Repository}:{w.Ticket}:{w.DrainCarry}"))
     End Function
 
     Private Shared Function BuildPassesSignature(passes As List(Of PassInfo)) As String

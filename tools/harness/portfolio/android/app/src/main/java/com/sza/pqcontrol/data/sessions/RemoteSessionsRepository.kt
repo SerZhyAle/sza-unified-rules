@@ -85,14 +85,14 @@ class RemoteSessionsRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    return RemoteSessionOpResult.Failed("failed", 1, "Bridge returned an empty sessions list.")
+                    return RemoteSessionOpResult.Failed("failed", 1, "Мост вернул пустой список сессий.")
                 }
                 val parsed = runCatching {
                     AtomicJsonFileSupport.json.decodeFromString(WireSessionsListPayload.serializer(), raw)
                 }.getOrNull() ?: return RemoteSessionOpResult.Failed(
                     outcome = "failed",
                     exitCode = 1,
-                    reason = "Could not parse sessions list response.",
+                    reason = "Не удалось разобрать ответ со списком сессий.",
                 )
 
                 val mapped = parsed.sessions
@@ -152,7 +152,7 @@ class RemoteSessionsRepository(
                     return RemoteSessionOpResult.Failed(
                         outcome = "failed",
                         exitCode = 1,
-                        reason = "Bridge launched session without returning a session ID.",
+                        reason = "Мост запустил сессию, но не вернул её ID.",
                     )
                 }
 
@@ -179,7 +179,7 @@ class RemoteSessionsRepository(
     ): RemoteSessionOpResult<AttachedSessionState> {
         val cleanId = sessionId.trim()
         if (!isSafeSessionId(cleanId)) {
-            return RemoteSessionOpResult.InvalidInput("A valid desktop session ID is required.")
+            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
         }
 
         val sinceSeq = synchronized(lock) {
@@ -216,14 +216,14 @@ class RemoteSessionsRepository(
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
                     synchronized(lock) { runtimeById[cleanId]?.catchUpInFlight = false }
-                    return RemoteSessionOpResult.Failed("failed", 1, "Bridge returned empty session attach data.")
+                    return RemoteSessionOpResult.Failed("failed", 1, "Мост вернул пустые данные подключения к сессии.")
                 }
                 val payload = runCatching {
                     AtomicJsonFileSupport.json.decodeFromString(WireSessionAttachPayload.serializer(), raw)
                 }.getOrNull()
                 if (payload == null) {
                     synchronized(lock) { runtimeById[cleanId]?.catchUpInFlight = false }
-                    return RemoteSessionOpResult.Failed("failed", 1, "Could not parse session attach payload.")
+                    return RemoteSessionOpResult.Failed("failed", 1, "Не удалось разобрать данные подключения к сессии.")
                 }
 
                 val attachedState = synchronized(lock) {
@@ -246,7 +246,7 @@ class RemoteSessionsRepository(
                             seq = payload.oldestSequence,
                             timestampUtc = clockUtc(),
                             state = domainSession.state,
-                            message = "Reconnected - some older output was rotated on PC",
+                            message = "Переподключено - часть старого вывода вытеснена на ПК",
                         )
                     } else {
                         record.resyncGapDetected = false
@@ -337,11 +337,11 @@ class RemoteSessionsRepository(
     ): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (!isSafeSessionId(cleanId)) {
-            return RemoteSessionOpResult.InvalidInput("A valid desktop session ID is required.")
+            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
         }
         val cleanText = text.orEmpty()
         if (cleanText.isEmpty() && specialKey == null) {
-            return RemoteSessionOpResult.InvalidInput("Enter reply text or choose a special key.")
+            return RemoteSessionOpResult.InvalidInput("Введите текст ответа или выберите спецклавишу.")
         }
         val args = buildMap {
             put("session", cleanId)
@@ -364,7 +364,7 @@ class RemoteSessionsRepository(
     ): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (!isSafeSessionId(cleanId)) {
-            return RemoteSessionOpResult.InvalidInput("Select a single desktop session before stopping it.")
+            return RemoteSessionOpResult.InvalidInput("Выберите одну сессию на ПК перед остановкой.")
         }
         val args = mapOf(
             "session" to cleanId,
@@ -564,7 +564,17 @@ class RemoteSessionsRepository(
                     upsertSessionListItemLocked(updated)
                     if (record != null) {
                         record.session = updated
-                        val message = payload.reason.ifBlank { "Session state: ${newState.name.lowercase(Locale.US)}" }
+                        val stateLabel = when (newState) {
+                            DesktopSessionState.STARTING -> "запуск"
+                            DesktopSessionState.RUNNING -> "в работе"
+                            DesktopSessionState.WAITING_FOR_INPUT -> "ожидает ввода"
+                            DesktopSessionState.STOPPING -> "остановка"
+                            DesktopSessionState.EXITED -> "завершена"
+                            DesktopSessionState.FAILED -> "ошибка"
+                            DesktopSessionState.TERMINATED -> "прервана"
+                            DesktopSessionState.UNKNOWN -> "неизвестно"
+                        }
+                        val message = payload.reason.ifBlank { "Состояние сессии: $stateLabel" }
                         record.parser.appendStatusNotice(
                             seq = payload.sequence,
                             timestampUtc = event.timestampUtc,
@@ -698,7 +708,7 @@ class RemoteSessionsRepository(
             }
 
             is BridgeCommandOutcome.Done -> {
-                RemoteSessionOpResult.Failed("failed", 1, "Unexpected done outcome in error mapper.")
+                RemoteSessionOpResult.Failed("failed", 1, "Неожиданный успешный ответ в обработчике ошибок.")
             }
         }
     }
@@ -714,9 +724,9 @@ class RemoteSessionsRepository(
             reason.contains("high-risk", ignoreCase = true)
         val tier = if (isHighRiskVerb) RequiredGrantTier.HIGH_RISK else RequiredGrantTier.READ_ONLY
         val guidance = if (isHighRiskVerb) {
-            "High-Risk Control grant is required in PQShell External Control on the PC. Enable it directly on the PC to run or steer remote sessions."
+            "В PQShell External Control на ПК требуется разрешение High-Risk Control. Включите его прямо на ПК для запуска и управления удалёнными сессиями."
         } else {
-            "Read-Only grant is missing in PQShell External Control on the PC. Enable it directly on the PC to view desktop sessions."
+            "В PQShell External Control на ПК отсутствует разрешение Read-Only. Включите его прямо на ПК для просмотра сессий."
         }
         return HighRiskRefusalInfo(
             verb = verb,

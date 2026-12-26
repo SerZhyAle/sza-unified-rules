@@ -124,7 +124,7 @@ class ShareIntentFlowController(
         val cleanProject = current.taskProjectKey.trim().lowercase().takeIf { it.isNotEmpty() }
         if (!ShareIntentParser.isValidOptionalProjectKey(cleanProject)) {
             _state.value = current.copy(
-                validationError = "Project key must start with a letter and use lowercase letters, digits, or hyphens.",
+                validationError = "Ключ проекта должен начинаться с латинской буквы и содержать только строчные буквы, цифры или дефис.",
             )
             return false
         }
@@ -132,7 +132,7 @@ class ShareIntentFlowController(
         val cleanText = current.taskText.trim()
         if (cleanText.isEmpty()) {
             _state.value = current.copy(
-                validationError = "Enter a short task description before queueing.",
+                validationError = "Введите краткое описание задачи перед постановкой в очередь.",
             )
             return false
         }
@@ -169,7 +169,7 @@ class ShareIntentFlowController(
             onFailure = { error ->
                 _state.value = _state.value.copy(
                     isSubmitting = false,
-                    validationError = error.message ?: "Failed to queue shared task.",
+                    validationError = error.message ?: "Не удалось поставить задачу в очередь.",
                 )
                 false
             },

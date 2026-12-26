@@ -161,16 +161,16 @@ object SkillScriptSafetyPolicy {
     ): String? {
         val cleanProject = projectKey.trim()
         if (cleanProject.isNotEmpty()) {
-            val projectError = validateSafeToken("Project", cleanProject)
+            val projectError = validateSafeToken("Проект", cleanProject)
             if (projectError != null) return projectError
             if (isForbiddenOneWayRelease(cleanProject)) {
-                return "One-way release or setup words are forbidden in project parameters."
+                return "Слова одностороннего релиза или настройки запрещены в параметрах проекта."
             }
         }
 
         val cleanTicket = ticketId.trim()
         if (cleanTicket.isNotEmpty()) {
-            val ticketError = validateSafeToken("Ticket", cleanTicket)
+            val ticketError = validateSafeToken("Тикет", cleanTicket)
             if (ticketError != null) return ticketError
         }
 
@@ -182,21 +182,21 @@ object SkillScriptSafetyPolicy {
             }
 
             if (schema.required && rawValue.isEmpty()) {
-                return "Parameter '${schema.label}' is required."
+                return "Параметр '${schema.label}' обязателен."
             }
             if (rawValue.isEmpty()) continue
 
             if (rawValue.length > MAX_PARAM_VALUE_CHARS) {
-                return "Parameter '${schema.label}' exceeds the $MAX_PARAM_VALUE_CHARS-character limit."
+                return "Параметр '${schema.label}' превышает лимит в $MAX_PARAM_VALUE_CHARS символов."
             }
             if (containsShellMetacharacter(rawValue)) {
-                return "Parameter '${schema.label}' cannot contain shell control characters."
+                return "Параметр '${schema.label}' не может содержать управляющие символы оболочки."
             }
             if (rawValue.any { it.code < 0x20 || it.code == 0x7F }) {
-                return "Parameter '${schema.label}' contains invalid control characters."
+                return "Параметр '${schema.label}' содержит недопустимые управляющие символы."
             }
             if (isForbiddenOneWayRelease(rawValue)) {
-                return "One-way release or setup actions are blocked from mobile."
+                return "Односторонние релизы и действия настройки заблокированы с телефона."
             }
 
             when (schema.kind) {
@@ -210,20 +210,20 @@ object SkillScriptSafetyPolicy {
 
                 RunnerParameterKind.ENUM -> {
                     if (schema.options.isNotEmpty() && schema.options.none { it.equals(rawValue, ignoreCase = true) }) {
-                        return "Parameter '${schema.label}' must be one of: ${schema.options.joinToString(", ")}."
+                        return "Параметр '${schema.label}' должен принимать одно из значений: ${schema.options.joinToString(", ")}."
                     }
                 }
 
                 RunnerParameterKind.BOOLEAN -> {
                     val lowered = rawValue.lowercase(Locale.US)
                     if (lowered != "true" && lowered != "false") {
-                        return "Parameter '${schema.label}' must be true or false."
+                        return "Параметр '${schema.label}' должен быть true или false."
                     }
                 }
 
                 RunnerParameterKind.INTEGER -> {
                     if (rawValue.toLongOrNull() == null) {
-                        return "Parameter '${schema.label}' must be a valid integer."
+                        return "Параметр '${schema.label}' должен быть целым числом."
                     }
                 }
 
@@ -240,7 +240,7 @@ object SkillScriptSafetyPolicy {
     ): RunnerSafetyVerdict {
         val targetId = item.id.trim()
         if (targetId.isEmpty()) {
-            return RunnerSafetyVerdict.RefusedInvalidInput("Target skill or script id is required.")
+            return RunnerSafetyVerdict.RefusedInvalidInput("Нужен ID целевого навыка или скрипта.")
         }
 
         // Unconditional Invariant 4 guard: silent one-way public releases are always refused,
@@ -267,7 +267,7 @@ object SkillScriptSafetyPolicy {
                 return RunnerSafetyVerdict.RefusedUndiscoveredTarget("target-not-in-discovered-catalog")
             }
         } else if (!SAFE_IDENTIFIER_REGEX.matches(targetId)) {
-            return RunnerSafetyVerdict.RefusedInvalidInput("Invalid target identifier.")
+            return RunnerSafetyVerdict.RefusedInvalidInput("Недопустимый идентификатор цели.")
         }
 
         return RunnerSafetyVerdict.Allowed
@@ -350,16 +350,16 @@ object SkillScriptSafetyPolicy {
 
     private fun validateSafeToken(label: String, value: String): String? {
         if (value == "*" || value.equals("all", ignoreCase = true)) {
-            return "$label cannot be a wildcard."
+            return "$label не может быть групповым шаблоном."
         }
         if (value.contains("..") || value.contains('/') || value.contains('\\')) {
-            return "$label contains invalid path characters."
+            return "$label содержит недопустимые символы пути."
         }
         if (value.any { it.code < 0x20 || it.code == 0x7F }) {
-            return "$label contains invalid control characters."
+            return "$label содержит недопустимые управляющие символы."
         }
         if (containsShellMetacharacter(value)) {
-            return "$label cannot contain shell control characters."
+            return "$label не может содержать управляющие символы оболочки."
         }
         return null
     }

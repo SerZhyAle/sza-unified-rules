@@ -240,6 +240,7 @@ class RemoteBuildLifecycleAndPolicyTest {
             assertEquals(BuildStage.FAILED, missingGrant.stage)
             assertEquals(BuildFailureKind.MISSING_HIGH_RISK_GRANT, missingGrant.failureKind)
             assertTrue(missingGrant.failureReason.orEmpty().contains("High-Risk Control"))
+            assertTrue(missingGrant.failureReason.orEmpty().contains("разрешения высокого риска"))
             assertFalse(missingGrant.canInstall)
 
             var offlineCalls = 0

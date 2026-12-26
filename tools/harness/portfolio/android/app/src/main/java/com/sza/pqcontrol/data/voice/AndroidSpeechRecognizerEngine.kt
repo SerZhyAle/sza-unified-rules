@@ -34,13 +34,13 @@ class AndroidSpeechRecognizerEngine(
     ) {
         mainHandler.post {
             if (!isAvailable) {
-                onError("speech-recognizer-unavailable")
+                onError("распознаватель речи недоступен")
                 return@post
             }
             destroyInternal()
             val instance = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }
                 .getOrElse {
-                    onError("speech-recognizer-init-failed")
+                    onError("не удалось запустить распознаватель речи")
                     return@post
                 }
             recognizer = instance
@@ -80,7 +80,7 @@ class AndroidSpeechRecognizerEngine(
                 language.bcp47Tag?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
             }
             runCatching { instance.startListening(intent) }.onFailure {
-                onError("speech-recognizer-start-failed")
+                onError("не удалось начать распознавание речи")
             }
         }
     }
@@ -106,13 +106,13 @@ class AndroidSpeechRecognizerEngine(
     }
 
     private fun mapErrorCode(code: Int): String = when (code) {
-        SpeechRecognizer.ERROR_AUDIO -> "audio-error"
-        SpeechRecognizer.ERROR_NETWORK -> "network-unavailable"
-        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network-timeout"
-        SpeechRecognizer.ERROR_NO_MATCH -> "no-speech-matched"
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "recognizer-busy"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "microphone-permission-required"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "speech-timeout"
-        else -> "recognizer-error-$code"
+        SpeechRecognizer.ERROR_AUDIO -> "ошибка аудиозаписи"
+        SpeechRecognizer.ERROR_NETWORK -> "сеть недоступна"
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "превышено время ожидания сети"
+        SpeechRecognizer.ERROR_NO_MATCH -> "речь не распознана"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "распознаватель занят"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "требуется разрешение на микрофон"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "речь не обнаружена"
+        else -> "ошибка распознавания (код $code)"
     }
 }

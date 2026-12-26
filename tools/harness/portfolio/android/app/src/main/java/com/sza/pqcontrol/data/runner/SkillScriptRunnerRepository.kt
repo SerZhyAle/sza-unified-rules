@@ -91,7 +91,7 @@ class SkillScriptRunnerRepository(
         if (!transport.isOnline) {
             return RemoteSessionOpResult.Offline(
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                detail = "Offline - showing last synced skills and scripts read-only.",
+                detail = "Офлайн - показаны последние синхронизированные навыки и скрипты только для чтения.",
                 desktopSessionPreserved = true,
             )
         }
@@ -110,7 +110,7 @@ class SkillScriptRunnerRepository(
                 lastRequestId = skillsOutcome.requestId
                 val decoded = parseCatalogPayload(skillsOutcome.dataJson, RunnerEntryKind.SAFE_SKILL)
                 if (decoded == null) {
-                    return RemoteSessionOpResult.Failed("failed", 1, "Could not parse skills catalog response.")
+                    return RemoteSessionOpResult.Failed("failed", 1, "Не удалось разобрать ответ каталога навыков.")
                 }
                 parsedSkills = decoded.items
                 allowRawShellRemote = allowRawShellRemote || decoded.allowRawShellRemote
@@ -124,7 +124,7 @@ class SkillScriptRunnerRepository(
                 lastRequestId = scriptsOutcome.requestId
                 val decoded = parseCatalogPayload(scriptsOutcome.dataJson, RunnerEntryKind.PROJECT_SCRIPT)
                 if (decoded == null) {
-                    return RemoteSessionOpResult.Failed("failed", 1, "Could not parse scripts catalog response.")
+                    return RemoteSessionOpResult.Failed("failed", 1, "Не удалось разобрать ответ каталога скриптов.")
                 }
                 parsedScripts = decoded.items
                 allowRawShellRemote = allowRawShellRemote || decoded.allowRawShellRemote
@@ -161,13 +161,13 @@ class SkillScriptRunnerRepository(
         when (val verdict = SkillScriptSafetyPolicy.validateRunRequest(item, _catalog.value, wireArgs)) {
             RunnerSafetyVerdict.Allowed -> Unit
             is RunnerSafetyVerdict.RefusedOneWayRelease ->
-                return RemoteSessionOpResult.InvalidInput("Refused: silent one-way public release actions are blocked (${verdict.reason}).")
+                return RemoteSessionOpResult.InvalidInput("Отклонено: односторонние публичные релизы заблокированы (${verdict.reason}).")
 
             is RunnerSafetyVerdict.RefusedArbitraryShell ->
-                return RemoteSessionOpResult.InvalidInput("Refused: arbitrary shell commands are disabled by default (${verdict.reason}).")
+                return RemoteSessionOpResult.InvalidInput("Отклонено: произвольные команды оболочки отключены по умолчанию (${verdict.reason}).")
 
             is RunnerSafetyVerdict.RefusedUndiscoveredTarget ->
-                return RemoteSessionOpResult.InvalidInput("Refused: '${item.id}' is not in the discovered safe catalog (${verdict.reason}).")
+                return RemoteSessionOpResult.InvalidInput("Отклонено: '${item.id}' отсутствует в загруженном каталоге (${verdict.reason}).")
 
             is RunnerSafetyVerdict.RefusedInvalidInput ->
                 return RemoteSessionOpResult.InvalidInput(verdict.reason)
@@ -181,7 +181,7 @@ class SkillScriptRunnerRepository(
             )
             if (confirmError != null) {
                 return RemoteSessionOpResult.InvalidInput(
-                    "Double confirmation required for '${item.id}' ($confirmError).",
+                    "Для '${item.id}' требуется двойное подтверждение ($confirmError).",
                 )
             }
         }
@@ -189,7 +189,7 @@ class SkillScriptRunnerRepository(
         if (!transport.isOnline) {
             return RemoteSessionOpResult.Offline(
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                detail = "Offline - reconnect to run '${item.displayName}'.",
+                detail = "Офлайн - переподключитесь для запуска '${item.displayName}'.",
                 desktopSessionPreserved = true,
             )
         }
@@ -332,7 +332,7 @@ class SkillScriptRunnerRepository(
                 ?: itemObj.stringField("summary")
                 ?: ""
             val category = itemObj.stringField("category")
-                ?: if (kind == RunnerEntryKind.SAFE_SKILL) "Skill" else "Script Preset"
+                ?: if (kind == RunnerEntryKind.SAFE_SKILL) "Навык" else "Скрипт"
             val projectKey = itemObj.stringField("project")
                 ?: itemObj.stringField("projectKey")
             val explicitHighImpact = itemObj.boolField("requiresDoubleConfirmation") == true ||
@@ -427,7 +427,7 @@ class SkillScriptRunnerRepository(
         val status = resolveExecutionStatus("", statusRaw, awaitingPc, RunnerExecutionStatus.RUNNING)
         val message = obj?.stringField("message")
             ?: obj?.stringField("reason")
-            ?: if (awaitingPc) "Waiting for confirmation on your PC." else "Started ${item.displayName}."
+            ?: if (awaitingPc) "Ожидание подтверждения на ПК." else "Запущено: ${item.displayName}."
         val exitCode = obj?.intField("exitCode")
         val initialOutput = extractOutputText(obj)
 
@@ -557,9 +557,9 @@ class SkillScriptRunnerRepository(
                 requiredTier = if (isHighRisk) RequiredGrantTier.HIGH_RISK else RequiredGrantTier.READ_ONLY,
                 requiresPcGrant = true,
                 userGuidance = if (isHighRisk) {
-                    "High-Risk Control grant required for '$verb'. Enable it in PQShell External Control on your PC."
+                    "Для '$verb' требуется разрешение High-Risk Control. Включите его в PQShell External Control на ПК."
                 } else {
-                    "Permission required for '$verb'. Check device grants in PQShell External Control on your PC."
+                    "Для '$verb' требуется разрешение. Проверьте разрешения устройства в PQShell External Control на ПК."
                 },
                 canSelfWiden = false,
             )
@@ -596,7 +596,7 @@ class SkillScriptRunnerRepository(
         }
 
         is BridgeCommandOutcome.Done -> {
-            RemoteSessionOpResult.Failed("failed", 1, "Unexpected done outcome without payload.")
+            RemoteSessionOpResult.Failed("failed", 1, "Неожиданный успешный ответ без данных.")
         }
     }
 

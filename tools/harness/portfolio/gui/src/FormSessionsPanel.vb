@@ -988,7 +988,10 @@ Public Class FormSessionsPanel
             If rec Is Nothing Then Continue For
             Dim cell = row.Cells("colActElapsed")
             If cell IsNot Nothing Then
-                cell.Value = SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc))
+                Dim nextElapsed = SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc))
+                If Not Object.Equals(cell.Value, nextElapsed) Then
+                    cell.Value = nextElapsed
+                End If
             End If
         Next
     End Sub
@@ -1013,55 +1016,133 @@ Public Class FormSessionsPanel
         _activeRecords = allActive.Where(Function(r) MatchesFilter(r, projectFilter, search)).ToList()
         _recentRecords = allRecent.Where(Function(r) MatchesFilter(r, projectFilter, search)).ToList()
 
-        Dim selectedActiveId = SelectedActiveRecord()?.SessionId
-        Dim selectedRecentId = SelectedRecentRecord()?.SessionId
         Dim isDark = ThemeService.IsDark
         Dim nowUtc = DateTime.UtcNow
 
-        dgvActive.SuspendLayout()
-        dgvActive.Rows.Clear()
-        For Each rec In _activeRecords
-            Dim idx = dgvActive.Rows.Add(
-                FormatStateBadgeText(rec.State),
-                rec.RepoKey,
-                FormatTicketLabel(rec),
-                SessionRuntimeMetadata.GetDisplayName(rec.Runtime),
-                If(String.IsNullOrWhiteSpace(rec.PresetName), "-", rec.PresetName),
-                SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc)),
-                FormatHostLabel(rec),
-                If(String.IsNullOrWhiteSpace(rec.StatusDetail), rec.PromptSummary, rec.StatusDetail),
-                "Pop Out")
-            Dim row = dgvActive.Rows(idx)
-            row.Tag = rec
-            ApplyStateBadgeStyle(row.Cells("colActState"), rec.State, isDark)
-            If Not String.IsNullOrWhiteSpace(selectedActiveId) AndAlso String.Equals(rec.SessionId, selectedActiveId, StringComparison.OrdinalIgnoreCase) Then
-                row.Selected = True
-            End If
-        Next
-        dgvActive.ResumeLayout()
+        Dim sameActive = (dgvActive.Rows.Count = _activeRecords.Count)
+        If sameActive Then
+            For i = 0 To _activeRecords.Count - 1
+                Dim existing = TryCast(dgvActive.Rows(i).Tag, SessionRecord)
+                If existing Is Nothing OrElse Not String.Equals(existing.SessionId, _activeRecords(i).SessionId, StringComparison.OrdinalIgnoreCase) Then
+                    sameActive = False
+                    Exit For
+                End If
+            Next
+        End If
 
-        dgvRecent.SuspendLayout()
-        dgvRecent.Rows.Clear()
-        For Each rec In _recentRecords
-            Dim endedText = FormatLocalTime(rec.EndedAtUtc)
-            Dim idx = dgvRecent.Rows.Add(
-                FormatStateBadgeText(rec.State),
-                rec.RepoKey,
-                FormatTicketLabel(rec),
-                SessionRuntimeMetadata.GetDisplayName(rec.Runtime),
-                If(String.IsNullOrWhiteSpace(rec.PresetName), "-", rec.PresetName),
-                SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc)),
-                endedText,
-                If(String.IsNullOrWhiteSpace(rec.StatusDetail), rec.PromptSummary, rec.StatusDetail),
-                "Resume")
-            Dim row = dgvRecent.Rows(idx)
-            row.Tag = rec
-            ApplyStateBadgeStyle(row.Cells("colRecState"), rec.State, isDark)
-            If Not String.IsNullOrWhiteSpace(selectedRecentId) AndAlso String.Equals(rec.SessionId, selectedRecentId, StringComparison.OrdinalIgnoreCase) Then
-                row.Selected = True
-            End If
-        Next
-        dgvRecent.ResumeLayout()
+        If sameActive Then
+            For i = 0 To _activeRecords.Count - 1
+                Dim rec = _activeRecords(i)
+                Dim row = dgvActive.Rows(i)
+                row.Tag = rec
+                Dim vals As Object() = {
+                    FormatStateBadgeText(rec.State),
+                    rec.RepoKey,
+                    FormatTicketLabel(rec),
+                    SessionRuntimeMetadata.GetDisplayName(rec.Runtime),
+                    If(String.IsNullOrWhiteSpace(rec.PresetName), "-", rec.PresetName),
+                    SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc)),
+                    FormatHostLabel(rec),
+                    If(String.IsNullOrWhiteSpace(rec.StatusDetail), rec.PromptSummary, rec.StatusDetail),
+                    "Pop Out"
+                }
+                For c = 0 To vals.Length - 1
+                    If Not Object.Equals(row.Cells(c).Value, vals(c)) Then row.Cells(c).Value = vals(c)
+                Next
+                ApplyStateBadgeStyle(row.Cells("colActState"), rec.State, isDark)
+            Next
+        Else
+            Dim selectedActiveId = SelectedActiveRecord()?.SessionId
+            ThemeService.BeginControlUpdate(dgvActive)
+            dgvActive.SuspendLayout()
+            Try
+                dgvActive.Rows.Clear()
+                For Each rec In _activeRecords
+                    Dim idx = dgvActive.Rows.Add(
+                        FormatStateBadgeText(rec.State),
+                        rec.RepoKey,
+                        FormatTicketLabel(rec),
+                        SessionRuntimeMetadata.GetDisplayName(rec.Runtime),
+                        If(String.IsNullOrWhiteSpace(rec.PresetName), "-", rec.PresetName),
+                        SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc)),
+                        FormatHostLabel(rec),
+                        If(String.IsNullOrWhiteSpace(rec.StatusDetail), rec.PromptSummary, rec.StatusDetail),
+                        "Pop Out")
+                    Dim row = dgvActive.Rows(idx)
+                    row.Tag = rec
+                    ApplyStateBadgeStyle(row.Cells("colActState"), rec.State, isDark)
+                    If Not String.IsNullOrWhiteSpace(selectedActiveId) AndAlso String.Equals(rec.SessionId, selectedActiveId, StringComparison.OrdinalIgnoreCase) Then
+                        row.Selected = True
+                    End If
+                Next
+            Finally
+                dgvActive.ResumeLayout()
+                ThemeService.EndControlUpdate(dgvActive)
+            End Try
+        End If
+
+        Dim sameRecent = (dgvRecent.Rows.Count = _recentRecords.Count)
+        If sameRecent Then
+            For i = 0 To _recentRecords.Count - 1
+                Dim existing = TryCast(dgvRecent.Rows(i).Tag, SessionRecord)
+                If existing Is Nothing OrElse Not String.Equals(existing.SessionId, _recentRecords(i).SessionId, StringComparison.OrdinalIgnoreCase) Then
+                    sameRecent = False
+                    Exit For
+                End If
+            Next
+        End If
+
+        If sameRecent Then
+            For i = 0 To _recentRecords.Count - 1
+                Dim rec = _recentRecords(i)
+                Dim row = dgvRecent.Rows(i)
+                row.Tag = rec
+                Dim vals As Object() = {
+                    FormatStateBadgeText(rec.State),
+                    rec.RepoKey,
+                    FormatTicketLabel(rec),
+                    SessionRuntimeMetadata.GetDisplayName(rec.Runtime),
+                    If(String.IsNullOrWhiteSpace(rec.PresetName), "-", rec.PresetName),
+                    SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc)),
+                    FormatLocalTime(rec.EndedAtUtc),
+                    If(String.IsNullOrWhiteSpace(rec.StatusDetail), rec.PromptSummary, rec.StatusDetail),
+                    "Resume"
+                }
+                For c = 0 To vals.Length - 1
+                    If Not Object.Equals(row.Cells(c).Value, vals(c)) Then row.Cells(c).Value = vals(c)
+                Next
+                ApplyStateBadgeStyle(row.Cells("colRecState"), rec.State, isDark)
+            Next
+        Else
+            Dim selectedRecentId = SelectedRecentRecord()?.SessionId
+            ThemeService.BeginControlUpdate(dgvRecent)
+            dgvRecent.SuspendLayout()
+            Try
+                dgvRecent.Rows.Clear()
+                For Each rec In _recentRecords
+                    Dim endedText = FormatLocalTime(rec.EndedAtUtc)
+                    Dim idx = dgvRecent.Rows.Add(
+                        FormatStateBadgeText(rec.State),
+                        rec.RepoKey,
+                        FormatTicketLabel(rec),
+                        SessionRuntimeMetadata.GetDisplayName(rec.Runtime),
+                        If(String.IsNullOrWhiteSpace(rec.PresetName), "-", rec.PresetName),
+                        SessionRegistry.FormatElapsed(rec.GetElapsed(nowUtc)),
+                        endedText,
+                        If(String.IsNullOrWhiteSpace(rec.StatusDetail), rec.PromptSummary, rec.StatusDetail),
+                        "Resume")
+                    Dim row = dgvRecent.Rows(idx)
+                    row.Tag = rec
+                    ApplyStateBadgeStyle(row.Cells("colRecState"), rec.State, isDark)
+                    If Not String.IsNullOrWhiteSpace(selectedRecentId) AndAlso String.Equals(rec.SessionId, selectedRecentId, StringComparison.OrdinalIgnoreCase) Then
+                        row.Selected = True
+                    End If
+                Next
+            Finally
+                dgvRecent.ResumeLayout()
+                ThemeService.EndControlUpdate(dgvRecent)
+            End Try
+        End If
 
         Dim waitingCount = allActive.Where(Function(r) r.State = SessionState.WaitingForInput).Count()
         Dim waitPart = If(waitingCount > 0, $", {waitingCount} waiting for input", "")

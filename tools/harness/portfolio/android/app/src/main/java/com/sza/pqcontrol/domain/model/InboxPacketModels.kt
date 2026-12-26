@@ -33,13 +33,13 @@ enum class CaptureDeliveryState {
 
 object CaptureDeliveryStatusLabels {
     fun labelFor(state: CaptureDeliveryState): String = when (state) {
-        CaptureDeliveryState.RECORDED -> "Recorded"
-        CaptureDeliveryState.QUEUED -> "Queued"
-        CaptureDeliveryState.SENDING -> "Sending"
-        CaptureDeliveryState.SENT -> "Sent"
-        CaptureDeliveryState.FILED -> "Filed as Ticket"
-        CaptureDeliveryState.RUNNING -> "Running"
-        CaptureDeliveryState.FAILED -> "Retry queued"
+        CaptureDeliveryState.RECORDED -> "Записано"
+        CaptureDeliveryState.QUEUED -> "В очереди"
+        CaptureDeliveryState.SENDING -> "Отправка"
+        CaptureDeliveryState.SENT -> "Отправлено"
+        CaptureDeliveryState.FILED -> "Оформлен тикет"
+        CaptureDeliveryState.RUNNING -> "В работе"
+        CaptureDeliveryState.FAILED -> "Повтор в очереди"
     }
 }
 

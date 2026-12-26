@@ -183,7 +183,7 @@ class SessionLauncherController(
             inlineVoiceSeam.startDictation(
                 request = InlineDictationRequest(
                     target = InlineDictationTarget.SESSION_LAUNCH_PROMPT,
-                    fieldLabel = "Session prompt",
+                    fieldLabel = "Запрос сессии",
                     existingText = draft.customPrompt,
                     projectKey = draft.projectKey,
                     ticketId = draft.ticketId,
@@ -236,7 +236,7 @@ class SessionLauncherController(
         if (!isOnlineProvider()) {
             val offlineResult = RemoteSessionOpResult.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                detail = "Offline - reconnect to refresh live desktop sessions. Running PC sessions are unaffected.",
+                detail = "Офлайн - переподключитесь, чтобы обновить живые сессии. Сессии на ПК продолжают работать.",
                 desktopSessionPreserved = true,
             )
             _state.update {
@@ -266,7 +266,7 @@ class SessionLauncherController(
                     tone = SessionsFeedbackTone.ERROR,
                 )
                 is RemoteSessionOpResult.Offline -> SessionsUiFeedback(
-                    message = result.detail ?: "Offline - active desktop sessions keep running on PC.",
+                    message = result.detail ?: "Офлайн - активные сессии продолжают работать на ПК.",
                     tone = SessionsFeedbackTone.WARNING,
                 )
                 is RemoteSessionOpResult.InvalidInput -> SessionsUiFeedback(
@@ -285,7 +285,7 @@ class SessionLauncherController(
 
     suspend fun submitLaunch(): RemoteSessionOpResult<LiveDesktopSession> {
         val draft = _state.value.launcherDraft
-            ?: return RemoteSessionOpResult.InvalidInput("Open the session launcher first.")
+            ?: return RemoteSessionOpResult.InvalidInput("Сначала откройте окно запуска сессии.")
 
         val validationError = draft.validate()
         if (validationError != null) {
@@ -301,7 +301,7 @@ class SessionLauncherController(
         }
 
         if (!isOnlineProvider()) {
-            val message = "PC bridge is offline. Reconnect to start a desktop session."
+            val message = "Мост ПК не в сети. Переподключитесь, чтобы запустить сессию на ПК."
             _state.update { current ->
                 current.copy(
                     launcherDraft = current.launcherDraft?.copy(
@@ -336,7 +336,7 @@ class SessionLauncherController(
                         projectFilterKey = launched.projectKey.ifBlank { draft.projectKey },
                         activeAttachedSessionId = launched.sessionId,
                         feedback = SessionsUiFeedback(
-                            message = "Started ${draft.selectedRuntime.displayName} session ${launched.sessionId} in PQShell Session Deck.",
+                            message = "Запущена сессия ${draft.selectedRuntime.displayName} ${launched.sessionId} в PQShell Session Deck.",
                             tone = SessionsFeedbackTone.SUCCESS,
                         ),
                     )
@@ -377,7 +377,7 @@ class SessionLauncherController(
             }
 
             is RemoteSessionOpResult.Offline -> {
-                val message = result.detail ?: "PC bridge is offline. Reconnect to start a desktop session."
+                val message = result.detail ?: "Мост ПК не в сети. Переподключитесь, чтобы запустить сессию на ПК."
                 _state.update { current ->
                     current.copy(
                         launcherDraft = current.launcherDraft?.copy(
@@ -420,10 +420,10 @@ class SessionLauncherController(
     suspend fun attachToSession(sessionId: String): RemoteSessionOpResult<AttachedSessionState> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("A valid desktop session ID is required.")
+            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
         }
         if (!isOnlineProvider()) {
-            val message = "Offline - reconnect to attach. Active desktop sessions keep running on PC."
+            val message = "Офлайн - переподключитесь для подключения к сессии. Активные сессии продолжают работать на ПК."
             _state.update {
                 it.copy(
                     attachingSessionId = null,
@@ -449,7 +449,7 @@ class SessionLauncherController(
                         attachingSessionId = null,
                         activeAttachedSessionId = cleanId,
                         feedback = SessionsUiFeedback(
-                            message = "Attached to ${result.data.session.displayTitle}.",
+                            message = "Подключено к ${result.data.session.displayTitle}.",
                             tone = SessionsFeedbackTone.SUCCESS,
                         ),
                     )
@@ -479,7 +479,7 @@ class SessionLauncherController(
             }
 
             is RemoteSessionOpResult.Offline -> {
-                val message = result.detail ?: "Offline - active desktop session remains alive on PC."
+                val message = result.detail ?: "Офлайн - активная сессия продолжает работать на ПК."
                 _state.update {
                     it.copy(
                         attachingSessionId = null,
@@ -519,7 +519,7 @@ class SessionLauncherController(
             it.copy(
                 activeAttachedSessionId = null,
                 feedback = SessionsUiFeedback(
-                    message = "Detached mobile view. The desktop session keeps running in PQShell Session Deck.",
+                    message = "Просмотр на телефоне отключён. Сессия продолжает работать в PQShell Session Deck.",
                     tone = SessionsFeedbackTone.INFO,
                 ),
             )

@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural and parity gate for PQ Control Android Remote Build & Deliver, SHA-256 verification,
@@ -163,7 +163,7 @@ Run-Case '2. Android eligibility, Invariant 4 release exclusion, and RemoteComma
 
 Run-Case '3. 6-stage lifecycle, A7 BuildReadyEvent hook, chunked download, and MissingGrant' {
     $models = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\build\RemoteBuildModels.kt') -Raw
-    foreach ($stage in @('"Queued"', '"Waiting for build token"', '"Building"', '"Delivering"', '"Ready"', '"Failed"', 'BuildReadyEvent', 'BuildReadyEventListener')) {
+    foreach ($stage in @('"В очереди"', '"Ожидание токена сборки"', '"Сборка"', '"Доставка"', '"Готово"', '"Ошибка"', 'BuildReadyEvent', 'BuildReadyEventListener')) {
         Assert-That ($models.Contains($stage)) "RemoteBuildModels.kt missing: $stage"
     }
 

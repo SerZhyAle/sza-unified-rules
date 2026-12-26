@@ -77,9 +77,9 @@ object TestLabWireParser {
         val held = obj?.firstBoolean("ownerHold", "isOwnerHold", "isOwnerHoldActive") ?: fallbackHoldOn
         val note = obj?.firstString("note", "reason")?.ifBlank { fallbackNote } ?: fallbackNote
         val defaultMessage = if (held) {
-            "Owner Hold enabled on $targetId."
+            "Удержание владельца включено для $targetId."
         } else {
-            "Owner Hold released on $targetId."
+            "Удержание владельца снято с $targetId."
         }
         val message = obj?.firstString("message")?.ifBlank { defaultMessage } ?: defaultMessage
         return LabHoldAck(
@@ -111,16 +111,18 @@ object TestLabWireParser {
         }
 
         val defaultMessage = when {
-            skippedOwnerHold -> "Skipped $stageName because Owner Hold is active."
-            isWake -> "Stage $stageName wake requested."
+            skippedOwnerHold -> "Пропущено для $stageName: активно удержание владельца."
+            isWake -> "Запрошено пробуждение стенда $stageName."
             reclaimedMb != null && reclaimedMb > 0 ->
-                "Stage $stageName put to sleep - reclaimed ${reclaimedMb} MB of PC memory."
-            else -> "Stage $stageName put to sleep - PC memory reclaimed."
+                "Стенд $stageName усыплён - освобождено $reclaimedMb МБ памяти ПК."
+            else -> "Стенд $stageName усыплён - память ПК освобождена."
         }
         val serverMsg = obj?.firstString("message").orEmpty()
         val message = when {
-            serverMsg.isNotBlank() && !isWake && !serverMsg.contains("memory", ignoreCase = true) ->
-                "$serverMsg (PC memory reclaimed)"
+            serverMsg.isNotBlank() && !isWake &&
+                !serverMsg.contains("memory", ignoreCase = true) &&
+                !serverMsg.contains("памят", ignoreCase = true) ->
+                "$serverMsg (память ПК освобождена)"
             serverMsg.isNotBlank() -> serverMsg
             else -> defaultMessage
         }
@@ -145,12 +147,12 @@ object TestLabWireParser {
         val obj = runCatching {
             AtomicJsonFileSupport.json.parseToJsonElement(rawJson)
         }.getOrNull() as? JsonObject
-            ?: return ScreenshotParseResult.Failure("Bridge returned invalid screenshot payload.")
+            ?: return ScreenshotParseResult.Failure("Мост вернул некорректные данные скриншота.")
 
         val secureWindow = obj.firstBoolean("secureWindow", "flagSecure") ?: false
         if (secureWindow) {
             return ScreenshotParseResult.Failure(
-                message = "Screen capture blocked because $targetName is showing a secure window.",
+                message = "Захват экрана заблокирован, так как $targetName показывает защищённое окно.",
                 isSecureWindow = true,
                 canRetry = true,
             )
@@ -160,7 +162,7 @@ object TestLabWireParser {
         val base64 = obj.firstString("imageBase64", "dataBase64", "base64", "pngBase64", "contentBase64")
         if (base64.isBlank()) {
             val message = errorText.ifBlank {
-                obj.firstString("message").ifBlank { "Bridge returned an empty screenshot image." }
+                obj.firstString("message").ifBlank { "Мост вернул пустое изображение скриншота." }
             }
             return ScreenshotParseResult.Failure(message = message, canRetry = true)
         }
@@ -171,26 +173,26 @@ object TestLabWireParser {
             mimeRaw == "image/jpg" -> "image/jpeg"
             mimeRaw in allowedMimeTypes -> mimeRaw
             else -> return ScreenshotParseResult.Failure(
-                message = "Unsupported screenshot image format: $mimeRaw",
+                message = "Неподдерживаемый формат изображения скриншота: $mimeRaw",
                 canRetry = false,
             )
         }
 
         val decoded = runCatching { Base64Codec.decode(base64) }.getOrElse {
             return ScreenshotParseResult.Failure(
-                message = "Failed to decode screenshot image data.",
+                message = "Не удалось декодировать изображение скриншота.",
                 canRetry = true,
             )
         }
         if (decoded.isEmpty()) {
             return ScreenshotParseResult.Failure(
-                message = "Screenshot image payload was empty after decoding.",
+                message = "После декодирования изображение скриншота оказалось пустым.",
                 canRetry = true,
             )
         }
         if (decoded.size > MAX_SCREENSHOT_BYTES) {
             return ScreenshotParseResult.Failure(
-                message = "Screenshot exceeds the ${MAX_SCREENSHOT_BYTES / (1024 * 1024)} MB limit.",
+                message = "Скриншот превышает лимит ${MAX_SCREENSHOT_BYTES / (1024 * 1024)} МБ.",
                 canRetry = false,
             )
         }
@@ -369,9 +371,9 @@ object TestLabWireParser {
     private fun formatPoolLabel(raw: String): String {
         val trimmed = raw.trim().lowercase(Locale.US)
         return when (trimmed) {
-            "build" -> "Build"
-            "emulator" -> "Emulator"
-            "stage" -> "Stage"
+            "build" -> "Сборка"
+            "emulator" -> "Эмулятор"
+            "stage" -> "Стенд"
             else -> trimmed.replaceFirstChar { ch ->
                 if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
             }

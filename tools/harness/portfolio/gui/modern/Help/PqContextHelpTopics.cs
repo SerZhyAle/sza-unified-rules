@@ -462,10 +462,11 @@ namespace PQShell.Modern.Help
                     "Enter a clear description; leave Slug blank to let spec-draft name it automatically.",
                     "Pick Auto, Light, Medium, Hard, or an exact pinned 0-100 grade under Complexity.",
                     "Attach files or paste screenshots from the clipboard if needed.",
-                    "Click Create specification; if exit code 3 reports a closed duplicate, confirm Allow closed duplicate to retry."
+                    "Click Create specification at the bottom of the form (or press Ctrl+Enter); if exit code 3 reports a closed duplicate, confirm Allow closed duplicate to retry."
                 },
                 new[]
                 {
+                    new PqHelpElementEntry("confirm-submit", "Create specification (Ctrl+Enter)", "Submits the form from the highlighted primary button at the bottom of the window or via Ctrl+Enter from any field.", "Flushes any in-progress text edit before creating the Draft ticket. Press Esc or click Cancel to close without saving.", shortcut: "Ctrl+Enter"),
                     new PqHelpElementEntry("type-pin", "Ticket type and auto-pin", "Hotfix adds the hotfix- prefix and pins the ticket automatically.", "Leaving Hotfix reverts a pin added automatically by the type selector."),
                     new PqHelpElementEntry("complexity", "Complexity (0-100 / Auto)", "Auto lets the rater choose; exact grades save as '<nn> pinned'.", "Single-digit grades pad with a leading zero (for example '05 pinned')."),
                     new PqHelpElementEntry("attachments", "Attachments and clipboard paste", "Attach files or paste PNG screenshots straight from clipboard.", "Rejects filenames containing ';' and ignores duplicate paths. Temporary pasted PNGs clean up automatically on close."),

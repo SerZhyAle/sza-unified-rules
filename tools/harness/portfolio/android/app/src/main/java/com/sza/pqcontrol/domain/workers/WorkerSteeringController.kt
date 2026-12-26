@@ -121,9 +121,9 @@ class WorkerSteeringController(
         if (!isOnline) {
             return WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - reconnect to request Stop After Pass on slot $cleanSlot.",
+                message = "Офлайн - подключитесь к сети, чтобы запросить остановку после прохода для слота $cleanSlot.",
                 isOffline = true,
             )
         }
@@ -134,22 +134,22 @@ class WorkerSteeringController(
         return when (val outcome = dispatcher.send(ForceKillGuard.VERB_STOP_AFTER_PASS, args, null)) {
             is BridgeCommandOutcome.Done -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.SUCCESS,
-                message = "Stop After Pass requested for slot $cleanSlot. The current pass will finish cleanly.",
+                message = "Запрошена остановка после прохода для слота $cleanSlot. Текущий проход завершится штатно.",
             )
 
             is BridgeCommandOutcome.MissingGrant -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Everyday Control grant required for '${outcome.verb}'. Enable it in PQShell External Control on the PC.",
+                message = "Для команды '${outcome.verb}' требуется разрешение повседневного управления (Everyday Control). Включите его в PQShell -> External Control на ПК.",
                 isGrantDenied = true,
             )
 
             is BridgeCommandOutcome.AuthRejected -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.ERROR,
                 message = outcome.reason,
                 isAuthRejected = true,
@@ -157,17 +157,17 @@ class WorkerSteeringController(
 
             is BridgeCommandOutcome.Offline -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Offline - Stop After Pass unavailable.",
+                message = outcome.detail ?: "Офлайн - остановка после прохода недоступна.",
                 isOffline = true,
             )
 
             is BridgeCommandOutcome.BridgeError -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Stop After Pass",
+                actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Stop After Pass failed for slot $cleanSlot: ${outcome.reason}",
+                message = "Не удалось остановить слот $cleanSlot после прохода: ${outcome.reason}",
             )
         }
     }
@@ -181,9 +181,9 @@ class WorkerSteeringController(
         if (!isOnline) {
             return WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Offline - Force Kill is disabled while disconnected.",
+                message = "Офлайн - принудительное завершение недоступно без подключения.",
                 isOffline = true,
             )
         }
@@ -191,9 +191,9 @@ class WorkerSteeringController(
         if (proofError != null || proof == null) {
             return WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Force Kill blocked locally ($proofError). Complete both confirmation steps for slot $cleanSlot.",
+                message = "Принудительное завершение заблокировано локально ($proofError). Выполните оба шага подтверждения для слота $cleanSlot.",
             )
         }
 
@@ -205,22 +205,22 @@ class WorkerSteeringController(
         return when (val outcome = dispatcher.send(ForceKillGuard.VERB_FORCE_KILL, args, proof)) {
             is BridgeCommandOutcome.Done -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.SUCCESS,
-                message = "Force Kill sent for slot $cleanSlot.",
+                message = "Команда принудительного завершения отправлена для слота $cleanSlot.",
             )
 
             is BridgeCommandOutcome.MissingGrant -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "High-Risk grant required for '${outcome.verb}'. Enable High-Risk Control for this phone in PQShell External Control on the PC.",
+                message = "Для команды '${outcome.verb}' требуется разрешение высокого риска (High-Risk Control). Включите его для этого телефона в PQShell -> External Control на ПК.",
                 isGrantDenied = true,
             )
 
             is BridgeCommandOutcome.AuthRejected -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.ERROR,
                 message = outcome.reason,
                 isAuthRejected = true,
@@ -228,17 +228,17 @@ class WorkerSteeringController(
 
             is BridgeCommandOutcome.Offline -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Offline - Force Kill is disabled while disconnected.",
+                message = outcome.detail ?: "Офлайн - принудительное завершение недоступно без подключения.",
                 isOffline = true,
             )
 
             is BridgeCommandOutcome.BridgeError -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Force Kill",
+                actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Force Kill refused for slot $cleanSlot: ${outcome.reason}",
+                message = "Принудительное завершение отклонено для слота $cleanSlot: ${outcome.reason}",
             )
         }
     }

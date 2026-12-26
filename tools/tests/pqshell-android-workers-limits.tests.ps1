@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural and parity gate for PQ Control Android Live Workers monitor and
@@ -189,7 +189,7 @@ Run-Case '4. Subscriptions & Limits projector, Clear Limit parity, and negative 
     $screen = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\limits\ProviderLimitsScreen.kt') -Raw
 
     Assert-That ($catalog.Contains('"ticket release"') -and $limits.Contains('VERB_CLEAR_LIMIT = "ticket release"')) 'Clear Limit verb mismatch against RemoteCommandCatalog.cs'
-    foreach ($tok in @('"Ready"', '"Limit-Held"', '"Off"', 'Reset due now', 'Resets in ', 'canClearLimit', 'snapshotCache.save(')) {
+    foreach ($tok in @('"Готов"', '"На лимите"', '"Выкл."', 'Сброс прямо сейчас', 'Сброс через ', 'canClearLimit', 'snapshotCache.save(')) {
         Assert-That ($limits.Contains($tok)) "ProviderLimitsController missing: $tok"
     }
 

@@ -622,7 +622,7 @@ private fun RunnerCatalogCard(
                 }
                 if (!item.projectKey.isNullOrBlank()) {
                     RunnerPill(
-                        text = "Project: ${item.projectKey}",
+                        text = "Проект: ${item.projectKey}",
                         color = palette.info,
                         borderColor = palette.info,
                     )
@@ -971,7 +971,7 @@ private fun TypedParameterControl(
                         enabled = enabled,
                     )
                     Text(
-                        text = if (checked) "Enabled (true)" else "Disabled (false)",
+                        text = if (checked) "Включено (true)" else "Отключено (false)",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
                     )
@@ -985,7 +985,7 @@ private fun TypedParameterControl(
                     singleLine = true,
                     enabled = enabled,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    placeholder = { Text(schema.defaultValue.ifBlank { "Enter integer.." }) },
+                    placeholder = { Text(schema.defaultValue.ifBlank { "Введите целое число.." }) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -999,7 +999,7 @@ private fun TypedParameterControl(
                     onValueChange = onValueChange,
                     singleLine = true,
                     enabled = enabled,
-                    placeholder = { Text(schema.defaultValue.ifBlank { "Enter ${schema.label}.." }) },
+                    placeholder = { Text(schema.defaultValue.ifBlank { "Введите ${schema.label}.." }) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1047,13 +1047,13 @@ fun RunnerDoubleConfirmationDialog(
                                 R.string.runner_confirm_step1_body,
                                 step.actionLabel,
                                 step.targetId,
-                                step.projectKey.ifBlank { "portfolio" },
+                                step.projectKey.ifBlank { "портфолио" },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
                         )
                         Text(
-                            text = "Parameters: ${step.parameterSummary}",
+                            text = "Параметры: ${step.parameterSummary}",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )
@@ -1110,7 +1110,7 @@ fun RunnerDoubleConfirmationDialog(
                             color = palette.textPrimary,
                         )
                         Text(
-                            text = "Parameters: ${step.parameterSummary}",
+                            text = "Параметры: ${step.parameterSummary}",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )
@@ -1195,9 +1195,9 @@ fun ActiveRunMonitorPane(
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.textPrimary,
                     )
-                    val exitSuffix = activeRun.exitCode?.let { " | exit $it" }.orEmpty()
+                    val exitSuffix = activeRun.exitCode?.let { " | код $it" }.orEmpty()
                     Text(
-                        text = "${activeRun.itemId} | ${activeRun.projectKey.ifBlank { "portfolio" }}$exitSuffix",
+                        text = "${activeRun.itemId} | ${activeRun.projectKey.ifBlank { "портфолио" }}$exitSuffix",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted,
                     )

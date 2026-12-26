@@ -8,10 +8,10 @@ enum class TicketSteeringAction(
     val label: String,
     val verb: String,
 ) {
-    PIN("Pin", "ticket pin"),
-    HOLD("Hold", "ticket hold"),
-    RELEASE("Release", "ticket release"),
-    RUN_NOW("Run Now", "session launch"),
+    PIN("Закрепить", "ticket pin"),
+    HOLD("Удержать", "ticket hold"),
+    RELEASE("Снять удержание", "ticket release"),
+    RUN_NOW("Запустить сейчас", "session launch"),
 }
 
 data class TicketSteeringCommand(
@@ -98,7 +98,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.WARNING,
-                message = "Offline - cached queue is read-only. Reconnect to run ${action.label} on $cleanId.",
+                message = "Офлайн - кэшированная очередь открыта только для чтения. Подключитесь к сети, чтобы выполнить ${action.label} для $cleanId.",
                 isOffline = true,
             )
         }
@@ -126,10 +126,10 @@ class TicketSteeringController(
                 }
                 refreshProjectQueue(cleanProject)
                 val message = when (action) {
-                    TicketSteeringAction.PIN -> "Pinned ${command.targetLabel}."
-                    TicketSteeringAction.HOLD -> "Held ${command.targetLabel}."
-                    TicketSteeringAction.RELEASE -> "Released ${command.targetLabel}."
-                    TicketSteeringAction.RUN_NOW -> "Run Now requested for ${command.targetLabel}."
+                    TicketSteeringAction.PIN -> "Закреплён тикет ${command.targetLabel}."
+                    TicketSteeringAction.HOLD -> "Поставлен на удержание тикет ${command.targetLabel}."
+                    TicketSteeringAction.RELEASE -> "Снято удержание с тикета ${command.targetLabel}."
+                    TicketSteeringAction.RUN_NOW -> "Запрошен запуск сейчас для ${command.targetLabel}."
                 }
                 TicketSteeringFeedback(
                     projectKey = cleanProject,
@@ -145,7 +145,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.ERROR,
-                message = "Grant required for '${outcome.verb}'. Enable this permission in PQShell External Control on the PC.",
+                message = "Требуется разрешение для '${outcome.verb}'. Включите его в PQShell External Control на ПК.",
                 isGrantDenied = true,
             )
 
@@ -163,7 +163,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Offline - cached queue is read-only.",
+                message = outcome.detail ?: "Офлайн - кэшированная очередь открыта только для чтения.",
                 isOffline = true,
             )
 
@@ -172,7 +172,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.ERROR,
-                message = "${action.label} failed for ${command.targetLabel}: ${outcome.reason}",
+                message = "Не удалось выполнить ${action.label} для ${command.targetLabel}: ${outcome.reason}",
             )
         }
     }

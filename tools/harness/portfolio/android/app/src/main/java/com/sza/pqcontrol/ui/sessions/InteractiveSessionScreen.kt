@@ -548,9 +548,9 @@ private fun ToolCallPillCard(
         ToolCallStatus.FAILED -> palette.danger
     }
     val statusWord = when (item.status) {
-        ToolCallStatus.RUNNING -> "Running"
-        ToolCallStatus.COMPLETED -> "Done"
-        ToolCallStatus.FAILED -> "Failed"
+        ToolCallStatus.RUNNING -> "Выполняется"
+        ToolCallStatus.COMPLETED -> "Готово"
+        ToolCallStatus.FAILED -> "Ошибка"
     }
     val actionHint = if (isExpanded) {
         stringResource(R.string.sessions_tool_pill_collapse)

@@ -7,10 +7,10 @@ enum class VoiceEntrySource(
     val wireValue: String,
     val label: String,
 ) {
-    IN_APP("in_app", "In-App"),
-    WIDGET("widget", "Home Widget"),
-    SHORTCUT("shortcut", "App Shortcut"),
-    QUICK_SETTINGS_TILE("tile", "Quick Settings Tile");
+    IN_APP("in_app", "В приложении"),
+    WIDGET("widget", "Виджет"),
+    SHORTCUT("shortcut", "Ярлык"),
+    QUICK_SETTINGS_TILE("tile", "Плитка");
 
     companion object {
         fun fromWireValue(raw: String?): VoiceEntrySource {
@@ -274,7 +274,7 @@ data class VoiceDeliveryConfirmation(
 )
 
 object VoiceDeliveryConfirmationPresenter {
-    const val OFFLINE_HEADLINE = "Queued offline - will deliver automatically"
+    const val OFFLINE_HEADLINE = "В офлайн-очереди - доставится автоматически"
 
     fun formatQualifiedTicketRef(
         projectKey: String?,
@@ -312,16 +312,16 @@ object VoiceDeliveryConfirmationPresenter {
             val qualified = formatQualifiedTicketRef(projectKey, firstRawTicket)
             val (resolvedProject, resolvedTicket) = extractProjectAndTicket(projectKey, firstRawTicket)
             val headline = if (outcome.state == CaptureDeliveryState.RUNNING) {
-                "Filed as $qualified (Running)"
+                "Создан тикет $qualified (в работе)"
             } else {
-                "Filed as $qualified"
+                "Создан тикет $qualified"
             }
             return VoiceDeliveryConfirmation(
                 packetId = outcome.packetId,
                 state = outcome.state,
                 headline = headline,
-                detail = "Tap to open $qualified in PQ Control.",
-                actionLabel = "Open Ticket",
+                detail = "Нажмите, чтобы открыть $qualified в PQ Control.",
+                actionLabel = "Открыть тикет",
                 isOnlineSuccess = true,
                 tapTarget = VoiceDeliveryTapTarget.OpenTicket(
                     projectKey = resolvedProject,
@@ -336,9 +336,9 @@ object VoiceDeliveryConfirmationPresenter {
             return VoiceDeliveryConfirmation(
                 packetId = outcome.packetId,
                 state = outcome.state,
-                headline = "Sent to PQShell - awaiting ticket ID..",
-                detail = "Tap to track delivery status.",
-                actionLabel = "View Status",
+                headline = "Отправлено в PQShell - ожидание ID тикета..",
+                detail = "Нажмите, чтобы отследить статус доставки.",
+                actionLabel = "Статус",
                 isOnlineSuccess = true,
                 tapTarget = VoiceDeliveryTapTarget.OpenDeliveryStatusList(packetId = outcome.packetId),
                 createdAtEpochMs = createdAtEpochMs,
@@ -346,16 +346,16 @@ object VoiceDeliveryConfirmationPresenter {
         }
 
         val detail = if (outcome.exportedToDriveSpool) {
-            "Saved to Drive inbox spool. Tap to view delivery status."
+            "Сохранено в буфер Drive inbox. Нажмите, чтобы открыть статус доставки."
         } else {
-            "Saved safely on this device. Tap to view delivery status."
+            "Надёжно сохранено на устройстве. Нажмите, чтобы открыть статус доставки."
         }
         return VoiceDeliveryConfirmation(
             packetId = outcome.packetId,
             state = outcome.state,
             headline = OFFLINE_HEADLINE,
             detail = detail,
-            actionLabel = "Delivery Status",
+            actionLabel = "Статус доставки",
             isOnlineSuccess = false,
             tapTarget = VoiceDeliveryTapTarget.OpenDeliveryStatusList(packetId = outcome.packetId),
             createdAtEpochMs = createdAtEpochMs,

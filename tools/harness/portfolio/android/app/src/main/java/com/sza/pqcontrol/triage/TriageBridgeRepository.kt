@@ -102,13 +102,13 @@ class TriageBridgeRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    fallbackCachedDeck(cleanProject, platform, "Bridge returned an empty triage deck.")
+                    fallbackCachedDeck(cleanProject, platform, "Мост вернул пустой список разбора.")
                 } else {
                     val parsed = runCatching {
                         AtomicJsonFileSupport.json.decodeFromString(TriageDeckSnapshot.serializer(), raw)
                     }.getOrNull()
                     if (parsed == null) {
-                        fallbackCachedDeck(cleanProject, platform, "Could not parse triage deck response.")
+                        fallbackCachedDeck(cleanProject, platform, "Не удалось разобрать ответ со списком разбора.")
                     } else {
                         val normalized = TriageDeckNormalizer.normalize(
                             parsed.copy(
@@ -127,7 +127,7 @@ class TriageBridgeRepository(
             }
 
             is BridgeCommandOutcome.Offline ->
-                fallbackCachedDeck(cleanProject, platform, outcome.detail ?: "Bridge is offline.")
+                fallbackCachedDeck(cleanProject, platform, outcome.detail ?: "Мост не в сети.")
 
             is BridgeCommandOutcome.AuthRejected ->
                 fallbackCachedDeck(cleanProject, platform, outcome.reason)
@@ -148,7 +148,7 @@ class TriageBridgeRepository(
         val cleanProject = project.trim()
         val cleanId = id.trim()
         if (cleanProject.isEmpty() || cleanId.isEmpty()) {
-            return TriageFetchResult.Unavailable("Project and ticket ID are required.")
+            return TriageFetchResult.Unavailable("Укажите проект и идентификатор тикета.")
         }
         val args = buildMap {
             put("project", cleanProject)
@@ -159,13 +159,13 @@ class TriageBridgeRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    fallbackCachedSpec(cleanProject, cleanId, "Bridge returned an empty specification.")
+                    fallbackCachedSpec(cleanProject, cleanId, "Мост вернул пустую спецификацию.")
                 } else {
                     val parsed = runCatching {
                         AtomicJsonFileSupport.json.decodeFromString(TicketReaderDocument.serializer(), raw)
                     }.getOrNull()
                     if (parsed == null) {
-                        fallbackCachedSpec(cleanProject, cleanId, "Could not parse ticket reader response.")
+                        fallbackCachedSpec(cleanProject, cleanId, "Не удалось разобрать ответ со спецификацией.")
                     } else {
                         val doc = parsed.copy(
                             project = parsed.project.ifBlank { cleanProject },
@@ -179,7 +179,7 @@ class TriageBridgeRepository(
             }
 
             is BridgeCommandOutcome.Offline ->
-                fallbackCachedSpec(cleanProject, cleanId, outcome.detail ?: "Bridge is offline.")
+                fallbackCachedSpec(cleanProject, cleanId, outcome.detail ?: "Мост не в сети.")
 
             is BridgeCommandOutcome.AuthRejected ->
                 fallbackCachedSpec(cleanProject, cleanId, outcome.reason)
@@ -201,10 +201,10 @@ class TriageBridgeRepository(
         val cleanId = id.trim()
         val cleanName = name.trim()
         if (cleanProject.isEmpty() || cleanId.isEmpty()) {
-            return TriageFetchResult.Unavailable("Project and ticket ID are required.")
+            return TriageFetchResult.Unavailable("Укажите проект и идентификатор тикета.")
         }
         if (!TriageDecisionPolicy.isSafeSingleFileName(cleanName)) {
-            return TriageFetchResult.Unavailable("Invalid attachment file name.")
+            return TriageFetchResult.Unavailable("Недопустимое имя файла вложения.")
         }
 
         val buffer = ByteArrayOutputStream()
@@ -226,19 +226,19 @@ class TriageBridgeRepository(
                 is BridgeCommandOutcome.Done -> {
                     val raw = outcome.dataJson
                     if (raw.isNullOrBlank()) {
-                        return TriageFetchResult.Unavailable("Bridge returned an empty attachment chunk.")
+                        return TriageFetchResult.Unavailable("Мост вернул пустой фрагмент вложения.")
                     }
                     val chunk = runCatching {
                         AtomicJsonFileSupport.json.decodeFromString(TicketAttachmentChunk.serializer(), raw)
-                    }.getOrNull() ?: return TriageFetchResult.Unavailable("Could not parse attachment chunk.")
+                    }.getOrNull() ?: return TriageFetchResult.Unavailable("Не удалось разобрать фрагмент вложения.")
 
                     if (chunk.totalBytes > TriageDecisionPolicy.MAX_ATTACHMENT_FILE_BYTES) {
-                        return TriageFetchResult.Unavailable("Attachment exceeds maximum mobile size limit.")
+                        return TriageFetchResult.Unavailable("Вложение превышает максимальный размер для мобильного приложения.")
                     }
                     val decoded = runCatching { Base64Codec.decode(chunk.dataBase64) }
-                        .getOrElse { return TriageFetchResult.Unavailable("Attachment chunk contains invalid Base64 data.") }
+                        .getOrElse { return TriageFetchResult.Unavailable("Фрагмент вложения содержит некорректные данные Base64.") }
                     if (buffer.size() + decoded.size > TriageDecisionPolicy.MAX_ATTACHMENT_FILE_BYTES) {
-                        return TriageFetchResult.Unavailable("Attachment exceeded maximum mobile size limit.")
+                        return TriageFetchResult.Unavailable("Вложение превысило максимальный размер для мобильного приложения.")
                     }
 
                     buffer.write(decoded)
@@ -251,12 +251,12 @@ class TriageBridgeRepository(
                     offset += decoded.size.toLong()
                     if (!chunk.hasMore) break
                     if (decoded.isEmpty()) {
-                        return TriageFetchResult.Unavailable("Attachment transfer stalled before completion.")
+                        return TriageFetchResult.Unavailable("Передача вложения прервалась до завершения.")
                     }
                 }
 
                 is BridgeCommandOutcome.Offline ->
-                    return TriageFetchResult.Unavailable(outcome.detail ?: "Attachments require a live connection.")
+                    return TriageFetchResult.Unavailable(outcome.detail ?: "Для загрузки вложений требуется подключение к сети.")
 
                 is BridgeCommandOutcome.AuthRejected ->
                     return TriageFetchResult.Unavailable(outcome.reason)
@@ -272,7 +272,7 @@ class TriageBridgeRepository(
         val allBytes = buffer.toByteArray()
         val actualSha256 = AtomicJsonFileSupport.sha256Hex(allBytes)
         if (expectedSha256.isNotEmpty() && !actualSha256.equals(expectedSha256, ignoreCase = true)) {
-            return TriageFetchResult.Unavailable("Attachment checksum mismatch.")
+            return TriageFetchResult.Unavailable("Не совпала контрольная сумма вложения.")
         }
 
         return TriageFetchResult.Live(
@@ -295,11 +295,11 @@ class TriageBridgeRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    fallbackCachedReport(kind, "Bridge returned an empty report.")
+                    fallbackCachedReport(kind, "Мост вернул пустой отчёт.")
                 } else {
                     val doc = parseReportDocument(kind, raw, clockMs())
                     if (doc == null) {
-                        fallbackCachedReport(kind, "Could not parse ${kind.wireName} report.")
+                        fallbackCachedReport(kind, "Не удалось разобрать отчёт ${kind.wireName}.")
                     } else {
                         cacheStore.saveReport(doc)
                         TriageFetchResult.Live(doc)
@@ -308,7 +308,7 @@ class TriageBridgeRepository(
             }
 
             is BridgeCommandOutcome.Offline ->
-                fallbackCachedReport(kind, outcome.detail ?: "Bridge is offline.")
+                fallbackCachedReport(kind, outcome.detail ?: "Мост не в сети.")
 
             is BridgeCommandOutcome.AuthRejected ->
                 fallbackCachedReport(kind, outcome.reason)
@@ -559,7 +559,7 @@ class TriageBridgeRepository(
             }
 
             is BridgeCommandOutcome.Offline ->
-                DeviceTestDeliveryResult.DeferredOffline(outcome.detail ?: "Bridge offline.")
+                DeviceTestDeliveryResult.DeferredOffline(outcome.detail ?: "Мост не в сети.")
 
             is BridgeCommandOutcome.AuthRejected ->
                 DeviceTestDeliveryResult.Failed(outcome.reason)
@@ -671,11 +671,11 @@ class TriageBridgeRepository(
         is BridgeCommandOutcome.Done -> {
             val raw = outcome.dataJson
             if (raw.isNullOrBlank()) {
-                TriageDecisionResult.Failed("Bridge returned an empty decision response.")
+                TriageDecisionResult.Failed("Мост вернул пустой ответ по решению.")
             } else {
                 runCatching { decode(raw) }
                     .map { TriageDecisionResult.Applied(it) }
-                    .getOrElse { TriageDecisionResult.Failed("Could not parse decision response: ${it.message}") }
+                    .getOrElse { TriageDecisionResult.Failed("Не удалось разобрать ответ по решению: ${it.message}") }
             }
         }
 
@@ -684,7 +684,7 @@ class TriageBridgeRepository(
             if (policyRefusal is TriagePolicyVerdict.RefusedOffline) {
                 TriageDecisionResult.RefusedOffline(action, policyRefusal.reason)
             } else {
-                TriageDecisionResult.Failed(outcome.detail ?: "Bridge is offline.")
+                TriageDecisionResult.Failed(outcome.detail ?: "Мост не в сети.")
             }
         }
 

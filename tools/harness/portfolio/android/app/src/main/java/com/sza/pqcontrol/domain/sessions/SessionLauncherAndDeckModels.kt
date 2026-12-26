@@ -15,33 +15,33 @@ enum class SessionWorkflowPreset(
 ) {
     SPEC_TO_AUDIT(
         wireName = "spec-to-audit",
-        displayName = "Spec to Audit",
-        description = "Full lifecycle from spec through self-audit",
+        displayName = "Спека до аудита",
+        description = "Полный цикл от спецификации до самоаудита",
     ),
     IMPLEMENT(
         wireName = "implement",
-        displayName = "Implement",
-        description = "Implement planned steps and run fast checks",
+        displayName = "Реализация",
+        description = "Выполнить запланированные шаги и быстрые проверки",
     ),
     FIX_BUG(
         wireName = "fix-bug",
-        displayName = "Fix Bug",
-        description = "Investigate and fix a focused bug",
+        displayName = "Исправить баг",
+        description = "Разобраться и исправить точечную ошибку",
     ),
     AUDIT(
         wireName = "audit",
-        displayName = "Audit Only",
-        description = "Run static adversarial audit against acceptance criteria",
+        displayName = "Только аудит",
+        description = "Выполнить статический аудит по критериям приёмки",
     ),
     PRIVATE_CHAT(
         wireName = "private-chat",
-        displayName = "Private Project Chat",
-        description = "Open an interactive project session with no fixed workflow",
+        displayName = "Чат по проекту",
+        description = "Открыть интерактивную сессию проекта без жёсткого сценария",
     ),
     CUSTOM(
         wireName = "custom",
-        displayName = "Custom Prompt",
-        description = "Send a custom typed or dictated instruction",
+        displayName = "Свой запрос",
+        description = "Отправить произвольную текстовую или надиктованную инструкцию",
     );
 
     companion object {
@@ -86,17 +86,17 @@ data class SessionLauncherDraft(
         val baseError = toLaunchRequest().validate()
         if (baseError != null) return baseError
         if (isCustomPromptRequired && customPrompt.trim().isEmpty()) {
-            return "Enter a custom prompt or pick a workflow preset."
+            return "Введите свой запрос или выберите сценарий."
         }
         return null
     }
 }
 
 enum class LiveSessionsFilter(val label: String) {
-    ALL("All Active"),
-    WAITING_ONLY("Waiting for Input"),
-    CURRENT_PROJECT("Current Project"),
-    INCLUDE_FINISHED("Include Finished"),
+    ALL("Все активные"),
+    WAITING_ONLY("Ждут ответа"),
+    CURRENT_PROJECT("Текущий проект"),
+    INCLUDE_FINISHED("С завершёнными"),
 }
 
 data class LiveSessionRowModel(
@@ -121,21 +121,21 @@ object LiveDesktopSessionsProjector {
     }
 
     fun formatElapsed(sinceEpochMs: Long?, nowEpochMs: Long): String {
-        if (sinceEpochMs == null || sinceEpochMs <= 0L) return "live"
+        if (sinceEpochMs == null || sinceEpochMs <= 0L) return "активна"
         val deltaSec = ((nowEpochMs - sinceEpochMs) / 1_000L).coerceAtLeast(0L)
         return when {
-            deltaSec < 10L -> "just now"
-            deltaSec < 60L -> "${deltaSec}s"
-            deltaSec < 3_600L -> "${deltaSec / 60L}m"
+            deltaSec < 10L -> "только что"
+            deltaSec < 60L -> "${deltaSec} с"
+            deltaSec < 3_600L -> "${deltaSec / 60L} мин"
             deltaSec < 86_400L -> {
                 val hours = deltaSec / 3_600L
                 val minutes = (deltaSec % 3_600L) / 60L
-                "${hours}h ${minutes}m"
+                "${hours} ч ${minutes} мин"
             }
             else -> {
                 val days = deltaSec / 86_400L
                 val hours = (deltaSec % 86_400L) / 3_600L
-                "${days}d ${hours}h"
+                "${days} д ${hours} ч"
             }
         }
     }
@@ -182,7 +182,9 @@ object LiveDesktopSessionsProjector {
                         session.projectKey.lowercase(Locale.US).contains(normSearch) ||
                         session.ticketId.lowercase(Locale.US).contains(normSearch) ||
                         runtimeText.lowercase(Locale.US).contains(normSearch) ||
+                        session.runtimeLabel.lowercase(Locale.US).contains(normSearch) ||
                         presetText.lowercase(Locale.US).contains(normSearch) ||
+                        session.workflowPreset.lowercase(Locale.US).contains(normSearch) ||
                         session.sessionId.lowercase(Locale.US).contains(normSearch)
                 }
             }
@@ -190,21 +192,21 @@ object LiveDesktopSessionsProjector {
             .map { session ->
                 val waiting = isWaitingForInput(session)
                 val runtimeText = session.runtime?.displayName
-                    ?: session.runtimeLabel.trim().ifEmpty { "Agent" }
+                    ?: session.runtimeLabel.trim().ifEmpty { "Агент" }
                 val presetText = SessionWorkflowPreset.displayLabel(session.workflowPreset)
                 val elapsed = formatElapsed(parseUtcEpochMs(session.updatedAtUtc), nowEpochMs)
                 val statusText = when {
-                    waiting -> "Waiting for input"
-                    session.state == DesktopSessionState.STARTING -> "Starting"
-                    session.state == DesktopSessionState.RUNNING -> "Running"
-                    session.state == DesktopSessionState.STOPPING -> "Stopping"
-                    session.state == DesktopSessionState.EXITED -> "Exited"
-                    session.state == DesktopSessionState.FAILED -> "Failed"
-                    session.state == DesktopSessionState.TERMINATED -> "Terminated"
-                    else -> "Live"
+                    waiting -> "Ожидает ввода"
+                    session.state == DesktopSessionState.STARTING -> "Запуск"
+                    session.state == DesktopSessionState.RUNNING -> "В работе"
+                    session.state == DesktopSessionState.STOPPING -> "Остановка"
+                    session.state == DesktopSessionState.EXITED -> "Завершена"
+                    session.state == DesktopSessionState.FAILED -> "Ошибка"
+                    session.state == DesktopSessionState.TERMINATED -> "Прервана"
+                    else -> "Активна"
                 }
                 val accessibleCue = if (waiting) {
-                    "Waiting for input - tap to attach and reply"
+                    "Ожидает ввода - нажмите, чтобы подключиться и ответить"
                 } else {
                     "$statusText - ${session.displayTitle}"
                 }
@@ -257,10 +259,10 @@ sealed interface SessionAccessGate {
 
 object SessionAccessGateResolver {
     val HIGH_RISK_PC_GUIDANCE_STEPS: List<String> = listOf(
-        "1. Open PQShell on your PC.",
-        "2. Open External Control -> Device Grants.",
-        "3. Select this paired Android device.",
-        "4. Enable High-Risk Control explicitly (this phone never self-widens permissions).",
+        "1. Откройте PQShell на ПК.",
+        "2. Перейдите в External Control -> Device Grants.",
+        "3. Выберите это связанное Android-устройство.",
+        "4. Явно включите High-Risk Control (телефон никогда не расширяет права сам).",
     )
 
     fun resolve(
@@ -270,23 +272,23 @@ object SessionAccessGateResolver {
     ): SessionAccessGate = when (connectionState) {
         is ConnectionState.Offline -> SessionAccessGate.Offline(
             reason = connectionState.detail?.takeIf { it.isNotBlank() }
-                ?: "PC bridge is offline. Active desktop sessions keep running on your PC.",
+                ?: "Мост ПК не в сети. Активные сессии продолжают работать на ПК.",
             desktopSessionsPreserved = true,
         )
 
         is ConnectionState.Connecting -> SessionAccessGate.Offline(
-            reason = "Connecting to PQShell bridge.. Active desktop sessions keep running on your PC.",
+            reason = "Подключение к мосту PQShell.. Активные сессии продолжают работать на ПК.",
             desktopSessionsPreserved = true,
         )
 
         ConnectionState.Unpaired -> SessionAccessGate.Offline(
-            reason = "Pair PQShell over direct TLS in Settings before launching or attaching to remote sessions.",
+            reason = "Свяжите PQShell по прямому TLS в Настройках перед запуском или подключением к удалённым сессиям.",
             desktopSessionsPreserved = true,
         )
 
         is ConnectionState.AuthRejected -> SessionAccessGate.AuthRejected(
             reason = connectionState.reason.ifBlank {
-                "Device authentication was rejected by PQShell. Re-pair from External Control on your PC."
+                "PQShell отклонил аутентификацию устройства. Повторите привязку в External Control на ПК."
             },
         )
 
@@ -298,7 +300,7 @@ object SessionAccessGateResolver {
                     httpEquivalentCode = 403,
                     requiredTier = RequiredGrantTier.HIGH_RISK,
                     requiresPcGrant = true,
-                    userGuidance = "High-Risk Control grant is required in PQShell External Control on your PC.",
+                    userGuidance = "В PQShell External Control на ПК требуется разрешение High-Risk Control.",
                     canSelfWiden = false,
                 )
                 SessionAccessGate.MissingHighRiskGrant(

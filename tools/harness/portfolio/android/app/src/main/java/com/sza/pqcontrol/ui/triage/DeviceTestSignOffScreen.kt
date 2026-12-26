@@ -376,7 +376,11 @@ private fun DeviceTestQueuedBadge(item: QueuedDeviceTestDecision) {
         DeviceTestQueueState.FAILED -> stringResource(R.string.device_test_badge_retry)
         DeviceTestQueueState.SENT -> stringResource(R.string.device_test_badge_sent)
     }
-    val decisionWord = if (item.decision == DeviceTestDecisionKind.PASS) "Pass" else "Fail"
+    val decisionWord = if (item.decision == DeviceTestDecisionKind.PASS) {
+        stringResource(R.string.device_test_action_pass)
+    } else {
+        stringResource(R.string.device_test_action_fail)
+    }
     val borderColor = if (item.state == DeviceTestQueueState.FAILED) palette.danger else palette.warning
     Surface(
         color = palette.surfaceSunken,
@@ -636,7 +640,7 @@ private fun ScreenshotThumbnailPreviewCard(
                     color = palette.textPrimary,
                 )
                 Text(
-                    text = "$sizeKb KB - ${draft.mimeType}",
+                    text = "$sizeKb КБ - ${draft.mimeType}",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
                 )

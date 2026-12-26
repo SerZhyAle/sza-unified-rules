@@ -108,6 +108,7 @@ Public Class FormDetachedPanel
     Private _searchFilter As String = ""
     Private _sortColumn As String = ""
     Private _sortDirection As SortOrder = SortOrder.None
+    Private _lastRenderSig As String = ""
 
     Public ReadOnly Property Surface As DetachedPanelSurface
         Get
@@ -683,7 +684,10 @@ Public Class FormDetachedPanel
     Private Sub UpdateWindowTitle()
         Dim baseTitle = GetSurfaceTitle(_surface)
         Dim linkSuffix = If(_isLinked, " [Linked]", "")
-        Me.Text = If(_projectFilter.Length > 0, $"{baseTitle} ({_projectFilter}){linkSuffix} - PQShell", $"{baseTitle}{linkSuffix} - PQShell")
+        Dim nextTitle = If(_projectFilter.Length > 0, $"{baseTitle} ({_projectFilter}){linkSuffix} - PQShell", $"{baseTitle}{linkSuffix} - PQShell")
+        If Not String.Equals(Me.Text, nextTitle, StringComparison.Ordinal) Then
+            Me.Text = nextTitle
+        End If
     End Sub
 
     Private Sub OnLinkToggleClick(sender As Object, e As EventArgs)
@@ -794,114 +798,123 @@ Public Class FormDetachedPanel
         Next
     End Sub
 
+    Private Shared Function BuildDetachedRenderSignature(filtered As List(Of DetachedRowEntry), columns As DataGridViewColumnCollection, isDarkNow As Boolean, sortColumn As String, sortDirection As SortOrder, projectFilter As String, searchFilter As String, countText As String) As String
+        Dim sb As New StringBuilder()
+        sb.Append(If(isDarkNow, "D", "L")).Append("|"c).Append(sortColumn).Append(":"c).Append(CInt(sortDirection)).Append("|"c).Append(projectFilter).Append("|"c).Append(searchFilter).Append("|"c).Append(countText).Append("|"c)
+        For Each entry In filtered
+            sb.Append(entry.RowKey).Append(":"c).Append(entry.SecondaryKey).Append(":"c).Append(If(entry.RowBold, "B", "")).Append(":"c).Append(If(entry.RowForeColor.HasValue, entry.RowForeColor.Value.ToArgb().ToString(CultureInfo.InvariantCulture), "")).Append("|"c)
+            For i = 0 To columns.Count - 1
+                Dim colName = columns(i).Name
+                Dim val As Object = Nothing
+                If entry.Cells.TryGetValue(colName, val) AndAlso val IsNot Nothing Then sb.Append(Convert.ToString(val, CultureInfo.InvariantCulture))
+                Dim cVal As Color
+                If entry.CellForeColors.TryGetValue(colName, cVal) Then sb.Append("#f").Append(cVal.ToArgb().ToString(CultureInfo.InvariantCulture))
+                If entry.CellBackColors.TryGetValue(colName, cVal) Then sb.Append("#b").Append(cVal.ToArgb().ToString(CultureInfo.InvariantCulture))
+                If entry.CellBoldColumns.Contains(colName) Then sb.Append("#B")
+                sb.Append(","c)
+            Next
+            sb.Append(";"c)
+        Next
+        Return sb.ToString()
+    End Function
+
     Private Sub RenderSnapshot(snapshot As DashboardLiveSnapshot)
         If IsDisposed OrElse _isRendering Then Return
         _isRendering = True
         Try
-            Dim p = ThemeService.Palette
-            Dim isDarkNow = ThemeService.IsDark
-            Dim state = SaveGridState()
-
+            Dim p = ThemeService.Palette, isDarkNow = ThemeService.IsDark
             Dim allEntries = BuildEntries(snapshot, p, isDarkNow)
-            Dim totalCount = allEntries.Count
-
             Dim filtered = allEntries.Where(Function(entry) MatchesFilters(entry)).ToList()
             If _sortColumn.Length > 0 AndAlso _sortDirection <> SortOrder.None AndAlso dgvPanel.Columns.Contains(_sortColumn) Then
                 filtered.Sort(Function(a, b) CompareEntries(a, b, _sortColumn, _sortDirection))
             End If
-
-            dgvPanel.Rows.Clear()
-            For Each entry In filtered
-                Dim values = New Object(dgvPanel.Columns.Count - 1) {}
-                For i = 0 To dgvPanel.Columns.Count - 1
-                    Dim colName = dgvPanel.Columns(i).Name
-                    Dim val As Object = Nothing
-                    If entry.Cells.TryGetValue(colName, val) Then
-                        values(i) = val
-                    Else
-                        values(i) = ""
+            Dim countText = If(filtered.Count = allEntries.Count, $"{filtered.Count} row(s)", $"{filtered.Count} of {allEntries.Count} row(s)")
+            Dim renderSig = BuildDetachedRenderSignature(filtered, dgvPanel.Columns, isDarkNow, _sortColumn, _sortDirection, _projectFilter, _searchFilter, countText)
+            If String.Equals(renderSig, _lastRenderSig, StringComparison.Ordinal) AndAlso dgvPanel.Rows.Count = filtered.Count Then
+                ApplyDynamicColumnVisibility(snapshot) : Return
+            End If
+            _lastRenderSig = renderSig
+            Dim sameKeys = (dgvPanel.Rows.Count = filtered.Count)
+            If sameKeys Then
+                For i = 0 To filtered.Count - 1
+                    Dim existing = TryCast(dgvPanel.Rows(i).Tag, DetachedRowEntry)
+                    If existing Is Nothing OrElse Not String.Equals(existing.RowKey, filtered(i).RowKey, StringComparison.Ordinal) OrElse Not String.Equals(existing.SecondaryKey, filtered(i).SecondaryKey, StringComparison.Ordinal) Then
+                        sameKeys = False : Exit For
                     End If
                 Next
-
-                Dim idx = dgvPanel.Rows.Add(values)
-                Dim row = dgvPanel.Rows(idx)
-                row.Tag = entry
-
-                If entry.RowForeColor.HasValue Then
-                    row.DefaultCellStyle.ForeColor = entry.RowForeColor.Value
-                End If
-                If entry.RowBold AndAlso _boldFont IsNot Nothing Then
-                    row.DefaultCellStyle.Font = _boldFont
-                End If
-
-                For Each kv In entry.CellTips
-                    If dgvPanel.Columns.Contains(kv.Key) Then
-                        row.Cells(kv.Key).ToolTipText = kv.Value
-                    End If
+            End If
+            If sameKeys Then
+                For i = 0 To filtered.Count - 1
+                    Dim row = dgvPanel.Rows(i) : row.Tag = filtered(i) : ApplyEntryToRow(row, filtered(i))
                 Next
-                For Each kv In entry.CellForeColors
-                    If dgvPanel.Columns.Contains(kv.Key) Then
-                        row.Cells(kv.Key).Style.ForeColor = kv.Value
-                    End If
-                Next
-                For Each kv In entry.CellBackColors
-                    If dgvPanel.Columns.Contains(kv.Key) Then
-                        row.Cells(kv.Key).Style.BackColor = kv.Value
-                    End If
-                Next
-                For Each kv In entry.CellSelBackColors
-                    If dgvPanel.Columns.Contains(kv.Key) Then
-                        row.Cells(kv.Key).Style.SelectionBackColor = kv.Value
-                    End If
-                Next
-                For Each kv In entry.CellSelForeColors
-                    If dgvPanel.Columns.Contains(kv.Key) Then
-                        row.Cells(kv.Key).Style.SelectionForeColor = kv.Value
-                    End If
-                Next
-                If _boldFont IsNot Nothing Then
-                    For Each colName In entry.CellBoldColumns
-                        If dgvPanel.Columns.Contains(colName) Then
-                            row.Cells(colName).Style.Font = _boldFont
-                        End If
+            Else
+                Dim state = SaveGridState()
+                ThemeService.BeginControlUpdate(dgvPanel) : dgvPanel.SuspendLayout()
+                Try
+                    dgvPanel.Rows.Clear()
+                    For Each entry In filtered
+                        Dim values = New Object(dgvPanel.Columns.Count - 1) {}
+                        For i = 0 To dgvPanel.Columns.Count - 1
+                            Dim val As Object = Nothing
+                            values(i) = If(entry.Cells.TryGetValue(dgvPanel.Columns(i).Name, val) AndAlso val IsNot Nothing, val, "")
+                        Next
+                        Dim row = dgvPanel.Rows(dgvPanel.Rows.Add(values)) : row.Tag = entry
+                        ApplyEntryToRow(row, entry, valuesAlreadySet:=True)
                     Next
-                End If
-            Next
-
-            ApplyDynamicColumnVisibility(snapshot)
-            UpdateSortGlyphs()
-            RestoreGridState(state)
-
-            Dim countText = If(filtered.Count = totalCount,
-                $"{filtered.Count} row(s)",
-                $"{filtered.Count} of {totalCount} row(s)")
-            lblSubSummary.Text = $"{countText} | live {snapshot.CapturedAt:HH:mm:ss}"
-            lblSubSummary.ForeColor = p.TextMuted
+                    RestoreGridState(state)
+                Finally
+                    dgvPanel.ResumeLayout() : ThemeService.EndControlUpdate(dgvPanel)
+                End Try
+            End If
+            ApplyDynamicColumnVisibility(snapshot) : UpdateSortGlyphs()
+            Dim summaryText = $"{countText} | live {snapshot.CapturedAt:HH:mm:ss}"
+            If Not String.Equals(lblSubSummary.Text, summaryText, StringComparison.Ordinal) Then lblSubSummary.Text = summaryText
+            If lblSubSummary.ForeColor <> p.TextMuted Then lblSubSummary.ForeColor = p.TextMuted
             UpdateWindowTitle()
         Finally
             _isRendering = False
         End Try
     End Sub
 
+    Private Sub ApplyEntryToRow(row As DataGridViewRow, entry As DetachedRowEntry, Optional valuesAlreadySet As Boolean = False)
+        Dim desiredRowFore = If(entry.RowForeColor.HasValue, entry.RowForeColor.Value, Color.Empty)
+        Dim desiredRowFont = If(entry.RowBold AndAlso _boldFont IsNot Nothing, _boldFont, Nothing)
+        If row.DefaultCellStyle.ForeColor <> desiredRowFore Then row.DefaultCellStyle.ForeColor = desiredRowFore
+        If row.DefaultCellStyle.Font IsNot desiredRowFont Then row.DefaultCellStyle.Font = desiredRowFont
+        For i = 0 To dgvPanel.Columns.Count - 1
+            Dim colName = dgvPanel.Columns(i).Name, cell = row.Cells(i)
+            If Not valuesAlreadySet Then
+                Dim val As Object = Nothing
+                If Not entry.Cells.TryGetValue(colName, val) OrElse val Is Nothing Then val = ""
+                If Not Object.Equals(cell.Value, val) Then cell.Value = val
+            End If
+            Dim tip As String = "" : entry.CellTips.TryGetValue(colName, tip)
+            If Not String.Equals(cell.ToolTipText, If(tip, ""), StringComparison.Ordinal) Then cell.ToolTipText = If(tip, "")
+            Dim fc As Color = Color.Empty, bc As Color = Color.Empty, sbc As Color = Color.Empty, sfc As Color = Color.Empty
+            entry.CellForeColors.TryGetValue(colName, fc) : entry.CellBackColors.TryGetValue(colName, bc)
+            entry.CellSelBackColors.TryGetValue(colName, sbc) : entry.CellSelForeColors.TryGetValue(colName, sfc)
+            If cell.Style.ForeColor <> fc Then cell.Style.ForeColor = fc
+            If cell.Style.BackColor <> bc Then cell.Style.BackColor = bc
+            If cell.Style.SelectionBackColor <> sbc Then cell.Style.SelectionBackColor = sbc
+            If cell.Style.SelectionForeColor <> sfc Then cell.Style.SelectionForeColor = sfc
+            Dim cellFont = If(_boldFont IsNot Nothing AndAlso entry.CellBoldColumns.Contains(colName), _boldFont, Nothing)
+            If cell.Style.Font IsNot cellFont Then cell.Style.Font = cellFont
+        Next
+    End Sub
+
     Private Sub ApplyDynamicColumnVisibility(snapshot As DashboardLiveSnapshot)
         If _surface = DetachedPanelSurface.Workers AndAlso dgvPanel.Columns.Contains("colWorkerAlive") Then
             Dim anyDead = snapshot.Workers IsNot Nothing AndAlso snapshot.Workers.Any(Function(w) Not w.Alive)
-            dgvPanel.Columns("colWorkerAlive").Visible = anyDead
+            If dgvPanel.Columns("colWorkerAlive").Visible <> anyDead Then dgvPanel.Columns("colWorkerAlive").Visible = anyDead
         ElseIf _surface = DetachedPanelSurface.Passes AndAlso dgvPanel.Columns.Contains("colExit") Then
             Dim anyBadExit = snapshot.Passes IsNot Nothing AndAlso snapshot.Passes.Any(Function(pass) pass.ExitCode <> 0)
-            dgvPanel.Columns("colExit").Visible = anyBadExit
+            If dgvPanel.Columns("colExit").Visible <> anyBadExit Then dgvPanel.Columns("colExit").Visible = anyBadExit
         End If
     End Sub
 
     Private Function MatchesFilters(entry As DetachedRowEntry) As Boolean
-        If _projectFilter.Length > 0 AndAlso Not String.Equals(entry.RepoKey, _projectFilter, StringComparison.OrdinalIgnoreCase) Then
-            Return False
-        End If
-        If _searchFilter.Length > 0 Then
-            If entry.SearchText.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) < 0 Then
-                Return False
-            End If
-        End If
+        If _projectFilter.Length > 0 AndAlso Not String.Equals(entry.RepoKey, _projectFilter, StringComparison.OrdinalIgnoreCase) Then Return False
+        If _searchFilter.Length > 0 AndAlso entry.SearchText.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) < 0 Then Return False
         Return True
     End Function
 

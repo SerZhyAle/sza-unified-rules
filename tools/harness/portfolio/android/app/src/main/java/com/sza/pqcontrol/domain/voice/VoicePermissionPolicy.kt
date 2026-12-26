@@ -29,9 +29,9 @@ sealed interface VoicePermissionDecision {
  */
 object VoicePermissionPolicy {
     const val REASON_NO_MICROPHONE =
-        "No microphone detected on this device. You can still type tasks and attach screenshots or files."
+        "Микрофон на этом устройстве не обнаружен. Вы всё равно можете вводить задачи текстом и прикреплять скриншоты или файлы."
     const val REASON_PERMISSION_DENIED_SETTINGS =
-        "Microphone access is turned off. Open App Settings to allow Microphone, or continue with typed tasks and attachments."
+        "Доступ к микрофону отключён. Откройте настройки приложения, чтобы разрешить микрофон, или продолжайте вводить задачи текстом и с вложениями."
 
     fun evaluate(
         trigger: VoicePermissionTrigger,

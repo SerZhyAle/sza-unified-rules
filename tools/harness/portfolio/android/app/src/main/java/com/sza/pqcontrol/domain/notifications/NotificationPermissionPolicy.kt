@@ -35,10 +35,10 @@ object NotificationPermissionPolicy {
     }
 
     fun deniedGuidance(permanentlyDenied: Boolean): String = if (permanentlyDenied) {
-        "Notifications are blocked in Android settings. Open Notification Settings to allow alerts. " +
-            "Core dashboard, queues, and task capture continue working normally."
+        "Уведомления заблокированы в настройках Android. Откройте Настройки уведомлений, чтобы разрешить оповещения. " +
+            "Главная панель, очереди и добавление задач продолжают работать как обычно."
     } else {
-        "Notification permission was declined. You can enable alerts anytime in Settings. " +
-            "Core dashboard, queues, and task capture continue working normally."
+        "Разрешение на уведомления отклонено. Включить оповещения можно в любой момент в Настройках. " +
+            "Главная панель, очереди и добавление задач продолжают работать как обычно."
     }
 }

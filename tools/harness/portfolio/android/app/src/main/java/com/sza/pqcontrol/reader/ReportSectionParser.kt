@@ -128,7 +128,7 @@ object ReportSectionParser {
         MobileReportKind.DAILY_WATCH -> {
             val payload = document.dailyWatch
             if (payload == null) {
-                ParsedMobileReport.Empty(document.kind, "Daily Watch report payload is unavailable.")
+                ParsedMobileReport.Empty(document.kind, "Данные отчёта Ежедневного обзора недоступны.")
             } else {
                 ParsedMobileReport.DailyWatch(parseDailyWatch(payload))
             }
@@ -137,7 +137,7 @@ object ReportSectionParser {
         MobileReportKind.NIGHTLY -> {
             val payload = document.nightly
             if (payload == null) {
-                ParsedMobileReport.Empty(document.kind, "Nightly report payload is unavailable.")
+                ParsedMobileReport.Empty(document.kind, "Данные отчёта ночных прогонов недоступны.")
             } else {
                 ParsedMobileReport.Nightly(parseNightly(payload))
             }
@@ -146,7 +146,7 @@ object ReportSectionParser {
         MobileReportKind.RELEASES -> {
             val payload = document.releases
             if (payload == null) {
-                ParsedMobileReport.Empty(document.kind, "Releases report payload is unavailable.")
+                ParsedMobileReport.Empty(document.kind, "Данные отчёта релизов недоступны.")
             } else {
                 ParsedMobileReport.Releases(parseReleases(payload))
             }
@@ -164,14 +164,14 @@ object ReportSectionParser {
         }
         val freshnessHeadline = when {
             freshness.summaryLine.isNotBlank() -> freshness.summaryLine.trim()
-            freshness.isMissingRecord || !freshness.hasRunRecord -> "No Daily Watch run record found."
+            freshness.isMissingRecord || !freshness.hasRunRecord -> "Запись о запуске Ежедневного обзора не найдена."
             freshness.isOverdue -> {
                 val hours = freshness.wholeHoursSinceFinished
-                if (hours != null) "Daily Watch is overdue (${hours}h ago)." else "Daily Watch is overdue."
+                if (hours != null) "Ежедневный обзор просрочен (${hours} ч назад)." else "Ежедневный обзор просрочен."
             }
 
-            freshness.wholeHoursSinceFinished != null -> "Last run ${freshness.wholeHoursSinceFinished}h ago."
-            else -> "Daily Watch state synced."
+            freshness.wholeHoursSinceFinished != null -> "Последний запуск ${freshness.wholeHoursSinceFinished} ч назад."
+            else -> "Состояние Ежедневного обзора синхронизировано."
         }
 
         val sections = payload.categories
@@ -183,11 +183,11 @@ object ReportSectionParser {
                             dedupKey = alert.dedupKey,
                             repo = alert.repo,
                             productChannel = alert.productChannel,
-                            title = alert.title.ifBlank { alert.dedupKey.ifBlank { "Alert" } },
+                            title = alert.title.ifBlank { alert.dedupKey.ifBlank { "Оповещение" } },
                             detail = alert.detail,
                             severityLabel = severityLabel(alert.severity),
                             tone = tone,
-                            ageLabel = alert.ageDays?.let { if (it <= 0) "Today" else "${it}d" },
+                            ageLabel = alert.ageDays?.let { if (it <= 0) "Сегодня" else "${it} д" },
                             isNewToday = alert.isNewToday,
                             sourceFeed = alert.sourceFeed,
                             linkedTickets = alert.linkedTickets,
@@ -201,7 +201,7 @@ object ReportSectionParser {
                     )
                 val highestTone = sortedAlerts.maxByOrNull { toneRank(it.tone) }?.tone ?: ReportBadgeTone.NEUTRAL
                 DailyWatchCategorySection(
-                    category = category.category.ifBlank { "General" },
+                    category = category.category.ifBlank { "Общее" },
                     count = if (category.count > 0) category.count else sortedAlerts.size,
                     highestTone = highestTone,
                     alerts = sortedAlerts,
@@ -214,12 +214,12 @@ object ReportSectionParser {
             )
 
         val summaryChips = listOf(
-            ReportSummaryChip("Total", payload.counts.totalAlerts, ReportBadgeTone.INFO),
-            ReportSummaryChip("Critical", payload.counts.critical, if (payload.counts.critical > 0) ReportBadgeTone.DANGER else ReportBadgeTone.NEUTRAL),
-            ReportSummaryChip("Warning", payload.counts.warning, if (payload.counts.warning > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
-            ReportSummaryChip("Info", payload.counts.info, ReportBadgeTone.INFO),
+            ReportSummaryChip("Всего", payload.counts.totalAlerts, ReportBadgeTone.INFO),
+            ReportSummaryChip("Критичных", payload.counts.critical, if (payload.counts.critical > 0) ReportBadgeTone.DANGER else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Предупр.", payload.counts.warning, if (payload.counts.warning > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Инфо", payload.counts.info, ReportBadgeTone.INFO),
             ReportSummaryChip(
-                "Unreadable",
+                "Нечитаемых",
                 maxOf(payload.counts.unreadableSources, payload.unreadableSources.size),
                 if (payload.counts.unreadableSources > 0 || payload.unreadableSources.isNotEmpty()) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL,
             ),
@@ -252,16 +252,20 @@ object ReportSectionParser {
                     else -> ReportBadgeTone.NEUTRAL
                 }
                 val stateLabel = when {
+                    stateNorm == "red" || stateNorm == "fail" || stateNorm == "failed" -> "КРАСНЫЙ"
+                    stateNorm == "stale" -> "УСТАРЕЛ"
+                    stateNorm == "running" -> "ИДЁТ"
+                    stateNorm == "green" || stateNorm == "ok" || stateNorm == "pass" -> "ЗЕЛЁНЫЙ"
                     row.state.isNotBlank() -> row.state.uppercase(Locale.US)
-                    isRed -> "RED"
-                    row.isStale -> "STALE"
-                    else -> "UNKNOWN"
+                    isRed -> "КРАСНЫЙ"
+                    row.isStale -> "УСТАРЕЛ"
+                    else -> "НЕИЗВ."
                 }
                 val streakLabel = row.redStreakHours?.takeIf { it > 0.0 }?.let { hours ->
                     if (hours >= 24.0) {
-                        String.format(Locale.US, "%.1fd", hours / 24.0)
+                        String.format(Locale.US, "%.1f д", hours / 24.0)
                     } else {
-                        String.format(Locale.US, "%.1fh", hours)
+                        String.format(Locale.US, "%.1f ч", hours)
                     }
                 }
                 NightlyFailureView(
@@ -286,11 +290,11 @@ object ReportSectionParser {
             )
 
         val columns = listOf(
-            ReportTableColumn("Repo", minWidthDp = 120),
-            ReportTableColumn("State", minWidthDp = 88),
-            ReportTableColumn("Streak", minWidthDp = 76),
-            ReportTableColumn("Failures", minWidthDp = 84),
-            ReportTableColumn("Summary", minWidthDp = 220),
+            ReportTableColumn("Проект", minWidthDp = 120),
+            ReportTableColumn("Статус", minWidthDp = 88),
+            ReportTableColumn("Серия", minWidthDp = 76),
+            ReportTableColumn("Сбои", minWidthDp = 84),
+            ReportTableColumn("Сводка", minWidthDp = 220),
         )
         val tableRows = items.map { item ->
             listOf(
@@ -307,12 +311,12 @@ object ReportSectionParser {
         }
 
         val summaryChips = listOf(
-            ReportSummaryChip("Total", payload.counts.total, ReportBadgeTone.INFO),
-            ReportSummaryChip("Red", payload.counts.red, if (payload.counts.red > 0) ReportBadgeTone.DANGER else ReportBadgeTone.NEUTRAL),
-            ReportSummaryChip("Stale", payload.counts.stale, if (payload.counts.stale > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
-            ReportSummaryChip("Green", payload.counts.green, ReportBadgeTone.SUCCESS),
-            ReportSummaryChip("Running", payload.counts.running, ReportBadgeTone.INFO),
-            ReportSummaryChip("Warnings", payload.counts.warnings, if (payload.counts.warnings > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Всего", payload.counts.total, ReportBadgeTone.INFO),
+            ReportSummaryChip("Красных", payload.counts.red, if (payload.counts.red > 0) ReportBadgeTone.DANGER else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Устарело", payload.counts.stale, if (payload.counts.stale > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Зелёных", payload.counts.green, ReportBadgeTone.SUCCESS),
+            ReportSummaryChip("В работе", payload.counts.running, ReportBadgeTone.INFO),
+            ReportSummaryChip("Предупр.", payload.counts.warnings, if (payload.counts.warnings > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
         )
 
         return ParsedNightlyReport(
@@ -338,9 +342,9 @@ object ReportSectionParser {
         val orderedChannels = channelKinds.toList()
 
         val columns = buildList {
-            add(ReportTableColumn("Repo", minWidthDp = 120))
-            add(ReportTableColumn("Current", minWidthDp = 104))
-            add(ReportTableColumn("Last Build", minWidthDp = 112))
+            add(ReportTableColumn("Проект", minWidthDp = 120))
+            add(ReportTableColumn("Текущая", minWidthDp = 104))
+            add(ReportTableColumn("Посл. сборка", minWidthDp = 112))
             for (kind in orderedChannels) {
                 add(ReportTableColumn(kind, minWidthDp = 128))
             }
@@ -414,10 +418,10 @@ object ReportSectionParser {
         }
 
         val summaryChips = listOf(
-            ReportSummaryChip("Repos", if (payload.repoCount > 0) payload.repoCount else payload.repos.size, ReportBadgeTone.INFO),
-            ReportSummaryChip("Unpublished", unpublishedCount, if (unpublishedCount > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
-            ReportSummaryChip("Warnings", warningRepoCount, if (warningRepoCount > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
-            ReportSummaryChip("Errors", errorRepoCount, if (errorRepoCount > 0) ReportBadgeTone.DANGER else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Проектов", if (payload.repoCount > 0) payload.repoCount else payload.repos.size, ReportBadgeTone.INFO),
+            ReportSummaryChip("Не опубл.", unpublishedCount, if (unpublishedCount > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Предупр.", warningRepoCount, if (warningRepoCount > 0) ReportBadgeTone.WARNING else ReportBadgeTone.NEUTRAL),
+            ReportSummaryChip("Ошибок", errorRepoCount, if (errorRepoCount > 0) ReportBadgeTone.DANGER else ReportBadgeTone.NEUTRAL),
         )
 
         return ParsedReleasesReport(
@@ -443,7 +447,14 @@ object ReportSectionParser {
 
     private fun severityLabel(raw: String): String {
         val clean = raw.trim()
-        return if (clean.isEmpty()) "INFO" else clean.uppercase(Locale.US)
+        return when (clean.lowercase(Locale.US)) {
+            "critical" -> "КРИТИЧНО"
+            "error", "danger", "red" -> "ОШИБКА"
+            "warning", "warn", "amber", "stale" -> "ПРЕДУПР."
+            "ok", "success", "green", "resolved" -> "ОК"
+            "", "info", "notice" -> "ИНФО"
+            else -> clean.uppercase(Locale.US)
+        }
     }
 
     private fun toneRank(tone: ReportBadgeTone): Int = when (tone) {
@@ -456,13 +467,15 @@ object ReportSectionParser {
 
     private fun parseAgeDays(ageLabel: String?): Int {
         if (ageLabel.isNullOrBlank()) return -1
-        if (ageLabel == "Today") return 0
-        return ageLabel.removeSuffix("d").toIntOrNull() ?: -1
+        if (ageLabel == "Сегодня" || ageLabel == "Today") return 0
+        return ageLabel.removeSuffix(" д").removeSuffix("d").toIntOrNull() ?: -1
     }
 
     private fun streakHoursSortValue(streakLabel: String?): Double {
         if (streakLabel.isNullOrBlank()) return 0.0
         return when {
+            streakLabel.endsWith(" д") -> (streakLabel.removeSuffix(" д").toDoubleOrNull() ?: 0.0) * 24.0
+            streakLabel.endsWith(" ч") -> streakLabel.removeSuffix(" ч").toDoubleOrNull() ?: 0.0
             streakLabel.endsWith("d") -> (streakLabel.removeSuffix("d").toDoubleOrNull() ?: 0.0) * 24.0
             streakLabel.endsWith("h") -> streakLabel.removeSuffix("h").toDoubleOrNull() ?: 0.0
             else -> 0.0

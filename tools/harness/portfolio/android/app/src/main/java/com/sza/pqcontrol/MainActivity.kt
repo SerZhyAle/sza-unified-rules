@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
 
             is SharedStreamReadResult.TooLarge -> {
                 viewModel.onDeviceTestScreenshotError(
-                    "Selected image exceeds the maximum supported size limit.",
+                    "Выбранное изображение превышает максимально допустимый размер.",
                 )
             }
 

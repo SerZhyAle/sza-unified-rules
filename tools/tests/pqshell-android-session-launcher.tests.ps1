@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural gate for PQ Control Android Selective Remote Session Launcher
@@ -147,7 +147,7 @@ Run-Case '3. live desktop sessions projector, amber Waiting badge, accessibility
     foreach ($tok in @(
         'enum class LiveSessionsFilter', 'WAITING_ONLY', 'CURRENT_PROJECT', 'INCLUDE_FINISHED',
         'object LiveDesktopSessionsProjector', 'LiveDesktopSessionOrder.WAITING_FIRST',
-        'formatElapsed', 'Waiting for input - tap to attach and reply',
+        'formatElapsed', 'Ожидает ввода - нажмите, чтобы подключиться и ответить',
         'enum class SessionsPaneMode', 'TWO_PANE', 'STACKED_LIST', 'AdaptiveSessionsLayoutResolver'
     )) {
         Assert-That ($models.Contains($tok)) "SessionLauncherAndDeckModels.kt missing: $tok"

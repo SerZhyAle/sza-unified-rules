@@ -288,7 +288,7 @@ private fun ProjectDirectoryRowCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 StatusChipText(
-                    text = "Runnable: ${project.runnableCount}",
+                    text = "Готово: ${project.runnableCount}",
                     color = palette.textPrimary,
                     borderColor = palette.border,
                 )
@@ -378,7 +378,7 @@ fun ProjectPrivateQueuePane(
                     Column(modifier = Modifier.weight(1f)) {
                         val displayName = projectSummary?.name ?: projectKey
                         val relLabel = (normalizedQueue?.currentRelease ?: projectSummary?.currentRelease)
-                            ?.let { "v$it" } ?: "unversioned"
+                            ?.let { "v$it" } ?: "без версии"
                         Text(
                             text = "$displayName ($projectKey) - $relLabel",
                             style = MaterialTheme.typography.titleMedium,
@@ -388,7 +388,7 @@ fun ProjectPrivateQueuePane(
                         val readyCount = normalizedQueue?.releaseReady?.size ?: 0
                         val waitCount = normalizedQueue?.waiting?.size ?: 0
                         Text(
-                            text = "Packages: $pkgCount | Release-Ready: $readyCount | Waiting: $waitCount",
+                            text = "Пакеты: $pkgCount | Готово к релизу: $readyCount | Ожидают: $waitCount",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )
@@ -747,7 +747,7 @@ private fun PrivateQueueTicketCard(
                         )
                         if (ticket.isPinned) {
                             StatusChipText(
-                                text = "PIN",
+                                text = "ЗАКРЕПЛЁН",
                                 color = palette.accent,
                                 borderColor = palette.accent,
                                 icon = Icons.Outlined.PushPin,
@@ -755,7 +755,7 @@ private fun PrivateQueueTicketCard(
                         }
                         if (ticket.isHeld) {
                             StatusChipText(
-                                text = "HELD",
+                                text = "УДЕРЖАН",
                                 color = palette.warning,
                                 borderColor = palette.warning,
                                 icon = Icons.Outlined.Lock,

@@ -195,13 +195,13 @@ fun VoiceDeliveryStatusSheet(
                                     },
                                 )
                                 Text(
-                                    text = item.manifest.project ?: "auto",
+                                    text = item.manifest.project ?: "авто",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textMuted,
                                 )
                             }
                             Text(
-                                text = item.manifest.text?.take(120) ?: "(voice note)",
+                                text = item.manifest.text?.take(120) ?: "(голосовая заметка)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textPrimary,
                             )

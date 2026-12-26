@@ -347,47 +347,92 @@ Partial Class MainForm
             Return
         End If
         Dim p = ThemeService.Palette
-        Dim state = SaveGridState(_dgvReleases, "colRelRepo")
-        _dgvReleases.Rows.Clear()
-        For Each r In _releases.Repos
-            Dim idx = _dgvReleases.Rows.Add(r.Key)
-            Dim row = _dgvReleases.Rows(idx)
-            Dim relNum = PortfolioState.GetCurrentRelease(r.Path)
-            Dim relCell = row.Cells("colRelNum")
-            If relNum <> "" Then
-                relCell.Value = relNum
-                relCell.ToolTipText = $"Current release in preparation: {relNum} (current-next-release)"
-            Else
-                relCell.Value = "-"
-                relCell.ToolTipText = "No numeric current-next-release marker"
-                relCell.Style.ForeColor = p.TextMuted
-            End If
-            If r.ErrorText <> "" Then
-                row.Cells("colRelBuild").Value = "error"
-                row.Cells("colRelBuild").ToolTipText = r.ErrorText
-                row.Cells("colRelBuild").Style.ForeColor = p.StatusDanger
-                Continue For
-            End If
-            If Not r.HasLedger Then
-                row.Cells("colRelBuild").Value = "no ledger"
-                row.Cells("colRelBuild").ToolTipText = $"no {r.Dir} folder - run 'release-ledger init' in that project (its adoption ticket)"
-                row.DefaultCellStyle.ForeColor = p.TextMuted
-                Continue For
-            End If
-            row.Cells("colRelBuild").Value = If(r.LastBuild <> "", r.LastBuild, "-")
-            row.Cells("colRelBuilt").Value = r.LastBuildAt
-            If r.Unpublished.Count > 0 Then row.Cells("colRelBuild").Style.ForeColor = p.StatusWarning
-            row.Cells("colRelBuild").ToolTipText = BuildReleaseBuildTooltip(r)
-            For Each c In ReleasesSnapshot.Columns
-                Dim cell As ReleaseCell = Nothing
-                If Not r.Cells.TryGetValue(c.Kind, cell) Then Continue For
-                Dim gridCell = row.Cells(c.Column)
-                gridCell.Value = cell.Text
-                gridCell.ToolTipText = cell.Tip
-                gridCell.Style.ForeColor = ReleaseSeverityColor(cell.Severity, p)
+        Dim sameKeys = (_dgvReleases.Rows.Count = _releases.Repos.Count)
+        If sameKeys Then
+            For i = 0 To _releases.Repos.Count - 1
+                Dim existingKey = If(_dgvReleases.Rows(i).Cells("colRelRepo").Value?.ToString(), "")
+                If Not String.Equals(existingKey, _releases.Repos(i).Key, StringComparison.Ordinal) Then
+                    sameKeys = False
+                    Exit For
+                End If
             Next
-        Next
-        RestoreGridState(_dgvReleases, state, "colRelRepo")
+        End If
+
+        Dim state As GridViewState = Nothing
+        If Not sameKeys Then
+            state = SaveGridState(_dgvReleases, "colRelRepo")
+            ThemeService.BeginControlUpdate(_dgvReleases)
+            _dgvReleases.SuspendLayout()
+            _dgvReleases.Rows.Clear()
+        End If
+
+        Try
+            For i = 0 To _releases.Repos.Count - 1
+                Dim r = _releases.Repos(i)
+                Dim row As DataGridViewRow
+                If sameKeys Then
+                    row = _dgvReleases.Rows(i)
+                    SetCellValueIfChanged(row.Cells("colRelRepo"), r.Key)
+                Else
+                    Dim idx = _dgvReleases.Rows.Add(r.Key)
+                    row = _dgvReleases.Rows(idx)
+                End If
+
+                Dim matchingRepo = _repos.FirstOrDefault(Function(x) String.Equals(x.Key, r.Key, StringComparison.Ordinal))
+                Dim relNum = If(matchingRepo IsNot Nothing, matchingRepo.CurrentRelease, PortfolioState.GetCurrentRelease(r.Path))
+                Dim relCell = row.Cells("colRelNum")
+                If relNum <> "" Then
+                    SetCellValueIfChanged(relCell, relNum)
+                    SetCellToolTipIfChanged(relCell, $"Current release in preparation: {relNum} (current-next-release)")
+                    SetCellStyleColors(relCell, Color.Empty, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                Else
+                    SetCellValueIfChanged(relCell, "-")
+                    SetCellToolTipIfChanged(relCell, "No numeric current-next-release marker")
+                    SetCellStyleColors(relCell, p.TextMuted, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                End If
+
+                If r.ErrorText <> "" Then
+                    SetCellValueIfChanged(row.Cells("colRelBuild"), "error")
+                    SetCellToolTipIfChanged(row.Cells("colRelBuild"), r.ErrorText)
+                    SetCellStyleColors(row.Cells("colRelBuild"), p.StatusDanger, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                    SetCellValueIfChanged(row.Cells("colRelBuilt"), "")
+                    Continue For
+                End If
+                If Not r.HasLedger Then
+                    SetCellValueIfChanged(row.Cells("colRelBuild"), "no ledger")
+                    SetCellToolTipIfChanged(row.Cells("colRelBuild"), $"no {r.Dir} folder - run 'release-ledger init' in that project (its adoption ticket)")
+                    SetCellValueIfChanged(row.Cells("colRelBuilt"), "")
+                    If row.DefaultCellStyle.ForeColor <> p.TextMuted Then row.DefaultCellStyle.ForeColor = p.TextMuted
+                    Continue For
+                End If
+                If row.DefaultCellStyle.ForeColor <> Color.Empty Then row.DefaultCellStyle.ForeColor = Color.Empty
+                SetCellValueIfChanged(row.Cells("colRelBuild"), If(r.LastBuild <> "", r.LastBuild, "-"))
+                SetCellValueIfChanged(row.Cells("colRelBuilt"), r.LastBuildAt)
+                SetCellStyleColors(row.Cells("colRelBuild"), If(r.Unpublished.Count > 0, p.StatusWarning, Color.Empty), Color.Empty, Color.Empty, Color.Empty, Nothing)
+                SetCellToolTipIfChanged(row.Cells("colRelBuild"), BuildReleaseBuildTooltip(r))
+                For Each c In ReleasesSnapshot.Columns
+                    Dim cell As ReleaseCell = Nothing
+                    Dim gridCell = row.Cells(c.Column)
+                    If Not r.Cells.TryGetValue(c.Kind, cell) Then
+                        SetCellValueIfChanged(gridCell, "")
+                        SetCellToolTipIfChanged(gridCell, "")
+                        SetCellStyleColors(gridCell, Color.Empty, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                        Continue For
+                    End If
+                    SetCellValueIfChanged(gridCell, cell.Text)
+                    SetCellToolTipIfChanged(gridCell, cell.Tip)
+                    SetCellStyleColors(gridCell, ReleaseSeverityColor(cell.Severity, p), Color.Empty, Color.Empty, Color.Empty, Nothing)
+                Next
+            Next
+            If Not sameKeys Then
+                RestoreGridState(_dgvReleases, state, "colRelRepo")
+            End If
+        Finally
+            If Not sameKeys Then
+                _dgvReleases.ResumeLayout()
+                ThemeService.EndControlUpdate(_dgvReleases)
+            End If
+        End Try
     End Sub
 
     Private Sub DgvReleases_CellDoubleClick(sender As Object, e As DataGridViewCellEventArgs)

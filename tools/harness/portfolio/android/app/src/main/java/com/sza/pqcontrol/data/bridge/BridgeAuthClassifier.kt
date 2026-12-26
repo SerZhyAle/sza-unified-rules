@@ -48,9 +48,9 @@ object BridgeAuthClassifier {
                 else -> AuthRejectionKind.REVOKED_DEVICE
             }
             val msg = when (kind) {
-                AuthRejectionKind.UNKNOWN_DEVICE -> "This device is no longer enrolled in PQShell. Pair again from the PC."
-                AuthRejectionKind.KEY_CHANGED -> "Device signing key changed. Re-pair from PQShell on the PC."
-                else -> "This device was revoked on the PC. Re-pair from PQShell External Control."
+                AuthRejectionKind.UNKNOWN_DEVICE -> "Это устройство больше не зарегистрировано в PQShell. Выполните привязку заново на ПК."
+                AuthRejectionKind.KEY_CHANGED -> "Ключ подписи устройства изменился. Выполните повторную привязку в PQShell на ПК."
+                else -> "Доступ этого устройства отозван на ПК. Выполните повторную привязку в PQShell External Control."
             }
             return AuthClassification(
                 action = AuthHandlingAction.REVOKED_OR_UNTRUSTED,
@@ -69,9 +69,9 @@ object BridgeAuthClassifier {
             (normOutcome == "not-permitted" && normReason != "listening-is-off")
         ) {
             val msg = if (normReason == "setup-is-local-only") {
-                "Permission setup can only be changed directly on the PC."
+                "Настройку разрешений можно менять только непосредственно на ПК."
             } else {
-                "Missing permission grant in PQShell External Control. Enable it on the PC."
+                "Нет разрешения в PQShell External Control. Включите его на ПК."
             }
             return AuthClassification(
                 action = AuthHandlingAction.MISSING_GRANT,
@@ -91,7 +91,7 @@ object BridgeAuthClassifier {
                 shouldRetry = true,
                 mustMarkRevoked = false,
                 canWidenPermissions = false,
-                userMessage = "PQShell External Control listening is turned off on the PC.",
+                userMessage = "Приём подключений PQShell External Control выключен на ПК.",
             )
         }
 
@@ -110,7 +110,7 @@ object BridgeAuthClassifier {
             shouldRetry = false,
             mustMarkRevoked = false,
             canWidenPermissions = false,
-            userMessage = if (reason.isBlank()) "Bridge request failed ($normOutcome)." else reason,
+            userMessage = if (reason.isBlank()) "Ошибка запроса к мосту ($normOutcome)." else reason,
         )
     }
 

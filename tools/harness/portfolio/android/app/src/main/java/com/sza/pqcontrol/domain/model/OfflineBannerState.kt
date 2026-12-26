@@ -32,7 +32,7 @@ object OfflineBannerStateResolver {
     ): OfflineBannerState {
         val safeQueued = queuedCaptureCount.coerceAtLeast(0)
         val queuedDetail = if (safeQueued > 0) {
-            "$safeQueued task(s) queued offline"
+            "В офлайн-очереди задач: $safeQueued"
         } else {
             null
         }
@@ -42,7 +42,7 @@ object OfflineBannerStateResolver {
                     val formatted = formatTimestamp(lastSyncedAtEpochMs, zoneId)
                     OfflineBannerState(
                         kind = OfflineBannerKind.OFFLINE_CACHED,
-                        headline = "Offline - Last updated at $formatted",
+                        headline = "Офлайн - последнее обновление: $formatted",
                         detail = queuedDetail,
                         lastSyncedAtEpochMs = lastSyncedAtEpochMs,
                         queuedCaptureCount = safeQueued,
@@ -50,7 +50,7 @@ object OfflineBannerStateResolver {
                 } else {
                     OfflineBannerState(
                         kind = OfflineBannerKind.OFFLINE_EMPTY,
-                        headline = "Offline - No snapshot synced yet",
+                        headline = "Офлайн - снимок ещё не загружен",
                         detail = queuedDetail,
                         lastSyncedAtEpochMs = null,
                         queuedCaptureCount = safeQueued,
@@ -61,7 +61,7 @@ object OfflineBannerStateResolver {
             ConnectionStatus.CONNECTING -> {
                 val detailParts = buildList {
                     if (lastSyncedAtEpochMs != null) {
-                        add("Last updated at ${formatTimestamp(lastSyncedAtEpochMs, zoneId)}")
+                        add("Последнее обновление: ${formatTimestamp(lastSyncedAtEpochMs, zoneId)}")
                     }
                     if (queuedDetail != null) {
                         add(queuedDetail)
@@ -69,7 +69,7 @@ object OfflineBannerStateResolver {
                 }
                 OfflineBannerState(
                     kind = OfflineBannerKind.CONNECTING,
-                    headline = "Connecting..",
+                    headline = "Подключение..",
                     detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(" | "),
                     lastSyncedAtEpochMs = lastSyncedAtEpochMs,
                     queuedCaptureCount = safeQueued,
@@ -80,7 +80,7 @@ object OfflineBannerStateResolver {
                 if (safeQueued > 0) {
                     OfflineBannerState(
                         kind = OfflineBannerKind.QUEUED_SYNCING,
-                        headline = "Syncing $safeQueued queued task(s)..",
+                        headline = "Синхронизация $safeQueued задач(и) из очереди..",
                         detail = null,
                         lastSyncedAtEpochMs = lastSyncedAtEpochMs,
                         queuedCaptureCount = safeQueued,

@@ -99,8 +99,8 @@ class LiveWorkersFeedAndSteeringTest {
             errorCount = 0,
         )
         assertEquals(WorkerHealthSeverity.NORMAL, normal.severity)
-        assertEquals("[LIVE]", normal.badge)
-        assertEquals("30s", normal.heartbeatAgeText)
+        assertEquals("[В РАБОТЕ]", normal.badge)
+        assertEquals("30с", normal.heartbeatAgeText)
 
         val quiet = WorkerHealthEvaluator.evaluate(
             lastHeartbeatEpochMs = now - 181_000L,
@@ -111,8 +111,8 @@ class LiveWorkersFeedAndSteeringTest {
             errorCount = 1,
         )
         assertEquals(WorkerHealthSeverity.STALL_WARNING, quiet.severity)
-        assertEquals("[QUIET]", quiet.badge)
-        assertEquals("3m 01s", WorkerDurationFormatter.formatDuration(181_000L))
+        assertEquals("[ТИХО]", quiet.badge)
+        assertEquals("3м 01с", WorkerDurationFormatter.formatDuration(181_000L))
 
         val error = WorkerHealthEvaluator.evaluate(
             lastHeartbeatEpochMs = now - 10_000L,
@@ -123,7 +123,7 @@ class LiveWorkersFeedAndSteeringTest {
             errorCount = 3,
         )
         assertEquals(WorkerHealthSeverity.ERROR_DANGER, error.severity)
-        assertEquals("[ERROR]", error.badge)
+        assertEquals("[ОШИБКА]", error.badge)
 
         assertEquals(
             WorkerEmptyReason.IDLE,

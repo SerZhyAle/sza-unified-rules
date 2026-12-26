@@ -253,7 +253,7 @@ class VoiceCaptureController(
             activeClipFile = null
             _state.value = _state.value.copy(
                 phase = VoiceRecorderPhase.ERROR,
-                errorMessage = "Could not start recording: ${err.message ?: err::class.java.simpleName}",
+                errorMessage = "Не удалось начать запись: ${err.message ?: err::class.java.simpleName}",
             )
             return
         }
@@ -304,7 +304,7 @@ class VoiceCaptureController(
                         sttWarning = if (hasText) {
                             sttErr
                         } else {
-                            "Offline transcription unavailable ($sttErr). Your .m4a recording is preserved as a voice-only note."
+                            "Офлайн-распознавание недоступно ($sttErr). Ваша запись .m4a сохранена как голосовая заметка."
                         },
                         isVoiceOnlyFallback = !hasText,
                     )
@@ -312,7 +312,7 @@ class VoiceCaptureController(
             )
         } else {
             _state.value = _state.value.copy(
-                sttWarning = "On-device transcription is unavailable. Your .m4a recording will be saved as a voice-only note.",
+                sttWarning = "Распознавание речи на устройстве недоступно. Ваша запись .m4a сохранится как голосовая заметка.",
                 isVoiceOnlyFallback = true,
             )
         }
@@ -363,7 +363,7 @@ class VoiceCaptureController(
             activeClipFile = null
             _state.value = _state.value.copy(
                 phase = VoiceRecorderPhase.ERROR,
-                errorMessage = "Failed to save recording: ${err.message ?: err::class.java.simpleName}",
+                errorMessage = "Не удалось сохранить запись: ${err.message ?: err::class.java.simpleName}",
             )
             return
         }
@@ -453,7 +453,7 @@ class VoiceCaptureController(
             selectedLanguage = current.selectedLanguage,
             undoWindowSeconds = current.undoWindowSeconds,
             undoWindowState = cancelled,
-            lastDeliverySummary = "Voice task cancelled (Undo).",
+            lastDeliverySummary = "Голосовая задача отменена.",
             lastDeliveryConfirmation = current.lastDeliveryConfirmation,
         )
     }
@@ -527,7 +527,7 @@ class VoiceCaptureController(
         val transcript = current.effectiveText
         if (transcript.isBlank()) {
             _state.value = current.copy(
-                errorMessage = "No speech text captured yet. Speak again or close to type manually.",
+                errorMessage = "Речь ещё не распознана. Продиктуйте снова или закройте окно для ручного ввода.",
             )
             return false
         }

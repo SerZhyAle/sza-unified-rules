@@ -69,14 +69,14 @@ object TriageDecisionPolicy {
             TriageActionKind.APPROVAL_APPROVE,
             TriageActionKind.APPROVAL_REQUEST_CHANGES,
             TriageActionKind.APPROVAL_REJECT,
-            -> "Strategic spec approvals require a live online connection so stale specs are never approved blind."
+            -> "Для одобрения спецификаций требуется подключение к сети, чтобы не утвердить устаревшую версию."
 
             TriageActionKind.QUIZ_ANSWER ->
-                "Quiz answers require a live online connection so waiting questions are never silently closed offline."
+                "Для ответов на вопросы требуется подключение к сети, чтобы не закрыть ожидающие вопросы офлайн."
 
             TriageActionKind.OWNER_ACTION_DONE,
             TriageActionKind.OWNER_ACTION_DEFER,
-            -> "Owner actions require a live online connection to record the decision on the PC."
+            -> "Для действий владельца требуется подключение к сети, чтобы записать решение на ПК."
 
             TriageActionKind.DEVICE_TEST_PASS,
             TriageActionKind.DEVICE_TEST_FAIL,
@@ -140,12 +140,12 @@ object TriageDecisionPolicy {
         val action = actionKindFor(decision)
         val cleanTarget = approvalTarget.trim()
         if (cleanTarget.isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Approval target ticket is required.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите тикет для одобрения.")
         }
         if (TriageDeckNormalizer.isBatchApprovalTarget(cleanTarget)) {
             return TriagePolicyVerdict.RefusedInvalidInput(
                 action,
-                "Batch strategic approvals are forbidden. Review and decide one spec at a time.",
+                "Массовое одобрение спецификаций запрещено. Проверяйте и утверждайте по одной спецификации.",
             )
         }
         when (decision) {
@@ -154,7 +154,7 @@ object TriageDecisionPolicy {
                 if (effective.isEmpty()) {
                     return TriagePolicyVerdict.RefusedInvalidInput(
                         action,
-                        "Feedback is required when requesting changes.",
+                        "Укажите комментарий при запросе правок.",
                     )
                 }
             }
@@ -164,7 +164,7 @@ object TriageDecisionPolicy {
                 if (effective.isEmpty()) {
                     return TriagePolicyVerdict.RefusedInvalidInput(
                         action,
-                        "A rejection reason is required.",
+                        "Укажите причину отклонения.",
                     )
                 }
             }
@@ -181,10 +181,10 @@ object TriageDecisionPolicy {
     ): TriagePolicyVerdict {
         val action = TriageActionKind.QUIZ_ANSWER
         if (questionTarget.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Question share key or ticket is required.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите ключ вопроса или тикет.")
         }
         if (answer.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Answer text is required.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите текст ответа.")
         }
         return evaluate(action, isOnline)
     }
@@ -197,12 +197,12 @@ object TriageDecisionPolicy {
     ): TriagePolicyVerdict {
         val action = actionKindFor(decision)
         if (target.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Owner action target ticket is required.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите тикет для действия владельца.")
         }
         if (decision == OwnerActionDecisionKind.DONE && observed?.trim().isNullOrEmpty()) {
             return TriagePolicyVerdict.RefusedInvalidInput(
                 action,
-                "An observed result is required to mark an owner action Done.",
+                "Укажите наблюдаемый результат, чтобы отметить действие выполненным.",
             )
         }
         return evaluate(action, isOnline)
@@ -218,22 +218,22 @@ object TriageDecisionPolicy {
     ): TriagePolicyVerdict {
         val action = actionKindFor(decision)
         if (project.trim().isEmpty() || id.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Project and ticket ID are required.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите проект и идентификатор тикета.")
         }
         if (!screenshotName.isNullOrBlank() && !isSafeSingleFileName(screenshotName)) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Screenshot file name is not allowed.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, "Недопустимое имя файла скриншота.")
         }
         if (screenshotBytes != null) {
             if (screenshotBytes.isEmpty() || screenshotBytes.size > MAX_SCREENSHOT_BYTES) {
                 return TriagePolicyVerdict.RefusedInvalidInput(
                     action,
-                    "Screenshot must be between 1 and $MAX_SCREENSHOT_BYTES bytes.",
+                    "Размер скриншота должен быть от 1 до $MAX_SCREENSHOT_BYTES байт.",
                 )
             }
             if (detectSupportedImageExtension(screenshotBytes) == null) {
                 return TriagePolicyVerdict.RefusedInvalidInput(
                     action,
-                    "Screenshot must be a valid PNG, JPEG, or WebP image.",
+                    "Скриншот должен быть корректным изображением PNG, JPEG или WebP.",
                 )
             }
         }

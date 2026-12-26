@@ -143,7 +143,7 @@ Public NotInheritable Class PortfolioWatcher
 
         If name.StartsWith("worker-", StringComparison.OrdinalIgnoreCase) AndAlso
            name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) Then
-            Return DaemonRefreshScope.Workers Or DaemonRefreshScope.ProviderLimits
+            Return DaemonRefreshScope.Workers
         End If
 
         If String.Equals(name, "claude-weekly.json", StringComparison.OrdinalIgnoreCase) Then

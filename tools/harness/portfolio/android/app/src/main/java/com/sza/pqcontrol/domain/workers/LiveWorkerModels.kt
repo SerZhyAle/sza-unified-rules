@@ -94,15 +94,15 @@ object WorkerDurationFormatter {
     fun formatDuration(durationMs: Long): String {
         val totalSeconds = (durationMs.coerceAtLeast(0L)) / 1_000L
         if (totalSeconds < 60L) {
-            return "${totalSeconds}s"
+            return "${totalSeconds}с"
         }
         val hours = totalSeconds / 3_600L
         val minutes = (totalSeconds % 3_600L) / 60L
         val seconds = totalSeconds % 60L
         return if (hours == 0L) {
-            String.format(Locale.US, "%dm %02ds", minutes, seconds)
+            String.format(Locale.US, "%dм %02dс", minutes, seconds)
         } else {
-            String.format(Locale.US, "%dh %02dm %02ds", hours, minutes, seconds)
+            String.format(Locale.US, "%dч %02dм %02dс", hours, minutes, seconds)
         }
     }
 }
@@ -129,13 +129,13 @@ object WorkerHealthEvaluator {
 
         if (errorCount >= dangerThreshold || normalizedLevel in DANGER_LEVELS) {
             val fallbackReason = if (errorCount >= dangerThreshold) {
-                "Repeated tool errors ($errorCount)"
+                "Повторяющиеся ошибки инструментов ($errorCount)"
             } else {
-                "Worker error state"
+                "Ошибка воркера"
             }
             return WorkerHealthAssessment(
                 severity = WorkerHealthSeverity.ERROR_DANGER,
-                badge = "[ERROR]",
+                badge = "[ОШИБКА]",
                 reason = cleanReason.ifEmpty { fallbackReason },
                 heartbeatAgeMs = ageMs,
                 heartbeatAgeText = ageText,
@@ -144,13 +144,13 @@ object WorkerHealthEvaluator {
 
         if (isStalledFlag || ageMs > quietThreshold || normalizedLevel in WARNING_LEVELS) {
             val fallbackReason = if (ageMs > quietThreshold) {
-                "No heartbeat for $ageText (threshold ${WorkerDurationFormatter.formatDuration(quietThreshold)})"
+                "Нет сигнала $ageText (порог ${WorkerDurationFormatter.formatDuration(quietThreshold)})"
             } else {
-                "Worker quiet warning"
+                "Предупреждение: воркер затих"
             }
             return WorkerHealthAssessment(
                 severity = WorkerHealthSeverity.STALL_WARNING,
-                badge = "[QUIET]",
+                badge = "[ТИХО]",
                 reason = cleanReason.ifEmpty { fallbackReason },
                 heartbeatAgeMs = ageMs,
                 heartbeatAgeText = ageText,
@@ -159,7 +159,7 @@ object WorkerHealthEvaluator {
 
         return WorkerHealthAssessment(
             severity = WorkerHealthSeverity.NORMAL,
-            badge = "[LIVE]",
+            badge = "[В РАБОТЕ]",
             reason = cleanReason,
             heartbeatAgeMs = ageMs,
             heartbeatAgeText = ageText,
@@ -172,17 +172,17 @@ object WorkerEmptyReasonResolver {
         if (snapshot?.runState == PortfolioRunState.STOPPED) {
             return WorkerEmptyPresentation(
                 reason = WorkerEmptyReason.STOPPED,
-                badge = "[STOPPED]",
-                headline = "Workers Stopped",
-                detail = "A global stop flag is active on PQShell. Resume from Home or desktop when ready.",
+                badge = "[ОСТАНОВЛЕНО]",
+                headline = "Воркеры остановлены",
+                detail = "В PQShell активен глобальный флаг остановки. Возобновите работу с Главной или на ПК, когда будете готовы.",
             )
         }
         if (snapshot?.runState == PortfolioRunState.PAUSED) {
             return WorkerEmptyPresentation(
                 reason = WorkerEmptyReason.PAUSED,
-                badge = "[PAUSED]",
-                headline = "Queue Paused",
-                detail = "No new robot passes are starting while the portfolio queue is paused.",
+                badge = "[ПАУЗА]",
+                headline = "Очередь на паузе",
+                detail = "Новые проходы роботов не запускаются, пока очередь портфолио на паузе.",
             )
         }
         val hasLimitHeld = snapshot?.providerLimits?.any { it.status == ProviderPoolStatus.LIMIT_HELD } == true
@@ -190,16 +190,16 @@ object WorkerEmptyReasonResolver {
         if (hasLimitHeld && !hasReadyPool) {
             return WorkerEmptyPresentation(
                 reason = WorkerEmptyReason.PROVIDER_LIMIT,
-                badge = "[LIMIT]",
-                headline = "Provider Limit",
-                detail = "All active provider quota pools are held by rate limits. Check Limits for reset countdowns.",
+                badge = "[ЛИМИТ]",
+                headline = "Лимит провайдера",
+                detail = "Все активные пулы квот провайдеров удерживаются лимитами. Проверьте отсчёт сброса на экране Лимиты.",
             )
         }
         return WorkerEmptyPresentation(
             reason = WorkerEmptyReason.IDLE,
-            badge = "[IDLE]",
-            headline = "Idle",
-            detail = "No autonomous workers are running right now.",
+            badge = "[ОЖИДАНИЕ]",
+            headline = "Ожидание",
+            detail = "Сейчас нет запущенных автономных воркеров.",
         )
     }
 }

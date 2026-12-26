@@ -192,12 +192,12 @@ class SessionLauncherAndDeckUiTest {
         )
         assertEquals(listOf("s-wait", "s-run"), allActive.map { it.session.sessionId })
         assertTrue(allActive[0].isWaitingForInput)
-        assertEquals("Waiting for input", allActive[0].statusBadgeText)
-        assertTrue(allActive[0].accessibleStatusCue.contains("Waiting for input"))
-        assertEquals("Single-pass robot", allActive[0].runtimeLabel)
-        assertEquals("Spec to Audit", allActive[0].presetLabel)
-        assertEquals("2m", allActive[0].elapsedLabel)
-        assertEquals("1h 6m", allActive[1].elapsedLabel)
+        assertEquals("Ожидает ввода", allActive[0].statusBadgeText)
+        assertTrue(allActive[0].accessibleStatusCue.contains("Ожидает ввода"))
+        assertEquals("Однопроходной робот", allActive[0].runtimeLabel)
+        assertEquals("Спека до аудита", allActive[0].presetLabel)
+        assertEquals("2 мин", allActive[0].elapsedLabel)
+        assertEquals("1 ч 6 мин", allActive[1].elapsedLabel)
 
         val waitingOnly = LiveDesktopSessionsProjector.project(
             sessions = sessions,
@@ -228,7 +228,7 @@ class SessionLauncherAndDeckUiTest {
             isOnline = true,
         )
         assertEquals(listOf("s-wait", "s-done"), includeFinished.map { it.session.sessionId })
-        assertEquals("1d 1h", includeFinished[1].elapsedLabel)
+        assertEquals("1 д 1 ч", includeFinished[1].elapsedLabel)
         assertEquals(1, LiveDesktopSessionsProjector.waitingCount(sessions))
         assertEquals(2, LiveDesktopSessionsProjector.activeCount(sessions))
     }

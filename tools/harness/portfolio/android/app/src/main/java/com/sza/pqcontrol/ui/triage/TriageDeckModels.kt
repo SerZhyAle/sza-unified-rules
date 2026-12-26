@@ -69,13 +69,13 @@ data class TriageDeckUiState(
         get() = if (isOnline) null else OFFLINE_REQUIRED_LABEL
 
     companion object {
-        const val OFFLINE_REQUIRED_LABEL = "Online connection required"
+        const val OFFLINE_REQUIRED_LABEL = "Требуется подключение к сети"
 
         fun defaultTabBadges(): List<TriageDeckTabBadge> = listOf(
-            TriageDeckTabBadge(TriageTabKind.APPROVALS, "Approvals", 0),
-            TriageDeckTabBadge(TriageTabKind.QUESTIONS, "Questions", 0),
-            TriageDeckTabBadge(TriageTabKind.OWNER_ACTIONS, "Owner Actions", 0),
-            TriageDeckTabBadge(TriageTabKind.DEVICE_TESTS, "Device Tests", 0),
+            TriageDeckTabBadge(TriageTabKind.APPROVALS, "Одобрения", 0),
+            TriageDeckTabBadge(TriageTabKind.QUESTIONS, "Вопросы", 0),
+            TriageDeckTabBadge(TriageTabKind.OWNER_ACTIONS, "Действия", 0),
+            TriageDeckTabBadge(TriageTabKind.DEVICE_TESTS, "Тесты на устройствах", 0),
         )
     }
 }
@@ -236,24 +236,24 @@ object TriageDeckUiReducer {
         return listOf(
             TriageDeckTabBadge(
                 tab = TriageTabKind.APPROVALS,
-                label = "Approvals",
+                label = "Одобрения",
                 count = approvalCount,
             ),
             TriageDeckTabBadge(
                 tab = TriageTabKind.QUESTIONS,
-                label = "Questions",
+                label = "Вопросы",
                 count = questionGroupCount,
                 secondaryCount = questionTicketCount,
             ),
             TriageDeckTabBadge(
                 tab = TriageTabKind.OWNER_ACTIONS,
-                label = "Owner Actions",
+                label = "Действия",
                 count = activeOwnerCount,
                 secondaryCount = deferredOwnerCount,
             ),
             TriageDeckTabBadge(
                 tab = TriageTabKind.DEVICE_TESTS,
-                label = "Device Tests",
+                label = "Тесты на устройствах",
                 count = deviceTestCount,
             ),
         )
@@ -288,7 +288,7 @@ object TriageDeckUiReducer {
 fun DeviceTestCard.formattedPlatformLabel(): String = when (platformKind) {
     com.sza.pqcontrol.triage.ManualTestPlatformKind.ANDROID -> "Android"
     com.sza.pqcontrol.triage.ManualTestPlatformKind.WINDOWS -> "Windows"
-    com.sza.pqcontrol.triage.ManualTestPlatformKind.WEB -> "Web"
-    com.sza.pqcontrol.triage.ManualTestPlatformKind.ALL -> "All"
-    com.sza.pqcontrol.triage.ManualTestPlatformKind.OTHER -> "Other"
+    com.sza.pqcontrol.triage.ManualTestPlatformKind.WEB -> "Веб"
+    com.sza.pqcontrol.triage.ManualTestPlatformKind.ALL -> "Все"
+    com.sza.pqcontrol.triage.ManualTestPlatformKind.OTHER -> "Другое"
 }

@@ -132,12 +132,12 @@ class AtomicFileOfflineDeviceTestQueueStore(
 
         if (screenshotBytes != null) {
             val ext = TriageDecisionPolicy.detectSupportedImageExtension(screenshotBytes)
-                ?: throw IllegalArgumentException("Screenshot must be a valid PNG, JPEG, or WebP image.")
+                ?: throw IllegalArgumentException("Скриншот должен быть корректным изображением PNG, JPEG или WebP.")
             savedName = resolveSafeScreenshotName(screenshotName, ext, createdAtEpochMs)
             savedSha256 = AtomicJsonFileSupport.sha256Hex(screenshotBytes)
             savedSize = screenshotBytes.size
             if (!attachmentsDir.exists() && !attachmentsDir.mkdirs()) {
-                throw IOException("Failed to create screenshot queue directory: ${attachmentsDir.absolutePath}")
+                throw IOException("Не удалось создать папку очереди скриншотов: ${attachmentsDir.absolutePath}")
             }
             val target = File(attachmentsDir, "${queueId}_$savedName")
             val temp = File(attachmentsDir, "${target.name}.tmp")
@@ -148,10 +148,10 @@ class AtomicFileOfflineDeviceTestQueueStore(
             }
             if (!temp.renameTo(target)) {
                 if (target.exists() && !target.delete()) {
-                    throw IOException("Failed to replace queued screenshot file: ${target.absolutePath}")
+                    throw IOException("Не удалось заменить файл скриншота в очереди: ${target.absolutePath}")
                 }
                 if (!temp.renameTo(target)) {
-                    throw IOException("Failed to move queued screenshot file into place: ${target.absolutePath}")
+                    throw IOException("Не удалось сохранить файл скриншота в очереди: ${target.absolutePath}")
                 }
             }
             savedPath = target.absolutePath
@@ -193,7 +193,7 @@ class AtomicFileOfflineDeviceTestQueueStore(
         if (expectedSha.isNotEmpty()) {
             val actualSha = AtomicJsonFileSupport.sha256Hex(bytes)
             if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                throw IOException("Queued screenshot checksum mismatch for ${item.queueId}.")
+                throw IOException("Не совпала контрольная сумма скриншота в очереди для ${item.queueId}.")
             }
         }
         bytes
@@ -326,7 +326,7 @@ class OfflineDeviceTestQueueFlusher(
             store.markSending(item.queueId)
             val screenshotBytes = runCatching { store.readScreenshotBytes(item) }
                 .getOrElse { error ->
-                    store.markFailed(item.queueId, error.message ?: "Failed to read queued screenshot.")
+                    store.markFailed(item.queueId, error.message ?: "Не удалось прочитать скриншот из очереди.")
                     failed++
                     continue
                 }

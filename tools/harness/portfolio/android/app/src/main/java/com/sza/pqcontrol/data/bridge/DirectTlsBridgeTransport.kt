@@ -165,7 +165,7 @@ class DirectTlsBridgeTransport(
                 .toByteArray(Charsets.UTF_8)
             BridgeWireFraming.writeFrame(ssl.outputStream, reqBytes, useCompression)
             val reply = BridgeWireFraming.readFrame(ssl.inputStream)
-                ?: throw IOException("Server closed TLS connection without replying.")
+                ?: throw IOException("Сервер закрыл TLS-соединение без ответа.")
             wireJson.decodeFromString(WireResponse.serializer(), String(reply.first, Charsets.UTF_8))
         }
     }

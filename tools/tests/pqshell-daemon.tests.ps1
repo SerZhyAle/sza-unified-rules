@@ -2343,7 +2343,7 @@ public static class PqLauncherRaceOracle
         Assert-That ($mainFormVb.Contains('FormatDegradedRepoStatus(statusText, repoHealth)') -and
                      $mainFormVb.Contains('ApplyDegradedStatusCellStyle(statusCell, isDarkNow)') -and
                      $mainFormVb.Contains('BuildDegradedRepoTooltip(r, repoHealth)') -and
-                     $mainFormVb.Contains('row.Cells("colKey").Value = r.Key')) `
+                     ($mainFormVb.Contains('row.Cells("colKey").Value = r.Key') -or $mainFormVb.Contains('SetCellValueIfChanged(row.Cells("colKey"), r.Key)'))) `
             'MainForm.vb must highlight degraded dgvRepos rows with icon and tooltip while preserving colKey'
 
         foreach ($pair in @(
@@ -2391,6 +2391,49 @@ public static class PqLauncherRaceOracle
                      $limitsFormVb.Contains('Await client.SendMutationAsync("reserve"') -and
                      $mainFormVb.Contains('form.AttachDaemonClient(_daemonClient)')) `
             'FormProviderLimits.vb must integrate cleanly with DaemonClient and unsubscribe events in OnFormClosed'
+    }
+
+    Run-Case '28. ordered FIFO delta broadcast, heartbeat deduplication, and stamp-keyed daemon caches' {
+        $pipeServerVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonPipeServer.vb') -Raw
+        $stateCacheVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonStateCache.vb') -Raw
+        $watcherVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\PortfolioWatcher.vb') -Raw
+
+        # DaemonPipeServer: single-reader FIFO channel in strict evt.Seq order (no parallel Task.Run race on WriteGate)
+        Assert-That ($pipeServerVb.Contains('System.Threading.Channels') -and
+                     $pipeServerVb.Contains('SingleReader = True') -and
+                     $pipeServerVb.Contains('session.EnqueueDelta(evt.Seq, envelope)')) `
+            'DaemonPipeServer.vb must serialize delta broadcasts via a per-session single-reader FIFO channel'
+        $mOnDelta = [regex]::Match($pipeServerVb, 'Private Sub OnCacheDeltaEmitted[\s\S]*?End Sub')
+        Assert-That ($mOnDelta.Success -and $mOnDelta.Value -notmatch 'Task\.Run') `
+            'DaemonPipeServer.OnCacheDeltaEmitted must not spawn parallel Task.Run sends that reorder deltas'
+
+        # PortfolioWatcher: worker heartbeats do not unconditionally cascade into ProviderLimits
+        $mRunClass = [regex]::Match($watcherVb, 'Public Shared Function ClassifyRunSubdirFile[\s\S]*?End Function')
+        Assert-That ($mRunClass.Success -and
+                     $mRunClass.Value.Contains('Return DaemonRefreshScope.Workers') -and
+                     -not $mRunClass.Value.Contains('DaemonRefreshScope.Workers Or DaemonRefreshScope.ProviderLimits')) `
+            'PortfolioWatcher.ClassifyRunSubdirFile must decouple worker-*.json heartbeats from unconditional ProviderLimits refreshes'
+
+        # DaemonStateCache: stamp caches, reused SpecFiles, minute-precision worker signature, agent-change gating
+        foreach ($marker in @(
+            '_profileCache',
+            '_currentReleaseCache',
+            '_releasePrepCache',
+            '_ledgerCache',
+            '_repoReleasesCache',
+            '_agent24hStatsCache',
+            'ReadRepoLedgerCached',
+            'ReadRepoLedgerSummaryWithSpecs',
+            'BuildLiveWorkersByAgentSignature'
+        )) {
+            Assert-That ($stateCacheVb.Contains($marker)) "DaemonStateCache.vb missing performance cache/guard marker: $marker"
+        }
+
+        $mWorkerSig = [regex]::Match($stateCacheVb, 'Private Shared Function BuildWorkersSignature[\s\S]*?End Function')
+        Assert-That ($mWorkerSig.Success -and
+                     $mWorkerSig.Value.Contains('w.SeenMinutes') -and
+                     $mWorkerSig.Value -notmatch 'w\.Seen\b') `
+            'DaemonStateCache.BuildWorkersSignature must use minute-precision w.SeenMinutes instead of raw second-precision w.Seen'
     }
 }
 finally {

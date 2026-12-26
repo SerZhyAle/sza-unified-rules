@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural gate for the standalone PQ Control Android companion app scaffold (CANONR-1024).
@@ -200,7 +200,7 @@ Run-Case '4. APP-STYLE/BUTTONS roles, WCAG AA contrast, sizing, house style, zer
 
 Run-Case '5. adaptive shell destinations, WindowWidthSizeClass two-pane, and extension seams' {
     $shellModels = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\shell\AdaptiveShellModels.kt') -Raw
-    foreach ($dest in @('"Home"', '"Projects"', '"Workers"', '"Limits"', '"Settings"')) {
+    foreach ($dest in @('"Главная"', '"Проекты"', '"Воркеры"', '"Лимиты"', '"Настройки"')) {
         Assert-That ($shellModels.Contains($dest)) "AdaptiveShellModels missing destination $dest"
     }
     foreach ($seam in @('VoiceCaptureSeam', 'TriageSeam', 'RemoteSessionsSeam', 'RemoteBuildSeam', 'BridgeClientSeam')) {
@@ -221,7 +221,7 @@ Run-Case '6. domain models, snapshot cache, offline banner, INBOX-PACKET v2, and
         Assert-That ($portfolio.Contains($sym)) "PortfolioModels.kt missing $sym"
     }
     $banner = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\OfflineBannerState.kt') -Raw
-    Assert-That ($banner.Contains('Offline - Last updated at ')) 'OfflineBannerState missing honest offline banner string'
+    Assert-That ($banner.Contains('Офлайн - последнее обновление: ')) 'OfflineBannerState missing honest Russian offline banner string'
 
     $cache = Get-Content -LiteralPath (Join-Path $srcRoot 'data\cache\PortfolioSnapshotCache.kt') -Raw
     Assert-That ($cache.Contains('writeUtf8Atomic') -and $cache.Contains('SnapshotCacheReadResult.Corrupt')) `

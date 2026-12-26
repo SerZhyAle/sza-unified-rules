@@ -51,8 +51,8 @@ class NotificationPermissionAndBackgroundSyncTest {
 
         val declined = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = false)
         val blocked = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = true)
-        assertTrue(declined.contains("dashboard"))
-        assertTrue(blocked.contains("Notification Settings"))
+        assertTrue(declined.contains("Главная панель"))
+        assertTrue(blocked.contains("Настройки уведомлений"))
     }
 
     @Test

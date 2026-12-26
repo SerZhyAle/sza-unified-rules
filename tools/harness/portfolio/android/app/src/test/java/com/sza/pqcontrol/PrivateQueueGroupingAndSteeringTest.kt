@@ -73,7 +73,7 @@ class PrivateQueueGroupingAndSteeringTest {
 
         val grouped = PrivateQueueGrouper.fromRawRows("canon", rows, existing)
         assertEquals(26, grouped.currentRelease)
-        assertEquals(listOf("Package 1", "Package 2", "Unscheduled"), grouped.packages.map { it.label })
+        assertEquals(listOf("Пакет 1", "Пакет 2", "Без пакета"), grouped.packages.map { it.label })
         assertEquals(listOf("CANONR-1027"), grouped.packages[0].tickets.map { it.id })
         assertEquals("Android private queues", grouped.packages[0].tickets.single().title)
         assertEquals(35, grouped.packages[0].tickets.single().complexity)

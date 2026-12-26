@@ -6,19 +6,19 @@ import com.sza.pqcontrol.domain.model.ProjectSummary
 import java.util.Locale
 
 enum class ProjectListFilter(val label: String) {
-    ALL("All"),
-    RUNNABLE("Runnable"),
-    STALLED("Stalled"),
-    UNBUILT("Unbuilt"),
-    NIGHTLY_RED("Nightly Red"),
+    ALL("Все"),
+    RUNNABLE("Готовы к запуску"),
+    STALLED("Застряли"),
+    UNBUILT("Не собраны"),
+    NIGHTLY_RED("Красные ночные"),
 }
 
 enum class ProjectListSort(val label: String) {
-    DEFAULT("Default"),
-    NAME("Name"),
-    RUNNABLE_DESC("Most Runnable"),
-    UNBUILT_DESC("Most Unbuilt"),
-    STALLED_DESC("Most Stalled"),
+    DEFAULT("По умолчанию"),
+    NAME("По имени"),
+    RUNNABLE_DESC("Больше готовых"),
+    UNBUILT_DESC("Больше несобранных"),
+    STALLED_DESC("Больше застрявших"),
 }
 
 data class ProjectDirectoryQuery(
@@ -118,18 +118,18 @@ object ProjectsDirectoryEngine {
         project: ProjectSummary,
         effectiveNightly: NightlyHealthStatus,
     ): ProjectRowBadges {
-        val releaseLabel = project.currentRelease?.let { "v$it" } ?: "unversioned"
-        val stalledBadge = if (project.stalledCount > 0) "[idle] ${project.stalledCount}" else null
+        val releaseLabel = project.currentRelease?.let { "v$it" } ?: "без версии"
+        val stalledBadge = if (project.stalledCount > 0) "[простой] ${project.stalledCount}" else null
         val nightlyLabel = when (effectiveNightly) {
-            NightlyHealthStatus.GREEN -> "Nightly OK"
-            NightlyHealthStatus.RED -> "Nightly RED"
-            NightlyHealthStatus.STALE -> "Nightly STALE"
-            NightlyHealthStatus.UNKNOWN -> "Nightly --"
+            NightlyHealthStatus.GREEN -> "Ночные ОК"
+            NightlyHealthStatus.RED -> "Ночные ОШИБКА"
+            NightlyHealthStatus.STALE -> "Ночные УСТАР."
+            NightlyHealthStatus.UNKNOWN -> "Ночные --"
         }
-        val unbuiltBadge = if (project.unbuiltCount > 0) "Unbuilt: ${project.unbuiltCount}" else null
+        val unbuiltBadge = if (project.unbuiltCount > 0) "Не собрано: ${project.unbuiltCount}" else null
         val stateBadge = when {
-            project.isHeld -> "HELD"
-            project.isPaused -> "PAUSED"
+            project.isHeld -> "УДЕРЖАН"
+            project.isPaused -> "НА ПАУЗЕ"
             else -> null
         }
         return ProjectRowBadges(

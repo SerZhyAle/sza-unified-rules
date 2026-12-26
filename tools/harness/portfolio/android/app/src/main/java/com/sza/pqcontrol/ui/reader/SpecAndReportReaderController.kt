@@ -49,20 +49,20 @@ sealed interface ImageLightboxState {
 
 object PassTimelineFormatter {
     fun formatDurationSeconds(seconds: Double): String {
-        if (!seconds.isFinite() || seconds <= 0.0) return "0s"
+        if (!seconds.isFinite() || seconds <= 0.0) return "0 с"
         val total = seconds.toLong()
         val minutes = total / 60L
         val remSeconds = total % 60L
         return if (minutes >= 60L) {
             val hours = minutes / 60L
             val remMinutes = minutes % 60L
-            "${hours}h ${remMinutes}m"
+            "${hours} ч ${remMinutes} мин"
         } else if (minutes > 0L) {
-            "${minutes}m ${remSeconds}s"
+            "${minutes} мин ${remSeconds} с"
         } else if (seconds < 10.0 && seconds != total.toDouble()) {
-            String.format(Locale.US, "%.1fs", seconds)
+            String.format(Locale.US, "%.1f с", seconds)
         } else {
-            "${total}s"
+            "${total} с"
         }
     }
 
@@ -94,7 +94,7 @@ object PassTimelineFormatter {
             provider.isNotEmpty() && model.isNotEmpty() -> "$provider / $model"
             model.isNotEmpty() -> model
             provider.isNotEmpty() -> provider
-            else -> "agent"
+            else -> "агент"
         }
     }
 }
@@ -172,13 +172,13 @@ class SpecReaderController(
             is TriageFetchResult.CachedOffline -> applyDocument(
                 result.data,
                 isFromCache = true,
-                offlineNotice = result.reason.ifBlank { "Offline - showing cached specification read-only." },
+                offlineNotice = result.reason.ifBlank { "Офлайн - показана кэшированная спецификация только для чтения." },
             )
 
             is TriageFetchResult.Unavailable -> {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = result.reason.ifBlank { "Specification is unavailable." },
+                    errorMessage = result.reason.ifBlank { "Спецификация недоступна." },
                 )
             }
         }
@@ -245,7 +245,7 @@ class SpecReaderController(
                 } else {
                     ImageLightboxState.Error(
                         descriptor = descriptor,
-                        reason = fetched.reason.ifBlank { "Unable to load image attachment." },
+                        reason = fetched.reason.ifBlank { "Не удалось загрузить вложенное изображение." },
                     )
                 }
                 _state.value = _state.value.copy(lightbox = lightbox)
@@ -353,7 +353,7 @@ class SpecReaderController(
     }
 
     companion object {
-        const val IMAGE_UNAVAILABLE_OFFLINE = "Screenshot unavailable offline. Reconnect to view."
+        const val IMAGE_UNAVAILABLE_OFFLINE = "Скриншот недоступен офлайн. Подключитесь к сети для просмотра."
     }
 }
 
@@ -433,7 +433,7 @@ class MobileReportReaderController(
                     documentsByKind = current.documentsByKind + (kind to result.data),
                     isFromCacheByKind = current.isFromCacheByKind + (kind to true),
                     isLoading = false,
-                    offlineNotice = result.reason.ifBlank { "Offline - showing cached report read-only." },
+                    offlineNotice = result.reason.ifBlank { "Офлайн - показан кэшированный отчёт только для чтения." },
                     errorMessage = null,
                 )
             }
@@ -441,7 +441,7 @@ class MobileReportReaderController(
             is TriageFetchResult.Unavailable -> {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = result.reason.ifBlank { "Report is unavailable." },
+                    errorMessage = result.reason.ifBlank { "Отчёт недоступен." },
                 )
             }
         }

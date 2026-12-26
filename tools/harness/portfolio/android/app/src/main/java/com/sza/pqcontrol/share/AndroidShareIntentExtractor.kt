@@ -139,7 +139,7 @@ object AndroidShareIntentExtractor {
     ): SharedStreamReadResult {
         return try {
             val input = contentResolver.openInputStream(uri)
-                ?: return SharedStreamReadResult.Unreadable("Unable to open shared file.")
+                ?: return SharedStreamReadResult.Unreadable("Не удалось открыть переданный файл.")
             input.use { stream ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(16 * 1024)
@@ -156,9 +156,9 @@ object AndroidShareIntentExtractor {
                 SharedStreamReadResult.Ok(out.toByteArray())
             }
         } catch (e: SecurityException) {
-            SharedStreamReadResult.Unreadable("Access to shared file was denied.")
+            SharedStreamReadResult.Unreadable("Доступ к переданному файлу запрещён.")
         } catch (e: Exception) {
-            SharedStreamReadResult.Unreadable(e.message ?: "Unable to read shared file.")
+            SharedStreamReadResult.Unreadable(e.message ?: "Не удалось прочитать переданный файл.")
         }
     }
 

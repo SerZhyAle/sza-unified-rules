@@ -53,7 +53,7 @@ object UnavailableInlineVoiceDictationSeam : InlineVoiceDictationSeam {
     ) {
         onResult(
             InlineDictationResult.Unavailable(
-                reason = "Voice dictation is not available yet. Type your feedback instead.",
+                reason = "Голосовая диктовка пока недоступна. Введите текст вручную.",
                 permissionDenied = false,
             ),
         )

@@ -137,7 +137,8 @@ try {
         Assert-That ($mfVb.Contains('RefreshInboxAsync(force:=True)') -and $mfVb.Contains('RefreshReleasesAsync(force:=True)')) `
             'Startup and manual Refresh (F5) must force fresh inbox and release reads'
         Assert-That ($mfVb.Contains('If passesStamp <> _lastPassesStamp OrElse Not themeSame Then') -and
-                     $mfVb.Contains('If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkNow IsNot _shownWalk Then')) `
+                     ($mfVb.Contains('If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkNow IsNot _shownWalk Then') -or
+                      $mfVb.Contains('If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkRenderSig <> _lastWalkRenderSig Then'))) `
             'RefreshAll must skip rebuilding dgvPasses and dgvQueue when unchanged'
         # CANONR-0521 (TASK-FLOW 0.68 section 44): the Queue tab is the whole walk, read in the background like the inbox.
         Assert-That ($mfVb.Contains('Dim res = Await PqCli.RunSilentAsync("dry-run", "-All", "-Json")') -and
@@ -170,7 +171,8 @@ try {
         $null = Set-PqPause
         Assert-That (Test-PqPaused) 'Set-PqPause must write PAUSE'
         Assert-That ($psVb.Contains('info.Paused = File.Exists(Path.Combine(root, "PAUSE"))')) 'PortfolioState.GetStopInfo must check PAUSE'
-        Assert-That ($mfVb.Contains('btnPause.Enabled = Not stopInfo.Paused') -and $mfVb.Contains('btnResume.Enabled = stopInfo.Paused')) `
+        Assert-That (($mfVb.Contains('btnPause.Enabled = Not stopInfo.Paused') -or $mfVb.Contains('SetControlEnabledIfChanged(btnPause, Not stopInfo.Paused)')) -and
+                     ($mfVb.Contains('btnResume.Enabled = stopInfo.Paused') -or $mfVb.Contains('SetControlEnabledIfChanged(btnResume, stopInfo.Paused)'))) `
             'MainForm must toggle Pause and Resume buttons from stopInfo.Paused'
 
         [IO.File]::WriteAllText((Join-Path $pqScratch 'STOP'), '{"level":"pass"}', $utf8)
@@ -1029,10 +1031,10 @@ try {
             'Projects click/selection must set txtSteer.Text to the selected project key instead of keeping a stale repo:ticket'
         Assert-That ($mfVb.Contains('AddHandler txtSteer.TextChanged, Sub() UpdateSteerTargetButtons()') -and
                      $mfVb.Contains('Private Sub UpdateSteerTargetButtons()') -and
-                     $mfVb.Contains('btnHold.Text = "&Hold project"') -and
-                     $mfVb.Contains('btnRelease.Text = "Re&lease project"') -and
-                     $mfVb.Contains('btnHold.Text = "&Hold ticket"') -and
-                     $mfVb.Contains('btnRelease.Text = "Re&lease ticket"') -and
+                     ($mfVb.Contains('btnHold.Text = "&Hold project"') -or $mfVb.Contains('SetControlTextIfChanged(btnHold, "&Hold project")')) -and
+                     ($mfVb.Contains('btnRelease.Text = "Re&lease project"') -or $mfVb.Contains('SetControlTextIfChanged(btnRelease, "Re&lease project")')) -and
+                     ($mfVb.Contains('btnHold.Text = "&Hold ticket"') -or $mfVb.Contains('SetControlTextIfChanged(btnHold, "&Hold ticket")')) -and
+                     ($mfVb.Contains('btnRelease.Text = "Re&lease ticket"') -or $mfVb.Contains('SetControlTextIfChanged(btnRelease, "Re&lease ticket")')) -and
                      $mfVb.Contains('New ToolStripMenuItem("New spec..")')) `
             'MainForm must update Hold/Release labels for project vs ticket targets and keep two-dot New spec..'
     }
@@ -4072,6 +4074,45 @@ try {
         $primary = $rNight + $crashes + $reviews + $overdue
         Assert-That ($rNight -eq 1 -and $crashes -eq 1 -and $reviews -eq 1 -and $overdue -eq 1 -and $stuck -eq 1 -and $snoozed -eq 1 -and $primary -eq 4) `
             "Expected primary=4 (red=1 crash=1 rev=1 overdue=1) stuck=1 snoozed=1, got primary=$primary stuck=$stuck snoozed=$snoozed"
+    }
+
+    Run-Case '47. anti-flicker WM_SETREDRAW helpers, render signatures, in-place grid updates, and UI cache reuse' {
+        $dpNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormDetachedPanel.vb') -Raw
+        $plNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProviderLimits.vb') -Raw
+        $fpwNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProjectWorkspace.vb') -Raw
+        $drwNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormProjectWorkspace.Drawer.vb') -Raw
+        $fspNow = Get-Content -LiteralPath (Join-Path $guiSrc 'FormSessionsPanel.vb') -Raw
+        $mdDaemonNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Daemon.vb') -Raw
+        $tsNow = Get-Content -LiteralPath (Join-Path $guiSrc 'ThemeService.vb') -Raw
+        $psNow = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+
+        Assert-That ($tsNow.Contains('Public Shared Sub BeginControlUpdate(ctrl As Control)') -and
+                     $tsNow.Contains('Public Shared Sub EndControlUpdate(ctrl As Control)') -and
+                     $tsNow.Contains('WmSetRedraw')) `
+            'ThemeService.vb must expose WM_SETREDRAW BeginControlUpdate/EndControlUpdate helpers'
+
+        Assert-That ($dpNow.Contains('_lastRenderSig') -and $dpNow.Contains('BuildDetachedRenderSignature') -and $dpNow.Contains('ThemeService.BeginControlUpdate(dgvPanel)')) `
+            'FormDetachedPanel.vb must guard renders with a signature, update in-place, and wrap structural rebuilds in BeginControlUpdate'
+
+        $mLimitsDelta = [regex]::Match($plNow, 'Private Sub OnDaemonDeltaReceived[\s\S]*?End Sub')
+        Assert-That ($mLimitsDelta.Success -and $mLimitsDelta.Value -notmatch 'ScheduleDaemonSnapshotPull' -and
+                     $plNow.Contains('_lastRenderedLimitsSig') -and
+                     $plNow.Contains('pushed.Clone()') -and
+                     $plNow -notmatch 'ApplyDaemonProviderLimits[\s\S]{0,600}GetProviderLimitsLocalSnapshot') `
+            'FormProviderLimits.vb must avoid racing delta snapshot pulls, clone pushed snapshots without disk reads, and deduplicate renders'
+
+        $mDrawerTick = [regex]::Match($drwNow, 'Private Sub OnDrawerTick[\s\S]*?End Sub')
+        Assert-That ($fpwNow.Contains('BuildPortfolioContextSignature') -and $fpwNow.Contains('BuildRepoWorkersSignature') -and $fpwNow.Contains('_lastQueueGridRenderSig') -and
+                     $mDrawerTick.Success -and $mDrawerTick.Value -notmatch 'RenderDrawerSessions\(\)' -and
+                     $fspNow.Contains('ThemeService.BeginControlUpdate(dgvActive)') -and $fspNow.Contains('ThemeService.BeginControlUpdate(dgvRecent)')) `
+            'ProjectWorkspace, Drawer, and SessionsPanel must use value-based signatures and in-place updates without 1s grid clears'
+
+        Assert-That ($psNow.Contains('Public Shared Function FormatProviderLineFromLimits(') -and
+                     $psNow.Contains('_cachedProviderLineStamp') -and
+                     $psNow.Contains('_cachedLimitHoldsStamp') -and
+                     $mdDaemonNow.Contains('_lastAppliedHealthSig') -and
+                     $mdDaemonNow.Contains('GetSnapshotPullDelayMs()')) `
+            'PortfolioState and MainForm.Daemon must cache provider/hold reads and coalesce snapshot pulls'
     }
 }
 finally {

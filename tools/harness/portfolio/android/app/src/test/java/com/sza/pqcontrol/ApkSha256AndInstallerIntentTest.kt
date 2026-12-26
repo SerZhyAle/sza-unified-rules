@@ -65,6 +65,7 @@ class ApkSha256AndInstallerIntentTest {
             )
             assertTrue(missingResult is ApkHashVerificationResult.MissingHash)
             assertTrue((missingResult as ApkHashVerificationResult.MissingHash).deletedFile)
+            assertTrue(missingResult.reason.contains("удалён"))
             assertFalse("APK without sidecar hash must be deleted", missingHashApk.exists())
 
             val unverifiedMeta = RemoteBuildArtifactMetadata(
@@ -131,6 +132,7 @@ class ApkSha256AndInstallerIntentTest {
             val request = decision as ApkInstallLaunchDecision.RequestUnknownSourcesPermission
             assertEquals(ApkInstallPlanner.ACTION_MANAGE_UNKNOWN_APP_SOURCES, request.settingsAction)
             assertEquals("package:com.sza.pqcontrol.debug", request.settingsUri)
+            assertTrue(request.reason.contains("неизвестных источников"))
         } finally {
             dir.deleteRecursively()
         }
@@ -200,7 +202,9 @@ class ApkSha256AndInstallerIntentTest {
                 contentUriProvider = { file, _ -> "file://${file.absolutePath}" },
             )
             assertTrue(fileUriRefused is ApkInstallLaunchDecision.Refused)
-            assertEquals(BuildFailureKind.INSTALL_UNAVAILABLE, (fileUriRefused as ApkInstallLaunchDecision.Refused).failureKind)
+            val refused = fileUriRefused as ApkInstallLaunchDecision.Refused
+            assertEquals(BuildFailureKind.INSTALL_UNAVAILABLE, refused.failureKind)
+            assertTrue(refused.reason.contains("file://"))
         } finally {
             dir.deleteRecursively()
         }

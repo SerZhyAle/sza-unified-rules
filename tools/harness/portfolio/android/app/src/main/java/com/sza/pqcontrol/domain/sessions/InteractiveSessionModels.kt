@@ -85,7 +85,7 @@ object SessionReconnectBannerResolver {
         if (connectionState is ConnectionState.AuthRejected || syncStatus == SessionSyncStatus.AUTH_REJECTED) {
             val message = detail
                 ?: (connectionState as? ConnectionState.AuthRejected)?.reason?.takeIf { it.isNotBlank() }
-                ?: "Device authentication rejected. Re-pair in PQShell External Control."
+                ?: "Аутентификация устройства отклонена. Повторите привязку в PQShell External Control."
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.AUTH_REJECTED,
                 message = message,
@@ -96,7 +96,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.MISSING_GRANT) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.MISSING_GRANT,
-                message = detail ?: "High-Risk Control grant required on PC to steer or stop this session.",
+                message = detail ?: "Для управления или остановки этой сессии на ПК требуется разрешение High-Risk Control.",
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )
@@ -107,7 +107,7 @@ object SessionReconnectBannerResolver {
         ) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.OFFLINE_DESKTOP_ALIVE,
-                message = detail ?: "Reconnecting.. PC session continues uninterrupted.",
+                message = detail ?: "Переподключение.. Сессия на ПК продолжает работу без перерыва.",
                 isProgressIndeterminate = true,
                 isBlocking = false,
             )
@@ -118,7 +118,7 @@ object SessionReconnectBannerResolver {
         ) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.RECONNECTING_CATCH_UP,
-                message = "Catching up missed output from PC session..",
+                message = "Дозагрузка пропущенного вывода сессии с ПК..",
                 isProgressIndeterminate = true,
                 isBlocking = false,
             )
@@ -126,7 +126,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.ATTACHING) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.ATTACHING,
-                message = "Attaching to live PC session..",
+                message = "Подключение к живой сессии на ПК..",
                 isProgressIndeterminate = true,
                 isBlocking = false,
             )
@@ -134,7 +134,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.RESYNC_GAP_DETECTED) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.RESYNC_GAP_NOTICE,
-                message = "Reconnected - older output rotated on PC; showing latest buffer.",
+                message = "Переподключено - старый вывод на ПК ротирован; показан свежий буфер.",
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )
@@ -162,56 +162,56 @@ object SessionSpecialKeyBarOrder {
             key = RemoteSessionSpecialKey.TAB,
             wireName = RemoteSessionSpecialKey.TAB.wireName,
             label = "Tab",
-            contentDescription = "Send Tab key",
+            contentDescription = "Отправить клавишу Tab",
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.CTRL_C,
             wireName = RemoteSessionSpecialKey.CTRL_C.wireName,
             label = "Ctrl+C",
-            contentDescription = "Send Ctrl+C interrupt key",
+            contentDescription = "Отправить прерывание Ctrl+C",
             isInterruptKey = true,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.ESC,
             wireName = RemoteSessionSpecialKey.ESC.wireName,
             label = "Esc",
-            contentDescription = "Send Escape key",
+            contentDescription = "Отправить клавишу Esc",
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.UP,
             wireName = RemoteSessionSpecialKey.UP.wireName,
-            label = "Up",
-            contentDescription = "Send Up arrow key",
+            label = "Вверх",
+            contentDescription = "Отправить стрелку вверх",
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.DOWN,
             wireName = RemoteSessionSpecialKey.DOWN.wireName,
-            label = "Down",
-            contentDescription = "Send Down arrow key",
+            label = "Вниз",
+            contentDescription = "Отправить стрелку вниз",
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.LEFT,
             wireName = RemoteSessionSpecialKey.LEFT.wireName,
-            label = "Left",
-            contentDescription = "Send Left arrow key",
+            label = "Влево",
+            contentDescription = "Отправить стрелку влево",
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.RIGHT,
             wireName = RemoteSessionSpecialKey.RIGHT.wireName,
-            label = "Right",
-            contentDescription = "Send Right arrow key",
+            label = "Вправо",
+            contentDescription = "Отправить стрелку вправо",
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.ENTER,
             wireName = RemoteSessionSpecialKey.ENTER.wireName,
             label = "Enter",
-            contentDescription = "Send Enter key",
+            contentDescription = "Отправить клавишу Enter",
             isInterruptKey = false,
         ),
     )

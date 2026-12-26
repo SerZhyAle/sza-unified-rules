@@ -42,25 +42,25 @@ class HomeSteeringController(
 
     suspend fun pause(connectionState: ConnectionState): SteeringDispatchResult {
         if (connectionState !is ConnectionState.Connected) {
-            return blockOffline("Cannot pause while offline. Connect to PQShell first.")
+            return blockOffline("Нельзя поставить на паузу офлайн. Сначала подключитесь к PQShell.")
         }
         return dispatchSteeringVerb(
             action = SteeringAction.PAUSE,
             verb = VERB_QUEUE_PAUSE,
             targetState = PortfolioRunState.PAUSED,
-            successMessage = "Portfolio paused.",
+            successMessage = "Портфолио поставлено на паузу.",
         )
     }
 
     suspend fun resume(connectionState: ConnectionState): SteeringDispatchResult {
         if (connectionState !is ConnectionState.Connected) {
-            return blockOffline("Cannot resume while offline. Connect to PQShell first.")
+            return blockOffline("Нельзя продолжить работу офлайн. Сначала подключитесь к PQShell.")
         }
         return dispatchSteeringVerb(
             action = SteeringAction.RESUME,
             verb = VERB_QUEUE_RESUME,
             targetState = PortfolioRunState.ACTIVE,
-            successMessage = "Portfolio resumed.",
+            successMessage = "Работа портфолио продолжена.",
         )
     }
 
@@ -71,7 +71,7 @@ class HomeSteeringController(
         if (connectionState !is ConnectionState.Connected) {
             _state.value = _state.value.copy(
                 stopConfirmation = StopConfirmationState.Hidden,
-                feedbackMessage = "Cannot stop while offline. Connect to PQShell first.",
+                feedbackMessage = "Нельзя остановить работу офлайн. Сначала подключитесь к PQShell.",
                 feedbackIsError = true,
             )
             return
@@ -96,20 +96,20 @@ class HomeSteeringController(
     suspend fun confirmStop(connectionState: ConnectionState): SteeringDispatchResult {
         if (_state.value.stopConfirmation !is StopConfirmationState.Confirming) {
             _state.value = _state.value.copy(
-                feedbackMessage = "Confirm Stop from the sheet before stopping.",
+                feedbackMessage = "Подтвердите остановку в диалоге перед выполнением.",
                 feedbackIsError = true,
             )
             return SteeringDispatchResult.NotConfirmed
         }
         _state.value = _state.value.copy(stopConfirmation = StopConfirmationState.Hidden)
         if (connectionState !is ConnectionState.Connected) {
-            return blockOffline("Connection lost before Stop was sent. Nothing was stopped.")
+            return blockOffline("Соединение пропало до отправки команды остановки. Ничего не остановлено.")
         }
         return dispatchSteeringVerb(
             action = SteeringAction.STOP,
             verb = VERB_QUEUE_STOP,
             targetState = PortfolioRunState.STOPPED,
-            successMessage = "Portfolio stopped.",
+            successMessage = "Портфолио остановлено.",
         )
     }
 
@@ -145,7 +145,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.MissingGrant -> {
-                val msg = "Permission missing for '$verb'. Grant Everyday Control on the PC."
+                val msg = "Нет разрешения для '$verb'. Выдайте Everyday Control на ПК."
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,
@@ -155,7 +155,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.AuthRejected -> {
-                val msg = outcome.reason.ifBlank { "Device access revoked or rejected. Re-pair on the PC." }
+                val msg = outcome.reason.ifBlank { "Доступ устройства отозван или отклонён. Повторите привязку на ПК." }
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,
@@ -165,7 +165,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.Offline -> {
-                val msg = "PQShell bridge is offline. Command was not sent."
+                val msg = "Удалённый мост PQShell офлайн. Команда не отправлена."
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,
@@ -179,9 +179,9 @@ class HomeSteeringController(
                     verb == VERB_QUEUE_STOP &&
                     outcome.outcome.equals("unknown-verb", ignoreCase = true)
                 ) {
-                    "This PQShell bridge version does not support remote Stop yet. Update PQShell or stop from the PC."
+                    "Эта версия моста PQShell ещё не поддерживает удалённую остановку. Обновите PQShell или остановите на ПК."
                 } else {
-                    outcome.reason.ifBlank { "Command '$verb' failed (${outcome.outcome})." }
+                    outcome.reason.ifBlank { "Команда '$verb' завершилась ошибкой (${outcome.outcome})." }
                 }
                 _state.value = _state.value.copy(
                     inFlightAction = null,

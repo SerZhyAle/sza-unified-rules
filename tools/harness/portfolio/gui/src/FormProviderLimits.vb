@@ -42,6 +42,8 @@ Public Class FormProviderLimits
     Private _daemonClient As DaemonClient = Nothing
     Private _daemonEventsSubscribed As Boolean = False
     Private _daemonPullQueued As Integer = 0
+    Private _lastRenderedLimitsSig As String = ""
+    Private _lastDetailsText As String = ""
 
     Public Event ProvidersChanged As EventHandler
     Public Property OpenProvidersCallback As Action = Nothing
@@ -397,17 +399,8 @@ Public Class FormProviderLimits
     End Sub
 
     Private Sub OnDaemonDeltaReceived(sender As Object, e As DaemonDeltaEventArgs)
-        If e Is Nothing OrElse e.Delta Is Nothing OrElse IsDisposed Then Return
-        If Not chkAutoRefresh.Checked Then Return
-        Dim kind = If(e.Delta.Kind, "")
-        If kind = DaemonDeltaKinds.ProviderLimitsUpdated OrElse
-           kind = DaemonDeltaKinds.WorkersUpdated OrElse
-           kind = DaemonDeltaKinds.PassesUpdated OrElse
-           kind = DaemonDeltaKinds.StopUpdated OrElse
-           kind = DaemonDeltaKinds.RegistryUpdated OrElse
-           kind = DaemonDeltaKinds.SnapshotRefreshed Then
-            ScheduleDaemonSnapshotPull()
-        End If
+        ' MainForm coalesces daemon deltas and pulls a single shared snapshot raised via SnapshotReceived.
+        ' Avoid spawning a competing 60 ms snapshot pull here, which doubled full-snapshot churn and UI redraws.
     End Sub
 
     Private Sub ScheduleDaemonSnapshotPull()
@@ -437,8 +430,7 @@ Public Class FormProviderLimits
                         Dim snap = pushed
                         If _lastAgentsJson <> "" Then
                             Try
-                                Dim localSnap = PortfolioState.GetProviderLimitsLocalSnapshot()
-                                snap = PortfolioState.MergeProviderAgentsJson(localSnap, _lastAgentsJson)
+                                snap = PortfolioState.MergeProviderAgentsJson(pushed.Clone(), _lastAgentsJson)
                             Catch
                             End Try
                         End If
@@ -698,14 +690,7 @@ Public Class FormProviderLimits
         If IsDisposed Then Return
         Dim nowUtc = DateTimeOffset.UtcNow
         Dim p = ThemeService.Palette
-
-        Dim selectedAgent = ""
-        If dgvProviders.CurrentRow IsNot Nothing Then
-            Dim cur = TryCast(dgvProviders.CurrentRow.Tag, ProviderPoolStatus)
-            If cur IsNot Nothing Then selectedAgent = cur.Agent
-        End If
-        Dim firstRow = If(dgvProviders.RowCount > 0, dgvProviders.FirstDisplayedScrollingRowIndex, -1)
-        Dim horiz = dgvProviders.HorizontalScrollingOffset
+        Dim isDarkNow = ThemeService.IsDark
 
         Dim readyCount = 0
         Dim heldCount = 0
@@ -713,87 +698,149 @@ Public Class FormProviderLimits
         Dim busyCount = 0
         Dim claudeWeeklySnippet = ""
 
-        dgvProviders.SuspendLayout()
-        Try
-            dgvProviders.Rows.Clear()
-            For Each pool In _snapshot.Pools
-                Dim st = ClassifyPoolState(pool)
-                If st.Label = "Ready" Then
-                    readyCount += 1
-                ElseIf st.Label = "Busy" Then
-                    readyCount += 1
-                    busyCount += 1
-                ElseIf st.Label = "Limit reached" OrElse st.Label = "Owner reserve" Then
-                    heldCount += 1
-                ElseIf st.Label = "CLI missing" Then
-                    missingCount += 1
-                End If
+        Dim rowModels As New List(Of (Pool As ProviderPoolStatus, OrderText As String, PlanText As String, StatusLabel As String, StatusTone As String, LimitText As String, ResetText As String, WorkersText As String, ActivityText As String))()
+        Dim sigSb As New StringBuilder()
+        sigSb.Append(If(isDarkNow, "D", "L")).Append("|"c)
 
-                Dim orderText = If(pool.OrderPosition > 0, pool.OrderPosition.ToString(CultureInfo.InvariantCulture), "-")
-                Dim planText = FormatPlanText(pool)
-                Dim limitText = FormatLimitCell(pool)
-                Dim resetText = FormatResetCell(pool, nowUtc)
-                Dim workersText = If(pool.HasRecord, $"{pool.LiveWorkers.ToString(CultureInfo.InvariantCulture)} / {pool.MaxParallel.ToString(CultureInfo.InvariantCulture)}", "-")
-                Dim activityText = FormatActivityCell(pool)
-
-                If String.Equals(pool.Agent, "claude", StringComparison.Ordinal) AndAlso pool.WeeklyUsed.HasValue Then
-                    claudeWeeklySnippet = $"  |  Claude week: {pool.WeeklyUsed.Value.ToString("0.#", CultureInfo.InvariantCulture)}%"
-                End If
-
-                Dim idx = dgvProviders.Rows.Add(orderText, pool.ProviderLabel, pool.Agent, planText, st.Label, limitText, resetText, workersText, activityText)
-                Dim row = dgvProviders.Rows(idx)
-                row.Tag = pool
-                row.Cells("colStatus").Style.ForeColor = ToneToColor(st.Tone, p)
-                If st.Tone = "success" OrElse st.Tone = "warning" OrElse st.Tone = "danger" Then
-                    If _boldFont IsNot Nothing Then row.Cells("colStatus").Style.Font = _boldFont
-                End If
-                If pool.OrderPosition <= 0 Then
-                    row.DefaultCellStyle.ForeColor = p.TextMuted
-                    row.Cells("colStatus").Style.ForeColor = ToneToColor(st.Tone, p)
-                End If
-            Next
-
-            If selectedAgent <> "" Then
-                For Each row As DataGridViewRow In dgvProviders.Rows
-                    Dim pool = TryCast(row.Tag, ProviderPoolStatus)
-                    If pool IsNot Nothing AndAlso String.Equals(pool.Agent, selectedAgent, StringComparison.Ordinal) Then
-                        row.Selected = True
-                        dgvProviders.CurrentCell = row.Cells(0)
-                        Exit For
-                    End If
-                Next
-            ElseIf dgvProviders.RowCount > 0 Then
-                dgvProviders.Rows(0).Selected = True
-                dgvProviders.CurrentCell = dgvProviders.Rows(0).Cells(0)
+        For Each pool In _snapshot.Pools
+            Dim st = ClassifyPoolState(pool)
+            If st.Label = "Ready" Then
+                readyCount += 1
+            ElseIf st.Label = "Busy" Then
+                readyCount += 1
+                busyCount += 1
+            ElseIf st.Label = "Limit reached" OrElse st.Label = "Owner reserve" Then
+                heldCount += 1
+            ElseIf st.Label = "CLI missing" Then
+                missingCount += 1
             End If
 
-            If firstRow >= 0 AndAlso firstRow < dgvProviders.RowCount Then
-                Try
-                    dgvProviders.FirstDisplayedScrollingRowIndex = firstRow
-                Catch
-                End Try
-            End If
-            If horiz > 0 Then
-                Try
-                    dgvProviders.HorizontalScrollingOffset = horiz
-                Catch
-                End Try
-            End If
-        Finally
-            dgvProviders.ResumeLayout()
-        End Try
+            Dim orderText = If(pool.OrderPosition > 0, pool.OrderPosition.ToString(CultureInfo.InvariantCulture), "-")
+            Dim planText = FormatPlanText(pool)
+            Dim limitText = FormatLimitCell(pool)
+            Dim resetText = FormatResetCell(pool, nowUtc)
+            Dim workersText = If(pool.HasRecord, $"{pool.LiveWorkers.ToString(CultureInfo.InvariantCulture)} / {pool.MaxParallel.ToString(CultureInfo.InvariantCulture)}", "-")
+            Dim activityText = FormatActivityCell(pool)
 
-        lblSummary.Text = $"{readyCount} ready ({busyCount} busy)  |  {heldCount} held  |  {missingCount} CLI missing{claudeWeeklySnippet}"
+            If String.Equals(pool.Agent, "claude", StringComparison.Ordinal) AndAlso pool.WeeklyUsed.HasValue Then
+                claudeWeeklySnippet = $"  |  Claude week: {pool.WeeklyUsed.Value.ToString("0.#", CultureInfo.InvariantCulture)}%"
+            End If
+
+            rowModels.Add((pool, orderText, planText, st.Label, st.Tone, limitText, resetText, workersText, activityText))
+            sigSb.Append(pool.Agent).Append(":"c).Append(orderText).Append(":"c).Append(pool.ProviderLabel).Append(":"c) _
+                 .Append(planText).Append(":"c).Append(st.Label).Append(":"c).Append(limitText).Append(":"c) _
+                 .Append(resetText).Append(":"c).Append(workersText).Append(":"c).Append(activityText).Append(";"c)
+        Next
+
+        Dim summaryText = $"{readyCount} ready ({busyCount} busy)  |  {heldCount} held  |  {missingCount} CLI missing{claudeWeeklySnippet}"
+        Dim badgeText As String
         If readyCount = 0 AndAlso heldCount > 0 Then
             _badgeTone = "danger"
-            lblStatusBadge.Text = "● All active pools limited"
+            badgeText = "● All active pools limited"
         ElseIf missingCount > 0 OrElse heldCount > 0 Then
             _badgeTone = "warning"
-            lblStatusBadge.Text = $"● {heldCount} limited, {readyCount} ready"
+            badgeText = $"● {heldCount} limited, {readyCount} ready"
         Else
             _badgeTone = "success"
-            lblStatusBadge.Text = $"● {readyCount} pool(s) ready"
+            badgeText = $"● {readyCount} pool(s) ready"
         End If
+        sigSb.Append("|"c).Append(summaryText).Append("|"c).Append(badgeText).Append("|"c).Append(_badgeTone)
+        Dim renderSig = sigSb.ToString()
+
+        If String.Equals(renderSig, _lastRenderedLimitsSig, StringComparison.Ordinal) AndAlso dgvProviders.Rows.Count = rowModels.Count Then
+            UpdateSelectionDetails()
+            Return
+        End If
+        _lastRenderedLimitsSig = renderSig
+
+        Dim sameOrder = (dgvProviders.Rows.Count = rowModels.Count)
+        If sameOrder Then
+            For i = 0 To rowModels.Count - 1
+                Dim existing = TryCast(dgvProviders.Rows(i).Tag, ProviderPoolStatus)
+                If existing Is Nothing OrElse Not String.Equals(existing.Agent, rowModels(i).Pool.Agent, StringComparison.Ordinal) Then
+                    sameOrder = False
+                    Exit For
+                End If
+            Next
+        End If
+
+        If sameOrder Then
+            For i = 0 To rowModels.Count - 1
+                Dim m = rowModels(i)
+                Dim row = dgvProviders.Rows(i)
+                row.Tag = m.Pool
+                Dim vals As Object() = {m.OrderText, m.Pool.ProviderLabel, m.Pool.Agent, m.PlanText, m.StatusLabel, m.LimitText, m.ResetText, m.WorkersText, m.ActivityText}
+                For c = 0 To vals.Length - 1
+                    If Not Object.Equals(row.Cells(c).Value, vals(c)) Then row.Cells(c).Value = vals(c)
+                Next
+                Dim stColor = ToneToColor(m.StatusTone, p)
+                If row.Cells("colStatus").Style.ForeColor <> stColor Then row.Cells("colStatus").Style.ForeColor = stColor
+                Dim desiredFont = If((m.StatusTone = "success" OrElse m.StatusTone = "warning" OrElse m.StatusTone = "danger") AndAlso _boldFont IsNot Nothing, _boldFont, Nothing)
+                If row.Cells("colStatus").Style.Font IsNot desiredFont Then row.Cells("colStatus").Style.Font = desiredFont
+                Dim rowFore = If(m.Pool.OrderPosition <= 0, p.TextMuted, Color.Empty)
+                If row.DefaultCellStyle.ForeColor <> rowFore Then row.DefaultCellStyle.ForeColor = rowFore
+            Next
+        Else
+            Dim selectedAgent = ""
+            If dgvProviders.CurrentRow IsNot Nothing Then
+                Dim cur = TryCast(dgvProviders.CurrentRow.Tag, ProviderPoolStatus)
+                If cur IsNot Nothing Then selectedAgent = cur.Agent
+            End If
+            Dim firstRow = If(dgvProviders.RowCount > 0, dgvProviders.FirstDisplayedScrollingRowIndex, -1)
+            Dim horiz = dgvProviders.HorizontalScrollingOffset
+
+            ThemeService.BeginControlUpdate(dgvProviders)
+            dgvProviders.SuspendLayout()
+            Try
+                dgvProviders.Rows.Clear()
+                For Each m In rowModels
+                    Dim idx = dgvProviders.Rows.Add(m.OrderText, m.Pool.ProviderLabel, m.Pool.Agent, m.PlanText, m.StatusLabel, m.LimitText, m.ResetText, m.WorkersText, m.ActivityText)
+                    Dim row = dgvProviders.Rows(idx)
+                    row.Tag = m.Pool
+                    row.Cells("colStatus").Style.ForeColor = ToneToColor(m.StatusTone, p)
+                    If (m.StatusTone = "success" OrElse m.StatusTone = "warning" OrElse m.StatusTone = "danger") AndAlso _boldFont IsNot Nothing Then
+                        row.Cells("colStatus").Style.Font = _boldFont
+                    End If
+                    If m.Pool.OrderPosition <= 0 Then
+                        row.DefaultCellStyle.ForeColor = p.TextMuted
+                        row.Cells("colStatus").Style.ForeColor = ToneToColor(m.StatusTone, p)
+                    End If
+                Next
+
+                If selectedAgent <> "" Then
+                    For Each row As DataGridViewRow In dgvProviders.Rows
+                        Dim pool = TryCast(row.Tag, ProviderPoolStatus)
+                        If pool IsNot Nothing AndAlso String.Equals(pool.Agent, selectedAgent, StringComparison.Ordinal) Then
+                            row.Selected = True
+                            dgvProviders.CurrentCell = row.Cells(0)
+                            Exit For
+                        End If
+                    Next
+                ElseIf dgvProviders.RowCount > 0 Then
+                    dgvProviders.Rows(0).Selected = True
+                    dgvProviders.CurrentCell = dgvProviders.Rows(0).Cells(0)
+                End If
+
+                If firstRow >= 0 AndAlso firstRow < dgvProviders.RowCount Then
+                    Try
+                        dgvProviders.FirstDisplayedScrollingRowIndex = firstRow
+                    Catch
+                    End Try
+                End If
+                If horiz > 0 Then
+                    Try
+                        dgvProviders.HorizontalScrollingOffset = horiz
+                    Catch
+                    End Try
+                End If
+            Finally
+                dgvProviders.ResumeLayout()
+                ThemeService.EndControlUpdate(dgvProviders)
+            End Try
+        End If
+
+        If Not String.Equals(lblSummary.Text, summaryText, StringComparison.Ordinal) Then lblSummary.Text = summaryText
+        If Not String.Equals(lblStatusBadge.Text, badgeText, StringComparison.Ordinal) Then lblStatusBadge.Text = badgeText
         ApplyDynamicColors()
         UpdateSelectionDetails()
     End Sub
@@ -846,8 +893,15 @@ Public Class FormProviderLimits
 
     Private Sub UpdateSelectionDetails()
         Dim pool = SelectedPool()
-        txtDetails.Text = FormatPoolDetails(pool, DateTimeOffset.UtcNow)
-        btnClearLimit.Enabled = (pool IsNot Nothing AndAlso pool.Held)
+        Dim nextText = FormatPoolDetails(pool, DateTimeOffset.UtcNow)
+        If Not String.Equals(_lastDetailsText, nextText, StringComparison.Ordinal) Then
+            _lastDetailsText = nextText
+            If Not String.Equals(txtDetails.Text, nextText, StringComparison.Ordinal) Then
+                txtDetails.Text = nextText
+            End If
+        End If
+        Dim canClear = (pool IsNot Nothing AndAlso pool.Held)
+        If btnClearLimit.Enabled <> canClear Then btnClearLimit.Enabled = canClear
     End Sub
 
     Private Sub ChkAutoRefresh_CheckedChanged(sender As Object, e As EventArgs)

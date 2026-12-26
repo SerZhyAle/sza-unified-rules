@@ -635,9 +635,32 @@ Public Class ThemeService
         Dim unused = SetWindowTheme(ctrl.Handle, If(IsDark, "DarkMode_Explorer", "Explorer"), Nothing)
     End Sub
 
+    Private Const WmSetRedraw As Integer = &HB
+
+    <DllImport("user32.dll")>
+    Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+    End Function
+
     <DllImport("uxtheme.dll", CharSet:=CharSet.Unicode)>
     Private Shared Function SetWindowTheme(hwnd As IntPtr, subAppName As String, subIdList As String) As Integer
     End Function
+
+    Public Shared Sub BeginControlUpdate(ctrl As Control)
+        If ctrl Is Nothing OrElse ctrl.IsDisposed OrElse Not ctrl.IsHandleCreated Then Return
+        Try
+            SendMessage(ctrl.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero)
+        Catch
+        End Try
+    End Sub
+
+    Public Shared Sub EndControlUpdate(ctrl As Control)
+        If ctrl Is Nothing OrElse ctrl.IsDisposed OrElse Not ctrl.IsHandleCreated Then Return
+        Try
+            SendMessage(ctrl.Handle, WmSetRedraw, New IntPtr(1), IntPtr.Zero)
+            ctrl.Invalidate(True)
+        Catch
+        End Try
+    End Sub
 
     Public Shared Sub EnableDoubleBuffering(ctrl As Control)
         If ctrl Is Nothing Then Return

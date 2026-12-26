@@ -91,6 +91,7 @@ class EndpointSelectorAndOfflineTest {
         val airplane = wanFallbackSelector.selectEndpoint(cfg, NetworkEnvironment.AIRPLANE_MODE)
         assertTrue(airplane is EndpointSelection.Offline)
         assertEquals(OfflineReason.AIRPLANE_MODE, (airplane as EndpointSelection.Offline).reason)
+        assertTrue(airplane.detail.any { it in '\u0400'..'\u04FF' })
         assertTrue(probed.isEmpty())
 
         val offlineAll = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> false })

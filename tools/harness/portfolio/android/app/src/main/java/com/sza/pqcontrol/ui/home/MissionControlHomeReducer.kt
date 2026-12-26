@@ -14,17 +14,17 @@ import java.util.Locale
 
 object ProviderQuotaCountdownFormatter {
     fun format(resetAtEpochMs: Long?, nowEpochMs: Long): String {
-        if (resetAtEpochMs == null) return "Reset time unknown"
+        if (resetAtEpochMs == null) return "Время сброса неизвестно"
         val remainingMs = resetAtEpochMs - nowEpochMs
-        if (remainingMs <= 0L) return "Resetting now"
+        if (remainingMs <= 0L) return "Сброс сейчас"
         val totalSeconds = if (remainingMs >= 1_000L) remainingMs / 1_000L else 1L
         val hours = totalSeconds / 3_600L
         val minutes = (totalSeconds % 3_600L) / 60L
         val seconds = totalSeconds % 60L
         return when {
-            hours > 0L -> "Reset in ${hours}h ${minutes}m"
-            minutes > 0L -> "Reset in ${minutes}m " + String.format(Locale.US, "%02ds", seconds)
-            else -> "Reset in ${seconds}s"
+            hours > 0L -> "Сброс через ${hours} ч ${minutes} мин"
+            minutes > 0L -> "Сброс через ${minutes} мин " + String.format(Locale.US, "%02d с", seconds)
+            else -> "Сброс через ${seconds} с"
         }
     }
 }
@@ -93,8 +93,8 @@ object MissionControlHomeReducer {
                 val formatted = OfflineBannerStateResolver.formatTimestamp(lastSynced, zoneId)
                 HomeStatusBannerModel(
                     kind = HomeBannerKind.OFFLINE_CACHED,
-                    title = "Offline - Last updated at $formatted",
-                    cueLabel = "Offline",
+                    title = "Офлайн - последнее обновление: $formatted",
+                    cueLabel = "Офлайн",
                     detail = detail,
                     isOffline = true,
                     endpointLabel = null,
@@ -102,8 +102,8 @@ object MissionControlHomeReducer {
             } else {
                 HomeStatusBannerModel(
                     kind = HomeBannerKind.OFFLINE_EMPTY,
-                    title = "Offline - No snapshot synced yet",
-                    cueLabel = "Offline",
+                    title = "Офлайн - снимок ещё не загружен",
+                    cueLabel = "Офлайн",
                     detail = detail,
                     isOffline = true,
                     endpointLabel = null,
@@ -111,13 +111,13 @@ object MissionControlHomeReducer {
             }
         }
 
-        val endpointLabel = "Live via ${connectionState.endpointKind.name}"
+        val endpointLabel = "Онлайн через ${connectionState.endpointKind.name}"
         val runState = snapshot?.runState
         return when {
             snapshot == null -> HomeStatusBannerModel(
                 kind = HomeBannerKind.ACTIVE,
-                title = "Connected - Syncing snapshot..",
-                cueLabel = "Running",
+                title = "Подключено - синхронизация снимка..",
+                cueLabel = "Активно",
                 detail = null,
                 isOffline = false,
                 endpointLabel = endpointLabel,
@@ -125,18 +125,18 @@ object MissionControlHomeReducer {
 
             runState == PortfolioRunState.PAUSED -> HomeStatusBannerModel(
                 kind = HomeBannerKind.PAUSED,
-                title = "Paused",
-                cueLabel = "Paused",
-                detail = "New robot passes are paused until resumed.",
+                title = "На паузе",
+                cueLabel = "На паузе",
+                detail = "Новые проходы роботов приостановлены до возобновления.",
                 isOffline = false,
                 endpointLabel = endpointLabel,
             )
 
             runState == PortfolioRunState.STOPPED -> HomeStatusBannerModel(
                 kind = HomeBannerKind.STOPPED,
-                title = "Stopped",
-                cueLabel = "Stopped",
-                detail = "Portfolio queue stop is active.",
+                title = "Остановлено",
+                cueLabel = "Остановлено",
+                detail = "Остановка очереди портфолио активна.",
                 isOffline = false,
                 endpointLabel = endpointLabel,
             )
@@ -145,9 +145,9 @@ object MissionControlHomeReducer {
                 val formatted = OfflineBannerStateResolver.formatTimestamp(snapshot.lastSyncedAtEpochMs, zoneId)
                 HomeStatusBannerModel(
                     kind = HomeBannerKind.OFFLINE_CACHED,
-                    title = "Offline - Last updated at $formatted",
-                    cueLabel = "Offline",
-                    detail = "Waiting for fresh portfolio state.",
+                    title = "Офлайн - последнее обновление: $formatted",
+                    cueLabel = "Офлайн",
+                    detail = "Ожидание свежего состояния портфолио.",
                     isOffline = true,
                     endpointLabel = endpointLabel,
                 )
@@ -155,8 +155,8 @@ object MissionControlHomeReducer {
 
             else -> HomeStatusBannerModel(
                 kind = HomeBannerKind.ACTIVE,
-                title = "Active",
-                cueLabel = "Running",
+                title = "Активно",
+                cueLabel = "Активно",
                 detail = null,
                 isOffline = false,
                 endpointLabel = endpointLabel,
@@ -167,8 +167,8 @@ object MissionControlHomeReducer {
     private fun resolveWorkerChip(snapshot: PortfolioSnapshot?): WorkerChipSummary {
         val activeCount = (snapshot?.activeWorkerCount ?: 0).coerceAtLeast(0)
         val stalledCount = snapshot?.workers?.count { it.isStalled } ?: 0
-        val label = if (activeCount == 1) "1 active worker" else "$activeCount active workers"
-        val detail = if (stalledCount > 0) "$stalledCount stalled" else null
+        val label = "Активных воркеров: $activeCount"
+        val detail = if (stalledCount > 0) "Застряли: $stalledCount" else null
         return WorkerChipSummary(
             activeCount = activeCount,
             stalledCount = stalledCount,
@@ -190,7 +190,7 @@ object MissionControlHomeReducer {
             val cueLabel = when (limit.status) {
                 ProviderPoolStatus.READY -> {
                     readyCount++
-                    "Ready"
+                    "Готово"
                 }
 
                 ProviderPoolStatus.LIMIT_HELD -> {
@@ -198,12 +198,12 @@ object MissionControlHomeReducer {
                     if ((limit.resetAtEpochMs ?: 0L) > nowEpochMs) {
                         hasActiveCountdown = true
                     }
-                    "Limit-Held"
+                    "На лимите"
                 }
 
                 ProviderPoolStatus.OFF -> {
                     offCount++
-                    "Off"
+                    "Выкл."
                 }
             }
             val countdownText = if (limit.status == ProviderPoolStatus.LIMIT_HELD) {
@@ -222,9 +222,9 @@ object MissionControlHomeReducer {
             )
         }
         val summaryLine = buildString {
-            append("Ready: $readyCount | Limit-Held: $limitHeldCount")
+            append("Готово: $readyCount | На лимите: $limitHeldCount")
             if (offCount > 0) {
-                append(" | Off: $offCount")
+                append(" | Выкл.: $offCount")
             }
         }
         return ProviderQuotaStripSummary(
@@ -246,17 +246,17 @@ object MissionControlHomeReducer {
             val cueLabel = when (dot.status) {
                 NightlyHealthStatus.GREEN -> {
                     greenCount++
-                    "OK"
+                    "ОК"
                 }
 
                 NightlyHealthStatus.RED -> {
                     redCount++
-                    "FAIL"
+                    "ОШИБКА"
                 }
 
                 NightlyHealthStatus.STALE -> {
                     staleCount++
-                    "STALE"
+                    "УСТАР."
                 }
 
                 NightlyHealthStatus.UNKNOWN -> {
@@ -283,12 +283,12 @@ object MissionControlHomeReducer {
     private fun resolveInboxBadge(snapshot: PortfolioSnapshot?): PendingInboxBadgeSummary {
         val inbox = snapshot?.inboxSummary ?: InboxApprovalCounts()
         val breakdown = buildList {
-            add("Approvals: ${inbox.pendingApprovals}")
-            add("Questions: ${inbox.pendingQuestions}")
-            add("Actions: ${inbox.pendingOwnerActions}")
-            add("Tests: ${inbox.pendingDeviceTests}")
+            add("Одобрения: ${inbox.pendingApprovals}")
+            add("Вопросы: ${inbox.pendingQuestions}")
+            add("Действия: ${inbox.pendingOwnerActions}")
+            add("Тесты: ${inbox.pendingDeviceTests}")
             if (inbox.pendingInbox > 0) {
-                add("Inbox: ${inbox.pendingInbox}")
+                add("Входящие: ${inbox.pendingInbox}")
             }
         }.joinToString(" | ")
         return PendingInboxBadgeSummary(
@@ -335,32 +335,32 @@ object MissionControlHomeReducer {
     private fun liveControlsDisabledReasonFor(connectionState: ConnectionState): String? = when (connectionState) {
         is ConnectionState.Connected -> null
         ConnectionState.Unpaired ->
-            "Pause, Resume, and Stop need a paired PQShell bridge. Quick task capture still queues offline."
+            "Для паузы, продолжения и остановки нужен связанный мост PQShell. Быстрое добавление задач работает офлайн."
 
         is ConnectionState.Connecting ->
-            "Reconnecting to PQShell.. Live steering unlocks once connected. Quick task capture stays active."
+            "Переподключение к PQShell.. Живое управление откроется после подключения. Быстрое добавление задач доступно."
 
         is ConnectionState.AuthRejected ->
-            "Device access was revoked or rejected. Re-pair on PC to restore live steering. Quick task capture stays active."
+            "Доступ устройства отозван или отклонён. Повторите привязку на ПК для живого управления. Быстрое добавление задач доступно."
 
         is ConnectionState.Offline -> when (connectionState.reason) {
             OfflineReason.AIRPLANE_MODE ->
-                "Airplane mode is on. Live Pause, Resume, and Stop are disabled while offline; quick task capture queues offline."
+                "Включён режим полёта. Пауза, продолжение и остановка недоступны офлайн; быстрое добавление задач ставит их в очередь."
 
             OfflineReason.NO_NETWORK ->
-                "No network connection. Live Pause, Resume, and Stop are disabled while offline; quick task capture queues offline."
+                "Нет сетевого подключения. Пауза, продолжение и остановка недоступны офлайн; быстрое добавление задач ставит их в очередь."
 
             OfflineReason.PC_ASLEEP_OR_TIMEOUT ->
-                "PC appears asleep or unreachable. Live steering is disabled while offline; quick task capture queues offline."
+                "ПК спит или недоступен. Живое управление отключено офлайн; быстрое добавление задач ставит их в очередь."
 
             OfflineReason.STREAM_DROPPED ->
-                "Connection to PQShell dropped. Live steering is paused until reconnect; quick task capture queues offline."
+                "Соединение с PQShell прервано. Живое управление недоступно до переподключения; быстрое добавление задач ставит их в очередь."
 
             OfflineReason.BRIDGE_OFF_OR_UNREACHABLE ->
-                "PQShell bridge is off or unreachable. Live steering is disabled; quick task capture queues offline."
+                "Удалённый мост PQShell выключен или недоступен. Живое управление отключено; быстрое добавление задач ставит их в очередь."
 
             OfflineReason.UNPAIRED ->
-                "Pause, Resume, and Stop need a paired PQShell bridge. Quick task capture still queues offline."
+                "Для паузы, продолжения и остановки нужен связанный мост PQShell. Быстрое добавление задач работает офлайн."
         }
     }
 
@@ -376,8 +376,8 @@ object MissionControlHomeReducer {
     }
 
     private fun offlineDetailFor(connectionState: ConnectionState): String? = when (connectionState) {
-        ConnectionState.Unpaired -> "Pair PQShell to stream live status."
-        is ConnectionState.Connecting -> "Connecting to PQShell bridge.."
+        ConnectionState.Unpaired -> "Свяжите PQShell, чтобы получать живой статус."
+        is ConnectionState.Connecting -> "Подключение к удалённому мосту PQShell.."
         is ConnectionState.AuthRejected -> connectionState.reason
         is ConnectionState.Offline -> connectionState.detail?.takeIf { it.isNotBlank() }
         is ConnectionState.Connected -> null

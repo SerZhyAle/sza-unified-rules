@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural and wire-parity gate for PQ Control Android triage & reader models,
@@ -357,8 +357,10 @@ function Test-TriageDeckUiSafety([string]$ModelsText, [string]$ControllerText, [
             $problems.Add("TriageDeckController missing inline dictation target: $target")
         }
     }
-    if (-not $ModelsText.Contains('Online connection required') -or -not $StringsText.Contains('Online connection required')) {
-        $problems.Add('Explicit Online connection required offline guard text missing')
+    $hasModelOfflineGuard = $ModelsText.Contains('Требуется подключение')
+    $hasStringOfflineGuard = $StringsText.Contains('name="triage_offline_required"') -and $StringsText.Contains('Требуется подключение')
+    if (-not $hasModelOfflineGuard -or -not $hasStringOfflineGuard) {
+        $problems.Add('Explicit offline guard text missing in TriageDeckModels.kt or strings.xml')
     }
     return @($problems)
 }

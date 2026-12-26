@@ -401,8 +401,8 @@ class DeviceTestSignOffAndShareSheetTest {
 
         val allOrdered = controller.state.value.cards
         assertEquals(listOf("mob:MOB-0002", "mob:MOB-0001", "winapp:WIN-0009", "site:WEB-0003"), allOrdered.map { it.card.ticketRef })
-        assertEquals("2d", allOrdered[0].ageLabel)
-        assertEquals("< 1d", allOrdered[1].ageLabel)
+        assertEquals("2 д", allOrdered[0].ageLabel)
+        assertEquals("< 1 д", allOrdered[1].ageLabel)
         assertEquals(DeviceTestQueueState.QUEUED, allOrdered[0].queuedItem?.state)
         assertEquals(1, controller.state.value.queuedPendingCount)
 

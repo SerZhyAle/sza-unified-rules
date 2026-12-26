@@ -126,7 +126,7 @@ class TestLabAndStageViewerTest {
         richSnapshot!!
         assertEquals(3, richSnapshot.targets.size)
         assertEquals(3, richSnapshot.resourceUsage.size)
-        assertEquals("Build: 1/2", richSnapshot.resourceUsage[0].badgeText)
+        assertEquals("Сборка: 1/2", richSnapshot.resourceUsage[0].badgeText)
         assertTrue(richSnapshot.resourceUsage[1].isAtCapacity)
         assertEquals(1, richSnapshot.resourceUsage[1].staleCount)
 
@@ -140,9 +140,9 @@ class TestLabAndStageViewerTest {
         val projectedAll = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.ALL, "")
         assertEquals(listOf("stage:STAGING", "stage:STAGING2", "device:RF8M123"), projectedAll.map { it.targetId })
         assertTrue(projectedAll[0].isOwnerHeld)
-        assertEquals("15m", projectedAll[0].lease?.formatHeldDuration(0L))
-        assertTrue(projectedAll[1].effectivePlainLanguageState.contains("never wakes", ignoreCase = true))
-        assertTrue(projectedAll[2].effectivePlainLanguageState.contains("Offline", ignoreCase = true))
+        assertEquals("15 мин", projectedAll[0].lease?.formatHeldDuration(0L))
+        assertTrue(projectedAll[1].effectivePlainLanguageState.contains("не будит", ignoreCase = true))
+        assertTrue(projectedAll[2].effectivePlainLanguageState.contains("Офлайн", ignoreCase = true))
         assertTrue(projectedAll[2].isPersonalDevice)
 
         val heldOnly = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.LEASED_OR_HELD, "")
@@ -162,7 +162,7 @@ class TestLabAndStageViewerTest {
         assertEquals(LabTargetKind.WINDOWS_STAGE, compactSnapshot.targets[0].kind)
         assertEquals(LabPowerState.SLEEPING, compactSnapshot.targets[0].state)
         assertTrue(compactSnapshot.targets[0].isOwnerHeld)
-        assertEquals("Stage: 1", compactSnapshot.resourceUsage[0].badgeText)
+        assertEquals("Стенд: 1", compactSnapshot.resourceUsage[0].badgeText)
     }
 
     @Test
@@ -220,7 +220,7 @@ class TestLabAndStageViewerTest {
         assertNotNull(refusal)
         assertEquals(LabGrantTier.EVERYDAY, refusal!!.requiredTier)
         assertFalse(refusal.canSelfWiden)
-        assertTrue(PERSONAL_DEVICE_SAFETY_NOTICE.contains("never wiped", ignoreCase = true))
+        assertTrue(PERSONAL_DEVICE_SAFETY_NOTICE.contains("никогда не очищаются", ignoreCase = true))
         assertTrue(NO_AUTO_WAKE_ON_REFRESH)
     }
 
@@ -291,7 +291,7 @@ class TestLabAndStageViewerTest {
         ctrlGranted.sleepStage(awakeStage)
         assertEquals(LabPowerState.SLEEPING, ctrlGranted.state.value.snapshot.targets.first().state)
         val sleepMessage = ctrlGranted.state.value.feedback?.message.orEmpty()
-        assertTrue(sleepMessage.contains("memory", ignoreCase = true))
+        assertTrue(sleepMessage.contains("памят", ignoreCase = true))
         assertTrue(sleepMessage.contains("4096"))
     }
 
@@ -389,7 +389,7 @@ class TestLabAndStageViewerTest {
         }
         controller.refreshActiveScreenshot()
         val secErr = controller.state.value.screenshotViewer as StageScreenshotViewerState.Error
-        assertTrue(secErr.message.contains("secure window", ignoreCase = true))
+        assertTrue(secErr.message.contains("защищённое окно", ignoreCase = true))
         assertTrue(secErr.canRetry)
 
         // Raw BridgeError("refused", 16, "secure-window") maps to plain-language message with retry
@@ -398,7 +398,7 @@ class TestLabAndStageViewerTest {
         }
         controller.refreshActiveScreenshot()
         val rawSecErr = controller.state.value.screenshotViewer as StageScreenshotViewerState.Error
-        assertTrue(rawSecErr.message.contains("secure window", ignoreCase = true))
+        assertTrue(rawSecErr.message.contains("защищённое окно", ignoreCase = true))
         assertTrue(rawSecErr.canRetry)
         assertFalse(rawSecErr.isSleepingStage)
 
@@ -410,7 +410,7 @@ class TestLabAndStageViewerTest {
         val rawSleepErr = controller.state.value.screenshotViewer as StageScreenshotViewerState.Error
         assertTrue(rawSleepErr.isSleepingStage)
         assertFalse(rawSleepErr.canRetry)
-        assertTrue(rawSleepErr.message.contains("sleeping", ignoreCase = true))
+        assertTrue(rawSleepErr.message.contains("спит", ignoreCase = true))
     }
 
     @Test

@@ -21,6 +21,9 @@ Partial Class MainForm
     Private _lastAppliedInboxSig As String = ""
     Private _lastAppliedWalkSig As String = ""
     Private _lastAppliedReleasesSig As String = ""
+    Private _lastAppliedHealthSig As String = ""
+    Private _lastAppliedSnapshotSeq As Long = -1L
+    Private _lastAppliedSnapshotThemeDark As Boolean? = Nothing
     Private _deferredDaemonHealthPending As Boolean = False
     Private _initialDaemonProbesRequested As Boolean = False
 
@@ -184,6 +187,13 @@ Partial Class MainForm
             Return
         End If
         Dim isDark = ThemeService.IsDark
+        Dim syncMinute = If(_daemonLastSyncUtc.HasValue,
+            _daemonLastSyncUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+            "none")
+        Dim healthSig = String.Join("|", CInt(_daemonHealthState), If(_daemonHealthDetail, ""), syncMinute, _daemonPid, _daemonReconnectAttempt, _daemonStayAlive, isDark)
+        If String.Equals(healthSig, _lastAppliedHealthSig, StringComparison.Ordinal) Then Return
+        _lastAppliedHealthSig = healthSig
+
         Dim colors = GetDaemonHealthColors(_daemonHealthState, isDark)
         SetControlTextIfChanged(lblDaemonHealth, FormatDaemonHealthLabel(_daemonHealthState))
         SetControlForeColorIfChanged(lblDaemonHealth, colors.Fore)
@@ -308,6 +318,19 @@ Partial Class MainForm
         ' Transient pipe/daemon errors are surfaced through HealthChanged (Reconnecting/Syncing) without closing the window.
     End Sub
 
+    Private Function GetSnapshotPullDelayMs() As Integer
+        Dim anyVisible = (Me.Visible AndAlso Me.WindowState <> FormWindowState.Minimized)
+        If Not anyVisible Then
+            For Each info In _windowManager.GetOpenWindows()
+                If info IsNot Nothing AndAlso info.Form IsNot Nothing AndAlso Not info.Form.IsDisposed AndAlso info.Form.Visible AndAlso info.Form.WindowState <> FormWindowState.Minimized Then
+                    anyVisible = True
+                    Exit For
+                End If
+            Next
+        End If
+        Return If(anyVisible, 2000, 5000)
+    End Function
+
     Private Sub ScheduleDaemonSnapshotPull(immediate As Boolean)
         If IsDisposed OrElse Not IsDaemonConnected() Then Return
         If Interlocked.CompareExchange(_daemonSnapshotPullQueued, 1, 0) <> 0 Then
@@ -315,10 +338,11 @@ Partial Class MainForm
             Return
         End If
 
+        Dim delayMs = If(immediate, 0, GetSnapshotPullDelayMs())
         Dim ignored = Task.Run(Async Function() As Task
                                    Try
-                                       If Not immediate Then
-                                           Await Task.Delay(1500).ConfigureAwait(False)
+                                       If delayMs > 0 Then
+                                           Await Task.Delay(delayMs).ConfigureAwait(False)
                                        End If
                                        Dim client = _daemonClient
                                        If client Is Nothing OrElse Not client.IsConnected Then Return
@@ -336,6 +360,11 @@ Partial Class MainForm
 
     Private Sub ApplyDaemonSnapshot(snap As DaemonStateSnapshot, forceApply As Boolean)
         If snap Is Nothing OrElse IsDisposed Then Return
+        Dim isDark = ThemeService.IsDark
+        Dim prevInboxSig = _lastAppliedInboxSig
+        Dim prevWalkSig = _lastAppliedWalkSig
+        Dim prevReleasesSig = _lastAppliedReleasesSig
+
         _daemonSnapshot = snap
 
         _repoHealth.Clear()
@@ -347,10 +376,13 @@ Partial Class MainForm
             Next
         End If
 
+        Dim inboxChanged = False
+        Dim walkChanged = False
         Dim releasesChanged = False
         If snap.Inbox IsNot Nothing AndAlso snap.Inbox.Ok Then
             Dim inboxSig = BuildInboxRenderSignature(snap.Inbox)
-            If Not String.Equals(inboxSig, _lastAppliedInboxSig, StringComparison.Ordinal) Then
+            If Not String.Equals(inboxSig, prevInboxSig, StringComparison.Ordinal) Then
+                inboxChanged = True
                 _inbox = snap.Inbox
                 _lastAppliedInboxSig = inboxSig
                 _lastInboxStamp = PortfolioState.GetInboxSourceStamp()
@@ -358,7 +390,8 @@ Partial Class MainForm
         End If
         If snap.Walk IsNot Nothing AndAlso snap.Walk.Ok Then
             Dim walkSig = BuildWalkRenderSignature(snap.Walk)
-            If Not String.Equals(walkSig, _lastAppliedWalkSig, StringComparison.Ordinal) Then
+            If Not String.Equals(walkSig, prevWalkSig, StringComparison.Ordinal) Then
+                walkChanged = True
                 _walk = snap.Walk
                 _lastAppliedWalkSig = walkSig
                 _lastWalkStamp = PortfolioState.GetInboxSourceStamp()
@@ -366,7 +399,7 @@ Partial Class MainForm
         End If
         If snap.Releases IsNot Nothing AndAlso snap.Releases.Ok Then
             Dim releasesSig = BuildReleasesRenderSignature(snap.Releases)
-            If Not String.Equals(releasesSig, _lastAppliedReleasesSig, StringComparison.Ordinal) Then
+            If Not String.Equals(releasesSig, prevReleasesSig, StringComparison.Ordinal) Then
                 releasesChanged = True
                 _releases = snap.Releases
                 _lastAppliedReleasesSig = releasesSig
@@ -374,8 +407,15 @@ Partial Class MainForm
             End If
         End If
 
+        Dim themeUnchanged = (_lastAppliedSnapshotThemeDark.HasValue AndAlso _lastAppliedSnapshotThemeDark.Value = isDark)
+        Dim snapshotUnchanged = (snap.Seq > 0L AndAlso snap.Seq = _lastAppliedSnapshotSeq AndAlso
+                                 Not inboxChanged AndAlso Not walkChanged AndAlso Not releasesChanged AndAlso themeUnchanged)
+
+        _lastAppliedSnapshotSeq = snap.Seq
+        _lastAppliedSnapshotThemeDark = isDark
+
         ApplyDaemonHealthAppearance()
-        If forceApply Then
+        If forceApply AndAlso Not snapshotUnchanged Then
             If IsUserInteractingWithGridMenu() Then
                 _deferredRefreshPending = True
                 If releasesChanged Then _deferredReleasesPending = True
@@ -383,11 +423,6 @@ Partial Class MainForm
             End If
             If releasesChanged Then FillReleasesGrid()
             RefreshAll()
-        End If
-
-        Dim limitsForm = _windowManager.GetWindow(Of FormProviderLimits)(WindowManager.KindProviderLimits)
-        If limitsForm IsNot Nothing AndAlso snap.ProviderLimits IsNot Nothing Then
-            limitsForm.ApplyDaemonProviderLimits(snap.ProviderLimits)
         End If
     End Sub
 

@@ -1344,7 +1344,7 @@ private fun TimelineEntryRow(
                         shape = RoundedCornerShape(metrics.cornerRadius),
                     ) {
                         Text(
-                            text = entry.outcome.ifBlank { if (entry.failed) "FAIL" else "PASS" },
+                            text = entry.outcome.ifBlank { if (entry.failed) "СБОЙ" else "ОК" },
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeInk,
                             fontWeight = FontWeight.SemiBold,
@@ -1358,7 +1358,7 @@ private fun TimelineEntryRow(
                     entry.timestamp?.takeIf { it.isNotBlank() }?.let { add(it) }
                     add(PassTimelineFormatter.formatDurationSeconds(entry.durationSeconds))
                     if (transition.isNotEmpty()) add(transition)
-                    entry.exitCode?.let { add("exit $it") }
+                    entry.exitCode?.let { add("код $it") }
                 }
                 Text(
                     text = metaParts.joinToString(" | "),

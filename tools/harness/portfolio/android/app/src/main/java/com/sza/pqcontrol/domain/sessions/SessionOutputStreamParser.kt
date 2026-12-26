@@ -718,14 +718,14 @@ class SessionOutputStreamParser(
         hasDangerColor: Boolean,
     ): Pair<String, SessionErrorSeverity>? {
         if (WARNING_LINE_REGEX.containsMatchIn(trimmed)) {
-            val title = trimmed.substringBefore(':').ifBlank { "Warning" }.take(64)
+            val title = trimmed.substringBefore(':').ifBlank { "Предупреждение" }.take(64)
             return title to SessionErrorSeverity.WARNING
         }
         if (ERROR_LINE_REGEX.containsMatchIn(trimmed) || hasDangerColor) {
             val title = when {
-                trimmed.startsWith("[ERR]") -> "Error"
-                trimmed.contains(':') -> trimmed.substringBefore(':').trim().ifBlank { "Error" }.take(64)
-                else -> "Error"
+                trimmed.startsWith("[ERR]") -> "Ошибка"
+                trimmed.contains(':') -> trimmed.substringBefore(':').trim().ifBlank { "Ошибка" }.take(64)
+                else -> "Ошибка"
             }
             return title to SessionErrorSeverity.ERROR
         }
@@ -749,19 +749,19 @@ class SessionOutputStreamParser(
         val lower = trimmed.lowercase(Locale.US)
         return when {
             lower.contains("[y/n/a]") || lower.contains("(y/n/a)") -> listOf(
-                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, "Yes", "y"),
-                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, "No", "n"),
-                SessionChatItem.QuickPromptChip("$idPrefix-a", seq, timestampUtc, "All", "a"),
+                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, "Да", "y"),
+                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, "Нет", "n"),
+                SessionChatItem.QuickPromptChip("$idPrefix-a", seq, timestampUtc, "Все", "a"),
             )
 
             lower.contains("[y/n]") || lower.contains("(y/n)") -> listOf(
-                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, "Yes", "y"),
-                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, "No", "n"),
+                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, "Да", "y"),
+                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, "Нет", "n"),
             )
 
             lower.contains("(yes/no)") || lower.contains("[yes/no]") -> listOf(
-                SessionChatItem.QuickPromptChip("$idPrefix-yes", seq, timestampUtc, "Yes", "yes"),
-                SessionChatItem.QuickPromptChip("$idPrefix-no", seq, timestampUtc, "No", "no"),
+                SessionChatItem.QuickPromptChip("$idPrefix-yes", seq, timestampUtc, "Да", "yes"),
+                SessionChatItem.QuickPromptChip("$idPrefix-no", seq, timestampUtc, "Нет", "no"),
             )
 
             lower.contains("press enter") || lower.contains("hit enter") -> listOf(

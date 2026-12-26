@@ -220,7 +220,7 @@ class ReaderMarkdownAndReportParserTest {
         assertEquals("Crashes", parsed.sections.first().category)
         assertEquals("Critical crash", parsed.sections.first().alerts.first().title)
         assertEquals(ReportBadgeTone.DANGER, parsed.sections.first().alerts.first().tone)
-        assertEquals("Today", parsed.sections.first().alerts.first().ageLabel)
+        assertEquals("Сегодня", parsed.sections.first().alerts.first().ageLabel)
         assertEquals(1, parsed.unreadableSources.size)
     }
 
@@ -247,7 +247,7 @@ class ReaderMarkdownAndReportParserTest {
         val parsed = ReportSectionParser.parseNightly(payload)
         assertEquals(listOf("alpha", "beta", "gamma"), parsed.items.map { it.repo })
         assertTrue(parsed.items[0].isRed)
-        assertEquals("1.2d", parsed.items[0].streakLabel)
+        assertEquals("1.2 д", parsed.items[0].streakLabel)
         assertEquals(5, parsed.table.columns.size)
         assertEquals(3, parsed.table.rows.size)
         assertEquals("2", parsed.table.rows[0][3].text)
@@ -284,12 +284,12 @@ class ReaderMarkdownAndReportParserTest {
         )
 
         val parsed = ReportSectionParser.parseReleases(payload)
-        assertEquals(listOf("Repo", "Current", "Last Build", "desktop", "store"), parsed.table.columns.map { it.title })
+        assertEquals(listOf("Проект", "Текущая", "Посл. сборка", "desktop", "store"), parsed.table.columns.map { it.title })
         assertEquals("beta", parsed.table.rows[0][0].text)
         assertEquals(ReportBadgeTone.DANGER, parsed.table.rows[0][3].tone)
         assertEquals(ReportBadgeTone.WARNING, parsed.table.rows[1][4].tone)
-        assertEquals(1, parsed.summaryChips.first { it.label == "Unpublished" }.count)
-        assertEquals(1, parsed.summaryChips.first { it.label == "Warnings" }.count)
+        assertEquals(1, parsed.summaryChips.first { it.label == "Не опубл." }.count)
+        assertEquals(1, parsed.summaryChips.first { it.label == "Предупр." }.count)
     }
 
     @Test

@@ -17,8 +17,8 @@ const val MAX_RUN_OUTPUT_LINES = 250
 const val MAX_PARAM_VALUE_CHARS = 512
 
 enum class RunnerEntryKind(val sectionTitle: String) {
-    SAFE_SKILL("Safe Skills"),
-    PROJECT_SCRIPT("Project Build & Check Scripts"),
+    SAFE_SKILL("Безопасные навыки"),
+    PROJECT_SCRIPT("Скрипты сборки и проверок проекта"),
 }
 
 enum class RunnerParameterKind {
@@ -42,25 +42,25 @@ enum class RunnerParameterKind {
 }
 
 enum class RunnerImpactLevel(val label: String) {
-    SAFE("Safe Preset"),
-    HIGH_IMPACT("High-Impact (2x Confirm)"),
-    FORBIDDEN_ONE_WAY_RELEASE("Blocked - One-Way Release"),
+    SAFE("Безопасный пресет"),
+    HIGH_IMPACT("Высокий риск (2x подтверждение)"),
+    FORBIDDEN_ONE_WAY_RELEASE("Заблокировано - односторонний релиз"),
 }
 
 enum class RunnerFilter(val label: String) {
-    ALL("All"),
-    SKILLS_ONLY("Safe Skills"),
-    SCRIPTS_ONLY("Project Scripts"),
-    CURRENT_PROJECT("Current Project"),
+    ALL("Все"),
+    SKILLS_ONLY("Навыки"),
+    SCRIPTS_ONLY("Скрипты"),
+    CURRENT_PROJECT("Текущий проект"),
 }
 
 enum class RunnerExecutionStatus(val label: String) {
-    QUEUED("Queued"),
-    AWAITING_PC_CONFIRM("Waiting for PC Confirm"),
-    RUNNING("Running"),
-    SUCCEEDED("Succeeded"),
-    FAILED("Failed"),
-    REFUSED("Refused");
+    QUEUED("В очереди"),
+    AWAITING_PC_CONFIRM("Ожидает подтверждения на ПК"),
+    RUNNING("Выполняется"),
+    SUCCEEDED("Успешно"),
+    FAILED("Ошибка"),
+    REFUSED("Отклонено");
 
     val isTerminal: Boolean
         get() = this == SUCCEEDED || this == FAILED || this == REFUSED
@@ -205,23 +205,23 @@ object RunnerAccessGateResolver {
     ): RunnerAccessGate = when (connectionState) {
         is ConnectionState.Offline -> RunnerAccessGate.Offline(
             reason = connectionState.detail?.takeIf { it.isNotBlank() }
-                ?: "PC bridge is offline. Showing cached skills and scripts read-only.",
+                ?: "Мост ПК не в сети. Показаны кэшированные навыки и скрипты только для чтения.",
             isReadOnly = true,
         )
 
         is ConnectionState.Connecting -> RunnerAccessGate.Offline(
-            reason = "Connecting to PQShell bridge.. Showing cached skills and scripts read-only.",
+            reason = "Подключение к мосту PQShell.. Показаны кэшированные навыки и скрипты только для чтения.",
             isReadOnly = true,
         )
 
         ConnectionState.Unpaired -> RunnerAccessGate.Offline(
-            reason = "Pair PQShell over direct TLS in Settings to discover and run skills or scripts.",
+            reason = "Свяжите PQShell по прямому TLS в Настройках, чтобы просматривать и запускать навыки или скрипты.",
             isReadOnly = true,
         )
 
         is ConnectionState.AuthRejected -> RunnerAccessGate.AuthRejected(
             reason = connectionState.reason.ifBlank {
-                "Device authentication was rejected by PQShell. Re-pair from External Control on your PC."
+                "PQShell отклонил аутентификацию устройства. Повторите привязку в External Control на ПК."
             },
         )
 
@@ -233,7 +233,7 @@ object RunnerAccessGateResolver {
                     httpEquivalentCode = 403,
                     requiredTier = RequiredGrantTier.HIGH_RISK,
                     requiresPcGrant = true,
-                    userGuidance = "High-Risk Control grant is required in PQShell External Control on your PC.",
+                    userGuidance = "В PQShell External Control на ПК требуется разрешение High-Risk Control.",
                     canSelfWiden = false,
                 )
                 RunnerAccessGate.MissingHighRiskGrant(

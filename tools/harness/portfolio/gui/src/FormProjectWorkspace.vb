@@ -98,6 +98,9 @@ Public Partial Class FormProjectWorkspace
     Private _isRenderingGrid As Boolean = False
     Private _lastContextStamp As String = ""
     Private _lastLoadedContextStamp As String = ""
+    Private _lastPortfolioSig As String = ""
+    Private _lastRepoWorkersSig As String = ""
+    Private _lastQueueGridRenderSig As String = ""
 
     ' Extension points reserved for CANONR-0974 (filters/recovery) and CANONR-0979 (collapsible drawer).
     Protected _drawerSplitter As SplitContainer = Nothing
@@ -579,45 +582,61 @@ Public Partial Class FormProjectWorkspace
         Optional workers As IReadOnlyList(Of WorkerInfo) = Nothing)
 
         If IsDisposed Then Return
-        Dim changed = False
+        If repo IsNot Nothing Then _repo = repo
+        If allRepos IsNot Nothing Then _allRepos = allRepos.ToList()
+        If queueSnapshot IsNot Nothing Then _queueSnapshot = queueSnapshot
+        If walkSnapshot IsNot Nothing Then _walkSnapshot = walkSnapshot
+        If releasesSnapshot IsNot Nothing Then _releasesSnapshot = releasesSnapshot
+        If stopInfo IsNot Nothing Then _stopInfo = stopInfo
+
         Dim workersChanged = False
-        If repo IsNot Nothing Then
-            _repo = repo
-            changed = True
-        End If
-        If allRepos IsNot Nothing Then
-            _allRepos = allRepos.ToList()
-        End If
-        If queueSnapshot IsNot Nothing AndAlso Not Object.ReferenceEquals(_queueSnapshot, queueSnapshot) Then
-            _queueSnapshot = queueSnapshot
-            changed = True
-        End If
-        If walkSnapshot IsNot Nothing AndAlso Not Object.ReferenceEquals(_walkSnapshot, walkSnapshot) Then
-            _walkSnapshot = walkSnapshot
-            changed = True
-        End If
-        If releasesSnapshot IsNot Nothing AndAlso Not Object.ReferenceEquals(_releasesSnapshot, releasesSnapshot) Then
-            _releasesSnapshot = releasesSnapshot
-            changed = True
-        End If
-        If stopInfo IsNot Nothing AndAlso Not Object.ReferenceEquals(_stopInfo, stopInfo) Then
-            _stopInfo = stopInfo
-            changed = True
-        End If
         If workers IsNot Nothing Then
-            _workers = workers.ToList()
-            workersChanged = True
+            Dim nextWorkers = workers.ToList()
+            Dim nextWorkersSig = BuildRepoWorkersSignature(_repoKey, nextWorkers)
+            _workers = nextWorkers
+            If Not String.Equals(nextWorkersSig, _lastRepoWorkersSig, StringComparison.Ordinal) Then
+                _lastRepoWorkersSig = nextWorkersSig
+                workersChanged = True
+            End If
         End If
 
-        Dim newStamp = BuildContextStamp()
-        If changed OrElse Not String.Equals(newStamp, _lastContextStamp, StringComparison.Ordinal) Then
-            _lastContextStamp = newStamp
-            RefreshWorkspaceAsync(force:=False)
+        Dim nextPortfolioSig = BuildPortfolioContextSignature(_repo, _queueSnapshot, _walkSnapshot, _releasesSnapshot, _stopInfo)
+        If Not String.Equals(nextPortfolioSig, _lastPortfolioSig, StringComparison.Ordinal) Then
+            _lastPortfolioSig = nextPortfolioSig
+            Dim newStamp = BuildContextStamp()
+            If Not String.Equals(newStamp, _lastContextStamp, StringComparison.Ordinal) Then
+                _lastContextStamp = newStamp
+                RefreshWorkspaceAsync(force:=False)
+            End If
         End If
         If workersChanged Then
             RefreshDrawerSessionsFromContext()
         End If
     End Sub
+
+    Private Shared Function BuildPortfolioContextSignature(
+        repo As RepoInfo,
+        queueSnap As QueueSnapshot,
+        walkSnap As WalkSnapshot,
+        relSnap As ReleasesSnapshot,
+        stopInfo As StopInfo) As String
+
+        Dim repoPart = If(repo Is Nothing, "none",
+            $"{repo.Key}:{repo.Rank}:{repo.Enabled}:{repo.IsHeld}:{repo.RegistryHold}:{repo.CurrentRelease}:{repo.ReleasePrepOpen}:{repo.ReleasePrepPhase}:{repo.ReleasePrepWarning}:{repo.RunnableRows}:{repo.IdleRows}:{repo.QueuedRows}")
+        Dim qPart = If(queueSnap Is Nothing, "none", queueSnap.Stamp)
+        Dim wPart = If(walkSnap IsNot Nothing AndAlso walkSnap.Ok, walkSnap.ReadAt.Ticks.ToString(CultureInfo.InvariantCulture), "none")
+        Dim rPart = If(relSnap IsNot Nothing AndAlso relSnap.Ok, relSnap.ReadAt.Ticks.ToString(CultureInfo.InvariantCulture), "none")
+        Dim sPart = If(stopInfo Is Nothing, "none", $"{stopInfo.Present}:{stopInfo.Level}:{stopInfo.Paused}:{stopInfo.TargetStops.Count}")
+        Return String.Join("|", repoPart, qPart, wPart, rPart, sPart)
+    End Function
+
+    Private Shared Function BuildRepoWorkersSignature(repoKey As String, workers As List(Of WorkerInfo)) As String
+        If workers Is Nothing OrElse workers.Count = 0 Then Return "0"
+        Dim relevant = workers.Where(Function(w) w IsNot Nothing AndAlso (String.Equals(w.Repository, repoKey, StringComparison.OrdinalIgnoreCase) OrElse
+                                     (Not String.IsNullOrWhiteSpace(w.DrainCarry) AndAlso w.DrainCarry.StartsWith(repoKey & ":", StringComparison.OrdinalIgnoreCase)))) _
+                              .OrderBy(Function(w) w.Slot)
+        Return String.Join(";", relevant.Select(Function(w) $"{w.Slot}:{w.Pid}:{w.Alive}:{w.Ticket}:{w.Agent}:{w.Model}:{w.SeenMinutes}"))
+    End Function
 
     Private Function BuildContextStamp() As String
         Dim wsStamp = ProjectWorkspaceState.GetWorkspaceStamp(_repo)
@@ -683,7 +702,10 @@ Public Partial Class FormProjectWorkspace
 
     Private Sub RenderSnapshot(snap As ProjectWorkspaceSnapshot)
         If snap Is Nothing OrElse IsDisposed Then Return
-        Me.Text = FormatWindowTitle(_repoKey, snap.CurrentRelease)
+        Dim nextTitle = FormatWindowTitle(_repoKey, snap.CurrentRelease)
+        If Not String.Equals(Me.Text, nextTitle, StringComparison.Ordinal) Then
+            Me.Text = nextTitle
+        End If
         RenderSnapshotHeader(snap)
         UpdateSubTabBadges(snap)
         RebuildStatusChips(snap)
@@ -847,16 +869,42 @@ Public Partial Class FormProjectWorkspace
 
     Private Sub RenderQueueGrid(snap As ProjectWorkspaceSnapshot)
         If snap Is Nothing OrElse IsDisposed Then Return
-        _isRenderingGrid = True
         Dim p = ThemeService.Palette
         Dim dark = ThemeService.IsDark
+        Dim groups = GetVisiblePackageGroups(snap)
+
+        Dim sigSb As New StringBuilder()
+        sigSb.Append(If(dark, "D", "L")).Append("|"c)
+        For Each grp In groups
+            If grp Is Nothing Then Continue For
+            Dim expanded = IsGroupExpandedForCurrentView(grp)
+            sigSb.Append("G:").Append(grp.PackageKey).Append(":"c).Append(If(expanded, "1", "0")).Append(":"c) _
+                 .Append(If(grp.IsCurrentRelease, "1", "0")).Append(":"c).Append(FormatPackageHeaderSummary(grp, expanded)).Append(";"c)
+            If expanded Then
+                For Each t In grp.Tickets
+                    If t Is Nothing Then Continue For
+                    sigSb.Append("T:").Append(t.Id).Append(":"c).Append(t.Status).Append(":"c) _
+                         .Append(If(t.IsPinned, "P", "")).Append(If(t.IsTaken, "A", "")).Append(If(t.IsIdle, "I", "")).Append(If(t.IsHeld, "H", "")).Append(":"c) _
+                         .Append(t.Title).Append(":"c).Append(t.ComplexityText).Append(":"c).Append(t.AgeText).Append(":"c) _
+                         .Append(t.BlockerSummary).Append(":"c).Append(FormatGlobalPositionText(t)).Append(";"c)
+                Next
+            End If
+        Next
+        Dim nextGridSig = sigSb.ToString()
+        If String.Equals(nextGridSig, _lastQueueGridRenderSig, StringComparison.Ordinal) AndAlso dgvQueue.Rows.Count > 0 Then
+            UpdateSteeringToolbarState()
+            Return
+        End If
+        _lastQueueGridRenderSig = nextGridSig
+
+        _isRenderingGrid = True
         Dim saved = SaveGridState()
 
+        ThemeService.BeginControlUpdate(dgvQueue)
         dgvQueue.SuspendLayout()
         Dim totalVisibleTickets = 0
         Try
             dgvQueue.Rows.Clear()
-            Dim groups = GetVisiblePackageGroups(snap)
             For Each grp In groups
                 If grp Is Nothing Then Continue For
                 totalVisibleTickets += grp.Tickets.Count
@@ -943,6 +991,7 @@ Public Partial Class FormProjectWorkspace
         Finally
             dgvQueue.ResumeLayout(True)
             RestoreGridState(saved)
+            ThemeService.EndControlUpdate(dgvQueue)
             _isRenderingGrid = False
         End Try
         UpdateEmptyStateAndSummary(snap, totalVisibleTickets)

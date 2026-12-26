@@ -55,10 +55,10 @@ class TestLabRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    return TestLabOpResult.Failed("failed", 1, "Bridge returned an empty lab snapshot.")
+                    return TestLabOpResult.Failed("failed", 1, "Мост вернул пустой снимок лаборатории.")
                 }
                 val parsed = TestLabWireParser.parseLabList(raw)
-                    ?: return TestLabOpResult.Failed("failed", 1, "Could not parse lab list response.")
+                    ?: return TestLabOpResult.Failed("failed", 1, "Не удалось разобрать ответ со списком целей лаборатории.")
                 val stamped = if (parsed.capturedAtUtc.isBlank()) {
                     parsed.copy(capturedAtUtc = clockUtc())
                 } else {
@@ -166,21 +166,21 @@ class TestLabRepository(
             return TestLabOpResult.InvalidInput(error)
         }
         if (!target.supportsScreenshot) {
-            return TestLabOpResult.InvalidInput("${target.displayName} does not support screenshot capture.")
+            return TestLabOpResult.InvalidInput("${target.displayName} не поддерживает захват скриншотов.")
         }
         // Strictly non-waking: never send stage wake or capture against a sleeping VM.
         if (target.state.isSleeping) {
             return TestLabOpResult.Failed(
                 outcome = "refused",
                 exitCode = 16,
-                reason = "Stage ${target.displayName} is sleeping. Wake it explicitly before capturing a screenshot.",
+                reason = "Стенд ${target.displayName} спит. Разбудите его явно перед захватом скриншота.",
             )
         }
         if (target.state.isOfflineOrUnreachable) {
             return TestLabOpResult.Failed(
                 outcome = "busy",
                 exitCode = 11,
-                reason = "${target.displayName} is offline or unreachable. Reconnect it and retry.",
+                reason = "${target.displayName} офлайн или недоступен. Переподключите его и повторите попытку.",
             )
         }
 
@@ -189,7 +189,7 @@ class TestLabRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    return TestLabOpResult.Failed("failed", 1, "Bridge returned an empty screenshot response.")
+                    return TestLabOpResult.Failed("failed", 1, "Мост вернул пустой ответ со скриншотом.")
                 }
                 when (
                     val parsed = TestLabWireParser.parseScreenshotPayload(
@@ -271,7 +271,7 @@ class TestLabRepository(
         }
 
         is BridgeCommandOutcome.Done -> {
-            TestLabOpResult.Failed("failed", 1, "Unexpected response state.")
+            TestLabOpResult.Failed("failed", 1, "Неожиданное состояние ответа.")
         }
     }
 

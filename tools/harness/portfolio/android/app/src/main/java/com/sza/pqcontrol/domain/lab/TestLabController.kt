@@ -68,7 +68,7 @@ class TestLabController(
                 current.copy(
                     isRefreshing = false,
                     feedback = LabOpFeedback(
-                        message = "Offline - showing cached test lab targets read-only.",
+                        message = "Офлайн - показаны кэшированные цели лаборатории только для чтения.",
                         tone = LabFeedbackTone.WARNING,
                     ),
                 )
@@ -114,7 +114,7 @@ class TestLabController(
                         isRefreshing = false,
                         feedback = LabOpFeedback(
                             message = result.detail?.takeIf { d -> d.isNotBlank() }
-                                ?: "Offline - cached test lab targets preserved read-only.",
+                                ?: "Офлайн - кэшированные цели лаборатории сохранены только для чтения.",
                             tone = LabFeedbackTone.WARNING,
                         ),
                     )
@@ -148,7 +148,7 @@ class TestLabController(
         note: String = "",
     ) {
         if (!isOnlineProvider()) {
-            emitOfflineFeedback("toggle Owner Hold")
+            emitOfflineFeedback("изменить удержание владельца")
             return
         }
         if (_state.value.everydayGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
@@ -177,7 +177,7 @@ class TestLabController(
 
                 is TestLabOpResult.GrantRequired -> applyGrantRefusal(result.refusal)
                 is TestLabOpResult.AuthRejected -> emitErrorFeedback(result.reason)
-                is TestLabOpResult.Offline -> emitOfflineFeedback("toggle Owner Hold")
+                is TestLabOpResult.Offline -> emitOfflineFeedback("изменить удержание владельца")
                 is TestLabOpResult.InvalidInput -> emitErrorFeedback(result.reason)
                 is TestLabOpResult.Failed -> emitErrorFeedback(result.reason)
             }
@@ -188,11 +188,11 @@ class TestLabController(
 
     suspend fun wakeStage(target: LabTargetItem) {
         if (!target.supportsWakeSleep) {
-            emitErrorFeedback("${target.displayName} does not support remote Wake.")
+            emitErrorFeedback("${target.displayName} не поддерживает удалённое пробуждение.")
             return
         }
         if (!isOnlineProvider()) {
-            emitOfflineFeedback("wake ${target.displayName}")
+            emitOfflineFeedback("разбудить ${target.displayName}")
             return
         }
         if (_state.value.highRiskGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
@@ -221,7 +221,7 @@ class TestLabController(
 
                 is TestLabOpResult.GrantRequired -> applyGrantRefusal(result.refusal)
                 is TestLabOpResult.AuthRejected -> emitErrorFeedback(result.reason)
-                is TestLabOpResult.Offline -> emitOfflineFeedback("wake ${target.displayName}")
+                is TestLabOpResult.Offline -> emitOfflineFeedback("разбудить ${target.displayName}")
                 is TestLabOpResult.InvalidInput -> emitErrorFeedback(result.reason)
                 is TestLabOpResult.Failed -> emitErrorFeedback(result.reason)
             }
@@ -232,11 +232,11 @@ class TestLabController(
 
     suspend fun sleepStage(target: LabTargetItem) {
         if (!target.supportsWakeSleep) {
-            emitErrorFeedback("${target.displayName} does not support remote Sleep.")
+            emitErrorFeedback("${target.displayName} не поддерживает удалённое усыпление.")
             return
         }
         if (!isOnlineProvider()) {
-            emitOfflineFeedback("sleep ${target.displayName}")
+            emitOfflineFeedback("усыпить ${target.displayName}")
             return
         }
         if (_state.value.highRiskGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
@@ -265,7 +265,7 @@ class TestLabController(
 
                 is TestLabOpResult.GrantRequired -> applyGrantRefusal(result.refusal)
                 is TestLabOpResult.AuthRejected -> emitErrorFeedback(result.reason)
-                is TestLabOpResult.Offline -> emitOfflineFeedback("sleep ${target.displayName}")
+                is TestLabOpResult.Offline -> emitOfflineFeedback("усыпить ${target.displayName}")
                 is TestLabOpResult.InvalidInput -> emitErrorFeedback(result.reason)
                 is TestLabOpResult.Failed -> emitErrorFeedback(result.reason)
             }
@@ -276,7 +276,7 @@ class TestLabController(
 
     suspend fun captureScreenshot(target: LabTargetItem) {
         if (!target.supportsScreenshot) {
-            emitErrorFeedback("${target.displayName} does not support screenshot capture.")
+            emitErrorFeedback("${target.displayName} не поддерживает захват скриншотов.")
             return
         }
         if (target.state.isSleeping) {
@@ -285,7 +285,7 @@ class TestLabController(
                     screenshotViewer = StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Stage ${target.displayName} is sleeping. Screenshot capture never wakes sleeping stages automatically.",
+                        message = "Стенд ${target.displayName} спит. Захват скриншота никогда не будит спящие стенды автоматически.",
                         canRetry = false,
                         isSleepingStage = true,
                         isOffline = false,
@@ -300,7 +300,7 @@ class TestLabController(
                     screenshotViewer = StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "PC bridge is offline. Reconnect to capture a fresh screenshot.",
+                        message = "Мост ПК не в сети. Переподключитесь, чтобы сделать свежий скриншот.",
                         canRetry = true,
                         isSleepingStage = false,
                         isOffline = true,
@@ -348,7 +348,7 @@ class TestLabController(
                             targetId = target.targetId,
                             targetName = target.displayName,
                             message = result.detail?.takeIf { d -> d.isNotBlank() }
-                                ?: "PC bridge went offline during screenshot capture.",
+                                ?: "Мост ПК отключился во время захвата скриншота.",
                             canRetry = true,
                             isOffline = true,
                         ),
@@ -401,7 +401,7 @@ class TestLabController(
                     result.reason.equals("secure-window", ignoreCase = true) -> StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Screen capture blocked because ${target.displayName} is showing a secure window.",
+                        message = "Захват экрана заблокирован, так как ${target.displayName} показывает защищённое окно.",
                         canRetry = true,
                         isSleepingStage = false,
                         isOffline = false,
@@ -410,7 +410,7 @@ class TestLabController(
                     result.reason.equals("target-sleeping", ignoreCase = true) -> StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Stage ${target.displayName} is sleeping. Screenshot capture never wakes sleeping stages automatically.",
+                        message = "Стенд ${target.displayName} спит. Захват скриншота никогда не будит спящие стенды автоматически.",
                         canRetry = false,
                         isSleepingStage = true,
                         isOffline = false,
@@ -534,7 +534,7 @@ class TestLabController(
         _state.update {
             it.copy(
                 feedback = LabOpFeedback(
-                    message = "Offline - reconnect to PQShell to $actionLabel.",
+                    message = "Офлайн - переподключитесь к PQShell, чтобы $actionLabel.",
                     tone = LabFeedbackTone.WARNING,
                 ),
             )

@@ -53,7 +53,7 @@ class AndroidMediaPlayerVoiceEngine(
     }
 
     override fun play(): Result<Unit> = runCatching {
-        val player = mediaPlayer ?: throw IllegalStateException("Voice clip is not prepared.")
+        val player = mediaPlayer ?: throw IllegalStateException("Голосовая запись не подготовлена.")
         if (!player.isPlaying) {
             player.start()
         }
@@ -67,7 +67,7 @@ class AndroidMediaPlayerVoiceEngine(
     }
 
     override fun seekTo(positionMs: Long): Result<Long> = runCatching {
-        val player = mediaPlayer ?: throw IllegalStateException("Voice clip is not prepared.")
+        val player = mediaPlayer ?: throw IllegalStateException("Голосовая запись не подготовлена.")
         val duration = player.duration.coerceAtLeast(0).toLong()
         val clamped = positionMs.coerceIn(0L, duration)
         player.seekTo(clamped.toInt())

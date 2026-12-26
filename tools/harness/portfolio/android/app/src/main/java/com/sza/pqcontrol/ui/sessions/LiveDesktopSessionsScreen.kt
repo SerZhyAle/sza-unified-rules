@@ -60,6 +60,7 @@ import com.sza.pqcontrol.domain.sessions.LiveSessionsPanelState
 import com.sza.pqcontrol.domain.sessions.RemoteAgentRuntime
 import com.sza.pqcontrol.domain.sessions.SessionAccessGate
 import com.sza.pqcontrol.domain.sessions.SessionChatItem
+import com.sza.pqcontrol.domain.sessions.SessionSyncStatus
 import com.sza.pqcontrol.domain.sessions.SessionWorkflowPreset
 import com.sza.pqcontrol.domain.sessions.SessionsFeedbackTone
 import com.sza.pqcontrol.domain.sessions.SessionsPaneMode
@@ -166,7 +167,7 @@ fun LiveDesktopSessionsScreen(
                 )
                 if (!panelState.projectFilterKey.isNullOrBlank()) {
                     Text(
-                        text = "Filter: ${panelState.projectFilterKey}",
+                        text = "Фильтр: ${panelState.projectFilterKey}",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted,
                     )
@@ -175,7 +176,7 @@ fun LiveDesktopSessionsScreen(
             if (waitingCount > 0) {
                 WaitingAmberBadge(
                     text = stringResource(R.string.sessions_waiting_count_pill, waitingCount),
-                    contentDesc = "$waitingCount desktop session(s) waiting for input",
+                    contentDesc = "Ожидают ответа в сессиях на ПК: $waitingCount",
                 )
             }
         }
@@ -567,7 +568,7 @@ private fun AttachedSessionPreviewPane(
             }
 
             Text(
-                text = "Sync: ${attached.syncStatus.name} | seq: ${attached.lastAppliedSeq}",
+                text = "Синхронизация: ${sessionSyncStatusLabel(attached.syncStatus)} | seq: ${attached.lastAppliedSeq}",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted,
             )
@@ -616,6 +617,17 @@ private fun AttachedSessionPreviewPane(
             )
         }
     }
+}
+
+private fun sessionSyncStatusLabel(status: SessionSyncStatus): String = when (status) {
+    SessionSyncStatus.IDLE -> "Ожидание"
+    SessionSyncStatus.ATTACHING -> "Подключение"
+    SessionSyncStatus.LIVE -> "В сети"
+    SessionSyncStatus.RECONNECTING_CATCH_UP -> "Дозагрузка"
+    SessionSyncStatus.RESYNC_GAP_DETECTED -> "Разрыв буфера"
+    SessionSyncStatus.OFFLINE_DESKTOP_ALIVE -> "Офлайн (жива на ПК)"
+    SessionSyncStatus.AUTH_REJECTED -> "Ошибка доступа"
+    SessionSyncStatus.MISSING_GRANT -> "Нет разрешения"
 }
 
 @Composable

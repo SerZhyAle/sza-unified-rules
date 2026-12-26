@@ -14,13 +14,13 @@ const val MAX_LAB_TARGET_LENGTH = 128
 const val MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 const val NO_AUTO_WAKE_ON_REFRESH = true
 const val PERSONAL_DEVICE_SAFETY_NOTICE =
-    "Personal devices are never wiped, reset, signed out, or uninstalled from PQ Control."
+    "Личные устройства никогда не очищаются, не сбрасываются, не выходят из аккаунтов и не удаляют приложения из PQ Control."
 
 enum class LabTargetKind(val displayName: String) {
-    WINDOWS_STAGE("Windows Stage"),
-    ANDROID_DEVICE("Android Device"),
-    EMULATOR("Emulator"),
-    BROWSER_PROFILE("Browser Profile");
+    WINDOWS_STAGE("Windows-стенд"),
+    ANDROID_DEVICE("Android-устройство"),
+    EMULATOR("Эмулятор"),
+    BROWSER_PROFILE("Профиль браузера");
 
     companion object {
         fun fromWire(raw: String?, targetId: String = ""): LabTargetKind {
@@ -51,32 +51,32 @@ enum class LabPowerState(
     val plainLanguageSummary: String,
 ) {
     ONLINE(
-        displayName = "Online",
-        plainLanguageSummary = "Online and ready for commands or screenshots.",
+        displayName = "В сети",
+        plainLanguageSummary = "В сети и готов к командам или скриншотам.",
     ),
     RUNNING(
-        displayName = "Running",
-        plainLanguageSummary = "Running and consuming host PC memory. Sleep it when idle to reclaim RAM.",
+        displayName = "Работает",
+        plainLanguageSummary = "Работает и занимает память ПК. Усыпите в простое, чтобы освободить ОЗУ.",
     ),
     SLEEPING(
-        displayName = "Sleeping",
-        plainLanguageSummary = "Saved to disk to free PC memory. Passive refresh never wakes it automatically.",
+        displayName = "Спит",
+        plainLanguageSummary = "Сохранён на диск для освобождения памяти ПК. Пассивное обновление никогда не будит его автоматически.",
     ),
     OFFLINE(
-        displayName = "Offline",
-        plainLanguageSummary = "Offline. Check the USB cable, Wi-Fi connection, or power state.",
+        displayName = "Офлайн",
+        plainLanguageSummary = "Офлайн. Проверьте USB-кабель, подключение Wi-Fi или питание.",
     ),
     UNREACHABLE(
-        displayName = "Unreachable",
-        plainLanguageSummary = "Unreachable from PQShell. Verify network access and retry.",
+        displayName = "Недоступен",
+        plainLanguageSummary = "Недоступен из PQShell. Проверьте сетевой доступ и повторите попытку.",
     ),
     OWNER_HELD(
-        displayName = "Owner Hold",
-        plainLanguageSummary = "Protected by Owner Hold so automated robots skip this target.",
+        displayName = "Удержание владельца",
+        plainLanguageSummary = "Защищено удержанием владельца, чтобы автоматические роботы пропускали эту цель.",
     ),
     UNKNOWN(
-        displayName = "Unknown",
-        plainLanguageSummary = "State not reported yet. Refresh passively to check the latest snapshot.",
+        displayName = "Неизвестно",
+        plainLanguageSummary = "Состояние ещё не получено. Выполните пассивное обновление для получения снимка.",
     );
 
     val isAwake: Boolean
@@ -117,10 +117,10 @@ enum class LabPowerState(
 }
 
 enum class LabTargetFilter(val label: String) {
-    ALL("All"),
-    WINDOWS_STAGES("Stages"),
-    DEVICES_EMULATORS("Devices & Emulators"),
-    LEASED_OR_HELD("Leased / Held"),
+    ALL("Все"),
+    WINDOWS_STAGES("Стенды"),
+    DEVICES_EMULATORS("Устройства и эмуляторы"),
+    LEASED_OR_HELD("В аренде / удержаны"),
 }
 
 enum class LabGrantTier(val displayName: String) {
@@ -140,19 +140,19 @@ object LabTargetValidator {
     fun validateTarget(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) {
-            return "Lab target id is required."
+            return "Нужен ID цели лаборатории."
         }
         if (trimmed.length > MAX_LAB_TARGET_LENGTH) {
-            return "Lab target id exceeds $MAX_LAB_TARGET_LENGTH characters."
+            return "ID цели лаборатории превышает $MAX_LAB_TARGET_LENGTH символов."
         }
         if (trimmed == "*" || trimmed.equals("all", ignoreCase = true)) {
-            return "Wildcard lab targets are not permitted."
+            return "Групповые шаблоны целей лаборатории запрещены."
         }
         if (trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) {
-            return "Lab target id contains invalid path characters."
+            return "ID цели лаборатории содержит недопустимые символы пути."
         }
         if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) {
-            return "Lab target id contains invalid control characters."
+            return "ID цели лаборатории содержит недопустимые управляющие символы."
         }
         return null
     }
@@ -193,19 +193,19 @@ data class LabTargetLease(
         fun formatSeconds(deltaSec: Long): String {
             val safe = deltaSec.coerceAtLeast(0L)
             return when {
-                safe < 10L -> "just now"
-                safe < 60L -> "${safe}s"
-                safe < 3_600L -> "${safe / 60L}m"
+                safe < 10L -> "только что"
+                safe < 60L -> "${safe} с"
+                safe < 3_600L -> "${safe / 60L} мин"
                 safe < 86_400L -> {
                     val hours = safe / 3_600L
                     val minutes = (safe % 3_600L) / 60L
-                    "${hours}h ${minutes}m"
+                    "${hours} ч ${minutes} мин"
                 }
 
                 else -> {
                     val days = safe / 86_400L
                     val hours = (safe % 86_400L) / 3_600L
-                    "${days}d ${hours}h"
+                    "${days} д ${hours} ч"
                 }
             }
         }
@@ -257,7 +257,7 @@ data class LabTargetItem(
 
     val effectiveStateLabel: String
         get() = if (isOwnerHeld && state.isAwake) {
-            "${state.displayName} (Owner Hold)"
+            "${state.displayName} (удержание владельца)"
         } else if (isOwnerHeld) {
             LabPowerState.OWNER_HELD.displayName
         } else {
@@ -267,9 +267,9 @@ data class LabTargetItem(
     val effectivePlainLanguageState: String
         get() = when {
             diagnostic.isNotBlank() && state.isOfflineOrUnreachable -> diagnostic
-            isOwnerHeld && ownerHoldNote.isNotBlank() -> "Protected by Owner Hold: $ownerHoldNote"
+            isOwnerHeld && ownerHoldNote.isNotBlank() -> "Защищено удержанием владельца: $ownerHoldNote"
             isOwnerHeld && state.isSleeping ->
-                "Owner Hold active while sleeping. Automated checks will skip and never wake it."
+                "Удержание владельца активно во сне. Автопроверки пропустят стенд и никогда не разбудят его."
             isOwnerHeld -> LabPowerState.OWNER_HELD.plainLanguageSummary
             diagnostic.isNotBlank() -> diagnostic
             else -> state.plainLanguageSummary
@@ -397,17 +397,17 @@ sealed interface LabAccessGate {
 
 object LabAccessGateResolver {
     val HIGH_RISK_PC_GUIDANCE_STEPS: List<String> = listOf(
-        "1. Open PQShell on your PC.",
-        "2. Open External Control -> Device Grants.",
-        "3. Select this paired Android device.",
-        "4. Enable High-Risk Control for stage wake and sleep (this app never self-widens permissions).",
+        "1. Откройте PQShell на ПК.",
+        "2. Перейдите в External Control -> Device Grants.",
+        "3. Выберите это связанное Android-устройство.",
+        "4. Включите High-Risk Control для пробуждения и сна стендов (приложение никогда не расширяет права само).",
     )
 
     val EVERYDAY_PC_GUIDANCE_STEPS: List<String> = listOf(
-        "1. Open PQShell on your PC.",
-        "2. Open External Control -> Device Grants.",
-        "3. Select this paired Android device.",
-        "4. Enable Everyday Control for Owner Hold (this app never self-widens permissions).",
+        "1. Откройте PQShell на ПК.",
+        "2. Перейдите в External Control -> Device Grants.",
+        "3. Выберите это связанное Android-устройство.",
+        "4. Включите Everyday Control для удержания владельца (приложение никогда не расширяет права само).",
     )
 
     fun resolve(
@@ -418,23 +418,23 @@ object LabAccessGateResolver {
     ): LabAccessGate = when (connectionState) {
         is ConnectionState.Offline -> LabAccessGate.Offline(
             reason = connectionState.detail?.takeIf { it.isNotBlank() }
-                ?: "PC bridge is offline. Cached lab targets stay visible read-only.",
+                ?: "Мост ПК не в сети. Кэшированные цели лаборатории доступны только для чтения.",
             cachedTargetsPreserved = true,
         )
 
         is ConnectionState.Connecting -> LabAccessGate.Offline(
-            reason = "Connecting to PQShell bridge.. Cached lab targets stay visible read-only.",
+            reason = "Подключение к мосту PQShell.. Кэшированные цели лаборатории доступны только для чтения.",
             cachedTargetsPreserved = true,
         )
 
         ConnectionState.Unpaired -> LabAccessGate.Offline(
-            reason = "Pair PQShell over direct TLS in Settings before viewing or controlling lab targets.",
+            reason = "Свяжите PQShell по прямому TLS в Настройках перед просмотром или управлением целями лаборатории.",
             cachedTargetsPreserved = true,
         )
 
         is ConnectionState.AuthRejected -> LabAccessGate.AuthRejected(
             reason = connectionState.reason.ifBlank {
-                "Device authentication was rejected by PQShell. Re-pair from External Control on your PC."
+                "PQShell отклонил аутентификацию устройства. Повторите привязку в External Control на ПК."
             },
         )
 
@@ -483,7 +483,7 @@ object LabAccessGateResolver {
             reason = defaultReason,
             requiredTier = requiredTier,
             httpEquivalentCode = 403,
-            userGuidance = "${requiredTier.displayName} grant is required in PQShell External Control -> Device Grants.",
+            userGuidance = "В PQShell External Control -> Device Grants требуется разрешение ${requiredTier.displayName}.",
             canSelfWiden = false,
             guidanceSteps = guidanceSteps,
         )

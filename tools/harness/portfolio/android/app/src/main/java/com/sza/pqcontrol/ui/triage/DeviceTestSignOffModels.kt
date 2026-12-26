@@ -73,11 +73,11 @@ data class DeviceTestsTabUiState(
 
     companion object {
         fun defaultPlatformChips(): List<DeviceTestPlatformChip> = listOf(
-            DeviceTestPlatformChip(ManualTestPlatformKind.ALL, "All", 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.ALL, "Все", 0),
             DeviceTestPlatformChip(ManualTestPlatformKind.ANDROID, "Android", 0),
             DeviceTestPlatformChip(ManualTestPlatformKind.WINDOWS, "Windows", 0),
-            DeviceTestPlatformChip(ManualTestPlatformKind.WEB, "Web", 0),
-            DeviceTestPlatformChip(ManualTestPlatformKind.OTHER, "Other", 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.WEB, "Веб", 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.OTHER, "Другое", 0),
         )
     }
 }
@@ -99,16 +99,16 @@ object DeviceTestSignOffReducer {
     }
 
     fun formatAgeLabel(ageDays: Double): String {
-        if (ageDays <= 0.0 || ageDays < 1.0) return "< 1d"
-        return "${floor(ageDays).toInt()}d"
+        if (ageDays <= 0.0 || ageDays < 1.0) return "< 1 д"
+        return "${floor(ageDays).toInt()} д"
     }
 
     fun platformDisplayLabel(platform: ManualTestPlatformKind): String = when (platform) {
-        ManualTestPlatformKind.ALL -> "All"
+        ManualTestPlatformKind.ALL -> "Все"
         ManualTestPlatformKind.ANDROID -> "Android"
         ManualTestPlatformKind.WINDOWS -> "Windows"
-        ManualTestPlatformKind.WEB -> "Web"
-        ManualTestPlatformKind.OTHER -> "Other"
+        ManualTestPlatformKind.WEB -> "Веб"
+        ManualTestPlatformKind.OTHER -> "Другое"
     }
 
     fun reduce(

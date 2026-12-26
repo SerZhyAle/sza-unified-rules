@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural, safety, and conformance gate for Android voice home widget, app shortcut,
@@ -216,7 +216,7 @@ Run-Case '4. undo-window state machine, clip delete on Undo, review preservation
 
 Run-Case '5. delivery confirmation copy, dedicated channel, chip, status sheet, tap target contract' {
     $quickModels = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\voice\VoiceQuickEntryModels.kt') -Raw
-    foreach ($tok in @('Filed as $qualified', 'Queued offline - will deliver automatically', 'OpenTicket', 'OpenDeliveryStatusList', 'ACTION_OPEN_VOICE_DELIVERY')) {
+    foreach ($tok in @('Создан тикет $qualified', 'В офлайн-очереди - доставится автоматически', 'OpenTicket', 'OpenDeliveryStatusList', 'ACTION_OPEN_VOICE_DELIVERY')) {
         Assert-That ($quickModels.Contains($tok)) "VoiceQuickEntryModels missing $tok"
     }
     $poster = Get-Content -LiteralPath (Join-Path $srcRoot 'voice\VoiceDeliveryNotificationPoster.kt') -Raw

@@ -229,6 +229,6 @@ class TriageBridgeRepositoryTest {
         }
         val badSha = repo.fetchTicketAttachment("canon", "CANONR-1060", "pic.png")
         assertTrue(badSha is TriageFetchResult.Unavailable)
-        assertTrue((badSha as TriageFetchResult.Unavailable).reason.contains("checksum", ignoreCase = true))
+        assertTrue((badSha as TriageFetchResult.Unavailable).reason.contains("контрольная сумма", ignoreCase = true))
     }
 }

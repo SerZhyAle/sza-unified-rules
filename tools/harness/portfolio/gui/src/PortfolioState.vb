@@ -534,11 +534,56 @@ Public Class ProviderPoolStatus
     Public Property Passes24h As Integer
     Public Property LimitHits24h As Integer
     Public Property CostUsd24h As Double
+
+    Public Function Clone() As ProviderPoolStatus
+        Return New ProviderPoolStatus With {
+            .ProviderId = ProviderId,
+            .ProviderLabel = ProviderLabel,
+            .Agent = Agent,
+            .OrderPosition = OrderPosition,
+            .HasRecord = HasRecord,
+            .CliFound = CliFound,
+            .CliNote = CliNote,
+            .CostTier = CostTier,
+            .MaxParallel = MaxParallel,
+            .LiveWorkers = LiveWorkers,
+            .ActiveTargets = If(ActiveTargets IsNot Nothing, New List(Of String)(ActiveTargets), New List(Of String)()),
+            .Stopped = Stopped,
+            .StopLevel = StopLevel,
+            .Held = Held,
+            .HoldUntil = HoldUntil,
+            .HoldKind = HoldKind,
+            .ResetSource = ResetSource,
+            .HoldWrittenAt = HoldWrittenAt,
+            .HoldPass = HoldPass,
+            .LimitPollMinutes = LimitPollMinutes,
+            .Ceiling = Ceiling,
+            .NoOpus = NoOpus,
+            .ReservePercent = ReservePercent,
+            .ReserveMark = ReserveMark,
+            .ReserveBlocked = ReserveBlocked,
+            .WeeklyUsed = WeeklyUsed,
+            .WeeklyUntil = WeeklyUntil,
+            .WeeklyReadAt = WeeklyReadAt,
+            .WeeklyUnread = WeeklyUnread,
+            .WeeklyWhy = WeeklyWhy,
+            .Passes24h = Passes24h,
+            .LimitHits24h = LimitHits24h,
+            .CostUsd24h = CostUsd24h
+        }
+    End Function
 End Class
 
 Public Class ProviderLimitsSnapshot
     Public Property Pools As New List(Of ProviderPoolStatus)()
     Public Property ReadAt As DateTime = DateTime.Now
+
+    Public Function Clone() As ProviderLimitsSnapshot
+        Return New ProviderLimitsSnapshot With {
+            .ReadAt = ReadAt,
+            .Pools = If(Pools IsNot Nothing, Pools.Select(Function(p) If(p IsNot Nothing, p.Clone(), Nothing)).Where(Function(p) p IsNot Nothing).ToList(), New List(Of ProviderPoolStatus)())
+        }
+    End Function
 End Class
 
 ' Read-only views of the portfolio root. Every read shares the file for writing and deletion: the runner appends to
@@ -612,6 +657,13 @@ Public Class PortfolioState
     Private Shared _cachedHealthBadge As PortfolioHealthBadgeSummary = Nothing
     Private Shared _cachedHealthBadgeStamp As String = ""
     Private Shared _cachedHealthBadgeMinute As Long = -1
+    Private Shared _cachedProviderLineCompact As String = ""
+    Private Shared _cachedProviderLineFull As String = ""
+    Private Shared _cachedProviderLineStamp As String = ""
+    Private Shared _cachedProviderLineMinute As Long = -1
+    Private Shared _cachedLimitHolds As List(Of ProviderLimitHoldInfo) = Nothing
+    Private Shared _cachedLimitHoldsStamp As String = ""
+    Private Shared _cachedLimitHoldsMinute As Long = -1
     Private Shared ReadOnly ProfileCache As New Dictionary(Of String, CachedProfile)(StringComparer.OrdinalIgnoreCase)
     Private Shared ReadOnly ReleaseMarkerPattern As New Regex("^\s*current-(?:next-)?release:\s*(\d+)\s*$", RegexOptions.CultureInvariant)
     ' queue path -> (file stamp, current-next-release digits or empty)
@@ -1162,14 +1214,83 @@ Public Class PortfolioState
     ' ---- providers ----
 
     ' The order in which providers spend tokens, 'codex > claude', each marked while its usage limit is spent:
+    Private Shared Function GetHoldsStamp(root As String) As String
+        If String.IsNullOrWhiteSpace(root) Then Return "none"
+        Dim regStamp = GetFileStamp(Path.Combine(root, "repos.json"))
+        Dim holdsDir = Path.Combine(root, "holds")
+        If Not Directory.Exists(holdsDir) Then Return regStamp & "|noholds"
+        Try
+            Dim files = Directory.GetFiles(holdsDir, "*.json")
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase)
+            Dim sb As New StringBuilder(regStamp)
+            For Each f In files
+                sb.Append("|"c).Append(GetFileStamp(f))
+            Next
+            Return sb.ToString()
+        Catch
+            Return regStamp & "|err"
+        End Try
+    End Function
+
+    Public Shared Function FormatProviderLineFromLimits(limits As ProviderLimitsSnapshot, Optional compact As Boolean = False) As String
+        If limits Is Nothing OrElse limits.Pools Is Nothing Then Return ""
+        Dim ordered = limits.Pools.Where(Function(p) p IsNot Nothing AndAlso p.OrderPosition > 0).OrderBy(Function(p) p.OrderPosition).ToList()
+        If ordered.Count = 0 Then Return ""
+        Dim nowUtc = DateTimeOffset.UtcNow
+        Dim entries As New List(Of (Name As String, Mark As String))()
+        For Each pool In ordered
+            Dim mark = ""
+            If pool.Held AndAlso pool.HoldUntil.HasValue AndAlso pool.HoldUntil.Value > nowUtc Then
+                Dim hhmm = pool.HoldUntil.Value.LocalDateTime.ToString("HH:mm")
+                If String.Equals(pool.HoldKind, "probe", StringComparison.OrdinalIgnoreCase) Then
+                    mark = If(compact, $" (probe {hhmm})", $" (limit spent, probe {hhmm})")
+                Else
+                    mark = If(compact, $" (until {hhmm})", $" (limit spent until {hhmm})")
+                End If
+            End If
+            entries.Add((pool.Agent, mark))
+        Next
+        If Not compact Then
+            Return String.Join(" > ", entries.Select(Function(x) x.Name & x.Mark))
+        End If
+        Dim parts As New List(Of String)()
+        Dim i = 0
+        While i < entries.Count
+            Dim cur = entries(i)
+            If cur.Mark <> "" Then
+                parts.Add(cur.Name & cur.Mark)
+                i += 1
+                Continue While
+            End If
+            Dim family = ProviderFamily(cur.Name)
+            Dim count = 1
+            While i + count < entries.Count AndAlso entries(i + count).Mark = "" AndAlso String.Equals(ProviderFamily(entries(i + count).Name), family, StringComparison.Ordinal)
+                count += 1
+            End While
+            parts.Add(If(count > 1, $"{cur.Name} (+{count - 1})", cur.Name))
+            i += count
+        End While
+        Dim joined = String.Join(" > ", parts)
+        Return If(joined.Length > 95, joined.Substring(0, 93) & "..", joined)
+    End Function
+
     ' agentOrder in repos.json (claude alone when absent) and holds\<agent>.json, as lib/agents.ps1 writes them.
     ' A hold without a reset time is polled after limitPollMinutes from the agent record (30 default).
     Public Shared Function GetProviderLine(Optional compact As Boolean = False) As String
         Try
+            Dim minuteBucket = DateTimeOffset.UtcNow.ToUnixTimeSeconds() \ 60L
+            Dim stamp = GetHoldsStamp(PortfolioRoot)
+            SyncLock StateCacheLock
+                If _cachedProviderLineStamp = stamp AndAlso _cachedProviderLineMinute = minuteBucket Then
+                    Return If(compact, _cachedProviderLineCompact, _cachedProviderLineFull)
+                End If
+            End SyncLock
+
             Dim reg = GetCachedRegistry()
-            Dim entries As New List(Of (Name As String, Mark As String))()
+            Dim entries As New List(Of (Name As String, CompactMark As String, FullMark As String))()
             For Each name In reg.AgentOrder
-                Dim mark As String = ""
+                Dim cMark As String = ""
+                Dim fMark As String = ""
                 Dim holdFile = Path.Combine(PortfolioRoot, "holds", name & ".json")
                 If File.Exists(holdFile) Then
                     Dim pollMinutes = 30
@@ -1181,47 +1302,54 @@ Public Class PortfolioState
                             If untilText <> "" Then
                                 If DateTimeOffset.TryParse(untilText, CultureInfo.InvariantCulture, DateTimeStyles.None, moment) AndAlso moment > DateTimeOffset.UtcNow Then
                                     Dim hhmm = moment.LocalDateTime.ToString("HH:mm")
-                                    mark = If(compact, $" (until {hhmm})", $" (limit spent until {hhmm})")
+                                    cMark = $" (until {hhmm})"
+                                    fMark = $" (limit spent until {hhmm})"
                                 End If
                             ElseIf DateTimeOffset.TryParse(Str(h.RootElement, "writtenAt"), CultureInfo.InvariantCulture, DateTimeStyles.None, moment) Then
                                 Dim probe = moment.AddMinutes(pollMinutes)
                                 If probe > DateTimeOffset.UtcNow Then
                                     Dim hhmm = probe.LocalDateTime.ToString("HH:mm")
-                                    mark = If(compact, $" (probe {hhmm})", $" (limit spent, probe {hhmm})")
+                                    cMark = $" (probe {hhmm})"
+                                    fMark = $" (limit spent, probe {hhmm})"
                                 End If
                             End If
                         End If
                     End Using
                 End If
-                entries.Add((name, mark))
+                entries.Add((name, cMark, fMark))
             Next
 
-            If Not compact Then
-                Return String.Join(" > ", entries.Select(Function(x) x.Name & x.Mark))
-            End If
-
+            Dim fullLine = String.Join(" > ", entries.Select(Function(x) x.Name & x.FullMark))
             ' Compact consecutive unheld sibling records sharing a family prefix (e.g. gemini, gemini-argon, ..) so the
             ' window caption never overflows; any limit-held sibling stays explicit.
             Dim parts As New List(Of String)()
             Dim i = 0
             While i < entries.Count
                 Dim cur = entries(i)
-                If cur.Mark <> "" Then
-                    parts.Add(cur.Name & cur.Mark)
+                If cur.CompactMark <> "" Then
+                    parts.Add(cur.Name & cur.CompactMark)
                     i += 1
                     Continue While
                 End If
                 Dim family = ProviderFamily(cur.Name)
                 Dim count = 1
-                While i + count < entries.Count AndAlso entries(i + count).Mark = "" AndAlso String.Equals(ProviderFamily(entries(i + count).Name), family, StringComparison.Ordinal)
+                While i + count < entries.Count AndAlso entries(i + count).CompactMark = "" AndAlso String.Equals(ProviderFamily(entries(i + count).Name), family, StringComparison.Ordinal)
                     count += 1
                 End While
                 parts.Add(If(count > 1, $"{cur.Name} (+{count - 1})", cur.Name))
                 i += count
             End While
-
             Dim joined = String.Join(" > ", parts)
-            Return If(joined.Length > 95, joined.Substring(0, 93) & "..", joined)
+            Dim compactLine = If(joined.Length > 95, joined.Substring(0, 93) & "..", joined)
+
+            SyncLock StateCacheLock
+                _cachedProviderLineStamp = stamp
+                _cachedProviderLineMinute = minuteBucket
+                _cachedProviderLineCompact = compactLine
+                _cachedProviderLineFull = fullLine
+            End SyncLock
+
+            Return If(compact, compactLine, fullLine)
         Catch
             Return ""
         End Try
@@ -2215,10 +2343,31 @@ Public Class PortfolioState
         Dim result As New List(Of ProviderLimitHoldInfo)()
         Dim root = If(String.IsNullOrWhiteSpace(portfolioRootOverride), PortfolioRoot, portfolioRootOverride)
         If String.IsNullOrWhiteSpace(root) Then Return result
-        Dim holdsDir = Path.Combine(root, "holds")
-        If Not Directory.Exists(holdsDir) Then Return result
-
+        Dim useCache = String.IsNullOrWhiteSpace(portfolioRootOverride) AndAlso Not nowUtc.HasValue
         Dim nowVal = If(nowUtc.HasValue, nowUtc.Value.ToUniversalTime(), DateTimeOffset.UtcNow)
+        Dim minuteBucket = nowVal.ToUnixTimeSeconds() \ 60L
+        Dim stamp = ""
+        If useCache Then
+            stamp = GetHoldsStamp(root)
+            SyncLock StateCacheLock
+                If _cachedLimitHolds IsNot Nothing AndAlso _cachedLimitHoldsStamp = stamp AndAlso _cachedLimitHoldsMinute = minuteBucket Then
+                    Return _cachedLimitHolds
+                End If
+            End SyncLock
+        End If
+
+        Dim holdsDir = Path.Combine(root, "holds")
+        If Not Directory.Exists(holdsDir) Then
+            If useCache Then
+                SyncLock StateCacheLock
+                    _cachedLimitHolds = result
+                    _cachedLimitHoldsStamp = stamp
+                    _cachedLimitHoldsMinute = minuteBucket
+                End SyncLock
+            End If
+            Return result
+        End If
+
         Dim reg = If(String.IsNullOrWhiteSpace(portfolioRootOverride), GetCachedRegistry(), Nothing)
         Dim candidates As New List(Of String)()
         Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -2293,6 +2442,13 @@ Public Class PortfolioState
         Next
 
         result.Sort(Function(a, b) String.Compare(a.Provider, b.Provider, StringComparison.OrdinalIgnoreCase))
+        If useCache Then
+            SyncLock StateCacheLock
+                _cachedLimitHolds = result
+                _cachedLimitHoldsStamp = stamp
+                _cachedLimitHoldsMinute = minuteBucket
+            End SyncLock
+        End If
         Return result
     End Function
 

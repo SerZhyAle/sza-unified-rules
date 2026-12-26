@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural gate for PQ Control Android Mobile Test Lab & Stage Viewer (CANONR-1070).
@@ -119,9 +119,9 @@ Run-Case '2. domain models, states, plain-language offline/sleeping copy, leases
     foreach ($tok in @(
         'enum class LabTargetKind', 'WINDOWS_STAGE', 'ANDROID_DEVICE', 'EMULATOR', 'BROWSER_PROFILE',
         'enum class LabPowerState', 'ONLINE', 'RUNNING', 'SLEEPING', 'OFFLINE', 'UNREACHABLE', 'OWNER_HELD',
-        'Saved to disk to free PC memory', 'Passive refresh never wakes it automatically',
+        'Сохранён на диск для освобождения памяти ПК', 'Пассивное обновление никогда не будит его автоматически',
         'data class LabTargetLease', 'formatHeldDuration', 'data class LabResourceUsage',
-        'object LabTargetValidator', 'Wildcard lab targets are not permitted',
+        'object LabTargetValidator', 'Групповые шаблоны целей лаборатории запрещены',
         'PERSONAL_DEVICE_SAFETY_NOTICE', 'NO_AUTO_WAKE_ON_REFRESH = true',
         'object TestLabProjector', 'enum class LabPaneMode', 'AdaptiveLabLayoutResolver'
     )) {
@@ -149,7 +149,7 @@ Run-Case '3. repository & wire DTOs: CANONR-1065 verb parity, Base64Codec, non-w
         'refreshLab must remain strictly passive and never call stage wake'
 
     # Confirm PC memory reclamation feedback text in wire parser
-    Assert-That ($dtos.Contains('PC memory reclaimed') -and $dtos.Contains('reclaimedMemoryMb')) `
+    Assert-That ($dtos.Contains('память ПК освобождена') -and $dtos.Contains('reclaimedMemoryMb')) `
         'parseStagePowerAck must emit PC memory reclamation feedback'
 }
 

@@ -74,18 +74,18 @@ class ProviderLimitsAndClearFlowTest {
 
         // Limit-held pools sort first by soonest reset, then Ready, then Off.
         assertEquals(listOf("codex", "claude", "gemini", "zai"), cardsOnline.map { it.provider })
-        assertEquals("Limit-Held", cardsOnline[0].statusLabel)
-        assertEquals("[LIMIT]", cardsOnline[0].statusCue)
-        assertEquals("Resets in 2m 05s", cardsOnline[0].countdownText)
+        assertEquals("На лимите", cardsOnline[0].statusLabel)
+        assertEquals("[ЛИМИТ]", cardsOnline[0].statusCue)
+        assertEquals("Сброс через 2м 05с", cardsOnline[0].countdownText)
         assertTrue(cardsOnline[0].canClearLimit)
-        assertEquals("Resets in 1h 02m 05s", cardsOnline[1].countdownText)
-        assertEquals("Ready", cardsOnline[2].statusLabel)
+        assertEquals("Сброс через 1ч 02м 05с", cardsOnline[1].countdownText)
+        assertEquals("Готов", cardsOnline[2].statusLabel)
         assertFalse(cardsOnline[2].canClearLimit)
-        assertEquals("Off", cardsOnline[3].statusLabel)
+        assertEquals("Выкл.", cardsOnline[3].statusLabel)
         assertFalse(cardsOnline[3].canClearLimit)
 
         // Past reset time reports Reset due now; offline disables Clear Limit.
-        assertEquals("Reset due now", ProviderLimitCountdownFormatter.formatCountdown(now - 500L, now))
+        assertEquals("Сброс прямо сейчас", ProviderLimitCountdownFormatter.formatCountdown(now - 500L, now))
         assertEquals("-", ProviderLimitCountdownFormatter.formatCountdown(null, now))
 
         val (_, cardsOffline) = ProviderLimitsProjector.project(

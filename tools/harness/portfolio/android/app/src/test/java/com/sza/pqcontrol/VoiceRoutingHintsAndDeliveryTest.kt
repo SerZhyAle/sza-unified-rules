@@ -139,6 +139,8 @@ class VoiceRoutingHintsAndDeliveryTest {
             isOnline = true,
         )
         assertEquals(CaptureDeliveryState.FILED, onlineOutcome.state)
+        assertEquals("Оформлен тикет", onlineOutcome.statusLabel)
+        assertEquals("Создан тикет fms-a:FMSA-0412", onlineOutcome.summaryMessage)
         assertEquals(listOf("fms-a:FMSA-0412"), onlineOutcome.assignedTicketIds)
 
         assertTrue(VoiceBridgeTicketIdParser.isAttachmentAcknowledged("""{"ticketId":"fms-a:FMSA-0412","audioAttached":true}"""))
@@ -162,6 +164,7 @@ class VoiceRoutingHintsAndDeliveryTest {
             driveInboxRoot = driveInbox,
         )
         assertEquals(CaptureDeliveryState.QUEUED, fallbackOutcome.state)
+        assertEquals("В очереди", fallbackOutcome.statusLabel)
         assertTrue(fallbackOutcome.exportedToDriveSpool)
         assertTrue(File(driveInbox, "new/voice-fallback-01/clip-01.m4a").isFile)
         assertTrue(File(driveInbox, "new/voice-fallback-01/manifest.json").isFile)

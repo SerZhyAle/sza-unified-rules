@@ -27,7 +27,7 @@ enum class RemoteAgentRuntime(
     ANTIGRAVITY("antigravity", "Antigravity"),
 
     @SerialName("single-pass-robot")
-    SINGLE_PASS_ROBOT("single-pass-robot", "Single-pass robot");
+    SINGLE_PASS_ROBOT("single-pass-robot", "Однопроходной робот");
 
     companion object {
         fun fromWire(raw: String?): RemoteAgentRuntime? {
@@ -51,10 +51,10 @@ enum class RemoteSessionStopMode(
     val displayName: String,
 ) {
     @SerialName("interrupt")
-    INTERRUPT("interrupt", "Interrupt (Ctrl+C)"),
+    INTERRUPT("interrupt", "Прервать (Ctrl+C)"),
 
     @SerialName("graceful")
-    GRACEFUL("graceful", "Graceful stop");
+    GRACEFUL("graceful", "Корректная остановка");
 
     companion object {
         fun fromWire(raw: String?): RemoteSessionStopMode? {
@@ -79,16 +79,16 @@ enum class RemoteSessionSpecialKey(
     ESC("esc", "Esc"),
 
     @SerialName("up")
-    UP("up", "Up"),
+    UP("up", "Вверх"),
 
     @SerialName("down")
-    DOWN("down", "Down"),
+    DOWN("down", "Вниз"),
 
     @SerialName("left")
-    LEFT("left", "Left"),
+    LEFT("left", "Влево"),
 
     @SerialName("right")
-    RIGHT("right", "Right"),
+    RIGHT("right", "Вправо"),
 
     @SerialName("enter")
     ENTER("enter", "Enter");
@@ -112,21 +112,21 @@ data class RemoteSessionLaunchRequest(
     fun validate(): String? {
         val project = projectKey.trim()
         if (project.isEmpty()) {
-            return "Project key is required to launch a remote session."
+            return "Для запуска удалённой сессии нужен ключ проекта."
         }
         if (project == "*" || project.equals("all", ignoreCase = true)) {
-            return "Wildcard project targets are not permitted."
+            return "Групповые шаблоны проектов запрещены."
         }
         if (hasUnsafePathOrControl(project)) {
-            return "Project key contains invalid characters."
+            return "Ключ проекта содержит недопустимые символы."
         }
         val ticket = ticketId?.trim().orEmpty()
         if (ticket.isNotEmpty() && hasUnsafePathOrControl(ticket)) {
-            return "Ticket ID contains invalid characters."
+            return "ID тикета содержит недопустимые символы."
         }
         val prompt = customPrompt.orEmpty()
         if (prompt.length > MAX_LAUNCH_PROMPT_CHARS) {
-            return "Custom prompt exceeds the $MAX_LAUNCH_PROMPT_CHARS-character limit."
+            return "Пользовательский запрос превышает лимит в $MAX_LAUNCH_PROMPT_CHARS символов."
         }
         return null
     }

@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural and safety gate for the PQ Control Android Mission Control Home and steering (CANONR-1026).
@@ -103,10 +103,10 @@ Run-Case '2. Home models and reducer contract (banners, countdown, offline gatin
         'object ProviderQuotaCountdownFormatter',
         'object HomeQuickCaptureRouter',
         'object MissionControlHomeReducer',
-        'Offline - Last updated at ',
-        'Reset time unknown',
-        'Resetting now',
-        '"Running"', '"Paused"', '"Stopped"', '"Offline"',
+        'Офлайн - последнее обновление: ',
+        'Время сброса неизвестно',
+        'Сброс сейчас',
+        '"Активно"', '"На паузе"', '"Остановлено"', '"Офлайн"',
         'quickCaptureEnabled = true',
         'OfflineReason.AIRPLANE_MODE'
     )) {

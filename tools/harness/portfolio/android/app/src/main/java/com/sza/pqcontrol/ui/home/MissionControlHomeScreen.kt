@@ -246,8 +246,8 @@ fun MissionControlHomeScreen(
             item {
                 HomeCard(title = stringResource(R.string.section_offline_queue)) {
                     state.queuedItems.take(5).forEach { item ->
-                        val projectTag = item.manifest.project ?: "auto"
-                        val summary = item.manifest.text ?: "(voice attachment)"
+                        val projectTag = item.manifest.project ?: "авто"
+                        val summary = item.manifest.text ?: "(голосовое вложение)"
                         val stateLabel = CaptureDeliveryStatusLabels.labelFor(item.deliveryState)
                         val ticketTag = if (item.assignedTicketIds.isNotEmpty()) {
                             " (${item.assignedTicketIds.joinToString(", ")})"
@@ -519,7 +519,7 @@ private fun PendingInboxBadgeChip(
             .defaultMinSize(minHeight = metrics.minTouchHeight)
             .semantics {
                 role = Role.Button
-                contentDescription = "Pending inbox and approvals: ${summary.totalPending}"
+                contentDescription = "Ожидают во входящих и на одобрении: ${summary.totalPending}"
             }
             .clickable(onClick = onClick),
         color = palette.surfaceRaised,
@@ -566,7 +566,7 @@ private fun ProviderQuotaStripCard(
             .fillMaxWidth()
             .semantics {
                 role = Role.Button
-                contentDescription = "${strip.summaryLine}. Tap to open Subscriptions and Limits."
+                contentDescription = "${strip.summaryLine}. Нажмите, чтобы открыть Подписки и лимиты."
             }
             .clickable(onClick = onOpenLimits),
         color = palette.surfaceRaised,

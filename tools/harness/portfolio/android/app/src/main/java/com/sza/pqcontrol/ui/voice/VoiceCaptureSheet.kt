@@ -376,7 +376,7 @@ fun VoiceCaptureSheet(
                                     color = palette.textMuted,
                                 )
                                 Text(
-                                    text = "${countdown?.suggestedProjectKey ?: "auto"} | ${countdown?.taskType?.label ?: VoiceTaskType.FEATURE.label} | ${state.entrySource.label}",
+                                    text = "${countdown?.suggestedProjectKey ?: "авто"} | ${countdown?.taskType?.label ?: VoiceTaskType.FEATURE.label} | ${state.entrySource.label}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textMuted,
                                 )
@@ -423,7 +423,7 @@ fun VoiceCaptureSheet(
                                         tint = palette.accent,
                                     )
                                     Text(
-                                        text = "${clip.fileName} (${clip.sizeBytes / 1024L} KB)",
+                                        text = "${clip.fileName} (${clip.sizeBytes / 1024L} КБ)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = palette.textPrimary,
                                     )
@@ -653,7 +653,7 @@ private fun VoiceDeliveryStatusRow(item: OfflineCaptureQueueItem) {
     } else {
         ""
     }
-    val summary = item.manifest.text?.take(48) ?: "(voice note)"
+    val summary = item.manifest.text?.take(48) ?: "(голосовая заметка)"
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -681,7 +681,7 @@ private fun VoiceDeliveryStatusRow(item: OfflineCaptureQueueItem) {
                     },
                 )
                 Text(
-                    text = item.manifest.project ?: "auto",
+                    text = item.manifest.project ?: "авто",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
                 )

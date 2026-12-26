@@ -249,10 +249,10 @@ private fun QuietTimeAdjustRow(
             horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
             verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
         ) {
-            PqActionButton(label = "-1h", onClick = { onAdjust(-60) })
-            PqActionButton(label = "-30m", onClick = { onAdjust(-30) })
-            PqActionButton(label = "+30m", onClick = { onAdjust(30) })
-            PqActionButton(label = "+1h", onClick = { onAdjust(60) })
+            PqActionButton(label = "-1ч", onClick = { onAdjust(-60) })
+            PqActionButton(label = "-30м", onClick = { onAdjust(-30) })
+            PqActionButton(label = "+30м", onClick = { onAdjust(30) })
+            PqActionButton(label = "+1ч", onClick = { onAdjust(60) })
         }
     }
 }

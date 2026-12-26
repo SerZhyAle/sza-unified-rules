@@ -129,18 +129,18 @@ class MissionControlHomeReducerTest {
             zoneId = ZoneOffset.UTC,
         )
         assertEquals(HomeBannerKind.ACTIVE, activeUi.statusBanner.kind)
-        assertEquals("Active", activeUi.statusBanner.title)
-        assertEquals("Running", activeUi.statusBanner.cueLabel)
-        assertEquals("Live via LAN", activeUi.statusBanner.endpointLabel)
+        assertEquals("Активно", activeUi.statusBanner.title)
+        assertEquals("Активно", activeUi.statusBanner.cueLabel)
+        assertEquals("Онлайн через LAN", activeUi.statusBanner.endpointLabel)
         assertFalse(activeUi.statusBanner.isOffline)
         assertEquals(2, activeUi.workerChip.activeCount)
         assertEquals(1, activeUi.workerChip.stalledCount)
-        assertEquals("1 stalled", activeUi.workerChip.detail)
+        assertEquals("Застряли: 1", activeUi.workerChip.detail)
         assertEquals(1, activeUi.quotaStrip.readyCount)
         assertEquals(1, activeUi.quotaStrip.limitHeldCount)
         assertEquals(1, activeUi.quotaStrip.offCount)
         assertTrue(activeUi.quotaStrip.hasActiveCountdown)
-        assertEquals("Ready: 1 | Limit-Held: 1 | Off: 1", activeUi.quotaStrip.summaryLine)
+        assertEquals("Готово: 1 | На лимите: 1 | Выкл.: 1", activeUi.quotaStrip.summaryLine)
         assertEquals(1, activeUi.nightlyHealth.greenCount)
         assertEquals(1, activeUi.nightlyHealth.redCount)
         assertEquals(1, activeUi.nightlyHealth.staleCount)
@@ -160,7 +160,7 @@ class MissionControlHomeReducerTest {
             zoneId = ZoneOffset.UTC,
         )
         assertEquals(HomeBannerKind.PAUSED, pausedUi.statusBanner.kind)
-        assertEquals("Paused", pausedUi.statusBanner.cueLabel)
+        assertEquals("На паузе", pausedUi.statusBanner.cueLabel)
         assertFalse(pausedUi.steering.canPause)
         assertTrue(pausedUi.steering.canResume)
         assertTrue(pausedUi.steering.canStop)
@@ -174,7 +174,7 @@ class MissionControlHomeReducerTest {
             zoneId = ZoneOffset.UTC,
         )
         assertEquals(HomeBannerKind.STOPPED, stoppedUi.statusBanner.kind)
-        assertEquals("Stopped", stoppedUi.statusBanner.cueLabel)
+        assertEquals("Остановлено", stoppedUi.statusBanner.cueLabel)
         assertFalse(stoppedUi.steering.canPause)
         assertTrue(stoppedUi.steering.canResume)
         assertFalse(stoppedUi.steering.canStop)
@@ -183,12 +183,12 @@ class MissionControlHomeReducerTest {
     @Test
     fun formatsProviderLimitCountdownsAccurately() {
         val now = 1_798_000_000_000L
-        assertEquals("Reset time unknown", ProviderQuotaCountdownFormatter.format(null, now))
-        assertEquals("Resetting now", ProviderQuotaCountdownFormatter.format(now, now))
-        assertEquals("Resetting now", ProviderQuotaCountdownFormatter.format(now - 5_000L, now))
-        assertEquals("Reset in 45s", ProviderQuotaCountdownFormatter.format(now + 45_000L, now))
-        assertEquals("Reset in 4m 09s", ProviderQuotaCountdownFormatter.format(now + 249_000L, now))
-        assertEquals("Reset in 2h 15m", ProviderQuotaCountdownFormatter.format(now + 8_100_000L, now))
+        assertEquals("Время сброса неизвестно", ProviderQuotaCountdownFormatter.format(null, now))
+        assertEquals("Сброс сейчас", ProviderQuotaCountdownFormatter.format(now, now))
+        assertEquals("Сброс сейчас", ProviderQuotaCountdownFormatter.format(now - 5_000L, now))
+        assertEquals("Сброс через 45 с", ProviderQuotaCountdownFormatter.format(now + 45_000L, now))
+        assertEquals("Сброс через 4 мин 09 с", ProviderQuotaCountdownFormatter.format(now + 249_000L, now))
+        assertEquals("Сброс через 2 ч 15 мин", ProviderQuotaCountdownFormatter.format(now + 8_100_000L, now))
     }
 
     @Test
@@ -212,8 +212,8 @@ class MissionControlHomeReducerTest {
                 zoneId = ZoneOffset.UTC,
             )
             assertEquals(HomeBannerKind.OFFLINE_CACHED, ui.statusBanner.kind)
-            assertTrue(ui.statusBanner.title.startsWith("Offline - Last updated at "))
-            assertEquals("Offline", ui.statusBanner.cueLabel)
+            assertTrue(ui.statusBanner.title.startsWith("Офлайн - последнее обновление: "))
+            assertEquals("Офлайн", ui.statusBanner.cueLabel)
             assertTrue(ui.statusBanner.isOffline)
             assertFalse(ui.steering.canPause)
             assertFalse(ui.steering.canResume)
@@ -283,7 +283,7 @@ class MissionControlHomeReducerTest {
         val stopUnknown = controller.confirmStop(connected)
         assertTrue(stopUnknown is SteeringDispatchResult.Rejected)
         assertEquals(listOf("queue pause", "queue resume", "queue stop"), sentVerbs)
-        assertTrue(controller.state.value.feedbackMessage.orEmpty().contains("does not support remote Stop"))
+        assertTrue(controller.state.value.feedbackMessage.orEmpty().contains("не поддерживает удалённую остановку"))
 
         // Confirmed Stop succeeding transitions cached snapshot to STOPPED.
         nextOutcome = BridgeCommandOutcome.Done("req-stop", "{}", "ok")

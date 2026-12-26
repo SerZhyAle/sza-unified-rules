@@ -511,8 +511,8 @@ private fun ForceKillConfirmationDialog(
                             text = stringResource(
                                 R.string.force_kill_step1_body,
                                 step.slotId,
-                                step.projectKey.ifBlank { "portfolio" },
-                                step.ticketId.ifBlank { "active pass" },
+                                step.projectKey.ifBlank { "портфолио" },
+                                step.ticketId.ifBlank { "активный проход" },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
@@ -564,7 +564,7 @@ private fun ForceKillConfirmationDialog(
                             text = stringResource(
                                 R.string.force_kill_step2_body,
                                 step.slotId,
-                                step.ticketId.ifBlank { "active pass" },
+                                step.ticketId.ifBlank { "активный проход" },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,

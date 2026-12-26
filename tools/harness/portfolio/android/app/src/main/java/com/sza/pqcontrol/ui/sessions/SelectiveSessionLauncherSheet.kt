@@ -270,9 +270,9 @@ fun SelectiveSessionLauncherContent(
                 )
                 val targetLine = if (!draft.ticketId.isNullOrBlank()) {
                     val titleSuffix = draft.ticketTitle?.takeIf { it.isNotBlank() }?.let { " - $it" }.orEmpty()
-                    "Project: ${draft.projectName} (${draft.projectKey}) | Ticket: ${draft.ticketId}$titleSuffix"
+                    "Проект: ${draft.projectName} (${draft.projectKey}) | Тикет: ${draft.ticketId}$titleSuffix"
                 } else {
-                    "Project: ${draft.projectName} (${draft.projectKey})"
+                    "Проект: ${draft.projectName} (${draft.projectKey})"
                 }
                 Text(
                     text = targetLine,
@@ -337,7 +337,7 @@ fun SelectiveSessionLauncherContent(
             enabled = !draft.isSubmitting,
             label = {
                 val baseLabel = stringResource(R.string.sessions_launcher_prompt_label)
-                Text(if (draft.isCustomPromptRequired) "$baseLabel (required)" else "$baseLabel (optional)")
+                Text(if (draft.isCustomPromptRequired) "$baseLabel (обязательно)" else "$baseLabel (необязательно)")
             },
             placeholder = { Text(stringResource(R.string.sessions_launcher_prompt_hint)) },
             minLines = 3,

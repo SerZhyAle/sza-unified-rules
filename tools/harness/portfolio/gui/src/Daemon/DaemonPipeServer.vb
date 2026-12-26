@@ -5,6 +5,7 @@ Imports System.Globalization
 Imports System.IO.Pipes
 Imports System.Linq
 Imports System.Threading
+Imports System.Threading.Channels
 
 ''' <summary>
 ''' Concurrent local Named Pipe server for the PQShell control daemon.
@@ -24,11 +25,19 @@ Public NotInheritable Class DaemonPipeServer
         Public Property Subscribed As Boolean = False
         Public Property LastSentSeq As Long = 0L
 
+        Private ReadOnly _deltaChannel As Channel(Of (Seq As Long, Envelope As DaemonEnvelope))
+        Private ReadOnly _writerCts As New CancellationTokenSource()
+        Private _writerTask As Task = Nothing
         Private _disposed As Integer = 0
 
         Public Sub New(clientId As String, pipe As NamedPipeServerStream)
             Me.ClientId = clientId
             Me.Pipe = pipe
+            _deltaChannel = Channel.CreateUnbounded(Of (Seq As Long, Envelope As DaemonEnvelope))(New UnboundedChannelOptions With {
+                .SingleReader = True,
+                .SingleWriter = False,
+                .AllowSynchronousContinuations = False
+            })
         End Sub
 
         Public ReadOnly Property IsDisposed As Boolean
@@ -37,14 +46,57 @@ Public NotInheritable Class DaemonPipeServer
             End Get
         End Property
 
+        Public ReadOnly Property CancellationToken As CancellationToken
+            Get
+                Return _writerCts.Token
+            End Get
+        End Property
+
+        Public Sub StartDeltaWriter(sendFunc As Func(Of PipeClientSession, DaemonEnvelope, CancellationToken, Task(Of Boolean)), updateSeqFunc As Action(Of PipeClientSession, Long))
+            If _writerTask IsNot Nothing OrElse IsDisposed Then Return
+            _writerTask = Task.Run(Async Function() As Task
+                                       Try
+                                           Dim reader = _deltaChannel.Reader
+                                           While Await reader.WaitToReadAsync(_writerCts.Token).ConfigureAwait(False)
+                                               Dim item As (Seq As Long, Envelope As DaemonEnvelope) = Nothing
+                                               While reader.TryRead(item)
+                                                   If IsDisposed OrElse _writerCts.IsCancellationRequested Then Exit While
+                                                   Dim sent = Await sendFunc(Me, item.Envelope, _writerCts.Token).ConfigureAwait(False)
+                                                   If sent Then updateSeqFunc(Me, item.Seq)
+                                               End While
+                                           End While
+                                       Catch ex As OperationCanceledException
+                                       Catch ex As ObjectDisposedException
+                                       Catch
+                                       End Try
+                                   End Function)
+        End Sub
+
+        Public Sub EnqueueDelta(seqValue As Long, envelope As DaemonEnvelope)
+            If IsDisposed OrElse envelope Is Nothing Then Return
+            _deltaChannel.Writer.TryWrite((seqValue, envelope))
+        End Sub
+
         Public Sub Dispose() Implements IDisposable.Dispose
             If Interlocked.Exchange(_disposed, 1) <> 0 Then Return
+            Try
+                _deltaChannel.Writer.TryComplete()
+            Catch
+            End Try
+            Try
+                _writerCts.Cancel()
+            Catch
+            End Try
             Try
                 Pipe.Dispose()
             Catch
             End Try
             Try
                 WriteGate.Dispose()
+            Catch
+            End Try
+            Try
+                _writerCts.Dispose()
             Catch
             End Try
         End Sub
@@ -63,6 +115,7 @@ Public NotInheritable Class DaemonPipeServer
     Private ReadOnly _stayAliveProvider As Func(Of Boolean)
     Private ReadOnly _stayAliveSetter As Action(Of Boolean)
     Private ReadOnly _healthProvider As Func(Of DaemonHealthState)
+    Private ReadOnly _inboxWatcherStateProvider As Func(Of String)
 
     Private ReadOnly _lifecycleLock As New Object()
     Private ReadOnly _clientsLock As New Object()
@@ -86,7 +139,8 @@ Public NotInheritable Class DaemonPipeServer
         Optional portfolioRoot As String = "",
         Optional stayAliveProvider As Func(Of Boolean) = Nothing,
         Optional stayAliveSetter As Action(Of Boolean) = Nothing,
-        Optional healthProvider As Func(Of DaemonHealthState) = Nothing)
+        Optional healthProvider As Func(Of DaemonHealthState) = Nothing,
+        Optional inboxWatcherStateProvider As Func(Of String) = Nothing)
 
         If Not DaemonProtocol.IsValidPipeName(pipeName) Then
             Throw New ArgumentException("Invalid daemon pipe name.", NameOf(pipeName))
@@ -106,6 +160,7 @@ Public NotInheritable Class DaemonPipeServer
         _stayAliveProvider = stayAliveProvider
         _stayAliveSetter = stayAliveSetter
         _healthProvider = healthProvider
+        _inboxWatcherStateProvider = inboxWatcherStateProvider
     End Sub
 
     Public ReadOnly Property PipeName As String
@@ -254,6 +309,7 @@ Public NotInheritable Class DaemonPipeServer
             Dim clientNum = Interlocked.Increment(_nextClientNumber)
             Dim clientId = "client-" & clientNum.ToString(CultureInfo.InvariantCulture)
             Dim session As New PipeClientSession(clientId, pipe)
+            session.StartDeltaWriter(AddressOf SendEnvelopeAsync, AddressOf UpdateLastSentSeq)
             Dim newCount As Integer
             SyncLock _clientsLock
                 _clients(clientId) = session
@@ -322,6 +378,7 @@ Public NotInheritable Class DaemonPipeServer
                         .oldestSeq = _cache.RingBuffer.OldestSeq,
                         .stayAlive = GetStayAliveSafe(),
                         .health = GetHealthSafe().ToString(),
+                        .inboxWatcher = GetInboxWatcherStateSafe(),
                         .clientCount = ConnectedClientCount,
                         .clientId = session.ClientId
                     })
@@ -335,6 +392,7 @@ Public NotInheritable Class DaemonPipeServer
                         .daemonPid = Environment.ProcessId,
                         .health = GetHealthSafe().ToString(),
                         .stayAlive = GetStayAliveSafe(),
+                        .inboxWatcher = GetInboxWatcherStateSafe(),
                         .clientCount = ConnectedClientCount
                     })
                 Await SendEnvelopeAsync(session, pong, ct).ConfigureAwait(False)
@@ -569,13 +627,9 @@ Public NotInheritable Class DaemonPipeServer
             targets = _clients.Values.Where(Function(c) c.Subscribed AndAlso evt.Seq > c.LastSentSeq AndAlso Not c.IsDisposed).ToList()
         End SyncLock
 
+        ' Enqueue onto each session's single-reader FIFO channel so burst deltas arrive strictly in evt.Seq order.
         For Each session In targets
-            Dim targetSession = session
-            Dim seqValue = evt.Seq
-            Dim ignored = Task.Run(Async Function() As Task
-                                       Dim sent = Await SendEnvelopeAsync(targetSession, envelope, CancellationToken.None).ConfigureAwait(False)
-                                       If sent Then UpdateLastSentSeq(targetSession, seqValue)
-                                   End Function)
+            session.EnqueueDelta(evt.Seq, envelope)
         Next
     End Sub
 
@@ -716,6 +770,15 @@ Public NotInheritable Class DaemonPipeServer
             Return _stayAliveProvider()
         Catch
             Return False
+        End Try
+    End Function
+
+    Private Function GetInboxWatcherStateSafe() As String
+        If _inboxWatcherStateProvider Is Nothing Then Return ""
+        Try
+            Return If(_inboxWatcherStateProvider(), "")
+        Catch
+            Return ""
         End Try
     End Function
 

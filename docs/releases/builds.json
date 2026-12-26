@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1226.2",
-      "builtAt": "2026-12-26T01:54:22+01:00",
-      "note": "CANONR-1095, CANONR-1100: Shared Windows Media Foundation playback contract"
+      "version": "2026.1226.3",
+      "builtAt": "2026-12-26T03:33:18+01:00",
+      "note": "CANONR-1101, CANONR-1102, CANONR-1103, CANONR-1104, CANONR-1105, CANONR-1106, CANONR-1107, CANONR-1108, CANONR-1109: Russian UI localization for PQ Control Android"
     }
   ]
 }

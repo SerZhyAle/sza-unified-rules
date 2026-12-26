@@ -111,6 +111,9 @@ Partial Class MainForm
     Private _lastReposRenderSig As String = ""
     Private _lastWorkersRenderSig As String = ""
     Private _lastWalkRenderSig As String = ""
+    Private _lastHealthBadgeRenderSig As String = ""
+    Private _lastDetachedBroadcastSig As String = ""
+    Private _lastWorkspaceBroadcastSig As String = ""
     Private _deferredRefreshPending As Boolean = False
     Private _deferredReleasesPending As Boolean = False
     Private _lastGridThemeDark As Boolean? = Nothing
@@ -318,6 +321,10 @@ Partial Class MainForm
     Private Sub BroadcastProjectWorkspacesContext()
         Dim workspaces = GetOpenProjectWorkspaces()
         If workspaces.Count = 0 Then Return
+        Dim broadcastSig = String.Join("|", _lastReposRenderSig, _lastWorkersRenderSig, _lastQueueStamp, _lastWalkRenderSig, _lastAppliedReleasesSig,
+            If(_latestStopInfo Is Nothing, "none", $"{_latestStopInfo.Present}:{_latestStopInfo.Level}:{_latestStopInfo.Paused}:{_latestStopInfo.TargetStops.Count}"))
+        If String.Equals(broadcastSig, _lastWorkspaceBroadcastSig, StringComparison.Ordinal) Then Return
+        _lastWorkspaceBroadcastSig = broadcastSig
         For Each ws In workspaces
             Dim matchingRepo = _repos.FirstOrDefault(Function(r) String.Equals(r.Key, ws.RepoKey, StringComparison.OrdinalIgnoreCase))
             ws.ApplyPortfolioContext(matchingRepo, _repos, _latestQueue, _walk, _releases, _latestStopInfo, _latestWorkers)
@@ -395,6 +402,9 @@ Partial Class MainForm
         If openWindows.Count = 0 Then Return
         Dim panels = openWindows.Select(Function(info) TryCast(info.Form, FormDetachedPanel)).Where(Function(f) f IsNot Nothing AndAlso Not f.IsDisposed).ToList()
         If panels.Count = 0 Then Return
+        Dim broadcastSig = String.Join("|", _lastReposRenderSig, _lastWorkersRenderSig, _lastPassesStamp, _lastQueueStamp, _lastWalkRenderSig, _lastAppliedReleasesSig, ThemeService.IsDark)
+        If String.Equals(broadcastSig, _lastDetachedBroadcastSig, StringComparison.Ordinal) Then Return
+        _lastDetachedBroadcastSig = broadcastSig
         Dim snapshot = BuildDashboardSnapshot()
         For Each panel In panels
             panel.ApplySnapshot(snapshot)
@@ -854,6 +864,10 @@ Partial Class MainForm
         _lastWorkersRenderSig = ""
         _lastWalkRenderSig = ""
         _lastAppliedReleasesSig = ""
+        _lastHealthBadgeRenderSig = ""
+        _lastDetachedBroadcastSig = ""
+        _lastWorkspaceBroadcastSig = ""
+        _lastAppliedHealthSig = ""
         RefreshAll()
         FillReleasesGrid()
     End Sub
@@ -984,8 +998,13 @@ Partial Class MainForm
             End If
 
             ' 1b. Who spends tokens now: compact in caption to prevent clipping, full chain in tooltips
-            Dim providerCompact = PortfolioState.GetProviderLine(compact:=True)
-            Dim providerFull = PortfolioState.GetProviderLine(compact:=False)
+            Dim hasDaemonLimits = useDaemonSnap AndAlso _daemonSnapshot.ProviderLimits IsNot Nothing AndAlso _daemonSnapshot.ProviderLimits.Pools IsNot Nothing AndAlso _daemonSnapshot.ProviderLimits.Pools.Count > 0
+            Dim providerCompact = If(hasDaemonLimits,
+                PortfolioState.FormatProviderLineFromLimits(_daemonSnapshot.ProviderLimits, compact:=True),
+                PortfolioState.GetProviderLine(compact:=True))
+            Dim providerFull = If(hasDaemonLimits,
+                PortfolioState.FormatProviderLineFromLimits(_daemonSnapshot.ProviderLimits, compact:=False),
+                PortfolioState.GetProviderLine(compact:=False))
             Dim newTitle = If(providerCompact = "", _baseTitle, $"{_baseTitle}  |  Providers: {providerCompact}")
             If Not String.Equals(Me.Text, newTitle, StringComparison.Ordinal) Then
                 Me.Text = newTitle
@@ -1045,50 +1064,59 @@ Partial Class MainForm
                 Dim workersState As GridViewState = Nothing
                 If Not sameWorkerSlots Then
                     workersState = SaveGridState(dgvWorkers, "colSlot")
+                    ThemeService.BeginControlUpdate(dgvWorkers)
+                    dgvWorkers.SuspendLayout()
                     dgvWorkers.Rows.Clear()
                 End If
 
-                For i = 0 To workers.Count - 1
-                    Dim w = workers(i)
-                    Dim repoText = w.Repository
-                    Dim ticketText = w.Ticket
-                    If repoText = "" AndAlso w.DrainCarry <> "" Then
-                        Dim colon = w.DrainCarry.IndexOf(":"c)
-                        If colon > 0 Then
-                            repoText = w.DrainCarry.Substring(0, colon)
-                            ticketText = w.DrainCarry.Substring(colon + 1)
+                Try
+                    For i = 0 To workers.Count - 1
+                        Dim w = workers(i)
+                        Dim repoText = w.Repository
+                        Dim ticketText = w.Ticket
+                        If repoText = "" AndAlso w.DrainCarry <> "" Then
+                            Dim colon = w.DrainCarry.IndexOf(":"c)
+                            If colon > 0 Then
+                                repoText = w.DrainCarry.Substring(0, colon)
+                                ticketText = w.DrainCarry.Substring(colon + 1)
+                            End If
                         End If
+                        Dim idle = w.Alive AndAlso repoText = ""
+                        Dim titleText = If(idle, "idle - waiting for work", w.Title)
+                        Dim seenText = w.LastSeenText.Replace("last seen ", "")
+                        Dim agentModel = FormatAgentModel(w.Agent, w.Model)
+                        Dim aliveText = If(w.Alive, "Alive", "Dead")
+                        Dim wRow As DataGridViewRow
+                        If sameWorkerSlots Then
+                            wRow = dgvWorkers.Rows(i)
+                            SetCellValueIfChanged(wRow.Cells("colSlot"), w.Slot)
+                            SetCellValueIfChanged(wRow.Cells("colWorkerAgent"), agentModel)
+                            SetCellValueIfChanged(wRow.Cells("colWorkerRepo"), repoText)
+                            SetCellValueIfChanged(wRow.Cells("colWorkerTicket"), ticketText)
+                            SetCellValueIfChanged(wRow.Cells("colWorkerTitle"), titleText)
+                            SetCellValueIfChanged(wRow.Cells("colElapsed"), w.Elapsed)
+                            SetCellValueIfChanged(wRow.Cells("colSeen"), seenText)
+                            SetCellValueIfChanged(wRow.Cells("colWorkerAlive"), aliveText)
+                        Else
+                            Dim idx = dgvWorkers.Rows.Add(w.Slot, agentModel, repoText, ticketText, titleText, w.Elapsed, seenText, aliveText)
+                            wRow = dgvWorkers.Rows(idx)
+                        End If
+                        wRow.Tag = w
+                        SetCellToolTipIfChanged(wRow.Cells("colSlot"), $"PID {w.Pid}")
+                        Dim desiredFore = If(idle, p.TextMuted, If(w.Alive, p.StatusSuccess, p.TextMuted))
+                        Dim desiredFont = If(Not idle AndAlso w.Alive, _boldWorkers, Nothing)
+                        If wRow.DefaultCellStyle.ForeColor <> desiredFore Then wRow.DefaultCellStyle.ForeColor = desiredFore
+                        If wRow.DefaultCellStyle.Font IsNot desiredFont Then wRow.DefaultCellStyle.Font = desiredFont
+                    Next
+                    If Not sameWorkerSlots Then
+                        RestoreGridState(dgvWorkers, workersState, "colSlot")
                     End If
-                    Dim idle = w.Alive AndAlso repoText = ""
-                    Dim titleText = If(idle, "idle - waiting for work", w.Title)
-                    Dim seenText = w.LastSeenText.Replace("last seen ", "")
-                    Dim agentModel = FormatAgentModel(w.Agent, w.Model)
-                    Dim aliveText = If(w.Alive, "Alive", "Dead")
-                    Dim wRow As DataGridViewRow
-                    If sameWorkerSlots Then
-                        wRow = dgvWorkers.Rows(i)
-                        SetCellValueIfChanged(wRow.Cells("colSlot"), w.Slot)
-                        SetCellValueIfChanged(wRow.Cells("colWorkerAgent"), agentModel)
-                        SetCellValueIfChanged(wRow.Cells("colWorkerRepo"), repoText)
-                        SetCellValueIfChanged(wRow.Cells("colWorkerTicket"), ticketText)
-                        SetCellValueIfChanged(wRow.Cells("colWorkerTitle"), titleText)
-                        SetCellValueIfChanged(wRow.Cells("colElapsed"), w.Elapsed)
-                        SetCellValueIfChanged(wRow.Cells("colSeen"), seenText)
-                        SetCellValueIfChanged(wRow.Cells("colWorkerAlive"), aliveText)
-                    Else
-                        Dim idx = dgvWorkers.Rows.Add(w.Slot, agentModel, repoText, ticketText, titleText, w.Elapsed, seenText, aliveText)
-                        wRow = dgvWorkers.Rows(idx)
+                Finally
+                    If Not sameWorkerSlots Then
+                        dgvWorkers.ResumeLayout()
+                        ThemeService.EndControlUpdate(dgvWorkers)
                     End If
-                    wRow.Tag = w
-                    SetCellToolTipIfChanged(wRow.Cells("colSlot"), $"PID {w.Pid}")
-                    Dim desiredFore = If(idle, p.TextMuted, If(w.Alive, p.StatusSuccess, p.TextMuted))
-                    Dim desiredFont = If(Not idle AndAlso w.Alive, _boldWorkers, Nothing)
-                    If wRow.DefaultCellStyle.ForeColor <> desiredFore Then wRow.DefaultCellStyle.ForeColor = desiredFore
-                    If wRow.DefaultCellStyle.Font IsNot desiredFont Then wRow.DefaultCellStyle.Font = desiredFont
-                Next
-                If Not sameWorkerSlots Then
-                    RestoreGridState(dgvWorkers, workersState, "colSlot")
-                End If
+                End Try
                 ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead.
                 Dim showAlive = workers.Any(Function(w) Not w.Alive)
                 If dgvWorkers.Columns("colWorkerAlive").Visible <> showAlive Then
@@ -1106,30 +1134,78 @@ Partial Class MainForm
                 _latestPasses = If(useDaemonSnap AndAlso _daemonSnapshot.RecentPasses IsNot Nothing,
                     _daemonSnapshot.RecentPasses.Take(25).ToList(),
                     PortfolioState.GetRecentPasses(25))
-                Dim passesState = SaveGridState(dgvPasses, "colTime", "colPassTicket")
-                dgvPasses.Rows.Clear()
+                Dim passesState As GridViewState = Nothing
+                Dim samePassOrder = (dgvPasses.Rows.Count = _latestPasses.Count)
+                If samePassOrder Then
+                    For i = 0 To _latestPasses.Count - 1
+                        Dim pItem = _latestPasses(i)
+                        Dim finT = pItem.FinishedAt
+                        If finT.Length >= 16 Then finT = finT.Substring(5, 11).Replace("T", " ")
+                        Dim rowTime = If(dgvPasses.Rows(i).Cells("colTime").Value?.ToString(), "")
+                        Dim rowTkt = If(dgvPasses.Rows(i).Cells("colPassTicket").Value?.ToString(), "")
+                        If Not String.Equals(rowTime, finT, StringComparison.Ordinal) OrElse Not String.Equals(rowTkt, pItem.Id, StringComparison.Ordinal) Then
+                            samePassOrder = False
+                            Exit For
+                        End If
+                    Next
+                End If
+
+                If Not samePassOrder Then
+                    passesState = SaveGridState(dgvPasses, "colTime", "colPassTicket")
+                    ThemeService.BeginControlUpdate(dgvPasses)
+                    dgvPasses.SuspendLayout()
+                    dgvPasses.Rows.Clear()
+                End If
                 Dim anyBadExit = False
-                For Each pass In _latestPasses
-                    anyBadExit = anyBadExit OrElse pass.ExitCode <> 0
-                    Dim finTime = pass.FinishedAt
-                    If finTime.Length >= 16 Then finTime = finTime.Substring(5, 11).Replace("T", " ")
-                    Dim move = If(pass.StatusBefore = "" AndAlso pass.StatusAfter = "", "", $"{pass.StatusBefore} → {pass.StatusAfter}")
-                    Dim costText = If(pass.CostUsd.HasValue, $"${pass.CostUsd.Value.ToString("0.00", CultureInfo.InvariantCulture)}", "")
-                    Dim durationText = Math.Round(pass.Seconds, 1).ToString("0.0", CultureInfo.InvariantCulture)
-                    Dim exitCodeText = pass.ExitCode.ToString(CultureInfo.InvariantCulture)
-                    Dim outcomeLabel = PortfolioState.FormatPassOutcomeLabel(pass.Outcome, pass.Moved)
-                    Dim idx = dgvPasses.Rows.Add(finTime, pass.Repo, pass.Id, move, outcomeLabel, FormatAgentModel(pass.Agent, pass.Model), costText, durationText, exitCodeText)
-                    Dim pRow = dgvPasses.Rows(idx)
-                    pRow.Cells("colOutcome").Style.ForeColor = PassOutcomeColor(pass.Outcome, pass.Moved, p)
-                    pRow.Cells("colOutcome").ToolTipText = PortfolioState.FormatPassOutcomeTooltip(pass.Outcome, pass.Moved)
-                    If pass.Complexity <> "" OrElse pass.CostUsd.HasValue Then
-                        pRow.Cells("colModel").ToolTipText = $"agent={pass.Agent} model={pass.Model}" &
-                            If(pass.Complexity <> "", $" complexity={pass.Complexity}", "") &
-                            If(pass.CostUsd.HasValue, $" est=${pass.CostUsd.Value.ToString("0.0000", CultureInfo.InvariantCulture)}", "")
+                Try
+                    For i = 0 To _latestPasses.Count - 1
+                        Dim pass = _latestPasses(i)
+                        anyBadExit = anyBadExit OrElse pass.ExitCode <> 0
+                        Dim finTime = pass.FinishedAt
+                        If finTime.Length >= 16 Then finTime = finTime.Substring(5, 11).Replace("T", " ")
+                        Dim move = If(pass.StatusBefore = "" AndAlso pass.StatusAfter = "", "", $"{pass.StatusBefore} → {pass.StatusAfter}")
+                        Dim costText = If(pass.CostUsd.HasValue, $"${pass.CostUsd.Value.ToString("0.00", CultureInfo.InvariantCulture)}", "")
+                        Dim durationText = Math.Round(pass.Seconds, 1).ToString("0.0", CultureInfo.InvariantCulture)
+                        Dim exitCodeText = pass.ExitCode.ToString(CultureInfo.InvariantCulture)
+                        Dim outcomeLabel = PortfolioState.FormatPassOutcomeLabel(pass.Outcome, pass.Moved)
+                        Dim modelText = FormatAgentModel(pass.Agent, pass.Model)
+                        Dim pRow As DataGridViewRow
+                        If samePassOrder Then
+                            pRow = dgvPasses.Rows(i)
+                            SetCellValueIfChanged(pRow.Cells("colTime"), finTime)
+                            SetCellValueIfChanged(pRow.Cells("colPassRepo"), pass.Repo)
+                            SetCellValueIfChanged(pRow.Cells("colPassTicket"), pass.Id)
+                            SetCellValueIfChanged(pRow.Cells("colStatusMove"), move)
+                            SetCellValueIfChanged(pRow.Cells("colOutcome"), outcomeLabel)
+                            SetCellValueIfChanged(pRow.Cells("colModel"), modelText)
+                            SetCellValueIfChanged(pRow.Cells("colCost"), costText)
+                            SetCellValueIfChanged(pRow.Cells("colDur"), durationText)
+                            SetCellValueIfChanged(pRow.Cells("colExit"), exitCodeText)
+                        Else
+                            Dim idx = dgvPasses.Rows.Add(finTime, pass.Repo, pass.Id, move, outcomeLabel, modelText, costText, durationText, exitCodeText)
+                            pRow = dgvPasses.Rows(idx)
+                        End If
+                        Dim outcomeColor = PassOutcomeColor(pass.Outcome, pass.Moved, p)
+                        If pRow.Cells("colOutcome").Style.ForeColor <> outcomeColor Then pRow.Cells("colOutcome").Style.ForeColor = outcomeColor
+                        SetCellToolTipIfChanged(pRow.Cells("colOutcome"), PortfolioState.FormatPassOutcomeTooltip(pass.Outcome, pass.Moved))
+                        If pass.Complexity <> "" OrElse pass.CostUsd.HasValue Then
+                            SetCellToolTipIfChanged(pRow.Cells("colModel"), $"agent={pass.Agent} model={pass.Model}" &
+                                If(pass.Complexity <> "", $" complexity={pass.Complexity}", "") &
+                                If(pass.CostUsd.HasValue, $" est=${pass.CostUsd.Value.ToString("0.0000", CultureInfo.InvariantCulture)}", ""))
+                        End If
+                    Next
+                    If Not samePassOrder Then
+                        RestoreGridState(dgvPasses, passesState, "colTime", "colPassTicket")
                     End If
-                Next
-                RestoreGridState(dgvPasses, passesState, "colTime", "colPassTicket")
-                dgvPasses.Columns("colExit").Visible = anyBadExit
+                Finally
+                    If Not samePassOrder Then
+                        dgvPasses.ResumeLayout()
+                        ThemeService.EndControlUpdate(dgvPasses)
+                    End If
+                End Try
+                If dgvPasses.Columns("colExit").Visible <> anyBadExit Then
+                    dgvPasses.Columns("colExit").Visible = anyBadExit
+                End If
             End If
 
             ' 4b. The whole queue in the order the robots walk it (TASK-FLOW 0.68 section 44) - rebuilt only when
@@ -1142,33 +1218,40 @@ Partial Class MainForm
                 _shownWalk = walkNow
                 _lastWalkRenderSig = walkRenderSig
                 Dim queueState = SaveGridState(dgvQueue, "colQRepo", "colQTicket")
-                dgvQueue.Rows.Clear()
-                If walkNow IsNot Nothing Then
-                    For Each w In walkNow.Rows
-                        Dim idx = dgvQueue.Rows.Add(w.N, w.Repo, w.Id, w.Title, w.Status, w.StateText, If(w.Frees > 0, CStr(w.Frees), ""))
-                        Dim qRow = dgvQueue.Rows(idx)
-                        If w.Kind <> "ticket" Then
-                            qRow.Cells("colQTicket").ToolTipText = "a project row: the project's own next ticket - no single spec to open"
-                        End If
-                        If w.Frees > 0 Then qRow.Cells("colQFrees").ToolTipText = $"{w.Frees} row(s) of the queue wait on it, directly or through others"
-                        If w.State = "planned" Then
-                            qRow.DefaultCellStyle.ForeColor = p.StatusSuccess
-                        ElseIf w.Muted Then
-                            qRow.DefaultCellStyle.ForeColor = p.TextMuted
-                        End If
-                    Next
-                Else
-                    Dim n = 0
-                    For Each q In queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(queue.Held.Select(Function(r) (Row:=r, Held:=True)))
-                        n += 1
-                        Dim idx = dgvQueue.Rows.Add(n, q.Row.Repo, If(q.Row.Id, ""), "", q.Row.Status, If(q.Held, "held (row)", "loading plan.."), "")
-                        If q.Row.Id Is Nothing Then
-                            dgvQueue.Rows(idx).Cells("colQTicket").ToolTipText = "a project row: every ticket of the project, in its own order - no single spec to open"
-                        End If
-                        If q.Held Then dgvQueue.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
-                    Next
-                End If
-                RestoreGridState(dgvQueue, queueState, "colQRepo", "colQTicket")
+                ThemeService.BeginControlUpdate(dgvQueue)
+                dgvQueue.SuspendLayout()
+                Try
+                    dgvQueue.Rows.Clear()
+                    If walkNow IsNot Nothing Then
+                        For Each w In walkNow.Rows
+                            Dim idx = dgvQueue.Rows.Add(w.N, w.Repo, w.Id, w.Title, w.Status, w.StateText, If(w.Frees > 0, CStr(w.Frees), ""))
+                            Dim qRow = dgvQueue.Rows(idx)
+                            If w.Kind <> "ticket" Then
+                                qRow.Cells("colQTicket").ToolTipText = "a project row: the project's own next ticket - no single spec to open"
+                            End If
+                            If w.Frees > 0 Then qRow.Cells("colQFrees").ToolTipText = $"{w.Frees} row(s) of the queue wait on it, directly or through others"
+                            If w.State = "planned" Then
+                                qRow.DefaultCellStyle.ForeColor = p.StatusSuccess
+                            ElseIf w.Muted Then
+                                qRow.DefaultCellStyle.ForeColor = p.TextMuted
+                            End If
+                        Next
+                    Else
+                        Dim n = 0
+                        For Each q In queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(queue.Held.Select(Function(r) (Row:=r, Held:=True)))
+                            n += 1
+                            Dim idx = dgvQueue.Rows.Add(n, q.Row.Repo, If(q.Row.Id, ""), "", q.Row.Status, If(q.Held, "held (row)", "loading plan.."), "")
+                            If q.Row.Id Is Nothing Then
+                                dgvQueue.Rows(idx).Cells("colQTicket").ToolTipText = "a project row: every ticket of the project, in its own order - no single spec to open"
+                            End If
+                            If q.Held Then dgvQueue.Rows(idx).DefaultCellStyle.ForeColor = p.TextMuted
+                        Next
+                    End If
+                    RestoreGridState(dgvQueue, queueState, "colQRepo", "colQTicket")
+                Finally
+                    dgvQueue.ResumeLayout()
+                    ThemeService.EndControlUpdate(dgvQueue)
+                End Try
             End If
 
             ' 5. Repositories - update in place when project keys/order are unchanged; skip when unchanged
@@ -1189,10 +1272,13 @@ Partial Class MainForm
                 Dim reposState As GridViewState = Nothing
                 If Not sameRepoKeys Then
                     reposState = SaveGridState(dgvRepos, "colKey")
+                    ThemeService.BeginControlUpdate(dgvRepos)
+                    dgvRepos.SuspendLayout()
                     dgvRepos.Rows.Clear()
                 End If
 
-                For idx = 0 To repos.Count - 1
+                Try
+                    For idx = 0 To repos.Count - 1
                     Dim r = repos(idx)
                     Dim baseStatusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
                     Dim statusText = If(r.ReleasePrepOpen, $"{baseStatusText} (prep: {r.ReleasePrepPhase})", If(r.ReleasePrepWarning <> "", $"{baseStatusText} (prep!)", baseStatusText))
@@ -1276,6 +1362,12 @@ Partial Class MainForm
                 If Not sameRepoKeys Then
                     RestoreGridState(dgvRepos, reposState, "colKey")
                 End If
+                Finally
+                    If Not sameRepoKeys Then
+                        dgvRepos.ResumeLayout()
+                        ThemeService.EndControlUpdate(dgvRepos)
+                    End If
+                End Try
                 _lastReposRenderSig = reposRenderSig
             End If
             UpdateSteerTargetButtons()
@@ -1828,8 +1920,18 @@ Partial Class MainForm
         Dim isDark = ThemeService.IsDark
         Dim count = If(health IsNot Nothing, health.PrimaryActionableCount, 0)
         Dim gaps = If(health IsNot Nothing, health.UnreadableSourceCount, 0)
-        Dim hasCritical = health IsNot Nothing AndAlso (health.RedNightlyCount > 0 OrElse health.ActiveStoreCrashCount > 0)
-        Dim hasWarning = health IsNot Nothing AndAlso (health.ActiveUnrepliedReviewCount > 0 OrElse health.IsDailyWatchOverdue OrElse gaps > 0)
+        Dim redNightly = If(health IsNot Nothing, health.RedNightlyCount, 0)
+        Dim storeCrashes = If(health IsNot Nothing, health.ActiveStoreCrashCount, 0)
+        Dim unrepliedReviews = If(health IsNot Nothing, health.ActiveUnrepliedReviewCount, 0)
+        Dim overdue = (health IsNot Nothing AndAlso health.IsDailyWatchOverdue)
+        Dim overdueHours = If(health IsNot Nothing, health.DailyWatchOverdueHours, 0)
+        Dim externalWaits = If(health IsNot Nothing, health.StuckExternalWaitCount, 0)
+        Dim badgeSig = String.Join("|", isDark, health IsNot Nothing, count, gaps, redNightly, storeCrashes, unrepliedReviews, overdue, overdueHours, externalWaits)
+        If String.Equals(badgeSig, _lastHealthBadgeRenderSig, StringComparison.Ordinal) Then Return
+        _lastHealthBadgeRenderSig = badgeSig
+
+        Dim hasCritical = health IsNot Nothing AndAlso (redNightly > 0 OrElse storeCrashes > 0)
+        Dim hasWarning = health IsNot Nothing AndAlso (unrepliedReviews > 0 OrElse overdue OrElse gaps > 0)
 
         If hasCritical Then
             SetControlTextIfChanged(lblHealthBadge, $"[ALERT] Health ({count})")

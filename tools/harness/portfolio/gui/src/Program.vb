@@ -6,6 +6,8 @@ Public NotInheritable Class DaemonCliArgs
     Public Property PortfolioRoot As String = ""
     Public Property StayAlive As Boolean = False
     Public Property HandoffWait As Boolean = False
+    Public Property InboxRoot As String = ""
+    Public Property DisableInboxWatch As Boolean = False
     Public Property ParseError As String = ""
 End Class
 
@@ -42,6 +44,27 @@ Public Module Program
                     Return parsed
                 End If
                 parsed.PortfolioRoot = value
+            ElseIf String.Equals(raw, "--inbox-root", StringComparison.OrdinalIgnoreCase) Then
+                If i + 1 >= args.Length Then
+                    parsed.ParseError = "Missing path value after --inbox-root."
+                    Return parsed
+                End If
+                Dim value = If(args(i + 1), "").Trim()
+                If String.IsNullOrWhiteSpace(value) OrElse value.StartsWith("--", StringComparison.Ordinal) Then
+                    parsed.ParseError = "Missing path value after --inbox-root."
+                    Return parsed
+                End If
+                parsed.InboxRoot = value
+                i += 1
+            ElseIf raw.StartsWith("--inbox-root=", StringComparison.OrdinalIgnoreCase) Then
+                Dim value = raw.Substring("--inbox-root=".Length).Trim()
+                If String.IsNullOrWhiteSpace(value) Then
+                    parsed.ParseError = "Missing path value after --inbox-root=."
+                    Return parsed
+                End If
+                parsed.InboxRoot = value
+            ElseIf String.Equals(raw, "--no-inbox-watch", StringComparison.OrdinalIgnoreCase) Then
+                parsed.DisableInboxWatch = True
             End If
             i += 1
         End While
@@ -61,7 +84,11 @@ Public Module Program
                 Environment.ExitCode = DaemonHost.ExitCodeInvalidArgs
                 Return
             End If
-            Environment.ExitCode = DaemonHost.RunHeadless(cli.PortfolioRoot, cli.StayAlive, cli.HandoffWait)
+            If String.IsNullOrWhiteSpace(cli.InboxRoot) AndAlso Not cli.DisableInboxWatch Then
+                Environment.ExitCode = DaemonHost.RunHeadless(cli.PortfolioRoot, cli.StayAlive, cli.HandoffWait)
+            Else
+                Environment.ExitCode = DaemonHost.RunHeadless(cli.PortfolioRoot, cli.StayAlive, cli.HandoffWait, cli.InboxRoot, cli.DisableInboxWatch)
+            End If
             Return
         End If
 

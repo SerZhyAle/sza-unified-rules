@@ -693,11 +693,26 @@ Public Partial Class FormProjectWorkspace
     Private Sub OnDrawerTick(sender As Object, e As EventArgs)
         If IsDisposed Then Return
         If _isScriptRunning AndAlso _scriptStopwatch IsNot Nothing AndAlso lblDrawerScriptElapsed IsNot Nothing Then
-            lblDrawerScriptElapsed.Text = FormatScriptElapsed(_scriptStopwatch.Elapsed)
+            Dim nextElapsed = FormatScriptElapsed(_scriptStopwatch.Elapsed)
+            If Not String.Equals(lblDrawerScriptElapsed.Text, nextElapsed, StringComparison.Ordinal) Then lblDrawerScriptElapsed.Text = nextElapsed
         End If
-        If _drawerExpanded AndAlso _activeDrawerTab = ProjectDrawerTab.Sessions Then
-            RenderDrawerSessions()
-        End If
+        If Not (_drawerExpanded AndAlso _activeDrawerTab = ProjectDrawerTab.Sessions AndAlso dgvDrawerSessions IsNot Nothing) Then Return
+        Dim nowUtc = DateTime.UtcNow
+        For Each row As DataGridViewRow In dgvDrawerSessions.Rows
+            Dim entry = TryCast(row.Tag, ProjectDrawerSessionEntry)
+            If entry Is Nothing Then Continue For
+            Dim elapsedText = entry.ElapsedText
+            If entry.Session IsNot Nothing AndAlso entry.Session.IsActive Then
+                elapsedText = SessionRegistry.FormatElapsed(entry.Session.GetElapsed(nowUtc))
+            ElseIf entry.Worker IsNot Nothing AndAlso entry.Worker.Alive Then
+                Dim sinceDt As DateTimeOffset
+                If DateTimeOffset.TryParse(entry.Worker.Since, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, sinceDt) Then
+                    Dim el = DateTimeOffset.UtcNow - sinceDt
+                    If el.Ticks >= 0 Then elapsedText = $"{Math.Floor(el.TotalMinutes):00}m {el.Seconds:00}s"
+                End If
+            End If
+            If row.Cells(3) IsNot Nothing AndAlso Not Object.Equals(row.Cells(3).Value, elapsedText) Then row.Cells(3).Value = elapsedText
+        Next
     End Sub
 
     Private Sub OnDrawerHooksChanged()
@@ -827,41 +842,47 @@ Public Partial Class FormProjectWorkspace
         End SyncLock
 
         Dim entries = ProjectWorkspaceState.BuildProjectDrawerSessions(_repoKey, _workers, combinedSessions, DateTime.UtcNow)
-        Dim selectedKey = ""
-        Dim prev = GetSelectedDrawerSessionEntry()
-        If prev IsNot Nothing Then selectedKey = prev.Kind & "|" & prev.DisplaySlotOrId
-
-        dgvDrawerSessions.SuspendLayout()
-        Try
-            dgvDrawerSessions.Rows.Clear()
-            For Each entry In entries
-                Dim idx = dgvDrawerSessions.Rows.Add(
-                    entry.DisplaySlotOrId,
-                    entry.TicketId,
-                    entry.AgentModel,
-                    entry.ElapsedText,
-                    entry.LastSeenOrStateText)
-                Dim row = dgvDrawerSessions.Rows(idx)
-                row.Tag = entry
-                If Not entry.IsAliveOrActive Then
-                    row.DefaultCellStyle.ForeColor = ThemeService.Palette.TextMuted
-                End If
-                If selectedKey.Length > 0 AndAlso String.Equals(entry.Kind & "|" & entry.DisplaySlotOrId, selectedKey, StringComparison.OrdinalIgnoreCase) Then
-                    row.Selected = True
+        Dim sameKeys = (dgvDrawerSessions.Rows.Count = entries.Count)
+        If sameKeys Then
+            For i = 0 To entries.Count - 1
+                Dim existing = TryCast(dgvDrawerSessions.Rows(i).Tag, ProjectDrawerSessionEntry)
+                If existing Is Nothing OrElse Not String.Equals(existing.Kind & "|" & existing.DisplaySlotOrId, entries(i).Kind & "|" & entries(i).DisplaySlotOrId, StringComparison.OrdinalIgnoreCase) Then
+                    sameKeys = False : Exit For
                 End If
             Next
-        Finally
-            dgvDrawerSessions.ResumeLayout(True)
-        End Try
-
-        If lblDrawerSessionsEmpty IsNot Nothing Then
-            lblDrawerSessionsEmpty.Visible = (entries.Count = 0)
         End If
+        If sameKeys Then
+            For i = 0 To entries.Count - 1
+                Dim entry = entries(i), row = dgvDrawerSessions.Rows(i) : row.Tag = entry
+                Dim vals As Object() = {entry.DisplaySlotOrId, entry.TicketId, entry.AgentModel, entry.ElapsedText, entry.LastSeenOrStateText}
+                For c = 0 To vals.Length - 1
+                    If Not Object.Equals(row.Cells(c).Value, vals(c)) Then row.Cells(c).Value = vals(c)
+                Next
+                Dim desiredFore = If(Not entry.IsAliveOrActive, ThemeService.Palette.TextMuted, Color.Empty)
+                If row.DefaultCellStyle.ForeColor <> desiredFore Then row.DefaultCellStyle.ForeColor = desiredFore
+            Next
+        Else
+            Dim prev = GetSelectedDrawerSessionEntry()
+            Dim selectedKey = If(prev IsNot Nothing, prev.Kind & "|" & prev.DisplaySlotOrId, "")
+            ThemeService.BeginControlUpdate(dgvDrawerSessions) : dgvDrawerSessions.SuspendLayout()
+            Try
+                dgvDrawerSessions.Rows.Clear()
+                For Each entry In entries
+                    Dim row = dgvDrawerSessions.Rows(dgvDrawerSessions.Rows.Add(entry.DisplaySlotOrId, entry.TicketId, entry.AgentModel, entry.ElapsedText, entry.LastSeenOrStateText))
+                    row.Tag = entry
+                    If Not entry.IsAliveOrActive Then row.DefaultCellStyle.ForeColor = ThemeService.Palette.TextMuted
+                    If selectedKey.Length > 0 AndAlso String.Equals(entry.Kind & "|" & entry.DisplaySlotOrId, selectedKey, StringComparison.OrdinalIgnoreCase) Then row.Selected = True
+                Next
+            Finally
+                dgvDrawerSessions.ResumeLayout(True) : ThemeService.EndControlUpdate(dgvDrawerSessions)
+            End Try
+        End If
+        If lblDrawerSessionsEmpty IsNot Nothing AndAlso lblDrawerSessionsEmpty.Visible <> (entries.Count = 0) Then lblDrawerSessionsEmpty.Visible = (entries.Count = 0)
         If tabDrawerSessions IsNot Nothing Then
-            tabDrawerSessions.Text = If(entries.Count > 0, $"Sessions ({entries.Count.ToString(CultureInfo.InvariantCulture)})", "Sessions")
+            Dim nextTabText = If(entries.Count > 0, $"Sessions ({entries.Count.ToString(CultureInfo.InvariantCulture)})", "Sessions")
+            If Not String.Equals(tabDrawerSessions.Text, nextTabText, StringComparison.Ordinal) Then tabDrawerSessions.Text = nextTabText
         End If
-        UpdateDrawerSessionButtons()
-        UpdateDrawerHeaderStatus()
+        UpdateDrawerSessionButtons() : UpdateDrawerHeaderStatus()
     End Sub
 
     Private Function GetSelectedDrawerSessionEntry() As ProjectDrawerSessionEntry

@@ -38,11 +38,11 @@ object ShareIntentParser {
         val cleanSubject = raw.sharedSubject?.trim()?.takeIf { it.isNotEmpty() }
 
         if (!isTextMime && !isImageMime && !hasStreams && cleanText == null && cleanSubject == null) {
-            return ShareParseResult.Rejected("Unsupported shared content type. Share text or PNG, JPEG, or WebP images.")
+            return ShareParseResult.Rejected("Неподдерживаемый тип данных. Поделитесь текстом или изображениями PNG, JPEG или WebP.")
         }
 
         if (mime.isNotEmpty() && !isTextMime && !isImageMime && mime != "*/*") {
-            return ShareParseResult.Rejected("Only shared text and PNG, JPEG, or WebP images are supported.")
+            return ShareParseResult.Rejected("Поддерживаются только текст и изображения PNG, JPEG или WebP.")
         }
 
         val nowMs = clockMs()
@@ -53,7 +53,7 @@ object ShareIntentParser {
         var cumulativeBytes = 0L
 
         val sources = if (raw.streamSources.size > ShareIntentConstants.MAX_SHARED_IMAGES) {
-            warnings.add("Only the first ${ShareIntentConstants.MAX_SHARED_IMAGES} shared images were kept.")
+            warnings.add("Сохранены только первые ${ShareIntentConstants.MAX_SHARED_IMAGES} изображений.")
             raw.streamSources.take(ShareIntentConstants.MAX_SHARED_IMAGES)
         } else {
             raw.streamSources
@@ -63,33 +63,33 @@ object ShareIntentParser {
         for ((index, source) in sources.withIndex()) {
             when (val readResult = source.readBytes(ShareIntentConstants.MAX_SHARED_IMAGE_BYTES)) {
                 is SharedStreamReadResult.TooLarge -> {
-                    warnings.add("Skipped image #${index + 1}: exceeds ${formatMegabytes(readResult.limitBytes)} limit.")
+                    warnings.add("Изображение #${index + 1} пропущено: превышен лимит ${formatMegabytes(readResult.limitBytes)}.")
                 }
 
                 is SharedStreamReadResult.Unreadable -> {
-                    warnings.add("Skipped image #${index + 1}: ${readResult.reason}")
+                    warnings.add("Изображение #${index + 1} пропущено: ${readResult.reason}")
                 }
 
                 is SharedStreamReadResult.Ok -> {
                     val bytes = readResult.bytes
                     if (bytes.isEmpty()) {
-                        warnings.add("Skipped image #${index + 1}: file is empty.")
+                        warnings.add("Изображение #${index + 1} пропущено: файл пустой.")
                         continue
                     }
                     if (bytes.size.toLong() > ShareIntentConstants.MAX_SHARED_IMAGE_BYTES) {
                         warnings.add(
-                            "Skipped image #${index + 1}: exceeds ${formatMegabytes(ShareIntentConstants.MAX_SHARED_IMAGE_BYTES)} limit.",
+                            "Изображение #${index + 1} пропущено: превышен лимит ${formatMegabytes(ShareIntentConstants.MAX_SHARED_IMAGE_BYTES)}.",
                         )
                         continue
                     }
                     if (cumulativeBytes + bytes.size.toLong() > InboxPacketManifest.MAX_PACKET_BYTES) {
-                        warnings.add("Skipped image #${index + 1}: exceeds maximum task packet size limit.")
+                        warnings.add("Изображение #${index + 1} пропущено: превышен максимальный размер пакета задачи.")
                         continue
                     }
 
                     val ext = TriageDecisionPolicy.detectSupportedImageExtension(bytes)
                     if (ext == null) {
-                        warnings.add("Skipped image #${index + 1}: only PNG, JPEG, and WebP images are supported.")
+                        warnings.add("Изображение #${index + 1} пропущено: поддерживаются только PNG, JPEG и WebP.")
                         continue
                     }
 
@@ -108,7 +108,7 @@ object ShareIntentParser {
                         mimeType = mimeTypeForExtension(ext),
                     )
                     if (copied == null) {
-                        warnings.add("Skipped image #${index + 1}: failed to save internal copy.")
+                        warnings.add("Изображение #${index + 1} пропущено: не удалось сохранить локальную копию.")
                         continue
                     }
 
@@ -131,7 +131,7 @@ object ShareIntentParser {
         if (!payload.hasContent) {
             cleanupShareDirectory(payload)
             val reason = warnings.firstOrNull()
-                ?: "Nothing usable was found in the shared item."
+                ?: "В переданных данных нет подходящего содержимого."
             return ShareParseResult.Rejected(reason = reason, warnings = warnings)
         }
 
@@ -145,11 +145,11 @@ object ShareIntentParser {
         compressor: ((sourceBytes: ByteArray, maxBytes: Int) -> ByteArray?)? = null,
     ): ScreenshotPreparationResult {
         if (bytes.isEmpty()) {
-            return ScreenshotPreparationResult.Rejected("Selected image is empty.")
+            return ScreenshotPreparationResult.Rejected("Выбранное изображение пустое.")
         }
         val initialExt = TriageDecisionPolicy.detectSupportedImageExtension(bytes)
             ?: return ScreenshotPreparationResult.Rejected(
-                "Screenshot must be a valid PNG, JPEG, or WebP image.",
+                "Скриншот должен быть корректным изображением PNG, JPEG или WebP.",
             )
 
         val candidateBytes: ByteArray
@@ -158,12 +158,12 @@ object ShareIntentParser {
             val compressed = compressor?.invoke(bytes, maxBytes)
             if (compressed == null || compressed.isEmpty() || compressed.size > maxBytes) {
                 return ScreenshotPreparationResult.Rejected(
-                    "Screenshot is ${formatKilobytes(bytes.size.toLong())} and exceeds the ${formatKilobytes(maxBytes.toLong())} device-test limit.",
+                    "Размер скриншота ${formatKilobytes(bytes.size.toLong())} превышает лимит ${formatKilobytes(maxBytes.toLong())} для теста на устройстве.",
                 )
             }
             val compressedExt = TriageDecisionPolicy.detectSupportedImageExtension(compressed)
                 ?: return ScreenshotPreparationResult.Rejected(
-                    "Compressed screenshot is not a valid PNG, JPEG, or WebP image.",
+                    "Сжатый скриншот не является корректным изображением PNG, JPEG или WebP.",
                 )
             candidateBytes = compressed
             finalExt = compressedExt
@@ -295,11 +295,11 @@ object ShareIntentParser {
 
     private fun formatKilobytes(bytes: Long): String {
         val kb = (bytes + 1023L) / 1024L
-        return "$kb KB"
+        return "$kb КБ"
     }
 
     private fun formatMegabytes(bytes: Long): String {
         val mb = (bytes + (1024L * 1024L - 1L)) / (1024L * 1024L)
-        return "$mb MB"
+        return "$mb МБ"
     }
 }

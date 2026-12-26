@@ -298,6 +298,10 @@ Public Class PqCli
         Return RunScriptSilentCoreAsync(scriptPath, Nothing, Nothing, arguments)
     End Function
 
+    Public Shared Function RunScriptSilentWithEnvAsync(scriptPath As String, environmentOverrides As IDictionary(Of String, String), ParamArray arguments As String()) As Task(Of CliResult)
+        Return RunScriptSilentCoreAsync(scriptPath, Nothing, environmentOverrides, arguments)
+    End Function
+
     Public Shared Function RunReleaseQueueAsync(projectRoot As String, ParamArray arguments As String()) As Task(Of CliResult)
         If String.IsNullOrWhiteSpace(projectRoot) OrElse Not Directory.Exists(projectRoot) Then
             Return Task.FromResult(New CliResult With {

@@ -127,6 +127,7 @@ class DeltaStreamAndRevocationTest {
     fun authClassifierForbidsSilentRetriesAndWideningOn401And403() {
         val revoked = BridgeAuthClassifier.classify("not-permitted", "device-revoked", httpStatusCode = 401)
         assertEquals(AuthHandlingAction.REVOKED_OR_UNTRUSTED, revoked.action)
+        assertTrue(revoked.userMessage.any { it in '\u0400'..'\u04FF' })
         assertFalse(revoked.shouldRetry)
         assertTrue(revoked.mustMarkRevoked)
         assertFalse(revoked.canWidenPermissions)
