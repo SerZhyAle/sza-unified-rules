@@ -84,6 +84,7 @@ class AndroidNetworkMonitor(
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkEnvironment.WIFI
 
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkEnvironment.CELLULAR
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> NetworkEnvironment.UNKNOWN
             else -> NetworkEnvironment.OFFLINE
         }
     }

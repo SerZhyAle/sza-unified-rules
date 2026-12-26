@@ -3962,6 +3962,7 @@ try {
         $trNow = [string]::Join("`n", $trLines)
         $mfNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
         $mdNow = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Designer.vb') -Raw
+        $tsNow = Get-Content -LiteralPath (Join-Path $guiSrc 'ThemeService.vb') -Raw
 
         Assert-That ($trLines.Count -lt 1500 -and
                      $trNow.Contains('Option Explicit On') -and
@@ -4006,7 +4007,11 @@ try {
                      $mfNow.Contains('Dim healthBadge = PortfolioState.GetHealthBadgeSummary()') -and
                      $mfNow.Contains('_trayService?.UpdateHealthBadge(healthBadge)') -and
                      $mfNow.Contains('.OpenHealthHub = Sub() OpenHealthHub()') -and
-                     $mfNow.Contains('UpdateHealthBadgeAppearance(healthBadge)')) `
+                     $mfNow.Contains('UpdateHealthBadgeAppearance(healthBadge)') -and
+                     $mdNow.Contains('Me.lblHealthBadge.AutoSize = False') -and
+                     -not $mdNow.Contains('Me.lblHealthBadge.AutoSize = True') -and
+                     $mfNow.Contains('UpdateHealthBadgeWidth()') -and
+                     $tsNow.Contains('ctrl.Name = "lblHealthBadge"')) `
             'MainForm/Designer missing clickable Health Hub badge or tray launch parity'
 
         # Scratch JSON fixture parity check: red nightly + active crash + unreplied review + overdue watch,

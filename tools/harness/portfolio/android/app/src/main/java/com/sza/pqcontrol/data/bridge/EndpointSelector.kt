@@ -4,6 +4,8 @@ import com.sza.pqcontrol.domain.model.BridgeEndpointConfig
 import com.sza.pqcontrol.domain.model.EndpointKind
 import com.sza.pqcontrol.domain.model.NetworkEnvironment
 import com.sza.pqcontrol.domain.model.OfflineReason
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -23,14 +25,15 @@ sealed interface EndpointSelection {
 }
 
 class TcpEndpointReachabilityProbe : EndpointReachabilityProbe {
-    override suspend fun isReachable(host: String, port: Int, timeoutMs: Int): Boolean {
-        return runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), timeoutMs)
-            }
-            true
-        }.getOrDefault(false)
-    }
+    override suspend fun isReachable(host: String, port: Int, timeoutMs: Int): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress(host, port), timeoutMs)
+                }
+                true
+            }.getOrDefault(false)
+        }
 }
 
 /**

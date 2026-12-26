@@ -19,7 +19,7 @@ What it refuses:
 
 What it allows (load-bearing):
   - A console self-test: python running a readable .py file that names no GUI toolkit (CANONR-0722).
-  - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host).
+  - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host), including a variable set once in the same command to a plain literal ending in `windows-stage.ps1` (CANONR-1100).
   - Read-only / search / VCS / formatting commands (`git`, `rg`, `grep`, `echo`, `cat`, etc.).
   - Checked-in test suites under `tools/tests/` or `hooks/tests/` and normal builds without `-SelfTest`.
   - A console self-test: a readable .ps1 file (pwsh/powershell -File, or a direct path) that names no
@@ -100,29 +100,87 @@ function Remove-WrittenHereStrings([string]$text) {
     return $rest
 }
 
-function Split-UnquotedSegments([string]$text) {
-    $segs = New-Object System.Collections.Generic.List[string]
+function Split-CommandSegments([string]$text) {
+    $segs = New-Object System.Collections.Generic.List[object]
     $sb = New-Object System.Text.StringBuilder
     $inS = $false; $inD = $false
-    foreach ($c in $text.ToCharArray()) {
-        $ch = [string]$c
+    $braceDepth = 0; $parenDepth = 0
+    $segPrevSep = ''; $segDepth = 0
+    $chars = $text.ToCharArray()
+    for ($k = 0; $k -lt $chars.Length; $k++) {
+        $ch = [string]$chars[$k]
         if ($inS) { if ($ch -eq "'") { $inS = $false }; [void]$sb.Append($ch); continue }
         if ($inD) { if ($ch -eq '"') { $inD = $false }; [void]$sb.Append($ch); continue }
         switch ($ch) {
             "'"  { $inS = $true; [void]$sb.Append($ch) }
             '"'  { $inD = $true; [void]$sb.Append($ch) }
-            '|'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
-            ';'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
-            '&'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
-            '('  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
-            ')'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
-            '`'  { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
-            "`n" { [void]$segs.Add($sb.ToString()); [void]$sb.Clear() }
+            '{'  { $braceDepth++; [void]$sb.Append($ch) }
+            '}'  { if ($braceDepth -gt 0) { $braceDepth-- }; [void]$sb.Append($ch) }
+            '|'  {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                if (($k + 1) -lt $chars.Length -and $chars[$k + 1] -eq '|') { $k++; $segPrevSep = '||' }
+                else { $segPrevSep = '|' }
+                $segDepth = $parenDepth + $braceDepth
+            }
+            ';'  {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                $segPrevSep = ';'
+                $segDepth = $parenDepth + $braceDepth
+            }
+            '&'  {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                if (($k + 1) -lt $chars.Length -and $chars[$k + 1] -eq '&') { $k++; $segPrevSep = '&&' }
+                else { $segPrevSep = '&' }
+                $segDepth = $parenDepth + $braceDepth
+            }
+            '('  {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                $parenDepth++
+                $segPrevSep = '('
+                $segDepth = $parenDepth + $braceDepth
+            }
+            ')'  {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                if ($parenDepth -gt 0) { $parenDepth-- }
+                $segPrevSep = ')'
+                $segDepth = $parenDepth + $braceDepth
+            }
+            '`'  {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                $segPrevSep = '`'
+                $segDepth = $parenDepth + $braceDepth
+            }
+            "`n" {
+                [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
+                [void]$sb.Clear()
+                $segPrevSep = "`n"
+                $segDepth = $parenDepth + $braceDepth
+            }
             default { [void]$sb.Append($ch) }
         }
     }
-    [void]$segs.Add($sb.ToString())
+    [void]$segs.Add([pscustomobject]@{ text = $sb.ToString(); prevSep = $segPrevSep; depth = $segDepth })
     return $segs
+}
+
+function Remove-QuotedSpans([string]$text) {
+    $sb = New-Object System.Text.StringBuilder
+    $inS = $false; $inD = $false
+    foreach ($c in $text.ToCharArray()) {
+        $ch = [string]$c
+        if ($inS) { if ($ch -eq "'") { $inS = $false }; continue }
+        if ($inD) { if ($ch -eq '"') { $inD = $false }; continue }
+        if ($ch -eq "'" ) { $inS = $true; [void]$sb.Append(' '); continue }
+        if ($ch -eq '"') { $inD = $true; [void]$sb.Append(' '); continue }
+        [void]$sb.Append($ch)
+    }
+    return $sb.ToString()
 }
 
 function ConvertFrom-MsysPath([string]$path) {
@@ -219,8 +277,54 @@ function Test-ConsolePowerShellSelfTest([string]$segment, [string]$dir) {
 
 $stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
 
+$segments = @(Split-CommandSegments $scanned)
+$varWrites = @{}
+$stageVarSegIndex = @{}
+for ($idx = 0; $idx -lt $segments.Count; $idx++) {
+    $segObj = $segments[$idx]
+    $unq = Remove-QuotedSpans $segObj.text
+
+    foreach ($m in [regex]::Matches($unq, '(?i)(?<![!<>])\$(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?:[+\-*/%])?=(?!=)')) {
+        $n = $m.Groups['name'].Value.ToLowerInvariant()
+        $varWrites[$n] = $(if ($varWrites.ContainsKey($n)) { $varWrites[$n] + 1 } else { 1 })
+    }
+
+    if ($unq -match '(?i)^\s*\{?\s*(?:(?:export|local|readonly|declare(?:\s+-[A-Za-z]+)*)\s+)?(?<assigns>(?:[A-Za-z_][A-Za-z0-9_]*\+?=(?!=)\S*\s*)+)') {
+        foreach ($m in [regex]::Matches($Matches['assigns'], '(?i)(?<name>[A-Za-z_][A-Za-z0-9_]*)\+?=(?!=)')) {
+            $n = $m.Groups['name'].Value.ToLowerInvariant()
+            $varWrites[$n] = $(if ($varWrites.ContainsKey($n)) { $varWrites[$n] + 1 } else { 1 })
+        }
+    }
+
+    $headTrim = $segObj.text.Trim().TrimStart('{', ' ')
+    if ($headTrim -match '(?i)^(?:Set-Variable|sv|New-Variable|nv|Remove-Variable|rv|Clear-Variable|clv|unset)\s+(?:-[A-Za-z]+\s+)*[''"]?(?<name>[A-Za-z_][A-Za-z0-9_]*)[''"]?(?=\s|$)') {
+        $n = $Matches['name'].ToLowerInvariant()
+        $varWrites[$n] = $(if ($varWrites.ContainsKey($n)) { $varWrites[$n] + 1 } else { 1 })
+    }
+
+    if ($segObj.depth -eq 0 -and $segObj.prevSep -notin @('||', '|')) {
+        $trimmed = $segObj.text.Trim()
+        $val = $null; $varName = $null
+        if ($trimmed -match '^\$(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:''(?<sq>[^''\r\n]+)''|"(?<dq>[^"\r\n$`]+)")$') {
+            $varName = $Matches['name'].ToLowerInvariant()
+            $val = if ($null -ne $Matches['sq'] -and $Matches['sq'] -ne '') { $Matches['sq'] } else { $Matches['dq'] }
+        }
+        elseif ($trimmed -match '^(?:(?:export|local|readonly)\s+)?(?<name>[A-Za-z_][A-Za-z0-9_]*)=(?:''(?<sq>[^''\r\n]+)''|"(?<dq>[^"\r\n$`]+)"|(?<uq>[A-Za-z0-9_.:/+-]+))$') {
+            $varName = $Matches['name'].ToLowerInvariant()
+            $val = if ($null -ne $Matches['sq'] -and $Matches['sq'] -ne '') { $Matches['sq'] } elseif ($null -ne $Matches['dq'] -and $Matches['dq'] -ne '') { $Matches['dq'] } else { $Matches['uq'] }
+        }
+        if ($null -ne $varName -and $null -ne $val -and $val -notmatch '[;|&<>]' -and $val -match '(?i)(?:^|[\\/])windows-stage\.ps1$') {
+            $stageVarSegIndex[$varName] = $idx
+        }
+    }
+}
+
+$reSingleVar = '^(?:"\$(?:\{(?<n>[A-Za-z_][A-Za-z0-9_]*)\}|(?<n>[A-Za-z_][A-Za-z0-9_]*))"|\$(?:\{(?<n>[A-Za-z_][A-Za-z0-9_]*)\}|(?<n>[A-Za-z_][A-Za-z0-9_]*)))$'
+
 $runDir = $cwd
-foreach ($seg in (Split-UnquotedSegments $scanned)) {
+for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
+    $segObj = $segments[$segIdx]
+    $seg = $segObj.text
     if ([string]::IsNullOrWhiteSpace($seg)) { continue }
     $s = $seg.Trim().TrimStart('(', '{', ' ')
     if ($s -eq '') { continue }
@@ -228,12 +332,17 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
     $tokens = @($s -split '\s+' | Where-Object { $_ -ne '' })
     if ($tokens.Count -eq 0) { continue }
 
+    $hadCallPrefix = ($segObj.prevSep -eq '&')
     $i = 0
-    while ($i -lt $tokens.Count -and ($tokens[$i] -match '^[A-Za-z_]\w*=' -or $prefixTokens -contains $tokens[$i])) { $i++ }
+    while ($i -lt $tokens.Count -and ($tokens[$i] -match '^[A-Za-z_]\w*=' -or $prefixTokens -contains $tokens[$i])) {
+        if ($tokens[$i] -in @('&', '.')) { $hadCallPrefix = $true }
+        $i++
+    }
     if ($i -ge $tokens.Count) { continue }
 
     $rawHead = $tokens[$i]
-    if ($rawHead.StartsWith("'") -or $rawHead.StartsWith('"')) { continue }
+    $isQuotedVarHead = ($rawHead -match '^"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"$')
+    if (($rawHead.StartsWith("'") -or $rawHead.StartsWith('"')) -and -not ($isQuotedVarHead -and ($hadCallPrefix -or ($i + 1 -lt $tokens.Count -and $tokens[$i + 1] -notmatch '^(?:[+\-*/%])?=')))) { continue }
     $head = $rawHead.Trim('"', "'")
     if ($head -eq '') { continue }
 
@@ -259,21 +368,61 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
     # Delegating through windows-stage.ps1 executes on STAGING/STAGING2, never on the host desktop.
     if ($s -match '(?i)(?:^|[\s"''])[^\s"'']*windows-stage\.ps1(?:[\s"'']|$)') { continue }
 
+    # Recognize a script called through a variable (pwsh -File $s, & $s, & "$s", . $s).
+    $isAssignment = ($rawHead -match '^\$[A-Za-z_][A-Za-z0-9_]*=') -or ($rawHead -match '^\$[A-Za-z_][A-Za-z0-9_]*$' -and ($i + 1) -lt $tokens.Count -and $tokens[$i + 1] -match '^(?:[+\-*/%])?=')
+    $scriptVarName = $null; $callsViaVar = $false
+    if ($leaf -in @('pwsh', 'powershell')) {
+        for ($k = $i + 1; $k -lt $tokens.Count; $k++) {
+            if ($tokens[$k] -match '(?i)^-c(?:o|om|omm|omma|omman|ommand)?$') { break }
+            if ($tokens[$k] -match '(?i)^-f(?:i|il|ile)?$') {
+                if (($k + 1) -lt $tokens.Count) {
+                    $arg = $tokens[$k + 1]
+                    if ($arg -match $reSingleVar) {
+                        $scriptVarName = $Matches['n'].ToLowerInvariant()
+                        $callsViaVar = $true
+                    }
+                    elseif ($arg -match '\$[A-Za-z_{]') {
+                        $callsViaVar = $true
+                    }
+                }
+                break
+            }
+        }
+    }
+    elseif ((-not $isAssignment) -and ($rawHead -match $reSingleVar)) {
+        $scriptVarName = $Matches['n'].ToLowerInvariant()
+        $callsViaVar = $true
+    }
+    elseif ((-not $isAssignment) -and $hadCallPrefix -and ($rawHead -match '\$[A-Za-z_{]')) {
+        $callsViaVar = $true
+    }
+
+    if ($null -ne $scriptVarName -and $varWrites.ContainsKey($scriptVarName) -and $varWrites[$scriptVarName] -eq 1 -and $stageVarSegIndex.ContainsKey($scriptVarName) -and $stageVarSegIndex[$scriptVarName] -lt $segIdx) {
+        continue
+    }
+
+    $advice = if ($callsViaVar) {
+        "This segment calls a script through a variable the hook cannot read - write the windows-stage.ps1 path literally in the call. $stageAdvice"
+    }
+    else {
+        $stageAdvice
+    }
+
     # Check 1: direct --selftest / -SelfTest / /selftest flag on the host.
     $invocation = $tokens[$i..($tokens.Count - 1)] -join ' '
     if ($s -match $reSelfTestFlag -and -not (Test-ConsolePythonSelfTest $invocation $runDir) -and -not (Test-ConsolePowerShellSelfTest $invocation $runDir)) {
-        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running GUI --selftest / -SelfTest directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running GUI --selftest / -SelfTest directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $advice")
     }
 
     # Check 2: inline WPF/WinForms load, window/dialog show, or SelfTest* invocation.
     if ($s -match $reWpfWinFormsLoad -or $s -match $reWindowShow -or $s -match $reSelfTestCall) {
-        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running a WPF/WinForms or SelfTest* harness directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running a WPF/WinForms or SelfTest* harness directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $advice")
     }
 
     # Check 3: scratch (.ps1 under temp/) or *selftest*.ps1 script invocation. Only a segment that RUNS the
     # script counts: pwsh/powershell -File, or a direct path call. Naming the path as an argument of cp, rm,
     # python or any other tool executes nothing (CANONR-0668: a copy of a GUI probe was refused).
-    $runsScript = ($leaf -in @('pwsh', 'powershell')) -or ($head -match '(?i)\.ps1$')
+    $runsScript = ($leaf -in @('pwsh', 'powershell')) -or ($head -match '(?i)\.ps1$') -or $callsViaVar
     if (-not $runsScript) { continue }
     foreach ($m in [regex]::Matches($s, '(?i)(?:^|[\s"''])([^\s"'']+\.ps1)(?=$|[\s"''])')) {
         $rawPath = $m.Groups[1].Value
@@ -284,7 +433,7 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
         $isTempScript = $norm -match '(?:^|/)temp/'
 
         if ($isSelfTestName) {
-            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running selftest script '$rawPath' directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running selftest script '$rawPath' directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $advice")
         }
 
         if ($isTempScript) {
@@ -305,7 +454,7 @@ foreach ($seg in (Split-UnquotedSegments $scanned)) {
                         $body = Read-HookText $resolved
                         $noComments = [regex]::Replace($body, '(?m)^\s*#.*$', '')
                         if ($noComments -match $reScriptGuiBody) {
-                            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): scratch script '$rawPath' loads WPF/WinForms or invokes a GUI SelfTest directly on the host desktop (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $stageAdvice")
+                            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): scratch script '$rawPath' loads WPF/WinForms or invokes a GUI SelfTest directly on the host desktop (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $advice")
                         }
                     }
                 }

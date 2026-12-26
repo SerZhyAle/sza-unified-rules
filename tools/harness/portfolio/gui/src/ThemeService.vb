@@ -265,7 +265,7 @@ Public Class ThemeService
             ElseIf TypeOf ctrl Is Label Then
                 If ctrl.Name = "lblPqPath" OrElse ctrl.Name.StartsWith("lblSub") Then
                     ctrl.ForeColor = p.TextMuted
-                ElseIf ctrl.Name = "lblStatus" OrElse ctrl.Name = "lblNextCandidate" Then
+                ElseIf ctrl.Name = "lblStatus" OrElse ctrl.Name = "lblNextCandidate" OrElse ctrl.Name = "lblHealthBadge" Then
                     ' Banner labels manage their own text colors
                 Else
                     ctrl.ForeColor = p.TextPrimary

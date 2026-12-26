@@ -1110,10 +1110,22 @@ namespace PQShell.Modern.Ui
             return new KitCatalog("pqshell-modern", windows.ToArray(), Array.Empty<DialogScene>());
         }
 
+        private void EnsureKitAppInitialized()
+        {
+            if (KitApp.Host == null)
+            {
+                Catalog = BuildCatalog();
+                KitApp.Ensure(Host, Catalog);
+            }
+            else if (KitApp.Catalog != null)
+            {
+                Catalog = KitApp.Catalog;
+            }
+        }
+
         public KitWindow OpenMainWindow(IntPtr ownerHandle = default)
         {
-            Catalog = BuildCatalog();
-            KitApp.Ensure(Host, Catalog);
+            EnsureKitAppInitialized();
 
             WindowSpec? mainSpec = Catalog.Find(MainWindowId);
             if (mainSpec == null)
@@ -1139,8 +1151,7 @@ namespace PQShell.Modern.Ui
 
         public KitWindow OpenExternalControlWindow(IntPtr ownerHandle = default, bool focusT3 = false)
         {
-            Catalog = BuildCatalog();
-            KitApp.Ensure(Host, Catalog);
+            EnsureKitAppInitialized();
             return _externalControlWindow.ShowOrActivate(ownerHandle, focusT3);
         }
 
@@ -1221,8 +1232,7 @@ namespace PQShell.Modern.Ui
                 return existing;
             }
 
-            Catalog = BuildCatalog();
-            KitApp.Ensure(Host, Catalog);
+            EnsureKitAppInitialized();
 
             WindowSpec tearOffSpec = module.CreateTearOffWindowSpec(Host);
             KitWindow window = KitApp.OpenWindow(tearOffSpec, ownerHandle);
@@ -1244,8 +1254,7 @@ namespace PQShell.Modern.Ui
                 return _consoleWindow;
             }
 
-            Catalog = BuildCatalog();
-            KitApp.Ensure(Host, Catalog);
+            EnsureKitAppInitialized();
 
             WindowSpec consoleSpec = _consoleHost.CreateWindowSpec();
             KitWindow window = KitApp.OpenWindow(consoleSpec, ownerHandle);

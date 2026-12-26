@@ -11,8 +11,11 @@
       3. Refuses scratch .ps1 scripts under temp/ that load WPF/WinForms or invoke SelfTest* (including the
          observed FILEDO-0776 run-selftests.ps1 and generic temp/verify.ps1 shapes), while allowing harmless
          non-GUI temp scripts and checked-in tools/tests/ suites.
-      4. Allows windows-stage.ps1 delegations, read-only/search/VCS commands, normal build.ps1 without -SelfTest,
-         heredoc mentions, console python self-tests, malformed/empty JSON (fail-open), and explicit SZA_ALLOW_HOST_GUI=1 / SZA_HOOKS_OFF=1.
+      4. Allows windows-stage.ps1 delegations (including single-assigned plain-literal variable paths via
+         pwsh -File or & / . call), read-only/search/VCS commands, normal build.ps1 without -SelfTest,
+         heredoc mentions, console python self-tests, malformed/empty JSON (fail-open), and explicit
+         SZA_ALLOW_HOST_GUI=1 / SZA_HOOKS_OFF=1.
+      5. Refuses unreadable, reassigned, computed, non-stage, or unset script variables with a literal-path hint.
 
     Exit codes: 0 all passed; 1 assertion failed.
 #>
@@ -200,6 +203,65 @@ try {
         )) {
             $r = Invoke-Guard (Bash-Payload $cmd $scratch)
             Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code)"
+        }
+    }
+
+    Run-Case '9 variable-held windows-stage.ps1 path is allowed for pwsh -File and & call' {
+        $stagePath = 'C:\Users\tester\.claude\plugins\cache\sza-unified-rules\sza\2026.1225.7\tools\harness\devices\windows-stage.ps1'
+        foreach ($cmd in @(
+            "`$s='$stagePath'`npwsh -NoProfile -File `$s run -Stage STAGING -Command `"Copy-Item ..; & .\try-selftests.ps1`" -Push `"..`"",
+            "`$s = `"C:\Users\test user\.claude\plugins\cache\sza\tools\harness\devices\windows-stage.ps1`"; pwsh -NoProfile -File `"`$s`" run -Command `".\FileDo.exe --selftest`"",
+            "`$s='$stagePath'; & `$s run -Stage STAGING -Command `"Copy-Item ..; & .\try-selftests.ps1`"",
+            "`$s='$stagePath'; & `"`$s`" run -Command `".\FileDo.exe --selftest`"",
+            "`$s='$stagePath'; & `${s} run -Command `"Add-Type -AssemblyName PresentationFramework`"",
+            "`$s='$stagePath'; . `$s run -Command `".\FileDo.exe --selftest`"",
+            "s='tools/harness/devices/windows-stage.ps1'; pwsh -NoProfile -File `"`$s`" run -Command `".\FileDo.exe --selftest`""
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"
+        }
+
+        $agy = Invoke-Guard (Agy-Payload "`$s='$stagePath'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"" $scratch)
+        Assert-That ($agy.code -eq 0 -and $agy.out -eq '{"decision":"allow"}') "agy variable stage allow: $($agy.code) $($agy.out)"
+    }
+
+    Run-Case '10 unreadable, reassigned, computed, non-stage, or unset variables are refused with literal-path hint' {
+        $hint = 'write the windows-stage.ps1 path literally in the call'
+        $stagePath = 'C:\Users\tester\tools\harness\devices\windows-stage.ps1'
+        foreach ($cmd in @(
+            "`$s='$stagePath'; `$s='$stagePath'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s='$stagePath'; `$s='C:\foo\other.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s='$stagePath'; `$S='C:\foo\other.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s='$stagePath'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"; `$s='C:\foo\other.ps1'",
+            "`$s='$stagePath'; Set-Variable -Name s -Value 'C:\foo\other.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s = Join-Path `$sza 'tools\harness\devices\windows-stage.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s = `"`$sza\tools\harness\devices\windows-stage.ps1`"; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s = 'a\' + 'windows-stage.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "s=`"`$(pwd)/windows-stage.ps1`"; pwsh -NoProfile -File `"`$s`" run -Command `".\FileDo.exe --selftest`"",
+            "`$s = Join-Path `$sza 'tools\harness\devices\windows-stage.ps1'; & `$s run -Command `"Copy-Item ..; & .\try-selftests.ps1`"",
+            "`$s = 'C:\foo\other.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s = 'C:\foo\my-windows-stage.ps1'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s = 'C:\foo\windows-stage.ps1.bak'; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "`$s = 'C:\foo\other.ps1'; & `$s run -Command `"Copy-Item ..; & .\try-selftests.ps1`"",
+            "pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "& `$s run -Stage STAGING -Command `"Copy-Item ..; & .\try-selftests.ps1`"",
+            "& `"`$s`" run -Command `".\FileDo.exe --selftest`"",
+            "pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"; `$s='$stagePath'",
+            "if (`$cond) { `$s='$stagePath' }; pwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`"",
+            "if (`$cond) {`n`$s='$stagePath'`n}`npwsh -NoProfile -File `$s run -Command `".\FileDo.exe --selftest`""
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code)"
+            Assert-That ($r.err.Contains($hint)) "'$cmd' expected hint '$hint', got: $($r.err)"
+        }
+
+        foreach ($cmd in @(
+            "`$s = 'tools/harness/devices/windows-stage.ps1'; pwsh -NoProfile -File `$s check && .\FileDo.exe --selftest",
+            "`$s = 'tools/harness/devices/windows-stage.ps1'; .\FileDo.exe --selftest `$s"
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code)"
+            Assert-That (-not $r.err.Contains($hint)) "'$cmd' should not contain var hint, got: $($r.err)"
         }
     }
 }

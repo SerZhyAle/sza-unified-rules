@@ -20,6 +20,7 @@ import com.sza.pqcontrol.domain.voice.VoiceLanguage
 import com.sza.pqcontrol.domain.voice.VoiceTaskType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -56,6 +57,7 @@ class BridgeConnectionManager(
     private val backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val deviceIdFactory: () -> String = { "android-${UUID.randomUUID().toString().take(12)}" },
+    private val preprovisionedProfile: BridgeProfile? = null,
 ) : CaptureTransport {
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Unpaired)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -90,7 +92,7 @@ class BridgeConnectionManager(
             }
         }
 
-        streamLoopJob = scope.launch {
+        streamLoopJob = scope.launch(Dispatchers.IO) {
             runConnectionLoop()
         }
     }
@@ -504,6 +506,16 @@ class BridgeConnectionManager(
     }
 
     private suspend fun runConnectionLoop() {
+        if (preprovisionedProfile != null) {
+            val existing = profileStore.load()
+            if (existing == null ||
+                existing.deviceId != preprovisionedProfile.deviceId ||
+                existing.pinnedCertSha256 != preprovisionedProfile.pinnedCertSha256 ||
+                existing.endpoint != preprovisionedProfile.endpoint
+            ) {
+                profileStore.save(preprovisionedProfile)
+            }
+        }
         var attempt = 0
         var lastEnv = networkProvider.currentEnvironment()
         val scope = activeScope ?: return

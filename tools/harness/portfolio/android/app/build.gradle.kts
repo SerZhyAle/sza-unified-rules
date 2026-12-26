@@ -51,6 +51,10 @@ android {
         buildConfigField("String", "DEFAULT_PORT", "\"${gradleProp("pqcontrol.defaultPort")}\"")
         buildConfigField("String", "DEFAULT_CERT_FINGERPRINT", "\"${gradleProp("pqcontrol.defaultCertFingerprint")}\"")
         buildConfigField("String", "DEFAULT_SPKI_FINGERPRINT", "\"${gradleProp("pqcontrol.defaultSpkiFingerprint")}\"")
+        buildConfigField("String", "PREPROVISIONED_DEVICE_ID", "\"${gradleProp("pqcontrol.preprovisionedDeviceId")}\"")
+        buildConfigField("String", "PREPROVISIONED_DEVICE_NAME", "\"${gradleProp("pqcontrol.preprovisionedDeviceName")}\"")
+        buildConfigField("String", "PREPROVISIONED_PRIVATE_KEY_B64", "\"${gradleProp("pqcontrol.preprovisionedPrivateKeyB64")}\"")
+        buildConfigField("String", "PREPROVISIONED_PUBLIC_KEY_B64", "\"${gradleProp("pqcontrol.preprovisionedPublicKeyB64")}\"")
     }
 
     buildTypes {

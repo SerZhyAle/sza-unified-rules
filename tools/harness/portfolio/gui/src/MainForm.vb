@@ -707,6 +707,8 @@ Partial Class MainForm
         AddHandler btnAbout.Click, AddressOf BtnAbout_Click
         AddHandler btnTheme.Click, AddressOf BtnTheme_Click
         AddHandler lblHealthBadge.Click, Sub() OpenHealthHub()
+        AddHandler lblHealthBadge.DpiChangedAfterParent, Sub() UpdateHealthBadgeWidth()
+        AddHandler lblHealthBadge.FontChanged, Sub() UpdateHealthBadgeWidth()
         AddHandler btnPopoutProjects.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Projects)
         AddHandler btnPopoutQueue.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Queue)
         AddHandler btnPopoutWorkers.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Workers)
@@ -955,72 +957,75 @@ Partial Class MainForm
 
             ' 1. Banner and Pause/Resume controls
             If Not _pauseToggleBusy Then
-                btnPause.Enabled = Not stopInfo.Paused
-                btnResume.Enabled = stopInfo.Paused
+                SetControlEnabledIfChanged(btnPause, Not stopInfo.Paused)
+                SetControlEnabledIfChanged(btnResume, stopInfo.Paused)
                 ' Only the one that applies is on the bar.
-                btnPause.Visible = Not stopInfo.Paused
-                btnResume.Visible = stopInfo.Paused
+                SetControlVisibleIfChanged(btnPause, Not stopInfo.Paused)
+                SetControlVisibleIfChanged(btnResume, stopInfo.Paused)
             End If
 
             Dim pauseSuffix = If(stopInfo.Paused, "  [PAUSED]", "")
             Dim targetCountSuffix = If(stopInfo.TargetStops.Count > 0, $"  [+{stopInfo.TargetStops.Count} target stop]", "")
             If stopInfo.Present AndAlso liveCount > 0 Then
-                pnlBanner.BackColor = Color.FromArgb(140, 30, 30)
-                lblStatus.Text = $"🛑 STOP ({stopInfo.Level}) - draining {liveCount} worker(s)..{pauseSuffix}{targetCountSuffix}"
+                SetControlBackColorIfChanged(pnlBanner, Color.FromArgb(140, 30, 30))
+                SetControlTextIfChanged(lblStatus, $"🛑 STOP ({stopInfo.Level}) - draining {liveCount} worker(s)..{pauseSuffix}{targetCountSuffix}")
             ElseIf stopInfo.Present Then
-                pnlBanner.BackColor = Color.FromArgb(90, 40, 40)
-                lblStatus.Text = $"⏹ STOPPED ({stopInfo.Level}) - the next start clears it{pauseSuffix}{targetCountSuffix}"
+                SetControlBackColorIfChanged(pnlBanner, Color.FromArgb(90, 40, 40))
+                SetControlTextIfChanged(lblStatus, $"⏹ STOPPED ({stopInfo.Level}) - the next start clears it{pauseSuffix}{targetCountSuffix}")
             ElseIf stopInfo.Paused Then
-                pnlBanner.BackColor = Color.FromArgb(145, 92, 10)
-                lblStatus.Text = $"⏸ PAUSED - {If(liveCount > 0, $"{liveCount} worker(s) finishing pass (click Resume to continue)", "click Resume to continue")}{targetCountSuffix}"
+                SetControlBackColorIfChanged(pnlBanner, Color.FromArgb(145, 92, 10))
+                SetControlTextIfChanged(lblStatus, $"⏸ PAUSED - {If(liveCount > 0, $"{liveCount} worker(s) finishing pass (click Resume to continue)", "click Resume to continue")}{targetCountSuffix}")
             ElseIf liveCount > 0 Then
-                pnlBanner.BackColor = Color.FromArgb(20, 90, 45)
-                lblStatus.Text = $"🟢 ACTIVE - {liveCount} worker(s) running{targetCountSuffix}"
+                SetControlBackColorIfChanged(pnlBanner, Color.FromArgb(20, 90, 45))
+                SetControlTextIfChanged(lblStatus, $"🟢 ACTIVE - {liveCount} worker(s) running{targetCountSuffix}")
             Else
-                pnlBanner.BackColor = If(isDarkNow, Color.FromArgb(22, 27, 34), Color.FromArgb(33, 43, 54))
-                lblStatus.Text = $"⚪ READY - no workers running{targetCountSuffix}"
+                SetControlBackColorIfChanged(pnlBanner, If(isDarkNow, Color.FromArgb(22, 27, 34), Color.FromArgb(33, 43, 54)))
+                SetControlTextIfChanged(lblStatus, $"⚪ READY - no workers running{targetCountSuffix}")
             End If
 
             ' 1b. Who spends tokens now: compact in caption to prevent clipping, full chain in tooltips
             Dim providerCompact = PortfolioState.GetProviderLine(compact:=True)
             Dim providerFull = PortfolioState.GetProviderLine(compact:=False)
-            Me.Text = If(providerCompact = "", _baseTitle, $"{_baseTitle}  |  Providers: {providerCompact}")
+            Dim newTitle = If(providerCompact = "", _baseTitle, $"{_baseTitle}  |  Providers: {providerCompact}")
+            If Not String.Equals(Me.Text, newTitle, StringComparison.Ordinal) Then
+                Me.Text = newTitle
+            End If
             Dim statusTip As New StringBuilder()
             statusTip.Append(lblStatus.Text)
             If stopInfo.TargetStops.Count > 0 Then statusTip.AppendLine().Append("Targeted stops: ").Append(stopInfo.TargetSummary())
             If providerFull <> "" Then statusTip.AppendLine().Append("Providers: ").Append(providerFull)
-            tipMain.SetToolTip(lblStatus, statusTip.ToString())
+            SetToolTipIfChanged(lblStatus, statusTip.ToString())
             If providerFull <> "" Then
-                tipMain.SetToolTip(btnProviders, $"Chooses which model providers spend tokens and in what order ('pq agents').{Environment.NewLine}Current: {providerFull}")
+                SetToolTipIfChanged(btnProviders, $"Chooses which model providers spend tokens and in what order ('pq agents').{Environment.NewLine}Current: {providerFull}")
             End If
 
             ' 1c. The questions of every project, from the last inbox reading (".." while loading, "!" on error)
             If _inbox Is Nothing Then
-                btnAnswer.Text = "❓ Answer questions (..)"
+                SetControlTextIfChanged(btnAnswer, "❓ Answer questions (..)")
             ElseIf _inbox.Ok Then
-                btnAnswer.Text = $"❓ Answer questions ({_inbox.Total("questions")})"
+                SetControlTextIfChanged(btnAnswer, $"❓ Answer questions ({_inbox.Total("questions")})")
             Else
-                btnAnswer.Text = "❓ Answer questions (!)"
+                SetControlTextIfChanged(btnAnswer, "❓ Answer questions (!)")
             End If
 
             ' 2. Queue top
             If Not queue.Present Then
-                lblNextCandidate.Text = "No portfolio queue yet - click Open Portfolio Queue to create one"
-                tipMain.SetToolTip(lblNextCandidate, "Creates PORTFOLIO_QUEUE.md via 'pq queue -Init'")
+                SetControlTextIfChanged(lblNextCandidate, "No portfolio queue yet - click Open Portfolio Queue to create one")
+                SetToolTipIfChanged(lblNextCandidate, "Creates PORTFOLIO_QUEUE.md via 'pq queue -Init'")
             ElseIf _walk IsNot Nothing AndAlso _walk.Ok Then
                 ' The walk the robots take, from the last reading: the rows that get a slot first.
                 Dim nextRows = _walk.Rows.Where(Function(w) w.State = "planned").Take(3).Select(Function(w) w.Target).ToList()
                 Dim orderText = If(_walk.Order = "list", "the queue's rows across projects", "projects by rank")
-                lblNextCandidate.Text = If(nextRows.Count = 0,
+                SetControlTextIfChanged(lblNextCandidate, If(nextRows.Count = 0,
                     $"Order: {orderText} - nothing ready (read {_walk.ReadAt:HH:mm})",
-                    $"Order: {orderText} - next: {String.Join(", ", nextRows)} (read {_walk.ReadAt:HH:mm})")
-                tipMain.SetToolTip(lblNextCandidate, $"Computed from the full execution plan (order={_walk.Order}) at {_walk.ReadAt:HH:mm:ss}")
+                    $"Order: {orderText} - next: {String.Join(", ", nextRows)} (read {_walk.ReadAt:HH:mm})"))
+                SetToolTipIfChanged(lblNextCandidate, $"Computed from the full execution plan (order={_walk.Order}) at {_walk.ReadAt:HH:mm:ss}")
             Else
                 Dim top = PortfolioState.GetQueueTop(queue, repos)
-                lblNextCandidate.Text = If(top Is Nothing,
+                SetControlTextIfChanged(lblNextCandidate, If(top Is Nothing,
                     "Next up: no ready tickets",
-                    $"Next up: {top.Target}{If(top.Status <> "", $" ({top.Status})", "")} - click Preview Plan for full order")
-                tipMain.SetToolTip(lblNextCandidate, "Quick preview from the queue file while the full execution plan finishes loading")
+                    $"Next up: {top.Target}{If(top.Status <> "", $" ({top.Status})", "")} - click Preview Plan for full order"))
+                SetToolTipIfChanged(lblNextCandidate, "Quick preview from the queue file while the full execution plan finishes loading")
             End If
 
             ' 3. Workers - update in place when slot order is unchanged; skip when unchanged
@@ -1827,22 +1832,24 @@ Partial Class MainForm
         Dim hasWarning = health IsNot Nothing AndAlso (health.ActiveUnrepliedReviewCount > 0 OrElse health.IsDailyWatchOverdue OrElse gaps > 0)
 
         If hasCritical Then
-            lblHealthBadge.Text = $"[ALERT] Health ({count})"
-            lblHealthBadge.BackColor = If(isDark, Color.FromArgb(92, 24, 24), Color.FromArgb(170, 32, 32))
-            lblHealthBadge.ForeColor = Color.White
+            SetControlTextIfChanged(lblHealthBadge, $"[ALERT] Health ({count})")
+            SetControlBackColorIfChanged(lblHealthBadge, If(isDark, Color.FromArgb(92, 24, 24), Color.FromArgb(170, 32, 32)))
+            SetControlForeColorIfChanged(lblHealthBadge, Color.White)
         ElseIf hasWarning Then
             If count > 0 Then
-                lblHealthBadge.Text = $"[WARN] Health ({count})"
+                SetControlTextIfChanged(lblHealthBadge, $"[WARN] Health ({count})")
             Else
-                lblHealthBadge.Text = $"[WARN] Health ({gaps} gap)"
+                SetControlTextIfChanged(lblHealthBadge, $"[WARN] Health ({gaps} gap)")
             End If
-            lblHealthBadge.BackColor = If(isDark, HeldDarkBack, HeldLightBack)
-            lblHealthBadge.ForeColor = If(isDark, HeldDarkFore, HeldLightFore)
+            SetControlBackColorIfChanged(lblHealthBadge, If(isDark, HeldDarkBack, HeldLightBack))
+            SetControlForeColorIfChanged(lblHealthBadge, If(isDark, HeldDarkFore, HeldLightFore))
         Else
-            lblHealthBadge.Text = "[OK] Health"
-            lblHealthBadge.BackColor = Color.Transparent
-            lblHealthBadge.ForeColor = Color.FromArgb(225, 238, 255)
+            SetControlTextIfChanged(lblHealthBadge, "[OK] Health")
+            SetControlBackColorIfChanged(lblHealthBadge, Color.Transparent)
+            SetControlForeColorIfChanged(lblHealthBadge, Color.FromArgb(225, 238, 255))
         End If
+
+        UpdateHealthBadgeWidth()
 
         If tipMain IsNot Nothing Then
             Dim tipText As String
@@ -1866,7 +1873,16 @@ Partial Class MainForm
                 End If
                 tipText = "Portfolio Health Hub - " & String.Join(" | ", parts) & Environment.NewLine & "Click to open Health Hub."
             End If
-            tipMain.SetToolTip(lblHealthBadge, tipText)
+            SetToolTipIfChanged(lblHealthBadge, tipText)
+        End If
+    End Sub
+
+    Private Sub UpdateHealthBadgeWidth()
+        If IsDisposed OrElse lblHealthBadge Is Nothing Then Return
+        Dim preferredWidth = lblHealthBadge.GetPreferredSize(Size.Empty).Width
+        Dim targetWidth = Math.Max(lblHealthBadge.MinimumSize.Width, preferredWidth)
+        If lblHealthBadge.Width <> targetWidth Then
+            lblHealthBadge.Width = targetWidth
         End If
     End Sub
 
@@ -2360,25 +2376,25 @@ Partial Class MainForm
     Private Sub UpdateSteerTargetButtons()
         Dim raw = txtSteer.Text.Trim()
         If raw = "" Then
-            btnHold.Text = "&Hold"
-            btnRelease.Text = "Re&lease"
-            tipMain.SetToolTip(btnHold, "Marks ticket or project as held ('pq hold <target>')")
-            tipMain.SetToolTip(btnRelease, "Removes hold from ticket or project ('pq release <target>')")
+            SetControlTextIfChanged(btnHold, "&Hold")
+            SetControlTextIfChanged(btnRelease, "Re&lease")
+            SetToolTipIfChanged(btnHold, "Marks ticket or project as held ('pq hold <target>')")
+            SetToolTipIfChanged(btnRelease, "Removes hold from ticket or project ('pq release <target>')")
             Return
         End If
         Dim isProject = Not raw.Contains(":"c) AndAlso (
             _repos.Any(Function(r) String.Equals(r.Key, raw, StringComparison.Ordinal)) OrElse
             dgvRepos.Rows.Cast(Of DataGridViewRow)().Any(Function(r) String.Equals(CStr(r.Cells("colKey").Value), raw, StringComparison.Ordinal)))
         If isProject Then
-            btnHold.Text = "&Hold project"
-            btnRelease.Text = "Re&lease project"
-            tipMain.SetToolTip(btnHold, $"Holds whole project '{raw}' in the queue ('pq hold {raw}')")
-            tipMain.SetToolTip(btnRelease, $"Releases hold on whole project '{raw}' ('pq release {raw}')")
+            SetControlTextIfChanged(btnHold, "&Hold project")
+            SetControlTextIfChanged(btnRelease, "Re&lease project")
+            SetToolTipIfChanged(btnHold, $"Holds whole project '{raw}' in the queue ('pq hold {raw}')")
+            SetToolTipIfChanged(btnRelease, $"Releases hold on whole project '{raw}' ('pq release {raw}')")
         Else
-            btnHold.Text = "&Hold ticket"
-            btnRelease.Text = "Re&lease ticket"
-            tipMain.SetToolTip(btnHold, $"Holds ticket '{raw}' in the queue ('pq hold {raw}')")
-            tipMain.SetToolTip(btnRelease, $"Releases hold on ticket '{raw}' ('pq release {raw}')")
+            SetControlTextIfChanged(btnHold, "&Hold ticket")
+            SetControlTextIfChanged(btnRelease, "Re&lease ticket")
+            SetToolTipIfChanged(btnHold, $"Holds ticket '{raw}' in the queue ('pq hold {raw}')")
+            SetToolTipIfChanged(btnRelease, $"Releases hold on ticket '{raw}' ('pq release {raw}')")
         End If
     End Sub
 
@@ -2480,26 +2496,65 @@ Partial Class MainForm
            (_queueActionMenu IsNot Nothing AndAlso _queueActionMenu.Visible) Then
             Return True
         End If
+        For Each m In _toolbarMenus
+            If m IsNot Nothing AndAlso m.Visible Then Return True
+        Next
         If (Control.MouseButtons And (MouseButtons.Left Or MouseButtons.Right)) <> MouseButtons.None Then
             Dim pt = Cursor.Position
-            If IsCursorOverGrid(dgvRepos, pt) OrElse
-               IsCursorOverGrid(dgvWorkers, pt) OrElse
-               IsCursorOverGrid(dgvQueue, pt) OrElse
-               IsCursorOverGrid(dgvPasses, pt) OrElse
-               IsCursorOverGrid(_dgvReleases, pt) Then
+            If Me.Visible AndAlso Me.IsHandleCreated AndAlso Me.RectangleToScreen(Me.ClientRectangle).Contains(pt) Then
                 Return True
             End If
         End If
         Return False
     End Function
 
-    Private Shared Function IsCursorOverGrid(grid As DataGridView, screenPt As Point) As Boolean
-        Return grid IsNot Nothing AndAlso grid.Visible AndAlso grid.IsHandleCreated AndAlso
-               grid.RectangleToScreen(grid.ClientRectangle).Contains(screenPt)
-    End Function
+    Friend Sub SetToolTipIfChanged(ctrl As Control, text As String)
+        If tipMain Is Nothing OrElse ctrl Is Nothing Then Return
+        Dim nextText = If(text, "")
+        Dim current = If(tipMain.GetToolTip(ctrl), "")
+        If Not String.Equals(current, nextText, StringComparison.Ordinal) Then
+            tipMain.SetToolTip(ctrl, nextText)
+        End If
+    End Sub
+
+    Friend Shared Sub SetControlTextIfChanged(ctrl As Control, text As String)
+        If ctrl Is Nothing Then Return
+        Dim nextText = If(text, "")
+        If Not String.Equals(ctrl.Text, nextText, StringComparison.Ordinal) Then
+            ctrl.Text = nextText
+        End If
+    End Sub
+
+    Friend Shared Sub SetControlVisibleIfChanged(ctrl As Control, visible As Boolean)
+        If ctrl IsNot Nothing AndAlso ctrl.Visible <> visible Then
+            ctrl.Visible = visible
+        End If
+    End Sub
+
+    Friend Shared Sub SetControlEnabledIfChanged(ctrl As Control, enabled As Boolean)
+        If ctrl IsNot Nothing AndAlso ctrl.Enabled <> enabled Then
+            ctrl.Enabled = enabled
+        End If
+    End Sub
+
+    Friend Shared Sub SetControlBackColorIfChanged(ctrl As Control, color As Color)
+        If ctrl IsNot Nothing AndAlso ctrl.BackColor <> color Then
+            ctrl.BackColor = color
+        End If
+    End Sub
+
+    Friend Shared Sub SetControlForeColorIfChanged(ctrl As Control, color As Color)
+        If ctrl IsNot Nothing AndAlso ctrl.ForeColor <> color Then
+            ctrl.ForeColor = color
+        End If
+    End Sub
 
     Private Sub FlushDeferredRefreshIfIdle()
         If IsDisposed OrElse IsUserInteractingWithGridMenu() Then Return
+        If _deferredDaemonHealthPending Then
+            _deferredDaemonHealthPending = False
+            ApplyDaemonHealthAppearance()
+        End If
         If _deferredReleasesPending Then
             _deferredReleasesPending = False
             FillReleasesGrid()

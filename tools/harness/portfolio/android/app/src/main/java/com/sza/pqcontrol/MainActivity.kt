@@ -19,14 +19,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sza.pqcontrol.BuildConfig
 import com.sza.pqcontrol.data.build.AndroidApkInstaller
 import com.sza.pqcontrol.data.bridge.AndroidKeyStoreAesGcmCipher
 import com.sza.pqcontrol.data.bridge.AndroidKeyStoreDeviceKeyProvider
 import com.sza.pqcontrol.data.bridge.AndroidNetworkMonitor
+import com.sza.pqcontrol.data.bridge.Base64Codec
 import com.sza.pqcontrol.data.bridge.BridgeConnectionManager
 import com.sza.pqcontrol.data.bridge.DirectTlsBridgeTransport
 import com.sza.pqcontrol.data.bridge.EncryptedFileBridgeProfileStore
 import com.sza.pqcontrol.data.bridge.EndpointSelector
+import com.sza.pqcontrol.data.bridge.PreprovisionedEcdsaKeyProvider
+import com.sza.pqcontrol.data.bridge.TlsPinValidator
+import com.sza.pqcontrol.domain.model.BridgeEndpointConfig
+import com.sza.pqcontrol.domain.model.BridgeProfile
 import com.sza.pqcontrol.data.cache.AtomicFilePortfolioSnapshotCache
 import com.sza.pqcontrol.data.notifications.AndroidNotificationPoster
 import com.sza.pqcontrol.data.notifications.BackgroundSyncScheduler
@@ -152,16 +158,52 @@ class MainActivity : ComponentActivity() {
             file = File(offlineCacheDir, "bridge_profile.enc"),
             cipher = AndroidKeyStoreAesGcmCipher(),
         )
+        val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+        val preprovisionedPort = BuildConfig.DEFAULT_PORT.toIntOrNull()
+        val hasPreprovisioned = BuildConfig.PREPROVISIONED_DEVICE_ID.isNotBlank() &&
+            BuildConfig.PREPROVISIONED_PRIVATE_KEY_B64.isNotBlank() &&
+            BuildConfig.PREPROVISIONED_PUBLIC_KEY_B64.isNotBlank() &&
+            preprovisionedPort != null &&
+            (BuildConfig.DEFAULT_PUBLIC_HOST.isNotBlank() || BuildConfig.DEFAULT_LAN_ADDRESS.isNotBlank())
+        val keyProvider = if (hasPreprovisioned) {
+            PreprovisionedEcdsaKeyProvider(
+                pkcs8Base64 = BuildConfig.PREPROVISIONED_PRIVATE_KEY_B64,
+                spkiBase64 = BuildConfig.PREPROVISIONED_PUBLIC_KEY_B64,
+            )
+        } else {
+            AndroidKeyStoreDeviceKeyProvider()
+        }
+        val preprovisionedProfile = if (hasPreprovisioned) {
+            BridgeProfile(
+                schemaVersion = 1,
+                deviceId = BuildConfig.PREPROVISIONED_DEVICE_ID,
+                deviceName = BuildConfig.PREPROVISIONED_DEVICE_NAME.ifBlank { deviceName },
+                keyFingerprint = keyProvider.ensureKeyPair().spkiSha256Fingerprint,
+                endpoint = BridgeEndpointConfig(
+                    publicHost = BuildConfig.DEFAULT_PUBLIC_HOST,
+                    lanAddress = BuildConfig.DEFAULT_LAN_ADDRESS,
+                    port = preprovisionedPort!!,
+                ),
+                pinnedCertSha256 = BuildConfig.DEFAULT_CERT_FINGERPRINT,
+                pinnedSpkiSha256 = BuildConfig.DEFAULT_SPKI_FINGERPRINT,
+                enrolledAtEpochMs = System.currentTimeMillis(),
+                revoked = false,
+                revokedReason = null,
+                lastStreamSeq = 0L,
+            )
+        } else {
+            null
+        }
         val bridgeManager = BridgeConnectionManager(
             profileStore = profileStore,
-            keyProvider = AndroidKeyStoreDeviceKeyProvider(),
+            keyProvider = keyProvider,
             transport = DirectTlsBridgeTransport(),
             endpointSelector = EndpointSelector(),
             networkProvider = AndroidNetworkMonitor(applicationContext),
             snapshotCache = snapshotCache,
             captureQueue = captureQueue,
+            preprovisionedProfile = preprovisionedProfile,
         )
-        val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
         val alertDedupStore = AtomicFileAlertDeduplicationStore(File(offlineCacheDir, "alert_dedup.json"))
         val syncBackoffStore = AtomicFileSyncBackoffStore(File(offlineCacheDir, "sync_backoff.json"))
         val poster = AndroidNotificationPoster(applicationContext)

@@ -3,11 +3,13 @@ package com.sza.pqcontrol.data.bridge
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.ByteArrayOutputStream
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
 
 data class DevicePublicKeyInfo(
     val spkiBase64: String,
@@ -243,4 +245,34 @@ class InMemoryEcdsaKeyProvider : DeviceKeyProvider {
     override fun deleteKeyPair() {
         keyPair = null
     }
+}
+
+/**
+ * Uses a pre-provisioned ECDSA P-256 keypair baked into a private sideloaded APK
+ * so the owner's single phone connects immediately without pairing codes or QR flows.
+ */
+class PreprovisionedEcdsaKeyProvider(
+    private val pkcs8Base64: String,
+    private val spkiBase64: String,
+) : DeviceKeyProvider {
+    private val spkiBytes: ByteArray by lazy { Base64Codec.decode(spkiBase64) }
+    private val spkiSha256: String by lazy { TlsPinValidator.sha256Hex(spkiBytes) }
+    private val privateKey: PrivateKey by lazy {
+        val spec = PKCS8EncodedKeySpec(Base64Codec.decode(pkcs8Base64))
+        KeyFactory.getInstance("EC").generatePrivate(spec)
+    }
+
+    override fun ensureKeyPair(): DevicePublicKeyInfo =
+        DevicePublicKeyInfo(spkiBase64 = spkiBase64, spkiSha256Fingerprint = spkiSha256)
+
+    override fun getPublicKeyInfo(): DevicePublicKeyInfo = ensureKeyPair()
+
+    override fun signCanonicalPayload(canonicalBytes: ByteArray): ByteArray {
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(privateKey)
+        signer.update(canonicalBytes)
+        return EcdsaSignatureFormat.derToIeeeP1363(signer.sign())
+    }
+
+    override fun deleteKeyPair() = Unit
 }

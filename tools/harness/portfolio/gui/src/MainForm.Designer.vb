@@ -478,8 +478,9 @@ Partial Class MainForm
 
         Me.lblHealthBadge.Name = "lblHealthBadge"
         Me.lblHealthBadge.Dock = DockStyle.Right
-        Me.lblHealthBadge.AutoSize = True
+        Me.lblHealthBadge.AutoSize = False
         Me.lblHealthBadge.MinimumSize = New Size(106, 0)
+        Me.lblHealthBadge.Width = 106
         Me.lblHealthBadge.Padding = New Padding(8, 0, 8, 0)
         Me.lblHealthBadge.TextAlign = ContentAlignment.MiddleCenter
         Me.lblHealthBadge.Font = New Font("Segoe UI", 8.5F, FontStyle.Bold)

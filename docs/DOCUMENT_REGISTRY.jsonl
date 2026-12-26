@@ -20,6 +20,7 @@
 {"path": "docs/contracts/OUTREACH-REGISTRY.md", "topic": "OUTREACH-REGISTRY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/README.md", "topic": "Contract pointers", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/RELEASE-LEDGER.md", "topic": "RELEASE-LEDGER - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "docs/contracts/REMOTE-CONTROL.md", "topic": "REMOTE-CONTROL - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/REPO-LAYOUT.md", "topic": "REPO-LAYOUT - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/REPO-STAMP.md", "topic": "REPO-STAMP - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/RULE-DELIVERY.md", "topic": "RULE-DELIVERY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

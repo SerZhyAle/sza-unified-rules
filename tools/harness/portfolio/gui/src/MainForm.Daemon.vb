@@ -21,6 +21,7 @@ Partial Class MainForm
     Private _lastAppliedInboxSig As String = ""
     Private _lastAppliedWalkSig As String = ""
     Private _lastAppliedReleasesSig As String = ""
+    Private _deferredDaemonHealthPending As Boolean = False
     Private _initialDaemonProbesRequested As Boolean = False
 
     Private Shared ReadOnly DaemonPayloadJsonOptions As New JsonSerializerOptions With {
@@ -178,19 +179,21 @@ Partial Class MainForm
 
     Private Sub ApplyDaemonHealthAppearance()
         If IsDisposed OrElse lblDaemonHealth Is Nothing Then Return
+        If IsUserInteractingWithGridMenu() Then
+            _deferredDaemonHealthPending = True
+            Return
+        End If
         Dim isDark = ThemeService.IsDark
         Dim colors = GetDaemonHealthColors(_daemonHealthState, isDark)
-        lblDaemonHealth.Text = FormatDaemonHealthLabel(_daemonHealthState)
-        lblDaemonHealth.ForeColor = colors.Fore
-        lblDaemonHealth.BackColor = colors.Back
+        SetControlTextIfChanged(lblDaemonHealth, FormatDaemonHealthLabel(_daemonHealthState))
+        SetControlForeColorIfChanged(lblDaemonHealth, colors.Fore)
+        SetControlBackColorIfChanged(lblDaemonHealth, colors.Back)
         If pnlDaemonHealth IsNot Nothing Then
-            pnlDaemonHealth.BackColor = ThemeService.Palette.SurfaceRaised
+            SetControlBackColorIfChanged(pnlDaemonHealth, ThemeService.Palette.SurfaceRaised)
         End If
-        If tipMain IsNot Nothing Then
-            tipMain.SetToolTip(
-                lblDaemonHealth,
-                BuildDaemonHealthTooltip(_daemonHealthState, _daemonHealthDetail, _daemonLastSyncUtc, _daemonPid, _daemonReconnectAttempt, _daemonStayAlive))
-        End If
+        SetToolTipIfChanged(
+            lblDaemonHealth,
+            BuildDaemonHealthTooltip(_daemonHealthState, _daemonHealthDetail, _daemonLastSyncUtc, _daemonPid, _daemonReconnectAttempt, _daemonStayAlive))
     End Sub
 
     Private Function IsDaemonConnected() As Boolean
@@ -284,7 +287,6 @@ Partial Class MainForm
         InvokeOnUiThread(Sub()
                              If IsDisposed Then Return
                              _daemonLastSyncUtc = e.ReceivedUtc
-                             ApplyDaemonHealthAppearance()
                              If Not chkAutoRefresh.Checked Then Return
 
                              If String.Equals(e.Delta.Kind, DaemonDeltaKinds.RepoHealthUpdated, StringComparison.Ordinal) AndAlso
@@ -316,7 +318,7 @@ Partial Class MainForm
         Dim ignored = Task.Run(Async Function() As Task
                                    Try
                                        If Not immediate Then
-                                           Await Task.Delay(400).ConfigureAwait(False)
+                                           Await Task.Delay(1500).ConfigureAwait(False)
                                        End If
                                        Dim client = _daemonClient
                                        If client Is Nothing OrElse Not client.IsConnected Then Return

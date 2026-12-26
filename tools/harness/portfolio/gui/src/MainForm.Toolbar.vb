@@ -33,9 +33,9 @@ Partial Class MainForm
         If btnLauncher Is Nothing Then Return
         Dim cleanKey = If(selectedRepoKey, "").Trim()
         If cleanKey.Length > 0 Then
-            tipMain.SetToolTip(btnLauncher, $"Opens the Build & Run Launcher window for '{cleanKey}' (Ctrl+Shift+B)")
+            SetToolTipIfChanged(btnLauncher, $"Opens the Build & Run Launcher window for '{cleanKey}' (Ctrl+Shift+B)")
         Else
-            tipMain.SetToolTip(btnLauncher, "Opens the Build & Run Launcher window for project builds, checks, tests, and presets (Ctrl+Shift+B)")
+            SetToolTipIfChanged(btnLauncher, "Opens the Build & Run Launcher window for project builds, checks, tests, and presets (Ctrl+Shift+B)")
         End If
     End Sub
 
@@ -56,6 +56,7 @@ Partial Class MainForm
     Private Sub InitWorkspacesMenu()
         _workspacesMenu = New ContextMenuStrip() With {.ShowImageMargin = True}
         AddHandler _workspacesMenu.Opening, AddressOf PopulateWorkspacesMenu
+        AddHandler _workspacesMenu.Closed, Sub() If Not IsDisposed Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         AddHandler btnWorkspaces.Click, Sub() _workspacesMenu.Show(btnWorkspaces, New Point(0, btnWorkspaces.Height))
         _toolbarMenus.Add(_workspacesMenu)
     End Sub
@@ -450,6 +451,7 @@ Partial Class MainForm
                                          End If
                                      Next
                                  End Sub
+        AddHandler menu.Closed, Sub() If Not IsDisposed Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         AddHandler opener.Click, Sub() menu.Show(opener, New Point(0, opener.Height))
         _toolbarMenus.Add(menu)
         Return menu
