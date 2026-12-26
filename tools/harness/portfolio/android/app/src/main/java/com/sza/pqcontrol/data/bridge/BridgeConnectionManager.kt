@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
@@ -68,6 +70,7 @@ class BridgeConnectionManager(
     val streamEvents: SharedFlow<WireStreamEvent> = _streamEvents.asSharedFlow()
 
     private val queueFlusher = OfflineQueueFlusher(captureQueue, this)
+    private val captureFlushMutex = Mutex()
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     private var activeScope: CoroutineScope? = null
@@ -75,6 +78,8 @@ class BridgeConnectionManager(
     private var networkWatchJob: Job? = null
     @Volatile
     private var currentCandidate: EndpointCandidate? = null
+    @Volatile
+    private var lastCycleReachedSubscribed: Boolean = false
 
     fun start(scope: CoroutineScope) {
         if (activeScope === scope && streamLoopJob?.isActive == true) return
@@ -109,6 +114,17 @@ class BridgeConnectionManager(
 
     fun triggerReconnect() {
         wakeSignal.trySend(Unit)
+    }
+
+    private fun restartConnectionLoop() {
+        val scope = activeScope ?: run {
+            wakeSignal.trySend(Unit)
+            return
+        }
+        streamLoopJob?.cancel()
+        streamLoopJob = scope.launch(Dispatchers.IO) {
+            runConnectionLoop()
+        }
     }
 
     suspend fun pairWithPayload(
@@ -200,7 +216,7 @@ class BridgeConnectionManager(
         )
         profileStore.save(newProfile)
         currentCandidate = candidate
-        wakeSignal.trySend(Unit)
+        restartConnectionLoop()
         return PairingFlowResult.Paired(newProfile, candidate.kind)
     }
 
@@ -209,7 +225,7 @@ class BridgeConnectionManager(
         profileStore.clear()
         runCatching { keyProvider.deleteKeyPair() }
         _connectionState.value = ConnectionState.Unpaired
-        wakeSignal.trySend(Unit)
+        restartConnectionLoop()
     }
 
     suspend fun sendCommand(
@@ -330,6 +346,7 @@ class BridgeConnectionManager(
     }
 
     suspend fun runSingleSyncCycle(): Boolean {
+        lastCycleReachedSubscribed = false
         val activeProfile = profileStore.load() ?: run {
             _connectionState.value = ConnectionState.Unpaired
             return false
@@ -375,10 +392,16 @@ class BridgeConnectionManager(
         )
 
         var shouldContinueLoop = true
+        var receivedTerminalFrame = false
         try {
             transport.openStream(candidate.host, candidate.port, pin, subscribe) { frame ->
-                when (frame.type.lowercase()) {
-                    "subscribed" -> {
+                val normalizedType = frame.type.lowercase()
+                when {
+                    normalizedType == "subscribed" -> {
+                        lastCycleReachedSubscribed = true
+                        if (activeProfile.lastStreamSeq == 0L) {
+                            frame.latestSeq?.takeIf { it > 0L }?.let { profileStore.updateLastStreamSeq(it) }
+                        }
                         _connectionState.value = ConnectionState.Connected(
                             endpointKind = candidate.kind,
                             host = candidate.host,
@@ -387,11 +410,22 @@ class BridgeConnectionManager(
                         )
                         if (snapshotCache.state.value.snapshot == null) {
                             refreshSnapshotViaCommands()
+                            if (profileStore.profile.value != null) {
+                                _connectionState.value = ConnectionState.Connected(
+                                    endpointKind = candidate.kind,
+                                    host = candidate.host,
+                                    port = candidate.port,
+                                    lastUpdatedAtEpochMs = cachedLastSyncedAt(),
+                                )
+                            }
                         }
-                        queueFlusher.flushPending()
+                        val flushed = captureFlushMutex.withLock { queueFlusher.flushPending() }
+                        if (flushed.succeeded > 0) {
+                            refreshSnapshotViaCommands()
+                        }
                     }
 
-                    "event" -> {
+                    normalizedType == "event" -> {
                         val event = frame.event ?: return@openStream
                         val current = snapshotCache.state.value.snapshot
                         val next = BridgeDeltaReducer.applyStreamEvent(current, event, clockMs())
@@ -410,14 +444,16 @@ class BridgeConnectionManager(
                         _streamEvents.tryEmit(event)
                     }
 
-                    "resync.required" -> {
+                    normalizedType == "resync.required" -> {
                         refreshSnapshotViaCommands()
                         frame.latestSeq?.takeIf { it > 0L }?.let { profileStore.updateLastStreamSeq(it) }
                     }
 
-                    "disconnected" -> {
+                    normalizedType == "disconnected" || (normalizedType.isBlank() && !frame.outcome.isNullOrBlank()) -> {
+                        receivedTerminalFrame = true
                         val reason = frame.reason.orEmpty()
-                        val classification = BridgeAuthClassifier.classify("not-permitted", reason)
+                        val outcome = frame.outcome?.takeIf { it.isNotBlank() } ?: "not-permitted"
+                        val classification = BridgeAuthClassifier.classify(outcome, reason)
                         if (classification.mustMarkRevoked) {
                             profileStore.markRevoked(classification.userMessage)
                             currentCandidate = null
@@ -427,36 +463,69 @@ class BridgeConnectionManager(
                                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
                             )
                             shouldContinueLoop = false
+                        } else if (classification.action == AuthHandlingAction.MISSING_GRANT) {
+                            currentCandidate = null
+                            _connectionState.value = ConnectionState.AuthRejected(
+                                kind = AuthRejectionKind.MISSING_GRANT,
+                                reason = classification.userMessage,
+                                lastUpdatedAtEpochMs = cachedLastSyncedAt(),
+                            )
+                            shouldContinueLoop = false
                         } else {
                             currentCandidate = null
                             _connectionState.value = ConnectionState.Offline(
                                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
                                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                                detail = reason.ifBlank { "Удалённый мост отключился." },
+                                detail = classification.userMessage.ifBlank { reason.ifBlank { "Удалённый мост отключился." } },
                             )
                         }
                     }
                 }
             }
+            if (!receivedTerminalFrame && profileStore.profile.value != null) {
+                currentCandidate = null
+                _connectionState.value = ConnectionState.Offline(
+                    lastUpdatedAtEpochMs = cachedLastSyncedAt(),
+                    reason = OfflineReason.STREAM_DROPPED,
+                    detail = "Сервер закрыл поток событий.",
+                )
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (pinErr: PinMismatchException) {
             currentCandidate = null
-            _connectionState.value = ConnectionState.AuthRejected(
-                kind = AuthRejectionKind.CERTIFICATE_PIN_MISMATCH,
-                reason = pinErr.message ?: "Несовпадение отпечатка сертификата.",
-                lastUpdatedAtEpochMs = cachedLastSyncedAt(),
-            )
+            if (profileStore.profile.value != null) {
+                _connectionState.value = ConnectionState.AuthRejected(
+                    kind = AuthRejectionKind.CERTIFICATE_PIN_MISMATCH,
+                    reason = pinErr.message ?: "Несовпадение отпечатка сертификата.",
+                    lastUpdatedAtEpochMs = cachedLastSyncedAt(),
+                )
+            }
             shouldContinueLoop = false
         } catch (ioErr: IOException) {
             currentCandidate = null
-            _connectionState.value = ConnectionState.Offline(
-                lastUpdatedAtEpochMs = cachedLastSyncedAt(),
-                reason = OfflineReason.STREAM_DROPPED,
-                detail = ioErr.message,
-            )
+            if (profileStore.profile.value != null) {
+                _connectionState.value = ConnectionState.Offline(
+                    lastUpdatedAtEpochMs = cachedLastSyncedAt(),
+                    reason = OfflineReason.STREAM_DROPPED,
+                    detail = ioErr.message,
+                )
+            }
         }
         return shouldContinueLoop
+    }
+
+    suspend fun flushPendingCapturesNow(): OfflineQueueFlusher.FlushSummary {
+        if (_connectionState.value !is ConnectionState.Connected) {
+            return OfflineQueueFlusher.FlushSummary(0, 0, 0)
+        }
+        return captureFlushMutex.withLock {
+            val summary = queueFlusher.flushPending()
+            if (summary.succeeded > 0) {
+                refreshSnapshotViaCommands()
+            }
+            summary
+        }
     }
 
     suspend fun refreshSnapshotNow() {
@@ -526,6 +595,9 @@ class BridgeConnectionManager(
                 lastEnv = currentEnv
             }
             val shouldContinue = runSingleSyncCycle()
+            if (lastCycleReachedSubscribed) {
+                attempt = 0
+            }
             if (!shouldContinue) {
                 wakeSignal.receive()
                 attempt = 0

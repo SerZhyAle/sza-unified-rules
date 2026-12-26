@@ -245,6 +245,7 @@ class SessionLauncherAndDeckUiTest {
         transport.handler = { verb, _ ->
             when (verb) {
                 "session launch" -> BridgeCommandOutcome.MissingGrant(
+                    verb = "session launch",
                     reason = "high-risk-grant-required",
                     httpEquivalentCode = 403,
                 )
@@ -274,7 +275,13 @@ class SessionLauncherAndDeckUiTest {
         assertEquals(4, missingGate.guidanceSteps.size)
         assertNotNull(controller.state.value.launcherDraft)
 
-        transport.setConnection(ConnectionState.Offline(OfflineReason.NETWORK_LOST, 500L, "No route to PC"))
+        transport.setConnection(
+            ConnectionState.Offline(
+                lastUpdatedAtEpochMs = 500L,
+                reason = OfflineReason.NO_NETWORK,
+                detail = "No route to PC",
+            ),
+        )
         val offlineGate = SessionAccessGateResolver.resolve(
             connectionState = transport.connectionState.value,
             highRiskGrantStatus = HighRiskGrantStatus.UNKNOWN,
@@ -289,7 +296,11 @@ class SessionLauncherAndDeckUiTest {
         assertEquals(1, transport.recordedCalls.count { it.first == "session launch" })
 
         val authGate = SessionAccessGateResolver.resolve(
-            connectionState = ConnectionState.AuthRejected(AuthRejectionKind.DEVICE_REVOKED, "Revoked"),
+            connectionState = ConnectionState.AuthRejected(
+                kind = AuthRejectionKind.REVOKED_DEVICE,
+                reason = "Revoked",
+                lastUpdatedAtEpochMs = 500L,
+            ),
             highRiskGrantStatus = HighRiskGrantStatus.AUTH_REJECTED,
             lastHighRiskRefusal = null,
         )

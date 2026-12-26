@@ -4276,6 +4276,51 @@ try {
             Assert-That ($adapterVb.Contains($tok)) "FileEngineAdapter.vb missing E1-E4/E14 token: $tok"
         }
     }
+
+    Run-Case '49. per-worker drain stop and cancel helpers, button, menu, detached panel, and loop completion' {
+        $psVb = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+        $mdVb = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Designer.vb') -Raw
+        $mfVb = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+        $dpVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormDetachedPanel.vb') -Raw
+        $loopPs1 = Get-Content -LiteralPath (Join-Path $repoRoot 'tools\harness\portfolio\lib\loop.ps1') -Raw
+        $pqPs1 = Get-Content -LiteralPath (Join-Path $repoRoot 'tools\harness\portfolio\pq.ps1') -Raw
+
+        foreach ($tok in @(
+            'Public Shared Function GetStopLevelRank(level As String) As Integer',
+            'Public Shared Function GetDirectWorkerStopLevel(stopInfo As StopInfo, slot As Integer) As String',
+            'Public Shared Function GetEffectiveWorkerStopLevel(stopInfo As StopInfo, worker As WorkerInfo) As String',
+            'Public Shared Function FormatWorkerStopLabel(level As String) As String'
+        )) {
+            Assert-That ($psVb.Contains($tok)) "PortfolioState.vb missing worker stop helper: $tok"
+        }
+        Assert-That ($mdVb.Contains('Friend btnStopWorker As Button') -and $mdVb.Contains('Me.btnStopWorker.Name = "btnStopWorker"')) `
+            'MainForm.Designer.vb missing btnStopWorker'
+        foreach ($tok in @(
+            'AddHandler btnStopWorker.Click, AddressOf BtnStopWorker_Click',
+            'Private Sub UpdateStopWorkerButton()',
+            'Private Async Function RequestWorkerStopDrainOrCancelAsync(',
+            '"stop", "-Worker", CStr(w.Slot), "-Level", "drain"',
+            '"stop", "-Worker", CStr(w.Slot), "-Cancel"',
+            'Finish current ticket and stop',
+            'Cancel pending stop'
+        )) {
+            Assert-That ($mfVb.Contains($tok)) "MainForm.vb missing per-worker drain/cancel token: $tok"
+        }
+        foreach ($tok in @(
+            'Public Property StopInfo As StopInfo = Nothing',
+            'Public Property ToggleWorkerDrainStop As Func(Of WorkerInfo, Task) = Nothing',
+            'Private btnStopWorker As Button',
+            'GetEffectiveWorkerStopLevel(stopInfo, w)',
+            'UpdateStopWorkerButton()'
+        )) {
+            Assert-That ($dpVb.Contains($tok)) "FormDetachedPanel.vb missing per-worker drain/cancel token: $tok"
+        }
+        Assert-That ($loopPs1.Contains('$drainTarget = if ($mine.kind -ceq ''worker'') { "worker:$($mine.target)" } else { ''all'' }') -and
+                     $loopPs1.Contains('Complete-PqStop -Stop $mine -Log $log')) `
+            'loop.ps1 elseif ($drainNow) must complete per-worker drain stop and log worker:<slot>'
+        Assert-That ($pqPs1.Contains('[switch]$Cancel') -and $pqPs1.Contains('stop cancelled for $label')) `
+            'pq.ps1 missing -Cancel support on stop'
+    }
 }
 finally {
     if ($null -eq $savedPortfolioRoot) { Remove-Item Env:\SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PORTFOLIO_ROOT = $savedPortfolioRoot }

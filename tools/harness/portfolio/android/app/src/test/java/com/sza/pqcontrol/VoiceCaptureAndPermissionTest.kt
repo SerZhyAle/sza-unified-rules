@@ -55,7 +55,7 @@ private class FakeVoiceAudioRecorder : VoiceAudioRecorderEngine {
             filePath = file.absolutePath,
             fileName = file.name,
             mimeType = "audio/mp4",
-            durationMs = 3_200L,
+            durationMs = 2_700L,
             sizeBytes = payloadBytes.size.toLong(),
             sha256 = AtomicJsonFileSupport.sha256Hex(payloadBytes),
         )

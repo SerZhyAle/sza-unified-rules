@@ -123,6 +123,7 @@ Partial Class MainForm
     Private _latestWorkers As New List(Of WorkerInfo)()
     Private _latestPasses As New List(Of PassInfo)()
     Private _latestStopInfo As StopInfo = Nothing
+    Private _stopWorkerBusy As Boolean = False
 
     Public Sub New()
         InitializeComponent()
@@ -359,6 +360,10 @@ Partial Class MainForm
             .ShowWorkerActionsMenu = Sub(w As WorkerInfo, screenPoint As Point)
                                          If Not IsDisposed AndAlso w IsNot Nothing Then ShowWorkerActionsMenu(w, screenPoint)
                                      End Sub,
+            .ToggleWorkerDrainStop = Function(w As WorkerInfo) As Task
+                                         If IsDisposed OrElse w Is Nothing Then Return Task.CompletedTask
+                                         Return RequestWorkerStopDrainOrCancelAsync(w, Nothing)
+                                     End Function,
             .NotifySelection = Sub(repoKey As String, ticketId As String)
                                    If IsDisposed OrElse String.IsNullOrWhiteSpace(repoKey) Then Return
                                    txtSteer.Text = If(String.IsNullOrWhiteSpace(ticketId), repoKey, $"{repoKey}:{ticketId}")
@@ -393,6 +398,7 @@ Partial Class MainForm
             .Walk = _walk,
             .Inbox = _inbox,
             .Releases = _releases,
+            .StopInfo = _latestStopInfo,
             .CapturedAt = DateTime.Now
         }
     End Function
@@ -402,7 +408,8 @@ Partial Class MainForm
         If openWindows.Count = 0 Then Return
         Dim panels = openWindows.Select(Function(info) TryCast(info.Form, FormDetachedPanel)).Where(Function(f) f IsNot Nothing AndAlso Not f.IsDisposed).ToList()
         If panels.Count = 0 Then Return
-        Dim broadcastSig = String.Join("|", _lastReposRenderSig, _lastWorkersRenderSig, _lastPassesStamp, _lastQueueStamp, _lastWalkRenderSig, _lastAppliedReleasesSig, ThemeService.IsDark)
+        Dim stopSig = If(_latestStopInfo Is Nothing, "", $"{If(_latestStopInfo.Present, "1", "0")}:{_latestStopInfo.Level}:{_latestStopInfo.TargetSummary()}")
+        Dim broadcastSig = String.Join("|", _lastReposRenderSig, _lastWorkersRenderSig, stopSig, _lastPassesStamp, _lastQueueStamp, _lastWalkRenderSig, _lastAppliedReleasesSig, ThemeService.IsDark)
         If String.Equals(broadcastSig, _lastDetachedBroadcastSig, StringComparison.Ordinal) Then Return
         _lastDetachedBroadcastSig = broadcastSig
         Dim snapshot = BuildDashboardSnapshot()
@@ -636,7 +643,7 @@ Partial Class MainForm
         AddTextColumn(dgvWorkers, "colWorkerTitle", "Title", 90, "Short title of the active ticket")
         AddTextColumn(dgvWorkers, "colElapsed", "Running", 62, "Elapsed time for the current pass")
         AddTextColumn(dgvWorkers, "colSeen", "Last seen", 70, "Time since the worker last reported activity")
-        AddTextColumn(dgvWorkers, "colWorkerAlive", "State", 52, "Whether the worker process is currently running (Alive or Dead)")
+        AddTextColumn(dgvWorkers, "colWorkerAlive", "State", 76, "Worker process and stop state (Alive, Draining, After pass, Dead)")
 
         dgvPasses.Columns.Clear()
         AddTextColumn(dgvPasses, "colTime", "Finished", 82, "Date and time when the pass finished")
@@ -722,6 +729,7 @@ Partial Class MainForm
         AddHandler btnPopoutProjects.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Projects)
         AddHandler btnPopoutQueue.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Queue)
         AddHandler btnPopoutWorkers.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Workers)
+        AddHandler btnStopWorker.Click, AddressOf BtnStopWorker_Click
         AddHandler btnPopoutPasses.Click, Sub() OpenDetachedPanel(DetachedPanelSurface.Passes)
 
         AddHandler btnOpenQueue.Click, AddressOf BtnOpenQueue_Click
@@ -1048,7 +1056,7 @@ Partial Class MainForm
             End If
 
             ' 3. Workers - update in place when slot order is unchanged; skip when unchanged
-            Dim workersRenderSig = BuildWorkersRenderSignature(workers, isDarkNow)
+            Dim workersRenderSig = BuildWorkersRenderSignature(workers, stopInfo, isDarkNow)
             If workersRenderSig <> _lastWorkersRenderSig OrElse dgvWorkers.Rows.Count <> workers.Count Then
                 Dim sameWorkerSlots = (dgvWorkers.Rows.Count = workers.Count)
                 If sameWorkerSlots Then
@@ -1085,7 +1093,9 @@ Partial Class MainForm
                         Dim titleText = If(idle, "idle - waiting for work", w.Title)
                         Dim seenText = w.LastSeenText.Replace("last seen ", "")
                         Dim agentModel = FormatAgentModel(w.Agent, w.Model)
-                        Dim aliveText = If(w.Alive, "Alive", "Dead")
+                        Dim effectiveStop = PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w)
+                        Dim stopLabel = PortfolioState.FormatWorkerStopLabel(effectiveStop)
+                        Dim aliveText = If(Not w.Alive, "Dead", If(stopLabel <> "", stopLabel, "Alive"))
                         Dim wRow As DataGridViewRow
                         If sameWorkerSlots Then
                             wRow = dgvWorkers.Rows(i)
@@ -1103,8 +1113,22 @@ Partial Class MainForm
                         End If
                         wRow.Tag = w
                         SetCellToolTipIfChanged(wRow.Cells("colSlot"), $"PID {w.Pid}")
-                        Dim desiredFore = If(idle, p.TextMuted, If(w.Alive, p.StatusSuccess, p.TextMuted))
-                        Dim desiredFont = If(Not idle AndAlso w.Alive, _boldWorkers, Nothing)
+                        Dim stateTip = ""
+                        If w.Alive AndAlso effectiveStop <> "" Then
+                            Select Case effectiveStop
+                                Case "drain"
+                                    stateTip = $"Worker #{w.Slot} will finish its current ticket and exit without taking another one"
+                                Case "pass"
+                                    stateTip = $"Worker #{w.Slot} will exit after its current pass"
+                                Case "halt"
+                                    stateTip = $"Worker #{w.Slot} is halting immediately"
+                                Case "kill"
+                                    stateTip = $"Worker #{w.Slot} is being force-killed"
+                            End Select
+                        End If
+                        SetCellToolTipIfChanged(wRow.Cells("colWorkerAlive"), stateTip)
+                        Dim desiredFore = If(w.Alive AndAlso effectiveStop <> "", p.StatusWarning, If(idle, p.TextMuted, If(w.Alive, p.StatusSuccess, p.TextMuted)))
+                        Dim desiredFont = If(w.Alive AndAlso (Not idle OrElse effectiveStop <> ""), _boldWorkers, Nothing)
                         If wRow.DefaultCellStyle.ForeColor <> desiredFore Then wRow.DefaultCellStyle.ForeColor = desiredFore
                         If wRow.DefaultCellStyle.Font IsNot desiredFont Then wRow.DefaultCellStyle.Font = desiredFont
                     Next
@@ -1117,13 +1141,14 @@ Partial Class MainForm
                         ThemeService.EndControlUpdate(dgvWorkers)
                     End If
                 End Try
-                ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead.
-                Dim showAlive = workers.Any(Function(w) Not w.Alive)
+                ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead or stopping.
+                Dim showAlive = workers.Any(Function(w) Not w.Alive OrElse PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w) <> "")
                 If dgvWorkers.Columns("colWorkerAlive").Visible <> showAlive Then
                     dgvWorkers.Columns("colWorkerAlive").Visible = showAlive
                 End If
                 _lastWorkersRenderSig = workersRenderSig
             End If
+            UpdateStopWorkerButton()
 
             ' 4. Passes, newest first - rebuilt only when runs.jsonl, recent pass content, or theme changed
             Dim passesStamp = If(useDaemonSnap,
@@ -2449,12 +2474,72 @@ Partial Class MainForm
     End Sub
 
     Private Sub DgvWorkers_SelectionChanged(sender As Object, e As EventArgs)
-        If _isRefreshing OrElse dgvWorkers.SelectedRows.Count = 0 Then Return
+        If _isRefreshing OrElse IsDisposed Then Return
+        UpdateStopWorkerButton()
+        If dgvWorkers.SelectedRows.Count = 0 Then Return
         Dim row = dgvWorkers.SelectedRows(0)
         Dim repo = If(row.Cells("colWorkerRepo").Value?.ToString(), "").Trim()
         Dim ticket = If(row.Cells("colWorkerTicket").Value?.ToString(), "").Trim()
         If repo <> "" OrElse ticket <> "" Then PublishMainSelection(repo, ticket)
     End Sub
+
+    Private Function GetSelectedWorker() As WorkerInfo
+        If dgvWorkers Is Nothing OrElse dgvWorkers.SelectedRows.Count = 0 Then Return Nothing
+        Return TryCast(dgvWorkers.SelectedRows(0).Tag, WorkerInfo)
+    End Function
+
+    Private Sub UpdateStopWorkerButton()
+        If btnStopWorker Is Nothing OrElse IsDisposed Then Return
+        If _stopWorkerBusy Then
+            SetControlEnabledIfChanged(btnStopWorker, False)
+            Return
+        End If
+        Dim w = GetSelectedWorker()
+        If w Is Nothing OrElse Not w.Alive Then
+            SetControlEnabledIfChanged(btnStopWorker, False)
+            SetControlTextIfChanged(btnStopWorker, "⏹ Stop after ticket")
+            SetToolTipIfChanged(btnStopWorker, "Select an active worker row to let it finish its current ticket and exit without taking another one ('pq stop -Worker <slot> -Level drain')")
+            Return
+        End If
+        Dim directStop = PortfolioState.GetDirectWorkerStopLevel(_latestStopInfo, w.Slot)
+        SetControlEnabledIfChanged(btnStopWorker, True)
+        If directStop <> "" Then
+            SetControlTextIfChanged(btnStopWorker, $"↩ Cancel #{w.Slot} stop")
+            SetToolTipIfChanged(btnStopWorker, $"Cancel the pending '{directStop}' stop for worker #{w.Slot} so it keeps taking new tickets ('pq stop -Worker {w.Slot} -Cancel')")
+        Else
+            SetControlTextIfChanged(btnStopWorker, $"⏹ Stop #{w.Slot} after ticket")
+            SetToolTipIfChanged(btnStopWorker, $"Let worker #{w.Slot} finish its current ticket (all remaining passes), then exit without taking another ticket ('pq stop -Worker {w.Slot} -Level drain'). Other workers keep running.")
+        End If
+    End Sub
+
+    Private Async Sub BtnStopWorker_Click(sender As Object, e As EventArgs)
+        Dim w = GetSelectedWorker()
+        If w Is Nothing OrElse Not w.Alive Then Return
+        Await RequestWorkerStopDrainOrCancelAsync(w, btnStopWorker)
+    End Sub
+
+    Private Async Function RequestWorkerStopDrainOrCancelAsync(w As WorkerInfo, triggerButton As Button) As Task
+        If w Is Nothing OrElse Not w.Alive OrElse _stopWorkerBusy Then Return
+        Dim directStop = PortfolioState.GetDirectWorkerStopLevel(_latestStopInfo, w.Slot)
+        _stopWorkerBusy = True
+        If btnStopWorker IsNot Nothing Then btnStopWorker.Enabled = False
+        If triggerButton IsNot Nothing AndAlso triggerButton IsNot btnStopWorker Then triggerButton.Enabled = False
+        Try
+            If directStop <> "" Then
+                LogConsole($"Cancelling pending stop for worker #{w.Slot} ('pq stop -Worker {w.Slot} -Cancel')..")
+                Await RunOwnerVerbAsync(Nothing, "stop", "-Worker", CStr(w.Slot), "-Cancel")
+            Else
+                LogConsole($"Requesting worker #{w.Slot} to finish its current ticket and stop ('pq stop -Worker {w.Slot} -Level drain')..")
+                Await RunOwnerVerbAsync(Nothing, "stop", "-Worker", CStr(w.Slot), "-Level", "drain")
+            End If
+        Finally
+            _stopWorkerBusy = False
+            If Not IsDisposed Then
+                If triggerButton IsNot Nothing AndAlso triggerButton IsNot btnStopWorker Then triggerButton.Enabled = True
+                UpdateStopWorkerButton()
+            End If
+        End Try
+    End Function
 
     Private Sub DgvPasses_SelectionChanged(sender As Object, e As EventArgs)
         If _isRefreshing OrElse dgvPasses.SelectedRows.Count = 0 Then Return
@@ -2690,11 +2775,18 @@ Partial Class MainForm
     End Sub
 
     Friend Shared Function BuildWorkersRenderSignature(workers As List(Of WorkerInfo), isDark As Boolean) As String
+        Return BuildWorkersRenderSignature(workers, Nothing, isDark)
+    End Function
+
+    Friend Shared Function BuildWorkersRenderSignature(workers As List(Of WorkerInfo), stopInfo As StopInfo, isDark As Boolean) As String
         Dim sb As New StringBuilder()
         sb.Append(If(isDark, "D", "L")).Append("|"c)
         If workers IsNot Nothing Then
             For Each w In workers
+                Dim directStop = PortfolioState.GetDirectWorkerStopLevel(stopInfo, w.Slot)
+                Dim effectiveStop = PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w)
                 sb.Append(w.Slot).Append(":"c).Append(w.Pid).Append(":"c).Append(If(w.Alive, "1", "0")).Append(":"c) _
+                  .Append(directStop).Append(":"c).Append(effectiveStop).Append(":"c) _
                   .Append(w.Repository).Append(":"c).Append(w.Ticket).Append(":"c).Append(w.DrainCarry).Append(":"c) _
                   .Append(w.Title).Append(":"c).Append(w.Agent).Append(":"c).Append(w.Model).Append(":"c) _
                   .Append(w.Elapsed).Append(":"c).Append(w.LastSeenText).Append(";"c)
@@ -2797,6 +2889,7 @@ Partial Class MainForm
     Private Sub ShowWorkerActionsMenu(w As WorkerInfo, screenPoint As Point)
         _workerActionMenu?.Dispose()
         Dim menu As New ContextMenuStrip() With {.ShowImageMargin = False}
+        Dim directStop = PortfolioState.GetDirectWorkerStopLevel(_latestStopInfo, w.Slot)
 
         Dim mSpec As New ToolStripMenuItem("Open ticket spec") With {
             .Enabled = (w.Repository <> "" AndAlso w.Ticket <> ""),
@@ -2810,7 +2903,16 @@ Partial Class MainForm
         }
         AddHandler mTail.Click, Sub() Launch($"Following live transcript of worker {w.Slot} ('pq tail -Worker {w.Slot}')..", "tail", "-Worker", CStr(w.Slot))
 
-        Dim mStop As New ToolStripMenuItem("Stop this worker after pass") With {
+        Dim mDrain As New ToolStripMenuItem("Finish current ticket and stop") With {
+            .Enabled = w.Alive AndAlso Not String.Equals(directStop, "drain", StringComparison.Ordinal),
+            .ToolTipText = $"Let worker {w.Slot} finish its current ticket (all remaining passes), then exit without taking another one ('pq stop -Worker {w.Slot} -Level drain')"
+        }
+        AddHandler mDrain.Click, Async Sub()
+                                     LogConsole($"Requesting worker #{w.Slot} to finish its current ticket and stop ('pq stop -Worker {w.Slot} -Level drain')..")
+                                     Await RunOwnerVerbAsync(Nothing, "stop", "-Worker", CStr(w.Slot), "-Level", "drain")
+                                 End Sub
+
+        Dim mStop As New ToolStripMenuItem("Stop after current pass") With {
             .Enabled = w.Alive,
             .ToolTipText = $"Stop worker {w.Slot} after its current pass finishes ('pq stop -Worker {w.Slot}')"
         }
@@ -2819,7 +2921,18 @@ Partial Class MainForm
                                     Await RunOwnerVerbAsync(Nothing, "stop", "-Worker", CStr(w.Slot))
                                 End Sub
 
-        menu.Items.AddRange({mSpec, New ToolStripSeparator(), mTail, mStop})
+        menu.Items.AddRange({mSpec, New ToolStripSeparator(), mTail, New ToolStripSeparator(), mDrain, mStop})
+        If directStop <> "" Then
+            Dim mCancel As New ToolStripMenuItem("Cancel pending stop") With {
+                .Enabled = w.Alive,
+                .ToolTipText = $"Cancel the pending '{directStop}' stop for worker {w.Slot} so it keeps taking new tickets ('pq stop -Worker {w.Slot} -Cancel')"
+            }
+            AddHandler mCancel.Click, Async Sub()
+                                          LogConsole($"Cancelling pending stop for worker #{w.Slot} ('pq stop -Worker {w.Slot} -Cancel')..")
+                                          Await RunOwnerVerbAsync(Nothing, "stop", "-Worker", CStr(w.Slot), "-Cancel")
+                                      End Sub
+            menu.Items.Add(mCancel)
+        End If
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
         AddHandler menu.Closed, Sub() If Not IsDisposed Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         _workerActionMenu = menu

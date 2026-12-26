@@ -231,4 +231,43 @@ class LiveWorkersFeedAndSteeringTest {
         assertEquals("queue pause", sentCalls.last().first)
         assertEquals("after-pass", sentCalls.last().second["mode"])
     }
+
+    @Test
+    fun deltaReducerHandlesStalledWorkerAndNumericRemovedSlots() {
+        val baseTime = 1_766_680_000_000L
+        val initial = PortfolioSnapshot(
+            snapshotSeq = 1L,
+            lastSyncedAtEpochMs = baseTime,
+            runState = PortfolioRunState.ACTIVE,
+            activeWorkerCount = 0,
+        )
+        val added = com.sza.pqcontrol.data.bridge.BridgeDeltaReducer.applyStreamEvent(
+            initial,
+            WireStreamEvent(
+                seq = 2L,
+                topic = "workers",
+                eventType = "workers.delta",
+                dataJson = """{"activeCount":1,"removedSlots":[],"changed":[{"slot":1,"repo":"sandbox","ticketId":"SBX-0001","title":"Test","provider":"codex","model":"gpt","phase":"Implement","alertLevel":"warning","alertReason":"Quiet for 4m"}]}""",
+            ),
+            baseTime + 1_000L,
+        )
+        assertNotNull(added)
+        assertEquals(1, added!!.workers.size)
+        assertTrue(added.workers.single().isStalled)
+        assertEquals("Quiet for 4m", added.workers.single().lastStepLine)
+
+        val removed = com.sza.pqcontrol.data.bridge.BridgeDeltaReducer.applyStreamEvent(
+            added,
+            WireStreamEvent(
+                seq = 3L,
+                topic = "workers",
+                eventType = "workers.delta",
+                dataJson = """{"activeCount":0,"changed":[],"removedSlots":[1]}""",
+            ),
+            baseTime + 2_000L,
+        )
+        assertNotNull(removed)
+        assertEquals(0, removed!!.workers.size)
+        assertEquals(0, removed.activeWorkerCount)
+    }
 }

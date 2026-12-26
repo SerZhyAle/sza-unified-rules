@@ -659,6 +659,15 @@ namespace PQShell.Modern.Dashboard
             return res;
         }
 
+        public async Task<PortfolioCliResult> CancelTargetStopAsync(string targetKind, string target, CancellationToken ct = default)
+        {
+            string stopFile = PqStopGrammar.FormatStopFileName(targetKind, target);
+            _console.Append($"Cancelling target stop {stopFile} ('pq stop -Cancel -{targetKind} {target}')..", CommandLogTone.Command);
+            PortfolioCliResult res = await _dataService.CancelStopAsync(targetKind, target, ct).ConfigureAwait(false);
+            _console.AppendCliResult($"pq stop -Cancel {stopFile}", res);
+            return res;
+        }
+
         public Task<PortfolioCliResult> HoldOrReleaseRepoAsync(string repoKey, bool hold, CancellationToken ct = default)
         {
             string verb = hold ? "hold" : "release";

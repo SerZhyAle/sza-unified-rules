@@ -366,7 +366,7 @@ function Get-AgentNickname {
     }
     if ($NoCreate) { return $null }
     try {
-        if (-not (Test-SzaFileDoPath -Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
         $name = New-AgentNickname
         $body = [ordered]@{ id = $Id; name = $name; takenAt = [DateTime]::UtcNow.ToString('o'); pid = $PID } | ConvertTo-Json -Compress
         # Create-new: two processes of one session resolving their identity at the same instant both

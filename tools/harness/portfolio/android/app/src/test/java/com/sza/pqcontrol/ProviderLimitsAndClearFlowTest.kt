@@ -1,6 +1,7 @@
 package com.sza.pqcontrol
 
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
+import com.sza.pqcontrol.data.cache.SnapshotCacheReadResult
 import com.sza.pqcontrol.data.cache.SnapshotCacheState
 import com.sza.pqcontrol.domain.limits.ProviderLimitCountdownFormatter
 import com.sza.pqcontrol.domain.limits.ProviderLimitsActionController
@@ -23,19 +24,20 @@ import org.junit.Test
 
 class ProviderLimitsAndClearFlowTest {
     private class InMemorySnapshotCache(initial: PortfolioSnapshot?) : PortfolioSnapshotCache {
-        private val flow = MutableStateFlow(SnapshotCacheState(snapshot = initial, loaded = true))
+        private val flow = MutableStateFlow(SnapshotCacheState(snapshot = initial))
         override val state: StateFlow<SnapshotCacheState> = flow
         var saveCount = 0
 
-        override suspend fun load(): SnapshotCacheState = flow.value
+        override suspend fun load(): SnapshotCacheReadResult =
+            flow.value.snapshot?.let { SnapshotCacheReadResult.Hit(it) } ?: SnapshotCacheReadResult.Empty
 
         override suspend fun save(snapshot: PortfolioSnapshot) {
             saveCount++
-            flow.value = SnapshotCacheState(snapshot = snapshot, loaded = true)
+            flow.value = SnapshotCacheState(snapshot = snapshot)
         }
 
         override suspend fun clear() {
-            flow.value = SnapshotCacheState(snapshot = null, loaded = true)
+            flow.value = SnapshotCacheState(snapshot = null)
         }
     }
 

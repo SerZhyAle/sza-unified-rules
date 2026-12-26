@@ -192,7 +192,7 @@ $leaseDir = Join-Path $root (Get-SzaPath 'leasesDir' -Relative)
 # List and Status are reads: a read-only caller (spec-next-preflight.ps1, the portfolio picker) must not create
 # the directory; every listing below tolerates its absence.
 if ($Verb -notin @('List', 'Status') -and -not (Test-SzaFileDoPath -Path $leaseDir)) {
-    New-Item -ItemType Directory -Path $leaseDir -Force | Out-Null
+    New-SzaFileDoDirectory -Path $leaseDir -Permanent
 }
 
 function Get-SessionId {
@@ -226,7 +226,7 @@ function Save-TicketLeaseHandoff {
     # Under the same root as the leases above, so the test seam moves both.
     $dir = Join-Path $root (Get-SzaPath 'leaseHandoffDir' -Relative)
     if (-not (Test-SzaFileDoPath -Path $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        New-SzaFileDoDirectory -Path $dir -Permanent
     }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $path = Join-Path $dir ("LEASE-HANDOFF-{0}-{1}-{2}.json" -f $TicketId, $stamp, $PID)

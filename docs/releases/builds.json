@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1226.6",
-      "builtAt": "2026-12-26T16:13:14+01:00",
-      "note": "CANONR-1128, CANONR-1138, CANONR-1141, CANONR-1149, CANONR-1150, CANONR-1153: Adopt Sza.FileEngineKit in PQShell.Modern"
+      "version": "2026.1226.7",
+      "builtAt": "2026-12-26T19:53:59+01:00",
+      "note": "CANONR-1143, CANONR-1162, CANONR-1163, CANONR-1167, CANONR-1168, CANONR-1169, CANONR-1170, CANONR-1171, CANONR-1172: Migrate remaining canon PowerShell scripts to FileDO"
     }
   ]
 }

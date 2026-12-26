@@ -142,7 +142,7 @@ function Get-AgentLockPath {
     Assert-AgentLockDomainName -Name $Name | Out-Null
     $tempDir = (Get-SzaPath 'locksDir')
     if (-not (Test-SzaFileDoPath -Path $tempDir)) {
-        New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+        New-SzaFileDoDirectory -Path $tempDir -Permanent
     }
     return Join-Path $tempDir "$($Name.ToUpper()).LOCK"
 }
@@ -333,7 +333,7 @@ function Get-AgentLockQueueDir {
     Assert-AgentLockDomainName -Name $Name | Out-Null
     $queueDir = Join-Path (Get-SzaPath 'locksDir') "$($Name.ToUpper()).QUEUE"
     if (-not (Test-SzaFileDoPath -Path $queueDir)) {
-        New-Item -ItemType Directory -Path $queueDir -Force | Out-Null
+        New-SzaFileDoDirectory -Path $queueDir -Permanent
     }
     return $queueDir
 }
@@ -1696,7 +1696,7 @@ function Save-AgentLockTicketHandoff {
 
     $dir = (Get-SzaPath 'lockHandoffDir')
     if (-not (Test-SzaFileDoPath -Path $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        New-SzaFileDoDirectory -Path $dir -Permanent
     }
     $firstDomain = @($Tickets.Keys | Sort-Object)[0]
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

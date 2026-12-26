@@ -23,22 +23,63 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$filedoCliLib = Join-Path $PSScriptRoot '..\..\..\..\lib\filedo-cli.ps1'
+# native-guard: runs before the library is loaded (and standalone on stage VM)
+if (Test-Path -LiteralPath $filedoCliLib -PathType Leaf) { . $filedoCliLib }
+
+function Test-SvPath {
+    param([Parameter(Mandatory)][string]$Path, [string]$PathType = 'Any')
+    if (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPath') {
+        return (Test-SzaFileDoPath -Path $Path -PathType $PathType)
+    }
+    return (Test-Path -LiteralPath $Path -PathType $PathType) # native-guard: standalone stage VM fallback without the library
+}
+function New-SvDir {
+    param([Parameter(Mandatory)][string]$Path)
+    if (Test-Path -LiteralPath 'Function:\New-SzaFileDoDirectory') {
+        New-SzaFileDoDirectory -Path $Path -Permanent
+        return
+    }
+    $null = [IO.Directory]::CreateDirectory($Path) # native-guard: standalone stage VM fallback without the library
+}
+function Remove-SvDir {
+    param([Parameter(Mandatory)][string]$Path)
+    if (Test-Path -LiteralPath 'Function:\Remove-SzaFileDoItem') {
+        Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
+        return
+    }
+    Remove-Item -LiteralPath $Path -Recurse -Force # native-guard: standalone stage VM fallback without the library
+}
+function Write-SvText {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Content)
+    if (Test-Path -LiteralPath 'Function:\Set-SzaFileDoText') {
+        Set-SzaFileDoText -Path $Path -Content $Content -Replace
+        return
+    }
+    [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false)) # native-guard: standalone stage VM fallback without the library
+}
+function Read-SvText {
+    param([Parameter(Mandatory)][string]$Path)
+    if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText') {
+        return (Get-SzaFileDoText -Path $Path -PreserveEol)
+    }
+    return (Get-Content -LiteralPath $Path -Raw) # native-guard: standalone stage VM fallback without the library
+}
+
 $baseDir = (Get-Location).Path
 $exeFull = if ([IO.Path]::IsPathRooted($ExePath)) { [IO.Path]::GetFullPath($ExePath) } else { [IO.Path]::GetFullPath((Join-Path $baseDir $ExePath)) }
-if (-not (Test-Path -LiteralPath $exeFull -PathType Leaf)) {
+if (-not (Test-SvPath -Path $exeFull -PathType Leaf)) {
     throw "Executable not found: $exeFull"
 }
 
 $outFull = if ([IO.Path]::IsPathRooted($OutDir)) { [IO.Path]::GetFullPath($OutDir) } else { [IO.Path]::GetFullPath((Join-Path $baseDir $OutDir)) }
-$null = [IO.Directory]::CreateDirectory($outFull)
+New-SvDir -Path $outFull
 
 $portfolioRoot = Join-Path $outFull 'stage-portfolio'
-if (Test-Path -LiteralPath $portfolioRoot) {
-    Remove-Item -LiteralPath $portfolioRoot -Recurse -Force
+if (Test-SvPath -Path $portfolioRoot) {
+    Remove-SvDir -Path $portfolioRoot
 }
-$null = [IO.Directory]::CreateDirectory($portfolioRoot)
-
-$utf8 = [Text.UTF8Encoding]::new($false)
+New-SvDir -Path $portfolioRoot
 
 $registry = @'
 {
@@ -105,7 +146,7 @@ $registry = @'
   ]
 }
 '@
-[IO.File]::WriteAllText((Join-Path $portfolioRoot 'registry.json'), $registry, $utf8)
+Write-SvText -Path (Join-Path $portfolioRoot 'registry.json') -Content $registry
 
 $queueMd = @'
 1
@@ -116,7 +157,7 @@ beta-tool:BET-0010
 hold
 gamma-web:GAM-0005
 '@
-[IO.File]::WriteAllText((Join-Path $portfolioRoot 'PORTFOLIO_QUEUE.md'), $queueMd, $utf8)
+Write-SvText -Path (Join-Path $portfolioRoot 'PORTFOLIO_QUEUE.md') -Content $queueMd
 
 $nowUtc = [DateTimeOffset]::UtcNow.AddMinutes(-4).ToString('O')
 $workerJson = @"
@@ -132,14 +173,14 @@ $workerJson = @"
   "seen": "$nowUtc"
 }
 "@
-[IO.File]::WriteAllText((Join-Path $portfolioRoot 'worker-1.json'), $workerJson, $utf8)
+Write-SvText -Path (Join-Path $portfolioRoot 'worker-1.json') -Content $workerJson
 
 $runsJsonl = @(
     '{"run":"r1","pass":"p1","repo":"alpha-app","id":"ALP-0000","agent":"claude","model":"sonnet","complexity":"30","statusBefore":"Draft","statusAfter":"Verified","moved":true,"outcome":"ok","finishedAt":"2026-12-25T10:00:00Z"}',
     '{"run":"r1","pass":"p2","repo":"beta-tool","id":"BET-0009","agent":"codex","model":"terra","complexity":"35","statusBefore":"In Progress","statusAfter":"Partial","moved":true,"outcome":"ceiling-hit","finishedAt":"2026-12-25T10:20:00Z"}',
     '{"run":"r1","pass":"p3","repo":"gamma-web","id":"GAM-0004","agent":"gemini","model":"neon","complexity":"25","statusBefore":"Draft","statusAfter":"Draft","moved":false,"outcome":"limit-hit","finishedAt":"2026-12-25T10:40:00Z"}'
 ) -join "`n"
-[IO.File]::WriteAllText((Join-Path $portfolioRoot 'runs.jsonl'), $runsJsonl, $utf8)
+Write-SvText -Path (Join-Path $portfolioRoot 'runs.jsonl') -Content $runsJsonl
 
 $providersJson = @'
 {
@@ -151,7 +192,7 @@ $providersJson = @'
   "gradeScale": 100
 }
 '@
-[IO.File]::WriteAllText((Join-Path $portfolioRoot 'providers.json'), $providersJson, $utf8)
+Write-SvText -Path (Join-Path $portfolioRoot 'providers.json') -Content $providersJson
 
 $legacyUiState = @'
 {
@@ -166,7 +207,7 @@ $legacyUiState = @'
   "WindowMaximized": false
 }
 '@
-[IO.File]::WriteAllText((Join-Path $portfolioRoot 'ui-state.json'), $legacyUiState, $utf8)
+Write-SvText -Path (Join-Path $portfolioRoot 'ui-state.json') -Content $legacyUiState
 
 $savedRoot = $env:SZA_PORTFOLIO_ROOT
 $env:SZA_PORTFOLIO_ROOT = $portfolioRoot
@@ -180,8 +221,8 @@ try {
     Write-Host "Phase 1 exited with code $p1Code" -ForegroundColor $(if ($p1Code -eq 0) { 'Green' } else { 'Red' })
 
     $p1ReportPath = Join-Path $outFull "verify-phase1-s$Scale.json"
-    if (Test-Path -LiteralPath $p1ReportPath) {
-        $p1Obj = Get-Content -LiteralPath $p1ReportPath -Raw | ConvertFrom-Json
+    if (Test-SvPath -Path $p1ReportPath) {
+        $p1Obj = (Read-SvText -Path $p1ReportPath) | ConvertFrom-Json
         Write-Host ("Phase 1 summary: dpi={0}% passed={1} checks={2} layoutIssues={3} failures={4} unhandled={5} shots={6}" -f `
             $p1Obj.ActualDpiScaleX, $p1Obj.Passed, $p1Obj.Checks.Count, $p1Obj.LayoutIssues.Count, $p1Obj.Failures.Count, $p1Obj.UnhandledExceptions.Count, $p1Obj.Screenshots.Count)
     }
@@ -194,8 +235,8 @@ try {
     Write-Host "Phase 2 exited with code $p2Code" -ForegroundColor $(if ($p2Code -eq 0) { 'Green' } else { 'Red' })
 
     $p2ReportPath = Join-Path $outFull "verify-phase2-s$Scale.json"
-    if (Test-Path -LiteralPath $p2ReportPath) {
-        $p2Obj = Get-Content -LiteralPath $p2ReportPath -Raw | ConvertFrom-Json
+    if (Test-SvPath -Path $p2ReportPath) {
+        $p2Obj = (Read-SvText -Path $p2ReportPath) | ConvertFrom-Json
         Write-Host ("Phase 2 summary: dpi={0}% passed={1} checks={2} failures={3} unhandled={4}" -f `
             $p2Obj.ActualDpiScaleX, $p2Obj.Passed, $p2Obj.Checks.Count, $p2Obj.Failures.Count, $p2Obj.UnhandledExceptions.Count)
     }

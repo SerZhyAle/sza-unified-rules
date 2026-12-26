@@ -5,6 +5,9 @@
     Dot-sourced by validate-inventory.ps1, merge-library.ps1 and query-library.ps1; runs nothing by itself.
 #>
 Set-StrictMode -Version Latest
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 $script:DlEcosystems = 'nuget', 'gradle', 'gomod', 'npm', 'pip', 'binary', 'native-lib', 'sdk', 'installer', 'font-asset', 'other'
 $script:DlDirectOrTransitive = 'direct', 'transitive', 'bundled-binary', 'build-tool', 'runtime-sdk'
@@ -24,7 +27,7 @@ function Resolve-DlLibraryRoot([string] $LibraryRoot) {
 }
 
 function Read-DlJson([string] $Path) {
-    return (Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json -DateKind String)
+    return (Get-SzaFileDoText -Path $Path -PreserveEol | ConvertFrom-Json -DateKind String)
 }
 
 function Test-DlHas($Obj, [string] $Name) {

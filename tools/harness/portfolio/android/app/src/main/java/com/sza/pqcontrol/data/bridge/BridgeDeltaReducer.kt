@@ -47,10 +47,12 @@ object BridgeDeltaReducer {
         val limits = obj?.let { parseProviderLimitsFromContainer(it) } ?: base.providerLimits
         val nightly = obj?.let { parseNightlyFromContainer(it) } ?: base.nightlyHealth
         val inbox = obj?.let { parseInboxFromContainer(it) } ?: base.inboxSummary
+        val projects = obj?.let { parseProjectsFromDashboard(it, base.projects) } ?: base.projects
         return base.copy(
             lastSyncedAtEpochMs = nowEpochMs,
             runState = runState,
             activeWorkerCount = activeWorkers,
+            projects = projects,
             providerLimits = limits,
             nightlyHealth = nightly,
             inboxSummary = inbox,
@@ -424,6 +426,39 @@ object BridgeDeltaReducer {
             isStalled = isStalled,
             lastStepLine = stepLine,
         )
+    }
+
+    private fun parseProjectsFromDashboard(
+        obj: JsonObject,
+        existing: List<ProjectSummary>,
+    ): List<ProjectSummary>? {
+        val array = obj["projects"] as? JsonArray ?: return null
+        val existingByKey = existing.associateBy { it.key.lowercase() }
+        val parsed = array.mapNotNull { element ->
+            val pObj = element as? JsonObject ?: return@mapNotNull null
+            val key = pObj.stringField("key")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val prev = existingByKey[key.lowercase()]
+            val artifactExtensions = (pObj["artifactExtensions"] as? JsonArray)
+                ?.mapNotNull { el -> (el as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } }
+                ?.distinct()
+                ?: prev?.artifactExtensions.orEmpty()
+            ProjectSummary(
+                key = key,
+                name = pObj.stringField("name")?.takeIf { it.isNotBlank() } ?: prev?.name ?: key,
+                currentRelease = pObj.intField("currentRelease") ?: prev?.currentRelease,
+                runnableCount = pObj.intField("runnableCount") ?: prev?.runnableCount ?: 0,
+                stalledCount = pObj.intField("stalledCount") ?: prev?.stalledCount ?: 0,
+                unbuiltCount = pObj.intField("unbuiltCount") ?: prev?.unbuiltCount ?: 0,
+                blockedCount = pObj.intField("blockedCount") ?: prev?.blockedCount ?: 0,
+                nightlyStatus = prev?.nightlyStatus ?: NightlyHealthStatus.UNKNOWN,
+                isPaused = pObj.boolField("isPaused") ?: prev?.isPaused ?: false,
+                isHeld = pObj.boolField("isHeld") ?: prev?.isHeld ?: false,
+                platformOverlay = pObj.stringField("platformOverlay")?.takeIf { it.isNotBlank() } ?: prev?.platformOverlay,
+                supportsAndroidBuild = pObj.boolField("supportsAndroidBuild") ?: prev?.supportsAndroidBuild,
+                artifactExtensions = artifactExtensions,
+            )
+        }
+        return parsed.sortedBy { it.key.lowercase() }
     }
 
     private fun parseProviderLimitsFromContainer(obj: JsonObject): List<ProviderLimitHold>? {

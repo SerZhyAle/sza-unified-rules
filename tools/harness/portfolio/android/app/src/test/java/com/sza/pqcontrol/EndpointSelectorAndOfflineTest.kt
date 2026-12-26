@@ -130,6 +130,7 @@ class EndpointSelectorAndOfflineTest {
 
         val network = FakeNetworkProvider(NetworkEnvironment.AIRPLANE_MODE)
         val deliveredVerbs = mutableListOf<String>()
+        var connectedOnSubscribed = false
         val transport = object : BridgeTransport {
             override suspend fun pair(host: String, port: Int, pin: BridgeCertificatePin, request: WirePairingEnrollmentRequest): WireResponse =
                 throw IOException("not used")
@@ -157,6 +158,7 @@ class EndpointSelectorAndOfflineTest {
                 onFrame: suspend (WireStreamFrame) -> Unit,
             ) {
                 onFrame(WireStreamFrame(type = "subscribed", seq = 5L, latestSeq = 5L))
+                connectedOnSubscribed = true
             }
         }
 
@@ -180,8 +182,102 @@ class EndpointSelectorAndOfflineTest {
 
         network.set(NetworkEnvironment.WIFI)
         manager.runSingleSyncCycle()
-        assertTrue(manager.connectionState.value is ConnectionState.Connected)
-        assertEquals(listOf("voice task"), deliveredVerbs)
+        assertTrue(connectedOnSubscribed)
+        val afterEof = manager.connectionState.value
+        assertTrue(afterEof is ConnectionState.Offline)
+        assertEquals(OfflineReason.STREAM_DROPPED, (afterEof as ConnectionState.Offline).reason)
+        assertEquals("voice task", deliveredVerbs.first())
+        assertEquals(1, deliveredVerbs.count { it == "voice task" })
+        assertTrue(deliveredVerbs.contains("dashboard summary"))
         assertEquals(CaptureDeliveryState.SENT, queue.items.value.single().deliveryState)
+    }
+
+    @Test
+    fun flushPendingCapturesNowRespectsOnlineStateAndRefreshesSnapshot() = runTest {
+        val dir = tempFolder.newFolder("flush_now")
+        val cache = AtomicFilePortfolioSnapshotCache(dir.resolve("snapshot.json"))
+        val cachedAt = 1_798_000_010_000L
+        cache.save(PortfolioSnapshot(lastSyncedAtEpochMs = cachedAt, runState = PortfolioRunState.ACTIVE, activeWorkerCount = 0))
+
+        val queue = AtomicFileOfflineCaptureQueueStore(dir.resolve("queue.json"))
+        queue.enqueueText("pkt-now", "Immediate capture", "Pixel", cachedAt + 1000L, project = "pq-sandbox")
+
+        val profileStore = EncryptedFileBridgeProfileStore(dir.resolve("profile.enc"), XorTestCipher())
+        val keys = InMemoryEcdsaKeyProvider()
+        val keyInfo = keys.ensureKeyPair()
+        profileStore.save(
+            BridgeProfile(
+                deviceId = "android-2",
+                deviceName = "Pixel",
+                keyFingerprint = keyInfo.spkiSha256Fingerprint,
+                endpoint = BridgeEndpointConfig("127.0.0.1", "127.0.0.1", 48443),
+                pinnedCertSha256 = "a".repeat(64),
+                enrolledAtEpochMs = cachedAt,
+            ),
+        )
+
+        val verbs = mutableListOf<String>()
+        val managerHolder = arrayOfNulls<BridgeConnectionManager>(1)
+        val transport = object : BridgeTransport {
+            override suspend fun pair(host: String, port: Int, pin: BridgeCertificatePin, request: WirePairingEnrollmentRequest): WireResponse =
+                throw IOException("not used")
+
+            override suspend fun health(host: String, port: Int, pin: BridgeCertificatePin, auth: WireSignedRequest): WireResponse =
+                throw IOException("not used")
+
+            override suspend fun sendCommand(host: String, port: Int, pin: BridgeCertificatePin, signed: WireSignedRequest): WireResponse {
+                verbs.add(signed.envelope.verb)
+                val data = if (signed.envelope.verb == "voice task") """{"ticketId":"pq-sandbox:PQSBX1-0099","project":"pq-sandbox"}""" else "{}"
+                return WireResponse(
+                    endpoint = "/v1/command",
+                    ok = true,
+                    outcome = "done",
+                    exitCode = 0,
+                    reason = "ok",
+                    commandResult = WireCommandResult(signed.envelope.requestId, "done", 0, "ok", data),
+                )
+            }
+
+            override suspend fun openStream(
+                host: String,
+                port: Int,
+                pin: BridgeCertificatePin,
+                subscribeRequest: WireStreamSubscribeRequest,
+                onFrame: suspend (WireStreamFrame) -> Unit,
+            ) {
+                onFrame(WireStreamFrame(type = "subscribed", seq = 1L, latestSeq = 1L))
+                // Queue a second item while connected, then invoke flushPendingCapturesNow() directly.
+                queue.enqueueText("pkt-while-connected", "Live capture", "Pixel", cachedAt + 2000L, project = "pq-sandbox")
+                val managerRef = managerHolder[0]!!
+                val flushed = managerRef.flushPendingCapturesNow()
+                assertEquals(1, flushed.attempted)
+                assertEquals(1, flushed.succeeded)
+            }
+        }
+
+        val manager = BridgeConnectionManager(
+            profileStore = profileStore,
+            keyProvider = keys,
+            transport = transport,
+            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            networkProvider = FakeNetworkProvider(NetworkEnvironment.WIFI),
+            snapshotCache = cache,
+            captureQueue = queue,
+            clockMs = { cachedAt + 3000L },
+        )
+        managerHolder[0] = manager
+
+        // While disconnected, flushPendingCapturesNow() is a safe no-op.
+        val offlineSummary = manager.flushPendingCapturesNow()
+        assertEquals(0, offlineSummary.attempted)
+        assertEquals(0, offlineSummary.succeeded)
+
+        manager.runSingleSyncCycle()
+        val byId = queue.items.value.associateBy { it.packetId }
+        assertEquals(CaptureDeliveryState.FILED, byId["pkt-now"]?.deliveryState)
+        assertEquals(CaptureDeliveryState.FILED, byId["pkt-while-connected"]?.deliveryState)
+        assertEquals(listOf("pq-sandbox:PQSBX1-0099"), byId["pkt-while-connected"]?.assignedTicketIds)
+        assertTrue(verbs.contains("voice task"))
+        assertTrue(verbs.contains("dashboard summary"))
     }
 }

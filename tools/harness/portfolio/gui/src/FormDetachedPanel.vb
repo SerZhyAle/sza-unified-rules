@@ -26,6 +26,7 @@ Public Class DashboardLiveSnapshot
     Public Property Walk As WalkSnapshot = Nothing
     Public Property Inbox As InboxSnapshot = Nothing
     Public Property Releases As ReleasesSnapshot = Nothing
+    Public Property StopInfo As StopInfo = Nothing
     Public Property CapturedAt As DateTime = DateTime.Now
 End Class
 
@@ -40,6 +41,7 @@ Public Class DetachedPanelHostCallbacks
     Public Property ListInbox As Action(Of RepoInfo, String) = Nothing
     Public Property ShowRepoActionsMenu As Action(Of RepoInfo, Point) = Nothing
     Public Property ShowWorkerActionsMenu As Action(Of WorkerInfo, Point) = Nothing
+    Public Property ToggleWorkerDrainStop As Func(Of WorkerInfo, Task) = Nothing
     Public Property NotifySelection As Action(Of String, String) = Nothing
     Public Property SelectionBus As SelectionLinkBus = Nothing
 End Class
@@ -93,9 +95,11 @@ Public Class FormDetachedPanel
     Private btnClearFilter As Button
     Private btnLinkToggle As Button
     Private btnRefresh As Button
+    Private btnStopWorker As Button
     Private lblSubSummary As Label
     Private dgvPanel As DataGridView
     Private _tip As ToolTip
+    Private _stopWorkerBusy As Boolean = False
 
     Private _boldFont As Font = Nothing
     Private _lastSnapshot As DashboardLiveSnapshot = Nothing
@@ -327,6 +331,23 @@ Public Class FormDetachedPanel
         _tip.SetToolTip(btnRefresh, "Requests a fresh snapshot from the main window (F5)")
         AddHandler btnRefresh.Click, Sub() _callbacks.RequestRefresh?.Invoke()
 
+        btnStopWorker = New Button With {
+            .Name = "btnStopWorker",
+            .Text = "⏹ Stop after ticket",
+            .UseMnemonic = False,
+            .AutoSize = True,
+            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .MinimumSize = New Size(140, 28),
+            .Padding = New Padding(6, 0, 6, 0),
+            .Margin = New Padding(0, 2, 10, 2),
+            .Enabled = False,
+            .Visible = (_surface = DetachedPanelSurface.Workers),
+            .AccessibleName = "Stop selected worker after current ticket",
+            .AccessibleRole = AccessibleRole.PushButton
+        }
+        _tip.SetToolTip(btnStopWorker, "Select an active worker row to let it finish its current ticket and exit without taking another one ('pq stop -Worker <slot> -Level drain')")
+        AddHandler btnStopWorker.Click, AddressOf OnStopWorkerClick
+
         lblSubSummary = New Label With {
             .Name = "lblSubSummary",
             .Text = "Waiting for live data..",
@@ -339,9 +360,12 @@ Public Class FormDetachedPanel
         pnlDetachedHeader.Controls.AddRange({
             lblProjectFilter, cmbProjectFilter,
             lblSearchFilter, txtSearchFilter,
-            btnClearFilter, btnLinkToggle, btnRefresh,
-            lblSubSummary
+            btnClearFilter, btnLinkToggle, btnRefresh
         })
+        If _surface = DetachedPanelSurface.Workers Then
+            pnlDetachedHeader.Controls.Add(btnStopWorker)
+        End If
+        pnlDetachedHeader.Controls.Add(lblSubSummary)
 
         dgvPanel = New DataGridView With {
             .Name = "dgvPanel",
@@ -416,7 +440,7 @@ Public Class FormDetachedPanel
                 AddTextColumn("colWorkerTitle", "Title", 180, "Short title of the active ticket")
                 AddTextColumn("colElapsed", "Running", 68, "Elapsed time for the current pass")
                 AddTextColumn("colSeen", "Last seen", 76, "Time since the worker last reported activity")
-                AddTextColumn("colWorkerAlive", "State", 56, "Whether the worker process is currently running (Alive or Dead)")
+                AddTextColumn("colWorkerAlive", "State", 76, "Worker process and stop state (Alive, Draining, After pass, Dead)")
                 StretchColumn("colWorkerTitle", 90)
 
             Case DetachedPanelSurface.Passes
@@ -904,8 +928,9 @@ Public Class FormDetachedPanel
 
     Private Sub ApplyDynamicColumnVisibility(snapshot As DashboardLiveSnapshot)
         If _surface = DetachedPanelSurface.Workers AndAlso dgvPanel.Columns.Contains("colWorkerAlive") Then
-            Dim anyDead = snapshot.Workers IsNot Nothing AndAlso snapshot.Workers.Any(Function(w) Not w.Alive)
-            If dgvPanel.Columns("colWorkerAlive").Visible <> anyDead Then dgvPanel.Columns("colWorkerAlive").Visible = anyDead
+            Dim stopInfo = snapshot.StopInfo
+            Dim anyDeadOrStopping = snapshot.Workers IsNot Nothing AndAlso snapshot.Workers.Any(Function(w) Not w.Alive OrElse PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w) <> "")
+            If dgvPanel.Columns("colWorkerAlive").Visible <> anyDeadOrStopping Then dgvPanel.Columns("colWorkerAlive").Visible = anyDeadOrStopping
         ElseIf _surface = DetachedPanelSurface.Passes AndAlso dgvPanel.Columns.Contains("colExit") Then
             Dim anyBadExit = snapshot.Passes IsNot Nothing AndAlso snapshot.Passes.Any(Function(pass) pass.ExitCode <> 0)
             If dgvPanel.Columns("colExit").Visible <> anyBadExit Then dgvPanel.Columns("colExit").Visible = anyBadExit
@@ -1046,26 +1071,14 @@ Public Class FormDetachedPanel
 
             For Each c In MainForm.InboxColumns
                 If placeholder IsNot Nothing Then
-                    entry.Cells(c.Column) = placeholder
-                    entry.SortValues(c.Column) = -1
-                    entry.CellTips(c.Column) = reason
+                    entry.Cells(c.Column) = placeholder : entry.SortValues(c.Column) = -1 : entry.CellTips(c.Column) = reason
                     entry.CellForeColors(c.Column) = If(placeholder = "!", p.StatusWarning, p.TextMuted)
                 Else
                     Dim n = inbox.Tickets(r.Key, c.Kind).Count
                     Dim unaccCount = If(c.Kind = "chain", inbox.UnacceptedFor(r.Key).Count, 0)
                     entry.SortValues(c.Column) = n + unaccCount
-                    If n > 0 AndAlso unaccCount > 0 Then
-                        entry.Cells(c.Column) = $"{n}+{unaccCount}"
-                    ElseIf n > 0 Then
-                        entry.Cells(c.Column) = CStr(n)
-                    ElseIf unaccCount > 0 Then
-                        entry.Cells(c.Column) = $"+{unaccCount}"
-                    Else
-                        entry.Cells(c.Column) = ""
-                    End If
-                    Dim tip = $"{n} {c.Meaning}"
-                    If unaccCount > 0 Then tip &= $"; +{unaccCount} held only by unaccepted Implemented blocker(s)"
-                    tip &= $"; read {inbox.ReadAt:HH:mm:ss}"
+                    entry.Cells(c.Column) = If(n > 0 AndAlso unaccCount > 0, $"{n}+{unaccCount}", If(n > 0, CStr(n), If(unaccCount > 0, $"+{unaccCount}", "")))
+                    Dim tip = $"{n} {c.Meaning}" & If(unaccCount > 0, $"; +{unaccCount} held only by unaccepted Implemented blocker(s)", "") & $"; read {inbox.ReadAt:HH:mm:ss}"
                     If n > 0 OrElse unaccCount > 0 Then
                         tip &= " - click to list them in the console"
                         entry.CellForeColors(c.Column) = p.StatusWarning
@@ -1084,45 +1097,29 @@ Public Class FormDetachedPanel
     Private Shared Sub FillProjectReleaseEntry(entry As DetachedRowEntry, releases As ReleasesSnapshot, releaseMap As Dictionary(Of String, ReleaseRepo), repoKey As String, p As ThemePalette)
         If releases Is Nothing OrElse Not releases.Ok Then
             Dim isLoading = (releases Is Nothing)
-            Dim placeholder = If(isLoading, "..", "!")
+            Dim placeholder = If(isLoading, "..", "!"), color = If(isLoading, p.TextMuted, p.StatusWarning)
             Dim reason = If(isLoading, "Loading release information..", $"Could not load release information: {releases.ErrorText}")
-            Dim color = If(isLoading, p.TextMuted, p.StatusWarning)
-            entry.Cells("colLastBuild") = placeholder
-            entry.CellTips("colLastBuild") = reason
-            entry.CellForeColors("colLastBuild") = color
-            entry.Cells("colGithub") = placeholder
-            entry.CellTips("colGithub") = reason
-            entry.CellForeColors("colGithub") = color
+            entry.Cells("colLastBuild") = placeholder : entry.CellTips("colLastBuild") = reason : entry.CellForeColors("colLastBuild") = color
+            entry.Cells("colGithub") = placeholder : entry.CellTips("colGithub") = reason : entry.CellForeColors("colGithub") = color
             Return
         End If
-
         Dim rel As ReleaseRepo = Nothing
         If releaseMap Is Nothing OrElse Not releaseMap.TryGetValue(repoKey, rel) Then
-            entry.Cells("colLastBuild") = ""
-            entry.CellTips("colLastBuild") = "not listed in 'pq releases'"
-            entry.Cells("colGithub") = ""
-            entry.CellTips("colGithub") = "not listed in 'pq releases'"
+            entry.Cells("colLastBuild") = "" : entry.CellTips("colLastBuild") = "not listed in 'pq releases'"
+            entry.Cells("colGithub") = "" : entry.CellTips("colGithub") = "not listed in 'pq releases'"
             Return
         End If
-
         If rel.ErrorText <> "" Then
-            entry.Cells("colLastBuild") = "error"
-            entry.CellTips("colLastBuild") = rel.ErrorText
-            entry.CellForeColors("colLastBuild") = p.StatusDanger
-            entry.Cells("colGithub") = ""
-            entry.CellTips("colGithub") = rel.ErrorText
+            entry.Cells("colLastBuild") = "error" : entry.CellTips("colLastBuild") = rel.ErrorText : entry.CellForeColors("colLastBuild") = p.StatusDanger
+            entry.Cells("colGithub") = "" : entry.CellTips("colGithub") = rel.ErrorText
             Return
         End If
-
         If Not rel.HasLedger Then
             Dim noLedgerTip = $"no {rel.Dir} folder - run 'release-ledger init' in that project"
-            entry.Cells("colLastBuild") = ""
-            entry.CellTips("colLastBuild") = noLedgerTip
-            entry.Cells("colGithub") = ""
-            entry.CellTips("colGithub") = noLedgerTip
+            entry.Cells("colLastBuild") = "" : entry.CellTips("colLastBuild") = noLedgerTip
+            entry.Cells("colGithub") = "" : entry.CellTips("colGithub") = noLedgerTip
             Return
         End If
-
         entry.Cells("colLastBuild") = If(rel.LastBuild <> "", rel.LastBuild, "-")
         entry.CellTips("colLastBuild") = MainForm.BuildReleaseBuildTooltip(rel)
         If rel.Unpublished.Count > 0 Then
@@ -1130,15 +1127,11 @@ Public Class FormDetachedPanel
         ElseIf rel.LastBuild = "" Then
             entry.CellForeColors("colLastBuild") = p.TextMuted
         End If
-
         Dim gh As ReleaseCell = Nothing
         If rel.Cells.TryGetValue("github", gh) Then
-            entry.Cells("colGithub") = gh.Text
-            entry.CellTips("colGithub") = gh.Tip
-            entry.CellForeColors("colGithub") = MainForm.ReleaseSeverityColor(gh.Severity, p)
+            entry.Cells("colGithub") = gh.Text : entry.CellTips("colGithub") = gh.Tip : entry.CellForeColors("colGithub") = MainForm.ReleaseSeverityColor(gh.Severity, p)
         Else
-            entry.Cells("colGithub") = ""
-            entry.CellTips("colGithub") = "no github channel declared in channels.json"
+            entry.Cells("colGithub") = "" : entry.CellTips("colGithub") = "no github channel declared in channels.json"
         End If
     End Sub
 
@@ -1148,29 +1141,13 @@ Public Class FormDetachedPanel
 
         If walkNow IsNot Nothing Then
             For Each w In walkNow.Rows
-                Dim entry As New DetachedRowEntry With {
-                    .RowKey = w.Repo,
-                    .SecondaryKey = w.Id,
-                    .RepoKey = w.Repo,
-                    .TicketId = w.Id,
-                    .Tag = w
-                }
-                entry.Cells("colQNum") = w.N
-                entry.SortValues("colQNum") = w.N
-                entry.Cells("colQRepo") = w.Repo
-                entry.Cells("colQTicket") = w.Id
-                entry.Cells("colQTitle") = w.Title
-                entry.Cells("colQStatus") = w.Status
-                entry.Cells("colQState") = w.StateText
-                entry.Cells("colQFrees") = If(w.Frees > 0, CStr(w.Frees), "")
-                entry.SortValues("colQFrees") = w.Frees
-
-                If w.Kind <> "ticket" Then
-                    entry.CellTips("colQTicket") = "a project row: the project's own next ticket - no single spec to open"
-                End If
-                If w.Frees > 0 Then
-                    entry.CellTips("colQFrees") = $"{w.Frees} row(s) of the queue wait on it, directly or through others"
-                End If
+                Dim entry As New DetachedRowEntry With {.RowKey = w.Repo, .SecondaryKey = w.Id, .RepoKey = w.Repo, .TicketId = w.Id, .Tag = w}
+                entry.Cells("colQNum") = w.N : entry.SortValues("colQNum") = w.N
+                entry.Cells("colQRepo") = w.Repo : entry.Cells("colQTicket") = w.Id
+                entry.Cells("colQTitle") = w.Title : entry.Cells("colQStatus") = w.Status
+                entry.Cells("colQState") = w.StateText : entry.Cells("colQFrees") = If(w.Frees > 0, CStr(w.Frees), "") : entry.SortValues("colQFrees") = w.Frees
+                If w.Kind <> "ticket" Then entry.CellTips("colQTicket") = "a project row: the project's own next ticket - no single spec to open"
+                If w.Frees > 0 Then entry.CellTips("colQFrees") = $"{w.Frees} row(s) of the queue wait on it, directly or through others"
                 If w.State = "planned" Then
                     entry.RowForeColor = p.StatusSuccess
                 ElseIf w.Muted Then
@@ -1183,27 +1160,13 @@ Public Class FormDetachedPanel
             Dim n = 0
             For Each q In snapshot.Queue.Rows.Select(Function(r) (Row:=r, Held:=False)).Concat(snapshot.Queue.Held.Select(Function(r) (Row:=r, Held:=True)))
                 n += 1
-                Dim idText = If(q.Row.Id, "")
-                Dim stateText = If(q.Held, "held (row)", "loading plan..")
-                Dim entry As New DetachedRowEntry With {
-                    .RowKey = q.Row.Repo,
-                    .SecondaryKey = idText,
-                    .RepoKey = q.Row.Repo,
-                    .TicketId = idText,
-                    .Tag = q.Row
-                }
-                entry.Cells("colQNum") = n
-                entry.SortValues("colQNum") = n
-                entry.Cells("colQRepo") = q.Row.Repo
-                entry.Cells("colQTicket") = idText
-                entry.Cells("colQTitle") = ""
-                entry.Cells("colQStatus") = q.Row.Status
-                entry.Cells("colQState") = stateText
-                entry.Cells("colQFrees") = ""
-                entry.SortValues("colQFrees") = 0
-                If q.Row.Id Is Nothing Then
-                    entry.CellTips("colQTicket") = "a project row: every ticket of the project, in its own order - no single spec to open"
-                End If
+                Dim idText = If(q.Row.Id, ""), stateText = If(q.Held, "held (row)", "loading plan..")
+                Dim entry As New DetachedRowEntry With {.RowKey = q.Row.Repo, .SecondaryKey = idText, .RepoKey = q.Row.Repo, .TicketId = idText, .Tag = q.Row}
+                entry.Cells("colQNum") = n : entry.SortValues("colQNum") = n
+                entry.Cells("colQRepo") = q.Row.Repo : entry.Cells("colQTicket") = idText
+                entry.Cells("colQTitle") = "" : entry.Cells("colQStatus") = q.Row.Status
+                entry.Cells("colQState") = stateText : entry.Cells("colQFrees") = "" : entry.SortValues("colQFrees") = 0
+                If q.Row.Id Is Nothing Then entry.CellTips("colQTicket") = "a project row: every ticket of the project, in its own order - no single spec to open"
                 If q.Held Then entry.RowForeColor = p.TextMuted
                 entry.SearchText = $"{q.Row.Repo} {idText} {q.Row.Status} {stateText}"
                 entries.Add(entry)
@@ -1215,56 +1178,37 @@ Public Class FormDetachedPanel
     Private Function BuildReleaseEntries(snapshot As DashboardLiveSnapshot, p As ThemePalette) As List(Of DetachedRowEntry)
         Dim entries As New List(Of DetachedRowEntry)()
         If snapshot.Releases Is Nothing OrElse Not snapshot.Releases.Ok Then Return entries
-
         For Each r In snapshot.Releases.Repos
-            Dim entry As New DetachedRowEntry With {
-                .RowKey = r.Key,
-                .RepoKey = r.Key,
-                .Tag = r
-            }
+            Dim entry As New DetachedRowEntry With {.RowKey = r.Key, .RepoKey = r.Key, .Tag = r}
             entry.Cells("colRelRepo") = r.Key
-
             Dim relNum = PortfolioState.GetCurrentRelease(r.Path)
             If relNum <> "" Then
-                entry.Cells("colRelNum") = relNum
-                entry.CellTips("colRelNum") = $"Current release in preparation: {relNum} (current-next-release)"
+                entry.Cells("colRelNum") = relNum : entry.CellTips("colRelNum") = $"Current release in preparation: {relNum} (current-next-release)"
             Else
-                entry.Cells("colRelNum") = "-"
-                entry.CellTips("colRelNum") = "No numeric current-next-release marker"
-                entry.CellForeColors("colRelNum") = p.TextMuted
+                entry.Cells("colRelNum") = "-" : entry.CellTips("colRelNum") = "No numeric current-next-release marker" : entry.CellForeColors("colRelNum") = p.TextMuted
             End If
-
             Dim sbSearch As New StringBuilder()
             sbSearch.Append(r.Key).Append(" "c).Append(relNum)
-
             If r.ErrorText <> "" Then
-                entry.Cells("colRelBuild") = "error"
-                entry.CellTips("colRelBuild") = r.ErrorText
-                entry.CellForeColors("colRelBuild") = p.StatusDanger
+                entry.Cells("colRelBuild") = "error" : entry.CellTips("colRelBuild") = r.ErrorText : entry.CellForeColors("colRelBuild") = p.StatusDanger
                 sbSearch.Append(" error ").Append(r.ErrorText)
             ElseIf Not r.HasLedger Then
-                entry.Cells("colRelBuild") = "no ledger"
-                entry.CellTips("colRelBuild") = $"no {r.Dir} folder - run 'release-ledger init' in that project (its adoption ticket)"
-                entry.RowForeColor = p.TextMuted
-                sbSearch.Append(" no ledger")
+                entry.Cells("colRelBuild") = "no ledger" : entry.CellTips("colRelBuild") = $"no {r.Dir} folder - run 'release-ledger init' in that project (its adoption ticket)"
+                entry.RowForeColor = p.TextMuted : sbSearch.Append(" no ledger")
             Else
                 Dim lastBuild = If(r.LastBuild <> "", r.LastBuild, "-")
-                entry.Cells("colRelBuild") = lastBuild
-                entry.Cells("colRelBuilt") = r.LastBuildAt
+                entry.Cells("colRelBuild") = lastBuild : entry.Cells("colRelBuilt") = r.LastBuildAt
                 If r.Unpublished.Count > 0 Then entry.CellForeColors("colRelBuild") = p.StatusWarning
                 entry.CellTips("colRelBuild") = MainForm.BuildReleaseBuildTooltip(r)
                 sbSearch.Append(" "c).Append(lastBuild).Append(" "c).Append(r.LastBuildAt)
-
                 For Each c In ReleasesSnapshot.Columns
                     Dim cell As ReleaseCell = Nothing
                     If Not r.Cells.TryGetValue(c.Kind, cell) Then Continue For
-                    entry.Cells(c.Column) = cell.Text
-                    entry.CellTips(c.Column) = cell.Tip
+                    entry.Cells(c.Column) = cell.Text : entry.CellTips(c.Column) = cell.Tip
                     entry.CellForeColors(c.Column) = MainForm.ReleaseSeverityColor(cell.Severity, p)
                     sbSearch.Append(" "c).Append(cell.Text)
                 Next
             End If
-
             entry.SearchText = sbSearch.ToString()
             entries.Add(entry)
         Next
@@ -1274,53 +1218,43 @@ Public Class FormDetachedPanel
     Private Function BuildWorkerEntries(snapshot As DashboardLiveSnapshot, p As ThemePalette) As List(Of DetachedRowEntry)
         Dim entries As New List(Of DetachedRowEntry)()
         If snapshot.Workers Is Nothing Then Return entries
-
+        Dim stopInfo = snapshot.StopInfo
         For Each w In snapshot.Workers
             If w Is Nothing Then Continue For
-            Dim repoText = w.Repository
-            Dim ticketText = w.Ticket
+            Dim repoText = w.Repository, ticketText = w.Ticket
             If repoText = "" AndAlso w.DrainCarry <> "" Then
                 Dim colon = w.DrainCarry.IndexOf(":"c)
-                If colon > 0 Then
-                    repoText = w.DrainCarry.Substring(0, colon)
-                    ticketText = w.DrainCarry.Substring(colon + 1)
-                End If
+                If colon > 0 Then repoText = w.DrainCarry.Substring(0, colon) : ticketText = w.DrainCarry.Substring(colon + 1)
             End If
             Dim idle = w.Alive AndAlso repoText = ""
-            Dim titleText = If(idle, "idle - waiting for work", w.Title)
-            Dim seenText = w.LastSeenText.Replace("last seen ", "")
+            Dim titleText = If(idle, "idle - waiting for work", w.Title), seenText = w.LastSeenText.Replace("last seen ", "")
             Dim agentModel = MainForm.FormatAgentModel(w.Agent, w.Model)
-            Dim aliveText = If(w.Alive, "Alive", "Dead")
-
-            Dim entry As New DetachedRowEntry With {
-                .RowKey = CStr(w.Slot),
-                .RepoKey = repoText,
-                .TicketId = ticketText,
-                .Tag = w
-            }
-            entry.Cells("colSlot") = w.Slot
-            entry.SortValues("colSlot") = w.Slot
-            entry.CellTips("colSlot") = $"PID {w.Pid}"
-            entry.Cells("colWorkerAgent") = agentModel
-            entry.Cells("colWorkerRepo") = repoText
-            entry.Cells("colWorkerTicket") = ticketText
-            entry.Cells("colWorkerTitle") = titleText
-            entry.Cells("colElapsed") = w.Elapsed
-            entry.Cells("colSeen") = seenText
-            entry.Cells("colWorkerAlive") = aliveText
-
-            If idle Then
+            Dim effectiveStop = PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w)
+            Dim stopLabel = PortfolioState.FormatWorkerStopLabel(effectiveStop)
+            Dim aliveText = If(Not w.Alive, "Dead", If(stopLabel <> "", stopLabel, "Alive"))
+            Dim entry As New DetachedRowEntry With {.RowKey = CStr(w.Slot), .RepoKey = repoText, .TicketId = ticketText, .Tag = w}
+            entry.Cells("colSlot") = w.Slot : entry.SortValues("colSlot") = w.Slot : entry.CellTips("colSlot") = $"PID {w.Pid}"
+            entry.Cells("colWorkerAgent") = agentModel : entry.Cells("colWorkerRepo") = repoText
+            entry.Cells("colWorkerTicket") = ticketText : entry.Cells("colWorkerTitle") = titleText
+            entry.Cells("colElapsed") = w.Elapsed : entry.Cells("colSeen") = seenText : entry.Cells("colWorkerAlive") = aliveText
+            If w.Alive AndAlso effectiveStop <> "" Then
+                entry.CellTips("colWorkerAlive") = If(effectiveStop = "drain", $"Worker #{w.Slot} will finish its current ticket and exit without taking another one",
+                    If(effectiveStop = "pass", $"Worker #{w.Slot} will exit after its current pass",
+                    If(effectiveStop = "halt", $"Worker #{w.Slot} is halting immediately", $"Worker #{w.Slot} is being force-killed")))
+            End If
+            If w.Alive AndAlso effectiveStop <> "" Then
+                entry.RowForeColor = p.StatusWarning : entry.RowBold = True
+            ElseIf idle Then
                 entry.RowForeColor = p.TextMuted
             ElseIf w.Alive Then
-                entry.RowForeColor = p.StatusSuccess
-                entry.RowBold = True
+                entry.RowForeColor = p.StatusSuccess : entry.RowBold = True
             Else
                 entry.RowForeColor = p.TextMuted
             End If
-
             entry.SearchText = $"{w.Slot} {agentModel} {repoText} {ticketText} {titleText} {aliveText}"
             entries.Add(entry)
         Next
+        UpdateStopWorkerButton()
         Return entries
     End Function
 
@@ -1486,6 +1420,7 @@ Public Class FormDetachedPanel
     End Sub
 
     Private Sub OnGridSelectionChanged(sender As Object, e As EventArgs)
+        If Not _isRendering AndAlso Not _suppressLinkBroadcast Then UpdateStopWorkerButton()
         If _isRendering OrElse _suppressLinkBroadcast OrElse dgvPanel.SelectedRows.Count = 0 Then Return
         Dim entry = TryCast(dgvPanel.SelectedRows(0).Tag, DetachedRowEntry)
         If entry Is Nothing Then Return
@@ -1493,5 +1428,50 @@ Public Class FormDetachedPanel
             _callbacks.NotifySelection?.Invoke(entry.RepoKey, entry.TicketId)
             _callbacks.SelectionBus?.Publish(entry.RepoKey, entry.TicketId, SelectionWindowId)
         End If
+    End Sub
+
+    Private Function GetSelectedWorker() As WorkerInfo
+        If _surface <> DetachedPanelSurface.Workers OrElse dgvPanel Is Nothing OrElse dgvPanel.SelectedRows.Count = 0 Then Return Nothing
+        Dim entry = TryCast(dgvPanel.SelectedRows(0).Tag, DetachedRowEntry)
+        If entry Is Nothing Then Return Nothing
+        Return TryCast(entry.Tag, WorkerInfo)
+    End Function
+
+    Private Sub UpdateStopWorkerButton()
+        If _surface <> DetachedPanelSurface.Workers OrElse btnStopWorker Is Nothing OrElse IsDisposed Then Return
+        If _stopWorkerBusy Then
+            btnStopWorker.Enabled = False
+            Return
+        End If
+        Dim w = GetSelectedWorker()
+        If w Is Nothing OrElse Not w.Alive Then
+            btnStopWorker.Enabled = False
+            btnStopWorker.Text = "⏹ Stop after ticket"
+            _tip.SetToolTip(btnStopWorker, "Select an active worker row to let it finish its current ticket and exit without taking another one ('pq stop -Worker <slot> -Level drain')")
+            Return
+        End If
+        Dim stopInfo = If(_lastSnapshot IsNot Nothing, _lastSnapshot.StopInfo, Nothing)
+        Dim directStop = PortfolioState.GetDirectWorkerStopLevel(stopInfo, w.Slot)
+        btnStopWorker.Enabled = True
+        If directStop <> "" Then
+            btnStopWorker.Text = $"↩ Cancel #{w.Slot} stop"
+            _tip.SetToolTip(btnStopWorker, $"Cancel the pending '{directStop}' stop for worker #{w.Slot} so it keeps taking new tickets ('pq stop -Worker {w.Slot} -Cancel')")
+        Else
+            btnStopWorker.Text = $"⏹ Stop #{w.Slot} after ticket"
+            _tip.SetToolTip(btnStopWorker, $"Let worker #{w.Slot} finish its current ticket (all remaining passes), then exit without taking another ticket ('pq stop -Worker {w.Slot} -Level drain'). Other workers keep running.")
+        End If
+    End Sub
+
+    Private Async Sub OnStopWorkerClick(sender As Object, e As EventArgs)
+        Dim w = GetSelectedWorker()
+        If w Is Nothing OrElse Not w.Alive OrElse _callbacks.ToggleWorkerDrainStop Is Nothing OrElse _stopWorkerBusy Then Return
+        _stopWorkerBusy = True
+        btnStopWorker.Enabled = False
+        Try
+            Await _callbacks.ToggleWorkerDrainStop(w)
+        Finally
+            _stopWorkerBusy = False
+            If Not IsDisposed Then UpdateStopWorkerButton()
+        End Try
     End Sub
 End Class

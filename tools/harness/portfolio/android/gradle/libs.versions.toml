@@ -12,6 +12,7 @@ desugar-jdk-libs = "2.1.5"
 compose-bom = "2024.12.01"
 androidx-activity-compose = "1.10.1"
 androidx-core-ktx = "1.13.0"
+androidx-fragment = "1.6.2"
 androidx-lifecycle = "2.8.7"
 androidx-datastore-preferences = "1.2.1"
 androidx-work = "2.10.1"
@@ -24,6 +25,7 @@ junit = "4.13.2"
 [libraries]
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar-jdk-libs" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidx-core-ktx" }
+androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "androidx-fragment" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "androidx-activity-compose" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "androidx-lifecycle" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }

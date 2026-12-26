@@ -347,12 +347,7 @@ function Test-PqStateOwner($State) {
 
 # Lock-free readers share ReadWrite|Delete (matching PQShell PortfolioState.vb) so atomic state-file replaces never collide.
 function Read-PqTextShared([string]$Path) {
-    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-    try {
-        $sr = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8) # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
-        try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
-    }
-    finally { $fs.Dispose() }
+    return (Get-SzaFileDoText -Path $Path -PreserveEol)
 }
 
 function Test-PqTransientReplaceError($ErrorRecord) {
@@ -1305,8 +1300,7 @@ function Get-PqCarriedDrops {
         $chainRun = ''
         $chainOk = $false
         for ($fi = $files.Length - 1; $fi -ge 0; $fi--) {
-            $fs = [IO.FileStream]::new($files[$fi], [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-            try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() } # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
+            $text = Get-SzaFileDoText -Path $files[$fi] -PreserveEol
             $lines = $text.Split("`n")
             for ($i = $lines.Length - 1; $i -ge 0; $i--) {
                 $line = $lines[$i]
@@ -1515,13 +1509,9 @@ function Get-PqRepoRunnerRows([string]$RunsDir, [int]$TailBytes = 262144) {
     try {
         foreach ($f in @(Get-SzaFileDoChildFiles -Path $RunsDir -Filter 'runs-*.jsonl' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $instance = [IO.Path]::GetFileNameWithoutExtension($f).Substring(5)
-            $fs = [IO.FileStream]::new($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-            try {
-                $start = [Math]::Max([long]0, $fs.Length - $TailBytes)
-                $null = $fs.Seek($start, [IO.SeekOrigin]::Begin)
-                $text = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8).ReadToEnd() # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
-            }
-            finally { $fs.Dispose() }
+            $tail = Read-SzaFileDoLastBytesText -Path $f -MaxBytes $TailBytes
+            $start = $tail.StartOffset
+            $text = $tail.Text
             $lines = $text.Split("`n")
             $first = if ($start -gt 0) { 1 } else { 0 }
             for ($i = $first; $i -lt $lines.Length; $i++) {
@@ -2688,7 +2678,9 @@ function Start-PqLoop {
                         if ($null -ne $carryStop -and $carryStop.kind -ceq 'agent') { $stopAgents = @($stopAgents | Where-Object { $_ -cne $carryStop.target }) }
                     }
                     elseif ($drainNow) {
-                        $null = Write-PqEvent -Log $log -Ev 'run.stop' -Run $runId -Worker $slot -D ([ordered]@{ level = 'drain'; target = 'all'; reason = 'owner'; passesInFlight = 0 })
+                        $drainTarget = if ($mine.kind -ceq 'worker') { "worker:$($mine.target)" } else { 'all' }
+                        $null = Write-PqEvent -Log $log -Ev 'run.stop' -Run $runId -Worker $slot -D ([ordered]@{ level = 'drain'; target = $drainTarget; reason = 'owner'; passesInFlight = 0 })
+                        Complete-PqStop -Stop $mine -Log $log
                         Write-Host "drain: $($dc[0]):$($dc[1]) is not offered any more - stopping"
                         break
                     }

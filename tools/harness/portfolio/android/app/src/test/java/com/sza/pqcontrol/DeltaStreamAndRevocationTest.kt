@@ -28,10 +28,20 @@ import com.sza.pqcontrol.domain.model.BridgeEndpointConfig
 import com.sza.pqcontrol.domain.model.BridgeProfile
 import com.sza.pqcontrol.domain.model.ConnectionState
 import com.sza.pqcontrol.domain.model.NetworkEnvironment
+import com.sza.pqcontrol.domain.model.OfflineReason
 import com.sza.pqcontrol.domain.model.PortfolioRunState
+import com.sza.pqcontrol.domain.model.ProjectSummary
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -210,5 +220,331 @@ class DeltaStreamAndRevocationTest {
         val state = manager.connectionState.value
         assertTrue(state is ConnectionState.AuthRejected)
         assertEquals(AuthRejectionKind.REVOKED_DEVICE, (state as ConnectionState.AuthRejected).kind)
+    }
+
+    @Test
+    fun streamWireErrorFrameHandlesRevokedAndMissingGrantWithoutSelfWidening() = runTest {
+        val dir = tempFolder.newFolder("wire-errors")
+        val cache = AtomicFilePortfolioSnapshotCache(dir.resolve("snap.json"))
+        val queue = AtomicFileOfflineCaptureQueueStore(dir.resolve("queue.json"))
+        val profileStore = EncryptedFileBridgeProfileStore(dir.resolve("profile.enc"), PlainTestCipher())
+        val keys = InMemoryEcdsaKeyProvider()
+        val keyInfo = keys.ensureKeyPair()
+        val baseProfile = BridgeProfile(
+            deviceId = "android-err",
+            deviceName = "Emulator",
+            keyFingerprint = keyInfo.spkiSha256Fingerprint,
+            endpoint = BridgeEndpointConfig("127.0.0.1", "127.0.0.1", 47831),
+            pinnedCertSha256 = "d".repeat(64),
+            enrolledAtEpochMs = 1_798_000_000_000L,
+        )
+
+        var streamErrorReason = "no-grant"
+        val transport = object : BridgeTransport {
+            override suspend fun pair(host: String, port: Int, pin: BridgeCertificatePin, request: WirePairingEnrollmentRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun health(host: String, port: Int, pin: BridgeCertificatePin, auth: WireSignedRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun sendCommand(host: String, port: Int, pin: BridgeCertificatePin, signed: WireSignedRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun openStream(
+                host: String,
+                port: Int,
+                pin: BridgeCertificatePin,
+                subscribeRequest: WireStreamSubscribeRequest,
+                onFrame: suspend (WireStreamFrame) -> Unit,
+            ) {
+                onFrame(WireStreamFrame(type = "", ok = false, outcome = "not-permitted", exitCode = 12, reason = streamErrorReason))
+            }
+        }
+
+        val manager = BridgeConnectionManager(
+            profileStore = profileStore,
+            keyProvider = keys,
+            transport = transport,
+            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
+            snapshotCache = cache,
+            captureQueue = queue,
+        )
+
+        profileStore.save(baseProfile)
+        val grantContinue = manager.runSingleSyncCycle()
+        assertFalse(grantContinue)
+        assertFalse(profileStore.profile.value!!.revoked)
+        val grantState = manager.connectionState.value
+        assertTrue(grantState is ConnectionState.AuthRejected)
+        assertEquals(AuthRejectionKind.MISSING_GRANT, (grantState as ConnectionState.AuthRejected).kind)
+
+        streamErrorReason = "device-revoked"
+        profileStore.save(baseProfile)
+        val revokeContinue = manager.runSingleSyncCycle()
+        assertFalse(revokeContinue)
+        assertTrue(profileStore.profile.value!!.revoked)
+        val revokeState = manager.connectionState.value
+        assertTrue(revokeState is ConnectionState.AuthRejected)
+        assertEquals(AuthRejectionKind.REVOKED_DEVICE, (revokeState as ConnectionState.AuthRejected).kind)
+    }
+
+    @Test
+    fun streamEofMovesToOfflineAndSubscribedInitializesCursor() = runTest {
+        val dir = tempFolder.newFolder("eof-cursor")
+        val cache = AtomicFilePortfolioSnapshotCache(dir.resolve("snap.json"))
+        val queue = AtomicFileOfflineCaptureQueueStore(dir.resolve("queue.json"))
+        val profileStore = EncryptedFileBridgeProfileStore(dir.resolve("profile.enc"), PlainTestCipher())
+        val keys = InMemoryEcdsaKeyProvider()
+        val keyInfo = keys.ensureKeyPair()
+        profileStore.save(
+            BridgeProfile(
+                deviceId = "android-eof",
+                deviceName = "Emulator",
+                keyFingerprint = keyInfo.spkiSha256Fingerprint,
+                endpoint = BridgeEndpointConfig("127.0.0.1", "127.0.0.1", 47831),
+                pinnedCertSha256 = "e".repeat(64),
+                enrolledAtEpochMs = 1_798_000_000_000L,
+                lastStreamSeq = 0L,
+            ),
+        )
+
+        val transport = object : BridgeTransport {
+            override suspend fun pair(host: String, port: Int, pin: BridgeCertificatePin, request: WirePairingEnrollmentRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun health(host: String, port: Int, pin: BridgeCertificatePin, auth: WireSignedRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun sendCommand(host: String, port: Int, pin: BridgeCertificatePin, signed: WireSignedRequest): WireResponse =
+                WireResponse(
+                    endpoint = "/v1/command",
+                    ok = true,
+                    outcome = "done",
+                    exitCode = 0,
+                    commandResult = WireCommandResult(signed.envelope.requestId, "done", 0, "ok", "{}"),
+                )
+
+            override suspend fun openStream(
+                host: String,
+                port: Int,
+                pin: BridgeCertificatePin,
+                subscribeRequest: WireStreamSubscribeRequest,
+                onFrame: suspend (WireStreamFrame) -> Unit,
+            ) {
+                onFrame(WireStreamFrame(type = "subscribed", latestSeq = 7L))
+            }
+        }
+
+        val manager = BridgeConnectionManager(
+            profileStore = profileStore,
+            keyProvider = keys,
+            transport = transport,
+            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
+            snapshotCache = cache,
+            captureQueue = queue,
+        )
+
+        val shouldContinue = manager.runSingleSyncCycle()
+        assertTrue(shouldContinue)
+        assertEquals(7L, profileStore.profile.value!!.lastStreamSeq)
+        val state = manager.connectionState.value
+        assertTrue(state is ConnectionState.Offline)
+        assertEquals(OfflineReason.STREAM_DROPPED, (state as ConnectionState.Offline).reason)
+    }
+
+    @Test
+    fun unpairPreservesUnpairedStateWhenOpenStreamThrowsIoError() = runTest {
+        val dir = tempFolder.newFolder("unpair-race")
+        val cache = AtomicFilePortfolioSnapshotCache(dir.resolve("snap.json"))
+        val queue = AtomicFileOfflineCaptureQueueStore(dir.resolve("queue.json"))
+        val profileStore = EncryptedFileBridgeProfileStore(dir.resolve("profile.enc"), PlainTestCipher())
+        val keys = InMemoryEcdsaKeyProvider()
+        val keyInfo = keys.ensureKeyPair()
+        profileStore.save(
+            BridgeProfile(
+                deviceId = "android-unpair",
+                deviceName = "Emulator",
+                keyFingerprint = keyInfo.spkiSha256Fingerprint,
+                endpoint = BridgeEndpointConfig("127.0.0.1", "127.0.0.1", 47831),
+                pinnedCertSha256 = "f".repeat(64),
+                enrolledAtEpochMs = 1_798_000_000_000L,
+            ),
+        )
+
+        val streamEntered = CompletableDeferred<Unit>()
+        val releaseStream = CompletableDeferred<Unit>()
+        val transport = object : BridgeTransport {
+            override suspend fun pair(host: String, port: Int, pin: BridgeCertificatePin, request: WirePairingEnrollmentRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun health(host: String, port: Int, pin: BridgeCertificatePin, auth: WireSignedRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun sendCommand(host: String, port: Int, pin: BridgeCertificatePin, signed: WireSignedRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun openStream(
+                host: String,
+                port: Int,
+                pin: BridgeCertificatePin,
+                subscribeRequest: WireStreamSubscribeRequest,
+                onFrame: suspend (WireStreamFrame) -> Unit,
+            ) {
+                streamEntered.complete(Unit)
+                releaseStream.await()
+                throw IOException("socket closed on unpair")
+            }
+        }
+
+        val manager = BridgeConnectionManager(
+            profileStore = profileStore,
+            keyProvider = keys,
+            transport = transport,
+            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
+            snapshotCache = cache,
+            captureQueue = queue,
+        )
+
+        val syncJob = launch { manager.runSingleSyncCycle() }
+        streamEntered.await()
+        manager.unpair()
+        releaseStream.complete(Unit)
+        syncJob.join()
+        yield()
+        assertEquals(ConnectionState.Unpaired, manager.connectionState.value)
+        assertNull(profileStore.profile.value)
+    }
+
+    @Test
+    fun dashboardSummaryMergesProjectsAndPreservesExistingMetadata() {
+        val base = BridgeDeltaReducer.applyDashboardSummary(
+            current = null,
+            dataJson = "{\"paused\":false,\"globalStop\":false,\"activeWorkers\":0,\"projects\":[{\"key\":\"pq-sandbox\",\"name\":\"pq-sandbox\",\"runnableCount\":2,\"blockedCount\":1},{\"key\":\"pq-sandbox2\",\"name\":\"pq-sandbox2\",\"runnableCount\":1,\"blockedCount\":0}]}",
+            nowEpochMs = 1_798_000_000_000L,
+        )
+        assertEquals(listOf("pq-sandbox", "pq-sandbox2"), base.projects.map { it.key })
+        assertEquals(2, base.projects[0].runnableCount)
+        assertEquals(1, base.projects[0].blockedCount)
+
+        val enriched = base.copy(
+            projects = base.projects.map { p ->
+                if (p.key == "pq-sandbox") {
+                    p.copy(
+                        currentRelease = 12,
+                        platformOverlay = "android",
+                        supportsAndroidBuild = true,
+                        artifactExtensions = listOf("apk"),
+                    )
+                } else {
+                    p
+                }
+            },
+        )
+        val merged = BridgeDeltaReducer.applyDashboardSummary(
+            current = enriched,
+            dataJson = "{\"paused\":true,\"globalStop\":false,\"activeWorkers\":1,\"projects\":[{\"key\":\"pq-sandbox\",\"name\":\"pq-sandbox\",\"runnableCount\":5,\"blockedCount\":0}]}",
+            nowEpochMs = 1_798_000_005_000L,
+        )
+        assertEquals(PortfolioRunState.PAUSED, merged.runState)
+        assertEquals(1, merged.projects.size)
+        val sandbox: ProjectSummary = merged.projects.single()
+        assertEquals(5, sandbox.runnableCount)
+        assertEquals(0, sandbox.blockedCount)
+        assertEquals(12, sandbox.currentRelease)
+        assertEquals("android", sandbox.platformOverlay)
+        assertEquals(true, sandbox.supportsAndroidBuild)
+        assertEquals(listOf("apk"), sandbox.artifactExtensions)
+    }
+
+    @Test
+    fun backoffResetsAfterSuccessfulSubscription() = runBlocking {
+        val dir = tempFolder.newFolder("backoff-reset")
+        val cache = AtomicFilePortfolioSnapshotCache(dir.resolve("snap.json"))
+        val queue = AtomicFileOfflineCaptureQueueStore(dir.resolve("queue.json"))
+        val profileStore = EncryptedFileBridgeProfileStore(dir.resolve("profile.enc"), PlainTestCipher())
+        val keys = InMemoryEcdsaKeyProvider()
+        val keyInfo = keys.ensureKeyPair()
+        profileStore.save(
+            BridgeProfile(
+                deviceId = "android-backoff",
+                deviceName = "Emulator",
+                keyFingerprint = keyInfo.spkiSha256Fingerprint,
+                endpoint = BridgeEndpointConfig("127.0.0.1", "127.0.0.1", 47831),
+                pinnedCertSha256 = "a".repeat(64),
+                enrolledAtEpochMs = 1_798_000_000_000L,
+            ),
+        )
+
+        var cycle = 0
+        var cycle3EndedMs = 0L
+        var cycle4StartedMs = 0L
+        val fourthAttemptReached = CompletableDeferred<Unit>()
+        val transport = object : BridgeTransport {
+            override suspend fun pair(host: String, port: Int, pin: BridgeCertificatePin, request: WirePairingEnrollmentRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun health(host: String, port: Int, pin: BridgeCertificatePin, auth: WireSignedRequest): WireResponse =
+                throw IOException("unused")
+
+            override suspend fun sendCommand(host: String, port: Int, pin: BridgeCertificatePin, signed: WireSignedRequest): WireResponse =
+                WireResponse(
+                    endpoint = "/v1/command",
+                    ok = true,
+                    outcome = "done",
+                    exitCode = 0,
+                    commandResult = WireCommandResult(signed.envelope.requestId, "done", 0, "ok", "{}"),
+                )
+
+            override suspend fun openStream(
+                host: String,
+                port: Int,
+                pin: BridgeCertificatePin,
+                subscribeRequest: WireStreamSubscribeRequest,
+                onFrame: suspend (WireStreamFrame) -> Unit,
+            ) {
+                cycle++
+                when (cycle) {
+                    1 -> throw IOException("transient failure 1")
+                    2 -> throw IOException("transient failure 2")
+                    3 -> {
+                        onFrame(WireStreamFrame(type = "subscribed", latestSeq = 1L))
+                        cycle3EndedMs = System.currentTimeMillis()
+                    }
+                    else -> {
+                        cycle4StartedMs = System.currentTimeMillis()
+                        fourthAttemptReached.complete(Unit)
+                        onFrame(WireStreamFrame(type = "disconnected", reason = "device-revoked"))
+                    }
+                }
+            }
+        }
+
+        val manager = BridgeConnectionManager(
+            profileStore = profileStore,
+            keyProvider = keys,
+            transport = transport,
+            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
+            snapshotCache = cache,
+            captureQueue = queue,
+            backoffPolicy = ReconnectBackoffPolicy(baseDelayMs = 20L, maxDelayMs = 5_000L, factor = 20.0),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        manager.start(scope)
+        try {
+            kotlinx.coroutines.withTimeout(3_000L) {
+                fourthAttemptReached.await()
+            }
+        } finally {
+            manager.stop()
+            scope.cancel()
+        }
+        assertEquals(4, cycle)
+        val resetGapMs = cycle4StartedMs - cycle3EndedMs
+        assertTrue("Expected reset backoff gap < 1000ms, got ${resetGapMs}ms", resetGapMs < 1_000L)
     }
 }

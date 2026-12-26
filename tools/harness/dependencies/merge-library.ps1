@@ -24,13 +24,13 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_lib.ps1')
 
 $LibraryRoot = Resolve-DlLibraryRoot $LibraryRoot
-if (-not (Test-Path -LiteralPath $LibraryRoot -PathType Container)) { Write-Host "merge-library: library not found: $LibraryRoot"; exit 2 }
+if (-not (Test-SzaFileDoPath -Path $LibraryRoot -PathType Container)) { Write-Host "merge-library: library not found: $LibraryRoot"; exit 2 }
 
 function Read-DlFolder([string] $Sub) {
     $dir = Join-Path $LibraryRoot $Sub
     $out = @()
-    if (Test-Path -LiteralPath $dir -PathType Container) {
-        foreach ($f in ([IO.Directory]::GetFiles($dir, '*.json') | Sort-Object { [IO.Path]::GetFileName($_) } -CaseSensitive)) { $out += , @($f, (Read-DlJson $f)) }
+    if (Test-SzaFileDoPath -Path $dir -PathType Container) {
+        foreach ($f in (@(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' | ForEach-Object { $_.FullName }) | Sort-Object { [IO.Path]::GetFileName($_) } -CaseSensitive)) { $out += , @($f, (Read-DlJson $f)) }
     }
     return , $out
 }
@@ -74,8 +74,7 @@ $components = foreach ($id in ($ids | Sort-Object -CaseSensitive)) {
 }
 $components = @($components)
 $catalog = [ordered]@{ schema = '1'; generatedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); components = $components }
-$utf8 = [Text.UTF8Encoding]::new($false)
-[IO.File]::WriteAllText((Join-Path $LibraryRoot 'catalog.json'), (($catalog | ConvertTo-Json -Depth 30) + "`n"), $utf8)
+Set-SzaFileDoText -Path (Join-Path $LibraryRoot 'catalog.json') -Content (($catalog | ConvertTo-Json -Depth 30) + "`n") -Replace
 
 $nl = "`n"
 $sb = [Text.StringBuilder]::new()
@@ -123,6 +122,6 @@ if ($stage3.Count -gt 0) {
         [void]$sb.Append("| $($c.triageBand) | $($c.componentId) | $ver | $tickets |$nl")
     }
 }
-[IO.File]::WriteAllText((Join-Path $LibraryRoot 'SUMMARY.md'), $sb.ToString(), $utf8)
+Set-SzaFileDoText -Path (Join-Path $LibraryRoot 'SUMMARY.md') -Content $sb.ToString() -Replace
 Write-Host "merge-library: $($components.Count) component(s) written to catalog.json and SUMMARY.md"
 exit 0

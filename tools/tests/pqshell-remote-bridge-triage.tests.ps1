@@ -148,7 +148,14 @@ namespace PQShell.Modern.RemoteBridge.TriageTests
         public Task<PortfolioCliResult> RankProjectsAsync(IReadOnlyList<string> orderedRepoKeys, CancellationToken ct = default) => Task.FromResult(new PortfolioCliResult { ExitCode = 0 });
         public Task<PortfolioCliResult> RunTicketNowAsync(string target, CancellationToken ct = default) => Task.FromResult(new PortfolioCliResult { ExitCode = 0 });
         public Task<PortfolioCliResult> SyncQueueAsync(CancellationToken ct = default) => Task.FromResult(new PortfolioCliResult { ExitCode = 0 });
-        public Task<PortfolioCliResult> DraftSpecAsync(DraftSpecRequest request, CancellationToken ct = default) => Task.FromResult(new PortfolioCliResult { ExitCode = 0 });
+        public Task<PortfolioCliResult> DraftSpecAsync(DraftSpecRequest request, CancellationToken ct = default)
+        {
+            LastDraftProject = request.ProjectKey;
+            LastDraftText = request.TextContent;
+            return Task.FromResult(new PortfolioCliResult { ExitCode = 0, Output = "drafted " + request.ProjectKey + ":SANDBOX-0099" });
+        }
+        public string LastDraftProject { get; private set; } = "";
+        public string LastDraftText { get; private set; } = "";
         public Task<PortfolioCliResult> UpdateTicketStatusAsync(string repoKey, string ticketId, string newStatus, string? statusNote = null, string? expectedStatus = null, CancellationToken ct = default) => Task.FromResult(new PortfolioCliResult { ExitCode = 0 });
         public Task<PortfolioCliResult> RunPqCommandAsync(IReadOnlyList<string> arguments, CancellationToken ct = default) => Task.FromResult(new PortfolioCliResult { ExitCode = 0 });
         public string? FindTicketSpecPath(string repoKey, string ticketId) => SpecPaths.TryGetValue(repoKey + ":" + ticketId, out string? p) ? p : null;
@@ -506,6 +513,12 @@ Blocker: ALPHA-101
         $dispOpts.TriageAndReader = $triageSvc
         $dispOpts.PortfolioRoot = $pfRoot
         $dispOpts.Clock = $clk
+        $portfolioMutatedCount = [ref]0
+        $dispOpts.OnPortfolioMutatedAsync = [Func[Threading.CancellationToken, Threading.Tasks.Task]]{
+            param($ct)
+            $portfolioMutatedCount.Value++
+            return [Threading.Tasks.Task]::CompletedTask
+        }
         $disp = [PQShell.Modern.RemoteBridge.RemoteCommandDispatcher]::new($store, $ring, $audit, $cq, $stubData, $null, $null, $null, $dispOpts)
 
         # ---- Case 2: triage list ----
@@ -688,10 +701,21 @@ Blocker: ALPHA-101
         $shellSrc = [IO.File]::ReadAllText((Join-Path $modernRoot 'Ui\ModernShellWindow.cs'))
         $cliSrc = [IO.File]::ReadAllText((Join-Path $modernRoot 'RemoteBridge\LocalAppCommandHandler.cs'))
         $iqModSrc = [IO.File]::ReadAllText((Join-Path $modernRoot 'InboxQuiz\InboxQuizPanelModule.cs'))
+        $dataSvcSrc = [IO.File]::ReadAllText((Join-Path $modernRoot 'Data\FilePortfolioDataService.cs'))
+        $voiceNoProj = $disp.DispatchSignedRemoteAsync((New-SignedReq 'voice task' 'phone-1' @{ text = 'Auto project capture'; packetId = 'pkt-auto-1' } $devKey $fixedNow)).GetAwaiter().GetResult()
+        $voiceNoProjJson = $voiceNoProj.Result.Data | ConvertFrom-Json
+        $voiceAutoOk = (
+            $voiceNoProj.Result.Outcome.ToString() -ceq 'Done' -and
+            $stubData.LastDraftProject -ceq 'alpha' -and
+            $voiceNoProjJson.project -ceq 'alpha' -and
+            $portfolioMutatedCount.Value -ge 8 -and
+            $dataSvcSrc.Contains('psi.Environment["SZA_PORTFOLIO_ROOT"] = PortfolioRoot;')
+        )
         $wiringOk = (
             $resolvedHarness -ceq ([IO.Path]::GetFullPath($harnessPath)) -and
             $null -ne $defaultSvc -and
             $mutCounter.Count -ge 7 -and
+            $voiceAutoOk -and
             $regSrc.Contains('RemoteTriageAndReaderService.CreateDefault') -and $regSrc.Contains('TriageAndReader = triageAndReader') -and $regSrc.Contains('MutationApplied') -and $regSrc.Contains('RefreshAsync') -and
             $shellSrc.Contains('RemoteTriageAndReaderService.CreateDefault') -and $shellSrc.Contains('TriageAndReader = triageAndReader') -and $shellSrc.Contains('MutationApplied') -and $shellSrc.Contains('RefreshAsync') -and
             $cliSrc.Contains('RemoteTriageAndReaderService.CreateDefault') -and $cliSrc.Contains('TriageAndReader =') -and

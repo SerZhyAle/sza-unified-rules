@@ -2777,6 +2777,20 @@ function Get-SzaFileDoText {
     return Read-SzaFileDoTextFull @PSBoundParameters -Prior $prior
 }
 
+function Read-SzaFileDoNativeText {
+    param(
+        [Parameter(Mandatory)][string]$FullPath,
+        [bool]$StrictUtf8 = $false
+    )
+    $fs = [IO.FileStream]::new($FullPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $sr = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false, $StrictUtf8), $true)
+        try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    } finally {
+        $fs.Dispose()
+    }
+}
+
 function Read-SzaFileDoTextFull {
     # Get-SzaFileDoText in full. -Prior is the fast path's run when its answer was not a clean success.
     [CmdletBinding()]
@@ -2820,7 +2834,7 @@ function Read-SzaFileDoTextFull {
             }
             $res = $null
             if ($null -eq $prior -and -not $useKeepEol -and -not $useEncoding -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpReadText')) {
-                $res = Invoke-SzaFileDoMcpReadText -FullPath $full -MaxBytes $limit -AllowExitCodes @(0, 10, 11)
+                $res = Invoke-SzaFileDoMcpReadText -FullPath $full -MaxBytes $limit -AllowExitCodes @(0, 2, 10, 11)
             }
             $usedMcp = ($null -ne $res)
             if (-not $usedMcp) {
@@ -2840,14 +2854,22 @@ function Read-SzaFileDoTextFull {
                     [void]$argsList.Add('--max-bytes')
                     [void]$argsList.Add([string]$limit)
                 }
-                $res = Invoke-SzaFileDoJson -Operation 'read-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 10, 11) -NoStat -Prior $prior
+                $res = Invoke-SzaFileDoJson -Operation 'read-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 2, 10, 11) -NoStat -Prior $prior
             }
             $exitCode = $res.ExitCode
             if ($res.ExitCode -eq 11) {
                 if ($usedMcp) { $reason = 'mcp' }
                 throw [IO.FileNotFoundException]::new("File not found: '$Path'", $full)
             }
-            $jsonReason = if ($res.ExitCode -eq 10 -and $res.Json -and $res.Json.PSObject.Properties['reason']) { [string]$res.Json.reason } else { '' }
+            $jsonReason = if ($res.ExitCode -in @(2, 10) -and $res.Json -and $res.Json.PSObject.Properties['reason']) { [string]$res.Json.reason } else { '' }
+            if ($res.ExitCode -eq 2 -and $jsonReason -eq 'file-in-use' -and -not (Test-SzaFileDoCliOption -Operation 'move' -Option '--exact')) {
+                $way = 'fallback'
+                $reason = 'file-in-use-old-build'
+                $exitCode = 0
+                $rawOld = Read-SzaFileDoNativeText -FullPath $full -StrictUtf8 ([bool]$StrictUtf8)
+                if ($NormalizeEol -and -not $PreserveEol) { return $rawOld.Replace("`r`n", "`n").Replace("`r", "`n") }
+                return $rawOld
+            }
             if ($res.ExitCode -eq 10 -and $jsonReason -eq 'encoding-refused') {
                 $msg = if ($res.Json.PSObject.Properties['message'] -and $res.Json.message) { [string]$res.Json.message } else { 'encoding-refused' }
                 throw [Text.DecoderFallbackException]::new("filedo read-text encoding-refused for '$Path': $msg")
@@ -2872,7 +2894,7 @@ function Read-SzaFileDoTextFull {
                     $way = 'fallback'
                     $reason = if ($hasBroken) { 'utf8-broken' } else { 'encoding-fallback' }
                     $exitCode = 0
-                    return [IO.File]::ReadAllText($full, [Text.UTF8Encoding]::new($false, [bool]$StrictUtf8))
+                    return Read-SzaFileDoNativeText -FullPath $full -StrictUtf8 ([bool]$StrictUtf8)
                 }
                 $rebuilt = ConvertFrom-SzaFileDoReadTextData -Data $data
                 if ($rebuilt.Exact) {
@@ -2882,7 +2904,7 @@ function Read-SzaFileDoTextFull {
                 $way = 'fallback'
                 $reason = $rebuilt.Reason
                 $exitCode = 0
-                return [IO.File]::ReadAllText($full, [Text.UTF8Encoding]::new($false, [bool]$StrictUtf8))
+                return Read-SzaFileDoNativeText -FullPath $full -StrictUtf8 ([bool]$StrictUtf8)
             } else {
                 $data = $res.Json.data
                 if ($StrictUtf8 -and -not $useEncoding) {
@@ -2892,7 +2914,7 @@ function Read-SzaFileDoTextFull {
                         $way = 'fallback'
                         $reason = if ($hasBroken) { 'utf8-broken' } else { 'encoding-fallback' }
                         $exitCode = 0
-                        $rawStrict = [IO.File]::ReadAllText($full, [Text.UTF8Encoding]::new($false, $true))
+                        $rawStrict = Read-SzaFileDoNativeText -FullPath $full -StrictUtf8 $true
                         if ($NormalizeEol) { return $rawStrict.Replace("`r`n", "`n").Replace("`r", "`n") }
                         return $rawStrict
                     }
@@ -2906,13 +2928,7 @@ function Read-SzaFileDoTextFull {
             }
         }
         if (-not $binaryFallback) { $reason = Get-SzaFileDoFallbackReason 'op-missing' }
-        if ($StrictUtf8) {
-            $rawBytes = [IO.File]::ReadAllBytes($full)
-            $off = if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF) { 3 } else { 0 }
-            $raw = [Text.UTF8Encoding]::new($false, $true).GetString($rawBytes, $off, $rawBytes.Length - $off)
-        } else {
-            $raw = [IO.File]::ReadAllText($full, [Text.Encoding]::UTF8)
-        }
+        $raw = Read-SzaFileDoNativeText -FullPath $full -StrictUtf8 ([bool]$StrictUtf8)
         $exitCode = 0
         if ($NormalizeEol -and -not $PreserveEol) {
             return $raw.Replace("`r`n", "`n").Replace("`r", "`n")
@@ -3901,6 +3917,139 @@ function Read-SzaFileDoTailText {
     if ($null -eq $data -or $data.hasBroken -or $data.truncated) { return $null }
     if ($data.encoding.name -and $data.encoding.name -notin @('utf-8', 'ascii')) { return $null }
     return [string]$data.text
+}
+
+function Read-SzaFileDoLastBytesText {
+    <#
+    .SYNOPSIS
+        Reads UTF-8 text of at most the last -MaxBytes bytes of -Path via `filedo read-text --offset -N --only text`,
+        falling back to a delete-shared [IO.FileStream] seek/read when FileDO is absent, older, or cannot decode cleanly.
+        Returns [pscustomobject]@{ Text = [string]; StartOffset = [long] }.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][ValidateRange(1, [int]::MaxValue)][int]$MaxBytes
+    )
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $way = 'fallback'
+    $exitCode = 0
+    $reason = ''
+    try {
+        $full = ConvertTo-SzaFileDoFullPath $Path
+        if ((Test-SzaFileDoCliOption -Operation 'read-text' -Option '--offset') -and
+            (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--only')) {
+            $cap = [long]$MaxBytes + 4096
+            $res = Invoke-SzaFileDoJson -Operation 'read-text' -Step 'read-text-tail-bytes' -AllowExitCodes @(0, 2, 10, 11) -NoStat `
+                -Arguments @('read-text', $full, '--offset', "-$MaxBytes", '--only', 'text', '--max-bytes', "$cap")
+            $exitCode = $res.ExitCode
+            if ($res.Available -and $res.ExitCode -eq 11) {
+                $way = 'filedo'
+                throw [IO.FileNotFoundException]::new("File not found: '$Path'", $full)
+            }
+            if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0 -and $res.Json -and $res.Json.data) {
+                $data = $res.Json.data
+                $encName = if ($data.PSObject.Properties['encoding'] -and $null -ne $data.encoding -and $data.encoding.PSObject.Properties['name']) { ([string]$data.encoding.name).ToLowerInvariant() } else { '' }
+                $hasBroken = [bool]($data.PSObject.Properties['hasBroken'] -and $data.hasBroken)
+                $truncated = [bool]($data.PSObject.Properties['truncated'] -and $data.truncated)
+                if (-not $hasBroken -and -not $truncated -and (-not $encName -or $encName -in @('utf-8', 'ascii'))) {
+                    $way = 'filedo'
+                    $startOffset = if ($data.PSObject.Properties['offset']) { [long]$data.offset } else { [long]0 }
+                    return [pscustomobject]@{ Text = [string]$data.text; StartOffset = $startOffset }
+                }
+                $reason = if ($hasBroken) { 'utf8-broken' } elseif ($truncated) { 'truncated' } else { 'encoding-fallback' }
+            } elseif ($res.Available) {
+                $reason = if ($res.Json -and $res.Json.PSObject.Properties['reason'] -and $res.Json.reason) { [string]$res.Json.reason } else { "exit-$($res.ExitCode)" }
+            } else {
+                $reason = Get-SzaFileDoFallbackReason 'op-missing'
+            }
+        } else {
+            $reason = Get-SzaFileDoFallbackReason 'option-missing'
+        }
+        $fs = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {
+            $start = [Math]::Max([long]0, $fs.Length - $MaxBytes)
+            $take = [int]($fs.Length - $start)
+            $null = $fs.Seek($start, [IO.SeekOrigin]::Begin)
+            $buf = [byte[]]::new($take)
+            $n = 0
+            while ($n -lt $take) {
+                $r = $fs.Read($buf, $n, $take - $n)
+                if ($r -le 0) { break }
+                $n += $r
+            }
+            $text = [Text.Encoding]::UTF8.GetString($buf, 0, $n)
+            if ($start -eq 0 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+            $exitCode = 0
+            return [pscustomobject]@{ Text = $text; StartOffset = $start }
+        } finally {
+            $fs.Dispose()
+        }
+    } catch {
+        if ($exitCode -eq 0) { $exitCode = 1 }
+        if ($way -eq 'fallback' -and -not $reason) { $reason = 'error' }
+        throw
+    } finally {
+        $sw.Stop()
+        Write-SzaFileDoStatRecord -Step 'read-text-tail-bytes' -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation 'read-text'
+    }
+}
+
+function Get-SzaFileDoUrlStatus {
+    <#
+    .SYNOPSIS
+        Checks an HTTP(S) URL status code via `filedo fetch check`, falling back to Invoke-WebRequest HEAD->GET
+        when FileDO is absent, disabled, or lacks `fetch check`. Returns 0 on network, TLS, or timeout failure.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [int]$TimeoutSec = 20,
+        [int]$MaxRedirects = 10
+    )
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $way = 'fallback'
+    $exitCode = 0
+    $reason = ''
+    try {
+        if (Test-SzaFileDoCliOperation 'fetch check') {
+            $res = Invoke-SzaFileDoJson -Operation 'fetch check' -Step 'fetch-check' -AllowExitCodes @(0, 1, 2, 15) -NoStat `
+                -Arguments @('fetch', 'check', $Url, '--timeout', "${TimeoutSec}s", '--max-redirects', "$MaxRedirects")
+            if ($res.Available) {
+                $way = 'filedo'
+                $exitCode = $res.ExitCode
+                if ($res.ExitCode -eq 0 -and $res.Json -and $res.Json.data -and $res.Json.data.PSObject.Properties['statusCode']) {
+                    return [int]$res.Json.data.statusCode
+                }
+                if ($res.ExitCode -in @(1, 2, 15)) {
+                    if ($res.Json -and $res.Json.PSObject.Properties['reason'] -and $res.Json.reason) { $reason = [string]$res.Json.reason }
+                    return 0
+                }
+                $way = 'fallback'
+                $reason = if ($res.Json -and $res.Json.PSObject.Properties['reason'] -and $res.Json.reason) { [string]$res.Json.reason } else { "exit-$($res.ExitCode)" }
+            } else {
+                $reason = Get-SzaFileDoFallbackReason 'op-missing'
+            }
+        } else {
+            $reason = Get-SzaFileDoFallbackReason 'op-missing'
+        }
+        $exitCode = 0
+        foreach ($method in 'Head', 'Get') {
+            try {
+                $response = Invoke-WebRequest -Uri $Url -Method $method -MaximumRedirection $MaxRedirects -TimeoutSec $TimeoutSec `
+                    -SkipHttpErrorCheck -ErrorAction Stop
+                $code = [int]$response.StatusCode
+                if ($method -eq 'Head' -and $code -in 403, 405, 501) { continue }
+                return $code
+            } catch {
+                return 0
+            }
+        }
+        return 0
+    } finally {
+        $sw.Stop()
+        Write-SzaFileDoStatRecord -Step 'fetch-check' -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation 'fetch check'
+    }
 }
 
 function Read-SzaFileDoBytes {

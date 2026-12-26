@@ -88,6 +88,9 @@ $script:PqRepoDefaults = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\.
     . $ProfileScript
     $script:SzaProfileDefaults
 }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 
 $script:PqRepoPathMap = [ordered]@{
     Ledger      = 'journal'
@@ -241,15 +244,9 @@ function Get-PqRepoPaths {
 
 function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$OnlyId) {
     if (-not [IO.File]::Exists($Path)) { return } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
-    $bytes = $null
+    $text = $null
     try {
-        $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-        try {
-            $ms = [IO.MemoryStream]::new()
-            $fs.CopyTo($ms)
-            $bytes = $ms.ToArray()
-        }
-        finally { $fs.Dispose() }
+        $text = Get-SzaFileDoText -Path $Path -PreserveEol
     }
     catch {
         $Snap.complete = $false
@@ -257,7 +254,6 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
         return
     }
     if ($IsArchive) { $Snap.archiveRead = $true } else { $Snap.ledgerRead = $true }
-    $text = [Text.UTF8Encoding]::new($false).GetString($bytes)
     if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
     $needle = '"' + $OnlyId + '"'
     $canFilter = $OnlyId -cmatch '^[A-Za-z0-9_-]+$'
@@ -588,9 +584,7 @@ function Get-PqRobotFiled {
         if (-not [IO.File]::Exists($path)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $text = $null
         try {
-            $fs = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-            # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
-            try { $text = [IO.StreamReader]::new($fs, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $fs.Dispose() }
+            $text = Get-SzaFileDoText -Path $path -PreserveEol
         }
         catch { $result.ok = $false; return $result }
         foreach ($raw in $text.Split("`n")) {

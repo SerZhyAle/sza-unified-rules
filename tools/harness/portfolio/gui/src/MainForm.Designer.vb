@@ -70,6 +70,8 @@ Partial Class MainForm
     Friend splitRightMonitor As SplitContainer
     Friend pnlWorkersHeader As Panel
     Friend lblWorkers As Label
+    Friend btnStopWorker As Button
+    Friend pnlWorkersHeaderGap As Panel
     Friend btnPopoutWorkers As Button
     Friend dgvWorkers As DataGridView
     Friend pnlPassesHeader As Panel
@@ -171,6 +173,8 @@ Partial Class MainForm
         Me.splitRightMonitor = New SplitContainer()
         Me.pnlWorkersHeader = New Panel()
         Me.lblWorkers = New Label()
+        Me.btnStopWorker = New Button()
+        Me.pnlWorkersHeaderGap = New Panel()
         Me.btnPopoutWorkers = New Button()
         Me.dgvWorkers = New DataGridView()
         Me.pnlPassesHeader = New Panel()
@@ -711,6 +715,22 @@ Partial Class MainForm
         Me.lblWorkers.Dock = DockStyle.Fill
         Me.lblWorkers.TextAlign = ContentAlignment.MiddleLeft
         Me.tipMain.SetToolTip(Me.lblWorkers, "Live robot workers currently running passes (source: run/worker-*.json)")
+        Me.btnStopWorker.Name = "btnStopWorker"
+        Me.btnStopWorker.Text = "⏹ Stop after ticket"
+        Me.btnStopWorker.UseMnemonic = False
+        Me.btnStopWorker.Dock = DockStyle.Right
+        Me.btnStopWorker.AutoSize = True
+        Me.btnStopWorker.AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Me.btnStopWorker.MinimumSize = New Size(138, 24)
+        Me.btnStopWorker.Padding = New Padding(6, 0, 6, 0)
+        Me.btnStopWorker.Enabled = False
+        Me.btnStopWorker.AccessibleName = "Stop selected worker after current ticket"
+        Me.btnStopWorker.AccessibleRole = AccessibleRole.PushButton
+        Me.tipMain.SetToolTip(Me.btnStopWorker, "Select an active worker row to let it finish its current ticket and exit without taking another one ('pq stop -Worker <slot> -Level drain')")
+        Me.pnlWorkersHeaderGap.Name = "pnlWorkersHeaderGap"
+        Me.pnlWorkersHeaderGap.Dock = DockStyle.Right
+        Me.pnlWorkersHeaderGap.Width = 6
+        Me.pnlWorkersHeaderGap.BackColor = Color.Transparent
         Me.btnPopoutWorkers.Name = "btnPopoutWorkers"
         Me.btnPopoutWorkers.Text = "↗ New window"
         Me.btnPopoutWorkers.Dock = DockStyle.Right
@@ -722,6 +742,8 @@ Partial Class MainForm
         Me.btnPopoutWorkers.AccessibleRole = AccessibleRole.PushButton
         Me.tipMain.SetToolTip(Me.btnPopoutWorkers, "Opens Active Workers in a separate resizable window with live updates")
         Me.pnlWorkersHeader.Controls.Add(Me.lblWorkers)
+        Me.pnlWorkersHeader.Controls.Add(Me.btnStopWorker)
+        Me.pnlWorkersHeader.Controls.Add(Me.pnlWorkersHeaderGap)
         Me.pnlWorkersHeader.Controls.Add(Me.btnPopoutWorkers)
 
         Me.dgvWorkers.Name = "dgvWorkers"

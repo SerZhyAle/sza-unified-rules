@@ -127,6 +127,8 @@ namespace PQShell.Modern.RemoteBridge
         public TimeSpan? ConsentTimeoutOverride { get; set; }
         /// <summary>CANONR-1073: build.* stream and delivered debug APK registry; null leaves build run unchanged and refuses build artifact.</summary>
         public RemoteBuildProgressTracker? BuildTracker { get; set; }
+        /// <summary>Optional callback invoked after a mutating command succeeds so connected stream subscribers receive fresh deltas.</summary>
+        public Func<CancellationToken, Task>? OnPortfolioMutatedAsync { get; set; }
     }
 
     public sealed class RemoteDispatchOutcome
@@ -173,6 +175,10 @@ namespace PQShell.Modern.RemoteBridge
             StringComparer.OrdinalIgnoreCase);
 
         private static readonly Regex AudioSha256Pattern = new Regex("^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant);
+        private static readonly Regex SafePoolTokenPattern = new Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", RegexOptions.CultureInvariant);
+        private static readonly Regex CurrentReleaseMarkerPattern = new Regex(@"current-next-release\s*:\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex ReleaseQueueRowIdPattern = new Regex(@"^(?<id>[A-Za-z][A-Za-z0-9-]*\d+)(?:_[^\s#]*)?\b", RegexOptions.CultureInvariant);
+        private static readonly Regex ComplexityGradePattern = new Regex(@"^\s*(\d{1,3})\b", RegexOptions.CultureInvariant);
         private static readonly Regex LanguageTagPattern = new Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", RegexOptions.CultureInvariant);
         private static readonly Regex DraftedTicketPattern = new Regex(@"(?m)^\s*drafted\s+(?<proj>[a-zA-Z0-9][a-zA-Z0-9_-]*):(?<id>[A-Za-z][A-Za-z0-9-]*\d+)\b", RegexOptions.CultureInvariant);
         private static readonly Regex FallbackTicketIdPattern = new Regex(@"\b(?:(?<proj>[a-z][a-z0-9_-]*):)?(?<id>[A-Z]{2,8}-\d{4})\b", RegexOptions.CultureInvariant);
@@ -489,40 +495,48 @@ namespace PQShell.Modern.RemoteBridge
                     case "ticket release":
                         return await ExecuteTicketHoldAsync(reqId, args, false, ct).ConfigureAwait(false);
                     case "queue pause":
-                        return await ExecuteQueuePauseResumeAsync(reqId, true, ct).ConfigureAwait(false);
+                        return await ExecuteQueuePauseResumeAsync(reqId, true, args, ct).ConfigureAwait(false);
                     case "queue resume":
-                        return await ExecuteQueuePauseResumeAsync(reqId, false, ct).ConfigureAwait(false);
+                        return await ExecuteQueuePauseResumeAsync(reqId, false, args, ct).ConfigureAwait(false);
                     case "queue stop": return await ExecuteQueueStopAsync(reqId, args, ct).ConfigureAwait(false);
                     case "voice task":
                         return await ExecuteVoiceTaskAsync(reqId, args, ct).ConfigureAwait(false);
                     case "approval decide":
                         if (options.TriageAndReader != null)
                         {
-                            return await options.TriageAndReader.DecideApprovalAsync(reqId, args, ct).ConfigureAwait(false);
+                            RemoteCommandResult triageRes = await options.TriageAndReader.DecideApprovalAsync(reqId, args, ct).ConfigureAwait(false);
+                            if (triageRes.Outcome == RemoteOutcome.Done) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+                            return triageRes;
                         }
                         return FromHook(reqId, await hooks.DecideApprovalAsync(GetArg(args, "approval"), GetArg(args, "decision").ToLowerInvariant(), ct).ConfigureAwait(false));
                     case "quiz answer":
                         if (options.TriageAndReader != null)
                         {
-                            return await options.TriageAndReader.AnswerQuizAsync(reqId, args, ct).ConfigureAwait(false);
+                            RemoteCommandResult triageRes = await options.TriageAndReader.AnswerQuizAsync(reqId, args, ct).ConfigureAwait(false);
+                            if (triageRes.Outcome == RemoteOutcome.Done) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+                            return triageRes;
                         }
                         return FromHook(reqId, await hooks.AnswerQuizAsync(GetArg(args, "question"), GetArg(args, "answer"), ct).ConfigureAwait(false));
                     case "owner-action decide":
                         if (options.TriageAndReader != null)
                         {
-                            return await options.TriageAndReader.DecideOwnerActionAsync(reqId, args, ct).ConfigureAwait(false);
+                            RemoteCommandResult triageRes = await options.TriageAndReader.DecideOwnerActionAsync(reqId, args, ct).ConfigureAwait(false);
+                            if (triageRes.Outcome == RemoteOutcome.Done) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+                            return triageRes;
                         }
                         return FromHook(reqId, await hooks.DecideOwnerActionAsync(GetArg(args, "target"), GetArg(args, "decision").ToLowerInvariant(), args, ct).ConfigureAwait(false));
                     case "device-test decide":
                         if (options.TriageAndReader != null)
                         {
-                            return await options.TriageAndReader.DecideDeviceTestAsync(reqId, args, ct).ConfigureAwait(false);
+                            RemoteCommandResult triageRes = await options.TriageAndReader.DecideDeviceTestAsync(reqId, args, ct).ConfigureAwait(false);
+                            if (triageRes.Outcome == RemoteOutcome.Done) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+                            return triageRes;
                         }
                         return FromHook(reqId, await hooks.DecideDeviceTestAsync(GetArg(args, "project"), GetArg(args, "id"), GetArg(args, "decision").ToLowerInvariant(), args, ct).ConfigureAwait(false));
                     case "lab hold":
                         return await ExecuteLabHoldAsync(reqId, args, ct).ConfigureAwait(false);
                     case "worker kill":
-                        return FromHook(reqId, await hooks.ForceKillWorkerAsync(GetArg(args, "worker"), envelope.DoubleConfirmation, ct).ConfigureAwait(false));
+                        return await ExecuteWorkerKillAsync(reqId, args, envelope.DoubleConfirmation, ct).ConfigureAwait(false);
                     case "session launch":
                         return FromHook(reqId, await hooks.LaunchSessionAsync(GetArg(args, "project"), args, ct).ConfigureAwait(false));
                     case "session input":
@@ -657,6 +671,35 @@ namespace PQShell.Modern.RemoteBridge
             int trackedSessions = terminalMirror is TerminalMirrorStreamAdapter adapter
                 ? adapter.GetTrackedSessions().Count
                 : 0;
+            var projectReleases = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+            var projectBlocked = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (PortfolioRepoItem r in snap.Repositories)
+            {
+                int heldCount = snap.Queue.Held.Count(h => string.Equals(h.Repo, r.Key, StringComparison.OrdinalIgnoreCase));
+                int blockedCount = heldCount;
+                int? currentRelease = null;
+                if (!string.IsNullOrWhiteSpace(r.Path) && Directory.Exists(r.Path))
+                {
+                    RepoQueueCatalogMeta meta = ReadRepoQueueCatalogMeta(r.Path);
+                    currentRelease = meta.CurrentRelease;
+                    int waitingCatalog = meta.CatalogById.Values.Count(c =>
+                        c.Status.StartsWith("Block", StringComparison.OrdinalIgnoreCase));
+                    blockedCount = Math.Max(heldCount, waitingCatalog);
+                }
+                projectReleases[r.Key] = currentRelease;
+                projectBlocked[r.Key] = blockedCount;
+            }
+            var projects = snap.Repositories
+                .Select(r => new
+                {
+                    key = r.Key,
+                    name = r.Key,
+                    currentRelease = projectReleases.TryGetValue(r.Key, out int? rel) ? rel : null,
+                    isHeld = r.IsHeld,
+                    runnableCount = r.RunnableRows,
+                    blockedCount = projectBlocked.TryGetValue(r.Key, out int blk) ? blk : 0,
+                })
+                .ToList();
             var payload = new
             {
                 capturedAtUtc = snap.CapturedAtUtc,
@@ -671,6 +714,7 @@ namespace PQShell.Modern.RemoteBridge
                 quietWarningCount = obs != null ? obs.QuietWarningCount : 0,
                 thrashDangerCount = obs != null ? obs.ThrashDangerCount : 0,
                 trackedTerminalSessions = trackedSessions,
+                projects,
                 providerLimits = RemoteProviderLimitProjector.Build(snap.Providers),
             };
             return RemoteCommandResult.Create(reqId, RemoteOutcome.Done, "ok", JsonSerializer.Serialize(payload, RemoteJson.Options));
@@ -684,21 +728,127 @@ namespace PQShell.Modern.RemoteBridge
             }
             string project = GetArg(args, "project");
             PortfolioQueueSnapshot queue = await dataService.GetQueueAsync(ct).ConfigureAwait(false);
-            var rows = queue.Rows
-                .Where(r => string.Equals(r.Repo, project, StringComparison.OrdinalIgnoreCase))
-                .Select(r => new
+            IReadOnlyList<PortfolioRepoItem> repos = await dataService.GetRepositoriesAsync(ct).ConfigureAwait(false);
+            PortfolioRepoItem? repoItem = repos.FirstOrDefault(r => string.Equals(r.Key, project, StringComparison.OrdinalIgnoreCase));
+            string resolvedProject = repoItem != null && !string.IsNullOrWhiteSpace(repoItem.Key) ? repoItem.Key : project;
+            RepoQueueCatalogMeta? meta = (repoItem != null && !string.IsNullOrWhiteSpace(repoItem.Path) && Directory.Exists(repoItem.Path))
+                ? ReadRepoQueueCatalogMeta(repoItem.Path)
+                : null;
+
+            bool repoWildcardHeld = queue.Held.Any(h =>
+                string.Equals(h.Repo, resolvedProject, StringComparison.OrdinalIgnoreCase) && h.Id == null);
+
+            var byId = new Dictionary<string, MergedQueueRowDto>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+
+            void UpsertRow(PortfolioQueueRow r, bool heldFromSection)
+            {
+                if (string.IsNullOrWhiteSpace(r.Id)) return;
+                string id = r.Id!.Trim();
+                bool isHeld = heldFromSection || r.IsHeld || repoWildcardHeld;
+                string pkgLabel = FormatQueuePackageLabel(r.Package);
+                CatalogTicketMeta? cat = null;
+                if (meta != null && meta.CatalogById.TryGetValue(id, out CatalogTicketMeta? foundCat))
+                {
+                    cat = foundCat;
+                }
+                if (meta != null && meta.PackageById.TryGetValue(id, out string? rqPkg) && !string.IsNullOrWhiteSpace(rqPkg))
+                {
+                    pkgLabel = rqPkg!;
+                }
+                else if (string.IsNullOrEmpty(pkgLabel) && cat != null && !string.IsNullOrWhiteSpace(cat.Package))
+                {
+                    pkgLabel = FormatRawPackageString(cat.Package);
+                }
+
+                string status = !string.IsNullOrWhiteSpace(r.Status) ? r.Status : (cat?.Status ?? "");
+                bool isRunnable = !isHeld && r.IsRunnable && !status.StartsWith("Block", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(status, "Implemented", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(status, "Verified", StringComparison.OrdinalIgnoreCase);
+
+                if (byId.TryGetValue(id, out MergedQueueRowDto? existing))
+                {
+                    existing.isHeld = existing.isHeld || isHeld;
+                    existing.isPinned = existing.isPinned || r.IsPinned;
+                    existing.isRunnable = !existing.isHeld && (existing.isRunnable || isRunnable);
+                    if (string.IsNullOrWhiteSpace(existing.status) && !string.IsNullOrWhiteSpace(status)) existing.status = status;
+                    if (string.IsNullOrWhiteSpace(existing.package) && !string.IsNullOrWhiteSpace(pkgLabel)) existing.package = pkgLabel;
+                    return;
+                }
+
+                byId[id] = new MergedQueueRowDto
                 {
                     repo = r.Repo,
-                    id = r.Id,
+                    id = id,
                     target = r.Target,
-                    status = r.Status,
-                    package = r.Package,
-                    isHeld = r.IsHeld,
+                    title = cat?.Title,
+                    status = status,
+                    package = pkgLabel,
+                    isHeld = isHeld,
                     isPinned = r.IsPinned,
-                    isRunnable = r.IsRunnable,
-                })
-                .ToList();
-            var payload = new { project, stamp = queue.Stamp, count = rows.Count, rows };
+                    isRunnable = isRunnable,
+                    complexity = cat?.Complexity,
+                    priority = cat?.Priority ?? 50,
+                    blockerSummary = cat?.BlockerSummary,
+                };
+                order.Add(id);
+            }
+
+            foreach (PortfolioQueueRow r in queue.Rows)
+            {
+                if (string.Equals(r.Repo, resolvedProject, StringComparison.OrdinalIgnoreCase) && r.Id != null)
+                {
+                    UpsertRow(r, heldFromSection: false);
+                }
+            }
+            foreach (PortfolioQueueRow r in queue.Held)
+            {
+                if (string.Equals(r.Repo, resolvedProject, StringComparison.OrdinalIgnoreCase) && r.Id != null)
+                {
+                    UpsertRow(r, heldFromSection: true);
+                }
+            }
+
+            if (meta != null)
+            {
+                foreach (string id in meta.OrderedIds)
+                {
+                    if (byId.ContainsKey(id)) continue;
+                    if (!meta.CatalogById.TryGetValue(id, out CatalogTicketMeta? cat)) continue;
+                    string pkgLabel = meta.PackageById.TryGetValue(id, out string? rqPkg) && !string.IsNullOrWhiteSpace(rqPkg)
+                        ? rqPkg!
+                        : FormatRawPackageString(cat.Package);
+                    bool isWaiting = cat.Status.StartsWith("Block", StringComparison.OrdinalIgnoreCase);
+                    bool isReady = string.Equals(cat.Status, "Implemented", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(cat.Status, "Verified", StringComparison.OrdinalIgnoreCase);
+                    byId[id] = new MergedQueueRowDto
+                    {
+                        repo = resolvedProject,
+                        id = cat.Id,
+                        target = resolvedProject + ":" + cat.Id,
+                        title = cat.Title,
+                        status = cat.Status,
+                        package = pkgLabel,
+                        isHeld = repoWildcardHeld,
+                        isPinned = false,
+                        isRunnable = !repoWildcardHeld && !isWaiting && !isReady,
+                        complexity = cat.Complexity,
+                        priority = cat.Priority,
+                        blockerSummary = cat.BlockerSummary,
+                    };
+                    order.Add(id);
+                }
+            }
+
+            var rows = order.Select(id => byId[id]).ToList();
+            var payload = new
+            {
+                project = resolvedProject,
+                currentRelease = meta?.CurrentRelease,
+                stamp = queue.Stamp,
+                count = rows.Count,
+                rows,
+            };
             return RemoteCommandResult.Create(reqId, RemoteOutcome.Done, "ok", JsonSerializer.Serialize(payload, RemoteJson.Options));
         }
 
@@ -718,7 +868,11 @@ namespace PQShell.Modern.RemoteBridge
                     model = w.Model,
                     phase = w.PhasePill,
                     alertLevel = w.AlertLevel.ToString().ToLowerInvariant(),
+                    alertReason = w.AlertReason,
                     errorCount = w.ErrorCount,
+                    lastHeartbeatUtc = w.LastActivityUtc.HasValue
+                        ? w.LastActivityUtc.Value.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                        : null,
                 }).ToList();
                 return RemoteCommandResult.Create(
                     reqId,
@@ -732,17 +886,26 @@ namespace PQShell.Modern.RemoteBridge
                 return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
             }
             IReadOnlyList<PortfolioWorkerItem> items = await dataService.GetWorkersAsync(ct).ConfigureAwait(false);
-            var fallback = items.Select(w => new
+            var fallback = items.Select(w =>
             {
-                slot = w.Slot,
-                pid = w.Pid,
-                repo = w.Repository,
-                ticketId = w.Ticket,
-                title = w.Title,
-                provider = w.Agent,
-                model = w.Model,
-                alive = w.Alive,
-                elapsed = w.Elapsed,
+                bool quietWarning = w.SeenMinutes.HasValue && w.SeenMinutes.Value >= 3;
+                return new
+                {
+                    slot = w.Slot,
+                    pid = w.Pid,
+                    repo = w.Repository,
+                    ticketId = w.Ticket,
+                    title = w.Title,
+                    provider = w.Agent,
+                    model = w.Model,
+                    alive = w.Alive,
+                    elapsed = w.Elapsed,
+                    startedAtUtc = !string.IsNullOrWhiteSpace(w.Since) ? w.Since : null,
+                    lastHeartbeatUtc = !string.IsNullOrWhiteSpace(w.Seen) ? w.Seen : (!string.IsNullOrWhiteSpace(w.Since) ? w.Since : null),
+                    phase = w.Alive ? "Running" : "Stopped",
+                    alertLevel = quietWarning ? "warning" : "normal",
+                    alertReason = quietWarning ? ("Quiet for " + w.SeenMinutes!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "m") : "",
+                };
             }).ToList();
             return RemoteCommandResult.Create(
                 reqId,
@@ -849,22 +1012,137 @@ namespace PQShell.Modern.RemoteBridge
         {
             if (dataService == null) return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
             PortfolioCliResult cli = await dataService.PinTicketAsync(GetArg(args, "project"), GetArg(args, "id"), true, ct).ConfigureAwait(false);
+            if (cli.Success) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
             return FromCliResult(reqId, cli);
         }
 
         private async Task<RemoteCommandResult> ExecuteTicketHoldAsync(string reqId, Dictionary<string, string> args, bool hold, CancellationToken ct)
         {
+            string scope = GetArg(args, "scope");
+            string target = GetArg(args, "target");
+            if (!hold && (string.Equals(scope, "provider-limit", StringComparison.OrdinalIgnoreCase) ||
+                          target.StartsWith("provider:", StringComparison.OrdinalIgnoreCase)))
+            {
+                return await ExecuteClearProviderLimitAsync(reqId, args, target, ct).ConfigureAwait(false);
+            }
+
             if (dataService == null) return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
-            PortfolioCliResult cli = await dataService.HoldTargetAsync(GetArg(args, "target"), hold, ct).ConfigureAwait(false);
+            PortfolioCliResult cli = await dataService.HoldTargetAsync(target, hold, ct).ConfigureAwait(false);
+            if (cli.Success) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
             return FromCliResult(reqId, cli);
         }
 
-        private async Task<RemoteCommandResult> ExecuteQueuePauseResumeAsync(string reqId, bool pause, CancellationToken ct)
+        private async Task<RemoteCommandResult> ExecuteClearProviderLimitAsync(string reqId, Dictionary<string, string> args, string target, CancellationToken ct)
+        {
+            string provider = GetArg(args, "provider");
+            string pool = GetArg(args, "pool");
+            if (target.StartsWith("provider:", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] parts = target.Split(':');
+                if (parts.Length >= 2 && provider.Length == 0) provider = parts[1].Trim();
+                if (parts.Length >= 3 && pool.Length == 0) pool = parts[2].Trim();
+            }
+            if (provider.Length == 0 && pool.Length == 0)
+            {
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-provider-target");
+            }
+            if (provider.Length > 0 && !SafePoolTokenPattern.IsMatch(provider))
+            {
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-provider");
+            }
+            if (pool.Length > 0 && !SafePoolTokenPattern.IsMatch(pool))
+            {
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-pool");
+            }
+
+            string root = !string.IsNullOrWhiteSpace(options.PortfolioRoot)
+                ? options.PortfolioRoot!
+                : (dataService?.PortfolioRoot ?? "");
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
+            }
+
+            string fullRoot = Path.GetFullPath(root);
+            var candidates = new List<string>();
+            if (pool.Length > 0 && !string.Equals(pool, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add(Path.Combine(fullRoot, "holds", pool + ".json"));
+                candidates.Add(Path.Combine(fullRoot, "runs", "limit-hold." + pool + ".json"));
+            }
+            if (provider.Length > 0)
+            {
+                candidates.Add(Path.Combine(fullRoot, "holds", provider + ".json"));
+                if (string.Equals(provider, "claude", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidates.Add(Path.Combine(fullRoot, "runs", "limit-hold.json"));
+                }
+                else
+                {
+                    candidates.Add(Path.Combine(fullRoot, "runs", "limit-hold." + provider + ".json"));
+                }
+            }
+
+            int removedFiles = 0;
+            foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string fullCandidate = Path.GetFullPath(candidate);
+                if (!fullCandidate.StartsWith(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-provider-target");
+                }
+                if (File.Exists(fullCandidate))
+                {
+                    File.Delete(fullCandidate);
+                    removedFiles++;
+                }
+            }
+
+            await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+            var payload = new
+            {
+                cleared = true,
+                provider,
+                pool,
+                removedFiles,
+            };
+            return RemoteCommandResult.Create(reqId, RemoteOutcome.Done, "ok", JsonSerializer.Serialize(payload, RemoteJson.Options));
+        }
+
+        private async Task<RemoteCommandResult> ExecuteQueuePauseResumeAsync(string reqId, bool pause, Dictionary<string, string> args, CancellationToken ct)
         {
             if (dataService == null) return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
-            PortfolioCliResult cli = pause
-                ? await dataService.PauseAsync(ct).ConfigureAwait(false)
-                : await dataService.ResumeAsync(ct).ConfigureAwait(false);
+            PortfolioCliResult cli;
+            if (pause)
+            {
+                string mode = GetArg(args, "mode");
+                string worker = GetArg(args, "worker");
+                if (string.Equals(mode, "after-pass", StringComparison.OrdinalIgnoreCase) && worker.Length > 0)
+                {
+                    cli = await dataService.StopAsync("pass", "worker", worker, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    cli = await dataService.PauseAsync(ct).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                cli = await dataService.ResumeAsync(ct).ConfigureAwait(false);
+                if (cli.Success)
+                {
+                    PortfolioStopState stopState = await dataService.GetStopStateAsync(ct).ConfigureAwait(false);
+                    if (stopState != null && stopState.GlobalStopPresent)
+                    {
+                        PortfolioCliResult cancelRes = await dataService.CancelStopAsync(ct: ct).ConfigureAwait(false);
+                        if (!cancelRes.Success)
+                        {
+                            cli = cancelRes;
+                        }
+                    }
+                }
+            }
+            if (cli.Success) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
             return FromCliResult(reqId, cli);
         }
 
@@ -878,7 +1156,47 @@ namespace PQShell.Modern.RemoteBridge
                 level.Length > 0 ? level : null,
                 targetKind.Length > 0 ? targetKind.ToLowerInvariant() : null,
                 target.Length > 0 ? target : null, ct).ConfigureAwait(false);
+            if (cli.Success) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
             return FromCliResult(reqId, cli);
+        }
+
+        private async Task<RemoteCommandResult> ExecuteWorkerKillAsync(
+            string reqId,
+            Dictionary<string, string> args,
+            RemoteDoubleConfirmation? doubleConfirmation,
+            CancellationToken ct)
+        {
+            string workerId = GetArg(args, "worker");
+            RemoteHookExecutionResult hookRes = await hooks.ForceKillWorkerAsync(workerId, doubleConfirmation, ct).ConfigureAwait(false);
+            if (!string.Equals(hookRes.Reason, "hook-not-wired", StringComparison.Ordinal))
+            {
+                if (hookRes.Outcome == RemoteOutcome.Done)
+                {
+                    await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+                }
+                return FromHook(reqId, hookRes);
+            }
+            if (dataService != null && !string.IsNullOrWhiteSpace(dataService.PortfolioRoot) && Directory.Exists(dataService.PortfolioRoot))
+            {
+                PortfolioCliResult cli = await dataService.StopAsync("kill", "worker", workerId, ct).ConfigureAwait(false);
+                if (cli.Success) await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
+                return FromCliResult(reqId, cli);
+            }
+            return FromHook(reqId, hookRes);
+        }
+
+        private async Task NotifyPortfolioMutatedAsync(CancellationToken ct)
+        {
+            Func<CancellationToken, Task>? callback = options.OnPortfolioMutatedAsync;
+            if (callback == null) return;
+            try
+            {
+                await callback(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort refresh notification; never mask a completed mutation result.
+            }
         }
 
         private async Task<RemoteCommandResult> ExecuteVoiceTaskAsync(string reqId, Dictionary<string, string> args, CancellationToken ct)
@@ -892,7 +1210,7 @@ namespace PQShell.Modern.RemoteBridge
             if (!string.Equals(hookRes.Reason, "hook-not-wired", StringComparison.Ordinal)) return FromHook(reqId, hookRes);
             if (dataService == null) return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
 
-            string project = parsed.Project.Length > 0 ? parsed.Project : "canon";
+            string project = parsed.Project.Length > 0 ? parsed.Project : ResolveDefaultVoiceProject();
             string slug = BuildVoiceSlug(parsed.Text, parsed.EffectiveSlugPrefix, parsed.AudioFileName);
             string? tempDir = null;
             List<string>? attachments = null;
@@ -915,6 +1233,7 @@ namespace PQShell.Modern.RemoteBridge
                     Attachments = attachments,
                 }, ct).ConfigureAwait(false);
                 if (!cli.Success) return FromCliResult(reqId, cli);
+                await NotifyPortfolioMutatedAsync(ct).ConfigureAwait(false);
                 (string ticketId, string resolvedProject) = ParseDraftedTicketId(cli.Output, project);
                 var payload = new
                 {
@@ -932,6 +1251,46 @@ namespace PQShell.Modern.RemoteBridge
                     try { PqFileEngineBridge.DeleteDirectoryRecursive(tempDir, permanent: true, noUndo: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
             }
+        }
+
+        private string ResolveDefaultVoiceProject()
+        {
+            string root = !string.IsNullOrWhiteSpace(options.PortfolioRoot)
+                ? options.PortfolioRoot!
+                : (dataService?.PortfolioRoot ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(root)) return "canon";
+            string reposJson = Path.Combine(root, "repos.json");
+            if (!File.Exists(reposJson)) return "canon";
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(RemoteFileIo.ReadAllTextShared(reposJson));
+                if (doc.RootElement.ValueKind != JsonValueKind.Object
+                    || !doc.RootElement.TryGetProperty("repos", out JsonElement arr)
+                    || arr.ValueKind != JsonValueKind.Array)
+                {
+                    return "canon";
+                }
+                string firstEnabled = string.Empty;
+                foreach (JsonElement r in arr.EnumerateArray())
+                {
+                    if (r.ValueKind != JsonValueKind.Object) continue;
+                    string key = r.TryGetProperty("key", out JsonElement keyEl) && keyEl.ValueKind == JsonValueKind.String
+                        ? (keyEl.GetString() ?? string.Empty).Trim()
+                        : string.Empty;
+                    if (key.Length == 0) continue;
+                    if (string.Equals(key, "canon", StringComparison.OrdinalIgnoreCase)) return "canon";
+                    bool enabled = true;
+                    if (r.TryGetProperty("enabled", out JsonElement enEl)
+                        && (enEl.ValueKind == JsonValueKind.True || enEl.ValueKind == JsonValueKind.False))
+                    {
+                        enabled = enEl.GetBoolean();
+                    }
+                    if (enabled && firstEnabled.Length == 0) firstEnabled = key;
+                }
+                return firstEnabled.Length > 0 ? firstEnabled : "canon";
+            }
+            catch (IOException) { return "canon"; }
+            catch (JsonException) { return "canon"; }
         }
 
         private async Task<RemoteCommandResult> ExecuteSessionsListAsync(string reqId, Dictionary<string, string> args, CancellationToken ct)
@@ -1637,6 +1996,178 @@ namespace PQShell.Modern.RemoteBridge
                 len = Math.Max(0, len - 16);
             }
             return text.Substring(0, len);
+        }
+
+        private sealed class MergedQueueRowDto
+        {
+            public string repo { get; set; } = "";
+            public string id { get; set; } = "";
+            public string target { get; set; } = "";
+            public string? title { get; set; }
+            public string status { get; set; } = "";
+            public string package { get; set; } = "";
+            public bool isHeld { get; set; }
+            public bool isPinned { get; set; }
+            public bool isRunnable { get; set; }
+            public int? complexity { get; set; }
+            public int priority { get; set; } = 50;
+            public string? blockerSummary { get; set; }
+        }
+
+        private sealed class CatalogTicketMeta
+        {
+            public string Id { get; set; } = "";
+            public string Title { get; set; } = "";
+            public string Status { get; set; } = "";
+            public string Package { get; set; } = "";
+            public int Priority { get; set; } = 50;
+            public int? Complexity { get; set; }
+            public string? BlockerSummary { get; set; }
+        }
+
+        private sealed class RepoQueueCatalogMeta
+        {
+            public int? CurrentRelease { get; set; }
+            public List<string> OrderedIds { get; } = new List<string>();
+            public Dictionary<string, string> PackageById { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, CatalogTicketMeta> CatalogById { get; } = new Dictionary<string, CatalogTicketMeta>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static string FormatQueuePackageLabel(long package)
+        {
+            if (package <= 0) return "";
+            if (package == PortfolioQueueRow.Unscheduled) return "--";
+            return "Package " + package.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static string FormatRawPackageString(string? raw)
+        {
+            string trimmed = (raw ?? "").Trim();
+            if (trimmed.Length == 0 || string.Equals(trimmed, "--", StringComparison.Ordinal)) return trimmed;
+            if (int.TryParse(trimmed, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int num) && num > 0)
+            {
+                return "Package " + num.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return trimmed;
+        }
+
+        private static RepoQueueCatalogMeta ReadRepoQueueCatalogMeta(string repoPath)
+        {
+            var meta = new RepoQueueCatalogMeta();
+            var seenOrdered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string planDir = Path.Combine(repoPath, "PLAN");
+            string rqPath = Path.Combine(planDir, "RELEASE_QUEUE.md");
+            if (File.Exists(rqPath))
+            {
+                try
+                {
+                    string currentPkg = "";
+                    string rqText = RemoteFileIo.ReadAllTextShared(rqPath);
+                    foreach (string rawLine in rqText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+                    {
+                        Match relMatch = CurrentReleaseMarkerPattern.Match(rawLine);
+                        if (relMatch.Success && int.TryParse(relMatch.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int rel))
+                        {
+                            meta.CurrentRelease = rel;
+                            continue;
+                        }
+                        string trimmed = rawLine.Trim();
+                        if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal)) continue;
+                        if (Regex.IsMatch(trimmed, @"^\d+$"))
+                        {
+                            currentPkg = "Package " + trimmed;
+                            continue;
+                        }
+                        if (string.Equals(trimmed, "--", StringComparison.Ordinal))
+                        {
+                            currentPkg = "--";
+                            continue;
+                        }
+                        if (trimmed.StartsWith("ticket", StringComparison.OrdinalIgnoreCase) && trimmed.Contains("status", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        Match idMatch = ReleaseQueueRowIdPattern.Match(trimmed);
+                        if (idMatch.Success)
+                        {
+                            string id = idMatch.Groups["id"].Value;
+                            if (!string.IsNullOrEmpty(currentPkg)) meta.PackageById[id] = currentPkg;
+                            if (seenOrdered.Add(id)) meta.OrderedIds.Add(id);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fail-soft on unreadable RELEASE_QUEUE.md.
+                }
+            }
+
+            string catalogPath = Path.Combine(planDir, "spec-catalog.jsonl");
+            if (File.Exists(catalogPath))
+            {
+                try
+                {
+                    string catText = RemoteFileIo.ReadAllTextShared(catalogPath);
+                    foreach (string rawLine in catText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string line = rawLine.Trim();
+                        if (line.Length == 0) continue;
+                        try
+                        {
+                            using JsonDocument doc = JsonDocument.Parse(line);
+                            JsonElement el = doc.RootElement;
+                            if (el.ValueKind != JsonValueKind.Object) continue;
+                            string id = el.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? (idEl.GetString() ?? "").Trim() : "";
+                            if (id.Length == 0) continue;
+                            string title = el.TryGetProperty("title", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? (tEl.GetString() ?? "").Trim() : "";
+                            string name = el.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? (nEl.GetString() ?? "").Trim() : "";
+                            string status = el.TryGetProperty("status", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? (sEl.GetString() ?? "").Trim() : "";
+                            string pkg = el.TryGetProperty("package", out JsonElement pEl)
+                                ? (pEl.ValueKind == JsonValueKind.String ? (pEl.GetString() ?? "").Trim() : pEl.GetRawText().Trim())
+                                : "";
+                            int priority = el.TryGetProperty("priority", out JsonElement prEl) && prEl.ValueKind == JsonValueKind.Number && prEl.TryGetInt32(out int prVal) ? prVal : 50;
+                            string statusNote = el.TryGetProperty("statusNote", out JsonElement snEl) && snEl.ValueKind == JsonValueKind.String ? (snEl.GetString() ?? "").Trim() : "";
+                            int? complexity = null;
+                            if (el.TryGetProperty("complexity", out JsonElement cxEl))
+                            {
+                                if (cxEl.ValueKind == JsonValueKind.Number && cxEl.TryGetInt32(out int cxInt)) complexity = cxInt;
+                                else if (cxEl.ValueKind == JsonValueKind.String)
+                                {
+                                    Match cxm = ComplexityGradePattern.Match(cxEl.GetString() ?? "");
+                                    if (cxm.Success && int.TryParse(cxm.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int parsedCx))
+                                    {
+                                        complexity = parsedCx;
+                                    }
+                                }
+                            }
+                            string? blockerSummary = (status.StartsWith("Block", StringComparison.OrdinalIgnoreCase) && statusNote.Length > 0)
+                                ? statusNote
+                                : null;
+                            meta.CatalogById[id] = new CatalogTicketMeta
+                            {
+                                Id = id,
+                                Title = title.Length > 0 ? title : (name.Length > 0 ? name : id),
+                                Status = status,
+                                Package = pkg,
+                                Priority = priority,
+                                Complexity = complexity,
+                                BlockerSummary = blockerSummary,
+                            };
+                            if (seenOrdered.Add(id)) meta.OrderedIds.Add(id);
+                        }
+                        catch
+                        {
+                            // Skip malformed JSONL line.
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fail-soft on unreadable spec-catalog.jsonl.
+                }
+            }
+
+            return meta;
         }
     }
 }

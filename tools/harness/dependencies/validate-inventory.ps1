@@ -37,15 +37,15 @@ if (-not $Path -and -not $All) { Write-Host 'validate-inventory: give -Path <fil
 $LibraryRoot = Resolve-DlLibraryRoot $LibraryRoot
 $files = [System.Collections.Generic.List[string]]::new()
 if ($Path) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host "validate-inventory: file not found: $Path"; exit 2 }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { Write-Host "validate-inventory: file not found: $Path"; exit 2 }
     $files.Add((Resolve-Path -LiteralPath $Path).Path)
 }
 if ($All) {
-    if (-not (Test-Path -LiteralPath $LibraryRoot -PathType Container)) { Write-Host "validate-inventory: library not found: $LibraryRoot"; exit 2 }
+    if (-not (Test-SzaFileDoPath -Path $LibraryRoot -PathType Container)) { Write-Host "validate-inventory: library not found: $LibraryRoot"; exit 2 }
     foreach ($sub in 'projects', 'research') {
         $dir = Join-Path $LibraryRoot $sub
-        if (Test-Path -LiteralPath $dir -PathType Container) {
-            foreach ($f in ([IO.Directory]::GetFiles($dir, '*.json') | Sort-Object)) { $files.Add($f) }
+        if (Test-SzaFileDoPath -Path $dir -PathType Container) {
+            foreach ($f in (@(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' | ForEach-Object { $_.FullName }) | Sort-Object)) { $files.Add($f) }
         }
     }
 }

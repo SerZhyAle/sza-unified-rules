@@ -48,6 +48,9 @@ function Get-ManifestUrls([string]$Dir) {
 }
 
 function Get-UrlStatus([string]$Url, [int]$Timeout) {
+    if (Test-Path -LiteralPath 'function:Get-SzaFileDoUrlStatus') {
+        return (Get-SzaFileDoUrlStatus -Url $Url -TimeoutSec $Timeout -MaxRedirects 10)
+    }
     foreach ($method in 'Head', 'Get') {
         try {
             $response = Invoke-WebRequest -Uri $Url -Method $method -MaximumRedirection 10 -TimeoutSec $Timeout `

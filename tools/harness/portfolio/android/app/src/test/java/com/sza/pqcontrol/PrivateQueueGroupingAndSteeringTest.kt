@@ -293,4 +293,55 @@ class PrivateQueueGroupingAndSteeringTest {
         assertEquals(SteeringFeedbackTone.ERROR, errFb.tone)
         assertTrue(errFb.message.contains("queue busy"))
     }
+
+    @Test
+    fun applyQueueListMergesHeldRowsPackageMoveAndCurrentRelease() {
+        val base = PortfolioSnapshot(
+            lastSyncedAtEpochMs = 1_000L,
+            runState = PortfolioRunState.ACTIVE,
+            activeWorkerCount = 0,
+            projects = listOf(ProjectSummary(key = "sandbox", name = "sandbox", runnableCount = 1)),
+        )
+        val initialJson = """
+            {
+              "project": "sandbox",
+              "currentRelease": 3,
+              "count": 3,
+              "rows": [
+                {"repo":"sandbox","id":"SBX-0001","title":"First item","status":"Approved","package":"Package 1","isHeld":true,"isPinned":true,"isRunnable":false},
+                {"repo":"sandbox","id":"SBX-0002","title":"Second item","status":"Draft","package":"Package 1","isHeld":false,"isPinned":false,"isRunnable":true},
+                {"repo":"sandbox","id":"SBX-0003","title":"Waiting item","status":"BlockByOtherTask","package":"Package 1","isHeld":false,"isPinned":false,"isRunnable":false,"blockerSummary":"Blocker: SBX-0001"}
+              ]
+            }
+        """.trimIndent()
+        val snap1 = BridgeDeltaReducer.applyQueueList(base, "sandbox", initialJson, 2_000L)
+        val q1 = snap1.privateQueues.getValue("sandbox")
+        assertEquals(3, q1.currentRelease)
+        assertEquals(listOf("Пакет 1"), q1.packages.map { it.label })
+        assertTrue(q1.packages.single().tickets.first { it.id == "SBX-0001" }.isHeld)
+        assertTrue(q1.packages.single().tickets.first { it.id == "SBX-0001" }.isPinned)
+        assertEquals("Blocker: SBX-0001", q1.waiting.single().blockerSummary)
+        assertEquals(1, snap1.projects.single().runnableCount)
+        assertEquals(1, snap1.projects.single().blockedCount)
+
+        // Move SBX-0002 from Package 1 to Package 2 and release SBX-0001.
+        val movedJson = """
+            {
+              "project": "sandbox",
+              "currentRelease": 3,
+              "count": 3,
+              "rows": [
+                {"repo":"sandbox","id":"SBX-0001","title":"First item","status":"Approved","package":"Package 1","isHeld":false,"isPinned":true,"isRunnable":true},
+                {"repo":"sandbox","id":"SBX-0002","title":"Second item","status":"Draft","package":"Package 2","isHeld":false,"isPinned":false,"isRunnable":true},
+                {"repo":"sandbox","id":"SBX-0003","title":"Waiting item","status":"BlockByOtherTask","package":"Package 1","isHeld":false,"isPinned":false,"isRunnable":false,"blockerSummary":"Blocker: SBX-0001"}
+              ]
+            }
+        """.trimIndent()
+        val snap2 = BridgeDeltaReducer.applyQueueList(snap1, "sandbox", movedJson, 3_000L)
+        val q2 = snap2.privateQueues.getValue("sandbox")
+        assertEquals(listOf("Пакет 1", "Пакет 2"), q2.packages.map { it.label })
+        assertFalse(q2.packages[0].tickets.single().isHeld)
+        assertEquals(listOf("SBX-0002"), q2.packages[1].tickets.map { it.id })
+        assertEquals(2, snap2.projects.single().runnableCount)
+    }
 }

@@ -22,6 +22,7 @@ import com.sza.pqcontrol.triage.ApprovalDecisionKind
 import com.sza.pqcontrol.triage.AtomicFileOfflineDeviceTestQueueStore
 import com.sza.pqcontrol.triage.DeviceTestCard
 import com.sza.pqcontrol.triage.DeviceTestDecisionKind
+import com.sza.pqcontrol.triage.DeviceTestQueueState
 import com.sza.pqcontrol.triage.InlineDictationRequest
 import com.sza.pqcontrol.triage.InlineDictationResult
 import com.sza.pqcontrol.triage.InlineVoiceDictationSeam
@@ -75,6 +76,9 @@ private class IntegrationFakeTriageTransport(
         args: Map<String, String>,
     ): BridgeCommandOutcome {
         calls.add(verb to args)
+        if (!isOnline) {
+            return BridgeCommandOutcome.Offline(OfflineReason.NO_NETWORK, "Offline")
+        }
         return handler(verb, args)
     }
 }
@@ -455,7 +459,8 @@ class TriageVoiceAndShellIntegrationTest {
         transport.stateFlow.value = ConnectionState.Connected(EndpointKind.WAN, "198.51.100.1", 8443, 12_000L)
         advanceUntilIdle()
 
-        assertTrue(dtQueue.items.value.isEmpty())
+        assertTrue(dtQueue.pendingForFlush().isEmpty())
+        assertEquals(DeviceTestQueueState.SENT, dtQueue.items.value.single().state)
         val dtCalls = transport.calls.filter { it.first == "device-test decide" }
         assertEquals(1, dtCalls.size)
         assertEquals(Base64Codec.encode(validPngBytes), dtCalls[0].second["screenshot-base64"])
@@ -516,5 +521,20 @@ class TriageVoiceAndShellIntegrationTest {
         assertTrue(specCtrl.state.value.isFromCache)
         reportCtrl.refreshCurrent()
         assertTrue(reportCtrl.state.value.isCurrentFromCache)
+    }
+
+    @Test
+    fun viewModelWiresOnlineCaptureFlushShareTriageRefreshAndSnapshotSync() {
+        val candidates = listOf(
+            File("src/main/java/com/sza/pqcontrol/ui/PqControlViewModel.kt"),
+            File("app/src/main/java/com/sza/pqcontrol/ui/PqControlViewModel.kt"),
+        )
+        val vmFile = candidates.firstOrNull { it.isFile }
+            ?: error("PqControlViewModel.kt not found from ${File(".").absolutePath}")
+        val src = vmFile.readText(Charsets.UTF_8)
+        assertTrue(src.contains("manager.flushPendingCapturesNow()"))
+        assertTrue(src.contains("formatQueuedCaptureStatus(packetId, fallbackMsg)"))
+        assertTrue(src.contains("deviceTestSignOffController.state.value.allCards.isEmpty()"))
+        assertTrue(src.contains("bridgeManager?.refreshSnapshotNow()"))
     }
 }

@@ -180,6 +180,12 @@ namespace PQShell.Modern.RemoteBridge.Tests
         }
         public Task<PortfolioCliResult> HoldRepositoryAsync(string repoKey, bool hold, CancellationToken ct = default)
         { return Task.FromResult(new PortfolioCliResult { ExitCode = 0, Output = "repo-hold" }); }
+        public Task<PortfolioCliResult> CancelStopAsync(string? targetKind = null, string? target = null, CancellationToken ct = default)
+        {
+            Calls.Add("cancel-stop" + (string.IsNullOrEmpty(targetKind) ? "" : ":" + targetKind + ":" + target));
+            Snapshot.StopState.GlobalStopPresent = false;
+            return Task.FromResult(new PortfolioCliResult { ExitCode = 0, Output = "stop-cancelled" });
+        }
         public Task<PortfolioCliResult> HoldTargetAsync(string target, bool hold, CancellationToken ct = default)
         { Calls.Add((hold ? "hold:" : "release:") + target); return Task.FromResult(new PortfolioCliResult { ExitCode = 0, Output = (hold ? "held " : "released ") + target }); }
         public Task<PortfolioCliResult> PinTicketAsync(string repoKey, string ticketId, bool pin, CancellationToken ct = default)
@@ -3695,6 +3701,96 @@ try {
     $bad31 = @($c31.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
     if ($bad31.Count -gt 0) { "  case31 failed: $($bad31 -join ', ')" }
     Assert-Case 'CANONR-1138: ExternalControlViewModel one-act link, port closed before link, cert SAN rotation & live pair, Cancel rollback, unmarked rows, mode switch, Remove & help copy' ($bad31.Count -eq 0)
+
+    # ---- 32 CANONR-1164: queue list held/catalog merge, provider-limit release, worker after-pass pause, resume clearing STOP, OnPortfolioMutatedAsync ----
+    $r32 = Join-Path $scratch 'case32'
+    $repo32 = Join-Path $r32 'repos\alpha'
+    $plan32 = Join-Path $repo32 'PLAN'
+    $null = [IO.Directory]::CreateDirectory($plan32)
+    $null = [IO.Directory]::CreateDirectory((Join-Path $r32 'holds'))
+    $null = [IO.Directory]::CreateDirectory((Join-Path $r32 'runs'))
+    [IO.File]::WriteAllText((Join-Path $plan32 'RELEASE_QUEUE.md'), "# Release Queue`ncurrent-next-release: 4`n`n1`nALPHA-0001  2026-12-26  Approved`nALPHA-0002  2026-12-26  BlockByOtherTask`n2`nALPHA-0003  2026-12-26  Draft`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $plan32 'spec-catalog.jsonl'), (@(
+        '{"id":"ALPHA-0001","name":"one","title":"First alpha ticket","status":"Approved","priority":10,"package":"1","complexity":"25 - small"}',
+        '{"id":"ALPHA-0002","name":"two","title":"Blocked alpha ticket","status":"BlockByOtherTask","priority":20,"package":"1","statusNote":"Blocker: ALPHA-0001"}',
+        '{"id":"ALPHA-0003","name":"three","title":"Package two ticket","status":"Draft","priority":30,"package":"2"}'
+    ) -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $r32 'holds\codex.json'), '{"until":"2030-01-01T00:00:00Z","resetSource":"log"}', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $r32 'runs\limit-hold.codex.json'), '{"until":"2030-01-01T00:00:00Z"}', [Text.UTF8Encoding]::new($false))
+    $fpdsText32 = [IO.File]::ReadAllText((Join-Path $modernRoot 'Data\FilePortfolioDataService.cs'))
+    $pZai32 = [PQShell.Modern.Data.PortfolioProviderItem]@{ ProviderId = 'zai'; Agent = 'zai'; MaxParallel = 0 }
+    $limItems32 = [PQShell.Modern.RemoteBridge.RemoteProviderLimitProjector]::Build([PQShell.Modern.Data.PortfolioProviderItem[]]@($pZai32))
+    $maxParZeroOff32 = ($fpdsText32.Contains('MaxParallel = maxParallel >= 0 ? maxParallel : 1') -and $limItems32.Count -eq 1 -and $limItems32[0].Status -ceq 'off')
+
+    $store32 = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r32)
+    $store32.Save((New-OnConfig @()))
+    $ring32 = [PQShell.Modern.RemoteBridge.RemoteReplayRingStore]::new($r32)
+    $audit32 = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r32)
+    $cq32 = [PQShell.Modern.RemoteBridge.RemoteConsentQueue]::new()
+    $pair32 = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store32)
+    $fakeData32 = [PQShell.Modern.RemoteBridge.Tests.FakePortfolioDataService]::new()
+    $fakeData32.PortfolioRoot = $r32
+    $repoRec32 = [PQShell.Modern.Data.PortfolioRepoItem]::new()
+    $repoRec32.Key = 'alpha'; $repoRec32.Path = $repo32; $repoRec32.Enabled = $true; $repoRec32.RunnableRows = 2
+    $fakeData32.Snapshot.Repositories = [PQShell.Modern.Data.PortfolioRepoItem[]]@($repoRec32)
+    $heldRow32 = [PQShell.Modern.Data.PortfolioQueueRow]::new()
+    $heldRow32.Repo = 'alpha'; $heldRow32.Id = 'ALPHA-0001'; $heldRow32.Status = 'Approved'; $heldRow32.Package = 1; $heldRow32.IsHeld = $true; $heldRow32.IsPinned = $true
+    $fakeData32.Snapshot.Queue.Held.Add($heldRow32)
+    $fakeData32.Snapshot.StopState.GlobalStopPresent = $true
+    $script:mutatedCount32 = 0
+    $dispOpts32 = [PQShell.Modern.RemoteBridge.RemoteDispatchOptions]::new()
+    $dispOpts32.PortfolioRoot = $r32
+    $dispOpts32.OnPortfolioMutatedAsync = [Func[Threading.CancellationToken, Threading.Tasks.Task]] {
+        param($ct)
+        $script:mutatedCount32++
+        return [Threading.Tasks.Task]::CompletedTask
+    }
+    $disp32 = [PQShell.Modern.RemoteBridge.RemoteCommandDispatcher]::new($store32, $ring32, $audit32, $cq32, $fakeData32, $null, $null, $null, $dispOpts32)
+    $key32 = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    try {
+        $sess32 = $pair32.StartPairingSession('localhost', '127.0.0.1', 47831, ('c' * 64), ('d' * 64))
+        $er32 = [PQShell.Modern.RemoteBridge.RemotePairingEnrollmentRequest]::new()
+        $er32.Token = $sess32.Token; $er32.DeviceId = 'ctl-32'; $er32.DeviceName = 'Phone 32'; $er32.PublicKeySpkiBase64 = [Convert]::ToBase64String($key32.ExportSubjectPublicKeyInfo())
+        $null = $pair32.CompletePairing($er32)
+        $d32 = $store32.Load().Config.FindDevice('ctl-32').Clone()
+        $d32.ReadOnlyGrant = $Level::Always; $d32.EverydayGrant = $Level::Always; $d32.HighRiskGrant = $Level::Always
+        $null = $store32.TryUpdateDevice($Origin::LocalPerson, $d32)
+
+        $qRes32 = $disp32.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'queue list' 'ctl-32' @{ project = 'alpha' }), $key32)), $true).GetAwaiter().GetResult().Result
+        $qJson32 = $qRes32.Data | ConvertFrom-Json
+        $r1_32 = @($qJson32.rows | Where-Object { $_.id -ceq 'ALPHA-0001' }) | Select-Object -First 1
+        $r2_32 = @($qJson32.rows | Where-Object { $_.id -ceq 'ALPHA-0002' }) | Select-Object -First 1
+        $r3_32 = @($qJson32.rows | Where-Object { $_.id -ceq 'ALPHA-0003' }) | Select-Object -First 1
+
+        $dashRes32 = $disp32.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'dashboard summary' 'ctl-32'), $key32)), $true).GetAwaiter().GetResult().Result
+        $dashJson32 = $dashRes32.Data | ConvertFrom-Json
+        $projAlpha32 = @($dashJson32.projects | Where-Object { $_.key -ceq 'alpha' }) | Select-Object -First 1
+
+        $clrRes32 = $disp32.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'ticket release' 'ctl-32' @{ target = 'provider:codex:codex'; scope = 'provider-limit'; provider = 'codex'; pool = 'codex' }), $key32)), $true).GetAwaiter().GetResult().Result
+        $badClrRes32 = $disp32.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'ticket release' 'ctl-32' @{ target = 'provider:../bad:x'; scope = 'provider-limit'; provider = '../bad'; pool = 'x' }), $key32)), $true).GetAwaiter().GetResult().Result
+
+        $pauseWorker32 = $disp32.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'queue pause' 'ctl-32' @{ worker = '1'; mode = 'after-pass' }), $key32)), $true).GetAwaiter().GetResult().Result
+        $resume32 = $disp32.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'queue resume' 'ctl-32'), $key32)), $true).GetAwaiter().GetResult().Result
+
+        $c32 = [ordered]@{
+            queueOk       = ($qRes32.Outcome.ToString() -ceq 'Done' -and [int]$qJson32.currentRelease -eq 4 -and [int]$qJson32.count -eq 3)
+            heldMerged    = ($null -ne $r1_32 -and [bool]$r1_32.isHeld -and [bool]$r1_32.isPinned -and (-not [bool]$r1_32.isRunnable) -and $r1_32.title -ceq 'First alpha ticket' -and [int]$r1_32.complexity -eq 25)
+            waitingMerged = ($null -ne $r2_32 -and $r2_32.status -ceq 'BlockByOtherTask' -and $r2_32.blockerSummary -ceq 'Blocker: ALPHA-0001')
+            pkg2Merged    = ($null -ne $r3_32 -and $r3_32.package -ceq 'Package 2' -and [bool]$r3_32.isRunnable)
+            dashMeta      = ($dashRes32.Outcome.ToString() -ceq 'Done' -and $null -ne $projAlpha32 -and [int]$projAlpha32.currentRelease -eq 4 -and [int]$projAlpha32.blockedCount -ge 1)
+            limitCleared  = ($clrRes32.Outcome.ToString() -ceq 'Done' -and (-not (Test-Path (Join-Path $r32 'holds\codex.json'))) -and (-not (Test-Path (Join-Path $r32 'runs\limit-hold.codex.json'))))
+            limitBadArg   = ($badClrRes32.Outcome.ToString() -ceq 'BadArgument')
+            workerPause   = ($pauseWorker32.Outcome.ToString() -ceq 'Done' -and ($fakeData32.Calls -contains 'stop:pass:worker:1') -and (-not ($fakeData32.Calls -contains 'pause')))
+            resumeStop    = ($resume32.Outcome.ToString() -ceq 'Done' -and ($fakeData32.Calls -contains 'resume') -and ($fakeData32.Calls -contains 'cancel-stop') -and (-not $fakeData32.Snapshot.StopState.GlobalStopPresent))
+            mutatedHook   = ($script:mutatedCount32 -ge 3)
+            maxParZeroOff = $maxParZeroOff32
+        }
+        $bad32 = @($c32.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
+        if ($bad32.Count -gt 0) { "  case32 failed: $($bad32 -join ', ')" }
+        Assert-Case 'CANONR-1164: queue list held/catalog merge, dashboard currentRelease, provider-limit clear, worker after-pass pause, resume clearing STOP & mutation callback' ($bad32.Count -eq 0)
+    } finally {
+        $cq32.Dispose(); $key32.Dispose()
+    }
 }
 finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolio

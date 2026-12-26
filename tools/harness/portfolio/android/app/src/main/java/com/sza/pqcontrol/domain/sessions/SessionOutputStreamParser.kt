@@ -785,7 +785,7 @@ class SessionOutputStreamParser(
         private const val MAX_QUICK_CHIPS = 6
 
         private val TOOL_HEADER_REGEX = Regex(
-            """^(?:\[TOOL]|Tool call:|Tool:|Running tool:|Calling)\s+([A-Za-z0-9_.:/-]+)(?:\s*[:(-]\s*(.*)|\s+(.*))?$""",
+            """^(?:\[TOOL]|Tool call:|Tool:|Running tool:|Calling)\s+([A-Za-z0-9_./-]+(?::[A-Za-z0-9_./-]+)*)(?:\s*[:(-]\s*(.*)|\s+(.*))?$""",
             RegexOption.IGNORE_CASE,
         )
         private val TOOL_SYMBOL_REGEX = Regex(

@@ -786,6 +786,7 @@ def render_page(
     data = json.dumps(page_data(series, days, paths, roles), separators=(",", ":"))
     parts = {
         "DAY": days[-1],
+        "UPDATED": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "TABLE": render_table(latest, latest_days, paths, roles),
         "NOTE": method_note(latest),
         # No project name or path can close the script element.

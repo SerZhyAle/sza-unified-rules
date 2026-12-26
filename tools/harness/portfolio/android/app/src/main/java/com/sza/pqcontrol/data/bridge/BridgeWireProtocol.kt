@@ -159,6 +159,10 @@ data class WireStreamEvent(
 @Serializable
 data class WireStreamFrame(
     val type: String = "",
+    val ok: Boolean? = null,
+    val outcome: String? = null,
+    val endpoint: String? = null,
+    val exitCode: Int? = null,
     val seq: Long? = null,
     val oldestAvailableSeq: Long? = null,
     val latestSeq: Long? = null,

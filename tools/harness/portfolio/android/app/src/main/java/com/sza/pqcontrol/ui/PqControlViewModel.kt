@@ -555,12 +555,21 @@ class PqControlViewModel(
         shareStorageDir = resolvedShareStorageDir,
         deviceDisplayName = deviceDisplayName,
         onNewTaskEnqueued = { packetId, imageCount ->
-            captureMessageFlow.value = if (imageCount > 0) {
+            val fallbackMsg = if (imageCount > 0) {
                 "Общая задача поставлена в офлайн-очередь ($packetId, изображений: $imageCount)."
             } else {
                 "Общая задача поставлена в офлайн-очередь ($packetId)."
             }
-            bridgeManager?.triggerReconnect()
+            captureMessageFlow.value = fallbackMsg
+            val manager = bridgeManager
+            if (manager != null && connectionStateFlow.value is ConnectionState.Connected) {
+                viewModelScope.launch {
+                    manager.flushPendingCapturesNow()
+                    captureMessageFlow.value = formatQueuedCaptureStatus(packetId, fallbackMsg)
+                }
+            } else {
+                manager?.triggerReconnect()
+            }
         },
         onAttachToDeviceTest = { card, noteText, screenshotBytes, screenshotName ->
             deviceTestSignOffController.openSignOffSheet(
@@ -1027,6 +1036,23 @@ class PqControlViewModel(
                         event = event,
                         nowEpochMs = nowMs,
                     )
+                    if (event.eventType.equals("queues.delta", ignoreCase = true) &&
+                        connectionStateFlow.value is ConnectionState.Connected
+                    ) {
+                        val activeProject = selectedProjectFlow.value
+                            ?: snapshotCache.state.value.snapshot?.projects?.firstOrNull()?.key
+                        if (!activeProject.isNullOrBlank() &&
+                            (destinationFlow.value == PqDestination.PROJECTS || isQueueDetailOpenFlow.value)
+                        ) {
+                            refreshProjectQueue(activeProject)
+                        }
+                    }
+                    if (event.eventType.equals("workers.delta", ignoreCase = true)) {
+                        val liveSlots = snapshotCache.state.value.snapshot?.workers?.map { it.slotId }?.toSet().orEmpty()
+                        if (stopAfterPassSlotsFlow.value.any { it !in liveSlots }) {
+                            stopAfterPassSlotsFlow.value = stopAfterPassSlotsFlow.value.intersect(liveSlots)
+                        }
+                    }
                     remoteBuildController.applyStreamEvent(event)
                     val streamAlerts = buildList {
                         addAll(AlertClassifier.classifyStalledWorkersFromStreamEvent(event, nowMs))
@@ -1051,6 +1077,19 @@ class PqControlViewModel(
         skillScriptRunnerController.closeRunner()
         testLabController.close()
         closeAllTriageOverlays()
+        if (connectionStateFlow.value is ConnectionState.Connected) {
+            when (destination) {
+                PqDestination.PROJECTS -> {
+                    val activeProject = selectedProjectFlow.value
+                        ?: snapshotCache.state.value.snapshot?.projects?.firstOrNull()?.key
+                    if (!activeProject.isNullOrBlank()) {
+                        refreshProjectQueue(activeProject)
+                    }
+                }
+                PqDestination.WORKERS, PqDestination.LIMITS -> refreshDashboard()
+                else -> Unit
+            }
+        }
     }
 
     fun selectProject(projectKey: String, openDetail: Boolean = true) {
@@ -1448,11 +1487,34 @@ class PqControlViewModel(
                     project = projectKey,
                 )
             }.onSuccess {
-                captureMessageFlow.value = "Поставлено в офлайн-очередь: $packetId"
-                bridgeManager?.triggerReconnect()
+                val fallbackMsg = "Поставлено в офлайн-очередь: $packetId"
+                val manager = bridgeManager
+                if (manager != null && connectionStateFlow.value is ConnectionState.Connected) {
+                    manager.flushPendingCapturesNow()
+                    captureMessageFlow.value = formatQueuedCaptureStatus(packetId, fallbackMsg)
+                } else {
+                    captureMessageFlow.value = fallbackMsg
+                    manager?.triggerReconnect()
+                }
             }.onFailure { error ->
                 captureMessageFlow.value = error.message ?: "Не удалось поставить задачу в очередь."
             }
+        }
+    }
+
+    private fun formatQueuedCaptureStatus(packetId: String, fallbackMsg: String): String {
+        val item = captureQueue.items.value.firstOrNull { it.packetId == packetId } ?: return fallbackMsg
+        return when (item.deliveryState) {
+            com.sza.pqcontrol.domain.model.CaptureDeliveryState.FILED,
+            com.sza.pqcontrol.domain.model.CaptureDeliveryState.RUNNING,
+            -> if (item.assignedTicketIds.isNotEmpty()) {
+                "Создан тикет ${item.assignedTicketIds.joinToString(", ")}"
+            } else {
+                "Отправлено в PQShell ($packetId)"
+            }
+
+            com.sza.pqcontrol.domain.model.CaptureDeliveryState.SENT -> "Отправлено в PQShell ($packetId)"
+            else -> fallbackMsg
         }
     }
 
@@ -2021,10 +2083,18 @@ class PqControlViewModel(
     }
 
     fun handleIncomingShareIntent(raw: RawShareIntentData): ShareParseResult {
-        return shareIntentFlowController.handleIncomingShare(
+        val result = shareIntentFlowController.handleIncomingShare(
             raw = raw,
             defaultProjectKey = selectedProjectFlow.value,
         )
+        if (connectionStateFlow.value is ConnectionState.Connected &&
+            deviceTestSignOffController.state.value.allCards.isEmpty()
+        ) {
+            viewModelScope.launch {
+                triageDeckController.refresh()
+            }
+        }
+        return result
     }
 
     fun chooseShareNewTask() {
@@ -2100,8 +2170,11 @@ class PqControlViewModel(
     fun submitDeviceTestSignOff() {
         viewModelScope.launch {
             val result = deviceTestSignOffController.submitSignOff()
-            if (result is TriageDecisionResult.Applied && isTriageDeckOpenFlow.value) {
-                triageDeckController.refresh()
+            if (result is TriageDecisionResult.Applied) {
+                if (isTriageDeckOpenFlow.value) {
+                    triageDeckController.refresh()
+                }
+                bridgeManager?.refreshSnapshotNow()
             }
         }
     }
@@ -2167,7 +2240,10 @@ class PqControlViewModel(
 
     fun confirmApproveSpec() {
         viewModelScope.launch {
-            triageDeckController.confirmApprove()
+            val result = triageDeckController.confirmApprove()
+            if (result is TriageDecisionResult.Applied) {
+                bridgeManager?.refreshSnapshotNow()
+            }
         }
     }
 
@@ -2181,7 +2257,10 @@ class PqControlViewModel(
 
     fun submitRequestChanges() {
         viewModelScope.launch {
-            triageDeckController.submitRequestChanges()
+            val result = triageDeckController.submitRequestChanges()
+            if (result is TriageDecisionResult.Applied) {
+                bridgeManager?.refreshSnapshotNow()
+            }
         }
     }
 
@@ -2195,13 +2274,19 @@ class PqControlViewModel(
 
     fun submitRejectSpec() {
         viewModelScope.launch {
-            triageDeckController.submitReject()
+            val result = triageDeckController.submitReject()
+            if (result is TriageDecisionResult.Applied) {
+                bridgeManager?.refreshSnapshotNow()
+            }
         }
     }
 
     fun answerTriageQuestion(group: SharedQuizQuestionGroup, option: QuizOptionCard) {
         viewModelScope.launch {
-            triageDeckController.answerQuestion(group, option)
+            val result = triageDeckController.answerQuestion(group, option)
+            if (result is TriageDecisionResult.Applied) {
+                bridgeManager?.refreshSnapshotNow()
+            }
         }
     }
 
@@ -2215,13 +2300,19 @@ class PqControlViewModel(
 
     fun submitOwnerActionDone() {
         viewModelScope.launch {
-            triageDeckController.submitOwnerActionDone()
+            val result = triageDeckController.submitOwnerActionDone()
+            if (result is TriageDecisionResult.Applied) {
+                bridgeManager?.refreshSnapshotNow()
+            }
         }
     }
 
     fun deferOwnerAction(card: OwnerActionCard) {
         viewModelScope.launch {
-            triageDeckController.deferOwnerAction(card)
+            val result = triageDeckController.deferOwnerAction(card)
+            if (result is TriageDecisionResult.Applied) {
+                bridgeManager?.refreshSnapshotNow()
+            }
         }
     }
 
@@ -2536,6 +2627,9 @@ class PqControlViewModel(
     fun flushVoiceQueueNow() {
         onVoiceQueueFlushRequested()
         viewModelScope.launch {
+            if (connectionStateFlow.value is ConnectionState.Connected) {
+                bridgeManager?.flushPendingCapturesNow()
+            }
             voiceDeliveryReconciler.reconcile(
                 driveInboxRoot = driveInboxRoot,
                 activeWorkers = snapshotCache.state.value.snapshot?.workers.orEmpty(),

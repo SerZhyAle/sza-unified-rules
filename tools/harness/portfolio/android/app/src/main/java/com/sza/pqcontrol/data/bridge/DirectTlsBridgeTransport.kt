@@ -1,9 +1,11 @@
 package com.sza.pqcontrol.data.bridge
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import kotlin.coroutines.coroutineContext
 
 interface BridgeTransport {
     suspend fun pair(
@@ -116,33 +118,42 @@ class DirectTlsBridgeTransport(
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = streamReadTimeoutMs,
         )
-        socket.use { ssl ->
-            val output = ssl.outputStream
-            val input = ssl.inputStream
-            val requestBytes = wireJson.encodeToString(
-                WireRequest.serializer(),
-                WireRequest(
-                    v = 1,
-                    endpoint = BridgeEndpoints.STREAM,
-                    stream = subscribeRequest,
-                ),
-            ).toByteArray(Charsets.UTF_8)
-            BridgeWireFraming.writeFrame(output, requestBytes, WireCompression.NONE)
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
+            runCatching { socket.close() }
+        }
+        try {
+            socket.use { ssl ->
+                val output = ssl.outputStream
+                val input = ssl.inputStream
+                val requestBytes = wireJson.encodeToString(
+                    WireRequest.serializer(),
+                    WireRequest(
+                        v = 1,
+                        endpoint = BridgeEndpoints.STREAM,
+                        stream = subscribeRequest,
+                    ),
+                ).toByteArray(Charsets.UTF_8)
+                BridgeWireFraming.writeFrame(output, requestBytes, WireCompression.NONE)
 
-            while (true) {
-                val frameBytes = BridgeWireFraming.readFrame(input) ?: break
-                val text = String(frameBytes.first, Charsets.UTF_8)
-                val frame = wireJson.decodeFromString(WireStreamFrame.serializer(), text)
-                if (frame.type.equals("ping", ignoreCase = true)) {
-                    val pong = "{\"type\":\"pong\"}".toByteArray(Charsets.UTF_8)
-                    BridgeWireFraming.writeFrame(output, pong, WireCompression.NONE)
-                    continue
-                }
-                onFrame(frame)
-                if (frame.type.equals("disconnected", ignoreCase = true)) {
-                    break
+                while (true) {
+                    val frameBytes = BridgeWireFraming.readFrame(input) ?: break
+                    val text = String(frameBytes.first, Charsets.UTF_8)
+                    val frame = wireJson.decodeFromString(WireStreamFrame.serializer(), text)
+                    if (frame.type.equals("ping", ignoreCase = true)) {
+                        val pong = "{\"type\":\"pong\"}".toByteArray(Charsets.UTF_8)
+                        BridgeWireFraming.writeFrame(output, pong, WireCompression.NONE)
+                        continue
+                    }
+                    onFrame(frame)
+                    if (frame.type.equals("disconnected", ignoreCase = true) ||
+                        (frame.type.isBlank() && !frame.outcome.isNullOrBlank())
+                    ) {
+                        break
+                    }
                 }
             }
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 

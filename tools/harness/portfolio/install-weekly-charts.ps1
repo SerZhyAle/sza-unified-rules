@@ -17,6 +17,9 @@
 .PARAMETER Daily
     Run daily at -At instead of once per week.
 
+.PARAMETER EveryMinutes
+    Run repeatedly every N minutes (5 to 1440) instead of weekly/daily. Overrides -DayOfWeek, -Daily, and -At.
+
 .PARAMETER At
     Local clock time in HH:mm format ('09:30' by default).
 
@@ -48,6 +51,7 @@ param(
     [ValidateSet('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')]
     [string] $DayOfWeek = 'Sunday',
     [switch] $Daily,
+    [int] $EveryMinutes = 0,
     [string] $At = '09:30',
     [string] $Out = '',
     [switch] $Uninstall,
@@ -62,6 +66,10 @@ $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrWhiteSpace($TaskName) -or $At -notmatch '^(?:[01]\d|2[0-3]):[0-5]\d$') {
     [Console]::Error.WriteLine("install-weekly-charts: invalid TaskName or -At '$At' (expected HH:mm)")
+    exit 2
+}
+if ($EveryMinutes -ne 0 -and ($EveryMinutes -lt 5 -or $EveryMinutes -gt 1440)) {
+    [Console]::Error.WriteLine("install-weekly-charts: invalid -EveryMinutes $EveryMinutes (expected 5 to 1440)")
     exit 2
 }
 
@@ -98,7 +106,7 @@ if ($Uninstall) {
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $outArg = if (-not [string]::IsNullOrWhiteSpace($Out)) { " -Out `"$([IO.Path]::GetFullPath($Out))`"" } else { '' }
 $argument = "--headless `"$pwshExe`" -NoProfile -File `"$pqScript`" charts -NoOpen$outArg"
-$when = if ($Daily) { "daily at $At" } else { "weekly on $DayOfWeek at $At" }
+$when = if ($EveryMinutes -gt 0) { "every $EveryMinutes min" } elseif ($Daily) { "daily at $At" } else { "weekly on $DayOfWeek at $At" }
 . (Join-Path $PSScriptRoot 'lib/paths.ps1')
 $workDir = Split-Path -Parent $pqScript
 try { $pqRoot = Get-PqRoot; if (Test-SzaFileDoPath -Path $pqRoot -PathType Container -DotNet) { $workDir = $pqRoot } } catch { Write-Verbose 'no portfolio root, the task starts beside pq.ps1' }
@@ -110,7 +118,13 @@ if ($DryRun) {
 
 try {
     $action = New-ScheduledTaskAction -Execute $conhost -Argument $argument -WorkingDirectory $workDir
-    $trigger = if ($Daily) { New-ScheduledTaskTrigger -Daily -At $At } else { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $DayOfWeek -At $At }
+    $trigger = if ($EveryMinutes -gt 0) {
+        New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
+    } elseif ($Daily) {
+        New-ScheduledTaskTrigger -Daily -At $At
+    } else {
+        New-ScheduledTaskTrigger -Weekly -DaysOfWeek $DayOfWeek -At $At
+    }
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
     $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force -Description `
         "Weekly read-only update of the PQ provider/model/project usage and status-change HTML charts."

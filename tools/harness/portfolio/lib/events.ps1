@@ -1068,7 +1068,7 @@ function Invoke-PqLogArchive {
         catch [Threading.AbandonedMutexException] { $held = $true }
         if (-not $held) { return $done }
         $archive = Get-PqArchiveDir $Root
-        $null = [IO.Directory]::CreateDirectory($archive)
+        New-SzaFileDoDirectory -Path $archive -Permanent
         foreach ($date in @($byDay.Keys)) {
             $zipFile = Join-Path $archive "events-$date.zip"
             $tmp = "$zipFile.$PID.tmp.zip"    # archive add reads the format from the extension
@@ -1156,7 +1156,7 @@ function Invoke-PqUsageFlush {
         $null = & $py $script --portfolio-root $Root --json *>$null
         $code = $LASTEXITCODE
         if ($code -eq 0) {
-            if (-not (Test-SzaFileDoPath -Path $reportsDir -PathType Container -DotNet)) { $null = [IO.Directory]::CreateDirectory($reportsDir) }
+            if (-not (Test-SzaFileDoPath -Path $reportsDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $reportsDir -Permanent }
             Set-SzaFileDoTextAtomic -Path $stampPath -Content $utcDay
             return @{ ran = $true; ok = $true; exitCode = 0; reason = 'flushed' }
         }

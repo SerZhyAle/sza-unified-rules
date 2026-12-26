@@ -26,6 +26,14 @@ namespace PQShell.Modern.Data
         Task<PortfolioCliResult> PauseAsync(CancellationToken ct = default);
         Task<PortfolioCliResult> ResumeAsync(CancellationToken ct = default);
         Task<PortfolioCliResult> StopAsync(string? level = null, string? targetKind = null, string? target = null, CancellationToken ct = default);
+        Task<PortfolioCliResult> CancelStopAsync(string? targetKind = null, string? target = null, CancellationToken ct = default)
+        {
+            return Task.FromResult(new PortfolioCliResult
+            {
+                ExitCode = 2,
+                ErrorOutput = "CancelStopAsync is not implemented by this data service."
+            });
+        }
         Task<PortfolioCliResult> HoldRepositoryAsync(string repoKey, bool hold, CancellationToken ct = default);
         Task<PortfolioCliResult> HoldTargetAsync(string target, bool hold, CancellationToken ct = default);
         Task<PortfolioCliResult> PinTicketAsync(string repoKey, string ticketId, bool pin, CancellationToken ct = default);

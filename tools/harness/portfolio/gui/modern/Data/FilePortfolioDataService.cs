@@ -279,6 +279,34 @@ namespace PQShell.Modern.Data
             return RunPqCommandAsync(args, ct);
         }
 
+        public Task<PortfolioCliResult> CancelStopAsync(string? targetKind = null, string? target = null, CancellationToken ct = default)
+        {
+            var args = new List<string> { "stop", "-Cancel" };
+            if (!string.IsNullOrWhiteSpace(targetKind) && !string.IsNullOrWhiteSpace(target))
+            {
+                string switchName = targetKind.Trim().ToLowerInvariant() switch
+                {
+                    "worker" => "-Worker",
+                    "repo" => "-Repo",
+                    "agent" => "-Agent",
+                    "ticket" => "-Ticket",
+                    _ => string.Empty
+                };
+                if (string.IsNullOrEmpty(switchName))
+                {
+                    return Task.FromResult(new PortfolioCliResult
+                    {
+                        ExitCode = 2,
+                        ErrorOutput = $"Invalid stop target kind: {targetKind}"
+                    });
+                }
+                args.Add(switchName);
+                args.Add(target.Trim());
+            }
+
+            return RunPqCommandAsync(args, ct);
+        }
+
         public Task<PortfolioCliResult> HoldRepositoryAsync(string repoKey, bool hold, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(repoKey))
@@ -1249,6 +1277,10 @@ namespace PQShell.Modern.Data
                 StandardErrorEncoding = new UTF8Encoding(false)
             };
             psi.Environment["NO_COLOR"] = "1";
+            if (!string.IsNullOrWhiteSpace(PortfolioRoot))
+            {
+                psi.Environment["SZA_PORTFOLIO_ROOT"] = PortfolioRoot;
+            }
             if (!string.IsNullOrWhiteSpace(projectRootEnv))
             {
                 psi.Environment["SZA_PROJECT_ROOT"] = projectRootEnv;
@@ -1410,7 +1442,7 @@ namespace PQShell.Modern.Data
                 ProviderId = GetString(agentEl, "providerId"),
                 ProviderLabel = GetString(agentEl, "label"),
                 CostTier = GetString(agentEl, "costTier"),
-                MaxParallel = maxParallel > 0 ? maxParallel : 1,
+                MaxParallel = maxParallel >= 0 ? maxParallel : 1,
                 LimitPollMinutes = poll > 0 ? poll : 30,
                 ReservePercent = reserve,
                 NoOpus = noOpus,

@@ -299,4 +299,55 @@ class VoiceRoutingHintsAndDeliveryTest {
         val sha256 = AtomicJsonFileSupport.sha256Hex(formatted.toByteArray(Charsets.UTF_8))
         assertEquals("d24baab4374df3606f2afe0ec0403f5dec31d0b28ef5080a1c69da5f3f3d9d76", sha256)
     }
+
+    @Test
+    fun inlineAudioBridgeCapStaysUnder64KbWireLimit() = runTest {
+        assertTrue(VoiceBridgeDeliveryMapper.MAX_INLINE_AUDIO_BYTES <= 45 * 1024)
+
+        val queue = AtomicFileOfflineCaptureQueueStore(File(tempFolder.root, "audio_cap_queue.json"))
+        val fitBytes = ByteArray(VoiceBridgeDeliveryMapper.MAX_INLINE_AUDIO_BYTES) { 0x11 }
+        val fitFile = File(tempFolder.root, "fit.m4a").apply { writeBytes(fitBytes) }
+        val fitItem = queue.enqueueRecordedVoice(
+            packetId = "voice-fit",
+            text = "Short note",
+            attachments = listOf(
+                com.sza.pqcontrol.data.queue.QueuePayloadAttachment(
+                    fileName = fitFile.name,
+                    localPath = fitFile.absolutePath,
+                    mimeType = "audio/mp4",
+                    role = InboxFileRole.VOICE,
+                    sizeBytes = fitBytes.size.toLong(),
+                    sha256 = AtomicJsonFileSupport.sha256Hex(fitBytes),
+                ),
+            ),
+            senderDeviceName = "Pixel",
+            createdAtEpochMs = 1_798_000_000_000L,
+            project = "pq-sandbox",
+        )
+        val mappedFit = VoiceBridgeDeliveryMapper.buildArgs(fitItem)
+        assertTrue(mappedFit != null && mappedFit.expectsAttachmentAck)
+        val encodedB64Len = mappedFit!!.args["audioBase64"]!!.length
+        assertTrue("Expected base64 + envelope headroom under 65536 bytes, got $encodedB64Len", encodedB64Len < 62_000)
+
+        val tooBigBytes = ByteArray(VoiceBridgeDeliveryMapper.MAX_INLINE_AUDIO_BYTES + 1) { 0x22 }
+        val tooBigFile = File(tempFolder.root, "too_big.m4a").apply { writeBytes(tooBigBytes) }
+        val tooBigItem = queue.enqueueRecordedVoice(
+            packetId = "voice-big",
+            text = "Long clip",
+            attachments = listOf(
+                com.sza.pqcontrol.data.queue.QueuePayloadAttachment(
+                    fileName = tooBigFile.name,
+                    localPath = tooBigFile.absolutePath,
+                    mimeType = "audio/mp4",
+                    role = InboxFileRole.VOICE,
+                    sizeBytes = tooBigBytes.size.toLong(),
+                    sha256 = AtomicJsonFileSupport.sha256Hex(tooBigBytes),
+                ),
+            ),
+            senderDeviceName = "Pixel",
+            createdAtEpochMs = 1_798_000_001_000L,
+            project = "pq-sandbox",
+        )
+        assertNull(VoiceBridgeDeliveryMapper.buildArgs(tooBigItem))
+    }
 }

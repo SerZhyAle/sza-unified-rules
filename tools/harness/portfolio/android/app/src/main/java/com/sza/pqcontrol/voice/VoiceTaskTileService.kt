@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.voice
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -47,8 +48,7 @@ class VoiceTaskTileService : TileService() {
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(intent)
+                startActivityAndCollapseLegacy(intent)
             }
         }
         if (isLocked) {
@@ -56,6 +56,12 @@ class VoiceTaskTileService : TileService() {
         } else {
             launchAction.run()
         }
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun startActivityAndCollapseLegacy(intent: Intent) {
+        startActivityAndCollapse(intent)
     }
 
     companion object {

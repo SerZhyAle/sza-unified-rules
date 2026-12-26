@@ -206,16 +206,7 @@ function Get-PqRepoPassIntervals([string]$RepoKey) {
     try {
         $runs = Join-Path $root 'runs.jsonl'
         if ([IO.File]::Exists($runs)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
-            $fs = [IO.FileStream]::new($runs, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-            try {
-                $take = [long][Math]::Min($fs.Length, 524288)
-                $null = $fs.Seek(-$take, [IO.SeekOrigin]::End)
-                $buf = [byte[]]::new($take)
-                $n = 0
-                while ($n -lt $take) { $r = $fs.Read($buf, $n, $take - $n); if ($r -le 0) { break }; $n += $r }
-                $text = [Text.Encoding]::UTF8.GetString($buf, 0, $n)
-            }
-            finally { $fs.Dispose() }
+            $text = (Read-SzaFileDoLastBytesText -Path $runs -MaxBytes 524288).Text
             $needle = '"repo":"' + $RepoKey + '"'
             foreach ($line in $text -split "`n") {
                 if (-not $line.Contains($needle)) { continue }

@@ -97,15 +97,16 @@
                                                    changes the project order or reorders the queue file (each syncs
                                                    its own project's rows only, and runs no discovery); -Ticket and
                                                    -Repo together are refused
-    pq stop [-Level drain|pass|halt|kill] [-Kill] [-Worker <n>] [-Repo <key>] [-Agent <name>] [-Ticket <key:id>]
+    pq stop [-Level drain|pass|halt|kill] [-Kill] [-Cancel] [-Worker <n>] [-Repo <key>] [-Agent <name>] [-Ticket <key:id>]
                                                    stop; the level is pass by default (the passes in flight end, then
                                                    the worker stops), drain lets a pass-in-flight ticket go on while it
                                                    moves, halt and kill end the pass at once (every agent record says
                                                    halt none, so halt is a kill that is recorded as a halt); -Kill is
-                                                   -Level kill. Without a target every worker stops; with one, only that
+                                                   -Level kill; -Cancel removes a pending stop file for the target (or
+                                                   every worker). Without a target every worker stops; with one, only that
                                                    worker, repository (it also stays on hold), agent or ticket. Exit 0
-                                                   when the request was recorded, 2 when nothing matched the target,
-                                                   3 when no worker is running (no file is written)
+                                                   when the request was recorded (or cancelled / absent with -Cancel), 2 when
+                                                   nothing matched the target, 3 when no worker is running (no file is written)
     pq pause                                        no worker launches a new pass; passes in flight are not touched
     pq resume                                       undo pause
     pq status [-Json] [-Next]                      workers, today's (the local day) pass outcomes, STOP and pause,
@@ -183,6 +184,7 @@ param(
     [ValidateRange(0, [int]::MaxValue)][int]$PollSeconds = 0,
     [string]$RunnerScript,
     [switch]$Kill,
+    [switch]$Cancel,
     [int]$Last = 40,
     [string]$Repo,
     [string]$Ev,
@@ -1214,6 +1216,7 @@ function ConvertTo-PqUntil([string]$Text) {
 # whichever repository or instance started it, so it would also kill the local runners' children and every other
 # portfolio pass.
 function Invoke-PqStop {
+    if ($Cancel -and ($Level -or $Kill)) { Write-PqError 'ArgumentConflict' '-Cancel cannot be combined with -Level or -Kill'; return 2 }
     if ($Level -and $Kill -and $Level -cne 'kill') { Write-PqError 'ArgumentConflict' "-Kill is -Level kill, not -Level $Level"; return 2 }
     $level = if ($Level) { $Level } elseif ($Kill) { 'kill' } else { 'pass' }
     $targets = @(@(if ($Worker -gt 0) { 'worker' }) + @(if ($Repo) { 'repo' }) + @(if ($Agent) { 'agent' }) + @(if ($Ticket) { 'ticket' }))
@@ -1224,6 +1227,45 @@ function Invoke-PqStop {
     $keys = if ($null -ne $registry) { @(Get-PqKnownKeys $registry) } else { @() }
     $target = $null
     $label = 'every worker'
+    if ($Cancel) {
+        switch ($kind) {
+            'worker' {
+                $target = [string]$Worker; $label = "worker $Worker"
+            }
+            'repo' {
+                if ($keys -cnotcontains $Repo) { Write-PqError 'UnknownRepoKey' "no repository '$Repo' in the registry"; return 2 }
+                $target = $Repo; $label = "repository $Repo"
+            }
+            'agent' {
+                $names = if ($null -ne $registry) { @(@($registry.agents) | ForEach-Object { [string]$_.name }) } else { @() }
+                if ($names -cnotcontains $Agent) { Write-PqError 'UnknownAgent' "no agent '$Agent' in the registry"; return 2 }
+                $target = $Agent; $label = "agent $Agent"
+            }
+            'ticket' {
+                $parts = $Ticket -split ':', 2
+                if ($parts.Count -ne 2 -or -not $parts[1]) { Write-PqError 'ArgumentInvalid' "-Ticket '$Ticket' is not <repo>:<id>"; return 2 }
+                if ($keys -cnotcontains $parts[0]) { Write-PqError 'UnknownRepoKey' "no repository '$($parts[0])' in the registry"; return 2 }
+                $target = "$($parts[0])__$($parts[1])"; $label = "ticket $Ticket"
+            }
+        }
+        $root = Initialize-PqRoot
+        $file = if ($kind -ceq 'all') { Join-Path $root 'STOP' } else { Get-PqPath -Kind stopTarget -StopKind $kind -Target $target }
+        $removed = Invoke-PqStateLock {
+            if (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet) {
+                Remove-SzaFileDoItem -Path $file -Permanent -NoUndo -IgnoreErrors
+                return $true
+            }
+            return $false
+        }
+        if ($removed) {
+            Write-PqOwnerAction 'stop'
+            "stop cancelled for $label"
+        }
+        else {
+            "no pending stop for $label"
+        }
+        return 0
+    }
     $workers = @(Get-PqWorkerFiles)
     switch ($kind) {
         'worker' {

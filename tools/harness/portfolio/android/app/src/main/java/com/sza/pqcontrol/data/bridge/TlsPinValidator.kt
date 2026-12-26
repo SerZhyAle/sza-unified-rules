@@ -180,7 +180,19 @@ object PinnedTlsSocketFactory {
             return sslSocket
         } catch (ex: Exception) {
             runCatching { rawSocket.close() }
+            unwrapPinMismatch(ex)?.let { throw it }
             throw ex
         }
+    }
+
+    private fun unwrapPinMismatch(error: Throwable): PinMismatchException? {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 8) {
+            if (current is PinMismatchException) return current
+            current = current.cause
+            depth++
+        }
+        return null
     }
 }

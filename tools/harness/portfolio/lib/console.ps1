@@ -848,8 +848,8 @@ function Step-PqPassMilestoneMonitor {
             }
         }
         if (-not $State.specPath -and $State.specsDir -and [IO.Directory]::Exists($State.specsDir)) { # native-guard: polled monitor
-            foreach ($fi in [IO.Directory]::EnumerateFiles($State.specsDir, "$($State.ticket)_*.md")) {
-                $State.specPath = $fi
+            foreach ($fi in @(Get-SzaFileDoChildFiles -Path $State.specsDir -Filter "$($State.ticket)_*.md")) {
+                $State.specPath = $fi.FullName
                 break
             }
         }
@@ -881,7 +881,7 @@ function Step-PqPassMilestoneMonitor {
             }
             $planDir = [IO.Path]::Combine([IO.Path]::GetDirectoryName($State.specPath), [IO.Path]::GetFileNameWithoutExtension($State.specPath))
             if ([IO.Directory]::Exists($planDir)) { # native-guard: polled monitor
-                $phaseFiles = @([IO.Directory]::EnumerateFiles($planDir, 'PHASE_*.md') | Sort-Object)
+                $phaseFiles = @(Get-SzaFileDoChildFiles -Path $planDir -Filter 'PHASE_*.md' | ForEach-Object { $_.FullName } | Sort-Object)
                 if ($phaseFiles.Count -gt 0) {
                     $pStamp = (@($phaseFiles | ForEach-Object { "$([IO.Path]::GetFileName($_))=$(Get-PqStatStamp $_)" }) -join '|')
                     if ($pStamp -cne $State.planStamp) {

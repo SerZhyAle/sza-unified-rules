@@ -1307,6 +1307,92 @@ Public Class PortfolioState
         Return info
     End Function
 
+    Public Shared Function GetStopLevelRank(level As String) As Integer
+        Select Case If(level, "").Trim().ToLowerInvariant()
+            Case "drain" : Return 1
+            Case "pass" : Return 2
+            Case "halt" : Return 3
+            Case "kill" : Return 4
+            Case Else : Return 2
+        End Select
+    End Function
+
+    Public Shared Function GetDirectWorkerStopLevel(stopInfo As StopInfo, slot As Integer) As String
+        If stopInfo Is Nothing OrElse stopInfo.TargetStops Is Nothing OrElse slot <= 0 Then Return ""
+        Dim slotText = slot.ToString(CultureInfo.InvariantCulture)
+        Dim best As String = ""
+        Dim bestRank As Integer = 0
+        For Each ts In stopInfo.TargetStops
+            If ts Is Nothing Then Continue For
+            If String.Equals(ts.Kind, "worker", StringComparison.Ordinal) AndAlso String.Equals(ts.Target, slotText, StringComparison.Ordinal) Then
+                Dim norm = If(ts.Level, "pass").Trim().ToLowerInvariant()
+                If Not ValidStopLevels.Contains(norm) Then norm = "pass"
+                Dim r = GetStopLevelRank(norm)
+                If best = "" OrElse r > bestRank Then
+                    best = norm
+                    bestRank = r
+                End If
+            End If
+        Next
+        Return best
+    End Function
+
+    Public Shared Function GetEffectiveWorkerStopLevel(stopInfo As StopInfo, worker As WorkerInfo) As String
+        If stopInfo Is Nothing OrElse worker Is Nothing Then Return ""
+        Dim best As String = ""
+        Dim bestRank As Integer = 0
+        Dim consider = Sub(rawLevel As String)
+                           Dim norm = If(rawLevel, "pass").Trim().ToLowerInvariant()
+                           If Not ValidStopLevels.Contains(norm) Then norm = "pass"
+                           Dim r = GetStopLevelRank(norm)
+                           If best = "" OrElse r > bestRank Then
+                               best = norm
+                               bestRank = r
+                           End If
+                       End Sub
+        If stopInfo.Present Then consider(stopInfo.Level)
+        If stopInfo.TargetStops IsNot Nothing Then
+            Dim slotText = worker.Slot.ToString(CultureInfo.InvariantCulture)
+            Dim repo = If(worker.Repository, "")
+            Dim ticketKey = If(repo <> "" AndAlso worker.Ticket <> "", $"{repo}:{worker.Ticket}", "")
+            Dim carry = If(worker.DrainCarry, "")
+            Dim carryRepo = ""
+            If carry <> "" Then
+                Dim colon = carry.IndexOf(":"c)
+                If colon > 0 Then carryRepo = carry.Substring(0, colon)
+            End If
+            If repo = "" AndAlso carryRepo <> "" Then repo = carryRepo
+            If ticketKey = "" AndAlso carry <> "" Then ticketKey = carry
+            Dim agent = If(worker.Agent, "")
+            For Each ts In stopInfo.TargetStops
+                If ts Is Nothing Then Continue For
+                Dim hit = False
+                Select Case ts.Kind
+                    Case "worker"
+                        hit = (worker.Slot > 0 AndAlso String.Equals(ts.Target, slotText, StringComparison.Ordinal))
+                    Case "repo"
+                        hit = (repo <> "" AndAlso String.Equals(ts.Target, repo, StringComparison.Ordinal))
+                    Case "agent"
+                        hit = (agent <> "" AndAlso String.Equals(ts.Target, agent, StringComparison.Ordinal))
+                    Case "ticket"
+                        hit = (ticketKey <> "" AndAlso String.Equals(ts.Target, ticketKey, StringComparison.Ordinal))
+                End Select
+                If hit Then consider(ts.Level)
+            Next
+        End If
+        Return best
+    End Function
+
+    Public Shared Function FormatWorkerStopLabel(level As String) As String
+        Select Case If(level, "").Trim().ToLowerInvariant()
+            Case "drain" : Return "Draining"
+            Case "pass" : Return "After pass"
+            Case "halt" : Return "Halting"
+            Case "kill" : Return "Killing"
+            Case Else : Return ""
+        End Select
+    End Function
+
     ' ---- providers ----
 
     ' The order in which providers spend tokens, 'codex > claude', each marked while its usage limit is spent:

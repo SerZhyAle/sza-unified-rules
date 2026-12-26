@@ -14,11 +14,11 @@ if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
 }
 if (-not (Test-Path -LiteralPath 'Function:\ConvertFrom-SzaComplexityValue')) {
     $rpCgPath = Join-Path $PSScriptRoot 'lib\complexity-grade.ps1'
-    if (Test-Path -LiteralPath $rpCgPath) { . $rpCgPath }
+    if (Test-SzaFileDoPath -Path $rpCgPath -PathType Leaf) { . $rpCgPath }
 }
 if (-not (Test-Path -LiteralPath 'Function:\Get-BlockerLinks')) {
     $rpBlPath = Join-Path $PSScriptRoot '_blocker-links.ps1'
-    if (Test-Path -LiteralPath $rpBlPath) { . $rpBlPath }
+    if (Test-SzaFileDoPath -Path $rpBlPath -PathType Leaf) { . $rpBlPath }
 }
 
 $script:ReleasePrepFileName = 'release-prep.json'

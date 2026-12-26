@@ -31,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 
 $LibraryRoot = Resolve-DlLibraryRoot $LibraryRoot
 $catalogPath = Join-Path $LibraryRoot 'catalog.json'
-if (-not (Test-Path -LiteralPath $catalogPath -PathType Leaf)) { Write-Host "query-library: catalog.json not found in $LibraryRoot (run merge-library.ps1)"; exit 2 }
+if (-not (Test-SzaFileDoPath -Path $catalogPath -PathType Leaf)) { Write-Host "query-library: catalog.json not found in $LibraryRoot (run merge-library.ps1)"; exit 2 }
 try { $catalog = Read-DlJson $catalogPath } catch { Write-Host "query-library: catalog.json unreadable: $($_.Exception.Message)"; exit 2 }
 
 function Get-Keys($c) { return ,@($c.usedBy | ForEach-Object { $_.projectKey } | Select-Object -Unique) }

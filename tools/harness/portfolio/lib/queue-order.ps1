@@ -31,9 +31,12 @@
 $script:PqReleaseWords = [Collections.Generic.HashSet[string]]::new([string[]]@('release', 'releases', 'publish', 'publication'), [StringComparer]::OrdinalIgnoreCase)
 $script:PqNotReleaseWords = [Collections.Generic.HashSet[string]]::new([string[]]@('gate', 'gates', 'walk', 'walks', 'check', 'checks', 'verify', 'verification', 'test', 'tests', 'audit', 'audits'), [StringComparer]::OrdinalIgnoreCase)
 $script:PqPinComment = [regex]::new('(?:^|\s)#\s*pin\b', [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPath')) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 if (-not (Test-Path -LiteralPath 'Function:\Read-ReleasePrepState')) {
     $rpLibPath = Join-Path $PSScriptRoot '..\..\spec_catalog\_release-prep.ps1'
-    if (Test-Path -LiteralPath $rpLibPath) { . $rpLibPath }
+    if (Test-SzaFileDoPath -Path $rpLibPath -PathType Leaf) { . $rpLibPath }
 }
 
 function Test-PqReleaseSlug([string]$Slug) {

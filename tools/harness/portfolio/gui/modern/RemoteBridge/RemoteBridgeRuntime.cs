@@ -78,6 +78,16 @@ namespace PQShell.Modern.RemoteBridge
             {
                 dispatchOpts.Clock = _clock;
             }
+            if (dispatchOpts.OnPortfolioMutatedAsync == null && dataService != null)
+            {
+                dispatchOpts.OnPortfolioMutatedAsync = async ct =>
+                {
+                    if (Volatile.Read(ref _disposed) != 0) return;
+                    PortfolioSnapshot refreshed = await dataService.GetSnapshotAsync(10, ct).ConfigureAwait(false);
+                    PublishPortfolioSnapshot(refreshed);
+                    StreamAdapters.Portfolio.FlushNow();
+                };
+            }
 
             Dispatcher = new RemoteCommandDispatcher(
                 ConfigStore,
@@ -327,6 +337,8 @@ namespace PQShell.Modern.RemoteBridge
             copy.PortfolioRoot = source.PortfolioRoot;
             copy.Clock = source.Clock;
             copy.ConsentTimeoutOverride = source.ConsentTimeoutOverride;
+            copy.BuildTracker = source.BuildTracker;
+            copy.OnPortfolioMutatedAsync = source.OnPortfolioMutatedAsync;
             return copy;
         }
 

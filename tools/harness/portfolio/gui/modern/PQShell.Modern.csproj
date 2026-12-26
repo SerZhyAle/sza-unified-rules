@@ -22,7 +22,7 @@
     <UiKitPackageFile>packages\uikit\Sza.UiKit.0.19.1.nupkg</UiKitPackageFile>
     <UiKitPackageSha256>c4cc794b563d456d33ac960370c1bf34eded6b183b4f5d55715d64de7c61ae49</UiKitPackageSha256>
     <FileEngineKitPackageFile>..\packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg</FileEngineKitPackageFile>
-    <FileEngineKitPackageSha256>14167492558956634766fc686b5f2da528f934ddfc886a5e4095b163ac2c32bc</FileEngineKitPackageSha256>
+    <FileEngineKitPackageSha256>5fee99e2a6e14bf18c46fbcf47b61cd331113be5c8affc5369bd0c78575b3d6e</FileEngineKitPackageSha256>
   </PropertyGroup>
 
   <ItemGroup>

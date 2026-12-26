@@ -7,6 +7,9 @@
 # others are still read.
 
 . (Join-Path $PSScriptRoot '..\..\releases\_lib.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
+}
 
 function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
     $order = @(Get-PqRepoOrder $Registry)
@@ -84,9 +87,7 @@ function Get-PqShipFigures {
             foreach ($path in @($paths.Ledger, $paths.Archive)) {
                 if (-not [IO.File]::Exists($path)) { continue } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 $live = $path -ceq $paths.Ledger
-                $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: read-text does not share delete (filedo:FILEDO-1486)
-                # native-guard: over the delete-shared handle above (filedo:FILEDO-1486)
-                try { $text = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8).ReadToEnd() } finally { $stream.Dispose() }
+                $text = Get-SzaFileDoText -Path $path -PreserveEol
                 foreach ($line in $text.TrimStart([char]0xFEFF).Split("`n")) {
                     if (-not $line.Trim()) { continue }
                     try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }

@@ -62,7 +62,8 @@ data class MappedBridgeVoiceArgs(
 )
 
 object VoiceBridgeDeliveryMapper {
-    const val MAX_INLINE_AUDIO_BYTES = 256 * 1024
+    // Base64-encoded inline audio + JSON command envelope must stay under RemoteWireFraming.MaxCommandPayloadBytes (64 KB).
+    const val MAX_INLINE_AUDIO_BYTES = 45 * 1024
 
     /**
      * Maps a queued capture item into `"voice task"` arguments for PQShell's direct TLS bridge.

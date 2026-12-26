@@ -250,7 +250,8 @@ if ($locksPath -and (Test-SzaFileDoPath -Path $locksPath)) {
         Remove-Paths (Get-Entries $waitDir 'all')
     }
 }
-New-Item -ItemType Directory -Path $runsPath -Force | Out-Null
+if (Test-Path -LiteralPath 'Function:\New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $runsPath -Permanent }
+elseif (-not (Invoke-FileDo @('mkdir', $runsPath, '--permanent'))) { New-Item -ItemType Directory -Path $runsPath -Force | Out-Null }
 
 $dropped = [System.Collections.Generic.List[string]]::new()
 $done = 0

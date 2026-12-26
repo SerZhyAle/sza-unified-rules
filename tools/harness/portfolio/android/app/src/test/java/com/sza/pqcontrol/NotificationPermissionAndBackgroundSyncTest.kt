@@ -1,8 +1,11 @@
 package com.sza.pqcontrol
 
-import com.sza.pqcontrol.data.cache.InMemoryPortfolioSnapshotCache
+import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
+import com.sza.pqcontrol.data.cache.SnapshotCacheReadResult
+import com.sza.pqcontrol.data.cache.SnapshotCacheState
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 import com.sza.pqcontrol.domain.model.OfflineReason
+import com.sza.pqcontrol.domain.model.PortfolioSnapshot
 import com.sza.pqcontrol.domain.notifications.AlertChannel
 import com.sza.pqcontrol.domain.notifications.BackgroundDeltaSyncRunner
 import com.sza.pqcontrol.domain.notifications.BackgroundSyncGateway
@@ -17,6 +20,9 @@ import com.sza.pqcontrol.domain.notifications.NotificationSettings
 import com.sza.pqcontrol.domain.notifications.PERMISSION_POST_NOTIFICATIONS
 import com.sza.pqcontrol.domain.notifications.SmartNotificationDispatcher
 import com.sza.pqcontrol.domain.notifications.SyncBackoffState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +31,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotificationPermissionAndBackgroundSyncTest {
+    private class InMemoryPortfolioSnapshotCache : PortfolioSnapshotCache {
+        private val flow = MutableStateFlow(SnapshotCacheState())
+        override val state: StateFlow<SnapshotCacheState> = flow.asStateFlow()
+
+        override suspend fun load(): SnapshotCacheReadResult =
+            flow.value.snapshot?.let { SnapshotCacheReadResult.Hit(it) } ?: SnapshotCacheReadResult.Empty
+
+        override suspend fun save(snapshot: PortfolioSnapshot) {
+            flow.value = SnapshotCacheState(snapshot = snapshot)
+        }
+
+        override suspend fun clear() {
+            flow.value = SnapshotCacheState(snapshot = null)
+        }
+    }
 
     @Test
     fun enforcesJustInTimePostNotificationsPermissionOnApi33Plus() {
@@ -127,7 +148,7 @@ class NotificationPermissionAndBackgroundSyncTest {
                     "sessions list" -> """{"sessions":[{"sessionId":"s1","projectKey":"alpha","waiting":true,"title":"Awaiting input"}]}"""
                     else -> "{}"
                 }
-                return BridgeCommandOutcome.Done("req-1", 0, json)
+                return BridgeCommandOutcome.Done("req-1", json, "ok")
             }
         }
         val onlineRunner = BackgroundDeltaSyncRunner(onlineGateway, cache, backoffStore, dispatcher) { 20_000L }

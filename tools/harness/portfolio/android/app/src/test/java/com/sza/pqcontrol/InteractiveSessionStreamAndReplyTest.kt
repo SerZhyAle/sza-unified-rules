@@ -357,11 +357,11 @@ class InteractiveSessionStreamAndReplyTest {
 
                 "session attach" -> {
                     val since = args["since-seq"]?.toLongOrNull() ?: 0L
-                    val chunks = if (since == 0L) {
-                        """{"seq":1,"timestampUtc":"2026-12-25T19:03:00Z","text":"before-lock\n"}"""
-                    } else {
-                        assertEquals(1L, since)
-                        """{"seq":1,"timestampUtc":"2026-12-25T19:03:00Z","text":"before-lock\n"},{"seq":2,"timestampUtc":"2026-12-25T19:03:01Z","text":"while-locked\n"},{"seq":3,"timestampUtc":"2026-12-25T19:03:02Z","text":"after-unlock\n"}"""
+                    val chunks = when (since) {
+                        0L -> """{"seq":1,"timestampUtc":"2026-12-25T19:03:00Z","text":"before-lock\n"}"""
+                        1L -> """{"seq":1,"timestampUtc":"2026-12-25T19:03:00Z","text":"before-lock\n"},{"seq":2,"timestampUtc":"2026-12-25T19:03:01Z","text":"while-locked\n"},{"seq":3,"timestampUtc":"2026-12-25T19:03:02Z","text":"after-unlock\n"}"""
+                        3L -> ""
+                        else -> throw AssertionError("Unexpected since-seq: $since")
                     }
                     BridgeCommandOutcome.Done(
                         "req-attach",

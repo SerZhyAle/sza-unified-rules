@@ -68,6 +68,24 @@ if ($DryRun) {
 }
 
 Write-Host "> $displayCmd" -ForegroundColor Cyan
+$prevAndroidHome = $env:ANDROID_HOME
+$setAndroidHome = $false
+if ([string]::IsNullOrWhiteSpace($env:ANDROID_HOME) -and
+    [string]::IsNullOrWhiteSpace($env:ANDROID_SDK_ROOT) -and
+    -not (Test-SzaFileDoPath -Path (Join-Path $PSScriptRoot 'local.properties') -PathType Leaf)) {
+    $sdkCandidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $sdkCandidates += (Join-Path $env:LOCALAPPDATA 'Android\Sdk')
+    }
+    $sdkCandidates += 'C:\Android\Sdk'
+    foreach ($candidate in $sdkCandidates) {
+        if (Test-SzaFileDoPath -Path $candidate -PathType Container) {
+            $env:ANDROID_HOME = $candidate
+            $setAndroidHome = $true
+            break
+        }
+    }
+}
 Push-Location -LiteralPath $PSScriptRoot
 try {
     & $wrapperPath @invokeArgs
@@ -75,6 +93,13 @@ try {
 }
 finally {
     Pop-Location
+    if ($setAndroidHome) {
+        if ($null -eq $prevAndroidHome) {
+            Remove-Item Env:ANDROID_HOME -ErrorAction SilentlyContinue
+        } else {
+            $env:ANDROID_HOME = $prevAndroidHome
+        }
+    }
 }
 
 if ($code -ne 0) {

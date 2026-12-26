@@ -717,7 +717,7 @@ function Initialize-PqQueueFile {
     $text = [string]::Join("`n", $lines) + "`n"
     $body = [Text.UTF8Encoding]::new($false).GetBytes($text)
     $dir = Split-Path -Parent $Path
-    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     $temp = Join-Path $dir ('.' + (Split-Path -Leaf $Path) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
     try {
         $null = New-SzaFileDoTextFile -Path $temp -Content $text

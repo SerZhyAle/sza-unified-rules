@@ -59,7 +59,9 @@ private class FakeDeviceTestTransport(online: Boolean = true) : TriageCommandTra
     val recordedCalls = mutableListOf<Pair<String, Map<String, String>>>()
     var handler: (String, Map<String, String>) -> BridgeCommandOutcome = { _, _ ->
         BridgeCommandOutcome.Done(
+            requestId = "req-1",
             dataJson = """{"ticketRef":"alpha:ALP-0001","decision":"fail","success":true,"targetStatus":"Broken","message":"ok","copiedAttachments":["shot.png"],"attachmentLinks":["shot.png"]}""",
+            reason = "ok",
         )
     }
 

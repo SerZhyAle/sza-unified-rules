@@ -297,7 +297,7 @@ function Update-DeviceLeaseHeartbeat([string]$SessionId, [string]$Holder = '') {
 # One key: claimed, already-mine, or lost (with the holder's record).
 function Request-DeviceLease([string]$Id, [string]$SessionId, [string]$Reason, [string]$Project, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
-    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
     $path = Get-DeviceLeasePath $Id
     if (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet) {
         $existing = Read-DeviceLease $path

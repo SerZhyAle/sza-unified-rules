@@ -124,6 +124,34 @@ namespace PQShell.Modern.Ui.Panels
 
             var workerCommands = new[]
             {
+                new KitCommand("workers.stop-drain", "Finish ticket & stop", async ctx =>
+                {
+                    string? slot = SelectedWorkerSlot(ctx);
+                    if (slot == null) return;
+                    await _coordinator.StopTargetAsync("drain", "worker", slot).ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                })
+                {
+                    Glyph = "action.pause",
+                    Place = CommandPlace.Bar,
+                    NeedsSelection = true,
+                    SingleSelection = true,
+                    Description = "Let the selected worker finish its current ticket, then exit without taking another ('pq stop -Worker <slot> -Level drain')."
+                },
+                new KitCommand("workers.stop-cancel", "Cancel stop", async ctx =>
+                {
+                    string? slot = SelectedWorkerSlot(ctx);
+                    if (slot == null) return;
+                    await _coordinator.CancelTargetStopAsync("worker", slot).ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                })
+                {
+                    Glyph = "action.play",
+                    Place = CommandPlace.Bar,
+                    NeedsSelection = true,
+                    SingleSelection = true,
+                    Description = "Cancel a pending stop file for the selected worker ('pq stop -Worker <slot> -Cancel')."
+                },
                 new KitCommand("workers.stop-pass", "Stop after pass", async ctx =>
                 {
                     string? slot = SelectedWorkerSlot(ctx);
@@ -133,24 +161,10 @@ namespace PQShell.Modern.Ui.Panels
                 })
                 {
                     Glyph = "action.stop",
-                    Place = CommandPlace.Bar,
-                    NeedsSelection = true,
-                    SingleSelection = true,
-                    Description = "Write STOP-worker__<slot> with level 'pass'."
-                },
-                new KitCommand("workers.stop-drain", "Drain worker", async ctx =>
-                {
-                    string? slot = SelectedWorkerSlot(ctx);
-                    if (slot == null) return;
-                    await _coordinator.StopTargetAsync("drain", "worker", slot).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
-                })
-                {
-                    Glyph = "action.pause",
                     Place = CommandPlace.More,
                     NeedsSelection = true,
                     SingleSelection = true,
-                    Description = "Write STOP-worker__<slot> with level 'drain'."
+                    Description = "Write STOP-worker__<slot> with level 'pass'."
                 },
                 new KitCommand("workers.stop-halt", "Halt worker", async ctx =>
                 {

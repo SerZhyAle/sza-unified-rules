@@ -77,7 +77,10 @@ function Get-PqRoot {
 function Initialize-PqRoot {
     $root = Get-PqRoot
     foreach ($dir in @($root, (Join-Path $root 'log'))) {
-        if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        if (-not [IO.Directory]::Exists($dir)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+            if (Test-Path -LiteralPath 'Function:\New-SzaFileDoDirectory') { New-SzaFileDoDirectory -Path $dir -Permanent }
+            else { $null = [IO.Directory]::CreateDirectory($dir) }
+        }
     }
     return $root
 }
