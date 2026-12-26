@@ -93,6 +93,7 @@ namespace PQShell.Modern.RemoteBridge
 
             // Local only: no remote member, so no remote client can widen its own permissions.
             new RemoteVerbSpec("setup listen", "writes-user-data", RemoteConfirmMode.Grant, false, "Switch remote listening", "state"),
+            new RemoteVerbSpec("setup mode", "writes-user-data", RemoteConfirmMode.Grant, false, "Switch the remote access mode", "mode"),
             new RemoteVerbSpec("setup grant", "writes-user-data", RemoteConfirmMode.Grant, false, "Grant a device a command class", "device", "class", "consent"),
             new RemoteVerbSpec("setup revoke", "writes-user-data", RemoteConfirmMode.Grant, false, "Revoke a device", "device"),
             new RemoteVerbSpec("setup status", "safe", RemoteConfirmMode.Grant, false, "Read the remote setup"),

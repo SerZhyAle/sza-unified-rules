@@ -17,10 +17,16 @@
 #
 #   Add-PqQueuePin -Path -Ticket <repo:id> [-KnownRepos] [-Log] [-BeforeRename <sb>]
 #       moves the row to the top of the first numbered package and marks it '  # pin' (TASK-FLOW 0.68 section 44 item F).
+#   Remove-PqQueuePin -Path -Ticket <repo:id> [-KnownRepos] [-Log] [-BeforeRename <sb>]
+#       strips the '# pin' marker from matching ticket row(s) while keeping all other trailing comments; ok $true,
+#       changed $false when the row is not pinned or absent.
+#   Move-PqQueueRow -Path -Ticket <repo:id> -Mode <Up|Down|Top|Bottom|Before|After> [-Anchor <repo:id>] [-KnownRepos] [-Log] [-BeforeRename <sb>]
+#       moves an active ticket row without crossing into or out of the hold section.
 #   Set-PqQueueHold -Path -Target <repo|repo:*|repo:id> [-KnownRepos] [-Log] [-BeforeRename <sb>]
 #   Remove-PqQueueHold -Path -Target [-Log] [-BeforeRename <sb>]
 #       @{ ok; changed; error; message; hash }. Named errors: QueueFileMissing (only -Init creates the file),
-#       QueueChangedOnDisk, UnknownRepoKey, NotHeld (ok $true, changed $false), TargetInvalid, QueueWriteFailed.
+#       QueueChangedOnDisk, UnknownRepoKey, NotHeld (ok $true, changed $false), TargetInvalid, TargetNotFound,
+#       TargetHeld, AnchorInvalid, AnchorNotFound, AnchorHeld, ModeInvalid, QueueWriteFailed.
 #       Every write goes through Write-PqQueueText: one read, the edit, a temp file in the same directory, the
 #       re-hash of the target, the rename. The file's BOM and line ending are kept; no other line moves.
 #
@@ -386,6 +392,159 @@ function Add-PqQueuePin {
             $lines.InsertRange($at, [string[]]@('1', $rowText, ''))
             return $true
         })
+}
+
+function Remove-PqPinMarker([string]$Line) {
+    $cur = $Line
+    $rx = [regex]::new('(?<lead>[ \t]+)#\s*pin\b(?<trail>[ \t]*)(?<rest>.*)$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    while ($true) {
+        $m = $rx.Match($cur)
+        if (-not $m.Success) { break }
+        $prefix = $cur.Substring(0, $m.Index).TrimEnd()
+        $rest = $m.Groups['rest'].Value.TrimEnd()
+        if (-not $rest) { $cur = $prefix }
+        elseif ($rest.StartsWith('#', [StringComparison]::Ordinal)) { $cur = "$prefix  $rest" }
+        else {
+            $cleanRest = $rest -replace '^[-:;,\s]+', ''
+            $cur = if ($cleanRest) { "$prefix  # $cleanRest" } else { $prefix }
+        }
+    }
+    return $cur
+}
+
+function Remove-PqQueuePin {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Ticket, [string[]]$KnownRepos, [switch]$Log, [scriptblock]$BeforeRename)
+    $t = ConvertTo-PqQueueTarget $Ticket
+    if ($null -eq $t -or $null -eq $t.id) { return @{ ok = $false; changed = $false; error = 'TargetInvalid'; message = "'$Ticket' is not <repoKey>:<id>"; hash = $null } }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
+    if (-not (Test-PqQueueKnown $t $KnownRepos $PSBoundParameters.ContainsKey('KnownRepos'))) { return @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($t.repo)' in the registry"; hash = $null } }
+    return (Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
+            param($lines)
+            $changed = $false
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                $p = Get-PqQueueLine $lines[$i]
+                if ($p.type -eq 'row' -and $null -ne $p.id -and (Test-PqQueueMatch $p $t)) {
+                    $updated = Remove-PqPinMarker $lines[$i]
+                    if ($updated -cne $lines[$i]) {
+                        $lines[$i] = $updated
+                        $changed = $true
+                    }
+                }
+            }
+            return $changed
+        })
+}
+
+function Move-PqQueueRow {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Ticket,
+        [Parameter(Mandatory)][string]$Mode,
+        [string]$Anchor,
+        [string[]]$KnownRepos,
+        [switch]$Log,
+        [scriptblock]$BeforeRename
+    )
+    $t = ConvertTo-PqQueueTarget $Ticket
+    if ($null -eq $t -or $null -eq $t.id) { return @{ ok = $false; changed = $false; error = 'TargetInvalid'; message = "'$Ticket' is not <repoKey>:<id>"; hash = $null } }
+    if ($Mode -cnotin @('Up', 'Down', 'Top', 'Bottom', 'Before', 'After')) { return @{ ok = $false; changed = $false; error = 'ModeInvalid'; message = "unknown move mode '$Mode'; expected Up, Down, Top, Bottom, Before or After"; hash = $null } }
+    $a = $null
+    if ($Mode -cin @('Before', 'After')) {
+        $a = ConvertTo-PqQueueTarget $Anchor
+        if ($null -eq $a -or $null -eq $a.id) { return @{ ok = $false; changed = $false; error = 'AnchorInvalid'; message = "'$Anchor' is not <repoKey>:<id>"; hash = $null } }
+    }
+    if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
+    $knownGiven = $PSBoundParameters.ContainsKey('KnownRepos')
+    if (-not (Test-PqQueueKnown $t $KnownRepos $knownGiven)) { return @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($t.repo)' in the registry"; hash = $null } }
+    if ($null -ne $a -and -not (Test-PqQueueKnown $a $KnownRepos $knownGiven)) { return @{ ok = $false; changed = $false; error = 'UnknownRepoKey'; message = "no repository '$($a.repo)' in the registry"; hash = $null } }
+    if ($null -ne $a -and $t.repo -ieq $a.repo -and $t.id -ceq $a.id) { return @{ ok = $false; changed = $false; error = 'AnchorInvalid'; message = "anchor '$($a.repo):$($a.id)' cannot be the same as target"; hash = $null } }
+    $r = Write-PqQueueText -Path $Path -Log:$Log -BeforeRename $BeforeRename -Edit {
+        param($lines)
+        $inHold = $false
+        $activeRows = [Collections.Generic.List[int]]::new()
+        $activeTicketRows = [Collections.Generic.List[int]]::new()
+        $targetActiveIdx = -1
+        $targetHeldIdx = -1
+        $anchorActiveIdx = -1
+        $anchorHeldIdx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $p = Get-PqQueueLine $lines[$i]
+            if ($p.type -eq 'heading') { $inHold = $false; continue }
+            if ($p.type -eq 'hold') { $inHold = $true; continue }
+            if ($p.type -ne 'row') { continue }
+            if (-not $inHold) {
+                $activeRows.Add($i)
+                if ($p.kind -ceq 'ticket') { $activeTicketRows.Add($i) }
+            }
+            if ($p.kind -ceq 'ticket' -and (Test-PqQueueMatch $p $t)) {
+                if ($inHold) { if ($targetHeldIdx -lt 0) { $targetHeldIdx = $i } }
+                else { if ($targetActiveIdx -lt 0) { $targetActiveIdx = $i } }
+            }
+            if ($null -ne $a -and $p.kind -ceq 'ticket' -and (Test-PqQueueMatch $p $a)) {
+                if ($inHold) { if ($anchorHeldIdx -lt 0) { $anchorHeldIdx = $i } }
+                else { if ($anchorActiveIdx -lt 0) { $anchorActiveIdx = $i } }
+            }
+        }
+        if ($targetActiveIdx -lt 0) {
+            if ($targetHeldIdx -ge 0) { return 'TargetHeld' }
+            return 'TargetNotFound'
+        }
+        if ($null -ne $a -and $anchorActiveIdx -lt 0) {
+            if ($anchorHeldIdx -ge 0) { return 'AnchorHeld' }
+            return 'AnchorNotFound'
+        }
+        $refIdx = -1
+        $placeBefore = $false
+        switch ($Mode) {
+            'Up' {
+                $pos = $activeTicketRows.IndexOf($targetActiveIdx)
+                if ($pos -le 0) { return $false }
+                $refIdx = $activeTicketRows[$pos - 1]
+                $placeBefore = $true
+            }
+            'Down' {
+                $pos = $activeTicketRows.IndexOf($targetActiveIdx)
+                if ($pos -lt 0 -or $pos -ge ($activeTicketRows.Count - 1)) { return $false }
+                $refIdx = $activeTicketRows[$pos + 1]
+                $placeBefore = $false
+            }
+            'Top' {
+                if ($activeRows.Count -eq 0 -or $activeRows[0] -eq $targetActiveIdx) { return $false }
+                $refIdx = $activeRows[0]
+                $placeBefore = $true
+            }
+            'Bottom' {
+                if ($activeRows.Count -eq 0 -or $activeRows[$activeRows.Count - 1] -eq $targetActiveIdx) { return $false }
+                $refIdx = $activeRows[$activeRows.Count - 1]
+                $placeBefore = $false
+            }
+            'Before' {
+                $refIdx = $anchorActiveIdx
+                $placeBefore = $true
+            }
+            'After' {
+                $refIdx = $anchorActiveIdx
+                $placeBefore = $false
+            }
+        }
+        $refAfterRemove = if ($targetActiveIdx -lt $refIdx) { $refIdx - 1 } else { $refIdx }
+        $insertAt = if ($placeBefore) { $refAfterRemove } else { $refAfterRemove + 1 }
+        if ($insertAt -eq $targetActiveIdx) { return $false }
+        $rowLine = $lines[$targetActiveIdx]
+        $lines.RemoveAt($targetActiveIdx)
+        $lines.Insert($insertAt, $rowLine)
+        return $true
+    }
+    if (-not $r.ok -and -not $r.message) {
+        $r.message = switch ($r.error) {
+            'TargetNotFound' { "ticket '$($t.repo):$($t.id)' is not in the active queue" }
+            'TargetHeld'     { "ticket '$($t.repo):$($t.id)' is under hold; release it before moving" }
+            'AnchorNotFound' { "anchor '$($a.repo):$($a.id)' is not in the active queue" }
+            'AnchorHeld'     { "anchor '$($a.repo):$($a.id)' is under hold" }
+            default          { [string]$r.error }
+        }
+    }
+    return $r
 }
 
 function Set-PqQueueHold {

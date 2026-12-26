@@ -145,7 +145,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.MissingGrant -> {
-                val msg = "Нет разрешения для '$verb'. Выдайте Everyday Control на ПК."
+                val msg = "Нет разрешения для '$verb'. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте Everyday Control на ПК."
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,

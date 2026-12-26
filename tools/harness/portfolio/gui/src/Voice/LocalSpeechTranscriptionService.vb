@@ -229,9 +229,9 @@ Public Class LocalSpeechTranscriptionService
         For Each dirPath In probeDirs
             If String.IsNullOrWhiteSpace(dirPath) OrElse Not Directory.Exists(dirPath) Then Continue For
             Try
-                Dim bins = Directory.GetFiles(dirPath, "ggml-*.bin")
+                Dim bins = FileDoCli.ListChildFiles(dirPath, "ggml-*.bin")
                 If bins.Length > 0 Then Return Path.GetFullPath(bins(0))
-                Dim anyBin = Directory.GetFiles(dirPath, "*.bin")
+                Dim anyBin = FileDoCli.ListChildFiles(dirPath, "*.bin")
                 If anyBin.Length > 0 Then Return Path.GetFullPath(anyBin(0))
             Catch
             End Try

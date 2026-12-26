@@ -1,4 +1,4 @@
-# Private handoff between the runner and its canon lifecycle child.
+﻿# Private handoff between the runner and its canon lifecycle child.
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 if (-not (Test-SzaFunction Set-SzaFileDoText)) {
@@ -123,6 +123,167 @@ function Add-PassLanePrompt([string]$Prompt, [string]$Line) {
     if ([string]::IsNullOrWhiteSpace($Line) -or -not (Test-CeilingSplitInPrompt $Prompt)) { return $Prompt }
     if ([string]::IsNullOrWhiteSpace($Prompt)) { return $Line }
     return "$Prompt $Line"
+}
+
+# CANONR-1151: concise stage-milestone and 3-5 line final summary directive for all unattended providers.
+function Get-PassConsoleDirective {
+    return 'Progress & final output: emit one-line "[STAGE: Research|Spec|Plan|Implement|Verify|Audit] <brief why>" at stage boundaries. Final message: 3-5 plain lines max (no markdown tables or file:// links) with Summary, Checks (cmd:exit), and Next (only if open/blocked).'
+}
+
+function Add-PassConsolePrompt([string]$Prompt, [string]$Line) {
+    if ([string]::IsNullOrWhiteSpace($Line) -or -not (Test-CeilingSplitInPrompt $Prompt)) { return $Prompt }
+    if ([string]::IsNullOrWhiteSpace($Prompt)) { return $Line }
+    return "$Prompt $Line"
+}
+
+function Get-PassResultSnapshot {
+    param(
+        [string]$ResultPath = '',
+        [string]$ResultSummary = '',
+        [int]$ResultFilesCount = -1,
+        [string]$LogBody = '',
+        [string]$TranscriptPath = '',
+        [string]$CommandName = ''
+    )
+    $cut = {
+        param([string]$Text, [int]$MaxLen = 160)
+        $s = ($Text -replace '\s+', ' ').Trim()
+        if ($s.Length -gt $MaxLen) { return $s.Substring(0, $MaxLen - 2).TrimEnd() + '..' }
+        return $s
+    }
+    $cleanText = {
+        param([string]$Raw)
+        if ([string]::IsNullOrWhiteSpace($Raw)) { return @() }
+        $text = $Raw -replace '(?s)```.*?```', ''
+        $out = [Collections.Generic.List[string]]::new()
+        foreach ($ln in ($text -split '\r?\n')) {
+            $t = $ln.Trim()
+            if (-not $t) { continue }
+            if ($t -match '^--- stderr ---$') { break }
+            if ($t -match '^(\[muse\]|\[vibe\]|\[tool\]|\[tool failed\])') { continue }
+            if ($t -match '^[\|\s:-]+$' -or $t -match '^[-=_]{3,}$') { continue }
+            $t = $t -replace '^#{1,6}\s+', ''
+            $t = $t -replace '\[([^\]]+)\]\([^\)]+\)', '$1'
+            $t = $t -replace '\*\*([^*]+)\*\*', '$1'
+            $t = $t -replace '`([^`]+)`', '$1'
+            $t = $t -replace '^[-*•]\s+', ''
+            $t = ($t -replace '\s+', ' ').Trim()
+            if (-not $t -or $t.StartsWith('[STAGE:', [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $out.Add($t)
+        }
+        return [string[]]@($out)
+    }
+
+    $summary = $ResultSummary.Trim()
+    $changedFiles = if ($ResultFilesCount -ge 0) { $ResultFilesCount } else { 0 }
+    if ((-not $summary -or $ResultFilesCount -lt 0) -and $ResultPath -and (Test-SzaFileDoPath -Path $ResultPath -PathType Leaf -DotNet)) {
+        try {
+            $parsed = Get-SzaFileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+            if ($parsed -is [Collections.IDictionary]) {
+                if (-not $summary -and $parsed.Contains('summary') -and $parsed['summary'] -is [string]) {
+                    $summary = $parsed['summary'].Trim()
+                }
+                if ($ResultFilesCount -lt 0 -and $parsed.Contains('files') -and $parsed['files'] -is [array]) {
+                    $changedFiles = @($parsed['files']).Count
+                }
+            }
+        } catch { }
+    }
+
+    $rawFinal = ''
+    if (-not [string]::IsNullOrWhiteSpace($LogBody)) {
+        $stdoutOnly = ($LogBody -split '(?m)^--- stderr ---\r?$', 2)[0]
+        $rawFinal = $stdoutOnly.Trim()
+    }
+    if (-not $rawFinal -and $TranscriptPath -and (Test-SzaFileDoPath -Path $TranscriptPath -PathType Leaf -DotNet)) {
+        try {
+            $fi = [IO.FileInfo]::new($TranscriptPath)
+            $maxBytes = 65536
+            $offset = [Math]::Max([long]0, $fi.Length - $maxBytes)
+            $fs = [IO.File]::Open($TranscriptPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            try {
+                $null = $fs.Seek($offset, [IO.SeekOrigin]::Begin)
+                $buf = [byte[]]::new([int]($fi.Length - $offset))
+                $read = $fs.Read($buf, 0, $buf.Length)
+            } finally { $fs.Dispose() }
+            $chunk = [Text.Encoding]::UTF8.GetString($buf, 0, $read)
+            $lines = $chunk -split '\r?\n'
+            for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+                $ln = $lines[$i].Trim()
+                if (-not $ln -or -not $ln.StartsWith('{')) { continue }
+                try { $rec = ConvertFrom-Json -InputObject $ln -DateKind String -ErrorAction Stop } catch { continue }
+                $typeProp = $rec.PSObject.Properties['type']
+                $type = if ($typeProp) { [string]$typeProp.Value } else { '' }
+                if ($type -ceq 'PLANNER_RESPONSE') {
+                    $cProp = $rec.PSObject.Properties['content']
+                    if ($cProp -and $cProp.Value -and ([string]$cProp.Value).Trim()) { $rawFinal = [string]$cProp.Value; break }
+                }
+                elseif ($type -ceq 'assistant' -and $rec.PSObject.Properties['message'] -and $rec.message) {
+                    $mc = $rec.message.content
+                    if ($mc -is [string] -and $mc.Trim()) { $rawFinal = $mc; break }
+                    $parts = [Collections.Generic.List[string]]::new()
+                    foreach ($b in @($mc)) {
+                        if ($null -ne $b -and $b.PSObject.Properties['type'] -and [string]$b.type -ceq 'text' -and $b.PSObject.Properties['text'] -and ([string]$b.text).Trim()) {
+                            $parts.Add([string]$b.text)
+                        }
+                    }
+                    if ($parts.Count -gt 0) { $rawFinal = $parts -join "`n"; break }
+                }
+                elseif ($type -ceq 'response_item' -and $rec.PSObject.Properties['payload'] -and $rec.payload -and
+                    $rec.payload.PSObject.Properties['type'] -and [string]$rec.payload.type -ceq 'message' -and
+                    $rec.payload.PSObject.Properties['role'] -and [string]$rec.payload.role -ceq 'assistant') {
+                    $parts = [Collections.Generic.List[string]]::new()
+                    foreach ($b in @($rec.payload.content)) {
+                        if ($null -ne $b -and $b.PSObject.Properties['text'] -and ([string]$b.text).Trim()) {
+                            $parts.Add([string]$b.text)
+                        }
+                    }
+                    if ($parts.Count -gt 0) { $rawFinal = $parts -join "`n"; break }
+                }
+            }
+        } catch { }
+    }
+
+    $cleaned = @(& $cleanText $rawFinal)
+    $checks = ''
+    $next = ''
+    $other = [Collections.Generic.List[string]]::new()
+    foreach ($ln in $cleaned) {
+        if ($ln -match '^(?i)summary\s*:\s*(.+)$') {
+            if (-not $summary) { $summary = $Matches[1].Trim() }
+        }
+        elseif ($ln -match '^(?i)checks?\s*:\s*(.+)$') {
+            $checks = if ($checks) { "$checks | $($Matches[1].Trim())" } else { $Matches[1].Trim() }
+        }
+        elseif ($ln -match '^(?i)(?:next|open|remaining|blocked)\s*:\s*(.+)$') {
+            $next = if ($next) { "$next | $($Matches[1].Trim())" } else { $Matches[1].Trim() }
+        }
+        else {
+            $other.Add($ln)
+        }
+    }
+    if (-not $summary -and $other.Count -gt 0) {
+        $summary = $other[0]
+        $other.RemoveAt(0)
+    }
+
+    $display = [Collections.Generic.List[string]]::new()
+    if ($summary) { $display.Add('Summary: ' + (& $cut $summary 150)) }
+    if ($checks) { $display.Add('Checks:  ' + (& $cut $checks 150)) }
+    if ($next) { $display.Add('Next:    ' + (& $cut $next 150)) }
+    foreach ($extra in $other) {
+        if ($display.Count -ge 4) { break }
+        if ($summary -and $extra -ceq $summary) { continue }
+        $display.Add((& $cut $extra 160))
+    }
+
+    return [ordered]@{
+        summary      = $(if ($summary) { & $cut $summary 160 } else { '' })
+        checks       = $(if ($checks) { & $cut $checks 160 } else { '' })
+        next         = $(if ($next) { & $cut $next 160 } else { '' })
+        lines        = [string[]]@($display | Select-Object -First 4)
+        changedFiles = [int]$changedFiles
+    }
 }
 
 # TASK-FLOW 0.74 section 50 item D (CANONR-0623): read-only cross-model audit prompt line, stamp verifier, and
@@ -459,6 +620,15 @@ function Complete-PassBookkeeping([string]$Id, [string]$StatusBefore, $Record, [
     }
     $devLogs += @{ file = [string]$Record.file; target = $Id; desc = "Status moved from $StatusBefore to $status." } | ConvertTo-Json -Compress
     $closeScript = Get-SzaHarnessScript 'spec_catalog/close-and-log.ps1'
+    $compactOut = ($env:SZA_PQ_COMPACT -ceq '1') -and ($env:SZA_PQ_VERBOSE -cne '1')
+    if ($compactOut) {
+        $closeLines = @(& $closeScript -Id $Id -Status $status -PostStatus -DevLogs $devLogs 2>&1)
+        if ($LASTEXITCODE -ne 0 -or $resultInvalid) {
+            if ($LASTEXITCODE -ne 0 -and $closeLines.Count -gt 0) { $closeLines | Out-Host }
+            return 1
+        }
+        return 0
+    }
     & $closeScript -Id $Id -Status $status -PostStatus -DevLogs $devLogs | Out-Host
     if ($LASTEXITCODE -ne 0 -or $resultInvalid) { return 1 }
     return 0
@@ -476,7 +646,7 @@ function Save-PassSnapshot([string]$Root, [string]$Id, $Pass) {
         $force = (Test-SzaFileDoPath -Path (Join-Path $Root $Pass.result) -PathType Leaf -DotNet)
         $r = New-SzaTreeSnapshot -RepoRoot $Root -Label $label -Force:$force -KeepDays $config['keepDays'] -TimeoutSeconds 60
         if ($r.state -ceq 'failed') { Write-Warning "run-spec-queue: no snapshot after $Id - $($r.message)" }
-        elseif ($r.state -ceq 'created') { Write-Host "  run-spec-queue: snapshot $($r.ref) ($($r.seconds) s)" -ForegroundColor DarkGray }
+        elseif ($r.state -ceq 'created' -and -not (($env:SZA_PQ_COMPACT -ceq '1') -and ($env:SZA_PQ_VERBOSE -cne '1'))) { Write-Host "  run-spec-queue: snapshot $($r.ref) ($($r.seconds) s)" -ForegroundColor DarkGray }
     }
     catch { Write-Warning "run-spec-queue: no snapshot after $Id - $($_.Exception.Message)" }
 }

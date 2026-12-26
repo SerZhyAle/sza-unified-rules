@@ -13,7 +13,22 @@
     <!-- ABOUT-PAGE rule 2: About shows the version of this build, taken from the canon version file at the repository root. -->
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\..\..\..\CANON_VERSION').Trim())</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <FileEngineKitPackageFile>..\packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg</FileEngineKitPackageFile>
+    <FileEngineKitPackageSha256>14167492558956634766fc686b5f2da528f934ddfc886a5e4095b163ac2c32bc</FileEngineKitPackageSha256>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Sza.FileEngineKit" Version="0.1.0" />
+  </ItemGroup>
+
+  <Target Name="VerifyFileEngineKitPackageHash" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(FileEngineKitPackageFile)')" Text="Vendored Sza.FileEngineKit package is missing: $(FileEngineKitPackageFile)" />
+    <GetFileHash Files="$(FileEngineKitPackageFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualFileEngineKitPackageSha256" />
+    </GetFileHash>
+    <Error Condition="!$([System.String]::Equals('$(ActualFileEngineKitPackageSha256)', '$(FileEngineKitPackageSha256)', System.StringComparison.OrdinalIgnoreCase))"
+           Text="SHA-256 mismatch for $(FileEngineKitPackageFile): expected $(FileEngineKitPackageSha256), actual $(ActualFileEngineKitPackageSha256)." />
+  </Target>
 
   <ItemGroup>
     <Import Include="System" />

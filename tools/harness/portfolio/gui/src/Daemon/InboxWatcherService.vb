@@ -695,7 +695,7 @@ Public NotInheritable Class InboxWatcherService
 
     Private Shared Function SafeGetSubdirectories(dirPath As String) As String()
         Try
-            Return Directory.GetDirectories(dirPath)
+            Return FileDoCli.ListChildDirectories(dirPath)
         Catch
             Return Array.Empty(Of String)()
         End Try

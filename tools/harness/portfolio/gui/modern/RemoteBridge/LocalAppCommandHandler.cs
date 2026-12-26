@@ -2,6 +2,7 @@
 // CANONR-1021 (child 4/6 of CANONR-0943): early local CLI handler (APP-COMMANDS rule 6) invoked before WPF loads.
 // Handles PQShellModern.exe <verb> [options] [--json] [--result <path>] plus local-only setup verbs:
 //   setup listen on|off [--port <p>] [--bind <addr>] [--public-host <h>] [--lan <ip>] [--yes]
+//   setup mode personal|strict [--yes]
 //   setup grant <deviceId> (--tier <tier> | --class <class> | --verb <name>) --consent <no-access|none|ask|always> [--yes]
 //   setup revoke <deviceId>
 //   setup status [--json]
@@ -339,6 +340,7 @@ namespace PQShell.Modern.RemoteBridge
                 return verb switch
                 {
                     "setup listen" => HandleSetupListen(reqId, positionals, options, hasYes, sessionCheck.CallerPid),
+                    "setup mode" => HandleSetupMode(reqId, positionals, options, hasYes, sessionCheck.CallerPid),
                     "setup grant" => HandleSetupGrant(reqId, positionals, options, hasYes, sessionCheck.CallerPid),
                     "setup revoke" => HandleSetupRevoke(reqId, positionals, options, sessionCheck.CallerPid),
                     "setup status" => HandleSetupStatus(reqId, sessionCheck.CallerPid),
@@ -433,6 +435,58 @@ namespace PQShell.Modern.RemoteBridge
             }, RemoteJson.Options);
             WriteSetupAudit("setup listen", options, RemoteOutcome.Done, "listening-on", callerPid);
             return BuildResponse(reqId, "setup listen", RemoteOutcome.Done, null, "Remote listening is switched on.", onData);
+        }
+
+        private LocalAppCommandResponse HandleSetupMode(
+            string reqId,
+            List<string> positionals,
+            Dictionary<string, string> options,
+            bool hasYes,
+            int callerPid)
+        {
+            string modeRaw = positionals.Count > 0 ? positionals[0].Trim().ToLowerInvariant() : GetOpt(options, "mode").ToLowerInvariant();
+            RemoteAccessMode targetMode;
+            if (string.Equals(modeRaw, "personal", StringComparison.Ordinal))
+            {
+                targetMode = RemoteAccessMode.Personal;
+            }
+            else if (string.Equals(modeRaw, "strict", StringComparison.Ordinal))
+            {
+                targetMode = RemoteAccessMode.Strict;
+            }
+            else
+            {
+                WriteSetupAudit("setup mode", options, RemoteOutcome.BadArgument, "invalid-mode", callerPid);
+                return BuildResponse(reqId, "setup mode", RemoteOutcome.BadArgument, "bad-argument", "Use setup mode personal or setup mode strict.");
+            }
+
+            if (targetMode == RemoteAccessMode.Personal && !hasYes)
+            {
+                WriteSetupAudit("setup mode", options, RemoteOutcome.BadArgument, "yes-required", callerPid);
+                return BuildResponse(reqId, "setup mode", RemoteOutcome.BadArgument, "yes-required", "Switching to personal access mode requires --yes.");
+            }
+
+            RemoteAccessMode beforeMode = configStore.Load().Config.AccessMode;
+            RemoteConfigChangeResult change = configStore.TrySetAccessMode(targetMode, RemoteChangeOrigin.LocalPerson);
+            if (!change.Applied)
+            {
+                WriteSetupAudit("setup mode", options, RemoteOutcome.Refused, change.Reason, callerPid);
+                return BuildResponse(reqId, "setup mode", RemoteOutcome.Refused, change.Reason, "Could not switch remote access mode: " + change.Reason);
+            }
+
+            RemoteBridgeConfig after = configStore.Load().Config;
+            string modeText = FormatAccessMode(after.AccessMode);
+            var auditArgs = new Dictionary<string, string>(options, StringComparer.OrdinalIgnoreCase)
+            {
+                ["mode"] = modeText,
+            };
+            string data = JsonSerializer.Serialize(new
+            {
+                mode = modeText,
+                previousMode = FormatAccessMode(beforeMode),
+            }, RemoteJson.Options);
+            WriteSetupAudit("setup mode", auditArgs, RemoteOutcome.Done, "mode-" + modeText, callerPid);
+            return BuildResponse(reqId, "setup mode", RemoteOutcome.Done, null, "Remote access mode is " + modeText + ".", data);
         }
 
         private LocalAppCommandResponse HandleSetupGrant(
@@ -609,7 +663,7 @@ namespace PQShell.Modern.RemoteBridge
                 foreach (RemoteVerbSpec spec in RemoteCommandCatalog.All)
                 {
                     if (!spec.IsRemote) continue;
-                    string lvl = FormatLevel(RemotePermissionEvaluator.EffectiveGrant(dev, spec));
+                    string lvl = FormatLevel(RemotePermissionEvaluator.EffectiveGrant(config, dev, spec));
                     verbs[spec.Name] = lvl;
                     if (!classLevels.TryGetValue(spec.RiskClass, out HashSet<string>? set))
                     {
@@ -629,6 +683,7 @@ namespace PQShell.Modern.RemoteBridge
                     deviceId = dev.DeviceId,
                     deviceName = dev.DeviceName,
                     revoked = dev.Revoked,
+                    personalLinked = dev.PersonalLinked,
                     tiers = new
                     {
                         readOnly = FormatLevel(dev.ReadOnlyGrant),
@@ -643,6 +698,7 @@ namespace PQShell.Modern.RemoteBridge
             var payload = new
             {
                 enabled = config.Enabled,
+                mode = FormatAccessMode(config.AccessMode),
                 port = config.ListenPort,
                 bindAddress = config.BindAddress,
                 publicHost = config.PublicHost,
@@ -783,6 +839,7 @@ namespace PQShell.Modern.RemoteBridge
 
             if (positionals.Count > 0 &&
                 !string.Equals(verb, "setup listen", StringComparison.Ordinal) &&
+                !string.Equals(verb, "setup mode", StringComparison.Ordinal) &&
                 !string.Equals(verb, "setup grant", StringComparison.Ordinal) &&
                 !string.Equals(verb, "setup revoke", StringComparison.Ordinal))
             {
@@ -803,6 +860,10 @@ namespace PQShell.Modern.RemoteBridge
                 set.Add("bind");
                 set.Add("public-host");
                 set.Add("lan");
+            }
+            else if (string.Equals(spec.Name, "setup mode", StringComparison.Ordinal))
+            {
+                set.Add("yes");
             }
             else if (string.Equals(spec.Name, "setup grant", StringComparison.Ordinal))
             {
@@ -1106,6 +1167,11 @@ namespace PQShell.Modern.RemoteBridge
                 case RemoteRiskTier.Everyday: record.EverydayGrant = level; break;
                 case RemoteRiskTier.HighRisk: record.HighRiskGrant = level; break;
             }
+        }
+
+        private static string FormatAccessMode(RemoteAccessMode mode)
+        {
+            return mode == RemoteAccessMode.Strict ? "strict" : "personal";
         }
 
         private static string FormatLevel(RemoteGrantLevel level)

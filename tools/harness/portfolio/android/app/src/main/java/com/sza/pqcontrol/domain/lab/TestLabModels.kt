@@ -398,15 +398,15 @@ sealed interface LabAccessGate {
 object LabAccessGateResolver {
     val HIGH_RISK_PC_GUIDANCE_STEPS: List<String> = listOf(
         "1. Откройте PQShell на ПК.",
-        "2. Перейдите в External Control -> Device Grants.",
-        "3. Выберите это связанное Android-устройство.",
+        "2. Свяжите телефон заново в личном режиме или переключите режим доступа на ПК на Личный.",
+        "3. Для строгого режима откройте External Control -> Device Grants и выберите этот телефон.",
         "4. Включите High-Risk Control для пробуждения и сна стендов (приложение никогда не расширяет права само).",
     )
 
     val EVERYDAY_PC_GUIDANCE_STEPS: List<String> = listOf(
         "1. Откройте PQShell на ПК.",
-        "2. Перейдите в External Control -> Device Grants.",
-        "3. Выберите это связанное Android-устройство.",
+        "2. Свяжите телефон заново в личном режиме или переключите режим доступа на ПК на Личный.",
+        "3. Для строгого режима откройте External Control -> Device Grants и выберите этот телефон.",
         "4. Включите Everyday Control для удержания владельца (приложение никогда не расширяет права само).",
     )
 
@@ -483,7 +483,7 @@ object LabAccessGateResolver {
             reason = defaultReason,
             requiredTier = requiredTier,
             httpEquivalentCode = 403,
-            userGuidance = "В PQShell External Control -> Device Grants требуется разрешение ${requiredTier.displayName}.",
+            userGuidance = "В PQShell External Control -> Device Grants нет разрешения ${requiredTier.displayName}. Свяжите телефон заново или смените режим доступа на ПК.",
             canSelfWiden = false,
             guidanceSteps = guidanceSteps,
         )

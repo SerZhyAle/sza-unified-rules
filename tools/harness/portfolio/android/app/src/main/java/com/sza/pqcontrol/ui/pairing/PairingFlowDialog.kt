@@ -40,6 +40,55 @@ import com.sza.pqcontrol.ui.theme.LocalPqPalette
 interface QrScannerSeam {
     val isAvailable: Boolean
     fun launchScanner(onScanned: (String) -> Unit)
+
+    fun launchScanner(
+        onScanned: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        launchScanner(onScanned)
+    }
+}
+
+sealed interface ScanPairingOutcome {
+    data class ReadyToPair(val payload: PairingPayload) : ScanPairingOutcome
+    data class Expired(val message: String) : ScanPairingOutcome
+    data class Invalid(val message: String) : ScanPairingOutcome
+}
+
+object PairingScanFlow {
+    const val EXPIRED_MESSAGE: String =
+        "Срок действия кода привязки истёк. Создайте новый QR-код в PQShell."
+
+    fun handleScannedText(
+        scannedRaw: String,
+        nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+    ): ScanPairingOutcome = when (val parsed = PairingPayloadParser.parseUri(scannedRaw, nowEpochSec)) {
+        is PairingParseResult.Valid -> ScanPairingOutcome.ReadyToPair(parsed.payload)
+        is PairingParseResult.Expired -> ScanPairingOutcome.Expired(EXPIRED_MESSAGE)
+        is PairingParseResult.Invalid -> ScanPairingOutcome.Invalid(parsed.reason)
+    }
+
+    fun launchAndPair(
+        scanner: QrScannerSeam?,
+        nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+        onScannedRaw: (String) -> Unit = {},
+        onPairNow: (PairingPayload) -> Unit,
+        onError: (String) -> Unit,
+    ): Boolean {
+        if (scanner == null || !scanner.isAvailable) return false
+        scanner.launchScanner(
+            onScanned = { scanned ->
+                onScannedRaw(scanned)
+                when (val outcome = handleScannedText(scanned, nowEpochSec)) {
+                    is ScanPairingOutcome.ReadyToPair -> onPairNow(outcome.payload)
+                    is ScanPairingOutcome.Expired -> onError(outcome.message)
+                    is ScanPairingOutcome.Invalid -> onError(outcome.message)
+                }
+            },
+            onError = onError,
+        )
+        return true
+    }
 }
 
 enum class PairingEntryMode {
@@ -59,8 +108,12 @@ fun GuidedPairingDialog(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
 
+    val canScanQr = qrScanner?.isAvailable == true
     val hasDefaultEndpoint = BuildConfig.DEFAULT_PORT.isNotBlank() &&
         (BuildConfig.DEFAULT_PUBLIC_HOST.isNotBlank() || BuildConfig.DEFAULT_LAN_ADDRESS.isNotBlank())
+    var showAdvanced by remember(canScanQr, hasDefaultEndpoint) {
+        mutableStateOf(!canScanQr || hasDefaultEndpoint)
+    }
     var entryMode by remember {
         mutableStateOf(if (hasDefaultEndpoint) PairingEntryMode.MANUAL else PairingEntryMode.QR_URI)
     }
@@ -113,147 +166,167 @@ fun GuidedPairingDialog(
                     color = palette.textMuted,
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-                    verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-                ) {
+                if (canScanQr) {
                     PqActionButton(
-                        label = stringResource(R.string.pairing_mode_qr),
-                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                        isSelected = entryMode == PairingEntryMode.QR_URI,
+                        label = stringResource(R.string.pairing_scan_qr),
+                        rank = ButtonRank.PRIMARY,
+                        icon = Icons.Outlined.QrCodeScanner,
                         enabled = !pairingInProgress,
                         onClick = {
-                            entryMode = PairingEntryMode.QR_URI
                             localError = null
+                            PairingScanFlow.launchAndPair(
+                                scanner = qrScanner,
+                                onScannedRaw = { qrUriText = it },
+                                onPairNow = { payload ->
+                                    localError = null
+                                    onSubmitPayload(payload)
+                                },
+                                onError = { msg -> localError = msg },
+                            )
                         },
                     )
                     PqActionButton(
-                        label = stringResource(R.string.pairing_mode_manual),
-                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                        isSelected = entryMode == PairingEntryMode.MANUAL,
+                        label = stringResource(
+                            if (showAdvanced) R.string.pairing_advanced_hide else R.string.pairing_advanced_show,
+                        ),
                         enabled = !pairingInProgress,
                         onClick = {
-                            entryMode = PairingEntryMode.MANUAL
+                            showAdvanced = !showAdvanced
                             localError = null
                         },
                     )
                 }
 
-                if (entryMode == PairingEntryMode.QR_URI) {
-                    if (qrScanner?.isAvailable == true) {
+                if (showAdvanced) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                        verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                    ) {
                         PqActionButton(
-                            label = stringResource(R.string.pairing_scan_qr),
-                            icon = Icons.Outlined.QrCodeScanner,
+                            label = stringResource(R.string.pairing_mode_qr),
+                            behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                            isSelected = entryMode == PairingEntryMode.QR_URI,
                             enabled = !pairingInProgress,
                             onClick = {
-                                qrScanner.launchScanner { scanned ->
-                                    qrUriText = scanned
-                                    localError = null
-                                }
+                                entryMode = PairingEntryMode.QR_URI
+                                localError = null
+                            },
+                        )
+                        PqActionButton(
+                            label = stringResource(R.string.pairing_mode_manual),
+                            behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                            isSelected = entryMode == PairingEntryMode.MANUAL,
+                            enabled = !pairingInProgress,
+                            onClick = {
+                                entryMode = PairingEntryMode.MANUAL
+                                localError = null
                             },
                         )
                     }
-                    OutlinedTextField(
-                        value = qrUriText,
-                        onValueChange = {
-                            qrUriText = it
-                            localError = null
-                        },
-                        label = { Text(stringResource(R.string.pairing_qr_uri_label)) },
-                        placeholder = { Text(stringResource(R.string.pairing_qr_uri_hint)) },
-                        minLines = 2,
-                        enabled = !pairingInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    when (liveQrPreview) {
-                        is PairingParseResult.Valid -> {
-                            val p = liveQrPreview.payload
-                            val endpoints = listOfNotNull(
-                                p.lanAddress.takeIf { it.isNotBlank() }?.let { "LAN $it" },
-                                p.publicHost.takeIf { it.isNotBlank() }?.let { "WAN $it" },
-                            ).joinToString(" | ")
-                            Text(
-                                text = "Готово: $endpoints :${p.port} | Отпечаток ${p.certSha256Fingerprint.take(12)}..",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.success,
-                            )
-                        }
 
-                        is PairingParseResult.Expired -> {
-                            Text(
-                                text = stringResource(R.string.pairing_error_expired),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.danger,
-                            )
-                        }
+                    if (entryMode == PairingEntryMode.QR_URI) {
+                        OutlinedTextField(
+                            value = qrUriText,
+                            onValueChange = {
+                                qrUriText = it
+                                localError = null
+                            },
+                            label = { Text(stringResource(R.string.pairing_qr_uri_label)) },
+                            placeholder = { Text(stringResource(R.string.pairing_qr_uri_hint)) },
+                            minLines = 2,
+                            enabled = !pairingInProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        when (liveQrPreview) {
+                            is PairingParseResult.Valid -> {
+                                val p = liveQrPreview.payload
+                                val endpoints = listOfNotNull(
+                                    p.lanAddress.takeIf { it.isNotBlank() }?.let { "LAN $it" },
+                                    p.publicHost.takeIf { it.isNotBlank() }?.let { "WAN $it" },
+                                ).joinToString(" | ")
+                                Text(
+                                    text = "Готово: $endpoints :${p.port} | Отпечаток ${p.certSha256Fingerprint.take(12)}..",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.success,
+                                )
+                            }
 
-                        is PairingParseResult.Invalid -> {
-                            Text(
-                                text = liveQrPreview.reason,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.warning,
-                            )
-                        }
+                            is PairingParseResult.Expired -> {
+                                Text(
+                                    text = stringResource(R.string.pairing_error_expired),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.danger,
+                                )
+                            }
 
-                        null -> Unit
+                            is PairingParseResult.Invalid -> {
+                                Text(
+                                    text = liveQrPreview.reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.warning,
+                                )
+                            }
+
+                            null -> Unit
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = publicHost,
+                            onValueChange = {
+                                publicHost = it
+                                localError = null
+                            },
+                            label = { Text(stringResource(R.string.pairing_field_public_host)) },
+                            singleLine = true,
+                            enabled = !pairingInProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = lanAddress,
+                            onValueChange = {
+                                lanAddress = it
+                                localError = null
+                            },
+                            label = { Text(stringResource(R.string.pairing_field_lan_address)) },
+                            singleLine = true,
+                            enabled = !pairingInProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = {
+                                portText = it
+                                localError = null
+                            },
+                            label = { Text(stringResource(R.string.pairing_field_port)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            enabled = !pairingInProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = certFingerprint,
+                            onValueChange = {
+                                certFingerprint = it
+                                localError = null
+                            },
+                            label = { Text(stringResource(R.string.pairing_field_fingerprint)) },
+                            singleLine = true,
+                            enabled = !pairingInProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = pairingCode,
+                            onValueChange = {
+                                pairingCode = it
+                                localError = null
+                            },
+                            label = { Text(stringResource(R.string.pairing_field_code)) },
+                            singleLine = true,
+                            enabled = !pairingInProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                } else {
-                    OutlinedTextField(
-                        value = publicHost,
-                        onValueChange = {
-                            publicHost = it
-                            localError = null
-                        },
-                        label = { Text(stringResource(R.string.pairing_field_public_host)) },
-                        singleLine = true,
-                        enabled = !pairingInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = lanAddress,
-                        onValueChange = {
-                            lanAddress = it
-                            localError = null
-                        },
-                        label = { Text(stringResource(R.string.pairing_field_lan_address)) },
-                        singleLine = true,
-                        enabled = !pairingInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = {
-                            portText = it
-                            localError = null
-                        },
-                        label = { Text(stringResource(R.string.pairing_field_port)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        enabled = !pairingInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = certFingerprint,
-                        onValueChange = {
-                            certFingerprint = it
-                            localError = null
-                        },
-                        label = { Text(stringResource(R.string.pairing_field_fingerprint)) },
-                        singleLine = true,
-                        enabled = !pairingInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = pairingCode,
-                        onValueChange = {
-                            pairingCode = it
-                            localError = null
-                        },
-                        label = { Text(stringResource(R.string.pairing_field_code)) },
-                        singleLine = true,
-                        enabled = !pairingInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
 
                 if (pairingInProgress) {
@@ -281,44 +354,46 @@ fun GuidedPairingDialog(
             )
         },
         confirmButton = {
-            PqActionButton(
-                label = stringResource(R.string.pairing_action_pair_now),
-                rank = ButtonRank.PRIMARY,
-                enabled = !pairingInProgress,
-                onClick = {
-                    val result = if (entryMode == PairingEntryMode.QR_URI) {
-                        PairingPayloadParser.parseUri(qrUriText)
-                    } else {
-                        val spkiPin = if (certFingerprint.trim().equals(BuildConfig.DEFAULT_CERT_FINGERPRINT, ignoreCase = true)) {
-                            BuildConfig.DEFAULT_SPKI_FINGERPRINT
+            if (showAdvanced) {
+                PqActionButton(
+                    label = stringResource(R.string.pairing_action_pair_now),
+                    rank = ButtonRank.PRIMARY,
+                    enabled = !pairingInProgress,
+                    onClick = {
+                        val result = if (entryMode == PairingEntryMode.QR_URI) {
+                            PairingPayloadParser.parseUri(qrUriText)
                         } else {
-                            ""
+                            val spkiPin = if (certFingerprint.trim().equals(BuildConfig.DEFAULT_CERT_FINGERPRINT, ignoreCase = true)) {
+                                BuildConfig.DEFAULT_SPKI_FINGERPRINT
+                            } else {
+                                ""
+                            }
+                            PairingPayloadParser.validateManualInput(
+                                publicHost = publicHost,
+                                lanAddress = lanAddress,
+                                portText = portText,
+                                certFingerprint = certFingerprint,
+                                spkiFingerprint = spkiPin,
+                                pairingCode = pairingCode,
+                            )
                         }
-                        PairingPayloadParser.validateManualInput(
-                            publicHost = publicHost,
-                            lanAddress = lanAddress,
-                            portText = portText,
-                            certFingerprint = certFingerprint,
-                            spkiFingerprint = spkiPin,
-                            pairingCode = pairingCode,
-                        )
-                    }
-                    when (result) {
-                        is PairingParseResult.Valid -> {
-                            localError = null
-                            onSubmitPayload(result.payload)
-                        }
+                        when (result) {
+                            is PairingParseResult.Valid -> {
+                                localError = null
+                                onSubmitPayload(result.payload)
+                            }
 
-                        is PairingParseResult.Expired -> {
-                            localError = "Срок действия кода привязки истёк. Создайте новый QR-код в PQShell."
-                        }
+                            is PairingParseResult.Expired -> {
+                                localError = PairingScanFlow.EXPIRED_MESSAGE
+                            }
 
-                        is PairingParseResult.Invalid -> {
-                            localError = result.reason
+                            is PairingParseResult.Invalid -> {
+                                localError = result.reason
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         },
     )
 }

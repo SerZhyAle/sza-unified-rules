@@ -108,6 +108,7 @@ namespace PQShell.Modern.RemoteBridge
         public RemoteGrantLevel ReadOnlyGrant { get; set; } = RemoteGrantLevel.None;
         public RemoteGrantLevel EverydayGrant { get; set; } = RemoteGrantLevel.None;
         public RemoteGrantLevel HighRiskGrant { get; set; } = RemoteGrantLevel.None;
+        public bool PersonalLinked { get; set; }
         public bool Revoked { get; set; }
     }
 
@@ -321,6 +322,7 @@ namespace PQShell.Modern.RemoteBridge
 
         // ---- T1: This device ----
         public bool IsListeningEnabled { get { lock (gate) { return config.Enabled; } } }
+        public RemoteAccessMode AccessMode { get { lock (gate) { return config.AccessMode; } } }
         public ExternalControlStateKey StateKey { get { lock (gate) { return stateKey; } } }
 
         public string StateAutomationId
@@ -762,6 +764,7 @@ namespace PQShell.Modern.RemoteBridge
                 EnrolledDeviceRecord updated = existing.Clone();
                 updated.Revoked = true;
                 updated.RevokedAtUtc = clock();
+                updated.PersonalLinked = false;
                 updated.ReadOnlyGrant = RemoteGrantLevel.None;
                 updated.EverydayGrant = RemoteGrantLevel.None;
                 updated.HighRiskGrant = RemoteGrantLevel.None;
@@ -1417,7 +1420,7 @@ namespace PQShell.Modern.RemoteBridge
                 if (dev.Revoked) continue;
                 int devStreams = runtime != null ? runtime.GetDeviceStreamCount(dev.DeviceId) : 0;
                 bool isOnline = devStreams > 0;
-                (string sumKey, string sumLabel) = ComputeDeviceSummary(dev);
+                (string sumKey, string sumLabel) = ComputeDeviceSummary(loaded, dev);
                 if (firstAllowedId.Length == 0 && !string.Equals(sumKey, "sum-none", StringComparison.Ordinal))
                 {
                     firstAllowedId = dev.DeviceId;
@@ -1438,6 +1441,7 @@ namespace PQShell.Modern.RemoteBridge
                     ReadOnlyGrant = dev.ReadOnlyGrant,
                     EverydayGrant = dev.EverydayGrant,
                     HighRiskGrant = dev.HighRiskGrant,
+                    PersonalLinked = dev.PersonalLinked,
                     Revoked = dev.Revoked,
                 });
             }
@@ -1651,7 +1655,7 @@ namespace PQShell.Modern.RemoteBridge
             };
         }
 
-        private static (string Key, string Label) ComputeDeviceSummary(EnrolledDeviceRecord dev)
+        private static (string Key, string Label) ComputeDeviceSummary(RemoteBridgeConfig cfg, EnrolledDeviceRecord dev)
         {
             bool anyAboveNone = false;
             bool allNonSafeAlways = true;
@@ -1661,7 +1665,7 @@ namespace PQShell.Modern.RemoteBridge
             foreach (RemoteVerbSpec spec in RemoteCommandCatalog.All)
             {
                 if (!spec.IsRemote) continue;
-                RemoteGrantLevel lvl = RemotePermissionEvaluator.EffectiveGrant(dev, spec);
+                RemoteGrantLevel lvl = RemotePermissionEvaluator.EffectiveGrant(cfg, dev, spec);
                 if (lvl > RemoteGrantLevel.None) anyAboveNone = true;
 
                 if (string.Equals(spec.RiskClass, "safe", StringComparison.Ordinal))
@@ -1678,7 +1682,7 @@ namespace PQShell.Modern.RemoteBridge
                     RemoteGrantLevel maxAllowed = spec.Confirm == RemoteConfirmMode.Device
                         ? RemoteGrantLevel.Ask
                         : RemoteGrantLevel.Always;
-                    if (lvl != maxAllowed) allNonSafeAlways = false;
+                    if (lvl < maxAllowed) allNonSafeAlways = false;
                     if (lvl > RemoteGrantLevel.None) anyNonSafeAboveNone = true;
                 }
             }

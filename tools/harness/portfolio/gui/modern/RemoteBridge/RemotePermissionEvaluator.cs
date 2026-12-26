@@ -65,13 +65,13 @@ namespace PQShell.Modern.RemoteBridge
             decision.RiskClass = spec.RiskClass;
             decision.Tier = spec.Tier;
 
-            RemoteGrantLevel grant = EffectiveGrant(device, spec);
+            RemoteGrantLevel grant = EffectiveGrant(config, device, spec);
             decision.EffectiveGrant = grant;
             if (grant == RemoteGrantLevel.None) return Refuse(decision, RemoteOutcome.NotPermitted, "no-grant");
 
             if (string.Equals(spec.Name, RemoteCommandCatalog.ForceKillVerb, StringComparison.Ordinal))
             {
-                if (device.HighRiskGrant == RemoteGrantLevel.None) return Refuse(decision, RemoteOutcome.NotPermitted, "high-risk-grant-required");
+                if (EffectiveGrant(config, device, RemoteRiskTier.HighRisk) == RemoteGrantLevel.None) return Refuse(decision, RemoteOutcome.NotPermitted, "high-risk-grant-required");
                 string proof;
                 if (!IsDoubleConfirmationVerified(request, out proof)) return Refuse(decision, RemoteOutcome.Refused, proof);
             }
@@ -80,7 +80,7 @@ namespace PQShell.Modern.RemoteBridge
                 string skillArg = GetArgValue(request.Args, "skill");
                 if (RemoteSessionLabPolicy.IsHighImpactSkillName(skillArg, request.Args))
                 {
-                    if (device.HighRiskGrant == RemoteGrantLevel.None) return Refuse(decision, RemoteOutcome.NotPermitted, "high-risk-grant-required");
+                    if (EffectiveGrant(config, device, RemoteRiskTier.HighRisk) == RemoteGrantLevel.None) return Refuse(decision, RemoteOutcome.NotPermitted, "high-risk-grant-required");
                     string proof;
                     if (!IsDoubleConfirmationVerifiedForTarget(request, "skill", "double-confirmation-wrong-skill", out proof))
                     {
@@ -95,11 +95,48 @@ namespace PQShell.Modern.RemoteBridge
             return decision;
         }
 
+        /// <summary>True when the target is in personal mode and the non-revoked device carries a link mark (REMOTE-CONTROL 0.30 rule 37).</summary>
+        public static bool IsPersonalAccessActive(RemoteBridgeConfig? config, EnrolledDeviceRecord? device)
+        {
+            return config != null && device != null && !device.Revoked &&
+                   config.AccessMode == RemoteAccessMode.Personal && device.PersonalLinked;
+        }
+
         /// <summary>
-        /// The level a device holds for a verb: its per-verb override, else the safe default (Always, REMOTE-CONTROL rule 10),
+        /// Effective access of a device for a remote verb under the target mode. A marked non-revoked device in personal mode
+        /// receives Always (including confirm: device); otherwise the stored grant rules apply unchanged.
+        /// </summary>
+        public static RemoteGrantLevel EffectiveGrant(RemoteBridgeConfig? config, EnrolledDeviceRecord device, RemoteVerbSpec spec)
+        {
+            if (device == null) throw new ArgumentNullException(nameof(device));
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            if (!spec.IsRemote || device.Revoked) return RemoteGrantLevel.None;
+            if (IsPersonalAccessActive(config, device)) return RemoteGrantLevel.Always;
+            return EffectiveStoredGrant(device, spec);
+        }
+
+        /// <summary>
+        /// Effective access of a device for a risk tier under the target mode (used by /v1/stream Read-only checks
+        /// and high-risk grant checks on worker kill and high-impact skill run).
+        /// </summary>
+        public static RemoteGrantLevel EffectiveGrant(RemoteBridgeConfig? config, EnrolledDeviceRecord device, RemoteRiskTier tier)
+        {
+            if (device == null) throw new ArgumentNullException(nameof(device));
+            if (device.Revoked || tier == RemoteRiskTier.LocalOnly) return RemoteGrantLevel.None;
+            if (IsPersonalAccessActive(config, device)) return RemoteGrantLevel.Always;
+            return device.GrantForTier(tier);
+        }
+
+        /// <summary>
+        /// The stored level a device holds for a verb: its per-verb override, else the safe default (Always, REMOTE-CONTROL rule 10),
         /// else its tier grant. A verb the person confirms on the PC (confirm: device) never goes above Ask.
         /// </summary>
         public static RemoteGrantLevel EffectiveGrant(EnrolledDeviceRecord device, RemoteVerbSpec spec)
+        {
+            return EffectiveStoredGrant(device, spec);
+        }
+
+        private static RemoteGrantLevel EffectiveStoredGrant(EnrolledDeviceRecord device, RemoteVerbSpec spec)
         {
             RemoteGrantLevel level;
             if (!device.TryGetVerbGrant(spec.Name, out level))
@@ -161,6 +198,7 @@ namespace PQShell.Modern.RemoteBridge
             if (proposed.EverydayGrant > current.EverydayGrant) return Deny("remote-cannot-widen-everyday");
             if (proposed.HighRiskGrant > current.HighRiskGrant) return Deny("remote-cannot-widen-high-risk");
             if (current.Revoked && !proposed.Revoked) return Deny("remote-cannot-unrevoke");
+            if (!current.PersonalLinked && proposed.PersonalLinked) return Deny("remote-cannot-set-link-mark");
             if (!string.Equals(current.KeyFingerprint, proposed.KeyFingerprint, StringComparison.Ordinal)) return Deny("remote-cannot-change-key");
             if (!string.Equals(current.PublicKeySpkiBase64, proposed.PublicKeySpkiBase64, StringComparison.Ordinal)) return Deny("remote-cannot-change-key");
 

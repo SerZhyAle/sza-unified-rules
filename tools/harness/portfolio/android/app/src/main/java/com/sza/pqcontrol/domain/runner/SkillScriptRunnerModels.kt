@@ -233,7 +233,7 @@ object RunnerAccessGateResolver {
                     httpEquivalentCode = 403,
                     requiredTier = RequiredGrantTier.HIGH_RISK,
                     requiresPcGrant = true,
-                    userGuidance = "В PQShell External Control на ПК требуется разрешение High-Risk Control.",
+                    userGuidance = "В PQShell External Control на ПК нет разрешения High-Risk Control. Свяжите телефон заново или смените режим доступа на ПК.",
                     canSelfWiden = false,
                 )
                 RunnerAccessGate.MissingHighRiskGrant(

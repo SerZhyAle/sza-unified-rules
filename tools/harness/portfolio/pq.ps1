@@ -43,6 +43,9 @@
                                                    their release chain and held new epics; with <repo>, open
                                                    finishing mode (phase runs by default); with -Lift, lift it
     pq pin <repo:id>                                put a ticket at the top of the first numbered package, marked # pin
+    pq unpin <repo:id>                              remove the # pin marker from a ticket row, keeping other comments
+    pq move <repo:id> -Up|-Down|-Top|-Bottom|-Before <repo:id>|-After <repo:id>
+                                                    move an active ticket row without crossing into or out of hold
     pq sync [-Path <repository>]                    refresh the portfolio projection, optionally for one repository
     pq hold <repo[:id]>                             move a row under the hold heading
     pq release <repo[:id]>                          remove a row from under hold; a bare key also clears the
@@ -204,8 +207,15 @@ param(
     [switch]$Rebuild,
     [switch]$NoProbe,
     [switch]$Lift,
+    [switch]$Up,
+    [switch]$Down,
+    [switch]$Top,
+    [switch]$Bottom,
+    [string]$Before,
+    [string]$After,
     [string]$Phase,
     [string]$Note,
+    [switch]$Raw,
     [switch]$Help
 )
 
@@ -364,12 +374,20 @@ function Invoke-PqQueueWriter([string]$Which) {
     # the sync (CANONR-0195 G3). Keep the caller's raw target too so release clears any legacy hold or quarantine key.
     $rawTarget = $Target
     $tq = ConvertTo-PqQueueTarget $Target
-    if ($null -ne $tq -and $tq.id -and $Which -in @('pin', 'hold', 'release')) {
+    if ($null -ne $tq -and $tq.id -and $Which -in @('pin', 'unpin', 'hold', 'release')) {
         $cur = Resolve-PqCurrentTicketId -Registry $read.registry -Repo $tq.repo -Id $tq.id
         if ($cur -and $cur -cne $tq.id) { $Target = "$($tq.repo):$cur" }
     }
     $r = switch ($Which) {
         'pin' { Add-PqQueuePin -Path $qp -Ticket $Target -KnownRepos $known -Log }
+        'unpin' {
+            $q = Remove-PqQueuePin -Path $qp -Ticket $Target -KnownRepos $known -Log
+            if ($q.ok -and -not $q.changed -and $rawTarget -cne $Target) {
+                $qRaw = Remove-PqQueuePin -Path $qp -Ticket $rawTarget -KnownRepos $known -Log
+                if ($qRaw.ok -and $qRaw.changed) { $q = $qRaw }
+            }
+            $q
+        }
         'hold' { Set-PqQueueHold -Path $qp -Target $Target -KnownRepos $known -Log }
         'release' {
             $t = ConvertTo-PqQueueTarget $Target
@@ -419,6 +437,51 @@ function Invoke-PqQueueWriter([string]$Which) {
     }
     else { "$Which $Target - no change" }
     Write-PqOwnerAction $Which
+    return 0
+}
+
+function Invoke-PqMove {
+    if (-not $Target) { Write-PqError 'ArgumentMissing' 'move needs <repo:id> and one of -Up, -Down, -Top, -Bottom, -Before <repo:id>, -After <repo:id>'; return 2 }
+    $modes = [Collections.Generic.List[string]]::new()
+    if ($Up) { $modes.Add('Up') }
+    if ($Down) { $modes.Add('Down') }
+    if ($Top) { $modes.Add('Top') }
+    if ($Bottom) { $modes.Add('Bottom') }
+    if ($script:PqBound -contains 'Before') { $modes.Add('Before') }
+    if ($script:PqBound -contains 'After') { $modes.Add('After') }
+    if ($modes.Count -eq 0) { Write-PqError 'ArgumentMissing' 'move needs one of -Up, -Down, -Top, -Bottom, -Before <repo:id>, -After <repo:id>'; return 2 }
+    if ($modes.Count -gt 1) { Write-PqError 'ArgumentConflict' "move accepts only one direction flag, got: $($modes -join ', ')"; return 2 }
+    $mode = $modes[0]
+    $anchor = ''
+    if ($mode -ceq 'Before') { $anchor = $Before }
+    elseif ($mode -ceq 'After') { $anchor = $After }
+    $read = Get-PqRegistryOrFail
+    if ($null -eq $read) { return 2 }
+    $known = Get-PqKnownKeys $read.registry
+    $qp = Get-PqQueuePath $read.registry
+    $null = Open-PqLog -Writer cli
+    $tq = ConvertTo-PqQueueTarget $Target
+    if ($null -ne $tq -and $tq.id) {
+        $cur = Resolve-PqCurrentTicketId -Registry $read.registry -Repo $tq.repo -Id $tq.id
+        if ($cur -and $cur -cne $tq.id) { $Target = "$($tq.repo):$cur" }
+    }
+    if ($anchor) {
+        $aq = ConvertTo-PqQueueTarget $anchor
+        if ($null -ne $aq -and $aq.id) {
+            $curAnchor = Resolve-PqCurrentTicketId -Registry $read.registry -Repo $aq.repo -Id $aq.id
+            if ($curAnchor -and $curAnchor -cne $aq.id) { $anchor = "$($aq.repo):$curAnchor" }
+        }
+    }
+    $r = Move-PqQueueRow -Path $qp -Ticket $Target -Mode $mode -Anchor $anchor -KnownRepos $known -Log
+    if (-not $r.ok) {
+        $message = if ($r.message) { $r.message } else { $r.error }
+        Write-PqError $r.error $message
+        return 2
+    }
+    $suffix = if ($anchor) { " $anchor" } else { '' }
+    $noChange = if (-not $r.changed) { ' - no change' } else { '' }
+    "move $Target $($mode.ToLowerInvariant())$suffix$noChange"
+    Write-PqOwnerAction 'move'
     return 0
 }
 
@@ -1238,7 +1301,7 @@ function Invoke-PqResume {
     return 0
 }
 
-# Follows what the agent of a running pass is doing: the records the Claude Code session of the pass appends to its transcript.
+# Follows what the agent of a running pass is doing across all providers (claude, zai, codex, agy, muse, mistral).
 function Invoke-PqTail {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
@@ -1250,37 +1313,62 @@ function Invoke-PqTail {
     }
     $repoRec = @($read.registry.repos | Where-Object { [string]$_.key -ceq $w.repository }) | Select-Object -First 1
     if ($null -eq $repoRec) { Write-PqError 'UnknownRepoKey' "no repository '$($w.repository)' in the registry"; return 2 }
-    if ($w.agent -and $w.agent -cne 'claude') {
-        "$($w.key) runs on agent $($w.agent), which writes no transcript while it works; its output is written to the repository's runs folder when the pass ends"
-        return 0
-    }
-    "following $($w.key) (worker $($w.slot)) - Ctrl+C leaves, the pass is not touched"
-    $tx = $null
-    for ($i = 0; $i -lt 30; $i++) {
-        $tx = Get-PqLiveTranscript -Repo $repoRec -TicketId $w.ticket
-        if ($tx.ok) { break }
-        Wait-SzaFileDoDuration -Duration '1s'
-    }
-    if (-not $tx.ok) { "cannot follow yet: $($tx.why)"; return 3 }
+    $agentRec = @($read.registry.agents | Where-Object { [string]$_.name -ceq [string]$w.agent }) | Select-Object -First 1
+    $cmdName = if ($null -ne $agentRec) { [IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $agentRec 'command' '')) } else { '' }
+    $followKind = if ([string]$w.agent -cmatch '^codex') { 'codex' }
+        elseif ($cmdName -ieq 'agy') { 'agy' }
+        elseif ($cmdName -ieq 'claude' -or ([string]$w.agent -ceq 'claude')) { 'claude' }
+        else { 'log' }
+    $repoPaths = Get-PqRepoPaths -RepoPath ([string]$repoRec.path)
+    $logPath = Join-Path $repoPaths.RunsDir $(if ($w.agent) { "$($w.ticket).$($w.agent).log" } else { "$($w.ticket).log" })
+    $mode = if ($Raw) { 'raw' } else { 'compact' }
+    "following $($w.key) (worker $($w.slot), $followKind/$mode) - Ctrl+C leaves, the pass is not touched"
     $n = if ($Last -gt 0) { $Last } else { 10 }
-    # The first screen: the last n records worth showing, read from the tail of the file.
-    $len = (Get-SzaFileDoFileInfo -Path $tx.path).SizeBytes
-    $start = [Math]::Max(0, $len - 131072)
-    $first = Read-PqTail -Path $tx.path -Offset $start
-    $shown = [Collections.Generic.List[string]]::new()
-    $lines = @($first.lines)
-    if ($start -gt 0 -and $lines.Count -gt 0) { $lines = $lines[1..($lines.Count - 1)] }
-    foreach ($l in $lines) { foreach ($d in @(Format-PqTranscriptRecord $l)) { $shown.Add($d) } }
-    $from = [Math]::Max(0, $shown.Count - $n)
-    for ($i = $from; $i -lt $shown.Count; $i++) { $shown[$i] }
-    $offset = $first.offset
-    $carry = $first.carry
+    if ($followKind -ceq 'claude') {
+        $tx = $null
+        for ($i = 0; $i -lt 30; $i++) {
+            $tx = Get-PqLiveTranscript -Repo $repoRec -TicketId $w.ticket
+            if ($tx.ok) { break }
+            Wait-SzaFileDoDuration -Duration '1s'
+        }
+        if (-not $tx.ok) { "cannot follow yet: $($tx.why)"; return 3 }
+        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind 'claude' -LogPath $logPath -Mode $mode
+        $len = (Get-SzaFileDoFileInfo -Path $tx.path).SizeBytes
+        $start = [Math]::Max(0, $len - 131072)
+        $first = Read-PqTail -Path $tx.path -Offset $start
+        $lines = @($first.lines)
+        if ($start -gt 0 -and $lines.Count -gt 0) { $lines = $lines[1..($lines.Count - 1)] }
+        $shown = [Collections.Generic.List[string]]::new()
+        foreach ($l in $lines) {
+            $items = if ($mode -ceq 'compact') { @(ConvertTo-PqCompactRecords -Kind 'claude' -Line $l -State $follower) } else { @(Format-PqTranscriptRecord $l) }
+            foreach ($d in $items) {
+                if ($mode -ceq 'compact') { Add-PqCompactLine -State $follower -Out $shown -Line $d }
+                else { $shown.Add($d) }
+            }
+        }
+        if ($mode -ceq 'compact') { Flush-PqReadBatch -State $follower -Out $shown }
+        $from = [Math]::Max(0, $shown.Count - $n)
+        for ($i = $from; $i -lt $shown.Count; $i++) {
+            Write-Host $shown[$i] -ForegroundColor (Get-PqLiveLineColor $shown[$i])
+        }
+        $follower.session = $tx.session
+        $follower.path = $tx.path
+        $follower.offset = $first.offset
+        $follower.carry = $first.carry
+    }
+    else {
+        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind $followKind -LogPath $logPath -Mode $mode
+        $init = @(Step-PqPassFollower -State $follower -MaxLines 500)
+        $from = [Math]::Max(0, $init.Count - $n)
+        for ($i = $from; $i -lt $init.Count; $i++) {
+            Write-Host $init[$i] -ForegroundColor (Get-PqLiveLineColor $init[$i])
+        }
+    }
     while ($true) {
         Wait-SzaFileDoDuration -Duration '1s'
-        $r = Read-PqTail -Path $tx.path -Offset $offset -Carry $carry
-        $offset = $r.offset
-        $carry = $r.carry
-        foreach ($l in @($r.lines)) { foreach ($d in @(Format-PqTranscriptRecord $l)) { $d } }
+        foreach ($d in @(Step-PqPassFollower -State $follower)) {
+            Write-Host $d -ForegroundColor (Get-PqLiveLineColor $d)
+        }
         $still = Get-PqLiveTarget -Workers @(Get-PqWorkerFiles) -Target $w.key
         if ($null -eq $still) { 'the pass has ended'; break }
     }
@@ -2074,7 +2162,7 @@ function Invoke-PqBreaker {
 $verbs = [ordered]@{
     start = { Invoke-PqStart }; stop = { Invoke-PqStop }; status = { Invoke-PqStatus }; inbox = { Invoke-PqInbox }; log = { Invoke-PqLog }
     watch = $null; tail = { Invoke-PqTail }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
-    hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
+    hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }; unpin = { Invoke-PqQueueWriter 'unpin' }; move = { Invoke-PqMove }
     rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; finish = { Invoke-PqFinish }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; 'project-stats' = { Invoke-PqProjectStats }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; breaker = { Invoke-PqBreaker }; analyze = $null; improve = $null

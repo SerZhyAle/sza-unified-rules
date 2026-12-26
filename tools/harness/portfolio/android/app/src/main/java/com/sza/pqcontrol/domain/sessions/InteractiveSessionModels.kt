@@ -96,7 +96,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.MISSING_GRANT) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.MISSING_GRANT,
-                message = detail ?: "Для управления или остановки этой сессии на ПК требуется разрешение High-Risk Control.",
+                message = detail ?: "Для управления или остановки этой сессии на ПК нет разрешения High-Risk Control. Свяжите телефон заново или смените режим доступа на ПК.",
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )

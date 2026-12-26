@@ -582,6 +582,7 @@ $Device = [PQShell.Modern.RemoteBridge.EnrolledDeviceRecord]
 $Catalog = [PQShell.Modern.RemoteBridge.RemoteCommandCatalog]
 $Eval = [PQShell.Modern.RemoteBridge.RemotePermissionEvaluator]
 $Origin = [PQShell.Modern.RemoteBridge.RemoteChangeOrigin]
+$AccessMode = [PQShell.Modern.RemoteBridge.RemoteAccessMode]
 $Level = [PQShell.Modern.RemoteBridge.RemoteGrantLevel]
 $Kind = [PQShell.Modern.RemoteBridge.RemoteDecisionKind]
 $Outcome = [PQShell.Modern.RemoteBridge.RemoteOutcome]
@@ -682,7 +683,7 @@ try {
     $showPage = @($byName['show'].args | Where-Object { $_.name -ceq 'page' })
     $baseOk = $baseOk -and $showPage.Count -eq 1 -and (@($showPage[0].values) -contains 'external-control')
     $setupOk = $true
-    foreach ($s in 'setup listen', 'setup grant', 'setup revoke', 'setup status') {
+    foreach ($s in 'setup listen', 'setup mode', 'setup grant', 'setup revoke', 'setup status') {
         if (-not $byName.ContainsKey($s) -or $null -ne $byName[$s].PSObject.Properties['remote']) { $setupOk = $false }
     }
     $sync = $manifest.commands.Count -eq $Catalog::All.Count
@@ -718,7 +719,7 @@ try {
     $cfg = New-OnConfig @((New-Dev 'dev-none'), (New-Dev 'dev-ro' 'Always'), (New-Dev 'dev-ev' 'Always' 'Ask'), (New-Dev 'dev-hi' 'Always' 'Always' 'Always'), $devRevoked)
     Assert-Case 'matrix: unknown and revoked devices are refused not-permitted' ((Test-Decision (Ev $cfg (New-Req 'status' 'nobody')) 'Refuse' 'NotPermitted' 'unknown-device') -and (Test-Decision (Ev $cfg (New-Req 'status' 'dev-r')) 'Refuse' 'NotPermitted' 'device-revoked'))
     $setupRefused = $true
-    foreach ($s in 'setup listen', 'setup grant', 'setup revoke', 'setup status', 'setup', 'Setup  Anything', 'setup allow-commands') {
+    foreach ($s in 'setup listen', 'setup mode', 'setup grant', 'setup revoke', 'setup status', 'setup', 'Setup  Anything', 'setup allow-commands') {
         if (-not (Test-Decision (Ev $cfg (New-Req $s 'dev-hi')) 'Refuse' 'NotPermitted' 'setup-is-local-only')) { $setupRefused = $false }
     }
     Assert-Case 'matrix: every setup verb is refused remotely even for a device with every grant' $setupRefused
@@ -1047,7 +1048,9 @@ try {
     # ---- 11 pairing service: TTL, single-use replay, default Read-only grants, revocation, key-change ----
     $r11 = New-Root 'case11'
     $store11 = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r11)
-    $store11.Save((New-OnConfig @()))
+    $cfg11 = New-OnConfig @()
+    $cfg11.AccessMode = $AccessMode::Strict
+    $store11.Save($cfg11)
     $script:pairNow = [DateTimeOffset]::Parse('2026-12-25T16:10:00Z')
     $pairClock = [Func[DateTimeOffset]] { $script:pairNow }
     $pairSvc = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store11, $pairClock)
@@ -1407,6 +1410,7 @@ try {
         $cfgOn = $Config::CreateDefault()
         $cfgOn.ListenPort = 47831
         $cfgOn.Enabled = $true
+        $cfgOn.AccessMode = $AccessMode::Strict
         $cfgStoreTls.Save($cfgOn)
 
         $startOn = $server.StartAsync().GetAwaiter().GetResult()
@@ -1709,7 +1713,9 @@ try {
     $specFile19 = Join-Path $r19 'CANONR-9999_demo.md'
     [IO.File]::WriteAllText($specFile19, "# Demo Spec`nBody text.")
     $store19 = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r19)
-    $store19.Save((New-OnConfig @()))
+    $cfg19 = New-OnConfig @()
+    $cfg19.AccessMode = $AccessMode::Strict
+    $store19.Save($cfg19)
     $ring19 = [PQShell.Modern.RemoteBridge.RemoteReplayRingStore]::new($r19)
     $audit19 = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r19)
     $pair19 = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store19)
@@ -2301,6 +2307,7 @@ try {
 
         # Criterion 2: Enabled + paired + Read-only + Everyday Control -> direct TLS connect + live stream + queue/worker/steering
         $null = $rt25.ViewModel.SetListenPort(47831)
+        $null = $rt25.ConfigStore.TrySetAccessMode($AccessMode::Strict, $Origin::LocalPerson)
         $onRes25 = $rt25.SetListeningFromSettings($true)
         $port25 = $rt25.BoundPort
         $listeningBadge25 = $rt25.FormatShellStatusBadge()
@@ -3234,6 +3241,231 @@ try {
         Assert-Case 'CANONR-1073: build.* stream order, build artifact chunk shape, .sha256 sidecar, release refusal & catalog/manifest parity' ($bad29.Count -eq 0)
     } finally {
         $sub29.Dispose(); $cq29.Dispose()
+    }
+
+    # ---- 30 CANONR-1137: personal access mode rules (REMOTE-CONTROL 0.30 R32-R35) ----
+    $r30 = New-Root 'case30'
+    $script:now30 = [DateTimeOffset]::UtcNow
+    $clk30 = [Func[DateTimeOffset]] { $script:now30 }
+    $store30 = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r30)
+    $defaults30 = $store30.Load().Config
+    $defaultsOk30 = ($defaults30.SchemaVersion -eq 1 -and $defaults30.AccessMode -eq $AccessMode::Personal -and -not $defaults30.Enabled)
+    # Older build config without accessMode/personalLinked loads cleanly as Personal + unmarked device
+    [IO.File]::WriteAllText($store30.FilePath, '{"schemaVersion":1,"enabled":true,"listenPort":47831,"requireTls":true,"devices":[{"deviceId":"legacy-phone","deviceName":"Legacy Phone","readOnlyGrant":"none","everydayGrant":"ask","highRiskGrant":"none"}]}')
+    $legacyCfg30 = $store30.Load().Config
+    $legacyDev30 = $legacyCfg30.FindDevice('legacy-phone')
+    $legacyLoadOk30 = ($legacyCfg30.SchemaVersion -eq 1 -and $legacyCfg30.AccessMode -eq $AccessMode::Personal -and $null -ne $legacyDev30 -and -not $legacyDev30.PersonalLinked -and $legacyDev30.EverydayGrant -eq $Level::Ask)
+
+    $certMgr30 = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r30, $clk30)
+    $pair30 = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store30, $clk30)
+    $ring30 = [PQShell.Modern.RemoteBridge.RemoteReplayRingStore]::new($r30)
+    $audit30 = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r30)
+    $hub30 = [PQShell.Modern.RemoteBridge.RemoteStreamHub]::new()
+    $cq30 = [PQShell.Modern.RemoteBridge.RemoteConsentQueue]::new(4, [TimeSpan]::FromSeconds(10), $clk30, $pair30)
+    $hr30 = [PQShell.Modern.RemoteBridge.Tests.FakeHighRiskHooks]::new()
+    $sl30 = [PQShell.Modern.RemoteBridge.Tests.FakeSessionLabHooks]::new()
+    $sl30.DynamicDoubleConfirmSkills.Add('custom-danger') | Out-Null
+    $dOpts30 = [PQShell.Modern.RemoteBridge.RemoteDispatchOptions]::new(); $dOpts30.Clock = $clk30
+    $disp30 = [PQShell.Modern.RemoteBridge.RemoteCommandDispatcher]::new($store30, $ring30, $audit30, $cq30, $null, $null, $null, $hr30, $dOpts30, $sl30)
+    $ver30 = [PQShell.Modern.RemoteBridge.Tests.FakeCallerSessionVerifier]::new()
+    $cli30 = [PQShell.Modern.RemoteBridge.LocalAppCommandHandler]::new($store30, $pair30, $audit30, $disp30, $cq30, $ver30, $null, $clk30)
+    $vm30 = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store30, $certMgr30, $pair30, $cq30, $audit30, $null, $null, $clk30)
+    $srvOpts30 = [PQShell.Modern.RemoteBridge.RemoteBridgeServerOptions]::new()
+    $srvOpts30.AllowEphemeralPortForTesting = $true; $srvOpts30.OverrideBindPort = 0; $srvOpts30.HeartbeatInterval = [TimeSpan]::FromSeconds(10)
+    # Keep srv30/audit30/ring30 on the real UTC clock: PowerShell ScriptBlock delegates throw when called on ThreadPool threads.
+    $srv30 = [PQShell.Modern.RemoteBridge.RemoteBridgeServer]::new($store30, $certMgr30, $pair30, $hub30, $audit30, $ring30, $disp30.CreateServerHandler(), $null, $srvOpts30)
+    $keyLinked30 = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    $keyOld30 = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    try {
+        # Attach key to legacy-phone so it can sign requests over TLS
+        $oldSpki30 = $keyOld30.ExportSubjectPublicKeyInfo()
+        $legacyUpd30 = $store30.Load().Config.FindDevice('legacy-phone').Clone()
+        $legacyUpd30.PublicKeySpkiBase64 = [Convert]::ToBase64String($oldSpki30)
+        $legacyUpd30.KeyFingerprint = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::ComputeSpkiFingerprint($oldSpki30)
+        $null = $store30.TryUpdateDevice($Origin::LocalPerson, $legacyUpd30)
+
+        $st30 = $srv30.StartAsync().GetAwaiter().GetResult()
+        $port30 = $srv30.BoundPort
+
+        # Enroll linked-phone while AccessMode is Personal -> PersonalLinked = true, grants = None
+        $ps30 = $pair30.StartPairingSession('localhost', '127.0.0.1', 47831, $srv30.CertSha256Fingerprint, $srv30.SpkiSha256Fingerprint)
+        $er30 = [PQShell.Modern.RemoteBridge.RemotePairingEnrollmentRequest]::new()
+        $er30.Token = $ps30.Token; $er30.DeviceId = 'linked-phone'; $er30.DeviceName = 'Linked Phone'; $er30.PublicKeySpkiBase64 = [Convert]::ToBase64String($keyLinked30.ExportSubjectPublicKeyInfo())
+        $pairRes30 = $pair30.CompletePairing($er30)
+        $cfgLinked30 = $store30.Load().Config
+        $linkedDev30 = $cfgLinked30.FindDevice('linked-phone')
+
+        # R32: linked phone with no grant -> Always for every remote verb (confirm: device included), double-confirm kept
+        $allRemoteAllow30 = $true
+        foreach ($v30 in $Catalog::All) {
+            if (-not $v30.IsRemote -or $v30.Name -ceq 'worker kill') { continue }
+            $dec30 = Ev $cfgLinked30 (New-Req $v30.Name 'linked-phone' @{ skill = 'spec-quiz' } $script:now30)
+            if (-not (Test-Decision $dec30 'Allow')) { $allRemoteAllow30 = $false; "  case30 R32 verb $($v30.Name) -> $($dec30.Kind)/$($dec30.Reason)" }
+        }
+        $killNoDc30 = Ev $cfgLinked30 (New-Req 'worker kill' 'linked-phone' @{ worker = 'w-1' } $script:now30)
+        $killEnv30 = New-Req 'worker kill' 'linked-phone' @{ worker = 'w-1'; 'confirm-first' = 'f1'; 'confirm-second' = 'f2' } $script:now30
+        $killEnv30.DoubleConfirmation = [PQShell.Modern.RemoteBridge.RemoteDoubleConfirmation]::new()
+        $killEnv30.DoubleConfirmation.FirstId = 'f1'; $killEnv30.DoubleConfirmation.FirstAtUtc = $script:now30.AddSeconds(-10)
+        $killEnv30.DoubleConfirmation.SecondId = 'f2'; $killEnv30.DoubleConfirmation.SecondAtUtc = $script:now30.AddSeconds(-2)
+        $killEnv30.DoubleConfirmation.TargetWorkerId = 'w-1'
+        $killDcOk30 = Ev $cfgLinked30 $killEnv30
+        $skNoDc30 = $disp30.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'skill run' 'linked-phone' @{ skill = 'custom-danger' } $script:now30), $keyLinked30))).GetAwaiter().GetResult()
+        $skEnv30 = New-Req 'skill run' 'linked-phone' @{ skill = 'custom-danger'; 'confirm-first' = 's1'; 'confirm-second' = 's2' } $script:now30
+        $skEnv30.DoubleConfirmation = [PQShell.Modern.RemoteBridge.RemoteDoubleConfirmation]::new()
+        $skEnv30.DoubleConfirmation.FirstId = 's1'; $skEnv30.DoubleConfirmation.FirstAtUtc = $script:now30.AddSeconds(-10)
+        $skEnv30.DoubleConfirmation.SecondId = 's2'; $skEnv30.DoubleConfirmation.SecondAtUtc = $script:now30.AddSeconds(-2)
+        $skEnv30.DoubleConfirmation.TargetWorkerId = 'custom-danger'
+        $skDcOk30 = $disp30.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope($skEnv30, $keyLinked30))).GetAwaiter().GetResult()
+        $consNoDc30 = Ev $cfgLinked30 (New-Req 'skill run' 'linked-phone' @{ skill = 'consolidate' } $script:now30)
+
+        # remote commands reports access = always for every remote verb and omits setup mode
+        $cmdList30 = $disp30.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'commands' 'linked-phone' @{} $script:now30), $keyLinked30))).GetAwaiter().GetResult()
+        $cmdEntries30 = @(($cmdList30.Result.Data | ConvertFrom-Json).commands)
+        $cmdAllAlways30 = (@($cmdEntries30 | Where-Object { $_.access -cne 'always' }).Count -eq 0 -and @($cmdEntries30 | Where-Object { $_.name -ceq 'setup mode' }).Count -eq 0)
+
+        # Loopback TLS /v1/stream succeeds for linked phone with ReadOnlyGrant = None, refuses legacy unmarked phone
+        $sLinked30 = Open-BridgeTlsClient $port30
+        try {
+            $wStreamL30 = $WireReq::new(); $wStreamL30.Endpoint = '/v1/stream'
+            $wStreamL30.Stream = [PQShell.Modern.RemoteBridge.RemoteStreamSubscribeRequest]::new()
+            $wStreamL30.Stream.Auth = $AuthType::SignEnvelope((New-Req 'status' 'linked-phone' @{} $script:now30), $keyLinked30, $true, $false)
+            $wStreamL30.Stream.Topics.Add('workers'); $wStreamL30.Stream.Compression = 'none'
+            $null = $Framing::WriteFrameAsync($sLinked30.Ssl, [Text.Json.JsonSerializer]::SerializeToUtf8Bytes($wStreamL30, $RemoteJsonType::Options), $Compression::None, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+            $fSubLinked30 = Read-StreamFrame $sLinked30.Ssl 1500
+        } finally {
+            try { $sLinked30.Ssl.Dispose() } catch { }
+            try { $sLinked30.Tcp.Dispose() } catch { }
+        }
+        $fSubLinkedType30 = if ($null -ne $fSubLinked30) { [string]$fSubLinked30.Frame.Type } else { '<null>' }
+        $wStreamO30 = $WireReq::new(); $wStreamO30.Endpoint = '/v1/stream'
+        $wStreamO30.Stream = [PQShell.Modern.RemoteBridge.RemoteStreamSubscribeRequest]::new()
+        $wStreamO30.Stream.Auth = $AuthType::SignEnvelope((New-Req 'status' 'legacy-phone' @{} $script:now30), $keyOld30, $true, $false)
+        $wStreamO30.Stream.Topics.Add('workers'); $wStreamO30.Stream.Compression = 'none'
+        $oldStreamDenied30 = Invoke-BridgeRpc $port30 $wStreamO30
+
+        # ViewModel summary + setup status in personal mode
+        $vm30.Refresh()
+        $vmLinked30 = @($vm30.Devices | Where-Object { $_.DeviceId -ceq 'linked-phone' })[0]
+        $vmOld30 = @($vm30.Devices | Where-Object { $_.DeviceId -ceq 'legacy-phone' })[0]
+        $statusPers30 = $cli30.ExecuteAsync([string[]]@('setup', 'status', '--json')).GetAwaiter().GetResult().Data.GetRawText() | ConvertFrom-Json
+        $stLinkedPers30 = @($statusPers30.devices | Where-Object { $_.deviceId -ceq 'linked-phone' })[0]
+        $stOldPers30 = @($statusPers30.devices | Where-Object { $_.deviceId -ceq 'legacy-phone' })[0]
+
+        $r32Ok30 = ($st30.Started -and $pairRes30.Succeeded -and $linkedDev30.PersonalLinked -and
+            $linkedDev30.ReadOnlyGrant -eq $Level::None -and $linkedDev30.EverydayGrant -eq $Level::None -and $linkedDev30.HighRiskGrant -eq $Level::None -and
+            $allRemoteAllow30 -and
+            (Test-Decision $killNoDc30 'Refuse' 'Refused' 'double-confirmation-required') -and
+            (Test-Decision $killDcOk30 'Allow') -and
+            (Test-Decision $consNoDc30 'Refuse' 'Refused' 'double-confirmation-required') -and
+            $skNoDc30.Result.Outcome -eq $Outcome::Refused -and $skNoDc30.Result.Reason -ceq 'double-confirmation-required' -and
+            $skDcOk30.Result.Outcome -eq $Outcome::Done -and
+            $cmdAllAlways30 -and $fSubLinkedType30 -ceq 'subscribed' -and
+            $vm30.AccessMode -eq $AccessMode::Personal -and
+            $vmLinked30.PersonalLinked -and $vmLinked30.SummaryKey -ceq 'sum-all' -and $vmLinked30.SummaryLabel -ceq 'everything allowed' -and
+            $statusPers30.mode -ceq 'personal' -and $stLinkedPers30.personalLinked -eq $true -and $stLinkedPers30.verbs.'script run' -ceq 'always')
+
+        # R33: old unmarked phone unchanged in personal mode
+        $oldCmdList30 = $disp30.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'commands' 'legacy-phone' @{} $script:now30), $keyOld30))).GetAwaiter().GetResult()
+        $oldCmdMap30 = @{}
+        foreach ($ce30 in @(($oldCmdList30.Result.Data | ConvertFrom-Json).commands)) { $oldCmdMap30[[string]$ce30.name] = [string]$ce30.access }
+        $r33Ok30 = ((Test-Decision (Ev $cfgLinked30 (New-Req 'status' 'legacy-phone' @{} $script:now30)) 'Allow') -and
+            (Test-Decision (Ev $cfgLinked30 (New-Req 'dashboard summary' 'legacy-phone' @{} $script:now30)) 'Refuse' 'NotPermitted' 'no-grant') -and
+            (Test-Decision (Ev $cfgLinked30 (New-Req 'ticket pin' 'legacy-phone' @{ project = 'a'; id = 'T-1' } $script:now30)) 'AskOnPc') -and
+            (Test-Decision (Ev $cfgLinked30 (New-Req 'script run' 'legacy-phone' @{ preset = 'p' } $script:now30)) 'Refuse' 'NotPermitted' 'no-grant') -and
+            (Test-Decision (Ev $cfgLinked30 (New-Req 'worker kill' 'legacy-phone' @{ worker = 'w-1' } $script:now30)) 'Refuse' 'NotPermitted' 'no-grant') -and
+            ($null -ne $oldStreamDenied30) -and (-not $oldStreamDenied30.Ok) -and $oldStreamDenied30.Reason -ceq 'no-grant' -and
+            $oldCmdMap30['dashboard summary'] -ceq 'no-access' -and $oldCmdMap30['ticket pin'] -ceq 'ask' -and
+            (-not $vmOld30.PersonalLinked) -and $vmOld30.SummaryKey -ceq 'sum-custom' -and
+            $stOldPers30.personalLinked -eq $false)
+
+        # Re-link legacy-phone (same key) in personal mode -> gets PersonalLinked while preserving EverydayGrant = Ask
+        $psRelink30 = $pair30.StartPairingSession('localhost', '127.0.0.1', 47831, $srv30.CertSha256Fingerprint, $srv30.SpkiSha256Fingerprint)
+        $erRelink30 = [PQShell.Modern.RemoteBridge.RemotePairingEnrollmentRequest]::new()
+        $erRelink30.Token = $psRelink30.Token; $erRelink30.DeviceId = 'legacy-phone'; $erRelink30.DeviceName = 'Legacy Phone'; $erRelink30.PublicKeySpkiBase64 = [Convert]::ToBase64String($oldSpki30)
+        $relinkRes30 = $pair30.CompletePairing($erRelink30)
+        $relinked30 = $store30.Load().Config.FindDevice('legacy-phone')
+        $relinkOk30 = ($relinkRes30.Succeeded -and $relinked30.PersonalLinked -and $relinked30.EverydayGrant -eq $Level::Ask)
+
+        # setup mode is local only (refused remotely, session-checked, invalid exits 10)
+        $remSetupMode30 = Ev $store30.Load().Config (New-Req 'setup mode' 'linked-phone' @{ mode = 'strict' } $script:now30)
+        $ver30.Allowed = $false; $ver30.Reason = 'different-session'
+        $deniedMode30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'strict')).GetAwaiter().GetResult()
+        $ver30.Allowed = $true; $ver30.Reason = 'ok'
+        $badMode30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'bogus')).GetAwaiter().GetResult()
+        $localOnlyOk30 = ((Test-Decision $remSetupMode30 'Refuse' 'NotPermitted' 'setup-is-local-only') -and
+            $deniedMode30.ExitCode -eq 12 -and $deniedMode30.Reason -ceq 'different-session' -and
+            $badMode30.ExitCode -eq 10)
+
+        # R34: setup mode strict (no --yes) restores stored grants; setup mode personal requires --yes
+        $toStrict30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'strict')).GetAwaiter().GetResult()
+        $cfgStrict30 = $store30.Load().Config
+        $wStreamStrict30 = $WireReq::new(); $wStreamStrict30.Endpoint = '/v1/stream'
+        $wStreamStrict30.Stream = [PQShell.Modern.RemoteBridge.RemoteStreamSubscribeRequest]::new()
+        $wStreamStrict30.Stream.Auth = $AuthType::SignEnvelope((New-Req 'status' 'linked-phone' @{} $script:now30), $keyLinked30, $true, $false)
+        $wStreamStrict30.Stream.Topics.Add('workers'); $wStreamStrict30.Stream.Compression = 'none'
+        $strictStreamDenied30 = Invoke-BridgeRpc $port30 $wStreamStrict30
+        $strictCmdList30 = $disp30.DispatchSignedRemoteAsync(([PQShell.Modern.RemoteBridge.RemoteRequestAuthenticator]::SignEnvelope((New-Req 'commands' 'linked-phone' @{} $script:now30), $keyLinked30))).GetAwaiter().GetResult()
+        $strictCmdMap30 = @{}
+        foreach ($ce30 in @(($strictCmdList30.Result.Data | ConvertFrom-Json).commands)) { $strictCmdMap30[[string]$ce30.name] = [string]$ce30.access }
+        $vm30.Refresh()
+        $vmModeStrict30 = $vm30.AccessMode
+        $vmLinkedStrict30 = @($vm30.Devices | Where-Object { $_.DeviceId -ceq 'linked-phone' })[0]
+        $statusStrict30 = $cli30.ExecuteAsync([string[]]@('setup', 'status', '--json')).GetAwaiter().GetResult().Data.GetRawText() | ConvertFrom-Json
+        $stLinkedStrict30 = @($statusStrict30.devices | Where-Object { $_.deviceId -ceq 'linked-phone' })[0]
+        $modeNoYes30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'personal')).GetAwaiter().GetResult()
+        $modeAfterNoYes30 = $store30.Load().Config.AccessMode
+
+        # R35: import cannot set accessMode or personalLinked; non-local TrySetAccessMode & TryUpdateDevice link mark refused
+        $impRes30 = $store30.ImportAndSave('{"accessMode":"personal","devices":[{"deviceId":"sneaky","personalLinked":true,"readOnlyGrant":"always"}]}')
+        $afterImp30 = $store30.Load().Config
+        $remModeSet30 = $store30.TrySetAccessMode($AccessMode::Personal, $Origin::RemoteRequest)
+        $impModeSet30 = $store30.TrySetAccessMode($AccessMode::Personal, $Origin::ImportedFile)
+        $unmarked30 = New-Dev 'u-mark' 'None'
+        $markedCopy30 = $unmarked30.Clone(); $markedCopy30.PersonalLinked = $true
+        $markUpdRefused30 = (-not (Upd $Origin::RemoteRequest $unmarked30 $markedCopy30).Allowed -and (Upd $Origin::RemoteRequest $unmarked30 $markedCopy30).Reason -ceq 'remote-cannot-set-link-mark' -and -not (Upd $Origin::ImportedFile $unmarked30 $markedCopy30).Allowed)
+
+        # Back to personal with --yes, then import strict refused, then revoke clears mark, then reset clears marks & closes
+        $modeYes30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'personal', '--yes')).GetAwaiter().GetResult()
+        $modeAfterYes30 = $store30.Load().Config.AccessMode
+        $impStrict30 = $store30.ImportAndSave('{"accessMode":"strict"}')
+        $revLinked30 = $pair30.RevokeDevice('linked-phone')
+        $revLinkedRec30 = $store30.Load().Config.FindDevice('linked-phone')
+        $reset30 = $store30.Reset()
+        $auditText30 = [IO.File]::ReadAllText($audit30.FilePath)
+
+        $r34Ok30 = ($toStrict30.ExitCode -eq 0 -and $cfgStrict30.AccessMode -eq $AccessMode::Strict -and
+            (Test-Decision (Ev $cfgStrict30 (New-Req 'dashboard summary' 'linked-phone' @{} $script:now30)) 'Refuse' 'NotPermitted' 'no-grant') -and
+            (Test-Decision (Ev $cfgStrict30 (New-Req 'ticket pin' 'legacy-phone' @{ project = 'a'; id = 'T-1' } $script:now30)) 'AskOnPc') -and
+            (Test-Decision (Ev $cfgStrict30 (New-Req 'script run' 'linked-phone' @{ preset = 'p' } $script:now30)) 'Refuse' 'NotPermitted' 'no-grant') -and
+            ($null -ne $strictStreamDenied30) -and (-not $strictStreamDenied30.Ok) -and $strictStreamDenied30.Reason -ceq 'no-grant' -and
+            $strictCmdMap30['dashboard summary'] -ceq 'no-access' -and
+            $vmModeStrict30 -eq $AccessMode::Strict -and $vmLinkedStrict30.SummaryKey -ceq 'sum-safe' -and
+            $statusStrict30.mode -ceq 'strict' -and $stLinkedStrict30.personalLinked -eq $true -and
+            $modeNoYes30.ExitCode -eq 10 -and $modeNoYes30.Reason -ceq 'yes-required' -and $modeAfterNoYes30 -eq $AccessMode::Strict -and
+            $modeYes30.ExitCode -eq 0 -and $modeAfterYes30 -eq $AccessMode::Personal -and $auditText30.Contains('"verb":"setup mode"') -and $auditText30.Contains('"callerPid":42424'))
+
+        $r35Ok30 = ($impRes30.Parsed -and $impRes30.RefusedAccessMode -and $impRes30.RefusedLinkMarks -and $impRes30.RefusedGrants -and
+            $afterImp30.AccessMode -eq $AccessMode::Strict -and $null -eq $afterImp30.FindDevice('sneaky') -and
+            (-not $remModeSet30.Applied) -and $remModeSet30.Reason -ceq 'mode-is-local-only' -and
+            (-not $impModeSet30.Applied) -and $impModeSet30.Reason -ceq 'mode-is-local-only' -and
+            $markUpdRefused30 -and
+            $impStrict30.RefusedAccessMode -and
+            $revLinked30 -and $revLinkedRec30.Revoked -and (-not $revLinkedRec30.PersonalLinked) -and
+            (-not $reset30.Enabled) -and $reset30.ListenPort -eq 0 -and $reset30.Devices.Count -eq 0 -and $reset30.AccessMode -eq $AccessMode::Personal)
+
+        $c30 = [ordered]@{ defaults = $defaultsOk30; legacyLoad = $legacyLoadOk30; r32 = $r32Ok30; r33 = $r33Ok30; relink = $relinkOk30; localOnly = $localOnlyOk30; r34 = $r34Ok30; r35 = $r35Ok30 }
+        $bad30 = @($c30.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
+        if ($bad30.Count -gt 0) {
+            "  case30 failed: $($bad30 -join ', ')"
+            "  case30 detail: fSubLinked=$fSubLinkedType30 st30=$($st30.Started)/$($st30.Reason) pair=$($pairRes30.Succeeded)/$($pairRes30.Reason) allRem=$allRemoteAllow30 cmdAllAlways=$cmdAllAlways30 skNoDc=$($skNoDc30.Result.Outcome)/$($skNoDc30.Result.Reason) skDcOk=$($skDcOk30.Result.Outcome)/$($skDcOk30.Result.Reason) vmSum=$($vmLinked30.SummaryKey)/$($vmLinked30.SummaryLabel) audit=$(($audit30.ReadRecent(10) | ForEach-Object { ""$($_.DeviceId):$($_.Verb):$($_.Outcome):$($_.Reason)"" }) -join ' | ')"
+        }
+        Assert-Case 'CANONR-1137: personal access mode rules (R32 linked no-grant, R33 old unchanged, R34 strict restores, R35 import/reset, local-only setup mode)' ($bad30.Count -eq 0)
+    } finally {
+        $srv30.Dispose()
+        $vm30.Dispose()
+        $cq30.Dispose()
+        $keyLinked30.Dispose()
+        $keyOld30.Dispose()
     }
 }
 finally {

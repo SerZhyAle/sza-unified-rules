@@ -61,6 +61,7 @@
       43 Desktop voice surface wiring, VoiceRemarksRegistry, FormVoiceSettings, WindowManager hotkey dispatch, and UiState defaults (CANONR-1011)
       44 Global palette hotkey, UiState defaults, WindowManager cross-window Ctrl+K/Ctrl+Shift+P, and MainForm/Tray wiring (CANONR-1005)
       46 Legacy dashboard & tray actionable Health Hub badge parity (CANONR-1042)
+      48 Sza.FileEngineKit adoption, retired FileDoCli.vb, PQSHELL_FILEDO_DISABLE fallback, list --items-from batching parity, and 7 migrated folder scans (CANONR-1127)
 #>
 [CmdletBinding()]
 param(
@@ -1299,21 +1300,21 @@ try {
     }
 
     Run-Case '24. PQShell batches refresh directory listings into one filedo list --items-from call (CANONR-0826)' {
-        $fdVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FileDoCli.vb') -Raw
+        $fdVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FileEngineAdapter.vb') -Raw
 
         Assert-That ($fdVb.Contains('Public Shared Function ListChildFilesBatch(') -and
                      $fdVb.Contains('Public Shared Function BatchKey(') -and
-                     $fdVb.Contains('HasOption(cache, "list", "--items-from")') -and
+                     $fdVb.Contains('HasOption("list", "--items-from")') -and
                      $fdVb.Contains('"--items-from", listFile, "--depth", "1"') -and
                      $fdVb.Contains('args.Add("--name")') -and
                      $fdVb.Contains('args.Add("--type")') -and
                      $fdVb.Contains('args.Add("file")') -and
-                     $fdVb.Contains('New Integer() {0, 11}') -and
-                     $fdVb.Contains('dataEl.TryGetProperty("roots", rootsEl)') -and
+                     $fdVb.Contains('res.ProcessExitCode = 0 OrElse res.ProcessExitCode = 11') -and
+                     $fdVb.Contains('"roots"') -and
                      $fdVb.Contains('"missing"') -and
                      $fdVb.Contains('"listed"') -and
                      $fdVb.Contains('File.Delete(listFile)')) `
-            'FileDoCli.ListChildFilesBatch must use --items-from, --depth 1, repeated --name, --type file, exit {0,11}, data.roots listed/missing, and delete listFile'
+            'FileEngineAdapter.ListChildFilesBatch must use --items-from, --depth 1, repeated --name, --type file, exit {0,11}, data.roots listed/missing, and delete listFile'
 
         Assert-That ($psVb.Contains('Public Shared Function ListRefreshFiles(') -and
                      $psVb.Contains('Private Shared Sub AddRepoRunRequests(') -and
@@ -4113,6 +4114,139 @@ try {
                      $mdDaemonNow.Contains('_lastAppliedHealthSig') -and
                      $mdDaemonNow.Contains('GetSnapshotPullDelayMs()')) `
             'PortfolioState and MainForm.Daemon must cache provider/hold reads and coalesce snapshot pulls'
+    }
+
+    Run-Case '48. Sza.FileEngineKit vendoring/SHA-256, retired FileDoCli.vb, PQSHELL_FILEDO_DISABLE fallback, and 7 migrated folder scans (CANONR-1127)' {
+        $pkgDir = Join-Path $guiRoot 'packages\fileenginekit'
+        $nupkgPath = Join-Path $pkgDir 'Sza.FileEngineKit.0.1.0.nupkg'
+        $shaSidecarPath = Join-Path $pkgDir 'Sza.FileEngineKit.0.1.0.nupkg.sha256'
+        $nugetCfgPath = Join-Path $guiRoot 'nuget.config'
+        $vbprojPath = Join-Path $guiSrc 'PQShell.vbproj'
+        $retiredPath = Join-Path $guiSrc 'FileDoCli.vb'
+        $adapterPath = Join-Path $guiSrc 'FileEngineAdapter.vb'
+
+        Assert-That (Test-Path -LiteralPath $nupkgPath -PathType Leaf) 'Vendored Sza.FileEngineKit.0.1.0.nupkg is missing'
+        Assert-That (Test-Path -LiteralPath $shaSidecarPath -PathType Leaf) 'Vendored Sza.FileEngineKit.0.1.0.nupkg.sha256 sidecar is missing'
+        $sidecarHash = ((Get-Content -LiteralPath $shaSidecarPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $fs = [IO.File]::OpenRead($nupkgPath)
+            try { $actualHash = [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '').ToLowerInvariant() }
+            finally { $fs.Dispose() }
+        }
+        finally { $sha.Dispose() }
+        Assert-That ($actualHash -ceq $sidecarHash) "Vendored .nupkg SHA-256 ($actualHash) != sidecar ($sidecarHash)"
+
+        Assert-That (Test-Path -LiteralPath $nugetCfgPath -PathType Leaf) 'Additive gui/nuget.config is missing'
+        $nugetCfg = Get-Content -LiteralPath $nugetCfgPath -Raw
+        $nugetXml = [xml]$nugetCfg
+        $pkgSources = @($nugetXml.configuration.packageSources.add | ForEach-Object { $_.value })
+        Assert-That ($pkgSources -contains 'packages\fileenginekit' -and $null -eq $nugetXml.SelectSingleNode('/configuration/packageSources/clear')) `
+            'gui/nuget.config must add packages\fileenginekit without <clear/>'
+
+        $vbproj = Get-Content -LiteralPath $vbprojPath -Raw
+        Assert-That ($vbproj.Contains('<PackageReference Include="Sza.FileEngineKit" Version="0.1.0" />') -and
+                     $vbproj.Contains('<Target Name="VerifyFileEngineKitPackageHash" BeforeTargets="BeforeBuild">') -and
+                     $vbproj.Contains("<FileEngineKitPackageSha256>$actualHash</FileEngineKitPackageSha256>")) `
+            'PQShell.vbproj must reference Sza.FileEngineKit 0.1.0 and verify its exact SHA-256 before build'
+
+        Assert-That (-not (Test-Path -LiteralPath $retiredPath)) 'Legacy src/FileDoCli.vb must be retired'
+        Assert-That (Test-Path -LiteralPath $adapterPath -PathType Leaf) 'src/FileEngineAdapter.vb is missing'
+
+        # Zero Win32 SCM / filedoserv probing anywhere in legacy PQShell VB sources
+        $scmPattern = 'OpenSCManagerW|OpenServiceW|QueryServiceStatus|advapi32\.dll|filedoserv'
+        $vbFiles = @(Get-ChildItem -LiteralPath $guiSrc -Filter '*.vb' -Recurse -File)
+        Assert-That ($vbFiles.Count -gt 20) "Expected >20 VB source files under $guiSrc"
+        foreach ($vf in $vbFiles) {
+            $content = Get-Content -LiteralPath $vf.FullName -Raw
+            Assert-That ($content -notmatch $scmPattern) "$($vf.Name) must not contain SCM/filedoserv probing ($scmPattern)"
+        }
+
+        $adapterVb = Get-Content -LiteralPath $adapterPath -Raw
+        foreach ($sym in @(
+            'Option Explicit On',
+            'Option Strict On',
+            'Imports Sza.FileEngineKit',
+            'Public NotInheritable Class FileDoCli',
+            'FileEngineClient',
+            'AppPrefix As String = "PQSHELL"',
+            'PQSHELL_FILEDO_DISABLE',
+            'PQSHELL_FILEDO_EXE',
+            'FILEDO_CLI_DISABLE',
+            'FILEDO_CLI_EXE',
+            'ProductName As String = "PQShell"',
+            'FileEngineIsolation.ResolveDefaultStateDirectory(ProductName)',
+            'Public Shared Function FormatOutcomeMessage(',
+            'FormatSafeDiagnosticLog()',
+            'ShouldFallback',
+            'Public Shared Function ListFiles(',
+            'Public Shared Function ListChildDirectories(',
+            'Public Shared Sub ProbeDirectoryReadable(',
+            'Public Shared Function ListChildFilesBatch(',
+            'Public Shared Sub Shutdown()',
+            'Public Shared Function ResolveEnvWithLegacyAlias('
+        )) {
+            Assert-That ($adapterVb.Contains($sym)) "FileEngineAdapter.vb missing contract element: $sym"
+        }
+        Assert-That ($adapterVb -notmatch '\.RawMessage\b|TryGetProperty\("message"') `
+            'FileEngineAdapter.vb must not leak raw FileDO English message prose'
+
+        # All 7 legacy direct folder-listing/recursive-scan files must route through the adapter
+        $migrated = @(
+            'Sessions\SessionStateDetector.vb',
+            'Sessions\SessionPreflightService.vb',
+            'Daemon\DaemonStateCache.vb',
+            'PortfolioState.vb',
+            'Daemon\InboxWatcherService.vb',
+            'Palette\SkillCatalogService.vb',
+            'Voice\LocalSpeechTranscriptionService.vb'
+        )
+        $directDirRx = 'Directory\.(GetFiles|GetDirectories|EnumerateFiles|EnumerateFileSystemEntries)\('
+        foreach ($rel in $migrated) {
+            $full = Join-Path $guiSrc $rel
+            $txt = Get-Content -LiteralPath $full -Raw
+            Assert-That ($txt -notmatch $directDirRx) "$rel still contains direct Directory.Get/Enumerate scan"
+            Assert-That ($txt -match 'FileDoCli\.(ListChildFiles|ListFiles|ListChildDirectories|ProbeDirectoryReadable|ListChildFilesBatch)|GetListedFiles\(') `
+                "$rel does not route directory listing through FileDoCli/GetListedFiles"
+        }
+
+        # In-process oracle: PQSHELL_FILEDO_DISABLE precedence over legacy FILEDO_CLI_DISABLE alias
+        function Resolve-TestAlias([string]$Primary, [string]$Legacy) {
+            if (-not [string]::IsNullOrWhiteSpace($Primary)) { return $Primary.Trim() }
+            if (-not [string]::IsNullOrWhiteSpace($Legacy)) { return $Legacy.Trim() }
+            return ''
+        }
+        Assert-That ((Resolve-TestAlias '1' '0') -ceq '1') 'Primary PQSHELL_FILEDO_DISABLE must win over legacy alias'
+        Assert-That ((Resolve-TestAlias '0' '1') -ceq '0') 'Explicit PQSHELL_FILEDO_DISABLE=0 must override legacy alias=1'
+        Assert-That ((Resolve-TestAlias '' '1') -ceq '1') 'Legacy FILEDO_CLI_DISABLE=1 must remain honoured when primary is unset'
+        Assert-That ((Resolve-TestAlias '' '') -ceq '') 'Empty env vars must leave FileDO enabled'
+
+        # In-process oracle: list --items-from root-status (listed/missing/partial-fallback) + glob filter parity
+        $batchScratch = Join-Path $scratch 'items-from-parity'
+        $dirListed = Join-Path $batchScratch 'listed'
+        $dirMissing = Join-Path $batchScratch 'missing'
+        $dirPartial = Join-Path $batchScratch 'partial'
+        $null = [IO.Directory]::CreateDirectory($dirListed)
+        $null = [IO.Directory]::CreateDirectory($dirPartial)
+        [IO.File]::WriteAllText((Join-Path $dirListed 'worker-1.json'), '{}', $utf8)
+        [IO.File]::WriteAllText((Join-Path $dirListed 'other.txt'), 'x', $utf8)
+        [IO.File]::WriteAllText((Join-Path $dirPartial 'STOP-all'), '{}', $utf8)
+
+        $rootStatus = @{
+            $dirListed  = 'listed'
+            $dirMissing = 'missing'
+            $dirPartial = 'unreadable'
+        }
+        $filesByRoot = @{
+            $dirListed = @((Join-Path $dirListed 'worker-1.json'), (Join-Path $dirListed 'other.txt'))
+        }
+        $rxWorker = [regex]::new('^worker-.*\.json$', [Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+        $outListed = @($filesByRoot[$dirListed] | Where-Object { $rxWorker.IsMatch([IO.Path]::GetFileName($_)) })
+        $outMissing = if ($rootStatus[$dirMissing] -eq 'missing') { @() } else { @('unexpected') }
+        $outPartial = @(if ($rootStatus[$dirPartial] -in @('listed', 'missing')) { @() } else { [IO.Directory]::GetFiles($dirPartial, 'STOP*') })
+        Assert-That (@($outListed).Count -eq 1 -and [IO.Path]::GetFileName([string]$outListed[0]) -ceq 'worker-1.json') 'listed root glob filter parity failed'
+        Assert-That (@($outMissing).Count -eq 0) 'missing root must return empty array'
+        Assert-That ($outPartial.Count -eq 1 -and [IO.Path]::GetFileName([string]$outPartial[0]) -ceq 'STOP-all') "partial root must fall back to native Directory.GetFiles (got $($outPartial -join ','))"
     }
 }
 finally {

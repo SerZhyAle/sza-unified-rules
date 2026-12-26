@@ -478,6 +478,109 @@ namespace PQShell.Modern.Data
             return RunPqCommandAsync(new[] { verb, target }, ct);
         }
 
+        public Task<PortfolioCliResult> MoveQueueRowAsync(
+            string target,
+            string mode,
+            string? anchorTarget = null,
+            CancellationToken ct = default)
+        {
+            if (!TryNormalizeQueueTicketTarget(target, out string cleanTarget))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = $"Invalid move target '{target ?? string.Empty}'. Expected '<repo>:<id>' with no whitespace or '#'."
+                });
+            }
+
+            string modeSwitch = (mode ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "up" => "-Up",
+                "down" => "-Down",
+                "top" => "-Top",
+                "bottom" => "-Bottom",
+                "before" => "-Before",
+                "after" => "-After",
+                _ => string.Empty
+            };
+            if (modeSwitch.Length == 0)
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = $"Invalid move mode '{mode ?? string.Empty}'. Expected Up, Down, Top, Bottom, Before, or After."
+                });
+            }
+
+            bool needsAnchor = string.Equals(modeSwitch, "-Before", StringComparison.Ordinal)
+                || string.Equals(modeSwitch, "-After", StringComparison.Ordinal);
+
+            if (needsAnchor)
+            {
+                if (!TryNormalizeQueueTicketTarget(anchorTarget, out string cleanAnchor))
+                {
+                    return Task.FromResult(new PortfolioCliResult
+                    {
+                        ExitCode = 2,
+                        ErrorOutput = $"Move mode '{mode}' requires a valid anchor target ('<repo>:<id>')."
+                    });
+                }
+                if (string.Equals(cleanTarget, cleanAnchor, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(new PortfolioCliResult
+                    {
+                        ExitCode = 2,
+                        ErrorOutput = $"Anchor target '{cleanAnchor}' cannot be the same as move target '{cleanTarget}'."
+                    });
+                }
+                return RunPqCommandAsync(new[] { "move", cleanTarget, modeSwitch, cleanAnchor }, ct);
+            }
+
+            if (!string.IsNullOrWhiteSpace(anchorTarget))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "Anchor target is only valid for Before and After modes."
+                });
+            }
+
+            return RunPqCommandAsync(new[] { "move", cleanTarget, modeSwitch }, ct);
+        }
+
+        private static bool TryNormalizeQueueTicketTarget(string? raw, out string normalized)
+        {
+            normalized = string.Empty;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+            string clean = raw.Trim();
+            if (clean.IndexOf('#') >= 0)
+            {
+                return false;
+            }
+            for (int i = 0; i < clean.Length; i++)
+            {
+                if (char.IsWhiteSpace(clean[i]))
+                {
+                    return false;
+                }
+            }
+            int colon = clean.IndexOf(':');
+            if (colon <= 0 || colon >= clean.Length - 1 || clean.IndexOf(':', colon + 1) >= 0)
+            {
+                return false;
+            }
+            string idPart = clean.Substring(colon + 1);
+            if (string.Equals(idPart, "*", StringComparison.Ordinal))
+            {
+                return false;
+            }
+            normalized = clean;
+            return true;
+        }
+
         public async Task<PortfolioCliResult> DraftSpecAsync(DraftSpecRequest request, CancellationToken ct = default)
         {
             if (request == null)

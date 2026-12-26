@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Fast structural and wire-parity gate for the PQ Control Android direct TLS Remote Bridge client (CANONR-1025).
@@ -16,6 +16,7 @@
       5  revoked-key/401 and missing-grant/403 zero-silent-retry and setup-verb refusal, with negative fixture
       6  guided pairing UI, BridgeClientSeam wiring, and AndroidManifest normal-only invariant
       7  four JVM unit test suites covering pairing, pinning/signing, endpoint/offline, and delta/revocation
+      8  personal-mode grant-text policy (refusal-only, relink/mode-change guidance) and negative fixture
 #>
 [CmdletBinding()]
 param()
@@ -105,6 +106,7 @@ Run-Case '1. bridge file layout, no *token*/*secret* names, API 24 guard, house 
         'data\bridge\DirectTlsBridgeTransport.kt',
         'data\bridge\AndroidNetworkMonitor.kt',
         'data\bridge\BridgeConnectionManager.kt',
+        'ui\pairing\GmsQrCodeScanner.kt',
         'ui\pairing\PairingFlowDialog.kt'
     )
     foreach ($rel in $required) {
@@ -214,13 +216,32 @@ Run-Case '5. revoked-key/401 and missing-grant/403 zero-silent-retry and negativ
 
 Run-Case '6. guided pairing UI, BridgeClientSeam wiring, and manifest invariance' {
     $pairingUi = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\pairing\PairingFlowDialog.kt') -Raw
-    foreach ($tok in @('interface QrScannerSeam', 'GuidedPairingDialog', 'PairingEntryMode.QR_URI', 'PairingEntryMode.MANUAL', 'ButtonBehavior.EXCLUSIVE_CHOICE')) {
+    foreach ($tok in @(
+        'interface QrScannerSeam', 'GuidedPairingDialog', 'PairingEntryMode.QR_URI',
+        'PairingEntryMode.MANUAL', 'ButtonBehavior.EXCLUSIVE_CHOICE',
+        'PairingScanFlow.launchAndPair', 'onSubmitPayload', 'showAdvanced', 'qrScanner?.isAvailable == true'
+    )) {
         Assert-That ($pairingUi.Contains($tok)) "PairingFlowDialog missing $tok"
     }
+    $gmsScanner = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\pairing\GmsQrCodeScanner.kt') -Raw
+    foreach ($tok in @(
+        ': QrScannerSeam', 'GmsBarcodeScanning', 'GmsBarcodeScannerOptions',
+        'Barcode.FORMAT_QR_CODE', 'GoogleApiAvailability', 'ConnectionResult.SUCCESS'
+    )) {
+        Assert-That ($gmsScanner.Contains($tok)) "GmsQrCodeScanner missing $tok"
+    }
+    $libsToml = Get-Content -LiteralPath (Join-Path $androidRoot 'gradle\libs.versions.toml') -Raw
+    Assert-That ($libsToml.Contains('com.google.android.gms') -and $libsToml.Contains('play-services-code-scanner')) `
+        'libs.versions.toml must declare com.google.android.gms:play-services-code-scanner'
+    $appGradle = Get-Content -LiteralPath (Join-Path $appRoot 'build.gradle.kts') -Raw
+    Assert-That ($appGradle.Contains('play.services.code.scanner')) `
+        'app/build.gradle.kts must depend on libs.play.services.code.scanner'
     $mainAct = Get-Content -LiteralPath (Join-Path $srcRoot 'MainActivity.kt') -Raw
-    foreach ($tok in @('BridgeConnectionManager', 'AndroidKeyStoreDeviceKeyProvider', 'EncryptedFileBridgeProfileStore', 'BridgeClientSeam')) {
+    foreach ($tok in @('BridgeConnectionManager', 'AndroidKeyStoreDeviceKeyProvider', 'EncryptedFileBridgeProfileStore', 'BridgeClientSeam', 'GmsQrCodeScanner', 'qrScanner = qrScanner')) {
         Assert-That ($mainAct.Contains($tok)) "MainActivity missing $tok"
     }
+    $shellKt = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\shell\PqControlShell.kt') -Raw
+    Assert-That ($shellKt.Contains('qrScanner = qrScanner')) 'PqControlShell must forward qrScanner to GuidedPairingDialog'
     $vm = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\PqControlViewModel.kt') -Raw
     Assert-That ($vm.Contains('pairedProfileFlow') -and $vm.Contains('submitPairingPayload') -and $vm.Contains('unpairBridge')) `
         'PqControlViewModel missing live bridge/pairing wiring'
@@ -232,7 +253,7 @@ Run-Case '6. guided pairing UI, BridgeClientSeam wiring, and manifest invariance
 
 Run-Case '7. JVM unit test suites cover pairing, pinning/signing, endpoint/offline, delta/revocation' {
     $expectedTests = @{
-        'PairingPayloadAndFlowTest.kt' = @('parsesFullValidPairingUriWithLanAndWan', 'detectsExpiredAndMalformedPairingUris', 'clientRefusesLocalSetupVerbsBeforeSigning')
+        'PairingPayloadAndFlowTest.kt' = @('parsesFullValidPairingUriWithLanAndWan', 'detectsExpiredAndMalformedPairingUris', 'clientRefusesLocalSetupVerbsBeforeSigning', 'scanToPairSubmitsValidScannedUriImmediatelyInOneAct', 'scanToPairRejectsExpiredInvalidAndUnavailableScannerWithoutPairing')
         'TlsPinningAndSigningTest.kt' = @('certAndSpkiPinValidatorMatchesAndFailsClosed', 'canonicalPayloadAndEcdsaP1363SignatureMatchSpec', 'wireFramingRoundTripsNoneGzipAndRawDeflateAndRejectsInvalidFrames')
         'EndpointSelectorAndOfflineTest.kt' = @('selectsLanFirstOnWifiFallsBackToWanAndHandlesCellularAndAirplane', 'offlineModePreservesSnapshotAndFlushesQueuedTasksOnReconnect')
         'DeltaStreamAndRevocationTest.kt' = @('deltaReducerAppliesOrderedEventsAndIgnoresStaleCursor', 'backoffPolicyFollowsBoundedExponentialCurve', 'revokedStreamDisconnectStopsLoopAndMissingGrantReturnsNoRetry')
@@ -246,6 +267,76 @@ Run-Case '7. JVM unit test suites cover pairing, pinning/signing, endpoint/offli
             Assert-That ($txt.Contains("fun $fn(")) "$($entry.Key) missing test method: $fn"
         }
     }
+}
+
+function Test-PersonalModeGrantText(
+    [string]$WorkersUiText,
+    [hashtable]$StringsMap,
+    [hashtable]$RefusalTexts
+) {
+    $problems = [Collections.Generic.List[string]]::new()
+    if ($WorkersUiText.Contains('R.string.force_kill_high_risk_note')) {
+        $problems.Add('LiveWorkersScreen must not show proactive force_kill_high_risk_note before refusal')
+    }
+    foreach ($proactiveKey in @('force_kill_high_risk_note', 'runner_double_confirm_note')) {
+        if (-not $StringsMap.ContainsKey($proactiveKey)) {
+            $problems.Add("strings.xml missing $proactiveKey")
+        }
+        elseif ($StringsMap[$proactiveKey] -match 'разрешен') {
+            $problems.Add("strings.xml $proactiveKey must not mention PC grants proactively")
+        }
+    }
+    foreach ($refKey in @('build_grant_missing_notice', 'sessions_grant_missing_no_self_widen', 'lab_grant_no_self_widen')) {
+        if (-not $StringsMap.ContainsKey($refKey)) {
+            $problems.Add("strings.xml missing $refKey")
+        }
+        elseif (-not ($StringsMap[$refKey].Contains('Свяжите телефон заново') -and $StringsMap[$refKey].Contains('режим'))) {
+            $problems.Add("strings.xml $refKey must direct relinking or changing the PC access mode")
+        }
+    }
+    foreach ($kv in $RefusalTexts.GetEnumerator()) {
+        if (-not ($kv.Value.Contains('Свяжите телефон заново') -and $kv.Value.Contains('режим'))) {
+            $problems.Add("$($kv.Key) must direct relinking or changing the PC access mode on refusal")
+        }
+    }
+    return @($problems)
+}
+
+Run-Case '8. personal-mode grant-text policy: refusal-only and relink/mode-change guidance' {
+    $workersUi = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\workers\LiveWorkersScreen.kt') -Raw
+    [xml]$stringsDoc = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsMap = @{}
+    foreach ($node in @($stringsDoc.resources.string)) {
+        $stringsMap[[string]$node.name] = [string]$node.InnerText
+    }
+    $refusalPaths = @(
+        'data\bridge\BridgeAuthClassifier.kt',
+        'domain\build\RemoteBuildController.kt',
+        'domain\workers\WorkerSteeringController.kt',
+        'domain\limits\ProviderLimitsController.kt',
+        'domain\projects\TicketSteeringModels.kt',
+        'ui\home\HomeSteeringController.kt',
+        'data\sessions\RemoteSessionsRepository.kt',
+        'data\runner\SkillScriptRunnerRepository.kt',
+        'domain\sessions\SessionLauncherAndDeckModels.kt',
+        'domain\sessions\InteractiveSessionModels.kt',
+        'domain\lab\TestLabModels.kt',
+        'domain\runner\SkillScriptRunnerModels.kt'
+    )
+    $refusalTexts = @{}
+    foreach ($rel in $refusalPaths) {
+        $refusalTexts[$rel] = Get-Content -LiteralPath (Join-Path $srcRoot $rel) -Raw
+    }
+
+    $issues = @(Test-PersonalModeGrantText $workersUi $stringsMap $refusalTexts)
+    Assert-That ($issues.Count -eq 0) ("personal-mode grant-text violations: " + ($issues -join '; '))
+
+    $badWorkers = $workersUi + "`nstringResource(R.string.force_kill_high_risk_note)"
+    $badStrings = $stringsMap.Clone()
+    $badStrings['runner_double_confirm_note'] = 'Требуется разрешение на ПК'
+    $badRefusals = @{ 'fake.kt' = 'No grant.' }
+    $badIssues = @(Test-PersonalModeGrantText $badWorkers $badStrings $badRefusals)
+    Assert-That ($badIssues.Count -ge 3) "negative grant-text fixture must flag injected flaws, got: $($badIssues -join '; ')"
 }
 
 $clock.Stop()

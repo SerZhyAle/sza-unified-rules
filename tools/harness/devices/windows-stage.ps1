@@ -441,15 +441,10 @@ else {
     if ($result -eq 0) { "display: set ${Width}x$Height" } else { "display: ${Width}x$Height refused ($result)"; $failed = $true }
 }
 # The scale applies at the next sign-in: the host reboots the stage when the applied DPI differs.
+# Pin Win8DpiScaling=1 even for 96 DPI so physical HiDPI panels (whose recommended scale is 150%) do not revert.
 $desktop = 'HKCU:\Control Panel\Desktop'
-if ($Dpi -eq 96) {
-    Set-ItemProperty -LiteralPath $desktop -Name Win8DpiScaling -Value 0 -Type DWord
-    Remove-ItemProperty -LiteralPath $desktop -Name LogPixels -ErrorAction SilentlyContinue
-}
-else {
-    Set-ItemProperty -LiteralPath $desktop -Name LogPixels -Value $Dpi -Type DWord
-    Set-ItemProperty -LiteralPath $desktop -Name Win8DpiScaling -Value 1 -Type DWord
-}
+Set-ItemProperty -LiteralPath $desktop -Name LogPixels -Value $Dpi -Type DWord
+Set-ItemProperty -LiteralPath $desktop -Name Win8DpiScaling -Value 1 -Type DWord
 $ids = @('Microsoft.PowerShell') + @($Packages -split ',' | Where-Object { $_ })
 foreach ($id in $ids) {
     if ($id -eq 'Microsoft.PowerShell' -and (Get-Command -Name pwsh.exe -CommandType Application -ErrorAction SilentlyContinue)) { "${id}: present"; continue }
@@ -952,9 +947,45 @@ else {
             $claim = Invoke-DeviceLease -Verb Claim -Id $selected.Key -Reason $Reason -Holder $Holder
         }
         else {
-            $claim = Invoke-DeviceLease -Verb Claim -Id @($candidates | ForEach-Object Key) -Any -Reason $Reason -Holder $Holder
-            if ($claim.Exit -eq 0) {
-                $selected = $candidates | Where-Object { $_.Key -ieq $claim.Data.id } | Select-Object -First 1
+            $claim = $null
+            $firstLost = $null
+            $unavailable = [Collections.Generic.List[string]]::new()
+            foreach ($entry in $candidates) {
+                $try = Invoke-DeviceLease -Verb Claim -Id $entry.Key -Reason $Reason -Holder $Holder
+                if ($try.Exit -eq 3) {
+                    if ($null -eq $firstLost) { $firstLost = $try }
+                    continue
+                }
+                if ($try.Exit -ne 0) { $claim = $try; break }
+                # A physical stage (no Hyper-V vm to wake) may be off, offline, or watched; check before committing and fall back.
+                if (-not $entry.Vm) {
+                    $probe = Read-StageProbe $entry
+                    $skipWhy = ''
+                    if (-not $probe) { $skipWhy = 'unreachable' }
+                    elseif (Test-Viewer $probe) { $skipWhy = 'viewer attached' }
+                    elseif ($Verb -eq 'run') {
+                        if ($probe.session -le 0) { $skipWhy = 'nobody signed in' }
+                        elseif ((Get-SessionState $probe) -in 'locked', 'disconnected') { $skipWhy = "session $(Get-SessionState $probe)" }
+                    }
+                    if ($skipWhy) {
+                        Write-Output "windows-stage: [$($entry.Name)] $skipWhy, trying next stage"
+                        $unavailable.Add("$($entry.Name): $skipWhy")
+                        if ($try.Outcome -eq 'claimed') { [void](Invoke-DeviceLease -Verb Release -Id $entry.Key -Holder $Holder) }
+                        continue
+                    }
+                }
+                $claim = $try
+                $selected = $entry
+                break
+            }
+            if ($null -eq $selected) {
+                if ($null -ne $claim -and $claim.Exit -ne 0) { Stop-Stage 2 $claim.Text }
+                if ($unavailable.Count -gt 0) {
+                    Remove-SzaFileDoItem -Path $localDir -Permanent -NoUndo -IgnoreErrors
+                    Stop-Stage 2 ("no free stage is usable ($($unavailable -join '; '))")
+                }
+                if ($null -ne $firstLost) { Stop-Stage 3 $firstLost.Text }
+                Stop-Stage 2 'no stage could be selected'
             }
         }
     }

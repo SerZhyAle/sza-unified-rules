@@ -557,9 +557,9 @@ class SkillScriptRunnerRepository(
                 requiredTier = if (isHighRisk) RequiredGrantTier.HIGH_RISK else RequiredGrantTier.READ_ONLY,
                 requiresPcGrant = true,
                 userGuidance = if (isHighRisk) {
-                    "Для '$verb' требуется разрешение High-Risk Control. Включите его в PQShell External Control на ПК."
+                    "Для '$verb' нет разрешения High-Risk Control. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение в PQShell External Control на ПК."
                 } else {
-                    "Для '$verb' требуется разрешение. Проверьте разрешения устройства в PQShell External Control на ПК."
+                    "Для '$verb' нет разрешения. Свяжите телефон заново, переключите режим доступа на ПК на Личный или проверьте права в PQShell External Control на ПК."
                 },
                 canSelfWiden = false,
             )

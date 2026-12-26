@@ -24,13 +24,31 @@ public sealed class SzaLiveStreamCapture
 {
     private readonly object _gate = new object();
     private readonly StringBuilder _buf = new StringBuilder();
+    private StreamWriter _liveWriter;
     private DateTime _lastWriteUtc = DateTime.MinValue;
     private long _chars;
     public Task Completion { get; private set; }
 
     public static SzaLiveStreamCapture Start(StreamReader reader)
     {
+        return Start(reader, null);
+    }
+
+    public static SzaLiveStreamCapture Start(StreamReader reader, string livePath)
+    {
         var cap = new SzaLiveStreamCapture();
+        if (!string.IsNullOrWhiteSpace(livePath))
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(livePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                var fs = new FileStream(livePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+                cap._liveWriter = new StreamWriter(fs, new UTF8Encoding(false)) { AutoFlush = true };
+            }
+            catch (IOException) { cap._liveWriter = null; }
+            catch (UnauthorizedAccessException) { cap._liveWriter = null; }
+        }
         cap.Completion = Task.Run(() => cap.Pump(reader));
         return cap;
     }
@@ -49,10 +67,28 @@ public sealed class SzaLiveStreamCapture
                     _chars += n;
                     _lastWriteUtc = DateTime.UtcNow;
                 }
+                if (_liveWriter != null)
+                {
+                    try { _liveWriter.Write(chunk, 0, n); }
+                    catch (IOException)
+                    {
+                        try { _liveWriter.Dispose(); } catch { }
+                        _liveWriter = null;
+                    }
+                    catch (ObjectDisposedException) { _liveWriter = null; }
+                }
             }
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
+        finally
+        {
+            if (_liveWriter != null)
+            {
+                try { _liveWriter.Dispose(); } catch { }
+                _liveWriter = null;
+            }
+        }
     }
 
     public long GetChars()
@@ -87,9 +123,16 @@ function Start-LiveStreamCapture {
     <#
         Continuously drain a redirected Process StreamReader into memory on a background ThreadPool task
         so pipes never block the child while allowing live inspection of char count, timestamps, and slices.
+        When -LivePath is supplied, every chunk is also flushed to that file as it arrives (fail-soft).
     #>
-    param([Parameter(Mandatory)][System.IO.StreamReader] $Reader)
+    param(
+        [Parameter(Mandatory)][System.IO.StreamReader] $Reader,
+        [string] $LivePath = ''
+    )
     Initialize-LiveStreamCaptureType
+    if (-not [string]::IsNullOrWhiteSpace($LivePath)) {
+        return [SzaLiveStreamCapture]::Start($Reader, $LivePath)
+    }
     return [SzaLiveStreamCapture]::Start($Reader)
 }
 

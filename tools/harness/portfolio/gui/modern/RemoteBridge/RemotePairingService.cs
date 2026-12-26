@@ -252,8 +252,18 @@ namespace PQShell.Modern.RemoteBridge
                 activeSession.Consumed = true;
 
                 string deviceName = CleanDeviceName(request.DeviceName, deviceId);
-                // Default Read-only enrollment: tier grants remain None so safe verbs evaluate to Always
-                // and every other verb evaluates to no-access (REMOTE-CONTROL rules 9 and 10).
+                bool personalLinked = config.AccessMode == RemoteAccessMode.Personal;
+                bool preserveStoredGrants = existing != null && !existing.Revoked;
+                var preservedVerbGrants = new Dictionary<string, RemoteGrantLevel>();
+                if (preserveStoredGrants && existing!.VerbGrants != null)
+                {
+                    foreach (KeyValuePair<string, RemoteGrantLevel> pair in existing.VerbGrants)
+                    {
+                        preservedVerbGrants[pair.Key] = pair.Value;
+                    }
+                }
+                // Enrollment while in personal mode sets the link mark (REMOTE-CONTROL 0.30 rule 37);
+                // stored grants remain None on fresh enrollment or are preserved across a same-key re-link for strict mode.
                 var record = new EnrolledDeviceRecord
                 {
                     DeviceId = deviceId,
@@ -263,10 +273,11 @@ namespace PQShell.Modern.RemoteBridge
                     EnrolledAtUtc = clock(),
                     Revoked = false,
                     RevokedAtUtc = null,
-                    ReadOnlyGrant = RemoteGrantLevel.None,
-                    EverydayGrant = RemoteGrantLevel.None,
-                    HighRiskGrant = RemoteGrantLevel.None,
-                    VerbGrants = new Dictionary<string, RemoteGrantLevel>(),
+                    PersonalLinked = personalLinked,
+                    ReadOnlyGrant = preserveStoredGrants ? existing!.ReadOnlyGrant : RemoteGrantLevel.None,
+                    EverydayGrant = preserveStoredGrants ? existing!.EverydayGrant : RemoteGrantLevel.None,
+                    HighRiskGrant = preserveStoredGrants ? existing!.HighRiskGrant : RemoteGrantLevel.None,
+                    VerbGrants = preservedVerbGrants,
                 };
 
                 RemoteConfigChangeResult saved = configStore.TryUpdateDevice(RemoteChangeOrigin.LocalPerson, record);
@@ -301,6 +312,7 @@ namespace PQShell.Modern.RemoteBridge
                 revokedAt = clock();
                 existing.Revoked = true;
                 existing.RevokedAtUtc = revokedAt;
+                existing.PersonalLinked = false;
                 existing.ReadOnlyGrant = RemoteGrantLevel.None;
                 existing.EverydayGrant = RemoteGrantLevel.None;
                 existing.HighRiskGrant = RemoteGrantLevel.None;

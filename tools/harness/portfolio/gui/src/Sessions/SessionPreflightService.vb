@@ -1051,7 +1051,7 @@ Public NotInheritable Class SessionPreflightService
                 Dim direct = Path.Combine(leaseDir, request.TicketId.Trim() & ".json")
                 files = If(File.Exists(direct), New String() {direct}, Array.Empty(Of String)())
             Else
-                files = Directory.GetFiles(leaseDir, "*.json", SearchOption.TopDirectoryOnly)
+                files = FileDoCli.ListChildFiles(leaseDir, "*.json")
             End If
         Catch
             Return findings
@@ -1217,7 +1217,7 @@ Public NotInheritable Class SessionPreflightService
             Dim locksDir = ResolveRepoSubdir(request.RepoPath, "locksDir", DefaultLocksDirRel)
             If Directory.Exists(locksDir) Then
                 Try
-                    For Each lockFile In Directory.GetFiles(locksDir, "*.LOCK", SearchOption.TopDirectoryOnly)
+                    For Each lockFile In FileDoCli.ListChildFiles(locksDir, "*.LOCK")
                         Dim text = ReadAllTextSharedSafe(lockFile)
                         If String.IsNullOrWhiteSpace(text) Then Continue For
                         Try
@@ -1253,7 +1253,7 @@ Public NotInheritable Class SessionPreflightService
             If Directory.Exists(runDir) Then
                 Try
                     Dim pattern = $"session-hold-{repoKey}-*.json"
-                    For Each holdFile In Directory.GetFiles(runDir, pattern, SearchOption.TopDirectoryOnly)
+                    For Each holdFile In FileDoCli.ListChildFiles(runDir, pattern)
                         Dim text = ReadAllTextSharedSafe(holdFile)
                         If String.IsNullOrWhiteSpace(text) Then Continue For
                         Try
@@ -1284,7 +1284,7 @@ Public NotInheritable Class SessionPreflightService
             Dim claudeDir = SessionStateDetector.GetClaudeTranscriptDir(request.RepoPath, detectorPaths)
             If claudeDir.Length > 0 Then
                 Try
-                    For Each tx In Directory.GetFiles(claudeDir, "*.jsonl", SearchOption.TopDirectoryOnly)
+                    For Each tx In FileDoCli.ListChildFiles(claudeDir, "*.jsonl")
                         Dim fi As New FileInfo(tx)
                         If fi.LastWriteTimeUtc < cutoffUtc Then Continue For
                         Dim sid = Path.GetFileNameWithoutExtension(tx)
@@ -1306,7 +1306,7 @@ Public NotInheritable Class SessionPreflightService
             Dim agyDir = SessionStateDetector.GetAgyOccupancyDir(request.RepoPath, detectorPaths)
             If agyDir.Length > 0 Then
                 Try
-                    For Each occFile In Directory.GetFiles(agyDir, "*.json", SearchOption.TopDirectoryOnly)
+                    For Each occFile In FileDoCli.ListChildFiles(agyDir, "*.json")
                         Dim sid = Path.GetFileNameWithoutExtension(occFile)
                         If passSessions IsNot Nothing AndAlso passSessions.Contains(sid) Then Continue For
                         Dim text = ReadAllTextSharedSafe(occFile)

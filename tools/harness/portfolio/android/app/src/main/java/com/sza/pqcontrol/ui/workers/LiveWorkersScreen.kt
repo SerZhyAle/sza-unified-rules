@@ -517,11 +517,6 @@ private fun ForceKillConfirmationDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
                         )
-                        Text(
-                            text = stringResource(R.string.force_kill_high_risk_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.warning,
-                        )
                     }
                 },
                 dismissButton = {
@@ -568,11 +563,6 @@ private fun ForceKillConfirmationDialog(
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
-                        )
-                        Text(
-                            text = stringResource(R.string.force_kill_high_risk_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
                         )
                     }
                 },

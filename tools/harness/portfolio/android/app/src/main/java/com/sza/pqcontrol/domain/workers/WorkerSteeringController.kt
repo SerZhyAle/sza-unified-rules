@@ -143,7 +143,7 @@ class WorkerSteeringController(
                 slotId = cleanSlot,
                 actionLabel = "Остановить после прохода",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Для команды '${outcome.verb}' требуется разрешение повседневного управления (Everyday Control). Включите его в PQShell -> External Control на ПК.",
+                message = "Для команды '${outcome.verb}' нет разрешения повседневного управления (Everyday Control). Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell -> External Control на ПК.",
                 isGrantDenied = true,
             )
 
@@ -214,7 +214,7 @@ class WorkerSteeringController(
                 slotId = cleanSlot,
                 actionLabel = "Принудительно завершить",
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Для команды '${outcome.verb}' требуется разрешение высокого риска (High-Risk Control). Включите его для этого телефона в PQShell -> External Control на ПК.",
+                message = "Для команды '${outcome.verb}' нет разрешения высокого риска (High-Risk Control). Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell -> External Control на ПК.",
                 isGrantDenied = true,
             )
 

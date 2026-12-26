@@ -36,6 +36,13 @@ namespace PQShell.Modern.RemoteBridge
         Device,
     }
 
+    /// <summary>REMOTE-CONTROL 0.30 rule 37: local target access mode. Personal is the default; Strict restores stored grants.</summary>
+    public enum RemoteAccessMode
+    {
+        Personal,
+        Strict,
+    }
+
     /// <summary>Who asks for a change of the configuration. Only the person at this PC may widen anything.</summary>
     public enum RemoteChangeOrigin
     {
@@ -185,6 +192,8 @@ namespace PQShell.Modern.RemoteBridge
         public DateTimeOffset EnrolledAtUtc { get; set; } = DateTimeOffset.MinValue;
         public bool Revoked { get; set; }
         public DateTimeOffset? RevokedAtUtc { get; set; }
+        /// <summary>REMOTE-CONTROL 0.30 rule 37: true when enrolled while the target was in personal mode; cleared on revoke.</summary>
+        public bool PersonalLinked { get; set; }
         public RemoteGrantLevel ReadOnlyGrant { get; set; } = RemoteGrantLevel.None;
         public RemoteGrantLevel EverydayGrant { get; set; } = RemoteGrantLevel.None;
         public RemoteGrantLevel HighRiskGrant { get; set; } = RemoteGrantLevel.None;
@@ -228,6 +237,7 @@ namespace PQShell.Modern.RemoteBridge
                 EnrolledAtUtc = EnrolledAtUtc,
                 Revoked = Revoked,
                 RevokedAtUtc = RevokedAtUtc,
+                PersonalLinked = PersonalLinked,
                 ReadOnlyGrant = ReadOnlyGrant,
                 EverydayGrant = EverydayGrant,
                 HighRiskGrant = HighRiskGrant,
@@ -254,6 +264,7 @@ namespace PQShell.Modern.RemoteBridge
         public string PublicHost { get; set; } = "";
         public string LanAddress { get; set; } = "";
         public bool RequireTls { get; set; } = true;
+        public RemoteAccessMode AccessMode { get; set; } = RemoteAccessMode.Personal;
         public List<EnrolledDeviceRecord> Devices { get; set; } = new List<EnrolledDeviceRecord>();
 
         public static RemoteBridgeConfig CreateDefault()
@@ -284,6 +295,7 @@ namespace PQShell.Modern.RemoteBridge
         {
             SchemaVersion = CurrentSchemaVersion;
             RequireTls = true;
+            if (!Enum.IsDefined(typeof(RemoteAccessMode), AccessMode)) AccessMode = RemoteAccessMode.Personal;
             if (!IsValidPort(ListenPort)) ListenPort = 0;
             BindAddress = CleanAddress(BindAddress, true);
             if (BindAddress.Length == 0) BindAddress = DefaultBindAddress;
@@ -297,6 +309,7 @@ namespace PQShell.Modern.RemoteBridge
                 if (device.KeyFingerprint == null) device.KeyFingerprint = "";
                 if (device.PublicKeySpkiBase64 == null) device.PublicKeySpkiBase64 = "";
                 if (device.VerbGrants == null) device.VerbGrants = new Dictionary<string, RemoteGrantLevel>();
+                if (device.Revoked) device.PersonalLinked = false;
             }
             if (ListenPort == 0) Enabled = false;
             return this;
@@ -325,6 +338,7 @@ namespace PQShell.Modern.RemoteBridge
                 PublicHost = PublicHost,
                 LanAddress = LanAddress,
                 RequireTls = RequireTls,
+                AccessMode = AccessMode,
                 Devices = new List<EnrolledDeviceRecord>(),
             };
             if (Devices != null)
@@ -414,6 +428,8 @@ namespace PQShell.Modern.RemoteBridge
         public bool Parsed { get; set; }
         public bool RefusedEnabled { get; set; }
         public bool RefusedGrants { get; set; }
+        public bool RefusedAccessMode { get; set; }
+        public bool RefusedLinkMarks { get; set; }
     }
 
     public sealed class RemoteConfigChangeResult
@@ -529,6 +545,26 @@ namespace PQShell.Modern.RemoteBridge
             }
         }
 
+        /// <summary>Changes the target access mode. Only the person at this PC can change it.</summary>
+        public RemoteConfigChangeResult TrySetAccessMode(RemoteAccessMode mode, RemoteChangeOrigin origin)
+        {
+            lock (gate)
+            {
+                if (origin != RemoteChangeOrigin.LocalPerson)
+                {
+                    return new RemoteConfigChangeResult { Applied = false, Reason = "mode-is-local-only" };
+                }
+                if (!Enum.IsDefined(typeof(RemoteAccessMode), mode))
+                {
+                    return new RemoteConfigChangeResult { Applied = false, Reason = "invalid-mode" };
+                }
+                RemoteBridgeConfig current = LoadUnlocked().Config;
+                current.AccessMode = mode;
+                SaveUnlocked(current);
+                return new RemoteConfigChangeResult { Applied = true, Reason = "" };
+            }
+        }
+
         /// <summary>
         /// Enrols a device or changes its record. A request or an imported file may narrow a record but never widen it and
         /// never create one (RemotePermissionEvaluator.EvaluateGrantUpdate).
@@ -584,6 +620,20 @@ namespace PQShell.Modern.RemoteBridge
                 result.Parsed = true;
                 result.RefusedEnabled = imported.Enabled;
                 result.RefusedGrants = imported.Devices != null && imported.Devices.Count > 0;
+                result.RefusedAccessMode = present.Contains("accessMode");
+                bool hasLinkMark = false;
+                if (imported.Devices != null)
+                {
+                    foreach (EnrolledDeviceRecord dev in imported.Devices)
+                    {
+                        if (dev != null && dev.PersonalLinked)
+                        {
+                            hasLinkMark = true;
+                            break;
+                        }
+                    }
+                }
+                result.RefusedLinkMarks = hasLinkMark;
                 if (present.Contains("listenPort")) current.ListenPort = imported.ListenPort;
                 if (present.Contains("bindAddress")) current.BindAddress = imported.BindAddress;
                 if (present.Contains("publicHost")) current.PublicHost = imported.PublicHost;

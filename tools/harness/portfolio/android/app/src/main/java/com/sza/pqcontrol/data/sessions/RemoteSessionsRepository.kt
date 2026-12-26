@@ -724,9 +724,9 @@ class RemoteSessionsRepository(
             reason.contains("high-risk", ignoreCase = true)
         val tier = if (isHighRiskVerb) RequiredGrantTier.HIGH_RISK else RequiredGrantTier.READ_ONLY
         val guidance = if (isHighRiskVerb) {
-            "В PQShell External Control на ПК требуется разрешение High-Risk Control. Включите его прямо на ПК для запуска и управления удалёнными сессиями."
+            "В PQShell External Control на ПК нет разрешения High-Risk Control. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение на ПК."
         } else {
-            "В PQShell External Control на ПК отсутствует разрешение Read-Only. Включите его прямо на ПК для просмотра сессий."
+            "В PQShell External Control на ПК отсутствует разрешение Read-Only. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение на ПК."
         }
         return HighRiskRefusalInfo(
             verb = verb,

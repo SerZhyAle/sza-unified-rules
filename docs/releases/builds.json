@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1226.4",
-      "builtAt": "2026-12-26T14:23:57+01:00",
-      "note": "CANONR-0684, CANONR-0903, CANONR-1110, CANONR-1111, CANONR-1112, CANONR-1113, CANONR-1114, CANONR-1115, CANONR-1117, CANONR-1118, CANONR-1119, CANONR-1120, CANONR-1121, CANONR-1122, CANONR-1124, CANONR-1126: Finish a release before new epics"
+      "version": "2026.1226.5",
+      "builtAt": "2026-12-26T15:37:16+01:00",
+      "note": "CANONR-0702, CANONR-1127, CANONR-1134, CANONR-1135, CANONR-1136, CANONR-1137, CANONR-1139, CANONR-1146, CANONR-1147, CANONR-1148, CANONR-1151"
     }
   ]
 }

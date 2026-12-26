@@ -2487,6 +2487,61 @@
       "since": "1.0"
     },
     {
+      "name": "setup mode",
+      "aliases": [],
+      "summary": "Switch the remote access mode between personal and strict on this PC. Local only.",
+      "synopsis": "pqshell setup mode personal|strict [--yes]",
+      "args": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "required": true,
+          "values": [
+            "personal",
+            "strict"
+          ],
+          "description": "The target remote access mode."
+        },
+        {
+          "name": "yes",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Confirm a call that widens access."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 10000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "PQShell is not running, or busy"
+        },
+        {
+          "code": 12,
+          "meaning": "not permitted: the setting is off, or the device holds no grant"
+        },
+        {
+          "code": 16,
+          "meaning": "refused or declined"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
       "name": "setup grant",
       "aliases": [],
       "summary": "Grant a paired device one command class with its consent. Local only.",

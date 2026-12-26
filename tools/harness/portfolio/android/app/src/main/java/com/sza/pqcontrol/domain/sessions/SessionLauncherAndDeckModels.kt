@@ -260,9 +260,9 @@ sealed interface SessionAccessGate {
 object SessionAccessGateResolver {
     val HIGH_RISK_PC_GUIDANCE_STEPS: List<String> = listOf(
         "1. Откройте PQShell на ПК.",
-        "2. Перейдите в External Control -> Device Grants.",
-        "3. Выберите это связанное Android-устройство.",
-        "4. Явно включите High-Risk Control (телефон никогда не расширяет права сам).",
+        "2. Свяжите телефон заново в личном режиме или переключите режим доступа на ПК на Личный.",
+        "3. Для строгого режима откройте External Control -> Device Grants и выберите этот телефон.",
+        "4. Включите High-Risk Control на ПК (телефон никогда не расширяет права сам).",
     )
 
     fun resolve(
@@ -300,7 +300,7 @@ object SessionAccessGateResolver {
                     httpEquivalentCode = 403,
                     requiredTier = RequiredGrantTier.HIGH_RISK,
                     requiresPcGrant = true,
-                    userGuidance = "В PQShell External Control на ПК требуется разрешение High-Risk Control.",
+                    userGuidance = "В PQShell External Control на ПК нет разрешения High-Risk Control. Свяжите телефон заново или смените режим доступа на ПК.",
                     canSelfWiden = false,
                 )
                 SessionAccessGate.MissingHighRiskGrant(

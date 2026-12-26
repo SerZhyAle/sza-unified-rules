@@ -954,10 +954,14 @@ function Invoke-PqPassChild {
         # Called about once a minute on the beat loop; refreshes the worker's seen timestamp and writes pass.beat when due.
         [scriptblock]$OnBeat,
         # Print what the agent does while the pass runs (console.ps1, the built-in `pq tail`): 'claude' reads the session
-        # transcript (the z.ai agent is the same CLI), 'codex' the rollout file Codex writes, and 'agy' the Antigravity CLI
-        # transcript_full.jsonl (gemini, gemini-claude). Empty = no view; an agent with no live file keeps the minute line
-        # as its only sign.
-        [ValidateSet('', 'claude', 'codex', 'agy')][string]$Follow = '',
+        # transcript (the z.ai agent is the same CLI), 'codex' the rollout file Codex writes, 'agy' the Antigravity CLI
+        # transcript_full.jsonl (gemini, gemini-claude), and 'log' tails a live stdout log (muse, mistral). Empty = no view.
+        [ValidateSet('', 'claude', 'codex', 'agy', 'log')][string]$Follow = '',
+        [string]$LogPath = '',
+        [switch]$Compact,
+        [string]$StatusBefore = '',
+        [int]$Slot = 0,
+        [int]$PassNum = 0,
         # The agent record that took the pass (claude, claude-api, zai, codex, ..). The runner prints it in its banner:
         # a plain claude pass carries no -AgentJson, so without this the runner cannot tell which provider it works for.
         [string]$Agent = '',
@@ -1013,6 +1017,7 @@ function Invoke-PqPassChild {
     # the agent's own ledger and lease calls run the copy this worker and its runner run. Set for the pass child only,
     # never in the user environment: a folder without a profile would then resolve this tree as its project root.
     $psi.Environment['SZA_HARNESS_ROOT'] = (Get-PqHarnessRoot '')
+    if ($Compact) { $psi.Environment['SZA_PQ_COMPACT'] = '1' } else { [void]$psi.Environment.Remove('SZA_PQ_COMPACT') }
     [void]$psi.Environment.Remove('SZA_PROFILE_PATH')
     Remove-PqAgentSessionEnv $psi.Environment
     $proc = $null
@@ -1036,28 +1041,64 @@ function Invoke-PqPassChild {
         $lastLineAt = 0.0
         $follower = $null
         if ($Follow -and (Test-SzaFunction Step-PqPassFollower)) {
-            try { $follower = New-PqPassFollower -RepoPath $RepoPath -TicketId $TicketId -Since ([DateTime]::Now) -Kind $Follow } catch { $follower = $null }
+            $followMode = if ($Compact) { 'compact' } else { 'raw' }
+            try { $follower = New-PqPassFollower -RepoPath $RepoPath -TicketId $TicketId -Since ([DateTime]::Now) -Kind $Follow -LogPath $LogPath -Mode $followMode } catch { $follower = $null }
+        }
+        $milestoneMon = $null
+        if ($Compact -and (Test-SzaFunction New-PqPassMilestoneMonitor)) {
+            try { $milestoneMon = New-PqPassMilestoneMonitor -RepoPath $RepoPath -TicketId $TicketId -StatusBefore $StatusBefore } catch { $milestoneMon = $null }
         }
         $titlePart = if ($TicketTitle) { " - $TicketTitle" } else { '' }
-        try { $host.UI.RawUI.WindowTitle = "pass $Instance $TicketId$titlePart" } catch { }
+        $winPrefix = if ($Slot -gt 0) { "[pq$Slot]" } else { "pass $Instance" }
+        $curStage = $StatusBefore
+        $curPlanTag = ''
+        $setPassTitle = {
+            param([string]$St, [string]$Pt)
+            $stPart = if ($St) { " ($St$(if ($Pt) { " $Pt" }))" } else { '' }
+            try { $host.UI.RawUI.WindowTitle = "$winPrefix $TicketId$stPart$titlePart" } catch { }
+        }
+        if ($Compact) { & $setPassTitle $curStage $curPlanTag }
+        else { try { $host.UI.RawUI.WindowTitle = "pass $Instance $TicketId$titlePart" } catch { } }
         while (-not $proc.WaitForExit(250)) {
             $elapsedNow = $passSw.Elapsed.TotalSeconds
-            if ($null -ne $follower -and $elapsedNow -ge $followAt) {
+            if ($elapsedNow -ge $followAt) {
                 $followAt = $elapsedNow + 2
-                # A view must never fail a pass: whatever goes wrong in it only ends the view.
-                try {
-                    foreach ($fl in @(Step-PqPassFollower -State $follower)) {
-                        $flColor = switch ($fl.Substring(0, 1)) { '>' { 'White' } '!' { 'Red' } '(' { 'DarkGray' } default { 'DarkCyan' } }
-                        Write-Host ('{0:HH:mm:ss} {1}' -f [DateTime]::Now, $fl) -ForegroundColor $flColor
-                        $lastLineAt = $elapsedNow
+                if ($null -ne $milestoneMon) {
+                    try {
+                        $ms = Step-PqPassMilestoneMonitor -State $milestoneMon
+                        if ($ms.status) { $curStage = [string]$ms.status }
+                        if ($ms.planTag) { $curPlanTag = [string]$ms.planTag }
+                        foreach ($ml in @($ms.lines)) {
+                            Write-Host ('{0:HH:mm:ss} {1}' -f [DateTime]::Now, $ml) -ForegroundColor Yellow
+                            $lastLineAt = $elapsedNow
+                        }
+                        if ($ms.changed) { & $setPassTitle $curStage $curPlanTag }
                     }
+                    catch [Management.Automation.PipelineStoppedException] { throw }
+                    catch { $milestoneMon = $null }
                 }
-                catch [Management.Automation.PipelineStoppedException] { throw }
-                catch { $follower = $null }
+                if ($null -ne $follower) {
+                    # A view must never fail a pass: whatever goes wrong in it only ends the view.
+                    try {
+                        foreach ($fl in @(Step-PqPassFollower -State $follower)) {
+                            $flColor = if (Test-SzaFunction Get-PqLiveLineColor) { Get-PqLiveLineColor $fl } else { switch ($fl.Substring(0, 1)) { '>' { 'White' } '!' { 'Red' } '(' { 'DarkGray' } default { 'DarkCyan' } } }
+                            Write-Host ('{0:HH:mm:ss} {1}' -f [DateTime]::Now, $fl) -ForegroundColor $flColor
+                            $lastLineAt = $elapsedNow
+                        }
+                    }
+                    catch [Management.Automation.PipelineStoppedException] { throw }
+                    catch { $follower = $null }
+                }
             }
             if ($elapsedNow -ge $beatAt) {
                 if ($null -eq $follower -or ($elapsedNow - $lastLineAt) -ge 60) {
-                    Write-Host ('pass {0} {1}{2} - still running, {3:hh\:mm\:ss} elapsed' -f $Instance, $TicketId, $titlePart, $passSw.Elapsed) -ForegroundColor DarkGray
+                    if ($Compact) {
+                        $stNote = if ($curStage) { ", stage: $curStage$(if ($curPlanTag) { " $curPlanTag" })" } else { '' }
+                        Write-Host ('{0:HH:mm:ss} .. working ({1}{2})' -f [DateTime]::Now, (Format-PqElapsed $elapsedNow), $stNote) -ForegroundColor DarkGray
+                    }
+                    else {
+                        Write-Host ('pass {0} {1}{2} - still running, {3:hh\:mm\:ss} elapsed' -f $Instance, $TicketId, $titlePart, $passSw.Elapsed) -ForegroundColor DarkGray
+                    }
                 }
                 $beatAt += 60
                 if ($OnBeat) { try { & $OnBeat ([Math]::Round($elapsedNow, 1)) } catch { } }
@@ -1159,6 +1200,10 @@ function Read-PqPassOutcome {
     # new portfolio row says no-progress.
     elseif ($outcome -cin @('no-progress', 'no-progress-or-claim-lost')) { $outcome = if ($progressed) { 'ok' } else { 'no-progress' } }
     $fold = Merge-PqPassUsage -Rows $rows
+    $finalLines = @()
+    if ($null -ne $journalRow -and $null -ne $journalRow.PSObject.Properties['finalLines']) {
+        $finalLines = [string[]]@(@($journalRow.finalLines) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+    }
     return [ordered]@{
         model = [string](Get-PqValue $journalRow 'model' '')
         complexity = [string](Get-PqValue $journalRow 'complexity' '')
@@ -1171,6 +1216,10 @@ function Read-PqPassOutcome {
         limits = $limits
         usage = $fold.usage
         costUsd = $fold.costUsd
+        finalSummary = [string](Get-PqValue $journalRow 'finalSummary' '')
+        finalLines = $finalLines
+        changedFiles = [int](Get-PqValue $journalRow 'changedFiles' 0)
+        logFile = [string](Get-PqValue $journalRow 'logFile' '')
     }
 }
 
@@ -2011,6 +2060,36 @@ function Test-PqCodeReloadReady {
     }
 }
 
+function Get-PqLifecyclePathText([string]$Status) {
+    switch ($Status) {
+        'Draft'       { return 'Draft -> Approved -> Tactical -> In Progress -> Implemented -> Verified' }
+        'Approved'    { return 'Approved -> Tactical -> In Progress -> Implemented -> Verified' }
+        'Tactical'    { return 'Tactical -> In Progress -> Implemented -> Verified' }
+        'In Progress' { return 'In Progress -> Implemented -> Verified' }
+        'Partial'     { return 'Partial -> In Progress -> Implemented -> Verified' }
+        'Broken'      { return 'Broken -> In Progress -> Implemented -> Verified' }
+        'Implemented' { return 'Implemented -> Verified' }
+        default       { return $Status }
+    }
+}
+
+function Format-PqElapsed([double]$Seconds) {
+    $s = [Math]::Max(0, [int][Math]::Round($Seconds))
+    if ($s -lt 60) { return "${s}s" }
+    if ($s -lt 3600) {
+        $m = [int][Math]::Floor($s / 60)
+        $r = $s % 60
+        return ('{0}m {1:00}s' -f $m, $r)
+    }
+    $h = [int][Math]::Floor($s / 3600)
+    $m2 = [int][Math]::Floor(($s % 3600) / 60)
+    return ('{0}h {1:00}m' -f $h, $m2)
+}
+
+function Write-PqPickupLine([string]$Tag, [string]$Text, [string]$Color = 'DarkGray') {
+    Write-Host ('{0:HH:mm:ss}  {1,-6}  {2}' -f [DateTime]::Now, $Tag, $Text) -ForegroundColor $Color
+}
+
 function Start-PqLoop {
     param(
         [Parameter(Mandatory)]$Registry,
@@ -2096,7 +2175,20 @@ function Start-PqLoop {
     $repoOnly = @{}
     if ($OnlyRepo) { $repoOnly.OnlyRepo = $OnlyRepo }
     Write-PqOwnerAction 'start'
-    if ($OnlyRepo) { Write-Host "repository $OnlyRepo is named at start - the owner's sessions there are not waited for (a lease, a lock or a hold still is)" }
+    $compactConsole = ($env:SZA_PQ_VERBOSE -cne '1')
+    if ($compactConsole) {
+        $ordText = if (Test-SzaFunction Get-PqQueueOrder) { Get-PqQueueOrder $Registry } else { 'rank' }
+        $provText = @(@($Registry.agentOrder) | ForEach-Object { [string]$_ }) -join ' > '
+        $extras = [Collections.Generic.List[string]]::new()
+        if ($OnlyRepo) { $extras.Add("repo=$OnlyRepo") }
+        if ($OnlyTicket) { $extras.Add("ticket=$OnlyTicket") }
+        if ($Drain) { $extras.Add('drain') }
+        if ($null -ne $Until) { $extras.Add("until=$($Until.ToString('HH:mm'))") }
+        $exText = if ($extras.Count -gt 0) { ' | ' + ($extras -join ' | ') } else { '' }
+        Write-Host "[pq$slot] worker started | order=$ordText | providers: $provText$exText" -ForegroundColor Cyan
+        try { $host.UI.RawUI.WindowTitle = "[pq$slot] starting" } catch { }
+    }
+    if ($OnlyRepo) { Write-PqPickupLine 'pickup' "repo $OnlyRepo pinned at start (own sessions ignored; lease/lock/hold still apply)" 'DarkCyan' }
 
     $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 
@@ -2488,7 +2580,7 @@ function Start-PqLoop {
                         }
                     }
                 }
-                if (-not $isCrossAuditPass -and -not $waiting -and -not $noAgentSaid -and -not $wasSkipRerank) { Write-Host 'ranking the queue' }
+                if (-not $compactConsole -and -not $isCrossAuditPass -and -not $waiting -and -not $noAgentSaid -and -not $wasSkipRerank) { Write-Host 'ranking the queue' }
                 if ($isCrossAuditPass) { }
                 elseif ($null -ne $named) {
                     # A named start asks the rank for that one ticket only: no drain carry, no breadth fill.
@@ -2704,7 +2796,11 @@ function Start-PqLoop {
                     $null = Write-PqEvent -Log $log -Ev 'wait.enter' -Run $runId -Worker $slot -D ([ordered]@{ open = 0; why = $whyCounts })
                     if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                     if (-not $waiting -or $consoleWaitLine -cne $waitSaid) {
-                        Write-Host $consoleWaitLine
+                        if ($compactConsole) {
+                            Write-PqPickupLine 'wait' $consoleWaitLine 'DarkGray'
+                            try { $host.UI.RawUI.WindowTitle = "[pq$slot] waiting (idle)" } catch { }
+                        }
+                        else { Write-Host $consoleWaitLine }
                         $waiting = $true
                         $waitSaid = $consoleWaitLine
                     }
@@ -2788,7 +2884,11 @@ function Start-PqLoop {
                     $namedFail = "the rank offered $($cand.repo):$($cand.id) instead - not taken"
                     break
                 }
-                if ($waiting) { Write-Host 'queue resumed'; $waiting = $false }
+                if ($waiting) {
+                    if ($compactConsole) { Write-PqPickupLine 'pickup' 'queue resumed' 'DarkCyan' }
+                    else { Write-Host 'queue resumed' }
+                    $waiting = $false
+                }
                 $repoKey = [string]$cand.repo
                 $ticketId = [string]$cand.id
                 $ticketTitle = [string]$cand.title
@@ -2887,11 +2987,16 @@ function Start-PqLoop {
                 }
                 else {
                     if (Test-PqRaterDue -Registry $Registry -Info $levelInfo -Key "$repoKey`:$ticketId" -Tried $raterTried) {
+                        if ($compactConsole) { Write-PqPickupLine 'pickup' "rating $repoKey`:$ticketId (ungraded).." 'DarkCyan' }
                         $rateRes = Invoke-PqTicketRating -Registry $Registry -Info $levelInfo -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Worker $slot
                         $raterTried["$repoKey`:$ticketId"] = $true
                         if ($rateRes.ok) { $ticketRated = $true }
                         # Read again whatever the answer: another worker may have graded the ticket meanwhile.
                         $levelInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
+                        if ($compactConsole -and $rateRes.ok) {
+                            $ratedScore = Get-PqInfoGrade $levelInfo
+                            Write-PqPickupLine 'pickup' "rated $repoKey`:$ticketId -> grade $ratedScore ($($levelInfo.level))" 'DarkCyan'
+                        }
                     }
                     $ticketLevel = [string]$levelInfo.level
                     $ticketScore = Get-PqInfoGrade $levelInfo
@@ -3210,15 +3315,34 @@ function Start-PqLoop {
                 }
 
                 $caBanner = if ($isCrossAuditPass) { ' [cross-audit]' } else { '' }
-                Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart$caBanner - started"
-                # The live view follows a Claude-CLI pass (claude, z.ai), a Codex pass, and an agy pass (gemini, gemini-claude);
-                # SZA_PQ_FOLLOW=0 turns it off.
+                if ($compactConsole) {
+                    $tags = [Collections.Generic.List[string]]::new()
+                    if ($isCrossAuditPass) { $tags.Add('[cross-audit]') }
+                    if ([string](Get-PqValue $cand 'rule' '') -ceq 'lift') { $tags.Add('[lifted]') }
+                    $fbs = @(Get-PqRankingFallbacks $pick)
+                    if ($fbs.Count -gt 0) { $tags.Add("[fallback: $($fbs[0].from) -> $agentName]") }
+                    if ($pickParallel) { $tags.Add("[parallel $pickParallel]") }
+                    $tagsSuffix = if ($tags.Count -gt 0) { '  ' + ($tags -join ' ') } else { '' }
+                    $modelDisplay = if ($agentDetail) { $agentDetail } else { 'default' }
+                    $gradeTag = if ($pickScore -ge 0) { "  [grade $pickScore]" } else { '' }
+                    $quotedTitle = if ($ticketTitle) { "  `"$ticketTitle`"" } else { '' }
+                    Write-Host ''
+                    Write-Host "=== [pq$slot #$passNum] $repoKey`:$ticketId  $statusBefore$gradeTag$quotedTitle ===" -ForegroundColor Cyan
+                    Write-Host "    provider: $agentName / $modelDisplay  |  started $($passBegan.ToString('HH:mm:ss'))$tagsSuffix" -ForegroundColor DarkGray
+                    Write-Host "    path:     $(Get-PqLifecyclePathText $statusBefore)" -ForegroundColor DarkGray
+                }
+                else {
+                    Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart$caBanner - started"
+                }
+                # The live view follows every provider: Claude-CLI (claude, z.ai), Codex, agy (gemini, gemini-claude), and
+                # stdout log tailing ('log') for muse, mistral, and custom script providers. SZA_PQ_FOLLOW=0 turns it off.
                 $followCmdName = [IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $pick.record 'command' ''))
                 $followKind = if ($env:SZA_PQ_FOLLOW -ceq '0') { '' }
                     elseif ($agentName -cmatch '^codex') { 'codex' }
                     elseif ($followCmdName -ieq 'agy') { 'agy' }
                     elseif ($followCmdName -ieq 'claude') { 'claude' }
-                    else { '' }
+                    else { 'log' }
+                $followLogPath = Join-Path $paths.RunsDir $(if ($agentName) { "$ticketId.$agentName.log" } else { "$ticketId.log" })
                 $caChildArgs = if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
                     @{
                         CrossAudit        = $true
@@ -3230,7 +3354,7 @@ function Start-PqLoop {
                     }
                 } else { @{} }
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -Agent $agentName -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
+                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
                 $passSw.Stop()
                 $elapsedSec = [Math]::Round($passSw.ElapsedMilliseconds / 1000, 1)
                 Add-PqPassSessions -Ids @($pqPassSessions)
@@ -3562,7 +3686,62 @@ function Start-PqLoop {
                 $slotYielded.Clear()
 
                 if ($outcomeRes.moved) { $movedCount++ }
-                Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore -> $($outcomeRes.statusAfter)$titlePart ($($outcomeRes.outcome), ${elapsedSec}s)"
+                if ($compactConsole) {
+                    $statusAfterNow = [string]$outcomeRes.statusAfter
+                    $badge = switch ([string]$outcomeRes.outcome) {
+                        'ok'                 { if ($statusAfterNow -in @('Verified', 'Implemented')) { 'DONE' } elseif ($statusAfterNow -like 'Block*') { 'BLOCKED' } elseif ($outcomeRes.moved) { 'MOVED' } elseif ($outcomeRes.progressed) { 'PROGRESSED' } else { 'OK' } }
+                        'self-yield'         { 'SELF-YIELD' }
+                        'cross-audit-pass'   { 'AUDIT PASS' }
+                        'cross-audit-bounce' { 'AUDIT BOUNCE' }
+                        'context-handoff'    { 'HANDOFF' }
+                        'limit-hit'          { 'LIMIT' }
+                        'timeout'            { 'TIMEOUT' }
+                        'ceiling-hit'        { 'CEILING' }
+                        'killed'             { 'KILLED' }
+                        'halted'             { 'HALTED' }
+                        'idle-stall'         { 'STALL' }
+                        'no-progress'        { 'NO-PROGRESS' }
+                        'provider-error'     { 'PROVIDER ERR' }
+                        'readOnlyViolation'  { 'RO VIOLATION' }
+                        default              { 'FAILED' }
+                    }
+                    $badgeColor = switch ($badge) {
+                        'DONE'         { 'Green' }
+                        'MOVED'        { 'Green' }
+                        'PROGRESSED'   { 'Green' }
+                        'OK'           { 'Green' }
+                        'SELF-YIELD'   { 'Cyan' }
+                        'AUDIT PASS'   { 'Cyan' }
+                        'AUDIT BOUNCE' { 'Cyan' }
+                        'HANDOFF'      { 'Cyan' }
+                        'BLOCKED'      { 'Yellow' }
+                        'NO-PROGRESS'  { 'DarkYellow' }
+                        'LIMIT'        { 'Magenta' }
+                        default        { 'Red' }
+                    }
+                    $costPart = if ($null -ne $outcomeRes.costUsd) { ', $' + ('{0:0.00}' -f [double]$outcomeRes.costUsd) } else { '' }
+                    Write-Host "=== $badge [pq$slot #$passNum] $repoKey`:$ticketId  $statusBefore -> $statusAfterNow  ($(Format-PqElapsed $elapsedSec)$costPart) ===" -ForegroundColor $badgeColor
+                    $resLines = @($outcomeRes.finalLines)
+                    if ($resLines.Count -gt 0) {
+                        foreach ($rl in @($resLines | Select-Object -First 4)) {
+                            Write-Host "    $rl" -ForegroundColor Gray
+                        }
+                    }
+                    elseif ($outcomeRes.finalSummary) {
+                        Write-Host "    Summary: $($outcomeRes.finalSummary)" -ForegroundColor Gray
+                    }
+                    if ($newIds.Count -gt 0) {
+                        Write-Host "    Filed:   $($newIds -join ', ')" -ForegroundColor DarkCyan
+                    }
+                    $showLog = $badge -in @('FAILED', 'TIMEOUT', 'NO-PROGRESS', 'LIMIT', 'KILLED', 'HALTED', 'STALL', 'CEILING', 'PROVIDER ERR', 'RO VIOLATION')
+                    if ($showLog -and $outcomeRes.logFile) {
+                        Write-Host "    Log:     $($outcomeRes.logFile)" -ForegroundColor DarkGray
+                    }
+                    try { $host.UI.RawUI.WindowTitle = "[pq$slot] idle" } catch { }
+                }
+                else {
+                    Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore -> $($outcomeRes.statusAfter)$titlePart ($($outcomeRes.outcome), ${elapsedSec}s)"
+                }
                 $errStreak = 0
                 $lastRunErrText = ''
                 $sameRunErrStreak = 0
@@ -3665,8 +3844,14 @@ function Start-PqLoop {
         Remove-PqWorkerState -Slot $slot
         try { $null = Close-PqLog -Log $log } catch { }
         try { if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient } } catch { }
-        try { $host.UI.RawUI.WindowTitle = "pq - stopped" } catch { }
-        Write-Host "pq stopped: passes=$passCount exit=$exitCode"
+        if ($compactConsole) {
+            try { $host.UI.RawUI.WindowTitle = "[pq$slot] stopped ($passCount passes)" } catch { }
+            Write-Host "[pq$slot] stopped | passes=$passCount moved=$movedCount exit=$exitCode" -ForegroundColor Cyan
+        }
+        else {
+            try { $host.UI.RawUI.WindowTitle = "pq - stopped" } catch { }
+            Write-Host "pq stopped: passes=$passCount exit=$exitCode"
+        }
     }
     return $exitCode
 }

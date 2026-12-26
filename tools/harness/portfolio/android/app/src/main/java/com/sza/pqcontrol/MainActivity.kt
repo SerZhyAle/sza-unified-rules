@@ -61,6 +61,7 @@ import com.sza.pqcontrol.share.SharedStreamReadResult
 import com.sza.pqcontrol.triage.AtomicFileOfflineDeviceTestQueueStore
 import com.sza.pqcontrol.triage.TriageTabKind
 import com.sza.pqcontrol.ui.PqControlViewModel
+import com.sza.pqcontrol.ui.pairing.GmsQrCodeScanner
 import com.sza.pqcontrol.ui.reader.AndroidMediaPlayerVoiceEngine
 import com.sza.pqcontrol.ui.shell.BridgeClientSeam
 import com.sza.pqcontrol.ui.shell.GuidedRunnerSeam
@@ -266,6 +267,7 @@ class MainActivity : ComponentActivity() {
                 else -> WindowWidthBucket.COMPACT
             }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val qrScanner = remember(this@MainActivity) { GmsQrCodeScanner(this@MainActivity) }
             LaunchedEffect(viewModel) {
                 viewModel.installLaunchRequests.collect { decision ->
                     when (decision) {
@@ -887,6 +889,7 @@ class MainActivity : ComponentActivity() {
                     onCloseReportReader = cb.onCloseReportReader,
                     onSelectReportKind = cb.onSelectReportKind,
                     onRefreshReportReader = cb.onRefreshReportReader,
+                    qrScanner = qrScanner,
                 )
             }
         }

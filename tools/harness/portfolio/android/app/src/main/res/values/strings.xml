@@ -75,7 +75,7 @@
     <string name="force_kill_step2_body">Финальное подтверждение завершения воркера в слоте %1$s (%2$s). В PQShell будет отправлена команда высокого риска.</string>
     <string name="force_kill_step2_wait">Подождите %1$d с..</string>
     <string name="force_kill_step2_confirm">Завершить сейчас</string>
-    <string name="force_kill_high_risk_note">Требуется разрешение высокого риска на стороне сервера в PQShell External Control на вашем ПК.</string>
+    <string name="force_kill_high_risk_note">Для принудительного завершения нужны два отдельных подтверждения с задержкой.</string>
 
     <string name="limits_screen_title">Подписки и лимиты</string>
     <string name="limits_summary_ready">Готово: %1$d</string>
@@ -110,12 +110,14 @@
 
     <string name="pairing_dialog_title">Привязка удалённого моста PQShell</string>
     <string name="pairing_guide_heading">Подготовка на ПК</string>
-    <string name="pairing_guide_step_1">1. Откройте PQShell на ПК и перейдите в External Control.</string>
-    <string name="pairing_guide_step_2">2. Включите приём подключений, укажите проброшенный порт, статический IP или хост и при необходимости LAN IP.</string>
-    <string name="pairing_guide_step_3">3. Нажмите Pair Device, чтобы показать одноразовый QR-код и код привязки (действуют 120 секунд).</string>
+    <string name="pairing_guide_step_1">1. Откройте PQShell на ПК и перейдите в External Control (Мои устройства).</string>
+    <string name="pairing_guide_step_2">2. Нажмите «Добавить», чтобы показать одноразовый QR-код (действует 120 секунд).</string>
+    <string name="pairing_guide_step_3">3. Отсканируйте QR-код ниже - привязка выполнится сразу.</string>
     <string name="pairing_mode_qr">QR-код</string>
     <string name="pairing_mode_manual">Вручную</string>
     <string name="pairing_scan_qr">Сканировать QR-код</string>
+    <string name="pairing_advanced_show">Дополнительно: ссылка или ввод вручную</string>
+    <string name="pairing_advanced_hide">Скрыть ручной ввод</string>
     <string name="pairing_qr_uri_label">URI привязки из QR</string>
     <string name="pairing_qr_uri_hint">pqshell-pair://v1?..</string>
     <string name="pairing_field_public_host">Статический IP или имя хоста</string>
@@ -164,7 +166,7 @@
     <string name="build_ready_badge">Сборка готова</string>
     <string name="build_sha256_verified">SHA-256 проверен</string>
     <string name="build_sha256_failed_notice">Проверка целостности не пройдена - APK удалён, установка запрещена.</string>
-    <string name="build_grant_missing_notice">Требуется разрешение высокого риска на ПК (PQShell -> External Control -> Device Grants).</string>
+    <string name="build_grant_missing_notice">Нет разрешения высокого риска на ПК. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте право в PQShell -> External Control -> Device Grants.</string>
     <string name="build_permission_jit_notice">Разрешите установку из неизвестных источников для PQ Control только когда будете готовы установить эту проверенную сборку.</string>
     <string name="build_offline_notice">Офлайн - подключитесь к PQShell, чтобы запустить удалённую сборку.</string>
 
@@ -308,7 +310,7 @@
     <string name="sessions_offline_guidance_title">Мост с ПК не в сети</string>
     <string name="sessions_offline_guidance_body">Активные сессии продолжают работать на вашем ПК. Подключитесь к сети, чтобы запускать новые или подключаться к ним.</string>
     <string name="sessions_grant_missing_title">Требуется разрешение высокого риска на ПК</string>
-    <string name="sessions_grant_missing_no_self_widen">Приложение никогда не расширяет права само. Включите разрешение прямо на вашем ПК.</string>
+    <string name="sessions_grant_missing_no_self_widen">Приложение никогда не расширяет права само. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение на ПК.</string>
     <string name="sessions_auth_rejected_title">Аутентификация устройства отклонена</string>
     <string name="sessions_attached_preview_heading">Подключённая сессия на ПК</string>
     <string name="sessions_desktop_stays_alive_note">Отключение закрывает только просмотр на телефоне; сессия на ПК продолжит работу.</string>
@@ -357,7 +359,7 @@
     <string name="runner_action_starting">Запуск..</string>
     <string name="runner_action_open_session">Открыть живую сессию</string>
     <string name="runner_pc_confirm_note">Этот шаблон скрипта требует явного одобрения на вашем ПК перед запуском.</string>
-    <string name="runner_double_confirm_note">Действие высокого риска: требуется разрешение на ПК и два отдельных подтверждения с задержкой.</string>
+    <string name="runner_double_confirm_note">Действие высокого риска: нужны два отдельных подтверждения с задержкой.</string>
     <string name="runner_picker_project_heading">Проект</string>
     <string name="runner_picker_ticket_heading">Тикет</string>
     <string name="runner_confirm_step1_title">Подтверждение действия высокого риска (1/2)</string>
@@ -394,7 +396,7 @@
     <string name="lab_offline_guidance_title">Мост с ПК не в сети</string>
     <string name="lab_high_risk_grant_title">Для пробуждения и сна требуется разрешение высокого риска</string>
     <string name="lab_everyday_grant_title">Для удержания требуется обычное разрешение</string>
-    <string name="lab_grant_no_self_widen">Приложение никогда не расширяет права само. Включите разрешение прямо на вашем ПК.</string>
+    <string name="lab_grant_no_self_widen">Приложение никогда не расширяет права само. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение на ПК.</string>
     <string name="lab_personal_device_note">Защита личных устройств активна - без очистки, сброса, выхода из аккаунта и удаления приложений.</string>
     <string name="lab_safety_footer_note">Обычное обновление никогда не будит спящие стенды. Личные устройства не очищаются, не сбрасываются и не разлогиниваются.</string>
     <string name="lab_screenshot_captured_at">Снят %1$s</string>

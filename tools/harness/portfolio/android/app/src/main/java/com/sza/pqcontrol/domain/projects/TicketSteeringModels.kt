@@ -145,7 +145,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.ERROR,
-                message = "Требуется разрешение для '${outcome.verb}'. Включите его в PQShell External Control на ПК.",
+                message = "Нет разрешения для '${outcome.verb}'. Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell External Control на ПК.",
                 isGrantDenied = true,
             )
 

@@ -29,6 +29,18 @@ namespace PQShell.Modern.Data
         Task<PortfolioCliResult> HoldRepositoryAsync(string repoKey, bool hold, CancellationToken ct = default);
         Task<PortfolioCliResult> HoldTargetAsync(string target, bool hold, CancellationToken ct = default);
         Task<PortfolioCliResult> PinTicketAsync(string repoKey, string ticketId, bool pin, CancellationToken ct = default);
+        Task<PortfolioCliResult> MoveQueueRowAsync(
+            string target,
+            string mode,
+            string? anchorTarget = null,
+            CancellationToken ct = default)
+        {
+            return Task.FromResult(new PortfolioCliResult
+            {
+                ExitCode = 2,
+                ErrorOutput = "MoveQueueRowAsync is not implemented by this data service."
+            });
+        }
         Task<PortfolioCliResult> ArrangeQueueAsync(CancellationToken ct = default);
         Task<PortfolioCliResult> RankProjectsAsync(IReadOnlyList<string> orderedRepoKeys, CancellationToken ct = default);
         Task<PortfolioCliResult> RunTicketNowAsync(string target, CancellationToken ct = default);

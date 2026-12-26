@@ -732,7 +732,7 @@ try {
         Assert-That ($cacheVb.Contains('Public Enum RepoHealthState') -and
                      $cacheVb.Contains('Degraded = 1') -and
                      $cacheVb.Contains('DaemonDeltaKinds.RepoHealthUpdated') -and
-                     $cacheVb.Contains('Directory.EnumerateFileSystemEntries(repoPath).Take(1).ToList()') -and
+                     $cacheVb.Contains('FileDoCli.ProbeDirectoryReadable(repoPath)') -and
                      $cacheVb.Contains('corrupt JSONL line(s).')) `
             'DaemonStateCache.vb missing per-project Degraded health isolation markers'
 

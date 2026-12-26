@@ -1316,7 +1316,7 @@ Public Class PortfolioState
         Dim holdsDir = Path.Combine(root, "holds")
         If Not Directory.Exists(holdsDir) Then Return regStamp & "|noholds"
         Try
-            Dim files = Directory.GetFiles(holdsDir, "*.json")
+            Dim files = GetListedFiles(Nothing, holdsDir, "*.json")
             Array.Sort(files, StringComparer.OrdinalIgnoreCase)
             Dim sb As New StringBuilder(regStamp)
             For Each f In files
@@ -2485,7 +2485,7 @@ Public Class PortfolioState
             Next
         Else
             Try
-                For Each f In Directory.GetFiles(holdsDir, "*.json")
+                For Each f In GetListedFiles(Nothing, holdsDir, "*.json")
                     Dim name = Path.GetFileNameWithoutExtension(f)
                     If Not String.IsNullOrWhiteSpace(name) AndAlso seen.Add(name) Then candidates.Add(name)
                 Next

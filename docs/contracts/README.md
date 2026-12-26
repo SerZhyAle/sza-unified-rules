@@ -14,7 +14,7 @@ of truth; these files are concise pointers, not local copies.
 | `DOC-INTERNAL-QUALITY` | 0.14, draft | `documentation-quality/` | declared technical corpora | [DOC-INTERNAL-QUALITY.md](DOC-INTERNAL-QUALITY.md) |
 | `DOC-EXTERNAL-QUALITY` | 0.14, draft | `documentation-quality/` | not bound; no public end-user corpus | [DOC-EXTERNAL-QUALITY.md](DOC-EXTERNAL-QUALITY.md) |
 | `APP-COMMANDS` | 0.14, draft | `app-commands/` | reader of the discovery interface (rules 18 and 20, item R.1) | [APP-COMMANDS.md](APP-COMMANDS.md) |
-| `REMOTE-CONTROL` | 0.28, draft | `remote-control/` | target (`direct-tls` opt-in) in PQShell | [REMOTE-CONTROL.md](REMOTE-CONTROL.md) |
+| `REMOTE-CONTROL` | 0.30, draft | `remote-control/` | target (`direct-tls` opt-in, `personal` and `strict` modes) in PQShell | [REMOTE-CONTROL.md](REMOTE-CONTROL.md) |
 | `DEVICE-EXCHANGE` | 1.36, active | `device-exchange/` | receiver of the `TICKET` packet kind (section 24, items CN, FC, FD; the six answers of S0086 folded by 1.16, the repeated packet by 1.23, voice-only packets without text by 1.32 item HL, placement by hint by 1.33 item HM; 1.34-1.36 items HN-HZ do not touch section 24), partial | [DEVICE-EXCHANGE.md](DEVICE-EXCHANGE.md) |
 | `OUTREACH-REGISTRY` | 0.1, draft | `outreach-registry/` | owner; shared schema and rules for tracking public reviews, forum threads, promotions, replies, and release posts | [OUTREACH-REGISTRY.md](OUTREACH-REGISTRY.md) |
 | `DEPENDENCY-LIBRARY` | 0.1, draft | `dependency-library/` | owner; shared schema and rules for the cross-project dependency knowledge library | [DEPENDENCY-LIBRARY.md](DEPENDENCY-LIBRARY.md) |

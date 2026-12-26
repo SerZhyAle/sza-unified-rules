@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `REMOTE-CONTROL` |
-| Version | 0.29, draft |
+| Version | 0.30, draft |
 | Home | the shared contracts catalog, domain `remote-control/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **target (direct-tls opt-in)**: PQShell (`PQShellModern.exe`). The owner is `shared` |
 
@@ -44,6 +44,23 @@ and "My devices" (hiding T2 and T3 in `personal` while keeping T5 readable).
 PQShell's `direct-tls` target transport (rule 31, `/v1/*` endpoints, 6-byte framing, 120 s pairing token, three-tier
 shorthand, `docs/cli-commands.pqshell.json`, and the `DEVICE-EXCHANGE` 1.32/1.33 offline `TICKET` path) is unaffected
 and requires no code changes.
+
+## Read on 2026-12-26 (0.30, CANONR-1136)
+
+0.30 (rule 37, cross-references in section 1 and rules 31 and 32, and conformance cases `R32` to `R36`) adds the
+`direct-tls` form of `personal` access mode for targets without a `DEVICE-EXCHANGE` circle (PQShell): `personal`
+(default) and `strict` target modes changed locally only; the single-use 120-second pairing picture of rule 31 as the
+linking act with on-screen opt-in disclosure (canon invariant 11; listening port closed before the first link and after
+every reset); persistent target-side link marks granting every manifest `remote` verb including `confirm: device` with
+no class grant or target prompt (`remote.access` reads `always`, `/v1/stream` requires no Read-only grant); earlier and
+unmarked controllers kept on stored grants until re-linked; switching to `strict` restoring stored grants; refusal of
+imported or remote mode/mark changes; preserved boundaries (local-only setup verbs, double-confirmed `worker kill`,
+rule 11 audit log, replay/time windows, pinning, revocation dropping the live stream); and local-only
+`setup mode personal|strict --yes` (widening without `--yes` exits `10`, refused by `device exec`). `WINDOW.md` 0.29 and
+non-`direct-tls` consumers are unaffected.
+
+PQShell's implementation of 0.30 is tracked in `CANONR-1137` (PC bridge rules), `CANONR-1138` (PC screens), and
+`CANONR-1139` (Android QR scan) under `CANONR-1116`.
 
 ## Evidence
 

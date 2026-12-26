@@ -893,7 +893,7 @@ namespace PQShell.Modern.RemoteBridge
                 return;
             }
 
-            if (auth.Device.ReadOnlyGrant != RemoteGrantLevel.Always)
+            if (RemotePermissionEvaluator.EffectiveGrant(config, auth.Device, RemoteRiskTier.ReadOnly) != RemoteGrantLevel.Always)
             {
                 WriteAudit(auth.DeviceId, auth.Device.DeviceName, "stream", "reads-user-data", RemoteRiskTier.ReadOnly, RemoteOutcome.NotPermitted, "no-grant");
                 await WriteResponseAsync(conn, RemoteBridgeEndpoints.Stream, RemoteOutcome.NotPermitted, "no-grant", RemoteStreamCompression.None).ConfigureAwait(false);

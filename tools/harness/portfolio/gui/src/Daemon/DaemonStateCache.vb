@@ -1121,7 +1121,7 @@ Public NotInheritable Class DaemonStateCache
             Else
                 ' Probe directory readability so ACL-denied or offline shares isolate cleanly into Degraded.
                 Try
-                    Directory.EnumerateFileSystemEntries(repoPath).Take(1).ToList()
+                    FileDoCli.ProbeDirectoryReadable(repoPath)
                 Catch ex As Exception
                     issues.Add($"Repository folder unreadable: {ex.Message}")
                 End Try
@@ -1416,7 +1416,7 @@ Public NotInheritable Class DaemonStateCache
         If Not Directory.Exists(_portfolioRoot) Then Return info
         info.Paused = File.Exists(System.IO.Path.Combine(_portfolioRoot, "PAUSE"))
         Try
-            For Each filePath In Directory.EnumerateFiles(_portfolioRoot, "STOP*")
+            For Each filePath In FileDoCli.ListChildFiles(_portfolioRoot, "STOP*")
                 Dim fileName = System.IO.Path.GetFileName(filePath)
                 If String.Equals(fileName, "STOP", StringComparison.Ordinal) Then
                     info.Present = True
@@ -1466,7 +1466,7 @@ Public NotInheritable Class DaemonStateCache
         If Not Directory.Exists(runDir) Then Return list
 
         Try
-            For Each filePath In Directory.EnumerateFiles(runDir, "worker-*.json")
+            For Each filePath In FileDoCli.ListChildFiles(runDir, "worker-*.json")
                 Dim match = WorkerFilePattern.Match(System.IO.Path.GetFileName(filePath))
                 If Not match.Success Then Continue For
                 Try
@@ -1569,7 +1569,7 @@ Public NotInheritable Class DaemonStateCache
         Dim stamps As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
         If Not Directory.Exists(_portfolioRoot) Then Return stamps
         Try
-            For Each filePath In Directory.EnumerateFiles(_portfolioRoot, "provider-limits*.json")
+            For Each filePath In FileDoCli.ListChildFiles(_portfolioRoot, "provider-limits*.json")
                 Dim name = System.IO.Path.GetFileName(filePath)
                 stamps(name) = GetFileStamp(filePath)
             Next
@@ -2249,7 +2249,7 @@ Public NotInheritable Class DaemonStateCache
 
         Dim files As String()
         Try
-            files = Directory.EnumerateFiles(queueRunsDir, "runs-*.jsonl").OrderBy(Function(f) f, StringComparer.OrdinalIgnoreCase).ToArray()
+            files = FileDoCli.ListChildFiles(queueRunsDir, "runs-*.jsonl").OrderBy(Function(f) f, StringComparer.OrdinalIgnoreCase).ToArray()
         Catch
             Return result
         End Try

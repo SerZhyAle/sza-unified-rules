@@ -71,7 +71,7 @@ object BridgeAuthClassifier {
             val msg = if (normReason == "setup-is-local-only") {
                 "Настройку разрешений можно менять только непосредственно на ПК."
             } else {
-                "Нет разрешения в PQShell External Control. Включите его на ПК."
+                "Нет разрешения в PQShell External Control. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение на ПК."
             }
             return AuthClassification(
                 action = AuthHandlingAction.MISSING_GRANT,

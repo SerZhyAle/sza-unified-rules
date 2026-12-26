@@ -556,14 +556,18 @@ namespace PQShell.Modern.RemoteBridge
 
         private RemoteCommandResult ExecuteCommands(string reqId, bool isRemote, EnrolledDeviceRecord? callerDevice)
         {
+            RemoteBridgeConfig? config = isRemote && callerDevice != null ? configStore.Load().Config : null;
+            EnrolledDeviceRecord? liveDevice = config != null && callerDevice != null
+                ? (config.FindDevice(callerDevice.DeviceId) ?? callerDevice)
+                : callerDevice;
             var list = new List<object>();
             foreach (RemoteVerbSpec spec in RemoteCommandCatalog.All)
             {
                 if (isRemote && !spec.IsRemote) continue;
                 string? access = null;
-                if (isRemote && callerDevice != null)
+                if (isRemote && liveDevice != null)
                 {
-                    RemoteGrantLevel grant = RemotePermissionEvaluator.EffectiveGrant(callerDevice, spec);
+                    RemoteGrantLevel grant = RemotePermissionEvaluator.EffectiveGrant(config, liveDevice, spec);
                     access = grant switch
                     {
                         RemoteGrantLevel.Always => "always",
@@ -1088,7 +1092,11 @@ namespace PQShell.Modern.RemoteBridge
 
             if (isRemote && requiresDoubleConfirm)
             {
-                if (callerDevice == null || callerDevice.HighRiskGrant == RemoteGrantLevel.None)
+                RemoteBridgeConfig config = configStore.Load().Config;
+                EnrolledDeviceRecord? liveDevice = callerDevice != null
+                    ? (config.FindDevice(callerDevice.DeviceId) ?? callerDevice)
+                    : null;
+                if (liveDevice == null || RemotePermissionEvaluator.EffectiveGrant(config, liveDevice, RemoteRiskTier.HighRisk) == RemoteGrantLevel.None)
                 {
                     return RemoteCommandResult.Create(reqId, RemoteOutcome.NotPermitted, "high-risk-grant-required");
                 }

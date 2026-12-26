@@ -449,6 +449,20 @@ namespace PQShell.Modern.Dashboard
             return $"Pinned {target} at the top of '{repoKey}'. Because the portfolio runs in project-rank order, higher-ranked project(s) ({string.Join(", ", higher)}) still run first. Use Run now for an immediate pass, move '{repoKey}' up, or switch to list order ('pq order list').";
         }
 
+        public static string BuildMoveRankNotice(string? target, string? queueOrder)
+        {
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                return string.Empty;
+            }
+            if (string.Equals(queueOrder, "list", StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty;
+            }
+            string cleanTarget = target.Trim();
+            return $"Reordered {cleanTarget} in the queue file. Because the portfolio runs in project-rank order ('order=rank'), cross-project reordering only affects order within each project until list order ('pq order list') is enabled.";
+        }
+
         public static string FormatSteerConsoleOutput(string? verb, string? target, string? rawOutput)
         {
             string text = FilePortfolioDataService.StripAnsi(rawOutput).Trim();
@@ -716,6 +730,31 @@ namespace PQShell.Modern.Dashboard
         {
             string target = $"{repoKey}:{ticketId}";
             return RunCliGuardedAsync($"pq unpin {target}", () => _dataService.PinTicketAsync(repoKey, ticketId, pin: false, ct));
+        }
+
+        public async Task<PortfolioCliResult> SteerMoveRowAsync(
+            string target,
+            string mode,
+            string? anchorTarget = null,
+            string? queueOrder = null,
+            CancellationToken ct = default)
+        {
+            string label = string.IsNullOrWhiteSpace(anchorTarget)
+                ? $"pq move {target} -{mode}"
+                : $"pq move {target} -{mode} {anchorTarget}";
+            PortfolioCliResult res = await RunCliGuardedAsync(
+                label,
+                () => _dataService.MoveQueueRowAsync(target, mode, anchorTarget, ct)).ConfigureAwait(false);
+            if (res.Success)
+            {
+                string notice = PqDashboardFormatters.BuildMoveRankNotice(target, queueOrder);
+                if (!string.IsNullOrEmpty(notice))
+                {
+                    _steering.SetPinNotice(notice);
+                    _console.Append("Note: " + notice, CommandLogTone.Warning);
+                }
+            }
+            return res;
         }
 
         public Task<PortfolioCliResult> SteerHoldAsync(string? rawTarget, IReadOnlyList<PortfolioRepoItem>? repos, CancellationToken ct = default)

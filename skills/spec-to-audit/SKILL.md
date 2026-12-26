@@ -142,7 +142,7 @@ Finish all spec edits before `update.ps1` (closing moves relocate the spec).
 
 A headless queue session without a human. **Load [references/unattended-pass.md](references/unattended-pass.md)** to yield, cross-audit, park on a blocker, split after a ceiling hit, or work in `canon-home`.
 
-- **Managed bookkeeping:** with `SZA_TICKET_SOURCE=robot`, `SZA_PASS_PREAMBLE` and `SZA_PASS_RESULT` set, read the prepared context once; skip lease, preamble, cost and closure calls; run the documentation loop only for changes under `docs/`. If you changed files, write `{"summary":"One English line","files":["repo-relative/path"]}` to `SZA_PASS_RESULT` before the final status move. A missing variable means the normal path, never a stop.
+- **Managed bookkeeping:** with `SZA_TICKET_SOURCE=robot`, `SZA_PASS_PREAMBLE` and `SZA_PASS_RESULT` set, read prepared context once; skip lease/preamble/cost/closure calls; query doc registry only under `docs/`. Write `{"summary":"One English line","files":["path"]}` to `SZA_PASS_RESULT` before final status move. Emit `[STAGE: <stage>] <why>` on stage shifts; end: 3-5 lines (`Summary`/`Checks`/`Next`). Unset vars take normal path.
 - **Status:** change it only with `<update.ps1 path> -Id <id> -Status <s>`; claim a transition only after that run exited `0` this turn and the ledger matches.
 - **Scope:** this ticket and this repository only; start no other ticket, and file cross-repo blockers via `spec-draft.ps1 -Project <key>`. A lease whose reason starts with `run-spec-queue` is yours.
 - **Foreground only:** start no background agents or commands; finish status writes before ending the turn.

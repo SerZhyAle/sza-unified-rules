@@ -285,6 +285,10 @@ param(
     # real); a run that finds one in force before its first launch exits 5 and launches nothing.
     [switch] $ExitOnLimit,
 
+    # CANONR-1151: suppress repeated configuration banners, summary tables and WindowTitle writes when hosted
+    # inside a pq worker window (also enabled by SZA_PQ_COMPACT=1; disabled by SZA_PQ_VERBOSE=1 or -DryRun).
+    [switch] $Compact,
+
     [switch] $Help
 )
 
@@ -1377,7 +1381,9 @@ function Add-RunRecord {
         [string] $Complexity = '',
         $Usage = $null,
         [string] $SpecHash = '',
-        [bool] $Progressed = $false
+        [bool] $Progressed = $false,
+        $SummarySnapshot = $null,
+        [string] $LogFileRel = ''
     )
     $record = [pscustomobject][ordered]@{
         id           = $Id
@@ -1412,6 +1418,20 @@ function Add-RunRecord {
     if ($Progressed) {
         # Written true only (TASK-FLOW 0.71 section 47 item E): rows without the key read as before.
         Add-Member -InputObject $record -NotePropertyName 'progressed' -NotePropertyValue $true
+    }
+    if ($null -ne $SummarySnapshot) {
+        if ($SummarySnapshot.summary) {
+            Add-Member -InputObject $record -NotePropertyName 'finalSummary' -NotePropertyValue ([string]$SummarySnapshot.summary)
+        }
+        if ($SummarySnapshot.lines -and @($SummarySnapshot.lines).Count -gt 0) {
+            Add-Member -InputObject $record -NotePropertyName 'finalLines' -NotePropertyValue ([string[]]@($SummarySnapshot.lines))
+        }
+        if ([int]$SummarySnapshot.changedFiles -gt 0) {
+            Add-Member -InputObject $record -NotePropertyName 'changedFiles' -NotePropertyValue ([int]$SummarySnapshot.changedFiles)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LogFileRel)) {
+        Add-Member -InputObject $record -NotePropertyName 'logFile' -NotePropertyValue $LogFileRel
     }
     $results.Add($record)
     # A row that cannot be written must not end the loop. This runs after the child is gone, so the
@@ -1595,42 +1615,47 @@ if ($Ids.Trim()) {
     $explicit = @($Ids.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 
-Write-Host ''
-Write-Host 'run-spec-queue' -ForegroundColor Cyan
-Write-Host ("  cli            : {0}" -f $claude)
-Write-Host ("  order          : {0}" -f $(if ($explicit.Count) { "explicit ($($explicit -join ', '))" } else { "$(Get-SzaPath 'releaseQueue' -Relative) via spec-next-preflight.ps1" }))
-Write-Host ("  prompt         : {0}" -f $PromptTemplate)
-if ($promptResolution.replaced) {
-    Write-Host ("  prompt note    : /{0} is not a command here (no command or skill file) - sent the lifecycle skill instead; set runner.promptTemplate to change it" -f $promptResolution.command) -ForegroundColor DarkYellow
+$compactMode = ($Compact -or $env:SZA_PQ_COMPACT -ceq '1') -and -not $DryRun -and ($env:SZA_PQ_VERBOSE -cne '1')
+$captureOutput = $Quiet -or $compactMode
+
+if (-not $compactMode) {
+    Write-Host ''
+    Write-Host 'run-spec-queue' -ForegroundColor Cyan
+    Write-Host ("  cli            : {0}" -f $claude)
+    Write-Host ("  order          : {0}" -f $(if ($explicit.Count) { "explicit ($($explicit -join ', '))" } else { "$(Get-SzaPath 'releaseQueue' -Relative) via spec-next-preflight.ps1" }))
+    Write-Host ("  prompt         : {0}" -f $PromptTemplate)
+    if ($promptResolution.replaced) {
+        Write-Host ("  prompt note    : /{0} is not a command here (no command or skill file) - sent the lifecycle skill instead; set runner.promptTemplate to change it" -f $promptResolution.command) -ForegroundColor DarkYellow
+    }
+    Write-Host ("  permission     : {0}" -f $PermissionMode)
+    Write-Host ("  model policy   : {0}" -f $(
+        switch ($ModelPolicy) {
+            'tiered'  { "tiered ($StrongModel, $CheapModel for Implemented and tier 1-2)" }
+            'shape'   { "shape (a spec's Complexity light/medium/hard picks haiku/sonnet/opus; without a recognised level $DefaultModel, the cheap statuses $CheapModel, always-strong statuses $StrongModel)" }
+            'fixed'   { "fixed ($Model)" }
+            'default' { 'CLI default' }
+        }))
+    Write-Host ("  timeout/ticket : {0} min" -f $TimeoutMinutes)
+    Write-Host ("  max tickets    : {0}" -f $(if ($MaxTickets -gt 0) { $MaxTickets } else { 'until the queue is exhausted' }))
+    Write-Host ("  instance       : {0}" -f $Instance)
+    Write-Host ("  stop files     : {0}  (all instances)" -f $stopFileAll)
+    Write-Host ("                   {0}  (this one)" -f $stopFileMine)
+    Write-Host ("  limit hold     : {0}" -f $limitHoldPath)
+    if ($trialContext) {
+        Write-Host '  trial context  : ON (S0041) - Claude only: strict MCP plus the repository .mcp.json and filedo mcp (when on PATH), no Workflow/ScheduleWakeup/ReportFindings, 5-minute caching; flags require CLI support' -ForegroundColor Magenta
+    }
+    if ($leanPlugins) {
+        Write-Host '  lean plugins   : ON (CANONR-0536) - Claude Code CLI children: every plugin but the canon''s, the synced account skills and the chart skill are off; needs --settings in the CLI' -ForegroundColor Magenta
+    }
+    if ($crossAudit) {
+        Write-Host ("  cross-audit    : ON (CANONR-0623) - read-only review pass (author {0}/{1}, trigger {2}, bounce {3})" -f `
+                $(if ($crossAuditImplAgent) { $crossAuditImplAgent } else { 'unknown' }),
+                $(if ($crossAuditImplModel) { $crossAuditImplModel } else { 'unknown' }),
+                $(if ($crossAuditTrigger) { $crossAuditTrigger } else { 'grade' }),
+                $crossAuditBounce) -ForegroundColor Cyan
+    }
+    Write-Host ''
 }
-Write-Host ("  permission     : {0}" -f $PermissionMode)
-Write-Host ("  model policy   : {0}" -f $(
-    switch ($ModelPolicy) {
-        'tiered'  { "tiered ($StrongModel, $CheapModel for Implemented and tier 1-2)" }
-        'shape'   { "shape (a spec's Complexity light/medium/hard picks haiku/sonnet/opus; without a recognised level $DefaultModel, the cheap statuses $CheapModel, always-strong statuses $StrongModel)" }
-        'fixed'   { "fixed ($Model)" }
-        'default' { 'CLI default' }
-    }))
-Write-Host ("  timeout/ticket : {0} min" -f $TimeoutMinutes)
-Write-Host ("  max tickets    : {0}" -f $(if ($MaxTickets -gt 0) { $MaxTickets } else { 'until the queue is exhausted' }))
-Write-Host ("  instance       : {0}" -f $Instance)
-Write-Host ("  stop files     : {0}  (all instances)" -f $stopFileAll)
-Write-Host ("                   {0}  (this one)" -f $stopFileMine)
-Write-Host ("  limit hold     : {0}" -f $limitHoldPath)
-if ($trialContext) {
-    Write-Host '  trial context  : ON (S0041) - Claude only: strict MCP plus the repository .mcp.json and filedo mcp (when on PATH), no Workflow/ScheduleWakeup/ReportFindings, 5-minute caching; flags require CLI support' -ForegroundColor Magenta
-}
-if ($leanPlugins) {
-    Write-Host '  lean plugins   : ON (CANONR-0536) - Claude Code CLI children: every plugin but the canon''s, the synced account skills and the chart skill are off; needs --settings in the CLI' -ForegroundColor Magenta
-}
-if ($crossAudit) {
-    Write-Host ("  cross-audit    : ON (CANONR-0623) - read-only review pass (author {0}/{1}, trigger {2}, bounce {3})" -f `
-            $(if ($crossAuditImplAgent) { $crossAuditImplAgent } else { 'unknown' }),
-            $(if ($crossAuditImplModel) { $crossAuditImplModel } else { 'unknown' }),
-            $(if ($crossAuditTrigger) { $crossAuditTrigger } else { 'grade' }),
-            $crossAuditBounce) -ForegroundColor Cyan
-}
-Write-Host ''
 
 if ($DryRun) {
     # The dry run answers "what would this launch", so it runs the same pre-launch lease check the
@@ -1699,7 +1724,9 @@ if ($StartDelaySeconds -gt 0) {
 # one just re-derived in its own opening seconds.
 if (-not $KeepSkipCache) {
     & pwsh -NoProfile -File $skipCache -Action reset | Out-Null
-    Write-Host "run-spec-queue: skip-cache reset for this run (-KeepSkipCache to skip)." -ForegroundColor DarkGray
+    if (-not $compactMode) {
+        Write-Host "run-spec-queue: skip-cache reset for this run (-KeepSkipCache to skip)." -ForegroundColor DarkGray
+    }
 }
 
 # $processed is the drop list (TASK-FLOW rule 24): a ticket that came back with the status it started
@@ -1873,22 +1900,28 @@ while ($true) {
 
     $started = Get-Date
 
-    Write-Host ''
-    Write-Host ('=' * 78) -ForegroundColor DarkGray
-    Write-Host ("  {0}  [{1}]{2}   ticket {3} of {4}" -f $id, $statusBefore, $titleSuffix, ($handled + 1), $(if ($MaxTickets -gt 0) { $MaxTickets } else { '?' })) -ForegroundColor Cyan
-    # The provider that took the ticket, so a pass of the subscription's claude, of claude-api (the plan's API credits) and of
-    # z.ai (which echoes any model name back) is never anonymous: the dispatcher names it (SZA_PQ_AGENT), else the agent record
-    # it passed, else the command this runner launches. Pure reads - the launch below is unchanged.
-    $providerLabel = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PQ_AGENT)) { $env:SZA_PQ_AGENT }
-        elseif ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'name') -and [string]$script:AgentRecord.name) { [string]$script:AgentRecord.name }
-        else { [IO.Path]::GetFileNameWithoutExtension($runnerCommand) }
-    $bannerEffort = Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel
-    Write-Host ("  started {0}   provider {1}   model {2}{3}{4}   fresh context - this is a new process" -f `
-            $started.ToString('HH:mm:ss'), $providerLabel, $(if ($childModel) { $childModel } else { 'CLI default' }),
-            $(if ($childComplexity) { " ($childComplexity)" } else { '' }),
-            $(if ($bannerEffort) { "   effort $bannerEffort" } else { '' })) -ForegroundColor DarkGray
-    Write-Host ('=' * 78) -ForegroundColor DarkGray
-    try { $host.UI.RawUI.WindowTitle = "$id$titleSuffix | run-spec-queue ($Instance)" } catch { }
+    if (-not $compactMode) {
+        Write-Host ''
+        Write-Host ('=' * 78) -ForegroundColor DarkGray
+        Write-Host ("  {0}  [{1}]{2}   ticket {3} of {4}" -f $id, $statusBefore, $titleSuffix, ($handled + 1), $(if ($MaxTickets -gt 0) { $MaxTickets } else { '?' })) -ForegroundColor Cyan
+        # The provider that took the ticket, so a pass of the subscription's claude, of claude-api (the plan's API credits) and of
+        # z.ai (which echoes any model name back) is never anonymous: the dispatcher names it (SZA_PQ_AGENT), else the agent record
+        # it passed, else the command this runner launches. Pure reads - the launch below is unchanged.
+        $providerLabel = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PQ_AGENT)) { $env:SZA_PQ_AGENT }
+            elseif ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'name') -and [string]$script:AgentRecord.name) { [string]$script:AgentRecord.name }
+            else { [IO.Path]::GetFileNameWithoutExtension($runnerCommand) }
+        $bannerEffort = Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel
+        Write-Host ("  started {0}   provider {1}   model {2}{3}{4}   fresh context - this is a new process" -f `
+                $started.ToString('HH:mm:ss'), $providerLabel, $(if ($childModel) { $childModel } else { 'CLI default' }),
+                $(if ($childComplexity) { " ($childComplexity)" } else { '' }),
+                $(if ($bannerEffort) { "   effort $bannerEffort" } else { '' })) -ForegroundColor DarkGray
+        Write-Host ('=' * 78) -ForegroundColor DarkGray
+        try { $host.UI.RawUI.WindowTitle = "$id$titleSuffix | run-spec-queue ($Instance)" } catch { }
+    } else {
+        $providerLabel = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PQ_AGENT)) { $env:SZA_PQ_AGENT }
+            elseif ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'name') -and [string]$script:AgentRecord.name) { [string]$script:AgentRecord.name }
+            else { [IO.Path]::GetFileNameWithoutExtension($runnerCommand) }
+    }
 
     $pass = $null
     $identitySessionId = ''
@@ -1973,6 +2006,9 @@ while ($true) {
         } else { '' }
         $prompt = Add-CrossAuditPrompt -Prompt $prompt -Line $crossAuditLine
         $crossAuditAsk = if ($crossAuditLine -and -not (Test-CeilingSplitInPrompt $prompt)) { $crossAuditLine } else { '' }
+        # CANONR-1151: stage milestone and concise 3-5 line final summary directive for all providers.
+        $consoleDirective = Get-PassConsoleDirective
+        $prompt = Add-PassConsolePrompt -Prompt $prompt -Line $consoleDirective
         $childArgs = @(Expand-ChildArgs -Template $runnerArgsTemplate -Prompt $prompt `
                 -Mode $PermissionMode -Model $childModel -Effort (Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel))
 
@@ -2061,7 +2097,9 @@ while ($true) {
                         $leanFile = Join-Path $runDir ("{0}.lean-settings.json" -f $id)
                         Set-SzaFileDoText -Path $leanFile -Content ([string]$lean.json) -Replace
                         $childArgs += @('--settings', $leanFile)
-                        Write-Host ("  lean plugins   : {0} plugin(s) and {1} skill(s) off for {2} -> {3}" -f $lean.plugins, $lean.skills, $id, $leanFile) -ForegroundColor DarkGray
+                        if (-not $compactMode) {
+                            Write-Host ("  lean plugins   : {0} plugin(s) and {1} skill(s) off for {2} -> {3}" -f $lean.plugins, $lean.skills, $id, $leanFile) -ForegroundColor DarkGray
+                        }
                     } catch {
                         Write-Host ("  lean plugins   : the overlay could not be written ({0}); the child keeps the owner's plugins" -f $_.Exception.Message) -ForegroundColor Yellow
                     }
@@ -2077,7 +2115,7 @@ while ($true) {
         $gradeAsk = if ($isClaudeChild -and $ModelPolicy -eq 'shape' -and -not $childComplexity) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
-        $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. Send independent read-only calls together in one turn. Final message: at most 10 lines; state the status reached, what ran with exit codes, and what remains.'
+        $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. ' + $consoleDirective
         $tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($crossAuditAsk) { $tailAsk = @($crossAuditAsk, $tailAsk).Where({ $_ }) -join ' ' }
         if ($optIn -or $tailAsk) {
@@ -2091,7 +2129,9 @@ while ($true) {
                 if ($splitAsk) { Write-Host "  ceiling split  : the previous pass hit the ceiling, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not told to split" -ForegroundColor Yellow }
                 if ($laneAsk) { Write-Host "  active lane    : lane ceiling is $laneRouteMax, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not told its lane" -ForegroundColor Yellow }
                 if ($crossAuditAsk) { Write-Host "  cross-audit    : read-only cross-audit asked, but the CLI's --help does not list --append-system-prompt and the prompt is a slash command; the pass is not given the cross-audit directive" -ForegroundColor Yellow }
-                Write-Host "  final message  : not asked, and the CLI's --help does not list --append-system-prompt; the pass runs with the CLI's default length"
+                if (-not $compactMode) {
+                    Write-Host "  final message  : not asked, and the CLI's --help does not list --append-system-prompt; the pass runs with the CLI's default length"
+                }
             }
         }
 
@@ -2165,11 +2205,19 @@ while ($true) {
         }
 
         $logFile = $null
-        if ($Quiet) {
+        $logFileRel = ''
+        $rawResultSummary = ''
+        $rawResultFilesCount = -1
+        if ($captureOutput) {
             $logFile = Join-Path $runDir $(if ($agentScope) { "{0}.{1}.log" -f $id, $agentScope } else { "{0}.log" -f $id })
+            $logFileRel = if ($logFile.StartsWith($RepoRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                $logFile.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            } else { $logFile.Replace('\', '/') }
             $psi.RedirectStandardOutput = $true
             $psi.RedirectStandardError = $true
-            Write-Host ("  output -> {0}" -f $logFile) -ForegroundColor DarkGray
+            if (-not $compactMode) {
+                Write-Host ("  output -> {0}" -f $logFile) -ForegroundColor DarkGray
+            }
         }
 
         if ($crossAudit) {
@@ -2217,11 +2265,11 @@ while ($true) {
 
         # Start draining before waiting. A redirected pipe that fills while nobody reads it blocks
         # the child forever, and the timeout below would then report a hang this script caused.
-        # Live capture (CANONR-0456) drains continuously into memory so the wait loop can inspect stderr/stdout growth.
+        # Live capture (CANONR-0456) drains continuously into memory and tees stdout to $logFile for live tailing (CANONR-1151).
         $outCap = $null
         $errCap = $null
-        if ($Quiet) {
-            $outCap = Start-LiveStreamCapture -Reader $proc.StandardOutput
+        if ($captureOutput) {
+            $outCap = Start-LiveStreamCapture -Reader $proc.StandardOutput -LivePath $logFile
             $errCap = Start-LiveStreamCapture -Reader $proc.StandardError
         }
 
@@ -2324,8 +2372,10 @@ while ($true) {
                                         if ($newDeadline -gt $deadline) {
                                             $deadline = $newDeadline
                                             $extensions++
-                                            Write-Host ("  {0}{2}: child transcript active ({1:N1} min ago) - deadline extended to {3} (cap {4} min)." -f `
-                                                    $id, $ageMin, $titleSuffix, $deadline.ToString('HH:mm:ss'), $MaxTimeoutMinutes) -ForegroundColor DarkGray
+                                            if (-not $compactMode) {
+                                                Write-Host ("  {0}{2}: child transcript active ({1:N1} min ago) - deadline extended to {3} (cap {4} min)." -f `
+                                                        $id, $ageMin, $titleSuffix, $deadline.ToString('HH:mm:ss'), $MaxTimeoutMinutes) -ForegroundColor DarkGray
+                                            }
                                             continue
                                         }
                                     }
@@ -2428,7 +2478,7 @@ while ($true) {
                 # CANONR-0456 (TASK-FLOW 0.67): Detect agy.exe idle background-task stall (stderr waiting marker +
                 # zero stdout, non-marker stderr, and session transcript growth for IdleStallGraceMinutes).
                 # Yield to S0031 status-grace whenever the ticket already reached a terminal or blocked status.
-                if ($Quiet -and $null -ne $errCap -and $IdleStallGraceMinutes -gt 0 -and $null -eq $statusMovedAt) {
+                if ($captureOutput -and $null -ne $errCap -and $IdleStallGraceMinutes -gt 0 -and $null -eq $statusMovedAt) {
                     $outCharsNow = if ($outCap) { $outCap.GetChars() } else { [long]0 }
                     $outLastUtc = if ($outCap) { $outCap.GetLastWriteUtc() } else { [datetime]::MinValue }
                     $errSlice = $errCap.GetSlice($idleStallReadOffset)
@@ -2471,8 +2521,10 @@ while ($true) {
                         $stepMarks = $now
                         $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
                         $extensions++
-                        Write-Host ("  {0}{3}: step {1} of its plan ticked - deadline moved to {2}." -f `
-                                $id, $now, $deadline.ToString('HH:mm:ss'), $titleSuffix) -ForegroundColor DarkGray
+                        if (-not $compactMode) {
+                            Write-Host ("  {0}{3}: step {1} of its plan ticked - deadline moved to {2}." -f `
+                                    $id, $now, $deadline.ToString('HH:mm:ss'), $titleSuffix) -ForegroundColor DarkGray
+                        }
                     }
                 }
 
@@ -2493,8 +2545,10 @@ while ($true) {
                                     if ($newDeadline -gt $deadline) {
                                         $deadline = $newDeadline
                                         $extensions++
-                                        Write-Host ("  {0}{2}: child transcript active ({1:N1} min ago) - deadline extended to {3} (cap {4} min)." -f `
-                                                $id, $ageMin, $titleSuffix, $deadline.ToString('HH:mm:ss'), $MaxTimeoutMinutes) -ForegroundColor DarkGray
+                                        if (-not $compactMode) {
+                                            Write-Host ("  {0}{2}: child transcript active ({1:N1} min ago) - deadline extended to {3} (cap {4} min)." -f `
+                                                    $id, $ageMin, $titleSuffix, $deadline.ToString('HH:mm:ss'), $MaxTimeoutMinutes) -ForegroundColor DarkGray
+                                        }
                                     }
                                 }
                             }
@@ -2528,7 +2582,7 @@ while ($true) {
             }
         }
 
-        if ($Quiet -and $logFile) {
+        if ($captureOutput -and $logFile) {
             try {
                 if ($outCap) { [void]$outCap.Completion.Wait(5000) }
                 if ($errCap) { [void]$errCap.Completion.Wait(5000) }
@@ -2660,6 +2714,15 @@ while ($true) {
         if ($pass -and -not $crossAudit) { Save-PassSnapshot -Root $RepoRoot -Id $id -Pass $pass }
         if ($pass -and $statusAfter) {
             $resultPath = Join-Path $RepoRoot $pass.result
+            if (Test-SzaFileDoPath -Path $resultPath -PathType Leaf -DotNet) {
+                try {
+                    $rawSnap = Get-SzaFileDoText -Path $resultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+                    if ($rawSnap -is [Collections.IDictionary]) {
+                        if ($rawSnap.Contains('summary') -and $rawSnap['summary'] -is [string]) { $rawResultSummary = $rawSnap['summary'].Trim() }
+                        if ($rawSnap.Contains('files') -and $rawSnap['files'] -is [array]) { $rawResultFilesCount = @($rawSnap['files']).Count }
+                    }
+                } catch { }
+            }
             $closed = Complete-PassBookkeeping -Id $id -StatusBefore $statusBefore -Record $recAfter -ResultPath $resultPath
             if ($closed -ne 0) {
                 Write-Warning "run-spec-queue: post-status bookkeeping failed for $id (exit $closed). Result path: $resultPath"
@@ -2699,7 +2762,9 @@ while ($true) {
                 if (Test-SzaFileDoPath -Path $deviceLeaseScript) {
                     $deviceReleased = @(& pwsh -NoProfile -File $deviceLeaseScript -Verb Release -All -OwnerSessionId $deviceOwnerSession -Reason ("run-spec-queue {0}" -f $id) 2>&1)
                     if ($LASTEXITCODE -eq 0 -and ($deviceReleased -join '') -match 'released .+ of the finished session') {
-                        Write-Host ("  run-spec-queue: {0} device lease(s) of the finished session released" -f $id) -ForegroundColor DarkGray
+                        if (-not $compactMode) {
+                            Write-Host ("  run-spec-queue: {0} device lease(s) of the finished session released" -f $id) -ForegroundColor DarkGray
+                        }
                     }
                 }
             }
@@ -2908,10 +2973,15 @@ while ($true) {
     if ($null -ne $recAfter -and -not [string]::IsNullOrWhiteSpace([string]$recAfter.file)) {
         $specHashAfter = Get-IdleRunSpecHash -SpecPath (Join-Path $RepoRoot ([string]$recAfter.file))
     }
+    $passResultSnap = $null
+    try {
+        $snapTranscript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { '' }
+        $passResultSnap = Get-PassResultSnapshot -ResultSummary $rawResultSummary -ResultFilesCount $rawResultFilesCount -LogBody $logBody -TranscriptPath ([string]$snapTranscript) -CommandName ([IO.Path]::GetFileNameWithoutExtension([string]$claude))
+    } catch { $passResultSnap = $null }
     $runRecord = Add-RunRecord -Id $id -ChildModel $childModel -StatusBefore $statusBefore `
             -StatusAfter $statusAfter -Moved $moved -Outcome $outcome -ExitCode $exitCode `
             -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage -SpecHash $specHashAfter `
-            -Progressed $progressed
+            -Progressed $progressed -SummarySnapshot $passResultSnap -LogFileRel $logFileRel
 
     # Read AFTER the row is written, and forced fresh, so the series includes the run that just
     # ended. The count is attached to the in-memory record only - the journal is the input to this
@@ -2920,8 +2990,10 @@ while ($true) {
     Add-Member -InputObject $runRecord -NotePropertyName 'idle' -NotePropertyValue $series.Count -Force
 
     $colour = if ($outcome -in @('self-yield', 'cross-audit-pass', 'cross-audit-bounce')) { 'Cyan' } elseif ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
-    Write-Host ''
-    Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
+    if (-not $compactMode) {
+        Write-Host ''
+        Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
+    }
     if ($null -ne $handoffRejected) {
         Write-Host ("  {0} left a context-handoff marker, but {1} - not a handoff: no relaunch, the pass counts as it ended." -f $id, $handoffRejected) -ForegroundColor DarkYellow
     }
@@ -2955,9 +3027,9 @@ while ($true) {
     } elseif ($outcome -eq 'readOnlyViolation') {
         Write-Host ("  {0} failed cross-model audit read-only guard ({1})." -f $id, $crossAuditRoDetail) -ForegroundColor Red
     } elseif ($progressed) {
-        Write-Host ("  {0} progressed - ranked again." -f $id) -ForegroundColor Green
+        if (-not $compactMode) { Write-Host ("  {0} progressed - ranked again." -f $id) -ForegroundColor Green }
     } elseif (-not $moved) {
-        Write-Host ("  {0} did not move - dropped for the rest of this run." -f $id) -ForegroundColor DarkYellow
+        if (-not $compactMode) { Write-Host ("  {0} did not move - dropped for the rest of this run." -f $id) -ForegroundColor DarkYellow }
     }
     if ($series.Count -ge (Get-IdleRunPolicy).Threshold) {
         Write-Host ("  {0}: {1} run(s) in a row without a status move, last '{2}' - automatic ranking will pass it over until its spec file is edited or a run moves the status." -f `
@@ -2984,37 +3056,39 @@ try {
 # Summary
 # ---------------------------------------------------------------------------------------------
 
-Write-Host ''
-Write-Host ('=' * 78) -ForegroundColor DarkGray
-Write-Host '  run-spec-queue summary' -ForegroundColor Cyan
-Write-Host ('=' * 78) -ForegroundColor DarkGray
-
-if ($results.Count -eq 0) {
-    Write-Host '  nothing ran.'
-} else {
-    $results | Format-Table -AutoSize id, statusBefore, statusAfter, outcome, minutes, idle | Out-String | Write-Host
-    $movedCount = ($results | Where-Object { $_.moved }).Count
-    Write-Host ("  {0} ticket(s) run, {1} moved, {2} stayed put." -f $results.Count, $movedCount, ($results.Count - $movedCount))
-    $limitHits = @($results | Where-Object { $_.outcome -eq 'limit-hit' }).Count
-    if ($limitHits -gt 0) {
-        Write-Host ("  {0} run(s) ended on the usage limit - not counted against their tickets." -f $limitHits) -ForegroundColor Magenta
-    }
-    Write-Host ("  journal: {0}" -f $journal)
-}
-
-# Said in the summary because a stopped run that is waiting for the limit and one that has run out of
-# tickets look the same from the table above, and they call for opposite responses (S4265).
-$summaryHold = Get-LimitHoldState -Path $limitHoldPath
-if ($summaryHold.Active) {
+if (-not $compactMode) {
     Write-Host ''
-    Write-Host ("  WAITING FOR THE USAGE LIMIT: {0}, set by instance '{1}' on {2} - nothing launches before {3}." -f `
-            $(if ($summaryHold.RateLimitType) { $summaryHold.RateLimitType } else { 'usage' }), $summaryHold.Instance,
-            $(if ($summaryHold.Ticket) { $summaryHold.Ticket } else { 'a ticket' }),
-            $summaryHold.Until.LocalDateTime.ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor Magenta
-    Write-Host ("  The queue is not empty or idle. Delete {0} to end the wait early." -f $limitHoldPath) -ForegroundColor DarkGray
+    Write-Host ('=' * 78) -ForegroundColor DarkGray
+    Write-Host '  run-spec-queue summary' -ForegroundColor Cyan
+    Write-Host ('=' * 78) -ForegroundColor DarkGray
+
+    if ($results.Count -eq 0) {
+        Write-Host '  nothing ran.'
+    } else {
+        $results | Format-Table -AutoSize id, statusBefore, statusAfter, outcome, minutes, idle | Out-String | Write-Host
+        $movedCount = ($results | Where-Object { $_.moved }).Count
+        Write-Host ("  {0} ticket(s) run, {1} moved, {2} stayed put." -f $results.Count, $movedCount, ($results.Count - $movedCount))
+        $limitHits = @($results | Where-Object { $_.outcome -eq 'limit-hit' }).Count
+        if ($limitHits -gt 0) {
+            Write-Host ("  {0} run(s) ended on the usage limit - not counted against their tickets." -f $limitHits) -ForegroundColor Magenta
+        }
+        Write-Host ("  journal: {0}" -f $journal)
+    }
+
+    # Said in the summary because a stopped run that is waiting for the limit and one that has run out of
+    # tickets look the same from the table above, and they call for opposite responses (S4265).
+    $summaryHold = Get-LimitHoldState -Path $limitHoldPath
+    if ($summaryHold.Active) {
+        Write-Host ''
+        Write-Host ("  WAITING FOR THE USAGE LIMIT: {0}, set by instance '{1}' on {2} - nothing launches before {3}." -f `
+                $(if ($summaryHold.RateLimitType) { $summaryHold.RateLimitType } else { 'usage' }), $summaryHold.Instance,
+                $(if ($summaryHold.Ticket) { $summaryHold.Ticket } else { 'a ticket' }),
+                $summaryHold.Until.LocalDateTime.ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor Magenta
+        Write-Host ("  The queue is not empty or idle. Delete {0} to end the wait early." -f $limitHoldPath) -ForegroundColor DarkGray
+    }
+    Write-Host ''
+    try { $host.UI.RawUI.WindowTitle = "run-spec-queue ($Instance) - done" } catch { }
 }
-Write-Host ''
-try { $host.UI.RawUI.WindowTitle = "run-spec-queue ($Instance) - done" } catch { }
 
 # 5: the usage limit was already in force and -ExitOnLimit launched nothing; a launch that hit the limit exits 0
 # and says so in its journal row (limit-hit).

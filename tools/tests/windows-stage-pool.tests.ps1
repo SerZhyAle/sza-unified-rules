@@ -9,7 +9,9 @@
     release on the held stage; 3 explicit -Stage selects one stage and refuses an unknown name; 4 multi-stage check
     probes every stage and returns 0/1/2; 5 two -Holder labels of one session take separate stages, a third is refused
     (exit 3 naming a holder), release drops only the caller's stage and a bad label exits 2 before any stage call;
-    6 an owner-held stage is skipped by every verb without a single stage call and keeps its hold file.
+    6 an owner-held stage is skipped by every verb without a single stage call and keeps its hold file;
+    7 unreachable first physical stage falls back to the next free stage and all unreachable exits 2 with no lease;
+    8 first physical stage with viewer attached or no session falls back to next free stage on run.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -58,7 +60,8 @@ function ConvertTo-Fake([string]$Path) { $Path.Replace('C:/SzaStage', $fake) }
 if ($line -match 'New-Item .* -Path (\S+)') { $null = New-Item -ItemType Directory -Force -Path (ConvertTo-Fake $Matches[1]); exit 0 }
 if ($line -match 'Remove-Item .* -LiteralPath (\S+)') { Remove-Item -LiteralPath (ConvertTo-Fake $Matches[1]) -Recurse -Force; exit 0 }
 if ($line -match '-File (\S+)/check\.ps1') {
-    'SZA-STAGE-RESULT {"computer":"' + $hostAlias.ToUpperInvariant() + '","session":' + $control.session + ',"width":' + $control.width + ',"height":1080,"dpi":' + $control.dpi + ',"boot":"' + $control.boot + '","pwsh":true,"freeGB":10}'
+    $desktop = if ($control.viewer) { '"viewer":true,' } else { '' }
+    'SZA-STAGE-RESULT {' + $desktop + '"computer":"' + $hostAlias.ToUpperInvariant() + '","session":' + $control.session + ',"width":' + $control.width + ',"height":1080,"dpi":' + $control.dpi + ',"boot":"' + $control.boot + '","pwsh":true,"freeGB":10}'
     exit 0
 }
 if ($line -match '-File (\S+)/driver\.ps1') {
@@ -92,12 +95,12 @@ exit 0
 '@
 
 function Set-Control {
-    $control = [ordered]@{ state = 'done'; exit = 0; missing = $false; unreachable = $false; width = 1920; session = 1; dpi = 96; boot = 1 }
+    $control = [ordered]@{ state = 'done'; exit = 0; missing = $false; unreachable = $false; width = 1920; session = 1; viewer = $false; dpi = 96; boot = 1 }
     [IO.File]::WriteAllText((Join-Path $seen 'control.json'), ($control | ConvertTo-Json -Compress), $utf8)
     foreach ($name in 'calls.txt', 'command.ps1', 'control-stub1.json', 'control-stub2.json') { Remove-Item -LiteralPath (Join-Path $seen $name) -ErrorAction SilentlyContinue }
 }
-function Set-HostControl([string]$HostAlias, [bool]$Unreachable = $false, [int]$Width = 1920, [int]$Session = 1) {
-    $control = [ordered]@{ state = 'done'; exit = 0; missing = $false; unreachable = $Unreachable; width = $Width; session = $Session; dpi = 96; boot = 1 }
+function Set-HostControl([string]$HostAlias, [bool]$Unreachable = $false, [int]$Width = 1920, [int]$Session = 1, [bool]$Viewer = $false) {
+    $control = [ordered]@{ state = 'done'; exit = 0; missing = $false; unreachable = $Unreachable; width = $Width; session = $Session; viewer = $Viewer; dpi = 96; boot = 1 }
     [IO.File]::WriteAllText((Join-Path $seen "control-$HostAlias.json"), ($control | ConvertTo-Json -Compress), $utf8)
 }
 function Invoke-Tool([hashtable]$Arguments, [string]$Verb) {
@@ -238,6 +241,34 @@ try {
         Assert-That ($r.Code -eq 0 -and $r.Text -like '*stub1] skipped*' -and @($calls | Where-Object { $_ -match '\bstub1\b' }).Count -eq 0) "pool check: $($r.Code) $($r.Text)"
         Assert-That (Test-Path -LiteralPath $lease1) 'the hold file must stay'
         Remove-Item -LiteralPath $lease1
+    }
+    Run-Case '7. unreachable first physical stage falls back to the next free stage; all unreachable exits 2 with no lease' {
+        Set-Control
+        Set-HostControl -HostAlias 'stub1' -Unreachable $true
+        Set-HostControl -HostAlias 'stub2' -Unreachable $false
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 0 -and $r.Text.Contains('[stub1] unreachable, trying next stage') -and $r.Text.Contains('[stub2] command exit 0')) "fallback stub2: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $lease1) -and -not (Test-Path -LiteralPath $lease2)) 'no lease may remain after fallback run'
+        Set-Control
+        Set-HostControl -HostAlias 'stub1' -Unreachable $true
+        Set-HostControl -HostAlias 'stub2' -Unreachable $true
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 2 -and $r.Text.Contains('no free stage is usable')) "all unreachable: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $lease1) -and -not (Test-Path -LiteralPath $lease2)) 'no lease may remain when all unreachable'
+    }
+    Run-Case '8. first physical stage with viewer attached or no session falls back to next free stage on run' {
+        Set-Control
+        Set-HostControl -HostAlias 'stub1' -Viewer $true
+        Set-HostControl -HostAlias 'stub2'
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 0 -and $r.Text.Contains('[stub1] viewer attached, trying next stage') -and $r.Text.Contains('[stub2] command exit 0')) "viewer fallback: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $lease1) -and -not (Test-Path -LiteralPath $lease2)) 'no lease may remain after viewer fallback'
+        Set-Control
+        Set-HostControl -HostAlias 'stub1' -Session 0
+        Set-HostControl -HostAlias 'stub2'
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 0 -and $r.Text.Contains('[stub1] nobody signed in, trying next stage') -and $r.Text.Contains('[stub2] command exit 0')) "no-session fallback: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $lease1) -and -not (Test-Path -LiteralPath $lease2)) 'no lease may remain after no-session fallback'
     }
 }
 finally {

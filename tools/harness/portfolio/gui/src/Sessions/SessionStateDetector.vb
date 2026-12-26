@@ -844,7 +844,7 @@ Public NotInheritable Class SessionStateDetector
 
         Dim files As String()
         Try
-            files = Directory.GetFiles(dir, "*.jsonl", SearchOption.TopDirectoryOnly)
+            files = FileDoCli.ListChildFiles(dir, "*.jsonl")
         Catch
             Return
         End Try
@@ -894,7 +894,7 @@ Public NotInheritable Class SessionStateDetector
 
         Dim files As String()
         Try
-            files = Directory.GetFiles(dir, "*.json", SearchOption.TopDirectoryOnly)
+            files = FileDoCli.ListChildFiles(dir, "*.json")
         Catch
             Return
         End Try
@@ -968,7 +968,7 @@ Public NotInheritable Class SessionStateDetector
 
         Dim files As String()
         Try
-            files = Directory.GetFiles(cfg.CodexSessionsRoot, "rollout-*.jsonl", SearchOption.AllDirectories)
+            files = FileDoCli.ListFiles(cfg.CodexSessionsRoot, "rollout-*.jsonl", SearchOption.AllDirectories)
         Catch
             Return
         End Try
@@ -1060,7 +1060,7 @@ Public NotInheritable Class SessionStateDetector
         If String.IsNullOrWhiteSpace(cfg.CodexSessionsRoot) OrElse Not Directory.Exists(cfg.CodexSessionsRoot) Then Return ""
         If Not String.IsNullOrWhiteSpace(record.RuntimeSessionId) Then
             Try
-                Dim matches = Directory.GetFiles(cfg.CodexSessionsRoot, $"rollout-*-{record.RuntimeSessionId.Trim()}.jsonl", SearchOption.AllDirectories)
+                Dim matches = FileDoCli.ListFiles(cfg.CodexSessionsRoot, $"rollout-*-{record.RuntimeSessionId.Trim()}.jsonl", SearchOption.AllDirectories)
                 If matches.Length > 0 Then Return matches(0)
             Catch
             End Try
@@ -1072,7 +1072,7 @@ Public NotInheritable Class SessionStateDetector
         If String.IsNullOrWhiteSpace(cfg.GeminiSessionsRoot) OrElse Not Directory.Exists(cfg.GeminiSessionsRoot) Then Return ""
         If Not String.IsNullOrWhiteSpace(record.RuntimeSessionId) Then
             Try
-                Dim matches = Directory.GetFiles(cfg.GeminiSessionsRoot, $"*{record.RuntimeSessionId.Trim()}*.json*", SearchOption.AllDirectories)
+                Dim matches = FileDoCli.ListFiles(cfg.GeminiSessionsRoot, $"*{record.RuntimeSessionId.Trim()}*.json*", SearchOption.AllDirectories)
                 If matches.Length > 0 Then Return matches(0)
             Catch
             End Try
@@ -1082,7 +1082,7 @@ Public NotInheritable Class SessionStateDetector
 
     Private Shared Function FindNewestFileSince(dir As String, pattern As String, sinceUtc As DateTime?, optionMode As SearchOption) As String
         Try
-            Dim files = Directory.GetFiles(dir, pattern, optionMode)
+            Dim files = FileDoCli.ListFiles(dir, pattern, optionMode)
             Dim best = ""
             Dim bestTime = DateTime.MinValue
             Dim cutoff = If(sinceUtc.HasValue, sinceUtc.Value.AddSeconds(-5), DateTime.MinValue)

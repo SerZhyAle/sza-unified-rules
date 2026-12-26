@@ -1,4 +1,4 @@
-# The live view of a pass (S0016 R53): what the agent is doing right now, read from the session transcript the pass writes
+﻿# The live view of a pass (S0016 R53): what the agent is doing right now, read from the session transcript the pass writes
 # as it goes - the runner itself buffers an agent's output until the pass ends, so the transcript is the only live source.
 #
 # Dot-source this file after loop.ps1 and occupancy.ps1; it defines functions only, sets no preference and prints nothing.
@@ -255,7 +255,7 @@ function Find-PqAgyTranscript {
 # The follower is the built-in form of `pq tail`: the worker window of a pass prints what the agent does while the pass
 # runs, so no second window is needed. State is a hashtable the caller keeps between steps.
 #
-#   New-PqPassFollower -RepoPath <path> -TicketId <id> -Since <datetime> [-Kind claude|codex|agy] [-BrainRoot <path>]
+#   New-PqPassFollower -RepoPath <path> -TicketId <id> -Since <datetime> [-Kind claude|codex|agy|log] [-BrainRoot <path>] [-LogPath <path>] [-Mode raw|compact]
 #   Step-PqPassFollower -State <hashtable> [-MaxLines <n>]
 #                                            the display lines written since the last step, at most MaxLines (the rest is
 #                                            counted in one `(+n more)` line). Kind claude (also z.ai, which is the same CLI)
@@ -264,24 +264,449 @@ function Find-PqAgyTranscript {
 #                                            session of the same ticket (a context handoff) from its start. Kind codex reads
 #                                            the headless rollout file Find-PqCodexRollout finds, from its start, and moves to
 #                                            a newer one of the same ticket if the agent starts another. Kind agy reads the
-#                                            Antigravity CLI transcript_full.jsonl Find-PqAgyTranscript finds. Never throws.
+#                                            Antigravity CLI transcript_full.jsonl Find-PqAgyTranscript finds. Kind log tails
+#                                            a live stdout log file (e.g. muse, mistral). Mode 'raw' (default) preserves the
+#                                            original output; Mode 'compact' folds consecutive reads/searches, shortens paths,
+#                                            strips shell wrappers, highlights checks/edits/errors, and surfaces [STAGE: ..],
+#                                            update_focus/update_steps, TodoWrite/TaskUpdate/Agent, and reasoning intent.
+#   New-PqPassMilestoneMonitor / Step-PqPassMilestoneMonitor
+#                                            harness-side stat/mtime-guarded monitor emitting * STAGE, * PLAN, and * GRADE
+#                                            milestones during a running pass. Never throws.
+
+function Format-PqShortPath([string]$Path, [string]$RepoPath = '') {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $p = $Path.Trim().Trim('"', "'").Replace('\', '/')
+    if ($RepoPath) {
+        $rp = $RepoPath.Trim().Trim('"', "'").Replace('\', '/').TrimEnd('/')
+        if ($rp -and $p.StartsWith($rp + '/', [StringComparison]::OrdinalIgnoreCase)) {
+            $p = $p.Substring($rp.Length + 1)
+        }
+        elseif ($rp -and [string]::Equals($p, $rp, [StringComparison]::OrdinalIgnoreCase)) {
+            $p = '.'
+        }
+    }
+    if ($p.Length -gt 72) {
+        $parts = $p -split '/'
+        if ($parts.Count -gt 3) { $p = '..' + '/' + ($parts[($parts.Count - 3)..($parts.Count - 1)] -join '/') }
+        if ($p.Length -gt 72) { $p = '..' + $p.Substring($p.Length - 70) }
+    }
+    return $p
+}
+
+function Get-PqLiveLineColor([string]$Line) {
+    if ([string]::IsNullOrEmpty($Line)) { return 'DarkCyan' }
+    if ($Line.StartsWith('* ', [StringComparison]::Ordinal)) { return 'Yellow' }
+    if ($Line.StartsWith('+ ', [StringComparison]::Ordinal)) { return 'Cyan' }
+    if ($Line.StartsWith('ok ', [StringComparison]::Ordinal) -or $Line.StartsWith('~ ', [StringComparison]::Ordinal)) { return 'Green' }
+    if ($Line.StartsWith('! ', [StringComparison]::Ordinal)) { return 'Red' }
+    if ($Line.StartsWith('.. ', [StringComparison]::Ordinal) -or $Line.StartsWith('(', [StringComparison]::Ordinal)) { return 'DarkGray' }
+    if ($Line.StartsWith('  edit ', [StringComparison]::Ordinal)) { return 'White' }
+    if ($Line.StartsWith('> ', [StringComparison]::Ordinal)) { return 'Gray' }
+    return 'DarkCyan'
+}
+
+function Format-PqCompactCommand([string]$Cmd, [string]$RepoPath = '') {
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 2).TrimEnd() + '..' } else { $s } }
+    $c = ([string]$Cmd -replace '\s+', ' ').Trim()
+    if (-not $c) { return '. cmd' }
+    $c = $c -replace '^(?:pwsh|powershell)(?:\.exe)?\s+(?:-NoProfile\s+)?(?:-ExecutionPolicy\s+\S+\s+)?-File\s+', ''
+    if ($RepoPath) {
+        $rpBack = $RepoPath.Trim().TrimEnd('\', '/')
+        $rpFwd = $rpBack.Replace('\', '/')
+        $c = $c.Replace($rpBack + '\', '').Replace($rpFwd + '/', '')
+    }
+    $c = $c -replace '^"([^"]+)"', '$1'
+    if ($c -match 'spec_catalog[\\/]+update\.ps1\b(.*)$') {
+        $arg = (& $cut $Matches[1].Trim() 90)
+        return ('* Status ' + $arg).TrimEnd()
+    }
+    if ($c -match 'spec_catalog[\\/]+plan-tick\.ps1\b(.*)$') {
+        $arg = (& $cut $Matches[1].Trim() 90)
+        return ('* Tick ' + $arg).TrimEnd()
+    }
+    if ($c -match 'portfolio[\\/]+spec-draft\.ps1\b(.*)$') {
+        $arg = (& $cut $Matches[1].Trim() 90)
+        return ('* Draft ' + $arg).TrimEnd()
+    }
+    if ($c -match '(?i)(?:check-rules|check-contracts|check-documents|assert-portable|validate\.ps1|run-tier|\.tests\.ps1|\bpytest\b|\bdotnet\s+(?:build|test)\b|\bgradlew\b|\bnpm\s+test\b|\bcargo\s+test\b|\bgo\s+test\b|build\.ps1)') {
+        return ('ok Check ' + (& $cut $c 100)).TrimEnd()
+    }
+    if ($c -match '(?i)^(?:Get-Content|gc|cat|type|head|tail|Get-ChildItem|gci|ls|dir|Select-String|rg|grep|findstr|fd)\b\s*(.*)$') {
+        $target = ($Matches[1] -replace '-\S+\s*', '').Trim().Trim('"', "'")
+        return "__READ__:$target"
+    }
+    return ('. cmd ' + (& $cut $c 100)).TrimEnd()
+}
+
+function Format-PqStageText([string]$Text, [switch]$HasTools) {
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 2).TrimEnd() + '..' } else { $s } }
+    $out = [Collections.Generic.List[string]]::new()
+    if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
+    $foundStage = $false
+    foreach ($ln in ($Text -split '\r?\n')) {
+        if ($ln -match '\[STAGE:\s*([^\]]+)\]\s*(.*)$') {
+            $foundStage = $true
+            $stage = $Matches[1].Trim()
+            $why = $Matches[2].Trim()
+            $out.Add(('+ {0,-10} {1}' -f $stage, (& $cut $why 120)).TrimEnd())
+        }
+    }
+    if ($foundStage) { return @($out) }
+    $first = ''
+    foreach ($ln in ($Text -split '\r?\n')) {
+        $t = $ln.Trim() -replace '^#{1,6}\s+', '' -replace '\[([^\]]+)\]\([^\)]+\)', '$1' -replace '\*\*([^*]+)\*\*', '$1' -replace '`([^`]+)`', '$1'
+        $t = ($t -replace '\s+', ' ').Trim()
+        if ($t -and $t -notmatch '^[-=_|:\s]{3,}$') { $first = $t; break }
+    }
+    if (-not $first) { return @() }
+    if ($HasTools -and $first -match '(?i)^(?:I will|I''ll|Let me|Now I''ll|Checking|Reading|Let''s)\b' -and $first.Length -lt 140) { return @() }
+    $out.Add('> ' + (& $cut $first 140))
+    return @($out)
+}
+
+function Add-PqFoldedItem {
+    param([Parameter(Mandatory)]$State, [string]$Item)
+    if (-not $State.ContainsKey('readBatch')) { $State.readBatch = [Collections.Generic.List[string]]::new() }
+    if (-not $State.ContainsKey('readSeen')) { $State.readSeen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+    $leaf = ''
+    if (-not [string]::IsNullOrWhiteSpace($Item)) {
+        $clean = $Item.Trim().Trim('"', "'").Replace('\', '/')
+        $slash = $clean.LastIndexOf('/')
+        $leaf = if ($slash -ge 0 -and $slash -lt $clean.Length - 1) { $clean.Substring($slash + 1) } else { $clean }
+    }
+    if (-not $leaf) { $leaf = 'item' }
+    if ($leaf.Length -gt 32) { $leaf = $leaf.Substring(0, 30) + '..' }
+    if ($State.readSeen.Add($leaf)) { $State.readBatch.Add($leaf) }
+    $State.readCount = [int]($(if ($State.ContainsKey('readCount')) { $State.readCount } else { 0 })) + 1
+}
+
+function Flush-PqReadBatch {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Out)
+    if (-not $State.ContainsKey('readCount') -or [int]$State.readCount -le 0) { return }
+    $count = [int]$State.readCount
+    $items = @($State.readBatch)
+    $State.readCount = 0
+    if ($State.ContainsKey('readBatch')) { $State.readBatch.Clear() }
+    if ($State.ContainsKey('readSeen')) { $State.readSeen.Clear() }
+    $shown = @($items | Select-Object -First 3)
+    $extra = $items.Count - $shown.Count
+    $list = ($shown -join ', ') + $(if ($extra -gt 0) { " +$extra" } else { '' })
+    $noun = if ($count -eq 1) { 'file' } else { 'files' }
+    $Out.Add(".. read $count $noun ($list)")
+}
+
+function Add-PqCompactLine {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Out, [string]$Line)
+    if ([string]::IsNullOrWhiteSpace($Line)) { return }
+    if ($Line.StartsWith('__READ__:', [StringComparison]::Ordinal)) {
+        Add-PqFoldedItem -State $State -Item $Line.Substring(9)
+        return
+    }
+    if ($Line.StartsWith('  edit  ', [StringComparison]::Ordinal)) {
+        Flush-PqReadBatch -State $State -Out $Out
+        $target = $Line.Substring(8).Trim()
+        if ($Out.Count -gt 0) {
+            $prev = $Out[$Out.Count - 1]
+            if ($prev -ceq "  edit  $target") {
+                $Out[$Out.Count - 1] = "  edit  $target (x2)"
+                return
+            }
+            $em = [regex]::Match($prev, "^  edit  $([regex]::Escape($target)) \(x(\d+)\)$")
+            if ($em.Success) {
+                $n = [int]$em.Groups[1].Value + 1
+                $Out[$Out.Count - 1] = "  edit  $target (x$n)"
+                return
+            }
+        }
+        $Out.Add("  edit  $target")
+        return
+    }
+    Flush-PqReadBatch -State $State -Out $Out
+    if ($Line.StartsWith('+ ', [StringComparison]::Ordinal) -and $State.ContainsKey('lastIntent') -and $State.lastIntent -ceq $Line) { return }
+    if ($Line.StartsWith('+ ', [StringComparison]::Ordinal)) { $State.lastIntent = $Line }
+    $Out.Add($Line)
+}
+
+function Format-PqLogLine {
+    param(
+        [string]$Line,
+        [string]$RepoPath = '',
+        [ValidateSet('raw', 'compact')][string]$Mode = 'compact'
+    )
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 2).TrimEnd() + '..' } else { $s } }
+    $t = ([string]$Line).TrimEnd("`r")
+    if (-not $t.Trim()) { return @() }
+    $trim = $t.Trim()
+    if ($Mode -ceq 'raw') { return @($trim) }
+    if ($trim -match '^\[muse\] (?:usage |subscription used:|run completed\b)' -or $trim -match '^\[vibe\] USAGE\b') { return @() }
+    if ($trim -match '^\[muse\] LIMIT reached:' -or $trim -match '^\[vibe\] limit reached' -or $trim.StartsWith('! ', [StringComparison]::Ordinal) -or $trim.StartsWith('[tool failed]', [StringComparison]::OrdinalIgnoreCase)) {
+        return @('! ' + (& $cut ($trim -replace '^!\s*', '') 150))
+    }
+    if ($trim -match '\[STAGE:\s*([^\]]+)\]\s*(.*)$') { return @(Format-PqStageText -Text $trim) }
+    if ($trim -match '^\.\s+(\S+)\s*(.*)$') {
+        $tool = $Matches[1]; $arg = $Matches[2].Trim()
+        if ($tool -in @('Read', 'Glob', 'Grep', 'LS', 'read_file', 'find_text', 'list', 'file_info', 'exists', 'sizes', 'read_text')) {
+            return @("__READ__:$(Format-PqShortPath $arg $RepoPath)")
+        }
+        if ($tool -in @('Edit', 'Write', 'MultiEdit', 'edit_file', 'write_file', 'replace_text')) {
+            return @("  edit  $(Format-PqShortPath $arg $RepoPath)")
+        }
+        if ($tool -in @('Bash', 'Shell', 'shell', 'run_command', 'bash')) {
+            return @(Format-PqCompactCommand -Cmd $arg -RepoPath $RepoPath)
+        }
+        return @(('. ' + $tool + $(if ($arg) { ' ' + (& $cut (Format-PqShortPath $arg $RepoPath) 100) } else { '' })))
+    }
+    if ($trim -match '^\[tool\]\s+(.+)$') {
+        $desc = $Matches[1].Trim()
+        if ($desc -match '^(?:read|search|find|list|grep|glob)\b\s*(.*)$') { return @("__READ__:$($Matches[1])") }
+        return @(Format-PqCompactCommand -Cmd $desc -RepoPath $RepoPath)
+    }
+    return @('> ' + (& $cut $trim 140))
+}
+
+function ConvertTo-PqCompactRecords {
+    param(
+        [Parameter(Mandatory)][string]$Kind,
+        [Parameter(Mandatory)][string]$Line,
+        [Parameter(Mandatory)]$State
+    )
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 2).TrimEnd() + '..' } else { $s } }
+    $repo = [string]$State.repo
+    if ($Kind -ceq 'log') { return @(Format-PqLogLine -Line $Line -RepoPath $repo -Mode 'compact') }
+    try { $rec = ConvertFrom-Json -InputObject $Line -DateKind String } catch { return @() }
+    $out = [Collections.Generic.List[string]]::new()
+    if ($Kind -ceq 'agy') {
+        $type = [string](Get-PqValue $rec 'type' '')
+        if ($type -ceq 'PLANNER_RESPONSE') {
+            $calls = @(Get-PqValue $rec 'tool_calls' @())
+            $text = [string](Get-PqValue $rec 'content' '')
+            foreach ($s in @(Format-PqStageText -Text $text -HasTools:($calls.Count -gt 0))) { $out.Add($s) }
+            foreach ($tc in $calls) {
+                $name = [string](Get-PqValue $tc 'name' 'tool')
+                $argsObj = Get-PqValue $tc 'args'
+                if ($name -ceq 'update_focus') {
+                    $focus = [string](Get-PqValue $argsObj 'focus' '')
+                    if ($focus.Trim()) { $out.Add('+ Focus      ' + (& $cut $focus 120)) }
+                    continue
+                }
+                if ($name -ceq 'update_steps') {
+                    foreach ($st in @(Get-PqValue $argsObj 'steps' @())) {
+                        if ([string](Get-PqValue $st 'status' '') -ceq 'in_progress') {
+                            $title = [string](Get-PqValue $st 'title' '')
+                            if ($title.Trim()) { $out.Add('+ Step       ' + (& $cut $title 120)); break }
+                        }
+                    }
+                    continue
+                }
+                if ($name -ceq 'call_mcp_tool') {
+                    $mTool = [string](Get-PqValue $argsObj 'ToolName' '')
+                    $mArgs = Get-PqValue $argsObj 'Arguments'
+                    $mp = [string](Get-PqValue $mArgs 'path' (Get-PqValue $mArgs 'paths' ''))
+                    if ($mTool -in @('list', 'find_text', 'read_text', 'file_info', 'exists', 'sizes', 'checksum', 'compare')) {
+                        $out.Add("__READ__:$(Format-PqShortPath $mp $repo)")
+                        continue
+                    }
+                    if ($mTool -in @('replace_text', 'copy', 'move', 'delete')) {
+                        $out.Add("  edit  $(Format-PqShortPath $mp $repo)")
+                        continue
+                    }
+                }
+                if ($name -in @('read_file', 'find_text', 'list', 'file_info', 'exists', 'sizes', 'read_text')) {
+                    $p = [string](Get-PqValue $argsObj 'Path' (Get-PqValue $argsObj 'path' ''))
+                    $out.Add("__READ__:$(Format-PqShortPath $p $repo)")
+                    continue
+                }
+                if ($name -in @('edit_file', 'write_file', 'replace_text')) {
+                    $p = [string](Get-PqValue $argsObj 'Path' (Get-PqValue $argsObj 'path' ''))
+                    $out.Add("  edit  $(Format-PqShortPath $p $repo)")
+                    continue
+                }
+                if ($name -ceq 'run_command') {
+                    $cmd = [string](Get-PqValue $argsObj 'CommandLine' '')
+                    $sum = [string](Get-PqValue $argsObj 'toolSummary' '')
+                    $lineCmd = Format-PqCompactCommand -Cmd $cmd -RepoPath $repo
+                    if ($lineCmd -cmatch '^\. cmd\b' -and $sum.Trim()) { $out.Add('. cmd ' + (& $cut $sum 100)) }
+                    else { $out.Add($lineCmd) }
+                    continue
+                }
+                $arg = ''
+                foreach ($k in @('Path', 'path', 'file_path', 'toolSummary', 'query', 'url')) {
+                    $v = Get-PqValue $argsObj $k
+                    if ($v) { $arg = Format-PqShortPath ([string]$v) $repo; break }
+                }
+                $out.Add(('. ' + $name + $(if ($arg) { ' ' + (& $cut $arg 90) } else { '' })))
+            }
+        }
+        elseif ($type -ceq 'GENERIC') {
+            $content = [string](Get-PqValue $rec 'content' '')
+            if ($content -match 'Command exited with code ([1-9]\d*)') {
+                $out.Add('! exit code ' + $Matches[1])
+            }
+        }
+        return @($out)
+    }
+    if ($Kind -ceq 'codex') {
+        if ([string](Get-PqValue $rec 'type' '') -cne 'response_item') { return @() }
+        $p = Get-PqValue $rec 'payload'
+        if ($null -eq $p) { return @() }
+        $pt = [string](Get-PqValue $p 'type' '')
+        if ($pt -ceq 'message' -and [string](Get-PqValue $p 'role' '') -ceq 'assistant') {
+            foreach ($b in @(Get-PqValue $p 'content' @())) {
+                foreach ($s in @(Format-PqStageText -Text ([string](Get-PqValue $b 'text' '')))) { $out.Add($s) }
+            }
+        }
+        elseif ($pt -ceq 'reasoning') {
+            foreach ($b in @(Get-PqValue $p 'summary' @())) {
+                $t = [string](Get-PqValue $b 'text' '')
+                if ($t.Trim()) { $out.Add('+ Think      ' + (& $cut $t 120)) }
+            }
+        }
+        elseif ($pt -cin @('custom_tool_call', 'function_call')) {
+            $in = [string](Get-PqValue $p 'input' (Get-PqValue $p 'arguments' ''))
+            $unq = { param($v) try { [string](ConvertFrom-Json -InputObject ('"' + $v + '"')) } catch { [string]$v } }
+            $n = 0
+            foreach ($m in [regex]::Matches($in, '\*\*\* (?:Add|Update|Delete) File: ([^\r\n\\"'']+)')) {
+                $out.Add("  edit  $(Format-PqShortPath $m.Groups[1].Value $repo)"); $n++
+            }
+            if ($n -eq 0) {
+                foreach ($m in [regex]::Matches($in, '(?:"(?:cmd|command)"\s*:\s*"((?:[^"\\]|\\.)*)"|\b(?:cmd|command)\s*:\s*"((?:[^"\\]|\\.)*)"|\b(?:cmd|command)\s*:\s*''((?:[^''\\]|\\.)*)'')')) {
+                    $rawCmd = if ($m.Groups[1].Success) { & $unq $m.Groups[1].Value } elseif ($m.Groups[2].Success) { & $unq $m.Groups[2].Value } else { $m.Groups[3].Value }
+                    $out.Add((Format-PqCompactCommand -Cmd $rawCmd -RepoPath $repo)); $n++
+                }
+            }
+            if ($n -eq 0) {
+                $name = [string](Get-PqValue $p 'name' 'tool')
+                $out.Add(('. ' + $name + $(if ($in.Trim()) { ' ' + (& $cut $in 80) } else { '' })))
+            }
+        }
+        elseif ($pt -cin @('custom_tool_call_output', 'function_call_output')) {
+            $o = Get-PqValue $p 'output'
+            $text = if ($o -is [string]) { $o } else { (@($o) | ForEach-Object { [string](Get-PqValue $_ 'text' '') }) -join ' ' }
+            $m = [regex]::Match($text, 'exit_code\\*"\s*:\s*([1-9]\d*)')
+            if ($m.Success) { $out.Add('! exit code ' + $Matches[1]) }
+        }
+        return @($out)
+    }
+    # claude
+    $type = [string](Get-PqValue $rec 'type' '')
+    $msg = Get-PqValue $rec 'message'
+    if ($null -eq $msg) { return @() }
+    $content = Get-PqValue $msg 'content'
+    if ($content -is [string]) {
+        if ($type -ceq 'assistant') { foreach ($s in @(Format-PqStageText -Text $content)) { $out.Add($s) } }
+        return @($out)
+    }
+    $blocks = @($content)
+    $hasTools = @($blocks | Where-Object { [string](Get-PqValue $_ 'type' '') -ceq 'tool_use' }).Count -gt 0
+    foreach ($block in $blocks) {
+        $bt = [string](Get-PqValue $block 'type' '')
+        if ($type -ceq 'assistant' -and $bt -ceq 'text') {
+            foreach ($s in @(Format-PqStageText -Text ([string](Get-PqValue $block 'text' '')) -HasTools:$hasTools)) { $out.Add($s) }
+        }
+        elseif ($type -ceq 'assistant' -and $bt -ceq 'tool_use') {
+            $name = [string](Get-PqValue $block 'name' 'tool')
+            $in = Get-PqValue $block 'input'
+            if ($name -ceq 'TodoWrite') {
+                foreach ($td in @(Get-PqValue $in 'todos' @())) {
+                    if ([string](Get-PqValue $td 'status' '') -ceq 'in_progress') {
+                        $lbl = [string](Get-PqValue $td 'activeForm' (Get-PqValue $td 'content' ''))
+                        if ($lbl.Trim()) { $out.Add('+ Step       ' + (& $cut $lbl 120)); break }
+                    }
+                }
+                continue
+            }
+            if ($name -in @('TaskCreate', 'TaskUpdate')) {
+                $lbl = [string](Get-PqValue $in 'activeForm' (Get-PqValue $in 'subject' ''))
+                if ($lbl.Trim()) { $out.Add('+ Step       ' + (& $cut $lbl 120)) }
+                continue
+            }
+            if ($name -ceq 'Agent') {
+                $desc = [string](Get-PqValue $in 'description' (Get-PqValue $in 'prompt' ''))
+                if ($desc.Trim()) { $out.Add('+ Subagent   ' + (& $cut $desc 120)) }
+                continue
+            }
+            if ($name -in @('Read', 'Glob', 'Grep', 'LS') -or $name -match '^mcp__filedo__(list|find_text|read_text|file_info|exists|sizes)$') {
+                $p = [string](Get-PqValue $in 'file_path' (Get-PqValue $in 'path' (Get-PqValue $in 'paths' (Get-PqValue $in 'pattern' ''))))
+                $out.Add("__READ__:$(Format-PqShortPath $p $repo)")
+                continue
+            }
+            if ($name -in @('Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'mcp__filedo__replace_text')) {
+                $p = [string](Get-PqValue $in 'file_path' (Get-PqValue $in 'path' (Get-PqValue $in 'notebook_path' '')))
+                $out.Add("  edit  $(Format-PqShortPath $p $repo)")
+                continue
+            }
+            if ($name -ceq 'Bash') {
+                $out.Add((Format-PqCompactCommand -Cmd ([string](Get-PqValue $in 'command' '')) -RepoPath $repo))
+                continue
+            }
+            $arg = ''
+            foreach ($k in @('file_path', 'path', 'pattern', 'description', 'url')) {
+                $v = Get-PqValue $in $k
+                if ($v) { $arg = Format-PqShortPath ([string]$v) $repo; break }
+            }
+            $out.Add(('. ' + $name + $(if ($arg) { ' ' + (& $cut $arg 90) } else { '' })))
+        }
+        elseif ($type -ceq 'user' -and $bt -ceq 'tool_result' -and (Get-PqValue $block 'is_error' $false) -eq $true) {
+            $c = Get-PqValue $block 'content'
+            $text = if ($c -is [string]) { $c } else { (@($c) | ForEach-Object { [string](Get-PqValue $_ 'text' '') }) -join ' ' }
+            $out.Add('! ' + (& $cut $text 140))
+        }
+    }
+    return @($out)
+}
+
 function New-PqPassFollower {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
         [Parameter(Mandatory)][string]$TicketId,
         [datetime]$Since = [datetime]::Now,
-        [ValidateSet('claude', 'codex', 'agy')][string]$Kind = 'claude',
-        [string]$BrainRoot = ''
+        [ValidateSet('claude', 'codex', 'agy', 'log')][string]$Kind = 'claude',
+        [string]$BrainRoot = '',
+        [string]$LogPath = '',
+        [ValidateSet('raw', 'compact')][string]$Mode = 'raw'
     )
-    return @{ kind = $Kind; repo = $RepoPath; ticket = $TicketId; since = $Since.ToUniversalTime(); brainRoot = $BrainRoot; session = ''; path = ''; offset = [long]0; carry = ''; steps = 0 }
+    return @{
+        kind       = $Kind
+        mode       = $Mode
+        repo       = $RepoPath
+        ticket     = $TicketId
+        since      = $Since.ToUniversalTime()
+        brainRoot  = $BrainRoot
+        logPath    = $LogPath
+        session    = ''
+        path       = ''
+        offset     = [long]0
+        carry      = ''
+        steps      = 0
+        readCount  = 0
+        readBatch  = [Collections.Generic.List[string]]::new()
+        readSeen   = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        lastIntent = ''
+    }
 }
 
 function Step-PqPassFollower {
     param([Parameter(Mandatory)]$State, [int]$MaxLines = 30)
     $out = [Collections.Generic.List[string]]::new()
+    $mode = if ($State.ContainsKey('mode') -and $State.mode) { [string]$State.mode } else { 'raw' }
+    $emit = {
+        param([string]$Line)
+        if ($mode -ceq 'compact') { Add-PqCompactLine -State $State -Out $out -Line $Line }
+        elseif (-not [string]::IsNullOrEmpty($Line)) { $out.Add($Line) }
+    }
     try {
-        if ($State.kind -ceq 'codex') {
-            # The file does not exist until the CLI starts, and a second launch of the same ticket makes a newer one.
+        if ($State.kind -ceq 'log') {
+            $lp = [string]$State.logPath
+            if (-not $lp -or -not [IO.File]::Exists($lp)) { return @() } # native-guard: polled live tail
+            if ($lp -cne $State.path) { $State.path = $lp; $State.offset = [long]0; $State.carry = '' }
+            $r = Read-PqTail -Path $State.path -Offset $State.offset -Carry $State.carry
+            $State.offset = $r.offset
+            $State.carry = $r.carry
+            foreach ($l in @($r.lines)) {
+                foreach ($d in @(Format-PqLogLine -Line $l -RepoPath ([string]$State.repo) -Mode $mode)) { & $emit $d }
+            }
+        }
+        elseif ($State.kind -ceq 'codex') {
             if (-not $State.path -or $State.steps % 5 -eq 0) {
                 $f = Find-PqCodexRollout -RepoPath $State.repo -TicketId $State.ticket -Since $State.since
                 if ($f -and $f -cne $State.path) { $State.path = $f; $State.offset = [long]0; $State.carry = '' }
@@ -291,7 +716,10 @@ function Step-PqPassFollower {
             $r = Read-PqTail -Path $State.path -Offset $State.offset -Carry $State.carry
             $State.offset = $r.offset
             $State.carry = $r.carry
-            foreach ($l in @($r.lines)) { foreach ($d in @(Format-PqCodexRecord $l)) { $out.Add($d) } }
+            foreach ($l in @($r.lines)) {
+                $items = if ($mode -ceq 'compact') { @(ConvertTo-PqCompactRecords -Kind 'codex' -Line $l -State $State) } else { @(Format-PqCodexRecord $l) }
+                foreach ($d in $items) { & $emit $d }
+            }
         }
         elseif ($State.kind -ceq 'agy') {
             if (-not $State.path -or $State.steps % 5 -eq 0) {
@@ -303,7 +731,10 @@ function Step-PqPassFollower {
             $r = Read-PqTail -Path $State.path -Offset $State.offset -Carry $State.carry
             $State.offset = $r.offset
             $State.carry = $r.carry
-            foreach ($l in @($r.lines)) { foreach ($d in @(Format-PqAgyRecord $l)) { $out.Add($d) } }
+            foreach ($l in @($r.lines)) {
+                $items = if ($mode -ceq 'compact') { @(ConvertTo-PqCompactRecords -Kind 'agy' -Line $l -State $State) } else { @(Format-PqAgyRecord $l) }
+                foreach ($d in $items) { & $emit $d }
+            }
         }
         else {
             $tx = Get-PqLiveTranscript -Repo @{ path = $State.repo } -TicketId $State.ticket
@@ -313,14 +744,17 @@ function Step-PqPassFollower {
                 $State.session = $tx.session
                 $State.path = $tx.path
                 $State.carry = ''
-                # A file made before the pass began belongs to an earlier run of this ticket: only what it gains is shown.
                 $State.offset = if ($info.CreationTimeUtc -ge $State.since.AddSeconds(-15)) { [long]0 } else { [long]$info.Length }
             }
             $r = Read-PqTail -Path $State.path -Offset $State.offset -Carry $State.carry
             $State.offset = $r.offset
             $State.carry = $r.carry
-            foreach ($l in @($r.lines)) { foreach ($d in @(Format-PqTranscriptRecord $l)) { $out.Add($d) } }
+            foreach ($l in @($r.lines)) {
+                $items = if ($mode -ceq 'compact') { @(ConvertTo-PqCompactRecords -Kind 'claude' -Line $l -State $State) } else { @(Format-PqTranscriptRecord $l) }
+                foreach ($d in $items) { & $emit $d }
+            }
         }
+        if ($mode -ceq 'compact') { Flush-PqReadBatch -State $State -Out $out }
     }
     catch { return @() }
     if ($out.Count -gt $MaxLines) {
@@ -329,6 +763,155 @@ function Step-PqPassFollower {
         $out.Add("(+$more more)")
     }
     return @($out)
+}
+
+function Get-PqStatStamp([string]$Path) {
+    if (-not $Path) { return '' }
+    try {
+        $fi = [IO.FileInfo]::new($Path)
+        if (-not $fi.Exists) { return '-' }
+        return "$($fi.Length)/$($fi.LastWriteTimeUtc.Ticks)"
+    } catch { return '' }
+}
+
+function New-PqPassMilestoneMonitor {
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$TicketId,
+        [string]$StatusBefore = '',
+        [string]$GradeBefore = ''
+    )
+    $ledger = ''
+    $archive = ''
+    $specsDir = ''
+    try {
+        $paths = Get-PqRepoPaths -RepoPath $RepoPath
+        $ledger = [string]$paths.Ledger
+        $archive = [string]$paths.Archive
+        $specsDir = [string]$paths.SpecsDir
+    } catch { }
+    return @{
+        repo         = $RepoPath
+        ticket       = $TicketId
+        ledger       = $ledger
+        archive      = $archive
+        specsDir     = $specsDir
+        ledgerStamp  = (Get-PqStatStamp $ledger) + '|' + (Get-PqStatStamp $archive)
+        specPath     = ''
+        specStamp    = ''
+        planStamp    = ''
+        status       = $StatusBefore
+        grade        = $GradeBefore
+        planDone     = -1
+        planTotal    = -1
+        planPhase    = ''
+    }
+}
+
+function Step-PqPassMilestoneMonitor {
+    param([Parameter(Mandatory)]$State)
+    $lines = [Collections.Generic.List[string]]::new()
+    $changed = $false
+    try {
+        $lStamp = (Get-PqStatStamp $State.ledger) + '|' + (Get-PqStatStamp $State.archive)
+        if ($lStamp -cne $State.ledgerStamp -and ($State.ledger -or $State.archive)) {
+            $State.ledgerStamp = $lStamp
+            $needle = '"id":"' + $State.ticket + '"'
+            foreach ($jf in @($State.ledger, $State.archive)) {
+                if (-not $jf -or -not [IO.File]::Exists($jf)) { continue } # native-guard: polled monitor
+                $found = $null
+                foreach ($raw in (Read-PqTextShared $jf) -split '\r?\n') {
+                    if ($raw -and $raw.IndexOf($needle, [StringComparison]::Ordinal) -ge 0) {
+                        try { $row = ConvertFrom-Json -InputObject $raw -DateKind String; if ([string]$row.id -ceq $State.ticket) { $found = $row; break } } catch { }
+                    }
+                }
+                if ($null -ne $found) {
+                    $newStatus = [string](Get-PqValue $found 'status' '')
+                    if ($newStatus -and $newStatus -cne $State.status) {
+                        $old = if ($State.status) { $State.status } else { '?' }
+                        $lines.Add("* STAGE      $old -> $newStatus")
+                        $State.status = $newStatus
+                        $changed = $true
+                    }
+                    $relFile = [string](Get-PqValue $found 'file' '')
+                    if ($relFile) {
+                        $fullSpec = Join-Path $State.repo $relFile
+                        if ($fullSpec -cne $State.specPath) { $State.specPath = $fullSpec; $State.specStamp = '' }
+                    }
+                    break
+                }
+            }
+        }
+        if (-not $State.specPath -and $State.specsDir -and [IO.Directory]::Exists($State.specsDir)) { # native-guard: polled monitor
+            foreach ($fi in [IO.Directory]::EnumerateFiles($State.specsDir, "$($State.ticket)_*.md")) {
+                $State.specPath = $fi
+                break
+            }
+        }
+        if ($State.specPath -and [IO.File]::Exists($State.specPath)) { # native-guard: polled monitor
+            $sStamp = Get-PqStatStamp $State.specPath
+            if ($sStamp -cne $State.specStamp) {
+                $State.specStamp = $sStamp
+                $text = Read-PqTextShared $State.specPath
+                if ($text -match '(?m)^\*\*Complexity:\*\*\s*([^\s—–-]+)') {
+                    $g = $Matches[1].Trim()
+                    if ($g -and $State.grade -and $g -cne $State.grade) {
+                        $lines.Add("* GRADE      $($State.grade) -> $g")
+                        $changed = $true
+                    }
+                    $State.grade = $g
+                }
+                # Compact plan steps inside spec when no folder layout exists
+                $planMatches = [regex]::Matches($text, '(?m)^\s*-\s*\[(x|X| |~)\]\s+')
+                if ($planMatches.Count -gt 0 -and -not $State.planStamp) {
+                    $total = $planMatches.Count
+                    $done = @($planMatches | Where-Object { $_.Groups[1].Value -in @('x', 'X') }).Count
+                    if ($State.planDone -ge 0 -and $done -gt $State.planDone) {
+                        $lines.Add("* PLAN       $done/$total steps done")
+                        $changed = $true
+                    }
+                    $State.planDone = $done
+                    $State.planTotal = $total
+                }
+            }
+            $planDir = [IO.Path]::Combine([IO.Path]::GetDirectoryName($State.specPath), [IO.Path]::GetFileNameWithoutExtension($State.specPath))
+            if ([IO.Directory]::Exists($planDir)) { # native-guard: polled monitor
+                $phaseFiles = @([IO.Directory]::EnumerateFiles($planDir, 'PHASE_*.md') | Sort-Object)
+                if ($phaseFiles.Count -gt 0) {
+                    $pStamp = (@($phaseFiles | ForEach-Object { "$([IO.Path]::GetFileName($_))=$(Get-PqStatStamp $_)" }) -join '|')
+                    if ($pStamp -cne $State.planStamp) {
+                        $State.planStamp = $pStamp
+                        $tot = 0; $dn = 0; $curPhase = ''
+                        foreach ($pf in $phaseFiles) {
+                            $ptxt = Read-PqTextShared $pf
+                            $ms = [regex]::Matches($ptxt, '(?m)(?:^\s*-\s*\[(x|X| |~)\]\s+|^#{2,4}\s*\[?(x|X| |~)\]?\s*\d+\.\d+)')
+                            $pd = 0; $pt = $ms.Count
+                            foreach ($m in $ms) {
+                                if ($m.Groups[1].Value -in @('x', 'X') -or $m.Groups[2].Value -in @('x', 'X')) { $pd++ }
+                            }
+                            $tot += $pt; $dn += $pd
+                            if (-not $curPhase -and $pd -lt $pt) {
+                                $fn = [IO.Path]::GetFileNameWithoutExtension($pf)
+                                $curPhase = if ($fn -match '^PHASE_(\d+)') { "Phase $($Matches[1])" } else { $fn }
+                            }
+                        }
+                        if ($tot -gt 0) {
+                            if ($State.planDone -ge 0 -and $dn -gt $State.planDone) {
+                                $lbl = if ($curPhase) { "${curPhase}: " } else { '' }
+                                $lines.Add("* PLAN       ${lbl}$dn/$tot done")
+                                $changed = $true
+                            }
+                            $State.planDone = $dn
+                            $State.planTotal = $tot
+                            $State.planPhase = $curPhase
+                        }
+                    }
+                }
+            }
+        }
+    } catch { }
+    $planTag = if ($State.planTotal -gt 0) { "$($State.planDone)/$($State.planTotal)" } else { '' }
+    return @{ lines = [string[]]@($lines); status = [string]$State.status; planTag = $planTag; changed = $changed }
 }
 
 function Read-PqTail {

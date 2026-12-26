@@ -756,7 +756,7 @@ Public NotInheritable Class SkillCatalogService
             If String.IsNullOrWhiteSpace(root) OrElse Not Directory.Exists(root) Then Continue For
             Dim subdirs As String()
             Try
-                subdirs = Directory.GetDirectories(root)
+                subdirs = FileDoCli.ListChildDirectories(root)
             Catch
                 Continue For
             End Try
