@@ -11,6 +11,7 @@
 #   6. Console directive, prompt injection safety (slash untouched, non-slash appended), Get-PassResultSnapshot
 #   7. Backward compatibility: raw formatters unchanged and SZA_PQ_VERBOSE opt-out respected
 #   8. Refinement regressions: chatter stripping, agent Summary over result.json, Checks compaction, word wrapping, duplicate echo suppression
+#   9. Claude PowerShell tool calls: classified like Bash, read target extraction, description fallback, write guard
 #
 # Touches only a temporary scratch directory (removed unless -KeepScratch is passed).
 
@@ -241,6 +242,34 @@ Next: none
         Check (@(Format-PqLogLine -Line '- **Checks:** a:0' -Mode 'compact').Count -eq 0) 'compact log suppresses markdown Checks'
         Check (@(Format-PqLogLine -Line 'Next: release run' -Mode 'compact').Count -eq 0) 'compact log suppresses Next'
         Check (@(Format-PqLogLine -Line 'Summary: done' -Mode 'raw').Count -eq 1) 'raw log preserves Summary'
+    }
+
+    Case '9. Claude PowerShell tool calls are named like Bash ones, never a bare tool name' {
+        $st = New-PqPassFollower -RepoPath $demoRepo -TicketId 'DEMO-0001' -Kind claude -Mode compact
+        $ps = { param($cmd, $desc)
+            $in = @{ command = $cmd }
+            if ($desc) { $in.description = $desc }
+            $rec = @{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'PowerShell'; input = $in }) } } | ConvertTo-Json -Compress -Depth 8
+            @(ConvertTo-PqCompactRecords -Kind 'claude' -Line $rec -State $st)
+        }
+        $l = @(& $ps 'Get-Content -Raw "temp/DEMO-0001/pass-1/preamble.txt"; "=====SPEC"; Get-Content -Raw PLAN/DEMO-0001_x.md' '')
+        Check ($l[0] -ceq '__READ__:temp/DEMO-0001/pass-1/preamble.txt') "read target keeps hyphens and stops at the first statement: $($l -join '|')"
+        $l = @(& $ps "Set-Location $demoRepo; Select-String -Path src/*.ps1 -Pattern 'a|b' | % { `$_.Line }" '')
+        Check ($l[0] -ceq '__READ__:src/*.ps1') "search names its -Path after the Set-Location prefix: $($l -join '|')"
+        Check ((Format-PqCompactCommand 'grep -rn foo src/lib' $demoRepo) -ceq '__READ__:src/lib') 'positional search names the path, not the pattern'
+        Check ((Format-PqCompactCommand "Select-String src/*.ps1 -Pattern '^func (a|b)\(' | % Line" $demoRepo) -ceq '__READ__:src/*.ps1') 'a pipe inside a quoted pattern does not end the statement'
+        $rt = @{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'mcp__filedo__replace_text'; input = @{ paths = @((Join-Path $demoRepo 'src\main.ps1')); pairs = @(@{ old = 'a'; new = 'b' }) } }) } } | ConvertTo-Json -Compress -Depth 8
+        Check ((@(ConvertTo-PqCompactRecords -Kind 'claude' -Line $rt -State $st) -join '|') -ceq '  edit  src/main.ps1') 'filedo replace_text names the file from paths'
+        $l = @(& $ps '(Get-Content src/a.ps1)[10..40] -join "`n"' '')
+        Check ($l[0] -clike '. cmd (Get-Content src/a.ps1)*') "unclassified call shows its command: $($l -join '|')"
+        $l = @(& $ps 'git log -3' 'Show the last commits')
+        Check ($l[0] -ceq '. cmd Show the last commits') "unclassified call prefers its description: $($l -join '|')"
+        $l = @(& $ps "Get-Content src/a.ps1 | Set-Content src/b.ps1" '')
+        Check ($l[0] -clike '. cmd Get-Content src/a.ps1*') "a call that also writes is not folded as a read: $($l -join '|')"
+        $l = @(& $ps "pwsh -NoProfile -WorkingDirectory `"$demoRepo`" -File tools/check-rules.ps1" '')
+        Check ($l[0] -ceq 'ok Check tools/check-rules.ps1') "pwsh -WorkingDirectory wrapper stripped: $($l -join '|')"
+        Check (@($l | Where-Object { $_ -ceq '. PowerShell' }).Count -eq 0) 'no bare tool name'
+        Check ((@(Format-PqLogLine -Line '. PowerShell pwsh -NoProfile -File tools/check-rules.ps1' -Mode 'compact') -join '|') -ceq 'ok Check tools/check-rules.ps1') 'log follower classifies PowerShell lines'
     }
 }
 finally {

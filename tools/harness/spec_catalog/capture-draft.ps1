@@ -366,8 +366,13 @@ if ($Slug -cnotmatch '^[a-z0-9][a-z0-9_-]*$' -or $Slug -match '^spec_') {
 $Complexity = Normalize-CaptureComplexity $Complexity
 if ($hasText -eq [bool] $TextFile) { Stop-BadInvocation 'give exactly one of -Text and -TextFile' }
 if ($TextFile) {
-    if (-not (Test-SzaFileDoPath -Path $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
-    $Text = Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $TextFile) -PreserveEol
+    $draftCtx = Get-Variable -Name SzaDraftContext -ValueOnly -ErrorAction Ignore
+    if ($null -ne $draftCtx -and $draftCtx.TextPath -ceq $TextFile -and $null -ne $draftCtx.Text) {
+        $Text = [string]$draftCtx.Text
+    } else {
+        if (-not (Test-SzaFileDoPath -Path $TextFile -PathType Leaf)) { Stop-BadInvocation "text file '$TextFile' does not exist" }
+        $Text = Get-SzaFileDoText -Path (Resolve-SzaFileDoRealPath -Path $TextFile) -PreserveEol
+    }
 }
 if ([string]::IsNullOrWhiteSpace($Text)) { Stop-BadInvocation 'the text is empty - a ticket with no words has nothing to be worked from' }
 $attachmentPaths = @()
@@ -399,8 +404,6 @@ $template = Get-SzaFileDoText -Path $templatePath -PreserveEol
 if (-not $template.Contains('{{TEXT}}')) {
     Stop-BadInvocation "the ticket template $templatePath has no {{TEXT}} token, so the owner's words would be lost"
 }
-$selfProc = @(Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1)
-$pwshExe = if ($selfProc.Count -gt 0 -and $selfProc[0].Path) { $selfProc[0].Path } else { (Get-Process -Id $PID).Path }
 
 if ($DedupQuery) {
     $raw = (& (Join-Path $PSScriptRoot 'search.ps1') -Query $DedupQuery -IncludeArchived -Format json | Out-String).Trim()
@@ -436,7 +439,8 @@ if ($AwaitApproval) {
     $insertHash['Status'] = 'BlockQuestions'
     $insertHash['StatusNote'] = $approvalNote
 }
-$out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
+# insert.ps1 loads the whole catalog library but keeps the profile this script has read (CANONR-1207).
+$out = & { Set-StrictMode -Off; $SzaSpecCatalogReuse = New-SzaReuseToken; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
 if ($LASTEXITCODE -ne 0) {
     Write-Host ($out | Out-String).TrimEnd() -ForegroundColor Red
     Write-Host 'capture-draft: the catalog refused the insert; nothing was created.' -ForegroundColor Red

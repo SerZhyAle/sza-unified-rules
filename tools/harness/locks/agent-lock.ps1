@@ -84,15 +84,19 @@ if ($MyInvocation.InvocationName -ne '.') {
 # S2109: the domain table. A resource name is now a pair - type plus domain - and every accepted
 # name, its canonical rank and the "bare name means every domain of that type" rule live there.
 . "$PSScriptRoot\agent-lock-domains.ps1"
+# The timings table ($Script:AgentLockTimings) and the session id normalisation (CANONR-1207).
+. "$PSScriptRoot\agent-lock-base.ps1"
 # S2372: the descriptive layer. Identity (agent-identity.ps1, through the store) and the chat
 # store load here so every caller of the lock library can post and read without a second import;
-# the store reads its windows from $Script:AgentLockTimings below, which is why it comes after
+# the store reads its windows from $Script:AgentLockTimings, which is why it comes after
 # the domains and never stands alone.
 . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
+# Get-AgentSessionId, Get-AgentSessionTranscriptLastWrite and Get-AgentTicketLiveness (CANONR-1207).
+. "$PSScriptRoot\agent-liveness.ps1"
 # CANONR-0516: the order between an edit lock and the build that compiles it - the acquire gate,
 # the bounded drain a starting build runs, and the report a failed build prints.
 . "$PSScriptRoot\agent-lock-build-order.ps1"
-. (Get-SzaHarnessScript 'lib/filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) { . (Get-SzaHarnessScript 'lib/filedo-cli.ps1') }
 
 function Resolve-AgentLockRepoRoot {
     # Prefer git's common-dir parent so every linked worktree shares ONE temp/BUILD.LOCK and
@@ -120,13 +124,6 @@ $Script:AgentLockRepoRoot = (Get-SzaProjectRoot)
 # file rather than on every status read - a poll loop would otherwise bury its own output.
 $Script:AgentLockLegacyNoticed = [System.Collections.Generic.HashSet[string]]::new()
 
-# Codex exposes the same stable turn identity under a different environment name. Normalise it
-# once for existing lock and spec scripts, whose child processes inherit this environment.
-if ([string]::IsNullOrWhiteSpace($env:CLAUDE_CODE_SESSION_ID) -and
-    -not [string]::IsNullOrWhiteSpace($env:CODEX_SESSION_ID)) {
-    $env:CLAUDE_CODE_SESSION_ID = $env:CODEX_SESSION_ID
-}
-
 function Get-AgentLockPath {
     <#
     .SYNOPSIS
@@ -145,125 +142,6 @@ function Get-AgentLockPath {
         New-SzaFileDoDirectory -Path $tempDir -Permanent
     }
     return Join-Path $tempDir "$($Name.ToUpper()).LOCK"
-}
-
-# Per-resource timings (S1432). Build keeps the pre-existing ceilings: a real build legitimately
-# runs 10-25+ minutes, and a session waiting on one writes nothing to its transcript meanwhile.
-# Code is deliberately shorter - an edit is a short burst of writes, not a long-running process,
-# so a code ticket that has sat for 20 minutes is far more likely abandoned than working.
-#
-# S2098: TicketCeilingMinutes is declared for Build and Code below but read by NO queue consumer -
-# only ticket-lease.ps1 and device-lease.ps1 apply the field. Queue eviction
-# (Remove-StaleAgentLockTickets) judges the OWNER, never the ticket's age. That is deliberate, not
-# an oversight: a legitimate wait behind one long build, or behind several queued builds, outlasts
-# both numbers, so applying them would evict a session waiting exactly as the contract demands.
-# The remedy for a ticket whose owner is alive but whose intent was dropped is therefore explicit,
-# not a timer - scripts/utils/withdraw-lock-ticket.ps1. Do not wire these two values into the
-# queue sweep without redoing that reasoning; an unannounced non-application reads as a working
-# safety net, which is how the 2026-08-27 stall went unlooked-for.
-#
-# S2109: each concrete domain carries its own record, inheriting the values of its bare type
-# unchanged - strategic section 5.1 pillar A makes ownership, eviction and head-of-queue
-# reservation properties of the mechanism, not of the domain, and every one of those rules is
-# read out of this table alone. A domain with different numbers would be a second policy.
-#
-# S2582: StallMinutes is the age at which a HELD lock with a queue behind it becomes worth a
-# warning, and it is a separate number from LockStaleMinutes because the two answer different
-# questions. For a code domain they coincide at 10 - one below its SessionStaleMinutes of 15, so
-# the warning arrives before the lock is even reclaimable, which is S2413's whole point and stays
-# bit-identical here. For a build domain LockStaleMinutes is an hour of wall clock, the outer
-# bound on a legitimately long build, and warning at that age arrives after the damage: measured
-# 2026-09-05, thirteen sessions had queued behind one hung holder by minute 51. The 25 is the
-# threshold the external reaper already runs on, raised there from 12 because engine startup plus
-# a cold configuration phase routinely exceeds 12 and the signal must not fire on those.
-# Lease-shaped records keep 0 alongside their LockStaleMinutes: no lock file, no queue, nothing
-# to stall.
-#
-# CANONR-0516: EditDrainSeconds (Build only) bounds how long a starting build waits for another
-# session's edit over what it compiles (Wait-AgentBuildEditDrain). 120 s sits above the measured
-# 95 s median edit hold; <prefix>_BUILD_EDIT_DRAIN_SECONDS overrides it, 0 = warn only.
-$Script:AgentLockTimings = @{
-    Build = [pscustomobject]@{
-        LockStaleMinutes    = 60
-        TicketCeilingMinutes = 60
-        ReservationMinutes   = 5
-        SessionStaleMinutes  = 45
-        StallMinutes         = 25
-        EditDrainSeconds     = 120
-    }
-    'Build.Phone' = [pscustomobject]@{
-        LockStaleMinutes    = 60
-        TicketCeilingMinutes = 60
-        ReservationMinutes   = 5
-        SessionStaleMinutes  = 45
-        StallMinutes         = 25
-        EditDrainSeconds     = 120
-    }
-    'Build.Wear' = [pscustomobject]@{
-        LockStaleMinutes    = 60
-        TicketCeilingMinutes = 60
-        ReservationMinutes   = 5
-        SessionStaleMinutes  = 45
-        StallMinutes         = 25
-        EditDrainSeconds     = 120
-    }
-    Code  = [pscustomobject]@{
-        LockStaleMinutes    = 10
-        TicketCeilingMinutes = 20
-        ReservationMinutes   = 1
-        SessionStaleMinutes  = 15
-        StallMinutes         = 10
-    }
-    'Code.Phone' = [pscustomobject]@{
-        LockStaleMinutes    = 10
-        TicketCeilingMinutes = 20
-        ReservationMinutes   = 1
-        SessionStaleMinutes  = 15
-        StallMinutes         = 10
-    }
-    'Code.Wear' = [pscustomobject]@{
-        LockStaleMinutes    = 10
-        TicketCeilingMinutes = 20
-        ReservationMinutes   = 1
-        SessionStaleMinutes  = 15
-        StallMinutes         = 10
-    }
-    'Code.Scripts' = [pscustomobject]@{
-        LockStaleMinutes    = 10
-        TicketCeilingMinutes = 20
-        ReservationMinutes   = 1
-        SessionStaleMinutes  = 15
-        StallMinutes         = 10
-    }
-    # S1437: a spec-ticket lease has no lock file and no queue, so LockStaleMinutes and
-    # ReservationMinutes do not apply and stay 0. SessionStaleMinutes matches the round-state
-    # window rather than Code's, because a lease spans a whole ticket - research, spec, edits,
-    # a release-scale build - and a session waiting on one writes nothing for tens of minutes.
-    # Expiring it on Code's 15 would hand a working session's ticket to a sibling mid-edit.
-    SpecTicket = [pscustomobject]@{
-        LockStaleMinutes    = 0
-        TicketCeilingMinutes = 480
-        ReservationMinutes   = 0
-        SessionStaleMinutes  = 45
-        StallMinutes         = 0
-    }
-    # S1926: a device lease has the same shape as a spec-ticket lease - no lock file, no queue -
-    # so LockStaleMinutes and ReservationMinutes stay 0 for the same reason.
-    #
-    # SessionStaleMinutes matches SpecTicket rather than Code: a session driving a device scenario
-    # spends long stretches building and installing an APK without writing anything, and Code's
-    # 15-minute window would evict it mid-install and hand its device to a sibling.
-    #
-    # TicketCeilingMinutes is far shorter than SpecTicket's 480 because the resource is held for a
-    # scenario, not for a ticket's whole life - research, spec writing and gates need no device, so
-    # a lease still standing after two hours is an abandoned one, not a slow one.
-    Device = [pscustomobject]@{
-        LockStaleMinutes    = 0
-        TicketCeilingMinutes = 120
-        ReservationMinutes   = 0
-        SessionStaleMinutes  = 45
-        StallMinutes         = 0
-    }
 }
 
 function Get-AgentLockTimings {
@@ -338,24 +216,6 @@ function Get-AgentLockQueueDir {
     return $queueDir
 }
 
-function Get-AgentSessionId {
-    <#
-    .SYNOPSIS
-        Identity of the calling agent session, never empty.
-    .DESCRIPTION
-        No session id in the environment - a plain shell, a cron run, a nested tool - falls back
-        to a process-scoped identity so the caller is still distinguishable. Liveness for such an
-        identity degrades to its wall-clock ceiling, which is why this returns the fallback rather
-        than $null: a caller that must name someone is better served by "pid-1234" than by blank.
-
-        Added by S1596 as the shared accessor for an idiom that had been inlined four times.
-        Existing call sites are left as they are - converting them is a separate change.
-    #>
-    # S2372: the chain itself lives in agent-identity.ps1 (FMS_AGENT_ID, then the session id, then
-    # pid-<PID>), so the lock, the lease, the queue and the chat name one agent the same way.
-    return Get-AgentIdentityId
-}
-
 function Get-AgentSessionTranscriptPath {
     <#
     .SYNOPSIS
@@ -379,49 +239,6 @@ function Get-AgentSessionTranscriptPath {
         }
     } catch { }
     return $null
-}
-
-function Get-AgentSessionTranscriptLastWrite {
-    <#
-    .SYNOPSIS
-        Newest write time of a session's transcript, counting its subagents' transcripts too.
-        $null when neither exists.
-    .DESCRIPTION
-        S2408 decision 7. A session that hands its work to a subagent writes nothing to
-        <session>.jsonl for the whole run, while <session>/subagents/*.jsonl is written
-        continuously - measured 2026-09-03, a six-minute gap between the two on a session that was
-        editing the whole time, and on 2026-09-02 an eleven-minute one that lost its Code.Scripts
-        lock to the ten-minute staleness window while its owner was mid-edit.
-
-        Both the lock library's liveness and the lease's quiet-time reading call THIS function, so
-        the two cannot judge different sets of files and disagree about one agent (S1621).
-
-        Only the one session's own directory is enumerated, never the whole projects tree: this is
-        called from the queue poll, which must read small (S1432 strategic 3.2). Measured warm at
-        1.7 ms against a live session directory.
-    #>
-    param([string]$TranscriptPath)
-
-    if ([string]::IsNullOrWhiteSpace($TranscriptPath)) { return $null }
-    $marks = @()
-    if (Test-SzaFileDoPath -Path $TranscriptPath) {
-        try { $marks += (Get-SzaFileDoLastWriteTimeUtc $TranscriptPath).ToLocalTime() } catch { }
-    }
-    $dir = Split-Path -Parent $TranscriptPath
-    $base = [System.IO.Path]::GetFileNameWithoutExtension($TranscriptPath)
-    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not [string]::IsNullOrWhiteSpace($base)) {
-        $subagentDir = [System.IO.Path]::Combine([System.IO.Path]::Combine($dir, $base), 'subagents')
-        if (Test-SzaFileDoPath -Path $subagentDir) {
-            try {
-                $newest = Get-SzaFileDoChildFiles -Path $subagentDir -Filter '*.jsonl' -Recurse |
-                    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($newest) { $marks += $newest.LastWriteTime }
-            }
-            catch { }
-        }
-    }
-    if ($marks.Count -eq 0) { return $null }
-    return ($marks | Sort-Object -Descending | Select-Object -First 1)
 }
 
 function New-AgentLockTicket {
@@ -510,99 +327,6 @@ function New-AgentLockTicket {
     }
 
     throw "agent-lock: could not claim a $Name queue sequence number after 50 attempts"
-}
-
-function Get-AgentTicketLiveness {
-    <#
-    .SYNOPSIS
-        Verdict on a ticket's owner: self | foreign-live | foreign-stale | undetermined.
-    .DESCRIPTION
-        Same vocabulary as scripts/spec_catalog/spec-next-session.ps1, and for the same reason:
-        the owner is a session, not a process, so the closest thing to a heartbeat is the write
-        time of that session's transcript. Falls back to the ticket's own enqueue time when the
-        transcript is unreachable (different machine, pruned history).
-
-        'undetermined' means WE have no session id, so "mine" and "theirs" are indistinguishable -
-        it must never be treated as grounds for eviction.
-
-        S1448 - liveness signal precedence, strongest first, with S2408 adding the first entry:
-          0. the owner's own process, when the id names one (host- or pid-). One-directional:
-             it may only answer 'foreign-live', never 'foreign-stale';
-          1. the newer of the ticket's own lastSeenAt heartbeat, written by the polling waiter
-             that owns it, and the owning session's transcript write time, counting the
-             subagent subtree - either one alone may keep the owner live;
-          2. the owner's newest chat line, when neither of those is readable;
-          3. the ticket's enqueuedAt, when none of the above is readable.
-        The heartbeat leads the clock-based signals because a session that waits by the contract -
-        background waiter plus lock-free work - produces no transcript writes, and was therefore
-        being evicted for obeying the rules. The process check leads all of them because it is the
-        only signal that observes the owner rather than a trace it left.
-    #>
-    param(
-        [Parameter(Mandatory)]$Ticket,
-        # Mandatory on purpose: the threshold belongs to the resource, and every caller reads it
-        # from $Script:AgentLockTimings - a default here would be a second source of truth.
-        [Parameter(Mandatory)][int]$StaleMinutes
-    )
-
-    $owner = if ($Ticket) { [string]$Ticket.sessionId } else { $null }
-    if ([string]::IsNullOrWhiteSpace($owner)) { return 'foreign-stale' }
-
-    # S2371: the caller identity goes through the same accessor the writers use, so a
-    # pid-fallback caller recognises its own lock and tickets as 'self'. The raw env read
-    # collapsed every unnamed caller to 'undetermined' before the self comparison, which both
-    # hid a caller's own hold from it (judged stale by wall clock while alive) and let dead
-    # pid-owned tickets survive every liveness sweep.
-    $sessionId = Get-AgentSessionId
-    if ([string]::IsNullOrWhiteSpace($sessionId)) { return 'undetermined' }
-    if ($owner -eq $sessionId) { return 'self' }
-
-    # S2408 ADR-3: the owner's own process, when the id names one, is the strongest signal and the
-    # only one-directional one - it can turn this verdict LIVE but never stale, so it adds no
-    # eviction that did not exist before. A host- id carries the start ticks; a pid- id carries
-    # nothing, so the record's own write time bounds it against a recycled pid.
-    $writtenAt = [datetime]::MinValue
-    if ($Ticket.PSObject.Properties.Name -contains 'enqueuedAt' -and $Ticket.enqueuedAt) {
-        $writtenAt = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Ticket.enqueuedAt).LocalDateTime
-    }
-    if (Test-AgentIdentityProcessAlive -Id $owner -NotStartedAfter $writtenAt) { return 'foreign-live' }
-
-    $lastSeen = $null
-    if ($Ticket.PSObject.Properties.Name -contains 'lastSeenAt' -and $Ticket.lastSeenAt) {
-        $lastSeen = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Ticket.lastSeenAt).LocalDateTime
-    }
-    $transcript = [string]$Ticket.transcriptPath
-    # S2408: the subagent subtree counts as the session writing. See
-    # Get-AgentSessionTranscriptLastWrite.
-    # The NEWER of heartbeat and transcript wins, never the heartbeat alone. A lease writes
-    # lastSeenAt at claim and refreshes it only when its owner runs a lease verb again, so a
-    # heartbeat-first reading made every lease look dead 45 minutes after its last touch while
-    # the transcript was seconds old. Measured 2026-09-26: a sibling runner's sweep dropped a
-    # headless /spec-all's lease on S3741 with its transcript written 49 s earlier, and a second
-    # child then worked the same ticket in parallel. Clean already took the newest mark
-    # (Get-LeaseQuietMinutes), so Claim/Status/Release and Clean disagreed about one lease.
-    if (-not [string]::IsNullOrWhiteSpace($transcript)) {
-        $transcriptSeen = Get-AgentSessionTranscriptLastWrite -TranscriptPath $transcript
-        if ($null -ne $transcriptSeen -and ($null -eq $lastSeen -or $transcriptSeen -gt $lastSeen)) {
-            $lastSeen = $transcriptSeen
-        }
-    }
-    # S2372 ADR-7: the owner's newest chat message is the fourth signal - after the heartbeat and
-    # the transcript, before the enqueue time - so a runtime with no transcript is judged by what
-    # it said rather than by the clock alone. It can only extend a life, never shorten one.
-    if ($null -eq $lastSeen) {
-        $chatSeen = $null
-        try { $chatSeen = Get-AgentChatLastSeen -AgentId $owner } catch { $chatSeen = $null }
-        if ($null -ne $chatSeen) { $lastSeen = $chatSeen.ToLocalTime() }
-    }
-    if ($null -eq $lastSeen -and $Ticket.enqueuedAt) {
-        $lastSeen = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Ticket.enqueuedAt).LocalDateTime
-    }
-    if ($null -eq $lastSeen) { return 'foreign-stale' }
-
-    $ageMinutes = ((Get-Date) - $lastSeen).TotalMinutes
-    if ($ageMinutes -le $StaleMinutes) { return 'foreign-live' }
-    return 'foreign-stale'
 }
 
 function Get-AgentProcessStartInfo {

@@ -209,8 +209,7 @@ $ErrorActionPreference = 'Stop'
 $pq = if ($env:SZA_PQ_SCRIPT) { $env:SZA_PQ_SCRIPT } else { Join-Path $PSScriptRoot 'pq.ps1' }
 $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
-$selfProc = Get-SzaFileDoProcesses -ProcessId $PID | Select-Object -First 1
-$pwshExe = if ($selfProc -and $selfProc.Path) { [string]$selfProc.Path } else { (Get-Process -Id $PID).Path }
+$pwshExe = [Environment]::ProcessPath
 
 # TASK-FLOW 0.78 section 54 item A: the `**Verify:**` line of rule 62, under the Complexity line of a captured spec.
 function Add-DraftVerifyLine([string] $SpecPath, [string] $Level) {
@@ -242,9 +241,7 @@ function Add-DraftStageLine([string] $SpecPath) {
     $at = if ($head) { $head.Index + $head.Length } else { $header.TrimEnd().Length }
     Set-SzaFileDoText -Path $SpecPath -Content $text.Insert($at, "$eol**Stage:** release-prep") -Replace
 }
-. (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
-. (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1')
-. (Join-Path $PSScriptRoot 'lib/campaign-tracking.ps1')
+# queue-file.ps1, ledger-watch.ps1, and campaign-tracking.ps1 load lazily where used (CANONR-1219).
 . (Join-Path $harness 'spec_catalog/attachment-capture.ps1')
 . (Join-Path $harness 'spec_catalog/_quiz-questions.ps1')
 . (Join-Path $harness 'lib/command-timing.ps1')
@@ -393,6 +390,9 @@ function Invoke-OwnCapture([string[]] $CaptureArgs) {
 
 function Get-DraftQueueHeldKeys($Registry) {
     try {
+        if (-not (Test-SzaFunction Read-PqQueueFile) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) {
+            . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
+        }
         $path = Get-PqPath -Kind queue -Override ([string](Get-Prop (Get-Prop $Registry 'paths') 'portfolioQueue' ''))
         if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return @() }
         return @(@((Read-PqQueueFile -Path $path).held) | Where-Object { [string]$_.kind -ceq 'head' } | ForEach-Object { [string]$_.repo })
@@ -409,6 +409,9 @@ function Get-DraftVerdict($Record, [string[]] $HeldKeys) {
 }
 
 function Resolve-DraftParent([string] $Pair, $Repos) {
+    if (-not (Test-SzaFunction Get-PqLedgerSnapshot) -or $null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) {
+        . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1')
+    }
     # -Parent <key>:<id> -> @{ pair; file }: the parent's spec file, found through its project's own ledger.
     $m = [regex]::Match($Pair, '^(?<k>[A-Za-z][A-Za-z0-9-]*):(?<i>[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)$')
     if (-not $m.Success) { Stop-Draft 2 "invalid -Parent '$Pair' - expected <key>:<id> of an existing ticket" }
@@ -499,6 +502,7 @@ else {
     catch { $registry = $null; $repos = @() }
 }
 if ($Tracking -or $TrackingTicket) {
+    if (-not (Test-SzaFunction Read-CampaignTable)) { . (Join-Path $PSScriptRoot 'lib/campaign-tracking.ps1') }
     $canon = @($repos | Where-Object { (Get-Prop $_ 'role') -ceq 'canon-home' })
     if ($canon.Count -ne 1) { Stop-Draft 2 'tracking requires exactly one registered canon-home repository' }
     $canon = $canon[0]
@@ -636,6 +640,7 @@ if ($isBatch) {
             Stop-Draft 2 "batch item [$bi]: $tRoot has no .sza-profile.json (batch mode requires task-flow ledger)"
         }
         $tProf = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $pFile) -DateKind String
+        if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
         $tJournalRel = [string](Get-Prop (Get-Prop $tProf 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
         $tJournalPath = Join-Path $tRoot $tJournalRel
         $tJournalExists = if ($journalMap.ContainsKey($tJournalPath)) { $journalMap[$tJournalPath] } else { $e = Test-SzaFileDoPath -Path $tJournalPath -PathType Leaf; $journalMap[$tJournalPath] = $e; $e }
@@ -1048,6 +1053,7 @@ if ($Attach) {
     catch { Stop-Draft 2 $_.Exception.Message }
 }
 if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) {
+    if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
     # ---- 2b. no task flow at all: one plain ticket file, numbered the way the project already numbers ----
     # Refusing here sent the owner to a setup they had not asked for. The ticket is captured, but only as a file; no
     # profile, ledger or queue row is written, because a second numbering scheme inside a project that has its own
@@ -1175,13 +1181,22 @@ if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) {
     exit 0
 }
 $profile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String
-$journalRel = [string](Get-Prop (Get-Prop $profile 'paths') 'journal' $script:PqRepoDefaults.paths.journal)
+$tPathsObj = Get-Prop $profile 'paths'
+$journalRel = [string](Get-Prop $tPathsObj 'journal' '')
+if (-not $journalRel) {
+    if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
+    $journalRel = [string]$script:PqRepoDefaults.paths.journal
+}
 if (-not (Test-SzaFileDoPath -Path (Join-Path $root $journalRel) -PathType Leaf)) {
     Stop-Draft 2 "$root has no ticket ledger at $journalRel - run the task-flow-init skill there first"
 }
 $grammar = Get-Prop $profile 'grammar'
 $idPattern = [string](Get-Prop $grammar 'ticketIdPattern' '^S\d{4}$')
-$specTemplate = [string](Get-Prop $grammar 'specFileTemplate' $script:PqRepoDefaults.grammar.specFileTemplate)
+$specTemplate = [string](Get-Prop $grammar 'specFileTemplate' '')
+if (-not $specTemplate) {
+    if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
+    $specTemplate = [string]$script:PqRepoDefaults.grammar.specFileTemplate
+}
 
 # ---- 3. the capture script ----
 $own = Join-Path $root (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
@@ -1235,6 +1250,8 @@ try {
         $captureCode = $ownRun.code
     }
     else {
+        # Share the already-resolved/read text file with in-process capture-draft.ps1 (CANONR-1219).
+        $SzaDraftContext = @{ TextPath = $textFull; Text = $ownerText }
         $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $captureScript @captureHash *>&1 }
         $captureCode = $LASTEXITCODE
     }
@@ -1264,7 +1281,8 @@ for ($i = $lines.Count - 1; $i -ge 0; $i--) {
 }
 if (-not $id) { Stop-Draft 1 "the capture exited 0 but printed no ticket id matching $idPattern" }
 $fileRel = $specTemplate -f $id, $Slug
-$fileShown = if (Test-SzaFileDoPath -Path (Join-Path $root $fileRel) -PathType Leaf) { $fileRel } else { '?' }
+$confirmedByCapture = (-not $ownScript) -and (@($lines | Where-Object { $_.Trim() -ceq "capture-draft: $fileRel" }).Count -gt 0)
+$fileShown = if ($confirmedByCapture -or (Test-SzaFileDoPath -Path (Join-Path $root $fileRel) -PathType Leaf)) { $fileRel } else { '?' }
 Add-DraftVerifyLine (Join-Path $root $fileRel) $Verify
 if ($ReleasePrep) {
     try { Add-DraftStageLine (Join-Path $root $fileRel) }
@@ -1307,6 +1325,9 @@ if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT) -and -not (Add-DraftDeferredSy
     }
     else {
         try {
+            if (-not (Test-SzaFunction Sync-PqRegisteredQueues) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) {
+                . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
+            }
             $qpSync = Get-PqQueuePath $registry
             if (Test-SzaFileDoPath -Path $qpSync -PathType Leaf -DotNet) {
                 $syncRes = Sync-PqRegisteredQueues -Path $qpSync -Registry $registry -Key ([string]$rec.key) -Fast

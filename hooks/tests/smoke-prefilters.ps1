@@ -528,6 +528,46 @@ Assert-Case 'plain build.ps1'                 $guiPat (Json 'pwsh -NoProfile -Fi
 Assert-Case 'plain check-rules.ps1'           $guiPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
 Assert-Case 'plain rg search'                 $guiPat (Json 'rg -n exit tools/check-rules.ps') 'nomatch'
 
+# ------------------------------------------------------- the domain-scope guard: env-var pre-filter
+
+$domGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Edit|Write' })
+$domCmd = @($domGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*guard-domain-scope.ps1*' } | Select-Object -First 1 -ExpandProperty command)
+if (-not $domCmd) { Cannot-Verify 'no Edit|Write PreToolUse registration invokes guard-domain-scope.ps1' }
+if ($domCmd -notmatch 'test\s+-n\s+"\$SZA_PASS_ALLOWED_DOMAINS"') {
+    Cannot-Verify 'guard-domain-scope registration does not pre-filter on test -n "$SZA_PASS_ALLOWED_DOMAINS"'
+}
+$domStub = [regex]::Replace($domCmd, 'pwsh\s+[^;]+guard-domain-scope\.ps1"?', 'echo STARTED')
+if ($domStub -eq $domCmd) { Cannot-Verify 'could not stub pwsh in the guard-domain-scope registration' }
+$domFailStub = [regex]::Replace($domCmd, 'pwsh\s+[^;]+guard-domain-scope\.ps1"?', '{ echo STARTED; exit 2; }')
+Write-Host '--- guard-domain-scope pre-filter (env var unset/empty skips pwsh; set invokes and propagates exit) ---'
+$domScript = @(
+    "unset SZA_PASS_ALLOWED_DOMAINS; out=`$($domStub); rc=`$?; echo `"unset:`$rc:`$out`""
+    "SZA_PASS_ALLOWED_DOMAINS=''; export SZA_PASS_ALLOWED_DOMAINS; out=`$($domStub); rc=`$?; echo `"empty:`$rc:`$out`""
+    "SZA_PASS_ALLOWED_DOMAINS='Code.Harness'; export SZA_PASS_ALLOWED_DOMAINS; out=`$($domStub); rc=`$?; echo `"set:`$rc:`$out`""
+    "SZA_PASS_ALLOWED_DOMAINS='Code.Harness'; export SZA_PASS_ALLOWED_DOMAINS; out=`$($domFailStub); rc=`$?; echo `"deny:`$rc:`$out`""
+) -join "`n"
+$domTmp = [System.IO.Path]::GetTempFileName() + '.sh'
+try {
+    Write-PrefilterUtf8 $domTmp ($domScript + "`n")
+    $domOut = @(& $bash $domTmp 2>&1)
+    $domMap = @{}
+    foreach ($ln in $domOut) {
+        if ([string]$ln -match '^(unset|empty|set|deny):(\d+):(.*)$') { $domMap[$Matches[1]] = "$($Matches[2]):$($Matches[3])" }
+    }
+    foreach ($exp in @(
+        @('unset', '0:'),
+        @('empty', '0:'),
+        @('set', '0:STARTED'),
+        @('deny', '2:STARTED')
+    )) {
+        $script:cases++
+        $actual = if ($domMap.ContainsKey($exp[0])) { $domMap[$exp[0]] } else { 'missing' }
+        if ($actual -eq $exp[1]) { Write-Host ("PASS  {0,-52} {1}" -f "domain-scope: $($exp[0])", $actual) }
+        else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f "domain-scope: $($exp[0])", $exp[1], $actual); $script:failures++ }
+    }
+}
+finally { Remove-PrefilterPath $domTmp }
+
 Invoke-PendingCases
 Write-Host ''
 if ($failures -gt 0) {

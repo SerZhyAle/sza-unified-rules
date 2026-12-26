@@ -31,8 +31,9 @@ function Get-PlanProp {
 
 function Set-PlanProp {
     param([Parameter(Mandatory)] $Record, [Parameter(Mandatory)][string] $Name, $Value)
-    if ($null -ne $Record.PSObject.Properties[$Name]) { $Record.$Name = $Value }
-    else { $Record | Add-Member -NotePropertyName $Name -NotePropertyValue $Value }
+    $prop = $Record.PSObject.Properties[$Name]
+    if ($null -ne $prop) { $prop.Value = $Value }
+    else { $Record.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new($Name, $Value)) }
 }
 
 function Remove-PlanProp {
@@ -120,27 +121,54 @@ function Get-ReadyLinesFromRecords {
         [hashtable] $PreviousStatus = @{}
     )
     $lines = New-Object System.Collections.Generic.List[object]
-    $rows = @($Records | Where-Object { Test-HasPackage $_ } |
-            Sort-Object -Property @{ Expression = { [int](Get-PlanProp $_ 'packageOrder') } }, @{ Expression = { [string]$_.id } })
+    # CANONR-1207: a long ledger carries over a thousand finished rows and this runs inside every status write, so the
+    # filter and the sort are plain loops. Unique orders sort by the number alone; a repeated one needs the id too.
+    $found = New-Object System.Collections.Generic.List[object]
+    $byOrder = [System.Collections.Generic.SortedDictionary[int, object]]::new()
+    foreach ($r in $Records) {
+        if ($null -eq $r) { continue }
+        $props = $r.PSObject.Properties
+        $prop = $props['package']
+        if ($null -eq $prop -or [string]::IsNullOrEmpty([string]$prop.Value)) { continue }
+        $prop = $props['packageOrder']
+        $order = if ($null -eq $prop) { 0 } else { [int]$prop.Value }
+        $found.Add($r)
+        $byOrder[$order] = $r
+    }
+    if ($byOrder.Count -eq $found.Count) {
+        $rows = @($byOrder.Values)
+    } else {
+        $rows = @($found | Sort-Object -Property @{ Expression = { [int](Get-PlanProp $_ 'packageOrder') } }, @{ Expression = { [string]$_.id } })
+    }
+    $sections = [hashtable]::new([StringComparer]::Ordinal)
     $section = $null
     foreach ($r in $rows) {
-        $package = Format-ReleaseQueueSection -Release ([string] $r.package)
+        $package = $sections[[string] $r.package]
+        if ($null -eq $package) {
+            $package = Format-ReleaseQueueSection -Release ([string] $r.package)
+            $sections[[string] $r.package] = $package
+        }
         if ($package -cne $section) {
             $lines.Add([pscustomobject]@{ Kind = 'verbatim'; Text = $package })
             $section = $package
         }
-        $changed = [string](Get-PlanProp $r 'packageChanged')
+        $props = $r.PSObject.Properties
+        $prop = $props['packageChanged']
+        $changed = if ($null -eq $prop) { '' } else { [string]$prop.Value }
         if (-not $changed) { $changed = [string]$r.updated }
         $status = if ($PreviousStatus.ContainsKey([string]$r.id)) { [string]$PreviousStatus[[string]$r.id] } else { [string]$r.status }
-        $notes = Get-PlanProp $r 'packageNotes'
+        $prop = $props['packageNotes']
+        $notes = if ($null -eq $prop) { @() } else { @($prop.Value | Where-Object { $null -ne $_ }) }
+        # The stored stamp is almost always in the column's shape already; anything else goes through the one converter.
+        if ($changed -notmatch '\A\d{2}-\d{2}-\d{2} \d{2}:\d{2}\z') { $changed = ConvertTo-ReleaseChangedStamp -Value $changed }
         $lines.Add([pscustomobject]@{
             Kind    = 'ticket'
             Release = $package
-            Ticket  = (Get-TicketBaseName -File $r.file)
-            Changed = (ConvertTo-ReleaseChangedStamp -Value $changed)
+            Ticket  = [System.IO.Path]::GetFileNameWithoutExtension([string]$r.file)
+            Changed = $changed
             Status  = $status
             Id      = [string]$r.id
-            Notes   = @($notes | Where-Object { $null -ne $_ })
+            Notes   = @($notes)
         })
     }
     return ,$lines
@@ -166,17 +194,29 @@ function Set-PackageFields {
     param([Parameter(Mandatory)][hashtable] $ById, [Parameter(Mandatory)] $Lines)
     $order = 0
     $kept = @{}
+    $sections = [hashtable]::new([StringComparer]::Ordinal)
     foreach ($line in $Lines) {
         if ($line.Kind -ne 'ticket' -or -not $ById.ContainsKey([string]$line.Id)) { continue }
         $record = $ById[[string]$line.Id]
         $order++
-        Set-PlanProp $record 'package' (Format-ReleaseQueueSection -Release ([string]$line.Release))
-        Set-PlanProp $record 'packageOrder' $order
-        Set-PlanProp $record 'packageChanged' ([string]$line.Changed)
+        $package = $sections[[string]$line.Release]
+        if ($null -eq $package) {
+            $package = Format-ReleaseQueueSection -Release ([string]$line.Release)
+            $sections[[string]$line.Release] = $package
+        }
+        # The three fields are set in place where they exist (every finished row but a new one); see Set-PlanProp.
+        $props = $record.PSObject.Properties
+        $prop = $props['package']
+        if ($null -ne $prop) { $prop.Value = $package } else { Set-PlanProp $record 'package' $package }
+        $prop = $props['packageOrder']
+        if ($null -ne $prop) { $prop.Value = $order } else { Set-PlanProp $record 'packageOrder' $order }
+        $prop = $props['packageChanged']
+        if ($null -ne $prop) { $prop.Value = [string]$line.Changed } else { Set-PlanProp $record 'packageChanged' ([string]$line.Changed) }
+        $notesProp = $line.PSObject.Properties['Notes']
         $notes = @()
-        if ($null -ne $line.PSObject.Properties['Notes']) { $notes = @($line.Notes | Where-Object { $null -ne $_ }) }
+        if ($null -ne $notesProp -and @($notesProp.Value).Count -gt 0) { $notes = @($notesProp.Value | Where-Object { $null -ne $_ }) }
         if ($notes.Count -gt 0) { Set-PlanProp $record 'packageNotes' ([string[]]$notes) }
-        else { Remove-PlanProp $record 'packageNotes' }
+        elseif ($null -ne $props['packageNotes']) { Remove-PlanProp $record 'packageNotes' }
         $kept[[string]$line.Id] = $true
     }
     return $kept
@@ -358,13 +398,11 @@ function Get-LegacyPlanFingerprint {
     # What the two old files and the journal in use look like now. A change means an import is due.
     $parts = New-Object System.Collections.Generic.List[string]
     $parts.Add((Get-CatalogPath))
-    $legacyPaths = [string[]]@($script:ReleaseReadyPath, $script:ReleaseQueueDonePath)
-    $legacyExists = @(Test-SzaFileDoPaths -Path $legacyPaths -PathType Leaf)
-    for ($i = 0; $i -lt $legacyPaths.Count; $i++) {
-        $path = $legacyPaths[$i]
-        if ($legacyExists[$i]) {
-            $parts.Add(('{0}:{1}' -f (Get-SzaFileDoFileInfo -Path $path).SizeBytes, (Get-SzaFileDoLastWriteTimeUtc -Path $path).Ticks))
-        } else { $parts.Add('-') }
+    foreach ($path in $script:ReleaseReadyPath, $script:ReleaseQueueDonePath) {
+        # Every ledger write asks this, so the size and the time come from one .NET read, as in Read-JsonlFile.
+        $info = [IO.FileInfo]::new($path)
+        if ($info.Exists) { $parts.Add(('{0}:{1}' -f $info.Length, $info.LastWriteTimeUtc.Ticks)) }
+        else { $parts.Add('-') }
     }
     return ($parts -join '|')
 }
@@ -372,10 +410,9 @@ function Get-LegacyPlanFingerprint {
 function Test-LegacyPlanImported {
     # $true when nothing is left to import: no old file exists, or both are as the last persisted import saw them.
     # The stamp lives in the scratch directory; losing it costs one more idempotent read.
-    $legacyAny = @(Test-SzaFileDoPaths -Path @($script:ReleaseReadyPath, $script:ReleaseQueueDonePath))
-    if (-not $legacyAny[0] -and -not $legacyAny[1]) { return $true }
+    if (-not [IO.File]::Exists($script:ReleaseReadyPath) -and -not [IO.File]::Exists($script:ReleaseQueueDonePath)) { return $true }
     $stamp = Get-LegacyPlanStampPath
-    if (-not (Test-SzaFileDoPath -Path $stamp -PathType Leaf)) { return $false }
+    if (-not [IO.File]::Exists($stamp)) { return $false }
     return ((Get-SzaFileDoText -Path $stamp).Trim() -ceq (Get-LegacyPlanFingerprint))
 }
 
@@ -426,62 +463,76 @@ function Move-SplitPartsAboveParent {
     # owner's layout. Changes -Lines in place; returns the number of rows moved.
     param([Parameter(Mandatory)][AllowEmptyCollection()] $Lines, [Parameter(Mandatory)][hashtable] $ById)
 
-    $field = { param($r, $n) $p = $r.PSObject.Properties[$n]; if ($p) { [string]$p.Value } else { '' } }
     $partsOf = @{}
     foreach ($id in $ById.Keys) {
-        $origin = (& $field $ById[$id] 'origin') -replace '^.*:', ''
+        # Read inline: this runs once per ledger row on every write.
+        $originProp = $ById[$id].PSObject.Properties['origin']
+        if ($null -eq $originProp -or -not $originProp.Value) { continue }
+        $origin = [string]$originProp.Value
+        $colonAt = $origin.LastIndexOf([char]':')
+        if ($colonAt -ge 0) { $origin = $origin.Substring($colonAt + 1) }
         if (-not $origin -or $origin -ceq $id -or -not $ById.ContainsKey($origin)) { continue }
-        if ((& $field $ById[$origin] 'status') -cne 'BlockByOtherTask') { continue }
+        $statusProp = $ById[$origin].PSObject.Properties['status']
+        if ($null -eq $statusProp -or [string]$statusProp.Value -cne 'BlockByOtherTask') { continue }
         if (-not $partsOf.ContainsKey($origin)) { $partsOf[$origin] = New-Object System.Collections.Generic.HashSet[string] }
         $null = $partsOf[$origin].Add([string]$id)
     }
     if ($partsOf.Count -eq 0) { return 0 }
 
-    . (Join-Path $PSScriptRoot '_blocker-links.ps1')
-    $parentPaths = [ordered]@{}
-    foreach ($parent in @($partsOf.Keys)) {
-        $file = & $field $ById[$parent] 'file'
-        if ($file) {
-            $path = Resolve-SpecPath $file
-            if ($path) { $parentPaths[$parent] = $path }
-        }
-    }
-    $parentExists = @{}
-    if ($parentPaths.Count -gt 0) {
-        $ppKeys = @($parentPaths.Keys)
-        $ppVals = [string[]]@($ppKeys | ForEach-Object { $parentPaths[$_] })
-        $ppFlags = @(Test-SzaFileDoPaths -Path $ppVals -PathType Leaf)
-        for ($i = 0; $i -lt $ppKeys.Count; $i++) { $parentExists[$ppKeys[$i]] = [bool]$ppFlags[$i] }
-    }
-    foreach ($parent in @($partsOf.Keys)) {
+    $field = { param($r, $n) $p = $r.PSObject.Properties[$n]; if ($p) { [string]$p.Value } else { '' } }
+    # The spec of a waiting parent is read only when one of its candidate parts stands below it: every ledger write
+    # comes here, and nearly every one finds nothing to move (CANONR-1207).
+    $confirmed = @{}
+    $confirm = {
+        param($parent)
+        if ($confirmed.ContainsKey($parent)) { return }
+        $confirmed[$parent] = $true
+        if (-not (Test-Path -LiteralPath 'Function:\Get-BlockerLinks')) { . (Join-Path $PSScriptRoot '_blocker-links.ps1') }
         $spec = ''
-        if ($parentExists.ContainsKey($parent) -and $parentExists[$parent]) { $spec = Get-SzaFileDoText -Path $parentPaths[$parent] }
+        $file = & $field $ById[$parent] 'file'
+        $path = if ($file) { Resolve-SpecPath $file }
+        if ($path -and (Test-SzaFileDoPath -Path $path -PathType Leaf)) { $spec = Get-SzaFileDoText -Path $path }
         $note = & $field $ById[$parent] 'statusNote'
         $named = @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $parent)
         # The note's tokens of a local id are read above; a Depends-on or section 10 name is in the same answer.
         $partsOf[$parent].IntersectWith([string[]]$named)
     }
-
     # A part may itself be split: repeat until a whole round moves nothing. origin is a tree, so this ends.
     $moved = 0
+    $sortedParents = @($partsOf.Keys | Sort-Object)
     for ($round = 0; $round -le $partsOf.Count; $round++) {
         $movedNow = 0
-        foreach ($parent in @($partsOf.Keys | Sort-Object)) {
-            $at = -1
-            for ($i = 0; $i -lt $Lines.Count; $i++) {
-                if ($Lines[$i].Kind -eq 'ticket' -and $Lines[$i].Id -ceq $parent) { $at = $i; break }
+        $lineIndexById = @{}
+        for ($li = 0; $li -lt $Lines.Count; $li++) {
+            $ln = $Lines[$li]
+            if ($ln.Kind -eq 'ticket' -and -not $lineIndexById.ContainsKey([string]$ln.Id)) {
+                $lineIndexById[[string]$ln.Id] = $li
             }
-            if ($at -lt 0) { continue }
+        }
+        foreach ($parent in $sortedParents) {
+            if (-not $lineIndexById.ContainsKey($parent)) { continue }
+            $at = [int]$lineIndexById[$parent]
             $below = New-Object System.Collections.Generic.List[object]
             for ($i = $at + 1; $i -lt $Lines.Count; $i++) {
-                if ($Lines[$i].Kind -eq 'ticket' -and $partsOf[$parent].Contains([string]$Lines[$i].Id)) { $below.Add($Lines[$i]) }
+                if ($Lines[$i].Kind -ne 'ticket' -or -not $partsOf[$parent].Contains([string]$Lines[$i].Id)) { continue }
+                & $confirm $parent
+                if ($partsOf[$parent].Contains([string]$Lines[$i].Id)) { $below.Add($Lines[$i]) }
             }
+            if ($below.Count -eq 0) { continue }
             foreach ($row in $below) {
                 $null = $Lines.Remove($row)
                 $row.Release = $Lines[$at].Release
                 $Lines.Insert($at, $row)
                 $at++
                 $movedNow++
+            }
+            # Refresh line positions after moving rows so subsequent parents in this round see current indices.
+            $lineIndexById.Clear()
+            for ($li = 0; $li -lt $Lines.Count; $li++) {
+                $ln = $Lines[$li]
+                if ($ln.Kind -eq 'ticket' -and -not $lineIndexById.ContainsKey([string]$ln.Id)) {
+                    $lineIndexById[[string]$ln.Id] = $li
+                }
             }
         }
         $moved += $movedNow
@@ -551,8 +602,10 @@ function Update-ReleasePlan {
 
     # A brand-new ticket is unfinished by definition, so it lands in the queue only.
     $current = Get-CurrentRelease -QueueLines $queueLines
-    foreach ($r in ($Records | Sort-Object -Property id)) {
-        if ($seen.ContainsKey($r.id)) { continue }
+    # Only the rows on neither side are sorted: usually none, never the whole ledger.
+    $unplanned = New-Object System.Collections.Generic.List[object]
+    foreach ($r in $Records) { if (-not $seen.ContainsKey($r.id)) { $unplanned.Add($r) } }
+    foreach ($r in ($unplanned | Sort-Object -Property id)) {
         if (Test-ReleaseReadyStatus -Status $r.status) { continue }
         $toQueue.Add([pscustomobject]@{
             Kind    = 'ticket'
@@ -570,7 +623,10 @@ function Update-ReleasePlan {
 
     $kept = Set-PackageFields -ById $byId -Lines $keptReady
     foreach ($r in $Records) {
-        if (-not $kept.ContainsKey([string]$r.id) -and $reopened -notcontains [string]$r.id) { Remove-PackageFields -Record $r }
+        if ($kept.ContainsKey([string]$r.id) -or $reopened -contains [string]$r.id) { continue }
+        foreach ($f in $script:PackageFields) {
+            if ($null -ne $r.PSObject.Properties[$f]) { Remove-PackageFields -Record $r; break }
+        }
     }
     return [pscustomobject]@{
         Queue    = $keptQueue
@@ -583,7 +639,7 @@ function Update-ReleasePlan {
 function Complete-ReleasePlan {
     # The writes that follow the journal write.
     param([Parameter(Mandatory)] $Plan, [AllowEmptyCollection()][object[]] $Records = @())
-    Write-ReleaseFile -Path $script:ReleaseQueuePath -Lines $Plan.Queue
+    Write-ReleaseFile -Path $script:ReleaseQueuePath -Lines $Plan.Queue -Records $Records
     $left = @($Records | Where-Object { $Plan.Reopened -contains [string]$_.id -and (Test-HasPackage $_) })
     if ($left.Count -gt 0) {
         foreach ($r in $left) { Remove-PackageFields -Record $r }

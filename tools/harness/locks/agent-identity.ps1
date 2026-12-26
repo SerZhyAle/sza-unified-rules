@@ -44,7 +44,7 @@
 # Names that are NEVER the host: the walk continues past them. Shells, terminals and interpreters
 # are all started fresh per command by some runtime, so none of them outlives a session.
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
-. (Get-SzaHarnessScript 'lib/filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) { . (Get-SzaHarnessScript 'lib/filedo-cli.ps1') }
 $Script:AgentHostPassThroughNames = @(
     'pwsh', 'powershell', 'powershell_ise', 'cmd', 'conhost', 'openconsole', 'windowsterminal',
     'bash', 'sh', 'zsh', 'dash', 'mintty', 'git', 'winpty', 'wsl', 'wslhost', 'busybox',
@@ -409,8 +409,13 @@ function Get-AgentIdentity {
     if ([string]::IsNullOrWhiteSpace($hostName)) { $hostName = 'unknown' }
     $parentPid = 0
     try {
-        $selfProcs = @(Get-SzaFileDoProcesses -ProcessId $PID)
-        if ($selfProcs.Count -gt 0) { $parentPid = [int]$selfProcs[0].ParentProcessId }
+        # Native first, as in the ancestor walk above: about 4 ms against 60-100 ms. It has no answer for a dead parent.
+        $parent = (Get-Process -Id $PID).Parent
+        if ($null -ne $parent) { $parentPid = [int]$parent.Id }
+        else {
+            $selfProcs = @(Get-SzaFileDoProcesses -ProcessId $PID)
+            if ($selfProcs.Count -gt 0) { $parentPid = [int]$selfProcs[0].ParentProcessId }
+        }
     } catch { $parentPid = 0 }
 
     return [pscustomobject]@{

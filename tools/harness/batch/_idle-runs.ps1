@@ -39,16 +39,17 @@ $script:IdleRunSpellings = @('no-progress', 'no-progress-or-claim-lost')
 $script:IdleRunCeilingKin = 'timeout'
 $script:IdleRunCeilingOutcome = 'ceiling-hit'
 
-# The third class (S4265, CANONR-0456, CANONR-0620, CANONR-0623). A run is one of: one that COUNTS (an idle outcome), one that ENDS the
+# The third class (S4265, CANONR-0456, CANONR-0620, CANONR-0623, CANONR-1222). A run is one of: one that COUNTS (an idle outcome), one that ENDS the
 # series (any other outcome, or a status move), and one that is NEUTRAL - it says nothing about the
-# ticket, so the walk steps over it and neither grows nor cuts the series. Seven members: a run that
+# ticket, so the walk steps over it and neither grows nor cuts the series. Eight members: a run that
 # ended on the account's usage limit, the two outcomes written when no child worked the ticket at
 # all - a sibling took the claim before the launch, or the launch itself failed (TASK-FLOW rule 24) -
 # an agy.exe idle background-task stall (TASK-FLOW 0.67), an honest out-of-lane self-yield
-# handoff (TASK-FLOW 0.73), and independent cross-model audit pass/bounce verdicts (TASK-FLOW 0.74).
+# handoff (TASK-FLOW 0.73), independent cross-model audit pass/bounce verdicts (TASK-FLOW 0.74), and
+# a drift-requeue handoff (TASK-FLOW 0.89 section 64 item E).
 # Not configurable on purpose: the walk tests this list BEFORE the project's own, so a profile that
 # still names one of them in runner.idleOutcomes cannot change what the word means.
-$script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce')
+$script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce', 'drift-requeue')
 
 # The lift (TASK-FLOW rule 24). A held ticket whose spec file was written after its newest counted
 # run ended has been edited since, and is offered once more. finishedAt is cut to whole seconds, so
@@ -63,6 +64,21 @@ function Clear-IdleRunCache {
 
 function Get-IdleRunProfileValue {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Default)
+    $parts = $Path.Split('.')
+    if ($parts.Length -eq 2 -and $parts[0] -ceq 'runner') {
+        try {
+            $runner = Get-SzaProfileValue 'runner'
+            if ($null -ne $runner) {
+                if ($runner -is [System.Collections.IDictionary]) {
+                    if ($runner.Contains($parts[1])) { return $runner[$parts[1]] }
+                    return $Default
+                }
+                $prop = $runner.PSObject.Properties[$parts[1]]
+                if ($null -ne $prop) { return $prop.Value }
+                return $Default
+            }
+        } catch { }
+    }
     try { return (Get-SzaProfileValue $Path) } catch { return $Default }
 }
 
@@ -167,15 +183,16 @@ function Get-IdleRunMap {
 
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
-    if (-not $runsDir -or -not (Test-SzaFileDoPath -Path $runsDir)) { return $map }
+    if (-not $runsDir -or -not [System.IO.Directory]::Exists($runsDir)) { return $map } # native-guard: hot-path queue write matching GetFiles below (CANONR-1207)
 
     $policy = Get-IdleRunPolicy
     $byId = @{}
-    $journals = @(Get-SzaFileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl')
-    Add-SzaFileDoTextCache -Path ([string[]]@($journals | ForEach-Object { $_.FullName }))
+    # .NET reads: the FileDO listing and the batch read each start a process, about 200 ms on every queue-file write
+    # against 6 ms here (CANONR-1207).
+    $journals = @([System.IO.DirectoryInfo]::new($runsDir).GetFiles('runs-*.jsonl') | Sort-Object -Property Name)
     foreach ($file in $journals) {
         $text = $null
-        try { $text = Get-SzaFileDoText -Path $file.FullName -PreserveEol }
+        try { $text = Read-SzaFileDoNativeText -FullPath $file.FullName }
         catch { continue }
         if ([string]::IsNullOrEmpty($text)) { continue }
 

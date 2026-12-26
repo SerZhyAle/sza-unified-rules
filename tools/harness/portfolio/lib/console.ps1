@@ -309,7 +309,9 @@ function Format-PqCompactCommand([string]$Cmd, [string]$RepoPath = '') {
     $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 2).TrimEnd() + '..' } else { $s } }
     $c = ([string]$Cmd -replace '\s+', ' ').Trim()
     if (-not $c) { return '. cmd' }
-    $c = $c -replace '^(?:pwsh|powershell)(?:\.exe)?\s+(?:-NoProfile\s+)?(?:-ExecutionPolicy\s+\S+\s+)?-File\s+', ''
+    # A PowerShell call often opens by entering the repository; that prefix says nothing about the step.
+    $c = $c -replace '^(?i)(?:Set-Location|Push-Location|cd|sl)\s+(?:-(?:Literal)?Path\s+)?(?:"[^"]*"|''[^'']*''|[^\s;]+)\s*;\s*', ''
+    $c = $c -replace '^(?i)(?:&\s*)?(?:pwsh|powershell)(?:\.exe)?\s+(?:(?:-NoProfile|-NoLogo|-NonInteractive|-ExecutionPolicy\s+\S+|-WorkingDirectory\s+(?:"[^"]*"|\S+))\s+)*-File\s+', ''
     if ($RepoPath) {
         $rpBack = $RepoPath.Trim().TrimEnd('\', '/')
         $rpFwd = $rpBack.Replace('\', '/')
@@ -331,9 +333,26 @@ function Format-PqCompactCommand([string]$Cmd, [string]$RepoPath = '') {
     if ($c -match '(?i)(?:check-rules|check-contracts|check-documents|assert-portable|validate\.ps1|run-tier|\.tests\.ps1|\bpytest\b|\bdotnet\s+(?:build|test)\b|\bgradlew\b|\bnpm\s+test\b|\bcargo\s+test\b|\bgo\s+test\b|build\.ps1)') {
         return ('ok Check ' + (& $cut $c 100)).TrimEnd()
     }
-    if ($c -match '(?i)^(?:Get-Content|gc|cat|type|head|tail|Get-ChildItem|gci|ls|dir|Select-String|rg|grep|findstr|fd)\b\s*(.*)$') {
-        $target = ($Matches[1] -replace '-\S+\s*', '').Trim().Trim('"', "'")
-        return "__READ__:$target"
+    # A read folds into the `.. read N files` line unless the same call also writes (a chained Set-Content, a redirect).
+    $writes = '(?i)\b(?:Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Rename-Item|New-Item|WriteAllText|WriteAllLines|WriteAllBytes|AppendAllText)\b|(?<![0-9*&>=?\-])>{1,2}\s*[\w"''$./\\~]'
+    if ($c -match '(?i)^(Get-Content|gc|cat|type|head|tail|Get-ChildItem|gci|ls|dir|Select-String|sls|rg|grep|findstr|fd)\b\s*(.*)$' -and $c -notmatch $writes) {
+        # The target is named by the first statement: the -Path value, else a positional argument - the last one of a
+        # search (pattern first, path last), the first one of a reader. A hyphen inside a path is not a flag.
+        $verb = [string]$Matches[1]
+        $search = $verb -in @('Select-String', 'sls', 'rg', 'grep', 'findstr')
+        $tokens = @([regex]::Matches([string]$Matches[2], '"[^"]*"|''[^'']*''|[;|]|[^\s;|]+') | ForEach-Object { $_.Value })
+        $target = ''
+        $positional = [Collections.Generic.List[string]]::new()
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            $tok = $tokens[$i]
+            if ($tok -cin @(';', '|')) { break }
+            if ($tok -match '(?i)^-(?:Literal)?Path$') { if ($i + 1 -lt $tokens.Count) { $target = $tokens[$i + 1] }; break }
+            if ($tok -match '(?i)^-(?:Pattern|Filter|Include|Exclude|TotalCount|Tail|First|Last|Skip|Context|Encoding|Depth|Delimiter)$') { $i++; continue }
+            if ($tok.StartsWith('-') -or $tok -match '^\d+$') { continue }
+            $positional.Add($tok)
+        }
+        if (-not $target -and $positional.Count -gt 0) { $target = if ($search) { $positional[$positional.Count - 1] } else { $positional[0] } }
+        return "__READ__:$($target.Trim('"', "'"))"
     }
     return ('. cmd ' + (& $cut $c 100)).TrimEnd()
 }
@@ -456,7 +475,7 @@ function Format-PqLogLine {
         if ($tool -in @('Edit', 'Write', 'MultiEdit', 'edit_file', 'write_file', 'replace_text')) {
             return @("  edit  $(Format-PqShortPath $arg $RepoPath)")
         }
-        if ($tool -in @('Bash', 'Shell', 'shell', 'run_command', 'bash')) {
+        if ($tool -in @('Bash', 'PowerShell', 'Shell', 'shell', 'run_command', 'bash')) {
             return @(Format-PqCompactCommand -Cmd $arg -RepoPath $RepoPath)
         }
         return @(('. ' + $tool + $(if ($arg) { ' ' + (& $cut (Format-PqShortPath $arg $RepoPath) 100) } else { '' })))
@@ -636,12 +655,17 @@ function ConvertTo-PqCompactRecords {
                 continue
             }
             if ($name -in @('Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'mcp__filedo__replace_text')) {
-                $p = [string](Get-PqValue $in 'file_path' (Get-PqValue $in 'path' (Get-PqValue $in 'notebook_path' '')))
+                # filedo replace_text names its files in `paths`, a list: the first one stands for the call.
+                $p = [string](Get-PqValue $in 'file_path' (Get-PqValue $in 'path' (Get-PqValue $in 'notebook_path' (@(Get-PqValue $in 'paths' @()) | Select-Object -First 1))))
                 $out.Add("  edit  $(Format-PqShortPath $p $repo)")
                 continue
             }
-            if ($name -ceq 'Bash') {
-                $out.Add((Format-PqCompactCommand -Cmd ([string](Get-PqValue $in 'command' '')) -RepoPath $repo))
+            if ($name -cin @('Bash', 'PowerShell')) {
+                # Both shells carry the step in `command`; a call the classifier cannot name shows its description.
+                $lineCmd = Format-PqCompactCommand -Cmd ([string](Get-PqValue $in 'command' '')) -RepoPath $repo
+                $desc = [string](Get-PqValue $in 'description' '')
+                if ($lineCmd -cmatch '^\. cmd\b' -and $desc.Trim()) { $out.Add('. cmd ' + (& $cut $desc 100)) }
+                else { $out.Add($lineCmd) }
                 continue
             }
             $arg = ''

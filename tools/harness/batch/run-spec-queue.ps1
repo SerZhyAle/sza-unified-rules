@@ -1097,6 +1097,9 @@ function Get-IsConcurrentRepo {
             try {
                 $normRepo = [IO.Path]::GetFullPath([string]$r.path).TrimEnd('\', '/')
                 if ([string]::Equals($normRepo, $normRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                    # As Get-PqRepoConcurrencyMode of the portfolio library, which this runner does not load.
+                    $mode = if ($r.PSObject.Properties['concurrencyMode']) { [string]$r.concurrencyMode } else { '' }
+                    if ($mode -cin @('domain', 'serial')) { return ($mode -ceq 'domain') }
                     return ($r.PSObject.Properties['concurrent'] -and $r.concurrent -eq $true)
                 }
             } catch { continue }

@@ -64,8 +64,10 @@ function Test-OwnerGatedSpec {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
     if ($script:OwnerGateVerdictCache.ContainsKey($Path)) { return $script:OwnerGateVerdictCache[$Path] }
     $verdict = $false
-    if (Test-SzaFileDoPath -Path $Path -PathType Leaf) {
-        $text = try { Get-SzaFileDoText -Path $Path } catch { '' }
+    # A new queue row asks this of every spec above it in the package, so the read is the native one (under 1 ms against
+    # about 20 ms a file, CANONR-1207); the patterns do not depend on line ends.
+    if ([IO.File]::Exists($Path)) {
+        $text = try { Read-SzaFileDoNativeText -FullPath $Path } catch { '' }
         if ($text) { $verdict = Test-OwnerGateText -Text $text }
     }
     $script:OwnerGateVerdictCache[$Path] = $verdict

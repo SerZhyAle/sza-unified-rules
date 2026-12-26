@@ -946,7 +946,8 @@ namespace PQShell.Modern.Ui
                         {
                             new KitCommand("register.submit", "Register", async ctx =>
                             {
-                                DraftResult res = await SaveAsync(repoPath, repoKey, permissionMode, enableNow, ctx.Session.Cancel).ConfigureAwait(false);
+                                // Back on the window's thread: CloseWindow is thread-affine and throws from a pool thread.
+                                DraftResult res = await SaveAsync(repoPath, repoKey, permissionMode, enableNow, ctx.Session.Cancel).ConfigureAwait(true);
                                 if (ReferenceEquals(res, DraftResult.Applied))
                                 {
                                     ctx.Session.Notify("Project registered.", Tone.Ok);

@@ -290,8 +290,8 @@ function Get-PqRankCacheRepoOccupancy {
         $k = [string](Get-PqValue $r 'key' '')
         if (-not $k) { continue }
         $byKey[$k] = $r
-        $isConc = (Get-PqValue $r 'concurrent' $false) -eq $true
-        $limit = if ($isConc) { [Math]::Max(1, [int](Get-PqValue $r 'maxWorkers' 1)) } else { 1 }
+        $isConc = (Get-PqRepoConcurrencyMode $r) -cne 'serial'
+        $limit = Get-PqRepoWorkerLimit $r
         $occ[$k] = @{ count = 0; limit = $limit; concurrent = $isConc }
         $workerPidsByRepo[$k] = [Collections.Generic.HashSet[int]]::new()
         $workerTicketsByRepo[$k] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

@@ -25,6 +25,9 @@
 #                                   the count of locks.domains entries the repository's .sza-profile.json declares
 #                                   as written (never the merged default tree); 0 when absent; a malformed file
 #                                   throws 'ProfileUnreadable: <path>'.
+#   Get-PqRepoConcurrencyMode, Get-PqRepoWorkerLimit, Test-PqAgentHookEnforced
+#                                   the effective concurrency policy of a record (TASK-FLOW 0.89 section 64): every
+#                                   consumer asks these, none reads `concurrent` itself.
 #   Test-PqConcurrentCapable -RepoPath [-ProfileReader]
 #                                   the one place that decides R63: declared lock domains above 0.
 #   Add-PqRepo -Path <dir> [-Key] [-Enable] [-PermissionMode <mode>] [-By cli|discovery|edit] [-Log] [-RegistryPath]
@@ -67,6 +70,7 @@ if (-not (Test-SzaFunction Get-PqNow) -or $null -eq (Get-Variable -Name PqLogs -
 
 $script:PqPermissionModes = @('acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')
 $script:PqRoles = @('product', 'canon-home', 'portfolio', 'internal')
+$script:PqConcurrencyModes = @('serial', 'log-only', 'domain')
 $script:PqLevels = @('light', 'medium', 'hard')
 $script:PqCostTiers = @('flat', 'subscription', 'metered')
 $script:PqKeyPattern = '^[a-z][a-z0-9-]*$'
@@ -162,6 +166,33 @@ function Test-PqConcurrentCapable {
     param([Parameter(Mandatory)][string]$RepoPath, [scriptblock]$ProfileReader)
     $count = if ($ProfileReader) { & $ProfileReader $RepoPath } else { Get-PqDeclaredLockDomains -RepoPath $RepoPath }
     return ([int]$count -gt 0)
+}
+
+# TASK-FLOW 0.89 section 64 item A: how a repository runs several workers - the one place that reads `concurrent` and
+# `concurrencyMode` together. serial: one worker; log-only: several, a domain conflict is only noted; domain: several,
+# a domain conflict refuses the launch. `concurrent: true` without a mode stays log-only until CANONR-1155 lands.
+function Get-PqRepoConcurrencyMode($Repo) {
+    $mode = [string](Get-PqValue $Repo 'concurrencyMode' '')
+    if ($mode -cin @('domain', 'serial')) { return $mode }
+    if ((Get-PqValue $Repo 'concurrent' $false) -eq $true) { return 'log-only' }
+    return 'serial'
+}
+
+# How many workers the repository takes at once: its maxWorkers, or 1 when it is serial.
+function Get-PqRepoWorkerLimit($Repo) {
+    if ((Get-PqRepoConcurrencyMode $Repo) -ceq 'serial') { return 1 }
+    return [Math]::Max(1, [int](Get-PqValue $Repo 'maxWorkers' 1))
+}
+
+# Section 64 item B: whether the agent's runtime runs the PreToolUse guards that hold a pass inside its domains. Without
+# the key: the Claude CLI and the Antigravity CLI (agy, the gemini agent) do, under whatever agent name they are run.
+function Test-PqAgentHookEnforced($Agent) {
+    if ($null -eq $Agent) { return $false }
+    $v = Get-PqValue $Agent 'hookEnforced' $null
+    if ($v -is [bool]) { return $v }
+    if ([string](Get-PqValue $Agent 'name' '') -cin @('claude', 'gemini')) { return $true }
+    $leaf = ([string](Get-PqValue $Agent 'command' '') -split '[\\/]')[-1] -replace '\.(exe|cmd|bat|ps1)$', ''
+    return ($leaf -in @('claude', 'agy'))
 }
 
 function Test-PqRegistry {
@@ -361,6 +392,11 @@ function Test-PqRegistry {
                 $v = $a.spilloverFromMaxParallel
                 if ($v -isnot [bool]) { & $add 'AgentSpilloverInvalid' "$w.spilloverFromMaxParallel" "spilloverFromMaxParallel '$v' is not true or false" }
             }
+            # TASK-FLOW 0.89 section 64 item B: whether the runtime enforces a pass's domains by hooks.
+            if (Test-PqHasKey $a 'hookEnforced') {
+                $v = $a.hookEnforced
+                if ($v -isnot [bool]) { & $add 'AgentHookEnforcedInvalid' "$w.hookEnforced" "hookEnforced '$v' is not true or false" }
+            }
             # TASK-FLOW 0.70 items A to C (CANONR-0535): the share of the weekly limit kept for the owner, and no opus.
             if (Test-PqHasKey $a 'weeklyReservePercent') {
                 $v = $a.weeklyReservePercent
@@ -481,8 +517,14 @@ function Test-PqRegistry {
                 else { $mw = [int]$r.maxWorkers }
             }
             $concurrent = (Get-PqValue $r 'concurrent') -eq $true
+            # TASK-FLOW 0.89 section 64 item A: domain mode allows several workers without `concurrent`.
+            if (Test-PqHasKey $r 'concurrencyMode') {
+                $v = $r.concurrencyMode
+                if ($v -isnot [string] -or $v -cnotin $script:PqConcurrencyModes) { & $add 'ConcurrencyModeInvalid' "$where.concurrencyMode" "concurrencyMode '$v' is not one of $($script:PqConcurrencyModes -join ' ')" }
+                elseif ($v -ceq 'domain') { $concurrent = $true }
+            }
             if ($null -ne $mw -and $mw -gt 1 -and -not $concurrent) {
-                & $add 'MaxWorkersRequiresConcurrent' "$where.maxWorkers" "maxWorkers $mw needs concurrent true (rule 60)"
+                & $add 'MaxWorkersRequiresConcurrent' "$where.maxWorkers" "maxWorkers $mw needs concurrent true (rule 60) or concurrencyMode domain (section 64)"
             }
             elseif (($concurrent -or ($null -ne $mw -and $mw -gt 1)) -and $pathOk) {
                 try {

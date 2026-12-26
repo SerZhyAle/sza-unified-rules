@@ -27,7 +27,7 @@ $cmdTimer = Start-SzaCommandTiming -Command 'close'
 Repair-PendingOverviewRefresh
 
 if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
-$Id = Resolve-CatalogId -Id $Id   # TASK-FLOW 0.37: a former id names the renamed ticket
+# TASK-FLOW 0.37: former ids are resolved inside Enter-CatalogLock from the parsed journal (CANONR-1219).
 
 $records = [System.Collections.Generic.List[object]]::new()
 # S1437: read -> mutate -> write is one critical section. Two processes holding the same
@@ -38,6 +38,15 @@ foreach ($r in (Read-Catalog)) { $records.Add($r) }
 $idx = -1
 for ($i = 0; $i -lt $records.Count; $i++) {
     if ($records[$i].id -eq $Id) { $idx = $i; break }
+}
+if ($idx -lt 0) {
+    for ($i = 0; $i -lt $records.Count; $i++) {
+        if (Test-RecordFormerId -Record $records[$i] -Id $Id) {
+            $Id = [string]$records[$i].id
+            $idx = $i
+            break
+        }
+    }
 }
 if ($idx -lt 0) {
     Write-Error "Record '$Id' not found."

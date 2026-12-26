@@ -7,7 +7,7 @@
     Leaf library. Dot-sources agent-identity.ps1 and nothing else, and EXPECTS to be dot-sourced
     from a scope where scripts/utils/agent-lock.ps1 already ran, because the windows come from
     that file's $Script:AgentLockTimings table (ADR-9: the lease window and the chat window
-    describe the same session, and two tables about one thing drift apart). agent-lock.ps1
+    describe the same session, and two tables about one thing drift apart), or locks/agent-lock-base.ps1, the leaf that holds the table. agent-lock.ps1
     dot-sources this file itself, so every caller that loads the lock library has the store.
 
     Two streams, deliberately separate (ADR-1):
@@ -30,8 +30,9 @@
     rest on a finding written by someone else. A finding relieves an agent of doing cheap
     idempotent WORK, never of reporting.
 
-    Every write and every read sweeps first (pillar 5, the TURN-marker precedent): retention for
-    progress, expiry for findings, a file cap for both, stale .tmp files.
+    Every read and every write sweeps first (pillar 5, the TURN-marker precedent): retention for
+    progress, expiry for findings, a file cap for both, stale .tmp files. The one exception is a
+    write with -NoSweep, the status post of a ticket command: the next read or write cleans up.
 
     Exit codes: none - library, dot-sourced only.
 #>
@@ -253,13 +254,15 @@ function New-AgentChatMessage {
         [string]$EvidenceArtifact = '',
         [string[]]$Scope = @(),
         [Nullable[int]]$TtlMinutes = $null,
-        [string]$Device = ''
+        [string]$Device = '',
+        # CANONR-1207: a status write skips the sweep. It is retention only, and every reader sweeps before it reads.
+        [switch]$NoSweep
     )
 
     if ($Script:AgentChatKinds -notcontains $Kind) {
         throw "agent-chat-store: unknown kind '$Kind' - accepted: $($Script:AgentChatKinds -join ', ')."
     }
-    try { [void](Invoke-AgentChatSweep) } catch { }
+    if (-not $NoSweep) { try { [void](Invoke-AgentChatSweep) } catch { } }
 
     $w = Get-AgentChatWindows
     $identity = Get-AgentIdentity

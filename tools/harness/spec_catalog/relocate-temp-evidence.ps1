@@ -30,7 +30,7 @@ param(
 # as advisory: the gate that follows is what decides the transition.
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
-. (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1')
+if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) { . (Join-Path $PSScriptRoot '../lib/filedo-cli.ps1') }
 
 if (-not (Test-SzaTicketId $Id)) {
     Write-Error "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." -ErrorAction Continue

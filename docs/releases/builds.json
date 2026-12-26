@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1226.8",
-      "builtAt": "2026-12-26T22:46:41+01:00",
-      "note": "TASK-FLOW 0.89, async queue sync, shared rank cache, PQShell via FileDO"
+      "version": "2026.1227.1",
+      "builtAt": "2026-12-27T00:11:09+01:00",
+      "note": "CANONR-1197, CANONR-1198, CANONR-1218, CANONR-1219, CANONR-1220, CANONR-1222: Resolve tactical ticket lock domains"
     }
   ]
 }

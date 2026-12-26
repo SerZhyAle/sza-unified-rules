@@ -718,7 +718,7 @@ Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and 
 
 | Provider (plan) | Light (grades 0-39) | Medium (grades 40-69) | Hard (grades 70-100) | Not used |
 |---|---|---|---|---|
-| Codex (ChatGPT Plus) | `gpt-6-luna` (0-24), `gpt-6.1-terra` (25-39) | `gpt-6.1-terra` (40-49) - efficient, the record's model | - | `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6-astra` - the owner's order of 2026-12-20: they burn the plan's window unpredictably |
+| Codex (ChatGPT Plus) | `gpt-6.2-sol` (`low` 0-24, `medium` 25-39), one pass at a time | - | - | astra, terra, luna - the owner's order of 2026-12-26: astra does not fit the plan's window, only Sol runs |
 | Gemini (Google AI Ultra) | `gemini-helium-medium/high` (`gemini`, 0-29), `gemini-4-neon-low` (`gemini`, 30-39), `claude-sonnet-5-5-*` (`gemini-claude`, 0-39) | `gemini-4-neon-medium/high` (`gemini`, 40-59), `gemini-pro-orchestrator-neon` (`gemini`, 60-69), `claude-sonnet-5-5-*` (`gemini-claude`, 40-59), `claude-opus-5-5-low` (`gemini-claude`, 60-69) | `gemini-pro-orchestrator-neon` (`gemini`, 70-89), `gemini-pro-orchestrator` (`gemini`, 90-100), `claude-opus-5-5-*` (`gemini-claude`, 70-100) | `gemini-4-argon-*`, `gpt-oss-120b-medium` |
 | z.ai (GLM Coding plan) | `glm-5.3-flash` - weaker, nearly free to the owner | `glm-5.3` - the record's model | - | `glm-5.4` - withdrawn by the owner on 2026-11-27: one or two requests spent the plan's 5-hour window |
 

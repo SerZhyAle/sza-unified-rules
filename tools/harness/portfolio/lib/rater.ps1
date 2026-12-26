@@ -40,8 +40,8 @@ if (-not (Test-SzaFunction Get-SzaFileDoText)) { . (Join-Path $PSScriptRoot '..\
 
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
 $script:PqRaterFailureOutcomes = @('child-failed', 'no-progress', 'timeout')
-# Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67, 0.73, 0.74): no escalation, whatever status they leave.
-$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce')
+# Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67, 0.73, 0.74, 0.89 section 64 item E): no escalation, whatever status they leave.
+$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce', 'drift-requeue')
 # The arguments of a rater record that names none: Claude Code in print mode with no built-in tool, no MCP server and no
 # saved session, the prompt on the standard input (rule 71: the rater is given no tools).
 $script:PqRaterDefaultArgs = @('-p', '--model', '{model}', '--tools', '', '--strict-mcp-config', '--no-session-persistence')

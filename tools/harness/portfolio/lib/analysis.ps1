@@ -14,7 +14,7 @@
 #   Read-PqWindowEvents -Root -Since    @{ events; bad; unsupported; gaps } merged over the UTC days the window touches, the
 #                                       events from Since on.
 #   Get-PqPercentile -Values -P         the p-th percentile (nearest rank) of numbers, or $null.
-#   Get-PqRunStats -Runs                n, moved, ok, selfYield, crossAuditPass, crossAuditBounce, okShare (self-yield and cross-audit excluded), minutes p50 and p90.
+#   Get-PqRunStats -Runs                n, moved, ok, selfYield, crossAuditPass, crossAuditBounce, driftRequeue, okShare (self-yield, cross-audit and drift-requeue excluded), minutes p50 and p90.
 #   Get-PqUsageFigures -Runs            tokens and list-price estimate (TASK-FLOW 0.20) summed by repository, model and outcome;
 #                                       passes without usage, incomplete usage and unpriced passes are counted, never zero.
 #   Get-PqReport -Root -Days [-Standalone <Sources>] [-Thresholds <registry analysis.thresholds>]
@@ -125,16 +125,17 @@ function Get-PqRunStats($Runs) {
     $selfYield = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'self-yield' }).Count
     $crossAuditPass = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'cross-audit-pass' }).Count
     $crossAuditBounce = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'cross-audit-bounce' }).Count
+    $driftRequeue = @($rows | Where-Object { (Get-PqValue $_ 'outcome' '') -ceq 'drift-requeue' }).Count
     $neutral = @($rows | Where-Object {
         $o = [string](Get-PqValue $_ 'outcome' '')
         $pk = [string](Get-PqValue $_ 'passKind' '')
-        ($o -ceq 'self-yield') -or ($o -cin @('cross-audit-pass', 'cross-audit-bounce')) -or ($pk -ceq 'cross-audit')
+        ($o -ceq 'self-yield') -or ($o -ceq 'drift-requeue') -or ($o -cin @('cross-audit-pass', 'cross-audit-bounce')) -or ($pk -ceq 'cross-audit')
     }).Count
     $judged = $rows.Count - $neutral
     $mins = @($rows | ForEach-Object { [double](Get-PqValue $_ 'minutes' 0) })
     return [ordered]@{
         n = $rows.Count; moved = $moved; ok = $ok; selfYield = $selfYield
-        crossAuditPass = $crossAuditPass; crossAuditBounce = $crossAuditBounce
+        crossAuditPass = $crossAuditPass; crossAuditBounce = $crossAuditBounce; driftRequeue = $driftRequeue
         movedShare = $(if ($rows.Count) { [Math]::Round(100.0 * $moved / $rows.Count, 1) } else { $null })
         okShare = $(if ($judged -gt 0) { [Math]::Round(100.0 * $ok / $judged, 1) } else { $null })
         minutesP50 = (Get-PqPercentile $mins 50); minutesP90 = (Get-PqPercentile $mins 90)

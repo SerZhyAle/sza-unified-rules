@@ -60,6 +60,7 @@
 #                 the rows under hold (state held)
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Get-PqRepoWorkerLimit)) { . (Join-Path $PSScriptRoot 'registry.ps1') }
 function Get-PqRankValue($Object, [string]$Name, $Default = $null) {
     if ($null -eq $Object) { return $Default }
     if ($Object -is [Collections.IDictionary]) { if ($Object.Contains($Name)) { return $Object[$Name] } else { return $Default } }
@@ -151,6 +152,7 @@ function Get-PqNamedNotRunReason {
     $tr = Get-PqRankValue $Marks 'transient'
     if ($null -ne $tr -and $tr.ContainsKey($tk)) {
         if ([string]$tr[$tk].why -ceq 'noAgent') { return 'no provider of the order may take it now' }
+        if ([string]$tr[$tk].why -ceq 'domainConflict') { return 'another worker holds the code it would change' }
         return 'it waits for a machine resource (build, emulator) that another pass holds'
     }
     $oc = Get-PqRankValue $Marks 'occupied'
@@ -337,7 +339,7 @@ function Get-PqRank {
         # The repository's own shared stop file (rule 26): the owner's stop or a release freeze holds it like a hold.
         if (@($Stopped) -ccontains $k) { $skipped.Add([ordered]@{ repo = $k; why = 'stopped' }); $excluded.held++; continue }
         if (@($Occupied) -ccontains $k) { $skipped.Add([ordered]@{ repo = $k; why = 'occupied' }); $excluded.occupied++; continue }
-        $cap = if ((Get-PqRankValue $rec 'concurrent' $false) -eq $true) { [int](Get-PqRankValue $rec 'maxWorkers' 1) } else { 1 }
+        $cap = Get-PqRepoWorkerLimit $rec
         $busyNow = if ($Busy.ContainsKey($k)) { [int]$Busy[$k] } else { 0 }
         $active[$k] = @{ cap = [Math]::Max(0, $cap - $busyNow); used = 0; planned = [Collections.Generic.List[string]]::new()
             counted = $false; failed = $false; none = $null; picks = 0 }

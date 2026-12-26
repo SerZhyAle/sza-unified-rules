@@ -39,6 +39,17 @@
 # the already loaded profile there. Callers that re-source this file to switch projects keep the reset.
 if ((Get-Variable -Name SzaReuseProfile -Scope Local -ErrorAction Ignore) -and
     (Get-Variable -Name SzaHarnessRoot -Scope Local -ErrorAction Ignore)) { return }
+# CANONR-1207: a script that Invoke-WithSpecCatalogReuse (spec_catalog/_lib.ps1) runs in this process sees the
+# functions below in its caller's scope and needs only their `$script:` values in its own. The token names the
+# harness copy and the project it was made for; under any other the file loads in full.
+$SzaReuseToken = Get-Variable -Name SzaSpecCatalogReuse -ValueOnly -ErrorAction Ignore
+if ($null -ne $SzaReuseToken -and $SzaReuseToken.HarnessRoot -ceq $PSScriptRoot -and
+    $SzaReuseToken.Context -ceq (Get-SzaReuseContext)) {
+    foreach ($SzaReuseName in $SzaReuseToken.State.Keys) {
+        Set-Variable -Name $SzaReuseName -Value $SzaReuseToken.State[$SzaReuseName] -Scope Script
+    }
+    return
+}
 $Script:SzaHarnessRoot = $PSScriptRoot
 if (-not $Script:SzaHarnessRoot) { $Script:SzaHarnessRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $Script:SzaProfileFileName = '.sza-profile.json'
@@ -47,10 +58,30 @@ $Script:SzaProfileCache = $null
 $Script:SzaProfileDefaultObjects = $null
 $Script:SzaTicketIdPatternsCache = $null
 
+function Get-SzaReuseContext {
+    # What decides which project and profile this process reads.
+    return (@($env:SZA_PROJECT_ROOT, $env:SZA_PROFILE_PATH, (Get-Location).Path) -join '|')
+}
+$Script:SzaProfileContext = Get-SzaReuseContext
+
+function New-SzaReuseToken {
+    # The values this file (and lib/filedo-cli.ps1) keeps in the script scope, for a nested script that skips the
+    # load. The context is the one the values were loaded under, so a later project switch voids the token.
+    $state = @{}
+    foreach ($name in 'SzaHarnessRoot', 'SzaProfileFileName', 'SzaProjectRootCache', 'SzaProfileCache', 'SzaProfileDefaultObjects',
+        'SzaTicketIdPatternsCache', 'SzaProfileDefaults', 'SzaDerivedPathKeys', 'SzaProfileContext',
+        'SzaFileDoCliProbed', 'SzaFileDoCliCache', 'SzaFileDoCliFallbackReason', 'SzaFileDoFastType') {
+        $held = Get-Variable -Name $name -Scope Script -ErrorAction Ignore
+        if ($null -ne $held) { $state[$name] = $held.Value }
+    }
+    return @{ HarnessRoot = $Script:SzaHarnessRoot; Context = $Script:SzaProfileContext; State = $state; LibDir = '' }
+}
+
 function Reset-SzaProfileCache {
     $Script:SzaProjectRootCache = $null
     $Script:SzaProfileCache = $null
     $Script:SzaTicketIdPatternsCache = $null
+    $Script:SzaProfileContext = Get-SzaReuseContext
 }
 . (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {

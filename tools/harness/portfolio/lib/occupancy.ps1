@@ -475,7 +475,7 @@ function Get-PqRepoOccupancy {
     }
 
     if (-not $NoLock) {
-        $concurrent = (Get-PqValue $Repo 'concurrent' $false) -eq $true
+        $concurrent = (Get-PqRepoConcurrencyMode $Repo) -cne 'serial'
         $lockOcc = $null
         try { $lockOcc = Get-PqRepoLockOccupancy -RepoPath $path -RepoKey ([string](Get-PqValue $Repo 'key' '')) -Minutes $minutes -Concurrent $concurrent -TicketId $TicketId }
         catch { $lockOcc = $null }

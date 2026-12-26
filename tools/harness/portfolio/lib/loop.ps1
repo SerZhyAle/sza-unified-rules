@@ -45,6 +45,8 @@ $script:PqCodeRetryCooldownSeconds = 30
 . (Join-Path $PSScriptRoot 'offer-limit.ps1')
 # Shared short-lived rank cache with fingerprint invalidation, TTL, and slot reservations (CANONR-1185).
 . (Join-Path $PSScriptRoot 'rank-cache.ps1')
+# Domain claims of concurrent workers and their conflicts (TASK-FLOW 0.89 section 64).
+. (Join-Path $PSScriptRoot 'domain-admission.ps1')
 
 # Drain pending dirty-spool markers from the dispatcher loop (TASK-FLOW 0.88 section 63 item F).
 function Invoke-PqLoopDirtyDrain {
@@ -515,7 +517,7 @@ function Get-PqOccupiedRepos($Registry, [switch]$ReadOnly) {
             if ($fn -match '^repo-(.+)\.lock$') {
                 $k = $Matches[1]
                 $rec = if ($byKey.ContainsKey($k)) { $byKey[$k] } else { $null }
-                if ($null -ne $rec -and (Get-PqValue $rec 'concurrent' $false) -eq $true) {
+                if ($null -ne $rec -and (Get-PqRepoConcurrencyMode $rec) -cne 'serial') {
                     continue
                 }
                 $locked = Test-PqStateOwner (Read-PqState $lf)
@@ -738,7 +740,7 @@ function Update-PqWorkerSeen([int]$Slot) {
     }
 }
 
-function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = $null, [string]$Title = $null, [string]$Agent = $null, [string]$Carry = $null, [string]$CarryAgent = $null, [string]$WaitAgent = $null, [string[]]$WaitAgents = @(), [string]$WaitSince = $null) {
+function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = $null, [string]$Title = $null, [string]$Agent = $null, [string]$Carry = $null, [string]$CarryAgent = $null, [string]$WaitAgent = $null, [string[]]$WaitAgents = @(), [string]$WaitSince = $null, [string[]]$Domains = @(), [string[]]$BuildDomains = @(), [string]$DomainMode = '') {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
@@ -755,6 +757,12 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
             since = $now
             seen = $now
             dirtySpool = $true
+        }
+        # TASK-FLOW 0.89 section 64 item D: the code this pass may change. Without the fields a reader takes all of it as held.
+        if ($DomainMode) {
+            $obj.domains = [string[]]@($Domains)
+            $obj.buildDomains = [string[]]@($BuildDomains)
+            $obj.domainMode = $DomainMode
         }
         # Rule 47 drain (S0082): a worker between two passes of a drained ticket says which, so another worker does
         # not honour the stop over it while the carry goes on.
@@ -885,9 +893,13 @@ function Get-PqRepoFreeData($Mark, [DateTimeOffset]$Now = [DateTimeOffset]::UtcN
 }
 
 # Why the last Request-PqWorkerAssignment of this process refused (rule 62's `dispatch.skip` reasons): `leased` when
-# another worker holds the ticket, `maxWorkers` when the repository's or the provider's cap is full, '' when the
+# another worker holds the ticket, `maxWorkers` when the repository's or the provider's cap is full, `domainConflict`
+# when a worker of the repository holds the code the ticket would change (section 64, domain mode), '' when the
 # worker's own slot was lost (nothing to report: the worker is ending).
 $script:PqAssignmentWhy = ''
+# The conflict the last request met (Get-PqDomainConflict), $null without one. In log-only mode the request is granted
+# all the same and the caller logs it.
+$script:PqAssignmentConflict = $null
 # A cap refusal is retried every 5 s; its `dispatch.skip` is written at most once a minute per repository, ticket and why.
 $script:PqSkipSaid = @{}
 function Test-PqSkipDue([string]$Key, [DateTime]$Now = [DateTime]::UtcNow, [int]$Seconds = 60) {
@@ -896,14 +908,20 @@ function Test-PqSkipDue([string]$Key, [DateTime]$Now = [DateTime]::UtcNow, [int]
     return $true
 }
 function Request-PqWorkerAssignment {
-    param([int]$Slot, $Repo, [string]$Ticket, [string]$Title, [string]$Agent, [int]$AgentMax = 1)
+    # -Claim is the ticket's Get-PqTicketDomainClaim, resolved before the state lock is taken; without one the request is
+    # exclusive. A coding pass of a runtime without the hook guard (no -HookEnforced) cannot be held inside its domains,
+    # so it claims all of the code: it starts alone and nothing starts beside it.
+    param([int]$Slot, $Repo, [string]$Ticket, [string]$Title, [string]$Agent, [int]$AgentMax = 1, $Claim = $null, [switch]$HookEnforced)
     $script:PqAssignmentWhy = ''
+    $script:PqAssignmentConflict = $null
+    if ($null -eq $Claim -or ($Claim.domainMode -ceq 'disjoint' -and -not $HookEnforced)) { $Claim = New-PqDomainClaim }
     Invoke-PqStateLock {
         $runDir = Join-Path (Get-PqRoot) 'run'
         $own = Read-PqState (Join-Path $runDir "worker-$Slot.json")
         if ($null -eq $own -or [int](Get-PqValue $own 'pid' 0) -ne $PID -or -not (Test-PqStateOwner $own)) { return $false }
         $key = [string]$Repo.key
-        $limit = if ((Get-PqValue $Repo 'concurrent' $false) -eq $true) { [int](Get-PqValue $Repo 'maxWorkers' 1) } else { 1 }
+        $limit = Get-PqRepoWorkerLimit $Repo
+        $active = [Collections.Generic.List[object]]::new()
         $count = 0
         $agentCount = 0
         foreach ($file in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
@@ -913,9 +931,15 @@ function Request-PqWorkerAssignment {
             if ((Get-PqValue $state 'repository') -cne $key) { continue }
             if ((Get-PqValue $state 'ticket') -ceq $Ticket) { $script:PqAssignmentWhy = 'leased'; return $false }
             $count++
+            $active.Add((ConvertTo-PqActiveDomainClaim $state $(if ([IO.Path]::GetFileNameWithoutExtension($file) -match '^worker-(\d+)$') { [int]$Matches[1] } else { 0 })))
         }
         if ($count -ge $limit -or $agentCount -ge $AgentMax) { $script:PqAssignmentWhy = 'maxWorkers'; return $false }
-        Set-PqWorkerState -Slot $Slot -Repo $key -Ticket $Ticket -Title $Title -Agent $Agent
+        $conflict = Get-PqDomainConflict -Claim $Claim -Active $active
+        if ($null -ne $conflict) {
+            $script:PqAssignmentConflict = $conflict
+            if ((Get-PqRepoConcurrencyMode $Repo) -ceq 'domain') { $script:PqAssignmentWhy = 'domainConflict'; return $false }
+        }
+        Set-PqWorkerState -Slot $Slot -Repo $key -Ticket $Ticket -Title $Title -Agent $Agent -Domains $Claim.domains -BuildDomains $Claim.buildDomains -DomainMode $Claim.domainMode
         return $true
     }
 }
@@ -1270,6 +1294,7 @@ function Read-PqPassOutcome {
         $outcome = 'child-failed'
     }
     elseif ($outcome -ceq 'self-yield') { $outcome = 'self-yield' }
+    elseif ($outcome -ceq 'drift-requeue') { $outcome = 'drift-requeue' }
     elseif ($outcome -ceq 'cross-audit-pass') { $outcome = 'cross-audit-pass' }
     elseif ($outcome -ceq 'cross-audit-bounce') { $outcome = 'cross-audit-bounce' }
     elseif ($outcome -ceq 'readOnlyViolation') { $outcome = 'readOnlyViolation' }
@@ -1709,6 +1734,7 @@ function ConvertTo-PqPassEndOutcome([string]$Outcome) {
         'ceiling-hit' { 'ceilingHit' }
         'idle-stall' { 'idleStall' }
         'self-yield' { 'selfYield' }
+        'drift-requeue' { 'driftRequeue' }
         'cross-audit-pass' { 'crossAuditPass' }
         'cross-audit-bounce' { 'crossAuditBounce' }
         'readOnlyViolation' { 'readOnlyViolation' }
@@ -2670,7 +2696,7 @@ function Start-PqLoop {
                 foreach ($wr in @($workerFiles | Where-Object { $_.repository } | Group-Object repository)) {
                     $busyRepos.Add([string]$wr.Name)
                     $wrec = $byKey[[string]$wr.Name]
-                    if ($null -ne $wrec -and (Get-PqValue $wrec 'concurrent' $false) -eq $true -and $wr.Count -ge [int](Get-PqValue $wrec 'maxWorkers' 1)) { $capRepos.Add([string]$wr.Name) }
+                    if ($null -ne $wrec -and (Get-PqRepoConcurrencyMode $wrec) -cne 'serial' -and $wr.Count -ge (Get-PqRepoWorkerLimit $wrec)) { $capRepos.Add([string]$wr.Name) }
                 }
 
                 # The owner's sessions are read for every repository before the rank, from transcripts alone, so a single walk
@@ -2802,8 +2828,23 @@ function Start-PqLoop {
                     if (Test-SzaFunction Get-PqLiveProviderSnapshot) {
                         try { $availProvSnap = Get-PqLiveProviderSnapshot -Registry $Registry -Skip $stopAgents } catch { $availProvSnap = $null }
                     }
+                    # Section 64 item D: the code the live workers of a domain-mode repository hold, so the walk and the
+                    # cached picks go past a ticket that would collide. The assignment decides again under the state lock.
+                    $busyDomains = @{}
+                    try { $busyDomains = Get-PqBusyDomains -Registry $Registry -ExceptSlot $slot } catch { $busyDomains = @{} }
+                    $domainMemo = @{}
+                    $cacheCheck = @{}
+                    if ($busyDomains.Count -gt 0) {
+                        $byKeyForDomains = $byKey
+                        $cacheCheck.ResourceCheck = {
+                            param($c)
+                            $cKey = [string](Get-PqValue $c 'repo' '')
+                            if (-not $byKeyForDomains.ContainsKey($cKey)) { return $true }
+                            return ($null -eq (Test-PqDomainAvailable -Repo $byKeyForDomains[$cKey] -TicketId ([string](Get-PqValue $c 'id' '')) -Busy $busyDomains -Snapshots $xrepoSnaps -Memo $domainMemo))
+                        }
+                    }
                     $availFilter = $null
-                    if ($null -ne $availResSnap -or $null -ne $availProvSnap) {
+                    if ($null -ne $availResSnap -or $null -ne $availProvSnap -or $busyDomains.Count -gt 0) {
                         $byKeyForFilter = $byKey
                         $availRoot = $root
                         $availRaterTried = $raterTried
@@ -2813,6 +2854,8 @@ function Start-PqLoop {
                             $rRec = if ($byKeyForFilter.ContainsKey($k)) { $byKeyForFilter[$k] } else { $null }
                             if ($null -eq $rRec) { return $null }
                             $rPath = [string]$rRec.path
+                            $domainRow = Test-PqDomainAvailable -Repo $rRec -TicketId $i -Busy $busyDomains -Snapshots $xrepoSnaps -Memo $domainMemo
+                            if ($null -ne $domainRow) { return $domainRow }
                             if ($null -ne $availResSnap -and (Test-SzaFunction Get-PqTicketVerify) -and (Test-SzaFunction Test-PqResourceAvailable)) {
                                 try {
                                     $ver = Get-PqTicketVerify -RepoPath $rPath -TicketId $i -Snapshots $xrepoSnaps -RepoKey $k
@@ -2876,13 +2919,13 @@ function Start-PqLoop {
                         try {
                             $cacheKeyObj = Get-PqRankCacheKey -Registry $Registry -PathsCache $pathsCache -Order $cacheOrder -Fill $cacheFill -OnlyRepo $OnlyRepo
                             if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
-                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -ResourceSnapshot $availResSnap
+                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -ResourceSnapshot $availResSnap @cacheCheck
                                 if (-not $claimRes.hit -and $claimRes.reason -ceq 'exhausted') {
-                                    $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap
+                                    $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap @cacheCheck
                                 }
                             }
                             else {
-                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap
+                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap @cacheCheck
                             }
                         }
                         catch {
@@ -2909,12 +2952,12 @@ function Start-PqLoop {
                     if ($null -eq $rank) {
                         $cacheDepth = 1
                         if ($cacheEnabled -and (Test-SzaFunction Get-PqRankCacheDepth)) {
-                            $isMonoScope = [bool]($OnlyRepo -and $byKey.ContainsKey($OnlyRepo) -and (Get-PqValue $byKey[$OnlyRepo] 'concurrent' $false) -ne $true)
+                            $isMonoScope = [bool]($OnlyRepo -and $byKey.ContainsKey($OnlyRepo) -and (Get-PqRepoConcurrencyMode $byKey[$OnlyRepo]) -ceq 'serial')
                             $cacheDepth = Get-PqRankCacheDepth -Registry $Registry -WorkerFiles $workerFiles -Mono:$isMonoScope
                         }
                         $firstHeadArg = @{}
                         if ($cacheDepth -gt 1 -and $cacheOrder -cne 'list') {
-                            $anyConcEnabled = (@($Registry.repos | Where-Object { (Get-PqValue $_ 'enabled' $false) -eq $true -and (Get-PqValue $_ 'concurrent' $false) -eq $true }).Count -gt 0)
+                            $anyConcEnabled = (@($Registry.repos | Where-Object { (Get-PqValue $_ 'enabled' $false) -eq $true -and (Get-PqRepoConcurrencyMode $_) -cne 'serial' }).Count -gt 0)
                             if (-not $anyConcEnabled) { $firstHeadArg.FirstHead = $true }
                         }
                         if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
@@ -3044,10 +3087,11 @@ function Start-PqLoop {
                 }
                 foreach ($sk in @($stopNoticeState.Keys)) { if (-not $stoppedNow.ContainsKey($sk)) { $stopNoticeState.Remove($sk) } }
 
-                # Emit deduplicated resource.wait and dispatch.skip (resource) for in-rank resource skips (PQ-RES03).
+                # Emit deduplicated resource.wait and dispatch.skip (resource) for in-rank resource skips (PQ-RES03), and
+                # dispatch.skip (domainConflict), told again only when another ticket holds the domains.
                 $availRefused = @(Get-PqValue $rank 'availabilityRefused' @())
                 foreach ($ar in $availRefused) {
-                    if ($null -eq $ar -or [string](Get-PqValue $ar 'kind' '') -cne 'resource') { continue }
+                    if ($null -eq $ar -or [string](Get-PqValue $ar 'kind' '') -cnotin @('resource', 'domain')) { continue }
                     $arRepo = [string](Get-PqValue $ar 'repo' '')
                     $arId = [string](Get-PqValue $ar 'id' '')
                     if (-not $arRepo -or -not $arId) { continue }
@@ -3064,7 +3108,8 @@ function Start-PqLoop {
                         if ($arWhy -ceq 'resource') {
                             $null = Write-PqEvent -Log $log -Ev 'resource.wait' -Run $runId -Repo $arRepo -Id $arId -Worker $slot -D ([ordered]@{ resource = $arRes; verify = $arVer; held = $arHeld; cap = $arCap })
                         }
-                        Write-Host "ticket $arTk waits for the $arRes resource ($arHeld of $arCap held) - the next ticket is taken"
+                        if ($arWhy -ceq 'domainConflict') { Write-Host "ticket $arTk waits for the code $arRes works on - the next ticket is taken" }
+                        else { Write-Host "ticket $arTk waits for the $arRes resource ($arHeld of $arCap held) - the next ticket is taken" }
                     }
                 }
 
@@ -3266,7 +3311,7 @@ function Start-PqLoop {
                 $turnId = $ticketId
                 $repoPath = [string]$repoRec.path
                 $turnPath = $repoPath
-                $isConcurrent = (Get-PqValue $repoRec 'concurrent' $false) -eq $true
+                $isConcurrent = (Get-PqRepoConcurrencyMode $repoRec) -cne 'serial'
 
                 # Rule 52: a blocker in another repository that is not released keeps the ticket out; rank again at once.
                 if (-not $isCrossAuditPass) {
@@ -3556,7 +3601,8 @@ function Start-PqLoop {
                         continue
                     }
                 }
-                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax)) {
+                $domainClaim = Get-PqTicketDomainClaim -Repo $repoRec -TicketId $ticketId -SpecPath ([string](Get-PqValue $levelInfo 'spec' '')) -ReadOnly:$isCrossAuditPass
+                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax -Claim $domainClaim -HookEnforced:(Test-PqAgentHookEnforced $pick.record))) {
                     if ($null -ne $activeCacheClaim) {
                         try {
                             if ($script:PqAssignmentWhy -ceq 'leased') { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" }
@@ -3565,7 +3611,12 @@ function Start-PqLoop {
                         catch { }
                         $activeCacheClaim = $null
                     }
-                    $occupiedMarks[$repoKey] = @{ until = [DateTime]::UtcNow.AddSeconds(5); why = 'workerCap' }
+                    if ($script:PqAssignmentWhy -ceq 'domainConflict') {
+                        # Only this ticket waits: another one of the repository may touch other code.
+                        $transient["$repoKey`:$ticketId"] = @{ until = [DateTime]::UtcNow.AddSeconds(30); why = 'domainConflict' }
+                        if ($isCrossAuditPass) { $caBackoff["$repoKey`:$ticketId"] = [DateTime]::UtcNow.AddSeconds(30) }
+                    }
+                    else { $occupiedMarks[$repoKey] = @{ until = [DateTime]::UtcNow.AddSeconds(5); why = 'workerCap' } }
                     if ($script:PqAssignmentWhy -and (Test-PqSkipDue "$repoKey`:$ticketId`:$($script:PqAssignmentWhy)")) { $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = $script:PqAssignmentWhy }) }
                     $rerankAfterSkip = $true
                     continue
@@ -3573,6 +3624,8 @@ function Start-PqLoop {
                 $slotWaitSince = ''
                 $slotWaitAgents = @()
                 $slotYielded.Clear()
+
+                $domainAdvice = $script:PqAssignmentConflict
 
                 # Rule 62: the machine-wide tokens the ticket's own **Verify:** level takes (build, emulator); a ticket that
                 # cannot get them is passed over for a minute and the next candidate is taken; a device ticket takes none (0.21).
@@ -3645,6 +3698,12 @@ function Start-PqLoop {
                 # Rule 58 (S0082): emit dispatch.pick only after Request-PqResources and Lock-PqRepo succeed so rejections and race losses never emit phantom picks.
                 $activeCacheClaim = $null
                 $null = Write-PqEvent -Log $log -Ev 'dispatch.pick' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -Agent $agentName -Model $pickModel -Cx $passCx.cx -D (Get-PqDispatchPickData $cand $pick $Registry $passCx.cx $pickModel)
+                # Section 64 item A: in log-only mode a conflict of domains is noted and the pass runs.
+                if ($null -ne $domainAdvice) {
+                    $null = Write-PqEvent -Log $log -Ev 'domain.drift' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{
+                            repo = $repoKey; id = $ticketId; mode = 'logOnlyConflict'; allowedDomains = [string[]]@($domainClaim.domains); touchedDomains = [string[]]@($domainAdvice.domains); requeued = $false
+                        })
+                }
 
                 $passNum = $passCount + 1
                 $passId = "$runId.$passNum"
@@ -4077,11 +4136,11 @@ function Start-PqLoop {
                     $launchFailRetries.Remove($passKey)
                 }
 
-                # V5: A ticket that did not advance (or failed, except on limit-hit, provider-error, self-yield, cross-audit outcomes, or bounded launch-failed retry)
+                # V5: A ticket that did not advance (or failed, except on limit-hit, provider-error, self-yield, drift-requeue, cross-audit outcomes, or bounded launch-failed retry)
                 if ($isCrossAuditPass -and $null -ne $caPost -and [string]$caPost.action -ceq 'deferred' -and -not $Drain -and -not $agentHeldNow) {
                     $caBackoff["$repoKey`:$ticketId"] = [DateTime]::UtcNow.AddSeconds(60)
                 }
-                if (-not $isCrossAuditPass -and -not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error', 'self-yield') -and $outcomeRes.outcome -cnotin @('cross-audit-pass', 'cross-audit-bounce') -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
+                if (-not $isCrossAuditPass -and -not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error', 'self-yield') -and $outcomeRes.outcome -cnotin @('cross-audit-pass', 'cross-audit-bounce', 'drift-requeue') -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
                     $exclude.Add("$repoKey`:$ticketId")
                     $mark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
                     if ($null -ne $mark) { $drops["$repoKey`:$ticketId"] = @{ repo = $repoKey; id = $ticketId; mark = $mark } }
@@ -4132,6 +4191,7 @@ function Start-PqLoop {
                     $badge = switch ([string]$outcomeRes.outcome) {
                         'ok'                 { if ($statusAfterNow -in @('Verified', 'Implemented')) { 'DONE' } elseif ($statusAfterNow -like 'Block*') { 'BLOCKED' } elseif ($outcomeRes.moved) { 'MOVED' } elseif ($outcomeRes.progressed) { 'PROGRESSED' } else { 'OK' } }
                         'self-yield'         { 'SELF-YIELD' }
+                        'drift-requeue'      { 'DRIFT REQUEUE' }
                         'cross-audit-pass'   { 'AUDIT PASS' }
                         'cross-audit-bounce' { 'AUDIT BOUNCE' }
                         'context-handoff'    { 'HANDOFF' }
@@ -4152,6 +4212,7 @@ function Start-PqLoop {
                         'PROGRESSED'   { 'Green' }
                         'OK'           { 'Green' }
                         'SELF-YIELD'   { 'Cyan' }
+                        'DRIFT REQUEUE' { 'Cyan' }
                         'AUDIT PASS'   { 'Cyan' }
                         'AUDIT BOUNCE' { 'Cyan' }
                         'HANDOFF'      { 'Cyan' }
@@ -4188,7 +4249,7 @@ function Start-PqLoop {
                             elseif (-not $doneText) { $doneText = $fl.Trim() }
                         }
                     }
-                    $okBadges = @('DONE', 'MOVED', 'PROGRESSED', 'OK', 'SELF-YIELD', 'AUDIT PASS', 'AUDIT BOUNCE', 'HANDOFF')
+                    $okBadges = @('DONE', 'MOVED', 'PROGRESSED', 'OK', 'SELF-YIELD', 'DRIFT REQUEUE', 'AUDIT PASS', 'AUDIT BOUNCE', 'HANDOFF')
                     if ($doneText) {
                         $lbl = if ($badge -in $okBadges) { 'Done:' } else { 'Result:' }
                         Write-PqCardField -Label $lbl -Text $doneText -LabelColor 'DarkGray' -TextColor 'White' -Width $ruleW -MaxLines 4

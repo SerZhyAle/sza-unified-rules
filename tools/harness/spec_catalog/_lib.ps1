@@ -8,14 +8,29 @@ if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$libDir = $PSScriptRoot
+if (-not $libDir) { $libDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+
+# CANONR-1207: under Invoke-WithSpecCatalogReuse every function of this library is already visible from the caller's
+# scope. A function's `$script:` variables resolve in the script that calls it, so this script gets its own fresh set,
+# exactly the values a full load gives - never the caller's live ones: a held mutex or a pending projection stays with
+# the writer that owns it.
+$szaReuseToken = Get-Variable -Name SzaSpecCatalogReuse -ValueOnly -ErrorAction Ignore
+if ($null -ne $szaReuseToken -and $szaReuseToken.LibDir -ceq $libDir -and $szaReuseToken.Context -ceq (Get-SzaReuseContext)) {
+    $repoRoot = (Get-SzaProjectRoot)
+    Initialize-SpecCatalogState
+    return
+}
 
 function Invoke-WithSpecCatalogReuse {
+    # Runs a harness script in this process without a second load of this library and of _profile.ps1. The token is a
+    # local of this function, so it is visible to what the block runs and gone when the block returns.
     param([Parameter(Mandatory)][scriptblock] $ScriptBlock)
+    $SzaSpecCatalogReuse = New-SzaReuseToken
+    $SzaSpecCatalogReuse.LibDir = $libDir
     & $ScriptBlock
 }
 
-$libDir = $PSScriptRoot
-if (-not $libDir) { $libDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 function Initialize-SpecCatalogContext {
     $repoRoot = (Get-SzaProjectRoot)
     $script:RepoRoot = $repoRoot
@@ -45,7 +60,10 @@ function Initialize-SpecCatalogContext {
 }
 
 $repoRoot = (Get-SzaProjectRoot)
-$script:RepoRoot = $repoRoot
+
+# The leaf files below load _profile.ps1 for callers that use them alone; here it is loaded, so its caches stay.
+$szaHeldReuseProfile = Get-Variable -Name SzaReuseProfile -Scope Local -ErrorAction Ignore
+$SzaReuseProfile = $true
 
 # S1621: the research-section parser lives in its own leaf file so preview.ps1 can load it
 # WITHOUT this library. Re-exported from here unchanged, so every existing caller of
@@ -76,61 +94,88 @@ $script:RepoRoot = $repoRoot
 # after the tool output has scrolled away. Shared with every other harness cluster rather than
 # owned here: one journal is what makes one reader able to answer for all of them.
 . (Join-Path $libDir '..' 'lib' 'tool-failure-journal.ps1')
+if ($null -eq $szaHeldReuseProfile) { Remove-Variable -Name SzaReuseProfile -Scope Local }
 
-$script:CatalogPath = $null
-# Archived records live in a separate journal so the hot read path scans only
-# active tickets. See PLAN/S0454_spec-catalog-journal-compaction.md.
-$script:ArchivePath = $null
-# S1534: ids that were allocated and then removed from both journals. An id lands here only via
-# purge-probe-records.ps1, and only ever gains rows. It exists because deleting a record is the one
-# way an id can silently return to circulation: New-CatalogId is max+1 over what the journals hold,
-# so removing the highest record would hand its id to the next ticket, and two different tickets
-# would answer to one id in the dev log, the changelog and every commit message already written.
-# Reading it here also lets validate.ps1 tell a deliberate hole from a lost record.
-$script:BurnedIdsPath = $null
-# S1534: redirect BOTH journals to an alternate directory. SCHEMA.md already named
-# "alternate-catalog runs" a supported mode via $env:FMS_SKIP_RELEASE_QUEUE, but the paths
-# themselves were hardcoded, so a test harness spawning CLI children had no way to write
-# anywhere but production - which is how throwaway probes burned 21 real spec ids and raced a
-# genuine insert into "Duplicate id". $script:RepoRoot is deliberately NOT redirected: spec .md
-# files still resolve from the real PLAN/, so a sandboxed run reads live spec bodies.
-# Fails loudly on a missing directory - silently creating a second production journal would
-# split the catalog in two and neither half would know.
-# Owner-facing release queue: which release package each open ticket belongs to, in the
-# owner's hand-kept order. The catalog stays the source of truth for STATUS; the queue owns
-# ORDER and RELEASE ASSIGNMENT of unfinished work, which no script may reshuffle. Finished work and
-# shipments are ledger fields (TASK-FLOW 0.52, _plan-ledger.ps1): the ready and the done path are read
-# once, for the import of what an older tool left there, and never written. See PLAN/RELEASE_QUEUE.md.
-$script:ReleaseQueuePath     = $null
-$script:ReleaseReadyPath     = $null
-$script:ReleaseQueueDonePath = $null
-$script:ReleaseQueueBacklog  = '--'
-# S2921: where a queue row's spec body is read from. A row carries the spec file's base name and
-# nothing else, so placing it above the package's owner-gated boundary row needs the directory the
-# profile declares - never a literal, which assert-portable.ps1 refuses in a shipped script body.
-$script:SpecsDirPath         = $null
-# S1698: how many duplicate ticket lines the last Sync-ReleaseQueue collapsed. Reported by
-# release-queue.ps1 -Reconcile, because a silent repair of a line the owner can see is
-# indistinguishable from the reconcile having done nothing - which is what the defect looked like.
-$script:ReleaseQueueDuplicatesDropped = 0
+function Initialize-SpecCatalogState {
+    # Every `$script:` value this library and its leaf files start with, in the script scope of the caller. Runs at the end
+    # of a full load and instead of one (Invoke-WithSpecCatalogReuse). A new library variable gets its start value here;
+    # tools/tests/spec-catalog-reuse.tests.ps1 compares the two loads.
+    $script:CatalogPath = $null
+    # Archived records live in a separate journal so the hot read path scans only
+    # active tickets. See PLAN/S0454_spec-catalog-journal-compaction.md.
+    $script:ArchivePath = $null
+    # S1534: ids that were allocated and then removed from both journals. An id lands here only via
+    # purge-probe-records.ps1, and only ever gains rows. It exists because deleting a record is the one
+    # way an id can silently return to circulation: New-CatalogId is max+1 over what the journals hold,
+    # so removing the highest record would hand its id to the next ticket, and two different tickets
+    # would answer to one id in the dev log, the changelog and every commit message already written.
+    # Reading it here also lets validate.ps1 tell a deliberate hole from a lost record.
+    $script:BurnedIdsPath = $null
+    # S1534: redirect BOTH journals to an alternate directory. SCHEMA.md already named
+    # "alternate-catalog runs" a supported mode via $env:FMS_SKIP_RELEASE_QUEUE, but the paths
+    # themselves were hardcoded, so a test harness spawning CLI children had no way to write
+    # anywhere but production - which is how throwaway probes burned 21 real spec ids and raced a
+    # genuine insert into "Duplicate id". $script:RepoRoot is deliberately NOT redirected: spec .md
+    # files still resolve from the real PLAN/, so a sandboxed run reads live spec bodies.
+    # Fails loudly on a missing directory - silently creating a second production journal would
+    # split the catalog in two and neither half would know.
+    # Owner-facing release queue: which release package each open ticket belongs to, in the
+    # owner's hand-kept order. The catalog stays the source of truth for STATUS; the queue owns
+    # ORDER and RELEASE ASSIGNMENT of unfinished work, which no script may reshuffle. Finished work and
+    # shipments are ledger fields (TASK-FLOW 0.52, _plan-ledger.ps1): the ready and the done path are read
+    # once, for the import of what an older tool left there, and never written. See PLAN/RELEASE_QUEUE.md.
+    $script:ReleaseQueuePath     = $null
+    $script:ReleaseReadyPath     = $null
+    $script:ReleaseQueueDonePath = $null
+    $script:ReleaseQueueBacklog  = '--'
+    # S2921: where a queue row's spec body is read from. A row carries the spec file's base name and
+    # nothing else, so placing it above the package's owner-gated boundary row needs the directory the
+    # profile declares - never a literal, which assert-portable.ps1 refuses in a shipped script body.
+    $script:SpecsDirPath         = $null
+    # S1698: how many duplicate ticket lines the last Sync-ReleaseQueue collapsed. Reported by
+    # release-queue.ps1 -Reconcile, because a silent repair of a line the owner can see is
+    # indistinguishable from the reconcile having done nothing - which is what the defect looked like.
+    $script:ReleaseQueueDuplicatesDropped = 0
 
-$script:ReleaseQueueMissingNoted = $false   # set once the missing-queue-file line was printed: one line per process
+    $script:ReleaseQueueMissingNoted = $false   # set once the missing-queue-file line was printed: one line per process
 
-$script:RequiredFields = @('id', 'name', 'status', 'priority', 'file', 'created', 'updated')
-# S2402: the vocabulary and the two grammars come from the project profile; the defaults in
-# _profile.ps1 are the canon's own (Sxxxx ids, PLAN/, the thirteen statuses).
-$script:StatusEnum       = $null
-$script:IdPattern        = $null
-# S1620: an archived record's file lives in the archive directory, so the pattern admits that
-# one optional segment. The `_spec_` ban and the id prefix still apply in both locations -
-# archiving must not become a way to smuggle a non-conforming name into the journal.
-$script:FilePattern      = $null
-Initialize-SpecCatalogContext
-$script:PriorityMin      = 0
-$script:PriorityMax      = 100
-$script:PriorityDefault  = 50
-$script:StaleWarnDays    = 14
-$script:StaleAlertDays   = 30
+    $script:RequiredFields = @('id', 'name', 'status', 'priority', 'file', 'created', 'updated')
+    # S2402: the vocabulary and the two grammars come from the project profile; the defaults in
+    # _profile.ps1 are the canon's own (Sxxxx ids, PLAN/, the thirteen statuses).
+    $script:StatusEnum       = $null
+    $script:IdPattern        = $null
+    # S1620: an archived record's file lives in the archive directory, so the pattern admits that
+    # one optional segment. The `_spec_` ban and the id prefix still apply in both locations -
+    # archiving must not become a way to smuggle a non-conforming name into the journal.
+    $script:FilePattern      = $null
+    $script:PriorityMin      = 0
+    $script:PriorityMax      = 100
+    $script:PriorityDefault  = 50
+    $script:StaleWarnDays    = 14
+    $script:StaleAlertDays   = 30
+    # The leaf files' own: _research-items.ps1, _quiz-questions.ps1, _owner-gate.ps1, _plan-ledger.ps1.
+    $script:ResearchSpecRoot = (Get-SzaProjectRoot)
+    $script:QuizEntryPattern = '<!-- BlockQuestions entered: (\d{4}-\d{2}-\d{2}) -->'
+    $script:OwnerGateVerdictCache = @{}
+    $script:PackageFields = @('package', 'packageOrder', 'packageChanged', 'packageNotes')
+    if (-not (Get-Variable -Name OverviewRepairRunning -Scope Script -ErrorAction Ignore)) { $script:OverviewRepairRunning = $false }
+    # The catalog mutex this script holds; see Enter-CatalogLock.
+    $script:CatalogMutex = $null
+    # S0144: a portfolio projection asked for while this process holds the lock is noted here and run by
+    # Exit-CatalogLock once the lock is free (see Sync-PortfolioProjection).
+    $script:ProjectionPending = $false
+    # CANONR-1219: defers Clear-OverviewDirtyMarker -LocalOnly from Write-Catalog to Exit-CatalogLock so one delete clears both flags.
+    $script:OverviewDirtyLocalPendingClear = $false
+    # CANONR-1192: a writer sets this from its -Sync switch right after dot-sourcing this library.
+    $script:SzaWriteSync = $false
+    # The occupancy and idle markers of a queue row, and the column they start at: see Remove-ReleaseQueueLeaseMarker.
+    $script:ReleaseQueueLeaseMarkerPattern = '\s*\[taken\s[^\]]*\]\s*$'
+    $script:ReleaseQueueIdleMarkerPattern = '\s*\[idle\s[^\]]*\]\s*$'
+    $script:ReleaseQueueIdleMap = $null
+    $script:ReleaseQueueMarkerColumn = 98
+    Initialize-SpecCatalogContext
+}
+Initialize-SpecCatalogState
 
 function Get-CatalogPath {
     return $script:CatalogPath
@@ -214,7 +259,8 @@ function Read-JsonlFile {
     if ($cache.TryGetValue($normPath, [ref]$cached) -and $cached.Ticks -eq $ticks -and $cached.Length -eq $len) {
         return ,$cached.Records
     }
-    $raw = @(Get-SzaFileDoTextLines -Path $normPath)
+    # The whole text: its read has the compiled fast path, the line form has not (CANONR-1207).
+    $raw = ([string](Get-SzaFileDoText -Path $normPath)).Split([char]10)
     if ($null -eq $raw -or $raw.Length -eq 0) {
         $empty = [object[]]@()
         $cache[$normPath] = @{ Ticks = $ticks; Length = $len; Records = $empty }
@@ -313,7 +359,9 @@ function Format-CatalogLines {
     param([AllowEmptyCollection()][object[]] $Records = @())
     $sorted = @($Records | Sort-Object -Property id)
     foreach ($r in $sorted) { Assert-Record -Record $r }
-    $lines = New-Object System.Collections.Generic.List[string]
+    $lines = [System.Collections.Generic.List[string]]::new($sorted.Length)
+    # Use ConvertTo-Json's serializer directly to avoid starting a pipeline per row.
+    $jsonContext = [Microsoft.PowerShell.Commands.JsonObject+ConvertToJsonContext]::new(5, $false, $true)
     $fixedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('id','name','status','priority','tier','file','created','updated'), [StringComparer]::Ordinal)
     foreach ($r in $sorted) {
         # Re-shape to a fixed key order for stable diffs.
@@ -339,7 +387,7 @@ function Format-CatalogLines {
         foreach ($k in $extraKeys) {
             $ordered[$k] = $props[$k].Value
         }
-        $lines.Add((ConvertTo-Json -InputObject $ordered -Compress -Depth 5))
+        $lines.Add([Microsoft.PowerShell.Commands.JsonObject]::ConvertToJson($ordered, [ref]$jsonContext))
     }
     return $lines
 }
@@ -398,13 +446,6 @@ function Write-JsonlFile {
 # family is sized for edits and builds (3-60 min windows, queue directories, reservations) and
 # would be absurd here. The mutex also dies with its process, so a crashed holder cannot wedge
 # the catalog - that is what the AbandonedMutexException branch is for.
-
-$script:CatalogMutex = $null
-# S0144: a portfolio projection asked for while this process holds the lock is noted here and run by
-# Exit-CatalogLock once the lock is free (see Sync-PortfolioProjection).
-$script:ProjectionPending = $false
-# CANONR-1192: a writer sets this from its -Sync switch right after dot-sourcing this library.
-$script:SzaWriteSync = $false
 
 function Test-SzaWriteAsync {
     return ((Get-SzaSyncMode -Sync:([bool]$script:SzaWriteSync)) -ceq 'async')
@@ -483,7 +524,16 @@ function Exit-CatalogLock {
     if ($script:ProjectionPending) {
         $script:ProjectionPending = $false
         try { Sync-PortfolioProjection }
-        catch { Write-Host ("  portfolio queue not refreshed: {0}; run pq sync -Path `"{1}`"" -f $_.Exception.Message, $script:RepoRoot) -ForegroundColor DarkYellow }
+        catch {
+            if ($script:OverviewDirtyLocalPendingClear) {
+                $script:OverviewDirtyLocalPendingClear = $false
+                Clear-OverviewDirtyMarker -LocalOnly
+            }
+            Write-Host ("  portfolio queue not refreshed: {0}; run pq sync -Path `"{1}`"" -f $_.Exception.Message, $script:RepoRoot) -ForegroundColor DarkYellow
+        }
+    } elseif ($script:OverviewDirtyLocalPendingClear) {
+        $script:OverviewDirtyLocalPendingClear = $false
+        Clear-OverviewDirtyMarker -LocalOnly
     }
 }
 
@@ -543,15 +593,23 @@ function Write-Catalog {
             Set-OverviewDirtyMarker -NeedsLocal:($null -ne $plan) -NeedsPortfolio:$wantPortfolio -Reason 'write-catalog'
         }
         $deferLocal = ($env:SZA_DEFER_OVERVIEW -eq '1' -and $env:SZA_DEFER_LOCAL_QUEUE -eq '1')
+        $localDone = $false
         if ($null -ne $plan -and -not $deferLocal) {
             try {
                 $planWatch.Restart()
                 Complete-ReleasePlan -Plan $plan -Records $Records
                 Add-SzaPhaseSince 'plan' $planWatch
-                Clear-OverviewDirtyMarker -LocalOnly
+                $localDone = $true
             } catch {
                 Write-Host ("  release queue not re-rendered: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
                 Write-Host "  the journal is written and authoritative - rebuild the file with release-queue.ps1 -Reconcile" -ForegroundColor DarkYellow
+            }
+        }
+        if ($localDone) {
+            if ($script:CatalogMutex -and $wantPortfolio -and -not $SkipProjection) {
+                $script:OverviewDirtyLocalPendingClear = $true
+            } else {
+                Clear-OverviewDirtyMarker -LocalOnly
             }
         }
     } finally {
@@ -584,16 +642,11 @@ function Get-TicketBaseName {
 # its marker on the next write instead of sitting in the plan as work in progress.
 #
 # The marker carries a CLAIM TIME, never an age: an age is wrong the second after it is written,
-# and it would turn every sync into a diff on every taken row.
-$script:ReleaseQueueLeaseMarkerPattern = '\s*\[taken\s[^\]]*\]\s*$'
-$script:ReleaseQueueLeaseMap = $null
-
+# and it would turn every sync into a diff on every taken row. Its pattern: Initialize-SpecCatalogState.
 # The second marker (S2695): `[idle 2, timeout]` on a ticket automatic ranking is passing over
 # because two runs in a row handed it back without moving its status. Same contract as the one
 # above - derived from the run journals on every write, never stored - so the first status move
 # erases it with nothing to clear.
-$script:ReleaseQueueIdleMarkerPattern = '\s*\[idle\s[^\]]*\]\s*$'
-$script:ReleaseQueueIdleMap = $null
 
 function Remove-ReleaseQueueLeaseMarker {
     # Strip before parsing: status is the LAST field on the line, so an unstripped marker is read
@@ -634,10 +687,13 @@ function Get-ReleaseQueueIdleMap {
     if (-not $hasOnlyId) { $script:ReleaseQueueIdleMap = $map }
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
-    if (-not $runsDir -or -not (Test-SzaFileDoPath -Path $runsDir -PathType Container -DotNet)) { return $map }
-    if (@(Get-SzaFileDoChildFiles -Path $runsDir -Filter 'runs-*.jsonl').Count -eq 0) { return $map }
+    if (-not $runsDir -or -not [System.IO.Directory]::Exists($runsDir)) { return $map }
+    if ([System.IO.Directory]::GetFiles($runsDir, 'runs-*.jsonl').Count -eq 0) { return $map }
     try {
-        . (Get-SzaHarnessScript 'batch/_idle-runs.ps1')
+        if (-not (Test-SzaFunction Get-IdleRunMap) -or $null -eq (Get-Variable -Name IdleRunDefaultThreshold -Scope Script -ErrorAction Ignore)) {
+            $SzaSpecCatalogReuse = New-SzaReuseToken    # no second profile load (CANONR-1207)
+            . (Get-SzaHarnessScript 'batch/_idle-runs.ps1')
+        }
     } catch {
         # No library means no honest marker: render none rather than a guess.
         return $map
@@ -678,33 +734,60 @@ function Get-ReleaseQueueLeaseMap {
     # files: this runs inside every catalog write, and spawning ticket-lease.ps1 here would put a
     # child process on the hot path of every single status change.
     #
-    # Liveness is NOT decided here - Get-AgentTicketLiveness in scripts/utils/agent-lock.ps1 owns
+    # Liveness is NOT decided here - Get-AgentTicketLiveness in locks/agent-liveness.ps1 owns
     # that rule and a second copy would drift from it. One refinement of ticket-lease.ps1 is
     # deliberately not reproduced: it promotes a quiet session back to live while that session
     # still holds a build or code lock. Missing it can only drop a marker, never invent one.
-    param([switch] $Refresh)
-    if ($null -ne $script:ReleaseQueueLeaseMap -and -not $Refresh) { return $script:ReleaseQueueLeaseMap }
+    param(
+        [switch] $Refresh,
+        [string[]] $OnlyId
+    )
+    $hasOnlyId = $PSBoundParameters.ContainsKey('OnlyId')
+    if ($hasOnlyId -and @($OnlyId).Count -eq 0) { return @{} }
+    if (-not $hasOnlyId -and $null -ne $script:ReleaseQueueLeaseMap -and -not $Refresh) { return $script:ReleaseQueueLeaseMap }
 
     $map = @{}
-    $script:ReleaseQueueLeaseMap = $map
+    if (-not $hasOnlyId) { $script:ReleaseQueueLeaseMap = $map }
     $leaseRoot = (Get-SzaEnv 'TICKET_LEASE_ROOT')
     if ([string]::IsNullOrWhiteSpace($leaseRoot)) { $leaseRoot = (Get-SzaProjectRoot) }
     $leaseDir = Join-Path $leaseRoot (Get-SzaPath 'leasesDir' -Relative)
-    if (-not (Test-SzaFileDoPath -Path $leaseDir)) { return $map }
-    $leaseFiles = @(Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json')
+    # .NET reads: a FileDO listing starts a process, over 100 ms on every queue-file write (CANONR-1207).
+    if (-not [System.IO.Directory]::Exists($leaseDir)) { return $map }
+    $leaseFiles = @([System.IO.DirectoryInfo]::new($leaseDir).GetFiles('*.json'))
+    if ($hasOnlyId -and $leaseFiles.Count -gt 0) {
+        $idSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($oid in $OnlyId) { if ($oid) { [void]$idSet.Add([string]$oid) } }
+        $leaseFiles = @($leaseFiles | Where-Object { $idSet.Contains([System.IO.Path]::GetFileNameWithoutExtension($_.Name)) })
+    }
     if ($leaseFiles.Count -eq 0) { return $map }
 
     try {
-        . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
+        # The rule and what it reads, not the whole lock library or chat store; the token spares a second profile load
+        # (CANONR-1207, CANONR-1219). chat/agent-chat-store.ps1 loads lazily below only when a lease lacks heartbeat and transcript.
+        if (-not (Test-SzaFunction Get-AgentTicketLiveness) -or $null -eq (Get-Variable -Name AgentLockTimings -Scope Script -ErrorAction Ignore)) {
+            $SzaSpecCatalogReuse = New-SzaReuseToken
+            . (Get-SzaHarnessScript 'locks/agent-lock-base.ps1')
+            . (Get-SzaHarnessScript 'locks/agent-identity.ps1')
+            . (Get-SzaHarnessScript 'locks/agent-liveness.ps1')
+        }
         $staleMinutes = [int] $Script:AgentLockTimings.SpecTicket.SessionStaleMinutes
     } catch {
         # No liveness rule available means no honest marker: render none rather than a guess.
         return $map
     }
 
+    $today = (Get-Date).Date
     foreach ($file in $leaseFiles) {
         try { $lease = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json } catch { continue }
         if ($null -eq $lease -or [string]::IsNullOrWhiteSpace([string] $lease.id)) { continue }
+        $hasLastSeen = ($lease.PSObject.Properties['lastSeenAt'] -and $lease.lastSeenAt)
+        $hasTranscript = ($lease.PSObject.Properties['transcriptPath'] -and -not [string]::IsNullOrWhiteSpace([string]$lease.transcriptPath))
+        if (-not $hasLastSeen -and -not $hasTranscript -and -not (Test-SzaFunction Get-AgentChatLastSeen)) {
+            try {
+                $SzaSpecCatalogReuse = New-SzaReuseToken
+                . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
+            } catch { }
+        }
         if ((Get-AgentTicketLiveness -Ticket $lease -StaleMinutes $staleMinutes) -eq 'foreign-stale') { continue }
 
         $claimed = $file.LastWriteTime
@@ -713,7 +796,7 @@ function Get-ReleaseQueueLeaseMap {
         }
         # The date shows only when the claim is not from today, so a marker left by yesterday's run
         # reads as old at a glance instead of looking like this morning's work.
-        $when = if ($claimed.Date -eq (Get-Date).Date) { $claimed.ToString('HH:mm') } else { $claimed.ToString('MM-dd HH:mm') }
+        $when = if ($claimed.Date -eq $today) { $claimed.ToString('HH:mm') } else { $claimed.ToString('MM-dd HH:mm') }
         $reason = if ([string]::IsNullOrWhiteSpace([string] $lease.reason)) { 'unnamed run' } else { [string] $lease.reason }
         $session = [string] $lease.sessionId
         if ($session.Length -ge 8) { $session = $session.Substring(0, 8) }
@@ -725,7 +808,6 @@ function Get-ReleaseQueueLeaseMap {
 # The column the occupancy and idle markers start at. Held in one place because three call sites
 # pad to it - the writer, the -List renderer and the tests - and a marker one space out of line
 # zig-zags down the block, which is the one thing a fixed column is for.
-$script:ReleaseQueueMarkerColumn = 98
 
 function Get-ReleaseSectionHeading {
     # The package a line names, or $null when the line is not a heading at all. Both shapes the
@@ -778,7 +860,9 @@ function Read-ReleaseFile {
     param([Parameter(Mandatory)][string] $Path)
     $result = New-Object System.Collections.Generic.List[object]
     if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return ,$result }
-    $raw = @(Get-SzaFileDoTextLines -Path $Path)
+    # The whole text split here: that read has the compiled fast path, the line form has not (CANONR-1207). Exact line
+    # ends, or a blank last line of the file is lost on every write.
+    $raw = @(ConvertTo-SzaFileDoLines (Get-SzaFileDoText -Path $Path -PreserveEol))
     # The package a row belongs to is the nearest heading above it (S2852). A file that opens with
     # rows before any heading is malformed rather than unscheduled, but reading them as backlog is
     # the only answer that loses nothing: the writer then emits the heading the file was missing.
@@ -917,13 +1001,23 @@ function Remove-EmptyReleaseHeadings {
 function Format-ReleaseFilePayload {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()] $Lines,
-        [switch] $RefreshLeases
+        [switch] $RefreshLeases,
+        [AllowEmptyCollection()][object[]] $Records
     )
     $Lines = Remove-EmptyReleaseHeadings -Lines $Lines
     $out = New-Object System.Collections.Generic.List[string]
-    $leaseMap = Get-ReleaseQueueLeaseMap -Refresh:$RefreshLeases
-    $queueIds = [string[]]@($Lines | Where-Object { $_.Kind -eq 'ticket' } | ForEach-Object { [string]$_.Id } | Select-Object -Unique)
-    $idleMap = Get-ReleaseQueueIdleMap -OnlyId $queueIds
+    $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($ln in $Lines) {
+        if ($ln.Kind -eq 'ticket' -and $ln.Id) { [void]$seenIds.Add([string]$ln.Id) }
+    }
+    $queueIds = [string[]]::new($seenIds.Count)
+    $seenIds.CopyTo($queueIds)
+    $leaseMap = Get-ReleaseQueueLeaseMap -Refresh:$RefreshLeases -OnlyId $queueIds
+    $idleMap = if ($PSBoundParameters.ContainsKey('Records') -and $null -ne $Records) {
+        Get-ReleaseQueueIdleMap -OnlyId $queueIds -Records $Records
+    } else {
+        Get-ReleaseQueueIdleMap -OnlyId $queueIds
+    }
     # S2852: the section heading is what carries the package now, so the writer tracks which one it
     # is standing under and emits a missing heading rather than letting a row be re-homed by the
     # section it happens to land in. This is what makes the round trip closed - read, write, read
@@ -971,9 +1065,14 @@ function Format-ReleaseFilePayload {
 function Write-ReleaseFile {
     param(
         [Parameter(Mandatory)][string] $Path,
-        [Parameter(Mandatory)][AllowEmptyCollection()] $Lines
+        [Parameter(Mandatory)][AllowEmptyCollection()] $Lines,
+        [AllowEmptyCollection()][object[]] $Records
     )
-    $payload = Format-ReleaseFilePayload -Lines $Lines
+    $payload = if ($PSBoundParameters.ContainsKey('Records') -and $null -ne $Records) {
+        Format-ReleaseFilePayload -Lines $Lines -Records $Records
+    } else {
+        Format-ReleaseFilePayload -Lines $Lines
+    }
     $tmp = "$Path.tmp"
     Set-SzaFileDoText -Path $tmp -Content $payload -Replace
     Move-ReplaceFile -Source $tmp -Destination $Path
@@ -1329,24 +1428,43 @@ function Sync-PortfolioProjection {
     # the projection after its children, and a nested one would start the next child again, one level deeper each row.
     # SZA_PQ_NO_PROJECTION says only that the caller runs the sync itself (the campaign form of spec-draft.ps1). It is
     # a variable of its own because SZA_PQ_IN_SYNC also records a new row as `import` (_ticket-source.ps1).
-    if ($env:SZA_PQ_IN_SYNC -eq '1' -or $env:SZA_PQ_NO_PROJECTION -eq '1') { return }
+    if ($env:SZA_PQ_IN_SYNC -eq '1' -or $env:SZA_PQ_NO_PROJECTION -eq '1') {
+        if ($script:OverviewDirtyLocalPendingClear) {
+            $script:OverviewDirtyLocalPendingClear = $false
+            Clear-OverviewDirtyMarker -LocalOnly
+        }
+        return
+    }
     # S0144: the projection is a `pq sync` child that may start insert.ps1 or update.ps1 (rules 65 and 68), and both
     # take the catalog mutex. A process cannot win a lock its own parent holds, so every such grandchild waited the
     # full 30 s of Enter-CatalogLock and failed. While this process holds the lock the request is only noted;
     # Exit-CatalogLock runs it right after the release - the order _block-links-hook.ps1 keeps for the same reason.
     if ($script:CatalogMutex) { $script:ProjectionPending = $true; return }
-    # CANONR-1192: the spool now owes the projection, so the marker must not make the next writer run it inline.
-    if (Add-SzaDeferredWork -Portfolio) { Clear-OverviewDirtyMarker -PortfolioOnly; return }
-    $pqSync = Join-Path $libDir '../portfolio/sync-project.ps1'
-    if (Test-SzaFileDoPath -Path $pqSync) {
-        $projectionWatch = [Diagnostics.Stopwatch]::StartNew()
-        $result = Invoke-PortfolioProjectionChild -ToolPath $pqSync
-        Add-SzaPhaseSince 'projection' $projectionWatch
-        if ($result.code -ne 0) {
-            Write-Host "  portfolio queue not refreshed: $($result.out); restore and reconcile the local release queue if missing, then run pq sync -Path `"$script:RepoRoot`"" -ForegroundColor DarkYellow
-        } elseif (-not ($result.ContainsKey('deferred') -and $result.deferred)) {
-            Clear-OverviewDirtyMarker -PortfolioOnly
+    $projectionWatch = [Diagnostics.Stopwatch]::StartNew()
+    $clearLocal = [bool]$script:OverviewDirtyLocalPendingClear
+    $script:OverviewDirtyLocalPendingClear = $false
+    try {
+        # CANONR-1192: the spool now owes the projection, so the marker must not make the next writer run it inline.
+        if (Add-SzaDeferredWork -Portfolio) {
+            if ($clearLocal) { Clear-OverviewDirtyMarker } else { Clear-OverviewDirtyMarker -PortfolioOnly }
+            return
         }
+        $pqSync = Join-Path $libDir '../portfolio/sync-project.ps1'
+        if (Test-SzaFileDoPath -Path $pqSync) {
+            $result = Invoke-PortfolioProjectionChild -ToolPath $pqSync
+            if ($result.code -ne 0) {
+                if ($clearLocal) { Clear-OverviewDirtyMarker -LocalOnly }
+                Write-Host "  portfolio queue not refreshed: $($result.out); restore and reconcile the local release queue if missing, then run pq sync -Path `"$script:RepoRoot`"" -ForegroundColor DarkYellow
+            } elseif (-not ($result.ContainsKey('deferred') -and $result.deferred)) {
+                if ($clearLocal) { Clear-OverviewDirtyMarker } else { Clear-OverviewDirtyMarker -PortfolioOnly }
+            } elseif ($clearLocal) {
+                Clear-OverviewDirtyMarker -LocalOnly
+            }
+        } elseif ($clearLocal) {
+            Clear-OverviewDirtyMarker -LocalOnly
+        }
+    } finally {
+        Add-SzaPhaseSince 'projection' $projectionWatch
     }
 }
 
@@ -1462,6 +1580,8 @@ function Select-ReleaseLines {
     # round trip and the position did not - and the position is what the ticket picker reads as the
     # order of work, so a status that went ready and came back silently re-prioritised its own ticket.
     $previousTicketId = $null
+    # One answer per status name, not per row: this walks every finished row of the ledger on each write (CANONR-1207).
+    $readyByStatus = @{}
 
     foreach ($line in $Lines) {
         if ($line.Kind -ne 'ticket') { $kept.Add($line); continue }
@@ -1479,18 +1599,25 @@ function Select-ReleaseLines {
         $rec = $ById[$line.Id]
         $Seen[$line.Id] = $true
         $changed = if ($line.Status -ne $rec.status) { $Stamp } else { $line.Changed }
+        $status = [string]$rec.status
+        $ready = $readyByStatus[$status]
+        if ($null -eq $ready) {
+            $ready = [bool](Test-ReleaseReadyStatus -Status $status)
+            $readyByStatus[$status] = $ready
+        }
+        $notesProp = $line.PSObject.Properties['Notes']
         $row = [pscustomobject]@{
             Kind    = 'ticket'
             Release = $line.Release                      # the owner's package assignment survives
-            Ticket  = (Get-TicketBaseName -File $rec.file)
+            Ticket  = [System.IO.Path]::GetFileNameWithoutExtension([string]$rec.file)
             Changed = $changed
             Status  = $rec.status
             Id      = $line.Id
             After   = $previousTicketId                  # S1725: and so does its place in the block
-            Notes   = @(if ($null -ne $line.PSObject.Properties['Notes']) { $line.Notes })
+            Notes   = @(if ($null -ne $notesProp) { $notesProp.Value })
         }
         $previousTicketId = $line.Id
-        if ((Test-ReleaseReadyStatus -Status $rec.status) -eq $WantReady) { $kept.Add($row) } else { $Moved.Add($row) }
+        if ($ready -eq $WantReady) { $kept.Add($row) } else { $Moved.Add($row) }
     }
     return ,$kept
 }
@@ -1868,8 +1995,11 @@ function New-CatalogId {
     $records = Read-Catalog -IncludeArchived
     $spec = Get-SzaTicketIdSpec
     $max = 0
+    # The current shape is matched here, once per ledger row; ConvertTo-SzaTicketNumber answers for any other id.
+    $current = [regex]::new('^' + [regex]::Escape($spec.prefix) + '(\d{' + $spec.width + '})$', 'IgnoreCase')
     foreach ($r in $records) {
-        $n = ConvertTo-SzaTicketNumber ([string]$r.id)
+        $m = $current.Match([string]$r.id)
+        $n = if ($m.Success) { [int]$m.Groups[1].Value } else { ConvertTo-SzaTicketNumber ([string]$r.id) }
         if ($null -ne $n -and $n -gt $max) { $max = $n }
     }
     foreach ($b in (Read-BurnedIds)) {
@@ -1918,6 +2048,12 @@ function Resolve-CatalogId {
     # The current id for an id or a former id (TASK-FLOW 0.37). An id no record carries is returned unchanged, so the
     # caller's own "not found" message still names what was asked for.
     param([Parameter(Mandatory)][string] $Id)
+    # The usual answer without a parse: the ledger writer puts the id first, so a line that opens with this very id is
+    # its record. The caller parses the journal again under the lock anyway (CANONR-1207).
+    if ($Id -cmatch '\A[A-Za-z0-9-]+\z' -and [System.IO.File]::Exists($script:CatalogPath)) {
+        $text = "`n" + (Get-SzaFileDoText -Path $script:CatalogPath)
+        if ($text.Contains("`n{`"id`":`"$Id`",", [StringComparison]::Ordinal)) { return $Id }
+    }
     $active = Read-JsonlFile -Path $script:CatalogPath
     foreach ($r in $active) { if ($r.id -eq $Id) { return [string]$r.id } }
     foreach ($r in $active) { if (Test-RecordFormerId -Record $r -Id $Id) { return [string]$r.id } }

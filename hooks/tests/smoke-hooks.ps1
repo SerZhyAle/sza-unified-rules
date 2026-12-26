@@ -45,7 +45,7 @@ $failures = 0
 $cases = 0
 
 foreach ($f in @('guard-bash.ps1', 'guard-host-gui.ps1', 'guard-fire-and-forget.ps1', 'guard-uncapped-read.ps1',
-                 'guard-rules-budget.ps1', 'nudge-own-programs.ps1', 'on-user-prompt.ps1', 'session-start.ps1')) {
+                 'guard-domain-scope.ps1', 'guard-rules-budget.ps1', 'nudge-own-programs.ps1', 'on-user-prompt.ps1', 'session-start.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $hooksDir $f))) {
         Write-Error "smoke-hooks: $f is missing - cannot verify" -ErrorAction Continue
         exit 2
@@ -364,6 +364,36 @@ try {
     Invoke-Case 'reading a published page'         'guard-docs.ps1' (Docs-Payload 'Bash' @{ command = 'cat site/a.html' }) 0 -MustBeSilent
 }
 finally { Remove-SmokePath $docsRepo }
+
+Write-Host '--- guard-domain-scope (TASK-FLOW 0.89 section 64 item E) ---'
+$domRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-dom-' + [guid]::NewGuid().ToString('N'))
+$prevDomAllowed = $env:SZA_PASS_ALLOWED_DOMAINS
+$prevDomTicket = $env:SZA_PASS_TICKET
+$prevDomRoot = $env:SZA_PROJECT_ROOT
+try {
+    foreach ($d in @((Join-Path $domRepo 'a'), (Join-Path $domRepo 'b'), (Join-Path $domRepo 'PLAN'))) { Ensure-SmokeDir $d }
+    Write-SmokeUtf8 (Join-Path $domRepo '.sza-profile.json') '{"version":"1","projectName":"d","locks":{"domains":[{"name":"Code.A","type":"Code","rank":1},{"name":"Code.B","type":"Code","rank":2}],"pathRules":[{"pattern":"^a/","domain":"Code.A"},{"pattern":"^b/","domain":"Code.B"}]}}'
+    $env:SZA_PROJECT_ROOT = $domRepo
+    $env:SZA_PASS_TICKET = $null
+    function Dom-ClaudePayload([string]$tool, [string]$path) { @{ tool_name = $tool; tool_input = @{ file_path = $path } } | ConvertTo-Json -Compress -Depth 4 }
+    function Dom-AgyPayload([string]$tool, [string]$path) { @{ toolCall = @{ name = $tool; args = @{ Path = $path } } } | ConvertTo-Json -Compress -Depth 4 }
+    $env:SZA_PASS_ALLOWED_DOMAINS = $null
+    Invoke-Case 'domain-scope: Claude unset allowed'  'guard-domain-scope.ps1' (Dom-ClaudePayload 'Edit' (Join-Path $domRepo 'b/x.cs')) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: Agy unset allowed'     'guard-domain-scope.ps1' (Dom-AgyPayload 'edit_file' (Join-Path $domRepo 'b/x.cs')) 0 -MustBeSilent
+    $env:SZA_PASS_ALLOWED_DOMAINS = 'Code.A'
+    Invoke-Case 'domain-scope: Claude in-scope'       'guard-domain-scope.ps1' (Dom-ClaudePayload 'Edit' (Join-Path $domRepo 'a/x.cs')) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: Agy in-scope'          'guard-domain-scope.ps1' (Dom-AgyPayload 'write_file' (Join-Path $domRepo 'a/x.cs')) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: Claude deny'           'guard-domain-scope.ps1' (Dom-ClaudePayload 'Write' (Join-Path $domRepo 'b/x.cs')) 2 -MustContain 'REFUSED (sza domain scope)'
+    Invoke-Case 'domain-scope: Agy deny'              'guard-domain-scope.ps1' (Dom-AgyPayload 'edit_file' (Join-Path $domRepo 'b/x.cs')) 2 -MustContain 'REFUSED (sza domain scope)'
+    Invoke-Case 'domain-scope: Claude exempt PLAN/'   'guard-domain-scope.ps1' (Dom-ClaudePayload 'Edit' (Join-Path $domRepo 'PLAN/t.md')) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: Agy exempt PLAN/'      'guard-domain-scope.ps1' (Dom-AgyPayload 'write_file' (Join-Path $domRepo 'PLAN/t.md')) 0 -MustBeSilent
+}
+finally {
+    if ($null -eq $prevDomAllowed) { Remove-Item Env:SZA_PASS_ALLOWED_DOMAINS -ErrorAction SilentlyContinue } else { $env:SZA_PASS_ALLOWED_DOMAINS = $prevDomAllowed }
+    if ($null -eq $prevDomTicket) { Remove-Item Env:SZA_PASS_TICKET -ErrorAction SilentlyContinue } else { $env:SZA_PASS_TICKET = $prevDomTicket }
+    if ($null -eq $prevDomRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PROJECT_ROOT = $prevDomRoot }
+    Remove-SmokePath $domRepo
+}
 
 Write-Host '--- guard-rules-budget (canon AI_USAGE.md sections 4 and 5) ---'
 function Write-Payload([string]$path, [string]$content) {

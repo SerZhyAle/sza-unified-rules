@@ -178,6 +178,7 @@ function Get-PqEventNames {
         'claim.lost', 'claim.ok', 'claim.try',
         'crossAudit.done', 'crossAudit.queued', 'route.trip',
         'dispatch.noSlot', 'dispatch.pick', 'dispatch.skip',
+        'domain.drift',
         'finding.close', 'finding.escalate', 'finding.open',
         'improve.ticket',
         'inbox.add', 'inbox.clear',

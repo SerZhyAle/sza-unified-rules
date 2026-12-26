@@ -1534,7 +1534,7 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 name = 'codex'; command = $cli.command
                 argsTemplate = @($cli.prefix) + @('exec', '--model', '{model}', '--config', 'model_reasoning_effort="{effort}"', '--dangerously-bypass-approvals-and-sandbox', '{prompt}')
                 headlessMatch = '(?i)codex\.js"?\s.*\bexec\b'; promptForm = 'file'
-                model = 'gpt-6.1-terra'; effort = 'xhigh'; maxParallel = 2; contractFile = 'AGENTS.md'
+                model = 'gpt-6.2-sol'; effort = 'medium'; maxParallel = 1; contractFile = 'AGENTS.md'
                 # Verified against 43 real Codex limit logs across registered repositories on 2026-12-07 (TASK-FLOW 0.61).
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)usage limit|rate limit|quota'; status = 'proven' }
             }

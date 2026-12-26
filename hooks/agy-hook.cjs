@@ -240,17 +240,9 @@ function ownProgramsGuardOff() {
 // Same trigger strings as the guard-host-gui pre-filter in hooks.json.
 const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1/i;
 
-// Runs the guards a command needs; the first deny wins. All of them share one deadline inside the 10 s
-// hook timeout.
-function guardCommand(payload, args, rawInput) {
-  const cmd = args.CommandLine ? String(args.CommandLine) : '';
-  const scripts = [];
-  if (args.IsDaemon === true) scripts.push('guard-fire-and-forget.ps1');
-  if (!ownProgramsGuardOff() && mayBeGuarded(cmd)) scripts.push('nudge-own-programs.ps1');
-  if (hostGuiPattern.test(cmd)) scripts.push('guard-host-gui.ps1');
-  if (scripts.length === 0) allowPreTool();
-
-  const input = !payload.cwd && args.Cwd ? JSON.stringify({ ...payload, cwd: args.Cwd }) : rawInput;
+// Runs a chain of guards sharing one 9 s deadline inside the 10 s hook timeout.
+// First deny wins; otherwise the first allow verdict that carries a reason survives.
+function runGuardChain(scripts, input) {
   const deadline = Date.now() + 9000;
   let allowed = '';
   for (const script of scripts) {
@@ -270,6 +262,34 @@ function guardCommand(payload, args, rawInput) {
     process.exit(0);
   }
   allowPreTool();
+}
+
+// Runs the guards a command needs; the first deny wins. All of them share one deadline inside the 10 s
+// hook timeout.
+function guardCommand(payload, args, rawInput) {
+  const cmd = args.CommandLine ? String(args.CommandLine) : '';
+  const scripts = [];
+  if (args.IsDaemon === true) scripts.push('guard-fire-and-forget.ps1');
+  if (!ownProgramsGuardOff() && mayBeGuarded(cmd)) scripts.push('nudge-own-programs.ps1');
+  if (hostGuiPattern.test(cmd)) scripts.push('guard-host-gui.ps1');
+  if (scripts.length === 0) allowPreTool();
+
+  const input = !payload.cwd && args.Cwd ? JSON.stringify({ ...payload, cwd: args.Cwd }) : rawInput;
+  runGuardChain(scripts, input);
+}
+
+function guardFileEdit(args, rawInput) {
+  const p = args.Path ? String(args.Path) : '';
+  const base = path.basename(p);
+  const scripts = [];
+  if (String(process.env.SZA_PASS_ALLOWED_DOMAINS || '').trim()) {
+    scripts.push('guard-domain-scope.ps1');
+  }
+  if (['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', 'MEMORY.md'].includes(base)) {
+    scripts.push('guard-rules-budget.ps1');
+  }
+  if (scripts.length === 0) allowPreTool();
+  runGuardChain(scripts, rawInput);
 }
 
 let raw = '';
@@ -308,12 +328,7 @@ if (mode === 'pretool') {
   }
 
   if (name === 'edit_file' || name === 'write_file') {
-    const p = args.Path ? String(args.Path) : '';
-    const base = path.basename(p);
-    if (!['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', 'MEMORY.md'].includes(base)) {
-      allowPreTool();
-    }
-    delegatePwsh('guard-rules-budget.ps1', raw, '{"decision":"allow"}');
+    guardFileEdit(args, raw);
   }
 
   if (name === 'read_file') {

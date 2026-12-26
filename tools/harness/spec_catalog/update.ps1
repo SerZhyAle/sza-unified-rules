@@ -64,9 +64,14 @@ $cmdTimer = Start-SzaCommandTiming -Command 'update'
 Repair-PendingOverviewRefresh
 
 if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
-# TASK-FLOW 0.37: an old id of a ticket renamed by the prefix migration names the same ticket.
-$resolvedId = Resolve-CatalogId -Id $Id
-if ($resolvedId -cne $Id) { Write-Host "update: $Id is a former id of $resolvedId" -ForegroundColor DarkGray; $Id = $resolvedId }
+# TASK-FLOW 0.37: resolve former ids inside Enter-CatalogLock from the parsed journal so we do not read
+# spec-catalog.jsonl twice; only the rare acceptance-probe branch below needs the id before the lock.
+$hasProbeNote = ($PSBoundParameters.ContainsKey('StatusNote') -and $StatusNote -ne '' -and
+    $StatusNote -match '(?im)^\s*Probe\s+(literal|template|none)\s*:')
+if ($hasProbeNote) {
+    $resolvedId = Resolve-CatalogId -Id $Id
+    if ($resolvedId -cne $Id) { Write-Host "update: $Id is a former id of $resolvedId" -ForegroundColor DarkGray; $Id = $resolvedId }
+}
 if ($PSBoundParameters.ContainsKey('Priority')) {
     if ($Priority -lt 0 -or $Priority -gt 100) {
         throw "Invalid -Priority '$Priority' (must be 0..100)."
@@ -111,14 +116,38 @@ $idx = -1
 for ($i = 0; $i -lt $records.Count; $i++) {
     if ($records[$i].id -eq $Id) { $idx = $i; break }
 }
+if ($idx -lt 0) {
+    for ($i = 0; $i -lt $records.Count; $i++) {
+        if (Test-RecordFormerId -Record $records[$i] -Id $Id) {
+            $resolvedId = [string]$records[$i].id
+            Write-Host "update: $Id is a former id of $resolvedId" -ForegroundColor DarkGray
+            $Id = $resolvedId
+            $idx = $i
+            break
+        }
+    }
+}
 
 $fromArchive = $false
 $old = $null
 if ($idx -ge 0) {
     $old = $records[$idx]
 } else {
-    foreach ($r in (Read-JsonlFile -Path (Get-ArchivePath))) {
+    $archRecords = Read-JsonlFile -Path (Get-ArchivePath)
+    foreach ($r in $archRecords) {
         if ($r.id -eq $Id) { $old = $r; $fromArchive = $true; break }
+    }
+    if ($null -eq $old) {
+        foreach ($r in $archRecords) {
+            if (Test-RecordFormerId -Record $r -Id $Id) {
+                $resolvedId = [string]$r.id
+                Write-Host "update: $Id is a former id of $resolvedId" -ForegroundColor DarkGray
+                $Id = $resolvedId
+                $old = $r
+                $fromArchive = $true
+                break
+            }
+        }
     }
 }
 if ($null -eq $old) { throw "Record '$Id' not found." }
@@ -323,15 +352,14 @@ if ($PSBoundParameters.ContainsKey('Status')) {
 # cannot change the transition that already happened.
 if ($statusChanged) {
     try {
-        & {
+        # The chat store and the lock table it reads its windows from, not the whole lock library (CANONR-1207).
+        Invoke-WithSpecCatalogReuse {
             Set-StrictMode -Off
             if (-not (Test-SzaFunction New-AgentChatMessage)) {
-                $lockLib = Get-SzaHarnessScript 'locks/agent-lock.ps1'
-                if (Test-SzaFileDoPath -Path $lockLib) { . $lockLib }
+                . (Get-SzaHarnessScript 'locks/agent-lock-base.ps1')
+                . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
             }
-            if (Test-SzaFunction New-AgentChatMessage) {
-                $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status)
-            }
+            $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status) -NoSweep
         } *> $null
     } catch { }
 }
